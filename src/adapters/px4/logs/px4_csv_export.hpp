@@ -48,6 +48,15 @@ struct Px4CsvExportStats
     size_t columns{0};   // field columns, without the time column
 };
 
+// A column that has been read: its header, times in the time base of the file
+// (seconds, ascending) and values.
+struct Px4CsvColumn
+{
+    std::string         name;
+    std::vector<double> t;
+    std::vector<double> v;
+};
+
 // Most rows a resampled export may write; a larger request is refused.
 constexpr size_t kPx4CsvMaxResampledRows = 50'000'000;
 
@@ -80,6 +89,14 @@ bool px4_export_csv(const logs::LogReader&     reader,
                     std::ostream&              out,
                     Px4CsvExportStats&         stats,
                     std::string&               error);
+
+// The same for columns that have been read; `opts.columns` and `opts.boot_time`
+// do not matter.
+bool px4_write_csv(std::vector<Px4CsvColumn>  columns,
+                   const Px4CsvExportOptions& opts,
+                   std::ostream&              out,
+                   Px4CsvExportStats&         stats,
+                   std::string&               error);
 
 // Opens `ulog_path`, writes the CSV to `csv_path`, prints problems to `err`.
 // Returns the process exit code: 0 on success, 1 otherwise.  The output file is

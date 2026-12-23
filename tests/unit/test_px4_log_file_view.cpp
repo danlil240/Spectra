@@ -315,6 +315,30 @@ TEST_F(Px4LogFileViewTest, CsvExportWritesThePlottedFields)
     EXPECT_NE(text.find("\n1.000000,"), std::string::npos);   // boot time, as plotted
     EXPECT_NE(text.find("11.9"), std::string::npos);
 
+    // Another time origin and a converted field: the file is what the plot shows,
+    // and a line that is not of this log is named.
+    std::string                             error;
+    spectra::px4::Px4LogView::FieldStyle    style;
+    style.scale = 180.0 / 3.14159265358979323846;
+    Figure turned;
+    Axes&  tax = turned.subplot(1, 1, 1);
+    ASSERT_NE(view_->log().plot_field(tax, "battery_status", "current_a", 0, error, style), nullptr)
+        << error;
+    tax.line().label("roll (live)");
+    ASSERT_TRUE(view_->set_time_origin(spectra::px4::TimeOrigin::LogStart));
+    ASSERT_TRUE(view_->export_csv(turned, csv)) << panel_.status();
+    EXPECT_NE(panel_.status().find("left out: roll (live)"), std::string::npos) << panel_.status();
+    std::ifstream     in2(csv);
+    std::string       header;
+    std::string       row;
+    std::getline(in2, header);
+    std::getline(in2, row);
+    in2.close();
+    std::filesystem::remove(csv);
+    EXPECT_EQ(header, "time_s,battery_status.current_a [deg]");
+    EXPECT_EQ(row.substr(0, 9), "0.000000,");
+    EXPECT_NEAR(std::stod(row.substr(9)), 5.0 * style.scale, 1e-3);
+
     // Nothing of this log in the figure: an error, and no file.
     Figure empty;
     empty.subplot(1, 1, 1);

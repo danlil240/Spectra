@@ -106,13 +106,6 @@ std::string known_hint(const logs::LogReader& reader, const std::string& topic)
 // sample logged at 1.1 s with a 1.0 s origin.
 constexpr double kTimeTol = 5e-7;
 
-struct Column
-{
-    std::string         name;
-    std::vector<double> t;   // seconds in the export time base
-    std::vector<double> v;
-};
-
 // The shortest text that gives the value back: "0.1" for a float field (it is
 // 0.10000000149 as a double), all digits of an integer or a double field.
 std::string value_text(double v)
@@ -256,7 +249,29 @@ bool px4_export_csv(const logs::LogReader&     reader,
                     std::string&               error)
 {
     stats = {};
-    if (opts.columns.empty())
+    std::vector<Px4CsvColumn> cols;
+    cols.reserve(opts.columns.size());
+    for (const auto& spec : opts.columns)
+    {
+        Px4CsvColumn c;
+        c.name = spec;
+        if (!px4_read_csv_column(reader, spec, c.t, c.v, error))
+            return false;
+        for (double& t : c.t)
+            t -= time_origin_s;
+        cols.push_back(std::move(c));
+    }
+    return px4_write_csv(std::move(cols), opts, out, stats, error);
+}
+
+bool px4_write_csv(std::vector<Px4CsvColumn>  cols,
+                   const Px4CsvExportOptions& opts,
+                   std::ostream&              out,
+                   Px4CsvExportStats&         stats,
+                   std::string&               error)
+{
+    stats = {};
+    if (cols.empty())
     {
         error = "no fields requested";
         return false;
@@ -272,19 +287,9 @@ bool px4_export_csv(const logs::LogReader&     reader,
         return false;
     }
 
-    // Read the columns.
-    std::vector<Column> cols;
-    cols.reserve(opts.columns.size());
-    for (const auto& spec : opts.columns)
+    // Keep the samples inside [t0, t1].
+    for (Px4CsvColumn& c : cols)
     {
-        Column c;
-        c.name = spec;
-        if (!px4_read_csv_column(reader, spec, c.t, c.v, error))
-            return false;
-        for (double& t : c.t)
-            t -= time_origin_s;
-
-        // Keep the samples inside [t0, t1].
         const size_t lo =
             opts.t0_s
                 ? static_cast<size_t>(
@@ -306,7 +311,6 @@ bool px4_export_csv(const logs::LogReader&     reader,
             c.v.erase(c.v.begin(),
                       c.v.begin() + static_cast<std::ptrdiff_t>(std::min(keep_from, hi)));
         }
-        cols.push_back(std::move(c));
     }
 
     // Row times.
@@ -373,7 +377,7 @@ bool px4_export_csv(const logs::LogReader&     reader,
         out << std::format("{:.6f}", std::abs(t) < kTimeTol ? 0.0 : t);
         for (size_t i = 0; i < cols.size(); ++i)
         {
-            const Column& c = cols[i];
+            const Px4CsvColumn& c = cols[i];
             size_t&       p = pos[i];
             out << ',';
             if (opts.resample_hz > 0.0)

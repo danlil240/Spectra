@@ -6,10 +6,15 @@
 #include <spectra/series_image.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
+#include <format>
 #include <fstream>
+#include <numbers>
 #include <unordered_set>
 
+#include "adapters/px4/logs/px4_csv_export.hpp"
+#include "adapters/px4/logs/px4_derived.hpp"
 #include "adapters/px4/logs/px4_instances.hpp"
 #include "io/logs/ulog_log_reader.hpp"
 #include "adapters/px4/ui/ulog_file_panel.hpp"
@@ -381,19 +386,34 @@ bool Px4LogView::center_on(Figure& figure, double t) const
 
 // ─── CSV ─────────────────────────────────────────────────────────────────
 
-std::vector<std::string> Px4LogView::csv_columns(const Figure& figure) const
+std::vector<Px4LogView::CsvColumn> Px4LogView::csv_columns(const Figure&             figure,
+                                                           std::vector<std::string>* skipped) const
 {
-    std::vector<std::string>        columns;
+    std::vector<CsvColumn>          columns;
     std::unordered_set<std::string> seen;
     auto                            visit = [&](const Axes& ax)
     {
         for (const auto& s : ax.series())
-            if (const PlottedField* f = plotted_field(s.get()))
+        {
+            const PlottedField* f = plotted_field(s.get());
+            if (!f)
             {
-                std::string col = px4_default_field_label(f->topic, f->path, f->multi_id);
-                if (seen.insert(col).second)
-                    columns.push_back(std::move(col));
+                if (skipped && !s->is_reference_line())
+                    skipped->push_back(s->label().empty() ? std::string("a line without a name")
+                                                          : s->label());
+                continue;
             }
+            std::string header = px4_default_field_label(f->topic, f->path, f->multi_id);
+            if (std::abs(f->scale * std::numbers::pi / 180.0 - 1.0) < 1e-6)
+                header += " [deg]";
+            else if (f->scale != 1.0)
+                header += std::format(" x{:g}", f->scale);
+            else if (const DerivedSignalDef* def = find_derived_signal(f->topic, f->path);
+                     def && *def->unit)
+                header += std::string(" [") + def->unit + "]";
+            if (seen.insert(header).second)
+                columns.push_back({std::move(header), *f});
+        }
     };
     for (const auto& axp : figure.axes())
     {
@@ -406,15 +426,31 @@ std::vector<std::string> Px4LogView::csv_columns(const Figure& figure) const
     return columns;
 }
 
-bool Px4LogView::export_csv(const Figure&      figure,
-                            const std::string& path,
-                            std::string&       error,
-                            Px4CsvExportStats* stats) const
+bool Px4LogView::export_csv(const Figure&             figure,
+                            const std::string&        path,
+                            std::string&              error,
+                            Px4CsvExportStats*        stats,
+                            std::vector<std::string>* skipped) const
 {
-    Px4CsvExportOptions opts;
-    opts.columns   = csv_columns(figure);
-    opts.boot_time = true;   // the plots' time axis
-    if (opts.columns.empty())
+    std::vector<Px4CsvColumn> columns;
+    for (CsvColumn& col : csv_columns(figure, skipped))
+    {
+        const PlottedField& f = col.field;
+        Px4CsvColumn        c;
+        c.name = std::move(col.header);
+        if (!fields_.read(f.topic, f.path, -1, f.multi_id, c.t, c.v))
+        {
+            error = "Cannot read " + c.name;
+            return false;
+        }
+        for (double& t : c.t)
+            t -= offset_;
+        if (f.scale != 1.0)
+            for (double& v : c.v)
+                v *= f.scale;
+        columns.push_back(std::move(c));
+    }
+    if (columns.empty())
     {
         error = "No field of this log is plotted in the current figure";
         return false;
@@ -426,7 +462,7 @@ bool Px4LogView::export_csv(const Figure&      figure,
         return false;
     }
     Px4CsvExportStats s;
-    const bool        ok = px4_export_csv(index_, opts, 0.0, out, s, error);
+    const bool        ok = px4_write_csv(std::move(columns), {}, out, s, error);
     out.close();
     if (!ok)
     {

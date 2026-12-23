@@ -92,8 +92,10 @@ summarise the main changes rather than listing every commit.
 - Python: replacing the data of a large line or scatter plot takes about a third of the time (1M
   points: 26 ms before, 8 ms now, without a backend). `float32` arrays are sent without conversions.
 - Rust: a text annotation's setters send only what they set, so they no longer undo a change made in the
-  window. A colour out of range, or a size that is not finite, is an error instead of a default. In
-  `Axes::batch()` on a `twinx()` axes the title, x label and x limits go to its host, as with the setters.
+  window. In `Axes::batch()` on a `twinx()` axes the title, x label and x limits go to its host, as with
+  the setters.
+- Rust: a value the backend cannot take is an error instead of being replaced: colours outside 0 to 1, and
+  sizes and angles that are not finite. One bad value in an `Axes::batch()` sends none of the batch.
 
 ### Removed
 

@@ -13,7 +13,11 @@ use crate::generated::props_test::{each_series_table, style_values};
 use crate::generated::{doc, fb};
 use crate::props::*;
 use crate::set_properties_it::{get_document, session};
-use crate::{Color, ColorSpec, Figure, Series, SeriesKind, Session, Share, TextBox};
+use crate::{
+    Axes, BandOptions, BarOptions, BoxOptions, Color, ColorSpec, ContourOptions, Figure, FillStyle,
+    HeatmapOptions, HistOptions, ImageOptions, Result, Series, SeriesKind, Session, Share,
+    StemOptions, TextBox, ViolinOptions,
+};
 
 /// A property enum with a sample of each of its properties.
 pub(crate) trait Sampled: Prop + Clone + Debug {
@@ -311,6 +315,194 @@ fn every_property_reaches_the_backend() {
     }
     each_series_table!(table);
     assert!(all.is_empty(), "set, but not in the document: {all:#?}");
+}
+
+/// The series `make` adds, labelled "made", has `props` in the document.
+fn makes<P: Sampled>(s: &Session, make: impl FnOnce(&Axes) -> Result<Series>, props: &[P]) {
+    let fig = s.figure("f").unwrap();
+    let series = make(&fig.subplot(1, 1, 1).unwrap()).unwrap();
+    assert_eq!(series.label(), "made");
+    read(s, &fig, |d| {
+        let label = SeriesProp::Label("made".into());
+        assert!(label.is_in(&SeriesProp::read(d).unwrap()), "{props:?}");
+        let state = P::read(d).unwrap();
+        for p in props {
+            assert!(p.is_in(&state), "{p:?}");
+        }
+    });
+    fig.close().unwrap();
+}
+
+/// No option has its default here, and two of one type have two values.
+#[test]
+fn the_constructors_send_their_options() {
+    let Some(s) = session("options") else {
+        eprintln!("SPECTRA_BACKEND_PATH not set: skipping");
+        return;
+    };
+    let (x, y) = ([1.0, 2.0, 3.0], [3.0, 1.0, 2.0]);
+    let grid = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]; // 3 columns, 2 rows
+    let names = |ns: &[&str]| ns.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let label = || "made".to_string();
+    let edge = Color::rgb(0.2, 0.4, 0.6);
+    let fill = FillStyle {
+        fill_alpha: Some(0.5),
+        edge_width: Some(2.5),
+        edge_color: Some(edge),
+    };
+    macro_rules! filled {
+        ($table:ident: $($prop:expr),+) => {
+            [
+                $($prop,)+
+                $table::FillAlpha(0.5),
+                $table::EdgeWidth(2.5),
+                $table::EdgeColor(Some(edge)),
+            ]
+        };
+    }
+
+    let bar = |horizontal| BarOptions {
+        width: 0.6,
+        bottom: 2.0,
+        horizontal,
+        label: label(),
+        fill,
+    };
+    for (horizontal, orientation) in [
+        (true, BarOrientation::Horizontal),
+        (false, BarOrientation::Vertical),
+    ] {
+        let props = filled!(BarProp: BarProp::BarWidth(0.6), BarProp::Baseline(2.0),
+            BarProp::Orientation(orientation));
+        makes(&s, |ax| ax.bar_with(&x, &y, &bar(horizontal)), &props);
+    }
+    let barh = |ax: &Axes| ax.barh(&x, &y).and_then(|b| b.set_label("made").cloned());
+    let sideways = BarProp::Orientation(BarOrientation::Horizontal);
+    makes(&s, barh, &[sideways]);
+    let months = ["Jan", "Feb", "Mar"];
+    let props = [BarProp::Categories(names(&months)), BarProp::BarWidth(0.6)];
+    makes(&s, |ax| ax.bar_categories(&months, &y, &bar(false)), &props);
+
+    for (density, cumulative) in [(true, false), (false, true)] {
+        let opts = HistOptions {
+            bins: 7,
+            density,
+            cumulative,
+            label: label(),
+            fill,
+        };
+        let props = filled!(HistogramProp: HistogramProp::Bins(7),
+            HistogramProp::Density(density), HistogramProp::Cumulative(cumulative));
+        makes(&s, |ax| ax.hist_with(&y, &opts), &props);
+    }
+    for (outliers, notched) in [(true, true), (false, false)] {
+        let opts = BoxOptions {
+            positions: Some(vec![4.0]),
+            width: 0.4,
+            outliers,
+            notched,
+            label: label(),
+            fill,
+        };
+        let props = filled!(BoxPlotProp: BoxPlotProp::BoxWidth(0.4),
+            BoxPlotProp::ShowOutliers(outliers), BoxPlotProp::Notched(notched));
+        makes(&s, |ax| ax.boxplot_with(&[y], &opts), &props);
+    }
+    let opts = ViolinOptions {
+        positions: Some(vec![4.0]),
+        width: 0.3,
+        resolution: 33,
+        show_box: false,
+        label: label(),
+        fill,
+    };
+    let props = filled!(ViolinProp: ViolinProp::ViolinWidth(0.3), ViolinProp::Resolution(33),
+        ViolinProp::ShowBox(false));
+    makes(&s, |ax| ax.violin_with(&[y], &opts), &props);
+
+    let opts = BandOptions {
+        alpha: 0.6,
+        edge_width: 3.0,
+        edges: false,
+        label: label(),
+    };
+    let props = [
+        BandProp::FillOpacity(0.6),
+        BandProp::EdgeWidth(3.0),
+        BandProp::ShowEdges(false),
+    ];
+    makes(&s, |ax| ax.fill_between_with(&x, &y, &[4.0], &opts), &props);
+    let opts = StemOptions {
+        baseline: 1.5,
+        stem_width: 4.0,
+        heads: false,
+        label: label(),
+    };
+    let props = [
+        StemProp::Baseline(1.5),
+        StemProp::StemWidth(4.0),
+        StemProp::ShowHeads(false),
+    ];
+    makes(&s, |ax| ax.stem_with(&x, &y, &opts), &props);
+
+    let extent = [1.0, 5.0, -2.0, 3.0];
+    for (origin_lower, bilinear, origin, interpolation) in [
+        (true, false, ImageOrigin::Lower, Interpolation::Nearest),
+        (false, true, ImageOrigin::Upper, Interpolation::Bilinear),
+    ] {
+        let opts = ImageOptions {
+            extent: Some(extent),
+            origin_lower,
+            bilinear,
+            label: label(),
+        };
+        let props = [
+            ImageProp::Extent(Some(extent)),
+            ImageProp::Origin(origin),
+            ImageProp::Interpolation(interpolation),
+            ImageProp::NodeAligned(false),
+            ImageProp::ShowValues(false),
+        ];
+        makes(&s, |ax| ax.imshow_with(&grid, 3, 2, &opts), &props);
+        let pixels = [0.5; 18]; // RGB
+        makes(&s, |ax| ax.imshow_rgba(&pixels, 3, 2, 3, &opts), &props);
+    }
+    let opts = HeatmapOptions {
+        col_names: names(&["a", "b", "c"]),
+        row_names: names(&["p", "q"]),
+        decimals: 4,
+        label: label(),
+    };
+    let props = [
+        ImageProp::ShowValues(true),
+        ImageProp::ValueDecimals(4),
+        ImageProp::XCategories(names(&["a", "b", "c"])),
+        ImageProp::YCategories(names(&["p", "q"])),
+    ];
+    makes(&s, |ax| ax.heatmap_with(&grid, 3, 2, &opts), &props);
+
+    let opts = ContourOptions {
+        levels: 5,
+        level_values: vec![2.0, 3.5, 5.0],
+        x: Some(vec![10.0, 20.0, 30.0]),
+        y: Some(vec![-1.0, 1.0]),
+        line_width: 2.5,
+        label: label(),
+    };
+    let props = [
+        ContourProp::LevelCount(5),
+        ContourProp::Levels(vec![2.0, 3.5, 5.0]),
+        ContourProp::Width(2.5),
+    ];
+    makes(&s, |ax| ax.contour_with(&grid, 3, 2, &opts), &props);
+    let props = [
+        ImageProp::Levels(vec![2.0, 3.5, 5.0]),
+        ImageProp::Extent(Some([10.0, 30.0, -1.0, 1.0])),
+        ImageProp::NodeAligned(true),
+        ImageProp::Origin(ImageOrigin::Lower),
+        ImageProp::Interpolation(Interpolation::Bilinear),
+    ];
+    makes(&s, |ax| ax.contourf_with(&grid, 3, 2, &opts), &props);
 }
 
 /// The x and y limits of the figure's axes `index`.

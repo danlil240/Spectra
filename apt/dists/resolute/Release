@@ -2,13 +2,13 @@ Origin: Spectra
 Label: Spectra
 Suite: stable
 Codename: resolute
-Date: Tue, 22 Dec 2026 20:30:28 UTC
+Date: Wed, 23 Dec 2026 20:54:58 UTC
 Architectures: amd64 arm64
 Components: main
 Description: Spectra plotting library APT repository (Ubuntu 26.04 Resolute)
 MD5Sum:
- f86e9e9cef8a2790295f7cf9ce40726f 1246 main/binary-amd64/Packages
- 0eeb678f13b0cb3f9bf874daf9dec8d6 610 main/binary-amd64/Packages.gz
+ 96a9f138fbfba558059c34b66effeead 1205 main/binary-amd64/Packages
+ 3ed9174c8c31125941d7e6799eb0b04b 621 main/binary-amd64/Packages.gz
  f49087077b1bd9143541f89ba5454bb0 160 main/binary-amd64/Release
  d41d8cd98f00b204e9800998ecf8427e 0 main/binary-arm64/Packages
  7029066c27ac6f5ef18d660d5741979a 20 main/binary-arm64/Packages.gz
@@ -17,8 +17,8 @@ MD5Sum:
  7029066c27ac6f5ef18d660d5741979a 20 main/source/Sources.gz
  5e673fe4c6feb0d2f2fe23997a6e3056 161 main/source/Release
 SHA1:
- 948fa62e890edd53081a97b3553fd82187eea78e 1246 main/binary-amd64/Packages
- 4d51c8b05b8e9be217ac642ae401886f6ab83175 610 main/binary-amd64/Packages.gz
+ 4599a078cb627d9a02abdeda537681c5e4b7cf05 1205 main/binary-amd64/Packages
+ 91f1fb699d2a094dd4cdc22eebf5e40c0935a6e3 621 main/binary-amd64/Packages.gz
  7c7b97f62f71b21b5c461f55d1d59037ec0ac1ef 160 main/binary-amd64/Release
  da39a3ee5e6b4b0d3255bfef95601890afd80709 0 main/binary-arm64/Packages
  46c6643f07aa7f6bfe7118de926b86defc5087c4 20 main/binary-arm64/Packages.gz
@@ -27,8 +27,8 @@ SHA1:
  46c6643f07aa7f6bfe7118de926b86defc5087c4 20 main/source/Sources.gz
  bf9100423fe0a2c11bb44a90c8043afa6ed7b937 161 main/source/Release
 SHA256:
- 0721437d924d8b6fa64725fc8b0f19765b2fc69c17077e3a1ae419e3652add16 1246 main/binary-amd64/Packages
- 8a4a4d317d0dea35843703366c482bb8c24613d2dabbaacadc682ba9b5426118 610 main/binary-amd64/Packages.gz
+ dac755b0b2000f56c46b993931c0c1c4d1bf9f94391016d7b95964f2138d8d4d 1205 main/binary-amd64/Packages
+ c535903ed6adf79e3b547ac9448c699059f6a60b3a22dc884f1ccf1deefa439a 621 main/binary-amd64/Packages.gz
  ac0bebcdb15465e568e52039eafbf8949e0ffef7e8c15dddcfe60eddc146b3e0 160 main/binary-amd64/Release
  e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 0 main/binary-arm64/Packages
  59869db34853933b239f1e2219cf7d431da006aa919635478511fabbfc8849d2 20 main/binary-arm64/Packages.gz

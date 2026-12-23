@@ -1599,6 +1599,8 @@ App::StepResult App::step()
         {
             if (rt.video_exporter->write_frame(rt.video_frame_pixels.data()))
                 ++rt.video_frames_written;
+            else
+                rt.session.request_exit();   // finish() below reports it
         }
     }
 #endif
@@ -1750,7 +1752,11 @@ void App::shutdown_runtime()
 #ifdef SPECTRA_USE_FFMPEG
     if (rt.video_exporter)
     {
-        rt.video_exporter->finish();
+        if (!rt.video_exporter->finish())
+            SPECTRA_LOG_ERROR("app",
+                              "The video is missing or broken: ffmpeg failed or is not installed "
+                              "({} frames written)",
+                              rt.video_frames_written);
         rt.video_exporter.reset();
     }
 #endif

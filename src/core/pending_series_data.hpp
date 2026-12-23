@@ -25,15 +25,9 @@ namespace spectra
 // under a lightweight spinlock.  The main (consumer) thread calls commit()
 // at frame boundary to apply all pending operations to the series' samples.
 //
-// Operation ordering within a single commit:
-//   1. Full replace (set_x / set_y) — if pending, moves replacement into live
-//   2. Erase-before — removes points below threshold
-//   3. Erase-after — removes points above threshold
-//   4. Append — appends accumulated points
-//   5. Trim-to-max — drops oldest points when count exceeds cap
-//
-// This ordering ensures that a full replace followed by appends within the
-// same frame produces the expected result.
+// commit() applies the operations in the order they were queued, so a
+// thread-safe series ends up like one that is changed directly.  Replacing both
+// x and y drops what was queued before.
 //
 // Thread safety:
 //   - All mutating producer methods (replace_x/y, append, erase_before) are
@@ -55,12 +49,12 @@ class PendingSeriesData
 
     void replace_x(std::span<const float> x)
     {
-        mutate([&]() { pending_x_.emplace(std::vector<float>(x.begin(), x.end())); });
+        mutate([&]() { queue_replace(X, std::vector<float>(x.begin(), x.end()), {}); });
     }
 
     void replace_y(std::span<const float> y)
     {
-        mutate([&]() { pending_y_.emplace(std::vector<float>(y.begin(), y.end())); });
+        mutate([&]() { queue_replace(Y, std::vector<float>(y.begin(), y.end()), {}); });
     }
 
     // Full replace from the double-precision setters: the data are relative to
@@ -68,22 +62,12 @@ class PendingSeriesData
     // never pairs new data with an old offset.
     void replace_x(std::vector<double>&& x, double offset)
     {
-        mutate(
-            [&]()
-            {
-                pending_x_        = std::move(x);
-                pending_x_offset_ = offset;
-            });
+        mutate([&]() { queue_replace(X, std::move(x), offset); });
     }
 
     void replace_y(std::vector<double>&& y, double offset)
     {
-        mutate(
-            [&]()
-            {
-                pending_y_        = std::move(y);
-                pending_y_offset_ = offset;
-            });
+        mutate([&]() { queue_replace(Y, std::move(y), offset); });
     }
 
     // Full replace with values as the series stores them; its offsets stay.
@@ -92,10 +76,10 @@ class PendingSeriesData
         mutate(
             [&]()
             {
-                pending_x_ = std::move(x);
-                pending_y_ = std::move(y);
-                pending_x_offset_.reset();
-                pending_y_offset_.reset();
+                steps_.clear();
+                appends_.clear();
+                steps_.push_back(Replace{X, std::move(x), {}});
+                steps_.push_back(Replace{Y, std::move(y), {}});
             });
     }
 
@@ -104,26 +88,38 @@ class PendingSeriesData
     // Append of values relative to the offsets.
     void append_stored(double x, double y)
     {
-        mutate([&]() { appends_.push_back({x, y, false}); });
+        mutate([&]() { queue_append({x, y, false}); });
     }
 
     // Append of absolute double values (Series::append(double, double)).
     // Made relative to the offsets at commit, where the live ones are known.
     void append_f64(double x, double y)
     {
-        mutate([&]() { appends_.push_back({x, y, true}); });
+        mutate([&]() { queue_append({x, y, true}); });
     }
 
     // A float threshold is a stored value, a double one a logical x value
     // (offset included), resolved against the live x offset at commit.
-    void erase_before(float threshold) { queue_erase(erase_before_, threshold); }
-    void erase_before(double threshold) { queue_erase(erase_before_, threshold); }
-    void erase_after(float threshold) { queue_erase(erase_after_, threshold); }
-    void erase_after(double threshold) { queue_erase(erase_after_, threshold); }
+    void erase_before(float threshold)
+    {
+        mutate([&]() { steps_.push_back(Erase{true, threshold}); });
+    }
+    void erase_before(double threshold)
+    {
+        mutate([&]() { steps_.push_back(Erase{true, threshold}); });
+    }
+    void erase_after(float threshold)
+    {
+        mutate([&]() { steps_.push_back(Erase{false, threshold}); });
+    }
+    void erase_after(double threshold)
+    {
+        mutate([&]() { steps_.push_back(Erase{false, threshold}); });
+    }
 
     void trim_to_max_points(size_t max_points)
     {
-        mutate([&]() { trim_max_points_ = max_points; });
+        mutate([&]() { steps_.push_back(Trim{max_points}); });
     }
 
     // ── Consumer methods (main thread only) ──────────────────────────────
@@ -137,65 +133,40 @@ class PendingSeriesData
         if (!has_pending_.load(std::memory_order_relaxed))
             return false;
 
-        bool changed = false;
-
-        // 1. Full replace, with the offset the new data came with.
-        if (pending_x_)
+        bool   changed  = false;
+        size_t appended = 0;
+        for (const Step& step : steps_)
         {
-            if (std::holds_alternative<std::vector<float>>(*pending_x_))
-                columns.drop_picked_x(x_offset);
-            std::visit([&](const auto& x) { columns.set_x(std::span(x)); }, *pending_x_);
-            changed = true;
-        }
-        if (pending_y_)
-        {
-            if (std::holds_alternative<std::vector<float>>(*pending_y_))
-                columns.drop_picked_y(y_offset);
-            std::visit([&](const auto& y) { columns.set_y(std::span(y)); }, *pending_y_);
-            changed = true;
-        }
-        x_offset = pending_x_offset_.value_or(x_offset);
-        y_offset = pending_y_offset_.value_or(y_offset);
-        pending_x_.reset();
-        pending_y_.reset();
-        pending_x_offset_.reset();
-        pending_y_offset_.reset();
-
-        // 2. and 3. Erase, by the x offset in effect after the replace.
-        const auto stored = [x_offset](auto threshold)
-        {
-            if constexpr (std::is_same_v<decltype(threshold), double>)
-                return threshold - x_offset;
+            if (const auto* replace = std::get_if<Replace>(&step))
+            {
+                apply(*replace, columns, replace->axis == X ? x_offset : y_offset);
+                changed = true;
+            }
+            else if (const auto* run = std::get_if<Appends>(&step))
+            {
+                // The first absolute one into an empty axis without an origin
+                // picks it (same rule as the non-pending path).
+                for (const size_t end = appended + run->count; appended < end; ++appended)
+                {
+                    const PendingAppend& a = appends_[appended];
+                    if (a.absolute)
+                        columns.append_absolute(a.x, a.y, x_offset, y_offset);
+                    else
+                        columns.append(a.x, a.y);
+                }
+                changed = true;
+            }
+            else if (const auto* erase = std::get_if<Erase>(&step))
+            {
+                changed |= apply(*erase, columns, x_offset) > 0;
+            }
             else
-                return threshold;
-        };
-        if (erase_before_)
-            changed |=
-                std::visit([&](auto t) { return columns.erase_before(stored(t)); }, *erase_before_)
-                > 0;
-        if (erase_after_)
-            changed |=
-                std::visit([&](auto t) { return columns.erase_after(stored(t)); }, *erase_after_)
-                > 0;
-        erase_before_.reset();
-        erase_after_.reset();
-
-        // 4. Append accumulated points.  The first absolute one into an empty
-        // axis without an origin picks it (same rule as the non-pending path).
-        for (const PendingAppend& a : appends_)
-        {
-            if (a.absolute)
-                columns.append_absolute(a.x, a.y, x_offset, y_offset);
-            else
-                columns.append(a.x, a.y);
-            changed = true;
+            {
+                changed |= columns.trim(std::get<Trim>(step).max_points) > 0;
+            }
         }
+        steps_.clear();
         appends_.clear();
-
-        // 5. Trim oldest points when over cap (FIFO for streaming plots).
-        if (trim_max_points_)
-            changed |= columns.trim(*trim_max_points_) > 0;
-        trim_max_points_.reset();
 
         has_pending_.store(false, std::memory_order_relaxed);
         return changed;
@@ -225,9 +196,112 @@ class PendingSeriesData
     using Samples   = std::variant<std::vector<float>, std::vector<double>>;
     using Threshold = std::variant<float, double>;
 
-    void queue_erase(std::optional<Threshold>& erase, Threshold threshold)
+    enum Axis
     {
-        mutate([&]() { erase = threshold; });
+        X,
+        Y
+    };
+    struct Replace
+    {
+        Axis                  axis;
+        Samples               samples;
+        std::optional<double> offset;   // of the axis from now on; none: it stays
+    };
+    struct Appends   // the next ones of appends_
+    {
+        size_t count;
+    };
+    struct Erase
+    {
+        bool      before;
+        Threshold threshold;
+    };
+    struct Trim
+    {
+        size_t max_points;
+    };
+    using Step = std::variant<Replace, Appends, Erase, Trim>;
+
+    // Float values widen losslessly, and the column stores them as floats again;
+    // `absolute` marks append_f64().
+    struct PendingAppend
+    {
+        double x;
+        double y;
+        bool   absolute;
+    };
+
+    // The queue_*() functions run under the lock.
+
+    void queue_append(PendingAppend point)
+    {
+        appends_.push_back(point);
+        if (!steps_.empty() && std::holds_alternative<Appends>(steps_.back()))
+            ++std::get<Appends>(steps_.back()).count;
+        else
+            steps_.push_back(Appends{1});
+    }
+
+    void queue_replace(Axis axis, Samples&& samples, std::optional<double> offset)
+    {
+        // The latest step, or the one before, may be a replacement of the same
+        // axis that nothing has used, and one of the other axis.
+        bool other = false;
+        for (size_t i = steps_.size(); i > 0; --i)
+        {
+            auto* replace = std::get_if<Replace>(&steps_[i - 1]);
+            if (!replace)
+                break;
+            if (replace->axis == axis)
+            {
+                offset = offset ? offset : replace->offset;
+                steps_.erase(steps_.begin() + static_cast<std::ptrdiff_t>(i - 1));
+            }
+            else
+            {
+                other = true;
+            }
+        }
+        if (other)   // both axes are new: only an offset outlives the older steps
+        {
+            Replace last = std::get<Replace>(std::move(steps_.back()));
+            for (size_t i = steps_.size() - 1; i > 0; --i)
+            {
+                if (const auto* old = std::get_if<Replace>(&steps_[i - 1]))
+                {
+                    auto& kept = old->axis == axis ? offset : last.offset;
+                    kept       = kept ? kept : old->offset;
+                }
+            }
+            steps_.clear();
+            appends_.clear();
+            steps_.push_back(std::move(last));
+        }
+        steps_.push_back(Replace{axis, std::move(samples), offset});
+    }
+
+    static void apply(const Replace& step, detail::SeriesColumns& columns, double& offset)
+    {
+        const bool x = step.axis == X;
+        if (std::holds_alternative<std::vector<float>>(step.samples))
+            x ? columns.drop_picked_x(offset) : columns.drop_picked_y(offset);
+        std::visit([&](const auto& v)
+                   { x ? columns.set_x(std::span(v)) : columns.set_y(std::span(v)); },
+                   step.samples);
+        offset = step.offset.value_or(offset);
+    }
+
+    static size_t apply(const Erase& step, detail::SeriesColumns& columns, double x_offset)
+    {
+        return std::visit(
+            [&](auto threshold)
+            {
+                if constexpr (std::is_same_v<decltype(threshold), double>)
+                    threshold -= x_offset;
+                return step.before ? columns.erase_before(threshold)
+                                   : columns.erase_after(threshold);
+            },
+            step.threshold);
     }
 
     // Queues an operation under the lock.  The wake callback runs after it is
@@ -251,25 +325,8 @@ class PendingSeriesData
     mutable SpinLock  lock_;
     std::atomic<bool> has_pending_{false};
 
-    // Full-replace buffers.
-    std::optional<Samples> pending_x_;
-    std::optional<Samples> pending_y_;
-    std::optional<double>  pending_x_offset_;
-    std::optional<double>  pending_y_offset_;
-
-    // Append accumulator.  Float values widen losslessly, and the column stores
-    // them as floats again; `absolute` marks append_f64().
-    struct PendingAppend
-    {
-        double x;
-        double y;
-        bool   absolute;
-    };
-    std::vector<PendingAppend> appends_;
-
-    std::optional<Threshold> erase_before_;
-    std::optional<Threshold> erase_after_;
-    std::optional<size_t>    trim_max_points_;
+    std::vector<Step>          steps_;
+    std::vector<PendingAppend> appends_;   // those of every Appends step, in order
 
     // Wake callback, or null.
     std::shared_ptr<const std::function<void()>> wake_fn_;

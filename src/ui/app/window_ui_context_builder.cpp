@@ -601,6 +601,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->data_interaction->set_theme_manager(options.theme_mgr);
     ui->data_interaction->set_axis_link_manager(&ui->axis_link_mgr);
     ui->data_interaction->set_undo_manager(&ui->undo_mgr);
+    ui->data_interaction->set_fit_key(
+        [keys = &ui->shortcut_mgr]()
+        {
+            const Shortcut fit = keys->shortcut_for_command("view.autofit");
+            return fit.valid() ? fit.display_string() : std::string();
+        });
     if (fig_mgr_ptr)
     {
         // Tip and annotation undo steps find their own figure by its ID,
@@ -627,6 +633,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_box_zoom_overlay(&ui->box_zoom_overlay);
 
     ui->input_handler.set_animation_controller(&ui->anim_controller);
+    ui->input_handler.set_smooth_wheel(true);
     ui->input_handler.set_gesture_recognizer(&ui->gesture);
     ui->input_handler.set_shortcut_manager(&ui->shortcut_mgr);
     ui->input_handler.set_undo_manager(&ui->undo_mgr);

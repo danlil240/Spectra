@@ -588,6 +588,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             for (const auto& ax_base : active_figure->all_axes())
                 if (ax_base && dynamic_cast<const Axes3D*>(ax_base.get()))
                     has_3d = true;
+            const ViewState before3d = input_handler.capture_figure_view_3d(*active_figure);
             if (has_3d)
                 edit(&ui_ctx.undo_mgr,
                      *active_figure,

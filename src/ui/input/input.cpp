@@ -627,6 +627,7 @@ void InputHandler::on_mouse_button(int button, int action, int mods, double x, d
 
     if (action == ACTION_PRESS)
     {
+        glide_ = {};   // a press takes the view as it is
         ui::log_ui_action("input",
                           std::to_string(button),
                           "ok",
@@ -971,7 +972,7 @@ void InputHandler::on_mouse_move(double x, double y)
     // Middle-mouse pan (works in all tool modes)
     if (middle_pan_dragging_ && !middle_pan_moved_)
         middle_pan_moved_ =
-            std::hypot(x - middle_pan_start_x_, y - middle_pan_start_y_) >= CLICK_THRESHOLD_PX;
+            std::hypot(x - middle_pan_start_x_, y - middle_pan_start_y_) >= click_distance();
     if (middle_pan_dragging_ && middle_pan_moved_ && active_axes_)
     {
         // Same as the left-drag pan: shift by a fraction of the axis-space
@@ -1390,7 +1391,9 @@ void InputHandler::update(float dt)
     // The first frame of an animation draws its start: dt then covers the
     // idle wait before the key or click that started it, and would skip most
     // of the motion.
-    const float step = animating_ ? dt : 0.0f;
+    float step = animating_ ? dt : 0.0f;
+    if (reduced_motion_)
+        step = dt = 1e3f;   // past the end of any
     // Axes linked to an animated one take each step it makes.
     struct Lead
     {
@@ -1410,18 +1413,23 @@ void InputHandler::update(float dt)
     {
         anim_ctrl_->update(step);
     }
+    advance_glide(dt);
     animating_ = has_active_animations();
     for (const Lead& lead : leads)
     {
-        const AxisLimits x = lead.axes->x_limits();
-        const AxisLimits y = lead.axes->y_limits();
-        const bool moved   = x.min != lead.x.min || x.max != lead.x.max || y.min != lead.y.min
+        const AxisLimits x     = lead.axes->x_limits();
+        const AxisLimits y     = lead.axes->y_limits();
+        const bool       moved = x.min != lead.x.min || x.max != lead.x.max || y.min != lead.y.min
                            || y.max != lead.y.max;
         if (moved && axis_link_mgr_)
             axis_link_mgr_->propagate_limits(lead.axes, x, y);
     }
     if (!animating_)
         leading_axes_.clear();
+    // The right Y axis of a running fit has its own way to go.
+    for (const AxesView& f : running_fits_)
+        if (Axes* ax = f.axes; ax && ax->twin())
+            ax->mark_twin_y_synced();
     settle_fits();
     // An animated view change (inertia, box zoom, auto-fit) has settled:
     // its history entry gets the final limits.
@@ -1433,6 +1441,8 @@ void InputHandler::update(float dt)
 
 bool InputHandler::has_active_animations() const
 {
+    if (glide_.running())
+        return true;
     if (transition_engine_ && transition_engine_->has_active_animations())
         return true;
     return (anim_ctrl_ != nullptr) && anim_ctrl_->has_active_animations();

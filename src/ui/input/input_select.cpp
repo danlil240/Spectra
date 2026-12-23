@@ -31,12 +31,11 @@ void InputHandler::handle_mouse_button_select(int action, double x, double y)
     }
     else if (action == ACTION_RELEASE && select_rect_active_)
     {
-        auto            dx_px              = static_cast<float>(x - select_start_x_);
-        auto            dy_px              = static_cast<float>(y - select_start_y_);
-        float           move_dist          = std::sqrt(dx_px * dx_px + dy_px * dy_px);
-        constexpr float CLICK_THRESHOLD_PX = 5.0f;
+        auto  dx_px     = static_cast<float>(x - select_start_x_);
+        auto  dy_px     = static_cast<float>(y - select_start_y_);
+        float move_dist = std::sqrt(dx_px * dx_px + dy_px * dy_px);
 
-        if (move_dist < CLICK_THRESHOLD_PX)
+        if (move_dist < click_distance())
         {
             // Click (not drag): single series select/deselect
             if (data_interaction_)
@@ -72,12 +71,11 @@ void InputHandler::handle_mouse_button_roi(int action, double x, double y)
     {
         if (data_interaction_)
         {
-            auto            dx_px              = static_cast<float>(x - select_start_x_);
-            auto            dy_px              = static_cast<float>(y - select_start_y_);
-            float           move_dist          = std::sqrt(dx_px * dx_px + dy_px * dy_px);
-            constexpr float CLICK_THRESHOLD_PX = 5.0f;
+            auto  dx_px     = static_cast<float>(x - select_start_x_);
+            auto  dy_px     = static_cast<float>(y - select_start_y_);
+            float move_dist = std::sqrt(dx_px * dx_px + dy_px * dy_px);
 
-            if (move_dist < CLICK_THRESHOLD_PX)
+            if (move_dist < click_distance())
             {
                 // ROI click: dismiss
                 data_interaction_->dismiss_region_select();

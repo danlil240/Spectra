@@ -182,8 +182,9 @@ class AxisLinkManager
     // Get all groups an axes belongs to.
     std::vector<LinkGroupId> groups_for(const Axes* ax) const;
 
-    // Get all axes linked to the given one (across all groups, excluding itself).
-    std::vector<Axes*> linked_peers(const Axes* ax) const;
+    // Get all axes linked to the given one on any of @p dims (across all
+    // groups, excluding itself).
+    std::vector<Axes*> linked_peers(const Axes* ax, LinkAxis dims = LinkAxis::All) const;
 
     // Is this axes linked to anything?
     bool is_linked(const Axes* ax) const;

@@ -79,9 +79,9 @@ class TriangleSorter
 
         depths_.resize(count);
         items_.resize(count);
-        const auto& m    = view.model.m;
-        double      near = std::numeric_limits<double>::infinity();
-        double      far  = -near;
+        const auto& m        = view.model.m;
+        double      nearest  = std::numeric_limits<double>::infinity();
+        double      farthest = -nearest;
         for (size_t i = 0; i < count; ++i)
         {
             const Centre& c = centres_[first + i];
@@ -92,16 +92,16 @@ class TriangleSorter
                                   ? x * view.forward.x + y * view.forward.y + z * view.forward.z
                                   : x * x + y * y + z * z;
             depths_[i]      = d;
-            near            = d < near ? d : near;
-            far             = d > far && d < std::numeric_limits<double>::infinity() ? d : far;
+            nearest         = d < nearest ? d : nearest;
+            farthest = d > farthest && d < std::numeric_limits<double>::infinity() ? d : farthest;
         }
 
         // Ranks of 22 bits: depths of the same rank cannot be told apart.
-        const double scale = far > near ? (RANKS - 1) / (far - near) : 0.0;
+        const double scale = farthest > nearest ? (RANKS - 1) / (farthest - nearest) : 0.0;
         for (size_t i = 0; i < count; ++i)
         {
             // A triangle with a NaN corner is not drawn, but needs a place.
-            const double behind = (far - depths_[i]) * scale;
+            const double behind = (farthest - depths_[i]) * scale;
             items_[i]           = {behind > 0.0 ? static_cast<uint32_t>(behind) : 0u,
                          static_cast<uint32_t>(first + i)};
         }

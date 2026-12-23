@@ -7,6 +7,7 @@
 #include <spectra/series_shapes3d.hpp>
 
 #include "backend.hpp"
+#include "data/line_decimation.hpp"
 #include "data/line_density.hpp"
 #include "data/sample_view.hpp"
 #include "draw/axes3d_view.hpp"
@@ -675,8 +676,10 @@ class Renderer
         // Line2D drawn from derived geometry (step corners and/or M4
         // decimation): the ssbo holds line_vertex_count line vertices, then
         // (steps with markers) the data points for the markers at marker_base.
-        bool      line_transformed  = false;
-        bool      line_decimated    = false;
+        bool line_transformed = false;
+        bool line_decimated   = false;
+        // Lowest and highest values, for decimating again when the view moves.
+        data::M4Blocks line_blocks;
         // The line vertices are the data points from line_window_first on.
         bool      line_window       = false;
         uint32_t  line_window_first = 0;

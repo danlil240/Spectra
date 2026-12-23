@@ -100,6 +100,36 @@ struct M4Extrema
 };
 M4Extrema m4_extrema(const SampleView& y, size_t begin, size_t end);
 
+// m4_extrema() for the same data again and again, as when a long line is panned:
+// remembers the answer for blocks of samples, each when it is first asked for.
+// 24 bytes per 256 samples.
+class M4Blocks
+{
+   public:
+    static constexpr size_t BLOCK = 256;
+
+    // y[0] of the next extrema() is sample `first` of the stream `edition`
+    // (StreamPosition).  A sample of an edition never changes.
+    void follow(uint64_t edition, uint64_t first);
+
+    M4Extrema extrema(const SampleView& y, size_t begin, size_t end);
+
+   private:
+    struct Block
+    {
+        double   lowest  = 0.0;
+        double   highest = 0.0;
+        uint16_t lo      = 0;   // from the start of the block
+        uint16_t hi      = 0;
+        bool     known   = false;
+        bool     finite  = false;
+    };
+    std::vector<Block> blocks_;
+    uint64_t           edition_     = 0;
+    uint64_t           first_       = 0;
+    uint64_t           first_block_ = 0;   // of the stream, in blocks_[0]
+};
+
 // M4 decimation of points [begin, end) of a line whose x is sorted.
 // `column_of(i)` returns point i's pixel column as a double (any value; NaN
 // or +/-inf for a non-finite x); `y` holds the y values.  For every column the first, lowest,
@@ -181,13 +211,16 @@ void m4_decimate(std::span<const float> y,
 // the points of one column are then one contiguous run, found with a few
 // `column_of` calls instead of one per point, and the run's extrema come from
 // m4_extrema().  The renderer uses this one.
+//
+// With `blocks`, which must follow y, the extrema come from there.
 template <typename ColumnOf>
 void m4_decimate_sorted(const SampleView&      y,
                         size_t                 begin,
                         size_t                 end,
                         size_t                 columns,
                         ColumnOf&&             column_of,
-                        std::vector<uint32_t>& out)
+                        std::vector<uint32_t>& out,
+                        M4Blocks*              blocks = nullptr)
 {
     end = std::min(end, y.size());
     if (begin >= end)
@@ -253,7 +286,7 @@ void m4_decimate_sorted(const SampleView&      y,
             continue;
         }
 
-        const M4Extrema e = m4_extrema(y, i, run_end);
+        const M4Extrema e = blocks ? blocks->extrema(y, i, run_end) : m4_extrema(y, i, run_end);
         if (e.finite)
         {
             keep(static_cast<uint32_t>(i), e.lo, e.hi, static_cast<uint32_t>(run_end - 1));

@@ -386,6 +386,10 @@ The callback may also take `(t, dt)` or `(t, dt, ax)`, return an `(x, y)` pair, 
 series itself with `set_data` / `append`. `sp.stop_live()` stops all live plots. If the
 callback raises, the error is printed once and that live plot stops.
 
+A stream that runs for hours needs a limit: `line.set_max_points(100_000)` keeps the newest
+100,000 points of what `append` adds. The values of an image, heatmap or contour plot change in
+place with `image.set_data(z)`.
+
 A matplotlib-style update loop works as well (`spectra.pyplot`):
 
 ```python

@@ -1678,7 +1678,11 @@ void SpectraAppShell::sync_file_menu()
     if (!imgui_ || !menus_populated_)
         return;
     sync_plugin_export_menu(menu_bar_, imgui_);
-    sync_recent_layouts_menu(menu_bar_, imgui_);
+    if (const uint64_t now = imgui_->recent().revision(); now != recent_menu_revision_)
+    {
+        sync_recent_layouts_menu(menu_bar_, imgui_);
+        recent_menu_revision_ = now;
+    }
 }
 
 void SpectraAppShell::sync_recent_layouts_menu(MenuBar& bar, spectra::ImGuiIntegration* imgui)
@@ -1690,10 +1694,7 @@ void SpectraAppShell::sync_recent_layouts_menu(MenuBar& bar, spectra::ImGuiInteg
 
     // The start page's list: recent data files, then .spectra workspaces and
     // layouts (opened, saved or restored).
-    static const std::vector<std::string>         none;
-    const std::vector<spectra::WelcomeRecentItem> recent =
-        spectra::build_welcome_recent(store ? store->data().recent_files : none,
-                                      session ? session->recent().entries() : none);
+    const std::vector<spectra::WelcomeRecentItem> recent = imgui->recent().items();
 
     std::vector<MenuAction> items;
     if (recent.empty())
@@ -1740,13 +1741,9 @@ void SpectraAppShell::sync_recent_layouts_menu(MenuBar& bar, spectra::ImGuiInteg
 void SpectraAppShell::sync_recent_file_commands(spectra::CommandRegistry&  registry,
                                                 spectra::ImGuiIntegration* imgui)
 {
-    spectra::LayoutSession*               session = imgui ? imgui->layout_session() : nullptr;
-    spectra::ui::settings::SettingsStore* store   = imgui ? imgui->settings_store() : nullptr;
-    static const std::vector<std::string> none;
+    spectra::LayoutSession* session = imgui ? imgui->layout_session() : nullptr;
     const std::vector<spectra::WelcomeRecentItem> recent =
-        imgui ? spectra::build_welcome_recent(store ? store->data().recent_files : none,
-                                              session ? session->recent().entries() : none)
-              : std::vector<spectra::WelcomeRecentItem>{};
+        imgui ? imgui->recent().items() : std::vector<spectra::WelcomeRecentItem>{};
 
     size_t i = 0;
     for (; i < recent.size(); ++i)

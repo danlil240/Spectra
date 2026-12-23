@@ -276,7 +276,11 @@ void ImGuiIntegration::draw_fallback_menus()
 {
     ui::shell::MenuBar& bar = fallback_menu_bar();
     ui::shell::SpectraAppShell::sync_plugin_export_menu(bar, this);
-    ui::shell::SpectraAppShell::sync_recent_layouts_menu(bar, this);
+    if (const uint64_t now = recent().revision(); now != fallback_recent_revision_)
+    {
+        ui::shell::SpectraAppShell::sync_recent_layouts_menu(bar, this);
+        fallback_recent_revision_ = now;
+    }
     bar.draw_inline([this](const char* label, const MenuItemsFn& items)
                     { draw_menubar_menu(label, items); });
 }
@@ -1326,6 +1330,7 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
 
 void ImGuiIntegration::set_settings_store(ui::settings::SettingsStore* store)
 {
+    recent_.recheck();
     settings_store_ = store;
     if (!settings_store_)
         return;

@@ -145,10 +145,11 @@ std::string spectra_file_kind_label(const std::string& path, const std::string& 
 std::vector<WelcomeRecentItem> build_welcome_recent(std::span<const std::string> files,
                                                     std::span<const std::string> layouts,
                                                     size_t                       max_files,
-                                                    size_t                       max_layouts)
+                                                    size_t                       max_layouts,
+                                                    const SpectraFileKindFn&     kind_of)
 {
     std::vector<WelcomeRecentItem> out;
-    auto add = [&out](const std::string& path, bool layout, size_t& budget)
+    auto add = [&out, &kind_of](const std::string& path, bool layout, size_t& budget)
     {
         if (budget == 0 || path.empty())
             return;
@@ -165,7 +166,7 @@ std::vector<WelcomeRecentItem> build_welcome_recent(std::span<const std::string>
         // A .spectra file is a workspace (document with data) or a layout
         // (no data): say which, whichever list it came from.
         if (p.extension() == ".spectra")
-            item.kind = spectra_file_kind_label(path, item.kind);
+            item.kind = kind_of(path, item.kind);
         item.layout = layout;
         out.push_back(std::move(item));
         --budget;
@@ -177,6 +178,39 @@ std::vector<WelcomeRecentItem> build_welcome_recent(std::span<const std::string>
     for (const std::string& l : layouts)
         add(l, true, layout_budget);
     return out;
+}
+
+void WelcomeRecent::update(const std::vector<std::string>& files,
+                           const std::vector<std::string>& layouts)
+{
+    if (!stale_ && files == files_ && layouts == layouts_)
+        return;
+    stale_   = false;
+    files_   = files;
+    layouts_ = layouts;
+
+    std::map<std::string, Kind> kinds;
+    items_ = build_welcome_recent(
+        files_,
+        layouts_,
+        8,
+        5,
+        [&](const std::string& path, const std::string& fallback)
+        {
+            std::error_code ec;
+            const auto      time = std::filesystem::last_write_time(path, ec);
+            if (ec)
+                return fallback;   // missing or not reachable
+            const auto stamp = static_cast<int64_t>(time.time_since_epoch().count());
+            auto       known = kinds_.find(path);
+            Kind       kind  = known != kinds_.end() && known->second.time == stamp
+                                   ? known->second
+                                   : Kind{stamp, kind_of_(path, fallback)};
+            kinds[path]      = kind;
+            return kind.label;
+        });
+    kinds_ = std::move(kinds);   // files that left the lists are forgotten
+    ++revision_;
 }
 
 }   // namespace spectra

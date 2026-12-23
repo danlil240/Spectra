@@ -140,7 +140,10 @@ extern "C"
         auto ud = desc->user_data;
         if (cb)
         {
-            cmd.callback = [cb, ud]() { cb(ud); };
+            // A plugin that throws or crashes must not take the app along.
+            auto diag    = std::make_shared<PluginDiagnostics>();
+            cmd.callback = [cb, ud, diag, id = cmd.id]()
+            { plugin_guard_invoke(id.c_str(), [&]() { cb(ud); }, diag.get()); };
         }
 
         reg->register_command(std::move(cmd));
@@ -1006,15 +1009,27 @@ SpectraPluginContext PluginManager::make_context(uint32_t minor_version) const
     return ctx;
 }
 
-bool PluginManager::load_plugin(const std::string& path)
+bool PluginManager::load_plugin(const std::string& path, std::string* error)
 {
     std::lock_guard lock(mutex_);
+
+    const auto fail = [&](const std::string& why)
+    {
+        SPECTRA_LOG_WARN("plugin", "Could not load plugin '{}': {}", path, why);
+        if (error)
+            *error = why;
+        return false;
+    };
 
     // Check if already loaded
     for (const auto& p : plugins_)
     {
         if (p.path == path && p.loaded)
+        {
+            if (error)
+                *error = "it is already loaded";
             return false;
+        }
     }
 
     // Manifest pre-check before opening the shared library
@@ -1028,15 +1043,9 @@ bool PluginManager::load_plugin(const std::string& path)
             if (!manifest.is_api_compatible(SPECTRA_PLUGIN_API_VERSION_MAJOR,
                                             SPECTRA_PLUGIN_API_VERSION_MINOR))
             {
-                SPECTRA_LOG_WARN(
-                    "plugin",
-                    "Plugin manifest '{}' requests API v{} but host provides v{}.{} — skipping "
-                    "load",
-                    manifest.name,
-                    manifest.api_version,
-                    SPECTRA_PLUGIN_API_VERSION_MAJOR,
-                    SPECTRA_PLUGIN_API_VERSION_MINOR);
-                return false;
+                return fail("it needs plugin API " + manifest.api_version + ", this Spectra has "
+                            + std::to_string(SPECTRA_PLUGIN_API_VERSION_MAJOR) + "."
+                            + std::to_string(SPECTRA_PLUGIN_API_VERSION_MINOR));
             }
             SPECTRA_LOG_INFO("plugin",
                              "Loading plugin '{}' v{} by {} (API v{})",
@@ -1054,7 +1063,7 @@ bool PluginManager::load_plugin(const std::string& path)
 #ifdef _WIN32
     handle = LoadLibraryA(path.c_str());
     if (!handle)
-        return false;
+        return fail(std::system_category().message(static_cast<int>(GetLastError())));
     init_fn = reinterpret_cast<SpectraPluginInitFn>(
         GetProcAddress(static_cast<HMODULE>(handle), "spectra_plugin_init"));
     shutdown_fn = reinterpret_cast<SpectraPluginShutdownFn>(
@@ -1062,7 +1071,10 @@ bool PluginManager::load_plugin(const std::string& path)
 #else
     handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!handle)
-        return false;
+    {
+        const char* why = dlerror();
+        return fail(why ? why : "the system could not open it");
+    }
     init_fn = reinterpret_cast<SpectraPluginInitFn>(dlsym(handle, "spectra_plugin_init"));
     shutdown_fn =
         reinterpret_cast<SpectraPluginShutdownFn>(dlsym(handle, "spectra_plugin_shutdown"));
@@ -1075,7 +1087,7 @@ bool PluginManager::load_plugin(const std::string& path)
 #else
         dlclose(handle);
 #endif
-        return false;
+        return fail("it is not a Spectra plugin (no spectra_plugin_init)");
     }
 
     // Token every registration made with this plugin's callbacks carries
@@ -1116,7 +1128,9 @@ bool PluginManager::load_plugin(const std::string& path)
 #else
         dlclose(handle);
 #endif
-        return false;
+        return fail(guard_res == PluginCallResult::Success
+                        ? "its start-up failed with code " + std::to_string(result)
+                        : "its start-up crashed: " + init_diag.last_fault_reason);
     }
 
     // Version compatibility check
@@ -1130,7 +1144,8 @@ bool PluginManager::load_plugin(const std::string& path)
 #else
         dlclose(handle);
 #endif
-        return false;
+        return fail("it was built for plugin API " + std::to_string(info.api_version_major)
+                    + ", this Spectra has " + std::to_string(SPECTRA_PLUGIN_API_VERSION_MAJOR));
     }
 
     // Minor version negotiation
@@ -1208,7 +1223,7 @@ void PluginManager::close_plugin(PluginEntry& p)
     release_registrations(p.registered_commands, p.owner);
 
     if (p.shutdown_fn)
-        p.shutdown_fn();
+        plugin_guard_invoke("spectra_plugin_shutdown", [&]() { p.shutdown_fn(); });
 
     // Anything the plugin registered from its shutdown function.
     release_registrations(p.registered_commands, p.owner);

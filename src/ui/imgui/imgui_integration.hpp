@@ -580,13 +580,13 @@ class ImGuiIntegration
     // The panel is owned externally (WindowUIContext); ImGuiIntegration only
     // calls draw() on it during the UI pass.  May be nullptr when no
     // transport is wired (e.g. in-process mode for now).
-    void                     set_topics_panel(ui::topics::TopicsPanel* p) { topics_panel_ = p; }
-    void                     set_layout_session(LayoutSession* s)
+    void set_topics_panel(ui::topics::TopicsPanel* p) { topics_panel_ = p; }
+    void set_layout_session(LayoutSession* s)
     {
         layout_session_ = s;
         recent_.recheck();
     }
-    LayoutSession*           layout_session() const { return layout_session_; }
+    LayoutSession* layout_session() const { return layout_session_; }
     // The recent files of the start page and File > Open Recent, up to date.
     const WelcomeRecent&     recent();
     ui::topics::TopicsPanel* topics_panel() const { return topics_panel_; }
@@ -1232,6 +1232,7 @@ class ImGuiIntegration
     std::string              about_tagline_;
     std::vector<std::string> plugin_scan_dirs_;
     char                     plugin_scan_dir_buf_[512] = {};
+    bool                     plugin_scan_dir_chosen_   = false;   // by the folder dialog
     std::string              plugin_panel_status_;
 
     // Topics panel — not owned.

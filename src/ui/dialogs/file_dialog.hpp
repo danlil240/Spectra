@@ -23,6 +23,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -35,6 +36,7 @@ struct FileDialogRequest
     {
         Open,
         Save,
+        Folder,
     };
     Kind                     kind = Kind::Save;
     std::string              title;
@@ -50,6 +52,10 @@ std::string file_dialog_default_path(const FileDialogRequest& req);
 /// Command lines of the native helpers (argv[0] is the program name).
 std::vector<std::string> file_dialog_zenity_args(const FileDialogRequest& req);
 std::vector<std::string> file_dialog_kdialog_args(const FileDialogRequest& req);
+
+/// `path` ending with `ext` (".png"), which is added unless it is there
+/// already in any case.  "run_v1.2" has no extension: ".2" is part of the name.
+std::string with_extension(const std::string& path, std::string_view ext);
 
 /// "~" and "~/x" to the home folder; everything else unchanged.
 std::string expand_user_path(const std::string& path);
@@ -87,7 +93,7 @@ class FileDialogService
     FileDialogService& operator=(const FileDialogService&) = delete;
 
     /// Ask for a path; `on_accept` runs on the UI thread with the chosen
-    /// path (from poll() / draw(), or right away on Windows / macOS).
+    /// path, from poll() / draw().
     /// Nothing runs when the user cancels.  A request made while another is
     /// active is refused (reported through the error sink).
     void request(FileDialogRequest req, Callback on_accept);
@@ -133,6 +139,13 @@ class FileDialogService
     void                            complete_prompt();
     const std::vector<std::string>& prompt_candidates() const { return candidates_; }
 
+    /// A dialog that returns when it closes ("" when cancelled): it runs on a
+    /// thread of its own, so the windows keep drawing meanwhile.  This is how
+    /// Windows and macOS ask; elsewhere there is none and the helper programs
+    /// are used.
+    using BlockingDialog = std::function<std::string(const FileDialogRequest&)>;
+    void set_blocking_dialog(BlockingDialog fn) { blocking_dialog_ = std::move(fn); }
+
     /// Backends tried in order ("zenity", "kdialog"); empty = in-app prompt
     /// only.  Defaults to the SPECTRA_FILE_DIALOG environment variable
     /// ("zenity", "kdialog", "inapp") or zenity, kdialog.
@@ -143,7 +156,8 @@ class FileDialogService
     void draw();
 #endif
 
-    struct Child;   // native helper process (implementation detail)
+    struct Child;    // native helper process (implementation detail)
+    struct Worker;   // a blocking dialog on its thread (implementation detail)
 
    private:
     enum class State
@@ -168,6 +182,10 @@ class FileDialogService
     std::vector<std::string>                         backends_;
     size_t                                           backend_index_ = 0;
     std::unique_ptr<Child>                           child_;
+    BlockingDialog                                   blocking_dialog_;
+    // Shared with the thread, which may outlive a cancelled request: nobody
+    // can close the system's dialog from here.
+    std::shared_ptr<Worker> worker_;
 
     std::string              prompt_text_;
     std::string              prompt_message_;
@@ -197,6 +215,11 @@ void ask_open_path_async(const std::string&                      title,
                          const std::string&                      description,
                          const std::string&                      start_dir,
                          std::function<void(const std::string&)> on_path);
+
+/// Non-blocking folder dialog starting in `start_dir`.
+void ask_folder_async(const std::string&                      title,
+                      const std::string&                      start_dir,
+                      std::function<void(const std::string&)> on_path);
 
 /// Blocking Open dialog (legacy call sites): nullopt when cancelled or when
 /// native dialogs are off.

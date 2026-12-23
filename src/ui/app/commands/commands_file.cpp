@@ -852,9 +852,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                             layout_session.last_dir,
                             [&, save_layout_to](const std::string& chosen)
                             {
-                                std::string path = chosen;
-                                if (!std::filesystem::path(path).has_extension())
-                                    path += ".spectra";
+                                const std::string path = with_extension(chosen, ".spectra");
                                 layout_session.last_dir =
                                     std::filesystem::path(path).parent_path().string();
                                 save_layout_to(path);
@@ -1374,10 +1372,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                  {
                      if (!active_figure)
                          return;
-                     std::string path = chosen;
-                     if (!std::filesystem::path(path).has_extension())
-                         path += ".spectra";
-                     bool ok = false;
+                     const std::string path = with_extension(chosen, ".spectra");
+                     bool              ok   = false;
                      if (data_interaction)
                      {
                          auto snap = data_interaction->capture_overlay_snapshot(*active_figure);
@@ -1396,41 +1392,41 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                  });
          }});
 
-    cmds.push_back(
-        {"file.load_figure",
-         "Replace Active Figure from File...",
-         "",
-         "File",
-         static_cast<uint16_t>(ui::Icon::FolderOpen),
-         [&, data_folder, file_name_of, open_figure_file]()
-         {
-             if (!active_figure)
-                 return;
-             ask_open_path_async(
-                 "Open Figure",
-                 {"*.spectra"},
-                 "Spectra Figure",
-                 layout_session.last_dir.empty() ? data_folder() : layout_session.last_dir,
-                 [&, file_name_of, open_figure_file](const std::string& path)
-                 {
-                     if (WorkspaceDocument::sniff_file(path) != SpectraFileKind::Figure)
-                     {
-                         toasts.error("Could not open " + file_name_of(path),
-                                      "Not a single-figure .spectra file");
-                         return;
-                     }
-                     // The file opens as a new figure and the old one closes,
-                     // so a wrong choice can be taken back (Reopen).
-                     const FigureId old = fig_mgr.active_index();
-                     if (!open_figure_file(path))
-                     {
-                         toasts.error("Could not open " + file_name_of(path),
-                                      "The figure file is damaged");
-                         return;
-                     }
-                     close_figure_reopenable(fig_mgr, toasts, old, "Replaced");
-                 });
-         }});
+    cmds.push_back({"file.load_figure",
+                    "Replace Active Figure from File...",
+                    "",
+                    "File",
+                    static_cast<uint16_t>(ui::Icon::FolderOpen),
+                    [&, data_folder, file_name_of, open_figure_file]()
+                    {
+                        if (!active_figure)
+                            return;
+                        ask_open_path_async(
+                            "Open Figure",
+                            {"*.spectra"},
+                            "Spectra Figure",
+                            layout_session.last_dir.empty() ? data_folder()
+                                                            : layout_session.last_dir,
+                            [&, file_name_of, open_figure_file](const std::string& path)
+                            {
+                                if (WorkspaceDocument::sniff_file(path) != SpectraFileKind::Figure)
+                                {
+                                    toasts.error("Could not open " + file_name_of(path),
+                                                 "Not a single-figure .spectra file");
+                                    return;
+                                }
+                                // The file opens as a new figure and the old one closes,
+                                // so a wrong choice can be taken back (Reopen).
+                                const FigureId old = fig_mgr.active_index();
+                                if (!open_figure_file(path))
+                                {
+                                    toasts.error("Could not open " + file_name_of(path),
+                                                 "The figure file is damaged");
+                                    return;
+                                }
+                                close_figure_reopenable(fig_mgr, toasts, old, "Replaced");
+                            });
+                    }});
 #else
     (void)ctx;
 #endif

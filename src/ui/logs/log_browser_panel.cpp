@@ -24,6 +24,7 @@
     #include <imgui.h>
     #include <imgui_internal.h>
 
+    #include "ui/shell/floating_panel.hpp"
     #include "ui/theme/theme_imgui.hpp"
 #endif
 
@@ -469,8 +470,7 @@ void LogBrowserPanel::draw(Figure* figure)
     {
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         const float          h  = std::min(720.0f, vp->WorkSize.y * 0.8f);
-        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 80.0f, vp->WorkPos.y + 60.0f),
-                                ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowPos(ui::shell::floating_panel_pos(0), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowSize(ImVec2(520.0f, h), ImGuiCond_FirstUseEver);
     }
     if (!ImGui::Begin("Log Browser", &visible_))

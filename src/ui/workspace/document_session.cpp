@@ -14,6 +14,7 @@
 
 #include "core/config_paths.hpp"
 #include "spectra/logger.hpp"
+#include "ui/dialogs/file_dialog.hpp"
 #include "ui/overlay/toast_queue.hpp"
 #include "workspace_document.hpp"
 
@@ -227,24 +228,17 @@ bool DocumentSession::save_as(std::function<void(bool)> done)
             done(false);
         return false;
     }
-    auto with_extension = [](std::string path)
-    {
-        if (!fs::path(path).has_extension())
-            path += SPECTRA_EXT;
-        return path;
-    };
     if (ask_save_path_async_fn_)
     {
-        ask_save_path_async_fn_(
-            suggested_file_name(),
-            [this, with_extension, done = std::move(done)](const std::string& chosen)
-            {
-                if (chosen.empty())
-                    return;
-                const bool ok = save_to(with_extension(chosen));
-                if (done)
-                    done(ok);
-            });
+        ask_save_path_async_fn_(suggested_file_name(),
+                                [this, done = std::move(done)](const std::string& chosen)
+                                {
+                                    if (chosen.empty())
+                                        return;
+                                    const bool ok = save_to(with_extension(chosen, SPECTRA_EXT));
+                                    if (done)
+                                        done(ok);
+                                });
         return false;
     }
     if (!ask_save_path_fn_)
@@ -252,7 +246,7 @@ bool DocumentSession::save_as(std::function<void(bool)> done)
     auto chosen = ask_save_path_fn_(suggested_file_name());
     if (!chosen || chosen->empty())
         return false;
-    const bool ok = save_to(with_extension(*chosen));
+    const bool ok = save_to(with_extension(*chosen, SPECTRA_EXT));
     if (done)
         done(ok);
     return ok;

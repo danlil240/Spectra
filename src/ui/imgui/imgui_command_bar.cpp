@@ -6,8 +6,6 @@
     #include <cstring>
     #include <format>
 
-    #include "../../../third_party/tinyfiledialogs.h"
-    #include "../dialog_env_guard.hpp"
     #include "../native_dialog_policy.hpp"
     #include "../logs/log_browser_panel.hpp"
     #include "../topics/topics_panel.hpp"
@@ -17,6 +15,8 @@
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
+    #include "ui/shell/floating_panel.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #include "io/export_registry.hpp"
     #include "ui/theme/glass_draw.hpp"
@@ -1469,6 +1469,7 @@ void ImGuiIntegration::draw_plugins_panel()
     if (!show_plugins_panel_)
         return;
 
+    ImGui::SetNextWindowPos(ui::shell::floating_panel_pos(2), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(760.0f, 520.0f), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Plugins", &show_plugins_panel_))
     {
@@ -1488,46 +1489,33 @@ void ImGuiIntegration::draw_plugins_panel()
 
     if (ImGui::Button("Load Plugin...") && native_dialogs_enabled())
     {
-        DialogEnvGuard env_guard;
     #ifdef _WIN32
-        static const char* filters[1] = {"*.dll"};
-        const char*        path       = tinyfd_openFileDialog("Load Plugin",
-                                                 PluginManager::default_plugin_dir().c_str(),
-                                                 1,
-                                                 filters,
-                                                 "Plugins",
-                                                 0);
+        const char* pattern = "*.dll";
     #elif defined(__APPLE__)
-        static const char* filters[1] = {"*.dylib"};
-        const char*        path       = tinyfd_openFileDialog("Load Plugin",
-                                                 PluginManager::default_plugin_dir().c_str(),
-                                                 1,
-                                                 filters,
-                                                 "Plugins",
-                                                 0);
+        const char* pattern = "*.dylib";
     #else
-        static const char* filters[1] = {"*.so"};
-        const char*        path       = tinyfd_openFileDialog("Load Plugin",
-                                                 PluginManager::default_plugin_dir().c_str(),
-                                                 1,
-                                                 filters,
-                                                 "Plugins",
-                                                 0);
+        const char* pattern = "*.so";
     #endif
-        if (path && path[0] != '\0')
-        {
-            if (plugin_manager_->load_plugin(path))
-                plugin_panel_status_ = std::string("Loaded: ") + path;
-            else
-                plugin_panel_status_ = std::string("Failed to load: ") + path;
-        }
+        ask_open_path_async("Load Plugin",
+                            {pattern},
+                            "Plugins",
+                            PluginManager::default_plugin_dir(),
+                            [this](const std::string& path)
+                            {
+                                std::string why;
+                                plugin_panel_status_ =
+                                    plugin_manager_ && plugin_manager_->load_plugin(path, &why)
+                                        ? "Loaded: " + path
+                                        : "Failed to load: " + path + "\n" + why;
+                            });
     }
 
     ImGui::SameLine();
     if (ImGui::Button("Scan Plugin Dirs"))
     {
-        int loaded = 0;
-        int failed = 0;
+        int         loaded = 0;
+        int         failed = 0;
+        std::string reasons;
 
         std::vector<std::string> dirs;
         dirs.push_back(PluginManager::default_plugin_dir());
@@ -1542,31 +1530,40 @@ void ImGuiIntegration::draw_plugins_panel()
             auto discovered = plugin_manager_->discover(dir);
             for (const auto& path : discovered)
             {
-                if (plugin_manager_->load_plugin(path))
+                std::string why;
+                if (plugin_manager_->load_plugin(path, &why))
                     ++loaded;
                 else
+                {
                     ++failed;
+                    reasons += "\n" + path + ": " + why;
+                }
             }
         }
         plugin_panel_status_ = "Scan complete: loaded " + std::to_string(loaded)
-                               + ", failed/skipped " + std::to_string(failed);
+                               + ", failed/skipped " + std::to_string(failed) + reasons;
     }
 
     ImGui::SameLine();
     if (ImGui::Button("Rescan Default"))
     {
-        int  loaded     = 0;
-        int  failed     = 0;
-        auto discovered = plugin_manager_->discover(PluginManager::default_plugin_dir());
+        int         loaded = 0;
+        int         failed = 0;
+        std::string reasons;
+        auto        discovered = plugin_manager_->discover(PluginManager::default_plugin_dir());
         for (const auto& path : discovered)
         {
-            if (plugin_manager_->load_plugin(path))
+            std::string why;
+            if (plugin_manager_->load_plugin(path, &why))
                 ++loaded;
             else
+            {
                 ++failed;
+                reasons += "\n" + path + ": " + why;
+            }
         }
         plugin_panel_status_ = "Default scan: loaded " + std::to_string(loaded)
-                               + ", failed/skipped " + std::to_string(failed);
+                               + ", failed/skipped " + std::to_string(failed) + reasons;
     }
 
     // Where "Rescan Default" looks (S5-30): plugins are found only there and
@@ -1579,18 +1576,18 @@ void ImGuiIntegration::draw_plugins_panel()
     ImGui::InputText("##plugin_scan_dir", plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_));
     ImGui::PopItemWidth();
     ImGui::SameLine();
-    bool add_dir = false;
+    const bool add_dir = std::exchange(plugin_scan_dir_chosen_, false);
     if (ImGui::Button("Browse...") && native_dialogs_enabled())
-    {
-        DialogEnvGuard env_guard;
-        const char*    chosen = tinyfd_selectFolderDialog("Plugin folder to scan",
-                                                       PluginManager::default_plugin_dir().c_str());
-        if (chosen && chosen[0] != '\0')
-        {
-            std::snprintf(plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_), "%s", chosen);
-            add_dir = true;
-        }
-    }
+        ask_folder_async("Plugin folder to scan",
+                         PluginManager::default_plugin_dir(),
+                         [this](const std::string& path)
+                         {
+                             std::snprintf(plugin_scan_dir_buf_,
+                                           sizeof(plugin_scan_dir_buf_),
+                                           "%s",
+                                           path.c_str());
+                             plugin_scan_dir_chosen_ = true;
+                         });
     ImGui::SameLine();
     if (ImGui::Button("Add Dir") || add_dir)
     {

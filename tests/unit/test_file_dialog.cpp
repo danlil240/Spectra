@@ -7,9 +7,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "ui/native_dialog_policy.hpp"
@@ -230,6 +233,94 @@ TEST_F(FileDialogTest, ANameWithoutExtensionAsksBeforeReplacing)
     service.accept_native((dir_ / "plot").string());
     EXPECT_FALSE(service.active());
     EXPECT_EQ(chosen, (dir_ / "plot").string());
+    set_native_dialogs_enabled(was_enabled);
+}
+
+// "run_v1.2" was saved as such: without ".png" the Open dialog hides it.
+TEST_F(FileDialogTest, ADotInTheNameIsNotAnExtension)
+{
+    EXPECT_EQ(with_extension("run_v1.2", ".png"), "run_v1.2.png");
+    EXPECT_EQ(with_extension("run.PNG", ".png"), "run.PNG");
+    EXPECT_EQ(with_extension("a", ".png"), "a.png");
+
+    const auto v = validate_prompt_path(save_request(), "run_v1.2", false);
+    EXPECT_TRUE(v.ok) << v.message;
+    EXPECT_EQ(fs::path(v.path).filename().string(), "run_v1.2.png");
+
+    // The file that would be replaced is the one with the extension.
+    std::ofstream(dir_ / "run_v1.2.png") << "old";
+    const bool was_enabled = native_dialogs_enabled();
+    set_native_dialogs_enabled(false);
+    FileDialogService service;
+    std::string       chosen;
+    service.request(save_request(), [&](const std::string& p) { chosen = p; });
+    service.accept_native((dir_ / "run_v1.2").string());
+    EXPECT_EQ(chosen, "");
+    EXPECT_TRUE(service.prompt_open());
+    service.cancel();
+    set_native_dialogs_enabled(was_enabled);
+}
+
+TEST_F(FileDialogTest, AFolderCanBeChosen)
+{
+    FileDialogRequest req;
+    req.kind      = FileDialogRequest::Kind::Folder;
+    req.start_dir = dir_.string();
+    EXPECT_TRUE(has_arg(file_dialog_zenity_args(req), "--directory"));
+    EXPECT_TRUE(has_arg(file_dialog_kdialog_args(req), "--getexistingdirectory"));
+    const auto v = validate_prompt_path(req, "data", false);
+    EXPECT_TRUE(v.ok) << v.message;
+    EXPECT_EQ(fs::path(v.path), dir_ / "data");
+    EXPECT_FALSE(validate_prompt_path(req, "nope", false).ok);
+}
+
+// Windows and macOS: the dialog of the system returns only when it closes,
+// and every window stood still until then.
+TEST_F(FileDialogTest, ABlockingDialogDoesNotBlockTheCaller)
+{
+    const bool was_enabled = native_dialogs_enabled();
+    set_native_dialogs_enabled(true);
+    FileDialogService               service;
+    std::promise<std::string>       answer;
+    std::shared_future<std::string> answered = answer.get_future().share();
+    service.set_blocking_dialog([answered](const FileDialogRequest&) { return answered.get(); });
+    service.set_error_sink([](const std::string&, const std::string&) {});
+
+    std::string chosen;
+    service.request(save_request(), [&](const std::string& p) { chosen = p; });
+    EXPECT_TRUE(service.waiting_for_native());
+    service.poll();
+    EXPECT_TRUE(service.waiting_for_native());
+
+    // Its window closes: the dialog stays on the screen, and no second one opens.
+    service.cancel();
+    EXPECT_FALSE(service.active());
+    service.request(save_request(), [&](const std::string& p) { chosen = p; });
+    EXPECT_FALSE(service.active());
+
+    answer.set_value((dir_ / "late.png").string());
+    const auto until = [&](auto done)
+    {
+        for (int i = 0; i < 500 && !done(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return done();
+    };
+    // The late answer belongs to the cancelled request; asking works again.
+    EXPECT_TRUE(until(
+        [&]()
+        {
+            if (!service.active())
+                service.request(save_request(), [&](const std::string& p) { chosen = p; });
+            return service.active();
+        }));
+    EXPECT_EQ(chosen, "");
+    EXPECT_TRUE(until(
+        [&]()
+        {
+            service.poll();
+            return !service.active();
+        }));
+    EXPECT_EQ(chosen, (dir_ / "late.png").string());
     set_native_dialogs_enabled(was_enabled);
 }
 

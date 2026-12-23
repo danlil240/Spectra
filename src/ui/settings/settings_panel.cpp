@@ -11,14 +11,11 @@
 
     #include <imgui.h>
 
-    #include "../../../third_party/tinyfiledialogs.h"
-
     #include "core/config_paths.hpp"
     #include "settings_layout.hpp"
     #include "settings_search.hpp"
     #include "settings_store.hpp"
-    #include "ui/dialog_env_guard.hpp"
-    #include "ui/export_dialog.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/native_dialog_policy.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_config.hpp"
@@ -1162,68 +1159,58 @@ void SettingsPanel::draw_files_section()
     const bool dialogs = native_dialogs_enabled();
     ImGui::BeginDisabled(!dialogs);
     if (ImGui::Button("Import..."))
-    {
-        DialogEnvGuard env_guard;
-        char const*    filters[1] = {"*.json"};
-        const char*    home       = std::getenv("HOME");
-        if (!home || !*home)
-            home = std::getenv("USERPROFILE");
-        std::string start = (home && *home) ? std::string(home) + "/" : "/";
-        const char* path  = tinyfd_openFileDialog("Import Theme or Palette",
-                                                 start.c_str(),
-                                                 1,
-                                                 filters,
-                                                 "Spectra theme / palette (*.json)",
-                                                 0);
-        if (path)
-        {
-            const auto res      = theme_mgr_->import_user_file(path, cfg);
-            files_status_error_ = !res.ok;
-            files_status_       = res.ok ? std::string("Imported ")
-                                         + (res.is_palette ? "palette '" : "theme '") + res.id + "'"
-                                         : "Import failed: " + res.error;
-        }
-    }
+        ask_open_path_async("Import Theme or Palette",
+                            {"*.json"},
+                            "Spectra theme / palette (*.json)",
+                            "",
+                            [this, cfg](const std::string& path)
+                            {
+                                if (!theme_mgr_)
+                                    return;
+                                const auto res      = theme_mgr_->import_user_file(path, cfg);
+                                files_status_error_ = !res.ok;
+                                files_status_ =
+                                    res.ok ? std::string("Imported ")
+                                                 + (res.is_palette ? "palette '" : "theme '")
+                                                 + res.id + "'"
+                                           : "Import failed: " + res.error;
+                            });
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Copy a theme or palette .json into your user folder and add it");
     ImGui::SameLine();
-    if (ImGui::Button("Export Theme..."))
+    // Writes @p id with @p write to the file the user names.
+    const auto export_file =
+        [this](const char* title, const char* description, const std::string& id, auto write)
     {
-        DialogEnvGuard    env_guard;
-        const std::string id      = theme_mgr_->current_theme_name();
-        const std::string name    = id + ".json";
-        char const*       pats[1] = {"*.json"};
-        if (auto path = ask_export_path("Export Theme",
-                                        name.c_str(),
-                                        1,
-                                        pats,
-                                        "Spectra theme (*.json)",
-                                        last_export_dir_))
-        {
-            const bool ok       = theme_mgr_->export_theme_file(id, *path);
-            files_status_error_ = !ok;
-            files_status_       = ok ? "Exported theme to " + *path : "Could not write " + *path;
-        }
-    }
+        ask_save_path_async(
+            title,
+            id + ".json",
+            {"*.json"},
+            description,
+            last_export_dir_,
+            [this, id, write](const std::string& path)
+            {
+                if (!theme_mgr_)
+                    return;
+                last_export_dir_    = std::filesystem::path(path).parent_path().string();
+                const bool ok       = write(*theme_mgr_, id, path);
+                files_status_error_ = !ok;
+                files_status_       = ok ? "Exported to " + path : "Could not write " + path;
+            });
+    };
+    if (ImGui::Button("Export Theme..."))
+        export_file("Export Theme",
+                    "Spectra theme (*.json)",
+                    theme_mgr_->current_theme_name(),
+                    [](ui::ThemeManager& tm, const std::string& id, const std::string& path)
+                    { return tm.export_theme_file(id, path); });
     ImGui::SameLine();
     if (ImGui::Button("Export Palette..."))
-    {
-        DialogEnvGuard    env_guard;
-        const std::string id      = theme_mgr_->current_data_palette_name();
-        const std::string name    = id + ".json";
-        char const*       pats[1] = {"*.json"};
-        if (auto path = ask_export_path("Export Palette",
-                                        name.c_str(),
-                                        1,
-                                        pats,
-                                        "Spectra palette (*.json)",
-                                        last_export_dir_))
-        {
-            const bool ok       = theme_mgr_->export_data_palette_file(id, *path);
-            files_status_error_ = !ok;
-            files_status_       = ok ? "Exported palette to " + *path : "Could not write " + *path;
-        }
-    }
+        export_file("Export Palette",
+                    "Spectra palette (*.json)",
+                    theme_mgr_->current_data_palette_name(),
+                    [](ui::ThemeManager& tm, const std::string& id, const std::string& path)
+                    { return tm.export_data_palette_file(id, path); });
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Reload"))

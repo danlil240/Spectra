@@ -2788,7 +2788,8 @@ endif()
 if(TARGET spectra_px4_plugin)
     add_spectra_test(unit test_px4_plugin)
     target_link_libraries(unit_test_px4_plugin PRIVATE ${CMAKE_DL_LIBS})
-    target_include_directories(unit_test_px4_plugin SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    target_include_directories(unit_test_px4_plugin SYSTEM PRIVATE
+        ${imgui_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/third_party)   # third_party: nlohmann/json.hpp
     target_compile_definitions(unit_test_px4_plugin PRIVATE
         SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         SPECTRA_TEST_PX4_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins")

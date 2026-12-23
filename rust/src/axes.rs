@@ -38,6 +38,8 @@ struct BarRec {
 struct Fit {
     /// Automatic limits on for x, y, z (turned off by an explicit `set_*lim`).
     auto: [bool; 3],
+    /// The window fits this axis itself ([`Axes::follow_data`]).
+    follows: [bool; 3],
     /// Accumulated data bounds per axis.
     bounds: [Option<(f64, f64)>; 3],
     /// Smallest positive value per axis (for log scales).
@@ -54,6 +56,7 @@ impl Default for Fit {
     fn default() -> Self {
         Fit {
             auto: [true; 3],
+            follows: [false; 3],
             bounds: [None; 3],
             pos: [None; 2],
             sticky: [None; 2],
@@ -184,8 +187,8 @@ macro_rules! axes_prop {
 }
 
 /// The x (`axis` 0), y (1) or, on a 3D axes, z (2) limits of an axes.
-fn limits(is_3d: bool, axis: usize, lim: (f64, f64)) -> AnyAxesProp {
-    let lim = Some(lim);
+fn limits(is_3d: bool, axis: usize, lim: impl Into<Option<(f64, f64)>>) -> AnyAxesProp {
+    let lim = lim.into();
     match (is_3d, axis) {
         (false, 0) => AxesProp::XLimits(lim).into(),
         (false, _) => AxesProp::YLimits(lim).into(),
@@ -197,7 +200,11 @@ fn limits(is_3d: bool, axis: usize, lim: (f64, f64)) -> AnyAxesProp {
 
 /// [`limits`] as a change.  For the automatic ones, which [`Axes::set`] would
 /// take for limits of the caller's.
-fn limits_change(is_3d: bool, axis: usize, lim: (f64, f64)) -> NodeChange {
+fn limits_change(
+    is_3d: bool,
+    axis: usize,
+    lim: impl Into<Option<(f64, f64)>>,
+) -> NodeChange {
     change_fields(PropertyNode::AXES, [limits(is_3d, axis, lim).field()])
 }
 
@@ -2221,7 +2228,7 @@ impl Axes {
                 fit.bounds[axis] = Some((lo, hi));
                 let pad = if hi != lo { (hi - lo) * 0.05 } else { 0.5 };
                 let lim = (lo - pad, hi + pad);
-                if fit.auto[axis] && fit.sent[axis] != Some(lim) {
+                if fit.auto[axis] && !fit.follows[axis] && fit.sent[axis] != Some(lim) {
                     fit.sent[axis] = Some(lim);
                     let change = limits_change(true, axis, lim);
                     changes.push((figure_id, index, change));
@@ -2229,6 +2236,29 @@ impl Axes {
             }
             changes
         };
+        self.send_limits(&changes)
+    }
+
+    /// Leave the automatic limits to the window, which fits them to the data
+    /// it has: for data of which old points go.
+    pub(crate) fn follow_data(&self) -> Result<()> {
+        let mut changes = Vec::new();
+        for axis in 0..if self.is_3d() { 3 } else { 2 } {
+            let targets = match axis {
+                2 => vec![self.state.clone()],
+                _ => self.state.group(axis),
+            };
+            for t in &targets {
+                let mut fit = lock(&t.fit);
+                if fit.auto[axis] && !std::mem::replace(&mut fit.follows[axis], true) {
+                    let change = limits_change(t.is_3d, axis, None);
+                    changes.push((t.figure_id, t.index, change));
+                }
+            }
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
         self.send_limits(&changes)
     }
 
@@ -2270,7 +2300,7 @@ impl Axes {
             let rng = stick(rng, lo, hi, sticky, scale);
             for t in &targets {
                 let mut f = lock(&t.fit);
-                if f.auto[axis] && f.sent[axis] != Some(rng) {
+                if f.auto[axis] && !f.follows[axis] && f.sent[axis] != Some(rng) {
                     f.sent[axis] = Some(rng);
                     let change = limits_change(t.is_3d, axis, rng);
                     changes.push((t.figure_id, t.index, change));

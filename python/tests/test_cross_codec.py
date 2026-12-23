@@ -376,3 +376,13 @@ if __name__ == "__main__":
         # Run as pytest
         import pytest
         sys.exit(pytest.main([__file__, "-v"]))
+
+
+def test_append_data_has_a_rolling_window():
+    from spectra import _codec as codec
+
+    payload = codec.encode_req_append_data(1, 2, [1.0, 2.0], max_points=500)
+    assert codec.decode_req_append_data(payload) == {
+        "figure_id": 1, "series_index": 2, "data": [1.0, 2.0], "max_points": 500}
+    # What older clients send.
+    assert codec.decode_req_append_data(codec.encode_req_append_data(1, 2, [1.0]))["max_points"] == 0

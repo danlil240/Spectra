@@ -5444,6 +5444,7 @@ impl<'a> ReqAppendDataPayload<'a> {
   pub const VT_SERIES_INDEX: flatbuffers::VOffsetT = 6;
   pub const VT_DATA: flatbuffers::VOffsetT = 8;
   pub const VT_DATA64: flatbuffers::VOffsetT = 10;
+  pub const VT_MAX_POINTS: flatbuffers::VOffsetT = 12;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -5456,6 +5457,7 @@ impl<'a> ReqAppendDataPayload<'a> {
   ) -> flatbuffers::WIPOffset<ReqAppendDataPayload<'bldr>> {
     let mut builder = ReqAppendDataPayloadBuilder::new(_fbb);
     builder.add_figure_id(args.figure_id);
+    builder.add_max_points(args.max_points);
     if let Some(x) = args.data64 { builder.add_data64(x); }
     if let Some(x) = args.data { builder.add_data(x); }
     builder.add_series_index(args.series_index);
@@ -5491,6 +5493,13 @@ impl<'a> ReqAppendDataPayload<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ReqAppendDataPayload::VT_DATA64, None)}
   }
+  #[inline]
+  pub fn max_points(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(ReqAppendDataPayload::VT_MAX_POINTS, Some(0)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for ReqAppendDataPayload<'_> {
@@ -5504,6 +5513,7 @@ impl flatbuffers::Verifiable for ReqAppendDataPayload<'_> {
      .visit_field::<u32>("series_index", Self::VT_SERIES_INDEX, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("data", Self::VT_DATA, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("data64", Self::VT_DATA64, false)?
+     .visit_field::<u32>("max_points", Self::VT_MAX_POINTS, false)?
      .finish();
     Ok(())
   }
@@ -5513,6 +5523,7 @@ pub struct ReqAppendDataPayloadArgs<'a> {
     pub series_index: u32,
     pub data: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
     pub data64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
+    pub max_points: u32,
 }
 impl<'a> Default for ReqAppendDataPayloadArgs<'a> {
   #[inline]
@@ -5522,6 +5533,7 @@ impl<'a> Default for ReqAppendDataPayloadArgs<'a> {
       series_index: 0,
       data: None,
       data64: None,
+      max_points: 0,
     }
   }
 }
@@ -5548,6 +5560,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqAppendDataPayloadBuilder<'a,
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqAppendDataPayload::VT_DATA64, data64);
   }
   #[inline]
+  pub fn add_max_points(&mut self, max_points: u32) {
+    self.fbb_.push_slot::<u32>(ReqAppendDataPayload::VT_MAX_POINTS, max_points, 0);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqAppendDataPayloadBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     ReqAppendDataPayloadBuilder {
@@ -5569,6 +5585,7 @@ impl core::fmt::Debug for ReqAppendDataPayload<'_> {
       ds.field("series_index", &self.series_index());
       ds.field("data", &self.data());
       ds.field("data64", &self.data64());
+      ds.field("max_points", &self.max_points());
       ds.finish()
   }
 }

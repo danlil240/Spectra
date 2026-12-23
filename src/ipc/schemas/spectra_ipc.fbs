@@ -352,6 +352,7 @@ table ReqAppendDataPayload {
     series_index: uint32 = 0;
     data: [float];
     data64: [double];   // instead of data, when a float cannot hold a value exactly
+    max_points: uint32 = 0;   // then keep the newest this many points; 0 = all
 }
 
 table ReqReconnectPayload {

@@ -681,6 +681,8 @@ struct ReqAppendDataPayload
     // Interleaved x,y pairs to append.  On the wire as floats when these hold
     // every value exactly, else as doubles.
     std::vector<double> data;
+    // Then keep the newest this many points of the series (0 = all).
+    uint32_t max_points = 0;
 };
 
 // The node of a figure a REQ_SET_PROPERTIES names (spectra_ipc.fbs).

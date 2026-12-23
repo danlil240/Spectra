@@ -175,6 +175,8 @@ pub(crate) struct SeriesState {
     /// `set_data` whose point count matches (cleared with empty values).
     pub colors: Mutex<Option<Vec<f32>>>,
     pub has_data: AtomicBool,
+    /// `set_max_points()`; 0: no limit.
+    pub max_points: AtomicU32,
     pub removed: AtomicBool,
     pub topic: Mutex<Option<String>>,
 }
@@ -188,6 +190,7 @@ impl SeriesState {
             origin: Mutex::new((0.0, 0.0)),
             colors: Mutex::new(None),
             has_data: AtomicBool::new(false),
+            max_points: AtomicU32::new(0),
             removed: AtomicBool::new(false),
             topic: Mutex::new(None),
         }
@@ -420,11 +423,37 @@ impl Series {
         }
         let origin = *lock(&self.state.origin);
         let flat = data::interleave(&[(&x, origin.0), (&y, origin.1)]);
+        if self.append_flat(&flat)? {
+            self.axes.follow_data()?;
+        } else {
+            self.axes.fit_points(&x, &y)?;
+        }
+        Ok(self)
+    }
+
+    /// Append interleaved points; true when old ones may have gone.
+    fn append_flat(&self, flat: &[f64]) -> Result<bool> {
+        let max_points = self.state.max_points.load(Ordering::SeqCst);
         self.axes.session().request(
             p::REQ_APPEND_DATA,
-            &codec::encode_append_data(self.axes.figure_id(), self.index(), &flat),
+            &codec::encode_append_data(self.axes.figure_id(), self.index(), flat, max_points),
         )?;
-        self.axes.fit_points(&x, &y)?;
+        Ok(max_points > 0)
+    }
+
+    /// Keep only the newest `max_points` points while [`Series::append`] and
+    /// [`Series::append_xyz`] stream into the series, so that a stream that
+    /// runs for hours needs no more and more memory. `None` keeps all.
+    ///
+    /// Automatic axis limits then follow the points that are kept.
+    pub fn set_max_points(&self, max_points: impl Into<Option<u32>>) -> Result<&Self> {
+        let max_points = max_points.into();
+        if max_points == Some(0) {
+            return Err(Error::invalid("max_points must be at least 1, or None"));
+        }
+        self.state
+            .max_points
+            .store(max_points.unwrap_or(0), Ordering::SeqCst);
         Ok(self)
     }
 
@@ -481,12 +510,13 @@ impl Series {
             return Err(Error::invalid("x, y and z must have the same length"));
         }
         let flat = data::interleave(&[(&x, 0.0), (&y, 0.0), (&z, 0.0)]);
-        self.axes.session().request(
-            p::REQ_APPEND_DATA,
-            &codec::encode_append_data(self.axes.figure_id(), self.index(), &flat),
-        )?;
+        let rolling = self.append_flat(&flat)?;
         self.state.has_data.store(true, Ordering::SeqCst);
-        self.axes.fit_points3(&x, &y, &z)?;
+        if rolling {
+            self.axes.follow_data()?;
+        } else {
+            self.axes.fit_points3(&x, &y, &z)?;
+        }
         Ok(self)
     }
 

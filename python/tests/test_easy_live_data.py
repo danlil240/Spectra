@@ -216,3 +216,29 @@ def test_a_restored_session_has_its_subplots(easy, tmp_path):
     assert [(a.get("cell"), a.get("twin_of"), a["axes"][0]) for a in new] == [
         (a.get("cell"), a.get("twin_of"), a["axes"][0]) for a in old]
     assert len(new) == 3 and new[0]["cell"] == 1 and new[1]["twin_of"] == 0
+
+
+def _samples_x(easy, series):
+    return _doc(easy._session, series.figure_id)["data"][series.index]["samples"][1]["x"]
+
+
+def test_a_stream_keeps_its_newest_points(easy):
+    line = sp.plot([0.0, 1.0], [0.0, 1.0])
+    line.set_max_points(100)
+    for i in range(30):
+        line.append([10.0 * i + k for k in range(10)], [float(i)] * 10)
+    x = _samples_x(easy, line)
+    assert len(x) == 100 and x[0] == 200.0 and x[-1] == 299.0
+    line.set_max_points(None)
+    line.append([300.0], [0.0])
+    assert len(_samples_x(easy, line)) == 101
+    for bad in (0, -1):
+        with pytest.raises(ValueError, match="max_points"):
+            line.set_max_points(bad)
+
+    track = sp.plot3([0.0], [0.0], [0.0])
+    track.set_max_points(3)
+    track.append_xyz([1, 2, 3], [4, 5, 6], [7, 8, 9])
+    assert list(_samples_x(easy, track)) == [1, 2, 3]
+    with pytest.raises(TypeError, match="append_xyz"):
+        line.append_xyz([1], [2], [3])

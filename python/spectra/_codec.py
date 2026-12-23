@@ -226,9 +226,11 @@ def encode_req_create_axes(figure_id: int, rows: int, cols: int, index: int, is_
 def encode_req_add_series(figure_id: int, axes_index: int, series_type: str, label: str = "") -> bytes:
     return fb_codec.encode_fb_req_add_series(figure_id=figure_id, axes_index=axes_index, series_type=series_type, label=label)
 
-def encode_req_append_data(figure_id: int, series_index: int, data) -> bytes:
-    """@p data: interleaved x, y (, z) values, a list or a 1-D NumPy array."""
-    return fb_codec.encode_fb_req_append_data(figure_id=figure_id, series_index=series_index, data=data)
+def encode_req_append_data(figure_id: int, series_index: int, data, max_points: int = 0) -> bytes:
+    """@p data: interleaved x, y (, z) values, a list or a 1-D NumPy array.
+    The series then keeps its newest @p max_points points (0: all)."""
+    return fb_codec.encode_fb_req_append_data(figure_id=figure_id, series_index=series_index, data=data,
+                                              max_points=max_points)
 
 def encode_req_show(figure_id: int, window_id: int = 0) -> bytes:
     return fb_codec.encode_fb_req_show(figure_id=figure_id, window_id=window_id)

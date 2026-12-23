@@ -694,3 +694,32 @@ fn grid_series_render_and_check_their_shapes() {
         .imshow_rgba(&[0.0; 4], 2, 1, 2, &ImageOptions::default())
         .is_err());
 }
+
+#[test]
+fn a_stream_keeps_its_newest_points() {
+    let Some((s, _g)) = session() else { return };
+    let picture = |rolling: bool| {
+        let fig = s.figure("rolling").unwrap();
+        let ax = fig.subplot(1, 1, 1).unwrap();
+        let line = ax.line(&[0.0f64; 0], &[0.0f64; 0]).unwrap();
+        if rolling {
+            line.set_max_points(20).unwrap();
+        }
+        for i in if rolling { 0..100 } else { 80..100 } {
+            line.append(&[i as f64], &[(i % 7) as f64]).unwrap();
+        }
+        // The same limits for both: only the points are compared.
+        ax.set_xlim(0.0, 100.0).unwrap().set_ylim(0.0, 7.0).unwrap();
+        fig.to_png(400, 300).unwrap()
+    };
+    assert_eq!(picture(true), picture(false));
+
+    let ax = s.figure("track").unwrap().subplot3d(1, 1, 1).unwrap();
+    let track = ax.line3d(&[0.0], &[0.0], &[0.0]).unwrap();
+    track.set_max_points(2).unwrap();
+    track
+        .append_xyz(&[1.0, 2.0], &[1.0, 2.0], &[1.0, 2.0])
+        .unwrap();
+    track.set_max_points(None).unwrap();
+    assert!(track.set_max_points(0).is_err());
+}

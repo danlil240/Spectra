@@ -212,3 +212,18 @@ TEST_F(CrossCodecCppRead, DecodeReqDestroyFigure)
     ASSERT_TRUE(req.has_value());
     EXPECT_EQ(req->figure_id, 99u);
 }
+
+TEST(CrossCodecRoundTrip, AppendDataMaxPoints)
+{
+    ReqAppendDataPayload p;
+    p.figure_id  = 7;
+    p.data       = {1.0, 2.0};
+    p.max_points = 500;
+    auto r       = decode_req_append_data(encode_req_append_data(p));
+    ASSERT_TRUE(r);
+    EXPECT_EQ(r->max_points, 500u);
+    p.max_points = 0;
+    r            = decode_req_append_data(encode_req_append_data(p));
+    ASSERT_TRUE(r);
+    EXPECT_EQ(r->max_points, 0u);
+}

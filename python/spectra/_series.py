@@ -379,6 +379,7 @@ class Series:
         "_ydata",
         "_easy_auto_x",
         "_fitted_axes",
+        "_max_points",
     )
 
     def __init__(
@@ -413,6 +414,7 @@ class Series:
         self._easy_auto_x = 0.0
         # The axes whose limits plot() fitted to this series' first data.
         self._fitted_axes = None
+        self._max_points = 0
 
     @property
     def index(self) -> int:
@@ -562,7 +564,7 @@ class Series:
                             "create the series again with the full data")
         if self._type.endswith("3d"):
             raise TypeError(f"append(x, y) has no z for a {self._type!r} series; "
-                            "give all points to set_data_xyz(x, y, z)")
+                            "use append_xyz(x, y, z)")
         self._xdata = self._ydata = None  # the cached set_data() values are stale now
         xa, ya = _as_float64(x), _as_float64(y)
         if xa is not None and ya is not None:
@@ -586,12 +588,33 @@ class Series:
         if data is None:
             data = _interleave_xy(x, y)
         self._data_changes()
+        self._append(data)
+
+    def _append(self, data) -> None:
         payload = codec.encode_req_append_data(
             figure_id=self._figure_id,
             series_index=self._index,
             data=data,
+            max_points=self._max_points,
         )
         self._session._request(P.REQ_APPEND_DATA, payload)
+
+    def append_xyz(self, x, y, z) -> None:
+        """Append x/y/z points to a 3D line or scatter series (streaming)."""
+        if self._type not in ("line3d", "scatter3d"):
+            raise TypeError(f"append_xyz() is for 3D line and scatter series, not {self._type!r}")
+        x, y, z = (_to_float_list(v) for v in (x, y, z))
+        _validate_1d_lengths(("x", x), ("y", y), ("z", z))
+        self._append([v for point in zip(x, y, z) for v in point])
+
+    def set_max_points(self, max_points: Optional[int]) -> None:
+        """Keep only the newest ``max_points`` points while :meth:`append` and
+        :meth:`append_xyz` stream into the series, so that a stream that runs
+        for hours needs no more and more memory.  ``None`` keeps all."""
+        n = 0 if max_points is None else int(max_points)
+        if max_points is not None and not 0 < n < 2 ** 32:
+            raise ValueError(f"max_points must be at least 1, or None, got {max_points!r}")
+        self._max_points = n
 
     def set_data_xyz(
         self,

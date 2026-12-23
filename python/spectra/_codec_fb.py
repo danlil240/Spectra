@@ -195,7 +195,7 @@ def encode_fb_req_add_series(
     return _finalize(builder)
 
 
-def encode_fb_req_append_data(figure_id: int, series_index: int, data) -> bytes:
+def encode_fb_req_append_data(figure_id: int, series_index: int, data, max_points: int = 0) -> bytes:
     """Values go as float32, or as float64 when that would round one."""
     as_floats = fits_float32(data)
     builder = flatbuffers.Builder(256 + len(data) * (4 if as_floats else 8))
@@ -210,6 +210,7 @@ def encode_fb_req_append_data(figure_id: int, series_index: int, data) -> bytes:
         FBReqAppendData.AddData64(builder, data_off)
     elif len(data) > 0:
         FBReqAppendData.AddData(builder, data_off)
+    FBReqAppendData.AddMaxPoints(builder, max_points)
     root = builder.EndObject()
     builder.Finish(root)
     return _finalize(builder)
@@ -622,6 +623,7 @@ def decode_fb_req_append_data(data: bytes) -> dict:
         "series_index": fb.SeriesIndex(),
         "data": [fb.Data64(i) for i in range(fb.Data64Length())]
         or [fb.Data(i) for i in range(fb.DataLength())],
+        "max_points": fb.MaxPoints(),
     }
 
 

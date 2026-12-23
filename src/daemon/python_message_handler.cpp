@@ -477,7 +477,10 @@ HandleResult handle_req_append_data(DaemonContext& ctx, ClientSlot& slot, const 
     }
 
     begin_change(ctx, req->figure_id, part_id(msg.header.type, {req->series_index}));
-    auto op = ctx.store.append_series_data(req->figure_id, req->series_index, req->data);
+    auto op = ctx.store.append_series_data(req->figure_id,
+                                           req->series_index,
+                                           req->data,
+                                           req->max_points);
 
     ipc::StateDiffPayload diff;
     diff.base_revision = ctx.store.revision() - 1;

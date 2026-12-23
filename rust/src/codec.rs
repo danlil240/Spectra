@@ -179,8 +179,14 @@ pub(crate) fn encode_add_series(
 }
 
 /// `REQ_APPEND_DATA`: interleaved x, y (, z) values. They go as `f32`, or as
-/// `f64` when that would round one.
-pub(crate) fn encode_append_data(figure_id: u64, series_index: u32, data: &[f64]) -> Vec<u8> {
+/// `f64` when that would round one. The series then keeps its newest
+/// `max_points` points (0: all).
+pub(crate) fn encode_append_data(
+    figure_id: u64,
+    series_index: u32,
+    data: &[f64],
+    max_points: u32,
+) -> Vec<u8> {
     let mut fbb = FlatBufferBuilder::with_capacity(64 + data.len() * 8);
     let (data, data64) = crate::samples::axis(&mut fbb, data);
     let root = fb::ReqAppendDataPayload::create(
@@ -190,6 +196,7 @@ pub(crate) fn encode_append_data(figure_id: u64, series_index: u32, data: &[f64]
             series_index,
             data,
             data64,
+            max_points,
         },
     );
     finish(fbb, root)

@@ -442,6 +442,9 @@ class Series:
         (e.g. epoch timestamps) are sent as offsets from an origin stored in the
         buffer.
         """
+        if self._type.endswith("3d"):
+            raise TypeError(f"set_data(x, y) has no z for a {self._type!r} series; "
+                            "use set_data_xyz(x, y, z)")
         self._xdata, self._ydata = x, y
         xa, ya = _as_samples(x), _as_samples(y)
         if xa is not None and ya is not None:
@@ -547,6 +550,9 @@ class Series:
         if self._type in STATS_SERIES_TYPES:
             raise TypeError(f"append() is not supported for {self._type!r} series; "
                             "create the series again with the full data")
+        if self._type.endswith("3d"):
+            raise TypeError(f"append(x, y) has no z for a {self._type!r} series; "
+                            "give all points to set_data_xyz(x, y, z)")
         self._xdata = self._ydata = None  # the cached set_data() values are stale now
         xa, ya = _as_float64(x), _as_float64(y)
         if xa is not None and ya is not None:

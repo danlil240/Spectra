@@ -443,6 +443,18 @@ HandleResult handle_req_append_data(DaemonContext& ctx, ClientSlot& slot, const 
         return HandleResult::Continue;
     }
 
+    const bool is_3d = ctx.store.series_type(req->figure_id, req->series_index).ends_with("3d");
+    if (req->data.size() % (is_3d ? 3 : 2) != 0)
+    {
+        send_resp_err(*slot.conn,
+                      ctx.graph.session_id(),
+                      msg.header.request_id,
+                      400,
+                      is_3d ? "append_data needs x, y, z for each point of a 3D series"
+                            : "append_data needs x, y for each point");
+        return HandleResult::Continue;
+    }
+
     auto op = ctx.store.append_series_data(req->figure_id, req->series_index, req->data);
 
     ipc::StateDiffPayload diff;

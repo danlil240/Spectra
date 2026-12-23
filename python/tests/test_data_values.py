@@ -1,4 +1,4 @@
-"""What the values a user passes become: gaps and dates.
+"""What the values a user passes become: gaps, dates and points of the wrong size.
 
 plot(), set_data(), append() and the grids take the same values the same way.
 """
@@ -14,7 +14,7 @@ np = pytest.importorskip("numpy")
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from spectra import _axes, _easy, _series  # noqa: E402
+from spectra import _axes, _codec as codec, _easy, _protocol as P, _series  # noqa: E402
 from tests.test_ipc_roundtrip import _doc, backend_session, session  # noqa: E402,F401
 
 DAY = 86400.0
@@ -91,3 +91,18 @@ def test_durations_are_seconds():
     ):
         assert list(_series._as_float64(data)) == [1.5, 2.5]
         assert _easy._to_list(data) == [1.5, 2.5]
+
+
+@pytest.mark.parametrize("kind", ["line3d", "scatter3d"])
+def test_two_coordinates_for_a_3d_series_are_refused(session, kind):  # noqa: F811
+    fig = session.figure("f")
+    corners = [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]
+    series = fig.subplot3d(1, 1, 1)._add_series_3d(kind, *corners)
+    for call in (series.append, series.set_data):
+        with pytest.raises(TypeError, match="set_data_xyz"):
+            call([5.0, 6.0, 7.0], [5.0, 6.0, 7.0])
+    # Another client's request that does not fit is an error, not a success.
+    with pytest.raises(Exception, match="x, y, z"):
+        session._request(P.REQ_APPEND_DATA, codec.encode_req_append_data(
+            figure_id=fig.id, series_index=series.index, data=[1.0, 2.0, 3.0, 4.0]))
+    assert _doc(session, fig.id)["data"][0]["samples"][1]["z"] == [0.0, 1.0]

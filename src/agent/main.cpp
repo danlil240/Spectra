@@ -18,6 +18,7 @@
 #include "../anim/frame_scheduler.hpp"
 #include "../ipc/codec.hpp"
 #include "../ipc/figure_document.hpp"
+#include "agent/socket_watcher.hpp"
 #include "agent/window_ops.hpp"
 #include "agent/window_replica.hpp"
 #include "agent/window_undo.hpp"
@@ -1266,6 +1267,13 @@ int main(int argc, char* argv[])
     }
 #endif
 
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    // Ends the rest of an idle loop as soon as the backend sends something.
+    std::optional<spectra::agent::SocketWatcher> backend_watcher;
+    if (window_mgr)
+        backend_watcher.emplace(conn->fd(), window_mgr->waker());
+#endif
+
     while (!session.should_exit() && g_running.load(std::memory_order_relaxed))
     {
         // An undo or redo of the last frame that changes a figure's structure
@@ -1502,6 +1510,11 @@ int main(int argc, char* argv[])
                     break;
             }
         }
+
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (backend_watcher)
+            backend_watcher->arm();
+#endif
 
 #ifdef SPECTRA_USE_IMGUI
         // ── Drain pending Topics-panel IPC requests ──────────────────────
@@ -1914,6 +1927,10 @@ int main(int argc, char* argv[])
     // ═══════════════════════════════════════════════════════════════════════
 
     SPECTRA_LOG_INFO("window", "Shutting down");
+
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    backend_watcher.reset();
+#endif
 
     // Notify backend
     send_ipc(*conn, spectra::ipc::MessageType::EVT_WINDOW, session_id, ipc_window_id);

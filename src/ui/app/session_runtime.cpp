@@ -217,7 +217,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 
     // Commit pending thread-safe series data from background threads.
     SPECTRA_PROFILE_BEGIN(profiler_, "series_commit");
-    commit_thread_safe_series();
+    commit_thread_safe_series(window_mgr);
     SPECTRA_PROFILE_END(profiler_, "series_commit");
 
     // Evaluate the Animator (spectra/animator.hpp)
@@ -1122,7 +1122,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     return frame_state;
 }
 
-void SessionRuntime::commit_thread_safe_series()
+void SessionRuntime::commit_thread_safe_series([[maybe_unused]] WindowManager* window_mgr)
 {
     bool any_committed = false;
 
@@ -1138,7 +1138,14 @@ void SessionRuntime::commit_thread_safe_series()
                 bool axes_committed = false;
                 for (auto& series_ptr : ab->series())
                 {
-                    if (series_ptr->is_thread_safe() && series_ptr->commit_pending())
+                    if (!series_ptr->is_thread_safe())
+                        continue;
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+                    // Data appended while the window rests shows at once.
+                    if (window_mgr && !series_ptr->has_wake_fn())
+                        series_ptr->set_wake_fn(window_mgr->waker());
+#endif
+                    if (series_ptr->commit_pending())
                     {
                         any_committed  = true;
                         axes_committed = true;

@@ -375,4 +375,22 @@ TEST_F(WindowQuit, UiContextIsThatOfAnOpenWindow)
     EXPECT_EQ(app_->ui_context(), nullptr);
 }
 
+// Points appended by a thread show at once: the series wakes a resting window,
+// and a thread that goes on after the window closed does no harm.
+TEST_F(WindowQuit, ThreadSafeSeriesWakesTheWindow)
+{
+    WindowManager*   wm = app_->window_manager();
+    WindowUIContext& ui = *wm->windows().front()->ui_ctx;
+    Series&          s  = *ui.fig_mgr->active_figure()->axes()[0]->series()[0];
+    EXPECT_FALSE(s.has_wake_fn());
+    s.set_thread_safe(true);
+    app_->step();
+    EXPECT_TRUE(s.has_wake_fn());
+
+    const auto wake = wm->waker();
+    wake();
+    wm->shutdown();
+    wake();
+}
+
 #endif   // SPECTRA_USE_GLFW && SPECTRA_USE_IMGUI

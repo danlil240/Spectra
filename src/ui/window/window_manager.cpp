@@ -51,6 +51,18 @@ void WindowManager::wake_from_any_thread()
 #endif
 }
 
+std::function<void()> WindowManager::waker() const
+{
+    return [gate = wake_gate_]()
+    {
+        // Held while posting: shutdown() waits, so the windowing library is
+        // still there.
+        std::lock_guard lock(gate->mutex);
+        if (gate->open)
+            wake_from_any_thread();
+    };
+}
+
 void WindowManager::wait_events_timeout(double timeout_seconds)
 {
 #ifdef SPECTRA_USE_GLFW

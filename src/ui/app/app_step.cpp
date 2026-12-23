@@ -1412,6 +1412,10 @@ void App::init_runtime()
     if (!config_.headless)
     {
         rt.topic_server = std::make_unique<InprocTopicServer>();
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (rt.window_mgr)
+            rt.topic_server->set_wake_fn(rt.window_mgr->waker());
+#endif
         rt.topic_server->start(&registry_);
         bool wired_via_window_mgr = false;
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)

@@ -121,7 +121,7 @@ class SessionRuntime
 
    private:
     // Commit pending thread-safe series data at frame boundary.
-    void commit_thread_safe_series();
+    void commit_thread_safe_series(WindowManager* window_mgr);
 
     Backend&        backend_;
     Renderer&       renderer_;

@@ -343,6 +343,7 @@ file(GLOB SPECTRA_DAEMON_SOURCES
     src/daemon/topic_message_handler.cpp
     src/daemon/figure_export.cpp
     src/daemon/local_client.cpp
+    src/agent/socket_watcher.cpp
     src/agent/window_ops.cpp
     src/agent/window_replica.cpp
     src/agent/window_undo.cpp

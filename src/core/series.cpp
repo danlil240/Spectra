@@ -110,6 +110,11 @@ void Series::set_wake_fn(std::function<void()> fn)
         pending_->set_wake_fn(std::move(fn));
 }
 
+bool Series::has_wake_fn() const
+{
+    return pending_ && pending_->has_wake_fn();
+}
+
 void Series::set_auto_color_index(int index)
 {
     if (index < 0)

@@ -492,6 +492,11 @@ void WindowManager::process_pending_closes()
 
 void WindowManager::shutdown()
 {
+    {
+        std::lock_guard lock(wake_gate_->mutex);
+        wake_gate_->open = false;
+    }
+
     if (!backend_)
         return;
 

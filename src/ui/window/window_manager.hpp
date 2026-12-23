@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <spectra/fwd.hpp>
@@ -129,6 +130,9 @@ class WindowManager
     // Interrupts wait_events_timeout() from any thread.
     static void wake_from_any_thread();
     void        wait_events_timeout(double timeout_seconds);
+    // wake_from_any_thread() for threads that may outlive this manager (a
+    // user's thread appending to a series): does nothing after shutdown().
+    std::function<void()> waker() const;
 
     // Returns all currently active (non-closed) window contexts.
     const std::vector<WindowContext*>& windows() const { return active_ptrs_; }
@@ -466,6 +470,14 @@ class WindowManager
     std::vector<std::unique_ptr<WindowContext>> windows_;
     std::vector<WindowContext*> active_ptrs_;   // cache of raw pointers for fast iteration
     uint32_t                    next_window_id_ = 1;
+
+    // Shared with the functions waker() returned; closed by shutdown().
+    struct WakeGate
+    {
+        std::mutex mutex;
+        bool       open = true;
+    };
+    std::shared_ptr<WakeGate> wake_gate_ = std::make_shared<WakeGate>();
 
     // IDs of windows pending destruction (deferred to avoid mutation during iteration)
     std::vector<uint32_t> pending_close_ids_;

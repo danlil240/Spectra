@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <spectra/fwd.hpp>
@@ -81,7 +82,16 @@ class WindowManager
 
     // Create a new OS window with its own swapchain and Vulkan resources.
     // Returns nullptr on failure.
-    WindowContext* create_window(uint32_t width, uint32_t height, const std::string& title);
+    // With @p show false it stays hidden until show_new_window().
+    WindowContext* create_window(uint32_t           width,
+                                 uint32_t           height,
+                                 const std::string& title,
+                                 bool               show = true);
+
+    // Puts a window created hidden on the screen; the session calls it when the
+    // first frame is about to be drawn, so nobody looks at an empty window
+    // while its swapchain, fonts and panels are made.  Does nothing later on.
+    void show_new_window(WindowContext& wctx);
 
     // Mark a window for destruction.  Actual cleanup happens in
     // process_pending_closes() to avoid mutating the window list during
@@ -93,6 +103,11 @@ class WindowManager
     // time.  Cancel on a prompt leaves every window open as it was.
     void request_quit();
 
+    // UI of the first open figure window, or nullptr when there is none.  Any
+    // window can close first (they are peers), so ask again after every
+    // process_pending_closes() instead of keeping the pointer.
+    WindowUIContext* first_ui_context() const;
+
     // Unsaved-changes guard for closing @p wctx: true = close now.  A window
     // whose document is modified shows Save / Don't Save / Cancel instead and
     // closes itself once the user picks Save or Don't Save.
@@ -100,6 +115,10 @@ class WindowManager
     // The same guard for one close / quit attempt; @p again runs once the
     // user picks Save or Don't Save.
     bool confirm_close(WindowContext& wctx, std::function<void()> again, uint64_t attempt);
+
+    // The last figure of @p wctx went to another window: hides the window now
+    // and destroys it with the next process_pending_closes(), without asking.
+    void retire_window(WindowContext& wctx);
 
     // Destroy a window immediately.  Waits for GPU idle on that window's
     // resources before cleanup.  Do NOT call while iterating windows().
@@ -120,6 +139,9 @@ class WindowManager
     // Interrupts wait_events_timeout() from any thread.
     static void wake_from_any_thread();
     void        wait_events_timeout(double timeout_seconds);
+    // wake_from_any_thread() for threads that may outlive this manager (a
+    // user's thread appending to a series): does nothing after shutdown().
+    std::function<void()> waker() const;
 
     // Returns all currently active (non-closed) window contexts.
     const std::vector<WindowContext*>& windows() const { return active_ptrs_; }
@@ -246,6 +268,10 @@ class WindowManager
     // Call once after the first window is fully initialized.
     // Safe to call multiple times (no-op if already warmed up).
     void warmup_preview_window(uint32_t width = 280, uint32_t height = 200);
+    // The same once the new windows are on the screen, so they do not wait for
+    // it.  warmup_preview_when_shown() is called every tick.
+    void request_preview_warmup() { preview_warmup_wanted_ = true; }
+    void warmup_preview_when_shown();
 
     // Request creation of a preview window (deferred to avoid mutating
     // windows_ while iterating).  Safe to call from TabDragController.
@@ -269,6 +295,14 @@ class WindowManager
     // Returns true if a preview window exists (or creation is pending).
     bool has_preview_window() const;
 
+    // True when nothing of @p wctx can be on screen: it is minimised, or its
+    // drawing area is empty (Windows does that to a minimised window).
+    bool        is_minimized(const WindowContext& wctx) const;
+    static bool nothing_visible(bool iconified, int width, int height)
+    {
+        return iconified || width <= 0 || height <= 0;
+    }
+
     // Get the current preview window (nullptr if none).
     WindowContext* preview_window() const;
 
@@ -283,6 +317,10 @@ class WindowManager
     // a new GLFW window on X11).
     void begin_mouse_release_tracking();
     void end_mouse_release_tracking();
+
+    // A new window was just shown during a tab drag.  On X11 the source window
+    // then gets a release the user did not make.
+    void ignore_false_release();
 
     // Get the global screen-space cursor position by querying GLFW. Pass a
     // window id to keep the reference frame stable while another window (such
@@ -458,6 +496,16 @@ class WindowManager
     std::vector<WindowContext*> active_ptrs_;   // cache of raw pointers for fast iteration
     uint32_t                    next_window_id_ = 1;
 
+    bool preview_warmup_wanted_ = false;
+
+    // Shared with the functions waker() returned; closed by shutdown().
+    struct WakeGate
+    {
+        std::mutex mutex;
+        bool       open = true;
+    };
+    std::shared_ptr<WakeGate> wake_gate_ = std::make_shared<WakeGate>();
+
     // IDs of windows pending destruction (deferred to avoid mutation during iteration)
     std::vector<uint32_t> pending_close_ids_;
     // Each close / quit request is its own attempt: Save / Don't Save answers
@@ -520,6 +568,7 @@ class WindowManager
     bool                                  mouse_release_tracking_ = false;
     bool                                  mouse_release_seen_     = false;
     std::chrono::steady_clock::time_point suppress_release_until_{};
+    void                                  on_drag_button_released();
 
     EventSystem* event_system_ = nullptr;
 

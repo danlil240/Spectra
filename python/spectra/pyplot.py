@@ -126,28 +126,7 @@ def _parse_fmt(fmt: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
     return color, marker, line
 
 
-def _is_fmt(v: Any) -> bool:
-    return isinstance(v, str)
-
-
-def _split_plot_args(args: Sequence[Any]) -> List[Tuple[Any, Any, str]]:
-    """plot() positional args -> [(x or None, y, fmt), ...]."""
-    groups = []
-    args = list(args)
-    while args:
-        if len(args) >= 3 and _is_fmt(args[2]):
-            groups.append((args[0], args[1], args[2]))
-            args = args[3:]
-        elif len(args) >= 2 and _is_fmt(args[1]):
-            groups.append((None, args[0], args[1]))
-            args = args[2:]
-        elif len(args) >= 2:
-            groups.append((args[0], args[1], ""))
-            args = args[2:]
-        else:
-            groups.append((None, args[0], ""))
-            args = args[1:]
-    return groups
+_split_plot_args = _sp._split_plot_args
 
 
 class _Unsupported(NotImplementedError, AttributeError):
@@ -678,6 +657,7 @@ def plot(*args, **kwargs):
         else:
             s = _sp.plot(*pos, color=color, width=width, label=style["label"], opacity=alpha,
                          linestyle=ls, marker=mk, size=size, **line_kw)
+        s._fitted_axes = None   # as in matplotlib, set_data() keeps the view: see relim()
         out.append(s)
         if names is not None:
             _sp.xticks(list(range(len(names))), names)
@@ -825,7 +805,9 @@ def scatter(x, y, s=None, c=None, marker=None, cmap=None, vmin=None, vmax=None, 
             _ignore("scatter", {"s (per-point sizes)": True})
     mk = _style_token("scatter", "marker", marker)
     _ignore("scatter", kwargs)
-    return _sp.scatter(x, y, size=size, opacity=alpha, marker=mk, **style, **extra)
+    s = _sp.scatter(x, y, size=size, opacity=alpha, marker=mk, **style, **extra)
+    s._fitted_axes = None   # as in plot()
+    return s
 
 
 def imshow(X, cmap=None, norm=None, aspect=None, interpolation=None, alpha=None, vmin=None,

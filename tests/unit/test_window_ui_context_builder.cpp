@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <vector>
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
+#include <spectra/series.hpp>
 
 #include "io/export_registry.hpp"
 #include "ui/app/commands/export_paths.hpp"
@@ -13,6 +15,7 @@
 #include "ui/app/window_ui_context.hpp"
 #include "ui/commands/shortcut_manager.hpp"
 #include "ui/commands/series_clipboard.hpp"
+#include "ui/data/csv_plot.hpp"
 #include "ui/dialogs/file_dialog.hpp"
 #include "ui/native_dialog_policy.hpp"
 #include "ui/overlay/overlay_registry.hpp"
@@ -341,6 +344,41 @@ TEST(AppShortcutTable, MainAppKeysRunTheCommandsThatShowThem)
     EXPECT_EQ(runs("F12"), "tools.screenshot_window");
     EXPECT_EQ(runs("F1"), "help.shortcuts");
     EXPECT_NE(app.commands().find("help.about"), nullptr);
+}
+
+// "Plot" in the CSV picker, log fields and log presets work in every window,
+// not only in the first one of an app.
+TEST_F(WindowUIContextBuilderTest, FilePlotsGoToTheFigureOfTheWindow)
+{
+    WindowUIContextBuildOptions options;
+    options.registry                 = &registry_;
+    options.theme_mgr                = &theme_mgr_;
+    options.initial_figure_id        = secondary_id_;
+    options.create_imgui_integration = true;
+    auto ui_ctx                      = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    ASSERT_NE(ui_ctx->imgui_ui, nullptr);
+
+    ASSERT_TRUE(ui_ctx->imgui_ui->csv_plot_callback()) << "Plot does nothing";
+    const auto path = std::filesystem::temp_directory_path() / "spectra_file_plots.csv";
+    {
+        std::ofstream out(path);
+        out << "t,v\n0,1\n1,2\n2,4\n";
+    }
+    CsvPlotRequest request;
+    request.path   = path.string();
+    request.data   = std::make_shared<const CsvData>(parse_csv(path.string()));
+    request.y_cols = {1};
+    ui_ctx->imgui_ui->csv_plot_callback()(request);
+    std::filesystem::remove(path);
+    const Figure& shown = *registry_.get(secondary_id_);
+    ASSERT_EQ(shown.axes()[0]->series().size(), 1u);
+    const auto* line = dynamic_cast<const LineSeries*>(shown.axes()[0]->series()[0].get());
+    ASSERT_NE(line, nullptr);
+    EXPECT_EQ(line->point_count(), 3u);
+
+    EXPECT_TRUE(ui_ctx->log_browser_panel.has_axes_provider());
+    EXPECT_TRUE(ui_ctx->log_browser_panel.has_figure_factory());
 }
 
 #endif

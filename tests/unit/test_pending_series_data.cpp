@@ -6,6 +6,9 @@
 #include "core/spinlock.hpp"
 #include "pending_commit.hpp"
 
+#include <atomic>
+#include <chrono>
+#include <future>
 #include <thread>
 #include <vector>
 
@@ -243,6 +246,32 @@ TEST(PendingSeriesData, WakeFnCalledOnce)
     // Next mutation triggers wake again
     pending.append(5.0f, 6.0f);
     EXPECT_EQ(wake_count, 2);
+}
+
+// The callback makes a system call: the frame loop must not wait for it.
+TEST(PendingSeriesData, WakeFnRunsWithoutTheLock)
+{
+    PendingSeriesData pending;
+    std::atomic<bool> in_callback{false}, release{false};
+    pending.set_wake_fn(
+        [&]()
+        {
+            in_callback = true;
+            while (!release)
+                std::this_thread::yield();
+        });
+    std::thread producer([&]() { pending.append(1.0f, 2.0f); });
+    while (!in_callback)
+        std::this_thread::yield();
+
+    std::vector<float> x, y;
+    auto committed = std::async(std::launch::async, [&]() { return commit(pending, x, y); });
+    EXPECT_EQ(committed.wait_for(std::chrono::seconds(5)), std::future_status::ready)
+        << "commit() waits for the producer's wake callback";
+    release = true;
+    producer.join();
+    EXPECT_TRUE(committed.get());
+    EXPECT_EQ(x.size(), 1u);
 }
 
 TEST(PendingSeriesData, ConcurrentAppendAndCommit)

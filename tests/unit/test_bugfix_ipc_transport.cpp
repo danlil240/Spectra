@@ -394,3 +394,72 @@ TEST(BugfixIpcTransport, PublisherDoesNotHangOnSilentPeer)
     EXPECT_LT(dt, std::chrono::seconds(10));
     silent.close();
 }
+
+// ─── A peer that does not read does not hold the sender up ──────────────────
+
+namespace
+{
+Message numbered(uint64_t id, size_t bytes)
+{
+    Message m;
+    m.header.type       = MessageType::STATE_DIFF;
+    m.header.request_id = id;
+    m.payload.assign(bytes, static_cast<uint8_t>(id));
+    return m;
+}
+}   // namespace
+
+TEST(BufferedSend, DoesNotWaitAndKeepsTheOrder)
+{
+    int fds[2] = {-1, -1};
+    ASSERT_TRUE(roomy_socketpair(fds));
+    Connection backend(fds[0]);
+    Connection peer(fds[1]);
+    backend.set_buffered_send({});
+
+    constexpr size_t BYTES = 300'000;
+    for (uint64_t i = 0; i < 40; ++i)   // 12 MB: far more than the socket takes
+        ASSERT_TRUE(backend.send(numbered(i, BYTES)));
+    EXPECT_GT(backend.unsent(), 1'000'000u);
+
+    std::thread reader(
+        [&]
+        {
+            for (uint64_t i = 0; i < 40; ++i)
+            {
+                const auto m = peer.recv();
+                ASSERT_TRUE(m) << i;
+                EXPECT_EQ(m->header.request_id, i);
+                EXPECT_EQ(m->payload, numbered(i, BYTES).payload) << i;
+            }
+        });
+    while (backend.unsent() > 0)
+    {
+        PollSocket s{.fd = backend.fd(), .want_write = true};
+        ASSERT_GE(poll_sockets({&s, 1}, 10'000), 1);
+        ASSERT_TRUE(backend.flush());
+    }
+    reader.join();
+}
+
+TEST(BufferedSend, ClosesAPeerOnlyWhenItIsStuckAndTooMuchWaits)
+{
+    int fds[2] = {-1, -1};
+    ASSERT_TRUE(roomy_socketpair(fds));
+    Connection backend(fds[0]);
+    Connection peer(fds[1]);
+
+    // Much waits, but the peer took something a moment ago.
+    backend.set_buffered_send({.bytes = 1000, .stuck = std::chrono::hours(1)});
+    for (uint64_t i = 0; i < 40; ++i)
+        ASSERT_TRUE(backend.send(numbered(i, 300'000)));
+
+    // The peer took nothing for long, but little waits.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    backend.set_buffered_send({.bytes = size_t{1} << 30, .stuck = std::chrono::milliseconds(1)});
+    EXPECT_TRUE(backend.send(numbered(40, 10)));
+
+    backend.set_buffered_send({.bytes = 1000, .stuck = std::chrono::milliseconds(1)});
+    EXPECT_FALSE(backend.send(numbered(41, 10)));
+    EXPECT_FALSE(backend.is_open());
+}

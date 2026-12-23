@@ -22,6 +22,7 @@
 #include "render/msaa_setting.hpp"
 #include "render/renderer.hpp"
 #include "ui/app/render_to_file.hpp"
+#include "ui/app/figure_clock.hpp"
 #include "ui/app/run_mode.hpp"
 #include "io/svg_export_internal.hpp"
 #include "render/series_type_registry.hpp"
@@ -38,8 +39,6 @@
 #include "window_ui_context_builder.hpp"
 #include "window_ui_context.hpp"
 #include "window_png_export.hpp"
-#include "ui/data/csv_plot.hpp"
-#include "ui/figures/subplot_ops.hpp"
 #include "ui/workspace/data_binding.hpp"
 #include "ui/workspace/plugin_api.hpp"
 #include "ui/workspace/native_plugin_loader.hpp"
@@ -51,7 +50,6 @@
 #include "ui/app/launch_files.hpp"
 #include "core/config_paths.hpp"
 #include "ui/settings/settings_store.hpp"
-#include "ui/export_dialog.hpp"
 
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
@@ -902,7 +900,7 @@ void App::init_runtime()
                 }
 
                 // Pre-create a hidden preview window so tab tearoff is instant.
-                rt.window_mgr->warmup_preview_window();
+                rt.window_mgr->request_preview_warmup();
 
                 for (size_t gi = 1; gi < window_groups.size(); ++gi)
                 {
@@ -930,6 +928,7 @@ void App::init_runtime()
             else
             {
                 install_simple_input(rt);
+                rt.glfw->show_window();
             }
         }
     }
@@ -1168,102 +1167,7 @@ void App::init_runtime()
 
     if (!config_.headless && rt.ui_ctx_ptr && rt.ui_ctx_ptr->imgui_ui)
     {
-        auto& fig_mgr  = *rt.ui_ctx_ptr->fig_mgr;
         auto& imgui_ui = rt.ui_ctx_ptr->imgui_ui;
-        imgui_ui->set_csv_plot_callback(
-            [&fig_mgr, this](const CsvPlotRequest& request)
-            {
-                FigureId active_id = fig_mgr.active_index();
-                Figure*  fig       = registry_.get(active_id);
-                // A new figure when asked for, when there is none, and when the
-                // request does not fit the active one: 3D next to 2D axes, or
-                // a column of subplots in a multi-column grid.
-                bool fresh = !fig || request.layout == CsvPlotLayout::NewFigure;
-                if (fig && request.z_col >= 0 && !fig->axes().empty())
-                    fresh = true;
-                if (fig && request.layout == CsvPlotLayout::Subplots && fig->grid_cols() > 1)
-                    fresh = true;
-                // "New figure" on a figure that is still empty just uses it.
-                if (fig && fresh && request.layout == CsvPlotLayout::NewFigure)
-                {
-                    bool has_series = false;
-                    for (const auto& ax : fig->axes())
-                        has_series = has_series || (ax && !ax->series().empty());
-                    for (const auto& ax : fig->all_axes())
-                        has_series = has_series || (ax && !ax->series().empty());
-                    if (!has_series && (request.z_col < 0 || fig->axes().empty()))
-                        fresh = false;
-                }
-                // A histogram next to other data needs a subplot of its own:
-                // a new figure when this one has no room for it (S2-38).
-                if (fig && !fresh && request.kind == PlotKind::Histogram && request.z_col < 0
-                    && !fig->axes().empty() && fig->axes().front()
-                    && !histogram_fits_on(*fig->axes().front())
-                    && !figure_has_room_for_subplot(*fig))
-                    fresh = true;
-                if (fresh)
-                {
-                    active_id = fig_mgr.create_figure(FigureConfig{});
-                    fig       = registry_.get(active_id);
-                    if (!fig)
-                        return;
-                }
-                // Same helper as the Data sidebar: column offsets, datetime
-                // axis, labels and layout bindings are applied in one place.
-                // A file dropped on a subplot joins that subplot.
-                Axes* target = nullptr;
-                if (!fresh && request.has_drop_point && request.layout == CsvPlotLayout::SameAxes)
-                    target = csv_axes_at(*fig, request.drop_x, request.drop_y);
-                plot_csv_selection(*fig, target, request);
-            });
-
-        // Log browser: double-click / welcome-screen drops plot into the
-        // active figure's first axes, creating a figure when there is none.
-        auto& log_panel = rt.ui_ctx_ptr->log_browser_panel;
-        log_panel.set_axes_provider(
-            [&fig_mgr, this, ui_ctx = rt.ui_ctx_ptr]() -> Axes*
-            {
-                FigureId active_id = fig_mgr.active_index();
-                Figure*  fig       = registry_.get(active_id);
-                if (!fig)
-                {
-                    active_id = fig_mgr.create_figure(FigureConfig{});
-                    fig       = registry_.get(active_id);
-                    if (!fig)
-                        return nullptr;
-                }
-                if (!fig->axes().empty() && fig->axes().front())
-                    return fig->axes().front().get();
-                return &first_plot_or_new(&ui_ctx->undo_mgr, *fig);
-            });
-        // ULog presets: each in a new figure, named after the preset and the log.
-        log_panel.set_figure_factory(
-            [&fig_mgr, this](const std::string& title) -> Figure*
-            {
-                const FigureId id = fig_mgr.create_figure(FigureConfig{});
-                if (!registry_.get(id))
-                    return nullptr;
-                fig_mgr.set_title(id, title);
-                fig_mgr.switch_to(id);
-                return registry_.get(id);
-            });
-        log_panel.set_save_path_callback(
-            [ui_ctx = rt.ui_ctx_ptr](const std::string& default_name) -> std::string
-            {
-                const char* patterns[] = {"*.csv"};
-                std::string start_dir  = ui_ctx->export_start_dir();
-                auto        path       = spectra::ask_export_path("Export Log Fields as CSV",
-                                                     default_name.c_str(),
-                                                     1,
-                                                     patterns,
-                                                     "CSV file",
-                                                     start_dir);
-                if (!path)
-                    return {};
-                ui_ctx->last_export_dir = start_dir;
-                return *path;
-            });
-
         // Wire OS drag-and-drop: the window the file was dropped on opens it
         // like File > Open (WindowUIContext::open_file_fn): .spectra
         // workspaces/figures/layouts, CSV/TSV/TXT (Load from CSV), ULog/MCAP
@@ -1273,7 +1177,7 @@ void App::init_runtime()
         {
             auto* wm = rt.window_mgr.get();
             rt.window_mgr->set_file_drop_handler(
-                [imgui_ui_ptr, wm](uint32_t window_id, const std::string& path)
+                [wm](uint32_t window_id, const std::string& path)
                 {
                     WindowContext* target = wm->find_window(window_id);
                     float          drop_x = 0.0f;
@@ -1286,9 +1190,13 @@ void App::init_runtime()
                             target->ui_ctx->imgui_ui->set_csv_drop_point(path, drop_x, drop_y);
                         return;
                     }
-                    imgui_ui_ptr->open_path(path);
+                    WindowUIContext* ui =
+                        target && target->ui_ctx ? target->ui_ctx.get() : wm->first_ui_context();
+                    if (!ui || !ui->imgui_ui)
+                        return;
+                    ui->imgui_ui->open_path(path);
                     if (at)
-                        imgui_ui_ptr->set_csv_drop_point(path, drop_x, drop_y);
+                        ui->imgui_ui->set_csv_drop_point(path, drop_x, drop_y);
                 });
         }
 
@@ -1410,6 +1318,10 @@ void App::init_runtime()
     if (!config_.headless)
     {
         rt.topic_server = std::make_unique<InprocTopicServer>();
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (rt.window_mgr)
+            rt.topic_server->set_wake_fn(rt.window_mgr->waker());
+#endif
         rt.topic_server->start(&registry_);
         bool wired_via_window_mgr = false;
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
@@ -1639,9 +1551,8 @@ App::StepResult App::step()
             rt.session.redraw_tracker().mark_dirty("png export");
     }
 
-    // Check animation duration termination
-    if (rt.active_figure && rt.active_figure->anim_.duration > 0.0f
-        && !rt.active_figure->anim_.loop)
+    // The active figure's animation is over
+    if (rt.active_figure && animation_ends(rt.active_figure->anim_))
     {
 #ifdef SPECTRA_USE_FFMPEG
         if (rt.is_recording && rt.video_exporter)
@@ -1655,7 +1566,9 @@ App::StepResult App::step()
         }
         else
 #endif
-            if (rt.scheduler.elapsed_seconds() >= rt.active_figure->anim_.duration)
+            if (animation_end_ends_app(rt.active_figure->anim_,
+                                       config_.headless,
+                                       rt.scheduler.elapsed_seconds()))
         {
             rt.session.request_exit();
         }
@@ -1705,6 +1618,30 @@ App::StepResult App::step()
 }
 
 // ─── shutdown_runtime ────────────────────────────────────────────────────────
+size_t App::flush_exports()
+{
+    if (config_.headless || !initialized_)
+        return 0;
+    size_t written = 0;
+    // Images asked for in an earlier frame may still be rendering.
+    if (runtime_)
+        written += runtime_->png_export.finish_offscreen(registry_);
+    for (auto id : registry_.all_ids())
+    {
+        Figure* fig = registry_.get(id);
+        if (!fig)
+            continue;
+        if (!fig->export_req_.png_path.empty()
+            && service_offscreen_png_request(*fig, theme_mgr_.get()))
+            ++written;
+        if (!fig->export_req_.svg_path.empty() && write_pending_svg(*fig, theme_mgr_.get()))
+            ++written;
+        if (!fig->export_req_.pdf_path.empty() && write_pending_pdf(*fig, theme_mgr_.get()))
+            ++written;
+    }
+    return written;
+}
+
 void App::shutdown_runtime()
 {
     if (!runtime_)
@@ -1713,6 +1650,8 @@ void App::shutdown_runtime()
     auto& rt = *runtime_;
 
     SPECTRA_LOG_INFO("main_loop", "Exited main render loop");
+
+    rt.png_export.finish_offscreen(registry_);
 
     // Stop before MCP/automation: the topic worker may call UI callbacks that
     // reference TopicsPanel, which is destroyed when the user closes the window.

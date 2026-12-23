@@ -304,11 +304,14 @@ HandleResult handle_req_set_samples(DaemonContext& ctx, ClientSlot& slot, const 
     }
     if (assembled.status == SamplesChunkAssembler::Status::Pending)
     {
+        if (ctx.pacer)
+            ctx.pacer->samples_coming(figure_id, ctx.pacer->now());
         // Chunk buffered; the model changes on the last one.
         send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
         return HandleResult::Continue;
     }
 
+    begin_change(ctx, figure_id, part_id(msg.header.type, {series_index}));
     const uint64_t base_rev = ctx.store.revision();
     std::string    why;
     int            code = 400;
@@ -392,7 +395,7 @@ HandleResult handle_req_show(DaemonContext& ctx, ClientSlot& slot, const ipc::Me
         ctx.graph.assign_figure(req->figure_id, new_wid);
         ctx.graph.heartbeat(new_wid);
 
-        pid_t pid = ctx.proc_mgr.spawn_agent();
+        pid_t pid = ctx.proc_mgr.spawn_agent_for_window(new_wid);
         if (pid > 0)
         {
             SPECTRA_LOG_INFO("daemon",
@@ -443,6 +446,19 @@ HandleResult handle_req_append_data(DaemonContext& ctx, ClientSlot& slot, const 
         return HandleResult::Continue;
     }
 
+    const bool is_3d = ctx.store.series_type(req->figure_id, req->series_index).ends_with("3d");
+    if (req->data.size() % (is_3d ? 3 : 2) != 0)
+    {
+        send_resp_err(*slot.conn,
+                      ctx.graph.session_id(),
+                      msg.header.request_id,
+                      400,
+                      is_3d ? "append_data needs x, y, z for each point of a 3D series"
+                            : "append_data needs x, y for each point");
+        return HandleResult::Continue;
+    }
+
+    begin_change(ctx, req->figure_id, part_id(msg.header.type, {req->series_index}));
     auto op = ctx.store.append_series_data(req->figure_id, req->series_index, req->data);
 
     ipc::StateDiffPayload diff;
@@ -469,6 +485,7 @@ HandleResult handle_req_remove_series(DaemonContext& ctx, ClientSlot& slot, cons
         return HandleResult::Continue;
     }
 
+    begin_change(ctx, req->figure_id, part_id(msg.header.type, {req->series_index}));
     bool removed = false;
     auto op      = ctx.store.remove_series(req->figure_id, req->series_index, &removed);
     if (!removed)
@@ -510,6 +527,7 @@ static void close_window(DaemonContext& ctx, ipc::WindowId wid, const std::strin
     {
         if (c.window_id == wid && c.conn)
         {
+            c.closing = true;
             send_close_window(*c.conn, wid, ctx.graph.session_id(), reason);
             return;
         }
@@ -589,6 +607,12 @@ HandleResult handle_req_set_properties(DaemonContext&      ctx,
         if ((c.node == ipc::PropertyNode::Series || c.node == ipc::PropertyNode::SeriesKind)
             && series_gone(ctx, slot, msg, c.figure_id, c.index))
             return HandleResult::Continue;
+
+    for (const auto& c : req->changes)
+        begin_change(ctx,
+                     c.figure_id,
+                     part_id(msg.header.type,
+                             {static_cast<uint64_t>(c.node), c.index, c.annotation, c.props[0]}));
 
     // Otherwise the changes apply in order up to the first one refused.
     const uint64_t        base_rev = ctx.store.revision();
@@ -975,21 +999,11 @@ HandleResult set_live_redraw(DaemonContext&                          ctx,
         return HandleResult::Continue;
     }
 
-    ctx.store.set_live_fps(req->figure_id, enable ? req->fps : 0.0f);
-
-    ipc::StateDiffPayload diff;
-    auto                  base_rev = ctx.store.revision();
-
-    ipc::DiffOp op;
-    op.type      = ipc::DiffOp::Type::SET_LIVE_FPS;
-    op.figure_id = req->figure_id;
-    op.f1        = enable ? req->fps : 0.0;
-    op.bool_val  = enable;
-    diff.ops.push_back(std::move(op));
-
-    diff.base_revision = base_rev;
-    diff.new_revision  = ctx.store.revision();
-    broadcast_diff_to_agents(ctx, diff);
+    if (enable)
+        slot.live_figures.insert(req->figure_id);
+    else
+        slot.live_figures.erase(req->figure_id);
+    set_live_fps(ctx, req->figure_id, enable, req->fps);
 
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
     return HandleResult::Continue;

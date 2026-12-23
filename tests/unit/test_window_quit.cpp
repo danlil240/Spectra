@@ -8,7 +8,9 @@
 #include <spectra/app.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/frame.hpp>
 
+#include <chrono>
 #include <cstdlib>
 #include <memory>
 #include <vector>
@@ -22,6 +24,11 @@
 #include "ui/figures/figure_manager.hpp"
 #include "ui/window/window_manager.hpp"
 #include "ui/workspace/document_session.hpp"
+
+#ifdef SPECTRA_USE_GLFW
+    #define GLFW_INCLUDE_NONE
+    #include <GLFW/glfw3.h>
+#endif
 
 using namespace spectra;
 
@@ -337,6 +344,193 @@ TEST_F(WindowQuit, AnswersFromACancelledExitDoNotCarryOver)
     EXPECT_EQ(wm->window_count(), 2u);
     asked_first.resolve_prompt(UnsavedChangesPrompt::Choice::Cancel);
     steps(1);
+}
+
+// Tearing a tab off (or moving it) starts a new window: the unsaved changes of
+// the figure go with it, so closing that window asks.
+TEST_F(WindowQuit, TornOffFigureKeepsItsUnsavedChanges)
+{
+    WindowManager*   wm       = app_->window_manager();
+    WindowContext*   main_win = wm->windows().front();
+    WindowUIContext& ui       = *main_win->ui_ctx;
+    const FigureId   first    = ui.fig_mgr->active_index();
+    ASSERT_TRUE(ui.cmd_registry.execute("figure.new"));
+    steps(3);
+    ASSERT_EQ(ui.fig_mgr->count(), 2u);
+
+    // An edit of the user.
+    ui.fig_mgr->get_figure(first)->axes_mut()[0]->title("edited");
+    steps(2);
+    ASSERT_TRUE(ui.document.is_figure_modified(first));
+
+    app_->session()->queue_detach({first, 640, 480, "torn", 50, 50});
+    steps(4);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowContext* torn = wm->windows().back();
+    ASSERT_TRUE(torn != main_win && torn->ui_ctx);
+    ASSERT_TRUE(torn->ui_ctx->document.is_modified()) << "the edit was thrown away";
+
+    wm->request_close(torn->id);
+    steps(2);
+    ASSERT_EQ(wm->window_count(), 2u);
+    EXPECT_TRUE(torn->ui_ctx->document.prompt().is_open());
+    torn->ui_ctx->document.resolve_prompt(UnsavedChangesPrompt::Choice::Cancel);
+}
+
+// The last tab of a window dropped on another window: the empty window goes
+// away, asks nothing, and File > Exit still works.
+TEST_F(WindowQuit, WindowWhoseLastTabMovedAwayIsGone)
+{
+    WindowManager*   wm       = app_->window_manager();
+    WindowContext*   main_win = wm->windows().front();
+    WindowUIContext& ui       = *main_win->ui_ctx;
+    ASSERT_TRUE(ui.cmd_registry.execute("app.new_window"));
+    steps(3);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowContext* second = wm->windows().back();
+    const FigureId moved  = second->ui_ctx->fig_mgr->figure_ids().front();
+    second->ui_ctx->document.mark_modified();
+
+    app_->session()->queue_move({moved, main_win->id, 0, 0.0f, 0.0f, INVALID_FIGURE_ID});
+    steps(4);
+    ASSERT_EQ(wm->window_count(), 1u) << "the hidden empty window is still there";
+    EXPECT_TRUE(ui.document.is_modified()) << "the moved figure lost its unsaved state";
+
+    ASSERT_TRUE(ui.cmd_registry.execute("app.quit"));
+    steps(2);
+    ASSERT_TRUE(ui.document.prompt().is_open());
+    ui.document.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
+    app_->step();
+    EXPECT_EQ(wm->window_count(), 0u);
+}
+
+// The first window closes while the second stays: nothing keeps using the UI
+// of the closed one.
+TEST_F(WindowQuit, UiContextIsThatOfAnOpenWindow)
+{
+    WindowManager*   wm       = app_->window_manager();
+    WindowContext*   main_win = wm->windows().front();
+    WindowUIContext& ui       = *main_win->ui_ctx;
+    EXPECT_EQ(app_->ui_context(), &ui);
+    ASSERT_TRUE(ui.cmd_registry.execute("app.new_window"));
+    steps(3);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowContext*   second = wm->windows().back();
+    WindowUIContext* ui2    = second->ui_ctx.get();
+
+    // On its way out already counts as closed.
+    main_win->should_close = true;
+    EXPECT_EQ(wm->first_ui_context(), ui2);
+    main_win->should_close = false;
+
+    ui.document.absorb_external_changes();
+    wm->request_close(main_win->id);
+    steps(2);
+    ASSERT_EQ(wm->window_count(), 1u);
+    EXPECT_EQ(app_->ui_context(), ui2);
+
+    ui2->document.absorb_external_changes();
+    wm->request_close(second->id);
+    app_->step();
+    EXPECT_EQ(wm->window_count(), 0u);
+    EXPECT_EQ(app_->ui_context(), nullptr);
+}
+
+// Points appended by a thread show at once: the series wakes a resting window,
+// and a thread that goes on after the window closed does no harm.
+TEST_F(WindowQuit, ThreadSafeSeriesWakesTheWindow)
+{
+    WindowManager*   wm = app_->window_manager();
+    WindowUIContext& ui = *wm->windows().front()->ui_ctx;
+    Series&          s  = *ui.fig_mgr->active_figure()->axes()[0]->series()[0];
+    EXPECT_FALSE(s.has_wake_fn());
+    s.set_thread_safe(true);
+    app_->step();
+    EXPECT_TRUE(s.has_wake_fn());
+
+    const auto wake = wm->waker();
+    wake();
+    wm->shutdown();
+    wake();
+}
+
+// A tab flicked out of the window: the button is up by the time the release
+// arrives, so it counts even right after the preview was shown.
+TEST_F(WindowQuit, QuickReleaseAfterTearOffIsNotLost)
+{
+    WindowManager* wm  = app_->window_manager();
+    auto*          win = static_cast<GLFWwindow*>(wm->windows().front()->glfw_window);
+    wm->begin_mouse_release_tracking();
+    wm->ignore_false_release();
+    EXPECT_TRUE(wm->is_mouse_button_held(GLFW_MOUSE_BUTTON_LEFT));
+    GLFWmousebuttonfun callback = glfwSetMouseButtonCallback(win, nullptr);
+    glfwSetMouseButtonCallback(win, callback);
+    ASSERT_NE(callback, nullptr);
+    callback(win, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
+    EXPECT_FALSE(wm->is_mouse_button_held(GLFW_MOUSE_BUTTON_LEFT))
+        << "the preview stays on the cursor";
+    wm->end_mouse_release_tracking();
+}
+
+// An animation with an end stops there; the window and its work stay.
+TEST_F(WindowQuit, FiniteAnimationLeavesTheWindowOpen)
+{
+    WindowUIContext& ui   = *app_->window_manager()->windows().front()->ui_ctx;
+    Figure&          fig  = *ui.fig_mgr->active_figure();
+    float            last = -1.0f;
+    fig.animate().duration(0.1f).on_frame([&](Frame& f) { last = f.elapsed_sec; }).play();
+    ui.timeline_editor.play();
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+    while (std::chrono::steady_clock::now() < end)
+        steps(1);
+    EXPECT_FALSE(app_->session()->should_exit()) << "the app closed itself";
+    EXPECT_EQ(app_->window_manager()->window_count(), 1u);
+    EXPECT_FLOAT_EQ(last, 0.1f);
+    EXPECT_EQ(ui.timeline_editor.playback_state(), PlaybackState::Stopped);
+}
+
+// Whoever keeps a window's UI asks again after a close: the first window may be
+// the one that went.
+TEST_F(WindowQuit, FirstUiContextIsOneOfAWindowStillOpen)
+{
+    WindowManager*   wm    = app_->window_manager();
+    WindowContext*   first = wm->windows().front();
+    WindowUIContext* gone  = first->ui_ctx.get();
+    ASSERT_EQ(wm->first_ui_context(), gone);
+    const FigureId id     = app_->figure_registry().register_figure(std::make_unique<Figure>());
+    WindowContext* second = wm->create_window_with_ui(400, 300, "second", id);
+    ASSERT_NE(second, nullptr);
+    steps(1);
+    EXPECT_EQ(wm->first_ui_context(), gone);
+    wm->retire_window(*first);
+    EXPECT_EQ(wm->first_ui_context(), second->ui_ctx.get()) << "a closing window does not count";
+    steps(2);
+    ASSERT_EQ(wm->window_count(), 1u);
+    EXPECT_EQ(wm->first_ui_context(), second->ui_ctx.get());
+}
+
+// A new window is shown with its first frame, not empty before it, and at the
+// place it was given.
+TEST_F(WindowQuit, NewWindowIsShownWithItsFirstFrame)
+{
+    WindowManager* wm = app_->window_manager();
+    EXPECT_FALSE(wm->windows().front()->awaiting_first_frame);
+    const FigureId id  = app_->figure_registry().register_figure(std::make_unique<Figure>());
+    WindowContext* win = wm->create_window_with_ui(400, 300, "second", id, 120, 130);
+    ASSERT_NE(win, nullptr);
+    auto* glfw_win = static_cast<GLFWwindow*>(win->glfw_window);
+    EXPECT_EQ(glfwGetWindowAttrib(glfw_win, GLFW_VISIBLE), GLFW_FALSE);
+    steps(1);
+    EXPECT_FALSE(win->awaiting_first_frame);
+    EXPECT_EQ(glfwGetWindowAttrib(glfw_win, GLFW_VISIBLE), GLFW_TRUE);
+}
+
+TEST_F(WindowQuit, NothingOfAMinimisedWindowIsVisible)
+{
+    EXPECT_FALSE(WindowManager::nothing_visible(false, 640, 480));
+    EXPECT_TRUE(WindowManager::nothing_visible(true, 640, 480));
+    EXPECT_TRUE(WindowManager::nothing_visible(false, 0, 0)) << "minimised on Windows";
+    EXPECT_FALSE(app_->window_manager()->is_minimized(*app_->window_manager()->windows().front()));
 }
 
 #endif   // SPECTRA_USE_GLFW && SPECTRA_USE_IMGUI

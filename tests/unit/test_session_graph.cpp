@@ -52,7 +52,6 @@ TEST(SessionGraph, AgentLookup)
     ASSERT_NE(entry, nullptr);
     EXPECT_EQ(entry->process_id, 42u);
     EXPECT_EQ(entry->connection_fd, 5);
-    EXPECT_TRUE(entry->alive);
 
     EXPECT_EQ(g.agent(999), nullptr);
 }
@@ -145,7 +144,7 @@ TEST(SessionGraph, FiguresForNonexistentWindow)
 TEST(SessionGraph, HeartbeatUpdatesTimestamp)
 {
     SessionGraph g;
-    auto         wid = g.add_agent(1, 1);
+    auto         wid = g.add_agent(1, -1);   // its process is starting
 
     // Initially fresh
     EXPECT_TRUE(g.stale_agents(std::chrono::milliseconds(100)).empty());
@@ -159,6 +158,11 @@ TEST(SessionGraph, HeartbeatUpdatesTimestamp)
     // Heartbeat refreshes
     g.heartbeat(wid);
     EXPECT_TRUE(g.stale_agents(std::chrono::milliseconds(100)).empty());
+
+    // A connected window is never stale, however long it is busy.
+    EXPECT_EQ(g.claim_pending_agent(7), wid);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_TRUE(g.stale_agents(std::chrono::milliseconds(1)).empty());
 }
 
 // --- Empty / shutdown ---

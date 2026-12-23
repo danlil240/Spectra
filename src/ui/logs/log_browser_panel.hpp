@@ -90,6 +90,7 @@ class LogBrowserPanel
     bool has_axes_provider() const { return static_cast<bool>(axes_provider_); }
     void set_open_dialog_callback(OpenDialogFn fn) { open_dialog_cb_ = std::move(fn); }
     void set_figure_factory(FigureFactory fn) { figure_factory_ = std::move(fn); }
+    bool has_figure_factory() const { return static_cast<bool>(figure_factory_); }
     void set_save_path_callback(SavePathFn fn) { save_path_cb_ = std::move(fn); }
 
     // ─── Files ───────────────────────────────────────────────────────────

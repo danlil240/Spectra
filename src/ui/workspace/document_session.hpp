@@ -144,6 +144,25 @@ class DocumentSession
     bool is_figure_modified(FigureId id) const { return tracker_.is_figure_modified(id); }
     DocumentTracker& tracker() { return tracker_; }
 
+    // ─── A figure moves to another window (tab torn off or dropped there) ─
+    // Its unsaved state goes with it, and so does the file when no other
+    // figure of the file stays behind.  Order: hand_over_figure() on the old
+    // window while it still has the figure, hand_over_done() once it is gone,
+    // adopt_figure() on the new window once it shows the figure.
+    struct HandedFigure
+    {
+        DocumentTracker::Entry   state;
+        std::string              path;                     // the file, when it goes along
+        bool                     others_in_file = false;   // it held more than this figure
+        bool                     left_file      = false;   // the file stays behind
+        bool                     forced         = false;   // whole document was modified
+        std::vector<std::string> restored_files;
+        WorkspaceAutosave::Clock::time_point restored_at{};
+    };
+    HandedFigure hand_over_figure(FigureId id);
+    void         hand_over_done();
+    void         adopt_figure(FigureId id, HandedFigure figure);
+
     // ─── Closing ─────────────────────────────────────────────────────────
     UnsavedChangesPrompt& prompt() { return prompt_; }
     // Window close request: true = close now.  Modified: opens the prompt

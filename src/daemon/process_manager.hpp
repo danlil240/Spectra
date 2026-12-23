@@ -48,19 +48,24 @@ class ProcessManager
     // Set the socket path that agents should connect to.
     void set_socket_path(const std::string& path) { socket_path_ = path; }
 
-    // Spawn a new agent process. Returns the PID on success, -1 on failure.
+    // Spawn the process of window @p wid. Returns the PID on success, -1 on failure.
     // The agent will be launched with:
     //   spectra-window --socket <socket_path> --cascade-index <live agent count>
-    pid_t spawn_agent();
-
-    // Spawn an agent and associate it with a window ID (for tracking).
+    //                  --window <wid>
     pid_t spawn_agent_for_window(ipc::WindowId wid);
 
     // Check if a PID is still alive (via waitpid WNOHANG).
     bool is_alive(pid_t pid) const;
 
-    // Reap any finished child processes. Returns PIDs of reaped processes.
-    std::vector<pid_t> reap_finished();
+    struct Ended
+    {
+        pid_t         pid       = 0;
+        ipc::WindowId window_id = ipc::INVALID_WINDOW;
+        std::string   how;   // "exit code 1", "signal 11"
+    };
+
+    // Reaps the child processes that ended.
+    std::vector<Ended> reap_finished();
 
     // Get the number of tracked processes.
     size_t process_count() const;

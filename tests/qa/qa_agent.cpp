@@ -993,6 +993,16 @@ class QAAgent
         }
     }
 
+    // A window with unsaved changes (one opened by app.new_window, or a figure
+    // torn off after it was edited) asks first and stays open; QA windows are
+    // throwaway: don't save.
+    static void close_without_saving(WindowManager& wm, WindowContext& wctx)
+    {
+        wm.request_close(wctx.id);
+        if (wctx.ui_ctx && wctx.ui_ctx->document.prompt().is_open())
+            wctx.ui_ctx->document.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
+    }
+
     // Pump frames until `settled()` holds for a few consecutive frames,
     // bounded by a frame budget AND a wall-time budget (qa_settle.hpp).  Use
     // it, not a fixed pump_frames(N), before asserting on anything that
@@ -1144,13 +1154,7 @@ class QAAgent
                     {
                         clear_cached_figure_refs(app_->figure_registry().get(fid));
                     }
-                    wm->request_close(windows[i]->id);
-                    // A window with unsaved changes (e.g. one opened by
-                    // app.new_window during command_exhaustion) asks first and
-                    // stays open; QA windows are throwaway: don't save.
-                    if (windows[i]->ui_ctx && windows[i]->ui_ctx->document.prompt().is_open())
-                        windows[i]->ui_ctx->document.resolve_prompt(
-                            UnsavedChangesPrompt::Choice::DontSave);
+                    close_without_saving(*wm, *windows[i]);
                 }
             }
             wm->process_pending_closes();
@@ -2628,7 +2632,7 @@ class QAAgent
         {
             if (has_critical_issue())
                 return false;
-            wm->request_close(w->id);
+            close_without_saving(*wm, *w);
             wm->process_pending_closes();
             pump_frames(5);
         }
@@ -2698,7 +2702,7 @@ class QAAgent
             pump_frames(10);
             for (auto* w : wins)
             {
-                wm->request_close(w->id);
+                close_without_saving(*wm, *w);
                 wm->process_pending_closes();
                 pump_frames(2);
             }
@@ -2794,7 +2798,7 @@ class QAAgent
             }
 
             // Close secondary
-            wm->request_close(win2->id);
+            close_without_saving(*wm, *win2);
             wm->process_pending_closes();
             pump_frames(5);
         }
@@ -5724,7 +5728,7 @@ class QAAgent
                     // Close the secondary window
                     if (new_wctx)
                     {
-                        wm->request_close(new_wctx->id);
+                        close_without_saving(*wm, *new_wctx);
                         wm->process_pending_closes();
                         pump_frames(5);
                         // D37 fix: explicitly clear figure cache after secondary window
@@ -5869,7 +5873,7 @@ class QAAgent
                     // Cleanup secondary
                     if (win2)
                     {
-                        wm->request_close(win2->id);
+                        close_without_saving(*wm, *win2);
                         wm->process_pending_closes();
                         pump_frames(5);
                         // Clear stale figure cache to prevent dangling last_figure_

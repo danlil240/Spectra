@@ -197,6 +197,8 @@ void MavlinkLive::draw_connection(Connection& c, uint32_t& to_remove)
     ImGui::TextColored(ui::to_imvec4(col), "%s", c.link.c_str());
     ImGui::SameLine();
     ImGui::TextDisabled("%s", status_text(c).c_str());
+    if (const std::string hint = silence_hint(c); !hint.empty())
+        colored_text(th.warning, hint);
 
     if (st == LinkState::Stopped)
     {

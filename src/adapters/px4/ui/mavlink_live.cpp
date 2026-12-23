@@ -216,6 +216,23 @@ std::string MavlinkLive::status_text(const Connection& c)
     return text;
 }
 
+std::string MavlinkLive::silence_hint(const Connection& c)
+{
+    const px4::Px4Bridge& b = *c.bridge;
+    if (link_state(c) != LinkState::Waiting || b.silent_s() < 5.0)
+        return {};
+    // A listening port answers only those it has heard, so a heartbeat of ours
+    // reaches nobody yet.
+    if (b.endpoint().type == px4::MavlinkLinkType::UdpListen)
+        return "Nothing received. Check that the vehicle sends to this computer and to port "
+               + std::to_string(b.port()) + ".";
+    if (b.send_heartbeat())
+        return "Nothing received. Check the port and the baud rate or address.";
+    return "Nothing received. Check the port, or turn on Send GCS heartbeat: some links wait for "
+           "a ground station. While it is on, the vehicle's data-link-loss failsafe does not "
+           "trigger.";
+}
+
 // ─── Channels ────────────────────────────────────────────────────────────────
 
 std::vector<std::string> MavlinkLive::channels(const Connection& c)

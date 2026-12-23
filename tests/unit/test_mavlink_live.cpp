@@ -238,6 +238,39 @@ TEST(MavlinkLive, LinkStateFollowsTheBridge)
     EXPECT_EQ(MavlinkLive::link_state(c), MavlinkLive::LinkState::Stopped);
 }
 
+// Some links send nothing until they hear a ground station, which looks like a
+// dead link: after a few seconds the panel says what to try.
+TEST(MavlinkLive, ASilentLinkSaysWhatToTry)
+{
+    MavlinkLive live;
+    std::string error;
+    double      now = 0.0;
+    const auto  add = [&](const char* link) -> const MavlinkLive::Connection&
+    {
+        const auto& c = *live.find(live.add(link, error));
+        c.bridge->set_clock([&now]() { return now; });
+        c.bridge->begin_listening();
+        return c;
+    };
+    const auto& serial = add("serial:///dev/ttyACM0:57600");
+    const auto& listen = add("udp://:14550");
+    now                = 4.0;
+    EXPECT_EQ(MavlinkLive::silence_hint(serial), "");
+    now                    = 5.5;
+    const std::string hint = MavlinkLive::silence_hint(serial);
+    EXPECT_NE(hint.find("Send GCS heartbeat"), std::string::npos) << hint;
+    EXPECT_NE(hint.find("failsafe"), std::string::npos) << hint;
+    // A listening port has nobody to send a heartbeat to yet.
+    EXPECT_NE(MavlinkLive::silence_hint(listen).find("port 14550"), std::string::npos);
+    EXPECT_EQ(MavlinkLive::silence_hint(listen).find("heartbeat"), std::string::npos);
+    serial.bridge->set_send_heartbeat(true);
+    EXPECT_EQ(MavlinkLive::silence_hint(serial).find("heartbeat"), std::string::npos);
+
+    const auto frame = attitude_frame(1000, 0.0f, 0);
+    serial.bridge->process_datagram(frame.data(), frame.size());
+    EXPECT_EQ(MavlinkLive::silence_hint(serial), "");
+}
+
 TEST(MavlinkLive, ChannelsAndFieldsComeFromTheLatestMessage)
 {
     Rig rig;

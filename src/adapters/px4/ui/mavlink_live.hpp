@@ -99,6 +99,8 @@ class MavlinkLive
     static LinkState link_state(const Connection& c);
     // "120 msg/s, 0.2% lost", "link lost 5 s ago", "no messages yet (3 s)", the error.
     static std::string status_text(const Connection& c);
+    // What to try on an open link that has received nothing for 5 s; else empty.
+    static std::string silence_hint(const Connection& c);
 
     // ─── Channels ────────────────────────────────────────────────────────
 

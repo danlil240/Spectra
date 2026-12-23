@@ -104,6 +104,8 @@ summarise the main changes rather than listing every commit.
 - A line broken by NaN at a jump in time was drawn across the jump when it was zoomed out (lines of
   chunked series, such as live streams and flight logs).
 - A ROS bag plot stayed empty when its tab was moved to another window while the bag was still being read.
+- Switching the ROS 2 add-on off and on again closed its panels in every window; in `spectra-ros`, in
+  every window but the first.
 
 ## [0.7.0] - 2026-12-22
 

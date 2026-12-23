@@ -137,12 +137,14 @@ class RosPlugin final : public NativePlugin
     std::string                           last_session_;   // as written
     std::chrono::steady_clock::time_point last_autosave_{};
     std::map<uint32_t, LeftWindow>        left_windows_;
-    std::optional<RosSavedState>          switched_off_;   // for when it is on again
-    uint64_t                              file_handler_{0};
-    bool                                  log_reader_registered_{false};
-    bool                                  reoffering_{false};
-    bool                                  started_rclcpp_{false};
-    bool                                  shut_down_{false};
+    // The panels and settings of the windows there were when the add-on was
+    // switched off, by window id: each gets its own back.
+    std::map<uint32_t, RosSavedState> switched_off_;
+    uint64_t                          file_handler_{0};
+    bool                              log_reader_registered_{false};
+    bool                              reoffering_{false};
+    bool                              started_rclcpp_{false};
+    bool                              shut_down_{false};
 };
 
 }   // namespace spectra::adapters::ros2

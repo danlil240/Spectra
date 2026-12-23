@@ -1040,14 +1040,12 @@ std::vector<Figure*> WindowRuntime::shown_figures(WindowUIContext& ui_ctx, Figur
 
 bool WindowRuntime::background_tick(WindowUIContext& ui_ctx, Figure* active_figure)
 {
-    bool redraw = false;
+    // The axis margins settle a moment after a pan or zoom, without input.
+    bool redraw = active_figure && layout_hold_due(*active_figure);
 #ifdef SPECTRA_USE_IMGUI
     // The idle loop skips update() but still wakes at least every 100 ms, so
     // the autosave debounce fires after the last edit.
     ui_ctx.document.tick_autosave();
-    (void)active_figure;
-#else
-    (void)active_figure;
 #endif
     if (!ui_ctx.has_background_ticks())
         return redraw;

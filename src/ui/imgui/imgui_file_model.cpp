@@ -418,8 +418,8 @@ void ImGuiIntegration::draw_unsaved_changes_prompt()
                            : std::string("this figure");
             }
             headline = "Close " + what + " without saving?";
-            body     = "It has changes that are not saved in " + document_->display_name()
-                   + ". Save the workspace first, or close it and lose them.";
+            body     = "Changes that are not saved in " + document_->display_name()
+                   + " will be lost. Save the workspace first to keep them.";
             break;
         }
         case UnsavedChangesPrompt::Reason::Open:

@@ -69,6 +69,13 @@ void raise_current_window_to_canvas_overlay()
         place_layer(w);
 }
 
+bool canvas_has_pointer()
+{
+    // Canvas windows take no input, so they never count as hovered.
+    return ImGui::GetTopMostPopupModal() == nullptr
+           && ImGui::GetCurrentContext()->HoveredWindow == nullptr;
+}
+
 }   // namespace spectra::ui
 
 #endif   // SPECTRA_USE_IMGUI

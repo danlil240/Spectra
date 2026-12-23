@@ -308,7 +308,9 @@ void WindowManager::glfw_mouse_button_callback(GLFWwindow* window, int button, i
     auto& imgui_ui      = ui.imgui_ui;
     auto& dock_system   = ui.dock_system;
 
-    if (ui.cmd_palette.is_open())
+    // The release of a drag that was running when the palette opened still
+    // ends it: the plot would follow the mouse once the palette closes.
+    if (ui.cmd_palette.is_open() && !(action == GLFW_RELEASE && input_handler.is_any_drag_active()))
     {
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);

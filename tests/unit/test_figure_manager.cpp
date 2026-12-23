@@ -830,6 +830,21 @@ TEST_F(FigureManagerTest, QueueClose)
     EXPECT_EQ(mgr.count(), 1u);
 }
 
+TEST_F(FigureManagerTest, SeveralQueuedClosesAllRun)
+{
+    FigureManager  mgr(registry_);
+    const FigureId a = mgr.create_figure();
+    const FigureId b = mgr.create_figure();
+    mgr.queue_close_keep_window(a);
+    mgr.queue_close_keep_window(b);
+    EXPECT_EQ(mgr.count(), 3u);   // nothing goes while the frame is built
+    EXPECT_NE(registry_.get(b), nullptr);
+
+    mgr.process_pending();
+    EXPECT_EQ(mgr.figure_ids(), (std::vector<FigureId>{first_id_}));
+    EXPECT_EQ(mgr.active_index(), first_id_);
+}
+
 TEST_F(FigureManagerTest, QueueSwitch)
 {
     FigureManager mgr(registry_);

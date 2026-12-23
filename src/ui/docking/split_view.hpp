@@ -75,12 +75,20 @@ class SplitPane
     void                         remove_figure(FigureId fig_id);
     bool                         has_figure(FigureId fig_id) const;
     size_t                       figure_count() const { return figure_indices_.size(); }
-    void                         swap_contents(SplitPane& other);
+    // The other tabs of this pane, and those right of @p fig_id, in tab order
+    // (nothing when it has no such tab).
+    std::vector<FigureId> tabs_besides(FigureId fig_id) const;
+    std::vector<FigureId> tabs_right_of(FigureId fig_id) const;
+    void                  swap_contents(SplitPane& other);
     // Split node: the two sides change places (the ratio stays).
     void swap_children() { std::swap(first_, second_); }
 
     // Tab header height (only drawn when pane has >1 figure or view is split)
+    // at 100 % UI scale, and in pixels.
     static constexpr float PANE_TAB_HEIGHT = 26.0f;
+    float                  tab_height() const { return PANE_TAB_HEIGHT * ui_scale_; }
+    // For this pane and all descendants; SplitViewManager passes it down.
+    void set_ui_scale(float scale);
 
     // Content bounds (bounds minus tab header)
     Rect content_bounds() const;
@@ -147,7 +155,8 @@ class SplitPane
     std::unique_ptr<SplitPane> first_;
     std::unique_ptr<SplitPane> second_;
 
-    Rect bounds_{};
+    Rect  bounds_{};
+    float ui_scale_ = 1.0f;
 
     static PaneId next_id();
 };
@@ -199,6 +208,9 @@ class SplitViewManager
     const SplitPane* active_pane() const;
 
     // ── Layout ──────────────────────────────────────────────────────────
+
+    // UI scale of the pane tab headers; takes effect with the next layout.
+    void set_ui_scale(float scale) { ui_scale_ = scale; }
 
     // Recompute layout for all panes within the given canvas bounds
     void update_layout(const Rect& canvas_bounds);
@@ -255,6 +267,7 @@ class SplitViewManager
 
    private:
     std::unique_ptr<SplitPane> root_;
+    float                      ui_scale_            = 1.0f;
     FigureId                   active_figure_index_ = 0;
     Rect                       canvas_bounds_{};
     mutable std::mutex         mutex_;

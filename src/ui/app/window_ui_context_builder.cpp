@@ -670,10 +670,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_pane_tab_close_cb(
             [fig_mgr_ptr, doc_ptr = &ui->document, close_window](FigureId index)
             { request_close_figure(*fig_mgr_ptr, *doc_ptr, index, close_window); });
-        ui->imgui_ui->set_pane_tab_close_others_cb([fig_mgr_ptr](FigureId keep_id)
-                                                   { fig_mgr_ptr->close_all_except(keep_id); });
-        ui->imgui_ui->set_pane_tab_close_right_cb([fig_mgr_ptr](FigureId from_id)
-                                                  { fig_mgr_ptr->close_to_right(from_id); });
+        // "Close Others" / "Close to the Right".
+        ui->imgui_ui->set_pane_tab_close_several_cb(
+            [fig_mgr_ptr, doc_ptr = &ui->document](std::vector<FigureId> ids, FigureId stays)
+            { request_close_figures(*fig_mgr_ptr, *doc_ptr, std::move(ids), stays); });
         ui->imgui_ui->set_pane_tab_split_right_cb(
             [dock_ptr, fig_mgr_ptr](FigureId index)
             {

@@ -1104,6 +1104,49 @@ TEST(LegendAutoOutside, DataInEveryCornerMovesLegendOutside)
     EXPECT_GT(ax.outside_legend_area().w, 0.0f);
 }
 
+// Zooming into data that covers every corner must not move the legend out and
+// shrink the plot under the pointer; a fit looks at the data again.
+TEST(LegendAutoOutside, ZoomKeepsTheLegendInside)
+{
+    Figure             fig({.width = 1200, .height = 700});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x(2000);
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = static_cast<float>(i) * 0.05f;
+    for (int k = 0; k < 5; ++k)
+    {
+        // Lines close to y = 0, and one low and one high point at the end:
+        // the fitted view has room, a zoomed one is full.
+        std::vector<float> y(x.size());
+        for (size_t i = 0; i < x.size(); ++i)
+            y[i] = std::sin(x[i]) + 1.2f * static_cast<float>(k - 2);
+        y[x.size() - 2] = 60.0f;
+        y[x.size() - 1] = -60.0f;
+        ax.line(x, y).label("Line " + std::to_string(k));
+    }
+    fig.compute_layout();
+    ASSERT_EQ(ax.outside_legend_area().w, 0.0f);
+    const float width = ax.viewport().w;
+
+    ax.xlim(0.0, 10.0);
+    ax.ylim(-3.0, 3.0);
+    fig.compute_layout();
+    EXPECT_EQ(ax.outside_legend_area().w, 0.0f);
+    EXPECT_EQ(ax.viewport().w, width);
+
+    // The same view shown first: decided from what it covers.
+    Figure other({.width = 1200, .height = 700});
+    auto&  bx = other.subplot(1, 1, 1);
+    for (const auto& s : ax.series())
+        bx.line(static_cast<const LineSeries&>(*s).x_data(),
+                static_cast<const LineSeries&>(*s).y_data())
+            .label(s->label());
+    bx.xlim(0.0, 10.0);
+    bx.ylim(-3.0, 3.0);
+    other.compute_layout();
+    EXPECT_GT(bx.outside_legend_area().w, 0.0f);
+}
+
 TEST(LegendAutoOutside, MarkersHiddenInEveryCornerMoveLegendOutside)
 {
     Figure fig({.width = 1200, .height = 700});

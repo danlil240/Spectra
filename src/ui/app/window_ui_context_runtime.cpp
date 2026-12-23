@@ -253,7 +253,12 @@ void capture_figure_home_limits(FigureRegistry& registry, FigureManager& fig_mgr
         for (auto& ax : fig_ptr->axes_mut())
         {
             if (ax)
-                vm.set_home_limit(ax.get(), {ax->x_limits(), ax->y_limits()});
+                vm.set_home_limit(ax.get(),
+                                  {ax->x_limits(),
+                                   ax->y_limits(),
+                                   !ax->explicit_xlim().has_value(),
+                                   !ax->explicit_ylim().has_value(),
+                                   ax->is_presented_buffer_following()});
         }
         for (auto& ax_base : fig_ptr->all_axes_mut())
         {

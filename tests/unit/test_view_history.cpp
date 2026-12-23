@@ -487,6 +487,153 @@ TEST_F(ViewInputFixture, DragInGutterPansThatAxisOnly)
     EXPECT_EQ(history()->back_label(), "Pan Y");
 }
 
+namespace
+{
+void add_ramp(Axes& ax, int n = 101)
+{
+    std::vector<float> x, y;
+    for (int i = 0; i < n; ++i)
+    {
+        x.push_back(static_cast<float>(i));
+        y.push_back(static_cast<float>(i));
+    }
+    ax.line(x, y);
+}
+
+bool automatic(const Axes& ax)
+{
+    return !ax.explicit_xlim().has_value() && !ax.explicit_ylim().has_value();
+}
+}   // namespace
+
+// A fit ends automatic: data added later stays in view.  Back and Undo bring
+// an automatic view back as an automatic one.
+TEST_F(ViewInputFixture, AFittedPlotGoesOnScalingToNewData)
+{
+    AnimationController anim;
+    GestureRecognizer   gesture;
+    handler_.set_animation_controller(&anim);
+    handler_.set_gesture_recognizer(&gesture);
+    add_ramp(axes());
+
+    const auto double_click = [&]()
+    {
+        for (int i = 0; i < 2; ++i)
+        {
+            handler_.on_mouse_button(kLeft, kPress, 0, px(0.5), py(0.5));
+            handler_.on_mouse_button(kLeft, kRelease, 0, px(0.5), py(0.5));
+        }
+    };
+    constexpr int kKeyR = 82;
+    constexpr int kKeyA = 65;
+    for (int way = 0; way < 3; ++way)
+    {
+        SCOPED_TRACE(way);
+        axes().xlim(20.0, 40.0);
+        axes().ylim(20.0, 40.0);
+        if (way == 0)
+            double_click();
+        else
+            handler_.on_key(way == 1 ? kKeyR : kKeyA, kPress, 0);
+        handler_.update(0.1f);   // the first frame draws the start
+        EXPECT_DOUBLE_EQ(axes().x_limits().min, 20.0);
+        for (int i = 0; i < 10; ++i)
+            handler_.update(0.05f);
+        EXPECT_TRUE(automatic(axes()));
+        EXPECT_LE(axes().x_limits().min, 0.0);
+        EXPECT_GE(axes().x_limits().max, 100.0);
+    }
+
+    // Zoom, then back: automatic again, not the old numbers.
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));
+    EXPECT_FALSE(automatic(axes()));
+    ASSERT_TRUE(handler_.view_back());
+    EXPECT_TRUE(automatic(axes()));
+    ASSERT_TRUE(handler_.view_forward());
+    EXPECT_FALSE(automatic(axes()));
+    ASSERT_TRUE(undo_.undo());
+}
+
+// A new gesture during a fit keeps the limits it set.
+TEST_F(ViewInputFixture, AnInterruptedFitDoesNotTakeOver)
+{
+    AnimationController anim;
+    handler_.set_animation_controller(&anim);
+    add_ramp(axes());
+    handler_.on_key(65, kPress, 0);
+    handler_.update(0.1f);
+    handler_.update(0.1f);
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));
+    const AxisLimits x = axes().x_limits();
+    for (int i = 0; i < 10; ++i)
+        handler_.update(0.1f);
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, x.min);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, x.max);
+    EXPECT_FALSE(automatic(axes()));
+}
+
+TEST_F(ViewInputFixture, FittingALivePlotKeepsItLive)
+{
+    AnimationController anim;
+    handler_.set_animation_controller(&anim);
+    add_ramp(axes());
+    axes().presented_buffer(5.0f);
+    axes().ylim(-500.0, 500.0);
+    handler_.on_key(82, kPress, 0);
+    for (int i = 0; i < 10; ++i)
+        handler_.update(0.1f);
+    EXPECT_TRUE(axes().is_presented_buffer_following());
+    EXPECT_TRUE(automatic(axes()));
+
+    // A pan pauses it; Back follows again.
+    drag(kLeft, px(0.5), py(0.5), px(0.7), py(0.5));
+    EXPECT_FALSE(axes().is_presented_buffer_following());
+    ASSERT_TRUE(handler_.view_back());
+    EXPECT_TRUE(axes().is_presented_buffer_following());
+}
+
+// The right Y axis fits its own data with the left one, and undo brings both back.
+TEST_F(ViewInputFixture, AFitKeepsTheRightAxisOnItsData)
+{
+    AnimationController anim;
+    handler_.set_animation_controller(&anim);
+    add_ramp(axes());
+    Axes& right = axes().twinx();
+    right.line(std::vector<float>{0.0f, 100.0f}, std::vector<float>{1000.0f, 2000.0f});
+    axes().xlim(20.0, 40.0);
+    axes().ylim(20.0, 40.0);
+    right.ylim(1100.0, 1200.0);
+    axes().mark_twin_y_synced();
+
+    handler_.on_key(82, kPress, 0);
+    for (int i = 0; i < 10; ++i)
+    {
+        handler_.update(0.1f);
+        axes().sync_twin_y();
+    }
+    EXPECT_LE(right.y_limits().min, 1000.0);
+    EXPECT_GE(right.y_limits().min, 900.0);
+    EXPECT_GE(right.y_limits().max, 2000.0);
+    EXPECT_LE(right.y_limits().max, 2100.0);
+
+    ASSERT_TRUE(undo_.undo());
+    axes().sync_twin_y();
+    EXPECT_DOUBLE_EQ(right.y_limits().min, 1100.0);
+    EXPECT_DOUBLE_EQ(axes().y_limits().min, 20.0);
+}
+
+// Home is the view the plot started with: automatic if it was.
+TEST_F(ViewInputFixture, HomeOfAnAutomaticPlotIsAutomatic)
+{
+    add_ramp(axes());
+    ViewState after;
+    HomeView  home{{0.0, 5.0}, {1.0, 6.0}, true, false};
+    handler_.fit_axes(&axes(), after, &home);
+    EXPECT_FALSE(axes().explicit_xlim().has_value());
+    EXPECT_GE(axes().x_limits().max, 100.0);
+    EXPECT_DOUBLE_EQ(axes().y_limits().max, 6.0);
+}
+
 // QA S3-36: double-click on the tick labels fits that axis only: Y to the data
 // visible in the current X range, X to all the data.
 TEST_F(ViewInputFixture, DoubleClickOnAGutterFitsThatAxis)

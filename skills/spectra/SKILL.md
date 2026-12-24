@@ -9,7 +9,7 @@ Spectra draws 2D and 3D plots on the GPU with Vulkan. It ships as a desktop app 
 and as libraries for Python, C++20 and Rust. This skill covers using Spectra in the user's own
 code and data work. It does not cover developing Spectra itself.
 
-Written for Spectra 0.8.0. If `spectra --version` prints something newer, check
+Written for Spectra 0.8.1. If `spectra --version` prints something newer, check
 https://github.com/danlil240/Spectra/blob/main/CHANGELOG.md for renamed calls.
 
 ## Pick the route first
@@ -64,7 +64,7 @@ Spectra, and install the backend with pip or apt (the crate starts `spectra-back
 `PATH`):
 
 ```bash
-cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.8.0
+cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.8.1
 ```
 
 ## Python

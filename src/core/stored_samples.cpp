@@ -18,7 +18,7 @@ namespace spectra::detail
 std::shared_ptr<const void> StoredSamples::share(const Series& s)
 {
     const auto keep = [](const auto&... arrays) -> std::shared_ptr<const void>
-    { return std::make_shared<std::tuple<std::decay_t<decltype(arrays)>...>>(arrays...); };
+    { return std::make_shared<std::tuple<decltype(arrays.share())...>>(arrays.share()...); };
     if (const auto* line = dynamic_cast<const LineSeries3D*>(&s))
         return keep(line->x_, line->y_, line->z_);
     if (const auto* cloud = dynamic_cast<const ScatterSeries3D*>(&s))
@@ -26,7 +26,7 @@ std::shared_ptr<const void> StoredSamples::share(const Series& s)
     if (const auto* surface = dynamic_cast<const SurfaceSeries*>(&s))
         return keep(surface->x_grid_, surface->y_grid_, surface->z_values_);
     if (const auto* mesh = dynamic_cast<const MeshSeries*>(&s))
-        return keep(mesh->vertices_, mesh->vertices64_, mesh->indices_, mesh->edge_indices_);
+        return keep(mesh->vertices_, mesh->indices_, mesh->edge_indices_);
     if (const auto* stem = dynamic_cast<const StemSeries*>(&s))
         return keep(stem->x_, stem->y_);
     if (const auto* contour = dynamic_cast<const ContourSeries*>(&s))
@@ -151,6 +151,41 @@ StoredSamples::Columns StoredSamples::columns(const LineSeries& s)
 StoredSamples::Columns StoredSamples::columns(const ScatterSeries& s)
 {
     return {s.columns_->x(), s.columns_->y()};
+}
+
+StoredSamples::Lent<float> StoredSamples::values(const ImageSeries& s)
+{
+    return s.values_.share();
+}
+
+StoredSamples::Lent<float> StoredSamples::values(const ContourSeries& s)
+{
+    return s.z_.share();
+}
+
+StoredSamples::Lent3D StoredSamples::points(const LineSeries3D& s)
+{
+    return {s.x_.share(), s.y_.share(), s.z_.share()};
+}
+
+StoredSamples::Lent3D StoredSamples::points(const ScatterSeries3D& s)
+{
+    return {s.x_.share(), s.y_.share(), s.z_.share()};
+}
+
+StoredSamples::Lent3D StoredSamples::points(const SurfaceSeries& s)
+{
+    return {s.x_grid_.share(), s.y_grid_.share(), s.z_values_.share()};
+}
+
+Coordinates::Shared StoredSamples::vertices(const MeshSeries& s)
+{
+    return s.vertices_.share();
+}
+
+StoredSamples::Lent<std::uint32_t> StoredSamples::indices(const MeshSeries& s)
+{
+    return s.indices_.share();
 }
 
 SampleCopy::SampleCopy(std::vector<double> values)

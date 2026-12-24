@@ -22,6 +22,12 @@ std::vector<OffscreenPngQueue::Image> OffscreenPngQueue::take_finished()
     return std::exchange(finished_, {});
 }
 
+bool OffscreenPngQueue::busy()
+{
+    std::lock_guard lock(mutex_);
+    return rendering_ || !waiting_.empty();
+}
+
 void OffscreenPngQueue::finish()
 {
     {
@@ -44,11 +50,13 @@ void OffscreenPngQueue::run()
             return;   // stop_, and nothing left to render
         Job job = std::move(waiting_.front());
         waiting_.pop_front();
+        rendering_ = true;
         lock.unlock();
         changed_.notify_all();   // room for the next one
         job.render(job.image);
         lock.lock();
         finished_.push_back(std::move(job.image));
+        rendering_ = false;
         if (job.wake)
         {
             lock.unlock();

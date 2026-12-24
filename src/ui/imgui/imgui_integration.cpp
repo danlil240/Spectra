@@ -485,6 +485,14 @@ void ImGuiIntegration::on_swapchain_recreated(VulkanBackend& backend)
     }
 }
 
+void ImGuiIntegration::set_display_scale(float scale)
+{
+    // Never smaller than at 96 dpi: the setting is there for that.
+    display_scale_ = std::isfinite(scale) ? std::clamp(scale, 1.0f, 4.0f) : 1.0f;
+    if (imgui_context_)
+        ui::ThemeManager::set_display_scale(*imgui_context_, &display_scale_);
+}
+
 void ImGuiIntegration::update_layout(float window_width, float window_height, float dt)
 {
     if (layout_manager_)
@@ -1371,10 +1379,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         if (topics_panel_)
             topics_panel_->draw();
         if (log_browser_panel_)
-        {
-            const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot log field");
             log_browser_panel_->draw(current_figure_);
-        }
     }
 
     // Colour vision preview indicator (only while a preview is on).
@@ -1787,7 +1792,7 @@ bool ImGuiIntegration::remove_frame_update(uint64_t id)
     return std::erase_if(frame_updates_, [id](const auto& u) { return u.first == id; }) > 0;
 }
 
-void ImGuiIntegration::update_dock_space()
+void ImGuiIntegration::update_dock_space(bool home_screen)
 {
     if (!app_shell_ || !layout_manager_)
         return;
@@ -1802,7 +1807,10 @@ void ImGuiIntegration::update_dock_space()
     }
     if (dock_canvas_override_)
         layout_manager_->clear_canvas_override();   // dock over the whole workspace
-    const auto central    = app_shell_->submit_dock_space(layout_manager_->workspace_rect());
+    Rect workspace = layout_manager_->workspace_rect();
+    if (home_screen)   // without the nav rail and the sidebar
+        workspace = Rect{0.0f, workspace.y, workspace.x + workspace.w, workspace.h};
+    const auto central    = app_shell_->submit_dock_space(workspace);
     dock_canvas_override_ = central.has_value();
     if (central)
         layout_manager_->set_canvas_override(*central);
@@ -1825,7 +1833,7 @@ void ImGuiIntegration::build_empty_ui()
     if (command_bar_visible_)
         draw_command_bar();
 
-    update_dock_space();
+    update_dock_space(/*home_screen=*/true);
 
     // Draw welcome screen with centered logo.  WindowRuntime clears the window
     // to its background colour: a fill here would cover the scene of an add-on.
@@ -1873,7 +1881,6 @@ void ImGuiIntegration::build_empty_ui()
     {
         if (app_shell_)
             app_shell_->prepare_core_dock("core.logs");
-        const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot log field");
         log_browser_panel_->draw();
     }
 
@@ -2279,7 +2286,8 @@ void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
     csv_load_->path = path;
     csv_load_->result =
         std::async(std::launch::async,
-                   [path, progress = &csv_load_->progress]() { return parse_csv(path, progress); });
+                   [path, progress = &csv_load_->progress, cancel = &csv_load_->cancel]()
+                   { return parse_csv(path, progress, cancel); });
 }
 
 void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data)

@@ -250,8 +250,8 @@ def _surface_samples(x, y, z) -> bytes:
         ya = np.asarray(y, dtype=np.float64)[:n]
         ci = np.minimum(np.searchsorted(ux_a, xa - 1e-6), ncols - 1)
         ri = np.minimum(np.searchsorted(uy_a, ya - 1e-6), nrows - 1)
-        z_grid = np.zeros(nrows * ncols, dtype=np.float32)
-        z_grid[ri * ncols + ci] = np.asarray(z, dtype=np.float32)[:n]
+        z_grid = np.zeros(nrows * ncols)
+        z_grid[ri * ncols + ci] = np.asarray(z, dtype=np.float64)[:n]
         return _samples.surface(ux, uy, z_grid)
     import bisect
 

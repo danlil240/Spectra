@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <spectra/chunked_series.hpp>
 #include <spectra/custom_series.hpp>
 #include <spectra/series.hpp>
@@ -13,6 +14,7 @@
 #include <spectra/series_shapes3d.hpp>
 #include <spectra/series_stats.hpp>
 
+#include "data/column.hpp"
 #include "doc/generated/doc_state_mapping.hpp"
 #include "doc/state_util.hpp"
 
@@ -313,16 +315,20 @@ fb::Shapes3DStateT capture(const ShapeSeries3D& series)
     capture_generated(series, s);
     for (const ShapeDef3D& d : series.shapes())
     {
-        auto o                    = std::make_unique<fb::ShapeDef3DT>();
-        o->type                   = static_cast<fb::Shape3DType>(d.type);
-        o->color                  = color_state(d.shape_color);
-        o->params                 = fb::Params7(static_cast<float>(d.params[0]),
+        auto o    = std::make_unique<fb::ShapeDef3DT>();
+        o->type   = static_cast<fb::Shape3DType>(d.type);
+        o->color  = color_state(d.shape_color);
+        o->params = fb::Params7(static_cast<float>(d.params[0]),
                                 static_cast<float>(d.params[1]),
                                 static_cast<float>(d.params[2]),
                                 static_cast<float>(d.params[3]),
                                 static_cast<float>(d.params[4]),
                                 static_cast<float>(d.params[5]),
                                 static_cast<float>(d.params[6]));
+        if (std::any_of(std::begin(d.params),
+                        std::end(d.params),
+                        [](double v) { return !data::fits_float(v); }))
+            o->params64.assign(std::begin(d.params), std::end(d.params));
         o->segments               = d.segments;
         o->arrow_head_length_frac = d.arrow_head_length_frac;
         o->arrow_head_radius_mult = d.arrow_head_radius_mult;
@@ -339,15 +345,17 @@ void apply(const fb::Shapes3DStateT& s, ShapeSeries3D& series)
         if (!o)
             continue;
         ShapeDef3D d;
-        d.type                   = static_cast<ShapeDef3D::Type>(o->type);
-        d.shape_color            = color_of(o->color);
-        d.params[0]              = o->params.p0();
-        d.params[1]              = o->params.p1();
-        d.params[2]              = o->params.p2();
-        d.params[3]              = o->params.p3();
-        d.params[4]              = o->params.p4();
-        d.params[5]              = o->params.p5();
-        d.params[6]              = o->params.p6();
+        d.type        = static_cast<ShapeDef3D::Type>(o->type);
+        d.shape_color = color_of(o->color);
+        d.params[0]   = o->params.p0();
+        d.params[1]   = o->params.p1();
+        d.params[2]   = o->params.p2();
+        d.params[3]   = o->params.p3();
+        d.params[4]   = o->params.p4();
+        d.params[5]   = o->params.p5();
+        d.params[6]   = o->params.p6();
+        if (o->params64.size() == std::size(d.params))
+            std::copy(o->params64.begin(), o->params64.end(), std::begin(d.params));
         d.segments               = std::clamp(o->segments, 3, 65536);
         d.arrow_head_length_frac = o->arrow_head_length_frac;
         d.arrow_head_radius_mult = o->arrow_head_radius_mult;

@@ -66,6 +66,8 @@ class RobotModelDisplay : public DisplayPlugin
                                                      const std::string&       type,
                                                      std::span<const uint8_t> cdr) override;
     void                     clear_playback() override;
+    // Several nodes may send the joints, each its own.
+    int64_t playback_history_ns() const override { return 5'000'000'000; }
 
     std::string serialize_config_blob() const override;
     void        deserialize_config_blob(const std::string& blob) override;

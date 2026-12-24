@@ -15,6 +15,7 @@
 #include "ui/window/window_placement.hpp"
 #include <climits>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Forward declarations
@@ -124,6 +125,9 @@ class WindowManager
     // resources before cleanup.  Do NOT call while iterating windows().
     void destroy_window(uint32_t window_id);
 
+    // Takes every window off the screen, before the app waits for its last work.
+    void hide_all();
+
     // Process any windows that have been marked for close (either via
     // request_close or GLFW's should_close flag).
     void process_pending_closes();
@@ -193,6 +197,12 @@ class WindowManager
 
     // Usable area of the primary monitor; false when unknown (e.g. headless).
     bool primary_work_area(ScreenWorkArea& out) const;
+
+    // Size for a new window with a figure out of the window @p from.  A figure
+    // shown there has that window's pixels as its size, and a new window is
+    // made larger by the scale of its display once more.
+    std::pair<uint32_t, uint32_t> new_window_size(const Figure*        figure,
+                                                  const WindowContext* from) const;
 
     // Cascade position for a new width x height figure window: offset
     // WINDOW_CASCADE_STEP px per open figure window from the first one,
@@ -355,13 +365,14 @@ class WindowManager
     // windows so all windows get the same drag behavior.
     using TabDetachHandler = std::function<
         void(FigureId fid, uint32_t w, uint32_t h, const std::string& title, int sx, int sy)>;
-    using TabMoveHandler       = std::function<void(FigureId fid,
+    using TabMoveHandler = std::function<void(FigureId fid,
                                               uint32_t target_window_id,
                                               int      drop_zone,
                                               float    local_x,
                                               float    local_y,
                                               FigureId target_figure_id)>;
-    using RedrawRequestHandler = std::function<void(const char* reason)>;
+    // `window`: the id of the only window to draw, 0 for every window.
+    using RedrawRequestHandler = std::function<void(const char* reason, uint32_t window)>;
     using FileDropHandler      = std::function<void(uint32_t window_id, const std::string& path)>;
     using FigureUnregisteringHandler = std::function<void(FigureId, Figure*)>;
     using InteractiveFrameHandler    = std::function<void()>;
@@ -457,6 +468,7 @@ class WindowManager
     static void glfw_window_close_callback(GLFWwindow* window);
     static void glfw_window_focus_callback(GLFWwindow* window, int focused);
     static void glfw_window_refresh_callback(GLFWwindow* window);
+    static void glfw_content_scale_callback(GLFWwindow* window, float x, float y);
 
     // Framebuffer/close/focus/refresh — shared by all GLFW windows.
     void install_glfw_lifecycle_callbacks(GLFWwindow* glfw_win);
@@ -476,7 +488,13 @@ class WindowManager
     // Helper: find the WindowContext for an SDL3 window handle
     WindowContext* find_by_sdl3_window(SDL_Window* window) const;
 
+    // Every window, or only `of` for what stays inside it (the pointer over it,
+    // the wheel).
     void request_redraw(const char* reason);
+    void request_redraw(const char* reason, const WindowContext& of);
+
+    // Asks the window system for the scale of the display the window is on.
+    void update_display_scale(WindowContext& wctx);
 
     // Initialize the full UI subsystem bundle (ImGui, FigureManager, etc.)
     bool init_window_ui(WindowContext& wctx, FigureId initial_figure_id);
@@ -528,6 +546,11 @@ class WindowManager
     RedrawRequestHandler    redraw_request_handler_;
     InteractiveFrameHandler interactive_frame_handler_;
     bool                    interactive_frame_in_flight_ = false;
+
+    // Images that closed windows had not finished exporting.
+    struct UnfinishedExports;
+    std::vector<std::shared_ptr<UnfinishedExports>> unfinished_exports_;
+    void                                            collect_unfinished_exports(bool wait);
 
     // OS file drop handler
     FileDropHandler            file_drop_handler_;

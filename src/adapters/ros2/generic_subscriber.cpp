@@ -36,19 +36,17 @@ RingBuffer::RingBuffer(size_t capacity)
 {
 }
 
-void RingBuffer::push(const FieldSample& s)
+bool RingBuffer::push(const FieldSample& s)
 {
     const size_t h = head_.load(std::memory_order_relaxed);
     const size_t t = tail_.load(std::memory_order_acquire);
 
     if (h - t >= capacity_)
-    {
-        // Buffer full — advance tail to drop oldest sample.
-        tail_.store(t + 1, std::memory_order_release);
-    }
+        return false;
 
     data_[h & mask_] = s;
     head_.store(h + 1, std::memory_order_release);
+    return true;
 }
 
 bool RingBuffer::pop(FieldSample& out)
@@ -374,15 +372,8 @@ void GenericSubscriber::extract_fields(const ExtractorSet& set, const HubMessage
         }
         else
         {
-            const size_t before = ex->ring->size();
-            ex->ring->push(FieldSample(ts_ns, val, stamp_ns, receive_ns));
-            const size_t after = ex->ring->size();
-
-            stat_written_.fetch_add(1, std::memory_order_relaxed);
-            // If size did not grow the ring was full and a sample was silently
-            // replaced (push() drops oldest).  Count as dropped.
-            if (after <= before)
-                stat_ring_dropped_.fetch_add(1, std::memory_order_relaxed);
+            const bool kept = ex->ring->push(FieldSample(ts_ns, val, stamp_ns, receive_ns));
+            (kept ? stat_written_ : stat_ring_dropped_).fetch_add(1, std::memory_order_relaxed);
         }
     }
 }

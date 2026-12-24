@@ -28,7 +28,6 @@
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/shell/app_menu_skeleton.hpp"
-    #include "ui/shell/dock_slot.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/logs/log_browser_panel.hpp"
     #include "ui/topics/topics_panel.hpp"
@@ -240,6 +239,10 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
     help.tooltip    = with_key(help.tooltip, "help.shortcuts");
     help.pin_bottom = true;
     out.push_back(std::move(help));
+
+    // Panels of add-ons are registered after Settings: drawn below it, they would leave
+    // the rail at the bottom while its middle is empty.
+    std::ranges::stable_partition(out, [](const NavItem& item) { return !item.pin_bottom; });
 }
 
 void SpectraNavRail::draw()
@@ -252,7 +255,7 @@ void SpectraNavRail::draw()
         return;
 
     // Wheel-scrollable (no scrollbar): on windows too short for every item
-    // even at the smallest cells, the bottom ones (Help) stay reachable.
+    // even at the smallest cells, all stay reachable.
     ImGuiWindowFlags flags =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
         | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing
@@ -331,7 +334,8 @@ void SpectraNavRail::draw()
 
         // Grouping: the tool-mode buttons (one is always active) sit on a
         // shared tray drawn behind them (channel 0); Settings and Help are
-        // pinned to the bottom of the rail, away from the panel toggles.
+        // pinned to the bottom edge of the rail.  When the others do not fit
+        // above them, those scroll there and these two stay where they are.
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->ChannelsSplit(2);
         dl->ChannelsSetCurrent(1);
@@ -339,8 +343,28 @@ void SpectraNavRail::draw()
         for (const NavItem& item : items)
             if (item.pin_bottom)
                 ++pinned_count;
+        // Cells stop shrinking at the smallest size, separators follow the scale.
+        const float btn_h = LayoutManager::NAV_RAIL_CELL_HEIGHT
+                            * std::max(scale,
+                                       LayoutManager::NAV_RAIL_CELL_HEIGHT_MIN
+                                           / LayoutManager::NAV_RAIL_CELL_HEIGHT);
+        const float pinned_h = static_cast<float>(pinned_count) * btn_h;
+        const float pin_y    = bounds.y + bounds.h - ui::tokens::SPACE_3 - pinned_h;
+        const float room_h   = pin_y - bounds.y - ui::tokens::SPACE_3;
+        const float needed_h = static_cast<float>(button_count - pinned_count) * btn_h
+                               + static_cast<float>(sep_count) * 2.0f * ui::tokens::SPACE_2 * scale;
+        // On a rail so short that hardly anything fits above them they scroll too.
+        const bool fixed_pins =
+            pinned_count > 0 && needed_h > room_h + 1.0f && room_h >= 2.0f * btn_h;
+        spectra::Rect room = bounds;   // the part that scrolls
+        if (fixed_pins)
+            room.h = pin_y - bounds.y;
+        const float room_bottom = room.y + room.h;
+        if (fixed_pins)
+            ImGui::PushClipRect(ImVec2(room.x, room.y), ImVec2(room.x + room.w, room_bottom), true);
+        ImVec2 content_end(0.0f, 0.0f);
+
         bool  pinned_placed = false;
-        float btn_h         = 0.0f;
         float tray_top      = -1.0f;
         float tray_bottom   = -1.0f;
         auto  flush_tray    = [&]()
@@ -377,11 +401,17 @@ void SpectraNavRail::draw()
             }
             if (item.pin_bottom && !pinned_placed)
             {
-                pinned_placed      = true;
-                const float bottom = bounds.y + bounds.h - ui::tokens::SPACE_3;
-                const float pin_y  = bottom - static_cast<float>(pinned_count) * btn_h;
-                const float cur_y  = ImGui::GetCursorScreenPos().y;
-                if (btn_h > 0.0f && pin_y > cur_y)
+                pinned_placed     = true;
+                const float cur_y = ImGui::GetCursorScreenPos().y;
+                if (fixed_pins)
+                {
+                    // Room below the others, so that the last one scrolls into view.
+                    flush_tray();
+                    ImGui::Dummy(ImVec2(0.0f, pinned_h));
+                    content_end = ImGui::GetCurrentWindow()->DC.CursorMaxPos;
+                    ImGui::PopClipRect();
+                }
+                if (fixed_pins || pin_y > cur_y)
                 {
                     ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, pin_y));
                     // Hairline above the pinned group.
@@ -412,7 +442,6 @@ void SpectraNavRail::draw()
                 if (item.id == "markers" && markers_popover_open_)
                     markers_popover_fresh_ = true;
             }
-            btn_h = std::max(btn_h, ImGui::GetItemRectSize().y);
             if (item.tool_mode)
             {
                 if (tray_top < 0.0f)
@@ -421,15 +450,22 @@ void SpectraNavRail::draw()
             }
             if (item.id == "markers")
             {
-                markers_btn_x_  = ImGui::GetItemRectMin().x;
-                markers_btn_y_  = ImGui::GetItemRectMin().y;
-                markers_btn_x1_ = ImGui::GetItemRectMax().x;
-                markers_btn_y1_ = ImGui::GetItemRectMax().y;
+                // The part that shows; the popover stays level with it when it is scrolled away.
+                const ImVec2 lo    = ImGui::GetItemRectMin();
+                const ImVec2 hi    = ImGui::GetItemRectMax();
+                markers_btn_x_     = lo.x;
+                markers_btn_y_     = std::max(lo.y, room.y);
+                markers_btn_x1_    = hi.x;
+                markers_btn_y1_    = std::min(hi.y, room_bottom);
+                markers_popover_y_ = std::max(std::min(lo.y, room_bottom - btn_h), room.y);
             }
         }
         flush_tray();
+        // Where the fixed buttons are must not count for the length of the scrolled part.
+        if (fixed_pins)
+            ImGui::GetCurrentWindow()->DC.CursorMaxPos = content_end;
         dl->ChannelsMerge();
-        draw_overflow_cues(bounds, scale);
+        draw_overflow_cues(room, scale);
     }
     ImGui::End();
     ImGui::PopStyleColor();
@@ -442,8 +478,7 @@ void SpectraNavRail::draw_overflow_cues(const spectra::Rect& bounds, float scale
 {
     // QA S3-34: on a window too short for every item, even at the smallest
     // cells, the rail scrolls with the wheel.  A fading band with a chevron at
-    // the edge where items are hidden says so (Settings and Help are at the
-    // bottom, so they used to vanish without a trace).
+    // the edge of the scrolled part where items are hidden says so.
     const float scroll_y   = ImGui::GetScrollY();
     const float scroll_max = ImGui::GetScrollMaxY();
     if (scroll_max < 1.0f)
@@ -519,7 +554,7 @@ void SpectraNavRail::draw_markers_popover()
     lookup.id_of   = imgui_->get_figure_id_;
     lookup.resolve = imgui_->get_figure_ptr_;
 
-    ImGui::SetNextWindowPos(ImVec2(markers_btn_x1_ + ui::tokens::SPACE_2, markers_btn_y_),
+    ImGui::SetNextWindowPos(ImVec2(markers_btn_x1_ + ui::tokens::SPACE_2, markers_popover_y_),
                             ImGuiCond_Always);
     // Fixed width (scales with the UI font) so value columns are not clipped.
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 22.0f, 0.0f), ImGuiCond_Always);
@@ -863,6 +898,7 @@ std::optional<spectra::Rect> SpectraAppShell::submit_dock_space(const spectra::R
         main_dockspace_id_ = ImGui::GetID("##SpectraDockSpace");
         // Panels paint their own background.  Dear ImGui would paint one behind
         // all of them, over a scene that is drawn under the UI.
+        canvas_room_.apply(main_dockspace_id_, ImGui::GetContentRegionAvail().x);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         ImGui::DockSpace(
             main_dockspace_id_,
@@ -1128,12 +1164,8 @@ void SpectraAppShell::on_register_panels()
         false,
         [this](bool* /*p_open*/)
         {
-            if (!imgui_->log_browser_panel_)
-                return;
-            // A field plotted from the panel is one undo step.
-            const series_ops::AddedSeriesRecorder undo_step(imgui_->series_ops_host_,
-                                                            "Plot log field");
-            imgui_->log_browser_panel_->draw(imgui_->current_figure_);
+            if (imgui_->log_browser_panel_)
+                imgui_->log_browser_panel_->draw(imgui_->current_figure_);
         });
 
     add("core.settings",

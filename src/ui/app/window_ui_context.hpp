@@ -210,6 +210,14 @@ struct WindowUIContext
     int applied_dark_title_bar_ = -1;
 #endif
 
+    // Time that passed while the window waited for its display and others were
+    // drawn: its next frame makes up for it.
+    float waited_dt           = 0.0f;
+    float waited_animation_dt = 0.0f;
+
+    // What the window showed when it was drawn last (SessionRuntime::tick).
+    uint64_t drawn_content = 0;
+
     // Runtime copy of last export directory. Synced to WorkspaceData on save/load.
     // Empty until something is exported from this window (or a workspace
     // that remembers one is opened).

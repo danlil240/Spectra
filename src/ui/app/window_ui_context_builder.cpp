@@ -22,6 +22,7 @@
         #include <SDL3/SDL.h>
     #endif
 
+    #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/data/csv_plot.hpp"
@@ -162,6 +163,59 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
             fig_mgr.set_title(id, title);
             fig_mgr.switch_to(id);
             return registry.get(id);
+        });
+    log_panel.set_figure_access(
+        [&registry]
+        {
+            std::vector<Figure*> all;
+            for (const FigureId id : registry.all_ids())
+                if (Figure* figure = registry.get(id))
+                    all.push_back(figure);
+            return all;
+        },
+        [&fig_mgr, &registry](const Figure& figure)
+        {
+            for (const FigureId id : fig_mgr.figure_ids())
+                if (registry.get(id) == &figure)
+                {
+                    fig_mgr.queue_switch(id);
+                    return true;
+                }
+            return false;
+        });
+    // One undo step, which also reaches the program that owns the figure, if any.
+    log_panel.set_edit_recorder(
+        [&fig_mgr, &registry, undo = &ui.undo_mgr, panel = &log_panel, imgui = ui.imgui_ui.get()](
+            const Figure*                figure,
+            const Axes*                  target,
+            const std::string&           label,
+            const std::function<void()>& change)
+        {
+            FigureId edited = INVALID_FIGURE_ID;
+            if (figure || target)
+                for (const FigureId id : registry.all_ids())
+                    if (Figure* f = registry.get(id))
+                        if (f == figure || (!figure && series_ops::figure_owns_axes(*f, target)))
+                            edited = id;
+            if (edited == INVALID_FIGURE_ID)
+                edited = fig_mgr.active_index();
+            const auto find = [&registry, edited] { return registry.get(edited); };
+            if (Figure* f = find())
+            {
+                ui::logs::edit_plots(*undo, *panel, *f, find, label, change);
+                return;
+            }
+            // There is no figure yet: `change` makes one.
+            const series_ops::Host& host   = imgui->series_ops_host();
+            const auto              before = series_ops::count_series(host);
+            undo->begin_group(label);
+            change();
+            if (series_ops::record_added_since(host, before, label) > 0)
+                ui::logs::push_before_undo(*undo,
+                                           *panel,
+                                           [&registry, made = fig_mgr.active_index()]
+                                           { return registry.get(made); });
+            undo->end_group();
         });
     log_panel.set_save_path_callback(
         [ui_ctx = &ui](const std::string&                      default_name,
@@ -534,7 +588,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             // goes below the last one of the active figure and is taken away
             // again by the plot's undo step.
             ui->data_sidebar.model().set_placer(
-                [fm = ui->fig_mgr, imgui = ui->imgui_ui.get(), undo = &ui->undo_mgr](
+                [fm    = ui->fig_mgr,
+                 imgui = ui->imgui_ui.get(),
+                 undo  = &ui->undo_mgr,
+                 logs  = &ui->log_browser_panel](
                     ui::data_sidebar::DataSidebarModel::PlotPlace     place,
                     const ui::data_sidebar::DataSidebarModel::PlotFn& plot)
                 {
@@ -565,6 +622,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     ui::data_sidebar::PlotResult result{
                         false,
                         "A 3D figure has no subplot grid to add to"};
+                    undo->begin_group("Plot in New Subplot");
                     series_ops::fill_new_subplot(imgui->series_ops_host(),
                                                  cur.figure_id,
                                                  last,
@@ -578,6 +636,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                                                      // Only when the series is in it.
                                                      return result.ok && !made.series().empty();
                                                  });
+                    if (result.ok)
+                        ui::logs::push_before_undo(*undo,
+                                                   *logs,
+                                                   [reg = &fm->registry(), id = cur.figure_id]
+                                                   { return reg->get(id); });
+                    undo->end_group();
                     return result;
                 });
             // Plotted fields carry their series colour; activating one again
@@ -684,14 +748,6 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 });
             ui->imgui_ui->set_data_sidebar(&ui->data_sidebar);
             ui->data_sidebar.set_undo_manager(&ui->undo_mgr);
-            // So is one from the Log Browser, and one dropped onto a plot.
-            ui->log_browser_panel.set_plot_step(
-                [imgui = ui->imgui_ui.get()](const std::function<void()>& plot)
-                {
-                    const series_ops::AddedSeriesRecorder step(imgui->series_ops_host(),
-                                                               "Plot log field");
-                    plot();
-                });
             // Plotting a field (double-click, Enter, drop) is one undo step.
             ui->data_sidebar.model().set_plot_observer(
                 [imgui = ui->imgui_ui.get(), counts]()
@@ -985,6 +1041,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->settings_panel.set_shortcut_config(&ui->settings_cfg);
     ui->export_dialog.set_settings_store(ui->settings_store);
     ui->export_dialog.set_theme_manager(options.theme_mgr);
+    ui->export_dialog.set_backend(options.backend);
     ui->export_dialog.set_start_dir_fn([ui_raw = ui.get()]()
                                        { return ui_raw->export_start_dir(); });
     if (ui->imgui_ui)

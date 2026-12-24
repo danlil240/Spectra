@@ -319,7 +319,7 @@ TEST_F(Px4LogPlotsTest, PresetFigureHasOneSubplotPerGroupThatTheLogHolds)
 
     // Voltage and current are logged; the charge group's fields are not.
     EXPECT_EQ(out.groups, 1u);
-    EXPECT_GE(out.missing, 1u);
+    EXPECT_GE(out.missing.size(), 1u);
     ASSERT_EQ(fig.axes().size(), 1u);
     Axes& ax = *fig.axes().front();
     EXPECT_EQ(ax.title(), "Battery voltage and current");
@@ -346,7 +346,7 @@ TEST_F(Px4LogPlotsTest, PresetFigureDrawsSpectrumAndSpectrogramGroups)
     Px4PresetPlot      out = plot_px4_preset(fig, s.groups, log);
 
     EXPECT_EQ(out.groups, 3u);
-    EXPECT_EQ(out.missing, 1u);
+    EXPECT_EQ(out.missing, std::vector<std::string>{"nothing.x"});
     ASSERT_EQ(fig.axes().size(), 3u);
     EXPECT_EQ(out.time_axes.size(), 1u);   // decorations go on the time subplot only
 
@@ -402,24 +402,39 @@ TEST(Px4LogPlots, AutoPlotGridKeepsPlotsUsable)
     EXPECT_EQ(px4_auto_plot_grid(3), (std::pair<int, int>{3, 1}));
     EXPECT_EQ(px4_auto_plot_grid(4), (std::pair<int, int>{2, 2}));
     EXPECT_EQ(px4_auto_plot_grid(6), (std::pair<int, int>{3, 2}));
-    // A third column only past eight: the legends beside the plots keep their room (QA S7-15).
+    // Never a third column: the legends beside the plots keep their room (QA S7-15).
     EXPECT_EQ(px4_auto_plot_grid(7), (std::pair<int, int>{4, 2}));
     EXPECT_EQ(px4_auto_plot_grid(8), (std::pair<int, int>{4, 2}));
-    EXPECT_EQ(px4_auto_plot_grid(9), (std::pair<int, int>{3, 3}));
-    EXPECT_EQ(px4_auto_plot_grid(10), (std::pair<int, int>{4, 3}));
+    EXPECT_EQ(px4_auto_plot_grid(9), (std::pair<int, int>{5, 2}));
+    EXPECT_EQ(px4_auto_plot_grid(10), (std::pair<int, int>{5, 2}));
 }
 
-TEST(Px4LogPlots, CenterAxesOnKeepsTheWidth)
+TEST(Px4LogPlots, ATimeIsShownWithoutLeavingTheData)
 {
+    using spectra::AxisLimits;
+    const AxisLimits data{0.0, 100.0};
+    EXPECT_FALSE(view_showing({0.0, 100.0}, data, 2.0));   // in view: the plot stays
+    EXPECT_FALSE(view_showing({10.0, 20.0}, data, 20.0));
+    const auto expect = [&](AxisLimits view, double t, double lo, double hi)
+    {
+        const auto to = view_showing(view, data, t);
+        ASSERT_TRUE(to.has_value());
+        EXPECT_DOUBLE_EQ(to->min, lo);
+        EXPECT_DOUBLE_EQ(to->max, hi);
+    };
+    expect({10.0, 20.0}, 50.0, 45.0, 55.0);
+    expect({10.0, 20.0}, 2.0, 0.0, 10.0);
+    expect({10.0, 20.0}, 99.0, 90.0, 100.0);
+    expect({10.0, 20.0}, 130.0, 125.0, 135.0);    // outside the data itself
+    expect({200.0, 400.0}, 50.0, -50.0, 150.0);   // wider than the data: all of it
+
     Figure fig;
     Axes&  a = fig.subplot(2, 1, 1);
     Axes&  b = fig.subplot(2, 1, 2);
     a.xlim(0.0, 10.0);
-    b.xlim(100.0, 104.0);
+    b.sharex(a);
     std::vector<Axes*> axes{&a, &b, nullptr};
-    center_axes_on(axes, 50.0);
+    show_time_on(axes, data, 50.0);
     EXPECT_DOUBLE_EQ(a.x_limits().min, 45.0);
-    EXPECT_DOUBLE_EQ(a.x_limits().max, 55.0);
-    EXPECT_DOUBLE_EQ(b.x_limits().min, 48.0);
-    EXPECT_DOUBLE_EQ(b.x_limits().max, 52.0);
+    EXPECT_DOUBLE_EQ(b.x_limits().max, 55.0);
 }

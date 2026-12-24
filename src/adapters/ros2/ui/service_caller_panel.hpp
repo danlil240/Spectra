@@ -176,6 +176,7 @@ class ServiceCallerPanel
     char                      filter_buf_[256]{};
     std::string               filter_str_;
     bool                      refresh_requested_{true};
+    uint64_t                  seen_generation_{0};   // of the discovery, in services_snap_
     std::string               own_node_;
     bool                      show_own_services_{false};
 

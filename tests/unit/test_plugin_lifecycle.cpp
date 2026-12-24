@@ -134,6 +134,38 @@ std::string describe(const MockLifecycleCounters& c)
 
 }   // namespace
 
+// The saved list of plug-ins names the file again, also with a backslash in its path.
+TEST(PluginLifecycle, ASavedPathWithABackslashIsReadBack)
+{
+    const std::filesystem::path built = SPECTRA_MOCK_LIFECYCLE_PLUGIN_PATH;
+    if (built.empty() || !std::filesystem::exists(built))
+        GTEST_SKIP() << "mock_lifecycle_plugin not found at: " << built;
+    // On Windows the backslash separates the folders, elsewhere it is part of the name.
+    const auto dir = std::filesystem::temp_directory_path() / "spectra_plugin_path_test";
+    std::filesystem::create_directories(dir);
+    const std::string path = dir.string() + "\\" + "copy" + built.extension().string();
+    std::filesystem::copy_file(built, path, std::filesystem::copy_options::overwrite_existing);
+
+    SeriesTypeRegistry series_types;
+    TransformRegistry  transforms;
+    std::string        state;
+    for (int round = 0; round < 2; ++round)   // saved, read back and saved again
+    {
+        PluginManager mgr;
+        mgr.set_series_type_registry(&series_types);
+        mgr.set_transform_registry(&transforms);
+        if (round == 0)
+            ASSERT_TRUE(mgr.load_plugin(path));
+        else
+            ASSERT_TRUE(mgr.deserialize_state(state));
+        ASSERT_EQ(mgr.plugins().size(), 1u);
+        EXPECT_EQ(mgr.plugins()[0].path, path);
+        state = mgr.serialize_state();
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
+
 TEST(PluginLifecycle, LoadUseDisableUnloadReloadShutdown)
 {
     const std::string path = SPECTRA_MOCK_LIFECYCLE_PLUGIN_PATH;

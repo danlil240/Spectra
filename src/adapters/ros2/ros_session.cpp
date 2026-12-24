@@ -227,6 +227,7 @@ json to_json(const TopicMonitorState& topic_monitor)
         {"show_pubs", topic_monitor.show_pubs},
         {"show_subs", topic_monitor.show_subs},
         {"show_bw", topic_monitor.show_bw},
+        {"show_age", topic_monitor.show_age},
     };
 }
 
@@ -306,6 +307,7 @@ TopicMonitorState topic_monitor_state_from_json(const json& value)
     topic_monitor.show_pubs = value.value("show_pubs", true);
     topic_monitor.show_subs = value.value("show_subs", true);
     topic_monitor.show_bw   = value.value("show_bw", true);
+    topic_monitor.show_age  = value.value("show_age", true);
     return topic_monitor;
 }
 
@@ -1645,6 +1647,7 @@ static TopicMonitorState deserialize_topic_monitor(const std::string& json)
     state.show_pubs = RosSessionManager::json_get_bool(json, "show_pubs", true);
     state.show_subs = RosSessionManager::json_get_bool(json, "show_subs", true);
     state.show_bw   = RosSessionManager::json_get_bool(json, "show_bw", true);
+    state.show_age  = RosSessionManager::json_get_bool(json, "show_age", true);
     return state;
 }
 

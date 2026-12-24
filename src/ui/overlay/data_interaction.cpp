@@ -22,6 +22,7 @@
     #include "core/series_columns.hpp"
     #include "nearest_search.hpp"
     #include "axes3d_pick.hpp"
+    #include "canvas_overlay_layer.hpp"
     #include "crosshair_mapping.hpp"
     #include "doc/doc_state.hpp"
     #include "series_probe.hpp"
@@ -39,6 +40,30 @@ namespace spectra
 namespace
 {
 constexpr int SHIFT_MOD = 0x0001;   // GLFW_MOD_SHIFT
+
+// Keeps what is drawn to `dl` inside the pane of `figure`: with a scrolled page of
+// plots the overlays would reach over the tab strip or a panel below the plots.
+class PaneClip
+{
+   public:
+    PaneClip(ImDrawList* dl, const Figure* figure) : dl_(figure ? dl : nullptr)
+    {
+        if (!dl_)
+            return;
+        const Rect area = ui::figure_area(figure);
+        dl_->PushClipRect(ImVec2(area.x, area.y), ImVec2(area.x + area.w, area.y + area.h), true);
+    }
+    ~PaneClip()
+    {
+        if (dl_)
+            dl_->PopClipRect();
+    }
+    PaneClip(const PaneClip&)            = delete;
+    PaneClip& operator=(const PaneClip&) = delete;
+
+   private:
+    ImDrawList* dl_;
+};
 }   // namespace
 
 void DataInteraction::set_fonts(ImFont* body, ImFont* heading, ImFont* icon)
@@ -375,6 +400,7 @@ void DataInteraction::draw_legend_for_figure(Figure& figure)
 
 void DataInteraction::draw_pinned_overlays(Figure& figure, ImDrawList* dl)
 {
+    const PaneClip clip(dl, &figure);
     offview_hints_drawn_ += draw_offview_hints(figure, dl);
 
     // Draw markers (data tips) — always visible, even when cursor is outside the figure.
@@ -455,21 +481,24 @@ void DataInteraction::draw_overlays(float       window_width,
     }
 
     // Draw crosshair: use multi-axes mode if figure has multiple axes
-    const CursorReadout cross = crosshair_cursor();
-    if (hovered && hovered->axes().size() > 1)
     {
-        crosshair_.draw_all_axes(cross, *hovered, axis_link_mgr_, dl);
-    }
-    else if (active_axes_)
-    {
-        crosshair_.draw(cross,
-                        active_viewport_,
-                        xlim_min_,
-                        xlim_max_,
-                        ylim_min_,
-                        ylim_max_,
-                        dl,
-                        active_axes_);
+        const PaneClip      clip(dl, hovered);
+        const CursorReadout cross = crosshair_cursor();
+        if (hovered && hovered->axes().size() > 1)
+        {
+            crosshair_.draw_all_axes(cross, *hovered, axis_link_mgr_, dl);
+        }
+        else if (active_axes_)
+        {
+            crosshair_.draw(cross,
+                            active_viewport_,
+                            xlim_min_,
+                            xlim_max_,
+                            ylim_min_,
+                            ylim_max_,
+                            dl,
+                            active_axes_);
+        }
     }
 
     // Compare-at-X readout with the crosshair: one tooltip listing every

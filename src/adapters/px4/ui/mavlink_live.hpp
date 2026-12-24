@@ -198,9 +198,12 @@ class MavlinkLive
     void draw();
 
     // Plots a field the user double-clicked in the panel (an empty field: the
-    // whole channel).  Without it the panel only shows the values.
-    using PlotFn = std::function<
-        void(uint32_t connection, const std::string& channel, const std::string& field)>;
+    // whole channel); with Shift into a new subplot.  Without it the panel only shows the
+    // values.
+    using PlotFn = std::function<void(uint32_t           connection,
+                                      const std::string& channel,
+                                      const std::string& field,
+                                      bool               new_subplot)>;
     void set_plot_request(PlotFn fn) { plot_request_ = std::move(fn); }
 
    private:
@@ -236,7 +239,7 @@ class MavlinkLive
     std::vector<px4::TelemetryMessage>       scratch_;
     std::vector<LinkState>                   last_states_;   // seen by tick()
     std::chrono::steady_clock::time_point    last_refresh_{};
-    double                                   view_s_         = 30.0;
+    double                                   view_s_           = 30.0;
     double                                   history_s_        = 600.0;
     double                                   paused_history_s_ = 3600.0;
     bool                                     paused_           = false;

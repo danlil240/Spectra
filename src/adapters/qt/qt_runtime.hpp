@@ -169,6 +169,23 @@ class QtRuntime
     // Returns true when the callback ran.
     bool poll_theme_change();
 
+    // Called when a window needs a frame: after forwarded input, when the mouse leaves,
+    // after a theme change, when a resize was held back, and after each frame while
+    // something in it still moves.  Draw on this call instead of on a timer.  It comes from
+    // the Qt event loop, never from inside a frame or an input call, and at most once until
+    // the next begin_frame() of that window.  It is not called for data, axes or figures
+    // that the host changes itself, nor for events the host gives only to its InputHandler.
+    // Pass nullptr to clear.
+    using RedrawCallback = std::function<void(QWindow*)>;
+    void set_redraw_callback(RedrawCallback cb);
+    // True while `window` should be drawn again without a new event.
+    bool needs_frame(QWindow* window) const;
+
+    // Called once, from the event loop, when device_lost() turns true.  It may replace the
+    // runtime by a new one.
+    using DeviceLostCallback = std::function<void()>;
+    void set_device_lost_callback(DeviceLostCallback cb);
+
    private:
     struct WindowState
     {
@@ -183,6 +200,7 @@ class QtRuntime
         double       device_pixel_ratio = 0.0;
         SurfaceScale surface_scale{};
         bool         resize_timer_scheduled = false;
+        bool         redraw_requested       = false;
 
         // Per-window forwarded input state for ImGui.
         bool    has_forwarded_mouse = false;
@@ -200,8 +218,14 @@ class QtRuntime
 #endif
     };
 
+    void mouse_left(QWindow* window);
     // Detaches `window` when it goes away.
     void watch(QWindow* window);
+    // Asks the host for a frame of `window`, once until the next frame starts.
+    void request_redraw(QWindow* window);
+    bool animating(const WindowState& state) const;
+    bool start_frame(QWindow* window);
+    void report_device_lost();
     // detach_window() without forgetting the input handler.
     void release_window(QWindow* window);
 #ifdef SPECTRA_USE_IMGUI
@@ -213,6 +237,9 @@ class QtRuntime
 
     bool initialized_ = false;
 
+    RedrawCallback       redraw_cb_;
+    DeviceLostCallback   device_lost_cb_;
+    bool                 device_lost_reported_ = false;
     ThemeChangedCallback theme_changed_cb_;
     uint32_t             notified_theme_version_ = 0;
     bool                 theme_notified_         = false;

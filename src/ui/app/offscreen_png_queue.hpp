@@ -47,6 +47,9 @@ class OffscreenPngQueue
     // Finished images, oldest first.
     std::vector<Image> take_finished();
 
+    // Whether an image is waiting or being rendered.
+    bool busy();
+
     // Renders what is left and joins the thread.
     void finish();
 
@@ -65,7 +68,8 @@ class OffscreenPngQueue
     std::condition_variable changed_;
     std::deque<Job>         waiting_;
     std::vector<Image>      finished_;
-    bool                    stop_ = false;
+    bool                    rendering_ = false;
+    bool                    stop_      = false;
     std::thread             thread_;
 };
 

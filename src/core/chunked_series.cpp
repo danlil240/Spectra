@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <limits>
 #include <cstring>
 #include <utility>
 
@@ -62,18 +63,28 @@ struct ChunkedLineSeries::Impl
         return count;
     }
 
+    // Looks at the samples that came since the last time.
     bool sorted()
     {
-        double last = sorted_to > 0 ? x[sorted_to - 1] : 0.0;
-        for (; sorted_to < x.size(); ++sorted_to)
-        {
-            const double v = x[sorted_to];
-            if (std::isnan(v))
-                ascends_from = x.first_index() + sorted_to + 1;
-            else if (sorted_to > 0 && v < last)
-                ascends_from = x.first_index() + sorted_to;
-            last = v;
-        }
+        constexpr double LOWEST = -std::numeric_limits<double>::infinity();
+        double           last   = sorted_to > 0 ? x[sorted_to - 1] : LOWEST;
+        x.for_each_run(sorted_to,
+                       x.size(),
+                       [&](auto run, std::size_t at)
+                       {
+                           for (std::size_t i = 0; i < run.size(); ++i)
+                           {
+                               const double v = run[i];
+                               if (v >= last || (std::isnan(last) && !std::isnan(v)))
+                               {
+                                   last = v;
+                                   continue;
+                               }
+                               ascends_from = x.first_index() + at + i + (std::isnan(v) ? 1 : 0);
+                               last         = v;
+                           }
+                       });
+        sorted_to = x.size();
         return x.first_index() >= ascends_from;
     }
 
@@ -214,6 +225,7 @@ ChunkedLineSeries& ChunkedLineSeries::set_data(std::span<const float> x, std::sp
     data_replaced();
     impl_->x.append(x);
     impl_->y.append(y);
+    impl_->sorted();   // now, not when the pointer moves over it
     return *this;
 }
 
@@ -253,6 +265,7 @@ ChunkedLineSeries& ChunkedLineSeries::load_binary(const std::string& path,
         impl_->x.push_back(interleaved[i * 2]);
         impl_->y.push_back(interleaved[i * 2 + 1]);
     }
+    impl_->sorted();
 
     return *this;
 }
@@ -290,6 +303,7 @@ ChunkedLineSeries& ChunkedLineSeries::load_binary_columns(const std::string& pat
     data_replaced();
     impl_->x.append(x_span.subspan(0, actual));
     impl_->y.append(y_span.subspan(0, actual));
+    impl_->sorted();
 
     return *this;
 }
@@ -297,6 +311,7 @@ ChunkedLineSeries& ChunkedLineSeries::load_binary_columns(const std::string& pat
 void ChunkedLineSeries::data_appended()
 {
     dirty_ = true;
+    impl_->sorted();
     enforce_memory_budget();
 }
 

@@ -105,7 +105,9 @@ namespace spectra
 {
 
 // ─── App ctor/dtor (must be here where AppRuntime is complete) ───────────────
-App::App(const AppConfig& config) : config_(config)
+App::App(const AppConfig& config) : App(config, nullptr) {}
+
+App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(config)
 {
     // Install the default console/file sinks unless the host application has
     // already configured logging (its own sinks or setup_dual_logging()).
@@ -133,7 +135,10 @@ App::App(const AppConfig& config) : config_(config)
     }
 #endif
 
-    backend_ = std::make_unique<VulkanBackend>();
+    auto vulkan = std::make_unique<VulkanBackend>();
+    if (device_of)
+        vulkan->share_device(*device_of);
+    backend_ = std::move(vulkan);
 #ifdef SPECTRA_USE_WEBGPU
     if (config_.backend == RenderBackend::WebGPU)
         backend_ = std::make_unique<WebGPUBackend>();
@@ -161,6 +166,7 @@ App::App(const AppConfig& config) : config_(config)
     // (Thread-scoped when another App in this process already owns it, e.g.
     // the Export dialog's headless preview App on a worker thread.)
     theme_mgr_ = std::make_unique<ui::ThemeManager>();
+    theme_mgr_->set_styles_imgui(!config_.headless);
     ui::ThemeManager::claim_current(theme_mgr_.get());
     theme_mgr_->ensure_initialized();
 
@@ -557,9 +563,8 @@ static void host_plugin_ui(PluginUiRegistry& plugin_ui, WindowUIContext* ctx)
 // Called before `dying` (a window's UI context) is destroyed.  When it hosts
 // the plugin manager's command registry, shortcuts and undo stack, plugins
 // must not outlive it bound to them: they registered commands and undo
-// actions there and were handed its raw handles at init.  With another open
-// window they are reloaded against that window's context (keeping their
-// enabled state); with none left (the app is closing) they are unloaded now,
+// actions there.  With another open window they move to that window's context
+// and keep running; with none left (the app is closing) they are unloaded now,
 // while every host object is still alive.  Main thread, GPU idle.
 static void release_plugin_ui_host(PluginManager&    plugin_manager,
                                    PluginUiRegistry& plugin_ui,
@@ -580,39 +585,19 @@ static void release_plugin_ui_host(PluginManager&    plugin_manager,
         }
     }
 
-    struct Reload
-    {
-        std::string name;
-        std::string path;
-        bool        enabled = true;
-    };
-    std::vector<Reload> reload;
     if (next)
     {
-        for (const auto& p : plugin_manager.plugins())
-        {
-            if (p.loaded)
-                reload.push_back({p.name, p.path, p.enabled});
-        }
+        plugin_manager.move_to_window(&next->cmd_registry, &next->shortcut_mgr, &next->undo_mgr);
     }
-
-    plugin_manager.unload_all();
-    plugin_manager.set_command_registry(next ? &next->cmd_registry : nullptr);
-    plugin_manager.set_shortcut_manager(next ? &next->shortcut_mgr : nullptr);
-    plugin_manager.set_undo_manager(next ? &next->undo_mgr : nullptr);
+    else
+    {
+        plugin_manager.unload_all();
+        plugin_manager.set_command_registry(nullptr);
+        plugin_manager.set_shortcut_manager(nullptr);
+        plugin_manager.set_undo_manager(nullptr);
+    }
     host_plugin_ui(plugin_ui, next);
     host = next;
-
-    for (const auto& r : reload)
-    {
-        if (!plugin_manager.load_plugin(r.path))
-        {
-            SPECTRA_LOG_WARN("plugin", "Failed to reload plugin '{}' for a new window", r.name);
-            continue;
-        }
-        if (!r.enabled)
-            plugin_manager.set_plugin_enabled(r.name, false);
-    }
 }
 #endif
 
@@ -707,7 +692,9 @@ static void rewire_topics_panel_if_needed(InprocTopicServer&  server,
 // ─── init_runtime ────────────────────────────────────────────────────────────
 void App::init_runtime()
 {
-    PerfMetrics::instance().mark_startup_begin();
+    // The numbers of the process, so not those of a headless export App in it.
+    if (!config_.headless)
+        PerfMetrics::instance().mark_startup_begin();
 
     if (!initialized_ || !backend_ || !renderer_)
     {
@@ -879,14 +866,7 @@ void App::init_runtime()
                 wm_opts.log_reader_registry    = &rt.log_reader_registry;
                 wm_opts.ops_undo               = true;
                 rt.window_mgr                  = create_configured_window_manager(wm_opts);
-                rt.window_mgr->set_interactive_frame_handler(
-                    [&rt]()
-                    {
-                        rt.session.pump_interactive_frame(rt.scheduler,
-                                                          rt.animator,
-                                                          rt.window_mgr.get(),
-                                                          rt.frame_state);
-                    });
+                rt.window_mgr->set_interactive_frame_handler([this]() { interactive_frame(); });
 
                 std::vector<FigureId> first_group =
                     window_groups.empty() ? std::vector<FigureId>{} : window_groups[0];
@@ -963,14 +943,7 @@ void App::init_runtime()
                 wm_opts.log_reader_registry    = &rt.log_reader_registry;
                 wm_opts.ops_undo               = true;
                 rt.window_mgr                  = create_configured_window_manager(wm_opts);
-                rt.window_mgr->set_interactive_frame_handler(
-                    [&rt]()
-                    {
-                        rt.session.pump_interactive_frame(rt.scheduler,
-                                                          rt.animator,
-                                                          rt.window_mgr.get(),
-                                                          rt.frame_state);
-                    });
+                rt.window_mgr->set_interactive_frame_handler([this]() { interactive_frame(); });
 
                 std::vector<FigureId> first_group =
                     window_groups.empty() ? std::vector<FigureId>{} : window_groups[0];
@@ -1348,7 +1321,8 @@ void App::init_runtime()
         rt.udp_bridge = start_udp_bridge_from_env(*rt.topic_server);
     }
 
-    PerfMetrics::instance().mark_startup_end();
+    if (!config_.headless)
+        PerfMetrics::instance().mark_startup_end();
     SPECTRA_LOG_INFO("app",
                      "Startup completed in "
                          + std::to_string(PerfMetrics::instance().startup_total_us() / 1000.0)
@@ -1402,7 +1376,50 @@ void App::write_pending_exports_offscreen()
     }
 }
 
+// Deliver topic samples queued by the topic server's worker thread.  Must run on
+// the main thread before the session commits pending series data, so that the
+// samples show up in this frame.
+void App::deliver_topic_samples()
+{
+    auto& rt = *runtime_;
+    if (!rt.topic_server)
+        return;
+    // Plugin data sources publish as topics "<source>/<series label>";
+    // their samples are queued like any publisher's and drained below.
+    pump_data_sources_to_topics(rt.data_source_registry, *rt.topic_server);
+    rt.topic_server->drain_pending();
+}
+
+void App::interactive_frame()
+{
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    auto& rt = *runtime_;
+    rt.cmd_queue.drain();
+    deliver_topic_samples();
+    rt.session.pump_interactive_frame(rt.scheduler,
+                                      rt.animator,
+                                      rt.window_mgr.get(),
+                                      rt.frame_state);
+#endif
+}
+
 App::StepResult App::step()
+{
+    if (!runtime_)
+        return run_frame(0.0);
+    WindowManager* windows = nullptr;
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    windows = runtime_->window_mgr.get();
+#endif
+    // The program has the loop: it may have changed the figures since the last
+    // step, and it has other work than to wait for events.
+    runtime_->session.draw_program_changes(windows);
+    const StepResult result = run_frame(1.0 / 60.0);
+    runtime_->session.remember_shown(windows);
+    return result;
+}
+
+App::StepResult App::run_frame(double idle_wait_s)
 {
     StepResult result;
     if (!runtime_ || window_failed_)
@@ -1414,6 +1431,7 @@ App::StepResult App::step()
     auto& rt = *runtime_;
 
     auto step_start = std::chrono::steady_clock::now();
+    rt.session.set_idle_wait(idle_wait_s);
 
     // The window it pointed into may have closed since the last step.
     rt.ui_ctx_ptr = ui_context();
@@ -1426,16 +1444,7 @@ App::StepResult App::step()
         // the tick() will mark dirty when it processes them.
     }
 
-    // Deliver topic samples queued by the topic server's worker thread.  Must
-    // run on this (main) thread before tick() commits pending series data so
-    // the samples show up in this frame.
-    if (rt.topic_server)
-    {
-        // Plugin data sources publish as topics "<source>/<series label>";
-        // their samples are queued like any publisher's and drained below.
-        pump_data_sources_to_topics(rt.data_source_registry, *rt.topic_server);
-        rt.topic_server->drain_pending();
-    }
+    deliver_topic_samples();
 
     // A PNG capture with its own theme: the frame it reads back is drawn with
     // that theme (only the plot follows it; ImGui keeps its applied style),
@@ -1654,6 +1663,11 @@ void App::shutdown_runtime()
 
     SPECTRA_LOG_INFO("main_loop", "Exited main render loop");
 
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    // Images still being rendered are waited for: not with a frozen window.
+    if (rt.window_mgr)
+        rt.window_mgr->hide_all();
+#endif
     rt.png_export.finish_offscreen(registry_);
 
     // Stop before MCP/automation: the topic worker may call UI callbacks that

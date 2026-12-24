@@ -34,9 +34,10 @@ class TimelineLog
 
     void format(const std::string& content) { add('F', content.data(), content.size()); }
 
-    void subscribe(uint16_t msg_id, const std::string& name)
+    void subscribe(uint16_t msg_id, const std::string& name, uint8_t instance = 0)
     {
         std::string p(3, '\0');
+        p[0] = static_cast<char>(instance);
         std::memcpy(&p[1], &msg_id, 2);
         p += name;
         add('A', p.data(), p.size());
@@ -197,6 +198,9 @@ TEST(Px4TimelineTest, UnknownNavStateGetsTheFallbackName)
     EXPECT_EQ(tl.spans[1].name, "mode 7");
     EXPECT_EQ(px4_nav_state_name(2), "Position");
     EXPECT_EQ(px4_nav_state_name(-1), "mode -1");
+    EXPECT_EQ(px4_nav_state_name(23), "External 1");
+    EXPECT_EQ(px4_nav_state_name(30), "External 8");
+    EXPECT_EQ(px4_nav_state_name(31), "mode 31");
 }
 
 TEST(Px4TimelineTest, ArmingFailsafeParameterAndWarningEvents)
@@ -306,6 +310,23 @@ TEST(Px4TimelineTest, EveryOriginOnALogThatHasIt)
     EXPECT_NEAR(4.0 - *origin_offset_s(reader, tl, TimeOrigin::Utc), 18000.5, 1e-6);
 }
 
+// The first receiver never gets a fix; the second one has the time.
+TEST(Px4TimelineTest, UtcComesFromAnyGpsReceiver)
+{
+    TimelineLog log;
+    log.format("vehicle_gps_position:uint64_t timestamp;uint64_t time_utc_usec;uint8_t fix_type");
+    log.format("sensor_gps:uint64_t timestamp;uint64_t time_utc_usec;uint8_t fix_type");
+    log.subscribe(2, "sensor_gps", 0);
+    log.subscribe(3, "sensor_gps", 1);
+    log.gps(4000000, 19000ull * 86400ull * 1000000ull + 18000500000ull, 3);
+
+    ULogReader  reader;
+    Px4Timeline tl;
+    timeline_of(log.write("second_gps"), reader, tl);
+    ASSERT_TRUE(origin_offset_s(reader, tl, TimeOrigin::Utc));
+    EXPECT_NEAR(4.0 - *origin_offset_s(reader, tl, TimeOrigin::Utc), 18000.5, 1e-6);
+}
+
 TEST(Px4TimelineTest, ArmingAndUtcAreMissingOnALogWithoutThem)
 {
     TimelineLog log;
@@ -321,7 +342,7 @@ TEST(Px4TimelineTest, ArmingAndUtcAreMissingOnALogWithoutThem)
     EXPECT_TRUE(origin_offset_s(reader, tl, TimeOrigin::LogStart).has_value());
     EXPECT_FALSE(origin_offset_s(reader, tl, TimeOrigin::Arming).has_value());
     EXPECT_FALSE(origin_offset_s(reader, tl, TimeOrigin::Utc).has_value());
-    EXPECT_STREQ(time_origin_axis_label(TimeOrigin::Arming), "Time since arming [s]");
+    EXPECT_STREQ(time_origin_axis_label(TimeOrigin::Arming), "Time since arming (s)");
     EXPECT_EQ(time_origin_from_key(time_origin_key(TimeOrigin::Utc)), TimeOrigin::Utc);
 }
 

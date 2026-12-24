@@ -133,11 +133,11 @@ void DiagnosticsModel::prune_stale(int64_t now_ns, int64_t stale_ns)
     bool changed = false;
     for (auto it = components.begin(); it != components.end();)
     {
-        if (it->second.last_update_ns > 0 && now_ns - it->second.last_update_ns > stale_ns)
+        if (it->second.level != DiagLevel::Stale && it->second.last_update_ns > 0
+            && now_ns - it->second.last_update_ns > stale_ns)
         {
-            it->second.level   = DiagLevel::Stale;
-            it->second.message = "(stale — no update)";
-            changed            = true;
+            it->second.level = DiagLevel::Stale;   // the last message stays
+            changed          = true;
         }
         ++it;
     }
@@ -663,7 +663,7 @@ void DiagnosticsPanel::draw_summary_bar()
     }
 
     // Total messages right-aligned.
-    const std::string totbuf = std::format("  msgs: {}", model_.total_messages);
+    const std::string totbuf = std::format("  statuses: {}", model_.total_messages);
     ImGui::TextDisabled("%s", totbuf.c_str());
 }
 
@@ -695,6 +695,14 @@ bool DiagnosticsPanel::draw_filter_bar()
 
 void DiagnosticsPanel::draw_component_table()
 {
+    if (model_.order.empty())
+    {
+        ImGui::TextWrapped("No message on %s yet. Nodes report their health there, for example "
+                           "with diagnostic_updater.",
+                           topic_.c_str());
+        return;
+    }
+
     // 4 columns: [status badge] [name] [message] [sparkline]
     constexpr ImGuiTableFlags flags = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg
                                       | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
@@ -787,6 +795,12 @@ void DiagnosticsPanel::draw_component_table()
 
     for (DiagComponent* comp : visible)
         draw_component_row(*comp);
+    if (visible.empty())
+    {
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(1);
+        ImGui::TextDisabled("No component matches the filters.");
+    }
 
     ImGui::EndTable();
 }

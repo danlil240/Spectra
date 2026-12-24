@@ -101,9 +101,12 @@ class DisplayPlugin
     // Bag playback: the topics to read, and their messages up to the playhead in
     // order.  clear_playback() comes before playback starts over.
     virtual std::vector<std::string> playback_topics() const { return {topic()}; }
-    virtual void                     ingest_playback_message(const std::string& /*topic*/,
-                                                             const std::string& /*type*/,
-                                                             std::span<const uint8_t> /*cdr*/)
+    // How much of them before the playhead makes the picture, in nanoseconds, after a
+    // jump of the playhead.  0: the last message of each; the largest number: all.
+    virtual int64_t playback_history_ns() const { return 0; }
+    virtual void    ingest_playback_message(const std::string& /*topic*/,
+                                            const std::string& /*type*/,
+                                            std::span<const uint8_t> /*cdr*/)
     {
     }
     virtual void clear_playback() {}
@@ -122,6 +125,9 @@ class DisplayPlugin
         if (images_ == store)
             images_ = nullptr;
     }
+
+    // Changes while messages arrive.
+    uint64_t messages() const { return messages_; }
 
     DisplayStatus      status() const { return status_; }
     const std::string& status_text() const { return status_text_; }
@@ -145,6 +151,7 @@ class DisplayPlugin
     {
         if (status_ == DisplayStatus::Disabled)
             return;
+        messages_          = facts.messages;
         facts.bag_mode     = bag_mode_;
         DisplayState state = display_state(facts);
         status_            = state.status;
@@ -164,6 +171,7 @@ class DisplayPlugin
     DisplayStatus status_{DisplayStatus::Disabled};
     std::string   status_text_{"Disabled"};
     std::string   topic_;
+    uint64_t      messages_{0};
 
    private:
     mutable std::mutex context_mutex_;

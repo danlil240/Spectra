@@ -165,6 +165,22 @@ def test_surface():
     assert _vec(m, 2) == [1.0, 2.0, 3.0, 4.0]
 
 
+def test_3d_doubles():
+    """Floats for every backend, and doubles beside those that floats round."""
+    x, y, z = [0.5, 1.0], [5250000.01, 5250000.02], [0.1, 0.2]
+    for writer, first64 in ((_samples.line3d, 3), (_samples.scatter3d, 5)):
+        for conv in (list, np.array):
+            _, _, _, m = _series(writer(conv(x), conv(y), conv(z)))
+            assert _vec(m, 0) == x and _vec(m, 1) == _f32(y) and _vec(m, 2) == _f32(z)
+            assert _vec64(m, first64) is None
+            assert _vec64(m, first64 + 1).tolist() == y
+            assert _vec64(m, first64 + 2).tolist() == z
+    _, _, _, m = _series(_samples.surface(x, y, np.array([[0.1, 0.2], [0.3, 0.4]])))
+    assert _vec64(m, 3) is None
+    assert _vec64(m, 4).tolist() == y
+    assert _vec64(m, 5).tolist() == [0.1, 0.2, 0.3, 0.4]
+
+
 def _f32(values):
     return [float(np.float32(v)) for v in values]
 
@@ -184,6 +200,7 @@ def _all_writers():
         _samples.line3d([0.0], [1.0], [2.0]),
         _samples.scatter3d([0.0, 1.0], [1.0, 0.0], [0.5, 0.5]),
         _samples.surface([0.0, 1.0], [0.0, 1.0], [[1.0, 2.0], [3.0, 4.0]]),
+        _samples.line3d([0.1], [5250000.01], [2.0]),
         _samples.bar([1.0], [2.0]),
         _samples.histogram([0.1, 0.7, 0.7]),
         _samples.band([0.0, 1.0], [0.0, 0.1], [1.0, 1.1]),

@@ -60,17 +60,35 @@ int index_of_theme(const std::string& theme)
 
 ExportOptionsDialog::~ExportOptionsDialog()
 {
-    // The workers own their own App; wait so they never outlive the dialog.
-    if (preview_job_.valid())
-        preview_job_.wait();
+    take_unfinished().finish();
+}
+
+ExportOptionsDialog::Unfinished ExportOptionsDialog::take_unfinished()
+{
+    Unfinished rest{std::move(exports_), std::move(preview_job_)};
+    exports_ = std::make_unique<OffscreenPngQueue>();
+    running_ = 0;
+    return rest;
+}
+
+bool ExportOptionsDialog::Unfinished::busy() const
+{
+    return (exports && exports->busy())
+           || (preview.valid()
+               && preview.wait_for(std::chrono::seconds(0)) != std::future_status::ready);
+}
+
+void ExportOptionsDialog::Unfinished::finish()
+{
+    if (preview.valid())
+        preview.wait();
+    if (!exports)
+        return;
+    exports->finish();
     // An image copied just before the window closed still reaches the
     // clipboard; there is nobody left to tell.
-    exports_.finish();
-    for (OffscreenPngQueue::Image& image : exports_.take_finished())
+    for (OffscreenPngQueue::Image& image : exports->take_finished())
         deliver_offscreen_image(image);
-    std::error_code ec;
-    if (!preview_figure_file_.empty())
-        std::filesystem::remove(preview_figure_file_, ec);
 }
 
 ExportDialogSettings ExportOptionsDialog::stored_settings() const
@@ -126,8 +144,9 @@ OffscreenExportJob ExportOptionsDialog::make_job(const Figure&               fig
                                                  const ExportDialogSettings& s) const
 {
     OffscreenExportJob job;
-    job.format = s.format;
-    job.size   = ui::settings::resolve_export_size(s, figure.width(), figure.height());
+    job.device_of = backend_;
+    job.format    = s.format;
+    job.size      = ui::settings::resolve_export_size(s, figure.width(), figure.height());
     if (theme_mgr_)
     {
         job.app_theme   = theme_mgr_->current_theme_name();
@@ -172,14 +191,14 @@ void ExportOptionsDialog::start_job(const Figure&      figure,
         return;
     }
     // No wake function: wants_frames() keeps frames coming until it is ready.
-    exports_.push(std::move(image),
-                  [job](OffscreenPngQueue::Image& img) { render_offscreen_image(job, img); },
-                  {});
+    exports_->push(std::move(image),
+                   [job](OffscreenPngQueue::Image& img) { render_offscreen_image(job, img); },
+                   {});
 }
 
 void ExportOptionsDialog::poll_exports()
 {
-    for (OffscreenPngQueue::Image& image : exports_.take_finished())
+    for (OffscreenPngQueue::Image& image : exports_->take_finished())
         finish_job(image);
 }
 
@@ -255,9 +274,8 @@ void ExportOptionsDialog::request_preview(Figure& figure)
         preview_dirty_ = false;
         return;
     }
-    preview_figure_file_ = job.figure_file;
-    preview_dirty_       = false;
-    preview_job_         = std::async(
+    preview_dirty_ = false;
+    preview_job_   = std::async(
         std::launch::async,
         [job]()
         {
@@ -274,7 +292,6 @@ void ExportOptionsDialog::poll_preview()
         || preview_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
     PreviewImage img = preview_job_.get();
-    preview_figure_file_.clear();
     if (!open_ || img.rgba.empty() || !create_texture_)
         return;
     TextureHandle tex;

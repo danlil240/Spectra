@@ -35,6 +35,8 @@
     #include <imgui.h>
     #include "ui/imgui/nav_request.hpp"
     #include "ui/theme/theme_imgui.hpp"
+    #include "ui/workspace/document_tracker.hpp"
+    #include "ui/workspace/view_state.hpp"
     #include <cmath>
 #endif
 
@@ -43,6 +45,7 @@
 #include <chrono>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace spectra
 {
@@ -54,6 +57,51 @@ SessionRuntime::SessionRuntime(Backend& backend, Renderer& renderer, FigureRegis
 }
 
 SessionRuntime::~SessionRuntime() = default;
+
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+namespace
+{
+std::vector<WindowUIContext*> open_window_contexts(const WindowManager* window_mgr)
+{
+    std::vector<WindowUIContext*> open;
+    if (window_mgr)
+        for (const auto* wctx : window_mgr->windows())
+            if (wctx->ui_ctx)
+                open.push_back(wctx->ui_ctx.get());
+    return open;
+}
+
+    #ifdef SPECTRA_USE_IMGUI
+void add_hash(uint64_t& h, uint64_t v)
+{
+    h = (h ^ v) * 1099511628211ull;   // FNV-1a
+}
+
+// The figures on screen in a window with their data, styles and views.
+uint64_t shown_content(WindowContext& w, FigureRegistry& registry)
+{
+    uint64_t h = 1469598103934665603ull;
+    if (!w.ui_ctx)
+        return h;
+    for (const Figure* fig :
+         WindowRuntime::shown_figures(*w.ui_ctx, registry.get(w.active_figure_id)))
+    {
+        add_hash(h, figure_fingerprint(*fig));
+        add_hash(h, view_fingerprint({fig}));
+    }
+    return h;
+}
+
+uint64_t shown_in_all(WindowManager& windows, FigureRegistry& registry)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (auto* w : windows.windows())
+        add_hash(h, shown_content(*w, registry));
+    return h;
+}
+    #endif
+}   // namespace
+#endif
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
 void SessionRuntime::pump_interactive_frame(FrameScheduler& scheduler,
@@ -75,6 +123,7 @@ void SessionRuntime::pump_interactive_frame(FrameScheduler& scheduler,
     interactive_pump_depth_++;
 
     scheduler.begin_frame();
+    commit_thread_safe_series(open_window_contexts(window_mgr), window_mgr);
     animator.evaluate(scheduler.elapsed_seconds());
     const float animation_dt = scheduler.dt();
     redraw_tracker_.mark_dirty("interactive");
@@ -155,6 +204,35 @@ void SessionRuntime::pump_interactive_frame(FrameScheduler& scheduler,
 }
 #endif
 
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+void SessionRuntime::wait_for_display(WindowManager& windows)
+{
+    auto&                       vk = static_cast<VulkanBackend&>(backend_);
+    std::vector<WindowContext*> next;
+    for (auto* w : windows.windows())
+        if (w->ui_ctx && !w->should_close && !w->minimized && !w->needs_resize
+            && !w->awaiting_first_frame && !w->swapchain_dirty && !w->swapchain_invalidated
+            && redraw_tracker_.will_redraw(w->id))
+            next.push_back(w);
+    if (next.size() == 1)
+    {
+        vk.acquire_frame(*next.front(), VulkanBackend::FRAME_WAIT_NS);
+        return;
+    }
+    const auto give_up =
+        std::chrono::steady_clock::now() + std::chrono::nanoseconds(VulkanBackend::FRAME_WAIT_NS);
+    while (!next.empty() && std::chrono::steady_clock::now() < give_up)
+    {
+        bool busy = true;
+        for (auto* w : next)
+            busy = vk.acquire_frame(*w, 0) == VulkanBackend::FrameAcquire::Busy && busy;
+        if (!busy)
+            return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+#endif
+
 void SessionRuntime::queue_detach(PendingDetach pd)
 {
     pending_detaches_.push_back(std::move(pd));
@@ -181,7 +259,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     bool       scheduled_animation     = false;
     bool       animation_due_tick      = false;
     bool       allow_animation_tick    = true;
-    bool       should_render_tick      = true;
+    bool       should_render_tick      = true;   // Any window
+    bool       caret_drawn             = false;
     bool       has_any_animation       = false;
     bool       has_ui_chrome_animation = false;
     float      max_animation_fps       = 0.0f;
@@ -217,16 +296,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 
     // Commit pending thread-safe series data from background threads.
     SPECTRA_PROFILE_BEGIN(profiler_, "series_commit");
-    std::vector<WindowUIContext*> open_windows;
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-    if (window_mgr)
-    {
-        for (const auto* wctx : window_mgr->windows())
-            if (wctx->ui_ctx)
-                open_windows.push_back(wctx->ui_ctx.get());
-    }
+    commit_thread_safe_series(open_window_contexts(window_mgr), window_mgr);
+#else
+    commit_thread_safe_series({}, nullptr);
 #endif
-    commit_thread_safe_series(open_windows, window_mgr);
     SPECTRA_PROFILE_END(profiler_, "series_commit");
 
     // Evaluate the Animator (spectra/animator.hpp)
@@ -241,7 +315,9 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     const auto frame_now = AnimationTickGate::Clock::now();
     animation_due_tick   = scheduled_animation && animation_tick_gate_.should_tick(frame_now);
     allow_animation_tick = (not vsync_mode) || (not scheduled_animation) || animation_due_tick;
-    should_render_tick   = headless || (not redraw_tracker_.is_idle()) || animation_due_tick;
+    if (caret_window_ != 0 && std::chrono::steady_clock::now() >= next_caret_frame_)
+        redraw_tracker_.draw_once(caret_window_);
+    should_render_tick = headless || (not redraw_tracker_.is_idle()) || animation_due_tick;
 
     animation_dt = scheduler.dt();
     if (vsync_mode && scheduled_animation)
@@ -256,6 +332,25 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
         // Advance the deferred-deletion frame counter once per tick
         // (not per window) so buffers survive the correct number of frames.
         vk->advance_deferred_deletion();
+
+        std::vector<WindowContext*> not_drawn;
+
+        // Displays of different speed: a window whose display still holds all of
+        // its images waits, while the others are drawn.
+        const auto waits_for_display = [&](WindowContext& w)
+        {
+            const bool others =
+                std::any_of(window_mgr->windows().begin(),
+                            window_mgr->windows().end(),
+                            [&](const WindowContext* o)
+                            { return o != &w && redraw_tracker_.needs_redraw(o->id); });
+            if (!others || w.awaiting_first_frame || w.ui_ctx->needs_resize || w.swapchain_dirty
+                || w.swapchain_invalidated
+                || vk->acquire_frame(w, 0) != VulkanBackend::FrameAcquire::Busy)
+                return false;
+            redraw_tracker_.put_off(w.id);
+            return true;
+        };
 
         for (auto* wctx : window_mgr->windows())
         {
@@ -289,14 +384,14 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             }
 
             if (wctx->awaiting_first_frame)
-                redraw_tracker_.mark_dirty("first frame");
+                redraw_tracker_.mark_dirty("first frame", wctx->id);
 
             // A minimised window goes on (its on_frame may collect data) but is
             // not drawn: Windows cannot present to it, and trying again and
             // again kept a CPU core busy.  A capture still gets its frame.
             const bool minimized = window_mgr->is_minimized(*wctx);
             if (wctx->minimized && !minimized)
-                redraw_tracker_.mark_dirty("restored");
+                redraw_tracker_.mark_dirty("restored", wctx->id);
             wctx->minimized = minimized;
 
             // OS title follows the active figure ("<figure> — Spectra").
@@ -312,7 +407,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             // Sync WindowContext resize state → UIContext resize fields
             if (wctx->needs_resize)
             {
-                redraw_tracker_.mark_dirty("resize");
+                redraw_tracker_.mark_dirty("resize", wctx->id);
                 wctx->ui_ctx->needs_resize          = true;
                 wctx->ui_ctx->new_width             = wctx->pending_width;
                 wctx->ui_ctx->new_height            = wctx->pending_height;
@@ -325,7 +420,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             if (fb_w > 0 && fb_h > 0
                 && (fb_w != wctx->swapchain.extent.width || fb_h != wctx->swapchain.extent.height))
             {
-                redraw_tracker_.mark_dirty("resize");
+                redraw_tracker_.mark_dirty("resize", wctx->id);
                 wctx->ui_ctx->needs_resize          = true;
                 wctx->ui_ctx->new_width             = fb_w;
                 wctx->ui_ctx->new_height            = fb_h;
@@ -335,7 +430,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             // Preview windows: render the preview card with actual figure data
             if (wctx->is_preview)
             {
-                if (not should_render_tick)
+                if (not should_render_tick || waits_for_display(*wctx))
                     continue;
 
                 if (wctx->ui_ctx && wctx->ui_ctx->imgui_ui)
@@ -583,8 +678,6 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                     has_any_animation = true;
                     max_animation_fps =
                         std::max(max_animation_fps, win_fs.active_figure->anim_.fps);
-                    if (not vsync_mode)
-                        redraw_tracker_.mark_dirty("animation");
                 }
             }
 
@@ -595,9 +688,9 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             {
                 auto& ih = wctx->ui_ctx->input_handler;
                 if (ih.mode() == InteractionMode::Dragging)
-                    redraw_tracker_.mark_dirty("drag");
+                    redraw_tracker_.mark_dirty("drag", wctx->id);
                 if (ih.has_active_animations())
-                    redraw_tracker_.mark_dirty("input_anim");
+                    redraw_tracker_.mark_dirty("input_anim", wctx->id);
             }
     #endif
 
@@ -617,43 +710,47 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 }
             }
 
+            if (win_fs.has_animation && not vsync_mode)
+                redraw_tracker_.mark_dirty("animation", wctx->id);
+
             // Runs whether or not this window renders this tick.
             if (wctx->ui_ctx && WindowRuntime::background_tick(*wctx->ui_ctx, win_fs.active_figure))
-                redraw_tracker_.mark_dirty("live data");
+                redraw_tracker_.mark_dirty("live data", wctx->id);
 
-            if (not should_render_tick)
-            {
     #ifdef SPECTRA_USE_IMGUI
-                if (wctx->ui_ctx && wctx->ui_ctx->imgui_ui
-                    && wctx->ui_ctx->imgui_ui->has_active_chrome_animations())
-                {
-                    has_ui_chrome_animation = true;
-                    redraw_tracker_.mark_dirty("ui_chrome_anim");
-                }
-                else
-    #endif
-                {
-                    continue;
-                }
-            }
-            else
+            if (wctx->ui_ctx && wctx->ui_ctx->imgui_ui
+                && wctx->ui_ctx->imgui_ui->has_active_chrome_animations())
             {
-    #ifdef SPECTRA_USE_IMGUI
-                if (wctx->ui_ctx && wctx->ui_ctx->imgui_ui
-                    && wctx->ui_ctx->imgui_ui->has_active_chrome_animations())
-                {
-                    has_ui_chrome_animation = true;
-                }
-    #endif
+                has_ui_chrome_animation = true;
+                redraw_tracker_.mark_dirty("ui_chrome_anim", wctx->id);
             }
+    #endif
+            // Only the windows that changed: moving the pointer over one, or an
+            // animation in it, does not draw the others again.
+            if (!redraw_tracker_.needs_redraw(wctx->id)
+                && !(animation_due_tick && win_fs.has_animation))
+            {
+                not_drawn.push_back(wctx);
+                continue;
+            }
+            if (!minimized && waits_for_display(*wctx))
+            {
+                wctx->ui_ctx->waited_dt += scheduler.dt();
+                if (allow_animation_tick)
+                    wctx->ui_ctx->waited_animation_dt += animation_dt;
+                continue;
+            }
+            should_render_tick = true;
+            caret_drawn        = caret_drawn || wctx->id == caret_window_;
 
             {
                 SPECTRA_PROFILE_SCOPE(profiler_, "win_update");
+                const float waited = std::exchange(wctx->ui_ctx->waited_animation_dt, 0.0f);
                 win_rt_.update(*wctx->ui_ctx,
                                win_fs,
                                scheduler,
-                               allow_animation_tick,
-                               animation_dt,
+                               allow_animation_tick || waited > 0.0f,
+                               (allow_animation_tick ? animation_dt : 0.0f) + waited,
                                &profiler_,
                                window_mgr);
             }
@@ -684,8 +781,9 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             }
             if (!rendered)
             {
-                redraw_tracker_.mark_dirty("swapchain_recovery");
+                redraw_tracker_.mark_dirty("swapchain_recovery", wctx->id);
             }
+            wctx->ui_ctx->drawn_content = shown_content(*wctx, registry_);
 
             // The next window is drawn without waiting for the GPU.  The windows
             // share the Renderer's buffers, pipelines and textures; the backend
@@ -710,6 +808,12 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 frame_state = win_fs;
             }
         }
+
+        // What a drawn window's callbacks and tools changed in another window.
+        if (should_render_tick)
+            for (auto* wctx : not_drawn)
+                if (wctx->ui_ctx->drawn_content != shown_content(*wctx, registry_))
+                    redraw_tracker_.mark_dirty("changed from outside", wctx->id);
     }
 #endif
 
@@ -813,6 +917,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 }
             }
 
+            const auto [width, height] = window_mgr->new_window_size(moved_figure, src_wctx);
+
             auto& pf = src_wctx->assigned_figures;
             pf.erase(std::remove(pf.begin(), pf.end(), pd.figure_id), pf.end());
             if (src_wctx->active_figure_id == pd.figure_id)
@@ -822,8 +928,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 window_mgr->retire_window(*src_wctx);
 
             auto* new_wctx = window_mgr->detach_figure(pd.figure_id,
-                                                       pd.width,
-                                                       pd.height,
+                                                       width,
+                                                       height,
                                                        pd.title,
                                                        pd.screen_x,
                                                        pd.screen_y);
@@ -1076,6 +1182,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
         ImGuiContext* prev_ctx = ImGui::GetCurrentContext();
         uint64_t      shown    = 1469598103934665603ull;   // FNV-1a
         const auto    add      = [&shown](uint64_t v) { shown = (shown ^ v) * 1099511628211ull; };
+        uint32_t      caret    = 0;
         for (auto* wctx : window_mgr->windows())
         {
             if (!wctx || wctx->should_close || !wctx->imgui_context)
@@ -1087,33 +1194,46 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
             ImGuiIO& io = ImGui::GetIO();
 
-            // Active ImGui widget sustained across frames (slider drag, text input).
-            if (ImGui::IsAnyItemActive() || io.WantTextInput)
-                redraw_tracker_.mark_dirty("imgui_active");
+            // Active ImGui widget sustained across frames (slider drag, text
+            // selection).  A text field that waits for keys only blinks.
+            if (io.WantTextInput && !ImGui::IsAnyMouseDown())
+                caret = wctx->id;
+            else if (ImGui::IsAnyItemActive() || io.WantTextInput)
+                redraw_tracker_.mark_dirty("imgui_active", wctx->id);
 
             // A focus request (a dialog focusing its text field as it
             // appears) is applied in the next frame: render it now, not in
             // the frame of the next click, which it would swallow.
             if (ui::nav_request_pending(*ImGui::GetCurrentContext()))
-                redraw_tracker_.mark_dirty("imgui_focus_request");
+                redraw_tracker_.mark_dirty("imgui_focus_request", wctx->id);
 
             // Queued keyboard characters (typing in the command bar, etc.).
             if (io.InputQueueCharacters.Size > 0)
-                redraw_tracker_.mark_dirty("keyboard");
+                redraw_tracker_.mark_dirty("keyboard", wctx->id);
         }
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);
         redraw_tracker_.note_shown(shown);
+        if (caret_drawn || caret != caret_window_)
+            next_caret_frame_ = std::chrono::steady_clock::now() + CARET_FRAME;
+        caret_window_ = caret;
 
         SPECTRA_PROFILE_BEGIN(profiler_, "poll_events");
         const bool keep_animating = has_any_animation || has_ui_chrome_animation;
         if (!keep_animating && redraw_tracker_.is_idle())
         {
-            double wait_timeout_s = 0.1;
+            double wait_timeout_s = idle_wait_s_;
             if (vsync_mode && scheduled_animation)
             {
                 wait_timeout_s =
-                    animation_tick_gate_.wait_timeout_seconds(AnimationTickGate::Clock::now(), 0.1);
+                    animation_tick_gate_.wait_timeout_seconds(AnimationTickGate::Clock::now(),
+                                                              idle_wait_s_);
+            }
+            if (caret_window_ != 0)
+            {
+                const std::chrono::duration<double> blink =
+                    next_caret_frame_ - std::chrono::steady_clock::now();
+                wait_timeout_s = std::clamp(blink.count(), 0.0, wait_timeout_s);
             }
             window_mgr->wait_events_timeout(wait_timeout_s);
         }
@@ -1132,6 +1252,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
         }
         else
         {
+            // Then the input is as new as can be when the frame is drawn.
+            wait_for_display(*window_mgr);
             window_mgr->poll_events();
         }
         SPECTRA_PROFILE_END(profiler_, "poll_events");
@@ -1174,6 +1296,31 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     return frame_state;
 }
 
+#if defined(SPECTRA_USE_IMGUI) && (defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3))
+void SessionRuntime::draw_program_changes(WindowManager* window_mgr)
+{
+    if (window_mgr && shown_at_rest_ && *shown_at_rest_ != shown_in_all(*window_mgr, registry_))
+        redraw_tracker_.mark_dirty("program change");
+    if (!redraw_tracker_.is_idle())
+        shown_at_rest_.reset();
+}
+
+void SessionRuntime::remember_shown(WindowManager* window_mgr)
+{
+    if (!redraw_tracker_.is_idle())
+        shown_at_rest_.reset();
+    else if (window_mgr && !shown_at_rest_)
+        shown_at_rest_ = shown_in_all(*window_mgr, registry_);
+}
+#else
+void SessionRuntime::draw_program_changes(WindowManager*)
+{
+    redraw_tracker_.mark_dirty("program step");
+}
+
+void SessionRuntime::remember_shown(WindowManager*) {}
+#endif
+
 void SessionRuntime::commit_thread_safe_series(const std::vector<WindowUIContext*>& windows,
                                                [[maybe_unused]] WindowManager*      window_mgr)
 {
@@ -1200,7 +1347,7 @@ void SessionRuntime::commit_thread_safe_series(const std::vector<WindowUIContext
     (void)windows;
 #endif
 
-    bool any_committed = false;
+    std::vector<FigureId> committed;
 
     for (auto id : ids)
     {
@@ -1223,8 +1370,9 @@ void SessionRuntime::commit_thread_safe_series(const std::vector<WindowUIContext
 #endif
                     if (series_ptr->commit_pending())
                     {
-                        any_committed  = true;
                         axes_committed = true;
+                        if (committed.empty() || committed.back() != id)
+                            committed.push_back(id);
                     }
                 }
                 // Drive continuous topic-subscribed auto-zoom for 2D axes.
@@ -1242,8 +1390,22 @@ void SessionRuntime::commit_thread_safe_series(const std::vector<WindowUIContext
     for (WindowUIContext* w : windows)
         w->document.absorb_external_changes();
 #endif
-    if (any_committed)
-        redraw_tracker_.mark_dirty("series_commit");
+    for (const FigureId id : committed)
+    {
+        bool in_window = false;
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (window_mgr)
+            for (const auto* w : window_mgr->windows())
+                if (std::find(w->assigned_figures.begin(), w->assigned_figures.end(), id)
+                    != w->assigned_figures.end())
+                {
+                    redraw_tracker_.mark_dirty("series_commit", w->id);
+                    in_window = true;
+                }
+#endif
+        if (!in_window)
+            redraw_tracker_.mark_dirty("series_commit");
+    }
 }
 
 }   // namespace spectra

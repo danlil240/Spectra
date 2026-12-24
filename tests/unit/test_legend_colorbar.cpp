@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "core/colorbar_layout.hpp"
+#include "core/figure_layout.hpp"
 #include "render/backend.hpp"
 #include "render/renderer.hpp"
 #include "core/legend_layout.hpp"
@@ -1029,6 +1030,22 @@ TEST(LegendAutoOutside, StripOfOneLongLabelIsCapped)
     ASSERT_LE(label_w, legend_layout::AUTO_OUTSIDE_KEEP_LABEL_W);
     EXPECT_GE(ax2.outside_legend_area().w,
               legend_layout::detail::outside_strip_width(small.legend(), label_w) - 0.5f);
+}
+
+// On a display with twice the pixels the text is twice as large, and so is the
+// strip: the names have the room they have at scale 1.
+TEST(LegendAutoOutside, TheStripFollowsTheTextScale)
+{
+    Figure fig({.width = 1000, .height = 600});
+    fig.legend().position = LegendPosition::OutsideRight;
+    auto& ax              = fig.subplot(1, 1, 1);
+    add_entries(ax, 3, "altitude setpoint ");
+    const Margins margins{};
+    layout_figure(fig, Rect{0.0f, 0.0f, 1000.0f, 600.0f}, margins, 0.0f, 1.0f);
+    const float strip = ax.outside_legend_area().w;
+    ASSERT_GT(strip, 0.0f);
+    layout_figure(fig, Rect{0.0f, 0.0f, 2000.0f, 1200.0f}, margins, 0.0f, 2.0f);
+    EXPECT_GT(ax.outside_legend_area().w, 1.8f * strip);   // the gaps around it stay
 }
 
 // Stacked subplots line up, so a strip one subplot reserves narrows the plot

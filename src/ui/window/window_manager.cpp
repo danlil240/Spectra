@@ -3,7 +3,10 @@
 
 #include "window_manager.hpp"
 
+#include <cmath>
+#include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
+#include <utility>
 
 #include "event_wait.hpp"
 #include "platform/x11_pointer.hpp"
@@ -434,6 +437,62 @@ std::string WindowManager::os_title(const WindowUIContext& ui)
     (void)ui;
     return "Spectra";
 #endif
+}
+
+void WindowManager::update_display_scale([[maybe_unused]] WindowContext& wctx)
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (!wctx.ui_ctx || !wctx.ui_ctx->imgui_ui || !wctx.glfw_window)
+        return;
+    float scale = 1.0f;
+    #ifdef SPECTRA_USE_GLFW
+    // Where a window has more pixels than units (macOS, Wayland) the picture is
+    // scaled by that already.
+    auto* window    = static_cast<GLFWwindow*>(wctx.glfw_window);
+    float content_x = 1.0f;
+    float content_y = 1.0f;
+    int   width     = 0;
+    int   height    = 0;
+    int   pixels_w  = 0;
+    int   pixels_h  = 0;
+    glfwGetWindowContentScale(window, &content_x, &content_y);
+    glfwGetWindowSize(window, &width, &height);
+    glfwGetFramebufferSize(window, &pixels_w, &pixels_h);
+    if (width > 0 && pixels_w > 0)
+        scale = content_x * static_cast<float>(width) / static_cast<float>(pixels_w);
+    #elif defined(SPECTRA_USE_SDL3)
+    auto*       window  = static_cast<SDL_Window*>(wctx.glfw_window);
+    const float density = SDL_GetWindowPixelDensity(window);
+    if (density > 0.0f)
+        scale = SDL_GetWindowDisplayScale(window) / density;
+    #endif
+    wctx.ui_ctx->imgui_ui->set_display_scale(scale);
+#endif
+}
+
+std::pair<uint32_t, uint32_t> WindowManager::new_window_size(
+    const Figure*                         figure,
+    [[maybe_unused]] const WindowContext* from) const
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (from && from->ui_ctx && from->ui_ctx->imgui_ui && from->glfw_window
+        && from->ui_ctx->imgui_ui->display_scale() != 1.0f)
+    {
+        int w = 0;
+        int h = 0;
+    #ifdef SPECTRA_USE_GLFW
+        glfwGetWindowSize(static_cast<GLFWwindow*>(from->glfw_window), &w, &h);
+    #elif defined(SPECTRA_USE_SDL3)
+        SDL_GetWindowSize(static_cast<SDL_Window*>(from->glfw_window), &w, &h);
+    #endif
+        const float scale = from->ui_ctx->imgui_ui->display_scale();
+        if (w > 0 && h > 0)
+            return {static_cast<uint32_t>(std::lround(static_cast<float>(w) / scale)),
+                    static_cast<uint32_t>(std::lround(static_cast<float>(h) / scale))};
+    }
+#endif
+    return {figure && figure->width() ? figure->width() : 800,
+            figure && figure->height() ? figure->height() : 600};
 }
 
 bool WindowManager::primary_work_area(ScreenWorkArea& out) const

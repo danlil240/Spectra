@@ -4,10 +4,11 @@
 #include <bit>
 #include <cmath>
 #include <limits>
-#include <span>
+#include <ranges>
 
 #include <spectra/axes.hpp>
 
+#include "core/series_columns.hpp"
 #include "ui/overlay/axis_mapping.hpp"
 
 namespace spectra::offview
@@ -56,22 +57,22 @@ bool segment_hits_view(double x0, double y0, double x1, double y1)
 
 struct SeriesView
 {
-    std::span<const float> x;
-    std::span<const float> y;
-    bool                   sorted = false;
-    bool                   line   = false;
+    data::SampleView x;
+    data::SampleView y;
+    bool             sorted = false;
+    bool             line   = false;
 };
 
 bool series_view(const Series& s, SeriesView& out)
 {
     if (const auto* ls = dynamic_cast<const LineSeries*>(&s))
     {
-        out = {ls->x_data(), ls->y_data(), ls->x_is_sorted(), true};
+        out = {x_samples(*ls), y_samples(*ls), ls->x_is_sorted(), true};
         return true;
     }
     if (const auto* sc = dynamic_cast<const ScatterSeries*>(&s))
     {
-        out = {sc->x_data(), sc->y_data(), sc->x_is_sorted(), false};
+        out = {x_samples(*sc), y_samples(*sc), sc->x_is_sorted(), false};
         return true;
     }
     return false;
@@ -105,8 +106,8 @@ SeriesOutcome search_series(const Series&      s,
     // Plot-area fractions of sample i; false when it cannot be drawn.
     auto frac = [&](size_t i, double& fx, double& fy)
     {
-        const double ax = static_cast<double>(v.x[i]) + xoff;
-        const double ay = static_cast<double>(v.y[i]) + yoff;
+        const double ax = v.x[i] + xoff;
+        const double ay = v.y[i] + yoff;
         if (!std::isfinite(ax) || !std::isfinite(ay) || !map.x_drawable(ax) || !map.y_drawable(ay))
             return false;
         fx = map.x_fraction(ax);
@@ -137,18 +138,15 @@ SeriesOutcome search_series(const Series&      s,
     if (v.sorted)
     {
         // The samples whose x is inside the view, by binary search.
-        const double lo = std::min(xlim.min, xlim.max);
-        const double hi = std::max(xlim.min, xlim.max);
-        const size_t b  = static_cast<size_t>(
-            std::partition_point(v.x.begin(),
-                                 v.x.begin() + static_cast<std::ptrdiff_t>(n),
-                                 [&](float xv) { return static_cast<double>(xv) + xoff < lo; })
-            - v.x.begin());
-        const size_t e = static_cast<size_t>(
-            std::partition_point(v.x.begin() + static_cast<std::ptrdiff_t>(b),
-                                 v.x.begin() + static_cast<std::ptrdiff_t>(n),
-                                 [&](float xv) { return static_cast<double>(xv) + xoff <= hi; })
-            - v.x.begin());
+        const double lo      = std::min(xlim.min, xlim.max);
+        const double hi      = std::max(xlim.min, xlim.max);
+        const auto   samples = std::views::iota(size_t{0}, n);
+        const size_t b =
+            *std::ranges::partition_point(samples, [&](size_t i) { return v.x[i] + xoff < lo; });
+        const size_t e =
+            *std::ranges::partition_point(samples.begin() + static_cast<std::ptrdiff_t>(b),
+                                          samples.end(),
+                                          [&](size_t i) { return v.x[i] + xoff <= hi; });
 
         // Every sample here is inside the view in x, so only y decides; it
         // is compared in data space (the y mapping is monotonic), which keeps
@@ -163,7 +161,7 @@ SeriesOutcome search_series(const Series&      s,
         double       near_lo_y = -std::numeric_limits<double>::infinity();
         for (size_t i = b; i < e; ++i)
         {
-            const double yv = static_cast<double>(v.y[i]) + yoff;
+            const double yv = v.y[i] + yoff;
             if (!std::isfinite(yv) || (log_y && yv <= 0.0))
             {
                 prev_side = 0;   // a gap breaks the line

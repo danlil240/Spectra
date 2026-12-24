@@ -27,12 +27,12 @@
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
+#include <QtGui/QGuiApplication>
 #include <QtGui/QPlatformSurfaceEvent>
 #include <QtGui/QWindow>
 
 #ifdef SPECTRA_USE_IMGUI
     #include <QtGui/QCursor>
-    #include <QtGui/QGuiApplication>
 #endif
 
 namespace spectra::adapters::qt
@@ -46,7 +46,10 @@ namespace
 class SurfaceWatcher final : public QObject
 {
    public:
-    explicit SurfaceWatcher(std::function<void(QWindow*)> on_gone) : on_gone_(std::move(on_gone)) {}
+    SurfaceWatcher(std::function<void(QWindow*)> on_gone, std::function<void(QWindow*)> on_leave)
+        : on_gone_(std::move(on_gone)), on_leave_(std::move(on_leave))
+    {
+    }
 
     bool eventFilter(QObject* object, QEvent* event) override
     {
@@ -54,11 +57,15 @@ class SurfaceWatcher final : public QObject
             && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType()
                    == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed)
             on_gone_(static_cast<QWindow*>(object));   // installed on windows only
+        // A drag goes on outside the window.
+        else if (event->type() == QEvent::Leave && QGuiApplication::mouseButtons() == Qt::NoButton)
+            on_leave_(static_cast<QWindow*>(object));
         return false;
     }
 
    private:
     std::function<void(QWindow*)> on_gone_;
+    std::function<void(QWindow*)> on_leave_;
 };
 }   // namespace
 
@@ -401,10 +408,79 @@ void QtRuntime::create_window_ui(QWindow* window, WindowState& state)
 }
 #endif
 
+void QtRuntime::set_redraw_callback(RedrawCallback cb)
+{
+    redraw_cb_ = std::move(cb);
+    for (auto& [window, state] : window_states_)
+        state->redraw_requested = false;
+}
+
+void QtRuntime::request_redraw(QWindow* window)
+{
+    auto* state = find_window_state(window);
+    if (!redraw_cb_ || !state || state->redraw_requested || !watcher_)
+        return;
+    state->redraw_requested = true;
+    // From the event loop: the host may draw in the callback, and this may be inside a frame.
+    QTimer::singleShot(0,
+                       watcher_.get(),
+                       [this, target = QPointer<QWindow>(window)]
+                       {
+                           const auto* st = target ? find_window_state(target.data()) : nullptr;
+                           if (!st || !st->redraw_requested)
+                               return;   // gone, or drawn since
+                           if (const RedrawCallback cb = redraw_cb_)
+                               cb(target.data());
+                       });
+}
+
+bool QtRuntime::animating(const WindowState& state) const
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (state.imgui_ui && state.imgui_ui->has_active_chrome_animations())
+        return true;
+#endif
+    if (state.input_handler && state.input_handler->has_active_animations())
+        return true;
+    return theme_mgr_.is_transitioning();
+}
+
+bool QtRuntime::needs_frame(QWindow* window) const
+{
+    const auto* state = find_window_state(window);
+    return state && (state->redraw_requested || state->resize_pending || animating(*state));
+}
+
+bool QtRuntime::device_lost() const
+{
+    return backend_ && backend_->is_device_lost();
+}
+
+void QtRuntime::set_device_lost_callback(DeviceLostCallback cb)
+{
+    device_lost_cb_ = std::move(cb);
+}
+
+// Hover, tooltip and crosshair end with the mouse; Qt sends no move event for it.
+void QtRuntime::mouse_left(QWindow* window)
+{
+    auto* state = find_window_state(window);
+    if (!state)
+        return;
+    state->has_forwarded_mouse = false;
+    std::fill(std::begin(state->mouse_down), std::end(state->mouse_down), false);
+#ifdef SPECTRA_USE_IMGUI
+    if (state->input_handler)
+        state->input_handler->clear_cursor_readout();
+#endif
+    request_redraw(window);
+}
+
 void QtRuntime::watch(QWindow* window)
 {
     if (!watcher_)
-        watcher_ = std::make_unique<SurfaceWatcher>([this](QWindow* w) { release_window(w); });
+        watcher_ = std::make_unique<SurfaceWatcher>([this](QWindow* w) { release_window(w); },
+                                                    [this](QWindow* w) { mouse_left(w); });
     if (!watched_.insert(window).second)
         return;
     window->installEventFilter(watcher_.get());
@@ -554,12 +630,30 @@ void QtRuntime::mark_swapchain_dirty()
     mark_swapchain_dirty(primary_window_);
 }
 
-bool QtRuntime::device_lost() const
+void QtRuntime::report_device_lost()
 {
-    return backend_ && backend_->is_device_lost();
+    if (device_lost_reported_ || !device_lost_cb_ || !watcher_ || !device_lost())
+        return;
+    device_lost_reported_ = true;
+    QTimer::singleShot(0,
+                       watcher_.get(),
+                       [cb = device_lost_cb_]
+                       {
+                           const DeviceLostCallback call = cb;   // it may delete the runtime
+                           call();
+                       });
 }
 
 bool QtRuntime::begin_frame(QWindow* window)
+{
+    if (auto* state = find_window_state(window))
+        state->redraw_requested = false;   // what changes from here on needs another frame
+    const bool started = start_frame(window);
+    report_device_lost();
+    return started;
+}
+
+bool QtRuntime::start_frame(QWindow* window)
 {
     if (!initialized_ || !window || !backend_ || !renderer_)
     {
@@ -622,7 +716,10 @@ bool QtRuntime::begin_frame(QWindow* window)
                                                return;
                                            if (auto* st = find_window_state(target.data()))
                                                st->resize_timer_scheduled = false;
-                                           target->requestUpdate();
+                                           if (redraw_cb_)
+                                               request_redraw(target.data());
+                                           else
+                                               target->requestUpdate();
                                        });
                 }
                 return false;
@@ -852,13 +949,15 @@ void QtRuntime::render_figure(QWindow* window, Figure& figure)
 
         const Rect  canvas    = lm.canvas_rect();
         const auto& fig_style = figure.style();
+        // The plot text and its room follow the interface scale the host has set.
+        const float ui_scale = theme_mgr_.ui_scale();
         Margins     fig_margins;
-        fig_margins.left   = fig_style.margin_left;
-        fig_margins.right  = LayoutManager::plot_margin_right(fig_style.margin_right);
-        fig_margins.top    = fig_style.margin_top;
-        fig_margins.bottom = fig_style.margin_bottom;
+        fig_margins.left   = fig_style.margin_left * ui_scale;
+        fig_margins.right  = LayoutManager::plot_margin_right(fig_style.margin_right * ui_scale);
+        fig_margins.top    = fig_style.margin_top * ui_scale;
+        fig_margins.bottom = fig_style.margin_bottom * ui_scale;
 
-        layout_figure(figure, canvas, fig_margins);
+        layout_figure(figure, canvas, fig_margins, 0.0f, ui_scale);
 
         layout_applied = true;
     }
@@ -925,6 +1024,8 @@ bool QtRuntime::poll_theme_change()
     }
     theme_notified_         = true;
     notified_theme_version_ = version;
+    for (const auto& [window, state] : window_states_)
+        request_redraw(window);
     theme_changed_cb_(theme_palette());
     return true;
 }
@@ -971,6 +1072,9 @@ void QtRuntime::end_frame(QWindow* window)
     backend_->set_active_window(state->window_ctx.get());
     backend_->end_frame();
     current_frame_window_ = nullptr;
+    if (animating(*state))
+        request_redraw(window);
+    report_device_lost();
 }
 
 void QtRuntime::end_frame()
@@ -1013,6 +1117,7 @@ void QtRuntime::forward_mouse_move(QWindow* window, const QPointF& window_pos)
     {
         state->has_forwarded_mouse = true;
         state->mouse_pos           = window_pos;
+        request_redraw(window ? window : primary_window_);
     }
 }
 
@@ -1027,6 +1132,7 @@ void QtRuntime::forward_mouse_button(QWindow*       window,
         state->mouse_pos           = window_pos;
         if (button >= 0 && button < 5)
             state->mouse_down[button] = down;
+        request_redraw(window ? window : primary_window_);
     }
 }
 
@@ -1036,6 +1142,7 @@ void QtRuntime::forward_wheel(QWindow* window, float dx, float dy)
     {
         state->wheel_x += dx;
         state->wheel_y += dy;
+        request_redraw(window ? window : primary_window_);
     }
 }
 
@@ -1044,7 +1151,10 @@ void QtRuntime::forward_key(QWindow* window, int glfw_key, bool down, int mods)
 #ifdef SPECTRA_USE_IMGUI
     if (auto* state = find_window_state(window ? window : primary_window_);
         state && state->imgui_ui)
+    {
         state->imgui_ui->add_headless_key_event(glfw_key, down, mods);
+        request_redraw(window ? window : primary_window_);
+    }
 #else
     (void)window;
     (void)glfw_key;
@@ -1058,7 +1168,10 @@ void QtRuntime::forward_char(QWindow* window, unsigned int codepoint)
 #ifdef SPECTRA_USE_IMGUI
     if (auto* state = find_window_state(window ? window : primary_window_);
         state && state->imgui_ui)
+    {
         state->imgui_ui->add_headless_char(codepoint);
+        request_redraw(window ? window : primary_window_);
+    }
 #else
     (void)window;
     (void)codepoint;

@@ -189,7 +189,7 @@ class ImGuiIntegration
 
     // While the app shell has plugin panels that dock, submits the window's
     // dock space and keeps the canvas in its central node.
-    void update_dock_space();
+    void update_dock_space(bool home_screen = false);
     void render(VulkanBackend& backend) const;
 
     // Render a tearoff preview card into a preview window.
@@ -362,6 +362,11 @@ class ImGuiIntegration
     // Injected ThemeManager (not owned). Must be set before init().
     void              set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
     ui::ThemeManager* theme_mgr() const { return theme_mgr_; }
+
+    // Scale of the display the window is on (1 = 96 dpi, or where the window
+    // system scales by itself).  The next frame uses it.
+    void  set_display_scale(float scale);
+    float display_scale() const { return display_scale_; }
 
     // Data interaction layer (owned externally by App).  The legend's
     // visibility changes go through series_ops::change_visibility() (one undo
@@ -1121,6 +1126,7 @@ class ImGuiIntegration
     // Each window gets its own context+atlas so secondary window init
     // mid-frame doesn't touch the primary's locked shared atlas.
     ImGuiContext*                imgui_context_ = nullptr;
+    float                        display_scale_ = 1.0f;
     std::unique_ptr<ImFontAtlas> owned_font_atlas_;
 
     // Fonts at different sizes

@@ -46,6 +46,7 @@ struct WindowUIContextBuildOptions
 {
     FigureRegistry*   registry          = nullptr;
     ui::ThemeManager* theme_mgr         = nullptr;
+    VulkanBackend*    backend           = nullptr;   // exports draw on its device
     FigureId          initial_figure_id = INVALID_FIGURE_ID;
 
     Figure**  active_figure    = nullptr;

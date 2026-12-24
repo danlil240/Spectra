@@ -252,7 +252,8 @@ TEST(PluginAppShutdown, ClosingHostWindowMovesPluginsToSurvivingWindow)
         // The plugins stay available, registered into the surviving window.
         EXPECT_EQ(pm->plugin_count(), plugin_paths().size());
         EXPECT_NE(survivor->cmd_registry.find("leaky.ping"), nullptr);
-        EXPECT_GT(survivor->undo_mgr.undo_count(), 0u);
+        // They move without starting again: what they did in the closed window stays there.
+        EXPECT_EQ(survivor->undo_mgr.undo_count(), 0u);
         EXPECT_TRUE(transform_registered(kSmoothTransform));
         app.step();
         // Ordinary shutdown with the re-hosted plugins still loaded.

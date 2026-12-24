@@ -233,7 +233,7 @@ TickResult label_ticks(std::vector<double> pos, const Candidate& c)
             case Unit::Minute:
             case Unit::Hour:
                 // Midnight ticks name the new day instead of "00:00".
-                if (ct.hour == 0 && ct.minute == 0)
+                if (ct.hour == 0 && ct.minute == 0 && !is_time_of_day(t))
                     r.labels.push_back(month_day(ct));
                 else
                     r.labels.push_back(std::format("{:02}:{:02}", ct.hour, ct.minute));
@@ -263,16 +263,19 @@ TickResult label_ticks(std::vector<double> pos, const Candidate& c)
 
     // Coarser context in the axis corner.
     const CivilTime first = civil_from_epoch(r.positions.front());
+    const bool      dated = !is_time_of_day(r.positions.front());
     switch (c.unit)
     {
         case Unit::Fraction:
-            r.offset_label =
-                std::format("{} {:02}:{:02}", date_iso(first), first.hour, first.minute);
+            r.offset_label = std::format("{:02}:{:02}", first.hour, first.minute);
+            if (dated)
+                r.offset_label = date_iso(first) + " " + r.offset_label;
             break;
         case Unit::Second:
         case Unit::Minute:
         case Unit::Hour:
-            r.offset_label = date_iso(first);
+            if (dated)
+                r.offset_label = date_iso(first);
             break;
         case Unit::Day:
             r.offset_label = year_span(r.positions);
@@ -369,14 +372,15 @@ TickResult label_datetime_ticks(std::vector<double> positions)
     for (size_t i = 0; i < r.positions.size(); ++i)
     {
         const CivilTime t        = civil_from_epoch(r.positions[i]);
-        const bool      is_named = c.unit == Unit::Minute && t.hour == 0 && t.minute == 0;
+        const bool      is_named = is_time_of_day(r.positions[i])
+                              || (c.unit == Unit::Minute && t.hour == 0 && t.minute == 0);
         if (c.unit == Unit::Fraction && !one_minute)
             r.labels[i] = std::format("{:02}:{:02}:{}", t.hour, t.minute, r.labels[i]);
         if (!one_day && !is_named)
             r.labels[i] = month_day(t) + " " + r.labels[i];
     }
     if (c.unit == Unit::Fraction && !one_minute)
-        r.offset_label = date_iso(first);
+        r.offset_label = is_time_of_day(r.positions.front()) ? std::string() : date_iso(first);
     return r;
 }
 
@@ -443,7 +447,8 @@ std::string format_datetime_readout(double t, double resolution)
     std::string out = std::format("{:04}-{:02}-{:02}", c.year, c.month, c.day);
     if (!show_time)
         return out;
-    out += std::format(" {:02}:{:02}", c.hour, c.minute);
+    const std::string time = std::format("{:02}:{:02}", c.hour, c.minute);
+    out                    = is_time_of_day(t) ? time : out + " " + time;
     if (!show_seconds)
         return out;
     if (decimals == 0)

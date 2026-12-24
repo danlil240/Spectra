@@ -672,7 +672,10 @@ TEST(Px4PresetsTest, APresetOfComparisonLogFieldsResolvesAgainstTheComparisonLog
 
     spectra::Figure     fig({.width = 800, .height = 800});
     const Px4PresetPlot drawn = plot_px4_layout(fig, s.groups, {&a, &b, {}});
-    EXPECT_EQ(drawn.missing, 0u);
+    EXPECT_TRUE(drawn.missing.empty());
+    EXPECT_EQ(px4_name_list({}), "");
+    EXPECT_EQ(px4_name_list({"a.x", "b"}), " (a.x, b)");
+    EXPECT_EQ(px4_name_list({"a", "b", "c", "d", "e"}), " (a, b, c and 2 more)");
     ASSERT_EQ(drawn.fields.size(), 1u);
     EXPECT_EQ(drawn.fields[0].log_id, 1);
     EXPECT_EQ(drawn.fields[0].series->label(), "B: v");

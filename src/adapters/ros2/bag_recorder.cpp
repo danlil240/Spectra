@@ -669,6 +669,19 @@ void BagRecorder::writer_loop()
     state_ = RecordingState::Idle;
 }
 
+void BagRecorder::fail(const std::string& why)
+{
+    // A bag with a hole that nobody notices is worse than one that ends.  The writer
+    // thread stays up (dropping what is queued) until stop() or start() joins it.
+    set_error(why);
+    accepting_.store(false);
+    close_writer();
+    state_ = RecordingState::Idle;
+    cancel_subscriptions();
+    if (error_cb_)
+        error_cb_("Recording ended: " + why);
+}
+
 void BagRecorder::write_message(const QueuedMessage& m)
 {
     std::lock_guard<std::mutex> lk(mutex_);
@@ -699,12 +712,8 @@ void BagRecorder::write_message(const QueuedMessage& m)
     auto allocator = rcutils_get_default_allocator();
     if (rcutils_uint8_array_init(arr, m.bytes.size(), &allocator) != RCUTILS_RET_OK)
     {
-        set_error("write error: out of memory");
         ++dropped_;
-        if (error_cb_)
-        {
-            error_cb_(last_error());
-        }
+        fail("out of memory");
         return;
     }
     if (!m.bytes.empty())
@@ -721,12 +730,8 @@ void BagRecorder::write_message(const QueuedMessage& m)
     }
     catch (const std::exception& e)
     {
-        set_error(std::string("write error: ") + e.what());
         ++dropped_;
-        if (error_cb_)
-        {
-            error_cb_(last_error());
-        }
+        fail(std::string("write error: ") + e.what());
         return;
     }
 
@@ -800,15 +805,7 @@ void BagRecorder::do_split()
     current_path_ = new_path;
     if (!open_writer(current_path_, sid))
     {
-        // Error already set by open_writer; stop recording.  The writer thread
-        // stays up (dropping what is queued) until stop() or start() joins it.
-        accepting_.store(false);
-        state_ = RecordingState::Idle;
-        cancel_subscriptions();
-        if (error_cb_)
-        {
-            error_cb_("Recording ended: " + last_error());
-        }
+        fail(last_error());
         return;
     }
 

@@ -56,3 +56,38 @@ TEST(RedrawShown, AnotherFigureIsDrawnInTheFramesAfterTheChange)
     tracker.end_frame();
     EXPECT_TRUE(tracker.is_idle());
 }
+
+TEST(RedrawTracker, OneWindowIsDrawnForItself)
+{
+    RedrawTracker tracker;
+    frames_until_idle(tracker, 1);
+    tracker.mark_dirty("pointer", 7);
+    EXPECT_TRUE(tracker.needs_redraw(7));
+    EXPECT_FALSE(tracker.needs_redraw(8));
+    EXPECT_TRUE(tracker.will_redraw(7));
+    EXPECT_FALSE(tracker.will_redraw(8));
+    EXPECT_EQ(frames_until_idle(tracker, 1), 3);
+
+    tracker.mark_dirty("click");
+    EXPECT_TRUE(tracker.needs_redraw(8));
+}
+
+// A window whose display is busy misses a turn, not a frame.
+TEST(RedrawTracker, AFramePutOffIsDrawnLater)
+{
+    RedrawTracker tracker;
+    frames_until_idle(tracker, 1);
+    tracker.mark_dirty("click");
+    tracker.put_off(7);
+    int others = 0;
+    int mine   = 0;
+    tracker.end_frame();
+    while (tracker.needs_redraw() && mine < 100)
+    {
+        mine += tracker.needs_redraw(7);
+        others += tracker.needs_redraw(8);
+        tracker.end_frame();
+    }
+    EXPECT_EQ(others, 2);   // the third was the turn missed by window 7
+    EXPECT_EQ(mine, 3);
+}

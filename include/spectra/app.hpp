@@ -16,6 +16,9 @@
 namespace spectra
 {
 
+class VulkanBackend;
+struct OffscreenExportJob;
+
 /// @brief GPU backend used for rendering.
 enum class RenderBackend
 {
@@ -186,6 +189,9 @@ class App
     /// @brief Set up windows and the renderer for frame-by-frame control.
     void init_runtime();
     /// @brief Process events and render one frame.
+    ///
+    /// Draws what the program changed in the shown figures since the last call.
+    /// With nothing to draw it waits for an event, but no longer than one frame.
     StepResult step();
     /// @brief Tear down what init_runtime() created.
     void shutdown_runtime();
@@ -224,9 +230,19 @@ class App
     KnobManager* knob_manager() const { return knob_manager_; }
 
    private:
+    /// Headless, drawing on the device of another backend (exports of a window).
+    App(const AppConfig& config, const VulkanBackend* device_of);
+    friend bool run_offscreen_export(const OffscreenExportJob& job, std::string* error);
+
     void run_inproc();
     void run_multiproc();
     void render_secondary_window(struct WindowContext* wctx);
+    /// One pass of the frame loop.  @p idle_wait_s: the longest it waits for an
+    /// event when nothing has to be drawn.
+    StepResult run_frame(double idle_wait_s);
+    void       deliver_topic_samples();
+    /// One frame while the OS keeps the event loop to itself (a window drag on Windows).
+    void interactive_frame();
 
     /// Opaque runtime state created by init_runtime(), destroyed by shutdown_runtime().
     struct AppRuntime;

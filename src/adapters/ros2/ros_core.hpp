@@ -134,10 +134,11 @@ class RosCore
     SceneManager&                                scene() { return scene_; }
     MeshLibrary&                                 meshes() { return meshes_; }
 
-    // The frame the scene is drawn in; empty = the first TF root, picked on
-    // the next refresh_scene().
+    // The frame the scene is drawn in.
     const std::string& fixed_frame() const { return fixed_frame_; }
-    void               set_fixed_frame(std::string frame) { fixed_frame_ = std::move(frame); }
+    // The one the user chose; empty = automatic: refresh_scene() follows the root of TF.
+    const std::string& chosen_fixed_frame() const { return chosen_frame_; }
+    void               set_fixed_frame(std::string frame);
 
     // The frames to choose from, sorted, without a leading '/': those of TF,
     // of the scene and the fixed one.
@@ -183,6 +184,10 @@ class RosCore
     // Messages received since start(), counted once whoever consumes them.
     uint64_t total_messages() const { return total_messages_.load(std::memory_order_relaxed); }
 
+    // Changes when something arrived for a panel: a message of a topic, of a display or of
+    // /rosout, or a transform.
+    uint64_t activity() const;
+
     // What discovery reports (any thread); delivered by the next poll().
     void queue_topic_event(RosTopicEvent event);
 
@@ -213,6 +218,8 @@ class RosCore
     SceneManager                                scene_;
     MeshLibrary                                 meshes_;
     std::string                                 fixed_frame_;
+    std::string                                 chosen_frame_;   // empty = automatic
+    uint64_t                                    frame_tree_seen_{0};
 
     std::mutex                                      topic_events_mutex_;
     std::vector<RosTopicEvent>                      topic_events_;

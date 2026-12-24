@@ -111,6 +111,7 @@ set(SPECTRA_UNIT_TESTS
     test_window_png_export_gpu
     test_window_export_extent
     test_window_quit
+    test_frame_loop
     test_bugfix_app_topic
     test_bugfix_core_axes
     test_axes_limit_cache
@@ -667,6 +668,7 @@ set(SPECTRA_GPU_TESTS
     test_in_flight_buffers_gpu
     test_window_export_extent
     test_window_quit
+    test_frame_loop
     test_figure_export_gpu
     test_offscreen_export_gpu
     test_window_png_export_gpu
@@ -749,7 +751,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # UI shell follow-ups draw tooltip / status bar into a bare ImGui context.
-        if(_test MATCHES "^test_(ui_shell_fixes|ui_shell_welcome_gpu|context_menu_input_gpu|imgui_descriptor_pool_gpu|shell_dock_slot)$" AND DEFINED imgui_SOURCE_DIR)
+        if(_test MATCHES "^test_(ui_shell_fixes|ui_shell_welcome_gpu|context_menu_input_gpu|imgui_descriptor_pool_gpu|shell_dock_slot|offscreen_export_gpu|frame_loop)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # The resize case drives the GLFW window directly; glfw is PRIVATE to

@@ -323,6 +323,7 @@ class LegendInteraction
     // Configuration
     bool  draggable_       = true;
     bool  toggleable_      = true;
+    float ui_scale_        = 1.0f;   // text scale of the axes being drawn
     float toggle_duration_ = 0.2f;
 
     // External systems

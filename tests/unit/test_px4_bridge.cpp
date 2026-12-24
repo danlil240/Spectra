@@ -464,6 +464,31 @@ TEST(Px4BridgeLink, SequenceWrapIsNotLoss)
     EXPECT_EQ(bridge.packets_lost(), 2u);
 }
 
+// The packet counter of a rebooted vehicle starts at 0 again.
+TEST(Px4BridgeLink, ARebootIsNotLoss)
+{
+    double    now = 0.0;
+    Px4Bridge bridge;
+    bridge.set_clock([&now]() { return now; });
+    bridge.begin_listening();
+
+    for (int seq : {200, 201, 202})
+        feed(bridge, attitude_frame(100000, 0.0f, static_cast<uint8_t>(seq)));
+    now = 6.0;
+    for (int seq : {0, 1})
+        feed(bridge, attitude_frame(1000, 0.0f, static_cast<uint8_t>(seq)));
+    EXPECT_EQ(bridge.packets_lost(), 0u);
+
+    // A gap without a silence before it, and one far from 0, still count.
+    feed(bridge, attitude_frame(1000, 0.0f, 4));
+    EXPECT_EQ(bridge.packets_lost(), 2u);
+    feed(bridge, attitude_frame(1000, 0.0f, 100));
+    const uint64_t lost = bridge.packets_lost();
+    now                 = 12.0;
+    feed(bridge, attitude_frame(1000, 0.0f, 111));
+    EXPECT_EQ(bridge.packets_lost(), lost + 10u);
+}
+
 TEST(Px4BridgeLink, SourcesAreTrackedSeparately)
 {
     double    now = 0.0;

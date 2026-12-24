@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <span>
 #include <spectra/color.hpp>
 #include <spectra/colormap.hpp>
@@ -36,12 +37,19 @@ class Coordinates
     bool set(size_t index, double value);   // false: no such point
     void erase_front(size_t count);
 
-    size_t                 size() const { return floats_.size(); }
-    std::span<const float> floats() const { return floats_.get(); }
-    SampleChunk            samples() const
+    size_t                 size() const { return floats_.get().size(); }
+    std::span<const float> floats() const { return floats_.span(); }
+    SampleChunk            samples() const { return samples(floats_.get(), doubles_.get()); }
+
+    // The values as they are now: see SharedValues.
+    struct Shared
     {
-        return doubles_.empty() ? SampleChunk{floats_.get(), {}} : SampleChunk{{}, doubles_.get()};
-    }
+        std::shared_ptr<const std::vector<float>>  floats;
+        std::shared_ptr<const std::vector<double>> doubles;
+
+        SampleChunk samples() const { return Coordinates::samples(*floats, *doubles); }
+    };
+    Shared share() const { return {floats_.share(), doubles_.share()}; }
 
     // Changes when values are replaced: while it stays, the value at first() +
     // position is the same.
@@ -52,10 +60,15 @@ class Coordinates
    private:
     void changed();
 
-    SharedArray<float>  floats_;
-    SharedArray<double> doubles_;   // empty: the floats are exact
-    std::uint64_t       edition_ = 0;
-    std::uint64_t       first_   = 0;
+    static SampleChunk samples(const std::vector<float>& floats, const std::vector<double>& doubles)
+    {
+        return doubles.empty() ? SampleChunk{floats, {}} : SampleChunk{{}, doubles};
+    }
+
+    SharedValues<float>  floats_;
+    SharedValues<double> doubles_;   // empty: the floats are exact
+    std::uint64_t        edition_ = 0;
+    std::uint64_t        first_   = 0;
 };
 }   // namespace detail
 
@@ -183,6 +196,8 @@ class LineSeries3D : public Series
     bool depth_shade() const { return depth_shade_; }
 
    private:
+    friend struct detail::StoredSamples;
+
     template <typename T>
     LineSeries3D& set_coordinate(detail::Coordinates& c, std::span<const T> values)
     {
@@ -198,7 +213,6 @@ class LineSeries3D : public Series
         return found;
     }
 
-    friend struct detail::StoredSamples;
     detail::Coordinates x_;
     detail::Coordinates y_;
     detail::Coordinates z_;
@@ -406,6 +420,8 @@ class ScatterSeries3D : public Series
     bool depth_shade() const { return depth_shade_; }
 
    private:
+    friend struct detail::StoredSamples;
+
     void recompute_colormap_range();
 
     template <typename T>
@@ -423,7 +439,6 @@ class ScatterSeries3D : public Series
         return found;
     }
 
-    friend struct detail::StoredSamples;
     detail::Coordinates x_;
     detail::Coordinates y_;
     detail::Coordinates z_;
@@ -696,12 +711,13 @@ class SurfaceSeries : public Series
     std::vector<float> contour_segments(const vec3& origin = {}) const;
 
    private:
+    friend struct detail::StoredSamples;
+
     void set_data_f64(std::span<const double> x_grid,
                       std::span<const double> y_grid,
                       std::span<const double> z_values);
     void data_changed();
 
-    friend struct detail::StoredSamples;
     detail::Coordinates x_grid_;
     detail::Coordinates y_grid_;
     detail::Coordinates z_values_;
@@ -759,17 +775,13 @@ class MeshSeries : public Series
     void set_indices(std::span<const uint32_t> indices);
 
     /// The vertices as they are stored, laid out like vertices(): exact.
-    SampleChunk vertex_samples() const
-    {
-        return vertices64_.empty() ? SampleChunk{vertices_.get(), {}}
-                                   : SampleChunk{{}, vertices64_.get()};
-    }
+    SampleChunk vertex_samples() const { return vertices_.samples(); }
     /// The vertices rounded to float.
-    std::span<const float>    vertices() const { return vertices_.get(); }
-    std::span<const uint32_t> indices() const { return indices_.get(); }
+    std::span<const float>    vertices() const { return vertices_.floats(); }
+    std::span<const uint32_t> indices() const { return indices_.span(); }
 
     size_t vertex_count() const { return vertices_.size() / 6; }
-    size_t triangle_count() const { return indices_.size() / 3; }
+    size_t triangle_count() const { return indices_.get().size() / 3; }
 
     vec3 compute_centroid() const;
     void get_bounds(vec3& min_out, vec3& max_out) const;
@@ -836,7 +848,7 @@ class MeshSeries : public Series
 
     // Line-list indices (two per edge) of the unique triangle edges, extracted
     // while wireframe() is on; empty otherwise.
-    std::span<const uint32_t> edge_indices() const { return edge_indices_.get(); }
+    std::span<const uint32_t> edge_indices() const { return edge_indices_.span(); }
 
     // Unique undirected edges of a triangle list as line-list index pairs
     // (lower index first, sorted).  Triangles referencing a vertex >=
@@ -848,13 +860,13 @@ class MeshSeries : public Series
     bool is_transparent() const { return (color_.a * style_.opacity) < 0.99f; }
 
    private:
+    friend struct detail::StoredSamples;
+
     void set_vertices_f64(std::span<const double> vertices);
 
-    friend struct detail::StoredSamples;
-    detail::SharedArray<float>    vertices_;     // Flat: {x,y,z, nx,ny,nz, ...} per vertex
-    detail::SharedArray<double>   vertices64_;   // the same where floats round positions, or empty
-    detail::SharedArray<uint32_t> indices_;      // Triangle indices
-    detail::SharedArray<uint32_t> edge_indices_;   // Wireframe edges (line list)
+    detail::Coordinates            vertices_;       // Flat: {x,y,z, nx,ny,nz, ...} per vertex
+    detail::SharedValues<uint32_t> indices_;        // Triangle indices
+    detail::SharedValues<uint32_t> edge_indices_;   // Wireframe edges (line list)
 
     void rebuild_edges();
 

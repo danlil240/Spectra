@@ -24,6 +24,8 @@
     #include "adapters/px4/ui/mavlink_live.hpp"
     #include "adapters/px4/ui/mavlink_provider.hpp"
     #include "adapters/px4/ui/px4_log_file_view.hpp"
+    #include "adapters/px4/ui/px4_log_playhead.hpp"
+    #include "adapters/px4/ui/px4_log_plots.hpp"
     #include "adapters/px4/ui/px4_ulog_binding.hpp"
     #include <spectra/figure.hpp>
 
@@ -111,6 +113,7 @@ class Px4Window
         : host_(host), problem_(problem), start_(start)
     {
         live_.set_wake([&app] { app.request_redraw("MAVLink"); });
+        wake_ = [&app] { app.request_redraw("PX4 plots"); };
         try
         {
             attach();
@@ -153,9 +156,20 @@ class Px4Window
             std::make_unique<ui::data_sidebar::MavlinkProvider>(&live_));
 
         live_.set_plot_request(
-            [this](uint32_t connection, const std::string& channel, const std::string& field) {
+            [this](uint32_t           connection,
+                   const std::string& channel,
+                   const std::string& field,
+                   bool               new_subplot)
+            {
                 problem_.guard("live plot",
-                               [&] { plot_live(connection, channel, field, nullptr); });
+                               [&]
+                               {
+                                   const auto shown = host_.shown_figures();
+                                   Axes*      ax    = nullptr;
+                                   if (new_subplot && !shown.empty() && shown.front())
+                                       ax = empty_subplot(*shown.front());
+                                   plot_live(connection, channel, field, ax);
+                               });
             });
 
         PanelInfo info;
@@ -190,6 +204,7 @@ class Px4Window
             [this](Figure& figure)
             {
                 problem_.guard("live update", [&] { live_.update(figure); });
+                problem_.guard("timeline", [&] { move_through_log(figure); });
                 problem_.guard("flight mode names", [&] { draw_mode_names(); });
             });
         // Every pass of the main loop, also while the window is idle: every
@@ -200,18 +215,29 @@ class Px4Window
             {
                 bool redraw = false;
                 problem_.guard("live tick", [&] { redraw = background_tick(); });
+                if (const auto* logs = host_.log_browser())
+                    problem_.guard("plots",
+                                   [&]
+                                   {
+                                       for (const auto& f : logs->files())
+                                           if (auto* view = find_px4_file_view(*logs, f.id))
+                                               redraw |= view->poll_layouts();
+                                   });
                 if (start_)
                     problem_.guard("PX4 viewer", [&] { redraw |= app_tick(); });
+                else
+                    problem_.guard("new logs", [&] { redraw |= open_new_logs(); });
                 return redraw;
             });
 
+        // Switched on (again): the plots of these logs were drawn before, or not asked for.
+        if (ui::logs::LogBrowserPanel* logs = host_.log_browser();
+            logs && (!start_ || start_->done))
+            for (const auto& f : logs->files())
+                seen_logs_.insert(f.id);
         if (start_)
         {
             host_.set_app_identity("Spectra PX4", [this] { return document_name(); });
-            // Switched on again: the plots of these logs were drawn before.
-            if (ui::logs::LogBrowserPanel* logs = host_.log_browser(); logs && start_->done)
-                for (const auto& f : logs->files())
-                    seen_logs_.insert(f.id);
             status_segment_ = host_.add_status_segment(
                 [this] { problem_.guard("status", [&] { draw_status(); }); });
         }
@@ -245,6 +271,8 @@ class Px4Window
         if (drop_target_)
             host_.remove_canvas_drop_target(drop_target_);
         host_.set_ulog_provider(nullptr);
+        if (TimelineEditor* timeline = host_.timeline())
+            playhead_.release(*timeline);
         if (view_factory_)
             if (ui::logs::LogBrowserPanel* logs = host_.log_browser())
                 logs->remove_file_view(view_factory_);
@@ -326,6 +354,7 @@ class Px4Window
     Px4LogFileView::Live live_fields()
     {
         Px4LogFileView::Live out;
+        out.wake     = wake_;
         out.describe = [this](const Series& s, AutoPlotField& f)
         {
             const auto live = live_.live_field(s);
@@ -373,21 +402,35 @@ class Px4Window
                 return redraw;
             take_compare_log(*logs);
         }
-        std::vector<uint32_t> fresh;
-        for (const auto& f : logs->files())
-            if (seen_logs_.insert(f.id).second)
-                fresh.push_back(f.id);
-        for (const uint32_t id : fresh)
-            if (Px4LogFileView* view = find_px4_file_view(*logs, id))
-            {
-                open_log(*view);
-                redraw = true;
-            }
+        redraw |= open_new_logs();
         if (!start_->keeper && current_log())
             start_->keeper = this;
         if (start_->keeper == this && !start_->session_path.empty())
             save_session();
         return redraw;
+    }
+
+    // Draws the usual plots of the logs the user opened since the last look.  In a Spectra
+    // that was not started for PX4 only when the window shows no figure yet.
+    bool open_new_logs()
+    {
+        ui::logs::LogBrowserPanel* logs = host_.log_browser();
+        if (!logs)
+            return false;
+        std::vector<uint32_t> fresh;
+        for (const auto& f : logs->files())
+            if (seen_logs_.insert(f.id).second)
+                fresh.push_back(f.id);
+        bool drawn = false;
+        for (const uint32_t id : fresh)
+        {
+            Px4LogFileView* view = find_px4_file_view(*logs, id);
+            if (!view || (!start_ && !host_.shown_figures().empty()))
+                continue;
+            open_log(*view);
+            drawn = true;
+        }
+        return drawn;
     }
 
     // The plots of a log the user opened: those of the last run for the first
@@ -591,6 +634,41 @@ class Px4Window
 
     // ─── Overlays ────────────────────────────────────────────────────────
 
+    // The Timeline panel, while open, runs over the log of `figure` (the active one).
+    void move_through_log(Figure& figure)
+    {
+        TimelineEditor* timeline = host_.timeline();
+        const auto*     logs     = host_.log_browser();
+        const auto*     panel    = host_.panels().find("core.timeline");
+        if (!timeline || !logs)
+            return;
+        Px4LogFileView* view = nullptr;
+        if (panel && panel->visible() && !figure.has_animation())
+            for (const auto& f : logs->files())
+                if (Px4LogFileView* v = find_px4_file_view(*logs, f.id);
+                    v && !view && !v->log().time_axes(figure).empty())
+                    view = v;
+        if (!view)
+        {
+            playhead_.release(*timeline);
+            return;
+        }
+        const double offset      = view->log().time_offset();
+        const bool   time_of_day = view->time_origin() == TimeOrigin::Utc;
+        const auto   shown =
+            playhead_.update(*timeline,
+                             view->file_id(),
+                             px4_log_time_span(view->log().fields().reader()),
+                             [=](double t) { return plot_time_text(t - offset, time_of_day); });
+        if (!shown)
+            return;
+        if (shown->moved)
+            view->log().follow(figure, shown->t);
+        for (Figure* f : host_.shown_figures())
+            if (f)
+                view->draw_playhead(*f, shown->t);
+    }
+
     void draw_mode_names()
     {
         const auto* logs = host_.log_browser();
@@ -599,7 +677,10 @@ class Px4Window
         for (const Figure* figure : host_.shown_figures())
             for (const auto& f : logs->files())
                 if (const Px4LogFileView* view = find_px4_file_view(*logs, f.id); view && figure)
+                {
                     view->draw_mode_names(*figure);
+                    view->draw_loading_notes(*figure);
+                }
     }
 
     void draw_status()
@@ -738,6 +819,8 @@ class Px4Window
     WindowHost& host_;
     Problem&    problem_;
     AppStart*   start_;
+    // Any thread: another pass of the main loop.
+    std::function<void()> wake_;
     // Logs whose plots were drawn, by their id in the Log Browser.
     std::unordered_set<uint32_t>          seen_logs_;
     std::string                           compare_path_;       // log B while it is read
@@ -762,6 +845,7 @@ class Px4Window
     uint64_t                        frame_update_        = 0;
     uint64_t                        tick_                = 0;
     uint64_t                        status_segment_      = 0;
+    Px4LogPlayhead                  playhead_;
 };
 
 class Px4Plugin final : public NativePlugin

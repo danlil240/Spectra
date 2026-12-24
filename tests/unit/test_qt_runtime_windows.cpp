@@ -19,12 +19,12 @@
 #include <QtGui/QGuiApplication>
 #include <QtGui/QWindow>
 
-#include <spectra/axes.hpp>
-#include <spectra/figure.hpp>
+#include <spectra/spectra.hpp>   // after Qt, as a host may include them
 
 #include "adapters/qt/qt_runtime.hpp"
 #include "render/pixel_scale.hpp"
 #include "ui/input/input.hpp"
+#include "ui/theme/theme.hpp"
 
 namespace
 {
@@ -135,6 +135,48 @@ TEST_F(QtRuntimeWindows, ADetachedWindowCanBeAttachedAgain)
 }
 #endif
 
+#ifdef SPECTRA_USE_IMGUI
+// Without a move event from the host, the tooltip and the crosshair go when the mouse does.
+TEST_F(QtRuntimeWindows, HoverEndsWhenTheMouseLeavesTheWindow)
+{
+    auto                  w = shown_window();
+    spectra::InputHandler input;
+    input.set_figure(&fig_);
+    rt_.set_input_handler(w.get(), &input);
+    if (!attach(*w))
+        GTEST_SKIP() << "no window surface";
+    ASSERT_TRUE(renders(*w));
+    rt_.forward_mouse_move(w.get(), QPointF(200.0, 150.0));
+    input.on_mouse_move(200.0, 150.0);
+    ASSERT_TRUE(input.cursor_readout().valid);
+
+    QEvent leave(QEvent::Leave);
+    QCoreApplication::sendEvent(w.get(), &leave);
+    EXPECT_FALSE(input.cursor_readout().valid);
+    EXPECT_TRUE(renders(*w));
+    w.reset();
+    rt_.shutdown();
+}
+#endif
+
+#ifdef SPECTRA_USE_IMGUI
+// Tick labels and legend grow with the interface scale, like the rest of the canvas.
+TEST_F(QtRuntimeWindows, PlotTextFollowsTheInterfaceScale)
+{
+    auto w = shown_window();
+    if (!attach(*w))
+        GTEST_SKIP() << "no window surface";
+    ASSERT_TRUE(renders(*w));
+    EXPECT_FLOAT_EQ(fig_.axes()[0]->text_scale(), 1.0f);
+
+    rt_.theme_manager().set_ui_scale(1.5f);
+    ASSERT_TRUE(renders(*w));
+    EXPECT_FLOAT_EQ(fig_.axes()[0]->text_scale(), 1.5f);
+    w.reset();
+    rt_.shutdown();
+}
+#endif
+
 TEST_F(QtRuntimeWindows, AWindowIsDrawnWhileItIsResized)
 {
     auto w = shown_window();
@@ -142,9 +184,14 @@ TEST_F(QtRuntimeWindows, AWindowIsDrawnWhileItIsResized)
         GTEST_SKIP() << "no window surface";
     ASSERT_TRUE(renders(*w));
 
-    int        frames = 0;
-    const auto start  = std::chrono::steady_clock::now();
-    for (int i = 0; std::chrono::steady_clock::now() - start < std::chrono::milliseconds(800); ++i)
+    // Every step resizes the window again, so no frame can wait for the drag to end.  The
+    // limit only ends the test when none is drawn; a slow machine takes longer.
+    constexpr int kFrames = 4;
+    int           frames  = 0;
+    const auto    start   = std::chrono::steady_clock::now();
+    for (int i = 0;
+         frames < kFrames && std::chrono::steady_clock::now() - start < std::chrono::seconds(30);
+         ++i)
     {
         w->resize(400 + i % 50, 300);
         rt_.mark_swapchain_dirty(w.get());
@@ -152,12 +199,72 @@ TEST_F(QtRuntimeWindows, AWindowIsDrawnWhileItIsResized)
         QCoreApplication::processEvents();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    EXPECT_GE(frames, 4);
+    EXPECT_EQ(frames, kFrames);
     w.reset();
     rt_.shutdown();
 }
 
 #ifdef SPECTRA_USE_IMGUI
+// The host draws only when it is asked to: once for several events, not inside them, and
+// again while something moves.
+TEST_F(QtRuntimeWindows, TheHostIsAskedForAFrameWhenOneIsNeeded)
+{
+    auto w = shown_window();
+    if (!attach(*w))
+        GTEST_SKIP() << "no window surface";
+    ASSERT_TRUE(renders(*w));
+    EXPECT_FALSE(rt_.device_lost());
+
+    int  asked    = 0;
+    bool in_event = false;
+    rt_.set_redraw_callback(
+        [&](QWindow* window)
+        {
+            EXPECT_EQ(window, w.get());
+            EXPECT_FALSE(in_event);
+            ++asked;
+        });
+    const auto settle = [&]
+    {
+        // Frames until nothing moves any more, as a host would draw them.
+        for (int i = 0; i < 2000 && rt_.needs_frame(w.get()); ++i)
+        {
+            (void)rt_.render_window(w.get(), fig_);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        }
+        EXPECT_FALSE(rt_.needs_frame(w.get()));
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        asked = 0;
+    };
+    settle();
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    EXPECT_EQ(asked, 0) << "asked for a frame while nothing changed";
+
+    in_event = true;
+    rt_.forward_mouse_move(w.get(), QPointF(100.0, 100.0));
+    rt_.forward_mouse_move(w.get(), QPointF(200.0, 150.0));
+    rt_.forward_wheel(w.get(), 0.0f, 1.0f);
+    in_event = false;
+    EXPECT_TRUE(rt_.needs_frame(w.get()));
+    EXPECT_EQ(asked, 0);
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    EXPECT_EQ(asked, 1);
+
+    // The next change counts again after a frame.
+    settle();
+    rt_.forward_mouse_move(w.get(), QPointF(210.0, 150.0));
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    EXPECT_EQ(asked, 1);
+
+    // Pending when the window goes: never delivered.
+    settle();
+    rt_.forward_mouse_move(w.get(), QPointF(220.0, 150.0));
+    w.reset();
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    EXPECT_EQ(asked, 0);
+    rt_.shutdown();
+}
+
 TEST_F(QtRuntimeWindows, EachWindowHasItsOwnHoverState)
 {
     auto                  a = shown_window();

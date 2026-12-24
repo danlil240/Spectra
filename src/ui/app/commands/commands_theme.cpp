@@ -118,8 +118,8 @@ std::vector<CommandDescriptor> make_theme_commands(CommandContext& ctx)
         auto step_scale = [tm_ptr, ui_ptr](int direction)
         {
             static constexpr int k_scales[] = {75, 90, 100, 110, 125, 150, 175, 200};
-            const int            cur = static_cast<int>(std::lround(tm_ptr->ui_scale() * 100.0f));
-            int                  pct = 100;
+            const int cur = static_cast<int>(std::lround(tm_ptr->user_ui_scale() * 100.0f));
+            int       pct = 100;
             if (direction > 0)
             {
                 pct = k_scales[std::size(k_scales) - 1];
@@ -140,7 +140,7 @@ std::vector<CommandDescriptor> make_theme_commands(CommandContext& ctx)
             tm_ptr->set_ui_scale(static_cast<float>(pct) / 100.0f);
             if (ui_ptr->settings_store)
             {
-                ui_ptr->settings_store->data_mut().ui_scale = tm_ptr->ui_scale();
+                ui_ptr->settings_store->data_mut().ui_scale = tm_ptr->user_ui_scale();
                 ui_ptr->settings_store->notify_change();
             }
             ui_ptr->toasts.info_replacing("ui_scale", "UI scale " + std::to_string(pct) + "%");

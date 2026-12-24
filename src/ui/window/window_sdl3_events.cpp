@@ -118,6 +118,19 @@ void WindowManager::process_sdl3_events()
                 break;
             }
 
+            case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+            {
+                for (auto* wctx : active_ptrs_)
+                    if (wctx
+                        && SDL_GetWindowID(static_cast<SDL_Window*>(wctx->glfw_window))
+                               == event.window.windowID)
+                    {
+                        update_display_scale(*wctx);
+                        request_redraw("display scale", *wctx);
+                    }
+                break;
+            }
+
             case SDL_EVENT_WINDOW_RESIZED:
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             {
@@ -172,7 +185,7 @@ void WindowManager::process_sdl3_events()
                             if (ui.cmd_palette.is_open())
                             {
                                 ui.pointer_move_pending = true;
-                                request_redraw("sdl_mouse_move");
+                                request_redraw("sdl_mouse_move", *wctx);
                                 break;
                             }
 
@@ -191,7 +204,7 @@ void WindowManager::process_sdl3_events()
                                 ui.pointer_move_pending = true;
                                 if (prev_ctx)
                                     ImGui::SetCurrentContext(prev_ctx);
-                                request_redraw("sdl_mouse_move");
+                                request_redraw("sdl_mouse_move", *wctx);
                                 break;
                             }
                             ui.pointer_move_pending = false;
@@ -223,7 +236,7 @@ void WindowManager::process_sdl3_events()
                             wctx->ui_ctx->input_handler.on_mouse_move(event.motion.x,
                                                                       event.motion.y);
     #endif
-                        request_redraw("sdl_mouse_move");
+                        request_redraw("sdl_mouse_move", *wctx);
                         break;
                     }
                 }
@@ -356,19 +369,20 @@ void WindowManager::process_sdl3_events()
                             {
                                 if (prev_ctx)
                                     ImGui::SetCurrentContext(prev_ctx);
-                                request_redraw("sdl_scroll");
+                                request_redraw("sdl_scroll", *wctx);
                                 break;
                             }
-                            if (imgui_ui && imgui_ui->wants_capture_mouse())
+                            // Hit-tested where the pointer is now: it may have
+                            // left a panel since the last frame.
+                            float cx = 0.0f, cy = 0.0f;
+                            SDL_GetMouseState(&cx, &cy);
+                            if (imgui_ui && imgui_ui->wants_capture_mouse_at(cx, cy))
                             {
                                 if (prev_ctx)
                                     ImGui::SetCurrentContext(prev_ctx);
-                                request_redraw("sdl_scroll");
+                                request_redraw("sdl_scroll", *wctx);
                                 break;
                             }
-
-                            float cx = 0.0f, cy = 0.0f;
-                            SDL_GetMouseState(&cx, &cy);
 
                             auto& dock_system = ui.dock_system;
                             if (dock_system.is_split())
@@ -409,7 +423,7 @@ void WindowManager::process_sdl3_events()
                                 sdl3_to_spectra_mods(SDL_GetModState()));
                         }
     #endif
-                        request_redraw("sdl_scroll");
+                        request_redraw("sdl_scroll", *wctx);
                         break;
                     }
                 }
@@ -451,10 +465,14 @@ void WindowManager::process_sdl3_events()
                                 break;
                             }
 
-                            // An open list or menu owns the keys; a key that was down
-                            // before it opened is still released.
-                            if (imgui_ui && imgui_ui->popup_open()
-                                && event.type == SDL_EVENT_KEY_DOWN)
+                            // A modal dialog owns the keyboard: no shortcut may
+                            // act on the plot behind it.  So does an open list or
+                            // menu; a key that was down before it opened is still
+                            // released.
+                            if (imgui_ui
+                                && (imgui_ui->modal_open()
+                                    || (imgui_ui->popup_open()
+                                        && event.type == SDL_EVENT_KEY_DOWN)))
                             {
                                 if (prev_ctx)
                                     ImGui::SetCurrentContext(prev_ctx);

@@ -5,6 +5,9 @@
 #include <string>
 #include <vector>
 
+#include <spectra/series3d.hpp>
+
+#include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
 
@@ -204,6 +207,24 @@ TEST_F(CrossCodecCppRead, DecodeReqExportFigure)
     EXPECT_EQ(req->theme, "light");
     EXPECT_FALSE(req->transparent);
     EXPECT_TRUE(req->vectors_only);
+}
+
+// Series samples (SeriesData): doubles of 3D series.
+TEST_F(CrossCodecCppRead, ReadSamplesOf3DSeries)
+{
+    const auto line = read_bin("samples_line3d.bin");
+    ASSERT_FALSE(line.empty());
+    spectra::LineSeries3D l;
+    ASSERT_TRUE(spectra::doc::client_samples_ok(line));
+    ASSERT_TRUE(spectra::doc::apply_samples(line, l));
+    ASSERT_EQ(l.point_count(), 2u);
+    EXPECT_EQ(l.y_samples()[1], 5250000.02);
+    EXPECT_EQ(l.z_samples()[1], 2.0);
+
+    spectra::SurfaceSeries s;
+    ASSERT_TRUE(spectra::doc::apply_samples(read_bin("samples_surface.bin"), s));
+    EXPECT_EQ(s.y_grid_samples()[1], 5250000.02);
+    EXPECT_EQ(s.z_samples()[3], 0.4);
 }
 
 TEST_F(CrossCodecCppRead, DecodeReqDestroyFigure)

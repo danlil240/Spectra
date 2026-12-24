@@ -1111,8 +1111,8 @@ TEST_F(RosPluginTest, OpenBagWithoutDialogsSaysSo)
     WindowHost&         host   = window(0);
     loader.attach_window(host);
     EXPECT_TRUE(ui_[0]->cmd_registry.execute("ros.open_bag"));
-    EXPECT_TRUE(host.data_sidebar().status_is_error());
-    EXPECT_NE(host.data_sidebar().status().find("dialogs are disabled"), std::string::npos);
+    ASSERT_EQ(errors(0).size(), 1u);
+    EXPECT_NE(errors(0)[0].detail.find("dialogs are switched off"), std::string::npos);
 }
 
 #ifdef SPECTRA_ROS2_BAG
@@ -1447,7 +1447,7 @@ TEST_F(RosPluginTest, ASlowBagDoesNotHoldTheWindow)
     std::thread later(
         [&]
         {
-            std::this_thread::sleep_for(std::chrono::seconds(2));
+            std::this_thread::sleep_for(std::chrono::seconds(3));
             slow.release();
         });
     const auto start = std::chrono::steady_clock::now();
@@ -1456,6 +1456,14 @@ TEST_F(RosPluginTest, ASlowBagDoesNotHoldTheWindow)
     EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
     EXPECT_EQ(ui_[0]->app_shell->status_bar().plugin_segment_count(), 1u);
     EXPECT_TRUE(close->enabled());
+    // After a moment the panel comes that has a button to stop it.
+    EXPECT_FALSE(ui_[0]->app_shell->panel_visible("ros.bag_playback"));
+    for (int i = 0; i < 400 && !ui_[0]->app_shell->panel_visible("ros.bag_playback"); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        pass(0);
+    }
+    EXPECT_TRUE(ui_[0]->app_shell->panel_visible("ros.bag_playback"));
     EXPECT_TRUE(ui_[0]->cmd_registry.execute("ros.close_bag"));   // stops it
     pass(0);
     EXPECT_FALSE(close->enabled());

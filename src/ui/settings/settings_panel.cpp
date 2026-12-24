@@ -1116,8 +1116,8 @@ void SettingsPanel::draw_scale_section()
     // App UI scale: applied when chosen (not while dragging) and saved.
     ImGui::SetNextItemWidth(200.0f * ImGui::GetFontSize() / 16.0f);
     static constexpr int k_scales[] = {75, 90, 100, 110, 125, 150, 175, 200};
-    const int            current = static_cast<int>(std::lround(theme_mgr_->ui_scale() * 100.0f));
-    const std::string    preview = std::to_string(current) + "%";
+    const int         current = static_cast<int>(std::lround(theme_mgr_->user_ui_scale() * 100.0f));
+    const std::string preview = std::to_string(current) + "%";
     if (ImGui::BeginCombo("##ui_scale", preview.c_str()))
     {
         for (int pct : k_scales)
@@ -1128,7 +1128,7 @@ void SettingsPanel::draw_scale_section()
             {
                 const float scale = static_cast<float>(pct) / 100.0f;
                 theme_mgr_->set_ui_scale(scale);
-                d.ui_scale = theme_mgr_->ui_scale();
+                d.ui_scale = theme_mgr_->user_ui_scale();
                 store_->notify_change();
             }
             if (selected)

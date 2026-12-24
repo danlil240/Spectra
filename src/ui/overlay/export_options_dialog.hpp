@@ -13,6 +13,7 @@
     #include <cstdint>
     #include <functional>
     #include <future>
+    #include <memory>
     #include <optional>
     #include <string>
     #include <vector>
@@ -25,6 +26,7 @@
 namespace spectra
 {
 
+class VulkanBackend;
 class Figure;
 
 namespace ui
@@ -47,6 +49,8 @@ class ExportOptionsDialog
 
     void set_settings_store(ui::settings::SettingsStore* store) { store_ = store; }
     void set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
+    /// The windows' backend: images are rendered on its device.
+    void set_backend(const VulkanBackend* backend) { backend_ = backend; }
     /// Folder the save dialog starts in (asked each time it opens).
     void set_start_dir_fn(std::function<std::string()> fn) { start_dir_fn_ = std::move(fn); }
     /// File name (no extension) suggested in the save dialog, e.g. the figure
@@ -98,6 +102,20 @@ class ExportOptionsDialog
         return running_ > 0 || (open_ && (preview_dirty_ || preview_job_.valid()));
     }
 
+    /// Exports, copies and the preview still being rendered.  A window that
+    /// closes hands them over, so that nothing waits for them.
+    struct Unfinished
+    {
+        std::unique_ptr<OffscreenPngQueue> exports;
+        std::future<PreviewImage>          preview;
+
+        /// False once everything is rendered.
+        bool busy() const;
+        /// Waits for the rest and puts copied images on the clipboard.
+        void finish();
+    };
+    Unfinished take_unfinished();
+
     /// Reports the exports and copies that are ready.  Once per frame, also
     /// when the window shows no figure.
     void poll_exports();
@@ -142,6 +160,7 @@ class ExportOptionsDialog
 
     ui::settings::SettingsStore*                                store_     = nullptr;
     ui::ThemeManager*                                           theme_mgr_ = nullptr;
+    const VulkanBackend*                                        backend_   = nullptr;
     std::function<std::string()>                                start_dir_fn_;
     std::function<std::string()>                                default_name_fn_;
     std::function<uint64_t(const Figure&)>                      figure_id_fn_;
@@ -171,14 +190,13 @@ class ExportOptionsDialog
     std::string exporting_path_;
 
     // Exports and copies being rendered, and how many were not reported yet.
-    OffscreenPngQueue exports_;
-    size_t            running_ = 0;
+    std::unique_ptr<OffscreenPngQueue> exports_ = std::make_unique<OffscreenPngQueue>();
+    size_t                             running_ = 0;
 
     // Preview: one background render at a time; its texture is shown until
     // the next one is ready.  Released textures wait a few frames (in-flight
     // command buffers may still sample them).
     std::future<PreviewImage> preview_job_;
-    std::string               preview_figure_file_;
     TextureHandle             preview_texture_;
     uint64_t                  preview_texture_id_ = 0;
     uint32_t                  preview_w_          = 0;

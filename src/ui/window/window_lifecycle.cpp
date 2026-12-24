@@ -29,6 +29,8 @@
 #ifdef SPECTRA_USE_SDL3
     #include <SDL3/SDL.h>
     #include <SDL3/SDL_vulkan.h>
+
+    #include "sdl3_adapter.hpp"
 #endif
 
 #ifdef SPECTRA_USE_IMGUI
@@ -52,9 +54,44 @@
 namespace spectra
 {
 
+struct WindowManager::UnfinishedExports
+{
+#ifdef SPECTRA_USE_IMGUI
+    ExportOptionsDialog::Unfinished rest;
+#endif
+};
+
 WindowManager::~WindowManager()
 {
     shutdown();
+}
+
+void WindowManager::collect_unfinished_exports([[maybe_unused]] bool wait)
+{
+#ifdef SPECTRA_USE_IMGUI
+    std::erase_if(unfinished_exports_,
+                  [wait](const std::shared_ptr<UnfinishedExports>& e)
+                  {
+                      if (!wait && e->rest.busy())
+                          return false;
+                      e->rest.finish();
+                      return true;
+                  });
+#endif
+}
+
+void WindowManager::hide_all()
+{
+    for (const auto& wctx : windows_)
+    {
+        if (!wctx->glfw_window)
+            continue;
+#ifdef SPECTRA_USE_GLFW
+        glfwHideWindow(static_cast<GLFWwindow*>(wctx->glfw_window));
+#elif defined(SPECTRA_USE_SDL3)
+        SDL_HideWindow(static_cast<SDL_Window*>(wctx->glfw_window));
+#endif
+    }
 }
 
 void WindowManager::init(VulkanBackend*    backend,
@@ -139,6 +176,9 @@ WindowContext* WindowManager::create_window(uint32_t           width,
         ScreenWorkArea wa;
         if (primary_work_area(wa))
         {
+#ifdef SPECTRA_USE_GLFW
+            wa = work_area_in_window_units(wa, glfwGetPrimaryMonitor());
+#endif
             const auto fit =
                 fit_window_to_work_area(static_cast<int>(width), static_cast<int>(height), wa);
             width  = static_cast<uint32_t>(fit.first);
@@ -150,6 +190,7 @@ WindowContext* WindowManager::create_window(uint32_t           width,
     // Create GLFW window (shared context not needed — Vulkan doesn't use GL contexts)
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
     set_wayland_app_id();
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     GLFWwindow* glfw_win = glfwCreateWindow(static_cast<int>(width),
@@ -210,6 +251,11 @@ WindowContext* WindowManager::create_window(uint32_t           width,
                           std::string("create_window: SDL_CreateWindow failed: ") + SDL_GetError());
         return nullptr;
     }
+    int scaled_w = static_cast<int>(width);
+    int scaled_h = static_cast<int>(height);
+    scale_new_window_to_display(sdl_win, scaled_w, scaled_h);
+    width  = static_cast<uint32_t>(scaled_w);
+    height = static_cast<uint32_t>(scaled_h);
 
     auto wctx           = std::make_unique<WindowContext>();
     wctx->id            = next_window_id_++;
@@ -370,8 +416,7 @@ void WindowManager::destroy_window(uint32_t window_id)
     // Wait for all GPU work to complete before destroying any resources.
     // Without this, ImGui shutdown frees descriptor sets / pipelines / buffers
     // that are still referenced by in-flight command buffers.
-    if (backend_->device() != VK_NULL_HANDLE)
-        vkDeviceWaitIdle(backend_->device());
+    backend_->wait_idle();
 
     // Plugins detach here, while the window's figures still exist.
     if (wctx.ui_ctx && window_ui_destroying_handler_)
@@ -428,6 +473,13 @@ void WindowManager::destroy_window(uint32_t window_id)
         // ImGuiIntegration::shutdown() already destroyed the ImGui context.
         // Null it out so destroy_window_context() doesn't double-shutdown.
         wctx.imgui_context = nullptr;
+        // Images it still renders do not hold up this window or the others.
+        auto unfinished = std::make_shared<UnfinishedExports>(
+            UnfinishedExports{wctx.ui_ctx->export_dialog.take_unfinished()});
+        if (unfinished->rest.busy())
+            unfinished_exports_.push_back(std::move(unfinished));
+        else
+            unfinished->rest.finish();
 #endif
         wctx.ui_ctx.reset();
     }
@@ -461,6 +513,8 @@ void WindowManager::destroy_window(uint32_t window_id)
 
 void WindowManager::process_pending_closes()
 {
+    collect_unfinished_exports(false);
+
     // Check GLFW should_close flags on all windows
 #ifdef SPECTRA_USE_GLFW
     for (auto& wctx : windows_)
@@ -503,12 +557,13 @@ void WindowManager::shutdown()
         wake_gate_->open = false;
     }
 
+    collect_unfinished_exports(true);
+
     if (!backend_)
         return;
 
     // Wait for all GPU work to complete before destroying any window resources.
-    if (backend_->device() != VK_NULL_HANDLE)
-        vkDeviceWaitIdle(backend_->device());
+    backend_->wait_idle();
 
     // Destroy all windows (reverse order)
     while (!windows_.empty())
@@ -615,6 +670,7 @@ WindowUIContextBuildOptions WindowManager::make_ui_build_options(WindowContext& 
     WindowUIContextBuildOptions options;
     options.registry                = registry_;
     options.theme_mgr               = theme_mgr_;
+    options.backend                 = backend_;
     options.initial_figure_id       = initial_figure_id;
     options.plugin_manager          = plugin_manager_;
     options.export_format_registry  = export_format_registry_;
@@ -696,6 +752,7 @@ bool WindowManager::init_minimal_window_imgui(WindowContext& wctx)
         return false;
 
     wctx.ui_ctx = std::move(ui);
+    update_display_scale(wctx);
     return true;
 #else
     (void)wctx;
@@ -1061,6 +1118,7 @@ bool WindowManager::init_window_ui(WindowContext& wctx, FigureId initial_figure_
     SPECTRA_LOG_DEBUG("imgui", "Created ImGui context for window " + std::to_string(wctx.id));
 
     wctx.ui_ctx = std::move(ui);
+    update_display_scale(wctx);
     if (window_ui_created_handler_)
         window_ui_created_handler_(wctx);
 #else

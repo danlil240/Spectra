@@ -71,45 +71,53 @@ class SeriesColumnsPtr
     std::unique_ptr<SeriesColumns> columns_;   // never null
 };
 
-// An array that its copies share; the first change of a shared one copies it.
-// Another thread may read a copy while this one changes.  Destroy the copy on
-// the thread of the original, once the other thread is done with it.
-template <typename T>
-class SharedArray
+// Values of a series that share() can lend, to save them on another thread
+// while the series goes on changing: the first change after it goes to a copy.
+// Let go of the shared values on the thread of the series, once the other one is
+// done with them: the series only looks whether they are shared, it does not
+// lock.  A copy of the series has its own values.
+template <class T>
+class SharedValues
 {
    public:
-    const std::vector<T>& get() const
-    {
-        static const std::vector<T> none;
-        return values_ ? *values_ : none;
-    }
-    operator const std::vector<T>&() const { return get(); }
-    size_t   size() const { return get().size(); }
-    bool     empty() const { return get().empty(); }
-    const T& operator[](size_t i) const { return (*values_)[i]; }
+    using Values = std::vector<T>;
 
-    void operator=(std::vector<T> values)
+    SharedValues() = default;
+    SharedValues(const SharedValues& other) { fresh() = other.get(); }
+    SharedValues& operator=(const SharedValues& other)
     {
-        values_ = std::make_shared<std::vector<T>>(std::move(values));
+        if (this != &other)
+            fresh() = other.get();
+        return *this;
     }
-    template <typename U>
-    void assign(std::span<const U> values)
+    ~SharedValues() = default;
+
+    const Values&                 get() const { return *values_; }
+    std::span<const T>            span() const { return *values_; }
+    std::shared_ptr<const Values> share() const { return values_; }
+
+    // To change the values.
+    Values& own()
     {
-        if (values_.use_count() == 1)
-            values_->assign(values.begin(), values.end());
-        else
-            values_ = std::make_shared<std::vector<T>>(values.begin(), values.end());
-    }
-    std::vector<T>& edit()
-    {
-        if (values_.use_count() != 1)
-            values_ = std::make_shared<std::vector<T>>(get());
+        if (values_.use_count() > 1)
+        {
+            auto mine = std::make_shared<Values>();
+            mine->reserve(values_->capacity());   // the next append grows nothing
+            mine->assign(values_->begin(), values_->end());
+            values_ = std::move(mine);
+        }
         return *values_;
     }
-    void clear() { values_.reset(); }
+    // To replace them all: what is in it is old or nothing.
+    Values& fresh()
+    {
+        if (values_.use_count() > 1)
+            values_ = std::make_shared<Values>();
+        return *values_;
+    }
 
    private:
-    std::shared_ptr<std::vector<T>> values_;   // null: empty
+    std::shared_ptr<Values> values_ = std::make_shared<Values>();
 };
 }   // namespace detail
 

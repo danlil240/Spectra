@@ -14,6 +14,7 @@
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
 
+    #include "ui/field_colors.hpp"
     #include "ui/shell/shell_style.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/theme/design_tokens.hpp"
@@ -422,7 +423,9 @@ void TopicEchoPanel::inject_message(EchoMessage msg)
 
 void TopicEchoPanel::on_message(const EchoSource& source, const HubMessage& msg)
 {
-    if (paused_.load(std::memory_order_acquire) || !msg.data)
+    // While a bag is open the list holds the bag's messages only.
+    if (paused_.load(std::memory_order_acquire) || bag_echo_mode_.load(std::memory_order_acquire)
+        || !msg.data)
         return;
 
     // The header stamp if the message has one, the time of arrival otherwise.
@@ -934,14 +937,6 @@ namespace
 constexpr size_t kTreeText = 128;
 constexpr size_t kViewText = 4096;
 
-static constexpr ImVec4 kColorPaused   = {0.90f, 0.60f, 0.10f, 1.0f};   // amber
-static constexpr ImVec4 kColorLive     = {0.20f, 0.80f, 0.30f, 1.0f};   // green
-static constexpr ImVec4 kColorDisabled = {0.50f, 0.50f, 0.50f, 1.0f};   // gray
-static constexpr ImVec4 kColorNumeric  = {0.60f, 0.88f, 1.00f, 1.0f};   // light blue
-static constexpr ImVec4 kColorText     = {0.90f, 0.90f, 0.65f, 1.0f};   // light yellow
-static constexpr ImVec4 kColorNested   = {0.80f, 0.70f, 0.50f, 1.0f};   // tan
-static constexpr ImVec4 kColorArray    = {0.75f, 0.60f, 0.90f, 1.0f};   // lavender
-
 }   // anonymous namespace
 
 void TopicEchoPanel::draw(bool* p_open)
@@ -1004,7 +999,7 @@ void TopicEchoPanel::draw(bool* p_open)
 
     if (bag_echo_mode_)
     {
-        ImGui::TextColored(kColorPaused, "Bag playhead  %.3f s", bag_playhead_sec_);
+        ImGui::TextColored(field_colors::paused(), "Bag playhead  %.3f s", bag_playhead_sec_);
         ImGui::SameLine();
         if (ImGui::SmallButton(bag_playhead_follow_ ? "Follow##bag_echo" : "Pinned##bag_echo"))
         {
@@ -1024,7 +1019,7 @@ void TopicEchoPanel::draw(bool* p_open)
     }
     ImGui::Separator();
 
-    draw_message_content(display_msg);
+    draw_message_content(shown);
 
     ImGui::EndChild();
 
@@ -1115,31 +1110,22 @@ void TopicEchoPanel::draw_message_list(const Messages& snap, const EchoMessage& 
     ImGui::EndChild();
 }
 
-void TopicEchoPanel::draw_message_content(const EchoMessage& msg)
+void TopicEchoPanel::draw_message_content(const std::shared_ptr<const EchoMessage>& msg)
 {
-    switch (view_mode_)
+    if (view_mode_ == EchoViewMode::Tree)
     {
-        case EchoViewMode::Tree:
-        {
-            EchoMessage editable = msg;
-            draw_message_tree(editable);
-            break;
-        }
-        case EchoViewMode::Raw:
-        {
-            ImGui::PushStyleColor(ImGuiCol_Text, kColorText);
-            ImGui::TextUnformatted(format_message_raw(msg, kViewText).c_str());
-            ImGui::PopStyleColor();
-            break;
-        }
-        case EchoViewMode::Json:
-        {
-            ImGui::PushStyleColor(ImGuiCol_Text, kColorNumeric);
-            ImGui::TextUnformatted(format_message_json(msg, kViewText).c_str());
-            ImGui::PopStyleColor();
-            break;
-        }
+        draw_message_tree(*msg);
+        return;
     }
+    const bool json = view_mode_ == EchoViewMode::Json;
+    if (view_text_of_ != msg || view_text_json_ != json)
+    {
+        view_text_of_   = msg;
+        view_text_json_ = json;
+        view_text_ =
+            json ? format_message_json(*msg, kViewText) : format_message_raw(*msg, kViewText);
+    }
+    ImGui::TextUnformatted(view_text_.c_str(), view_text_.c_str() + view_text_.size());
 }
 
 void TopicEchoPanel::sync_workspace(const std::string& topic,
@@ -1159,11 +1145,11 @@ void TopicEchoPanel::draw_controls()
 
     if (topic_name_.empty())
     {
-        ImGui::TextColored(kColorDisabled, "%s No topic", ui::icon_str(ui::Icon::Circle));
+        ImGui::TextColored(field_colors::stale(), "%s No topic", ui::icon_str(ui::Icon::Circle));
         return;
     }
 
-    const ImVec4   status_col  = is_paused() ? kColorPaused : kColorLive;
+    const ImVec4   status_col  = is_paused() ? field_colors::paused() : field_colors::active();
     const ui::Icon status_icon = is_paused() ? ui::Icon::Pause : ui::Icon::Circle;
     ImGui::TextColored(status_col, "%s %s", ui::icon_str(status_icon), topic_name_.c_str());
 
@@ -1173,15 +1159,19 @@ void TopicEchoPanel::draw_controls()
                                        manually_pinned_))
         manually_pinned_ = !manually_pinned_;
 
-    ImGui::SameLine(0.0f, spectra::ui::tokens::SPACE_2);
-    if (ui::widgets::icon_button_small(ui::icon_str(is_paused() ? ui::Icon::Play : ui::Icon::Pause),
-                                       is_paused() ? "Resume receiving" : "Pause receiving",
-                                       is_paused()))
+    if (!bag_echo_mode_)   // nothing is received then
     {
-        if (is_paused())
-            resume();
-        else
-            pause();
+        ImGui::SameLine(0.0f, spectra::ui::tokens::SPACE_2);
+        if (ui::widgets::icon_button_small(
+                ui::icon_str(is_paused() ? ui::Icon::Play : ui::Icon::Pause),
+                is_paused() ? "Resume receiving" : "Pause receiving",
+                is_paused()))
+        {
+            if (is_paused())
+                resume();
+            else
+                pause();
+        }
     }
 
     ImGui::SameLine(0.0f, spectra::ui::tokens::SPACE_2);
@@ -1207,7 +1197,7 @@ void TopicEchoPanel::draw_controls()
     (void)th;
 }
 
-void TopicEchoPanel::draw_message_tree(EchoMessage& msg)
+void TopicEchoPanel::draw_message_tree(const EchoMessage& msg)
 {
     // We iterate through the flat field list and use depth to maintain a
     // logical tree via ImGui TreeNode.  Array heads track open state per
@@ -1231,28 +1221,24 @@ void TopicEchoPanel::draw_message_tree(EchoMessage& msg)
     }
 }
 
-void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
+void TopicEchoPanel::draw_field_node(const EchoFieldValue&              fv,
                                      size_t&                            idx,
                                      const std::vector<EchoFieldValue>& all_fields)
 {
-    const float indent = static_cast<float>(fv.depth) * ImGui::GetStyle().IndentSpacing;
-    if (indent > 0.0f)
-        ImGui::Indent(indent);
-
+    // A head indents its children by one step; they indent their own.
     switch (fv.kind)
     {
         case EchoFieldValue::Kind::NestedHead:
         {
             // Non-leaf: just a label; children follow at depth+1.
-            ImGui::TextColored(kColorNested, "%s:", fv.display_name.c_str());
+            ImGui::TextColored(field_colors::nested(), "%s:", fv.display_name.c_str());
             ++idx;
             // Consume children (depth > fv.depth).
             const int parent_depth = fv.depth;
+            ImGui::Indent();
             while (idx < all_fields.size() && all_fields[idx].depth > parent_depth)
-            {
-                auto& child = const_cast<EchoFieldValue&>(all_fields[idx]);
-                draw_field_node(child, idx, all_fields);
-            }
+                draw_field_node(all_fields[idx], idx, all_fields);
+            ImGui::Unindent();
             break;
         }
         case EchoFieldValue::Kind::ArrayHead:
@@ -1262,17 +1248,13 @@ void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
                                                 ImGuiTreeNodeFlags_SpanFullWidth,
                                                 "%s",
                                                 label.c_str());
-            fv.is_open              = open;
             ++idx;
             const int parent_depth = fv.depth;
             if (open)
             {
                 // Render children (Kind::ArrayElement at depth+1).
                 while (idx < all_fields.size() && all_fields[idx].depth > parent_depth)
-                {
-                    auto& child = const_cast<EchoFieldValue&>(all_fields[idx]);
-                    draw_field_node(child, idx, all_fields);
-                }
+                    draw_field_node(all_fields[idx], idx, all_fields);
                 if (const std::string rest = array_rest_text(fv); !rest.empty())
                     ImGui::TextDisabled("... %s", rest.c_str());
                 ImGui::TreePop();
@@ -1313,9 +1295,9 @@ void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
                 drag_drop_->show_context_menu(payload, ctx_id.c_str());
             }
             ImGui::SameLine();
-            ImGui::TextColored(kColorArray, "%-8s", fv.display_name.c_str());
+            ImGui::TextColored(field_colors::array(), "%-8s", fv.display_name.c_str());
             ImGui::SameLine();
-            ImGui::TextColored(kColorNumeric, "%s", field_value_text(fv).c_str());
+            ImGui::TextColored(field_colors::number(), "%s", field_value_text(fv).c_str());
             if (row_hovered)
             {
                 const float copy_x = std::max(ImGui::GetCursorPosX() + 8.0f,
@@ -1359,7 +1341,7 @@ void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
             ImGui::SameLine();
             ImGui::TextUnformatted(fv.display_name.c_str());
             ImGui::SameLine();
-            ImGui::TextColored(kColorNumeric, "%s", field_value_text(fv).c_str());
+            ImGui::TextColored(field_colors::number(), "%s", field_value_text(fv).c_str());
             if (row_hovered)
             {
                 const float copy_x = std::max(ImGui::GetCursorPosX() + 8.0f,
@@ -1379,7 +1361,9 @@ void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
         {
             ImGui::TextUnformatted(fv.display_name.c_str());
             ImGui::SameLine();
-            ImGui::TextColored(kColorText, "\"%s\"", field_value_text(fv, kTreeText).c_str());
+            ImGui::TextColored(field_colors::text(),
+                               "\"%s\"",
+                               field_value_text(fv, kTreeText).c_str());
             if (ImGui::BeginPopupContextItem(fv.path.c_str()))
             {
                 if (ImGui::MenuItem("Copy text"))
@@ -1390,9 +1374,6 @@ void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
             break;
         }
     }
-
-    if (indent > 0.0f)
-        ImGui::Unindent(indent);
 }
 
 #else   // !SPECTRA_USE_IMGUI
@@ -1401,9 +1382,9 @@ void TopicEchoPanel::draw(bool* /*p_open*/) {}
 void TopicEchoPanel::draw_controls() {}
 void TopicEchoPanel::draw_view_mode_bar() {}
 void TopicEchoPanel::draw_message_list(const Messages&, const EchoMessage&) {}
-void TopicEchoPanel::draw_message_content(const EchoMessage&) {}
-void TopicEchoPanel::draw_message_tree(EchoMessage& /*msg*/) {}
-void TopicEchoPanel::draw_field_node(EchoFieldValue& /*fv*/,
+void TopicEchoPanel::draw_message_content(const std::shared_ptr<const EchoMessage>&) {}
+void TopicEchoPanel::draw_message_tree(const EchoMessage& /*msg*/) {}
+void TopicEchoPanel::draw_field_node(const EchoFieldValue& /*fv*/,
                                      size_t& /*idx*/,
                                      const std::vector<EchoFieldValue>& /*all_fields*/)
 {

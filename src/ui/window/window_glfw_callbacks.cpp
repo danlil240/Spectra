@@ -33,7 +33,14 @@ namespace spectra
 void WindowManager::request_redraw(const char* reason)
 {
     if (redraw_request_handler_)
-        redraw_request_handler_(reason);
+        redraw_request_handler_(reason, 0);
+}
+
+void WindowManager::request_redraw(const char* reason, const WindowContext& of)
+{
+    // A tab carried out of its window: the window under it shows the drop zones.
+    if (redraw_request_handler_)
+        redraw_request_handler_(reason, has_preview_window() ? 0 : of.id);
 }
 
 // --- GLFW callback trampolines ---
@@ -93,6 +100,16 @@ void WindowManager::glfw_window_close_callback(GLFWwindow* window)
     }
     wctx->should_close = true;
     mgr->pending_close_ids_.push_back(wctx->id);
+}
+
+void WindowManager::glfw_content_scale_callback(GLFWwindow* window, float, float)
+{
+    auto* mgr = static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
+    if (WindowContext* wctx = mgr ? mgr->find_by_glfw_window(window) : nullptr)
+    {
+        mgr->update_display_scale(*wctx);
+        mgr->request_redraw("display scale", *wctx);
+    }
 }
 
 void WindowManager::glfw_window_refresh_callback(GLFWwindow* window)
@@ -161,6 +178,7 @@ void WindowManager::install_glfw_lifecycle_callbacks(GLFWwindow* glfw_win)
     glfwSetWindowCloseCallback(glfw_win, glfw_window_close_callback);
     glfwSetWindowFocusCallback(glfw_win, glfw_window_focus_callback);
     glfwSetWindowRefreshCallback(glfw_win, glfw_window_refresh_callback);
+    glfwSetWindowContentScaleCallback(glfw_win, glfw_content_scale_callback);
     install_win32_interactive_hook(glfw_win, this);
 }
 
@@ -203,7 +221,7 @@ void WindowManager::glfw_cursor_pos_callback(GLFWwindow* window, double x, doubl
     if (wctx->imgui_context)
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
     ImGui_ImplGlfw_CursorPosCallback(window, x, y);
-    mgr->request_redraw("mouse_move");
+    mgr->request_redraw("mouse_move", *wctx);
     ui.event_cursor_x     = x;
     ui.event_cursor_y     = y;
     ui.event_cursor_valid = true;
@@ -390,7 +408,7 @@ void WindowManager::glfw_scroll_callback(GLFWwindow* window, double x_offset, do
     if (wctx->imgui_context)
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
     ImGui_ImplGlfw_ScrollCallback(window, x_offset, y_offset);
-    mgr->request_redraw("scroll");
+    mgr->request_redraw("scroll", *wctx);
 
     auto& input_handler = ui.input_handler;
     auto& imgui_ui      = ui.imgui_ui;
@@ -403,16 +421,18 @@ void WindowManager::glfw_scroll_callback(GLFWwindow* window, double x_offset, do
             ImGui::SetCurrentContext(prev_ctx);
         return;
     }
-    if (imgui_ui && imgui_ui->wants_capture_mouse())
+    // Hit-tested where the pointer is now: it may have left a panel since the
+    // last frame.
+    double cx = 0.0;
+    double cy = 0.0;
+    glfwGetCursorPos(window, &cx, &cy);
+    if (imgui_ui
+        && imgui_ui->wants_capture_mouse_at(static_cast<float>(cx), static_cast<float>(cy)))
     {
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);
         return;
     }
-
-    double cx = 0.0;
-    double cy = 0.0;
-    glfwGetCursorPos(window, &cx, &cy);
 
     if (dock_system.is_split())
     {
@@ -610,7 +630,7 @@ void WindowManager::glfw_cursor_enter_callback(GLFWwindow* window, int entered)
     if (wctx->imgui_context)
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
     ImGui_ImplGlfw_CursorEnterCallback(window, entered);
-    mgr->request_redraw("cursor_enter");
+    mgr->request_redraw("cursor_enter", *wctx);
     if (prev_ctx)
         ImGui::SetCurrentContext(prev_ctx);
     #else
@@ -647,6 +667,7 @@ void WindowManager::glfw_framebuffer_size_callback(GLFWwindow*, int, int) {}
 void WindowManager::glfw_window_close_callback(GLFWwindow*) {}
 void WindowManager::glfw_window_focus_callback(GLFWwindow*, int) {}
 void WindowManager::glfw_window_refresh_callback(GLFWwindow*) {}
+void WindowManager::glfw_content_scale_callback(GLFWwindow*, float, float) {}
 
 void WindowManager::install_glfw_lifecycle_callbacks(GLFWwindow*) {}
 void WindowManager::glfw_cursor_pos_callback(GLFWwindow*, double, double) {}

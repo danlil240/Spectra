@@ -4,7 +4,8 @@
 // daemon's TopicRegistry. Users can:
 //   - See live Hz, sample count and publisher-online status per topic
 //   - Drag a topic row onto a figure (drop target supplied elsewhere)
-//   - Click a "Subscribe" button to subscribe the active figure / axes 0
+//   - Click a "Plot" button to subscribe the active figure / axes 0
+//   - Choose how much of the newest data topic plots show, and pause them
 //
 // The panel is transport-agnostic: it never talks to IPC directly.  Wiring is
 // done through three small callback hooks:
@@ -25,6 +26,7 @@
 #include <vector>
 
 #include "../../ipc/message.hpp"
+#include "topic_window.hpp"
 
 namespace spectra::ui::topics
 {
@@ -47,6 +49,7 @@ struct SubscribeRequest
     uint64_t    figure_id    = 0;
     uint32_t    axes_index   = 0;
     uint32_t    series_index = 0xFFFFFFFFu;   // auto-create
+    float       live_window  = 0.0f;          // seconds of x to show; 0 = all data
 };
 
 // A plugin / host data source listed in the panel's "Data sources" section.
@@ -131,11 +134,22 @@ class TopicsPanel
     // such as the canvas drop target when the IPC layer isn't available).
     bool has_subscribe_callback() const { return static_cast<bool>(subscribe_cb_); }
 
+    // ─── Time window ─────────────────────────────────────────────────────
+
+    // Window the next topic plots open with (seconds of x; 0 = all data).
+    float window() const { return window_; }
+
+    // Use @p seconds for the next topic plots, and at once for the topic plots
+    // of @p figure (may be null), as the "Window" list does.
+    void choose_window(float seconds, Figure* figure);
+
     // ─── Render ──────────────────────────────────────────────────────────
 
     // Draw the panel.  No-op when SPECTRA_USE_IMGUI is not defined.
+    // @p figure is the one on screen, whose time window the panel shows and
+    // changes; null when there is none.
     // Returns true if the user committed a subscribe action this frame.
-    bool draw();
+    bool draw(Figure* figure = nullptr);
 
     // ─── Drop-target helpers (for callers integrating drop zones) ───────
 
@@ -153,6 +167,7 @@ class TopicsPanel
     uint64_t                         target_figure_id_ = 0;
     uint64_t                         last_list_req_ms_ = 0;
     char                             filter_buf_[64]   = {};
+    float                            window_           = DEFAULT_WINDOW_SECONDS;
 
     ListRequestFn      list_cb_;
     SubscribeRequestFn subscribe_cb_;
@@ -161,6 +176,7 @@ class TopicsPanel
     DataSourceToggleFn data_source_toggle_cb_;
 
     void draw_data_sources();
+    void draw_time_window(Figure* figure);
 };
 
 }   // namespace spectra::ui::topics

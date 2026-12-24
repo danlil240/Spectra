@@ -1150,41 +1150,16 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
              // "Paused · N s behind"; click toggles follow for all of them.
              if (current_figure_)
              {
-                 bool   any_live   = false;
-                 bool   all_follow = true;
-                 double behind     = 0.0;
-                 for (const auto& ax : current_figure_->axes())
+                 const ui::LiveAxesStatus st = ui::live_status(*current_figure_);
+                 if (st.live)
                  {
-                     if (!ax || !ax->has_presented_buffer())
-                         continue;
-                     const ui::LiveAxesStatus st = ui::live_status(*ax);
-                     any_live                    = true;
-                     all_follow                  = all_follow && st.following;
-                     behind                      = std::max(behind, st.behind_seconds);
-                 }
-                 if (any_live)
-                 {
-                     ui::LiveAxesStatus agg;
-                     agg.live              = true;
-                     agg.following         = all_follow;
-                     agg.behind_seconds    = behind;
-                     const std::string lbl = all_follow ? "Live" : ui::live_pill_label(agg);
-                     const ui::Color&  col = all_follow ? colors.success : colors.warning;
+                     const std::string lbl = st.following ? "Live" : ui::live_pill_label(st);
+                     const ui::Color&  col = st.following ? colors.success : colors.warning;
                      ImGui::SameLine(0.0f, ui::tokens::STATUS_BAR_GROUP_GAP);
                      draw_pill(lbl.c_str(), col, colors.bg_tertiary, 0.20f, col);
-                     if (status_pill_clicked(all_follow ? "Pause live follow"
-                                                        : "Follow live data (End)"))
-                     {
-                         for (auto& ax : current_figure_->axes_mut())
-                         {
-                             if (!ax || !ax->has_presented_buffer())
-                                 continue;
-                             if (all_follow)
-                                 ui::pause_live_follow(*ax);
-                             else
-                                 ui::resume_live_follow(*ax);
-                         }
-                     }
+                     if (status_pill_clicked(st.following ? "Pause live follow"
+                                                          : "Follow live data (End)"))
+                         ui::toggle_live_follow(*current_figure_);
                  }
              }
 

@@ -12,6 +12,7 @@
     #include <unistd.h>
 #endif
 
+#include "../daemon/topic_live_view.hpp"
 #include "../ipc/codec.hpp"
 #include "../ipc/transport.hpp"
 #include "../ui/workspace/data_binding.hpp"
@@ -567,11 +568,17 @@ void InprocTopicServer::subscribe_from_panel(const ui::topics::SubscribeRequest&
     sub.axes_index           = req.axes_index;
     sub.series_index         = sub_id;
     ipc::TopicKind      kind = ipc::TopicKind::Scalar2D;
-    std::vector<double> retained_samples;
-    bool                subscribed = false;
+    std::vector<double>   retained_samples;
+    bool                  subscribed = false;
+    daemon::LiveView      view       = daemon::LiveView::AllData;
+    std::optional<double> newest_x;
     {
         std::lock_guard lock(reg_mu_);
+        view = daemon::start_live_view(*ax, req.live_window, registry_.shape_of(req.topic_name));
+        if (view == daemon::LiveView::Started)
+            sub.live_window = req.live_window;
         subscribed = registry_.subscribe(req.topic_name, sub, &kind, &retained_samples);
+        newest_x   = registry_.newest_x(req.figure_id, req.axes_index);
     }
     if (subscribed)
         bindings_[sub_id] = Binding{sub, req.figure_id, ax, &ls};
@@ -584,10 +591,13 @@ void InprocTopicServer::subscribe_from_panel(const ui::topics::SubscribeRequest&
             ls.append(retained_samples[k * stride], retained_samples[k * stride + 1]);
     }
 
-    // Enable continuous auto-zoom on the subscribed axes so the user
-    // can see all incoming samples without manually pressing "fit".
-    // The flag self-disables the first time the user pans or zooms.
-    ax->set_topic_auto_zoom(true);
+    // Without a live window, enable continuous auto-zoom on the subscribed
+    // axes so the user can see all incoming samples without manually pressing
+    // "fit".  The flag self-disables the first time the user pans or zooms.
+    if (view == daemon::LiveView::AllData)
+        ax->set_topic_auto_zoom(true);
+    else if (newest_x)
+        daemon::keep_newest_in_view(*ax, *newest_x);
 
     SPECTRA_LOG_DEBUG("topics",
                       "Subscribed {} -> fig={} axes={} sub_id={}",
@@ -647,8 +657,15 @@ TopicBindingProvider::Result InprocTopicServer::bind_topic(const std::string& to
     for (size_t k = 0; k + 1 < retained_samples.size(); k += stride)
         series.append(retained_samples[k], retained_samples[k + 1]);
 
+    // Follow live data until the user pans: in the layout's live window, or by
+    // fitting all of it.
     if (auto* ax = dynamic_cast<Axes*>(owner))
-        ax->set_topic_auto_zoom(true);   // follow live data until the user pans
+    {
+        if (ax->has_presented_buffer())
+            ax->resume_follow();
+        else
+            ax->set_topic_auto_zoom(true);
+    }
 
     SPECTRA_LOG_DEBUG("topics",
                       "Layout binding {} -> fig={} axes={} sub_id={} ({})",
@@ -724,6 +741,25 @@ void InprocTopicServer::drain_pending()
         }
         for (size_t k = 0; k + 1 < batch.xy.size(); k += 2)
             s->append(batch.xy[k], batch.xy[k + 1]);
+
+        // resolve() found the binding's axes in its figure.
+        auto* ax = dynamic_cast<Axes*>(it->second.axes);
+        if (!ax || !ax->has_presented_buffer())
+            continue;
+        bool                  window_ends = false;
+        std::optional<double> newest_x;
+        {
+            std::lock_guard lock(reg_mu_);
+            window_ends = registry_.take_window_end(it->second.sub);
+            newest_x    = registry_.newest_x(it->second.sub.figure_id, it->second.sub.axes_index);
+        }
+        if (window_ends)
+        {
+            ax->presented_buffer(0.0f);
+            ax->set_topic_auto_zoom(true);
+        }
+        else if (newest_x)
+            daemon::keep_newest_in_view(*ax, *newest_x);
     }
 
     if (dropped_any)

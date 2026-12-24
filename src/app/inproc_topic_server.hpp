@@ -162,7 +162,7 @@ class InprocTopicServer final : public daemon::TopicSink, public TopicBindingPro
     {
         daemon::TopicSubscription sub;
         uint64_t                  figure_id = 0;
-        const AxesBase*           axes      = nullptr;
+        AxesBase*                 axes      = nullptr;
         const Series*             series    = nullptr;
     };
     std::unordered_map<uint32_t /*sub id*/, Binding> bindings_;

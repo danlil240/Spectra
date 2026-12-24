@@ -1,6 +1,7 @@
 #include "topic_registry.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 namespace spectra::daemon
@@ -82,6 +83,11 @@ TopicRegistry::DeclareResult TopicRegistry::declare_locked(const std::string& na
         it->second.ring.clear();
         it->second.total_samples = 0;
     }
+    // A publisher that starts again may count x anew.
+    it->second.last_x.reset();
+    it->second.max_x.reset();
+    it->second.x_forward        = 0.0;
+    it->second.x_back           = 0.0;
     it->second.kind             = kind;
     it->second.unit             = unit;
     it->second.owner_client_id  = owner_client_id;
@@ -127,6 +133,17 @@ bool TopicRegistry::publish(const std::string&              name,
         t.ring.pop_front();
 
     t.total_samples += samples.size() / stride;
+
+    for (size_t i = 0; i < samples.size(); i += stride)
+    {
+        const double x = samples[i];
+        if (!std::isfinite(x))
+            continue;
+        if (t.last_x)
+            (x < *t.last_x ? t.x_back : t.x_forward) += std::abs(x - *t.last_x);
+        t.last_x = x;
+        t.max_x  = std::max(t.max_x.value_or(x), x);
+    }
 
     if (kind_out)
         *kind_out = t.kind;
@@ -277,6 +294,77 @@ std::optional<uint32_t> TopicRegistry::ring_capacity_of(const std::string& name)
     if (it == topics_.end())
         return std::nullopt;
     return it->second.ring_capacity;
+}
+
+bool TopicRegistry::runs_forward(const Topic& t)
+{
+    // Samples out of order go back a little; a path or a sweep that starts
+    // again goes back about as far as it went forward.
+    return t.x_back <= 0.25 * t.x_forward;
+}
+
+bool TopicRegistry::runs_forward(const std::string& name) const
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+    auto                        it = topics_.find(name);
+    return it == topics_.end() || runs_forward(it->second);
+}
+
+TopicShape TopicRegistry::shape_of(const std::string& name) const
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+    TopicShape                  shape;
+    auto                        it = topics_.find(name);
+    if (it == topics_.end())
+        return shape;
+    const Topic& t     = it->second;
+    shape.runs_forward = runs_forward(t);
+    for (size_t i = 1; i < t.ring.size(); i += stride_for(t.kind))
+    {
+        const double y = t.ring[i];
+        if (!std::isfinite(y))
+            continue;
+        if (!shape.y)
+            shape.y = AxisLimits{y, y};
+        shape.y->min = std::min(shape.y->min, y);
+        shape.y->max = std::max(shape.y->max, y);
+    }
+    return shape;
+}
+
+std::optional<double> TopicRegistry::newest_x(uint64_t figure_id, uint32_t axes_index) const
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+    std::optional<double>       newest;
+    for (const auto& kv : topics_)
+    {
+        const Topic& t = kv.second;
+        if (!t.max_x || (newest && *t.max_x <= *newest))
+            continue;
+        if (std::any_of(t.subs.begin(),
+                        t.subs.end(),
+                        [&](const TopicSubscription& s)
+                        { return s.figure_id == figure_id && s.axes_index == axes_index; }))
+            newest = t.max_x;
+    }
+    return newest;
+}
+
+bool TopicRegistry::take_window_end(const TopicSubscription& sub)
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+    for (auto& kv : topics_)
+    {
+        auto& subs = kv.second.subs;
+        auto  it   = std::find(subs.begin(), subs.end(), sub);
+        if (it == subs.end())
+            continue;
+        if (it->live_window <= 0.0f || runs_forward(kv.second))
+            return false;
+        it->live_window = 0.0f;
+        return true;
+    }
+    return false;
 }
 
 }   // namespace spectra::daemon

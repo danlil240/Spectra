@@ -1567,6 +1567,7 @@ int main(int argc, char* argv[])
                 p.figure_id    = s.figure_id;
                 p.axes_index   = s.axes_index;
                 p.series_index = s.series_index;
+                p.live_window  = s.live_window;
 
                 spectra::ipc::Message m;
                 m.header.type        = spectra::ipc::MessageType::REQ_SUBSCRIBE_TOPIC;

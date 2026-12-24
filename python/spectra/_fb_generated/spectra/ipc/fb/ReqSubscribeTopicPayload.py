@@ -52,8 +52,15 @@ class ReqSubscribeTopicPayload(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # ReqSubscribeTopicPayload
+    def LiveWindow(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def ReqSubscribeTopicPayloadStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def Start(builder):
     ReqSubscribeTopicPayloadStart(builder)
@@ -81,6 +88,12 @@ def ReqSubscribeTopicPayloadAddSeriesIndex(builder, seriesIndex):
 
 def AddSeriesIndex(builder, seriesIndex):
     ReqSubscribeTopicPayloadAddSeriesIndex(builder, seriesIndex)
+
+def ReqSubscribeTopicPayloadAddLiveWindow(builder, liveWindow):
+    builder.PrependFloat32Slot(4, liveWindow, 0.0)
+
+def AddLiveWindow(builder, liveWindow):
+    ReqSubscribeTopicPayloadAddLiveWindow(builder, liveWindow)
 
 def ReqSubscribeTopicPayloadEnd(builder):
     return builder.EndObject()

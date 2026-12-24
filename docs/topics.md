@@ -234,6 +234,27 @@ the daemon currently knows about, showing:
 - Estimated rate (Hz, EWMA over inter-arrival times)
 - **Plot** button — subscribes to the currently active figure, axes 0
 
+### Time window and pause
+
+A topic plot opens with the latest 10 seconds in view and follows new samples.
+
+- **Window** sets how much is shown: 5 s to 5 min, or *All data*. It changes the
+  topic plots of the figure on screen and is used for the next topics you plot.
+  The mouse wheel over a followed plot changes the length too. The unit is that
+  of the topic's x, normally seconds.
+- **Pause** holds the view still while samples keep arriving; **Resume** goes
+  back to the newest ones. Space, End, the *Following* pill on the plot and the
+  *Live* pill in the status bar do the same.
+
+A plot that already has a live window (`presented_buffer()`) keeps its own, and
+y limits set for the plot stay when the topic is within them.
+Topics whose x is not a time, such as an XY path or a sweep that is sent again
+and again, show all their data: x goes back too far for a window to make sense.
+When a publisher starts again and counts x from 0, the window goes with it.
+
+`ax.subscribe_topic()` in Python fits all data; `ax.set(live_window=10)` gives it
+a window.
+
 ### Drag-and-drop
 
 Each row is an ImGui drag source with payload type `"SPECTRA_TOPIC"`. While
@@ -257,7 +278,7 @@ are additive — older clients that don't know these types remain compatible.
 |------|-----------|---------|
 | `REQ_DECLARE_TOPIC` | client → daemon | Declare a topic (name, kind, unit, ring capacity). |
 | `REQ_PUBLISH_TOPIC_SAMPLES` | client → daemon | Push N interleaved samples. |
-| `REQ_SUBSCRIBE_TOPIC` | client → daemon | Bind topic → `(figure, axes, series)`. `series_index == UINT32_MAX` auto-creates. |
+| `REQ_SUBSCRIBE_TOPIC` | client → daemon | Bind topic → `(figure, axes, series)`. `series_index == UINT32_MAX` auto-creates. `live_window` > 0 shows that many seconds of x and follows. |
 | `REQ_UNSUBSCRIBE_TOPIC` | client → daemon | Drop subscription. |
 | `REQ_LIST_TOPICS` | client → daemon | Request discovery snapshot. |
 | `RESP_TOPIC_LIST` | daemon → client | Discovery reply. |

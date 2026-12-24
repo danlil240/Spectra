@@ -3,6 +3,7 @@
 #include <iostream>
 
 #include "../ipc/codec.hpp"
+#include "../ui/workspace/data_binding.hpp"
 
 namespace spectra::daemon
 {
@@ -76,7 +77,8 @@ void append_topic_samples_to_subscribers(DaemonContext&                        c
                                          const std::string&                    name,
                                          const std::vector<double>&            samples,
                                          const std::vector<TopicSubscription>& subs,
-                                         ipc::StateDiffPayload&                diff)
+                                         ipc::StateDiffPayload&                diff,
+                                         std::vector<uint64_t>&                changed)
 {
     if (subs.empty() || samples.empty())
         return;
@@ -89,6 +91,14 @@ void append_topic_samples_to_subscribers(DaemonContext&                        c
             continue;
         diff.ops.push_back(
             ctx.store.append_series_data(s.figure_id, s.series_index, samples, max_points));
+        if (ctx.topics.take_window_end(s))
+        {
+            ctx.store.end_live_window(s.figure_id, s.axes_index);
+            changed.push_back(s.figure_id);
+        }
+        else if (const auto x = ctx.topics.newest_x(s.figure_id, s.axes_index);
+                 x && ctx.store.keep_newest_in_view(s.figure_id, s.axes_index, *x))
+            changed.push_back(s.figure_id);
         for (auto& op : ctx.store.fit_followed_axes(s.figure_id, s.axes_index))
             diff.ops.push_back(std::move(op));
     }
@@ -105,13 +115,14 @@ void drain_topic_ingest(DaemonContext& ctx, TopicIngestQueue& queue)
         std::cerr << "[spectra-backend] Bridge topic declared: " << name << "\n";
 
     ipc::StateDiffPayload diff;
+    std::vector<uint64_t> changed;
     diff.base_revision = ctx.store.revision();
     for (const auto& t : result.fanout)
-        append_topic_samples_to_subscribers(ctx, t.name, t.samples, t.subs, diff);
+        append_topic_samples_to_subscribers(ctx, t.name, t.samples, t.subs, diff, changed);
     if (!diff.ops.empty())
     {
         diff.new_revision = ctx.store.revision();
-        broadcast_diff_to_agents(ctx, diff);
+        publish_to_windows(ctx, diff, ipc::INVALID_WINDOW, changed);
     }
     if (result.topic_list_changed)
         broadcast_topic_list_changed(ctx);
@@ -201,12 +212,13 @@ HandleResult handle_req_publish_topic_samples(DaemonContext&      ctx,
     if (!subs.empty() && !req->samples.empty())
     {
         ipc::StateDiffPayload diff;
+        std::vector<uint64_t> changed;
         diff.base_revision = ctx.store.revision();
-        append_topic_samples_to_subscribers(ctx, req->name, req->samples, subs, diff);
+        append_topic_samples_to_subscribers(ctx, req->name, req->samples, subs, diff, changed);
         if (!diff.ops.empty())
         {
             diff.new_revision = ctx.store.revision();
-            broadcast_diff_to_agents(ctx, diff);
+            publish_to_windows(ctx, diff, ipc::INVALID_WINDOW, changed);
         }
     }
 
@@ -297,12 +309,22 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
         diff.base_revision = diff.new_revision > 0 ? diff.new_revision - 1 : 0;
         broadcast_diff_to_agents(ctx, diff);
         series_index = new_index;
+        // The Topics panel finds topic plots by it, and layouts save it.
+        ctx.store.set_series_data_binding(req->figure_id,
+                                          series_index,
+                                          topic_binding_uri(req->name));
     }
 
     TopicSubscription sub;
     sub.figure_id    = req->figure_id;
     sub.axes_index   = req->axes_index;
     sub.series_index = series_index;
+    const LiveView view = ctx.store.start_live_window(req->figure_id,
+                                                      req->axes_index,
+                                                      req->live_window,
+                                                      ctx.topics.shape_of(req->name));
+    if (view == LiveView::Started)
+        sub.live_window = req->live_window;
     std::vector<double> retained_samples;
     if (!ctx.topics.subscribe(req->name, sub, nullptr, &retained_samples))
     {
@@ -319,17 +341,21 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
         auto op = ctx.store.set_series_points(req->figure_id, series_index, retained_samples);
         subscription_diff.ops.push_back(std::move(op));
     }
-    // The axes follows the topic's data until someone sets its limits.
-    ctx.store.set_follow_data(req->figure_id, req->axes_index, true);
-    for (auto& op : ctx.store.fit_followed_axes(req->figure_id, req->axes_index))
-        subscription_diff.ops.push_back(std::move(op));
-
-    if (!subscription_diff.ops.empty())
+    // Without a live window, the axes follows the topic's data until someone
+    // sets its limits.
+    if (view == LiveView::AllData)
     {
-        subscription_diff.base_revision = base_revision;
-        subscription_diff.new_revision  = ctx.store.revision();
-        broadcast_diff_to_agents(ctx, subscription_diff);
+        ctx.store.set_follow_data(req->figure_id, req->axes_index, true);
+        for (auto& op : ctx.store.fit_followed_axes(req->figure_id, req->axes_index))
+            subscription_diff.ops.push_back(std::move(op));
     }
+    else if (const auto x = ctx.topics.newest_x(req->figure_id, req->axes_index))
+        ctx.store.keep_newest_in_view(req->figure_id, req->axes_index, *x);
+
+    // The series' data source and the live window have no op.
+    subscription_diff.base_revision = base_revision;
+    subscription_diff.new_revision  = ctx.store.revision();
+    publish_to_windows(ctx, subscription_diff, ipc::INVALID_WINDOW, {&req->figure_id, 1});
 
     std::cerr << "[spectra-backend] Topic subscribed: " << req->name
               << " -> figure=" << req->figure_id << " axes=" << req->axes_index

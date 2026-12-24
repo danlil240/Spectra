@@ -256,8 +256,9 @@ void RosPlugin::detach_window(WindowHost& window)
             "ROS last session",
             [&]
             {
-                RosPluginWindow& w    = *it->second;
-                LeftWindow       left = {.session = w.capture_session()};
+                RosPluginWindow& w = *it->second;
+                LeftWindow       left;
+                left.session = w.capture_session();
                 if (keeps_last_session_)
                 {
                     left.figures     = w.capture_figures();

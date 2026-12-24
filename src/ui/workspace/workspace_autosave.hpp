@@ -92,6 +92,12 @@ class WorkspaceAutosave
     /// Time since the last successful autosave (or very large if never saved).
     [[nodiscard]] Duration time_since_last_save() const;
 
+    /// True when an autosave holds the state of `time` or a later one.
+    [[nodiscard]] bool saved_since(TimePoint time) const
+    {
+        return ever_saved_ && last_save_time_ >= time;
+    }
+
     /// Why the last try failed; empty after a successful one.
     [[nodiscard]] const std::string& last_error() const { return last_error_; }
 

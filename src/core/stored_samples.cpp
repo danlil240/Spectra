@@ -96,6 +96,16 @@ bool StoredSamples::set_point(ScatterSeries& s, std::size_t index, double x, dou
     return set_columns_point(s, index, x, y);
 }
 
+StoredSamples::Columns StoredSamples::columns(const LineSeries& s)
+{
+    return {s.columns_->x(), s.columns_->y()};
+}
+
+StoredSamples::Columns StoredSamples::columns(const ScatterSeries& s)
+{
+    return {s.columns_->x(), s.columns_->y()};
+}
+
 SampleCopy::SampleCopy(std::vector<double> values)
 {
     if (std::all_of(values.begin(), values.end(), data::fits_float))

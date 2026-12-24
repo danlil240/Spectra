@@ -6,6 +6,7 @@
     #include <format>
     #include <unordered_set>
 
+    #include "core/bidi.hpp"
     #include "ui/figures/tab_title_fit.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/live_status.hpp"
@@ -478,14 +479,14 @@ void ImGuiIntegration::draw_pane_tab_headers()
             ImVec2 text_pos(tr.x + TAB_PAD, tr.y + (tr.h - text_sz.y) * 0.5f);
 
             if (tr.is_hovered && title != full_title)
-                ImGui::SetTooltip("%s", full_title.c_str());
+                ImGui::SetTooltip("%s", visual_order(full_title).c_str());
             draw_list->PushClipRect(ImVec2(tr.x, tr.y),
                                     ImVec2(tr.x + tr.w - CLOSE_SZ - 2, tr.y + tr.h),
                                     true);
             draw_list->AddText(
                 text_pos,
                 is_active_styled ? to_col(theme.text_primary) : to_col(theme.text_secondary),
-                title.c_str());
+                visual_order(title).c_str());
             draw_list->PopClipRect();
 
             // Unsaved changes: a dot where the close button sits until hovered.
@@ -897,7 +898,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
                                0,
                                1.5f);
             ImVec2 gtext_pos(ghost_x + TAB_PAD, ghost_y + (ghost_h - text_sz.y) * 0.5f);
-            draw_list->AddText(gtext_pos, to_col(theme.text_primary), title.c_str());
+            draw_list->AddText(gtext_pos, to_col(theme.text_primary), visual_order(title).c_str());
         }
         // else: preview is rendered in a separate OS window by WindowManager
 
@@ -1092,7 +1093,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
                     pane_tab_rename_buf_[sizeof(pane_tab_rename_buf_) - 1] = '\0';
                 }
 
-                if (command_registry_ && menu_item("New Tab"))
+                if (command_registry_ && menu_item("New Figure"))
                 {
                     command_registry_->execute("figure.new");
                 }
@@ -1285,7 +1286,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 for (size_t li = 0; li < figs.size(); ++li)
                 {
                     const std::string label =
-                        std::format("{}##ovf{}", fig_title(figs[li]), figs[li]);
+                        std::format("{}##ovf{}", visual_order(fig_title(figs[li])), figs[li]);
                     if (ImGui::MenuItem(label.c_str(), nullptr, li == pane->active_local_index()))
                         dock_system_->activate_local_tab(pane->id(), li);
                 }

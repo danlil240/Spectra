@@ -36,6 +36,13 @@ struct StoredSamples
     static bool set_point(LineSeries& s, std::size_t index, double x, double y);
     static bool set_point(ScatterSeries& s, std::size_t index, double x, double y);
 
+    // Copies of the x and y columns.  They share the samples until the series
+    // changes: see data::Column for who may read and destroy them.
+    using Columns = std::pair<data::Column, data::Column>;
+    static Columns columns(const LineSeries& s);
+    static Columns columns(const ScatterSeries& s);
+    static Columns columns(const ChunkedLineSeries& s);
+
     static data::SampleView x(const ChunkedLineSeries& s);
     static data::SampleView y(const ChunkedLineSeries& s);
     // Extent of the finite y of the points [lo, hi); see data::Bounds.

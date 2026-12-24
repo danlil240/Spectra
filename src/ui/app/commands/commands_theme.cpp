@@ -3,9 +3,10 @@
 // One "theme.<id>" command per registered theme and one "palette.<id>"
 // command per registered data palette, so the command palette lists them all,
 // plus "theme.toggle", which switches between the last-used dark and light
-// themes.  Theme commands change only the active choice (undoable); the
-// startup default stays a Settings decision.  "view.cvd.<type>" commands set
-// the colour vision deficiency preview (a view-only setting, not undoable).
+// themes.  A theme or palette chosen here is the same choice as in Settings: it
+// is remembered, and it is no undo step (the look is the app's, in no figure's
+// document, and a step would drop what can be redone).  "view.cvd.<type>"
+// commands set the colour vision deficiency preview (a view-only setting).
 
 #include <cmath>
 #include <iterator>
@@ -43,32 +44,16 @@ uint16_t theme_icon(const ui::ThemeManager& tm, const std::string& id)
     return static_cast<uint16_t>(ui::Icon::Moon);
 }
 
-// Switch to @p theme and push an undo entry restoring the previous theme.
-void switch_theme(ui::ThemeManager&  tm,
-                  UndoManager&       undo_mgr,
-                  const std::string& theme,
-                  const std::string& description)
+// Switch to @p theme and remember it; @p store may be null.
+void switch_theme(ui::ThemeManager&            tm,
+                  ui::settings::SettingsStore* store,
+                  const std::string&           theme)
 {
-    const std::string old_theme = tm.current_theme_name();
-    tm.set_theme(theme);
-    if (tm.current_theme_name() == old_theme)
-        return;
+    if (store)
+        ui::settings::select_theme(tm, *store, theme);
+    else
+        tm.set_theme(theme);
     tm.apply_to_imgui();
-    // The theme is the app's, in no figure's document: the step keeps its
-    // callbacks (UI_STATE_OWNER), and the ThemeManager outlives every window.
-    ui::ThemeManager* tm_ptr = &tm;
-    undo_mgr.push(UndoAction{description,
-                             [old_theme, tm_ptr]()
-                             {
-                                 tm_ptr->set_theme(old_theme);
-                                 tm_ptr->apply_to_imgui();
-                             },
-                             [theme, tm_ptr]()
-                             {
-                                 tm_ptr->set_theme(theme);
-                                 tm_ptr->apply_to_imgui();
-                             },
-                             &UI_STATE_OWNER});
 }
 
 }   // namespace
@@ -85,7 +70,6 @@ std::vector<CommandDescriptor> make_theme_commands(CommandContext& ctx)
         return cmds;
     auto& tm = *tm_ptr;
     tm.ensure_initialized();
-    UndoManager* undo_ptr = &ui_ctx.undo_mgr;
     // WindowUIContext::settings_store may be attached after the commands are
     // built, so look it up when a command runs.
     WindowUIContext* ui_ptr = &ui_ctx;
@@ -98,44 +82,35 @@ std::vector<CommandDescriptor> make_theme_commands(CommandContext& ctx)
                         "",
                         "Theme",
                         theme_icon(tm, id),
-                        [tm_ptr, undo_ptr, id, name]()
-                        { switch_theme(*tm_ptr, *undo_ptr, id, "Switch to " + name + " theme"); }});
+                        [tm_ptr, ui_ptr, id]()
+                        { switch_theme(*tm_ptr, ui_ptr->settings_store, id); }});
     }
 
-    cmds.push_back({"theme.toggle",
-                    "Toggle Dark/Light Theme",
-                    "",
-                    "Theme",
-                    static_cast<uint16_t>(ui::Icon::Contrast),
-                    [tm_ptr, undo_ptr, ui_ptr]()
-                    {
-                        const std::string target = tm_ptr->toggle_theme_target();
-                        switch_theme(*tm_ptr, *undo_ptr, target, "Toggle theme");
-                        // Remember the dark/light pair across restarts.
-                        if (ui_ptr->settings_store)
-                            ui::settings::remember_toggle_themes(*tm_ptr, *ui_ptr->settings_store);
-                    }});
+    cmds.push_back(
+        {"theme.toggle",
+         "Toggle Dark/Light Theme",
+         "",
+         "Theme",
+         static_cast<uint16_t>(ui::Icon::Contrast),
+         [tm_ptr, ui_ptr]()
+         { switch_theme(*tm_ptr, ui_ptr->settings_store, tm_ptr->toggle_theme_target()); }});
 
     for (const std::string& id : tm.available_data_palettes())
     {
         const std::string name = tm.data_palette_label(id);
-        cmds.push_back({"palette." + id,
-                        "Use " + name + " Data Palette",
-                        "",
-                        "Theme",
-                        static_cast<uint16_t>(ui::Icon::Palette),
-                        [tm_ptr, undo_ptr, id, name]()
-                        {
-                            const std::string old_palette = tm_ptr->current_data_palette_name();
-                            tm_ptr->set_data_palette(id);
-                            if (tm_ptr->current_data_palette_name() == old_palette)
-                                return;
-                            undo_ptr->push(UndoAction{
-                                "Use " + name + " data palette",
-                                [old_palette, tm_ptr]() { tm_ptr->set_data_palette(old_palette); },
-                                [id, tm_ptr]() { tm_ptr->set_data_palette(id); },
-                                &UI_STATE_OWNER});
-                        }});
+        cmds.push_back(
+            {"palette." + id,
+             "Use " + name + " Data Palette",
+             "",
+             "Theme",
+             static_cast<uint16_t>(ui::Icon::Palette),
+             [tm_ptr, ui_ptr, id]()
+             {
+                 if (ui_ptr->settings_store)
+                     ui::settings::select_data_palette(*tm_ptr, *ui_ptr->settings_store, id);
+                 else
+                     tm_ptr->set_data_palette(id);
+             }});
     }
 
     // UI scale steps (the Settings -> Appearance list); saved like a choice there.

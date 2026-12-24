@@ -14,6 +14,7 @@
     #include <spectra/series_stats.hpp>
 
     #include "axis_readout.hpp"
+    #include "core/bidi.hpp"
     #include "core/series_columns.hpp"
     #include "overlay_text_fit.hpp"
     #include "readout_format.hpp"
@@ -364,7 +365,7 @@ void Tooltip::draw(const NearestPointResult& nearest,
                         ImVec2(ox + name_prefix_w,
                                oy + row_h * static_cast<float>(i) + (row_h - font_sz) * 0.5f),
                         name_col,
-                        line.c_str());
+                        visual_order(line).c_str());
         }
 
         // ── Divider ──
@@ -695,7 +696,7 @@ void Tooltip::draw_3d(const NearestPointResult& nearest,
                     ImVec2(ox + name_prefix_w,
                            oy + row_h * static_cast<float>(i) + (row_h - name_sz) * 0.5f),
                     name_col,
-                    fit.name_lines[static_cast<size_t>(i)].c_str());
+                    visual_order(fit.name_lines[static_cast<size_t>(i)]).c_str());
     }
 
     {

@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "imgui_integration_internal.hpp"
+    #include "core/bidi.hpp"
 
     #include <filesystem>
     #include <algorithm>
@@ -2242,7 +2243,7 @@ std::string ImGuiIntegration::csv_dialog_title() const
     if (csv_batch_total_ > 1 && csv_batch_index_ >= 1)
         title += " (" + std::to_string(csv_batch_index_) + " of " + std::to_string(csv_batch_total_)
                  + ")";
-    return title;
+    return visual_order(title);
 }
 
 void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
@@ -2441,7 +2442,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
                       subtitle_size,
                       y,
                       ui::to_imu32(colors.text_secondary, 0.86f),
-                      "GPU-accelerated scientific visualization");
+                      "GPU-accelerated plotting of data files, logs and live streams");
         y += subtitle_size + hero_gap;
     }
 
@@ -2530,7 +2531,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
                     body_size,
                     ImVec2(x, text_y),
                     ui::to_imu32(colors.text_primary),
-                    shown.c_str());
+                    visual_order(shown).c_str());
         if (!detail.empty() && shown == label)
         {
             const float label_w =
@@ -2542,7 +2543,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
                             body_size,
                             ImVec2(dx, text_y),
                             ui::to_imu32(colors.text_tertiary),
-                            d.c_str());
+                            visual_order(d).c_str());
         }
         return clicked;
     };
@@ -2598,7 +2599,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
             if (row("##recent", icon, false, item.name, item.folder, item.kind))
                 clicked_recent = static_cast<int>(i);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-                ImGui::SetTooltip("%s", item.path.c_str());
+                ImGui::SetTooltip("%s", visual_order(item.path).c_str());
             ImGui::PopID();
         }
     }

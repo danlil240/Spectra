@@ -8,6 +8,7 @@
     #include <vector>
 
     #include "imgui_integration_internal.hpp"
+    #include "core/bidi.hpp"
     #include "ui/theme/theme_imgui.hpp"
 
     #include "../../../third_party/tinyfiledialogs.h"
@@ -190,9 +191,15 @@ void ImGuiIntegration::draw_csv_dialog()
                                          + " columns, " + std::to_string(data->num_rows) + " rows";
                 ImGui::PushStyleColor(ImGuiCol_Text, text_secondary);
                 ImGui::PushTextWrapPos(0.0f);
-                ImGui::TextUnformatted(info.c_str());
-                ImGui::PopTextWrapPos();
+                ImGui::TextUnformatted(visual_order(info).c_str());
                 ImGui::PopStyleColor();
+                if (const std::string problems = csv_problems(*data); !problems.empty())
+                {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(theme_colors().warning));
+                    ImGui::TextUnformatted(problems.c_str());
+                    ImGui::PopStyleColor();
+                }
+                ImGui::PopTextWrapPos();
             }
 
             // ── X / Z columns ──────────────────────────────────────────
@@ -204,7 +211,7 @@ void ImGuiIntegration::draw_csv_dialog()
             };
             auto column_combo = [&](const char* id, int current, const char* none, auto&& set)
             {
-                const std::string preview = column_name(current, none);
+                const std::string preview = visual_order(column_name(current, none));
                 if (ImGui::BeginCombo(id, preview.c_str()))
                 {
                     if (ImGui::Selectable(none, current < 0))
@@ -215,7 +222,9 @@ void ImGuiIntegration::draw_csv_dialog()
                             continue;
                         ImGui::PushID(c);
                         const bool is_sel = current == c;
-                        if (ImGui::Selectable(data->header(static_cast<size_t>(c)).c_str(), is_sel))
+                        if (ImGui::Selectable(
+                                visual_order(data->header(static_cast<size_t>(c))).c_str(),
+                                is_sel))
                             set(c);
                         if (is_sel)
                             ImGui::SetItemDefaultFocus();
@@ -396,7 +405,7 @@ void ImGuiIntegration::draw_csv_dialog()
                             ui::to_imu32(plottable ? colors.text_primary : colors.text_tertiary);
                         dl->AddText(ImVec2(b1.x + 8.0f * ui_s, mid - line_h * 0.5f),
                                     name_col,
-                                    name.c_str());
+                                    visual_order(name).c_str());
                         const char* tag = !plottable             ? "text"
                                           : data->is_datetime(c) ? "date/time"
                                                                  : nullptr;
@@ -450,7 +459,7 @@ void ImGuiIntegration::draw_csv_dialog()
                             {
                                 ImGui::TableNextColumn();
                                 ImGui::TextUnformatted(
-                                    data->header(static_cast<size_t>(c)).c_str());
+                                    visual_order(data->header(static_cast<size_t>(c))).c_str());
                             }
                             ImGui::PopStyleColor();
                             const size_t rows =
@@ -468,7 +477,7 @@ void ImGuiIntegration::draw_csv_dialog()
                                     if (ci >= row.size() || row[ci].empty())
                                         ImGui::TextColored(text_tertiary, "(empty)");
                                     else
-                                        ImGui::TextUnformatted(row[ci].c_str());
+                                        ImGui::TextUnformatted(visual_order(row[ci]).c_str());
                                 }
                             }
                             ImGui::EndTable();
@@ -502,7 +511,7 @@ void ImGuiIntegration::draw_csv_dialog()
                 ImGui::PushClipRect(p, ImVec2(p.x + w, p.y + line_h), true);
                 ImGui::TextColored(can_plot ? text_secondary : ui::to_imvec4(colors.warning),
                                    "%s",
-                                   line.c_str());
+                                   visual_order(line).c_str());
                 ImGui::PopClipRect();
             }
 
@@ -619,7 +628,9 @@ void ImGuiIntegration::draw_csv_plot_as_combo(bool is_3d)
                + " against the row number";
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(ui::to_imvec4(theme_colors().text_tertiary, 1.0f), "%s", hint.c_str());
+    ImGui::TextColored(ui::to_imvec4(theme_colors().text_tertiary, 1.0f),
+                       "%s",
+                       visual_order(hint).c_str());
 }
 
 bool ImGuiIntegration::plot_csv_selection()
@@ -643,9 +654,9 @@ bool ImGuiIntegration::plot_csv_selection()
             auto* csv = data_sidebar_->csv_provider();
             csv->set_x_column(csv->file_id(csv_file_path_), request.x_col);
         }
-        // Every series the callback creates is one undo step.  Histograms go
-        // to subplots or a figure of their own: undo takes those away too.
-        if (request.kind == PlotKind::Histogram && request.z_col < 0)
+        // Everything the callback creates is one undo step: the series, and
+        // the subplots or the figure it made for them.
+        if (request.z_col < 0)
         {
             plot_as_one_step(series_ops_host_,
                              new_figure_fn_,
@@ -1477,8 +1488,9 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 return;
             for (size_t k = 0; k < pickable.size(); ++k)
             {
-                Series*           s    = pickable[k];
-                const std::string name = fit_name(s->label()) + "##pick" + std::to_string(k);
+                Series*           s = pickable[k];
+                const std::string name =
+                    visual_order(fit_name(s->label())) + "##pick" + std::to_string(k);
                 if (ImGui::Selectable(name.c_str(),
                                       s == context_menu_series_,
                                       ImGuiSelectableFlags_NoAutoClosePopups))
@@ -1493,7 +1505,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         ImGui::PushFont(font_heading_);
         if (context_menu_series_)
         {
-            const std::string name = fit_name(context_menu_series_->label());
+            const std::string name = visual_order(fit_name(context_menu_series_->label()));
             if (pickable.size() > 1)
                 draw_series_picker(
                     ((name.empty() ? std::string("Series") : name) + "##series_ctx_pick").c_str());

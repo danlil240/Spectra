@@ -5,6 +5,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ui/settings/export_settings.hpp"
@@ -157,7 +158,7 @@ struct AppearanceState
 
 AppearanceState appearance_state(const ui::ThemeManager& tm, const SettingsData& d);
 
-// Settings-panel selection: makes @p theme active and saves it as the
+// A choice in Settings or by a command: makes @p theme active and saves it as the
 // startup default (notifies @p store).  Returns false when the theme is not
 // registered, in which case nothing changes.
 bool select_theme(ui::ThemeManager& tm, SettingsStore& store, const std::string& theme);
@@ -185,10 +186,6 @@ void apply_startup_appearance(ui::ThemeManager&   tm,
 // Notifies (saves) only when the stored value changed; returns true then.
 bool remember_glass(const ui::ThemeManager& tm, SettingsStore& store);
 
-// Copy the theme manager's last dark / light theme into @p store; notifies
-// (saves) only when they changed.  Returns true when they changed.
-bool remember_toggle_themes(const ui::ThemeManager& tm, SettingsStore& store);
-
 class SettingsStore
 {
    public:
@@ -201,8 +198,13 @@ class SettingsStore
     bool load();
     bool load(const std::string& path);
 
-    bool save() const;
-    bool save(const std::string& path) const;
+    // Writes what changed since the last load() or save(); settings that
+    // another running Spectra saved meanwhile stay in the file.
+    bool save();
+    // Writes everything to @p path.
+    bool save(const std::string& path, std::string* error = nullptr) const;
+    // Why the last save() failed, once; empty when there is nothing to report.
+    std::string take_save_error() { return std::exchange(save_error_, {}); }
 
     const SettingsData& data() const { return data_; }
     SettingsData&       data_mut() { return data_; }
@@ -233,8 +235,18 @@ class SettingsStore
     void set_on_change(ChangeCallback cb) { on_change_ = std::move(cb); }
     void notify_change();
 
+    // Reports a failed save of another per-user file (take_save_error()).
+    void report_save_error(std::string why) { save_error_ = std::move(why); }
+    // Counts saves of the key bindings, so that every window of the process
+    // reads them again.
+    uint64_t shortcuts_revision() const { return shortcuts_revision_; }
+    void     shortcuts_saved() { ++shortcuts_revision_; }
+
    private:
     SettingsData   data_;
+    SettingsData   saved_;   // data_ at the last load() or save()
+    std::string    save_error_;
+    uint64_t       shortcuts_revision_ = 0;
     ChangeCallback on_change_;
     std::string    loaded_path_;
     bool           has_saved_glass_ = false;

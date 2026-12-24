@@ -71,7 +71,7 @@ TEST(WelcomeActions, UsesStartPageLabels)
     reg.register_command("figure.new", "Create Figure", []() {}, "", "Figure");
     auto actions = build_welcome_actions(&reg);
     ASSERT_FALSE(actions.empty());
-    EXPECT_EQ(actions[0].label, "New figure");
+    EXPECT_EQ(actions[0].label, "New Figure");
 }
 
 TEST(WelcomeActions, DisabledOrMissingCommandIsOmitted)
@@ -144,7 +144,7 @@ TEST(WelcomeActions, HintSingleShortcut)
 {
     CommandRegistry reg;
     register_defaults(reg);
-    EXPECT_EQ(build_welcome_hint(build_welcome_actions(&reg)), "Ctrl+T  New figure");
+    EXPECT_EQ(build_welcome_hint(build_welcome_actions(&reg)), "Ctrl+T  New Figure");
 }
 
 TEST(WelcomeActions, CommandShortcutHelper)

@@ -21,6 +21,7 @@
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/readout_format.hpp"
     #include "ui/theme/icons.hpp"
+    #include "core/bidi.hpp"
     #include "ui/theme/theme.hpp"
 
 namespace spectra::ui
@@ -40,33 +41,33 @@ bool is_axes_3d(AxesBase* ab)
 }
 
 // Get series type label
-const char* series_type_label(Series* s)
+const char* series_type_label(const Series* s)
 {
-    if (dynamic_cast<LineSeries*>(s))
+    if (dynamic_cast<const LineSeries*>(s))
         return "Line";
-    if (dynamic_cast<ScatterSeries*>(s))
+    if (dynamic_cast<const ScatterSeries*>(s))
         return "Scatter";
-    if (dynamic_cast<LineSeries3D*>(s))
+    if (dynamic_cast<const LineSeries3D*>(s))
         return "Line3D";
-    if (dynamic_cast<ScatterSeries3D*>(s))
+    if (dynamic_cast<const ScatterSeries3D*>(s))
         return "Scatter3D";
-    if (dynamic_cast<SurfaceSeries*>(s))
+    if (dynamic_cast<const SurfaceSeries*>(s))
         return "Surface";
-    if (dynamic_cast<MeshSeries*>(s))
+    if (dynamic_cast<const MeshSeries*>(s))
         return "Mesh";
     return "Unknown";
 }
 
 // Get point count for any series type
-size_t get_point_count(Series* s)
+size_t get_point_count(const Series* s)
 {
-    if (auto* ls = dynamic_cast<LineSeries*>(s))
+    if (auto* ls = dynamic_cast<const LineSeries*>(s))
         return ls->point_count();
-    if (auto* ss = dynamic_cast<ScatterSeries*>(s))
+    if (auto* ss = dynamic_cast<const ScatterSeries*>(s))
         return ss->point_count();
-    if (auto* ls3 = dynamic_cast<LineSeries3D*>(s))
+    if (auto* ls3 = dynamic_cast<const LineSeries3D*>(s))
         return ls3->point_count();
-    if (auto* ss3 = dynamic_cast<ScatterSeries3D*>(s))
+    if (auto* ss3 = dynamic_cast<const ScatterSeries3D*>(s))
         return ss3->point_count();
     return 0;
 }
@@ -219,46 +220,68 @@ void DataEditor::draw(Figure& figure)
     }
 
     bool show_3d = is_axes_3d(ab);
+    // The "Points" line above each table.
+    const float points_row_h = ImGui::GetTextLineHeightWithSpacing() + 2.0f * tokens::SPACE_4;
 
     if (selected_series_ >= 0 && selected_series_ < static_cast<int>(series_vec.size()))
     {
         // Single series
-        Series* s = series_vec[selected_series_].get();
+        Series*     s       = series_vec[selected_series_].get();
+        const float table_h = data_table_height(ImGui::GetContentRegionAvail().y, points_row_h, 1);
         if (s)
         {
             if (show_3d || is_series_3d(s))
-                draw_data_table_3d(*s, selected_series_, false);
+                draw_data_table_3d(*s, selected_series_, table_h);
             else
-                draw_data_table_2d(*s, selected_series_, false);
+                draw_data_table_2d(*s, selected_series_, table_h);
         }
     }
     else
     {
         // All series
-        const bool multi = series_vec.size() > 1;
+        const auto header_of = [&](int i)
+        {
+            const Series* s = series_vec[i].get();
+            return std::format("{} ({}) [{} pts]##series_{}",
+                               s->label().empty() ? "Unnamed" : visual_order(s->label()),
+                               series_type_label(s),
+                               get_point_count(s),
+                               i);
+        };
+        // The open tables share what the headers leave of the panel.
+        int sections = 0;
+        int open     = 0;
+        for (int i = 0; i < static_cast<int>(series_vec.size()); ++i)
+        {
+            if (!series_vec[i])
+                continue;
+            ++sections;
+            const auto it = section_open_.find(header_of(i));
+            open += it == section_open_.end() || it->second ? 1 : 0;
+        }
+        const float header_h =
+            ImGui::GetFrameHeightWithSpacing() + tokens::SPACE_4 + tokens::SPACE_2;
+        const float table_h = data_table_height(
+            ImGui::GetContentRegionAvail().y - header_h * static_cast<float>(sections),
+            points_row_h,
+            open);
         for (int i = 0; i < static_cast<int>(series_vec.size()); ++i)
         {
             Series* s = series_vec[i].get();
             if (!s)
                 continue;
 
-            // Series header
-            const char* lbl  = s->label().empty() ? "Unnamed" : s->label().c_str();
-            const char* type = series_type_label(s);
-
-            const std::string header_buf =
-                std::format("{} ({}) [{} pts]##series_{}", lbl, type, get_point_count(s), i);
-
-            auto [it, inserted] = section_open_.try_emplace(header_buf, true);
-            bool& sec_open      = it->second;
+            const std::string header_buf = header_of(i);
+            auto [it, inserted]          = section_open_.try_emplace(header_buf, true);
+            bool& sec_open               = it->second;
             if (widgets::section_header(header_buf.c_str(), &sec_open, font_heading_))
             {
                 if (widgets::begin_animated_section(header_buf.c_str()))
                 {
                     if (show_3d || is_series_3d(s))
-                        draw_data_table_3d(*s, i, multi);
+                        draw_data_table_3d(*s, i, table_h);
                     else
-                        draw_data_table_2d(*s, i, multi);
+                        draw_data_table_2d(*s, i, table_h);
                     widgets::end_animated_section();
                 }
             }
@@ -363,9 +386,9 @@ void DataEditor::draw_series_selector(AxesBase& axes)
     std::string preview;
     if (current >= 0 && current < static_cast<int>(series_vec.size()))
     {
-        Series*     s   = series_vec[current].get();
-        const char* lbl = (s && !s->label().empty()) ? s->label().c_str() : "Unnamed";
-        preview         = std::format("{} ({})", lbl, series_type_label(s));
+        Series*           s   = series_vec[current].get();
+        const std::string lbl = (s && !s->label().empty()) ? visual_order(s->label()) : "Unnamed";
+        preview               = std::format("{} ({})", lbl, series_type_label(s));
     }
     else
     {
@@ -392,7 +415,7 @@ void DataEditor::draw_series_selector(AxesBase& axes)
             Series* s = series_vec[i].get();
             if (!s)
                 continue;
-            const char* lbl = s->label().empty() ? "Unnamed" : s->label().c_str();
+            const std::string lbl = s->label().empty() ? "Unnamed" : visual_order(s->label());
 
             // Color swatch before label
             auto   c = s->color();
@@ -424,7 +447,7 @@ void DataEditor::draw_series_selector(AxesBase& axes)
 // 2D Data Table (X, Y columns)
 // ────────────────────────────────────────────────────────────────────────────
 
-void DataEditor::draw_data_table_2d(Series& series, int series_idx, bool multi_series_mode)
+void DataEditor::draw_data_table_2d(Series& series, int series_idx, float table_h)
 {
     const data::SampleView x_data   = detail::stored_x(series);
     const data::SampleView y_data   = detail::stored_y(series);
@@ -485,7 +508,10 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx, bool multi_s
                        apply_val);
     };
 
-    auto draw_cell = [&](int row, int col, double display_val, const char* prefix)
+    const auto sample_text = [](const auto& column, int row, double offset)
+    { return format_sample(column[static_cast<size_t>(row)], offset, !column.has_doubles()); };
+
+    auto draw_cell = [&](int row, int col, const std::string& text, const char* prefix)
     {
         const std::string cell_id = std::format("##{}_{}_{}", prefix, series_idx, row);
         const bool        is_editing =
@@ -527,18 +553,16 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx, bool multi_s
         }
         else
         {
-            const std::string val_buf = format_readout_value(display_val, 8);
-            ImGui::TextUnformatted(val_buf.c_str());
+            ImGui::TextUnformatted(text.c_str());
             if (editable && ImGui::IsItemClicked())
             {
                 select_row(row);
-                editing_                   = true;
-                edit_just_started_         = true;
-                edit_row_                  = row;
-                edit_col_                  = col;
-                edit_series_               = series_idx;
-                const std::string edit_str = std::format("{:.12g}", display_val);
-                std::strncpy(edit_buf_, edit_str.c_str(), sizeof(edit_buf_) - 1);
+                editing_           = true;
+                edit_just_started_ = true;
+                edit_row_          = row;
+                edit_col_          = col;
+                edit_series_       = series_idx;
+                std::strncpy(edit_buf_, text.c_str(), sizeof(edit_buf_) - 1);
                 edit_buf_[sizeof(edit_buf_) - 1] = '\0';
             }
         }
@@ -556,11 +580,7 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx, bool multi_s
                                   | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY
                                   | ImGuiTableFlags_SizingStretchProp;
 
-    float avail_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - tokens::SPACE_4);
-    if (multi_series_mode)
-        avail_h = std::clamp(avail_h, 160.0f, 320.0f);
-
-    if (ImGui::BeginTable(table_id.c_str(), 3, table_flags, ImVec2(0, avail_h)))
+    if (ImGui::BeginTable(table_id.c_str(), 3, table_flags, ImVec2(0, table_h)))
     {
         ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 40.0f);
         ImGui::TableSetupColumn("X", ImGuiTableColumnFlags_WidthStretch);
@@ -597,11 +617,11 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx, bool multi_s
 
                 // X value
                 ImGui::TableSetColumnIndex(1);
-                draw_cell(row, 0, x_off + x_data[static_cast<size_t>(row)], "x");
+                draw_cell(row, 0, sample_text(x_data, row, x_off), "x");
 
                 // Y value
                 ImGui::TableSetColumnIndex(2);
-                draw_cell(row, 1, y_off + y_data[static_cast<size_t>(row)], "y");
+                draw_cell(row, 1, sample_text(y_data, row, y_off), "y");
             }
         }
         ImGui::EndTable();
@@ -612,7 +632,7 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx, bool multi_s
 // 3D Data Table (X, Y, Z columns)
 // ────────────────────────────────────────────────────────────────────────────
 
-void DataEditor::draw_data_table_3d(Series& series, int series_idx, bool multi_series_mode)
+void DataEditor::draw_data_table_3d(Series& series, int series_idx, float table_h)
 {
     // Get data spans
     SampleChunk x_data;
@@ -659,10 +679,7 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx, bool multi_s
                                       | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY
                                       | ImGuiTableFlags_SizingStretchProp;
 
-        float avail_h = std::max(120.0f, ImGui::GetContentRegionAvail().y - tokens::SPACE_4);
-        avail_h       = std::min(avail_h, 400.0f);
-
-        if (ImGui::BeginTable(table_id.c_str(), 4, table_flags, ImVec2(0, avail_h)))
+        if (ImGui::BeginTable(table_id.c_str(), 4, table_flags, ImVec2(0, table_h)))
         {
             ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 40.0f);
             ImGui::TableSetupColumn("Row", ImGuiTableColumnFlags_WidthFixed, 40.0f);
@@ -735,10 +752,6 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx, bool multi_s
                                   | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY
                                   | ImGuiTableFlags_SizingStretchProp;
 
-    float avail_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - tokens::SPACE_4);
-    if (multi_series_mode)
-        avail_h = std::clamp(avail_h, 160.0f, 320.0f);
-
     auto commit_point_3d = [&](int row, int col, double parsed_val)
     {
         const auto   idx = static_cast<size_t>(row);
@@ -775,7 +788,10 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx, bool multi_s
                        [&]() { apply_val(parsed_val); });
     };
 
-    auto draw_cell_3d = [&](int row, int col, double display_val, const char* prefix)
+    const auto sample_text = [](const SampleChunk& column, int row)
+    { return format_sample(column[static_cast<size_t>(row)], 0.0, column.doubles().empty()); };
+
+    auto draw_cell_3d = [&](int row, int col, const std::string& text, const char* prefix)
     {
         const std::string cell_id = std::format("##{}_{}_{}", prefix, series_idx, row);
         const bool        is_editing =
@@ -817,10 +833,7 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx, bool multi_s
         }
         else
         {
-            const SampleChunk& column  = col == 0 ? x_data : (col == 1 ? y_data : z_data);
-            const bool         doubles = !column.doubles().empty();
-            const std::string  val_buf = format_readout_value(display_val, doubles ? 12 : 8);
-            ImGui::TextUnformatted(val_buf.c_str());
+            ImGui::TextUnformatted(text.c_str());
             if (ImGui::IsItemClicked())
             {
                 select_row(row);
@@ -829,15 +842,13 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx, bool multi_s
                 edit_row_          = row;
                 edit_col_          = col;
                 edit_series_       = series_idx;
-                const std::string edit_str =
-                    doubles ? std::format("{}", display_val) : std::format("{:.12g}", display_val);
-                std::strncpy(edit_buf_, edit_str.c_str(), sizeof(edit_buf_) - 1);
+                std::strncpy(edit_buf_, text.c_str(), sizeof(edit_buf_) - 1);
                 edit_buf_[sizeof(edit_buf_) - 1] = '\0';
             }
         }
     };
 
-    if (ImGui::BeginTable(table_id.c_str(), 4, table_flags, ImVec2(0, avail_h)))
+    if (ImGui::BeginTable(table_id.c_str(), 4, table_flags, ImVec2(0, table_h)))
     {
         ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 40.0f);
         ImGui::TableSetupColumn("X", ImGuiTableColumnFlags_WidthStretch);
@@ -874,11 +885,11 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx, bool multi_s
 
                 // X, Y, Z values
                 ImGui::TableSetColumnIndex(1);
-                draw_cell_3d(row, 0, x_data[static_cast<size_t>(row)], "x3");
+                draw_cell_3d(row, 0, sample_text(x_data, row), "x3");
                 ImGui::TableSetColumnIndex(2);
-                draw_cell_3d(row, 1, y_data[static_cast<size_t>(row)], "y3");
+                draw_cell_3d(row, 1, sample_text(y_data, row), "y3");
                 ImGui::TableSetColumnIndex(3);
-                draw_cell_3d(row, 2, z_data[static_cast<size_t>(row)], "z3");
+                draw_cell_3d(row, 2, sample_text(z_data, row), "z3");
             }
         }
         ImGui::EndTable();

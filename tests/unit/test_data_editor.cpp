@@ -6,6 +6,10 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 
+#include "ui/overlay/data_editor.hpp"
+#include "ui/overlay/readout_format.hpp"
+#include "ui/shell/floating_panel.hpp"
+
 // DataEditor is behind SPECTRA_USE_IMGUI guard, so we test the data model
 // aspects that don't require ImGui.  The UI rendering is verified manually.
 
@@ -337,4 +341,47 @@ TEST_F(DataEditorDataTest, MultipleSeriesPerAxes)
     ASSERT_NE(ss, nullptr);
     EXPECT_EQ(ls->point_count(), 2u);
     EXPECT_EQ(ss->point_count(), 3u);
+}
+
+// ─── What the table shows ───────────────────────────────────────────────────
+
+// A sample reads as it was written in the file, and typing the text that is
+// shown changes nothing.
+TEST(DataEditorText, SamplesHaveNoRoundingNoise)
+{
+    using ui::format_sample;
+    EXPECT_EQ(format_sample(0.3f, 0.0, true), "0.3");
+    EXPECT_EQ(format_sample(0.0998f, 0.0, true), "0.0998");
+    EXPECT_EQ(format_sample(0.3, 0.0, false), "0.3");
+    EXPECT_EQ(format_sample(-1234567.0, 0.0, false), "-1234567");
+    EXPECT_EQ(format_sample(0.0, 0.0, true), "0");
+    EXPECT_EQ(format_sample(100.0f, 0.0, true), "100");
+    EXPECT_EQ(format_sample(1.5e-7f, 0.0, true), "1.5e-07");
+    EXPECT_EQ(format_sample(2e20, 0.0, false), "2e+20");
+    // Time stored relative to an offset.
+    EXPECT_EQ(format_sample(0.25f, 1.7e9, true), "1700000000.25");
+    for (const float v : {0.1f, 3.4028235e38f, 1.17549435e-38f, 16777217.0f, 0.333333343f})
+        EXPECT_EQ(std::strtof(format_sample(v, 0.0, true).c_str(), nullptr), v);
+    for (const double v : {0.1 + 0.2, 1.0 / 3.0, 1e-5, 123456789.123456789})
+        EXPECT_EQ(std::strtod(format_sample(v).c_str(), nullptr), v);
+}
+
+TEST(DataEditorText, TablesShareThePanel)
+{
+    using ui::data_table_height;
+    EXPECT_FLOAT_EQ(data_table_height(800.0f, 30.0f, 1), 770.0f);
+    EXPECT_FLOAT_EQ(data_table_height(800.0f, 30.0f, 2), 370.0f);
+    EXPECT_FLOAT_EQ(data_table_height(800.0f, 30.0f, 10), 200.0f) << "the panel scrolls";
+}
+
+TEST(FloatingPanel, StaysOnTheScreen)
+{
+    const auto at = [](ImVec2 p, ImVec2 size)
+    {
+        const ImVec2 q = ui::shell::keep_on_screen(p, size, ImVec2(900, 600));
+        return std::pair(q.x, q.y);
+    };
+    EXPECT_EQ(at({100, 50}, {600, 500}), std::pair(100.0f, 50.0f));
+    EXPECT_EQ(at({100, 150}, {600, 500}), std::pair(100.0f, 100.0f));
+    EXPECT_EQ(at({-20, 150}, {600, 800}), std::pair(0.0f, 0.0f));
 }

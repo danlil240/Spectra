@@ -130,11 +130,12 @@ class FigureViewModel : public SeriesLooks
     void restore_home_camera(Axes3D& ax) const;
 
     // Zoom cache
-    float  cached_data_min() const { return cached_data_min_; }
-    float  cached_data_max() const { return cached_data_max_; }
-    size_t cached_zoom_series_count() const { return cached_zoom_series_count_; }
-    bool   zoom_cache_valid() const { return zoom_cache_valid_; }
-    void   set_zoom_cache(float data_min, float data_max, size_t series_count);
+    float cached_data_min() const { return cached_data_min_; }
+    float cached_data_max() const { return cached_data_max_; }
+    bool  zoom_cache_valid() const { return zoom_cache_valid_; }
+    // What the extents were taken from (zoom_data_key(), ui/app/zoom_level.hpp).
+    std::uint64_t zoom_cache_key() const { return zoom_cache_key_; }
+    void          set_zoom_cache(float data_min, float data_max, std::uint64_t key);
     // Y extent for the status-bar zoom (S3-17), set together with the X one.
     float cached_data_y_min() const { return cached_data_y_min_; }
     float cached_data_y_max() const { return cached_data_y_max_; }
@@ -186,12 +187,12 @@ class FigureViewModel : public SeriesLooks
     std::unordered_map<std::uint64_t, Camera>        home_cameras_;
 
     // Zoom cache
-    float  cached_data_min_          = 0.0f;
-    float  cached_data_max_          = 0.0f;
-    float  cached_data_y_min_        = 0.0f;
-    float  cached_data_y_max_        = 0.0f;
-    size_t cached_zoom_series_count_ = 0;
-    bool   zoom_cache_valid_         = false;
+    float         cached_data_min_   = 0.0f;
+    float         cached_data_max_   = 0.0f;
+    float         cached_data_y_min_ = 0.0f;
+    float         cached_data_y_max_ = 0.0f;
+    std::uint64_t zoom_cache_key_    = 0;
+    bool          zoom_cache_valid_  = false;
 
     // Sub-ViewModels — keyed by instance ID (never reused): an entry of a
     // destroyed axes/series can never be picked up by a new object.

@@ -340,3 +340,98 @@ TEST(DisabledNativePlugins, RoundTripAndOldFilesHaveNone)
     EXPECT_TRUE(old.data().disabled_native_plugins.empty());
     std::filesystem::remove(path);
 }
+
+// Two running Spectras: each read the file at its start.
+TEST(SettingsFile, AChangeKeepsWhatAnotherProcessSaved)
+{
+    const auto path = std::filesystem::temp_directory_path() / "spectra_settings_two.json";
+    std::filesystem::remove(path);
+    SettingsStore first;
+    first.data_mut().recent_files = {"/old.csv"};
+    ASSERT_TRUE(first.save(path.string()));
+
+    SettingsStore a;
+    SettingsStore b;
+    ASSERT_TRUE(a.load(path.string()));
+    ASSERT_TRUE(b.load(path.string()));
+
+    a.data_mut().default_theme = "light";
+    a.data_mut().recent_files  = {"/a.csv", "/old.csv"};
+    ASSERT_TRUE(a.save());
+    b.data_mut().plot.line_width = 4.0f;
+    b.data_mut().recent_files    = {"/b.csv", "/old.csv"};
+    ASSERT_TRUE(b.save());
+    // A second save must not bring this process' older theme back either.
+    b.data_mut().timeline_visible = true;
+    ASSERT_TRUE(b.save());
+
+    SettingsStore disk;
+    ASSERT_TRUE(disk.load(path.string()));
+    EXPECT_EQ(disk.data().default_theme, "light");
+    EXPECT_FLOAT_EQ(disk.data().plot.line_width, 4.0f);
+    EXPECT_TRUE(disk.data().timeline_visible);
+    EXPECT_EQ(disk.data().recent_files, (std::vector<std::string>{"/b.csv", "/old.csv", "/a.csv"}));
+    std::filesystem::remove(path);
+}
+
+TEST(SettingsFile, AFileRemovedHereDoesNotComeBack)
+{
+    const auto    path = std::filesystem::temp_directory_path() / "spectra_settings_forget.json";
+    SettingsStore first;
+    first.data_mut().recent_files = {"/a.csv", "/b.csv"};
+    ASSERT_TRUE(first.save(path.string()));
+    SettingsStore s;
+    ASSERT_TRUE(s.load(path.string()));
+    s.data_mut().recent_files = {"/b.csv"};
+    ASSERT_TRUE(s.save());
+    SettingsStore disk;
+    ASSERT_TRUE(disk.load(path.string()));
+    EXPECT_EQ(disk.data().recent_files, (std::vector<std::string>{"/b.csv"}));
+    std::filesystem::remove(path);
+}
+
+#ifdef __linux__
+// /dev/full takes the open and refuses the bytes, like a full disk.
+TEST(SettingsFile, AFullDiskKeepsTheOldFileAndIsReported)
+{
+    const auto path = std::filesystem::temp_directory_path() / "spectra_settings_full.json";
+    std::filesystem::remove(path);
+    std::filesystem::remove(path.string() + ".tmp");
+    SettingsStore s;
+    s.data_mut().default_theme = "light";
+    ASSERT_TRUE(s.save(path.string()));
+    ASSERT_TRUE(s.load(path.string()));
+
+    std::filesystem::create_symlink("/dev/full", path.string() + ".tmp");
+    s.data_mut().default_theme = "night";
+    EXPECT_FALSE(s.save());
+    EXPECT_FALSE(s.take_save_error().empty());
+    EXPECT_TRUE(s.take_save_error().empty());
+
+    SettingsStore disk;
+    ASSERT_TRUE(disk.load(path.string()));
+    EXPECT_EQ(disk.data().default_theme, "light");
+    std::filesystem::remove(path);
+    std::filesystem::remove(path.string() + ".tmp");
+}
+
+TEST(SettingsFile, ALinkedFileStaysALink)
+{
+    namespace fs    = std::filesystem;
+    const auto real = fs::temp_directory_path() / "spectra_settings_real.json";
+    const auto link = fs::temp_directory_path() / "spectra_settings_link.json";
+    fs::remove(real);
+    fs::remove(link);
+    SettingsStore s;
+    ASSERT_TRUE(s.save(real.string()));
+    fs::create_symlink(real, link);
+    s.data_mut().default_theme = "light";
+    ASSERT_TRUE(s.save(link.string()));
+    EXPECT_TRUE(fs::is_symlink(link));
+    SettingsStore disk;
+    ASSERT_TRUE(disk.load(real.string()));
+    EXPECT_EQ(disk.data().default_theme, "light");
+    fs::remove(link);
+    fs::remove(real);
+}
+#endif

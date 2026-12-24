@@ -24,6 +24,8 @@ MovedFigure begin_figure_move(WindowUIContext& from, FigureId id, const Figure* 
     moved.document = from.document.hand_over_figure(id);
     if (figure && from.data_interaction)
         moved.overlays = from.data_interaction->capture_overlay_snapshot(*figure);
+    if (from.ops_undo)
+        moved.undo = from.ops_undo->take_figure(from.undo_mgr, id, figure);
     return moved;
 }
 
@@ -46,6 +48,8 @@ void finish_figure_move(WindowUIContext* from,
         if (figure && to->data_interaction)
             to->data_interaction->append_overlay_snapshot(moved.overlays, *figure);
         to->document.adopt_figure(id, std::move(moved.document));
+        if (to->ops_undo)
+            to->ops_undo->adopt_figure(to->undo_mgr, std::move(moved.undo));
     }
 }
 

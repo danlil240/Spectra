@@ -9,6 +9,7 @@
     #include <imgui.h>
     #include <spectra/axes.hpp>
 
+    #include "core/bidi.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/overlay/overlay_scale.hpp"
 
@@ -461,7 +462,11 @@ void AnnotationManager::draw(const AxisMapping& map,
                          colors.text_primary.b,
                          opacity);
         ImU32 text_col = ImGui::ColorConvertFloat4ToU32(tc);
-        fg->AddText(font, fs, ImVec2(box_left + pad_x, box_top + pad_y), text_col, display_text);
+        fg->AddText(font,
+                    fs,
+                    ImVec2(box_left + pad_x, box_top + pad_y),
+                    text_col,
+                    visual_order(display_text).c_str());
     }
 }
 

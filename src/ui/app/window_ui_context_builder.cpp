@@ -1,5 +1,6 @@
 #include "window_ui_context_builder.hpp"
 
+#include <algorithm>
 #include <spectra/figure_registry.hpp>
 
 #include <utility>
@@ -25,7 +26,7 @@
     #include "ui/commands/series_ops.hpp"
     #include "ui/data/csv_plot.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
-    #include "ui/export_dialog.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/figures/subplot_ops.hpp"
     #include "ui/figures/tab_bar.hpp"
@@ -126,7 +127,10 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
             Axes* target = nullptr;
             if (!fresh && request.has_drop_point && request.layout == CsvPlotLayout::SameAxes)
                 target = csv_axes_at(*fig, request.drop_x, request.drop_y);
+            const bool was_empty = !fig_mgr.has_data(active_id);
             plot_csv_selection(*fig, target, request);
+            if (was_empty)
+                fig_mgr.name_after_file(active_id, request.path);
         });
 
     // Log browser: double-click / welcome-screen drops plot into the
@@ -160,20 +164,20 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
             return registry.get(id);
         });
     log_panel.set_save_path_callback(
-        [ui_ctx = &ui](const std::string& default_name) -> std::string
+        [ui_ctx = &ui](const std::string&                      default_name,
+                       std::function<void(const std::string&)> on_path)
         {
-            const char* patterns[] = {"*.csv"};
-            std::string start_dir  = ui_ctx->export_start_dir();
-            auto        path       = spectra::ask_export_path("Export Log Fields as CSV",
-                                                 default_name.c_str(),
-                                                 1,
-                                                 patterns,
-                                                 "CSV file",
-                                                 start_dir);
-            if (!path)
-                return {};
-            ui_ctx->last_export_dir = start_dir;
-            return *path;
+            ask_save_path_async("Export Log Fields as CSV",
+                                default_name,
+                                {"*.csv"},
+                                "CSV file",
+                                ui_ctx->export_start_dir(),
+                                [ui_ctx, on_path = std::move(on_path)](const std::string& path)
+                                {
+                                    ui_ctx->last_export_dir =
+                                        std::filesystem::path(path).parent_path().string();
+                                    on_path(path);
+                                });
         });
 }
 #endif
@@ -272,13 +276,18 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
 
     if (options.ops_undo)
     {
-        // This window's figures, looked up in the registry: a step still
-        // reaches its figure after the figure moved to another window.
+        // This window's figures only: the steps of a figure that moves to
+        // another window go with it (finish_figure_move()), and what is left
+        // here must not change a plot out of sight.
         ui->ops_undo = OpsUndo::install(
             ui->undo_mgr,
             OpsUndo::Figures{
                 [fm = ui->fig_mgr] { return fm->figure_ids(); },
-                [registry = options.registry](FigureId id) { return registry->get(id); },
+                [fm = ui->fig_mgr, registry = options.registry](FigureId id) -> Figure*
+                {
+                    const auto& ids = fm->figure_ids();
+                    return std::ranges::find(ids, id) != ids.end() ? registry->get(id) : nullptr;
+                },
                 // Undo took series or axes away: no
                 // window's UI may keep them.
                 [ctx = ui.get(), registry = options.registry, wm = options.window_manager](
@@ -671,6 +680,14 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 });
             ui->imgui_ui->set_data_sidebar(&ui->data_sidebar);
             ui->data_sidebar.set_undo_manager(&ui->undo_mgr);
+            // So is one from the Log Browser, and one dropped onto a plot.
+            ui->log_browser_panel.set_plot_step(
+                [imgui = ui->imgui_ui.get()](const std::function<void()>& plot)
+                {
+                    const series_ops::AddedSeriesRecorder step(imgui->series_ops_host(),
+                                                               "Plot log field");
+                    plot();
+                });
             // Plotting a field (double-click, Enter, drop) is one undo step.
             ui->data_sidebar.model().set_plot_observer(
                 [imgui = ui->imgui_ui.get(), counts]()
@@ -773,8 +790,9 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             { return wm->close_window_with_last_figure(ui_raw); };
     #endif
         ui->imgui_ui->set_pane_tab_close_cb(
-            [fig_mgr_ptr, doc_ptr = &ui->document, close_window](FigureId index)
-            { request_close_figure(*fig_mgr_ptr, *doc_ptr, index, close_window); });
+            [fig_mgr_ptr, doc_ptr = &ui->document, toasts = &ui->toasts, close_window](
+                FigureId index)
+            { request_close_figure(*fig_mgr_ptr, *doc_ptr, *toasts, index, close_window); });
         // "Close Others" / "Close to the Right".
         ui->imgui_ui->set_pane_tab_close_several_cb(
             [fig_mgr_ptr, doc_ptr = &ui->document](std::vector<FigureId> ids, FigureId stays)
@@ -926,6 +944,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     {
         ui->document.enable_autosave(DocumentSession::default_autosave_dir());
         ui->document.enable_view_state(DocumentSession::default_view_state_dir());
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (options.window_manager)
+            ui->document.set_background_saves(options.window_manager->waker());
+    #endif
     }
 
     if (options.export_format_registry)

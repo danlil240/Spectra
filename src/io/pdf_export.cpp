@@ -31,6 +31,7 @@
 #include "io/vector_style.hpp"
 #include "io/pdf_export_internal.hpp"
 #include "core/text_metrics.hpp"
+#include "core/bidi.hpp"
 #include "io/vector_scene.hpp"
 #include "io/vector_writer.hpp"
 #include "io/write_file.hpp"
@@ -773,9 +774,11 @@ class PdfPageWriter final : public VectorWriter
    private:
     // A PDF string operand for `text`: Inter glyph ids (hex) when the font is embedded,
     // else a Helvetica literal string (ASCII only).
-    std::string shown_string(std::string_view text)
+    std::string shown_string(std::string_view logical)
     {
-        std::string shown;
+        std::string            buffer;
+        const std::string_view text = visual_order(logical, buffer);
+        std::string            shown;
         if (inter_metrics_available())
         {
             shown = "<";

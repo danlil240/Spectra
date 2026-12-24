@@ -1227,6 +1227,7 @@ class ImGuiIntegration
     std::string              about_tagline_;
     std::vector<std::string> plugin_scan_dirs_;
     char                     plugin_scan_dir_buf_[512] = {};
+    bool                     plugin_scan_dir_chosen_   = false;   // by the folder dialog
     std::string              plugin_panel_status_;
 
     // Topics panel — not owned.
@@ -1433,8 +1434,29 @@ class ImGuiIntegration
     void draw_file_model_overlays();
 
    private:
-    void             draw_toasts();
+    void draw_toasts();
+    // A question about the window's document: lose something, keep it (Enter)
+    // or cancel (Esc).
+    struct DocumentQuestion
+    {
+        std::string headline;
+        std::string body;
+        const char* lose = "";
+        const char* keep = "";
+    };
+    enum class DocumentAnswer
+    {
+        None,
+        Keep,
+        Lose,
+        Cancel,
+    };
+    // Shown while @p open; the popup is closed when it returns an answer.
+    DocumentAnswer   draw_document_modal(const char*             popup_id,
+                                         bool                    open,
+                                         const DocumentQuestion& question);
     void             draw_unsaved_changes_prompt();
+    void             draw_overwrite_prompt();
     void             draw_recovery_prompt();
     DocumentSession* document_ = nullptr;
     // Recovery is offered once per window; quietly (a notification, no modal)

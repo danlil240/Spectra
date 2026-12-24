@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "shortcut_manager.hpp"
+#include "ui/workspace/workspace_document.hpp"
 
 namespace spectra
 {
@@ -338,11 +339,7 @@ bool ShortcutConfig::save(const std::string& path) const
         // Ignore directory creation errors
     }
 
-    std::ofstream f(path);
-    if (!f.is_open())
-        return false;
-    f << serialize();
-    return f.good();
+    return WorkspaceDocument::write_file(path, serialize());
 }
 
 bool ShortcutConfig::load(const std::string& path)
@@ -352,6 +349,23 @@ bool ShortcutConfig::load(const std::string& path)
         return false;
     std::string json((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     return deserialize(json);
+}
+
+bool ShortcutConfig::edit_file(const std::string&                          path,
+                               const std::function<void(ShortcutConfig&)>& change)
+{
+    std::error_code ec;
+    if (!load(path) && std::filesystem::exists(path, ec))
+    {
+        // Written by a newer version: keep it before it is replaced.
+        std::filesystem::copy_file(path,
+                                   path + ".bak",
+                                   std::filesystem::copy_options::overwrite_existing,
+                                   ec);
+    }
+    change(*this);
+    apply_overrides();
+    return save(path);
 }
 
 std::string ShortcutConfig::default_path()

@@ -3,6 +3,7 @@
     #include "legend_interaction.hpp"
     #include "legend_swatch.hpp"
     #include "visibility_refit.hpp"
+    #include "core/bidi.hpp"
     #include "ui/commands/series_ops.hpp"
 
     #include <algorithm>
@@ -1014,11 +1015,11 @@ bool LegendInteraction::draw_entry_row(Series&         s,
                 style.font_size,
                 ImVec2(label_x, label_y),
                 text_col,
-                label.text.c_str());
+                visual_order(label.text).c_str());
     if (label.truncated
         && ImGui::IsMouseHoveringRect(ImVec2(row_x, row_y), ImVec2(row_x + width, row_y + row_h))
         && ImGui::IsWindowHovered())
-        ImGui::SetTooltip("%s", full.c_str());
+        ImGui::SetTooltip("%s", visual_order(full).c_str());
 
     // Click-to-toggle: invisible button over the whole row, including the
     // visibility icon slot at its right end.
@@ -1170,7 +1171,7 @@ bool LegendInteraction::draw_overflow_cell(std::span<Series* const> entries,
                 style.font_size,
                 ImVec2(pos.x, pos.y + (row_h - style.font_size) * 0.5f),
                 ink,
-                text.c_str());
+                visual_order(text).c_str());
 
     if (clicked)
     {

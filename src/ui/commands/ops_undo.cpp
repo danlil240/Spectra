@@ -96,13 +96,15 @@ bool OpsUndo::edited(const DocEdit& edit, UndoAction& action)
             edit.refused = true;   // a step by pointer would drop the axes too
             return false;
         }
+        step->revisions = {data_revisions(edit.figure, edit.structure->leaving), edit.revisions};
     }
     else
         step->ops = edit.inverse;
 
-    const auto flip = [self = weak_from_this(), step]
+    step->owner     = weak_from_this();
+    const auto flip = [step]
     {
-        if (const auto undo = self.lock())
+        if (const auto undo = step->owner.lock())
             undo->flip_or_wait(step);
     };
     action.undo_fn = flip;
@@ -110,7 +112,36 @@ bool OpsUndo::edited(const DocEdit& edit, UndoAction& action)
     step->bytes    = ipc::ops_bytes(step->ops);
     action.bytes   = [step] { return step->bytes.load(); };
     action.by_ops  = true;
+    action.op_steps.push_back(step);
     return true;
+}
+
+OpsUndo::FigureSteps OpsUndo::take_figure(UndoManager& mgr, FigureId id, const Figure* key)
+{
+    mgr.remove_owned(key);
+    FigureSteps out;
+    out.actions = mgr.take_if(
+        [id](const UndoAction& a)
+        {
+            return a.by_ops && !a.op_steps.empty()
+                   && std::ranges::all_of(a.op_steps,
+                                          [id](const auto& s) { return s->figure == id; });
+        });
+    for (const auto& step : waiting_)
+        if (step->figure == id)
+            out.waiting.push_back(step);
+    std::erase_if(waiting_, [id](const auto& s) { return s->figure == id; });
+    return out;
+}
+
+void OpsUndo::adopt_figure(UndoManager& mgr, FigureSteps steps)
+{
+    for (const auto* actions : {&steps.actions.undo, &steps.actions.redo})
+        for (const auto& action : *actions)
+            for (const auto& step : action.op_steps)
+                step->owner = weak_from_this();
+    waiting_.insert(waiting_.end(), steps.waiting.begin(), steps.waiting.end());
+    mgr.put(std::move(steps.actions));
 }
 
 void OpsUndo::flip_or_wait(const std::shared_ptr<Step>& step)
@@ -159,7 +190,7 @@ void OpsUndo::flip(Step& step)
 
     std::string                        why;
     std::vector<std::unique_ptr<Axes>> dropped;
-    if (!flip_ops(*fig, step.ops, &why, &dropped))
+    if (!flip_ops(*fig, step.ops, &why, &dropped, &step.revisions))
         SPECTRA_LOG_WARN("undo", "figure {}: undo step does not flip: {}", step.figure, why);
     step.bytes = ipc::ops_bytes(step.ops);
     if (!figures_.dropped)

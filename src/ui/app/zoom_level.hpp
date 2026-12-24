@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <span>
+#include <spectra/axes.hpp>
+#include <spectra/series.hpp>
 #include <string>
 
 #include "data/block_bounds.hpp"
@@ -54,6 +57,23 @@ inline void accumulate_zoom_extent(const data::SampleView& values,
         const auto v = static_cast<float>(values[i]);
         accumulate_zoom_extent(std::span(&v, 1), lo, hi);
     }
+}
+
+// Names the data an axes shows: other axes, other series and changed samples
+// give another key.  Extents kept under one key are not another plot's.
+inline std::uint64_t zoom_data_key(const Axes& axes)
+{
+    std::uint64_t key = 1469598103934665603ULL;
+    const auto    add = [&key](std::uint64_t v) { key = (key ^ v) * 1099511628211ULL; };
+    add(reinterpret_cast<std::uintptr_t>(&axes));
+    for (const auto& s : axes.series())
+    {
+        if (!s)
+            continue;
+        add(s->instance_id());
+        add(s->change_generation());
+    }
+    return key;
 }
 
 // Fraction of the data range that autoscale adds on each side of an axis in

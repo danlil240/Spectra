@@ -122,7 +122,7 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
     const std::string data_shortcut =
         welcome_command_shortcut(command_registry_, shortcut_manager_, "panel.toggle_data");
     // Every way to get data into the plot, in one sentence.
-    std::string subtitle = "Drag a field from the Data panel";
+    std::string subtitle = "Drag a field from the Data Sidebar";
     if (!data_shortcut.empty())
         subtitle += " (" + data_shortcut + ")";
     subtitle += ", drop a file, or open one";
@@ -138,7 +138,7 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
     if (ImGui::IsDragDropActive())
         flags |= ImGuiWindowFlags_NoInputs;
     const std::array<ui::widgets::EmptyStateAction, 1> actions{{
-        {.label = "Open file\xE2\x80\xA6", .id = "open_file", .primary = false},
+        {.label = "Open File\xE2\x80\xA6", .id = "open_file", .primary = false},
     }};
 
     for (size_t i = 0; i < empty_axes.size(); ++i)
@@ -314,7 +314,7 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
             // Keyboard hint
             ImGui::PushFont(font_body_);
             const char* hint =
-                "Ctrl+K  Command Palette  |  Ctrl+T  New Tab  |  Ctrl+O  Open  |  Ctrl+S  Save";
+                "Ctrl+K  Command Palette  |  Ctrl+T  New Figure  |  Ctrl+O  Open  |  Ctrl+S  Save";
             ImVec2 hint_sz = ImGui::CalcTextSize(hint);
             ImGui::SetCursorScreenPos(ImVec2(cx - hint_sz.x * 0.5f, btn_y + btn_h + 24.0f));
             ImGui::PushStyleColor(ImGuiCol_Text,

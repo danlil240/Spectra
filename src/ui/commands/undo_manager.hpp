@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -11,6 +12,8 @@
 
 namespace spectra
 {
+
+struct OpsStep;   // ui/commands/ops_undo.hpp
 
 // A single undoable action with forward (redo) and backward (undo) operations.
 struct UndoAction
@@ -39,6 +42,10 @@ struct UndoAction
     // holds).  Called on any thread that pushes, under the manager's lock.
     // Empty: next to none.
     std::function<size_t()> bytes{};
+
+    // OpsUndo's steps this action flips (a group: those of all its actions).
+    // They name the figures it changes, so it can follow one to another window.
+    std::vector<std::shared_ptr<OpsStep>> op_steps{};
 
     // Whether removing `token`'s actions must drop this one.
     bool owned_by(const void* token) const;
@@ -151,6 +158,18 @@ class UndoManager
     // Remove every undo/redo (and pending group) action @p pred selects.
     // Returns the number of actions removed.
     size_t remove_if(const std::function<bool(const UndoAction&)>& pred);
+
+    // Actions taken out of a manager, oldest first, for another one.
+    struct Taken
+    {
+        std::vector<UndoAction> undo;
+        std::vector<UndoAction> redo;
+    };
+    // Takes every undo and redo action @p pred selects out, in order.
+    Taken take_if(const std::function<bool(const UndoAction&)>& pred);
+    // Puts them on top of the stacks: they are the next to undo and redo.
+    // Neither the push hook runs nor is the redo stack cleared.
+    void put(Taken taken);
 
     // Begin/end a group: multiple pushes between begin_group/end_group
     // are treated as a single undoable action.

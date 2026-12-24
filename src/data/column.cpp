@@ -37,15 +37,15 @@ Column::Column(std::size_t chunk_size)
 std::size_t Column::memory_bytes() const
 {
     std::size_t total = 0;
-    for (const Chunk& c : chunks_)
-        total += c.floats.capacity() * sizeof(float) + c.doubles.capacity() * sizeof(double);
+    for (const auto& c : chunks_)
+        total += c->floats.capacity() * sizeof(float) + c->doubles.capacity() * sizeof(double);
     return total;
 }
 
 bool Column::has_doubles() const
 {
     // Chunks after one that holds doubles hold doubles too.
-    return !chunks_.empty() && chunks_.back().is_double;
+    return !chunks_.empty() && chunks_.back()->is_double;
 }
 
 Column::ChunkSpan Column::chunk(std::size_t index) const
@@ -54,7 +54,7 @@ Column::ChunkSpan Column::chunk(std::size_t index) const
         return {};
     const std::size_t begin = index == 0 ? front_offset_ : 0;
     const std::size_t end   = std::min(chunk_size_, front_offset_ + size_ - index * chunk_size_);
-    const Chunk&      c     = chunks_[index];
+    const Chunk&      c     = *chunks_[index];
     if (c.is_double)
         return {.floats  = {},
                 .doubles = std::span<const double>(c.doubles).subspan(begin, end - begin)};
@@ -85,6 +85,22 @@ std::vector<float> Column::read_floats(std::size_t offset, std::size_t count) co
     return out;
 }
 
+Column::Chunk& Column::own(std::size_t index)
+{
+    auto& c = chunks_[index];
+    if (c.use_count() > 1)
+    {
+        auto mine       = std::make_shared<Chunk>();
+        mine->is_double = c->is_double;
+        mine->floats.reserve(c->floats.capacity());
+        mine->floats.assign(c->floats.begin(), c->floats.end());
+        mine->doubles.reserve(c->doubles.capacity());
+        mine->doubles.assign(c->doubles.begin(), c->doubles.end());
+        c = std::move(mine);
+    }
+    return *c;
+}
+
 void Column::to_doubles(Chunk& chunk)
 {
     chunk.doubles.reserve(chunk.floats.capacity());
@@ -113,10 +129,11 @@ Column::Chunk& Column::chunk_for_push(bool doubles)
 {
     if (front_offset_ + size_ == chunks_.size() * chunk_size_)
     {
-        const bool as_before             = has_doubles();
-        chunks_.emplace_back().is_double = as_before;
+        const bool as_before = has_doubles();
+        chunks_.push_back(std::make_shared<Chunk>());
+        chunks_.back()->is_double = as_before;
     }
-    Chunk& c = chunks_.back();
+    Chunk& c = own(chunks_.size() - 1);
     if (doubles && !c.is_double)
         to_doubles(c);
     return c;
@@ -204,13 +221,13 @@ void Column::set(std::size_t index, double value)
 {
     const std::size_t p  = index + front_offset_;
     const std::size_t at = p / chunk_size_;
-    if (!chunks_[at].is_double && !fits_float(value))
+    if (!chunks_[at]->is_double && !fits_float(value))
     {
         for (std::size_t i = at; i < chunks_.size(); ++i)
-            if (!chunks_[i].is_double)
-                to_doubles(chunks_[i]);
+            if (!chunks_[i]->is_double)
+                to_doubles(own(i));
     }
-    Chunk&            c = chunks_[at];
+    Chunk&            c = own(at);
     const std::size_t k = p % chunk_size_;
     if (c.is_double)
         c.doubles[k] = value;
@@ -245,8 +262,9 @@ std::size_t Column::erase_front(std::size_t count)
     // samples.  Each move is paid for by as many erased samples.
     if (chunks_.size() == 1 && front_offset_ >= std::max(size_, MIN_COMPACT))
     {
-        drop_front(chunks_[0].floats, front_offset_);
-        drop_front(chunks_[0].doubles, front_offset_);
+        Chunk& c = own(0);
+        drop_front(c.floats, front_offset_);
+        drop_front(c.doubles, front_offset_);
         front_offset_ = 0;
     }
     return count;
@@ -264,7 +282,7 @@ std::size_t Column::erase_back(std::size_t count)
     }
     const std::size_t end = front_offset_ + size_;   // position after the last sample
     chunks_.resize((end - 1) / chunk_size_ + 1);
-    Chunk&            c    = chunks_.back();
+    Chunk&            c    = own(chunks_.size() - 1);
     const std::size_t used = end - (chunks_.size() - 1) * chunk_size_;
     if (c.is_double)
         c.doubles.resize(used);

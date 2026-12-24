@@ -20,12 +20,13 @@ namespace spectra
 {
 
 // Hash of what a save would store and the user can edit: every property of the
-// figure, its axes, annotations and series, and per series its identity and
-// data generation (Series::change_generation()), never the samples.  View
-// state (axis limits, camera) and the figure's size are not part of it.
+// figure, its axes, annotations and series, and per series its data revision
+// (Series::data_revision()), never the samples.  An undone change gives the
+// value before it again.  View state (axis limits, camera; not
+// the length of a live view) and the figure's size are not part of it.
 uint64_t figure_fingerprint(const Figure& figure);
 
-// The properties of one series, without its identity and data generation.
+// The properties of one series, without its data revision.
 uint64_t series_properties_fingerprint(const Series& series);
 
 class DocumentTracker
@@ -73,6 +74,9 @@ class DocumentTracker
     // Tracks a figure that came from another window; @p now is this window
     // with the figure in it.
     void put_figure(FigureId id, const Entry& entry, const Snapshot& now);
+    // The figures in @p now are those of a file of their own: as first seen, or
+    // changed since then.
+    void set_filed(const Snapshot& now);
     // The file came along with figure @p id and holds no other figure here.
     void   set_saved_figure(FigureId id) { saved_ids_.assign(1, id); }
     size_t saved_figure_count() const { return saved_ids_.size(); }

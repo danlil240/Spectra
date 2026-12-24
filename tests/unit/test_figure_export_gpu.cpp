@@ -16,6 +16,7 @@
 
 #include "daemon/figure_export.hpp"
 #include "daemon/figure_store.hpp"
+#include "ipc/figure_document.hpp"
 #include "support/series_samples.hpp"
 
 using namespace spectra;
@@ -135,6 +136,36 @@ TEST_F(FigureExportGpu, WritesSvgFromExtension)
     EXPECT_NE(svg.find("<svg"), std::string::npos);
     EXPECT_NE(svg.find("bars"), std::string::npos);   // legend entry
     EXPECT_EQ(temp_files_in(dir_), 0u);
+}
+
+TEST_F(FigureExportGpu, ALargeSeriesIsAPictureUnlessTheRequestAsksForShapes)
+{
+    std::vector<float> x, y;
+    for (int i = 0; i < 120000; ++i)
+    {
+        x.push_back(static_cast<float>(i % 400));
+        y.push_back(static_cast<float>(i / 400));
+    }
+    Figure fig({.width = 640, .height = 400});
+    // See-through markers: none hides another.
+    fig.subplot(1, 1, 1).scatter(x, y).opacity(0.2f);
+    const auto doc = ipc::capture_figure_document(fig, fid_);
+    ASSERT_TRUE(doc);
+
+    for (const bool vectors_only : {false, true})
+    {
+        ipc::ReqExportFigurePayload req;
+        req.figure_id    = fid_;
+        req.path         = (dir_ / (vectors_only ? "shapes.svg" : "picture.svg")).string();
+        req.vectors_only = vectors_only;
+        const auto res   = daemon::export_figure(*doc, req);
+        if (res.code == 503)
+            GTEST_SKIP() << "no Vulkan device: " << res.message;
+        ASSERT_TRUE(res.ok()) << res.message;
+        std::ifstream f(req.path);
+        std::string   svg((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        EXPECT_EQ(svg.find("series-picture") == std::string::npos, vectors_only);
+    }
 }
 
 TEST_F(FigureExportGpu, InvalidRequestLeavesExistingFile)

@@ -124,7 +124,7 @@ class ImageSeries : public Series
     bool is_rgba() const { return channels_ == 4; }
     bool empty() const { return cols_ == 0 || rows_ == 0; }
     /// @brief Grid data: cols * rows scalars, or cols * rows * 4 RGBA floats.
-    std::span<const float> data() const { return values_; }
+    std::span<const float> data() const { return values_.span(); }
 
     double x0() const { return x0_; }
     double x1() const { return x1_; }
@@ -166,36 +166,38 @@ class ImageSeries : public Series
     /// Bumped when the colormap or levels change (GPU re-upload of the lookup table only).
     uint64_t lut_generation() const { return lut_generation_; }
 
-    size_t memory_bytes() const override { return values_.size() * sizeof(float); }
+    size_t memory_bytes() const override { return values_.get().size() * sizeof(float); }
 
    private:
+    friend struct detail::StoredSamples;
+
     void recompute_data_range();
 
-    std::vector<float>       values_;
-    size_t                   cols_          = 0;
-    size_t                   rows_          = 0;
-    int                      channels_      = 1;
-    double                   x0_            = -0.5;
-    double                   x1_            = 0.5;
-    double                   y0_            = -0.5;
-    double                   y1_            = 0.5;
-    bool                     extent_set_    = false;
-    Colormap                 colormap_      = ColormapType::Viridis;
-    float                    range_min_     = 0.0f;
-    float                    range_max_     = 1.0f;
-    float                    data_min_      = 0.0f;
-    float                    data_max_      = 1.0f;
-    bool                     range_set_     = false;
-    ImageInterpolation       interpolation_ = ImageInterpolation::Nearest;
-    ImageOrigin              origin_        = ImageOrigin::Upper;
-    bool                     node_aligned_  = false;
-    std::vector<float>       levels_;
-    bool                     show_values_    = false;
-    int                      value_decimals_ = 2;
-    std::vector<std::string> x_categories_;
-    std::vector<std::string> y_categories_;
-    uint64_t                 data_generation_ = 1;
-    uint64_t                 lut_generation_  = 1;
+    detail::SharedValues<float> values_;
+    size_t                      cols_          = 0;
+    size_t                      rows_          = 0;
+    int                         channels_      = 1;
+    double                      x0_            = -0.5;
+    double                      x1_            = 0.5;
+    double                      y0_            = -0.5;
+    double                      y1_            = 0.5;
+    bool                        extent_set_    = false;
+    Colormap                    colormap_      = ColormapType::Viridis;
+    float                       range_min_     = 0.0f;
+    float                       range_max_     = 1.0f;
+    float                       data_min_      = 0.0f;
+    float                       data_max_      = 1.0f;
+    bool                        range_set_     = false;
+    ImageInterpolation          interpolation_ = ImageInterpolation::Nearest;
+    ImageOrigin                 origin_        = ImageOrigin::Upper;
+    bool                        node_aligned_  = false;
+    std::vector<float>          levels_;
+    bool                        show_values_    = false;
+    int                         value_decimals_ = 2;
+    std::vector<std::string>    x_categories_;
+    std::vector<std::string>    y_categories_;
+    uint64_t                    data_generation_ = 1;
+    uint64_t                    lut_generation_  = 1;
 };
 
 /// @brief Iso-lines of a scalar grid z(x, y), computed with marching squares.
@@ -283,7 +285,7 @@ class ContourSeries : public Series
     float                  width() const { return line_width_; }
     size_t                 cols() const { return cols_; }
     size_t                 rows() const { return rows_; }
-    std::span<const float> z_data() const { return z_; }
+    std::span<const float> z_data() const { return z_.span(); }
     /// @brief Node x coordinates (cols values).
     std::span<const float> x_coords() const { return xs_; }
     /// @brief Node y coordinates (rows values).
@@ -320,31 +322,33 @@ class ContourSeries : public Series
 
     size_t memory_bytes() const override
     {
-        return (z_.size() + line_x_.size() + line_y_.size()) * sizeof(float);
+        return (z_.get().size() + line_x_.size() + line_y_.size()) * sizeof(float);
     }
 
    private:
+    friend struct detail::StoredSamples;
+
     void reset_coordinates();
 
-    std::vector<float>      z_;
-    size_t                  cols_ = 0;
-    size_t                  rows_ = 0;
-    std::vector<float>      xs_;
-    std::vector<float>      ys_;
-    bool                    explicit_coords_ = false;
-    double                  ex0_ = 0.0, ex1_ = 0.0, ey0_ = 0.0, ey1_ = 0.0;
-    bool                    extent_set_  = false;
-    int                     level_count_ = 8;
-    std::vector<float>      explicit_levels_;
-    std::vector<float>      level_values_;
-    Colormap                colormap_   = ColormapType::Viridis;
-    float                   range_min_  = 0.0f;
-    float                   range_max_  = 1.0f;
-    bool                    range_set_  = false;
-    float                   line_width_ = 1.5f;
-    std::vector<float>      line_x_;
-    std::vector<float>      line_y_;
-    std::vector<LevelRange> level_ranges_;
+    detail::SharedValues<float> z_;
+    size_t                      cols_ = 0;
+    size_t                      rows_ = 0;
+    std::vector<float>          xs_;
+    std::vector<float>          ys_;
+    bool                        explicit_coords_ = false;
+    double                      ex0_ = 0.0, ex1_ = 0.0, ey0_ = 0.0, ey1_ = 0.0;
+    bool                        extent_set_  = false;
+    int                         level_count_ = 8;
+    std::vector<float>          explicit_levels_;
+    std::vector<float>          level_values_;
+    Colormap                    colormap_   = ColormapType::Viridis;
+    float                       range_min_  = 0.0f;
+    float                       range_max_  = 1.0f;
+    bool                        range_set_  = false;
+    float                       line_width_ = 1.5f;
+    std::vector<float>          line_x_;
+    std::vector<float>          line_y_;
+    std::vector<LevelRange>     level_ranges_;
 };
 
 }   // namespace spectra

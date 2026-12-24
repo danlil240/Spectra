@@ -70,6 +70,55 @@ class SeriesColumnsPtr
    private:
     std::unique_ptr<SeriesColumns> columns_;   // never null
 };
+
+// Values of a series that share() can lend, to save them on another thread
+// while the series goes on changing: the first change after it goes to a copy.
+// Let go of the shared values on the thread of the series, once the other one is
+// done with them: the series only looks whether they are shared, it does not
+// lock.  A copy of the series has its own values.
+template <class T>
+class SharedValues
+{
+   public:
+    using Values = std::vector<T>;
+
+    SharedValues() = default;
+    SharedValues(const SharedValues& other) { fresh() = other.get(); }
+    SharedValues& operator=(const SharedValues& other)
+    {
+        if (this != &other)
+            fresh() = other.get();
+        return *this;
+    }
+    ~SharedValues() = default;
+
+    const Values&                 get() const { return *values_; }
+    std::span<const T>            span() const { return *values_; }
+    std::shared_ptr<const Values> share() const { return values_; }
+
+    // To change the values.
+    Values& own()
+    {
+        if (values_.use_count() > 1)
+        {
+            auto mine = std::make_shared<Values>();
+            mine->reserve(values_->capacity());   // the next append grows nothing
+            mine->assign(values_->begin(), values_->end());
+            values_ = std::move(mine);
+        }
+        return *values_;
+    }
+    // To replace them all: what is in it is old or nothing.
+    Values& fresh()
+    {
+        if (values_.use_count() > 1)
+            values_ = std::make_shared<Values>();
+        return *values_;
+    }
+
+   private:
+    std::shared_ptr<Values> values_ = std::make_shared<Values>();
+};
 }   // namespace detail
 
 /// @brief A run of samples as they are stored: floats, or doubles where a float

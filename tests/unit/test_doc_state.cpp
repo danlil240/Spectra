@@ -2,13 +2,18 @@
 // generated from src/doc/schema/doc_state.fbs (doc_state_tests.inc); this file
 // gives them a C++ object to map to and from.
 
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <limits>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <type_traits>
+#include <typeindex>
+#include <vector>
 #include <spectra/annotation.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -383,21 +388,44 @@ TEST(DocSamples, WriteSamplesGivesTheSameBuffers)
         copies.emplace_back(*s);
         EXPECT_EQ(copies.back().needs_doubles(), samples_need_doubles(*s)) << s->label();
     }
-    size_t changed = 0;
-    for (const auto& ax : changing.axes())
-        for (const auto& s : ax->series())
+    std::set<std::type_index> types;
+    for (const Series* shown : document_series(changing))
+    {
+        auto*                    s = const_cast<Series*>(shown);
+        const std::vector<float> other(6 * 6, 0.5f);
+        if (auto* line = dynamic_cast<LineSeries*>(s))
+            line->append(1e6f, 0.0f);
+        else if (auto* dots = dynamic_cast<ScatterSeries*>(s))
+            dots->append(1e6f, 0.0f);
+        else if (auto* chunked = dynamic_cast<ChunkedLineSeries*>(s))
+            chunked->erase_before(1e30f);
+        else if (auto* image = dynamic_cast<ImageSeries*>(s))
+            image->set_data(other, 6, 6);
+        else if (auto* contour = dynamic_cast<ContourSeries*>(s))
+            contour->set_data(other, 6, 6);
+        else if (auto* line3 = dynamic_cast<LineSeries3D*>(s))
+            line3->append(0.1, 0.1, 0.1);
+        else if (auto* dots3 = dynamic_cast<ScatterSeries3D*>(s))
         {
-            if (auto* line = dynamic_cast<LineSeries*>(s.get()))
-                line->append(1e6f, 0.0f);
-            else if (auto* dots = dynamic_cast<ScatterSeries*>(s.get()))
-                dots->append(1e6f, 0.0f);
-            else if (auto* chunked = dynamic_cast<ChunkedLineSeries*>(s.get()))
-                chunked->erase_before(1e30f);
-            else
-                continue;
-            ++changed;
+            dots3->set_point_x(0, 0.1);
+            dots3->trim_to_max_points(2);
+            dots3->color_values({}).sizes({});
         }
-    EXPECT_GE(changed, 3u);
+        else if (auto* surface = dynamic_cast<SurfaceSeries*>(s))
+            surface->set_data(std::span<const float>(other).first(6),
+                              std::span<const float>(other).first(6),
+                              other);
+        else if (auto* mesh = dynamic_cast<MeshSeries*>(s))
+        {
+            mesh->set_vertices(other);
+            mesh->set_indices(std::vector<uint32_t>{2, 1, 0});
+        }
+        else
+            continue;
+        const Series& series = *s;
+        types.insert(typeid(series));
+    }
+    EXPECT_EQ(types.size(), 9u);
     for (size_t i = 0; i < copies.size(); ++i)
     {
         std::vector<std::vector<uint8_t>> written;
@@ -424,6 +452,53 @@ TEST(DocSamples, WriteSamplesGivesTheSameBuffers)
         },
         BLOCK));
     EXPECT_EQ(calls, 1);
+}
+
+// Another thread writes the values of the moment of the copy while the series
+// gets new ones; taking the copy copies no values.
+TEST(DocSamples, ALentImageIsWrittenWhileTheSeriesChanges)
+{
+    const std::vector<float> old(64 * 64, 1.0f);
+    ImageSeries              image(old, 64, 64);
+    LineSeries3D             path(old, old, old);
+    const float* const       pixels = image.data().data();
+    const float* const       points = path.x_data().data();
+    ImageSeries              image_read;
+    LineSeries3D             path_read;
+    {
+        SamplesCopy image_copy(image);
+        SamplesCopy path_copy(path);
+        EXPECT_EQ(image.data().data(), pixels);
+        EXPECT_EQ(path.x_data().data(), points);
+        std::thread writer(
+            [&]
+            {
+                const auto into = [](Series& s)
+                { return [&s](std::span<const uint8_t> b) { return apply_samples(b, s); }; };
+                EXPECT_TRUE(image_copy.write(into(image_read)));
+                EXPECT_TRUE(path_copy.write(into(path_read)));
+            });
+        for (int i = 0; i < 20; ++i)
+        {
+            image.set_data(std::vector<float>(64 * 64, 2.0f), 64, 64);
+            path.set_point_x(0, 2.0);
+            path.append(3.0, 3.0, 3.0);
+        }
+        writer.join();
+    }
+    EXPECT_TRUE(std::ranges::equal(image_read.data(), old));
+    EXPECT_TRUE(std::ranges::equal(path_read.x_data(), old));
+    EXPECT_EQ(image.data()[0], 2.0f);
+    EXPECT_EQ(path.point_count(), old.size() + 20);
+
+    // With the copies gone, the series changes its own values in place.
+    const float* const own = image.data().data();
+    image.set_data(old, 64, 64);
+    EXPECT_EQ(image.data().data(), own);
+    // A copy of a series never shares them.
+    const ImageSeries twin(image);
+    EXPECT_NE(twin.data().data(), own);
+    EXPECT_TRUE(std::ranges::equal(twin.data(), old));
 }
 
 TEST(DocDocument, BuildAndFinishMatchApplyDocument)

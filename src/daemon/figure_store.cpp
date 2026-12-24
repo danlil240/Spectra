@@ -1187,13 +1187,10 @@ ipc::DiffOp FigureStore::append_series_data(uint64_t                   figure_id
     {
         for (size_t i = 0; i + 2 < data.size(); i += 3)
         {
-            const auto x = static_cast<float>(data[i]);
-            const auto y = static_cast<float>(data[i + 1]);
-            const auto z = static_cast<float>(data[i + 2]);
             if (l3)
-                l3->append(x, y, z);
+                l3->append(data[i], data[i + 1], data[i + 2]);
             else
-                s3->append(x, y, z);
+                s3->append(data[i], data[i + 1], data[i + 2]);
         }
         added = data.size() / 3;
     }

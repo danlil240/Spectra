@@ -924,6 +924,9 @@ samples 0 append false: SeriesData {
                 1.0,
             ],
         ),
+        x64: None,
+        y64: None,
+        z64: None,
     },
 }
 samples 1 append false: SeriesData {
@@ -955,6 +958,9 @@ samples 1 append false: SeriesData {
         sizes: Some(
             [],
         ),
+        x64: None,
+        y64: None,
+        z64: None,
     },
 }
 samples 2 append false: SeriesData {
@@ -982,5 +988,8 @@ samples 2 append false: SeriesData {
                 2.0,
             ],
         ),
+        x_grid64: None,
+        y_grid64: None,
+        z64: None,
     },
 }

@@ -1,8 +1,13 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <spectra/chunked_series.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
 #include <utility>
 #include <vector>
 
@@ -42,6 +47,19 @@ struct StoredSamples
     static Columns columns(const LineSeries& s);
     static Columns columns(const ScatterSeries& s);
     static Columns columns(const ChunkedLineSeries& s);
+
+    // The values of an image or contour, the points of a 3D series (x, y, z) and
+    // the data of a mesh as they are now: see SharedValues.
+    template <class T>
+    using Lent   = std::shared_ptr<const std::vector<T>>;
+    using Lent3D = std::array<Coordinates::Shared, 3>;
+    static Lent<float>         values(const ImageSeries& s);
+    static Lent<float>         values(const ContourSeries& s);
+    static Lent3D              points(const LineSeries3D& s);
+    static Lent3D              points(const ScatterSeries3D& s);
+    static Lent3D              points(const SurfaceSeries& s);
+    static Coordinates::Shared vertices(const MeshSeries& s);
+    static Lent<std::uint32_t> indices(const MeshSeries& s);
 
     static data::SampleView x(const ChunkedLineSeries& s);
     static data::SampleView y(const ChunkedLineSeries& s);

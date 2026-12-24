@@ -45,6 +45,22 @@ bool is_number(const std::string& s)
 
 // ─── Calendar helpers ───────────────────────────────────────────────────────
 
+// Seconds of a day without its date.
+TEST(DateTimeTicks, ATimeOfDayHasNoDate)
+{
+    const double noon = 12.0 * 3600.0;
+    EXPECT_EQ(format_datetime_readout(noon + 15.25, 1e-3), "12:00:15.250");
+    EXPECT_EQ(format_datetime_readout(86400.0 + 600.0), "00:10:00");   // past midnight
+    TickResult t = generate_datetime_ticks(noon, noon + 60.0);
+    EXPECT_TRUE(t.offset_label.empty()) << t.offset_label;
+    ASSERT_FALSE(t.labels.empty());
+    EXPECT_EQ(t.labels.front(), "12:00:00");
+    t = generate_datetime_ticks(noon + 1.0, noon + 1.5);
+    EXPECT_EQ(t.offset_label, "12:00");
+    t = generate_datetime_ticks(86400.0 - 1200.0, 86400.0 + 1200.0);
+    EXPECT_NE(std::find(t.labels.begin(), t.labels.end(), "00:00"), t.labels.end());
+}
+
 TEST(DateTimeTicks, CivilConversionRoundTrips)
 {
     EXPECT_EQ(days_from_civil(1970, 1, 1), 0);

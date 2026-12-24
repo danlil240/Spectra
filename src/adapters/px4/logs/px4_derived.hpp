@@ -91,7 +91,9 @@ void vector_norm(std::span<const SignalView> operands,
 // Tracking error = setpoint - estimate, on the estimate's timestamps.  The
 // setpoint is held (sample and hold: a setpoint is constant until the next
 // one).  With `wrap_angle` the result is wrapped into (-180, 180] degrees.
-// Samples before the first setpoint are dropped.
+// Without a setpoint in use (before the first one, after one that is NaN, or when a
+// steady setpoint topic has been silent for several samples) there is no error: the
+// result has no samples there, and a break between two parts.
 void tracking_error(SignalView           estimate,
                     SignalView           setpoint,
                     bool                 wrap_angle,
@@ -108,6 +110,15 @@ void euler_from_quaternion_series(std::span<const SignalView> wxyz,
 
 // Removes the samples whose value or time is not finite.
 void drop_non_finite(std::vector<double>& t, std::vector<double>& v);
+// Leaves one NaN sample, which breaks a line, for each run of values that are not finite;
+// none at the start and the end.
+void non_finite_to_breaks(std::vector<double>& t, std::vector<double>& v);
+
+// Breaks the line of an angle where it wraps (180 to -180 degrees), which would be drawn
+// as a line over the full height.  For drawing: it adds a NaN sample between the two.
+void break_at_angle_wraps(std::vector<double>& t, std::vector<double>& v, double full_turn);
+// One turn in the unit of the field when it is an angle that wraps, else 0.
+double angle_full_turn(std::string_view topic, std::string_view path);
 
 // ---------------------------------------------------------------------------
 // Built-in derived signals
@@ -225,9 +236,9 @@ std::string formula_short_label(const std::string& text);
 
 // Evaluates a parsed formula.  Operands are linearly resampled onto the first
 // operand's times; samples where an operand is missing or the result is not
-// finite are dropped.  `t` inside a formula is the time since the first sample
+// finite leave a break.  `t` inside a formula is the time since the first sample
 // in seconds.  `best_instance` picks the instance of an operand that named
-// none (empty: instance 0).
+// none (empty: instance 0).  Samples without a result break the line.
 bool evaluate_formula(const ParsedFormula&                              formula,
                       const FieldReader&                                read,
                       const std::function<uint8_t(const std::string&)>& best_instance,

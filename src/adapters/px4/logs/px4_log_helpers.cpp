@@ -1,8 +1,10 @@
 #include "adapters/px4/logs/px4_log_helpers.hpp"
 
 #include "core/label_layout.hpp"
+#include "core/datetime_ticks.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -91,10 +93,14 @@ std::string live_channel_label(std::string_view channel, size_t field_count, dou
                         channel);
 }
 
-std::string live_field_label(std::string_view field, double value, std::string_view unit)
+std::string live_field_label(std::string_view field,
+                             double           value,
+                             std::string_view unit,
+                             bool             whole)
 {
-    return stable_label(std::format("{} = {:.4f}{}{}", field, value, unit.empty() ? "" : " ", unit),
-                        field);
+    return stable_label(
+        std::format("{} = {:.{}f}{}{}", field, value, whole ? 0 : 4, unit.empty() ? "" : " ", unit),
+        field);
 }
 
 namespace
@@ -184,7 +190,7 @@ std::string log_field_summary(std::string_view        type,
         text += rate < 1.0 ? std::format(", {:.2f} Hz", rate) : std::format(", {:.1f} Hz", rate);
     double lo  = 0.0;
     double hi  = 0.0;
-    bool  any = false;
+    bool   any = false;
     for (size_t i = 0; i < n; ++i)
     {
         const double v = values[i];
@@ -493,11 +499,58 @@ std::vector<size_t> filter_parameter_order(std::span<const ParamRow> rows,
 
 std::string parameter_value_text(double value, bool is_float)
 {
-    return is_float ? std::format("{:.6f}", value)
+    return is_float ? std::format("{:.7g}", value)
                     : std::format("{}", static_cast<long long>(std::llround(value)));
 }
 
-std::string parameter_change_text(const ParamRow& row, double time_offset_s)
+std::string px4_release_text(uint32_t v)
+{
+    if (v == 0)
+        return {};
+    std::string text = std::format("{}.{}.{}", v >> 24, (v >> 16) & 0xFF, (v >> 8) & 0xFF);
+    // FIRMWARE_VERSION_TYPE of MAVLink: the release candidates end at 254, a release is 255.
+    const uint32_t type = v & 0xFF;
+    if (type < 64)
+        text += " dev";
+    else if (type < 128)
+        text += std::format(" alpha {}", type - 64);
+    else if (type < 192)
+        text += std::format(" beta {}", type - 128);
+    else if (type < 255)
+        text += std::format(" rc {}", type - 192);
+    return text;
+}
+
+std::string utc_text(int64_t utc_us)
+{
+    using namespace std::chrono;
+    const sys_seconds       t   = floor<seconds>(sys_time<microseconds>(microseconds(utc_us)));
+    const sys_days          day = floor<days>(t);
+    const year_month_day    d(day);
+    const hh_mm_ss<seconds> h(t - day);
+    return std::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+                       static_cast<int>(d.year()),
+                       static_cast<unsigned>(d.month()),
+                       static_cast<unsigned>(d.day()),
+                       h.hours().count(),
+                       h.minutes().count(),
+                       h.seconds().count());
+}
+
+std::string info_value_text(const ULogInfoMessage& info)
+{
+    const auto* raw = std::get_if<std::string>(&info.value);
+    if (raw && !info.type_str.starts_with("char"))
+        return std::format("{} bytes", raw->size());
+    return info.as_string();
+}
+
+std::string plot_time_text(double t, bool time_of_day)
+{
+    return time_of_day ? format_datetime_readout(t, 1e-3) : std::format("{:.3f} s", t);
+}
+
+std::string parameter_change_text(const ParamRow& row, double time_offset_s, bool time_of_day)
 {
     if (!row.changed)
         return {};
@@ -505,8 +558,8 @@ std::string parameter_change_text(const ParamRow& row, double time_offset_s)
     if (row.first_change_us == 0)
         text = "at log start";
     else
-        text = std::format("{:.3f} s",
-                           static_cast<double>(row.first_change_us) * 1e-6 - time_offset_s);
+        text = plot_time_text(static_cast<double>(row.first_change_us) * 1e-6 - time_offset_s,
+                              time_of_day);
     text += " -> " + parameter_value_text(row.final_value, row.param.is_float);
     if (row.change_count > 1)
         text += std::format(" ({} changes)", row.change_count);

@@ -1371,10 +1371,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         if (topics_panel_)
             topics_panel_->draw();
         if (log_browser_panel_)
-        {
-            const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot log field");
             log_browser_panel_->draw(current_figure_);
-        }
     }
 
     // Colour vision preview indicator (only while a preview is on).
@@ -1873,7 +1870,6 @@ void ImGuiIntegration::build_empty_ui()
     {
         if (app_shell_)
             app_shell_->prepare_core_dock("core.logs");
-        const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot log field");
         log_browser_panel_->draw();
     }
 

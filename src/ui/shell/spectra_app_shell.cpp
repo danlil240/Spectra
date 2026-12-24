@@ -1128,12 +1128,8 @@ void SpectraAppShell::on_register_panels()
         false,
         [this](bool* /*p_open*/)
         {
-            if (!imgui_->log_browser_panel_)
-                return;
-            // A field plotted from the panel is one undo step.
-            const series_ops::AddedSeriesRecorder undo_step(imgui_->series_ops_host_,
-                                                            "Plot log field");
-            imgui_->log_browser_panel_->draw(imgui_->current_figure_);
+            if (imgui_->log_browser_panel_)
+                imgui_->log_browser_panel_->draw(imgui_->current_figure_);
         });
 
     add("core.settings",

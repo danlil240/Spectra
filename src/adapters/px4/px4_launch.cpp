@@ -65,6 +65,18 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         return true;
     };
 
+    auto take_log = [&](const std::string& path)
+    {
+        if (!cfg.ulog_file.empty())
+        {
+            error_out = "Two logs given, " + cfg.ulog_file + " and " + path
+                        + ": open the second one with --compare";
+            return false;
+        }
+        cfg.ulog_file = path;
+        return true;
+    };
+
     for (int i = 1; i < argc; ++i)
     {
         std::string arg = argv[i];
@@ -77,7 +89,8 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
 
         if (arg == "--ulog" && i + 1 < argc)
         {
-            cfg.ulog_file = argv[++i];
+            if (!take_log(argv[++i]))
+                return cfg;
         }
         else if (arg == "--compare")
         {
@@ -95,7 +108,15 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         }
         else if (arg == "--port" && i + 1 < argc)
         {
-            cfg.port          = static_cast<uint16_t>(std::atoi(argv[++i]));
+            double port = 0.0;
+            if (!parse_number(arg, argv[++i], port))
+                return cfg;
+            if (port < 1.0 || port > 65535.0 || port != std::floor(port))
+            {
+                error_out = "--port needs a UDP port, 1 to 65535";
+                return cfg;
+            }
+            cfg.port          = static_cast<uint16_t>(port);
             cfg.port_from_cli = true;
         }
         else if (arg == "--connect")
@@ -130,7 +151,15 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         }
         else if (arg == "--window-s" && i + 1 < argc)
         {
-            cfg.time_window_s   = std::atof(argv[++i]);
+            double seconds = 0.0;
+            if (!parse_number(arg, argv[++i], seconds))
+                return cfg;
+            if (seconds <= 0.0)
+            {
+                error_out = "--window-s needs a time above 0 seconds";
+                return cfg;
+            }
+            cfg.time_window_s   = seconds;
             cfg.window_from_cli = true;
         }
         else if (arg == "--chunked")
@@ -188,9 +217,14 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
             error_out = "Unknown or incomplete option: " + arg + "\n" + kUsage;
             return cfg;
         }
-        else if (is_ulog_path(arg))
+        else if (!is_ulog_path(arg))
         {
-            cfg.ulog_file = arg;
+            error_out = "Not a ULog file (.ulg, .ulog): " + arg;
+            return cfg;
+        }
+        else if (!take_log(arg))
+        {
+            return cfg;
         }
     }
 

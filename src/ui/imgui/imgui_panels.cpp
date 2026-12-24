@@ -1732,18 +1732,17 @@ void ImGuiIntegration::draw_log_field_drop_target(Figure& figure)
     if (!log_browser_panel_ || !log_browser_panel_->has_axes_provider())
         return;
 
-    draw_canvas_drop_overlay(
-        figure,
-        ui::logs::LOG_FIELD_DRAG_TYPE,
-        "##log_field_drop_overlay",
-        [this](const ImGuiPayload* p, const CanvasSpot& spot)
-        {
-            if (p->DataSize != sizeof(ui::logs::LogFieldDragPayload))
-                return;
-            const auto& dp = *static_cast<const ui::logs::LogFieldDragPayload*>(p->Data);
-            const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot log field");
-            log_browser_panel_->plot_payload(dp, drop_axes(spot));
-        });
+    draw_canvas_drop_overlay(figure,
+                             ui::logs::LOG_FIELD_DRAG_TYPE,
+                             "##log_field_drop_overlay",
+                             [this](const ImGuiPayload* p, const CanvasSpot& spot)
+                             {
+                                 if (p->DataSize != sizeof(ui::logs::LogFieldDragPayload))
+                                     return;
+                                 const auto& dp =
+                                     *static_cast<const ui::logs::LogFieldDragPayload*>(p->Data);
+                                 log_browser_panel_->plot_payload(dp, drop_axes(spot));
+                             });
 }
 
 // Data sidebar drop target for fields whose source has no drop target of its
@@ -2062,8 +2061,6 @@ void ImGuiIntegration::draw_log_field_drop_target_welcome()
                               {
                                   if (p->DataSize != sizeof(ui::logs::LogFieldDragPayload))
                                       return;
-                                  const series_ops::AddedSeriesRecorder undo_step(series_ops_host_,
-                                                                                  "Plot log field");
                                   log_browser_panel_->plot_payload(
                                       *static_cast<const ui::logs::LogFieldDragPayload*>(p->Data));
                               });

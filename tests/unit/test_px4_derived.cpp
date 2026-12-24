@@ -341,6 +341,65 @@ TEST(Px4DerivedMath, AngleTrackingErrorTakesTheShortWay)
     EXPECT_NEAR(out_v[1], 20.0f, 1e-4f);
 }
 
+// PX4 writes NaN when a setpoint is not in use: the error ends there and starts again
+// with the next setpoint.
+TEST(Px4DerivedMath, TrackingErrorStopsWhileTheSetpointIsNotInUse)
+{
+    const std::vector<double> et{0.0, 1.0, 2.0, 3.0, 4.0, 5.0};
+    const std::vector<double> ev(6, 1.0);
+    const std::vector<double> st{0.0, 2.0, 5.0};
+    const std::vector<double> sv{3.0, std::nan(""), 4.0};
+    std::vector<double>       t;
+    std::vector<double>       v;
+    tracking_error({et, ev}, {st, sv}, false, t, v);
+    ASSERT_EQ(t, (std::vector<double>{0.0, 1.0, 2.0, 5.0}));
+    EXPECT_DOUBLE_EQ(v[1], 2.0);
+    EXPECT_TRUE(std::isnan(v[2]));
+    EXPECT_DOUBLE_EQ(v[3], 3.0);
+}
+
+// The setpoint topic falls silent when PX4 leaves the mode that publishes it.
+TEST(Px4DerivedMath, TrackingErrorEndsWithASteadySetpointTopic)
+{
+    std::vector<double> et, ev, st, sv;
+    for (int i = 0; i < 100; ++i)
+    {
+        et.push_back(0.1 * i);
+        ev.push_back(1.0);
+        if (i < 20 || i >= 80)
+        {
+            st.push_back(0.1 * i);
+            sv.push_back(2.0);
+        }
+    }
+    std::vector<double> t;
+    std::vector<double> v;
+    tracking_error({et, ev}, {st, sv}, false, t, v);
+    const auto gap = std::find_if(v.begin(), v.end(), [](double x) { return std::isnan(x); });
+    ASSERT_NE(gap, v.end());
+    EXPECT_NEAR(t[static_cast<size_t>(gap - v.begin())], 2.5, 0.11);
+    EXPECT_NEAR(t[static_cast<size_t>(gap - v.begin()) + 1], 8.0, 1e-9);
+    EXPECT_NEAR(t.back(), 9.9, 1e-9);
+}
+
+TEST(Px4DerivedMath, AnAngleIsBrokenWhereItWraps)
+{
+    std::vector<double> t{0.0, 1.0, 2.0, 3.0};
+    std::vector<double> v{170.0, 179.0, -179.0, -170.0};
+    std::vector<double> same_t = t;
+    std::vector<double> same_v = v;
+    break_at_angle_wraps(same_t, same_v, 0.0);   // not an angle
+    EXPECT_EQ(same_v, v);
+    break_at_angle_wraps(t, v, 360.0);
+    ASSERT_EQ(t, (std::vector<double>{0.0, 1.0, 1.5, 2.0, 3.0}));
+    EXPECT_TRUE(std::isnan(v[2]));
+
+    EXPECT_DOUBLE_EQ(angle_full_turn("vehicle_attitude", "yaw_deg"), 360.0);
+    EXPECT_DOUBLE_EQ(angle_full_turn("vehicle_attitude", "pitch_deg"), 0.0);
+    EXPECT_NEAR(angle_full_turn("vehicle_local_position", "heading"), 2.0 * kPi, 1e-12);
+    EXPECT_DOUBLE_EQ(angle_full_turn("vehicle_local_position", "x"), 0.0);
+}
+
 TEST(Px4DerivedMath, DropNonFiniteKeepsTimesAndValuesAligned)
 {
     std::vector<double> t{0.0, 1.0, 2.0, 3.0};
@@ -644,7 +703,7 @@ TEST(Px4DerivedFormula, EvaluatesOnTheFirstOperandsTimeBase)
     EXPECT_FLOAT_EQ(v[2], 6.0f + 30.0f);
 }
 
-TEST(Px4DerivedFormula, DropsNonFiniteSamplesAndSupportsFunctionsAndTime)
+TEST(Px4DerivedFormula, NonFiniteSamplesBreakTheLineAndSupportsFunctionsAndTime)
 {
     std::string err;
 
@@ -665,9 +724,10 @@ TEST(Px4DerivedFormula, DropsNonFiniteSamplesAndSupportsFunctionsAndTime)
     std::vector<double> t;
     std::vector<double> v;
     ASSERT_TRUE(evaluate_formula(f, read, {}, t, v, err)) << err;
-    EXPECT_EQ(t, (std::vector<double>{10.0, 12.0}));   // 1/0 is dropped
+    EXPECT_EQ(t, (std::vector<double>{10.0, 11.0, 12.0}));
     EXPECT_FLOAT_EQ(v[0], 0.5f);
-    EXPECT_FLOAT_EQ(v[1], 0.25f);
+    EXPECT_TRUE(std::isnan(v[1]));   // 1/0 breaks the line
+    EXPECT_FLOAT_EQ(v[2], 0.25f);
 
     ASSERT_TRUE(parse_formula("max(a.x, 1) + t", f, err)) << err;
     ASSERT_TRUE(evaluate_formula(f, read, {}, t, v, err)) << err;
@@ -822,6 +882,56 @@ TEST(Px4DerivedFields, DerivedSignalsAreListedAndExtracted)
     EXPECT_FLOAT_EQ(v[0], 1.0f);   // x setpoint 2 held from 0.5 s, x = 1
     ASSERT_TRUE(log.read("vehicle_thrust_setpoint", "thrust_norm", -1, 0, t, v));
     EXPECT_NEAR(v[0], 0.5f, 1e-6f);
+}
+
+// Yaw through south, and an attitude setpoint that is NaN for a while: no line over the
+// full height and none across the part without a setpoint.
+TEST(Px4DerivedFields, YawAndAMissingSetpointBreakThePlottedLine)
+{
+    TempDir     dir("breaks");
+    ULogBuilder b;
+    b.add_format("vehicle_attitude:uint64_t timestamp;float[4] q");
+    b.add_format("vehicle_attitude_setpoint:uint64_t timestamp;float[4] q_d");
+    b.add_subscription(0, 1, "vehicle_attitude");
+    b.add_subscription(0, 2, "vehicle_attitude_setpoint");
+    const float nan = std::nanf("");
+    for (int i = 0; i < 20; ++i)
+    {
+        const double t = 1.0 + 0.1 * i;
+        add_row(b, 1, t, quat_f(0.0, 0.0, wrap_deg(171.0 + 1.0 * i)));
+        if (i >= 5 && i < 10)
+            add_row(b, 2, t, std::array<float, 4>{nan, nan, nan, nan});
+        else
+            add_row(b, 2, t, quat_f(3.0, 0.0, 0.0));
+    }
+    const std::string            path = b.write_to_file(dir.path("breaks.ulg"));
+    spectra::logs::ULogLogReader index;
+    ASSERT_TRUE(index.open(path));
+    const Px4LogFields log(index);
+
+    const auto plotted = [&](const char* topic, const char* field)
+    {
+        spectra::Figure      fig;
+        std::string          error;
+        spectra::LineSeries* line =
+            plot_px4_field(fig.subplot(1, 1, 1), log, topic, field, 0, error);
+        EXPECT_NE(line, nullptr) << error;
+        std::vector<float> y;
+        if (line)
+            y.assign(line->y_data().begin(), line->y_data().end());
+        return y;
+    };
+    const auto breaks = [](const std::vector<float>& y)
+    { return std::count_if(y.begin(), y.end(), [](float v) { return std::isnan(v); }); };
+
+    EXPECT_EQ(breaks(plotted("vehicle_attitude", "yaw_deg")), 1);
+    EXPECT_EQ(breaks(plotted("vehicle_attitude_setpoint", "roll_deg")), 1);
+    EXPECT_EQ(breaks(plotted("vehicle_attitude", "roll_error_deg")), 1);
+    // What is read (and exported) has no extra sample at the wrap.
+    std::vector<double> t;
+    std::vector<double> v;
+    ASSERT_TRUE(log.read("vehicle_attitude", "yaw_deg", -1, 0, t, v));
+    EXPECT_EQ(v.size(), 20u);
 }
 
 TEST(Px4DerivedFields, SignalsWithoutTheirInputsAreAbsent)

@@ -215,6 +215,35 @@ void TimelineEditor::set_duration(float seconds)
     clamp_playhead();
 }
 
+void TimelineEditor::set_time_text(std::function<std::string(float)> text)
+{
+    std::lock_guard lock(mutex_);
+    time_text_ = std::move(text);
+}
+
+std::string TimelineEditor::time_text(float time) const
+{
+    std::lock_guard lock(mutex_);
+    return time_text_ ? time_text_(time) : std::format("{:.2f}s", time);
+}
+
+float TimelineEditor::tick_spacing(float pixels_per_second)
+{
+    if (pixels_per_second > 600.0f)
+        return 0.1f;
+    if (pixels_per_second > 300.0f)
+        return 0.5f;
+    if (pixels_per_second >= 60.0f)
+        return 1.0f;
+    if (pixels_per_second >= 30.0f)
+        return 2.0f;
+    // Long ranges: ticks at least 18 pixels apart, on whole minutes and hours.
+    for (float step : {5.0f, 12.0f, 60.0f, 120.0f, 360.0f, 720.0f, 3600.0f, 17280.0f})
+        if (step * pixels_per_second >= 18.0f)
+            return step;
+    return 86400.0f;
+}
+
 float TimelineEditor::fps() const
 {
     std::lock_guard lock(mutex_);
@@ -515,22 +544,14 @@ void TimelineEditor::draw(float width, float height)
                        col(colors.border_subtle, 0.6f),
                        1.0f);
 
-    // Tick marks (check > 600 before > 300 so high-zoom ticks work!)
-    float tick_spacing = 1.0f;
-    if (px_per_sec < 30.0f)
-        tick_spacing = 5.0f;
-    else if (px_per_sec < 60.0f)
-        tick_spacing = 2.0f;
-    else if (px_per_sec > 600.0f)
-        tick_spacing = 0.1f;
-    else if (px_per_sec > 300.0f)
-        tick_spacing = 0.5f;
-
-    float t = std::floor(view_start_ / tick_spacing) * tick_spacing;
-    while (t <= view_end_)
+    const float spacing = tick_spacing(px_per_sec);
+    for (auto i = static_cast<int64_t>(std::floor(view_start_ / spacing));; ++i)
     {
+        const float t = static_cast<float>(i) * spacing;
+        if (t > view_end_)
+            break;
         float px     = time_to_screen_x(t);
-        bool  major  = std::abs(std::fmod(t, tick_spacing * 5.0f)) < 0.001f;
+        bool  major  = i % 5 == 0;
         float tick_h = major ? ruler_height * 0.55f : ruler_height * 0.30f;
         draw_list->AddLine(ImVec2(px, ruler_y + ruler_height - tick_h),
                            ImVec2(px, ruler_y + ruler_height),
@@ -538,12 +559,11 @@ void TimelineEditor::draw(float width, float height)
                            1.0f);
         if (major)
         {
-            const std::string buf = std::format("{:.1f}s", t);
+            const std::string buf = time_text_ ? time_text_(t) : std::format("{:.1f}s", t);
             draw_list->AddText(ImVec2(px + 3.0f, ruler_y + 3.0f),
                                col(colors.text_secondary, 0.85f),
                                buf.c_str());
         }
-        t += tick_spacing;
     }
 
     // ─── Mouse ────────────────────────────────────────────────────────

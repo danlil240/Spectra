@@ -378,7 +378,7 @@ bool px4_write_csv(std::vector<Px4CsvColumn>  cols,
         for (size_t i = 0; i < cols.size(); ++i)
         {
             const Px4CsvColumn& c = cols[i];
-            size_t&       p = pos[i];
+            size_t&             p = pos[i];
             out << ',';
             if (opts.resample_hz > 0.0)
             {
@@ -456,6 +456,9 @@ int px4_export_csv_file(const std::string&         ulog_path,
     }
     err << "spectra-px4: wrote " << stats.rows << " rows x " << stats.columns << " fields to "
         << csv_path << '\n';
+    const auto& meta = reader.ulog().metadata();
+    if (meta.damaged())
+        err << "spectra-px4: warning: " << meta.damage_summary() << '\n';
     return 0;
 }
 

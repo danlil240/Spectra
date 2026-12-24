@@ -61,6 +61,7 @@ void RosTopicProvider::add_topic(const std::string& name, const std::string& typ
     {
         t.type         = type;
         t.fields_known = false;
+        t.type_missing = false;
         t.fields.clear();
     }
     t.key = key_for(name);
@@ -76,8 +77,10 @@ const std::vector<std::string>& RosTopicProvider::fields(const std::string& topi
     if (!t.fields_known && !t.type.empty() && core_.introspector())
     {
         // Cached by the introspector; a type unknown here stays without fields.
-        if (const auto schema = core_.introspector()->introspect(t.type))
+        const auto schema = core_.introspector()->introspect(t.type);
+        if (schema)
             t.fields = schema->numeric_paths();
+        t.type_missing = !schema;
         t.fields_known = true;
     }
     return t.fields;
@@ -118,7 +121,10 @@ void RosTopicProvider::list_sources(std::vector<DataSource>& out)
                 src.state = DataSource::State::Faulted;
                 break;
         }
-        for (const std::string& path : fields(name))
+        const std::vector<std::string>& paths = fields(name);
+        if (t.type_missing)
+            src.detail += " (not installed here)";
+        for (const std::string& path : paths)
         {
             DataField    f;
             const size_t dot = path.rfind('.');

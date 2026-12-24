@@ -71,7 +71,7 @@ TEST(ULogReaderTest, OpenInvalidMagic)
     }
     ULogReader reader;
     EXPECT_FALSE(reader.open(path));
-    EXPECT_NE(reader.last_error().find("magic"), std::string::npos);
+    EXPECT_NE(reader.last_error().find("not a ULog file"), std::string::npos);
     std::remove(path.c_str());
 }
 

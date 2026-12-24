@@ -193,7 +193,8 @@ TEST(Px4ParamTools, FiltersSelectRows)
 
 TEST(Px4ParamTools, ValueAndChangeText)
 {
-    EXPECT_EQ(parameter_value_text(0.15, true), "0.150000");
+    EXPECT_EQ(parameter_value_text(0.15, true), "0.15");
+    EXPECT_EQ(parameter_value_text(0.00000012, true), "1.2e-07");
     EXPECT_EQ(parameter_value_text(3.0, false), "3");
     EXPECT_EQ(parameter_value_text(-12.0, false), "-12");
 
@@ -202,7 +203,7 @@ TEST(Px4ParamTools, ValueAndChangeText)
     EXPECT_EQ(parameter_change_text(rows[0], 0.0), "");
     EXPECT_EQ(parameter_change_text(rows[1], 0.0), "2.000 s -> 8 (2 changes)");
     EXPECT_EQ(parameter_change_text(rows[1], 1.0), "1.000 s -> 8 (2 changes)");
-    EXPECT_EQ(parameter_change_text(rows[2], 0.0), "3.000 s -> 0.250000");
+    EXPECT_EQ(parameter_change_text(rows[2], 0.0), "3.000 s -> 0.25");
 
     ParamRow early;
     early.changed      = true;

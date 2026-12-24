@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <string>
 #include <thread>
@@ -303,6 +304,26 @@ TEST_F(BagSeriesLoaderTest, DuplicatesAreDroppedAndJobsRunInOrder)
     ASSERT_EQ(log.size(), 2u);
     EXPECT_EQ(log[0].field_path, "data");
     EXPECT_EQ(log[1].field_path, "point.x");
+}
+
+// Eight plots of one bag are one more pass over it, not eight.
+TEST_F(BagSeriesLoaderTest, WhatWaitsForTheSameBagIsReadInOnePass)
+{
+    BagSeriesLoader    loader(intr_);
+    std::promise<void> queued;
+    auto               ready = queued.get_future().share();
+    loader.set_read_hook([ready](uint64_t) { ready.wait(); });
+    loader.request(bag_dir_, {{"/a", "data", TimeSource::Receive}});
+    while (loader.messages_read() == 0)
+        std::this_thread::yield();
+    for (int i = 0; i < 4; ++i)
+        loader.request(bag_dir_, {{"/a", "data", TimeSource::Receive}});
+    loader.request(bag_dir_, {{"/a", "data", TimeSource::HeaderStamp}});
+    queued.set_value();
+    loader.wait_idle();
+
+    EXPECT_EQ(loader.messages_read(), 2 * kCount);
+    EXPECT_EQ(loader.take_results().size(), 3u);
 }
 
 // ============================================================

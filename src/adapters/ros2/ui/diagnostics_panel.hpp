@@ -296,6 +296,12 @@ class DiagnosticsPanel
     // Number of raw messages waiting in the ring buffer.
     size_t pending_raw() const;
 
+    // Changes when statuses arrive or become stale.
+    uint64_t activity() const
+    {
+        return model_.total_messages + static_cast<uint64_t>(model_.count_stale);
+    }
+
     // Parse a DiagnosticArray from raw CDR bytes.
     // Static so it can be unit-tested independently.
     // Returns parsed statuses; empty on parse failure.

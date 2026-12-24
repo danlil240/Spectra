@@ -15,6 +15,8 @@
 
     #include "mock_panel_counters.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/commands/undo_manager.hpp"
     #include "ui/shell/menu_bar.hpp"
     #include "ui/shell/panel_registry.hpp"
     #include "ui/workspace/plugin_api.hpp"
@@ -74,6 +76,8 @@ struct HostWindow
     CommandRegistry commands;
     PanelRegistry   panels;
     MenuBar         menus;
+    ShortcutManager shortcuts;
+    UndoManager     undo;
 };
 
 const MenuAction* find_label(const std::vector<MenuAction>& items, const std::string& label)
@@ -103,6 +107,8 @@ class PluginPanels : public ::testing::Test
             GTEST_SKIP() << "mock panel plugin not built";
         ui_.set_host(&a_.panels, &a_.menus, &a_.commands);
         manager_.set_command_registry(&a_.commands);
+        manager_.set_shortcut_manager(&a_.shortcuts);
+        manager_.set_undo_manager(&a_.undo);
         manager_.set_plugin_ui_registry(&ui_);
         ASSERT_TRUE(load_and_bind());
     }
@@ -242,21 +248,56 @@ TEST_F(PluginPanels, DisabledPluginPanelHidden)
     EXPECT_EQ(counters_.draw_calls, 1);
 }
 
-TEST_F(PluginPanels, ReloadedIntoNextWindow)
+// The host window closes while another one is open: the plugin stays loaded with its state
+// and works in the other window.
+TEST_F(PluginPanels, MovesToTheNextWindow)
 {
     ui_.sync();
-    ASSERT_NE(a_.panels.find("mock.hello"), nullptr);
+    Panel* old_panel = a_.panels.find("mock.hello");
+    ASSERT_NE(old_panel, nullptr);
+    old_panel->set_visible(false);
+    ASSERT_TRUE(a_.commands.execute("mock.hello.run"));
+    EXPECT_EQ(counters_.command_calls, 1);
+    EXPECT_EQ(a_.undo.undo_count(), 1u);
+    a_.commands.set_enabled("mock.hello.late", false);
 
-    // The host window closes: plugins are unloaded, re-pointed at the next
-    // window and loaded again (App's release_plugin_ui_host).
-    manager_.unload_all();
-    manager_.set_command_registry(&b_.commands);
+    manager_.move_to_window(&b_.commands, &b_.shortcuts, &b_.undo);
     ui_.set_host(&b_.panels, &b_.menus, &b_.commands);
-    ASSERT_TRUE(load_and_bind());
     ui_.sync();
 
-    EXPECT_NE(b_.panels.find("mock.hello"), nullptr);
-    EXPECT_NE(hello_item(b_.menus), nullptr);
+    EXPECT_EQ(a_.commands.count(), 0u);
+    EXPECT_EQ(a_.undo.undo_count(), 0u);
+    const Command* late = b_.commands.find("mock.hello.late");
+    ASSERT_NE(late, nullptr);
+    EXPECT_FALSE(late->enabled);
+    EXPECT_EQ(b_.shortcuts.command_for_shortcut(Shortcut::from_string("Ctrl+F9")),
+              "mock.hello.run");
+
+    Panel* panel = b_.panels.find("mock.hello");
+    ASSERT_NE(panel, nullptr);
+    EXPECT_FALSE(panel->visible()) << "hidden in the old window";
+    {
+        ImGuiScope scope;
+        panel->set_visible(true);
+        draw_in_frame(*panel);
+        EXPECT_EQ(counters_.draw_calls, 1);
+        draw_in_frame(*old_panel);
+        EXPECT_EQ(counters_.draw_calls, 1) << "drawn by the old window";
+    }
+
+    // Not loaded again (that resets the counters' binding), and the handles of init reach
+    // the new window.
+    const MenuAction* item = hello_item(b_.menus);
+    ASSERT_NE(item, nullptr);
+    item->on_click();
+    EXPECT_EQ(counters_.command_calls, 2);
+    EXPECT_TRUE(b_.commands.find("mock.hello.late")->enabled);
+    EXPECT_EQ(b_.undo.undo_count(), 1u);
+    EXPECT_EQ(a_.commands.count(), 0u);
+
+    ASSERT_TRUE(manager_.unload_plugin(kPlugin));
+    EXPECT_EQ(b_.commands.count(), 0u);
+    EXPECT_EQ(b_.undo.undo_count(), 0u);
 }
 
 // The shipped example (examples/plugins/panel_hello.cpp).

@@ -330,6 +330,33 @@ TEST(ParamValueDisplay, Double)
     std::string s = v.to_display_string();
     EXPECT_FALSE(s.empty());
     EXPECT_NE(s.find("3.14"), std::string::npos);
+    v.double_val = 1.0;
+    EXPECT_EQ(v.to_display_string(), "1.0");
+    v.double_val = 1e30;
+    EXPECT_EQ(v.to_display_string(), "1e+30");
+}
+
+TEST(ParamArrayText, GoesBothWays)
+{
+    ParamValue v;
+    ASSERT_TRUE(ParamEditorPanel::parse_array("[1, 2.5]", ParamType::DoubleArray, v));
+    EXPECT_EQ(v.double_array, (std::vector<double>{1.0, 2.5}));
+    EXPECT_EQ(ParamEditorPanel::array_text(v), "[1.0, 2.5]");
+    ASSERT_TRUE(ParamEditorPanel::parse_array(" 3, 4 ", ParamType::IntegerArray, v));
+    EXPECT_EQ(v.int_array, (std::vector<int64_t>{3, 4}));
+    ASSERT_TRUE(ParamEditorPanel::parse_array("[]", ParamType::BoolArray, v));
+    EXPECT_TRUE(v.bool_array.empty());
+    ASSERT_TRUE(ParamEditorPanel::parse_array("[a, \"b, c\", 7]", ParamType::StringArray, v));
+    EXPECT_EQ(v.string_array, (std::vector<std::string>{"a", "b, c", "7"}));
+    ParamValue again;
+    ASSERT_TRUE(ParamEditorPanel::parse_array(ParamEditorPanel::array_text(v),
+                                              ParamType::StringArray,
+                                              again));
+    EXPECT_EQ(again.string_array, v.string_array);
+
+    EXPECT_FALSE(ParamEditorPanel::parse_array("[1, x]", ParamType::IntegerArray, v));
+    EXPECT_FALSE(ParamEditorPanel::parse_array("[1.5]", ParamType::IntegerArray, v));
+    EXPECT_FALSE(ParamEditorPanel::parse_array("[1, 2", ParamType::IntegerArray, v));
 }
 
 TEST(ParamValueDisplay, String)

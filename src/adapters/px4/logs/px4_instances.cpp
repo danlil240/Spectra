@@ -26,6 +26,9 @@ uint8_t px4_choose_instance(const std::string& topic, std::span<const Px4TopicIn
             if (in.connected_fraction > 0.5 && in.messages > 0 && (!best || better(in, *best)))
                 best = &in;
     }
+    for (const auto& in : instances)
+        if (in.selected > 0 && in.messages > 0 && (!best || in.selected > best->selected))
+            best = &in;
     if (!best)
         for (const auto& in : instances)
             if (!best || better(in, *best))

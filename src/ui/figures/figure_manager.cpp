@@ -248,6 +248,28 @@ bool FigureManager::close_to_right(FigureId index)
     return true;
 }
 
+namespace
+{
+size_t series_bytes(const Figure& figure)
+{
+    size_t     bytes = 0;
+    const auto add   = [&bytes](const AxesBase* ax)
+    {
+        if (ax)
+            for (const auto& s : ax->series())
+                bytes += s->memory_bytes();
+    };
+    for (const auto& ax : figure.axes())
+    {
+        add(ax.get());
+        add(ax ? ax->twin() : nullptr);
+    }
+    for (const auto& ax : figure.all_axes())
+        add(ax.get());
+    return bytes;
+}
+}   // namespace
+
 bool FigureManager::has_data(FigureId id) const
 {
     const Figure* fig = registry_.get(id);
@@ -268,9 +290,16 @@ void FigureManager::discard_figure(FigureId id)
     ClosedFigure closed;
     closed.title  = get_title(id);
     closed.figure = registry_.release(id);
+    closed.bytes  = series_bytes(*closed.figure);
     closed_.push_back(std::move(closed));
-    if (closed_.size() > MAX_REOPENABLE)
+    size_t total = 0;
+    for (const ClosedFigure& c : closed_)
+        total += c.bytes;
+    while (closed_.size() > MAX_REOPENABLE || (closed_.size() > 1 && total > reopen_memory_limit_))
+    {
+        total -= closed_.front().bytes;
         closed_.erase(closed_.begin());
+    }
 }
 
 FigureId FigureManager::reopen_closed()

@@ -146,7 +146,7 @@ extern "C"
             { plugin_guard_invoke(id.c_str(), [&]() { cb(ud); }, diag.get()); };
         }
 
-        reg->register_command(std::move(cmd));
+        reg->target().register_command(std::move(cmd));
         return 0;
     }
 
@@ -155,7 +155,7 @@ extern "C"
         if (!registry || !command_id)
             return -1;
         auto* reg = static_cast<CommandRegistry*>(registry);
-        reg->unregister_command(command_id);
+        reg->target().unregister_command(command_id);
         return 0;
     }
 
@@ -164,7 +164,7 @@ extern "C"
         if (!registry || !command_id)
             return -1;
         auto* reg = static_cast<CommandRegistry*>(registry);
-        return reg->execute(command_id) ? 0 : -1;
+        return reg->target().execute(command_id) ? 0 : -1;
     }
 
     int spectra_bind_shortcut(SpectraShortcutManager manager,
@@ -178,6 +178,8 @@ extern "C"
         if (!sc.valid())
             return -1;
         mgr->bind(sc, command_id);
+        if (ShortcutManager& to = mgr->target(); &to != mgr)
+            to.bind(sc, command_id);
         return 0;
     }
 
@@ -203,7 +205,7 @@ extern "C"
         {
             action.redo_fn = [redo_fn, redo_data]() { redo_fn(redo_data); };
         }
-        undo->push(std::move(action));
+        undo->target().push(std::move(action));
         return 0;
     }
 
@@ -570,21 +572,24 @@ extern "C"
             if (!desc_.poll_fn)
                 return out;
 
-            // Use a small stack buffer; plugins write up to max_points.
-            constexpr size_t kBatch = 256;
+            // Use a small stack buffer; plugins write up to max_points.  A full buffer
+            // means that there may be more: ask again, but not for ever.
+            constexpr size_t kBatch      = 256;
+            constexpr int    kMaxBatches = 16;
             SpectraDataPoint buf[kBatch];
-            size_t           n = desc_.poll_fn(buf, kBatch, desc_.user_data);
-            if (n > kBatch)
-                n = kBatch;
-
-            out.reserve(n);
-            for (size_t i = 0; i < n; ++i)
+            for (int batch = 0; batch < kMaxBatches; ++batch)
             {
-                DataPoint dp;
-                dp.series_label = buf[i].series_label ? buf[i].series_label : "";
-                dp.timestamp    = buf[i].timestamp;
-                dp.value        = buf[i].value;
-                out.push_back(std::move(dp));
+                const size_t n = std::min(desc_.poll_fn(buf, kBatch, desc_.user_data), kBatch);
+                for (size_t i = 0; i < n; ++i)
+                {
+                    DataPoint dp;
+                    dp.series_label = buf[i].series_label ? buf[i].series_label : "";
+                    dp.timestamp    = buf[i].timestamp;
+                    dp.value        = buf[i].value;
+                    out.push_back(std::move(dp));
+                }
+                if (n < kBatch)
+                    break;
             }
             return out;
         }
@@ -970,17 +975,80 @@ void unregister_series_types(SeriesTypeRegistry*                                
 
 }   // namespace
 
+struct PluginManager::HostHandles
+{
+    CommandRegistry commands;
+    ShortcutManager shortcuts;   // also keeps what the plugins bound
+    UndoManager     undo;
+};
+
+PluginManager::PluginManager() : handles_(std::make_unique<HostHandles>()) {}
+
 PluginManager::~PluginManager()
 {
     unload_all();
 }
 
+void PluginManager::set_command_registry(CommandRegistry* reg)
+{
+    registry_ = reg;
+    handles_->commands.set_forward(reg);
+}
+
+void PluginManager::set_shortcut_manager(ShortcutManager* mgr)
+{
+    shortcut_mgr_ = mgr;
+    handles_->shortcuts.set_forward(mgr);
+}
+
+void PluginManager::set_undo_manager(UndoManager* undo)
+{
+    undo_mgr_ = undo;
+    handles_->undo.set_forward(undo);
+}
+
+void PluginManager::move_to_window(CommandRegistry* reg,
+                                   ShortcutManager* shortcuts,
+                                   UndoManager*     undo)
+{
+    std::lock_guard        lock(mutex_);
+    CommandRegistry* const old_reg       = registry_;
+    ShortcutManager* const old_shortcuts = shortcut_mgr_;
+    UndoManager* const     old_undo      = undo_mgr_;
+    // From here on a plugin's own thread reaches the new window.
+    set_command_registry(reg);
+    set_shortcut_manager(shortcuts);
+    set_undo_manager(undo);
+    for (const auto& p : plugins_)
+    {
+        if (old_reg && old_reg != reg)
+        {
+            for (const auto& id : old_reg->ids_owned_by(p.owner))
+            {
+                if (const Command* cmd = old_reg->find(id))
+                    reg->register_command(*cmd);
+                old_reg->unregister_command(id);
+            }
+        }
+        if (old_undo && old_undo != undo)
+            old_undo->remove_owned(p.owner);
+    }
+    if (old_shortcuts && old_shortcuts != shortcuts)
+    {
+        // Not one the user has given to something else since.
+        for (const auto& b : handles_->shortcuts.all_bindings())
+            if (old_shortcuts->command_for_shortcut(b.shortcut) == b.command_id
+                && reg->find(b.command_id))
+                shortcuts->bind(b.shortcut, b.command_id);
+    }
+}
+
 void PluginManager::detach_host()
 {
     std::lock_guard lock(mutex_);
-    registry_          = nullptr;
-    shortcut_mgr_      = nullptr;
-    undo_mgr_          = nullptr;
+    set_command_registry(nullptr);
+    set_shortcut_manager(nullptr);
+    set_undo_manager(nullptr);
     transform_reg_     = nullptr;
     overlay_reg_       = nullptr;
     export_format_reg_ = nullptr;
@@ -993,13 +1061,15 @@ void PluginManager::detach_host()
 SpectraPluginContext PluginManager::make_context(uint32_t minor_version) const
 {
     SpectraPluginContext ctx{};
-    ctx.api_version_major      = SPECTRA_PLUGIN_API_VERSION_MAJOR;
-    ctx.api_version_minor      = minor_version;
-    ctx.command_registry       = static_cast<SpectraCommandRegistry>(registry_);
-    ctx.shortcut_manager       = static_cast<SpectraShortcutManager>(shortcut_mgr_);
-    ctx.undo_manager           = static_cast<SpectraUndoManager>(undo_mgr_);
-    ctx.transform_registry     = static_cast<SpectraTransformRegistry>(transform_reg_);
-    ctx.overlay_registry       = static_cast<SpectraOverlayRegistry>(overlay_reg_);
+    ctx.api_version_major = SPECTRA_PLUGIN_API_VERSION_MAJOR;
+    ctx.api_version_minor = minor_version;
+    ctx.command_registry =
+        registry_ ? static_cast<SpectraCommandRegistry>(&handles_->commands) : nullptr;
+    ctx.shortcut_manager =
+        shortcut_mgr_ ? static_cast<SpectraShortcutManager>(&handles_->shortcuts) : nullptr;
+    ctx.undo_manager       = undo_mgr_ ? static_cast<SpectraUndoManager>(&handles_->undo) : nullptr;
+    ctx.transform_registry = static_cast<SpectraTransformRegistry>(transform_reg_);
+    ctx.overlay_registry   = static_cast<SpectraOverlayRegistry>(overlay_reg_);
     ctx.export_format_registry = static_cast<SpectraExportFormatRegistry>(export_format_reg_);
     ctx.data_source_registry   = static_cast<SpectraDataSourceRegistry>(data_source_reg_);
     ctx.series_type_registry   = static_cast<SpectraSeriesTypeRegistry>(series_type_reg_);
@@ -1191,7 +1261,10 @@ void PluginManager::release_registrations(const std::vector<std::string>& comman
         for (const auto& cmd_id : command_ids)
             registry_->unregister_command(cmd_id);
         for (const auto& cmd_id : registry_->ids_owned_by(owner))
+        {
             registry_->unregister_command(cmd_id);
+            handles_->shortcuts.unbind_command(cmd_id);
+        }
     }
     // Series types first: unregistering notifies the Renderer, which runs the
     // plugin's cleanup_fn for every live series of those types.
@@ -1476,10 +1549,20 @@ bool PluginManager::deserialize_state(const std::string& json)
         auto q1 = json.find('"', from_colon);
         if (q1 == std::string::npos)
             return {"", std::string::npos};
-        auto q2 = json.find('"', q1 + 1);
-        if (q2 == std::string::npos)
-            return {"", std::string::npos};
-        return {json.substr(q1 + 1, q2 - q1 - 1), q2 + 1};
+        std::string text;
+        for (size_t i = q1 + 1; i < json.size(); ++i)
+        {
+            if (json[i] == '"')
+                return {text, i + 1};
+            if (json[i] == '\\' && i + 1 < json.size())
+            {
+                const char c = json[++i];
+                text += c == 'n' ? '\n' : c == 'r' ? '\r' : c == 't' ? '\t' : c;
+            }
+            else
+                text += json[i];
+        }
+        return {"", std::string::npos};
     };
 
     std::vector<StateEntry> entries;

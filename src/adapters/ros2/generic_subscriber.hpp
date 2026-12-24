@@ -88,7 +88,7 @@ struct FieldSample
 // RingBuffer — SPSC lock-free ring buffer of FieldSample.
 //
 // One producer (ROS2 executor thread) and one consumer (render/poll thread).
-// Power-of-two capacity; oldest samples dropped when full.
+// Power-of-two capacity; a full buffer takes no more samples.
 // ---------------------------------------------------------------------------
 
 class RingBuffer
@@ -96,8 +96,9 @@ class RingBuffer
    public:
     explicit RingBuffer(size_t capacity);
 
-    // Push a sample (producer side).  If full, drops oldest entry (overwrites).
-    void push(const FieldSample& s);
+    // Push a sample (producer side).  False when the buffer is full: the sample is lost.
+    // Only the consumer may drop what is in it, as it may be reading there.
+    bool push(const FieldSample& s);
 
     // Pop the oldest sample (consumer side).
     // Returns false if the buffer is empty.

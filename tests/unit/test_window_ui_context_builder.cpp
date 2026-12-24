@@ -381,4 +381,48 @@ TEST_F(WindowUIContextBuilderTest, FilePlotsGoToTheFigureOfTheWindow)
     EXPECT_TRUE(ui_ctx->log_browser_panel.has_figure_factory());
 }
 
+// A field of the Log Browser is one undo step, in a plot that is there and in the one made for
+// it when no figure is open.
+TEST_F(WindowUIContextBuilderTest, FieldFromTheLogBrowserIsOneUndoStep)
+{
+    WindowUIContextBuildOptions options;
+    options.registry                 = &registry_;
+    options.theme_mgr                = &theme_mgr_;
+    options.initial_figure_id        = secondary_id_;
+    options.create_imgui_integration = true;
+    auto ui_ctx                      = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    auto& logs = ui_ctx->log_browser_panel;
+    auto& undo = ui_ctx->undo_mgr;
+    ASSERT_TRUE(
+        logs.open_file(std::string(SPECTRA_SOURCE_DIR) + "/tests/data/ulog/px4_fixture.ulg"));
+    const uint32_t file = logs.files().front().id;
+
+    Axes& ax = *registry_.get(secondary_id_)->axes()[0];
+    ASSERT_NE(logs.plot_payload({file, 0}, &ax), nullptr);
+    EXPECT_EQ(ax.series().size(), 1u);
+    EXPECT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_TRUE(ax.series().empty());
+    ASSERT_TRUE(undo.redo());
+    EXPECT_EQ(ax.series().size(), 1u);
+
+    undo.clear();
+    for (const FigureId id : registry_.all_ids())
+        ui_ctx->fig_mgr->remove_figure(id);
+    registry_.unregister_figure(primary_id_);
+    registry_.unregister_figure(secondary_id_);
+    ASSERT_NE(logs.plot_payload({file, 0}), nullptr);
+    Figure* made = registry_.get(ui_ctx->fig_mgr->active_index());
+    ASSERT_NE(made, nullptr);
+    ASSERT_EQ(made->axes().size(), 1u);
+    EXPECT_EQ(made->axes()[0]->series().size(), 1u);
+    EXPECT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_TRUE(made->axes().empty() || made->axes()[0]->series().empty());
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(made->axes().size(), 1u);
+    EXPECT_EQ(made->axes()[0]->series().size(), 1u);
+}
+
 #endif

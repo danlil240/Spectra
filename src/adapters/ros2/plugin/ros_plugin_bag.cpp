@@ -234,6 +234,15 @@ void RosPluginBag::advance(double dt)
     BagPlayer* player = core_.bag_player();
     if (!player || !player->is_open())
         return;
+#ifdef SPECTRA_ROS2_BAG
+    std::vector<std::string> topics;
+    for (const RosPanels* panels : windows_)
+    {
+        if (std::string topic = panels->bag_topic_wanted(); !topic.empty())
+            topics.push_back(std::move(topic));
+    }
+    player->set_topics(topics);
+#endif
     player->advance(dt);
     const double playhead = player->playhead_sec();
     for (RosPanels* panels : windows_)

@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <csignal>
 #include <cstdlib>
 #include <stdexcept>
 
@@ -127,6 +128,47 @@ TEST(PluginDiagnostics, QuarantineAfterThresholdFaults)
     }
     EXPECT_TRUE(diag.quarantined);
 }
+
+#ifndef _WIN32
+// A plugin calls the host, which calls a plugin: when the inner call is over, a crash in the
+// rest of the outer one is still caught.
+TEST(PluginDiagnostics, ANestedCallLeavesTheOuterGuardOn)
+{
+    if (running_under_ubsan())
+        GTEST_SKIP();
+    enum class Inner
+    {
+        Returns,
+        Throws,
+        Crashes,
+    };
+    for (const Inner inner : {Inner::Returns, Inner::Throws, Inner::Crashes})
+    {
+        PluginDiagnostics outer_diag;
+        PluginDiagnostics inner_diag;
+        const auto        result = plugin_guard_invoke(
+            "outer",
+            [&]
+            {
+                plugin_guard_invoke(
+                    "inner",
+                    [inner]
+                    {
+                        if (inner == Inner::Throws)
+                            throw std::runtime_error("err");
+                        if (inner == Inner::Crashes)
+                            std::raise(SIGSEGV);
+                    },
+                    &inner_diag);
+                std::raise(SIGSEGV);
+            },
+            &outer_diag);
+        EXPECT_EQ(result, PluginCallResult::Signal);
+        EXPECT_EQ(outer_diag.fault_count, 1u);
+        EXPECT_EQ(inner_diag.fault_count, inner == Inner::Returns ? 0u : 1u);
+    }
+}
+#endif
 
 TEST(PluginDiagnostics, QuarantinedPluginCallReturnsQuarantined)
 {

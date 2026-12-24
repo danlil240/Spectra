@@ -106,6 +106,28 @@ TEST(SceneViewportTest, GpuSceneRenderingFlagSelectsCanvasPaint)
 }
 
 #ifdef SPECTRA_SCENE_VIEWPORT_IMGUI_TESTS
+TEST(SceneViewportTest, TheBackgroundFollowsTheThemeUntilOneIsPicked)
+{
+    ImGui::CreateContext();
+    {
+        spectra::ui::ThemeManager themes;
+        spectra::ui::ThemeManager::set_current(&themes);
+        ros2::SceneViewport viewport;
+
+        themes.set_theme("light");
+        EXPECT_GT(viewport.shown_background_rgba()[0], 0.7f);
+        themes.set_theme("dark");
+        EXPECT_EQ(viewport.shown_background_rgba(), viewport.background_rgba());
+
+        const std::array<float, 4> picked{0.3f, 0.1f, 0.2f, 1.0f};
+        viewport.set_background_rgba(picked);
+        themes.set_theme("light");
+        EXPECT_EQ(viewport.shown_background_rgba(), picked);
+        spectra::ui::ThemeManager::set_current(nullptr);
+    }
+    ImGui::DestroyContext();
+}
+
 namespace
 {
 

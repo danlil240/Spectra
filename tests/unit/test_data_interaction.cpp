@@ -20,6 +20,7 @@
     #include <imgui.h>
 
     #include "doc/doc_state.hpp"
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data/axis_link.hpp"
@@ -1830,6 +1831,51 @@ TEST(DataInteractionHover, InactivePaneShowsItsOverlaysAndTakesThePointer)
 
     t.di.clear_figure_cache(&t.b);
     EXPECT_FALSE(t.di.nearest_point().found);
+}
+
+// A page of plots that scrolls: a data tip and the crosshair do not reach over the
+// panel below the pane.
+TEST(DataInteractionHover, TipsAndCrosshairStayInsideThePaneOfTheirFigure)
+{
+    TwoFigures t;
+    t.ax_a.set_viewport(Rect{0.0f, 0.0f, 440.0f, 600.0f});
+    t.ax_b.set_viewport(Rect{460.0f, 0.0f, 440.0f, 600.0f});
+    t.di.set_theme_manager(&t.theme);
+    t.di.set_crosshair(true);
+    t.cur.screen_x = 460.0 + 440.0 / 3.0;
+    t.cur.screen_y = 540.0;
+    t.di.update(t.cur, t.a, &t.b);
+    t.di.on_mouse_click(0, t.cur.screen_x, t.cur.screen_y);
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    t.di.set_tooltip(false);
+    t.di.set_compare_suppressed(true);
+
+    ui::set_figure_area(&t.a, Rect{0.0f, 40.0f, 440.0f, 360.0f});
+    ui::set_figure_area(&t.b, Rect{460.0f, 40.0f, 440.0f, 360.0f});
+    const auto lowest = [](const ImDrawList& dl)
+    {
+        float y = 0.0f;
+        for (const ImDrawCmd& cmd : dl.CmdBuffer)
+            if (cmd.ElemCount > 0)
+                y = std::max(y, cmd.ClipRect.w);
+        return y;
+    };
+    ImDrawList tips(ImGui::GetDrawListSharedData());
+    tips._ResetForNewFrame();
+    tips.PushClipRectFullScreen();
+    tips.PushTexture(ImGui::GetIO().Fonts->TexRef);
+    t.di.draw_pinned_overlays(t.b, &tips);
+    EXPECT_GT(tips.VtxBuffer.Size, 0);
+    EXPECT_LE(lowest(tips), 400.0f);
+
+    // With every overlay of the hovered figure, the crosshair too.
+    ImDrawList all(ImGui::GetDrawListSharedData());
+    all._ResetForNewFrame();
+    all.PushClipRectFullScreen();
+    all.PushTexture(ImGui::GetIO().Fonts->TexRef);
+    t.di.draw_overlays(900.0f, 600.0f, &t.a, &all);
+    EXPECT_GT(all.VtxBuffer.Size, 0);
+    EXPECT_LE(lowest(all), 400.0f);
 }
 
 // The crosshair in one pane shows its place on the linked axes of another.

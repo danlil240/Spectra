@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -23,10 +24,12 @@
 #include "adapters/px4/logs/px4_log_fields.hpp"
 #include "adapters/px4/logs/px4_plot_groups.hpp"
 #include "adapters/px4/logs/px4_timeline.hpp"
+#include "math/spectrum_view.hpp"
+
+#include <spectra/axes.hpp>
 
 namespace spectra
 {
-class Axes;
 class Figure;
 class ImageSeries;
 class LineSeries;
@@ -42,11 +45,13 @@ inline constexpr float kModeBandOpacity  = 0.14f;
 inline constexpr float kDropoutOpacity   = 0.30f;
 inline constexpr float kEventLineOpacity = 0.75f;
 
-// Samples of `log` into `line`, broken where the log has a gap.
+// Samples of `log` into `line`, broken where the log has a gap and, with `full_turn`
+// (one turn in the unit of the values), where an angle wraps.
 void set_field_samples(LineSeries&         line,
                        const Px4LogFields& log,
                        std::vector<double> times,
-                       std::vector<double> values);
+                       std::vector<double> values,
+                       double              full_turn = 0.0);
 
 // Marks `s` as a decoration: theme colour slot, label, no autoscale, no legend.
 void style_timeline_decor(Series& s, int color_slot, const std::string& label);
@@ -59,8 +64,12 @@ Series* add_mode_band(Axes&              ax,
                       const std::string& label,
                       float              opacity = kModeBandOpacity);
 
-// A dashed vertical line at t.
-Series* add_event_line(Axes& ax, double t, int color_slot, const std::string& label);
+// A vertical line at t.
+Series* add_event_line(Axes&              ax,
+                       double             t,
+                       int                color_slot,
+                       const std::string& label,
+                       const char*        style = "--");
 
 // Adds the bands (`modes`), then the dropout bands and event lines (`events`) of
 // `timeline` to `ax`, `offset` seconds earlier than logged (a time origin).
@@ -131,10 +140,10 @@ struct Px4PresetPlot
     std::vector<Field>       fields;
     std::vector<Spectrogram> spectrograms;
     std::vector<Derived>     derived;
-    std::vector<Axes*>       time_axes;    // the subplots on the log's time axis
-    size_t                   groups{0};    // subplots drawn
-    size_t                   missing{0};   // preset fields this log does not hold
-    std::vector<std::string> warnings;     // e.g. a field too short for a spectrum
+    std::vector<Axes*>       time_axes;   // the subplots on the log's time axis
+    size_t                   groups{0};   // subplots drawn
+    std::vector<std::string> missing;     // preset fields this log does not hold
+    std::vector<std::string> warnings;    // e.g. a field too short for a spectrum
 };
 
 // Where the fields of a layout come from.  Any may be missing.
@@ -153,7 +162,7 @@ struct Px4PlotSources
 inline constexpr const char* kComparisonPrefix = "B: ";
 
 // Draws `groups` (a preset, see px4_presets.hpp) into the empty `figure`: the
-// fields are resolved against `log` (missing ones are dropped and counted, an
+// fields are resolved against `log` (missing ones are dropped and named, an
 // unnamed instance reads the best one), then one subplot per group that kept a
 // field.  Time subplots show the fields (right_axis ones on the twin axis);
 // Spectrum, Spectrogram and Trajectory subplots show what is derived from them.
@@ -164,6 +173,42 @@ Px4PresetPlot plot_px4_preset(Figure&                   figure,
 Px4PresetPlot plot_px4_layout(Figure&                   figure,
                               std::vector<SubplotGroup> groups,
                               const Px4PlotSources&     sources);
+
+// The steps of plot_px4_layout(), for a caller that reads the samples on another thread
+// (see Px4LayoutLoader).
+
+// The groups to draw: their fields settled to what the sources hold, those of the comparison
+// log added.  `missing` gets the names of the others.
+std::vector<SubplotGroup> px4_plan_layout(std::vector<SubplotGroup> groups,
+                                          const Px4PlotSources&     sources,
+                                          std::vector<std::string>& missing);
+// The subplots of `groups` with their titles and axis labels, without samples.  Those over time
+// share their X axis.  One per group, in the same order.
+std::vector<Axes*> make_px4_subplots(Figure& figure, const std::vector<SubplotGroup>& groups);
+
+// What a group shows, read and computed.
+struct Px4GroupData
+{
+    struct Line
+    {
+        size_t              field{0};   // index into the group's fields
+        std::vector<double> x, y;
+    };
+    std::vector<Line>        lines;
+    SpectrogramImage         image;
+    size_t                   image_field{0};
+    bool                     any{false};   // some field has samples
+    std::vector<std::string> missing;      // fields that could not be read
+    std::vector<std::string> warnings;
+};
+// Touches nothing but the logs: may run on any thread.  `stop` (optional) is asked before each
+// field; true ends the reading.
+Px4GroupData read_px4_group(const SubplotGroup&          group,
+                            const Px4PlotSources&        sources,
+                            const std::function<bool()>& stop = {});
+// Adds the samples to the group's subplot `ax`, and to `out` what was drawn.
+void draw_px4_group(Axes& ax, const SubplotGroup& group, Px4GroupData&& data, Px4PresetPlot& out);
+
 // One group into `ax`, an empty subplot.  `out.groups` is 0 when it has no data.
 Px4PresetPlot plot_px4_group(Axes& ax, SubplotGroup group, const Px4PlotSources& sources);
 
@@ -174,9 +219,16 @@ SubplotGroup  px4_group_keys(const SubplotGroup& g);
 // North over East of the local position, with its setpoint when it is logged.
 SubplotGroup px4_trajectory_group(const Px4LogFields& log);
 
+// A subplot of `figure` without data: one that is there, or a new one below the others.  Null
+// when the figure takes no more.
+Axes* empty_subplot(Figure& figure);
+
 // ─── Navigation ──────────────────────────────────────────────────────────
 
-// Moves each axes' X range so that `t` is in its middle, keeping its width.
-void center_axes_on(std::span<Axes* const> axes, double t);
+// The X range of the same width that shows `t`: around it, but not past the ends of the
+// data.  Nothing when `view` shows it already.
+std::optional<AxisLimits> view_showing(AxisLimits view, AxisLimits data, double t);
+// Moves each axes to that range.
+void show_time_on(std::span<Axes* const> axes, AxisLimits data, double t);
 
 }   // namespace spectra::px4

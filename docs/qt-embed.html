@@ -100,36 +100,86 @@ cmake --build build --target qt_embed_demo -j$(nproc)
       <section class="section">
         <div class="container">
           <h2>Minimal Integration</h2>
+          <p>Give Spectra a <code>QWindow</code> with a Vulkan surface.  Sizes are framebuffer pixels:
+          the window size times its <code>devicePixelRatio()</code>.</p>
           <pre><code>#include &lt;QApplication&gt;
-#include &lt;QVulkanInstance&gt;
-#include &lt;spectra/adapters/qt/qt_runtime.hpp&gt;
-#include &lt;spectra/figure.hpp&gt;
+#include &lt;QWindow&gt;
+#include &lt;spectra/spectra.hpp&gt;
+
+#include "adapters/qt/qt_runtime.hpp"      // from the src/ folder of the Spectra sources
+#include "render/pixel_scale.hpp"          // spectra::framebuffer_extent()
+
+class PlotWindow : public QWindow
+{
+   public:
+    PlotWindow(spectra::adapters::qt::QtRuntime&amp; rt, spectra::Figure&amp; fig) : rt_(rt), fig_(fig)
+    {
+        setSurfaceType(QSurface::VulkanSurface);
+        setVulkanInstance(rt.vulkan_instance());
+    }
+    ~PlotWindow() override { rt_.detach_window(this); }
+
+   protected:
+    // The surface exists from the first expose on, not after show().
+    void exposeEvent(QExposeEvent*) override
+    {
+        if (isExposed() &amp;&amp; !rt_.has_window(this))
+        {
+            const double dpr = devicePixelRatio();
+            rt_.attach_window(this,
+                              spectra::framebuffer_extent(width(), dpr),
+                              spectra::framebuffer_extent(height(), dpr));
+        }
+        requestUpdate();
+    }
+    void resizeEvent(QResizeEvent*) override
+    {
+        rt_.mark_swapchain_dirty(this);
+        requestUpdate();
+    }
+    bool event(QEvent* e) override
+    {
+        if (e-&gt;type() == QEvent::UpdateRequest)
+            draw();
+        return QWindow::event(e);
+    }
+
+   private:
+    void draw()
+    {
+        if (isExposed() &amp;&amp; rt_.has_window(this))
+            rt_.render_window(this, fig_);
+    }
+
+    spectra::adapters::qt::QtRuntime&amp; rt_;
+    spectra::Figure&amp;                  fig_;
+};
 
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
 
-    spectra::adapters::qt::QtRuntime rt;
-    rt.init();                           // VkInstance + VkDevice + Renderer
+    spectra::adapters::qt::QtRuntime rt;   // must outlive its windows
+    if (!rt.init())
+        return 1;
+    // Frames are drawn when something changed, not on a timer.
+    rt.set_redraw_callback([](QWindow* w) { w-&gt;requestUpdate(); });
 
-    // Create a QWindow with surfaceType = Qt::VulkanSurface and
-    // assign rt.vulkan_instance() before show().
-    QWindow* win = make_vulkan_window(rt);
-    win-&gt;resize(1280, 800);
-    win-&gt;show();
+    spectra::Figure    fig;
+    std::vector&lt;float&gt; x{0, 1, 2, 3}, y{0, 1, 4, 9};
+    fig.subplot(1, 1, 1).line(x, y);
 
-    spectra::Figure fig;
-    rt.attach_window(win, win-&gt;width(), win-&gt;height());
-
-    // Drive frames from a timer or QWindow::requestUpdate()
-    QObject::connect(&amp;timer, &amp;QTimer::timeout, [&amp;]() {
-        rt.begin_frame();
-        rt.render_figure(fig);
-        rt.end_frame();
-    });
-
+    PlotWindow window(rt, fig);
+    window.resize(1280, 800);
+    window.show();
     return app.exec();
 }</code></pre>
+          <p>Link <code>Spectra::qt_adapter</code> and add the <code>src/</code> folder to the include
+          path, as <code>examples/CMakeLists.txt</code> does for the demo.  For pan, zoom, legends and
+          text fields pass the mouse, wheel and key events on: to an <code>InputHandler</code> and to
+          the <code>forward_*()</code> functions of the runtime.  The redraw callback comes after
+          forwarded input and while something animates; after changing data or axes yourself, call
+          <code>requestUpdate()</code>.</p>
           <p>The full working example is in
           <a href="https://github.com/danlil240/Spectra/blob/main/examples/qt_embed_demo.cpp"><code>examples/qt_embed_demo.cpp</code></a>.</p>
         </div>
@@ -143,9 +193,15 @@ int main(int argc, char** argv)
             <tbody>
               <tr><td><code>init()</code></td><td>Create <code>VkInstance</code>, <code>VkDevice</code>, and the shared <code>Renderer</code>.</td></tr>
               <tr><td><code>vulkan_instance()</code></td><td>Returns the <code>QVulkanInstance*</code> to assign to your <code>QWindow</code>.</td></tr>
-              <tr><td><code>attach_window(QWindow*, w, h)</code></td><td>Create surface + swapchain for a Qt window.</td></tr>
-              <tr><td><code>resize_window(QWindow*, w, h)</code></td><td>Recreate the swapchain on resize.</td></tr>
-              <tr><td><code>begin_frame() / render_figure(Figure&amp;) / end_frame()</code></td><td>Drive a frame from the Qt event loop.</td></tr>
+              <tr><td><code>attach_window(QWindow*, w, h)</code></td><td>Create surface + swapchain for an exposed Qt window (size in framebuffer pixels).</td></tr>
+              <tr><td><code>detach_window(QWindow*)</code></td><td>Release them; also done when the window is destroyed.</td></tr>
+              <tr><td><code>mark_swapchain_dirty(QWindow*)</code></td><td>Call it when the window was resized: the next frame takes the new size.</td></tr>
+              <tr><td><code>render_window(QWindow*, Figure&amp;)</code></td><td>Draw one frame.</td></tr>
+              <tr><td><code>set_redraw_callback(cb)</code>, <code>needs_frame(QWindow*)</code></td><td>Tells when a window needs a frame, so that an idle canvas costs nothing.</td></tr>
+              <tr><td><code>set_device_lost_callback(cb)</code>, <code>device_lost()</code></td><td>The GPU device is gone (driver reset or update): make a new runtime.</td></tr>
+              <tr><td><code>set_input_handler()</code>, <code>forward_mouse_move()</code>, <code>forward_mouse_button()</code>, <code>forward_wheel()</code>, <code>forward_key()</code>, <code>forward_char()</code></td><td>Pass input on.</td></tr>
+              <tr><td><code>map_to_layout(QWindow*, pos)</code></td><td>Position of a Qt mouse event in the layout of the figure, as the <code>InputHandler</code> takes it.</td></tr>
+              <tr><td><code>begin_frame() / render_figure(Figure&amp;) / end_frame()</code></td><td>The same frame in three steps.</td></tr>
               <tr><td><code>shutdown()</code></td><td>Tear down all Vulkan resources (idempotent).</td></tr>
             </tbody>
           </table>
@@ -157,8 +213,7 @@ int main(int argc, char** argv)
           <h2>Notes &amp; Limitations</h2>
           <ul>
             <li>Qt embedding runs in <strong>inproc</strong> mode only — there is no daemon.</li>
-            <li>The Qt window owns input; Spectra's input handler is wired through
-              <code>QtSurfaceHost</code>.</li>
+            <li>The Qt window owns input: the host passes it on (see above).</li>
             <li>Multiple Qt windows are supported by calling <code>attach_window()</code> for each.</li>
             <li>Wayland is supported via Qt's Vulkan integration; X11 is supported on Linux.</li>
           </ul>

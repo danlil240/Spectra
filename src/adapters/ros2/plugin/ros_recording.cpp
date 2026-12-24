@@ -1,6 +1,8 @@
 #include "ros_recording.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -15,6 +17,7 @@
 #include "ros2_bridge.hpp"
 #include "ros_core.hpp"
 #include "topic_discovery.hpp"
+#include "ui/toolbar_wrap.hpp"
 #include "ui/dialogs/file_dialog.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -40,6 +43,25 @@ std::string default_recording_path()
     std::strftime(name, sizeof(name), "rosbag2_%Y_%m_%d-%H_%M_%S", &tm);
     const char* home = std::getenv("HOME");
     return home && *home ? (std::filesystem::path(home) / name).string() : std::string(name);
+}
+
+std::string next_free_path(const std::string& path)
+{
+    const auto exists = [](const std::string& p)
+    {
+        std::error_code ec;
+        return std::filesystem::exists(expand_user_path(p), ec);
+    };
+    if (path.empty() || !exists(path))
+        return path;
+    std::string base = path;
+    while (base.size() > 1 && base.back() == '/')
+        base.pop_back();
+    for (int i = 2;; ++i)
+    {
+        if (const std::string next = base + "_" + std::to_string(i); !exists(next))
+            return next;
+    }
 }
 
 std::string default_storage()
@@ -231,6 +253,7 @@ void RosRecordPanel::draw_topics()
     {
         shown_topics_ = recording_.topics();
         std::erase_if(shown_topics_, [](const RecordedTopic& t) { return t.messages > 0; });
+        std::ranges::sort(shown_topics_, {}, &RecordedTopic::name);
         topics_time_ = now;
     }
     if (shown_topics_.empty())
@@ -248,6 +271,7 @@ void RosRecordPanel::draw_topics()
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
             {
                 const RecordedTopic& topic = shown_topics_[static_cast<size_t>(i)];
+                ImGui::BeginGroup();
                 ImGui::TextUnformatted(topic.name.c_str());
                 ImGui::SameLine();
                 const std::string why = !topic.skipped.empty() ? "not recorded: " + topic.skipped
@@ -255,6 +279,9 @@ void RosRecordPanel::draw_topics()
                                             ? std::string("no publisher")
                                             : std::string("nothing published yet");
                 ImGui::TextDisabled("%s", why.substr(0, why.find('\n')).c_str());
+                ImGui::EndGroup();
+                if (ImGui::IsItemHovered())   // a narrow panel cuts the line
+                    ImGui::SetTooltip("%s\n%s", topic.name.c_str(), why.c_str());
             }
         }
     }
@@ -278,7 +305,13 @@ void RosRecordPanel::draw_setup()
         options.storage  = mcap_ ? "mcap" : "sqlite3";
         options.split_mb = split_mb_;
         options.split_s  = split_s_;
-        actions_.start(options);
+        start_error_     = actions_.start(options);
+        if (start_error_.empty() && path_[0] != '\0')   // the next recording gets its own folder
+        {
+            const std::string next = next_free_path(path_);
+            if (next.size() < sizeof(path_))
+                std::snprintf(path_, sizeof(path_), "%s", next.c_str());
+        }
     }
     ImGui::EndDisabled();
     if (!recording_.path().empty())
@@ -287,18 +320,27 @@ void RosRecordPanel::draw_setup()
         if (ImGui::Button("Open last recording"))
             actions_.open(recording_.path());
     }
+    if (!start_error_.empty())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().error));
+        ImGui::TextWrapped("Not started: %s", start_error_.c_str());
+        ImGui::PopStyleColor();
+    }
 
     ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 4.0f);
-    ImGui::InputTextWithHint("Folder", "~/rosbag2_<date>-<time>", path_, sizeof(path_));
+    if (ImGui::InputTextWithHint("Folder", "~/rosbag2_<date>-<time>", path_, sizeof(path_)))
+        start_error_.clear();
     const float field_w = ImGui::GetFontSize() * 8.0f;
     ImGui::SetNextItemWidth(field_w);
     int format = mcap_ ? 0 : 1;
     if (ImGui::Combo("Format", &format, "MCAP\0SQLite (.db3)\0"))
         mcap_ = format == 0;
+    ImGui::TextUnformatted("New file after (0 = never)");
     ImGui::SetNextItemWidth(field_w);
-    ImGui::InputDouble("New file after (MB, 0 = never)", &split_mb_, 0.0, 0.0, "%g");
+    ImGui::InputDouble("MB", &split_mb_, 0.0, 0.0, "%g");
+    same_line_if_fits(field_w + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("s").x);
     ImGui::SetNextItemWidth(field_w);
-    ImGui::InputDouble("New file after (s, 0 = never)", &split_s_, 0.0, 0.0, "%g");
+    ImGui::InputDouble("s", &split_s_, 0.0, 0.0, "%g");
 
     ImGui::Checkbox("All topics", &all_topics_);
     if (ImGui::IsItemHovered())

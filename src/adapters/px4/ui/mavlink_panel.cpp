@@ -149,7 +149,8 @@ void MavlinkLive::draw()
     if (connections_.empty())
         colored_text(th.text_secondary,
                      "Connect to a vehicle or a simulator. Its messages appear here and under "
-                     "MAVLink in the Data sidebar: drag a field onto a plot, or double-click it.");
+                     "MAVLink in the Data sidebar: drag a field onto a plot, or double-click it "
+                     "(with Shift: into a new subplot).");
     else
     {
         if (ImGui::Button(paused_ ? "Resume###pause" : "Pause###pause"))
@@ -431,14 +432,17 @@ void MavlinkLive::draw_channel(Connection& c, const px4::TelemetryChannelInfo& c
             for (const auto& field : latest->fields)
             {
                 const std::string name(field.name);
-                const bool        clicked = ImGui::Selectable(
-                    px4::live_field_label(name, field.value, px4::mav_value_unit(*def, name))
-                        .c_str(),
-                    false,
-                    ImGuiSelectableFlags_AllowDoubleClick);
+                const bool        clicked =
+                    ImGui::Selectable(px4::live_field_label(name,
+                                                            field.value,
+                                                            px4::mav_value_unit(*def, name),
+                                                            px4::mav_value_is_whole(*def, name))
+                                          .c_str(),
+                                      false,
+                                      ImGuiSelectableFlags_AllowDoubleClick);
                 drag_source(c.id, channel.name, name);
                 if (clicked && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && plot_request_)
-                    plot_request_(c.id, channel.name, name);
+                    plot_request_(c.id, channel.name, name, ImGui::GetIO().KeyShift);
             }
         }
         ImGui::TreePop();

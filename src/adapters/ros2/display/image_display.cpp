@@ -82,6 +82,8 @@ void ImageDisplay::clear_playback()
     pose_.reset();
     raw_image_.reset();
     raw_compressed_.reset();
+    if (depth_scale_.automatic)
+        depth_scale_ = {};
     built_frame_.reset();
     entity_.reset();
 }
@@ -206,7 +208,40 @@ void ImageDisplay::draw_inspector_ui()
         ImGui::Text("Resolution: %ux%u", frame->width, frame->height);
         ImGui::Text("Mean intensity: %.1f", frame->mean_intensity);
         if (frame->range_min && frame->range_max)
+        {
             ImGui::Text("Value range: %.3f .. %.3f", *frame->range_min, *frame->range_max);
+            DepthScale scale;
+            {
+                std::lock_guard<std::mutex> lock(frame_mutex_);
+                scale = depth_scale_;
+            }
+            // Ticking the box off starts at the range that is on screen.
+            bool   changed = ImGui::Checkbox("Automatic depth range", &scale.automatic);
+            double range[] = {scale.min.value_or(*frame->range_min),
+                              scale.max.value_or(*frame->range_max)};
+            ImGui::BeginDisabled(scale.automatic);
+            if (ImGui::InputScalarN("Dark to white",
+                                    ImGuiDataType_Double,
+                                    range,
+                                    2,
+                                    nullptr,
+                                    nullptr,
+                                    "%.3f"))
+            {
+                changed   = true;
+                scale.min = range[0];
+                scale.max = range[1];
+            }
+            ImGui::EndDisabled();
+            if (changed)
+            {
+                {
+                    std::lock_guard<std::mutex> lock(frame_mutex_);
+                    depth_scale_ = scale;
+                }
+                decode_latest_message();
+            }
+        }
         if (!frame->warning.empty())
             ImGui::TextWrapped("Warning: %s", frame->warning.c_str());
     }
@@ -325,6 +360,14 @@ std::string ImageDisplay::serialize_config_blob() const
     out.set("panel_visible", panel_visible_);
     out.set("preview_max_dim", preview_max_dim_);
     out.set("use_message_stamp", use_message_stamp_);
+    {
+        std::lock_guard<std::mutex> lock(frame_mutex_);
+        if (!depth_scale_.automatic && depth_scale_.min && depth_scale_.max)
+        {
+            out.set("depth_min", static_cast<float>(*depth_scale_.min));
+            out.set("depth_max", static_cast<float>(*depth_scale_.max));
+        }
+    }
     if (window_place_)
     {
         out.set("window_x", (*window_place_)[0]);
@@ -351,7 +394,8 @@ void ImageDisplay::deserialize_config_blob(const std::string& blob)
     in.get("panel_visible", panel_visible_);
     in.get("preview_max_dim", preview_max_dim_, 16, 96);
 
-    constexpr int      kFar = 100'000;
+    constexpr int      kFar      = 100'000;
+    constexpr float    kFarDepth = 1e9f;
     std::array<int, 4> place{};
     if (in.get("window_x", place[0], 0, kFar) && in.get("window_y", place[1], 0, kFar)
         && in.get("window_width", place[2], 1, kFar) && in.get("window_height", place[3], 1, kFar))
@@ -371,6 +415,35 @@ void ImageDisplay::deserialize_config_blob(const std::string& blob)
     std::lock_guard<std::mutex> lock(frame_mutex_);
     encoding_override_ = static_cast<EncodingOverride>(encoding_override);
     in.get("use_message_stamp", use_message_stamp_);
+    float depth_min = 0.0f;
+    float depth_max = 0.0f;
+    if (in.get("depth_min", depth_min, -kFarDepth, kFarDepth)
+        && in.get("depth_max", depth_max, -kFarDepth, kFarDepth))
+        depth_scale_ = {false, depth_min, depth_max};
+}
+
+void ImageDisplay::ingest_message(const std::string&                             topic,
+                                  const sensor_msgs::msg::Image::ConstSharedPtr& message)
+{
+    {
+        std::lock_guard<std::mutex> lock(frame_mutex_);
+        raw_image_ = message;
+        raw_compressed_.reset();
+        raw_topic_ = topic;
+    }
+    decode_latest_message();
+}
+
+void ImageDisplay::ingest_message(const std::string&                                       topic,
+                                  const sensor_msgs::msg::CompressedImage::ConstSharedPtr& message)
+{
+    {
+        std::lock_guard<std::mutex> lock(frame_mutex_);
+        raw_compressed_ = message;
+        raw_image_.reset();
+        raw_topic_ = topic;
+    }
+    decode_latest_message();
 }
 
 void ImageDisplay::ingest_image_frame(ImageFrame frame)
@@ -405,15 +478,7 @@ void ImageDisplay::ensure_subscription()
             topic_,
             2,
             [this, topic = topic_](const sensor_msgs::msg::Image::ConstSharedPtr& msg)
-            {
-                {
-                    std::lock_guard<std::mutex> lock(frame_mutex_);
-                    raw_image_ = msg;
-                    raw_compressed_.reset();
-                    raw_topic_ = topic;
-                }
-                decode_latest_message();
-            });
+            { ingest_message(topic, msg); });
     }
     else
     {
@@ -421,15 +486,7 @@ void ImageDisplay::ensure_subscription()
             topic_,
             2,
             [this, topic = topic_](const sensor_msgs::msg::CompressedImage::ConstSharedPtr& msg)
-            {
-                {
-                    std::lock_guard<std::mutex> lock(frame_mutex_);
-                    raw_compressed_ = msg;
-                    raw_image_.reset();
-                    raw_topic_ = topic;
-                }
-                decode_latest_message();
-            });
+            { ingest_message(topic, msg); });
     }
 }
 
@@ -439,11 +496,13 @@ void ImageDisplay::decode_latest_message()
     sensor_msgs::msg::CompressedImage::ConstSharedPtr compressed;
     std::string                                       topic;
     std::string                                       encoding;
+    DepthScale                                        scale;
     {
         std::lock_guard<std::mutex> lock(frame_mutex_);
         image      = raw_image_;
         compressed = raw_compressed_;
         topic      = raw_topic_;
+        scale      = depth_scale_;
         if (encoding_override_ != EncodingOverride::Auto)
             encoding = encoding_override_name(encoding_override_);
     }
@@ -451,9 +510,14 @@ void ImageDisplay::decode_latest_message()
     // A compressed file names its own encoding, so the override does not apply.
     std::optional<ImageFrame> frame;
     if (image)
-        frame = adapt_image_message(*image, topic, encoding);
+        frame = adapt_image_message(*image, topic, encoding, &scale);
     else if (compressed)
-        frame = adapt_compressed_image_message(*compressed, topic);
+        frame = adapt_compressed_image_message(*compressed, topic, &scale);
+    {
+        std::lock_guard<std::mutex> lock(frame_mutex_);
+        if (depth_scale_.automatic && scale.automatic)
+            depth_scale_ = scale;
+    }
     if (frame)
         ingest_image_frame(std::move(*frame));
 }

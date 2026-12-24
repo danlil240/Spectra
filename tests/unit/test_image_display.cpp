@@ -528,6 +528,51 @@ TEST(ImageDecoder, DepthIsScaledToItsValidRange)
     EXPECT_EQ(pixel(empty, 0)[0], 0);
 }
 
+// Something far away comes into view: what stands still keeps its grey.
+TEST(ImageDecoder, AMovingObjectDoesNotMakeTheDepthImageFlicker)
+{
+    const auto show = [](std::vector<float> values, DepthScale& scale)
+    {
+        const std::vector<uint8_t> data = float_bytes(values, false);
+        ImageView                  view;
+        view.data     = data.data();
+        view.size     = data.size();
+        view.width    = static_cast<uint32_t>(values.size());
+        view.height   = 1;
+        view.step     = data.size();
+        view.encoding = "32FC1";
+        ImageFrame frame;
+        decode_raw_image(view, frame, &scale);
+        return pixel(frame, 1)[0];
+    };
+    DepthScale scale;
+    const int  before = show({1.0f, 2.0f, 3.0f}, scale);
+    const int  after  = show({1.0f, 2.0f, 9.0f}, scale);
+    EXPECT_NEAR(after, before, 20) << "with its own range it would be 75 darker";
+    int grey = after;
+    for (int i = 0; i < 200; ++i)
+        grey = show({1.0f, 2.0f, 9.0f}, scale);
+    EXPECT_LT(grey, before - 50) << "the range follows in the end";
+
+    // Another scene does not start in black or white.
+    show({100.0f, 150.0f, 200.0f}, scale);
+    EXPECT_DOUBLE_EQ(scale.min.value(), 100.0);
+    EXPECT_DOUBLE_EQ(scale.max.value(), 200.0);
+
+    DepthScale fixed{false, 0.0, 4.0};
+    EXPECT_EQ(show({1.0f, 2.0f, 3.0f}, fixed), show({1.0f, 2.0f, 9.0f}, fixed));
+}
+
+TEST(ImageDisplay, AFixedDepthRangeIsSaved)
+{
+    ImageDisplay display;
+    display.deserialize_config_blob("topic=/depth;depth_min=0.5;depth_max=4");
+    const std::string blob = display.serialize_config_blob();
+    EXPECT_NE(blob.find("depth_min=0.5"), std::string::npos);
+    EXPECT_NE(blob.find("depth_max=4"), std::string::npos);
+    EXPECT_EQ(ImageDisplay{}.serialize_config_blob().find("depth_"), std::string::npos);
+}
+
 TEST(ImageDecoder, Yuv422InBothOrders)
 {
     // Pure red is Y 82, U 90, V 240 in BT.601 limited range.

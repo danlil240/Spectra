@@ -1,6 +1,7 @@
 #include "adapters/px4/logs/px4_log_fields.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <charconv>
 
 #include "adapters/px4/logs/px4_derived.hpp"
@@ -92,6 +93,14 @@ std::vector<Px4TopicInstance> Px4LogFields::topic_instances(const std::string& t
         }
         result.push_back(in);
     }
+    // With several EKF2 instances the instance number of an estimator topic is that of its EKF.
+    logs::LogSeries used;
+    if (result.size() > 1 && topic.starts_with("estimator_"))
+        if (const auto idx = index_->find_field("estimator_selector_status", "primary_instance");
+            idx && index_->read(*idx, used))
+            for (Px4TopicInstance& in : result)
+                in.selected = static_cast<size_t>(
+                    std::count(used.values.begin(), used.values.end(), in.multi_id));
     std::sort(result.begin(),
               result.end(),
               [](const Px4TopicInstance& a, const Px4TopicInstance& b)
@@ -125,6 +134,25 @@ std::vector<std::string> Px4LogFields::topic_fields(const std::string& topic,
             if (std::find(result.begin(), result.end(), name) == result.end())
                 result.push_back(std::move(name));
     return result;
+}
+
+std::optional<double> px4_no_value(std::string_view topic, std::string_view path)
+{
+    if (topic == "battery_status")
+    {
+        for (const std::string_view f : {"current_a",
+                                         "current_filtered_a",
+                                         "current_average_a",
+                                         "discharged_mah",
+                                         "remaining",
+                                         "scale"})
+            if (path == f)
+                return -1.0;
+    }
+    // While disarmed or not driven at all: far above any real output.
+    if (topic.starts_with("actuator_outputs") && path.starts_with("output["))
+        return 65535.0;
+    return std::nullopt;
 }
 
 bool Px4LogFields::read(const std::string&   topic,
@@ -169,6 +197,8 @@ bool Px4LogFields::read(const std::string&   topic,
         return false;
     times = std::move(series.time);
     values.assign(series.values.begin(), series.values.end());
+    if (const auto none = px4_no_value(topic, field_path(field, array_idx)))
+        std::replace(values.begin(), values.end(), *none, std::numeric_limits<double>::quiet_NaN());
     return true;
 }
 

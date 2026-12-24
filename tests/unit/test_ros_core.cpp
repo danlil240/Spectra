@@ -121,6 +121,32 @@ TEST(RosCore, ShutdownTwiceIsSafe)
     EXPECT_EQ(core.bridge(), nullptr);
 }
 
+// A node keeps its last log messages for those who come later: what it said at its start
+// is what one looks for.
+TEST(RosCore, LogMessagesFromBeforeTheStartAreShown)
+{
+    if (!rclcpp::ok())
+        rclcpp::init(0, nullptr);
+    auto talker = rclcpp::Node::make_shared("ros_core_early_talker");
+    RCLCPP_WARN(talker->get_logger(), "said before anyone listened");
+
+    RosCore core(core_cfg("ros_core_late_log"));
+    ASSERT_TRUE(core.init(0, nullptr));
+    ASSERT_TRUE(core.start());
+    const auto seen = [&](const std::string& text)
+    {
+        for (const LogEntry& e : core.log_viewer()->snapshot())
+        {
+            if (e.message == text)
+                return true;
+        }
+        return false;
+    };
+    EXPECT_TRUE(wait_for([&] { return seen("said before anyone listened"); }));
+    RCLCPP_WARN(talker->get_logger(), "said later");
+    EXPECT_TRUE(wait_for([&] { return seen("said later"); }));
+}
+
 // ---------------------------------------------------------------------------
 // Topic events: discovery has one callback slot; every window listens.
 // ---------------------------------------------------------------------------
@@ -298,10 +324,34 @@ TEST(RosCore, FixedFrameFollowsTheFirstTfRoot)
     core.refresh_scene(1.0f / 60.0f, RosSceneFrame{});
     EXPECT_EQ(core.fixed_frame(), "map");
 
+    EXPECT_EQ(core.chosen_fixed_frame(), "");   // the choice of the program
+
+    // A new root above it, and a small tree of its own beside it.
+    ts.parent_frame = "earth";
+    ts.child_frame  = "map";
+    core.tf().buffer().inject_transform(ts);
+    ts.parent_frame = "a_camera";
+    ts.child_frame  = "a_lens";
+    core.tf().buffer().inject_transform(ts);
+    core.refresh_scene(1.0f / 60.0f, RosSceneFrame{});
+    EXPECT_EQ(core.fixed_frame(), "earth");
+
     core.set_fixed_frame("odom");
     core.refresh_scene(1.0f / 60.0f, RosSceneFrame{});
     EXPECT_EQ(core.fixed_frame(), "odom");
+    EXPECT_EQ(core.chosen_fixed_frame(), "odom");
     EXPECT_EQ(core.display_context(nullptr).fixed_frame, "odom");
+
+    // Another tree: the chosen frame stays, "automatic" takes the new root.
+    core.tf().buffer().clear();
+    ts.parent_frame = "world";
+    ts.child_frame  = "base";
+    core.tf().buffer().inject_transform(ts);
+    core.refresh_scene(1.0f / 60.0f, RosSceneFrame{});
+    EXPECT_EQ(core.fixed_frame(), "odom");
+    core.set_fixed_frame("");
+    core.refresh_scene(1.0f / 60.0f, RosSceneFrame{});
+    EXPECT_EQ(core.fixed_frame(), "world");
 }
 
 // ---------------------------------------------------------------------------
@@ -348,6 +398,7 @@ struct RecordingActions final : RosPanelActions
     {
         log.push_back("favorite " + topic);
     }
+    void request_fixed_frame(const std::string& frame) override { log.push_back("frame " + frame); }
 };
 
 // A core that runs, as a process has one.

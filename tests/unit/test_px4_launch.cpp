@@ -132,6 +132,25 @@ TEST(Px4LaunchTest, AcceptsPositionalUlogInAnyCase)
     EXPECT_TRUE(err.empty());
 }
 
+TEST(Px4LaunchTest, WhatItCannotUseIsAnError)
+{
+    const auto problem = [](std::vector<std::string> args)
+    {
+        std::string err;
+        parse_px4_args(args, err);
+        return err;
+    };
+    EXPECT_NE(problem({"--port", "abc"}).find("--port"), std::string::npos);
+    EXPECT_NE(problem({"--port", "70000"}).find("65535"), std::string::npos);
+    EXPECT_NE(problem({"--port", "0"}).find("65535"), std::string::npos);
+    EXPECT_NE(problem({"--window-s", "ten"}).find("--window-s"), std::string::npos);
+    EXPECT_NE(problem({"--window-s", "0"}).find("--window-s"), std::string::npos);
+    EXPECT_NE(problem({"notes.txt"}).find("notes.txt"), std::string::npos);
+    EXPECT_NE(problem({"a.ulg", "b.ulg"}).find("--compare"), std::string::npos);
+    EXPECT_NE(problem({"--ulog", "a.ulg", "b.ulg"}).find("--compare"), std::string::npos);
+    EXPECT_EQ(problem({"a.ulg", "--compare", "b.ulg", "--port", "14550"}), "");
+}
+
 // QA S7-27: the docs said the --window-s default was 30 while --help and the code use 60.
 TEST(Px4LaunchTest, DocsGiveTheWindowDefaultTheCodeUses)
 {

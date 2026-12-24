@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <string>
 
 #include "ui/animation/timeline_editor.hpp"
 
@@ -11,6 +12,26 @@
 using namespace spectra;
 
 // ─── Construction ────────────────────────────────────────────────────────────
+
+// A long recording: ticks apart from one another, on whole minutes and hours.
+TEST(TimelineEditorRuler, LongRangesKeepTheirTicksApart)
+{
+    for (float span : {60.0f, 600.0f, 3000.0f, 7200.0f, 40000.0f})
+    {
+        const float px_per_s = 1200.0f / span;
+        EXPECT_GE(TimelineEditor::tick_spacing(px_per_s) * px_per_s, 18.0f) << span;
+        EXPECT_LE(TimelineEditor::tick_spacing(px_per_s) * px_per_s, 400.0f) << span;
+    }
+    EXPECT_FLOAT_EQ(TimelineEditor::tick_spacing(120.0f), 1.0f);
+}
+
+TEST(TimelineEditorRuler, TimesCanBeNamedOtherwise)
+{
+    TimelineEditor te;
+    EXPECT_EQ(te.time_text(1.5f), "1.50s");
+    te.set_time_text([](float t) { return "T+" + std::to_string(static_cast<int>(t)); });
+    EXPECT_EQ(te.time_text(3.0f), "T+3");
+}
 
 TEST(TimelineEditorConstruction, DefaultState)
 {

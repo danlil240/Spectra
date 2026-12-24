@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <thread>
 #include <vector>
@@ -141,19 +142,20 @@ TEST(FormatHelpers, FormatStampNonZeroNsec)
     EXPECT_EQ(s, "1.500000007");
 }
 
-TEST(FormatHelpers, FormatWallTimeZero)
+// Local time, and the time a message was logged rather than received.
+TEST(FormatHelpers, TimesAreLocal)
 {
-    EXPECT_EQ(RosLogViewer::format_wall_time(0.0), "00:00:00.000");
-}
-
-TEST(FormatHelpers, FormatWallTimeOneHour)
-{
-    EXPECT_EQ(RosLogViewer::format_wall_time(3600.0), "01:00:00.000");
-}
-
-TEST(FormatHelpers, FormatWallTimeMilliseconds)
-{
-    EXPECT_EQ(RosLogViewer::format_wall_time(1.5), "00:00:01.500");
+    setenv("TZ", "XST-2", 1);   // two hours ahead of UTC
+    tzset();
+    EXPECT_EQ(RosLogViewer::format_wall_time(3600.0), "03:00:00.000");
+    EXPECT_EQ(RosLogViewer::format_wall_time(1.5), "02:00:01.500");
+    LogEntry e;
+    e.wall_time_s = 3600.0;
+    EXPECT_EQ(RosLogViewer::entry_time_text(e), "03:00:00.000");
+    e.stamp_ns = 1'007'000'000;
+    EXPECT_EQ(RosLogViewer::entry_time_text(e), "02:00:01.007");
+    unsetenv("TZ");
+    tzset();
 }
 
 // ---------------------------------------------------------------------------
@@ -558,7 +560,7 @@ TEST(LogViewerPanel, ConstructionDefaults)
     EXPECT_FALSE(panel.is_paused());
     EXPECT_TRUE(panel.auto_scroll());
     EXPECT_EQ(panel.selected_row(), -1);
-    EXPECT_EQ(panel.visible_count(), 0u);
+    EXPECT_TRUE(panel.shown_entries().empty());
 }
 
 // The viewer keeps the newest messages: rows move up as others arrive.
@@ -594,10 +596,10 @@ TEST(LogViewerPanel, BuildCopyTextEmpty)
 
 TEST(LogViewerPanel, BuildCopyTextHasHeader)
 {
-    auto                  v = make_viewer();
-    LogViewerPanel        panel(*v);
-    std::vector<LogEntry> entries{make(0, LogSeverity::Fatal, "/n", "boom")};
-    const std::string     text = panel.build_copy_text(entries);
+    auto                 v = make_viewer();
+    LogViewerPanel       panel(*v);
+    std::deque<LogEntry> entries{make(0, LogSeverity::Fatal, "/n", "boom")};
+    const std::string    text = panel.build_copy_text(entries);
     EXPECT_FALSE(text.empty());
     EXPECT_TRUE(text.find("FATAL") != std::string::npos);
     EXPECT_NE(text.find("Severity"), std::string::npos);
@@ -606,11 +608,11 @@ TEST(LogViewerPanel, BuildCopyTextHasHeader)
 
 TEST(LogViewerPanel, BuildCopyTextContainsEntries)
 {
-    auto                  v = make_viewer(10);
-    LogViewerPanel        panel(*v);
-    std::vector<LogEntry> entries{make(0, LogSeverity::Warn, "/cam", "frame lost"),
-                                  make(1, LogSeverity::Error, "/lidar", "timeout")};
-    const std::string     text = panel.build_copy_text(entries);
+    auto                 v = make_viewer(10);
+    LogViewerPanel       panel(*v);
+    std::deque<LogEntry> entries{make(0, LogSeverity::Warn, "/cam", "frame lost"),
+                                 make(1, LogSeverity::Error, "/lidar", "timeout")};
+    const std::string    text = panel.build_copy_text(entries);
     EXPECT_TRUE(text.find("WARN") != std::string::npos);
     EXPECT_TRUE(text.find("ERROR") != std::string::npos);
     EXPECT_TRUE(text.find("frame lost") != std::string::npos);
@@ -673,27 +675,67 @@ TEST(LogViewerPanel, SetDisplayHz)
     EXPECT_DOUBLE_EQ(panel.display_hz(), 60.0);
 }
 
-TEST(LogViewerPanel, MaxDisplayRowsDefault)
+// Entries are added to the rows as they come; they leave with the buffer of the viewer.
+TEST(LogViewerPanel, RowsFollowTheBuffer)
 {
-    auto           v = make_viewer();
+    auto v = make_viewer();
+    v->set_capacity(5);
     LogViewerPanel panel(*v);
-    EXPECT_EQ(panel.max_display_rows(), 2000u);
+    LogFilter      filter;
+    filter.message_regex_str = "keep";
+    panel.set_filter(filter);
+    const auto inject = [&](const std::string& message)
+    {
+        LogEntry e;
+        e.message = message;
+        v->inject(e);
+    };
+    const auto rows = [&]
+    {
+        std::string out;
+        for (const LogEntry& e : panel.shown_entries())
+            out += e.message + ";";
+        return out;
+    };
+    inject("keep 0");
+    inject("drop 1");
+    EXPECT_EQ(rows(), "keep 0;");
+    inject("keep 2");
+    EXPECT_EQ(rows(), "keep 0;keep 2;");
+    panel.select_row(1);
+    inject("drop 3");
+    inject("drop 4");
+    inject("keep 5");   // pushes "keep 0" out
+    EXPECT_EQ(rows(), "keep 2;keep 5;");
+    ASSERT_NE(panel.selected_entry(), nullptr);
+    EXPECT_EQ(panel.selected_entry()->message, "keep 2");
+    for (int i = 6; i < 20; ++i)   // more than the buffer holds between two looks
+        inject("keep " + std::to_string(i));
+    EXPECT_EQ(rows(), "keep 15;keep 16;keep 17;keep 18;keep 19;");
+    panel.clear_view();
+    inject("keep 20");
+    EXPECT_EQ(rows(), "keep 20;");
+    v->clear();
+    EXPECT_EQ(rows(), "");
 }
 
-TEST(LogViewerPanel, SetMaxDisplayRows)
+TEST(LogViewer, EntriesAfterIsWhatWasNotSeen)
 {
-    auto           v = make_viewer();
-    LogViewerPanel panel(*v);
-    panel.set_max_display_rows(500);
-    EXPECT_EQ(panel.max_display_rows(), 500u);
-}
-
-TEST(LogViewerPanel, SetMaxDisplayRowsZeroClampedToOne)
-{
-    auto           v = make_viewer();
-    LogViewerPanel panel(*v);
-    panel.set_max_display_rows(0);
-    EXPECT_EQ(panel.max_display_rows(), 1u);
+    auto v = make_viewer();
+    v->set_capacity(3);
+    for (int i = 0; i < 5; ++i)
+    {
+        LogEntry e;
+        e.message = std::to_string(i);
+        v->inject(e);
+    }
+    ros2::LogRange range = v->entries_after(4);
+    ASSERT_EQ(range.entries.size(), 1u);
+    EXPECT_EQ(range.entries[0].message, "4");
+    EXPECT_EQ(range.end, 5u);
+    EXPECT_EQ(range.oldest, 2u);
+    EXPECT_EQ(v->entries_after(0).entries.size(), 3u);
+    EXPECT_TRUE(v->entries_after(9).entries.empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -743,10 +785,10 @@ TEST(EdgeCases, LargeMessageDoesNotCrash)
 
 TEST(EdgeCases, BuildCopyTextSingleEntry)
 {
-    auto                  v = make_viewer();
-    LogViewerPanel        panel(*v);
-    std::vector<LogEntry> entries{make(0, LogSeverity::Fatal, "/n", "boom")};
-    const std::string     text = panel.build_copy_text(entries);
+    auto                 v = make_viewer();
+    LogViewerPanel       panel(*v);
+    std::deque<LogEntry> entries{make(0, LogSeverity::Fatal, "/n", "boom")};
+    const std::string    text = panel.build_copy_text(entries);
     EXPECT_NE(text.find("boom"), std::string::npos);
     EXPECT_NE(text.find("FATAL"), std::string::npos);
 }

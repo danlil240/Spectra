@@ -174,6 +174,15 @@ std::string px4_nav_state_name(int nav_state)
             return "Orbit";
         case 22:
             return "VTOL Takeoff";
+        case 23:
+        case 24:
+        case 25:
+        case 26:
+        case 27:
+        case 28:
+        case 29:
+        case 30:   // modes of an external component, numbered from 1
+            return "External " + std::to_string(nav_state - 22);
         default:
             return "mode " + std::to_string(nav_state);
     }
@@ -558,7 +567,7 @@ Px4Timeline build_px4_timeline(const ULogReader& reader)
 namespace
 {
 
-constexpr uint64_t kUsPerDay = 86400ull * 1000000ull;
+constexpr int64_t kUsPerDay = 86400ll * 1000000ll;
 
 const ULogField* find_scalar_field(const ULogMessageFormat& fmt, const char* name)
 {
@@ -568,11 +577,18 @@ const ULogField* find_scalar_field(const ULogMessageFormat& fmt, const char* nam
     return nullptr;
 }
 
-// Offset (boot seconds minus UTC seconds of day) from the first sample of
-// `topic` that carries a UTC time.
-std::optional<double> utc_offset_from(const ULogReader& reader, const char* topic)
+struct UtcSample
 {
-    const ULogTimeSeries* ts = reader.data_for(topic);
+    int64_t boot_us;
+    int64_t utc_us;
+};
+
+// The first sample of `topic` that carries a UTC time.
+std::optional<UtcSample> utc_sample_of(const ULogReader& reader,
+                                       const char*       topic,
+                                       uint8_t           instance)
+{
+    const ULogTimeSeries* ts = reader.data_for(topic, instance);
     if (!ts || !ts->format)
         return std::nullopt;
     const ULogField* utc = find_scalar_field(*ts->format, "time_utc_usec");
@@ -588,11 +604,32 @@ std::optional<double> utc_offset_from(const ULogReader& reader, const char* topi
             continue;
         if (fix && fix->base_type == ULogFieldType::UInt8 && row.field_at<uint8_t>(fix->offset) < 2)
             continue;
-        const int64_t boot_us = static_cast<int64_t>(row.timestamp_us);
-        const int64_t tod_us  = static_cast<int64_t>(utc_us % kUsPerDay);
-        return static_cast<double>(boot_us - tod_us) * 1e-6;
+        return UtcSample{static_cast<int64_t>(row.timestamp_us), static_cast<int64_t>(utc_us)};
     }
     return std::nullopt;
+}
+
+// The same from the first instance that has one: the fix can come from the second receiver.
+std::optional<UtcSample> utc_sample_of(const ULogReader& reader, const char* topic)
+{
+    std::vector<uint8_t> instances;
+    for (const auto& [key, series] : reader.all_data())
+        if (series.message_name == topic)
+            instances.push_back(series.multi_id);
+    std::sort(instances.begin(), instances.end());
+    for (const uint8_t instance : instances)
+        if (const auto sample = utc_sample_of(reader, topic, instance))
+            return sample;
+    return std::nullopt;
+}
+
+std::optional<UtcSample> utc_sample(const ULogReader& reader)
+{
+    if (!reader.is_open())
+        return std::nullopt;
+    if (const auto sample = utc_sample_of(reader, "vehicle_gps_position"))
+        return sample;
+    return utc_sample_of(reader, "sensor_gps");
 }
 
 }   // namespace
@@ -615,13 +652,20 @@ std::optional<double> origin_offset_s(const ULogReader&  reader,
                     return ev.t;
             return std::nullopt;
         case TimeOrigin::Utc:
-            if (!reader.is_open())
-                return std::nullopt;
-            if (auto off = utc_offset_from(reader, "vehicle_gps_position"))
-                return off;
-            return utc_offset_from(reader, "sensor_gps");
+            // Boot seconds minus UTC seconds of day.
+            if (const auto s = utc_sample(reader))
+                return static_cast<double>(s->boot_us - s->utc_us % kUsPerDay) * 1e-6;
+            return std::nullopt;
     }
     return std::nullopt;
+}
+
+std::optional<int64_t> utc_at_us(const ULogReader& reader, double boot_s)
+{
+    const auto s = utc_sample(reader);
+    if (!s)
+        return std::nullopt;
+    return s->utc_us + (static_cast<int64_t>(std::llround(boot_s * 1e6)) - s->boot_us);
 }
 
 const char* time_origin_name(TimeOrigin origin)
@@ -645,15 +689,15 @@ const char* time_origin_axis_label(TimeOrigin origin)
     switch (origin)
     {
         case TimeOrigin::Boot:
-            return "Time since boot [s]";
+            return "Time since boot (s)";
         case TimeOrigin::LogStart:
-            return "Time since log start [s]";
+            return "Time since log start (s)";
         case TimeOrigin::Arming:
-            return "Time since arming [s]";
+            return "Time since arming (s)";
         case TimeOrigin::Utc:
-            return "UTC time of day [s]";
+            return "UTC time of day";
     }
-    return "Time since boot [s]";
+    return "Time since boot (s)";
 }
 
 const char* time_origin_key(TimeOrigin origin)

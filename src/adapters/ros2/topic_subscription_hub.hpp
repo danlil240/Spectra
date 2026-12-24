@@ -199,11 +199,14 @@ class TopicSubscription : public std::enable_shared_from_this<TopicSubscription>
     rclcpp::GenericSubscription::SharedPtr make_subscription(const TopicQos& want);
     std::vector<TopicQos>                  offered_qos() const;
 
-    void        on_message(sub_compat::SerializedMessageCallbackArg message);
+    // `middleware_ns`: when the middleware took the message in, 0 when it does not say.
+    void        on_message(sub_compat::SerializedMessageCallbackArg message, int64_t middleware_ns);
+    int64_t     arrival_ns(int64_t middleware_ns) const;   // on the node clock
     const void* decode(const rclcpp::SerializedMessage& message);
     void        dispatch(const ConsumerList&              consumers,
                          const rclcpp::SerializedMessage& message,
                          const void*                      data,
+                         int64_t                          receive_ns,
                          bool                             replayed);
     static bool wants_decode(const ConsumerList& consumers);
 

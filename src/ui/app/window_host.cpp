@@ -104,6 +104,7 @@ class WindowHostImpl final : public WindowHost
         ui_.title_document = name.empty() ? nullptr : std::move(document);
         ui_.title_app_name = name.empty() ? "Spectra" : std::move(name);
     }
+    TimelineEditor*      timeline() override { return &ui_.timeline_editor; }
     std::vector<Figure*> shown_figures() override
     {
         return WindowRuntime::shown_figures(ui_, ui_.fig_mgr->active_figure());

@@ -1123,4 +1123,27 @@ TEST_F(FigureManagerTest, CloseOthersCanBeReopenedNewestFirst)
     EXPECT_EQ(mgr.count(), 3u);
 }
 
+// Closed figures keep their samples: only as many as the memory limit allows.
+TEST_F(FigureManagerTest, ClosedFiguresWithManySamplesAreNotAllKept)
+{
+    FigureManager            mgr(registry_);
+    const std::vector<float> many(100000, 1.0f);   // x and y: 800 kB a figure
+    mgr.set_reopen_memory_limit(2'000'000);
+    for (const char* name : {"A", "B", "C", "D"})
+    {
+        const FigureId id = mgr.create_figure();
+        mgr.get_figure(id)->axes_mut()[0]->line(many, many);
+        mgr.set_title(id, name);
+        ASSERT_TRUE(mgr.close_figure(id));
+    }
+    EXPECT_EQ(mgr.reopenable_count(), 2u);
+    mgr.set_reopen_memory_limit(1);
+    const FigureId id = mgr.create_figure();
+    mgr.get_figure(id)->axes_mut()[0]->line(many, many);
+    mgr.set_title(id, "E");
+    ASSERT_TRUE(mgr.close_figure(id));
+    EXPECT_EQ(mgr.reopenable_count(), 1u);
+    EXPECT_EQ(mgr.get_title(mgr.reopen_closed()), "E");
+}
+
 }   // namespace spectra

@@ -880,17 +880,21 @@ double Px4Bridge::map_time(const TelemetryMessage& msg, double now_rel)
 void Px4Bridge::track_sequence(uint8_t sysid, uint8_t compid, uint8_t seq)
 {
     frames_received_.fetch_add(1, std::memory_order_relaxed);
-    SourceSeq& s = sources_[static_cast<uint16_t>((sysid << 8) | compid)];
+    SourceSeq&   s   = sources_[static_cast<uint16_t>((sysid << 8) | compid)];
+    const double now = now_s();
     if (s.seen)
     {
         const uint8_t gap = static_cast<uint8_t>(seq - static_cast<uint8_t>(s.last + 1));
         // A gap of 128 or more is a duplicate, a reordered frame or a restarted
-        // sender, not that many lost packets.
-        if (gap != 0 && gap < 128)
+        // sender, not that many lost packets.  A counter near 0 after a silence is a
+        // vehicle that has rebooted.
+        const bool rebooted = now - s.last_s > 1.0 && seq < 64;
+        if (gap != 0 && gap < 128 && !rebooted)
             packets_lost_.fetch_add(gap, std::memory_order_relaxed);
     }
-    s.seen = true;
-    s.last = seq;
+    s.seen   = true;
+    s.last   = seq;
+    s.last_s = now;
 }
 
 // ---------------------------------------------------------------------------

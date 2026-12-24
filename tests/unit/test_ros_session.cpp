@@ -605,6 +605,7 @@ TEST(RoundTrip, TopicMonitorColumnVisibility)
     s.topic_monitor.show_pubs = true;
     s.topic_monitor.show_subs = false;
     s.topic_monitor.show_bw   = true;
+    s.topic_monitor.show_age  = false;
 
     const auto  json = RosSessionManager::serialize(s);
     RosSession  out;
@@ -616,6 +617,7 @@ TEST(RoundTrip, TopicMonitorColumnVisibility)
     EXPECT_TRUE(out.topic_monitor.show_pubs);
     EXPECT_FALSE(out.topic_monitor.show_subs);
     EXPECT_TRUE(out.topic_monitor.show_bw);
+    EXPECT_FALSE(out.topic_monitor.show_age);
 }
 
 TEST(RoundTrip, FullSession)

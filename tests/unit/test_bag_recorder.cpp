@@ -19,6 +19,7 @@
     #include <chrono>
     #include <cstdio>
     #include <filesystem>
+    #include <mutex>
     #include <string>
     #include <thread>
     #include <vector>
@@ -1065,6 +1066,37 @@ TEST_F(BagRecorderTest, StatusDoesNotWaitForTheDisk)
     EXPECT_GT(rec.elapsed_seconds(), 0.0);
     EXPECT_EQ(rec.recorded_topics().size(), 1u);
     EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(200));
+}
+
+// A bag with a hole that nobody sees is worse than one that ends with a message.
+TEST_F(BagRecorderTest, AFailedWriteEndsTheRecording)
+{
+    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_fail", 10);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    std::mutex  mutex;
+    std::string reported;
+    BagRecorder rec(node_);
+    rec.set_error_callback(
+        [&](const std::string& error)
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            reported = error;
+        });
+    ASSERT_TRUE(rec.start(make_tmp_dir("fail") + "/bag", {"/rec_fail"})) << rec.last_error();
+    const uint8_t bytes[8] = {0};
+    ASSERT_TRUE(rec.enqueue_message("/rec_fail", 1, bytes, sizeof(bytes)));
+    // The writer refuses a topic it was not told of.
+    ASSERT_TRUE(rec.enqueue_message("/not_in_the_bag", 2, bytes, sizeof(bytes)));
+    for (int i = 0; i < 500 && rec.is_recording(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+
+    EXPECT_FALSE(rec.is_recording());
+    EXPECT_FALSE(rec.enqueue_message("/rec_fail", 3, bytes, sizeof(bytes)));
+    EXPECT_EQ(rec.recorded_message_count(), 1u);
+    rec.stop();
+    std::lock_guard<std::mutex> lock(mutex);
+    EXPECT_NE(reported.find("Recording ended"), std::string::npos) << reported;
 }
 
 TEST_F(BagRecorderTest, TopicStatusNamesWhatIsMissing)

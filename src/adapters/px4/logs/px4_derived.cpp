@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numbers>
 #include <unordered_map>
 
 namespace spectra::px4
@@ -153,7 +154,7 @@ size_t signal_size(SignalView s)
 std::vector<double> resample_hold(SignalView src, std::span<const double> dst_t)
 {
     std::vector<double> out(dst_t.size(), kNaN);
-    const size_t       n = signal_size(src);
+    const size_t        n = signal_size(src);
     if (n == 0)
         return out;
     const auto first = src.t.begin();
@@ -173,7 +174,7 @@ std::vector<double> resample_hold(SignalView src, std::span<const double> dst_t)
 std::vector<double> resample_linear(SignalView src, std::span<const double> dst_t)
 {
     std::vector<double> out(dst_t.size(), kNaN);
-    const size_t       n = signal_size(src);
+    const size_t        n = signal_size(src);
     if (n == 0)
         return out;
     const auto first = src.t.begin();
@@ -237,6 +238,68 @@ void drop_non_finite(std::vector<double>& t, std::vector<double>& v)
     v.resize(kept);
 }
 
+void non_finite_to_breaks(std::vector<double>& t, std::vector<double>& v)
+{
+    const size_t n    = std::min(t.size(), v.size());
+    size_t       kept = 0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (!std::isfinite(t[i]))
+            continue;
+        const bool value = std::isfinite(v[i]);
+        if (!value && (kept == 0 || std::isnan(v[kept - 1])))
+            continue;   // nothing before it, or the line is broken already
+        t[kept] = t[i];
+        v[kept] = value ? v[i] : kNaN;
+        ++kept;
+    }
+    if (kept > 0 && std::isnan(v[kept - 1]))
+        --kept;
+    t.resize(kept);
+    v.resize(kept);
+}
+
+void break_at_angle_wraps(std::vector<double>& t, std::vector<double>& v, double full_turn)
+{
+    if (!(full_turn > 0.0) || t.size() != v.size())
+        return;
+    const auto wraps = [&](size_t i) { return std::abs(v[i] - v[i - 1]) > 0.5 * full_turn; };
+    size_t     count = 0;
+    for (size_t i = 1; i < v.size(); ++i)
+        count += wraps(i) ? 1 : 0;
+    if (count == 0)
+        return;
+    std::vector<double> bt;
+    std::vector<double> bv;
+    bt.reserve(t.size() + count);
+    bv.reserve(v.size() + count);
+    for (size_t i = 0; i < v.size(); ++i)
+    {
+        if (i > 0 && wraps(i))
+        {
+            bt.push_back(0.5 * (t[i - 1] + t[i]));
+            bv.push_back(kNaN);
+        }
+        bt.push_back(t[i]);
+        bv.push_back(v[i]);
+    }
+    t = std::move(bt);
+    v = std::move(bv);
+}
+
+double angle_full_turn(std::string_view topic, std::string_view path)
+{
+    if (const DerivedSignalDef* def = find_derived_signal(topic, path))
+    {
+        const bool angle = def->kind == DerivedKind::Euler || def->kind == DerivedKind::EulerError;
+        return angle && def->axis != 1 ? 360.0 : 0.0;   // pitch stays within 90 degrees
+    }
+    const size_t           dot  = path.rfind('.');
+    const std::string_view last = dot == std::string_view::npos ? path : path.substr(dot + 1);
+    // PX4 logs angles in radians.
+    return last == "heading" || last == "yaw" ? 2.0 * std::numbers::pi : 0.0;
+}
+
 void vector_norm(std::span<const SignalView> operands,
                  std::vector<double>&        out_t,
                  std::vector<double>&        out_v)
@@ -256,8 +319,37 @@ void vector_norm(std::span<const SignalView> operands,
             sum += c[i] * c[i];
         out_v[i] = std::sqrt(sum);   // NaN when an operand is missing
     }
-    drop_non_finite(out_t, out_v);
+    non_finite_to_breaks(out_t, out_v);
 }
+
+namespace
+{
+
+// How long a setpoint counts without a new one.  A topic logged at a steady rate that
+// falls silent is no longer in use (PX4 left the mode that publishes it); one logged on
+// change holds until the next sample.
+double max_hold_s(std::span<const double> t)
+{
+    constexpr double    kForever  = std::numeric_limits<double>::infinity();
+    constexpr size_t    kMinSteps = 8;   // fewer say nothing about the rate
+    std::vector<double> steps;
+    steps.reserve(t.size());
+    for (size_t i = 1; i < t.size(); ++i)
+        if (t[i] > t[i - 1])
+            steps.push_back(t[i] - t[i - 1]);
+    if (steps.size() < kMinSteps)
+        return kForever;
+    const auto mid = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
+    std::nth_element(steps.begin(), mid, steps.end());
+    const double usual = *mid;
+    const auto   uneven =
+        std::count_if(steps.begin(), steps.end(), [&](double s) { return s > 2.0 * usual; });
+    if (static_cast<size_t>(uneven) * 10 > steps.size())
+        return kForever;
+    return std::max(0.5, 5.0 * usual);
+}
+
+}   // namespace
 
 void tracking_error(SignalView           estimate,
                     SignalView           setpoint,
@@ -272,16 +364,20 @@ void tracking_error(SignalView           estimate,
         return;
     const std::span<const double> est_t(estimate.t.data(), n);
     const std::vector<double>     held = resample_hold(setpoint, est_t);
+    // The time of each held setpoint.
+    const std::span<const double> set_t(setpoint.t.data(), signal_size(setpoint));
+    const std::vector<double>     held_t = resample_hold({set_t, set_t}, est_t);
+    const double                  limit  = max_hold_s(set_t);
     out_t.assign(est_t.begin(), est_t.end());
     out_v.resize(n);
     for (size_t i = 0; i < n; ++i)
     {
-        double e = held[i] - estimate.v[i];
+        double e = est_t[i] - held_t[i] > limit ? kNaN : held[i] - estimate.v[i];
         if (wrap_angle)
             e = wrap_deg(e);
         out_v[i] = e;
     }
-    drop_non_finite(out_t, out_v);
+    non_finite_to_breaks(out_t, out_v);
 }
 
 void euler_from_quaternion_series(std::span<const SignalView> wxyz,
@@ -420,22 +516,22 @@ bool compute_derived_signal(const DerivedSignalDef& def,
         const auto* est  = euler_angles(def.topic, multi_id, def.path_a, read, from);
         if (!est)
             return false;
-        std::vector<double> et = est->t;
-        std::vector<double> ev = est->rpy[def.axis];
-        drop_non_finite(et, ev);
         if (def.kind == DerivedKind::Euler)
         {
-            t = std::move(et);
-            v = std::move(ev);
+            t = est->t;
+            v = est->rpy[def.axis];
+            non_finite_to_breaks(t, v);
             return !t.empty();
         }
         const auto* sp = euler_angles(def.topic_b, 0, def.path_b, read, from);
         if (!sp)
             return false;
-        std::vector<double> st = sp->t;
-        std::vector<double> sv = sp->rpy[def.axis];
-        drop_non_finite(st, sv);
-        tracking_error({et, ev}, {st, sv}, /*wrap_angle=*/true, t, v);
+        // A setpoint without a value (NaN: not in use) ends the one before it.
+        tracking_error({est->t, est->rpy[def.axis]},
+                       {sp->t, sp->rpy[def.axis]},
+                       /*wrap_angle=*/true,
+                       t,
+                       v);
         return !t.empty();
     }
 
@@ -778,11 +874,10 @@ bool evaluate_formula(const ParsedFormula&                              formula,
         }
         // The time of the sample is what deriv / integ / lowpass use.
         const double r = engine.evaluate_values(row, since_start);
-        if (!std::isfinite(r) || !std::isfinite(times[0][i]))
-            continue;
         t.push_back(times[0][i]);
         v.push_back(r);
     }
+    non_finite_to_breaks(t, v);
     if (t.empty())
     {
         error = "The formula has no valid samples (do its fields overlap in time?)";

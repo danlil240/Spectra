@@ -1054,19 +1054,20 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
         axes_items.emplace_back("", nullptr);
     }
 
-    std::vector<Axes*> axes2d;
-    size_t             n3d = 0;
+    std::vector<Axes*>   axes2d;
+    std::vector<Axes3D*> axes3d;
     if (current_figure_)
     {
         for (auto& ax : current_figure_->axes_mut())
             if (ax)
                 axes2d.push_back(ax.get());
         for (auto& ab : current_figure_->all_axes_mut())
-            if (dynamic_cast<Axes3D*>(ab.get()))
-                ++n3d;
+            if (auto* a3 = dynamic_cast<Axes3D*>(ab.get()))
+                axes3d.push_back(a3);
     }
-    const bool can_link    = axis_link_mgr_ && (axes2d.size() >= 2 || n3d >= 2);
-    const bool can_link_3d = axis_link_mgr_ && n3d >= 2;
+    const size_t n3d         = axes3d.size();
+    const bool   can_link    = axis_link_mgr_ && (axes2d.size() >= 2 || n3d >= 2);
+    const bool   can_link_3d = axis_link_mgr_ && n3d >= 2;
 
     auto link_item = [&](const char* label, const char* id, LinkAxis axis, bool enabled)
     {
@@ -1081,7 +1082,7 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
         if (shortcut_manager_ && command_registry_)
             item.shortcut = menu_shortcut_text(shortcut_manager_, command_registry_, id);
         const bool linked =
-            axis_link_mgr_ && axes2d.size() >= 2 && axes_all_linked(*axis_link_mgr_, axes2d, axis);
+            axis_link_mgr_ && subplots_all_linked(*axis_link_mgr_, axes2d, axes3d, axis);
         item.checked = [linked]() { return linked; };
         if (!enabled)
             item.tooltip = [axis]() -> std::string
@@ -1094,7 +1095,7 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
     link_item("Link X Axes", "axes.link_x", LinkAxis::X, can_link);
     link_item("Link Y Axes", "axes.link_y", LinkAxis::Y, can_link);
     link_item("Link Z Axes", "axes.link_z", LinkAxis::Z, can_link_3d);
-    link_item("Link All Axes", "axes.link_all", LinkAxis::Both, can_link);
+    link_item("Link All Axes", "axes.link_all", LinkAxis::All, can_link);
     axes_items.emplace_back("", nullptr);
     {
         MenuItem item("Link X Across All Figures",
@@ -1437,6 +1438,16 @@ void ImGuiIntegration::draw_plugins_panel()
         return;
     }
 
+    // The panel is narrow when it is docked: buttons go on in the next row.
+    const auto same_line_if_fits = [](const char* label)
+    {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float       width = ImGui::CalcTextSize(label).x + 2.0f * style.FramePadding.x;
+        const float       right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right)
+            ImGui::SameLine();
+    };
+
     if (!plugin_manager_)
     {
         ImGui::TextUnformatted("Plugin manager is not available in this runtime.");
@@ -1444,7 +1455,7 @@ void ImGuiIntegration::draw_plugins_panel()
         return;
     }
 
-    ImGui::TextUnformatted("Manage runtime plugins and extension points.");
+    ImGui::TextWrapped("Manage runtime plugins and extension points.");
     ImGui::Separator();
 
     if (ImGui::Button("Load Plugin...") && native_dialogs_enabled())
@@ -1470,7 +1481,7 @@ void ImGuiIntegration::draw_plugins_panel()
                             });
     }
 
-    ImGui::SameLine();
+    same_line_if_fits("Scan Plugin Dirs");
     if (ImGui::Button("Scan Plugin Dirs"))
     {
         int         loaded = 0;
@@ -1504,7 +1515,7 @@ void ImGuiIntegration::draw_plugins_panel()
                                + ", failed/skipped " + std::to_string(failed) + reasons;
     }
 
-    ImGui::SameLine();
+    same_line_if_fits("Rescan Default");
     if (ImGui::Button("Rescan Default"))
     {
         int         loaded = 0;
@@ -1532,10 +1543,12 @@ void ImGuiIntegration::draw_plugins_panel()
 
     ImGui::Spacing();
     ImGui::TextUnformatted("Custom scan directories:");
-    ImGui::PushItemWidth(-200.0f);
+    // A side panel is narrow: the folder keeps a readable width, its buttons go
+    // under it.
+    const float room = ImGui::GetContentRegionAvail().x;
+    ImGui::SetNextItemWidth(room > 420.0f ? room - 200.0f : room);
     ImGui::InputText("##plugin_scan_dir", plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_));
-    ImGui::PopItemWidth();
-    ImGui::SameLine();
+    same_line_if_fits("Browse...");
     const bool add_dir = std::exchange(plugin_scan_dir_chosen_, false);
     if (ImGui::Button("Browse...") && native_dialogs_enabled())
         ask_open_folder_async("Plugin folder to scan",
@@ -1548,7 +1561,7 @@ void ImGuiIntegration::draw_plugins_panel()
                                                 path.c_str());
                                   plugin_scan_dir_chosen_ = true;
                               });
-    ImGui::SameLine();
+    same_line_if_fits("Add Dir");
     if (ImGui::Button("Add Dir") || add_dir)
     {
         std::string dir = plugin_scan_dir_buf_;
@@ -1567,8 +1580,8 @@ void ImGuiIntegration::draw_plugins_panel()
     for (size_t i = 0; i < plugin_scan_dirs_.size(); ++i)
     {
         ImGui::PushID(static_cast<int>(i));
-        ImGui::TextUnformatted(plugin_scan_dirs_[i].c_str());
-        ImGui::SameLine();
+        ImGui::TextWrapped("%s", plugin_scan_dirs_[i].c_str());
+        same_line_if_fits("Remove");
         if (ImGui::SmallButton("Remove"))
         {
             plugin_scan_dirs_.erase(plugin_scan_dirs_.begin() + static_cast<long>(i));

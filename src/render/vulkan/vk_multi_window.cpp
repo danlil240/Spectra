@@ -143,6 +143,8 @@ void VulkanBackend::destroy_window_context(WindowContext& wctx)
         auto* prev_ctx = ImGui::GetCurrentContext();
         auto* this_ctx = static_cast<ImGuiContext*>(wctx.imgui_context);
         ImGui::SetCurrentContext(this_ctx);
+        if (wctx.before_imgui_shutdown)
+            wctx.before_imgui_shutdown();
         ImGui_ImplVulkan_Shutdown();
     #ifdef SPECTRA_USE_GLFW
         ImGui_ImplGlfw_Shutdown();

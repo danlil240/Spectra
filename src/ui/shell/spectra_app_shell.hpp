@@ -12,6 +12,7 @@
 
     #include "ui/shell/app_shell.hpp"
     #include "ui/shell/dock_slot.hpp"
+    #include "ui/shell/panel_docking.hpp"
     #include "ui/theme/icons.hpp"
 
 namespace spectra
@@ -44,21 +45,19 @@ class SpectraAppShell : public AppShell
     void draw_status_bar();
     void draw_menus_inline();
     void draw_registered_panels();
-    // Panels added by plugins and adapters (ids not starting "core."), for the
-    // start page, where ImGuiIntegration draws the core panels itself.
-    void        draw_extension_panels();
+    // The panels that may_dock(), for the start page: the others belong to a figure.
+    void        draw_movable_panels();
     static bool is_core_panel_id(std::string_view id);
     static bool may_dock(const Panel& panel);
+    bool        panels_settling() const { return docking_.settling(); }
+    // Once a frame, before the dock space.
+    void follow_shown_panels();
 
-    // ── Dock space for plugin panels ───────────────────────────────────
-    // True while a visible panel docks: a non-core one with slot
-    // Left/Right/Bottom, or any after Panel::dock_at().
-    // Only then does the window get a dock space; otherwise its layout is
-    // exactly the classic one.
+    // ── Dock space for panels ──────────────────────────────────────────
+    // True while a panel that may_dock() is visible, docked or not: one that
+    // floats needs a place to return to.  Only then does the window get a dock
+    // space; otherwise its layout is exactly the classic one.
     bool wants_dock_space() const;
-    // Docks the core panel @p id if Panel::dock_at() asked for it.  For the
-    // start page, which draws those panels itself; call right before drawing.
-    void prepare_core_dock(std::string_view id);
     // Turns docking on and submits the dock space over @p workspace.  The
     // canvas keeps the central node; returns its rect (nullopt without
     // docking support).  Call before any panel is drawn in the frame.
@@ -132,9 +131,10 @@ class SpectraAppShell : public AppShell
     void sync_panel_state_to_imgui();
     void sync_status_bar_segments();
     void sync_file_menu();
-    // Points the next ImGui window at the dock node of the panel's slot,
-    // splitting that node off the central one the first time.
-    void prepare_dock(const Panel& panel);
+    // Gives a panel that ImGui does not know yet its place at the side of its slot.
+    // False while it has none: draw it from the next frame on.
+    bool prepare_dock(const Panel& panel);
+    void draw_panel(Panel& panel);
 
     spectra::ImGuiIntegration*      imgui_          = nullptr;
     spectra::Figure*                current_figure_ = nullptr;
@@ -142,11 +142,12 @@ class SpectraAppShell : public AppShell
     SpectraCanvasHost*              spectra_canvas_  = nullptr;
     bool                            menus_populated_ = false;
     // PanelRegistry::revision() the View > Panels menu was last built from.
-    uint64_t                    bound_panels_revision_ = 0;
-    uint64_t                    recent_menu_revision_  = 0;
-    unsigned int                main_dockspace_id_     = 0;
-    std::array<unsigned int, 3> slot_nodes_{};   // Left, Right, Bottom
-    CanvasRoom                  canvas_room_;
+    uint64_t     bound_panels_revision_ = 0;
+    uint64_t     recent_menu_revision_  = 0;
+    unsigned int main_dockspace_id_     = 0;
+    Rect         dock_workspace_{};
+    PanelDocking docking_;
+    CanvasRoom   canvas_room_;
     // Panels with a dock_share() that were put in their place.
     std::unordered_set<std::string> placed_panels_;
 };

@@ -263,6 +263,7 @@ set(SPECTRA_UNIT_TESTS
     test_shell_panel
     test_shell_panel_registry
     test_shell_dock_slot
+    test_panel_docking
     test_file_open_handlers
     test_native_plugin_manifest
     test_app_native_plugin_host
@@ -752,7 +753,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # UI shell follow-ups draw tooltip / status bar into a bare ImGui context.
-        if(_test MATCHES "^test_(ui_shell_fixes|ui_shell_welcome_gpu|context_menu_input_gpu|imgui_descriptor_pool_gpu|shell_dock_slot|offscreen_export_gpu|frame_loop)$" AND DEFINED imgui_SOURCE_DIR)
+        if(_test MATCHES "^test_(ui_shell_fixes|ui_shell_welcome_gpu|context_menu_input_gpu|imgui_descriptor_pool_gpu|shell_dock_slot|panel_docking|offscreen_export_gpu|frame_loop)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # These drive GLFW windows directly; glfw is PRIVATE to the spectra

@@ -1,0 +1,16 @@
+#pragma once
+
+// OS side of panel windows.  `window` and `main` are what Dear ImGui's
+// backend keeps in ImGuiViewport::PlatformHandle: GLFWwindow* or SDL_WindowID.
+namespace spectra::ui::native
+{
+void screen_position(void* window, int& x, int& y);
+// Before the first show: belongs to `main` (stays above it, is minimised with
+// it), with the shadow and the corners of a window of the OS.
+void prepare_panel_window(void* window, void* main);
+// Keeps a shown window off the screen until its first frame is there.
+void hide_until_drawn(void* window);
+void reveal(void* window, float alpha);
+// The next frame places the monitors around the main window again.
+void main_window_moved();
+}   // namespace spectra::ui::native

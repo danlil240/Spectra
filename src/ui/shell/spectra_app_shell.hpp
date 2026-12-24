@@ -168,8 +168,8 @@ class SpectraNavRail : public NavRail
     // "Markers" popover: lists the current figure's data tips (go to / remove)
     // with "Clear all"; removals are undoable.
     void draw_markers_popover();
-    // Chevron bands at the rail's top / bottom edge while items are scrolled
-    // out of view there (the rail scrolls with the wheel on short windows).
+    // Chevron bands at the top / bottom edge of the scrolled part of the rail
+    // while items are out of view there (it scrolls with the wheel on short windows).
     void draw_overflow_cues(const spectra::Rect& bounds, float scale);
 
     spectra::ImGuiIntegration* imgui_ = nullptr;
@@ -178,6 +178,7 @@ class SpectraNavRail : public NavRail
     bool         markers_popover_fresh_ = false;   // opened this frame
     float        markers_btn_x_ = 0.0f, markers_btn_y_ = 0.0f;
     float        markers_btn_x1_ = 0.0f, markers_btn_y1_ = 0.0f;
+    float        markers_popover_y_ = 0.0f;
 };
 
 /// Canvas host wrapping core draw_canvas (glass frame, welcome screen, scrollbar).

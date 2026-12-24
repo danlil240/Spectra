@@ -12,7 +12,6 @@
     #include <cmath>
     #include <filesystem>
     #include <format>
-    #include <system_error>
     #include <utility>
 
     #include "ui/dialogs/file_dialog.hpp"
@@ -21,6 +20,7 @@
     #include "ui/shell/floating_panel.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
+    #include "ui/workspace/figure_copy.hpp"
 
 namespace spectra
 {
@@ -65,7 +65,7 @@ ExportOptionsDialog::~ExportOptionsDialog()
 
 ExportOptionsDialog::Unfinished ExportOptionsDialog::take_unfinished()
 {
-    Unfinished rest{std::move(exports_), std::move(preview_job_)};
+    Unfinished rest{std::move(exports_), std::move(preview_figure_), std::move(preview_job_)};
     exports_ = std::make_unique<OffscreenPngQueue>();
     running_ = 0;
     return rest;
@@ -184,12 +184,7 @@ void ExportOptionsDialog::start_job(const Figure&      figure,
     image.request.png_width         = job.size.pixel_width;
     image.request.png_height        = job.size.pixel_height;
     ++running_;
-    if (!snapshot_offscreen_job(figure, job))
-    {
-        image.error = "could not copy the figure";
-        finish_job(image);
-        return;
-    }
+    image.figure = std::make_shared<const FigureCopy>(figure);
     // No wake function: wants_frames() keeps frames coming until it is ready.
     exports_->push(std::move(image),
                    [job](OffscreenPngQueue::Image& img) { render_offscreen_image(job, img); },
@@ -267,23 +262,13 @@ void ExportOptionsDialog::request_preview(Figure& figure)
         preview_dirty_ = false;
         return;
     }
+    preview_figure_        = std::make_shared<const FigureCopy>(figure);
     OffscreenExportJob job = make_job(figure);
-    job.figure_file        = offscreen_temp_path("spectra");
-    if (!snapshot_figure(figure, job.figure_file))
-    {
-        preview_dirty_ = false;
-        return;
-    }
-    preview_dirty_ = false;
-    preview_job_   = std::async(
+    job.figure             = preview_figure_.get();
+    preview_dirty_         = false;
+    preview_job_           = std::async(
         std::launch::async,
-        [job]()
-        {
-            PreviewImage    img = render_offscreen_preview(job, PREVIEW_RENDER_W, PREVIEW_RENDER_H);
-            std::error_code ec;
-            std::filesystem::remove(job.figure_file, ec);
-            return img;
-        });
+        [job]() { return render_offscreen_preview(job, PREVIEW_RENDER_W, PREVIEW_RENDER_H); });
 }
 
 void ExportOptionsDialog::poll_preview()
@@ -292,6 +277,7 @@ void ExportOptionsDialog::poll_preview()
         || preview_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
     PreviewImage img = preview_job_.get();
+    preview_figure_.reset();
     if (!open_ || img.rgba.empty() || !create_texture_)
         return;
     TextureHandle tex;

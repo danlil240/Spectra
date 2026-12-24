@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -22,6 +23,7 @@
 #include "stb_image.h"
 #include "ui/app/offscreen_export.hpp"
 #include "ui/settings/export_settings.hpp"
+#include "ui/workspace/figure_copy.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -50,8 +52,8 @@ class OffscreenExportGpu : public ::testing::Test
         ax.line(x, y).label("data");
         ax.title("Offscreen");
 
-        job_.figure_file = (dir_ / "copy.spectra").string();
-        ASSERT_TRUE(snapshot_figure(fig_, job_.figure_file));
+        copy_.emplace(fig_);
+        job_.figure             = &*copy_;
         job_.app_theme          = "dark";
         job_.size.layout_width  = 400;
         job_.size.layout_height = 300;
@@ -72,9 +74,10 @@ class OffscreenExportGpu : public ::testing::Test
         return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
     }
 
-    fs::path           dir_;
-    Figure             fig_;
-    OffscreenExportJob job_;
+    fs::path                  dir_;
+    Figure                    fig_;
+    std::optional<FigureCopy> copy_;
+    OffscreenExportJob        job_;
 };
 
 TEST_F(OffscreenExportGpu, PngHasTheScaledSizeAndATransparentBackground)

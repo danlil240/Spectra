@@ -750,6 +750,21 @@ bool FigureSerializer::load(const std::string& path, Figure& figure, OverlaySnap
     return load(f, figure, overlay);
 }
 
+bool FigureSerializer::load(const FigureCopy& copy, Figure& figure)
+{
+    const auto document = doc::decode<doc::fb::FigureDocT>(copy.document);
+    return document
+           && doc::apply_document(*document,
+                                  figure,
+                                  [&copy](size_t index, Series& series)
+                                  {
+                                      return index < copy.samples.size()
+                                             && copy.samples[index].write(
+                                                 [&series](std::span<const uint8_t> bytes)
+                                                 { return doc::apply_samples(bytes, series); });
+                                  });
+}
+
 bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* overlay)
 {
     BinaryReader r(f);

@@ -27,6 +27,7 @@
 #endif
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/app/offscreen_export.hpp"
+    #include "ui/workspace/figure_copy.hpp"
 #endif
 
 namespace spectra
@@ -265,13 +266,12 @@ bool figure_has_plugin_series(const Figure& fig)
 namespace
 {
 
-// A copy of @p fig in a file, and how to render it.  False when the figure
-// could not be copied.
-bool make_offscreen_job(const Figure&              fig,
-                        const FigureExportRequest& req,
-                        ui::ThemeManager*          theme_mgr,
-                        OffscreenExportJob&        job)
+// How to render @p req of @p fig.
+OffscreenExportJob make_offscreen_job(const Figure&              fig,
+                                      const FigureExportRequest& req,
+                                      ui::ThemeManager*          theme_mgr)
 {
+    OffscreenExportJob job;
     job.format             = ui::settings::ExportFormat::Png;
     job.size.layout_width  = std::max(1u, fig.width());
     job.size.layout_height = std::max(1u, fig.height());
@@ -285,7 +285,7 @@ bool make_offscreen_job(const Figure&              fig,
     }
     job.export_theme = req.png_theme;
     job.transparent  = req.png_transparent;
-    return snapshot_offscreen_job(fig, job);
+    return job;
 }
 
 // The PNG and clipboard part of a figure's request, taken out of it.
@@ -350,11 +350,8 @@ bool service_offscreen_png_request(Figure& fig, ui::ThemeManager* theme_mgr)
 #ifdef SPECTRA_USE_IMGUI
     OffscreenPngQueue::Image image;
     image.request = take_png_request(fig);
-    OffscreenExportJob job;
-    if (make_offscreen_job(fig, image.request, theme_mgr, job))
-        render_offscreen_image(std::move(job), image);
-    else
-        image.error = "could not copy the figure";
+    image.figure  = std::make_shared<const FigureCopy>(fig);
+    render_offscreen_image(make_offscreen_job(fig, image.request, theme_mgr), image);
     if (deliver_offscreen_image(image))
         return true;
     capture_window_instead(fig, std::move(image.request), image.error);
@@ -379,13 +376,9 @@ void WindowPngExport::render_offscreen(Figure&               fig,
     image.figure_id = figure_id;
     image.request   = take_png_request(fig);
     // Taken now: the image shows the figure as it was when it was asked for.
-    OffscreenExportJob job;
-    if (!make_offscreen_job(fig, image.request, theme_mgr, job))
-    {
-        capture_window_instead(fig, std::move(image.request), "could not copy the figure");
-        return;
-    }
-    job.device_of = vk;
+    image.figure           = std::make_shared<const FigureCopy>(fig);
+    OffscreenExportJob job = make_offscreen_job(fig, image.request, theme_mgr);
+    job.device_of          = vk;
     offscreen_.push(
         std::move(image),
         [job](OffscreenPngQueue::Image& img) { render_offscreen_image(job, img); },

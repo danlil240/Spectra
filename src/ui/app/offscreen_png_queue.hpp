@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -18,18 +19,24 @@
 namespace spectra
 {
 
+struct FigureCopy;
+
 class OffscreenPngQueue
 {
    public:
     struct Image
     {
-        uint64_t             figure_id = 0;
-        FigureExportRequest  request;   // what was asked for
-        bool                 ok = false;
-        std::string          error;
-        std::vector<uint8_t> clipboard_png;   // for a clipboard request
+        uint64_t            figure_id = 0;
+        FigureExportRequest request;   // what was asked for
+        // What to render.  The queue's thread only reads it: it comes back with
+        // take_finished(), to be let go on the figure's thread.
+        std::shared_ptr<const FigureCopy> figure;
+        bool                              ok = false;
+        std::string                       error;
+        std::vector<uint8_t>              clipboard_png;   // for a clipboard request
     };
-    // Fills in ok, error and clipboard_png.  Runs on the queue's thread.
+    // Fills in ok, error and clipboard_png.  Runs on the queue's thread, and must
+    // not hold on to the image's figure.
     using Render = std::function<void(Image&)>;
 
     OffscreenPngQueue() = default;
@@ -40,11 +47,12 @@ class OffscreenPngQueue
 
     // Images are rendered one after the other, in the order of the calls.
     // Waits while MAX_WAITING are not started yet, so a program that saves an
-    // image per frame cannot fill the disk with copies of its figure.
+    // image per frame cannot fill the memory with copies of its figure.
     // @p wake runs on the queue's thread when the image is ready to be taken.
     void push(Image image, Render render, std::function<void()> wake);
 
-    // Finished images, oldest first.
+    // Finished images, oldest first.  Call it, and destroy the queue, on the
+    // thread of the figures.
     std::vector<Image> take_finished();
 
     // Whether an image is waiting or being rendered.

@@ -49,7 +49,7 @@ Programs that use the C++ library must be compiled again.
   well.
 - Plot text is sharper and a little thinner. Surfaces, meshes, 3D boxes and filled shapes have smooth
   outlines, in windows and in exported images. 3D plots use the whole plot area.
-- Panning and zooming large plots is much faster (10 million points: from 145 to 7 ms of CPU time per
+- Panning and zooming large plots is much faster (10 million points: from 116 to 1 ms of work per
   frame), and so are long 3D lines, large surfaces and point clouds, stem plots, live images, histograms,
   and the layout of many plots with shared axes.
 - Saving and autosaving happen in the background, also for large images, surfaces and 3D plots.

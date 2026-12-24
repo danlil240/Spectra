@@ -33,14 +33,19 @@
 
 // Calls the code under test makes into the Vulkan loader.  These definitions
 // take precedence over the loader's, count the call and forward it.
-static int g_queue_waits         = 0;
-static int g_destroyed_pipelines = 0;
+static int  g_queue_waits         = 0;
+static bool g_replacing_swapchain = false;   // from its creation to its first image
+static int  g_resize_waits        = 0;       // queue waits meanwhile
+static int  g_destroyed_pipelines = 0;
+static int  g_created_attachments = 0;   // depth and MSAA images
+static int  g_acquired_images     = 0;
 
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkQueueWaitIdle(VkQueue queue)
 {
     static const auto next =
         reinterpret_cast<PFN_vkQueueWaitIdle>(dlsym(RTLD_NEXT, "vkQueueWaitIdle"));
     ++g_queue_waits;
+    g_resize_waits += g_replacing_swapchain ? 1 : 0;
     return next(queue);
 }
 
@@ -52,6 +57,45 @@ extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyPipeline(VkDevice                
         reinterpret_cast<PFN_vkDestroyPipeline>(dlsym(RTLD_NEXT, "vkDestroyPipeline"));
     ++g_destroyed_pipelines;
     next(device, pipeline, allocator);
+}
+
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkCreateImage(VkDevice                     device,
+                                                        const VkImageCreateInfo*     info,
+                                                        const VkAllocationCallbacks* allocator,
+                                                        VkImage*                     image)
+{
+    static const auto next = reinterpret_cast<PFN_vkCreateImage>(dlsym(RTLD_NEXT, "vkCreateImage"));
+    const bool        attachment = (info->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0
+                            || info->samples != VK_SAMPLE_COUNT_1_BIT;
+    g_created_attachments += attachment ? 1 : 0;
+    return next(device, info, allocator, image);
+}
+
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL
+vkCreateSwapchainKHR(VkDevice                        device,
+                     const VkSwapchainCreateInfoKHR* info,
+                     const VkAllocationCallbacks*    allocator,
+                     VkSwapchainKHR*                 swapchain)
+{
+    static const auto next =
+        reinterpret_cast<PFN_vkCreateSwapchainKHR>(dlsym(RTLD_NEXT, "vkCreateSwapchainKHR"));
+    g_replacing_swapchain = info->oldSwapchain != VK_NULL_HANDLE;
+    return next(device, info, allocator, swapchain);
+}
+
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImageKHR(VkDevice       device,
+                                                                VkSwapchainKHR swapchain,
+                                                                uint64_t       timeout,
+                                                                VkSemaphore    semaphore,
+                                                                VkFence        fence,
+                                                                uint32_t*      index)
+{
+    static const auto next =
+        reinterpret_cast<PFN_vkAcquireNextImageKHR>(dlsym(RTLD_NEXT, "vkAcquireNextImageKHR"));
+    g_replacing_swapchain = false;
+    const VkResult result = next(device, swapchain, timeout, semaphore, fence, index);
+    g_acquired_images += result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR ? 1 : 0;
+    return result;
 }
 #endif
 
@@ -571,20 +615,23 @@ TEST(InFlightFrames, ResizingAWindowDoesNotWaitForTheGpu)
     for (int i = 0; i < 10; ++i)
         app.step();
 
-    const uint32_t first_width  = app.backend()->swapchain_width();
-    constexpr int  STEPS        = 40;
-    int            steps_waited = 0;
+    const uint32_t first_width = app.backend()->swapchain_width();
+    constexpr int  STEPS       = 40;
+    g_resize_waits             = 0;
+    g_created_attachments      = 0;
+    g_acquired_images          = 0;
     for (int i = 0; i < STEPS; ++i)
     {
-        g_queue_waits = 0;
         glfwSetWindowSize(window, 700 + i * 4, 520 + i * 2);
         app.step();
-        steps_waited += g_queue_waits > 0 ? 1 : 0;
     }
+    EXPECT_LT(g_created_attachments, STEPS / 4) << "new depth and MSAA images for each size";
+    EXPECT_LT(g_acquired_images, STEPS * 5 / 4) << "images taken from swapchains that go away";
     for (int i = 0; i < 5; ++i)
         app.step();
     EXPECT_NE(app.backend()->swapchain_width(), first_width);
-    EXPECT_LT(steps_waited, STEPS / 4);
+    // Not counted: the interface waits when it uploads new glyphs.
+    EXPECT_LT(g_resize_waits, STEPS / 4);
     app.shutdown_runtime();
 }
     #endif

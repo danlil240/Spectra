@@ -128,6 +128,13 @@ TEST_F(FrameLoop, AWindowThatRestsAfterAResizeHasItsLastSize)
 // and drawing, so a pan stays closer to the pointer.
 TEST_F(FrameLoop, TheNextImageIsThereBeforeTheInputIsRead)
 {
+    settle();
+    window().resize_time = std::chrono::steady_clock::now();
+    app_->session()->redraw_tracker().mark_dirty("test");
+    app_->step();
+    EXPECT_FALSE(window().image_acquired) << "the next size would replace it";
+
+    window().resize_time = {};
     app_->session()->redraw_tracker().mark_dirty("test");
     app_->step();
     EXPECT_TRUE(window().image_acquired);

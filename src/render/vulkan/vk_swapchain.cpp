@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 namespace spectra::vk
 {
@@ -189,6 +190,30 @@ VkExtent2D choose_extent(const VkSurfaceCapabilitiesKHR& capabilities,
     return extent;
 }
 
+VkExtent2D attachment_extent(VkExtent2D needed, VkExtent2D have, uint32_t max_size)
+{
+    const auto area = [](VkExtent2D e) { return uint64_t{e.width} * e.height; };
+    if (have.width >= needed.width && have.height >= needed.height
+        && area(have) <= 2 * area(needed))
+        return have;
+    constexpr uint32_t STEP = 256;
+    const auto         room = [max_size](uint32_t size)
+    { return std::max(size, std::min((size + STEP - 1) / STEP * STEP, max_size)); };
+    return {room(needed.width), room(needed.height)};
+}
+
+// Takes the depth and MSAA images out of `from`.
+static void move_attachments(SwapchainContext& from, SwapchainContext& to)
+{
+    to.attachment_extent = std::exchange(from.attachment_extent, {});
+    to.depth_image       = std::exchange(from.depth_image, VK_NULL_HANDLE);
+    to.depth_memory      = std::exchange(from.depth_memory, VK_NULL_HANDLE);
+    to.depth_view        = std::exchange(from.depth_view, VK_NULL_HANDLE);
+    to.msaa_color_image  = std::exchange(from.msaa_color_image, VK_NULL_HANDLE);
+    to.msaa_color_memory = std::exchange(from.msaa_color_memory, VK_NULL_HANDLE);
+    to.msaa_color_view   = std::exchange(from.msaa_color_view, VK_NULL_HANDLE);
+}
+
 // Forward declarations for helpers used by create_swapchain
 static uint32_t find_memory_type(VkPhysicalDevice      physical_device,
                                  uint32_t              type_filter,
@@ -343,7 +368,8 @@ SwapchainContext create_swapchain(VkDevice              device,
                                   VkSwapchainKHR        old_swapchain,
                                   VkRenderPass          reuse_render_pass,
                                   VkSampleCountFlagBits msaa_samples,
-                                  VkFormat              required_format)
+                                  VkFormat              required_format,
+                                  SwapchainContext*     resized)
 {
     auto support = query_swapchain_support(physical_device, surface);
     if (support.formats.empty() || support.present_modes.empty())
@@ -417,6 +443,7 @@ SwapchainContext create_swapchain(VkDevice              device,
     ctx.extent       = extent;
     ctx.msaa_samples = msaa_samples;
     bool use_msaa    = (msaa_samples != VK_SAMPLE_COUNT_1_BIT);
+    bool kept        = false;
 
     if (vkCreateSwapchainKHR(device, &create_info, nullptr, &ctx.swapchain) != VK_SUCCESS)
     {
@@ -470,16 +497,38 @@ SwapchainContext create_swapchain(VkDevice              device,
                 create_render_pass(device, ctx.image_format, ctx.depth_format, msaa_samples);
         }
 
+        ctx.attachment_extent = extent;
+        if (resized)
+        {
+            VkPhysicalDeviceProperties props;
+            vkGetPhysicalDeviceProperties(physical_device, &props);
+            ctx.attachment_extent = attachment_extent(extent,
+                                                      resized->attachment_extent,
+                                                      props.limits.maxImageDimension2D);
+            kept                  = resized->depth_view != VK_NULL_HANDLE
+                   && resized->attachment_extent.width == ctx.attachment_extent.width
+                   && resized->attachment_extent.height == ctx.attachment_extent.height
+                   && resized->msaa_samples == msaa_samples
+                   && resized->image_format == ctx.image_format
+                   && resized->depth_format == ctx.depth_format;
+            if (kept)
+                move_attachments(*resized, ctx);
+        }
+        const VkExtent3D attachment_size = {ctx.attachment_extent.width,
+                                            ctx.attachment_extent.height,
+                                            1};
+
         // Determine depth sample count: MSAA depth when MSAA is enabled
         VkSampleCountFlagBits depth_samples = use_msaa ? msaa_samples : VK_SAMPLE_COUNT_1_BIT;
 
         // Create depth image (shared across all framebuffers)
+        if (!kept)
         {
             VkImageCreateInfo depth_img_info{};
             depth_img_info.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
             depth_img_info.imageType     = VK_IMAGE_TYPE_2D;
             depth_img_info.format        = ctx.depth_format;
-            depth_img_info.extent        = {extent.width, extent.height, 1};
+            depth_img_info.extent        = attachment_size;
             depth_img_info.mipLevels     = 1;
             depth_img_info.arrayLayers   = 1;
             depth_img_info.samples       = depth_samples;
@@ -527,13 +576,13 @@ SwapchainContext create_swapchain(VkDevice              device,
         }
 
         // Create MSAA color image (shared across all framebuffers) when MSAA is enabled
-        if (use_msaa)
+        if (use_msaa && !kept)
         {
             VkImageCreateInfo msaa_img_info{};
             msaa_img_info.sType       = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
             msaa_img_info.imageType   = VK_IMAGE_TYPE_2D;
             msaa_img_info.format      = ctx.image_format;
-            msaa_img_info.extent      = {extent.width, extent.height, 1};
+            msaa_img_info.extent      = attachment_size;
             msaa_img_info.mipLevels   = 1;
             msaa_img_info.arrayLayers = 1;
             msaa_img_info.samples     = msaa_samples;
@@ -627,6 +676,8 @@ SwapchainContext create_swapchain(VkDevice              device,
     {
         // Do not leak the new swapchain or anything created for it.  A reused
         // render pass belongs to the caller and must survive.
+        if (kept)
+            move_attachments(ctx, *resized);
         destroy_swapchain(device, ctx, /*skip_render_pass=*/reuse_render_pass != VK_NULL_HANDLE);
         throw;
     }

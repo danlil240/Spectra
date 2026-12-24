@@ -693,7 +693,8 @@ bool VulkanBackend::recreate_swapchain(uint32_t width, uint32_t height)
             old_swapchain,
             reuse_rp,
             vk_msaa,
-            req_format);
+            req_format,
+            &active_window_->swapchain);
     }
     catch (const std::exception& e)
     {

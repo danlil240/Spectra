@@ -57,6 +57,12 @@ WindowContext* WindowManager::find_by_glfw_window(GLFWwindow* window) const
     return nullptr;
 }
 
+WindowContext* WindowManager::owner_of(GLFWwindow* window) const
+{
+    const auto it = panel_windows_.find(window);
+    return it == panel_windows_.end() ? find_by_glfw_window(window) : find_window(it->second);
+}
+
 void WindowManager::glfw_framebuffer_size_callback(GLFWwindow* window, int width, int height)
 {
     auto* mgr = static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
@@ -486,7 +492,7 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
     if (!mgr)
         return;
 
-    WindowContext* wctx = mgr->find_by_glfw_window(window);
+    WindowContext* wctx = mgr->owner_of(window);
     if (!wctx || !wctx->ui_ctx)
         return;
 
@@ -591,7 +597,7 @@ void WindowManager::glfw_char_callback(GLFWwindow* window, unsigned int codepoin
     if (!mgr)
         return;
 
-    WindowContext* wctx = mgr->find_by_glfw_window(window);
+    WindowContext* wctx = mgr->owner_of(window);
     if (!wctx || !wctx->ui_ctx)
         return;
 

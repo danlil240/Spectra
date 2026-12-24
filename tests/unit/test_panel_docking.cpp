@@ -1,0 +1,400 @@
+// Panels that dock in the Spectra window and leave it.
+#include <gtest/gtest.h>
+
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+    #include <imgui_internal.h>
+    #include <cstdlib>
+    #include <cstring>
+    #include <memory>
+
+    #include "ui/imgui/platform_windows.hpp"
+    #include "ui/shell/dock_slot.hpp"
+    #include "ui/shell/panel.hpp"
+    #include "ui/shell/panel_docking.hpp"
+    #include "ui/theme/theme.hpp"
+
+using namespace spectra;
+using namespace spectra::ui::shell;
+
+namespace
+{
+constexpr Rect WORKSPACE{100.0f, 50.0f, 1000.0f, 600.0f};
+
+// Overwrites what Dear ImGui frees: a dock node used after that fails every time.
+constexpr std::size_t HEADER = alignof(std::max_align_t);
+
+void* poison_alloc(std::size_t size, void*)
+{
+    auto* block = static_cast<unsigned char*>(std::malloc(size + HEADER));
+    if (!block)
+        return nullptr;
+    std::memcpy(block, &size, sizeof(size));
+    return block + HEADER;
+}
+
+void poison_free(void* at, void*)
+{
+    if (!at)
+        return;
+    unsigned char* block = static_cast<unsigned char*>(at) - HEADER;
+    std::size_t    size  = 0;
+    std::memcpy(&size, block, sizeof(size));
+    std::memset(at, 0xDD, size);
+    std::free(block);
+}
+
+int  fake_window    = 0;
+bool window_focused = true;
+
+// A platform and renderer backend that only pretend to open windows.
+void fake_platform()
+{
+    ImGuiIO&         io       = ImGui::GetIO();
+    ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+    io.BackendFlags |=
+        ImGuiBackendFlags_PlatformHasViewports | ImGuiBackendFlags_RendererHasViewports;
+    platform.Platform_CreateWindow = [](ImGuiViewport* v)
+    { v->PlatformUserData = v->PlatformHandle = &fake_window; };
+    platform.Platform_DestroyWindow  = [](ImGuiViewport*) {};
+    platform.Platform_ShowWindow     = [](ImGuiViewport*) {};
+    platform.Platform_SetWindowPos   = [](ImGuiViewport*, ImVec2) {};
+    platform.Platform_SetWindowSize  = [](ImGuiViewport*, ImVec2) {};
+    platform.Platform_SetWindowTitle = [](ImGuiViewport*, const char*) {};
+    platform.Platform_SetWindowAlpha = [](ImGuiViewport*, float) {};
+    platform.Platform_GetWindowFocus = [](ImGuiViewport*) { return window_focused; };
+    platform.Platform_GetWindowPos   = [](ImGuiViewport* v) { return v->Pos; };
+    platform.Platform_GetWindowSize  = [](ImGuiViewport* v) { return v->Size; };
+    ImGuiPlatformMonitor monitor;
+    monitor.MainSize = monitor.WorkSize = ImVec2(3000.0f, 2000.0f);
+    platform.Monitors.push_back(monitor);
+    ImGuiViewport* main  = ImGui::GetMainViewport();
+    main->PlatformHandle = main->PlatformUserData = &fake_window;
+}
+
+class PanelDockingTest : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        ui::ThemeManager::set_current(&themes_);
+        themes_.ensure_initialized();
+        ImGui::GetAllocatorFunctions(&alloc_, &free_, &alloc_data_);
+        ImGui::SetAllocatorFunctions(poison_alloc, poison_free);
+        ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(1200.0f, 700.0f);
+        io.DeltaTime   = 1.0f / 60.0f;
+        io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        unsigned char* pixels = nullptr;
+        int            w = 0, h = 0;
+        io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+    }
+
+    void TearDown() override
+    {
+        ImGui::DestroyContext();
+        ImGui::SetAllocatorFunctions(alloc_, free_, alloc_data_);
+        ui::ThemeManager::set_current(nullptr);
+    }
+
+    void frames(int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(WORKSPACE.x, WORKSPACE.y));
+            ImGui::SetNextWindowSize(ImVec2(WORKSPACE.w, WORKSPACE.h));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            ImGui::Begin("host", nullptr, ImGuiWindowFlags_NoDecoration);
+            const ImGuiID          space = ImGui::GetID("space");
+            const ImGuiWindowClass c     = PanelDocking::window_class();
+            docking_.before_dock_space(space, WORKSPACE);
+            room_.apply(space, WORKSPACE.w);
+            ImGui::DockSpace(space, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_PassthruCentralNode, &c);
+            docking_.after_dock_space();
+            ImGui::End();
+            ImGui::PopStyleVar();
+            docking_.before_panel();
+            if (panel_->visible())
+                panel_->draw();
+            if (docking_.after_panel(*panel_))
+                panel_->set_visible(false);
+            ImGui::Render();
+        }
+    }
+
+    ui::ThemeManager       themes_;
+    PanelDocking           docking_;
+    CanvasRoom             room_;
+    ImGuiMemAllocFunc      alloc_      = nullptr;
+    ImGuiMemFreeFunc       free_       = nullptr;
+    void*                  alloc_data_ = nullptr;
+    std::unique_ptr<Panel> panel_      = []
+    {
+        PanelInfo info;
+        info.id              = "test.panel";
+        info.title           = "Test";
+        info.default_visible = true;
+        info.movable         = true;
+        return std::make_unique<CallbackPanel>(info,
+                                               [](bool* open)
+                                               {
+                                                   ImGui::Begin("Test", open);
+                                                   ImGui::End();
+                                               });
+    }();
+};
+}   // namespace
+
+TEST(PanelDockingZones, TheEdgesOfTheCanvasDockAndTheMiddleDoesNot)
+{
+    EXPECT_EQ(edge_zone(110.0f, 300.0f, WORKSPACE, 1.0f), DockSlot::Left);
+    EXPECT_EQ(edge_zone(1090.0f, 300.0f, WORKSPACE, 1.0f), DockSlot::Right);
+    EXPECT_EQ(edge_zone(600.0f, 645.0f, WORKSPACE, 1.0f), DockSlot::Bottom);
+    EXPECT_EQ(edge_zone(600.0f, 300.0f, WORKSPACE, 1.0f), std::nullopt);
+    // The menu bar is above; there is nothing to dock at.
+    EXPECT_EQ(edge_zone(110.0f, 40.0f, WORKSPACE, 1.0f), std::nullopt);
+}
+
+TEST(PanelDockingZones, ACornerGoesToTheNearestEdge)
+{
+    EXPECT_EQ(edge_zone(105.0f, 620.0f, WORKSPACE, 1.0f), DockSlot::Left);
+    EXPECT_EQ(edge_zone(150.0f, 648.0f, WORKSPACE, 1.0f), DockSlot::Bottom);
+}
+
+TEST(PanelDockingZones, ZonesFollowTheScaleAndNeverFillASmallWindow)
+{
+    EXPECT_EQ(edge_zone(200.0f, 300.0f, WORKSPACE, 1.0f), std::nullopt);
+    EXPECT_EQ(edge_zone(200.0f, 300.0f, WORKSPACE, 2.0f), DockSlot::Left);
+    constexpr Rect small{0.0f, 0.0f, 120.0f, 120.0f};
+    EXPECT_EQ(edge_zone(60.0f, 40.0f, small, 1.0f), std::nullopt);
+    EXPECT_EQ(edge_zone(5.0f, 5.0f, Rect{}, 1.0f), std::nullopt);
+}
+
+TEST(PanelDockingZones, ThePreviewIsWhereThePanelGoes)
+{
+    const Rect right = side_rect(DockSlot::Right, 0.25f, WORKSPACE);
+    EXPECT_FLOAT_EQ(right.x, 850.0f);
+    EXPECT_FLOAT_EQ(right.w, 250.0f);
+    EXPECT_FLOAT_EQ(right.h, WORKSPACE.h);
+    const Rect bottom = side_rect(DockSlot::Bottom, 0.5f, WORKSPACE);
+    EXPECT_FLOAT_EQ(bottom.y, 350.0f);
+    EXPECT_FLOAT_EQ(bottom.w, WORKSPACE.w);
+}
+
+TEST(PanelDockingZones, ASideIsWideEnoughToReadAndLeavesTheCanvas)
+{
+    EXPECT_FLOAT_EQ(comfortable_share(DockSlot::Left, 0.22f, WORKSPACE, 1.0f), 0.3f);
+    constexpr Rect wide{0.0f, 0.0f, 3000.0f, 1000.0f};
+    EXPECT_FLOAT_EQ(comfortable_share(DockSlot::Left, 0.22f, wide, 1.0f), 0.22f);
+    constexpr Rect narrow{0.0f, 0.0f, 500.0f, 600.0f};
+    EXPECT_LE(comfortable_share(DockSlot::Left, 0.22f, narrow, 1.0f), 0.34f);
+    EXPECT_FLOAT_EQ(comfortable_share(DockSlot::Bottom, 0.28f, narrow, 1.0f), 0.28f);
+}
+
+TEST_F(PanelDockingTest, DocksAtItsSideAndLeavesItAgain)
+{
+    docking_.dock("Test", DockSlot::Right, 0.3f);
+    frames(6);
+    ASSERT_TRUE(docking_.is_docked("Test"));
+    const ImGuiWindow* window = ImGui::FindWindowByName("Test");
+    ASSERT_NE(window, nullptr);
+    EXPECT_NEAR(window->Pos.x + window->Size.x, WORKSPACE.x + WORKSPACE.w, 2.0f);
+    EXPECT_NEAR(window->Size.x, WORKSPACE.w * 0.3f, 6.0f);
+    EXPECT_FALSE(docking_.settling());
+
+    docking_.undock("Test");
+    frames(6);
+    EXPECT_FALSE(docking_.is_docked("Test"));
+    // Not the height of the side it was docked at.
+    EXPECT_LT(window->Size.y, WORKSPACE.h - 50.0f);
+    EXPECT_GT(window->Size.x, 200.0f);
+}
+
+TEST_F(PanelDockingTest, StaysAwakeWhileAPanelTakesItsPlace)
+{
+    frames(6);
+    EXPECT_FALSE(docking_.settling());
+    docking_.dock("Test", DockSlot::Left, 0.3f);
+    frames(1);
+    EXPECT_TRUE(docking_.settling());
+}
+
+TEST_F(PanelDockingTest, CloseInTheHeaderMenuHidesThePanel)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    for (const bool docked : {true, false})
+    {
+        panel_->set_visible(true);
+        frames(2);
+        docked ? docking_.dock("Test", DockSlot::Left, 0.3f) : docking_.undock("Test");
+        frames(6);
+        ASSERT_EQ(docking_.is_docked("Test"), docked);
+        const ImGuiWindow* window = ImGui::FindWindowByName("Test");
+        ASSERT_NE(window, nullptr);
+        const ImVec2 tab = window->DC.DockTabItemRect.GetCenter();
+        io.AddMousePosEvent(tab.x, tab.y);
+        frames(2);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        frames(1);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        frames(3);
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        ASSERT_EQ(g.OpenPopupStack.Size, 1);
+        const ImGuiWindow* menu = g.OpenPopupStack[0].Window;
+        ASSERT_NE(menu, nullptr);
+        // Close is the last entry.
+        io.AddMousePosEvent(
+            menu->Pos.x + menu->Size.x * 0.5f,
+            menu->Pos.y + menu->Size.y - menu->WindowPadding.y - ImGui::GetTextLineHeight() * 0.5f);
+        frames(2);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frames(1);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        frames(4);
+        EXPECT_FALSE(panel_->visible()) << (docked ? "docked" : "floating");
+    }
+}
+
+// Native Wayland: a panel dropped past the edge was as good as lost.
+TEST_F(PanelDockingTest, WithoutOsWindowsAPanelDroppedPastTheEdgeComesBack)
+{
+    docking_.dock("Test", DockSlot::Left, 0.3f);
+    frames(6);
+    docking_.undock("Test");
+    frames(6);
+    const ImGuiWindow* window = ImGui::FindWindowByName("Test");
+    ASSERT_TRUE(window && window->DockNode && window->DockNode->HostWindow);
+    ImGuiWindow* host = window->DockNode->HostWindow;
+    ImGui::SetWindowPos(host, ImVec2(1190.0f, 690.0f), ImGuiCond_Always);
+    frames(6);
+    EXPECT_GE(host->Pos.x, WORKSPACE.x);
+    EXPECT_GE(host->Pos.y, WORKSPACE.y);
+    EXPECT_LE(host->Pos.x + host->Size.x, WORKSPACE.x + WORKSPACE.w + 1.0f);
+    EXPECT_LE(host->Pos.y + host->Size.y, WORKSPACE.y + WORKSPACE.h + 1.0f);
+}
+
+// Taking a panel out frees the node of the canvas.  Its place in the tree is
+// taken by another, but Dear ImGui's own pointer to it is old until DockSpace().
+TEST_F(PanelDockingTest, ThePlaceOfTheCanvasIsKnownRightAfterAPanelLeft)
+{
+    for (const DockSlot slot : {DockSlot::Left, DockSlot::Right, DockSlot::Bottom})
+    {
+        docking_.dock("Test", slot, 0.3f);
+        frames(6);
+        ASSERT_TRUE(docking_.is_docked("Test"));
+        docking_.undock("Test");
+        // What was asked for in the same frame splits the canvas again.
+        docking_.dock("Another", slot, 0.3f);
+        frames(6);
+        EXPECT_FALSE(docking_.is_docked("Test"));
+    }
+}
+
+// The place of a closed panel stayed empty until the mouse moved.
+TEST_F(PanelDockingTest, StaysAwakeWhileTheCanvasTakesThePlaceOfAClosedPanel)
+{
+    docking_.dock("Test", DockSlot::Left, 0.3f);
+    docking_.panels_shown(1);
+    frames(8);
+    ASSERT_FALSE(docking_.settling());
+    const auto canvas_width = []
+    {
+        const ImGuiWindow* host = ImGui::FindWindowByName("host");
+        return ImGui::DockBuilderGetCentralNode(ImHashStr("space", 0, host->ID))->Size.x;
+    };
+    EXPECT_LT(canvas_width(), WORKSPACE.w * 0.8f);
+
+    panel_->set_visible(false);
+    docking_.panels_shown(0);
+    int drawn = 0;
+    for (; docking_.settling() && drawn < 60; ++drawn)
+        frames(1);
+    EXPECT_GT(drawn, 0);
+    EXPECT_NEAR(canvas_width(), WORKSPACE.w, 1.0f);
+}
+
+// A tooltip can open in a frame that is not drawn (minimised, no swapchain
+// image).  The platform backend's next frame uses the window of every listed
+// viewport: Spectra crashed there when it was minimised with a panel outside.
+TEST_F(PanelDockingTest, EveryViewportHasItsWindowAfterAnUndrawnFrame)
+{
+    fake_platform();
+    ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+    ImGuiViewport*   main     = ImGui::GetMainViewport();
+
+    ui::init_platform_windows();
+    ASSERT_TRUE(ui::platform_windows_enabled());
+    for (int i = 0; i < 4; ++i)
+    {
+        ui::finish_undrawn_frame();
+        for (const ImGuiViewport* v : platform.Viewports)
+            EXPECT_NE(v->PlatformHandle, nullptr) << "frame " << i;
+        ui::platform_windows_new_frame();
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(1500.0f, 200.0f));
+        ImGui::Begin("outside");
+        ImGui::End();
+        ImGui::EndFrame();   // and nothing is presented
+    }
+    EXPECT_EQ(platform.Viewports.Size, 2);
+    ui::finish_undrawn_frame();
+    ui::shutdown_platform_windows();
+    main->PlatformHandle = main->PlatformUserData = nullptr;
+}
+
+// A press on a panel outside moves the focus between two windows.  When a frame
+// came between "lost" and "gained", the mouse button counted as released and the
+// drag did nothing.
+TEST_F(PanelDockingTest, ADragOutlivesTheFocusGoingToAnotherWindow)
+{
+    fake_platform();
+    ui::init_platform_windows();
+    ImGuiIO&   io    = ImGui::GetIO();
+    const auto frame = [](int count = 1)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            ui::finish_undrawn_frame();
+            ui::platform_windows_new_frame();
+            ImGui::NewFrame();
+            ImGui::EndFrame();
+        }
+    };
+    frame(2);
+    io.AddMousePosEvent(50.0f, 50.0f);
+    io.AddMouseButtonEvent(0, true);
+    frame(2);
+    ASSERT_TRUE(ImGui::IsMouseDown(0));
+
+    window_focused = false;
+    io.AddFocusEvent(false);
+    frame();
+    EXPECT_TRUE(ImGui::IsMouseDown(0));
+    EXPECT_TRUE(ui::platform_windows_need_frame());   // it may be lost for good
+    window_focused = true;
+    io.AddFocusEvent(true);
+    frame(10);
+    EXPECT_TRUE(ImGui::IsMouseDown(0));
+    EXPECT_FALSE(ui::platform_windows_need_frame());
+
+    // To another application: the button is released.
+    window_focused = false;
+    io.AddFocusEvent(false);
+    frame(10);
+    EXPECT_FALSE(ImGui::IsMouseDown(0));
+    EXPECT_FALSE(ui::platform_windows_need_frame());
+
+    window_focused = true;
+    ui::shutdown_platform_windows();
+    ImGuiViewport* main  = ImGui::GetMainViewport();
+    main->PlatformHandle = main->PlatformUserData = nullptr;
+}
+#else
+TEST(PanelDocking, SkippedWithoutImGui)
+{
+    SUCCEED();
+}
+#endif

@@ -9,6 +9,35 @@
 
 namespace spectra::ui::shell
 {
+namespace
+{
+    #ifdef IMGUI_HAS_DOCK
+ImGuiDockNode* canvas_below(ImGuiDockNode* node)
+{
+    if (!node || node->IsLeafNode())
+        return node && node->IsCentralNode() ? node : nullptr;
+    ImGuiDockNode* found = canvas_below(node->ChildNodes[0]);
+    return found ? found : canvas_below(node->ChildNodes[1]);
+}
+    #endif
+}   // namespace
+
+ImGuiDockNode* canvas_node(unsigned int dockspace_id)
+{
+    #ifdef IMGUI_HAS_DOCK
+    ImGuiDockNode* root = ImGui::DockBuilderGetNode(dockspace_id);
+    if (!root)
+        return nullptr;
+    ImGuiDockNode* canvas = canvas_below(root);
+    if (root->IsRootNode())
+        root->CentralNode = canvas;
+    return canvas;
+    #else
+    (void)dockspace_id;
+    return nullptr;
+    #endif
+}
+
 int dock_dir_for(DockSlot slot)
 {
     switch (slot)
@@ -60,9 +89,8 @@ void CanvasRoom::apply(unsigned int dockspace_id, float width)
     #ifdef IMGUI_HAS_DOCK
     // The outermost node on each side of the canvas.
     ImGuiDockNode* found[2] = {nullptr, nullptr};
-    for (ImGuiDockNode* node = ImGui::DockBuilderGetCentralNode(dockspace_id);
-         node && node->ParentNode;
-         node = node->ParentNode)
+    for (ImGuiDockNode* node = canvas_node(dockspace_id); node && node->ParentNode;
+         node                = node->ParentNode)
     {
         ImGuiDockNode* parent = node->ParentNode;
         if (parent->SplitAxis != ImGuiAxis_X)

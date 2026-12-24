@@ -135,6 +135,9 @@ struct WindowContext
     // Owned by this WindowContext — destroyed in VulkanBackend::destroy_window_context().
     // For the primary window, ImGui context is managed by ImGuiIntegration::init/shutdown.
     void* imgui_context = nullptr;
+    // Called with that context current, before its backends shut down: the UI closes
+    // the OS windows of panels, which use both.
+    void (*before_imgui_shutdown)() = nullptr;
 
     // Per-window UI subsystem bundle (owned by this window).
     // nullptr for legacy secondary windows that have no ImGui.

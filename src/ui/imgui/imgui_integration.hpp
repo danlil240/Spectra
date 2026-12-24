@@ -48,6 +48,7 @@ struct GLFWwindow;
 struct SDL_Window;
     #endif
 struct ImFont;
+struct ImGui_ImplVulkan_InitInfo;
 struct ImFontAtlas;
 struct ImGuiContext;
 struct ImGuiPayload;
@@ -190,6 +191,8 @@ class ImGuiIntegration
     // dock space and keeps the canvas in its central node.
     void update_dock_space(bool home_screen = false);
     void render(VulkanBackend& backend) const;
+    // Once the window's frame is presented.
+    void after_present() const;
 
     // Render a tearoff preview card into a preview window.
     // If figure is provided, renders actual series data; otherwise a placeholder.
@@ -1035,9 +1038,12 @@ class ImGuiIntegration
     void draw_menubar_menu(const char* label, const MenuItemsFn& items);
     void draw_fallback_menus();
 
-    bool     initialized_        = false;
-    bool     headless_           = false;   // True when initialized via init_headless()
-    uint64_t cached_render_pass_ = 0;       // Opaque VkRenderPass handle for change detection
+    bool initialized_ = false;
+    bool headless_    = false;   // True when initialized via init_headless()
+    void use_main_format_for_panels(const VulkanBackend& backend, ImGui_ImplVulkan_InitInfo& ii);
+    void route_panel_window_input();
+    std::shared_ptr<const void> panel_surface_format_;   // a VkFormat
+    uint64_t cached_render_pass_ = 0;   // Opaque VkRenderPass handle for change detection
     std::unique_ptr<LayoutManager> layout_manager_;
 
     // Inspector system

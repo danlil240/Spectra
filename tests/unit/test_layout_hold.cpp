@@ -330,7 +330,7 @@ TEST(LayoutHold, LegendRoomIsNotCountedAgainForTheSameView)
     // Too little for the tick labels: the final cells are not the first ones.
     Margins tight;
     tight.left = tight.right = tight.top = tight.bottom = 4.0f;
-    const auto lay_out = [&]
+    const auto lay_out                                  = [&]
     { layout_figure(fig, Rect{0.0f, 0.0f, 1200.0f, 800.0f}, tight, 0.0f, 1.0f); };
     for (int i = 0; i < 3; ++i)
         lay_out();

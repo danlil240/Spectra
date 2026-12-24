@@ -640,8 +640,7 @@ std::array<size_t, N> overlap_scores(const Axes&                          axes,
     for (size_t b = 0; b < N; ++b)
     {
         const float coverage = std::min(1.0f, covered_area[b] / (boxes[b].w * boxes[b].h));
-        scores[b]            = count[b]
-                    + static_cast<size_t>(std::lround(coverage * FILL_OVERLAP_WEIGHT))
+        scores[b] = count[b] + static_cast<size_t>(std::lround(coverage * FILL_OVERLAP_WEIGHT))
                     + static_cast<size_t>(std::lround(line_px[b] / SEGMENT_PX_PER_POINT));
     }
     return scores;
@@ -734,7 +733,7 @@ inline std::array<size_t, 4> corner_scores(const Axes& axes,
                                            float       margin,
                                            ScoreUse    use)
 {
-    const std::span<Axes::LegendScores> all  = axes.legend_scores();
+    const std::span<Axes::LegendScores> all = axes.legend_scores();
     const std::span<Axes::LegendScores> kept =
         use == ScoreUse::ChooseCorner ? all.first(1) : all.subspan(1);
     // Odd, so that it is never the 0 of an empty cache.

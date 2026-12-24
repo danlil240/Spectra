@@ -180,12 +180,13 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
             const auto& colors = theme_colors();
             float       cx     = bounds.x + bounds.w * 0.5f;
             float       cy     = bounds.y + bounds.h * 0.5f;
+            const float scale  = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
 
             // Title
             ImGui::PushFont(font_title_);
             const char* title    = "Welcome to Spectra";
             ImVec2      title_sz = ImGui::CalcTextSize(title);
-            ImGui::SetCursorScreenPos(ImVec2(cx - title_sz.x * 0.5f, cy - 60.0f));
+            ImGui::SetCursorScreenPos(ImVec2(cx - title_sz.x * 0.5f, cy - 60.0f * scale));
             ImGui::PushStyleColor(
                 ImGuiCol_Text,
                 ImVec4(colors.text_primary.r, colors.text_primary.g, colors.text_primary.b, 0.9f));
@@ -197,7 +198,7 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
             ImGui::PushFont(font_heading_);
             const char* subtitle    = "Drop a CSV file or use the command palette to get started";
             ImVec2      subtitle_sz = ImGui::CalcTextSize(subtitle);
-            ImGui::SetCursorScreenPos(ImVec2(cx - subtitle_sz.x * 0.5f, cy - 28.0f));
+            ImGui::SetCursorScreenPos(ImVec2(cx - subtitle_sz.x * 0.5f, cy - 28.0f * scale));
             ImGui::PushStyleColor(ImGuiCol_Text,
                                   ImVec4(colors.text_tertiary.r,
                                          colors.text_tertiary.g,
@@ -208,16 +209,16 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
             ImGui::PopFont();
 
             // Action buttons
-            float btn_w       = 140.0f;
-            float btn_h       = 32.0f;
-            float btn_spacing = ui::tokens::SPACE_3;
+            float btn_w       = 140.0f * scale;
+            float btn_h       = 32.0f * scale;
+            float btn_spacing = ui::tokens::SPACE_3 * scale;
             float total_w     = btn_w * 3.0f + btn_spacing * 2.0f;
-            float btn_y       = cy + 10.0f;
+            float btn_y       = cy + 10.0f * scale;
 
             ImGui::PushFont(font_heading_);
 
             // Button style: accent-tinted with rounded corners
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD * scale);
             ImGui::PushStyleColor(ImGuiCol_Button,
                                   ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.15f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
@@ -259,7 +260,7 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
             const char* hint =
                 "Ctrl+K  Command Palette  |  Ctrl+T  New Figure  |  Ctrl+O  Open  |  Ctrl+S  Save";
             ImVec2 hint_sz = ImGui::CalcTextSize(hint);
-            ImGui::SetCursorScreenPos(ImVec2(cx - hint_sz.x * 0.5f, btn_y + btn_h + 24.0f));
+            ImGui::SetCursorScreenPos(ImVec2(cx - hint_sz.x * 0.5f, btn_y + btn_h + 24.0f * scale));
             ImGui::PushStyleColor(ImGuiCol_Text,
                                   ImVec4(colors.text_tertiary.r,
                                          colors.text_tertiary.g,

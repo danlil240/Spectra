@@ -30,12 +30,14 @@ struct LoggedDraw
     uint64_t            buffer         = 0;
     uint64_t            textures[2]    = {};
     SeriesPushConstants pc{};
-    int64_t             scissor[4] = {};
-    float               line_width = 1.0f;
-    bool                indexed    = false;   // vertices / first: of the index buffer
-    uint64_t            indices    = 0;       // the index buffer
-    float               light[3]   = {};      // FrameUBO::light_dir
-    std::string         geometry;             // the vertices drawn (DrawLogBackend::log_geometry)
+    int64_t             scissor[4]  = {};
+    float               line_width  = 1.0f;
+    bool                indexed     = false;   // vertices / first: of the index buffer
+    uint64_t            indices     = 0;       // the index buffer
+    float               light[3]    = {};      // FrameUBO::light_dir
+    float               viewport[4] = {};      // FrameUBO's x, y, width, height
+    float               pixel_scale = 1.0f;    // FrameUBO::pixel_scale
+    std::string         geometry;              // the vertices drawn (DrawLogBackend::log_geometry)
 };
 
 class DrawLogBackend : public Backend
@@ -286,7 +288,14 @@ class DrawLogBackend : public Backend
         check(h.id);
         state_.buffer = h.id;
         if (const auto ubo = ubos_.find(h.id); ubo != ubos_.end())
+        {
             std::copy_n(ubo->second.light_dir, 3, state_.light);
+            state_.viewport[0] = ubo->second.viewport_x;
+            state_.viewport[1] = ubo->second.viewport_y;
+            state_.viewport[2] = ubo->second.viewport_width;
+            state_.viewport[3] = ubo->second.viewport_height;
+            state_.pixel_scale = ubo->second.pixel_scale;
+        }
     }
     void bind_index_buffer(BufferHandle h) override
     {

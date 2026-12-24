@@ -2382,18 +2382,21 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     const auto& colors = theme_colors();
     ImDrawList* bg     = ImGui::GetBackgroundDrawList();
 
+    // Sizes below are for 100 %.
+    const float scale = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
+
     // Menu bar height offset
-    const float menu_h    = ImGui::GetFrameHeight() + 2.0f;
+    const float menu_h    = ImGui::GetFrameHeight() + 2.0f * scale;
     const float content_h = std::max(0.0f, display_h - menu_h);
     const float cx        = std::floor(left + display_w * 0.5f);
 
     ImFont*     body_font    = ImGui::GetFont();
     const float body_size    = ImGui::GetFontSize();
     ImFont*     title_font   = font_title_ ? font_title_ : body_font;
-    const float title_size   = font_title_ ? font_title_->LegacySize * 1.35f : 24.0f;
+    const float title_size   = (font_title_ ? font_title_->LegacySize * 1.35f : 24.0f) * scale;
     ImFont*     heading_font = font_heading_ ? font_heading_ : body_font;
-    const float heading_size = font_heading_ ? font_heading_->LegacySize : 12.0f;
-    const float small_size   = 12.0f;
+    const float heading_size = (font_heading_ ? font_heading_->LegacySize : 12.0f) * scale;
+    const float small_size   = 12.0f * scale;
 
     // Draws `text` centred on cx, measured at the same size it is drawn with.
     auto centered_text = [&](ImFont* font, float size, float y, ImU32 col, const char* text)
@@ -2430,37 +2433,39 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     // ── Geometry ──
     // Two columns side by side when they fit, otherwise stacked; the logo and
     // then recent rows give way on short windows.
-    const float row_h    = std::floor(ImGui::GetFrameHeight() + 6.0f);
-    const float header_h = std::floor(heading_size + tokens::SPACE_3 + 1.0f);
-    const float side     = tokens::SPACE_6;
-    const float col_gap  = tokens::SPACE_12;
-    const float wide_col = 300.0f;
+    const float row_h    = std::floor(ImGui::GetFrameHeight() + 6.0f * scale);
+    const float header_h = std::floor(heading_size + (tokens::SPACE_3 + 1.0f) * scale);
+    const float side     = tokens::SPACE_6 * scale;
+    const float col_gap  = tokens::SPACE_12 * scale;
+    const float wide_col = 300.0f * scale;
     const bool  two_cols = display_w >= 2.0f * wide_col + col_gap + 2.0f * side;
     const float col_w =
-        two_cols ? wide_col : std::max(160.0f, std::min(360.0f, display_w - 2.0f * side));
-    const float footer_h      = 64.0f;
-    const float avail_h       = std::max(0.0f, content_h - footer_h - tokens::SPACE_4);
+        two_cols ? wide_col
+                 : std::max(160.0f * scale, std::min(360.0f * scale, display_w - 2.0f * side));
+    const float footer_h      = 64.0f * scale;
+    const float avail_h       = std::max(0.0f, content_h - footer_h - tokens::SPACE_4 * scale);
     const float start_h       = header_h + row_h * static_cast<float>(actions.size());
     const float subtitle_size = small_size;
-    float       logo_sz       = std::clamp(content_h * 0.16f, 72.0f, 128.0f);
+    float       logo_sz       = std::clamp(content_h * 0.16f, 72.0f * scale, 128.0f * scale);
     bool        show_logo     = welcome_logo_texture_id_ != 0;
     bool        show_hero     = true;
-    const float hero_gap      = tokens::SPACE_8;
+    const float hero_gap      = tokens::SPACE_8 * scale;
 
     auto hero_height = [&]()
     {
         if (!show_hero)
             return 0.0f;
-        float h = title_size + tokens::SPACE_1 + subtitle_size + hero_gap;
+        float h = title_size + tokens::SPACE_1 * scale + subtitle_size + hero_gap;
         if (show_logo)
-            h += logo_sz + tokens::SPACE_4;
+            h += logo_sz + tokens::SPACE_4 * scale;
         return h;
     };
     auto cols_height = [&](size_t recent_rows)
     {
         const float recent_h =
             header_h + row_h * static_cast<float>(std::max<size_t>(1, recent_rows));
-        return two_cols ? std::max(start_h, recent_h) : start_h + tokens::SPACE_6 + recent_h;
+        return two_cols ? std::max(start_h, recent_h)
+                        : start_h + tokens::SPACE_6 * scale + recent_h;
     };
 
     size_t recent_rows = recent.size();
@@ -2473,7 +2478,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     recent.resize(std::min(recent.size(), recent_rows));
 
     const float total_h = hero_height() + cols_height(recent_rows);
-    float       y       = menu_h + std::max(tokens::SPACE_4, (avail_h - total_h) * 0.45f);
+    float       y       = menu_h + std::max(tokens::SPACE_4 * scale, (avail_h - total_h) * 0.45f);
 
     // ── Logo, title, subtitle ──
     if (show_hero)
@@ -2488,10 +2493,10 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
             bg->AddImage(imgui_texture_id_from_u64(welcome_logo_texture_id_),
                          ImVec2(lx, y),
                          ImVec2(lx + logo_sz, y + logo_sz));
-            y += logo_sz + tokens::SPACE_4;
+            y += logo_sz + tokens::SPACE_4 * scale;
         }
         centered_text(title_font, title_size, y, ui::to_imu32(colors.text_primary), "Spectra");
-        y += title_size + tokens::SPACE_1;
+        y += title_size + tokens::SPACE_1 * scale;
         centered_text(body_font,
                       subtitle_size,
                       y,
@@ -2513,14 +2518,14 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         dl->AddText(heading_font,
                     heading_size,
-                    ImVec2(pos.x + tokens::SPACE_2, pos.y),
+                    ImVec2(pos.x + tokens::SPACE_2 * scale, pos.y),
                     ui::to_imu32(colors.text_tertiary),
                     label);
-        const float line_y = std::floor(pos.y + header_h - tokens::SPACE_2) + 0.5f;
+        const float line_y = std::floor(pos.y + header_h - tokens::SPACE_2 * scale) + 0.5f;
         dl->AddLine(ImVec2(pos.x, line_y),
                     ImVec2(pos.x + col_w, line_y),
                     ui::to_imu32(colors.border_subtle),
-                    1.0f);
+                    scale);
         ImGui::Dummy(ImVec2(col_w, header_h));
     };
 
@@ -2543,27 +2548,27 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
             dl->AddRectFilled(pos,
                               ImVec2(pos.x + col_w, pos.y + row_h),
                               ui::to_imu32(colors.accent, active ? 0.18f : 0.10f),
-                              tokens::RADIUS_MD);
+                              tokens::RADIUS_MD * scale);
 
-        const float pad    = tokens::SPACE_2;
+        const float pad    = tokens::SPACE_2 * scale;
         const float text_y = std::floor(pos.y + (row_h - body_size) * 0.5f);
         float       x      = pos.x + pad;
         if (icon != 0)
         {
-            const float icon_sz = 14.0f;
+            const float icon_sz = 14.0f * scale;
             if (ImFont* ifont = ui::icon_font(icon_sz))
             {
                 const char*  glyph = ui::icon_str(static_cast<ui::Icon>(icon));
                 const ImVec2 isz   = ifont->CalcTextSizeA(icon_sz, FLT_MAX, 0.0f, glyph);
                 dl->AddText(ifont,
                             icon_sz,
-                            ImVec2(std::floor(x + (18.0f - isz.x) * 0.5f),
+                            ImVec2(std::floor(x + (18.0f * scale - isz.x) * 0.5f),
                                    std::floor(pos.y + (row_h - isz.y) * 0.5f)),
                             accent_icon || hovered ? ui::to_imu32(colors.accent)
                                                    : ui::to_imu32(colors.text_secondary),
                             glyph);
             }
-            x += 18.0f + tokens::SPACE_3;
+            x += (18.0f + tokens::SPACE_3) * scale;
         }
 
         float right_w = 0.0f;
@@ -2576,7 +2581,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
                                std::floor(pos.y + (row_h - small_size) * 0.5f)),
                         ui::to_imu32(colors.text_tertiary),
                         right.c_str());
-            right_w += tokens::SPACE_3;
+            right_w += tokens::SPACE_3 * scale;
         }
 
         const float       text_max = pos.x + col_w - pad - right_w;
@@ -2590,7 +2595,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
         {
             const float label_w =
                 body_font->CalcTextSizeA(body_size, FLT_MAX, 0.0f, label.c_str()).x;
-            const float       dx = x + label_w + tokens::SPACE_2;
+            const float       dx = x + label_w + tokens::SPACE_2 * scale;
             const std::string d  = fit_text(detail, text_max - dx);
             if (!d.empty())
                 dl->AddText(body_font,
@@ -2605,7 +2610,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     const float cols_w   = two_cols ? 2.0f * col_w + col_gap : col_w;
     const float start_x  = std::floor(cx - cols_w * 0.5f);
     const float recent_x = two_cols ? start_x + col_w + col_gap : start_x;
-    const float recent_y = two_cols ? y : y + start_h + tokens::SPACE_6;
+    const float recent_y = two_cols ? y : y + start_h + tokens::SPACE_6 * scale;
     const float recent_h =
         header_h + row_h * static_cast<float>(std::max<size_t>(1, recent.size()));
 
@@ -2639,7 +2644,8 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
             ImGui::GetWindowDrawList()->AddText(
                 body_font,
                 body_size,
-                ImVec2(pos.x + tokens::SPACE_2, std::floor(pos.y + (row_h - body_size) * 0.5f)),
+                ImVec2(pos.x + tokens::SPACE_2 * scale,
+                       std::floor(pos.y + (row_h - body_size) * 0.5f)),
                 ui::to_imu32(colors.text_tertiary),
                 "Files and layouts you open show up here");
             ImGui::Dummy(ImVec2(col_w, row_h));
@@ -2694,7 +2700,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
         hint = "Drop CSV, ULog or MCAP files anywhere";
     centered_text(body_font,
                   small_size,
-                  display_h - 52.0f,
+                  display_h - 52.0f * scale,
                   ui::to_imu32(colors.text_secondary, 0.9f),
                   hint.c_str());
     {
@@ -2704,8 +2710,8 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
         const char* ver = "v0.1.2";
     #endif
         centered_text(body_font,
-                      11.0f,
-                      display_h - 28.0f,
+                      11.0f * scale,
+                      display_h - 28.0f * scale,
                       ui::to_imu32(colors.text_tertiary, 0.86f),
                       ver);
     }

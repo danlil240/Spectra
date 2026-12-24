@@ -433,7 +433,7 @@ bool Renderer::draw_density_line(const Series&              line,
     key.pt_count   = pt_count;
     for (int i = 0; i < 4; ++i)
         key.color[i] = pc.color[i];
-    key.half_width = 0.5f * pc.line_width * scale;
+    key.half_width = 0.5f * pc.line_width * scale * stroke_scale_;
     key.xscale     = v.xscale;
     key.yscale     = v.yscale;
 

@@ -51,6 +51,9 @@ summarise the main changes rather than listing every commit.
 - Native Wayland (`SPECTRA_WAYLAND_NATIVE=1`) on a display with a scale, such as 150 or 200 %: the
   interface has its normal size, plots fill the canvas and follow the mouse, and a tab torn out gets a
   window of the right size.
+- On a scaled display under X11, XWayland and Windows, the small texts, icons and logo of the start page,
+  the title bar of detached panels, and the lines, markers and arrowheads of plots are as large, compared
+  to the rest, as at 100 %. Lines in exported images and files keep their width.
 
 ## [0.8.1] - 2026-12-24
 

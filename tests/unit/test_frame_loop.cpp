@@ -8,6 +8,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -18,6 +19,7 @@
 #include <memory>
 #include <vector>
 
+#include "render/renderer.hpp"
 #include "render/vulkan/vk_backend.hpp"
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/session_runtime.hpp"
@@ -276,6 +278,80 @@ TEST_F(FrameLoop, EachWindowHasTheScaleOfItsDisplay)
     EXPECT_EQ(look(*second), std::pair(2.5f, 2.5f));
     EXPECT_FLOAT_EQ(theme.user_ui_scale(), 1.25f);
     theme.set_ui_scale(1.0f);
+}
+
+// Lines and markers of a plot too, where the display's scale is not the backend's.
+TEST_F(FrameLoop, PlotLinesHaveTheScaleOfTheDisplay)
+{
+    ASSERT_EQ(app_->backend()->pixel_scale(), 1.0f);
+    EXPECT_EQ(app_->renderer()->stroke_scale(), window().ui_ctx->imgui_ui->display_scale());
+    window().ui_ctx->imgui_ui->set_display_scale(2.0f);
+    app_->session()->redraw_tracker().mark_dirty("test");
+    settle();
+    EXPECT_EQ(app_->renderer()->stroke_scale(), 2.0f);
+
+    // The setting is for the interface only.
+    ui::ThemeManager& theme = *window().ui_ctx->theme_mgr;
+    theme.set_ui_scale(1.25f);
+    app_->session()->redraw_tracker().mark_dirty("test");
+    settle();
+    EXPECT_EQ(app_->renderer()->stroke_scale(), 2.0f);
+    theme.set_ui_scale(1.0f);
+}
+
+// The title bar that Spectra draws itself on the window of a detached panel.
+TEST_F(FrameLoop, APanelWindowHasTheScaleOfItsDisplay)
+{
+    ImVec2         content;
+    ImVec2         padding;
+    WindowManager& wm    = *app_->window_manager();
+    WindowContext* panel = wm.create_panel_window(640,
+                                                  480,
+                                                  "panel",
+                                                  [&]
+                                                  {
+                                                      content = ImGui::GetWindowPos();
+                                                      padding = ImGui::GetStyle().WindowPadding;
+                                                  });
+    ASSERT_NE(panel, nullptr);
+    const auto id    = panel->id;
+    const auto frame = [&]
+    {
+        app_->session()->redraw_tracker().mark_dirty("test");
+        app_->step();
+    };
+    panel->ui_ctx->imgui_ui->set_display_scale(1.0f);
+    frame();
+    frame();
+    EXPECT_EQ(content.y, 32.0f);
+    EXPECT_EQ(padding.x, 8.0f);
+
+    panel->ui_ctx->imgui_ui->set_display_scale(2.0f);
+    frame();
+    frame();
+    EXPECT_EQ(content.y, 64.0f);
+    EXPECT_EQ(padding.x, 16.0f);
+
+    // The close button takes clicks where it is drawn: here it is 576..632 by
+    // 4..60, and at 100 % it would be 608..636 by 2..30.
+    const auto open = [&]
+    {
+        const auto& all = wm.windows();
+        return std::any_of(all.begin(), all.end(), [&](const auto* w) { return w->id == id; });
+    };
+    const auto mouse = [&](bool down)
+    {
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(panel->imgui_context));
+        ImGui::GetIO().AddMousePosEvent(590.0f, 50.0f);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+        frame();
+    };
+    mouse(false);
+    ASSERT_TRUE(open());
+    for (int i = 0; i < 3 && open(); ++i)
+        mouse(true);
+    settle();
+    EXPECT_FALSE(open());
 }
 
 // Each window is drawn for what happens in it.

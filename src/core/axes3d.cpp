@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <mutex>
 #include <spectra/camera.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>

@@ -755,10 +755,10 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         if(_test MATCHES "^test_(ui_shell_fixes|ui_shell_welcome_gpu|context_menu_input_gpu|imgui_descriptor_pool_gpu|shell_dock_slot|offscreen_export_gpu|frame_loop)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
-        # The resize case drives the GLFW window directly; glfw is PRIVATE to
-        # the spectra target, so link it here for GLFW/glfw3.h.
-        if(_test STREQUAL "test_window_export_extent" AND SPECTRA_USE_GLFW
-           AND DEFINED _spectra_glfw_link)
+        # These drive GLFW windows directly; glfw is PRIVATE to the spectra
+        # target, so link it here for GLFW/glfw3.h.
+        if(_test MATCHES "^test_(window_export_extent|window_quit|frame_loop|in_flight_buffers_gpu)$"
+           AND SPECTRA_USE_GLFW AND DEFINED _spectra_glfw_link)
             target_link_libraries(unit_${_test} PRIVATE ${_spectra_glfw_link})
         endif()
         # CSV writer shared with the export_csv example plugin (header-only)

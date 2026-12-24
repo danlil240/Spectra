@@ -241,6 +241,7 @@ WindowContext* WindowManager::create_window(uint32_t           width,
         event_system_->window_opened().emit({ptr->id});
     return ptr;
 #elif defined(SPECTRA_USE_SDL3)
+    (void)show;   // SDL windows are shown at once.
     auto* sdl_win = SDL_CreateWindow(title.c_str(),
                                      static_cast<int>(width),
                                      static_cast<int>(height),
@@ -286,6 +287,7 @@ WindowContext* WindowManager::create_window(uint32_t           width,
     (void)width;
     (void)height;
     (void)title;
+    (void)show;
     SPECTRA_LOG_ERROR("window_manager", "create_window: no windowing backend available");
     return nullptr;
 #endif

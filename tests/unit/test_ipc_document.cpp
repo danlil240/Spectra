@@ -17,6 +17,7 @@
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
 #include <spectra/series_stats.hpp>
+#include <thread>
 
 #include "daemon/figure_store.hpp"
 #include "daemon/window_feed.hpp"

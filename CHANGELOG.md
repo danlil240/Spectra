@@ -26,6 +26,8 @@ summarise the main changes rather than listing every commit.
   choosing it again unlinks them.
 - The packages for Ubuntu 26.04 are built with the standard libraries of Ubuntu, so they do not need a
   processor with AVX2.
+- Closing a window no longer asks to save an empty figure, or a saved figure, workspace or layout that was
+  only opened. A file added to the window of another file still asks, because Save writes both.
 
 ## [0.8.1] - 2026-12-24
 

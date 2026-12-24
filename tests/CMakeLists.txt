@@ -2920,3 +2920,25 @@ if(TARGET spectra_ros_plugin AND TARGET spectra-app)
                 $<TARGET_FILE:spectra-app> $<TARGET_FILE:spectra_ros_plugin>)
     set_tests_properties(ros_plugin_no_spectra_copy PROPERTIES LABELS "ros2")
 endif()
+
+# No test may read or write the settings of the person who runs it
+# (~/.config/spectra).  Every GoogleTest program makes an empty settings folder
+# for itself as it starts, so it is safe without ctest too.  The others (scripts
+# and demos) get a folder of their own from ctest.  Keep this at the end of the
+# file: it covers the tests registered above it.
+add_library(spectra_test_private_config OBJECT util/private_config_dir.cpp)
+target_link_libraries(spectra_test_private_config PRIVATE GTest::gtest)
+target_compile_features(spectra_test_private_config PRIVATE cxx_std_20)
+get_property(_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_target IN LISTS _targets)
+    get_target_property(_type ${_target} TYPE)
+    get_target_property(_libs ${_target} LINK_LIBRARIES)
+    if(_type STREQUAL "EXECUTABLE" AND _libs MATCHES "GTest::gtest")
+        target_link_libraries(${_target} PRIVATE spectra_test_private_config)
+    endif()
+endforeach()
+get_property(_tests DIRECTORY PROPERTY TESTS)
+foreach(_test IN LISTS _tests)
+    set_property(TEST ${_test} APPEND PROPERTY ENVIRONMENT
+        "SPECTRA_CONFIG_DIR=${CMAKE_CURRENT_BINARY_DIR}/config/${_test}")
+endforeach()

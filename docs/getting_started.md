@@ -269,7 +269,7 @@ quitting with unsaved changes asks Save / Don't Save / Cancel. While there are u
 changes, Spectra autosaves them to `<config dir>/autosave/` about 5 seconds after you
 stop editing (at most once a minute while you keep editing); if Spectra did not exit cleanly, the next start offers to restore them. Changes made by your
 program (animation callbacks, data streamed from Python) are not counted as unsaved
-edits.
+edits. Neither are empty figures, nor a saved figure, workspace or layout that you only opened.
 
 ## Python API
 

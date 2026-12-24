@@ -21,6 +21,11 @@ fi
 
 export QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-xcb}
 
+# The demos read and save settings: an empty folder, not the user's.
+SPECTRA_CONFIG_DIR=$(mktemp -d) || exit 2
+export SPECTRA_CONFIG_DIR
+trap 'rm -rf "$SPECTRA_CONFIG_DIR"' EXIT
+
 timeout -s TERM -k 5 "$secs" "$bin"
 rc=$?
 

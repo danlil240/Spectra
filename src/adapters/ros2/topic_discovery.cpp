@@ -165,14 +165,7 @@ void TopicDiscovery::start()
                     // Explicit refresh(): full pass now, ignoring any cooldown.
                     errors_.guard("ROS discovery", [this] { do_refresh(/*full_enrich=*/true); });
                 }
-                // Full-query cooldown: skip ALL DDS graph queries when the
-                // topology recently changed, letting rmw_fastrtps finish
-                // processing new participants before we hit it with reads.
-                else if (query_cooldown_ > 0)
-                {
-                    --query_cooldown_;
-                }
-                else
+                else if (pace_.read_now())
                 {
                     errors_.guard("ROS discovery", [this] { do_refresh(/*full_enrich=*/false); });
                 }
@@ -533,26 +526,16 @@ void TopicDiscovery::do_refresh(bool full_enrich)
     if (refresh_done_cb)
         refresh_done_cb();
 
-    // rmw_fastrtps needs its participant database for itself while nodes join: graph reads
-    // contend with the writer lock of its discovery thread, especially when namespaced
-    // participants join (ROS 2 Humble).  A single change is no reason to wait, the user is
-    // waiting for the topic of the node just started; when changes repeat, the pause
-    // between two reads grows with each.
-    //
     // The very first population (from an empty cache) is normal startup and does not count.
-    constexpr int MAX_PAUSE_PASSES = 5;
-    const bool    topology_changed =
+    const bool topology_changed =
         !topic_events.empty() || !service_events.empty() || !node_events.empty();
-    if (topology_changed && !prev_was_empty)
-        query_cooldown_ = std::min(changes_in_a_row_++, MAX_PAUSE_PASSES);
-    else
-        changes_in_a_row_ = 0;
+    pace_.done(topology_changed && !prev_was_empty);
 
     // The details wait for a pass without a change, but not for ever.
     constexpr int MAX_DETAILS_SKIPPED = 3;
     if (full_enrich)
         enrich_all();
-    else if (changes_in_a_row_ > 0 && details_skipped_ < MAX_DETAILS_SKIPPED)
+    else if (pace_.changing() && details_skipped_ < MAX_DETAILS_SKIPPED)
         ++details_skipped_;
     else
         enrich_batch();

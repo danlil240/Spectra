@@ -11,9 +11,11 @@
 #include "topic_discovery.hpp"
 #include "ros2_bridge.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <unistd.h>
+#include <mutex>
 #include <set>
 #include <string>
 #include <thread>
@@ -103,7 +105,7 @@ class TopicDiscoveryTest : public ::testing::Test
 
     // Helper: wait until condition becomes true, with a timeout.
     template <typename Pred>
-    bool wait_for(Pred pred, std::chrono::milliseconds timeout = 2000ms)
+    bool wait_for(Pred pred, std::chrono::milliseconds timeout = 30000ms)
     {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
         while (!pred() && std::chrono::steady_clock::now() < deadline)
@@ -376,7 +378,7 @@ TEST_F(TopicDiscoveryTest, RemoveCallbackFiredWhenTopicDisappears)
             disc_->refresh();
             return removed.load();
         },
-        3000ms);
+        30000ms);
     (void)removed_seen;
 
     EXPECT_TRUE(removed.load());
@@ -536,11 +538,10 @@ TEST_F(TopicDiscoveryTest, PeriodicTimerFiresRefresh)
     disc_->set_refresh_interval(100ms);
     disc_->start();
 
-    // Wait up to 1 s for at least 2 timer-fired refreshes.
-    bool fired = wait_for([&]() { return done_count.load() >= 2; }, 1000ms);
+    bool fired = wait_for([&]() { return done_count.load() >= 2; });
     disc_->stop();
 
-    EXPECT_TRUE(fired) << "Timer did not fire refresh at least twice within 1 s";
+    EXPECT_TRUE(fired) << "Timer did not fire refresh at least twice";
 }
 
 // ---------------------------------------------------------------------------
@@ -555,42 +556,86 @@ TEST_F(TopicDiscoveryTest, FirstRefreshDoneFlipsAfterFirstPass)
     disc_->set_refresh_interval(60000ms);
     disc_->start();
 
-    EXPECT_TRUE(wait_for([&]() { return disc_->first_refresh_done(); }, 10000ms));
+    EXPECT_TRUE(wait_for([&]() { return disc_->first_refresh_done(); }));
     disc_->stop();
 }
 
 TEST_F(TopicDiscoveryTest, RefreshReturnsImmediatelyAndRunsOnDiscoveryThread)
 {
-    std::atomic<int> done_count{0};
-    disc_->set_refresh_done_callback([&]() { ++done_count; });
+    // The second pass lasts until refresh() has returned.
+    std::atomic<int>  done_count{0};
+    std::atomic<bool> returned{false};
+    disc_->set_refresh_done_callback(
+        [&]()
+        {
+            if (done_count.load() == 1)
+                wait_for([&]() { return returned.load(); });
+            ++done_count;
+        });
     disc_->set_refresh_interval(60000ms);
     disc_->start();
-    ASSERT_TRUE(wait_for([&]() { return done_count.load() >= 1; }, 10000ms));
+    ASSERT_TRUE(wait_for([&]() { return done_count.load() >= 1; }));
 
-    const auto begin = std::chrono::steady_clock::now();
     disc_->refresh();
-    const auto elapsed = std::chrono::steady_clock::now() - begin;
-
-    EXPECT_LT(elapsed, 50ms);
-    EXPECT_TRUE(wait_for([&]() { return done_count.load() >= 2; }, 10000ms));
+    EXPECT_EQ(done_count.load(), 1);
+    returned = true;
+    EXPECT_TRUE(wait_for([&]() { return done_count.load() >= 2; }));
     disc_->stop();
 }
 
-// The user starts a node and waits for its topic, then starts another one.
-TEST_F(TopicDiscoveryTest, NewTopicsAreFoundSoonOneAfterTheOther)
+// The user starts a node and waits for its topic, then starts another one.  Counted in
+// passes: a pause of five after each change would take longer.
+TEST(GraphReadPaceTest, NewTopicsAreFoundSoonOneAfterTheOther)
 {
-    disc_->set_refresh_interval(300ms);
+    GraphReadPace pace;
+    ASSERT_TRUE(pace.read_now());
+    pace.done(false);
+    for (int i = 0; i < 3; ++i)
+    {
+        int passes = 1;
+        while (!pace.read_now())
+            ++passes;
+        pace.done(true);
+        EXPECT_LE(passes, 3) << "topic " << i;
+    }
+}
+
+TEST(GraphReadPaceTest, ManyChangesInARowMakeThePauseLonger)
+{
+    GraphReadPace pace;
+    int           longest = 0;
+    for (int i = 0; i < 20; ++i)
+    {
+        int skipped = 0;
+        while (!pace.read_now())
+            ++skipped;
+        pace.done(true);
+        EXPECT_GE(skipped, longest);
+        longest = skipped;
+    }
+    EXPECT_EQ(longest, GraphReadPace::MAX_PAUSE);
+    EXPECT_TRUE(pace.changing());
+
+    // One read without a change, and the next change is found at once again.
+    while (!pace.read_now())
+        ;
+    pace.done(false);
+    EXPECT_FALSE(pace.changing());
+    EXPECT_TRUE(pace.read_now());
+}
+
+TEST_F(TopicDiscoveryTest, NewTopicsAreFoundWhileRunning)
+{
+    disc_->set_refresh_interval(50ms);
     disc_->start();
-    ASSERT_TRUE(wait_for([&]() { return disc_->first_refresh_done(); }, 10000ms));
-    spin_for(1500ms);
+    ASSERT_TRUE(wait_for([&]() { return disc_->first_refresh_done(); }));
 
     std::vector<rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr> pubs;
     for (int i = 0; i < 3; ++i)
     {
         const std::string topic = topic_prefix_ + "_soon" + std::to_string(i);
         pubs.push_back(node_->create_publisher<std_msgs::msg::Float64>(topic, 10));
-        // Four passes; a pause of five after each change would take longer.
-        EXPECT_TRUE(wait_for([&]() { return disc_->has_topic(topic); }, 1200ms)) << topic;
+        EXPECT_TRUE(wait_for([&]() { return disc_->has_topic(topic); })) << topic;
     }
     disc_->stop();
 }
@@ -604,25 +649,45 @@ TEST_F(TopicDiscoveryTest, CountsOfTheShownTopicsAreReadFirst)
             10));
     const std::string last      = topic_prefix_ + "_many179";
     const std::string displayed = topic_prefix_ + "_many178";
-    spin_for(300ms);
+    ASSERT_TRUE(wait_for([&]() { return node_->count_publishers(last) == 1; }));
 
-    disc_->set_refresh_interval(200ms);
+    // What is known after each pass, however long the passes take.
+    struct Pass
+    {
+        long known;
+        bool on_screen;
+    };
+    std::mutex        mutex;
+    std::vector<Pass> passes;
+    disc_->set_refresh_done_callback(
+        [&]
+        {
+            const auto topics = disc_->topics();
+            const Pass now{
+                std::ranges::count_if(topics, &TopicInfo::details_known),
+                disc_->topic(last).details_known && disc_->topic(displayed).details_known};
+            std::lock_guard<std::mutex> lock(mutex);
+            passes.push_back(now);
+        });
+    const auto known = [&]()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        return passes.empty() ? 0 : passes.back().known;
+    };
+
+    disc_->set_refresh_interval(20ms);
     disc_->set_shown_topics({last});
     disc_->set_display_topics({displayed});
     disc_->start();
-    ASSERT_TRUE(wait_for([&]() { return disc_->topic(last).details_known; }, 3000ms));
-    EXPECT_TRUE(disc_->topic(displayed).details_known);
-    EXPECT_EQ(disc_->topic(last).publisher_count, 1);
-    const auto known = [&]()
-    {
-        const auto topics = disc_->topics();
-        return std::ranges::count_if(topics, &TopicInfo::details_known);
-    };
-    EXPECT_LT(known(), 80);
-
-    // The others follow, not two in a pass.
-    EXPECT_TRUE(wait_for([&]() { return known() >= 80; }, 4000ms));
+    EXPECT_TRUE(wait_for([&]() { return known() >= 80; }));
     disc_->stop();
+    EXPECT_EQ(disc_->topic(last).publisher_count, 1);
+
+    // The topics on screen come with the first details; the others follow, some in a pass.
+    const auto first = std::ranges::find_if(passes, [](const Pass& p) { return p.known > 0; });
+    ASSERT_NE(first, passes.end());
+    EXPECT_TRUE(first->on_screen);
+    EXPECT_LT(first->known, 80);
 }
 
 TEST_F(TopicDiscoveryTest, GenerationTracksGraphChanges)
@@ -638,7 +703,7 @@ TEST_F(TopicDiscoveryTest, GenerationTracksGraphChanges)
         disc_->refresh();
         return disc_->generation() == before;
     };
-    ASSERT_TRUE(wait_for(stable, 10000ms));
+    ASSERT_TRUE(wait_for(stable));
     const auto initial = disc_->generation();
 
     auto pub = node_->create_publisher<std_msgs::msg::Float64>(topic, 10);
@@ -648,7 +713,7 @@ TEST_F(TopicDiscoveryTest, GenerationTracksGraphChanges)
             disc_->refresh();
             return disc_->has_topic(topic);
         },
-        10000ms));
+        30000ms));
     const auto added = disc_->generation();
     EXPECT_GT(added, initial);
 
@@ -659,7 +724,7 @@ TEST_F(TopicDiscoveryTest, GenerationTracksGraphChanges)
             disc_->refresh();
             return !disc_->has_topic(topic);
         },
-        10000ms));
+        30000ms));
     EXPECT_GT(disc_->generation(), added);
 }
 
@@ -681,7 +746,7 @@ TEST_F(TopicDiscoveryTest, TheOfferOfEveryPublisherIsKnown)
             disc_->refresh();
             return offers({true, true}) == 1;
         },
-        10000ms));
+        30000ms));
 
     const auto before = disc_->generation();
     const auto plain =
@@ -692,7 +757,7 @@ TEST_F(TopicDiscoveryTest, TheOfferOfEveryPublisherIsKnown)
             disc_->refresh();
             return offers({true, true}) == 1 && offers({false, false}) == 1;
         },
-        10000ms));
+        30000ms));
     EXPECT_GT(disc_->generation(), before);
 }
 

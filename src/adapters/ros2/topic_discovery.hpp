@@ -15,6 +15,7 @@
 //   // ...
 //   disc.stop();
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -73,6 +74,41 @@ struct NodeInfo
     std::string name;
     std::string namespace_;
     std::string full_name;   // namespace + "/" + name  (normalised)
+};
+
+// In which passes of the discovery thread the graph is read.
+//
+// rmw_fastrtps needs its participant database for itself while nodes join: graph reads
+// contend with the writer lock of its discovery thread, especially when namespaced
+// participants join (ROS 2 Humble).  A single change is no reason to wait, the user is
+// waiting for the topic of the node just started; when reads one after the other find
+// changes, the pause between them grows with each.
+class GraphReadPace
+{
+   public:
+    static constexpr int MAX_PAUSE = 5;
+
+    // At the start of a pass: false when this one leaves the graph alone.
+    bool read_now()
+    {
+        if (pause_ == 0)
+            return true;
+        --pause_;
+        return false;
+    }
+    // After a read.
+    void done(bool found_a_change)
+    {
+        if (found_a_change)
+            pause_ = std::min(changes_in_a_row_++, MAX_PAUSE);
+        else
+            changes_in_a_row_ = 0;
+    }
+    bool changing() const { return changes_in_a_row_ > 0; }
+
+   private:
+    int pause_{0};
+    int changes_in_a_row_{0};
 };
 
 // ---------------------------------------------------------------------------
@@ -247,12 +283,8 @@ class TopicDiscovery
     std::vector<std::string> shown_topics_;     // guarded by mutex_
     std::vector<std::string> display_topics_;   // guarded by mutex_
 
-    // Passes to skip before the graph is read again, and how many passes that read it have
-    // found a change one after the other: the more, the longer the pause.  Gives
-    // rmw_fastrtps's discovery room while many nodes join.
-    int query_cooldown_{0};
-    int changes_in_a_row_{0};
-    int details_skipped_{0};   // passes without enrich_batch() because of a change
+    GraphReadPace pace_;
+    int           details_skipped_{0};   // passes without enrich_batch() because of a change
 };
 
 }   // namespace spectra::adapters::ros2

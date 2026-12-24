@@ -18,7 +18,7 @@
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/time_axis.hpp"
 #include "ui/figures/subplot_ops.hpp"
-#include "ui/workspace/data_binding.hpp"
+#include "core/data_binding.hpp"
 
 using namespace spectra;
 

@@ -9,6 +9,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include "ui/overlay/live_status.hpp"
     #include "ui/shell/floating_panel.hpp"
     #include "ui/theme/theme_imgui.hpp"
 #endif
@@ -71,8 +72,16 @@ bool TopicsPanel::submit_subscribe(const std::string& topic_name,
     req.figure_id    = figure_id;
     req.axes_index   = axes_index;
     req.series_index = 0xFFFFFFFFu;
+    req.live_window  = window_;
     subscribe_cb_(req);
     return true;
+}
+
+void TopicsPanel::choose_window(float seconds, Figure* figure)
+{
+    window_ = std::max(seconds, 0.0f);
+    if (figure)
+        set_topic_window(*figure, window_);
 }
 
 std::vector<std::string> TopicsPanel::topic_names() const
@@ -147,9 +156,50 @@ void TopicsPanel::draw_data_sources()
 #endif
 }
 
-bool TopicsPanel::draw()
+void TopicsPanel::draw_time_window(Figure* figure)
+{
+#ifdef SPECTRA_USE_IMGUI
+    // The length the figure shows (the wheel changes it too), else the one the
+    // next topic opens with.
+    const float shown = (figure ? topic_window(*figure) : std::nullopt).value_or(window_);
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Window");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.5f);
+    if (ImGui::BeginCombo("##topic_window", window_label(shown).c_str()))
+    {
+        for (const float seconds : WINDOW_CHOICES)
+            if (ImGui::Selectable(window_label(seconds).c_str(), seconds == shown))
+                choose_window(seconds, figure);
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("How much of the newest data topic plots show");
+
+    const LiveAxesStatus live = figure ? live_status(*figure) : LiveAxesStatus{};
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!live.live);
+    // One width for both labels, so the button does not move under the pointer.
+    const float width = ImGui::CalcTextSize("Resume").x + 2.0f * ImGui::GetStyle().FramePadding.x;
+    if (ImGui::Button(live.live && !live.following ? "Resume###topic_pause" : "Pause###topic_pause",
+                      ImVec2(width, 0.0f)))
+        toggle_live_follow(*figure);
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s",
+                          !live.live       ? "Plot a topic with a window length to pause it"
+                          : live.following ? "Hold the view still; samples keep arriving (Space)"
+                                           : "Follow the newest samples again (Space)");
+#else
+    (void)figure;
+#endif
+}
+
+bool TopicsPanel::draw(Figure* figure)
 {
 #ifndef SPECTRA_USE_IMGUI
+    (void)figure;
     return false;
 #else
     if (!visible_)
@@ -180,6 +230,7 @@ bool TopicsPanel::draw()
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##topic_filter", "Filter…", filter_buf_, sizeof(filter_buf_));
 
+    draw_time_window(figure);
     draw_data_sources();
 
     std::vector<ipc::TopicInfoEntry> snapshot;

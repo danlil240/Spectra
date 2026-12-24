@@ -905,6 +905,9 @@ struct ReqSubscribeTopicPayload
     uint64_t    figure_id    = 0;
     uint32_t    axes_index   = 0;
     uint32_t    series_index = 0xFFFFFFFFu;
+    // Show the latest this many seconds of x and follow new samples; 0 = fit
+    // all samples.  An axes with a live window keeps its own.
+    float live_window = 0.0f;
 };
 
 // Client → Backend: drop a topic subscription.

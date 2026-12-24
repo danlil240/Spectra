@@ -517,6 +517,7 @@ table ReqSubscribeTopicPayload {
     figure_id: uint64 = 0;
     axes_index: uint32 = 0;
     series_index: uint32 = 0xFFFFFFFF;   // UINT32_MAX = auto-create new series
+    live_window: float = 0;              // seconds of x to show and follow; 0 = fit all samples
 }
 
 table ReqUnsubscribeTopicPayload {

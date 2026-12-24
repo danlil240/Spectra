@@ -20,7 +20,7 @@
 #include "math/spectrum_view.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/figures/figure_manager.hpp"
-#include "ui/workspace/data_binding.hpp"
+#include "core/data_binding.hpp"
 
 namespace spectra
 {

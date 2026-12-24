@@ -140,7 +140,7 @@ A topic published by any process shows up in the running app:
 
 ## Commands
 
-`list_commands` is the authority. These are the ones in 0.8.0, without the add-on commands.
+`list_commands` is the authority. These are the ones in 0.8.1, without the add-on commands.
 
 | Area | Command ids |
 |---|---|

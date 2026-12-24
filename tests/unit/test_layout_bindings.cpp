@@ -3,7 +3,6 @@
 // topic / CSV providers.
 
 #include <chrono>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -23,6 +22,7 @@
 #endif
 
 #include "daemon/topic_registry.hpp"
+#include "env_guard.hpp"
 #include "math/data_transform.hpp"
 #include "ui/workspace/binding_resolver.hpp"
 #include "ui/workspace/data_binding.hpp"
@@ -42,24 +42,6 @@ std::string read_file(const fs::path& p)
     std::ostringstream ss;
     ss << f.rdbuf();
     return ss.str();
-}
-
-void set_env(const char* name, const char* value)
-{
-#ifdef _WIN32
-    _putenv_s(name, value);
-#else
-    ::setenv(name, value, 1);
-#endif
-}
-
-void unset_env(const char* name)
-{
-#ifdef _WIN32
-    _putenv_s(name, "");
-#else
-    ::unsetenv(name);
-#endif
 }
 
 fs::path temp_path(const std::string& name)
@@ -778,7 +760,8 @@ TEST(LayoutSession, SavedLabelsAndCsvReplacement)
 {
     const fs::path cfg = temp_path("cfg");
     fs::create_directories(cfg);
-    set_env("SPECTRA_CONFIG_DIR", cfg.string().c_str());
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(cfg.string());
 
     auto fig  = make_dashboard();
     auto data = capture_layout(*fig);
@@ -840,7 +823,6 @@ TEST(LayoutSession, SavedLabelsAndCsvReplacement)
     session.prune();
     EXPECT_TRUE(session.slots().empty());
 
-    unset_env("SPECTRA_CONFIG_DIR");
     fs::remove_all(cfg);
 }
 

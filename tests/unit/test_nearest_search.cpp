@@ -565,9 +565,23 @@ struct Hover
         Context()
         {
             ImGui::CreateContext();
-            ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+            ImGuiIO& io    = ImGui::GetIO();
+            io.IniFilename = nullptr;
+            io.DeltaTime   = 1.0f / 60.0f;
+            io.DisplaySize = ImVec2(900.0f, 600.0f);
+            // A data tip is measured with the font.
+            io.Fonts->AddFontDefault();
+            unsigned char* pixels = nullptr;
+            int            w      = 0;
+            int            h      = 0;
+            io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+            ImGui::NewFrame();
         }
-        ~Context() { ImGui::DestroyContext(); }
+        ~Context()
+        {
+            ImGui::EndFrame();
+            ImGui::DestroyContext();
+        }
     } context;
     std::atomic<int> woken{0};
     Plot             plot;

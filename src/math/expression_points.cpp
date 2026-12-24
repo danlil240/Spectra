@@ -450,9 +450,4 @@ double ExpressionPoints::evaluate(double x, double y, size_t i, size_t n)
     return engine_->evaluate_values(values_, x);
 }
 
-void ExpressionPoints::reset()
-{
-    engine_->reset_state();
-}
-
 }   // namespace spectra

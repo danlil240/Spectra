@@ -131,9 +131,8 @@ class FontFallbackChain
     // in the chain has (e.g. find_system_font_for).  Empty disables it.
     void set_system_lookup(SystemFontLookup lookup);
 
-    // Font bytes / face offset / face index for a font returned by find().
+    // Font bytes / face index for a font returned by find().
     const uint8_t* font_data(int index) const;
-    int            font_offset(int index) const;
     int            face_index(int index) const;
     // Opaque pointer to the parsed stbtt_fontinfo for a font returned by find().
     const void* font_info(int index) const;

@@ -88,19 +88,6 @@ pid_t ProcessManager::spawn_agent_for_window(ipc::WindowId wid)
     return pid;
 }
 
-bool ProcessManager::is_alive(pid_t pid) const
-{
-#ifndef _WIN32
-    int   status = 0;
-    pid_t result = ::waitpid(pid, &status, WNOHANG);
-    return result == 0;   // 0 means still running
-#else
-    std::lock_guard lock(mu_);
-    const auto      it = processes_.find(pid);
-    return it != processes_.end() && !platform::has_ended(it->second.process);
-#endif
-}
-
 std::vector<ProcessManager::Ended> ProcessManager::reap_finished()
 {
     std::lock_guard    lock(mu_);

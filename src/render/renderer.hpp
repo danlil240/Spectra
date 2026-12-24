@@ -538,8 +538,7 @@ class Renderer
         Lines3D ticks3d;
         // 3D arrows
         BufferHandle arrow_tri_buffer[FRAME_BUFFER_SLOTS];
-        size_t       arrow_tri_capacity[FRAME_BUFFER_SLOTS]     = {};
-        uint32_t     arrow_tri_vertex_count[FRAME_BUFFER_SLOTS] = {};
+        size_t       arrow_tri_capacity[FRAME_BUFFER_SLOTS] = {};
 
         // Camera-relative rendering: current view center for 2D axes.
         // Grid and border vertices are generated relative to this origin.

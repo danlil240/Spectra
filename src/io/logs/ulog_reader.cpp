@@ -240,162 +240,6 @@ std::string ULogInfoMessage::as_string() const
     return {};
 }
 
-int64_t ULogInfoMessage::as_int() const
-{
-    if (auto* i = std::get_if<int32_t>(&value))
-        return *i;
-    if (auto* u = std::get_if<uint32_t>(&value))
-        return static_cast<int64_t>(*u);
-    if (auto* i64 = std::get_if<int64_t>(&value))
-        return *i64;
-    if (auto* u64 = std::get_if<uint64_t>(&value))
-        return static_cast<int64_t>(*u64);
-    return 0;
-}
-
-double ULogInfoMessage::as_double() const
-{
-    if (auto* f = std::get_if<float>(&value))
-        return *f;
-    if (auto* d = std::get_if<double>(&value))
-        return *d;
-    if (auto* i = std::get_if<int32_t>(&value))
-        return *i;
-    if (auto* u = std::get_if<uint32_t>(&value))
-        return *u;
-    return 0.0;
-}
-
-// ---------------------------------------------------------------------------
-// ULogTimeSeries
-// ---------------------------------------------------------------------------
-
-std::pair<std::vector<float>, std::vector<float>> ULogTimeSeries::extract_field(
-    const std::string& field_name) const
-{
-    if (!format)
-        return {};
-
-    // Find the field.
-    const ULogField* target = nullptr;
-    for (auto& f : format->fields)
-    {
-        if (f.name == field_name)
-        {
-            target = &f;
-            break;
-        }
-    }
-    if (!target)
-        return {};
-
-    std::vector<float> times;
-    std::vector<float> values;
-    times.reserve(rows.size());
-    values.reserve(rows.size());
-
-    for (const auto row : rows)
-    {
-        times.push_back(static_cast<float>(row.timestamp_us) * 1e-6f);
-
-        switch (target->base_type)
-        {
-            case ULogFieldType::Float:
-                values.push_back(row.field_at<float>(target->offset));
-                break;
-            case ULogFieldType::Double:
-                values.push_back(static_cast<float>(row.field_at<double>(target->offset)));
-                break;
-            case ULogFieldType::Int32:
-                values.push_back(static_cast<float>(row.field_at<int32_t>(target->offset)));
-                break;
-            case ULogFieldType::UInt32:
-                values.push_back(static_cast<float>(row.field_at<uint32_t>(target->offset)));
-                break;
-            case ULogFieldType::Int16:
-                values.push_back(static_cast<float>(row.field_at<int16_t>(target->offset)));
-                break;
-            case ULogFieldType::UInt16:
-                values.push_back(static_cast<float>(row.field_at<uint16_t>(target->offset)));
-                break;
-            case ULogFieldType::Int8:
-                values.push_back(static_cast<float>(row.field_at<int8_t>(target->offset)));
-                break;
-            case ULogFieldType::UInt8:
-                values.push_back(static_cast<float>(row.field_at<uint8_t>(target->offset)));
-                break;
-            case ULogFieldType::Int64:
-                values.push_back(static_cast<float>(row.field_at<int64_t>(target->offset)));
-                break;
-            case ULogFieldType::UInt64:
-                values.push_back(static_cast<float>(row.field_at<uint64_t>(target->offset)));
-                break;
-            case ULogFieldType::Bool:
-                values.push_back(row.field_at<uint8_t>(target->offset) ? 1.0f : 0.0f);
-                break;
-            default:
-                values.push_back(0.0f);
-                break;
-        }
-    }
-
-    return {std::move(times), std::move(values)};
-}
-
-std::pair<std::vector<float>, std::vector<float>> ULogTimeSeries::extract_array_element(
-    const std::string& field_name,
-    int                index) const
-{
-    if (!format || index < 0)
-        return {};
-
-    const ULogField* target = nullptr;
-    for (auto& f : format->fields)
-    {
-        if (f.name == field_name && index < f.array_size)
-        {
-            target = &f;
-            break;
-        }
-    }
-    if (!target)
-        return {};
-
-    size_t elem_size   = ulog_field_size(target->base_type);
-    size_t elem_offset = target->offset + static_cast<size_t>(index) * elem_size;
-
-    std::vector<float> times;
-    std::vector<float> values;
-    times.reserve(rows.size());
-    values.reserve(rows.size());
-
-    for (const auto row : rows)
-    {
-        times.push_back(static_cast<float>(row.timestamp_us) * 1e-6f);
-
-        switch (target->base_type)
-        {
-            case ULogFieldType::Float:
-                values.push_back(row.field_at<float>(elem_offset));
-                break;
-            case ULogFieldType::Double:
-                values.push_back(static_cast<float>(row.field_at<double>(elem_offset)));
-                break;
-            case ULogFieldType::Int32:
-                values.push_back(static_cast<float>(row.field_at<int32_t>(elem_offset)));
-                break;
-            case ULogFieldType::UInt32:
-                values.push_back(static_cast<float>(row.field_at<uint32_t>(elem_offset)));
-                break;
-            default:
-                values.push_back(0.0f);
-                break;
-        }
-    }
-
-    return {std::move(times), std::move(values)};
-}
-
 // ---------------------------------------------------------------------------
 // ULogReader — construction / destruction
 // ---------------------------------------------------------------------------
@@ -571,7 +415,6 @@ void ULogReader::close()
 {
     metadata_ = {};
     formats_.clear();
-    subscriptions_.clear();
     by_msg_id_.clear();
     rows_by_msg_id_.clear();
     data_.clear();
@@ -599,21 +442,10 @@ const ULogMetadata& ULogReader::metadata() const noexcept
     return metadata_;
 }
 
-const std::unordered_map<std::string, ULogMessageFormat>& ULogReader::message_formats()
-    const noexcept
-{
-    return formats_;
-}
-
 const ULogMessageFormat* ULogReader::format(const std::string& name) const
 {
     auto it = formats_.find(name);
     return it != formats_.end() ? &it->second : nullptr;
-}
-
-const std::vector<ULogSubscription>& ULogReader::subscriptions() const noexcept
-{
-    return subscriptions_;
 }
 
 std::vector<std::string> ULogReader::topic_names() const
@@ -698,11 +530,6 @@ const std::string& ULogReader::last_error() const noexcept
 {
     return last_error_;
 }
-void ULogReader::clear_error() noexcept
-{
-    last_error_.clear();
-}
-
 // ---------------------------------------------------------------------------
 // parse_header
 // ---------------------------------------------------------------------------
@@ -1561,7 +1388,6 @@ bool ULogReader::parse_subscription_message(const uint8_t* payload, uint16_t len
         sub.message_name.pop_back();
 
     // Register subscription.
-    subscriptions_.push_back(sub);
 
     // Create time series entry.
     auto  key       = make_data_key(sub.message_name, sub.multi_id);

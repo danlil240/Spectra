@@ -83,7 +83,7 @@ function(add_spectra_test subdir name)
     target_link_libraries(${target_name} PRIVATE spectra GTest::gtest_main)
     spectra_windows_utf8(${target_name})   # as the programs
     target_compile_features(${target_name} PRIVATE cxx_std_20)
-    # Tests need access to internal src/ headers (e.g. core/transform.hpp)
+    # Tests need access to internal src/ headers (e.g. core/layout.hpp)
     # and shared test utilities (tests/util/)
     target_include_directories(${target_name} PRIVATE
         ${CMAKE_SOURCE_DIR}/src
@@ -106,7 +106,6 @@ endfunction()
 # Unit tests — guarded by if(EXISTS) so parallel agents don't break each other's builds.
 # When adding a new test, just append the name to this list.
 set(SPECTRA_UNIT_TESTS
-    test_transform
     test_window_png_export
     test_window_png_export_gpu
     test_window_export_extent
@@ -295,7 +294,7 @@ set(SPECTRA_UNIT_TESTS
     test_cvd_preview_gpu
     test_shape3d_first_frame
     test_shape2d_first_frame
-    # test_axes3d  # Not a proper GTEST file, uses plain functions with assert
+    test_axes3d
     test_series3d
     test_depth_buffer
     test_3d_integration

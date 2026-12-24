@@ -40,8 +40,6 @@ class ShapeSeries3D;
 
 class Renderer;
 class Backend;
-class GpuBuffer;
-class RingBuffer;
 
 class Animator;
 class AnimationController;

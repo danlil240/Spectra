@@ -155,52 +155,10 @@ TEST_F(SingleWindowFixture, OffscreenFramebufferCreation)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// PHASE 1 — WindowContext Extraction
-// Tests that WindowContext struct exists and single-window behavior is preserved.
-// ═══════════════════════════════════════════════════════════════════════════════
-
-#ifdef SPECTRA_HAS_WINDOW_CONTEXT
-
-TEST(WindowContextPhase1, SingleWindowUnchanged)
-{
-    // Single window must still work identically
-    App                app({.headless = true, .socket_path = ""});
-    auto&              fig = app.figure({.width = 640, .height = 480});
-    auto&              ax  = fig.subplot(1, 1, 1);
-    std::vector<float> x   = {0.0f, 1.0f, 2.0f};
-    std::vector<float> y   = {0.0f, 1.0f, 0.5f};
-    ax.line(x, y);
-    app.run();
-
-    std::vector<uint8_t> pixels(640 * 480 * 4);
-    ASSERT_TRUE(app.backend()->readback_framebuffer(pixels.data(), 640, 480));
-}
-
-TEST(WindowContextPhase1, GlfwTerminateNotCalledOnShutdown)
-{
-    // Verify GlfwAdapter::shutdown() no longer calls glfwTerminate()
-    // This is a behavioral test — hard to verify without mocking.
-    // For now, just verify that creating and destroying multiple Apps
-    // in sequence doesn't crash (which it would if glfwTerminate was
-    // called prematurely).
-    for (int i = 0; i < 3; ++i)
-    {
-        App   app({.headless = true, .socket_path = ""});
-        auto& fig = app.figure({.width = 320, .height = 240});
-        fig.subplot(1, 1, 1);
-        app.run();
-    }
-}
-
-#endif   // SPECTRA_HAS_WINDOW_CONTEXT
-
-// ═══════════════════════════════════════════════════════════════════════════════
 // PHASE 2 STUB — Multi-Window Simulation (always runs)
 // Uses the stub MultiWindowFixture (N independent headless Apps) to validate
 // the test structure itself.
 // ═══════════════════════════════════════════════════════════════════════════════
-
-#ifndef SPECTRA_HAS_WINDOW_MANAGER
 
 TEST_F(MultiWindowFixture, StubTwoWindowsRender)
 {
@@ -249,8 +207,6 @@ TEST_F(MultiWindowFixture, StubNoHangMultipleWindows)
     GpuHangDetector detector(std::chrono::seconds(30));
     detector.expect_no_hang("render 3 stub windows", [&]() { render_all_windows(); });
 }
-
-#endif   // !SPECTRA_HAS_WINDOW_MANAGER
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // PHASE 4 — Tab Tear-Off

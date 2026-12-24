@@ -1283,12 +1283,10 @@ inline float outside_reserved_width(const AxesBase& axes, const LegendConfig& cf
 // AUTO_OUTSIDE_COVERAGE of its plot area, or would cover data in every
 // corner, moves to the OutsideRight strip when
 // the cell has room for it: the plot keeps at least AUTO_OUTSIDE_MIN_PLOT_W
-// pixels and the strip can show a swatch plus AUTO_OUTSIDE_MIN_LABEL_W of
-// label.  Otherwise the compact (possibly "+N more") inside legend is kept.
-// Explicitly placed legends are never moved.
-inline constexpr float AUTO_OUTSIDE_COVERAGE    = 0.4f;
-inline constexpr float AUTO_OUTSIDE_MIN_PLOT_W  = 200.0f;
-inline constexpr float AUTO_OUTSIDE_MIN_LABEL_W = 48.0f;
+// pixels and the strip can show a swatch and a label.  Otherwise the compact (possibly "+N more")
+// inside legend is kept. Explicitly placed legends are never moved.
+inline constexpr float AUTO_OUTSIDE_COVERAGE   = 0.4f;
+inline constexpr float AUTO_OUTSIDE_MIN_PLOT_W = 200.0f;
 // ...and likewise when even its clearest inside corner scores at least this
 // much data overlap (best_inside_overlap units: 4 px of line or a tenth of
 // a hidden marker each).

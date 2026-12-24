@@ -12,11 +12,6 @@ namespace spectra::ipc
 namespace
 {
 
-uint16_t read_u16_le(const uint8_t* p)
-{
-    return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
-}
-
 uint32_t read_u32_le(const uint8_t* p)
 {
     return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8)
@@ -51,13 +46,6 @@ bool PayloadDecoder::next()
     return true;
 }
 
-uint16_t PayloadDecoder::as_u16() const
-{
-    if (len_ < 2)
-        return 0;
-    return read_u16_le(&data_[val_offset_]);
-}
-
 uint32_t PayloadDecoder::as_u32() const
 {
     if (len_ < 4)
@@ -86,19 +74,6 @@ float tlv_payload_as_float(const PayloadDecoder& dec)
     float    val  = NAN;
     std::memcpy(&val, &bits, 4);
     return val;
-}
-
-double tlv_payload_as_double(const PayloadDecoder& dec)
-{
-    uint64_t bits = dec.as_u64();
-    double   val  = NAN;
-    std::memcpy(&val, &bits, 8);
-    return val;
-}
-
-bool tlv_payload_as_bool(const PayloadDecoder& dec)
-{
-    return dec.as_u16() != 0;
 }
 
 std::vector<float> tlv_payload_as_float_array(const PayloadDecoder& dec)

@@ -348,7 +348,6 @@ void Renderer::render_arrows(Axes3D&           axes,
             gpu.arrow_tri_capacity[slot] = tri_bytes * 2;
         }
         backend_.upload_buffer(gpu.arrow_tri_buffer[slot], arrow_tri_scratch_.data(), tri_bytes);
-        gpu.arrow_tri_vertex_count[slot] = tri_vert_count;
 
         // The arrows are in box space: identity model matrix, and a headlight is
         // simply the direction towards the camera.

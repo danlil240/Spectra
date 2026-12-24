@@ -59,9 +59,7 @@ QueueFamilyIndices find_queue_families(VkPhysicalDevice device,
 
 // Logical device creation
 // Has a second graphics queue where the device offers one (graphics_queue_count).
-VkDevice create_logical_device(VkPhysicalDevice          physical_device,
-                               const QueueFamilyIndices& indices,
-                               bool                      enable_validation);
+VkDevice create_logical_device(VkPhysicalDevice physical_device, const QueueFamilyIndices& indices);
 
 // Graphics queues that create_logical_device() asks for: 1 or 2.
 uint32_t graphics_queue_count(VkPhysicalDevice physical_device, const QueueFamilyIndices& indices);

@@ -1232,21 +1232,6 @@ bool FigureStore::add_knob(const ipc::SnapshotKnobState& knob)
     return true;
 }
 
-bool FigureStore::set_knob_value(const std::string& name, float value)
-{
-    std::lock_guard lock(mu_);
-    for (auto& k : knobs_)
-    {
-        if (k.name == name)
-        {
-            k.value = value;
-            bump_revision();
-            return true;
-        }
-    }
-    return false;
-}
-
 // --- Load snapshot (app → backend push) ---
 
 std::vector<uint64_t> FigureStore::load_snapshot(const ipc::StateSnapshotPayload& snap)

@@ -15,7 +15,6 @@
 //       // handle error via reader.last_error()
 //   }
 //   auto& meta = reader.metadata();
-//   auto& msgs = reader.message_formats();
 //
 //   // Iterate logged data for a specific topic:
 //   auto data = reader.data_for("vehicle_attitude");
@@ -246,16 +245,6 @@ struct ULogTimeSeries
     uint8_t                  multi_id{0};
     const ULogMessageFormat* format{nullptr};   // non-owning pointer
     ULogRows                 rows;
-
-    // Convenience: extract a named float field as parallel arrays.
-    // Returns {timestamps_sec, values}.  Empty if field not found.
-    std::pair<std::vector<float>, std::vector<float>> extract_field(
-        const std::string& field_name) const;
-
-    // Extract an array field element (e.g. "q[0]" from float[4] q).
-    std::pair<std::vector<float>, std::vector<float>> extract_array_element(
-        const std::string& field_name,
-        int                index) const;
 };
 
 // ---------------------------------------------------------------------------
@@ -273,8 +262,6 @@ struct ULogInfoMessage
 
     // Convenience accessors.
     std::string as_string() const;
-    int64_t     as_int() const;
-    double      as_double() const;
 };
 
 // ---------------------------------------------------------------------------
@@ -444,18 +431,12 @@ class ULogReader
     // Message formats
     // ------------------------------------------------------------------
 
-    // All parsed FORMAT definitions, keyed by message name.
-    const std::unordered_map<std::string, ULogMessageFormat>& message_formats() const noexcept;
-
     // Lookup a specific format by name.
     const ULogMessageFormat* format(const std::string& name) const;
 
     // ------------------------------------------------------------------
     // Subscriptions (topics)
     // ------------------------------------------------------------------
-
-    // All subscription records (msg_id → topic + multi_id).
-    const std::vector<ULogSubscription>& subscriptions() const noexcept;
 
     // List of unique topic names that have logged data.
     std::vector<std::string> topic_names() const;
@@ -504,7 +485,6 @@ class ULogReader
     // ------------------------------------------------------------------
 
     const std::string& last_error() const noexcept;
-    void               clear_error() noexcept;
 
    private:
     bool open_impl(const std::string& file_path);
@@ -573,7 +553,6 @@ class ULogReader
 
     // Parsed content.
     std::unordered_map<std::string, ULogMessageFormat> formats_;
-    std::vector<ULogSubscription>                      subscriptions_;
     std::map<std::string, ULogTimeSeries>              data_;
 
     // msg_id → series (nullptr when unsubscribed); points into data_ nodes.

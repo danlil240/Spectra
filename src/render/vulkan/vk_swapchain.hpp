@@ -29,9 +29,6 @@ struct SwapchainContext
     VkImage               msaa_color_image  = VK_NULL_HANDLE;
     VkDeviceMemory        msaa_color_memory = VK_NULL_HANDLE;
     VkImageView           msaa_color_view   = VK_NULL_HANDLE;
-    VkImage               msaa_depth_image  = VK_NULL_HANDLE;
-    VkDeviceMemory        msaa_depth_memory = VK_NULL_HANDLE;
-    VkImageView           msaa_depth_view   = VK_NULL_HANDLE;
 };
 
 struct SwapchainSupportDetails
@@ -102,9 +99,6 @@ struct OffscreenContext
     VkImage               msaa_color_image  = VK_NULL_HANDLE;
     VkDeviceMemory        msaa_color_memory = VK_NULL_HANDLE;
     VkImageView           msaa_color_view   = VK_NULL_HANDLE;
-    VkImage               msaa_depth_image  = VK_NULL_HANDLE;
-    VkDeviceMemory        msaa_depth_memory = VK_NULL_HANDLE;
-    VkImageView           msaa_depth_view   = VK_NULL_HANDLE;
     // Persistent readback staging buffer (reused across frames to avoid alloc/free per readback)
     VkBuffer       readback_buffer     = VK_NULL_HANDLE;
     VkDeviceMemory readback_memory     = VK_NULL_HANDLE;

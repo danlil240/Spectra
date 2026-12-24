@@ -22,19 +22,6 @@ void FrameScheduler::set_target_fps(float fps)
     }
 }
 
-void FrameScheduler::set_fixed_timestep(float dt)
-{
-    use_fixed_timestep_ = true;
-    fixed_dt_           = dt;
-    accumulator_        = 0.0f;
-}
-
-void FrameScheduler::clear_fixed_timestep()
-{
-    use_fixed_timestep_ = false;
-    accumulator_        = 0.0f;
-}
-
 void FrameScheduler::begin_frame()
 {
     frame_start_ = Clock::now();
@@ -75,16 +62,7 @@ void FrameScheduler::begin_frame()
         raw_dt = 0.25f;
     }
 
-    if (use_fixed_timestep_)
-    {
-        accumulator_ += raw_dt;
-        frame_.dt = fixed_dt_;
-    }
-    else
-    {
-        frame_.dt = raw_dt;
-    }
-
+    frame_.dt          = raw_dt;
     frame_.elapsed_sec = static_cast<float>(elapsed_since_start.count());
     frame_.number++;
 
@@ -132,7 +110,6 @@ void FrameScheduler::reset()
 {
     first_frame_       = true;
     frame_             = Frame{};
-    accumulator_       = 0.0f;
     stats_             = FrameStats{};
     last_dt_ms_        = 0.0f;
     max_dt_in_window_  = 0.0f;

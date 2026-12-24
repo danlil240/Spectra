@@ -211,23 +211,15 @@ TEST(ULogReaderTest, ParseDataMessages)
     EXPECT_EQ(ts->rows[1].timestamp_us, 200000u);
     EXPECT_EQ(ts->rows[2].timestamp_us, 300000u);
 
-    // Extract field values.
-    auto [times, values] = ts->extract_field("value");
-    ASSERT_EQ(times.size(), 3u);
-    ASSERT_EQ(values.size(), 3u);
-
-    EXPECT_NEAR(times[0], 0.1f, 0.001f);
-    EXPECT_NEAR(times[1], 0.2f, 0.001f);
-    EXPECT_NEAR(times[2], 0.3f, 0.001f);
-
-    EXPECT_FLOAT_EQ(values[0], 1.5f);
-    EXPECT_FLOAT_EQ(values[1], 2.5f);
-    EXPECT_FLOAT_EQ(values[2], 3.5f);
+    // The value follows the 8-byte timestamp.
+    EXPECT_FLOAT_EQ(ts->rows[0].field_at<float>(8), 1.5f);
+    EXPECT_FLOAT_EQ(ts->rows[1].field_at<float>(8), 2.5f);
+    EXPECT_FLOAT_EQ(ts->rows[2].field_at<float>(8), 3.5f);
 
     std::remove(path.c_str());
 }
 
-TEST(ULogReaderTest, ExtractArrayElement)
+TEST(ULogReaderTest, ArrayField)
 {
     ULogBuilder builder;
     builder.add_format("vec_msg:uint64_t timestamp;float[3] xyz");
@@ -245,21 +237,14 @@ TEST(ULogReaderTest, ExtractArrayElement)
     auto* ts = reader.data_for("vec_msg");
     ASSERT_NE(ts, nullptr);
 
-    auto [t0, v0] = ts->extract_array_element("xyz", 0);
-    auto [t1, v1] = ts->extract_array_element("xyz", 1);
-    auto [t2, v2] = ts->extract_array_element("xyz", 2);
-
-    ASSERT_EQ(v0.size(), 1u);
-    ASSERT_EQ(v1.size(), 1u);
-    ASSERT_EQ(v2.size(), 1u);
-
-    EXPECT_FLOAT_EQ(v0[0], 10.0f);
-    EXPECT_FLOAT_EQ(v1[0], 20.0f);
-    EXPECT_FLOAT_EQ(v2[0], 30.0f);
-
-    // Out of bounds.
-    auto [t3, v3] = ts->extract_array_element("xyz", 5);
-    EXPECT_TRUE(v3.empty());
+    ASSERT_EQ(ts->rows.size(), 1u);
+    ASSERT_NE(ts->format, nullptr);
+    ASSERT_EQ(ts->format->fields.size(), 2u);
+    const auto& field = ts->format->fields[1];
+    EXPECT_EQ(field.name, "xyz");
+    ASSERT_EQ(field.array_size, 3);
+    for (size_t i = 0; i < 3; ++i)
+        EXPECT_FLOAT_EQ(ts->rows[0].field_at<float>(field.offset + i * sizeof(float)), xyz[i]);
 
     std::remove(path.c_str());
 }
@@ -289,13 +274,8 @@ TEST(ULogReaderTest, MultiInstanceSubscription)
     ASSERT_EQ(ts0->rows.size(), 1u);
     ASSERT_EQ(ts1->rows.size(), 1u);
 
-    auto [times0, v0] = ts0->extract_field("temp");
-    auto [times1, v1] = ts1->extract_field("temp");
-
-    ASSERT_EQ(v0.size(), 1u);
-    ASSERT_EQ(v1.size(), 1u);
-    EXPECT_FLOAT_EQ(v0[0], 25.0f);
-    EXPECT_FLOAT_EQ(v1[0], 30.0f);
+    EXPECT_FLOAT_EQ(ts0->rows[0].field_at<float>(8), 25.0f);
+    EXPECT_FLOAT_EQ(ts1->rows[0].field_at<float>(8), 30.0f);
 
     std::remove(path.c_str());
 }
@@ -705,11 +685,6 @@ TEST(ULogReaderTest, ColumnarStorageTwoInterleavedSubscriptions)
         ++visited;
     }
     EXPECT_EQ(visited, static_cast<size_t>(N));
-
-    auto [t, n] = sa->extract_field("n");
-    ASSERT_EQ(n.size(), static_cast<size_t>(N));
-    EXPECT_FLOAT_EQ(n.front(), -500.0f);
-    EXPECT_FLOAT_EQ(n.back(), 499.0f);
 
     std::remove(path.c_str());
 }

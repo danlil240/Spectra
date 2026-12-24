@@ -381,8 +381,6 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             if (!wctx->ui_ctx)
             {
                 window_mgr->show_new_window(*wctx);
-                // Legacy window (no ImGui, figure-only) — skip for now,
-                // caller handles via render_secondary_window.
                 continue;
             }
 

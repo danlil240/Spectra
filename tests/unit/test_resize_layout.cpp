@@ -4,14 +4,24 @@
 
 using namespace spectra;
 
+// A grid of equal cells, each with the margins @p m around its plot area.
+static std::vector<Rect> cells(float w, float h, int rows, int cols, const Margins& m = {})
+{
+    GridSpacing sp;
+    sp.outer = m;
+    sp.col_gaps.assign(static_cast<size_t>(cols - 1), m.left + m.right);
+    sp.row_gaps.assign(static_cast<size_t>(rows - 1), m.top + m.bottom);
+    return compute_grid_layout(w, h, rows, cols, sp);
+}
+
 // Regression tests for layout correctness under resize-like dimension changes.
 // The resize bug root cause was figure dimensions diverging from the actual
 // swapchain extent — these tests verify the layout stays valid for any size.
 
 TEST(ResizeLayout, SingleCellShrink)
 {
-    auto before = compute_subplot_layout(1280.0f, 720.0f, 1, 1);
-    auto after  = compute_subplot_layout(800.0f, 600.0f, 1, 1);
+    auto before = cells(1280.0f, 720.0f, 1, 1);
+    auto after  = cells(800.0f, 600.0f, 1, 1);
     ASSERT_EQ(before.size(), 1u);
     ASSERT_EQ(after.size(), 1u);
 
@@ -35,7 +45,7 @@ TEST(ResizeLayout, MultiSubplotStaysInBoundsAcrossResizes)
 
     for (auto& sz : sizes)
     {
-        auto rects = compute_subplot_layout(sz[0], sz[1], 2, 2);
+        auto rects = cells(sz[0], sz[1], 2, 2);
         ASSERT_EQ(rects.size(), 4u);
 
         for (size_t i = 0; i < rects.size(); ++i)
@@ -53,7 +63,7 @@ TEST(ResizeLayout, MultiSubplotStaysInBoundsAcrossResizes)
 TEST(ResizeLayout, ZeroDimensionsDoNotCrash)
 {
     // Simulates minimized window (0×0)
-    auto rects = compute_subplot_layout(0.0f, 0.0f, 1, 1);
+    auto rects = cells(0.0f, 0.0f, 1, 1);
     ASSERT_EQ(rects.size(), 1u);
     EXPECT_GE(rects[0].w, 0.0f);
     EXPECT_GE(rects[0].h, 0.0f);
@@ -62,7 +72,7 @@ TEST(ResizeLayout, ZeroDimensionsDoNotCrash)
 TEST(ResizeLayout, VerySmallDimensionsClampCorrectly)
 {
     // Smaller than margins — viewport area should clamp to zero, not go negative
-    auto rects = compute_subplot_layout(10.0f, 10.0f, 1, 1);
+    auto rects = cells(10.0f, 10.0f, 1, 1);
     ASSERT_EQ(rects.size(), 1u);
     EXPECT_GE(rects[0].w, 0.0f);
     EXPECT_GE(rects[0].h, 0.0f);
@@ -71,9 +81,9 @@ TEST(ResizeLayout, VerySmallDimensionsClampCorrectly)
 TEST(ResizeLayout, ConsecutiveResizesProduceDeterministicLayout)
 {
     // Same dimensions must always produce the same layout
-    auto a = compute_subplot_layout(1024.0f, 768.0f, 1, 2);
-    auto b = compute_subplot_layout(640.0f, 480.0f, 1, 2);
-    auto c = compute_subplot_layout(1024.0f, 768.0f, 1, 2);   // back to original
+    auto a = cells(1024.0f, 768.0f, 1, 2);
+    auto b = cells(640.0f, 480.0f, 1, 2);
+    auto c = cells(1024.0f, 768.0f, 1, 2);   // back to original
 
     ASSERT_EQ(a.size(), c.size());
     for (size_t i = 0; i < a.size(); ++i)

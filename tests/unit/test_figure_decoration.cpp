@@ -688,9 +688,15 @@ TEST(FigureDecoration, TextsTicksAndColorbarsHaveTheScaleOfTheDisplay)
     const Kind kinds[] = {{"text", PipelineType::Text, 6, 6.0f},
                           {"boxes and arrows of annotations", PipelineType::StatFill, 3, 6.0f},
                           {"ticks, frames and outlines of colorbars", PipelineType::Grid, 2, 2.1f}};
-    for (const auto& [name, fill] : {std::pair{"notes", notes},
-                                     std::pair{"colorbars", colorbars},
-                                     std::pair{"large values", large_values}})
+    struct Scene
+    {
+        const char* name;
+        void (*fill)(Figure&);
+    };
+    const Scene scenes[] = {{"notes", notes},
+                            {"colorbars", colorbars},
+                            {"large values", large_values}};
+    for (const auto& [name, fill] : scenes)
     {
         SCOPED_TRACE(name);
         Figure small({.width = 1200, .height = 500});

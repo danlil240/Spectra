@@ -11,6 +11,18 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- Panels leave the window: drag the header of Topics, Log Browser, Plugins or an add-on's panel out of
+  the Spectra window, also to another monitor, and drag it back. A side of the window lights up where the
+  panel would dock; dropped on the header of another panel it becomes a tab. A double-click on the header
+  takes the panel out or docks it, a right-click lists the places. Fields can be dragged from a panel
+  outside onto a plot. On native Wayland and in the browser panels float inside the window.
+
+### Changed
+
+- Topics, Log Browser and Plugins open docked at a side of the window, no longer over the plot.
+
 ### Removed
 
 - C++: `App::render_secondary_window`, which nothing used. Every window has the full interface.
@@ -24,6 +36,7 @@ summarise the main changes rather than listing every commit.
   when one figure of a workspace is damaged.
 - **Link X/Y/Z Axes** in a figure with only 3D subplots shows a check mark while they are linked, and
   choosing it again unlinks them.
+- Dragging a docked panel loose could crash the app: it used a part of the layout that was just freed.
 - The packages for Ubuntu 26.04 are built with the standard libraries of Ubuntu, so they do not need a
   processor with AVX2.
 - Closing a window no longer asks to save an empty figure, or a saved figure, workspace or layout that was

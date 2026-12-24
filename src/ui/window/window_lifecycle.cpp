@@ -486,6 +486,8 @@ void WindowManager::destroy_window(uint32_t window_id)
         wctx.ui_ctx.reset();
     }
 
+    std::erase_if(panel_windows_, [&wctx](const auto& of) { return of.second == wctx.id; });
+
     // Destroy Vulkan resources
     backend_->destroy_window_context(wctx);
 

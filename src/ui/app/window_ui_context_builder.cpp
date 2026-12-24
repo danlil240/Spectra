@@ -32,6 +32,7 @@
     #include "ui/figures/subplot_ops.hpp"
     #include "ui/figures/tab_bar.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/imgui/platform_windows.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
         #include "ui/window/window_manager.hpp"
@@ -266,7 +267,8 @@ bool init_window_imgui_integration(VulkanBackend&    backend,
         return false;
     }
 
-    wctx.imgui_context = ImGui::GetCurrentContext();
+    wctx.imgui_context         = ImGui::GetCurrentContext();
+    wctx.before_imgui_shutdown = &ui::shutdown_platform_windows;
     backend.set_active_window(prev_active);
     ImGui::SetCurrentContext(prev_imgui_ctx);
     return true;

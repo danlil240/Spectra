@@ -17,6 +17,7 @@
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data_sidebar/data_sidebar.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/imgui/platform_windows.hpp"
     #include "ui/input/input.hpp"
     #include "ui/layout/layout_manager.hpp"
     #include "ui/overlay/axis_readout.hpp"
@@ -821,38 +822,56 @@ void SpectraAppShell::draw_registered_panels()
         return;
     for (Panel* panel : panels_.all())
     {
-        if (!panel->visible())
-            continue;
-        if (may_dock(*panel))
-            prepare_dock(*panel);
-        panel->draw();
+        if (panel->visible())
+            draw_panel(*panel);
     }
 }
 
-void SpectraAppShell::draw_extension_panels()
+void SpectraAppShell::draw_movable_panels()
 {
     if (!imgui_)
         return;
     for (Panel* panel : panels_.all())
     {
-        if (panel->visible() && !is_core_panel_id(panel->id()))
-        {
-            prepare_dock(*panel);
-            panel->draw();
-        }
+        if (panel->visible() && may_dock(*panel))
+            draw_panel(*panel);
     }
+}
+
+void SpectraAppShell::draw_panel(Panel& panel)
+{
+    if (!may_dock(panel))
+    {
+        panel.draw();
+        return;
+    }
+    const PlatformWindowScope may_leave_the_window;
+    if (!prepare_dock(panel))
+        return;
+    docking_.before_panel();
+    panel.draw();
+    if (docking_.after_panel(panel))
+        set_panel_visible(panel.id(), false);
 }
 
 bool SpectraAppShell::may_dock(const Panel& panel)
 {
-    return panel.dock_share() > 0.0f || !is_core_panel_id(panel.id());
+    return panel.movable() || panel.dock_share() > 0.0f || !is_core_panel_id(panel.id());
+}
+
+void SpectraAppShell::follow_shown_panels()
+{
+    int count = 0;
+    for (const Panel* panel : panels_.all())
+        count += panel->visible() && may_dock(*panel) ? 1 : 0;
+    docking_.panels_shown(count);
 }
 
 bool SpectraAppShell::wants_dock_space() const
 {
     for (const Panel* panel : panels_.all())
     {
-        if (panel->visible() && may_dock(*panel) && dock_dir_for(panel->default_slot()) >= 0)
+        if (panel->visible() && may_dock(*panel))
             return true;
     }
     return false;
@@ -875,19 +894,25 @@ std::optional<spectra::Rect> SpectraAppShell::submit_dock_space(const spectra::R
     std::optional<spectra::Rect> central_rect;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     if (ImGui::Begin("##SpectraDockHost", nullptr, host_flags))
     {
         main_dockspace_id_ = ImGui::GetID("##SpectraDockSpace");
+        dock_workspace_    = workspace;
+        docking_.before_dock_space(main_dockspace_id_, workspace);
         // Panels paint their own background.  Dear ImGui would paint one behind
         // all of them, over a scene that is drawn under the UI.
         canvas_room_.apply(main_dockspace_id_, ImGui::GetContentRegionAvail().x);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        const ImGuiWindowClass panels = PanelDocking::window_class();
         ImGui::DockSpace(
             main_dockspace_id_,
             ImVec2(0.0f, 0.0f),
-            ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode);
+            ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode,
+            &panels);
         ImGui::PopStyleColor();
-        if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(main_dockspace_id_);
+        docking_.after_dock_space();
+        if (const ImGuiDockNode* central = canvas_node(main_dockspace_id_);
             central && central->Size.x > 0.0f && central->Size.y > 0.0f)
             central_rect =
                 spectra::Rect{central->Pos.x, central->Pos.y, central->Size.x, central->Size.y};
@@ -895,7 +920,7 @@ std::optional<spectra::Rect> SpectraAppShell::submit_dock_space(const spectra::R
             central_rect = workspace;
     }
     ImGui::End();
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar(3);
     return central_rect;
     #else
     (void)workspace;
@@ -903,70 +928,36 @@ std::optional<spectra::Rect> SpectraAppShell::submit_dock_space(const spectra::R
     #endif
 }
 
-void SpectraAppShell::prepare_core_dock(std::string_view id)
-{
-    if (const Panel* panel = panels_.find(id); panel && panel->visible() && may_dock(*panel))
-        prepare_dock(*panel);
-}
-
-void SpectraAppShell::prepare_dock(const Panel& panel)
+bool SpectraAppShell::prepare_dock(const Panel& panel)
 {
     #ifdef IMGUI_HAS_DOCK
-    const int dir = dock_dir_for(panel.default_slot());
-    if (dir < 0 || main_dockspace_id_ == 0
-        || !(ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_DockingEnable))
-        return;
+    const DockSlot slot = panel.default_slot();
+    if (dock_dir_for(slot) < 0)
+        return true;
     // A window ImGui already knows (this run or the saved settings) keeps
     // where the user put it.
     const char* title  = panel.title().c_str();
     const bool  forced = panel.dock_share() > 0.0f && !placed_panels_.contains(panel.id());
     if (!forced
         && (ImGui::FindWindowByName(title) || ImGui::FindWindowSettingsByID(ImHashStr(title))))
-        return;
-    const size_t slot = dir == ImGuiDir_Left ? 0 : dir == ImGuiDir_Right ? 1 : 2;
-    ImGuiID      node = slot_nodes_[slot];
-    if (node == 0 || !ImGui::DockBuilderGetNode(node))
-    {
-        const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(main_dockspace_id_);
-        if (!central)
-            return;
-        const float share = panel.dock_share() > 0.0f      ? panel.dock_share()
-                            : panel.default_share() > 0.0f ? panel.default_share()
-                                                           : dock_ratio_for(panel.default_slot());
-        ImGuiID     rest  = 0;
-        node              = ImGui::DockBuilderSplitNode(central->ID,
-                                           static_cast<ImGuiDir>(dir),
-                                           share,
-                                           nullptr,
-                                           &rest);
-        ImGui::DockBuilderFinish(main_dockspace_id_);
-        slot_nodes_[slot] = node;
-    }
-    else if (panel.default_share() > 0.0f)
-    {
-        // The side is there already, for a panel that asked for less.
-        ImGuiDockNode*       side   = ImGui::DockBuilderGetNode(node);
-        const ImGuiDockNode* parent = side->ParentNode;
-        if (parent && parent->SplitAxis != ImGuiAxis_None)
-        {
-            const ImGuiAxis axis  = static_cast<ImGuiAxis>(parent->SplitAxis);
-            ImGuiDockNode*  other = parent->ChildNodes[parent->ChildNodes[0] == side ? 1 : 0];
-            const float     total = side->SizeRef[axis] + other->SizeRef[axis];
-            const float     want  = std::floor(total * panel.default_share());
-            if (side->SizeRef[axis] < want)
-            {
-                side->SizeRef[axis]  = want;
-                other->SizeRef[axis] = total - want;
-            }
-        }
-    }
-    // Only the first time the window appears: afterwards the user's own
-    // docking (saved with the other UI settings) wins.
-    ImGui::SetNextWindowDockID(node, forced ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
+        return true;
+    const Rect& area  = dock_workspace_;
+    const float scale = ImGui::GetStyle().FontScaleMain * ImGui::GetStyle().FontScaleDpi;
+    docking_.dock(panel.title(),
+                  slot,
+                  forced ? panel.dock_share()
+                         : comfortable_share(slot,
+                                             std::max(dock_ratio_for(slot), panel.default_share()),
+                                             area,
+                                             scale));
     if (forced)
         placed_panels_.insert(panel.id());
+    // The next dock space makes room for it.  Drawn now, it would float for a
+    // frame, in a window of its own.
+    return false;
     #else
     (void)panel;
+    return true;
     #endif
 }
 
@@ -1060,6 +1051,8 @@ void SpectraAppShell::on_register_panels()
         info.icon            = icon;
         info.slot            = slot;
         info.default_visible = default_visible;
+        info.movable =
+            info.id == "core.plugins" || info.id == "core.topics" || info.id == "core.logs";
         panels().add(std::make_unique<CallbackPanel>(std::move(info), std::move(draw_fn)));
     };
 
@@ -1117,7 +1110,7 @@ void SpectraAppShell::on_register_panels()
         "Plugins",
         "Panels",
         Icon::Wrench,
-        DockSlot::Floating,
+        DockSlot::Right,
         false,
         [this](bool* p_open)
         {
@@ -1130,7 +1123,7 @@ void SpectraAppShell::on_register_panels()
         "Topics",
         "Panels",
         Icon::Broadcast,
-        DockSlot::Floating,
+        DockSlot::Left,
         false,
         [this](bool* /*p_open*/)
         {
@@ -1142,7 +1135,7 @@ void SpectraAppShell::on_register_panels()
         "Log Browser",
         "Panels",
         Icon::FolderOpen,
-        DockSlot::Floating,
+        DockSlot::Left,
         false,
         [this](bool* /*p_open*/)
         {

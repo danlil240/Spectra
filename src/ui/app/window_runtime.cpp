@@ -1299,6 +1299,10 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
         backend_.end_frame(profiler);
         if (profiler)
             profiler->end_stage("end_frame");
+#ifdef SPECTRA_USE_IMGUI
+        if (ui_ctx.imgui_ui)
+            ui_ctx.imgui_ui->after_present();
+#endif
 
         // Post-present recovery: if vkQueuePresentKHR returned OUT_OF_DATE,
         // the swapchain is permanently invalidated (Vulkan spec). Recreate

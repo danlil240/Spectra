@@ -4,8 +4,16 @@
 
     #include "ui/shell/panel.hpp"
 
+struct ImGuiDockNode;
+
 namespace spectra::ui::shell
 {
+// The node of the canvas in a dock space, or null.  Dear ImGui's own pointer to it
+// (DockBuilderGetCentralNode) is to freed memory from the moment a panel is taken
+// out until the next DockSpace(), and splitting a node reads it.  This finds the
+// node in the tree and puts that pointer right.
+ImGuiDockNode* canvas_node(unsigned int dockspace_id);
+
 // ImGuiDir a panel with this default slot docks towards in the main window's
 // dock space, or -1 when it does not dock (Floating; Center stays the canvas).
 int dock_dir_for(DockSlot slot);

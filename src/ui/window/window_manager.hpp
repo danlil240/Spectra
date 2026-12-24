@@ -15,6 +15,7 @@
 #include "ui/window/window_placement.hpp"
 #include <climits>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -158,6 +159,10 @@ class WindowManager
 
     // Returns the window context for a given window ID, or nullptr.
     WindowContext* find_window(uint32_t window_id) const;
+
+    // A panel of `window_id` got an OS window of its own (`window` is the
+    // GLFWwindow* / SDL_Window*): its input belongs to that Spectra window.
+    void adopt_panel_window(void* window, uint32_t window_id);
     // The window whose UI context is @p ui, or nullptr.
     WindowContext* find_window_for(const WindowUIContext* ui) const;
 
@@ -473,10 +478,15 @@ class WindowManager
     static void glfw_key_callback(GLFWwindow* window, int key, int scancode, int action, int mods);
     static void glfw_char_callback(GLFWwindow* window, unsigned int codepoint);
     static void glfw_cursor_enter_callback(GLFWwindow* window, int entered);
+    // Pointer, wheel, focus and close of a panel's own window go to ImGui only:
+    // there is no plot in it.
+    void        install_panel_callbacks(GLFWwindow* window);
     static void glfw_drop_callback(GLFWwindow* window, int count, const char** paths);
 
     // Helper: find the WindowContext for a GLFW window handle
     WindowContext* find_by_glfw_window(GLFWwindow* window) const;
+    // Also for the window of one of its panels.
+    WindowContext* owner_of(GLFWwindow* window) const;
 
     // Every window, or only `of` for what stays inside it (the pointer over it,
     // the wheel).
@@ -495,6 +505,9 @@ class WindowManager
     bool init_minimal_window_imgui(WindowContext& wctx);
 
     void wire_tab_drag_handlers(WindowUIContext& ui);
+
+    // OS windows of panels (GLFWwindow* / SDL_Window*) -> the window they belong to.
+    std::unordered_map<void*, uint32_t> panel_windows_;
 
     VulkanBackend*                              backend_   = nullptr;
     FigureRegistry*                             registry_  = nullptr;

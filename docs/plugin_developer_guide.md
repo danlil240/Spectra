@@ -569,7 +569,9 @@ if (spectra_plugin_api_at_least(ctx, 2, 3) && ctx->panel_registry)
 
 The host calls `ImGui::Begin(title)` and `ImGui::End()` around `draw`; draw
 only the contents. Dock slots are `SPECTRA_DOCK_FLOATING`, `_LEFT`, `_RIGHT`
-and `_BOTTOM`; once the user moves the panel, their layout wins.
+and `_BOTTOM`; once the user moves the panel, their layout wins. The user can also
+drag the panel out of the Spectra window; it is still drawn in the same ImGui
+context, so `draw` needs nothing special for that.
 
 Both functions return `0` on success, `-1` for a bad argument (a null or empty
 id, title or draw function, an unknown slot, a menu path that is not

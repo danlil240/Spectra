@@ -584,14 +584,18 @@ void ImGuiIntegration::draw_pane_tab_headers()
                                                             mouse.y);
                         tab_drag_controller_->set_ghost_title(fig_title(tr.figure_index));
                     }
+                    // After a very fast click the button is up already and no drag
+                    // starts; the next press on the plot must not start one either.
+                    const bool pressed = !tab_drag_controller_ || tab_drag_controller_->is_active();
                     // Sync to legacy state for rendering compatibility
-                    pane_tab_drag_.dragging             = false;
-                    pane_tab_drag_.source_pane_id       = ph.pane->id();
-                    pane_tab_drag_.dragged_figure_index = tr.figure_index;
-                    pane_tab_drag_.drag_start_x         = mouse.x;
-                    pane_tab_drag_.drag_start_y         = mouse.y;
-                    pane_tab_drag_.cross_pane           = false;
-                    pane_tab_drag_.dock_dragging        = false;
+                    pane_tab_drag_.dragging       = false;
+                    pane_tab_drag_.source_pane_id = ph.pane->id();
+                    pane_tab_drag_.dragged_figure_index =
+                        pressed ? tr.figure_index : INVALID_FIGURE_ID;
+                    pane_tab_drag_.drag_start_x  = mouse.x;
+                    pane_tab_drag_.drag_start_y  = mouse.y;
+                    pane_tab_drag_.cross_pane    = false;
+                    pane_tab_drag_.dock_dragging = false;
                     // Capture source tab rect for preview animation origin
                     pane_tab_drag_.source_tab_x    = tr.x;
                     pane_tab_drag_.source_tab_y    = tr.y;

@@ -195,48 +195,49 @@ void draw_marker_sample(ImDrawList* dl, ImVec2 c, float r, MarkerStyle m, ImU32 
 namespace
 {
 
-// The swatch of one legend row, in the SWATCH_SIZE wide column starting at
-// (@p x, row centre @p cy).
-void draw_series_swatch(ImDrawList* dl, const Series& s, float x, float cy, ImU32 col)
+// The swatch of one legend row, in the SWATCH_SIZE * @p scale wide column
+// starting at (@p x, row centre @p cy).
+void draw_series_swatch(ImDrawList* dl, const Series& s, float x, float cy, ImU32 col, float scale)
 {
     const LegendSwatch swatch = legend_swatch(s);
-    const float        cx     = x + SWATCH_SIZE * 0.5f;
+    const float        cx     = x + SWATCH_SIZE * scale * 0.5f;
     switch (swatch.kind)
     {
         case SwatchKind::Line:
             draw_line_sample(dl,
                              x,
-                             x + SWATCH_SIZE,
+                             x + SWATCH_SIZE * scale,
                              cy,
                              swatch.line_style,
-                             std::clamp(swatch.line_width, 1.5f, 4.0f),
+                             std::clamp(swatch.line_width, 1.5f, 4.0f) * scale,
                              col);
             if (swatch.marker != MarkerStyle::None)
                 draw_marker_sample(dl,
                                    ImVec2(cx, cy),
-                                   std::clamp(swatch.marker_size, 5.0f, 9.0f) * 0.5f,
+                                   std::clamp(swatch.marker_size, 5.0f, 9.0f) * 0.5f * scale,
                                    swatch.marker,
                                    col);
             break;
         case SwatchKind::Marker:
-            draw_marker_sample(dl, ImVec2(cx, cy), 4.0f, swatch.marker, col);
+            draw_marker_sample(dl, ImVec2(cx, cy), 4.0f * scale, swatch.marker, col);
             break;
         case SwatchKind::Stem:
-            dl->AddLine(ImVec2(cx, cy + legend_swatch_size::STEM_BELOW),
-                        ImVec2(cx, cy - legend_swatch_size::STEM_ABOVE),
+            dl->AddLine(ImVec2(cx, cy + legend_swatch_size::STEM_BELOW * scale),
+                        ImVec2(cx, cy - legend_swatch_size::STEM_ABOVE * scale),
                         col,
-                        legend_swatch_size::STEM_WIDTH);
+                        legend_swatch_size::STEM_WIDTH * scale);
             if (swatch.marker != MarkerStyle::None)
-                dl->AddCircleFilled(ImVec2(cx, cy - legend_swatch_size::STEM_ABOVE),
-                                    legend_swatch_size::STEM_HEAD * 0.5f,
+                dl->AddCircleFilled(ImVec2(cx, cy - legend_swatch_size::STEM_ABOVE * scale),
+                                    legend_swatch_size::STEM_HEAD * 0.5f * scale,
                                     col,
                                     12);
             break;
         case SwatchKind::Fill:
         {
-            const float sx = x + (SWATCH_SIZE - FILL_SWATCH) * 0.5f;
-            dl->AddRectFilled(ImVec2(sx, cy - FILL_SWATCH * 0.5f),
-                              ImVec2(sx + FILL_SWATCH, cy + FILL_SWATCH * 0.5f),
+            const float fill = FILL_SWATCH * scale;
+            const float sx   = cx - fill * 0.5f;
+            dl->AddRectFilled(ImVec2(sx, cy - fill * 0.5f),
+                              ImVec2(sx + fill, cy + fill * 0.5f),
                               col,
                               legend_swatch_size::FILL_RADIUS);
             break;
@@ -508,15 +509,16 @@ bool LegendInteraction::draw(AxesBase&           axes,
     ImFont* font = font_body_ ? font_body_ : ImGui::GetFont();
 
     // Font size from LegendConfig; automatic is the body font size, which
-    // follows the UI scale like the tick labels and the rest of the window.
-    float font_size =
-        (config.font_size > 0.0f) ? config.font_size : font->LegacySize * theme_mgr_->ui_scale();
+    // follows the text scale of the plot (the UI scale in a window) like the
+    // tick labels.
+    ui_scale_       = axes.text_scale();
+    float font_size = (config.font_size > 0.0f ? config.font_size : font->LegacySize) * ui_scale_;
 
     // Use padding from LegendConfig
-    float pad        = config.padding;
-    float pad_x      = pad + 2.0f;   // slight extra horizontal padding
+    float pad        = config.padding * ui_scale_;
+    float pad_x      = pad + 2.0f * ui_scale_;   // slight extra horizontal padding
     float pad_y      = pad;
-    float row_height = font_size + 6.0f;
+    float row_height = font_size + 6.0f * ui_scale_;
 
     // Measure legend size.  Labels are measured at full width but limited
     // to MAX_LABEL_BUDGET; longer ones are ellipsized when drawn and show
@@ -528,7 +530,8 @@ bool LegendInteraction::draw(AxesBase&           axes,
         float w = 0.0f;
         for (const Series* s : entries)
             w = std::max(w,
-                         std::min(text_w(legend_layout::entry_label(axes, *s)), MAX_LABEL_BUDGET));
+                         std::min(text_w(legend_layout::entry_label(axes, *s)),
+                                  MAX_LABEL_BUDGET * ui_scale_));
         return w;
     };
     float max_label_w = widest_label();
@@ -540,10 +543,10 @@ bool LegendInteraction::draw(AxesBase&           axes,
     }
 
     // The strip of an outside legend is reserved by the figure layout at the
-    // unscaled Label size (layout_font_px, 14 px), smaller than the body font
+    // Label size (layout_font_px, 14 px), smaller than the body font
     // (16 px) the window draws with.  An automatic font that does not fit the
     // strip shrinks back towards that size instead of ellipsizing labels.
-    const float layout_px = legend_layout::layout_font_px(config);
+    const float layout_px = legend_layout::layout_font_px(config, &axes);
     if (config.font_size <= 0.0f && requested == LegendPosition::OutsideRight
         && font_size > layout_px)
     {
@@ -562,7 +565,7 @@ bool LegendInteraction::draw(AxesBase&           axes,
                 font_size   = std::max(layout_px, font_size - 1.0f);
                 max_label_w = widest_label();
             }
-            row_height = font_size + 6.0f;
+            row_height = font_size + 6.0f * ui_scale_;
         }
     }
 
@@ -942,8 +945,9 @@ bool LegendInteraction::draw(AxesBase&           axes,
 
 float LegendInteraction::row_reserved_width() const
 {
-    return SWATCH_SIZE + SWATCH_GAP
-           + (toggleable_ ? EYE_WIDTH + legend_layout::WINDOW_EYE_GAP : 0.0f);
+    return (SWATCH_SIZE + SWATCH_GAP
+            + (toggleable_ ? EYE_WIDTH + legend_layout::WINDOW_EYE_GAP : 0.0f))
+           * ui_scale_;
 }
 
 void LegendInteraction::toggle_series(Series& s)
@@ -1015,12 +1019,12 @@ bool LegendInteraction::draw_entry_row(Series&         s,
     // Color swatch
     const Color sc = theme_mgr_->cvd_view_color(
         ui::adapt_series_color_to_theme(legend_layout::swatch_color(s), tc));
-    draw_series_swatch(dl, s, row_x, row_y + row_h * 0.5f, to_u32(sc, vis_alpha));
+    draw_series_swatch(dl, s, row_x, row_y + row_h * 0.5f, to_u32(sc, vis_alpha), ui_scale_);
 
     // Series label — spec §4.3: use text_secondary for legend labels
     // (on a custom legend background: a contrasting ink, see label_ink).
     const ImU32 text_col = to_u32(Color{style.ink.r, style.ink.g, style.ink.b, 1.0f}, vis_alpha);
-    const float label_x  = row_x + SWATCH_SIZE + SWATCH_GAP;
+    const float label_x  = row_x + (SWATCH_SIZE + SWATCH_GAP) * ui_scale_;
     const float label_y  = row_y + (row_h - style.font_size) * 0.5f;
     const std::string full =
         drawing_axes_ ? legend_layout::entry_label(*drawing_axes_, s) : s.label();
@@ -1130,8 +1134,8 @@ bool LegendInteraction::draw_entry_row(Series&         s,
         {
             const char* icon_s =
                 ui::icon_str(state.user_visible ? ui::Icon::Eye : ui::Icon::EyeOff);
-            const float icon_sz = ui::tokens::ICON_XS;
-            const float eye_x   = row_x + width - EYE_WIDTH;
+            const float icon_sz = ui::tokens::ICON_XS * ui_scale_;
+            const float eye_x   = row_x + width - EYE_WIDTH * ui_scale_;
             const float eye_y   = row_y + (row_h - icon_sz) * 0.5f;
             dl->AddText(icon_f,
                         icon_sz,
@@ -1238,9 +1242,14 @@ bool LegendInteraction::draw_overflow_cell(std::span<Series* const> entries,
             const float  a  = s.visible() ? 1.0f : HIDDEN_OPACITY;
             const ImVec2 p  = ImGui::GetCursorScreenPos();
             const float  lh = ImGui::GetTextLineHeight();
-            draw_series_swatch(ImGui::GetWindowDrawList(), s, p.x, p.y + lh * 0.5f, to_u32(sc, a));
-            ImGui::Dummy(ImVec2(SWATCH_SIZE, lh));
-            ImGui::SameLine(0.0f, SWATCH_GAP);
+            draw_series_swatch(ImGui::GetWindowDrawList(),
+                               s,
+                               p.x,
+                               p.y + lh * 0.5f,
+                               to_u32(sc, a),
+                               ui_scale_);
+            ImGui::Dummy(ImVec2(SWATCH_SIZE * ui_scale_, lh));
+            ImGui::SameLine(0.0f, SWATCH_GAP * ui_scale_);
             ImGui::PushStyleColor(ImGuiCol_Text,
                                   ImGui::ColorConvertU32ToFloat4(to_u32(tc.text_primary, a)));
             ImGui::TextUnformatted(lines[k].c_str());
@@ -1263,7 +1272,8 @@ bool LegendInteraction::draw_overflow_cell(std::span<Series* const> entries,
     { return style.font->CalcTextSizeA(style.font_size, FLT_MAX, 0.0f, t.c_str()).x; };
     float full_label_w = 0.0f;
     for (const Series* s : entries)
-        full_label_w = std::max(full_label_w, std::min(text_w(s->label()), MAX_POPUP_LABEL));
+        full_label_w =
+            std::max(full_label_w, std::min(text_w(s->label()), MAX_POPUP_LABEL * ui_scale_));
     const float  row_w   = row_reserved_width() + full_label_w;
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     const float  max_list =

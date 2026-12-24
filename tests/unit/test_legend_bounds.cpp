@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "render/text_fit.hpp"
+#include "core/figure_layout.hpp"
 #include "core/legend_layout.hpp"
 
 #if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)
@@ -1334,10 +1335,9 @@ TEST(LegendBoundsImGui, OutsideStripShowsShortLabelsInFullAtLargerUiScale)
             auto&              ax = fig.subplot(1, 1, 1);
             std::vector<float> x  = {0.0f, 1.0f};
             ax.line(x, x).label(label);
-            ax.set_text_scale(scale);
             fig.legend().position = LegendPosition::OutsideRight;
             fig.legend().bg_color = Color{0.2f, 0.2f, 0.2f, 1.0f};
-            fig.compute_layout();
+            layout_figure(fig, Rect{0.0f, 0.0f, 1000.0f, 900.0f}, Margins{}, 0.0f, scale);
             ASSERT_GT(ax.outside_legend_area().w, 0.0f);
 
             ImGui::NewFrame();

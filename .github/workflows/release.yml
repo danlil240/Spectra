@@ -112,7 +112,8 @@ jobs:
           docker exec build bash -ec '
             echo "Acquire::Retries \"5\";" > /etc/apt/apt.conf.d/80-retries
             apt-get update
-            apt-get install -y sudo git cmake make pkg-config file curl ca-certificates
+            # CPack finds the packages to depend on with dpkg-dev.
+            apt-get install -y sudo git cmake make pkg-config dpkg-dev file curl ca-certificates
             # The commit is part of the build id; git refuses to name it in a
             # checkout that another user owns.
             git config --global --add safe.directory "$PWD"'
@@ -203,6 +204,8 @@ jobs:
           fi
           EOF
           )"
+          # The container wrote it as root.
+          ${IN:+$IN chown -R "$(id -u):$(id -g)" build}
 
       - name: Inspect DEB metadata
         run: |
@@ -228,8 +231,9 @@ jobs:
           RUN ! ldd "$(command -v spectra-px4)" | grep -q "not found"
           # Every x86-64 CPU must do, also one without AVX.
           RUN apt-get update && apt-get install -y --no-install-recommends qemu-user
-          RUN for app in spectra spectra-backend spectra-px4; do \
-                qemu-x86_64 -cpu Nehalem "$(command -v "$app")" --version || exit 1; done
+          RUN qemu-x86_64 -cpu Nehalem "$(command -v spectra)" --version
+          RUN qemu-x86_64 -cpu Nehalem "$(command -v spectra-backend)" --version
+          RUN qemu-x86_64 -cpu Nehalem "$(command -v spectra-px4)" --help
           DOCKEOF
           docker build -f /tmp/Dockerfile.deb-test -t spectra-deb-smoke build/
           docker run --rm -v "$PWD:/w:ro" "ubuntu:${{ matrix.docker_tag }}" \

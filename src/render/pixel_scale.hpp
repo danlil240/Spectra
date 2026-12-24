@@ -86,7 +86,7 @@ inline float pixel_edge(float v, float scale)
 // logical pixel (the inverse of Backend::pixel_scale()).
 inline uint32_t logical_extent(uint32_t px, float scale)
 {
-    if (!(scale > 1.0f))
+    if (!(scale > 0.0f) || scale == 1.0f)
         return px;
     return std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(px) / scale)));
 }

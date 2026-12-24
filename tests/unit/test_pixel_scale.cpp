@@ -142,6 +142,7 @@ TEST(LogicalExtent, InverseOfPixelScale)
     EXPECT_EQ(spectra::logical_extent(1600, 2.0f), 800u);
     EXPECT_EQ(spectra::logical_extent(1501, 1.5f), 1001u);
     EXPECT_EQ(spectra::logical_extent(800, 1.0f), 800u);
+    EXPECT_EQ(spectra::logical_extent(750, 0.75f), 1000u);
     EXPECT_EQ(spectra::logical_extent(800, 0.0f), 800u);
     EXPECT_EQ(spectra::logical_extent(1, 4.0f), 1u);
 }

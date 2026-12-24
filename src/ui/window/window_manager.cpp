@@ -12,6 +12,7 @@
 #include "platform/x11_pointer.hpp"
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/window_ui_context.hpp"
+#include "window_pixels.hpp"
 
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
@@ -444,28 +445,15 @@ void WindowManager::update_display_scale([[maybe_unused]] WindowContext& wctx)
 #ifdef SPECTRA_USE_IMGUI
     if (!wctx.ui_ctx || !wctx.ui_ctx->imgui_ui || !wctx.glfw_window)
         return;
-    float scale = 1.0f;
-    #ifdef SPECTRA_USE_GLFW
     // Where a window has more pixels than units (macOS, Wayland) the picture is
     // scaled by that already.
-    auto* window    = static_cast<GLFWwindow*>(wctx.glfw_window);
-    float content_x = 1.0f;
-    float content_y = 1.0f;
-    int   width     = 0;
-    int   height    = 0;
-    int   pixels_w  = 0;
-    int   pixels_h  = 0;
-    glfwGetWindowContentScale(window, &content_x, &content_y);
-    glfwGetWindowSize(window, &width, &height);
-    glfwGetFramebufferSize(window, &pixels_w, &pixels_h);
-    if (width > 0 && pixels_w > 0)
-        scale = content_x * static_cast<float>(width) / static_cast<float>(pixels_w);
+    float scale = 1.0f;
+    #ifdef SPECTRA_USE_GLFW
+    glfwGetWindowContentScale(static_cast<GLFWwindow*>(wctx.glfw_window), &scale, nullptr);
     #elif defined(SPECTRA_USE_SDL3)
-    auto*       window  = static_cast<SDL_Window*>(wctx.glfw_window);
-    const float density = SDL_GetWindowPixelDensity(window);
-    if (density > 0.0f)
-        scale = SDL_GetWindowDisplayScale(window) / density;
+    scale = SDL_GetWindowDisplayScale(static_cast<SDL_Window*>(wctx.glfw_window));
     #endif
+    scale /= pixels_per_window_unit(wctx.glfw_window);
     wctx.ui_ctx->imgui_ui->set_display_scale(scale);
 #endif
 }

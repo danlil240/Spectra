@@ -71,6 +71,9 @@ void WindowManager::glfw_framebuffer_size_callback(GLFWwindow* window, int width
     wctx->pending_width  = static_cast<uint32_t>(width);
     wctx->pending_height = static_cast<uint32_t>(height);
     wctx->resize_time    = std::chrono::steady_clock::now();
+    // On Wayland a new scale of the display is reported before the framebuffer
+    // has its new size, which the interface's scale also depends on.
+    mgr->update_display_scale(*wctx);
     mgr->request_redraw("resize");
 
     // Only pump during Win32 title-bar move / edge resize (modal loop blocks tick()).

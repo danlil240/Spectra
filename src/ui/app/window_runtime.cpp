@@ -10,6 +10,7 @@
 #include "core/layout.hpp"
 #include "core/series_columns.hpp"
 #include "figure_clock.hpp"
+#include "render/pixel_scale.hpp"
 #include "render/renderer.hpp"
 #include "series_removal_wiring.hpp"
 #include "render/vulkan/vk_backend.hpp"
@@ -31,6 +32,7 @@
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     #include "ui/window/window_manager.hpp"
+    #include "ui/window/window_pixels.hpp"
     #include "platform/window_system/win32_glfw_hook.hpp"
 #endif
 
@@ -118,6 +120,15 @@ void apply_title_bar_theme(WindowUIContext& ui_ctx)
 WindowRuntime::WindowRuntime(Backend& backend, Renderer& renderer, FigureRegistry& registry)
     : backend_(backend), renderer_(renderer), registry_(registry)
 {
+}
+
+// The interface and the mouse use window units, and so does a figure's layout: the
+// backend draws it at the pixels that the window has for each unit.
+void WindowRuntime::fit_to_window(Figure& figure) const
+{
+    const float scale     = backend_.pixel_scale();
+    figure.config_.width  = logical_extent(backend_.swapchain_width(), scale);
+    figure.config_.height = logical_extent(backend_.swapchain_height(), scale);
 }
 
 // ─── update ───────────────────────────────────────────────────────────────────
@@ -445,6 +456,9 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         apply_window_size_limits(ui_ctx, *imgui_ui);
     #endif
 
+    if (ui_ctx.glfw_window)
+        backend_.set_pixel_scale(pixels_per_window_unit(ui_ctx.glfw_window));
+
     // Keep swapchain extent matched to the live framebuffer BEFORE ImGui
     // new_frame so layout zones and GPU rendering share the same dimensions.
     bool     resize_active       = false;
@@ -487,8 +501,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
 
                 if (active_figure)
                 {
-                    active_figure->config_.width  = backend_.swapchain_width();
-                    active_figure->config_.height = backend_.swapchain_height();
+                    fit_to_window(*active_figure);
                 }
     #ifdef SPECTRA_USE_IMGUI
                 if (imgui_ui)
@@ -1113,8 +1126,7 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
             vk->clear_swapchain_dirty();
             if (active_figure)
             {
-                active_figure->config_.width  = backend_.swapchain_width();
-                active_figure->config_.height = backend_.swapchain_height();
+                fit_to_window(*active_figure);
             }
             ui_ctx.needs_resize = false;
 #ifdef SPECTRA_USE_IMGUI
@@ -1199,11 +1211,7 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
         auto& dock_system = ui_ctx.dock_system;
         if (active_figure && dock_system.is_split())
         {
-            uint32_t sw_u       = backend_.swapchain_width();
-            uint32_t sh_u       = backend_.swapchain_height();
-            auto     sw_f       = static_cast<float>(sw_u);
-            auto     sh_f       = static_cast<float>(sh_u);
-            auto     pane_infos = dock_system.get_pane_infos();
+            auto pane_infos = dock_system.get_pane_infos();
             for (const auto& pinfo : pane_infos)
             {
                 Figure* pfig = registry_.get(pinfo.figure_index);
@@ -1214,8 +1222,7 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
                     // the active figure is updated elsewhere; non-active figures
                     // would retain stale dimensions, causing the rightmost pane
                     // to be clipped (title flicker during zoom).
-                    pfig->config_.width  = sw_u;
-                    pfig->config_.height = sh_u;
+                    fit_to_window(*pfig);
                     // Pass FigureViewModel for ViewModel-based rendering
                     FigureViewModel* pane_vm = nullptr;
                     if (ui_ctx.fig_mgr)
@@ -1228,14 +1235,14 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
                     // during zoom — the later pane's geometry pipeline state
                     // (UBO ring offset, viewport) could interfere with the
                     // combined text draw.
-                    renderer_.render_text(sw_f, sh_f);
+                    renderer_.render_text(static_cast<float>(pfig->width()),
+                                          static_cast<float>(pfig->height()));
                 }
             }
         }
         else if (active_figure)
         {
-            active_figure->config_.width  = backend_.swapchain_width();
-            active_figure->config_.height = backend_.swapchain_height();
+            fit_to_window(*active_figure);
             // Pass FigureViewModel for ViewModel-based rendering
             FigureViewModel* active_vm = nullptr;
             if (ui_ctx.fig_mgr)
@@ -1274,9 +1281,10 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
         if (!(dock_system.is_split() && active_figure))
 #endif
         {
-            auto sw = static_cast<float>(backend_.swapchain_width());
-            auto sh = static_cast<float>(backend_.swapchain_height());
-            renderer_.render_text(sw, sh);
+            const float scale = backend_.pixel_scale();
+            renderer_.render_text(
+                static_cast<float>(logical_extent(backend_.swapchain_width(), scale)),
+                static_cast<float>(logical_extent(backend_.swapchain_height(), scale)));
         }
 
 #ifdef SPECTRA_USE_IMGUI
@@ -1320,8 +1328,7 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
                 vk_post->clear_swapchain_dirty();
                 if (active_figure)
                 {
-                    active_figure->config_.width  = backend_.swapchain_width();
-                    active_figure->config_.height = backend_.swapchain_height();
+                    fit_to_window(*active_figure);
                 }
                 ui_ctx.needs_resize = false;
 #ifdef SPECTRA_USE_IMGUI

@@ -67,6 +67,9 @@ class WindowRuntime
     static std::vector<Figure*> shown_figures(WindowUIContext& ui_ctx, Figure* active_figure);
 
    private:
+    // Gives `figure` the size of the active window.
+    void fit_to_window(Figure& figure) const;
+
     Backend&        backend_;
     Renderer&       renderer_;
     FigureRegistry& registry_;

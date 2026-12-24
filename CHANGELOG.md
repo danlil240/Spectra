@@ -20,6 +20,9 @@ summarise the main changes rather than listing every commit.
 
 - The packages for Ubuntu 26.04 are built with the standard libraries of Ubuntu, so they do not need a
   processor with AVX2.
+- Native Wayland (`SPECTRA_WAYLAND_NATIVE=1`) on a display with a scale, such as 150 or 200 %: the
+  interface has its normal size, plots fill the canvas and follow the mouse, and a tab torn out gets a
+  window of the right size.
 
 ## [0.8.1] - 2026-12-24
 

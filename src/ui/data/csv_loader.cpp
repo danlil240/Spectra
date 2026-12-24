@@ -899,7 +899,21 @@ static void disambiguate_headers(std::vector<std::string>& headers)
     }
 }
 
-CsvData parse_csv(const std::string& path, std::atomic<float>* progress)
+static bool is_set(const std::atomic<bool>* flag)
+{
+    return flag && flag->load(std::memory_order_relaxed);
+}
+
+static CsvData cancelled_csv()
+{
+    CsvData result;
+    result.error = "Cancelled";
+    return result;
+}
+
+CsvData parse_csv(const std::string&       path,
+                  std::atomic<float>*      progress,
+                  const std::atomic<bool>* cancel)
 {
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open())
@@ -914,19 +928,31 @@ CsvData parse_csv(const std::string& path, std::atomic<float>* progress)
     file.seekg(0, std::ios::beg);
     if (size > 0)
     {
+        // In pieces, so that a cancel does not wait for a slow disk.
+        static constexpr std::streamoff PIECE = 16 * 1024 * 1024;
         text.resize(static_cast<size_t>(size));
-        file.read(text.data(), size);
-        text.resize(static_cast<size_t>(std::max<std::streamsize>(file.gcount(), 0)));
+        std::streamoff read = 0;
+        while (read < size && file.read(text.data() + read, std::min(PIECE, size - read)))
+        {
+            read += file.gcount();
+            if (is_set(cancel))
+                return cancelled_csv();
+        }
+        if (!file)
+            read += file.gcount();
+        text.resize(static_cast<size_t>(read));
     }
     else
     {
         // Pipes and special files report no size: read to the end.
         text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     }
-    return parse_csv_text(text, progress);
+    return parse_csv_text(text, progress, cancel);
 }
 
-CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
+CsvData parse_csv_text(std::string_view         text,
+                       std::atomic<float>*      progress,
+                       const std::atomic<bool>* cancel)
 {
     CsvData result;
     if (progress)
@@ -1134,7 +1160,11 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
             }
         }
         ++rows;
-        if (progress && (rows & 0xFFF) == 0)
+        if ((rows & 0xFFF) != 0)
+            continue;
+        if (is_set(cancel))
+            return cancelled_csv();
+        if (progress)
             progress->store(static_cast<float>(pos) / static_cast<float>(text.size()),
                             std::memory_order_relaxed);
     }

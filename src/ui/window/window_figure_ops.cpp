@@ -488,6 +488,7 @@ void WindowManager::warmup_preview_window(uint32_t width, uint32_t height)
     glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
     glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);   // Create hidden
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_FALSE);
 
     GLFWwindow* glfw_win = glfwCreateWindow(static_cast<int>(width),
                                             static_cast<int>(height),
@@ -584,6 +585,16 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
     if (!backend_ || backend_->is_headless())
         return nullptr;
 
+#ifdef SPECTRA_USE_IMGUI
+    // As large as it looks at 100 %, on the display it is dragged out on.
+    if (const auto* from = focused_window(); from && from->ui_ctx && from->ui_ctx->imgui_ui)
+    {
+        const float scale = from->ui_ctx->imgui_ui->display_scale();
+        width             = static_cast<uint32_t>(static_cast<float>(width) * scale);
+        height            = static_cast<uint32_t>(static_cast<float>(height) * scale);
+    }
+#endif
+
 #ifdef SPECTRA_USE_GLFW
     // ── Fast path: reuse the pre-created hidden preview window ──────
     if (pooled_preview_)
@@ -634,6 +645,7 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
     glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
     glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_FALSE);
 
     GLFWwindow* glfw_win = glfwCreateWindow(static_cast<int>(width),
                                             static_cast<int>(height),

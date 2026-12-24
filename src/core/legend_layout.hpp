@@ -1177,13 +1177,26 @@ inline float layout_font_px(const LegendConfig& cfg)
     return cfg.font_size > 0.0f ? cfg.font_size : OUTSIDE_AUTO_FONT_PX;
 }
 
+// Text scale of the legend of @p axes (the UI scale on screen, 1 for exports).
+inline float text_scale(const AxesBase* axes)
+{
+    return axes ? axes->text_scale() : 1.0f;
+}
+
+// layout_font_px() as @p axes is laid out.
+inline float layout_font_px(const LegendConfig& cfg, const AxesBase* axes)
+{
+    return layout_font_px(cfg) * text_scale(axes);
+}
+
 namespace detail
 {
 // Strip width for a one-column outside legend of labels up to @p label_w wide
-// (uncapped): gap + box + clamp inset.
-inline float outside_strip_width(const LegendConfig& cfg, float label_w)
+// (uncapped): gap + box + clamp inset.  @p label_w is scaled by @p scale (the
+// text scale) already.
+inline float outside_strip_width(const LegendConfig& cfg, float label_w, float scale = 1.0f)
 {
-    const float box_w = 2.0f * (cfg.padding + 2.0f) + OUTSIDE_SWATCH_W + label_w + 2.0f;
+    const float box_w = (2.0f * (cfg.padding + 2.0f) + OUTSIDE_SWATCH_W) * scale + label_w + 2.0f;
     return OUTSIDE_GAP + box_w + CLAMP_INSET;
 }
 
@@ -1213,8 +1226,9 @@ inline float outside_reserved_width(const AxesBase& axes, const LegendConfig& cf
     const auto entries = legend_entries(axes);
     if (entries.empty())
         return 0.0f;
-    const float label_w = max_label_width(entries, layout_font_px(cfg), &axes);
-    return detail::capped_strip_width(detail::outside_strip_width(cfg, label_w), cell_w);
+    const float label_w = max_label_width(entries, layout_font_px(cfg, &axes), &axes);
+    return detail::capped_strip_width(detail::outside_strip_width(cfg, label_w, axes.text_scale()),
+                                      cell_w);
 }
 
 // ── Automatic outside placement for LegendPosition::Best ────────────────────
@@ -1245,9 +1259,13 @@ namespace detail
 // Widest strip Best may reserve for labels up to @p label_w wide in a cell
 // @p cell_w wide: AUTO_OUTSIDE_MAX_FRACTION of it, but never less than a
 // swatch plus AUTO_OUTSIDE_KEEP_LABEL_W of label.
-inline float auto_strip_cap(const LegendConfig& cfg, float label_w, float cell_w)
+inline float auto_strip_cap(const LegendConfig& cfg,
+                            float               label_w,
+                            float               cell_w,
+                            float               scale = 1.0f)
 {
-    const float min_strip = outside_strip_width(cfg, std::min(label_w, AUTO_OUTSIDE_KEEP_LABEL_W));
+    const float min_strip =
+        outside_strip_width(cfg, std::min(label_w, AUTO_OUTSIDE_KEEP_LABEL_W * scale), scale);
     return std::max(cell_w * AUTO_OUTSIDE_MAX_FRACTION, min_strip);
 }
 }   // namespace detail
@@ -1270,19 +1288,21 @@ inline bool inside_box_size(std::span<Series* const> entries,
     const int n = static_cast<int>(entries.size());
     if (n <= 0 || !(plot.w > 0.0f) || !(plot.h > 0.0f))
         return false;
-    const float font_px = layout_font_px(cfg);
-    const float pad_x   = cfg.padding + 2.0f;
-    const float pad_y   = cfg.padding;
-    const auto  g       = compute_static_grid(n,
-                                       OUTSIDE_SWATCH_W + max_label_width(entries, font_px, axes),
-                                       font_px + 6.0f,
-                                       font_px + 2.0f,
-                                       inter_text_width(overflow_text(n), font_px),
-                                       pad_x,
-                                       pad_y,
-                                       COL_GAP,
-                                       max_box_w(plot, LegendPosition::TopRight),
-                                       max_box_h(plot, LegendPosition::TopRight));
+    const float scale   = text_scale(axes);
+    const float font_px = layout_font_px(cfg, axes);
+    const float pad_x   = (cfg.padding + 2.0f) * scale;
+    const float pad_y   = cfg.padding * scale;
+    const auto  g =
+        compute_static_grid(n,
+                            OUTSIDE_SWATCH_W * scale + max_label_width(entries, font_px, axes),
+                            font_px + 6.0f * scale,
+                            font_px + 2.0f,
+                            inter_text_width(overflow_text(n), font_px),
+                            pad_x,
+                            pad_y,
+                            COL_GAP,
+                            max_box_w(plot, LegendPosition::TopRight),
+                            max_box_h(plot, LegendPosition::TopRight));
     if (g.rows <= 0 || !fits(plot, g.width, g.height))
         return false;
     w = g.width;
@@ -1365,10 +1385,11 @@ inline bool auto_outside(const AxesBase&     axes,
             || (!keep_inside && best_inside_overlap(axes, cfg, plot) >= AUTO_OUTSIDE_CROWDED));
     if (!large && !crowded)
         return false;
-    const float label_w = max_label_width(entries, layout_font_px(cfg), &axes);
-    const float strip   = std::min(detail::outside_strip_width(cfg, label_w),
-                                 detail::auto_strip_cap(cfg, label_w, cell.w));
-    const float row_h   = layout_font_px(cfg) + 2.0f + 2.0f * cfg.padding;
+    const float scale   = axes.text_scale();
+    const float label_w = max_label_width(entries, layout_font_px(cfg, &axes), &axes);
+    const float strip   = std::min(detail::outside_strip_width(cfg, label_w, scale),
+                                 detail::auto_strip_cap(cfg, label_w, cell.w, scale));
+    const float row_h   = layout_font_px(cfg, &axes) + 2.0f + 2.0f * cfg.padding * scale;
     return cell.w - strip >= AUTO_OUTSIDE_MIN_PLOT_W && cell.h >= row_h;
 }
 
@@ -1388,9 +1409,9 @@ inline float reserved_width(const AxesBase&     axes,
         return 0.0f;
     LegendConfig outside = cfg;
     outside.position     = LegendPosition::OutsideRight;
-    const float label_w  = max_label_width(legend_entries(axes), layout_font_px(cfg), &axes);
+    const float label_w  = max_label_width(legend_entries(axes), layout_font_px(cfg, &axes), &axes);
     return std::min(outside_reserved_width(axes, outside, cell.w),
-                    detail::auto_strip_cap(cfg, label_w, cell.w));
+                    detail::auto_strip_cap(cfg, label_w, cell.w, axes.text_scale()));
 }
 
 // In a plot too narrow for a strip beside it, an automatic legend that covers

@@ -4,10 +4,29 @@
 
     #include <SDL3/SDL.h>
 
+    #include <tuple>
+
     #include "event_wait.hpp"
+    #include "window_placement.hpp"
 
 namespace spectra
 {
+
+void scale_new_window_to_display(SDL_Window* window, int& width, int& height)
+{
+    const float density = SDL_GetWindowPixelDensity(window);
+    const float scale   = density > 0.0f ? SDL_GetWindowDisplayScale(window) / density : 1.0f;
+    if (!(scale > 1.0f))
+        return;
+    ScreenWorkArea area;
+    if (SDL_Rect r{}; SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &r))
+        area = {r.x, r.y, r.w, r.h};
+    std::tie(width, height) =
+        fit_window_to_work_area(static_cast<int>(static_cast<float>(width) * scale),
+                                static_cast<int>(static_cast<float>(height) * scale),
+                                area);
+    SDL_SetWindowSize(window, width, height);
+}
 
 Sdl3Adapter::~Sdl3Adapter()
 {
@@ -24,7 +43,12 @@ bool Sdl3Adapter::init(uint32_t width, uint32_t height, const std::string& title
                                static_cast<int>(width),
                                static_cast<int>(height),
                                SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
-    return window_ != nullptr;
+    if (!window_)
+        return false;
+    int w = static_cast<int>(width);
+    int h = static_cast<int>(height);
+    scale_new_window_to_display(static_cast<SDL_Window*>(window_), w, h);
+    return true;
 }
 
 void Sdl3Adapter::shutdown()

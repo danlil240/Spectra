@@ -88,6 +88,8 @@ struct WindowContext
     // (0 = none).  Used to learn which submissions have completed on the GPU.
     std::vector<uint64_t> fence_submit_index;
     uint32_t              current_flight_frame = 0;
+    // The next frame's image is there (VulkanBackend::acquire_frame).
+    bool image_acquired = false;
 
     // Per-window frame UBO (different viewport dimensions per window)
     BufferHandle frame_ubo_buffer;

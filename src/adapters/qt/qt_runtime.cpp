@@ -949,13 +949,15 @@ void QtRuntime::render_figure(QWindow* window, Figure& figure)
 
         const Rect  canvas    = lm.canvas_rect();
         const auto& fig_style = figure.style();
+        // The plot text and its room follow the interface scale the host has set.
+        const float ui_scale = theme_mgr_.ui_scale();
         Margins     fig_margins;
-        fig_margins.left   = fig_style.margin_left;
-        fig_margins.right  = LayoutManager::plot_margin_right(fig_style.margin_right);
-        fig_margins.top    = fig_style.margin_top;
-        fig_margins.bottom = fig_style.margin_bottom;
+        fig_margins.left   = fig_style.margin_left * ui_scale;
+        fig_margins.right  = LayoutManager::plot_margin_right(fig_style.margin_right * ui_scale);
+        fig_margins.top    = fig_style.margin_top * ui_scale;
+        fig_margins.bottom = fig_style.margin_bottom * ui_scale;
 
-        layout_figure(figure, canvas, fig_margins);
+        layout_figure(figure, canvas, fig_margins, 0.0f, ui_scale);
 
         layout_applied = true;
     }

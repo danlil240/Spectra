@@ -290,13 +290,14 @@ void VulkanBackend::destroy_window_context(WindowContext& wctx)
     // A capture aimed at this window can never run once it is gone.
     if (pending_capture_.target_window == &wctx)
         cancel_pending_capture();
+    give_up_acquired_image(wctx);
 
     // Wait for ALL GPU work to complete before destroying sync objects.
     // vkWaitForFences alone is insufficient — semaphores may still be
     // referenced by pending vkQueueSubmit/vkQueuePresentKHR operations.
     if (ctx_.device != VK_NULL_HANDLE)
     {
-        if (vkDeviceWaitIdle(ctx_.device) == VK_SUCCESS)
+        if (wait_for_queues() == VK_SUCCESS)
             note_all_submissions_completed();
     }
 

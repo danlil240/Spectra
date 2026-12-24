@@ -212,8 +212,10 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                             // Duplicate in the tab menu.
                             const FigureId source_id = active_figure_id;
                             const Figure*  source    = registry.get(source_id);
-                            const uint32_t w = source && source->width() ? source->width() : 800;
-                            const uint32_t h = source && source->height() ? source->height() : 600;
+                            const auto     size =
+                                window_mgr->new_window_size(source, window_mgr->focused_window());
+                            const uint32_t w      = size.first;
+                            const uint32_t h      = size.second;
                             FigureId       new_id = fig_mgr.create_figure();
                             if (new_id == INVALID_FIGURE_ID)
                                 return;
@@ -294,10 +296,11 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                             }
                             else
                             {
-                                Figure*     fig   = registry.get(fig_id);
-                                uint32_t    w     = fig ? fig->width() : 800;
-                                uint32_t    h     = fig ? fig->height() : 600;
-                                std::string title = fig_mgr.get_title(fig_id);
+                                const Figure* fig   = registry.get(fig_id);
+                                const auto    size  = window_mgr->new_window_size(fig, src_wctx);
+                                uint32_t      w     = size.first;
+                                uint32_t      h     = size.second;
+                                std::string   title = fig_mgr.get_title(fig_id);
 
                                 window_mgr->detach_figure(fig_id,
                                                           w,

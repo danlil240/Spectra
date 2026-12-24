@@ -76,11 +76,16 @@ struct CsvData
 };
 
 // Parse a CSV file from disk.  `progress` (optional) is updated from 0 to 1
-// while parsing, so a worker thread can report "Loading... N%".
-CsvData parse_csv(const std::string& path, std::atomic<float>* progress = nullptr);
+// while parsing, so a worker thread can report "Loading... N%".  Once `*cancel`
+// is set, parsing stops soon with the error "Cancelled" and no data.
+CsvData parse_csv(const std::string&       path,
+                  std::atomic<float>*      progress = nullptr,
+                  const std::atomic<bool>* cancel   = nullptr);
 
 // Parse CSV text held in memory.
-CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress = nullptr);
+CsvData parse_csv_text(std::string_view         text,
+                       std::atomic<float>*      progress = nullptr,
+                       const std::atomic<bool>* cancel   = nullptr);
 
 // What of the file did not make it into the data, for the user; "" when all did.
 std::string csv_problems(const CsvData& data);

@@ -38,12 +38,12 @@ bool GlfwAdapter::init(uint32_t width, uint32_t height, const std::string& title
 
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);   // No OpenGL context
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
-    #ifdef __EMSCRIPTEN__
-    // Size the canvas backing store at devicePixelRatio x its CSS size, so the
-    // browser does not upscale (and blur) the plot on HiDPI displays.  The
-    // window size stays in CSS pixels, which is what mouse events report.
+    // In a browser: size the canvas backing store at devicePixelRatio x its CSS
+    // size, so the browser does not upscale (and blur) the plot on HiDPI displays.
+    // The window size stays in CSS pixels, which is what mouse events report.
+    // On Windows and X11: a window as large as on a display at 100 %, and again
+    // so after it is moved to a display of another scale.
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
-    #endif
     set_wayland_app_id();
 
     #ifndef __EMSCRIPTEN__
@@ -54,6 +54,7 @@ bool GlfwAdapter::init(uint32_t width, uint32_t height, const std::string& title
     {
         ScreenWorkArea wa;
         glfwGetMonitorWorkarea(mon, &wa.x, &wa.y, &wa.w, &wa.h);
+        wa = work_area_in_window_units(wa, mon);
         const auto fit =
             fit_window_to_work_area(static_cast<int>(width), static_cast<int>(height), wa);
         if (fit.first != static_cast<int>(width) || fit.second != static_cast<int>(height))

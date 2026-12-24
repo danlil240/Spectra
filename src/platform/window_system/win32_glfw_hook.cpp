@@ -22,6 +22,12 @@ namespace
 
 constexpr UINT_PTR kSubclassId = 1;
 
+// Windows runs its own message loop while the user holds the title bar or an
+// edge, and sends size and move messages only while the mouse moves.  A timer
+// draws in between: live plots go on, and the last size of a drag is drawn.
+constexpr UINT_PTR kSizeMoveTimerId = 0x53504354;   // unlike GLFW's or a plugin's
+constexpr UINT     kSizeMoveTimerMs = 16;
+
 std::unordered_map<HWND, bool> g_size_move;
 
 LRESULT CALLBACK
@@ -33,10 +39,18 @@ win32_subclass_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR,
     {
         case WM_ENTERSIZEMOVE:
             g_size_move[hwnd] = true;
+            SetTimer(hwnd, kSizeMoveTimerId, kSizeMoveTimerMs, nullptr);
             break;
         case WM_EXITSIZEMOVE:
             g_size_move[hwnd] = false;
+            KillTimer(hwnd, kSizeMoveTimerId);
             break;
+        case WM_TIMER:
+            if (wparam != kSizeMoveTimerId)
+                break;
+            if (mgr && g_size_move[hwnd])
+                mgr->request_interactive_frame();
+            return 0;
         case WM_SIZE:
         case WM_SIZING:
         case WM_MOVE:
@@ -75,6 +89,7 @@ void remove_win32_interactive_hook(GLFWwindow* window)
         return;
 
     g_size_move.erase(hwnd);
+    KillTimer(hwnd, kSizeMoveTimerId);
     RemoveWindowSubclass(hwnd, win32_subclass_proc, kSubclassId);
 }
 

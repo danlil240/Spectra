@@ -1273,7 +1273,8 @@ int main(int argc, char* argv[])
         backend_watcher.emplace(conn->fd(), window_mgr->waker());
 #endif
 
-    while (!session.should_exit() && g_running.load(std::memory_order_relaxed))
+    // Everything between two frames: this window's changes out, the backend's in.
+    const auto exchange_with_backend = [&]()
     {
         // An undo or redo of the last frame that changes a figure's structure
         // applies now, between frames (nothing in the UI points into it),
@@ -1851,7 +1852,7 @@ int main(int argc, char* argv[])
             {
                 SPECTRA_LOG_WARN("window", "Lost connection to backend");
                 session.request_exit();
-                break;
+                return;
             }
             last_heartbeat = now;
         }
@@ -1868,6 +1869,25 @@ int main(int argc, char* argv[])
             }
         }
 #endif
+    };
+
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    // While the user drags the window on Windows, the loop below stands still:
+    // the frames drawn meanwhile show the program's new data too.
+    if (window_mgr)
+        window_mgr->set_interactive_frame_handler(
+            [&]()
+            {
+                exchange_with_backend();
+                session.pump_interactive_frame(scheduler, animator, window_mgr.get(), frame_state);
+            });
+#endif
+
+    while (!session.should_exit() && g_running.load(std::memory_order_relaxed))
+    {
+        exchange_with_backend();
+        if (session.should_exit())
+            break;
 
         // ── Standard session tick (same as inproc) ───────────────────────
         // A PNG capture with its own theme draws the captured frame with it;
@@ -1966,6 +1986,11 @@ int main(int argc, char* argv[])
     SPECTRA_LOG_INFO("window", "Shutting down");
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    if (window_mgr)
+    {
+        window_mgr->set_interactive_frame_handler({});
+        window_mgr->hide_all();   // images still being rendered are waited for
+    }
     backend_watcher.reset();
 #endif
     png_export.finish_offscreen(registry);

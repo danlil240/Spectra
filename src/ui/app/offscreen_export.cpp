@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <system_error>
 
 #include "platform/clipboard_image.hpp"
@@ -104,6 +105,11 @@ bool deliver_offscreen_image(OffscreenPngQueue::Image& image)
 
 bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
 {
+    // The Export dialogs, their previews and the window exports each have a
+    // thread: one App at a time, from its first Vulkan call to its last.
+    static std::mutex one_at_a_time;
+    std::lock_guard   lock(one_at_a_time);
+
     auto fail = [&](const std::string& msg)
     {
         if (error)
@@ -118,7 +124,7 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
     cfg.headless     = true;
     cfg.theme        = job.app_theme;
     cfg.data_palette = job.app_palette;
-    App app(cfg);
+    App app(cfg, job.device_of);
     if (!app.ok())
         return fail("Export: no render backend available (Vulkan failed to initialize)");
 
@@ -155,7 +161,13 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
     if (!queued)
         return fail("Export: cannot write to '" + job.out_path + "'");
     app.figure_registry().register_figure(std::move(fig));
-    app.run();
+    // Not run(): that handles Ctrl+C for the whole process, and stops before the
+    // first frame when the program that waits for this image is told to exit.
+    app.init_runtime();
+    while (!app.step().should_exit)
+    {
+    }
+    app.shutdown_runtime();
 
     std::error_code ec;
     if (!fs::exists(job.out_path, ec) || fs::file_size(job.out_path, ec) == 0 || ec)

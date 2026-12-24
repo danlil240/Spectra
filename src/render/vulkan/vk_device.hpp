@@ -31,6 +31,7 @@ struct DeviceContext
     VkDevice                 device          = VK_NULL_HANDLE;
     VkQueue                  graphics_queue  = VK_NULL_HANDLE;
     VkQueue                  present_queue   = VK_NULL_HANDLE;
+    VkQueue                  spare_queue     = VK_NULL_HANDLE;   // a second graphics queue
     QueueFamilyIndices       queue_families;
 
     VkPhysicalDeviceProperties       properties{};
@@ -57,9 +58,13 @@ QueueFamilyIndices find_queue_families(VkPhysicalDevice device,
                                        VkSurfaceKHR     surface = VK_NULL_HANDLE);
 
 // Logical device creation
+// Has a second graphics queue where the device offers one (graphics_queue_count).
 VkDevice create_logical_device(VkPhysicalDevice          physical_device,
                                const QueueFamilyIndices& indices,
                                bool                      enable_validation);
+
+// Graphics queues that create_logical_device() asks for: 1 or 2.
+uint32_t graphics_queue_count(VkPhysicalDevice physical_device, const QueueFamilyIndices& indices);
 
 // Validation layer support check
 bool check_validation_layer_support();

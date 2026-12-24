@@ -368,6 +368,7 @@ bool service_offscreen_png_request(Figure& fig, ui::ThemeManager* theme_mgr)
 
 void WindowPngExport::render_offscreen(Figure&               fig,
                                        uint64_t              figure_id,
+                                       const VulkanBackend*  vk,
                                        ui::ThemeManager*     theme_mgr,
                                        std::function<void()> wake)
 {
@@ -384,12 +385,14 @@ void WindowPngExport::render_offscreen(Figure&               fig,
         capture_window_instead(fig, std::move(image.request), "could not copy the figure");
         return;
     }
+    job.device_of = vk;
     offscreen_.push(
         std::move(image),
         [job](OffscreenPngQueue::Image& img) { render_offscreen_image(job, img); },
         std::move(wake));
 #else
     (void)figure_id;
+    (void)vk;
     (void)wake;
     service_offscreen_png_request(fig, theme_mgr);
 #endif
@@ -406,7 +409,11 @@ size_t WindowPngExport::collect_offscreen(FigureRegistry& registry)
         else if (Figure* fig = registry.get(image.figure_id))
             capture_window_instead(*fig, std::move(image.request), image.error);
         else
+        {
             SPECTRA_LOG_ERROR("export", "The image was not written: {}", image.error);
+            if (!image.request.png_path.empty())
+                failed_saves_.push_back(image.request.png_path);
+        }
     }
 #else
     (void)registry;
@@ -583,7 +590,7 @@ bool service_window_exports(WindowPngExport&     png_export,
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
         if (window_mgr)
         {
-            png_export.render_offscreen(*fig, id, theme_mgr, window_mgr->waker());
+            png_export.render_offscreen(*fig, id, vk, theme_mgr, window_mgr->waker());
             continue;
         }
 #endif

@@ -79,6 +79,7 @@ class WindowPngExport
     // request that needs a window capture.  @p wake: the image is ready.
     void render_offscreen(Figure&               fig,
                           uint64_t              figure_id,
+                          const VulkanBackend*  vk,
                           ui::ThemeManager*     theme_mgr,
                           std::function<void()> wake);
     // Puts finished images on the clipboard; asks for a window capture where

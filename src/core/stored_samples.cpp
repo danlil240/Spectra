@@ -106,6 +106,41 @@ StoredSamples::Columns StoredSamples::columns(const ScatterSeries& s)
     return {s.columns_->x(), s.columns_->y()};
 }
 
+StoredSamples::Lent<float> StoredSamples::values(const ImageSeries& s)
+{
+    return s.values_.share();
+}
+
+StoredSamples::Lent<float> StoredSamples::values(const ContourSeries& s)
+{
+    return s.z_.share();
+}
+
+StoredSamples::Lent3D StoredSamples::points(const LineSeries3D& s)
+{
+    return {s.x_.share(), s.y_.share(), s.z_.share()};
+}
+
+StoredSamples::Lent3D StoredSamples::points(const ScatterSeries3D& s)
+{
+    return {s.x_.share(), s.y_.share(), s.z_.share()};
+}
+
+StoredSamples::Lent3D StoredSamples::points(const SurfaceSeries& s)
+{
+    return {s.x_grid_.share(), s.y_grid_.share(), s.z_values_.share()};
+}
+
+Coordinates::Shared StoredSamples::vertices(const MeshSeries& s)
+{
+    return s.vertices_.share();
+}
+
+StoredSamples::Lent<std::uint32_t> StoredSamples::indices(const MeshSeries& s)
+{
+    return s.indices_.share();
+}
+
 SampleCopy::SampleCopy(std::vector<double> values)
 {
     if (std::all_of(values.begin(), values.end(), data::fits_float))

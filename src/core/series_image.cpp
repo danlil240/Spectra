@@ -51,7 +51,7 @@ ImageSeries& ImageSeries::set_data(std::span<const float> values, size_t cols, s
 {
     if (values.size() != cols * rows)
         throw std::invalid_argument("ImageSeries::set_data: values.size() must equal cols * rows");
-    values_.assign(values.begin(), values.end());
+    values_.fresh().assign(values.begin(), values.end());
     cols_     = cols;
     rows_     = rows;
     channels_ = 1;
@@ -91,8 +91,8 @@ ImageSeries& ImageSeries::set_rgba(std::span<const float> pixels,
     }
     std::vector<float> dummy(cols * rows, 0.0f);
     set_data(dummy, cols, rows);
-    values_   = std::move(rgba);
-    channels_ = 4;
+    values_.fresh() = std::move(rgba);
+    channels_       = 4;
     return *this;
 }
 
@@ -101,7 +101,7 @@ void ImageSeries::recompute_data_range()
     float lo  = std::numeric_limits<float>::max();
     float hi  = std::numeric_limits<float>::lowest();
     bool  any = false;
-    for (float v : values_)
+    for (float v : values_.get())
     {
         if (!std::isfinite(v))
             continue;
@@ -298,7 +298,7 @@ std::optional<float> ImageSeries::value_at(double x, double y) const
     size_t row = 0;
     if (is_rgba() || !cell_at(x, y, col, row))
         return std::nullopt;
-    return values_[row * cols_ + col];
+    return values_.get()[row * cols_ + col];
 }
 
 Color ImageSeries::color_for_value(float v) const
@@ -328,7 +328,7 @@ ContourSeries& ContourSeries::set_data(std::span<const float> z, size_t cols, si
 {
     if (z.size() != cols * rows)
         throw std::invalid_argument("ContourSeries::set_data: z.size() must equal cols * rows");
-    z_.assign(z.begin(), z.end());
+    z_.fresh().assign(z.begin(), z.end());
     cols_ = cols;
     rows_ = rows;
     if (explicit_coords_ && (xs_.size() != cols || ys_.size() != rows))
@@ -486,7 +486,7 @@ void ContourSeries::rebuild_geometry()
         float lo  = std::numeric_limits<float>::max();
         float hi  = std::numeric_limits<float>::lowest();
         bool  any = false;
-        for (float v : z_)
+        for (float v : z_.get())
         {
             if (!std::isfinite(v))
                 continue;
@@ -514,7 +514,7 @@ void ContourSeries::rebuild_geometry()
         LevelRange range;
         range.level       = level;
         range.first_point = line_x_.size();
-        for (const auto& pl : contour::trace(z_, cols_, rows_, level))
+        for (const auto& pl : contour::trace(z_.get(), cols_, rows_, level))
         {
             for (size_t i = 0; i < pl.x.size(); ++i)
             {

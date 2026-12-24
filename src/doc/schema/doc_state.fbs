@@ -27,6 +27,7 @@
 //   are clamped or ignored); the generated tests pick samples inside it.
 //   sample: "..." on a string is the value the tests set when the C++ side
 //   accepts only some strings (a style name).
+//   sample: "none" leaves a field out of them: hand code fills it when needed.
 // - A /// comment on a node field is what a user of the property has to know
 //   (units, what 0 or absent means).  It is printed in docs/python_properties.md;
 //   notes on the mapping stay // comments.
@@ -270,6 +271,7 @@ table ShapeDef3D
     segments: int = 32 (range: "3 65536");
     arrow_head_length_frac: float = 0.2;
     arrow_head_radius_mult: float = 2.5;
+    params64: [double] (sample: "none"); // the 7 params where floats round one, else absent
 }
 
 // Box behind an annotation's text.
@@ -852,12 +854,41 @@ table HistogramData { values: [float]; }   // the raw values; bins are a propert
 table BarData { positions: [float]; heights: [float]; }
 table StemData { x: [float]; y: [float]; }
 table CustomData { element_count: ulong; bytes: [ubyte]; }
-table Line3DData { x: [float]; y: [float]; z: [float]; }
-table Scatter3DData { x: [float]; y: [float]; z: [float]; color_values: [float]; sizes: [float]; }
+// 3D series: the floats are always there.  Beside them, x64 and so on hold the
+// same numbers for an axis (a mesh: all of it) that floats would round; a reader
+// takes them when they are there.
+table Line3DData
+{
+    x: [float];
+    y: [float];
+    z: [float];
+    x64: [double];
+    y64: [double];
+    z64: [double];
+}
+table Scatter3DData
+{
+    x: [float];
+    y: [float];
+    z: [float];
+    color_values: [float];
+    sizes: [float];
+    x64: [double];
+    y64: [double];
+    z64: [double];
+}
 // z: rows * cols, z[row * cols + col], with cols = x_grid size.
-table SurfaceData { x_grid: [float]; y_grid: [float]; z: [float]; }
+table SurfaceData
+{
+    x_grid: [float];
+    y_grid: [float];
+    z: [float];
+    x_grid64: [double];
+    y_grid64: [double];
+    z64: [double];
+}
 // vertices: {x, y, z, nx, ny, nz} per vertex; indices: triangles.
-table MeshData { vertices: [float]; indices: [uint]; }
+table MeshData { vertices: [float]; indices: [uint]; vertices64: [double]; }
 
 // Shape series have no samples: their shapes are a property.
 union SeriesSamples

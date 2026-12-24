@@ -92,52 +92,66 @@ void points_bounds(const S& s, vec3& min_out, vec3& max_out)
 
 void detail::Coordinates::assign(std::span<const float> values)
 {
-    floats_.assign(values.begin(), values.end());
-    doubles_.clear();
+    floats_.fresh().assign(values.begin(), values.end());
+    doubles_.fresh().clear();
 }
 
 void detail::Coordinates::assign(std::span<const double> values)
 {
-    floats_.resize(values.size());
+    std::vector<float>& floats = floats_.fresh();
+    floats.resize(values.size());
     std::transform(values.begin(),
                    values.end(),
-                   floats_.begin(),
+                   floats.begin(),
                    [](double v) { return static_cast<float>(v); });
     if (std::all_of(values.begin(), values.end(), float_exact))
-        doubles_.clear();
+        doubles_.fresh().clear();
     else
-        doubles_.assign(values.begin(), values.end());
+        doubles_.fresh().assign(values.begin(), values.end());
 }
 
 void detail::Coordinates::append(double value)
 {
-    if (doubles_.empty() && !float_exact(value))
-        doubles_.assign(floats_.begin(), floats_.end());
-    // With no point yet there are no doubles to tell from exact floats.
-    const bool exact = !doubles_.empty() || !float_exact(value);
-    floats_.push_back(static_cast<float>(value));
+    std::vector<float>& floats = floats_.own();
+    const bool          exact  = !doubles_.get().empty() || !float_exact(value);
     if (exact)
-        doubles_.push_back(value);
+    {
+        std::vector<double>& doubles = doubles_.own();
+        if (doubles.empty())
+            doubles.assign(floats.begin(), floats.end());
+        doubles.push_back(value);
+    }
+    floats.push_back(static_cast<float>(value));
 }
 
 bool detail::Coordinates::set(size_t index, double value)
 {
-    if (index >= floats_.size())
+    if (index >= size())
         return false;
-    if (doubles_.empty() && !float_exact(value))
-        doubles_.assign(floats_.begin(), floats_.end());
-    floats_[index] = static_cast<float>(value);
-    if (!doubles_.empty())
-        doubles_[index] = value;
+    std::vector<float>& floats = floats_.own();
+    if (!doubles_.get().empty() || !float_exact(value))
+    {
+        std::vector<double>& doubles = doubles_.own();
+        if (doubles.empty())
+            doubles.assign(floats.begin(), floats.end());
+        doubles[index] = value;
+    }
+    floats[index] = static_cast<float>(value);
     return true;
 }
 
 void detail::Coordinates::erase_front(size_t count)
 {
-    const auto n = static_cast<std::ptrdiff_t>(std::min(count, floats_.size()));
-    floats_.erase(floats_.begin(), floats_.begin() + n);
-    if (!doubles_.empty())
-        doubles_.erase(doubles_.begin(), doubles_.begin() + n);
+    const auto n = static_cast<std::ptrdiff_t>(std::min(count, size()));
+    if (n == 0)
+        return;
+    std::vector<float>& floats = floats_.own();
+    floats.erase(floats.begin(), floats.begin() + n);
+    if (!doubles_.get().empty())
+    {
+        std::vector<double>& doubles = doubles_.own();
+        doubles.erase(doubles.begin(), doubles.begin() + n);
+    }
 }
 
 // ─── LineSeries3D ────────────────────────────────────────────────────────────
@@ -630,34 +644,31 @@ void MeshSeries::set_vertices(std::span<const float> vertices)
     // vertex so every consumer can read vertices_[i * 6 + k] for
     // i < vertex_count() without running past the end.  Indices that referenced
     // only complete vertices stay valid because no complete vertex is removed.
-    const size_t usable = vertices.size() - vertices.size() % 6;
-    vertices_.assign(vertices.begin(), vertices.begin() + static_cast<ptrdiff_t>(usable));
-    vertices64_.clear();
+    vertices_.assign(vertices.first(vertices.size() - vertices.size() % 6));
     rebuild_edges();
     dirty_ = true;
 }
 
 void MeshSeries::set_vertices_f64(std::span<const double> vertices)
 {
-    std::vector<float> rounded(vertices.size());
-    std::transform(vertices.begin(),
-                   vertices.end(),
-                   rounded.begin(),
-                   [](double v) { return static_cast<float>(v); });
-    set_vertices(std::span<const float>(rounded));
+    vertices = vertices.first(vertices.size() - vertices.size() % 6);
     // A rounded normal is good enough; a rounded position is not.
-    for (size_t i = 0; i < vertices_.size(); ++i)
-        if (i % 6 < 3 && !float_exact(vertices[i]))
-        {
-            vertices64_.assign(vertices.begin(),
-                               vertices.begin() + static_cast<ptrdiff_t>(vertices_.size()));
-            break;
-        }
+    bool exact = true;
+    for (size_t i = 0; i < vertices.size() && exact; ++i)
+        exact = i % 6 >= 3 || float_exact(vertices[i]);
+    if (exact)
+    {
+        set_vertices(std::vector<float>(vertices.begin(), vertices.end()));
+        return;
+    }
+    vertices_.assign(vertices);
+    rebuild_edges();
+    dirty_ = true;
 }
 
 void MeshSeries::set_indices(std::span<const uint32_t> indices)
 {
-    indices_.assign(indices.begin(), indices.end());
+    indices_.fresh().assign(indices.begin(), indices.end());
     rebuild_edges();
     dirty_ = true;
 }
@@ -673,7 +684,7 @@ MeshSeries& MeshSeries::wireframe(bool w)
 void MeshSeries::rebuild_edges()
 {
     if (wireframe_)
-        edge_indices_ = unique_edges(indices_, vertex_count());
+        edge_indices_ = unique_edges(indices(), vertex_count());
     else
         edge_indices_.clear();
 }

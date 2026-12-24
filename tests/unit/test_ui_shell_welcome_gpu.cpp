@@ -2,6 +2,7 @@
 // Tools > Command Palette is drawn, and the no-shell menus come from the shared
 // menu model (issue #107). Needs a Vulkan device for ImGuiIntegration.
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -238,6 +239,17 @@ TEST(UiShellWelcomeGpu, PanelDockedInTheFirstFrameKeepsRunning)
         ASSERT_NE(w->DockNode, nullptr);
         const ImGuiDockNode* root = ImGui::DockNodeGetRootNode(w->DockNode);
         EXPECT_NEAR(w->DockNode->Size.x / root->Size.x, 0.5f, 0.02f);
+        // The home screen has no nav rail: nothing is left free for one.
+        EXPECT_EQ(root->Pos.x, 0.0f);
+
+        // Settings and Help stay the last items of the rail, below those of add-ons.
+        std::vector<ui::shell::NavItem> items;
+        shell.spectra_nav_rail().build_items(items);
+        ASSERT_GT(items.size(), 2u);
+        const auto pinned = std::ranges::find_if(items, &ui::shell::NavItem::pin_bottom);
+        EXPECT_TRUE(std::all_of(pinned,
+                                items.end(),
+                                [](const ui::shell::NavItem& item) { return item.pin_bottom; }));
         ui.set_app_shell(nullptr);
     }
 

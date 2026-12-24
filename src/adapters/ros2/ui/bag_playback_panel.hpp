@@ -22,7 +22,9 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace spectra::adapters::ros2
@@ -66,6 +68,14 @@ class BagPlaybackPanel
     // Height of the progress bar in pixels.
     void  set_progress_bar_height(float h) { progress_bar_height_ = h; }
     float progress_bar_height() const { return progress_bar_height_; }
+
+    // A bag that is being opened, with a button that calls `cancel`; "" when there is none.
+    void set_opening(std::string text, std::function<void()> cancel)
+    {
+        opening_        = std::move(text);
+        cancel_opening_ = std::move(cancel);
+    }
+    const std::string& opening() const { return opening_; }
 
     // Show the loop toggle button.
     void set_show_loop_button(bool v) { show_loop_button_ = v; }
@@ -130,6 +140,9 @@ class BagPlaybackPanel
 
     BagPlayer*  player_{nullptr};
     std::string title_{"Bag Playback"};
+
+    std::string           opening_;
+    std::function<void()> cancel_opening_;
 
     float progress_bar_height_{12.0f};
 

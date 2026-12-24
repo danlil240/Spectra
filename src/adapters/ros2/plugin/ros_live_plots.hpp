@@ -133,6 +133,24 @@ class RosLivePlots
     void        set_wake(std::function<void()> wake) { wake_ = std::move(wake); }
     std::string take_error() { return std::exchange(error_, {}); }
 
+    // Why `ax` shows nothing yet ("Waiting for /imu"), to write over it; empty when it has
+    // data or no live line.
+    std::string note(const Axes& ax) const;
+
+    // Samples of the live lines that are not shown: they came while the window was too busy
+    // to take them, or after a later one.
+    struct Losses
+    {
+        uint64_t dropped = 0;
+        uint64_t late    = 0;
+    };
+    Losses losses() const;
+
+    // Where X starts, on the node clock.  It may be 0 until simulated time has begun;
+    // set_origin_ns() then gives it, before anything is plotted.
+    int64_t origin_ns() const { return origin_ns_; }
+    void    set_origin_ns(int64_t ns) { origin_ns_ = ns; }
+
     // The live lines on `figures`, in the order they were made.
     struct LivePlot
     {
@@ -211,7 +229,9 @@ class RosLivePlots
         double             last_t   = 0.0;   // on the plots' time base
         int64_t            last_ns  = 0;     // node clock
         bool               has_last = false;
-        int                behind   = 0;   // samples in a row well before last_t
+        int                behind   = 0;       // samples in a row well before last_t
+        uint64_t           late     = 0;       // samples left out, as a later one was there
+        bool               alive    = false;   // tick(): its series is still there
         // XY: samples whose other half has not come yet, and the time of each
         // point, for the history.
         std::deque<FieldSample> x_queue;
@@ -257,6 +277,7 @@ class RosLivePlots
     double                                  history_s_{kDefaultHistorySeconds};
     TimeSource                              time_{TimeSource::Receive};
     std::string                             error_;
+    std::map<uint64_t, std::string>         failed_;   // lines that got no feed, and why
 
     std::function<void(uint64_t, const RosPlotSpec&)> lost_;
     std::function<void()>                             wake_;

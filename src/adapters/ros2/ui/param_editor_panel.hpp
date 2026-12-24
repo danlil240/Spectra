@@ -253,6 +253,10 @@ class ParamEditorPanel
     void        set_target_node(const std::string& node_name);
     std::string target_node() const;
 
+    // Gives the names of the nodes to choose from; called when the list is opened.
+    using NodeListFn = std::function<std::vector<std::string>()>;
+    void set_node_list(NodeListFn fn) { node_list_ = std::move(fn); }
+
     // Window title shown in ImGui title bar.
     void        set_title(const std::string& t);
     std::string title() const;
@@ -364,6 +368,11 @@ class ParamEditorPanel
     // when that would change its meaning.
     static bool convert_value(ParamValue& value, ParamType type);
 
+    // An array as the text to edit, "[1, 2, 3]", and back.  Returns false when `text`
+    // is not a list of that type.
+    static std::string array_text(const ParamValue& value);
+    static bool        parse_array(const std::string& text, ParamType type, ParamValue& out);
+
     // Serialise a name→value map to ROS2-compatible YAML text.
     static std::string serialize_yaml(const std::string&                                 node_name,
                                       const std::unordered_map<std::string, ParamValue>& params);
@@ -429,7 +438,8 @@ class ParamEditorPanel
     Edit draw_int_widget(ParamEntry& entry);
     Edit draw_double_widget(ParamEntry& entry);
     Edit draw_string_widget(ParamEntry& entry);
-    void draw_array_widget(const ParamEntry& entry);
+    Edit draw_array_widget(ParamEntry& entry);
+    void draw_node_choice();
     void drop_abandoned_edit();
     void draw_preset_popup();
     void draw_preset_confirmation();
@@ -493,15 +503,20 @@ class ParamEditorPanel
     std::thread              set_worker_;
 
     // ImGui transient state (render thread only — no lock needed)
-    char       node_input_buf_[256]{};    // node name text box
-    char       search_buf_[128]{};        // search/filter text
-    char       preset_name_buf_[128]{};   // save-preset name box
-    char       preset_path_buf_[512]{};   // save-preset path box
-    bool       show_preset_popup_{false};
-    bool       show_preset_confirmation_{false};
-    PresetPlan preset_plan_;   // waits for the user's confirmation
-    bool       show_read_only_{true};
-    int        sort_mode_{0};   // 0=name, 1=type, 2=none
+    NodeListFn               node_list_;
+    std::vector<std::string> node_names_;               // of the open list
+    char                     node_filter_buf_[256]{};   // node name typed into the list
+    std::string              array_name_;               // the array whose text is being edited
+    std::string              array_text_;               // that text
+    bool                     array_invalid_{false};     // the text is not a list of the type
+    char                     search_buf_[128]{};        // search/filter text
+    char                     preset_name_buf_[128]{};   // save-preset name box
+    char                     preset_path_buf_[512]{};   // save-preset path box
+    bool                     show_preset_popup_{false};
+    bool                     show_preset_confirmation_{false};
+    PresetPlan               preset_plan_;   // waits for the user's confirmation
+    bool                     show_read_only_{true};
+    int                      sort_mode_{0};   // 0=name, 1=type, 2=none
 };
 
 }   // namespace spectra::adapters::ros2

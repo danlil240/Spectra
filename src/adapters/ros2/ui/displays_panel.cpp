@@ -205,6 +205,9 @@ void DisplaysPanel::draw(bool*                                        p_open,
         return;
     }
 
+    if (header_)
+        header_();
+
     if (displays.empty())
     {
         ImGui::TextWrapped("No displays yet. Click Add Display to visualize 3D topics.");

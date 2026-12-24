@@ -128,7 +128,8 @@ class RosPluginWindow final : public RosPanelActions
 
     // What the command line asked for (the first window of the process).
     // The progress over the plots that wait for their data from the bag.
-    void draw_bag_loading();
+    // Why a plot is empty, over it.
+    void draw_plot_notes();
     void apply_start(const RosStartArgs& start);
     void apply_start_config(const RosStartConfig& cfg);
 
@@ -178,9 +179,10 @@ class RosPluginWindow final : public RosPanelActions
     void fill_waiting_from_bag();
 
     // Recording into `options.path`, and its end, with a notification.
-    void start_recording(const RosRecordingOptions& options);
-    void recording_finished(const RosRecording& recording);
-    void stop_recording();
+    // Returns why it did not start; empty when it did.
+    std::string start_recording(const RosRecordingOptions& options);
+    void        recording_finished(const RosRecording& recording);
+    void        stop_recording();
     // While a bag is open, the keys that play and pan drive it.
     void update_bag_keys();
     void run_bag_action(RosBagTransport::Action action);
@@ -188,6 +190,7 @@ class RosPluginWindow final : public RosPanelActions
     // ROS > Fixed Frame lists the frames known by now.
     void update_frame_menu(double now_s);
     void set_fixed_frame(const std::string& frame);
+    void request_fixed_frame(const std::string& frame) override { set_fixed_frame(frame); }
 
     // The ROS lines over time of the active figure, with ROS timestamps.
     void export_csv_dialog();
@@ -196,6 +199,7 @@ class RosPluginWindow final : public RosPanelActions
     // The status bar's ROS segment: always in a window of the ROS application,
     // otherwise while a bag is open.
     void        update_status_segment();
+    void        show_bag_opening();
     RosStatus   status() const;
     std::string document_name() const;
 
@@ -230,12 +234,19 @@ class RosPluginWindow final : public RosPanelActions
     std::vector<std::string>    menu_frames_;   // in the Fixed Frame menu
     double                      last_frame_menu_s_{0.0};
     uint64_t                    bag_generation_{0};
+    bool                        bag_opening_shown_{false};
     // Expires with the window: callbacks the app runs later check it.
     std::shared_ptr<int> alive_{std::make_shared<int>(0)};
 
     bool   scene_on_screen_{false};
     bool   tf_tree_visible_{false};
     double last_poll_s_{0.0};
+    // When panels are drawn again although nobody touched the window: see panels_need_frame().
+    bool     panels_need_frame(double now_s);
+    bool     panels_shown_{false};
+    uint64_t seen_activity_{0};
+    double   active_until_s_{0.0};
+    double   last_panel_frame_s_{0.0};
 };
 
 }   // namespace spectra::adapters::ros2

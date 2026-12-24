@@ -65,7 +65,12 @@ class ImageDisplay : public DisplayPlugin
     std::string serialize_config_blob() const override;
     void        deserialize_config_blob(const std::string& blob) override;
 
-    void                              ingest_image_frame(ImageFrame frame);
+    void ingest_image_frame(ImageFrame frame);
+    // Decodes and shows a message, with the settings of this display.
+    void                              ingest_message(const std::string&                             topic,
+                                                     const sensor_msgs::msg::Image::ConstSharedPtr& message);
+    void                              ingest_message(const std::string&                                       topic,
+                                                     const sensor_msgs::msg::CompressedImage::ConstSharedPtr& message);
     void                              clear_playback() override;
     std::shared_ptr<const ImageFrame> latest_frame() const;
 
@@ -93,6 +98,7 @@ class ImageDisplay : public DisplayPlugin
     mutable std::mutex                frame_mutex_;   // guards the members up to pose_
     EncodingOverride                  encoding_override_{EncodingOverride::Auto};
     bool                              use_message_stamp_{true};
+    DepthScale                        depth_scale_;
     std::shared_ptr<const ImageFrame> latest_frame_;
     SceneResourceId                   image_id_{next_scene_key(), 0};
     FramePose                         pose_;

@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/point_stamped.hpp>
@@ -416,10 +417,12 @@ TEST_F(RosTopicProviderTest, PlotOfAnUnknownTopicWaitsForIt)
     EXPECT_EQ(plots.waiting().size(), 2u);
     plots.tick(shown);
     EXPECT_EQ(plots.waiting().size(), 2u);
+    EXPECT_EQ(plots.note(ax), "Waiting for /tp/later");
 
     auto pub = publisher("/tp/later");
     plots.tick(shown);
     EXPECT_TRUE(plots.waiting().empty());
+    EXPECT_TRUE(wait_for([&] { return plots.note(ax) == "No message on /tp/later yet"; }));
     EXPECT_EQ(unnamed->label(), "/tp/later/data");
     wait_matched(pub);
     publish(pub, 1.0);
@@ -427,6 +430,40 @@ TEST_F(RosTopicProviderTest, PlotOfAnUnknownTopicWaitsForIt)
     EXPECT_TRUE(tick_until(plots, fig, *named, 2));
     EXPECT_TRUE(tick_until(plots, fig, *unnamed, 2));
     EXPECT_EQ(plots.take_error(), "");
+    EXPECT_EQ(plots.note(ax), "");
+}
+
+// A topic whose package is not installed here is listed, and says why it has no fields.
+TEST_F(RosTopicProviderTest, AMissingTypeSaysSo)
+{
+    RosLivePlots     plots(*core_, origin_ns_);
+    RosTopicProvider provider(*core_, plots);
+    known("/tp/foreign", "no_such_msgs/msg/Thing");
+    std::vector<DataSource> sources;
+    provider.list_sources(sources);
+    const DataSource* src = find_source(sources, "/tp/foreign");
+    ASSERT_NE(src, nullptr);
+    EXPECT_EQ(src->detail, "no_such_msgs/msg/Thing (not installed here)");
+}
+
+// The same field twice gave two lines with one name, one on the other.
+TEST_F(RosTopicProviderTest, AFieldIsOnAPlotOnce)
+{
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Axes&        ax    = fig.subplot(2, 1, 1);
+    Axes&        other = fig.subplot(2, 1, 2);
+    std::string  error;
+    LineSeries*  line = plots.plot_when_ready("/twice", "data", ax, error);
+    ASSERT_NE(line, nullptr) << error;
+    line->visible(false);
+    EXPECT_EQ(plots.plot_when_ready("/twice", "data", ax, error), line);
+    EXPECT_TRUE(line->visible());
+    EXPECT_EQ(ax.series().size(), 1u);
+    EXPECT_NE(plots.plot_when_ready("/twice", "data", other, error), nullptr);
+    EXPECT_NE(plots.plot_when_ready({.topic = "/twice", .field = "data", .scale = 2.0}, ax, error),
+              line);
+    EXPECT_EQ(ax.series().size(), 2u);
 }
 
 TEST_F(RosTopicProviderTest, WaitingPlotWithAWrongFieldSaysSo)
@@ -440,6 +477,8 @@ TEST_F(RosTopicProviderTest, WaitingPlotWithAWrongFieldSaysSo)
     plots.tick(shown);
     EXPECT_TRUE(plots.waiting().empty());
     EXPECT_EQ(plots.feed_count(), 0u);
+    EXPECT_EQ(plots.note(fig.subplot(1, 1, 1)), "No numeric field nope in /tp/wrong");
+    EXPECT_EQ(plots.losses().late, 0u);
     EXPECT_EQ(plots.take_error(), "No numeric field nope in /tp/wrong");
     EXPECT_EQ(plots.take_error(), "");
 }
@@ -614,6 +653,7 @@ TEST_F(RosTopicProviderTest, LinesStartAgainWhenTheStampsDo)
     ASSERT_TRUE(wait_last(120.0));
     EXPECT_EQ(plain->point_count(), 21u);
     EXPECT_EQ(computed->point_count(), 21u);
+    EXPECT_EQ(plots.losses().late, 2u);   // on both lines
 
     for (int i = 0; i < 10; ++i)
         send(100.0 + i);
@@ -799,6 +839,34 @@ TEST_F(RosTopicProviderTest, BagKeysPlayAndStep)
     shown.set_viewport({0.0f, 0.0f, 400.0f, 100.0f});
     Figure*         figures[] = {&fig};
     RosBagTransport transport([&](const Axes& ax) { return &ax == &shown; });
+
+    // The keys belong to the figure in use when it has data of its own.
+    Figure own, unused;
+    own.subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    unused.subplot(1, 1, 1);
+    EXPECT_FALSE(transport.takes_keys(&own));
+    EXPECT_TRUE(transport.takes_keys(&unused));
+    EXPECT_TRUE(transport.takes_keys(nullptr));
+
+    // The values at the playhead: the last sample up to it, none in a gap.
+    Figure      values;
+    Axes&       plot = values.subplot(1, 1, 1);
+    const float gap  = std::numeric_limits<float>::quiet_NaN();
+    plot.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{5.0f, 6.0f, gap}).label("a");
+    LineSeries& far = plot.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{7.0f, 8.0f});
+    far.x_offset(1.0);
+    far.y_offset(100.0);
+    plot.line(std::vector<float>{0.0f}, std::vector<float>{1.0f}).visible(false);
+    auto at = RosBagTransport::values_at(plot, 1.5);
+    ASSERT_EQ(at.size(), 2u);
+    EXPECT_EQ(at[0].label, "a");
+    EXPECT_TRUE(at[0].known);
+    EXPECT_DOUBLE_EQ(at[0].value, 6.0);
+    EXPECT_DOUBLE_EQ(at[1].value, 107.0);
+    at = RosBagTransport::values_at(plot, 2.0);
+    EXPECT_FALSE(at[0].known);
+    EXPECT_DOUBLE_EQ(at[1].value, 108.0);
+    EXPECT_FALSE(RosBagTransport::values_at(plot, 0.5)[1].known);
 
     transport.run(Action::PlayPause, player, figures);
     EXPECT_TRUE(player.is_playing());

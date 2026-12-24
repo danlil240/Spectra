@@ -2,6 +2,7 @@
     #include <gtest/gtest.h>
     #include <memory>
     #include "imgui.h"
+    #include "imgui_internal.h"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/shell/dock_slot.hpp"
     #include "ui/shell/panel.hpp"
@@ -26,6 +27,70 @@ TEST(ShellDockSlot, RatiosLeaveTheCanvasMostOfTheWindow)
     EXPECT_FLOAT_EQ(dock_ratio_for(DockSlot::Right), 0.26f);
     EXPECT_FLOAT_EQ(dock_ratio_for(DockSlot::Bottom), 0.28f);
     EXPECT_FLOAT_EQ(dock_ratio_for(DockSlot::Floating), 0.0f);
+}
+
+TEST(ShellDockSlot, SidesGiveWayToTheCanvas)
+{
+    using Widths = std::pair<float, float>;
+    EXPECT_EQ(CanvasRoom::widths(1600.0f, 350.0f, 400.0f), (Widths{350.0f, 400.0f}));
+    EXPECT_EQ(CanvasRoom::widths(820.0f, 350.0f, 0.0f), (Widths{350.0f, 0.0f}));
+    const auto [left, right] = CanvasRoom::widths(820.0f, 350.0f, 450.0f);
+    EXPECT_GE(820.0f - left - right, CanvasRoom::MIN_CANVAS);
+    EXPECT_GT(right, left);
+    EXPECT_GE(CanvasRoom::widths(300.0f, 350.0f, 450.0f).first, CanvasRoom::MIN_SIDE);
+}
+
+// A window made small and large again: the canvas has room, the sides come back.
+TEST(ShellDockSlot, ASmallWindowKeepsACanvas)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    io.IniFilename    = nullptr;
+    unsigned char* px = nullptr;
+    int            w = 0, h = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+    CanvasRoom room;
+    ImGuiID    space = 0, left = 0, right = 0;
+    const auto canvas = [&](float width)
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            io.DisplaySize = ImVec2(width, 600.0f);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+            ImGui::SetNextWindowSize(io.DisplaySize);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            ImGui::Begin("host", nullptr, ImGuiWindowFlags_NoDecoration);
+            space = ImGui::GetID("space");
+            room.apply(space, ImGui::GetContentRegionAvail().x);
+            ImGui::DockSpace(space);
+            ImGui::End();
+            ImGui::PopStyleVar();
+            if (left == 0)
+            {
+                ImGuiID rest = 0;
+                left  = ImGui::DockBuilderSplitNode(space, ImGuiDir_Left, 0.25f, nullptr, &rest);
+                right = ImGui::DockBuilderSplitNode(rest, ImGuiDir_Right, 0.4f, nullptr, &rest);
+                ImGui::DockBuilderDockWindow("l", left);
+                ImGui::DockBuilderDockWindow("r", right);
+                ImGui::DockBuilderFinish(space);
+            }
+            for (const char* name : {"l", "r"})
+            {
+                ImGui::Begin(name);
+                ImGui::End();
+            }
+            ImGui::Render();
+        }
+        const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(space);
+        return central ? central->Size.x : 0.0f;
+    };
+    const float before = canvas(1600.0f);
+    EXPECT_GT(before, 500.0f);
+    EXPECT_GE(canvas(820.0f), CanvasRoom::MIN_CANVAS - 10.0f);   // the splitters
+    EXPECT_NEAR(canvas(1600.0f), before, 2.0f);
+    ImGui::DestroyContext();
 }
 
 namespace

@@ -30,6 +30,7 @@ namespace spectra::adapters::ros2
 // How long a frame may read a bag for the 3D view and TF.  A jump of the playhead over
 // much of the bag takes several frames, and the window stays usable.
 static constexpr std::chrono::milliseconds kBagSyncBudget{15};
+static constexpr std::chrono::milliseconds kBagPlayBudget{5};
 
 RosCore::RosCore(RosCoreConfig cfg) : cfg_(std::move(cfg)) {}
 
@@ -85,6 +86,8 @@ bool RosCore::init(int argc, char** argv)
         [this, hub = bridge_->hub()]()
         {
             hub->update_qos();
+            if (log_viewer_)
+                log_viewer_->update_qos();
             tf_.check_publishers();
         });
 
@@ -96,8 +99,10 @@ bool RosCore::init(int argc, char** argv)
 
     tf_.start();
 
-    bag_player_       = std::make_unique<BagPlayer>(*intr_);
-    bag_display_sync_ = std::make_unique<BagDisplaySync>();
+    BagPlayerConfig playback;
+    playback.frame_budget = kBagPlayBudget;
+    bag_player_           = std::make_unique<BagPlayer>(*intr_, playback);
+    bag_display_sync_     = std::make_unique<BagDisplaySync>();
     bag_display_sync_->set_frame_budget(kBagSyncBudget);
 
     register_builtin_displays();
@@ -122,8 +127,10 @@ void RosCore::install_arrival_observer()
 {
     // Runs on the hub thread.
     bridge_->hub()->set_arrival_observer(
-        [this, stamped_types = std::unordered_map<std::string, bool>{}](
-            const TopicArrival& arrival) mutable
+        [this,
+         clock = bridge_->node()->get_clock(),
+         stamped_types =
+             std::unordered_map<std::string, bool>{}](const TopicArrival& arrival) mutable
         {
             const size_t bytes = arrival.message.size();
             ++total_messages_;
@@ -145,10 +152,9 @@ void RosCore::install_arrival_observer()
                     std::span<const uint8_t>(rcl.buffer, rcl.buffer_length));
                 if (stamp_ns)
                 {
-                    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                               std::chrono::system_clock::now().time_since_epoch())
-                                               .count();
-                    latency_us = header_latency_us(now_ns, *stamp_ns);
+                    // Simulated time when the node uses it, else the system clock.
+                    const int64_t now_ns = clock->now().nanoseconds();
+                    latency_us           = header_latency_us(now_ns, *stamp_ns);
                 }
             }
 
@@ -272,6 +278,26 @@ void RosCore::shutdown()
     initialized_ = false;
 }
 
+void RosCore::set_fixed_frame(std::string frame)
+{
+    fixed_frame_     = frame;
+    chosen_frame_    = std::move(frame);
+    frame_tree_seen_ = 0;
+}
+
+uint64_t RosCore::activity() const
+{
+    uint64_t count = total_messages() + tf_.buffer().update_count();
+    if (log_viewer_)
+        count += log_viewer_->total_received();
+    for (const auto& display : displays_)
+    {
+        if (display)
+            count += display->messages();
+    }
+    return count;
+}
+
 std::vector<std::string> RosCore::known_frames() const
 {
     std::set<std::string> frames;
@@ -375,13 +401,13 @@ void RosCore::refresh_scene(float dt, const RosSceneFrame& frame)
 {
     scene_.clear();
 
-    if (fixed_frame_.empty())
+    // "map" may come after "odom": the root is looked up again when the tree changes.
+    if (const uint64_t tree = tf_.buffer().tree_rebuild_count();
+        chosen_frame_.empty() && tree != frame_tree_seen_)
     {
-        const TfTreeSnapshot snapshot = tf_.buffer().snapshot();
-        if (!snapshot.roots.empty())
-            fixed_frame_ = snapshot.roots.front();
-        else if (!snapshot.frames.empty())
-            fixed_frame_ = snapshot.frames.front().frame_id;
+        frame_tree_seen_ = tree;
+        if (std::string root = tf_.buffer().main_root(); !root.empty())
+            fixed_frame_ = std::move(root);
     }
 
     DisplayContext context   = display_context(frame.images);
@@ -428,6 +454,9 @@ void RosCore::refresh_scene(float dt, const RosSceneFrame& frame)
                                                 display_ptrs,
                                                 frame.tf_tree_visible);
         bag_feed_behind_ = shown && bag_display_sync_->behind();
+        // The transforms of what is on screen, which may still be that of the last playhead.
+        if (shown)
+            context.bag_lookup_time_ns = bag_display_sync_->shown_time_ns();
     }
 
     std::unordered_map<DisplayPlugin*, bool> next_activation_state;

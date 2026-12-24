@@ -28,7 +28,6 @@
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/shell/app_menu_skeleton.hpp"
-    #include "ui/shell/dock_slot.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/logs/log_browser_panel.hpp"
     #include "ui/topics/topics_panel.hpp"
@@ -240,6 +239,10 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
     help.tooltip    = with_key(help.tooltip, "help.shortcuts");
     help.pin_bottom = true;
     out.push_back(std::move(help));
+
+    // Panels of add-ons are registered after Settings: drawn below it, they would leave
+    // the rail at the bottom while its middle is empty.
+    std::ranges::stable_partition(out, [](const NavItem& item) { return !item.pin_bottom; });
 }
 
 void SpectraNavRail::draw()
@@ -863,6 +866,7 @@ std::optional<spectra::Rect> SpectraAppShell::submit_dock_space(const spectra::R
         main_dockspace_id_ = ImGui::GetID("##SpectraDockSpace");
         // Panels paint their own background.  Dear ImGui would paint one behind
         // all of them, over a scene that is drawn under the UI.
+        canvas_room_.apply(main_dockspace_id_, ImGui::GetContentRegionAvail().x);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         ImGui::DockSpace(
             main_dockspace_id_,

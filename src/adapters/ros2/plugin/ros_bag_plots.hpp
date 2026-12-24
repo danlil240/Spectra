@@ -113,6 +113,7 @@ class RosBagPlots
     RosPluginBag&                    bag_;
     std::unique_ptr<BagSeriesLoader> loader_;   // made on the first plot
     std::vector<Pending>             pending_;
+    std::vector<BagSeriesRequest>    unsent_;   // for the loader, all at once in tick()
     uint64_t                         bag_generation_ = 0;
 };
 

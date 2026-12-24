@@ -395,7 +395,7 @@ void TopicStatsOverlay::draw_inline()
             echo_cb_(snap.topic);
         ImGui::SameLine();
     }
-    if (ImGui::SmallButton("Copy name"))
+    if (spectra::ui::widgets::toolbar_button(spectra::ui::Icon::Copy, "Copy name"))
         ImGui::SetClipboardText(snap.topic.c_str());
     if (favorite_cb_)
     {
@@ -477,7 +477,7 @@ void TopicStatsOverlay::draw_inline()
         spectra::ui::widgets::stat_card(
             "Latency",
             snap.latency_avg_us >= 0.0 ? format_latency(snap.latency_avg_us).c_str() : "-",
-            snap.latency_avg_us >= 0.0 ? "avg" : "no usable stamp");
+            snap.latency_avg_us >= 0.0 ? "avg" : "no stamp");
         ImGui::TableNextColumn();
         spectra::ui::widgets::stat_card("Last message", age_text().c_str(), age_unit());
         ImGui::EndTable();

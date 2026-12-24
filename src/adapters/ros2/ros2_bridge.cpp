@@ -163,7 +163,7 @@ void Ros2Bridge::spin_thread_func()
         // An exception from a callback on the node (rosout, TF, services)
         // is reported and the executor keeps running.
         if (!errors_.guard("ROS executor",
-                           [this] { executor_->spin_once(std::chrono::milliseconds(10)); }))
+                           [this] { executor_->spin_once(std::chrono::milliseconds(500)); }))
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 

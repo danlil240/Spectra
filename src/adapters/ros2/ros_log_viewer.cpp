@@ -3,9 +3,13 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <format>
 
 #include <rcl_interfaces/msg/log.hpp>
+
+#include "local_time.hpp"
+#include "publisher_qos.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -148,12 +152,13 @@ std::string RosLogViewer::format_stamp(int64_t stamp_ns)
 
 std::string RosLogViewer::format_wall_time(double wall_time_s)
 {
-    const auto total_s = static_cast<int64_t>(wall_time_s);
-    const int  ms      = static_cast<int>((wall_time_s - total_s) * 1000.0);
-    const int  hh      = static_cast<int>(total_s / 3600) % 24;
-    const int  mm      = static_cast<int>(total_s / 60) % 60;
-    const int  ss      = static_cast<int>(total_s) % 60;
-    return std::format("{:02}:{:02}:{:02}.{:03}", hh, mm, ss, ms);
+    return local_clock_text(std::llround(wall_time_s * 1e6) * 1000);
+}
+
+std::string RosLogViewer::entry_time_text(const LogEntry& e)
+{
+    // The time it was logged: messages from before the start are received later.
+    return e.stamp_ns > 0 ? local_clock_text(e.stamp_ns) : format_wall_time(e.wall_time_s);
 }
 
 // ---------------------------------------------------------------------------
@@ -181,10 +186,26 @@ void RosLogViewer::subscribe(const std::string& topic)
     if (!node_)
         return;
 
+    make_subscription(choose_subscription_qos(offered_by_publishers(*node_, topic_)));
+}
+
+void RosLogViewer::make_subscription(const TopicQos& want)
+{
+    qos_          = want;
     subscription_ = node_->create_subscription<rcl_interfaces::msg::Log>(
         topic_,
-        rclcpp::QoS(rclcpp::KeepLast(1000)).reliable().durability_volatile(),
+        make_qos(want, 1000),
         [this](const rcl_interfaces::msg::Log& msg) { on_message(msg); });
+}
+
+void RosLogViewer::update_qos()
+{
+    std::lock_guard<std::mutex> lock(sub_mutex_);
+    if (!subscription_)
+        return;
+    const std::vector<TopicQos> offered = offered_by_publishers(*node_, topic_);
+    if (subscription_qos_outdated(qos_, offered))
+        make_subscription(choose_subscription_qos(offered));
 }
 
 void RosLogViewer::unsubscribe()
@@ -273,6 +294,19 @@ std::vector<LogEntry> RosLogViewer::snapshot() const
     out.reserve(ring_size_);
     for (size_t i = 0; i < ring_size_; ++i)
         out.push_back(ring_[(ring_head_ - ring_size_ + i + capacity_) % capacity_]);
+    return out;
+}
+
+LogRange RosLogViewer::entries_after(uint64_t seen) const
+{
+    LogRange                    out;
+    std::lock_guard<std::mutex> lock(ring_mutex_);
+    out.end           = total_received_.load(std::memory_order_relaxed);
+    out.oldest        = out.end - ring_size_;
+    const size_t from = static_cast<size_t>(std::clamp(seen, out.oldest, out.end) - out.oldest);
+    out.entries.reserve(ring_size_ - from);
+    for (size_t i = from; i < ring_size_; ++i)
+        out.entries.push_back(ring_[(ring_head_ - ring_size_ + i + capacity_) % capacity_]);
     return out;
 }
 
@@ -383,7 +417,7 @@ LogEntry RosLogViewer::make_entry(uint64_t    seq,
 
 static double wall_time_now()
 {
-    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch())
         .count();
 }
 
@@ -414,8 +448,8 @@ void RosLogViewer::on_message(const rcl_interfaces::msg::Log& msg)
         ring_head_        = (ring_head_ + 1) % capacity_;
         if (ring_size_ < capacity_)
             ++ring_size_;
+        total_received_.fetch_add(1, std::memory_order_relaxed);
     }
-    total_received_.fetch_add(1, std::memory_order_relaxed);
 }
 
 }   // namespace spectra::adapters::ros2

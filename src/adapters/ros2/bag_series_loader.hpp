@@ -87,7 +87,8 @@ class BagSeriesLoader
 
     // Queue `requests` against the bag at `bag_path`.  Duplicates inside one
     // call and empty topics / fields are dropped; with nothing left the call
-    // does nothing.  Jobs run one after the other on a single worker.
+    // does nothing.  Jobs run one after the other on a single worker; those that wait for
+    // the same bag are read in one pass.
     void request(const std::string& bag_path, std::vector<BagSeriesRequest> requests);
 
     // Raise the cancel flag and return at once.  The worker stops at its next

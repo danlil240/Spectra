@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -48,9 +49,11 @@ class MarkerDisplay : public DisplayPlugin
 
     // As if the marker had arrived at `now_ns`: bag time during playback, else the steady
     // clock, which is also the default.
-    void   ingest_marker_data(const MarkerData& marker, uint64_t now_ns = 0);
-    void   clear_playback() override;
-    size_t marker_count() const;
+    void ingest_marker_data(const MarkerData& marker, uint64_t now_ns = 0);
+    void clear_playback() override;
+    // Markers stay until they are replaced, deleted or expire.
+    int64_t playback_history_ns() const override { return std::numeric_limits<int64_t>::max(); }
+    size_t  marker_count() const;
 
    private:
     // Markers of one message usually share frame and stamp, and so the pose.

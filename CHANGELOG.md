@@ -53,7 +53,7 @@ Programs that use the C++ library must be compiled again.
   frame), and so are long 3D lines, large surfaces and point clouds, stem plots, live images, histograms,
   and the layout of many plots with shared axes.
 - Saving and autosaving happen in the background, also for large images, surfaces and 3D plots.
-- Resizing a window no longer waits for the GPU at each step.
+- Resizing a window is smoother: a step no longer waits for the GPU, and most steps need no new images.
 - Pan and zoom follow the pointer more closely. A window is drawn only for what happens in it, and a slow
   monitor no longer slows the windows on a faster one.
 - In a split view every pane keeps its data tips and notes; the tooltip and crosshair work in the pane

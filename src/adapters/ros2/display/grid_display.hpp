@@ -20,8 +20,6 @@ class GridDisplay : public DisplayPlugin
 
     std::string serialize_config_blob() const override;
     void        deserialize_config_blob(const std::string& blob) override;
-    void        on_enable(const DisplayContext& context) override;
-    void        on_disable() override;
     void        submit_renderables(SceneManager& scene) override;
     void        draw_inspector_ui() override;
 

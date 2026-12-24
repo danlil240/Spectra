@@ -11,6 +11,11 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Removed
+
+- C++: `App::render_secondary_window`, which nothing used. Every window has the full interface.
+- The packages no longer install the SpectraIcons font files, which the app did not use.
+
 ## [0.8.1] - 2026-12-24
 
 This release is about smoothness: nothing that takes long holds a window any more, and several hundred

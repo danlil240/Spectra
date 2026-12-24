@@ -313,3 +313,44 @@ TEST(LayoutHold, AFrameIsDueOnceTheViewHasSettled)
     EXPECT_FALSE(layout_hold_due(*fig, t));
     EXPECT_FALSE(layout_hold_due(*fig, t + ms(1000)));
 }
+
+// The layout asks for more than one cell per plot whether its legend fits
+// inside.  Each answer is kept: nothing is counted again while nothing changes.
+TEST(LayoutHold, LegendRoomIsNotCountedAgainForTheSameView)
+{
+    std::vector<float> x(500), y(500);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = 1.0e6f * std::sin(x[i] * 0.05f);
+    }
+    Figure fig({.width = 1200, .height = 800});
+    for (int i = 1; i <= 4; ++i)
+        fig.subplot(2, 2, i).line(x, y).label("signal");
+    // Too little for the tick labels: the final cells are not the first ones.
+    Margins tight;
+    tight.left = tight.right = tight.top = tight.bottom = 4.0f;
+    const auto lay_out = [&]
+    { layout_figure(fig, Rect{0.0f, 0.0f, 1200.0f, 800.0f}, tight, 0.0f, 1.0f); };
+    for (int i = 0; i < 3; ++i)
+        lay_out();
+
+    // Mark what is kept with a number no count gives, and one free corner so
+    // that the legend stays inside.
+    constexpr size_t MARK = 1234567;
+    for (auto& ax : fig.axes())
+    {
+        size_t cells = 0;
+        for (size_t k = 1; k < ax->legend_scores().size(); ++k)
+        {
+            auto& kept = ax->legend_scores()[k];
+            cells += kept.inputs != 0 ? 1 : 0;
+            kept.corner = {0, MARK, MARK, MARK};
+        }
+        EXPECT_GT(cells, 1u);
+    }
+    lay_out();
+    for (auto& ax : fig.axes())
+        for (size_t k = 1; k < ax->legend_scores().size(); ++k)
+            EXPECT_EQ(ax->legend_scores()[k].corner[1], MARK) << "entry " << k;
+}

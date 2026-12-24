@@ -713,17 +713,19 @@ class Axes : public AxesBase
 
     /// @brief How much a legend in each inside corner covers, as last counted
     /// by legend_layout.hpp for the view and data that `inputs` stands for.
-    /// [0]: for the choice of the corner, [1]: whether it fits inside at all.
+    /// [0]: for the choice of the corner, the rest: whether it fits inside at
+    /// all, newest first.  One layout asks that for several cells: the
+    /// provisional one, the final one, and that one beside a column's strip.
     struct LegendScores
     {
         std::uint64_t              inputs = 0;
         std::array<std::size_t, 4> corner{};
     };
-    std::array<LegendScores, 2>& legend_scores() const { return legend_scores_; }
+    std::array<LegendScores, 7>& legend_scores() const { return legend_scores_; }
 
    private:
     mutable LayoutHold                  layout_hold_;
-    mutable std::array<LegendScores, 2> legend_scores_;
+    mutable std::array<LegendScores, 7> legend_scores_;
 
     LineSeries&    line_f64(std::span<const double> x, std::span<const double> y);
     ScatterSeries& scatter_f64(std::span<const double> x, std::span<const double> y);

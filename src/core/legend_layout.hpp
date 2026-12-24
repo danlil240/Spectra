@@ -505,24 +505,31 @@ inline float triangle_rect_overlap(const std::array<float, 6>& tri, const Rect& 
 // SEGMENT_PX_PER_POINT pixels of line segment crossing it (so a sparse line
 // that cuts through the box between two samples still counts), plus
 // FILL_OVERLAP_WEIGHT times the fraction of the legend covered by filled
-// areas (bars, histograms, boxes, violins, bands, shapes).
-inline size_t overlap_score(const Axes&    axes,
-                            const Rect&    vp,
-                            LegendPosition pos,
-                            float          w,
-                            float          h,
-                            float          margin,
-                            size_t         max_samples_per_series = 4096,
-                            float          clearance              = CLEARANCE,
-                            size_t         marker_weight          = 1)
+// areas (bars, histograms, boxes, violins, bands, shapes).  Several corners
+// are scored in one pass over the data.
+template <size_t N>
+std::array<size_t, N> overlap_scores(const Axes&                          axes,
+                                     const Rect&                          vp,
+                                     const std::array<LegendPosition, N>& corners,
+                                     float                                w,
+                                     float                                h,
+                                     float                                margin,
+                                     size_t max_samples_per_series = 4096,
+                                     float  clearance              = CLEARANCE,
+                                     size_t marker_weight          = 1)
 {
     // Score a slightly inflated box so data that merely grazes the legend's
     // edge (a whisker tip, a violin's tail) also counts as crowding it.
-    Rect r = detail::corner_rect(pos, vp, w, h, margin);
-    r.x -= clearance;
-    r.y -= clearance;
-    r.w += 2.0f * clearance;
-    r.h += 2.0f * clearance;
+    std::array<Rect, N> boxes;
+    for (size_t b = 0; b < N; ++b)
+    {
+        Rect& r = boxes[b];
+        r       = detail::corner_rect(corners[b], vp, w, h, margin);
+        r.x -= clearance;
+        r.y -= clearance;
+        r.w += 2.0f * clearance;
+        r.h += 2.0f * clearance;
+    }
 
     const AxisLimits xl = axes.x_limits();
     const AxisLimits yl = axes.y_limits();
@@ -531,11 +538,11 @@ inline size_t overlap_score(const Axes&    axes,
         || !detail::apply_scale(axes.xscale(), xl.max, x1)
         || !detail::apply_scale(axes.yscale(), yl.min, y0)
         || !detail::apply_scale(axes.yscale(), yl.max, y1))
-        return 0;
+        return {};
     const double dx = x1 - x0;
     const double dy = y1 - y0;
     if (!(std::abs(dx) > 0.0) || !(std::abs(dy) > 0.0) || vp.w <= 0.0f || vp.h <= 0.0f)
-        return 0;
+        return {};
 
     double xoff     = 0.0;
     double yoff     = 0.0;
@@ -549,33 +556,23 @@ inline size_t overlap_score(const Axes&    axes,
         py = vp.y + static_cast<float>(1.0 - (sy - y0) / dy) * vp.h;
         return true;
     };
-    float radius  = 0.0f;   // marker radius of the series being scored
-    auto  in_rect = [&](float px, float py)
+    std::array<size_t, N> count{};
+    std::array<float, N>  covered_area{};   // legend pixels covered by filled areas
+    std::array<float, N>  line_px{};        // pixels of line segments under the legend
+
+    // Counts the points inside each box grown by @p radius, @p weight each, and
+    // with @p connected the pixels of the line between them inside the box.
+    auto score_points = [&](std::span<const float> xs,
+                            std::span<const float> ys,
+                            float                  radius,
+                            size_t                 weight,
+                            bool                   connected)
     {
-        return px >= r.x - radius && px <= r.x + r.w + radius && py >= r.y - radius
-               && py <= r.y + r.h + radius;
-    };
-    auto count_points = [&](std::span<const float> xs, std::span<const float> ys)
-    {
-        size_t       c      = 0;
         const size_t n      = std::min(xs.size(), ys.size());
         const size_t stride = std::max<size_t>(1, n / std::max<size_t>(1, max_samples_per_series));
-        for (size_t i = 0; i < n; i += stride)
-        {
-            float px = 0.0f, py = 0.0f;
-            if (to_pixel(xs[i], ys[i], px, py) && in_rect(px, py))
-                ++c;
-        }
-        return c;
-    };
-    // Pixels of polyline inside the box (between consecutive sampled points).
-    auto segment_length = [&](std::span<const float> xs, std::span<const float> ys)
-    {
-        float        len    = 0.0f;
-        const size_t n      = std::min(xs.size(), ys.size());
-        const size_t stride = std::max<size_t>(1, n / std::max<size_t>(1, max_samples_per_series));
-        bool         have   = false;
-        float        lx = 0.0f, ly = 0.0f;
+        std::array<float, N> len{};
+        bool                 have = false;
+        float                lx = 0.0f, ly = 0.0f;
         for (size_t i = 0; i < n; i += stride)
         {
             float px = 0.0f, py = 0.0f;
@@ -584,31 +581,34 @@ inline size_t overlap_score(const Axes&    axes,
                 have = false;   // NaN gap or unplottable point breaks the line
                 continue;
             }
-            if (have)
-                len += detail::segment_rect_length(lx, ly, px, py, r);
+            for (size_t b = 0; b < N; ++b)
+            {
+                const Rect& r = boxes[b];
+                if (px >= r.x - radius && px <= r.x + r.w + radius && py >= r.y - radius
+                    && py <= r.y + r.h + radius)
+                    count[b] += weight;
+                // Most segments lie on one side of the box: no need to clip them.
+                if (connected && have && std::max(lx, px) >= r.x && std::min(lx, px) <= r.x + r.w
+                    && std::max(ly, py) >= r.y && std::min(ly, py) <= r.y + r.h)
+                    len[b] += detail::segment_rect_length(lx, ly, px, py, r);
+            }
             lx   = px;
             ly   = py;
             have = true;
         }
-        return len;
+        for (size_t b = 0; b < N; ++b)
+            line_px[b] += len[b];
     };
 
-    size_t count        = 0;
-    float  covered_area = 0.0f;   // legend pixels covered by filled areas
-    float  line_px      = 0.0f;   // pixels of line segments under the legend
     for (const auto& sp : axes.series())
     {
         detail::ScoredGeometry g;
         if (!sp || !sp->visible() || !detail::scored_geometry(*sp, g, max_samples_per_series))
             continue;
-        xoff   = sp->x_offset();
-        yoff   = sp->y_offset();
-        radius = g.radius;
-        count += count_points(g.xs, g.ys) * (g.connected ? 1 : marker_weight);
-        radius = 0.0f;
-        count += count_points(g.extra_xs, g.extra_ys);
-        if (g.connected)
-            line_px += segment_length(g.xs, g.ys);
+        xoff = sp->x_offset();
+        yoff = sp->y_offset();
+        score_points(g.xs, g.ys, g.radius, g.connected ? 1 : marker_weight, g.connected);
+        score_points(g.extra_xs, g.extra_ys, 0.0f, 1, false);
 
         const size_t tris = g.fill_verts.size() / 9;   // 3 vertices of {x, y, alpha}
         for (size_t t = 0; t < tris; ++t)
@@ -627,14 +627,46 @@ inline size_t overlap_score(const Axes&    axes,
             const float max_x = std::max({tri[0], tri[2], tri[4]});
             const float min_y = std::min({tri[1], tri[3], tri[5]});
             const float max_y = std::max({tri[1], tri[3], tri[5]});
-            if (max_x < r.x || min_x > r.x + r.w || max_y < r.y || min_y > r.y + r.h)
-                continue;
-            covered_area += detail::triangle_rect_overlap(tri, r);
+            for (size_t b = 0; b < N; ++b)
+            {
+                const Rect& r = boxes[b];
+                if (max_x < r.x || min_x > r.x + r.w || max_y < r.y || min_y > r.y + r.h)
+                    continue;
+                covered_area[b] += detail::triangle_rect_overlap(tri, r);
+            }
         }
     }
-    const float coverage = std::min(1.0f, covered_area / (r.w * r.h));
-    return count + static_cast<size_t>(std::lround(coverage * FILL_OVERLAP_WEIGHT))
-           + static_cast<size_t>(std::lround(line_px / SEGMENT_PX_PER_POINT));
+    std::array<size_t, N> scores{};
+    for (size_t b = 0; b < N; ++b)
+    {
+        const float coverage = std::min(1.0f, covered_area[b] / (boxes[b].w * boxes[b].h));
+        scores[b]            = count[b]
+                    + static_cast<size_t>(std::lround(coverage * FILL_OVERLAP_WEIGHT))
+                    + static_cast<size_t>(std::lround(line_px[b] / SEGMENT_PX_PER_POINT));
+    }
+    return scores;
+}
+
+// overlap_scores() of one corner.
+inline size_t overlap_score(const Axes&    axes,
+                            const Rect&    vp,
+                            LegendPosition pos,
+                            float          w,
+                            float          h,
+                            float          margin,
+                            size_t         max_samples_per_series = 4096,
+                            float          clearance              = CLEARANCE,
+                            size_t         marker_weight          = 1)
+{
+    return overlap_scores<1>(axes,
+                             vp,
+                             {pos},
+                             w,
+                             h,
+                             margin,
+                             max_samples_per_series,
+                             clearance,
+                             marker_weight)[0];
 }
 
 // Fingerprint of what the Best corner is computed from: the plot rect, the
@@ -702,31 +734,47 @@ inline std::array<size_t, 4> corner_scores(const Axes& axes,
                                            float       margin,
                                            ScoreUse    use)
 {
-    Axes::LegendScores& kept = axes.legend_scores()[static_cast<size_t>(use)];
+    const std::span<Axes::LegendScores> all  = axes.legend_scores();
+    const std::span<Axes::LegendScores> kept =
+        use == ScoreUse::ChooseCorner ? all.first(1) : all.subspan(1);
     // Odd, so that it is never the 0 of an empty cache.
     const std::uint64_t inputs =
         ((best_corner_inputs(axes, vp, w, h) ^ std::bit_cast<std::uint32_t>(margin))
          * 1099511628211ull)
         | 1u;
-    if (kept.inputs == inputs)
-        return kept.corner;
+    for (const Axes::LegendScores& k : kept)
+        if (k.inputs == inputs)
+            return k.corner;
+    // The oldest makes room.
+    std::shift_right(kept.begin(), kept.end(), 1);
+    Axes::LegendScores& scores = kept.front();
     // A twinx() twin draws over the same plot area in its own y range, and its
     // entries share this legend: its data must be avoided too.
     const Axes* twin = use == ScoreUse::ChooseCorner ? axes.twin() : nullptr;
-    for (size_t i = 0; i < BEST_CANDIDATES.size(); ++i)
+    if (use == ScoreUse::ChooseCorner)
     {
-        const LegendPosition pos = BEST_CANDIDATES[i];
-        if (use == ScoreUse::ChooseCorner)
-            kept.corner[i] = overlap_score(axes, vp, pos, w, h, margin)
-                             + (twin ? overlap_score(*twin, vp, pos, w, h, margin) : 0);
-        else
-            // The legend box itself (no clearance: grazing is fine), and each
-            // hidden marker counts more: it is a data point lost.
-            kept.corner[i] =
-                overlap_score(axes, vp, pos, w, h, margin, 4096, 0.0f, CROWDED_MARKER_WEIGHT);
+        scores.corner = overlap_scores(axes, vp, BEST_CANDIDATES, w, h, margin);
+        if (twin)
+        {
+            const auto hidden = overlap_scores(*twin, vp, BEST_CANDIDATES, w, h, margin);
+            for (size_t i = 0; i < hidden.size(); ++i)
+                scores.corner[i] += hidden[i];
+        }
     }
-    kept.inputs = inputs;
-    return kept.corner;
+    else
+        // The legend box itself (no clearance: grazing is fine), and each
+        // hidden marker counts more: it is a data point lost.
+        scores.corner = overlap_scores(axes,
+                                       vp,
+                                       BEST_CANDIDATES,
+                                       w,
+                                       h,
+                                       margin,
+                                       4096,
+                                       0.0f,
+                                       CROWDED_MARKER_WEIGHT);
+    scores.inputs = inputs;
+    return scores.corner;
 }
 
 // Pick the corner whose legend rectangle covers the fewest data points.

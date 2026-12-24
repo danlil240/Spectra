@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -560,6 +561,24 @@ TEST(FigureOps, PropertyOpsEmptyForAFigureBuiltFromItsDocument)
     ASSERT_TRUE(ipc::property_ops(*f2, d->doc, out));
     EXPECT_TRUE(out.empty());
     out.clear();
+    ASSERT_TRUE(ipc::property_ops(fig, d->doc, out));
+    EXPECT_TRUE(out.empty());
+}
+
+// Neither is a value that is not a number: a window that found it different
+// from itself sent it in every frame, for ever.
+TEST(FigureOps, AValueThatIsNoNumberIsNoChange)
+{
+    const double nan = std::nan("");
+    Figure       fig;
+    build(fig);
+    auto& ax = *fig.axes()[0];
+    ax.text(1.0f, std::nanf(""), "nowhere");
+    ax.annotate("arrow", 1.0f, std::nanf(""), 2.0f, 3.0f);
+    ax.xticks({0.0, nan, 2.0});
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    std::vector<ipc::SeriesOp> out;
     ASSERT_TRUE(ipc::property_ops(fig, d->doc, out));
     EXPECT_TRUE(out.empty());
 }

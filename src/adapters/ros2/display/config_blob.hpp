@@ -136,4 +136,24 @@ class ConfigReader
     std::string_view text_;
 };
 
+// The settings without the place of a display's window (window_*, dock_*).  It changes with
+// the size of the main window too, so a new place is no edit.
+inline std::string without_window_place(std::string_view text)
+{
+    std::string out;
+    while (!text.empty())
+    {
+        const size_t           end  = text.find(';');
+        const std::string_view item = text.substr(0, end);
+        if (!item.starts_with("window_") && !item.starts_with("dock_"))
+        {
+            if (!out.empty())
+                out += ';';
+            out += item;
+        }
+        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+    }
+    return out;
+}
+
 }   // namespace spectra::adapters::ros2

@@ -517,25 +517,6 @@ void ScatterSeries::append_f64(double x, double y)
     dirty_ = true;
 }
 
-size_t ScatterSeries::trim_to_max_points(size_t max_points)
-{
-    if (thread_safe_ && pending_)
-    {
-        pending_->trim_to_max_points(max_points);
-        return 0;
-    }
-    const size_t count = point_count();
-    const size_t gone  = columns_->trim(max_points);
-    if (gone > 0)
-    {
-        if (color_values_.size() == count)
-            color_values_.erase(color_values_.begin(),
-                                color_values_.begin() + static_cast<std::ptrdiff_t>(gone));
-        dirty_ = true;
-    }
-    return gone;
-}
-
 size_t ScatterSeries::point_count() const
 {
     return columns_->point_count();
@@ -597,6 +578,28 @@ bool ScatterSeries::set_point_y(size_t idx, float value)
         return false;
     mark_dirty();
     return true;
+}
+
+size_t ScatterSeries::trim_to_max_points(size_t max_points)
+{
+    if (thread_safe_ && pending_)
+    {
+        pending_->trim_to_max_points(max_points);
+        return 0;
+    }
+    const size_t had     = point_count();
+    const size_t removed = columns_->trim(max_points);
+    if (removed == 0)
+        return 0;
+    if (color_values_.size() == had)
+    {
+        color_values_.erase(color_values_.begin(),
+                            color_values_.begin() + static_cast<std::ptrdiff_t>(removed));
+        if (!colormap_set_)
+            recompute_colormap_range();
+    }
+    dirty_ = true;
+    return removed;
 }
 
 ScatterSeries& ScatterSeries::format(std::string_view fmt)

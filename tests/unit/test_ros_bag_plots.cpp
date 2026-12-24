@@ -22,6 +22,7 @@
 
 #include "bag_player.hpp"
 #include "float64_test_bag.hpp"
+#include "slow_file.hpp"
 #include "plugin/ros_bag_plots.hpp"
 #include "plugin/ros_live_plots.hpp"
 #include "plugin/ros_plugin_bag.hpp"
@@ -263,6 +264,84 @@ TEST_F(RosBagPlotsTest, WithoutABagTheTopicPlotsLive)
     ASSERT_TRUE(provider_->plot_topic("/bag_plots/c", "", "", target).ok);
     EXPECT_EQ(plots_->feed_count(), 2u);
     EXPECT_EQ(bag_plots_->pending_count(), 0u);
+}
+
+// A bag on a slow disk: the open one plays on until the new one is there.
+TEST_F(RosBagPlotsTest, ABagIsOpenedInTheBackground)
+{
+    const auto first  = float64_test_bag::write("bag_plots_first", "/bag_plots/one", {1, 2});
+    const auto second = float64_test_bag::write("bag_plots_second", "/bag_plots/two", {3, 4});
+    open_bag(first);
+    SlowFile slow(first.folder + "_slow.mcap");
+    ASSERT_TRUE(slow.ok());
+
+    int  slow_done = 0;
+    auto start     = std::chrono::steady_clock::now();
+    bag_->start_open(slow.path(), [&](bool, const std::string&) { ++slow_done; });
+    int after = 0;
+    bag_->when_opened([&] { ++after; });
+    for (int i = 0; i < 20; ++i)
+    {
+        bag_->advance(0.01);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
+    EXPECT_TRUE(bag_->is_opening());
+    EXPECT_EQ(bag_->opening_path(), slow.path());
+    EXPECT_GT(bag_->opening_seconds(), 0.1);
+    EXPECT_EQ(bag_->path(), first.folder);
+    EXPECT_EQ(after, 0);
+
+    // Another one is wanted instead.
+    std::string error  = "not called";
+    bool        opened = false;
+    bag_->start_open(second.folder,
+                     [&](bool ok, const std::string& e)
+                     {
+                         opened = ok;
+                         error  = e;
+                         EXPECT_EQ(after, 0);
+                     });
+    slow.release();
+    ASSERT_TRUE(wait_for(
+        [&]
+        {
+            bag_->advance(0.01);
+            return !bag_->is_opening();
+        }));
+    EXPECT_TRUE(opened) << error;
+    EXPECT_EQ(bag_->path(), second.folder);
+    EXPECT_EQ(bag_->topic_type("/bag_plots/two"), "std_msgs/msg/Float64");
+    EXPECT_EQ(after, 1);
+    EXPECT_EQ(slow_done, 0);
+
+    // Not a bag: the open one stays.
+    bag_->start_open(slow.path(), [&](bool ok, const std::string& e) { opened = ok, error = e; });
+    ASSERT_TRUE(wait_for(
+        [&]
+        {
+            bag_->advance(0.01);
+            return !bag_->is_opening();
+        }));
+    EXPECT_FALSE(opened);
+    EXPECT_FALSE(error.empty());
+    EXPECT_EQ(bag_->path(), second.folder);
+}
+
+TEST_F(RosBagPlotsTest, APlotSaysThatItIsLoading)
+{
+    open_bag(float64_test_bag::write("bag_plots_text", "/bag_plots/l", {3, 4}));
+    Figure     fig;
+    Axes&      ax    = fig.subplot(1, 2, 1);
+    Axes&      other = fig.subplot(1, 2, 2);
+    PlotTarget target;
+    target.axes = &ax;
+    EXPECT_EQ(bag_plots_->loading_text(ax), "");
+    ASSERT_TRUE(provider_->plot_topic("/bag_plots/l", "data", "", target).ok);
+    EXPECT_EQ(bag_plots_->loading_text(ax).rfind("Loading ", 0), 0u);
+    EXPECT_EQ(bag_plots_->loading_text(other), "");
+    ASSERT_TRUE(load({&fig}));
+    EXPECT_EQ(bag_plots_->loading_text(ax), "");
 }
 
 // A topic the open bag does not have stays live.

@@ -1305,3 +1305,22 @@ TEST(LegendBoundsImGui, OutsideStripShowsShortLabelsInFullAtLargerUiScale)
 }
 
 #endif
+
+// The legend of a plot that a program streams into jumped between corners.
+TEST(LegendBounds, StreamedDataHoldsTheCorner)
+{
+    legend_layout::StreamingData data;
+    // A program that builds its plot is not a stream, nor is a change now and then.
+    std::uint64_t n = 0;
+    for (int i = 0; i < 3; ++i)
+        EXPECT_FALSE(data.update(++n, 0.1 * i));
+    for (int i = 1; i < 20; ++i)
+        EXPECT_FALSE(data.update(++n, 5.0 * i));
+    // Many in a row are, also between them.
+    for (int i = 0; i < 10; ++i)
+        data.update(++n, 200.0 + 0.1 * i);
+    EXPECT_TRUE(data.update(n, 202.0));
+    // It ended.
+    EXPECT_FALSE(data.update(n, 204.0));
+    EXPECT_FALSE(data.update(++n, 204.1));
+}

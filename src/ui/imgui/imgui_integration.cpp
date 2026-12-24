@@ -34,6 +34,7 @@
     // Embedded Spectra logo icon
     #include "spectra_icon_embedded.hpp"
 
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/measure_math.hpp"
     #include "ui/overlay/submenu_placement.hpp"
@@ -574,6 +575,7 @@ void ImGuiIntegration::new_frame()
     #endif
     restyle_if_theme_changed();
     enable_docking_for_panels();
+    ui::update_popup_navigation();
     ImGui::NewFrame();
     if (export_dialog_)
         export_dialog_->poll_exports();
@@ -743,6 +745,7 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     ImGui_ImplVulkan_NewFrame();
     restyle_if_theme_changed();
     enable_docking_for_panels();
+    ui::update_popup_navigation();
     ImGui::NewFrame();
     if (export_dialog_)
         export_dialog_->poll_exports();
@@ -1360,7 +1363,10 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         if (topics_panel_)
             topics_panel_->draw();
         if (log_browser_panel_)
+        {
+            const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot log field");
             log_browser_panel_->draw(current_figure_);
+        }
     }
 
     // Colour vision preview indicator (only while a preview is on).
@@ -1859,6 +1865,7 @@ void ImGuiIntegration::build_empty_ui()
     {
         if (app_shell_)
             app_shell_->prepare_core_dock("core.logs");
+        const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot log field");
         log_browser_panel_->draw();
     }
 
@@ -2767,6 +2774,11 @@ bool ImGuiIntegration::wants_capture_mouse_at(float x, float y) const
 bool ImGuiIntegration::modal_open() const
 {
     return initialized_ && ImGui::GetTopMostPopupModal() != nullptr;
+}
+
+bool ImGuiIntegration::popup_open() const
+{
+    return initialized_ && ui::list_or_menu_open();
 }
 
 bool ImGuiIntegration::wants_capture_keyboard() const

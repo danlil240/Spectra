@@ -980,6 +980,186 @@ TEST_F(BagRecorderTest, Queue_DropCountResetsOnStart)
 }
 
 // ===========================================================================
+// Suite 12c: Every kind of publisher, and topics that cannot be recorded
+// ===========================================================================
+
+// Messages of `topic` in the finished bag at `path`.
+static uint64_t messages_in_bag(const std::string& path, const std::string& topic)
+{
+    BagReader reader;
+    if (!reader.open(path))
+    {
+        ADD_FAILURE() << reader.last_error();
+        return 0;
+    }
+    uint64_t   n = 0;
+    BagMessage msg;
+    while (reader.read_next(msg))
+        n += msg.topic == topic ? 1 : 0;
+    return n;
+}
+
+TEST_F(BagRecorderTest, Recording_BestEffortAndLatchedTopicsAreInTheBag)
+{
+    using Float64    = std_msgs::msg::Float64;
+    auto best_effort = node_->create_publisher<Float64>("/rec_be", rclcpp::QoS(10).best_effort());
+    auto latched = node_->create_publisher<Float64>("/rec_tl", rclcpp::QoS(1).transient_local());
+    auto plain   = node_->create_publisher<Float64>("/rec_rel", 10);
+    latched->publish(Float64());   // before the recording, and never again
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    const std::string path = make_tmp_dir("qos") + "/bag";
+    BagRecorder       rec(node_);
+    ASSERT_TRUE(rec.start(path, {"/rec_be", "/rec_tl", "/rec_rel"})) << rec.last_error();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    for (int i = 0; i < 10; ++i)
+    {
+        best_effort->publish(Float64());
+        plain->publish(Float64());
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    rec.stop();
+
+    EXPECT_EQ(messages_in_bag(path, "/rec_be"), 10u);
+    EXPECT_EQ(messages_in_bag(path, "/rec_tl"), 1u);
+    EXPECT_EQ(messages_in_bag(path, "/rec_rel"), 10u);
+}
+
+TEST_F(BagRecorderTest, Start_SkipsATopicThatCannotBeRecorded)
+{
+    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_there", 10);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    BagRecorder rec(node_);
+    ASSERT_TRUE(rec.start(make_tmp_dir("skip") + "/bag", {"/rec_gone", "/rec_there"}))
+        << rec.last_error();
+    EXPECT_EQ(rec.recorded_topics(), std::vector<std::string>{"/rec_there"});
+}
+
+TEST_F(BagRecorderTest, StatusDoesNotWaitForTheDisk)
+{
+    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_slow", 10);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    // The split callback runs in the middle of the writer's work: a slow disk.
+    std::atomic<bool> writing{false};
+    BagRecorder       rec(node_);
+    rec.set_max_size_bytes(1);
+    rec.set_split_callback(
+        [&](const RecordingSplitInfo&)
+        {
+            writing = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        });
+    ASSERT_TRUE(rec.start(make_tmp_dir("slow") + "/bag", {"/rec_slow"})) << rec.last_error();
+    const uint8_t bytes[8] = {0};
+    ASSERT_TRUE(rec.enqueue_message("/rec_slow", 1, bytes, sizeof(bytes)));
+    while (!writing)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+    const auto t0 = std::chrono::steady_clock::now();
+    EXPECT_TRUE(rec.is_recording());
+    EXPECT_EQ(rec.recorded_message_count(), 1u);
+    EXPECT_EQ(rec.recorded_bytes(), 8u);
+    EXPECT_GT(rec.elapsed_seconds(), 0.0);
+    EXPECT_EQ(rec.recorded_topics().size(), 1u);
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(200));
+}
+
+TEST_F(BagRecorderTest, TopicStatusNamesWhatIsMissing)
+{
+    auto heard  = node_->create_publisher<std_msgs::msg::Float64>("/rec_heard", 10);
+    auto silent = node_->create_publisher<std_msgs::msg::Float64>("/rec_silent", 10);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    BagRecorder rec(node_);
+    ASSERT_TRUE(rec.start(make_tmp_dir("status") + "/bag",
+                          {"/rec_heard", "/rec_silent", "/rec_gone", "/rec_heard"}))
+        << rec.last_error();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    heard->publish(std_msgs::msg::Float64());
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    rec.stop();
+
+    const std::vector<RecordedTopic> topics = rec.topic_status();
+    ASSERT_EQ(topics.size(), 3u);
+    EXPECT_EQ(count_recorded(topics), 2u);
+    EXPECT_EQ(topics[0].messages, 1u);
+    EXPECT_EQ(topics[1].messages, 0u);
+    EXPECT_EQ(topics[1].publishers, 1u);
+    EXPECT_TRUE(topics[1].skipped.empty());
+    EXPECT_FALSE(topics[2].skipped.empty());
+    EXPECT_EQ(silent_topics_text(topics), "No messages from /rec_silent, /rec_gone");
+}
+
+TEST_F(BagRecorderTest, Recording_FollowsAPublisherThatOffersLess)
+{
+    auto reliable = node_->create_publisher<std_msgs::msg::Float64>("/rec_mixed", 10);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    BagRecorder rec(node_);
+    ASSERT_TRUE(rec.start(make_tmp_dir("mixed") + "/bag", {"/rec_mixed"})) << rec.last_error();
+    auto best_effort =
+        node_->create_publisher<std_msgs::msg::Float64>("/rec_mixed",
+                                                        rclcpp::QoS(10).best_effort());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    while (rec.recorded_message_count() == 0 && std::chrono::steady_clock::now() < deadline)
+    {
+        best_effort->publish(std_msgs::msg::Float64());
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    EXPECT_GT(rec.recorded_message_count(), 0u);
+}
+
+TEST_F(BagRecorderTest, RequestStopWritesTheRestInTheBackground)
+{
+    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_bg", 10);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    std::atomic<bool> hold{true};
+    const std::string path = make_tmp_dir("background") + "/bag";
+    BagRecorder       rec(node_);
+    rec.set_max_size_bytes(20);   // a split after the third message
+    rec.set_split_callback(
+        [&](const RecordingSplitInfo&)
+        {
+            while (hold)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        });
+    // No ASSERT while the callback holds: leaving the test here would wait for it forever.
+    EXPECT_TRUE(rec.start(path, {"/rec_bg"})) << rec.last_error();
+    const uint8_t bytes[8] = {0};
+    for (int i = 0; i < 5; ++i)
+        EXPECT_TRUE(rec.enqueue_message("/rec_bg", 1 + i, bytes, sizeof(bytes)));
+
+    rec.request_stop();
+    EXPECT_EQ(rec.state(), RecordingState::Stopping);
+    EXPECT_FALSE(rec.is_recording());
+    EXPECT_FALSE(rec.start(path + "2", {"/rec_bg"}));   // one at a time
+
+    hold                = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (rec.state() != RecordingState::Idle && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    EXPECT_EQ(rec.state(), RecordingState::Idle);
+    EXPECT_EQ(rec.recorded_message_count(), 5u);
+    EXPECT_EQ(rec.dropped_message_count(), 0u);
+    EXPECT_EQ(messages_in_bag(path, "/rec_bg"), 3u);
+}
+
+TEST(RecordedTopicsText, NamesAFewAndCountsTheRest)
+{
+    std::vector<RecordedTopic> topics;
+    EXPECT_EQ(silent_topics_text(topics), "");
+    for (const char* name : {"/a", "/b", "/c", "/d", "/e"})
+        topics.push_back({.name = name});
+    topics[1].messages = 7;
+    EXPECT_EQ(silent_topics_text(topics), "No messages from /a, /c, /d and 1 more topic");
+    EXPECT_EQ(silent_topics_text(topics, 2), "No messages from /a, /c and 2 more topics");
+}
+
+// ===========================================================================
 // Suite 13: RecordingSplitInfo struct
 // ===========================================================================
 

@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::axes::Axes;
+use crate::axes::{grid_values, image_levels, rgba_values, Axes};
 use crate::codec;
 use crate::color::{Color, ColorSpec, IntoColor};
 use crate::data::{self, Values};
@@ -159,6 +159,18 @@ fn surface_grid(x: &[f64], y: &[f64], z: &[f64]) -> (Vec<f64>, Vec<f64>, Vec<f64
     (ux, uy, zg)
 }
 
+/// The grid of an image or contour series, for [`Series::set_grid`].
+pub(crate) struct Grid {
+    pub cols: usize,
+    pub rows: usize,
+    /// Values per cell: 1, or 4 (RGBA).
+    pub channels: usize,
+    /// Node coordinates of contour lines.
+    pub coords: Option<(Vec<f32>, Vec<f32>)>,
+    /// Filled contours with about this many levels over the range of the data.
+    pub level_count: Option<f32>,
+}
+
 pub(crate) struct SeriesState {
     /// Figure-wide index; shifts down when an earlier series is removed.
     pub index: AtomicU32,
@@ -170,8 +182,11 @@ pub(crate) struct SeriesState {
     /// `set_data` whose point count matches (cleared with empty values).
     pub colors: Mutex<Option<Vec<f32>>>,
     pub has_data: AtomicBool,
+    /// `set_max_points()`; 0: no limit.
+    pub max_points: AtomicU32,
     pub removed: AtomicBool,
     pub topic: Mutex<Option<String>>,
+    pub grid: Mutex<Option<Grid>>,
 }
 
 impl SeriesState {
@@ -183,8 +198,10 @@ impl SeriesState {
             origin: Mutex::new((0.0, 0.0)),
             colors: Mutex::new(None),
             has_data: AtomicBool::new(false),
+            max_points: AtomicU32::new(0),
             removed: AtomicBool::new(false),
             topic: Mutex::new(None),
+            grid: Mutex::new(None),
         }
     }
 }
@@ -357,6 +374,44 @@ impl Series {
         Ok(())
     }
 
+    /// Replace the values of an image, heatmap or contour series in place, for
+    /// video or a live map: row after row, in as many columns and rows as
+    /// before. An RGB(A) image takes 3 or 4 values per pixel.
+    pub fn set_grid(&self, values: &(impl Values + ?Sized)) -> Result<&Self> {
+        self.check_alive()?;
+        let grid = lock(&self.state.grid);
+        let Some(g) = grid.as_ref() else {
+            return Err(Error::invalid(format!(
+                "set_grid is for image and contour series, not {}",
+                self.kind().wire_name()
+            )));
+        };
+        let v = values.as_f64();
+        let v = if g.channels == 4 {
+            let channels = if v.len() == g.cols * g.rows * 3 { 3 } else { 4 };
+            rgba_values(&v, g.cols, g.rows, channels)?
+        } else {
+            grid_values(&v, g.cols, g.rows, 1)?
+        };
+        let (cols, rows) = (g.cols as u32, g.rows as u32);
+        let buf = match self.kind() {
+            SeriesKind::Contour => {
+                let coords = g.coords.as_ref();
+                let coords = coords.map(|(xs, ys)| (xs.as_slice(), ys.as_slice()));
+                samples::contour(cols, rows, &v, coords, 0.0, 0.0)
+            }
+            _ => {
+                if let Some(count) = g.level_count {
+                    let levels = image_levels(Some(&[count]), g.channels, &v);
+                    self.set([ImageProp::Levels(levels)])?;
+                }
+                samples::image(cols, rows, g.channels as u8, &v, 0.0, 0.0)
+            }
+        };
+        self.set_samples(&buf)?;
+        Ok(self)
+    }
+
     /// Send one finished `SeriesData` buffer ([`samples`]), chunked when it
     /// exceeds the protocol limit.
     pub(crate) fn set_samples(&self, buf: &[u8]) -> Result<()> {
@@ -415,11 +470,37 @@ impl Series {
         }
         let origin = *lock(&self.state.origin);
         let flat = data::interleave(&[(&x, origin.0), (&y, origin.1)]);
+        if self.append_flat(&flat)? {
+            self.axes.follow_data()?;
+        } else {
+            self.axes.fit_points(&x, &y)?;
+        }
+        Ok(self)
+    }
+
+    /// Append interleaved points; true when old ones may have gone.
+    fn append_flat(&self, flat: &[f64]) -> Result<bool> {
+        let max_points = self.state.max_points.load(Ordering::SeqCst);
         self.axes.session().request(
             p::REQ_APPEND_DATA,
-            &codec::encode_append_data(self.axes.figure_id(), self.index(), &flat),
+            &codec::encode_append_data(self.axes.figure_id(), self.index(), flat, max_points),
         )?;
-        self.axes.fit_points(&x, &y)?;
+        Ok(max_points > 0)
+    }
+
+    /// Keep only the newest `max_points` points while [`Series::append`] and
+    /// [`Series::append_xyz`] stream into the series, so that a stream that
+    /// runs for hours needs no more and more memory. `None` keeps all.
+    ///
+    /// Automatic axis limits then follow the points that are kept.
+    pub fn set_max_points(&self, max_points: impl Into<Option<u32>>) -> Result<&Self> {
+        let max_points = max_points.into();
+        if max_points == Some(0) {
+            return Err(Error::invalid("max_points must be at least 1, or None"));
+        }
+        self.state
+            .max_points
+            .store(max_points.unwrap_or(0), Ordering::SeqCst);
         Ok(self)
     }
 
@@ -475,12 +556,13 @@ impl Series {
             return Err(Error::invalid("x, y and z must have the same length"));
         }
         let flat = data::interleave(&[(&x, 0.0), (&y, 0.0), (&z, 0.0)]);
-        self.axes.session().request(
-            p::REQ_APPEND_DATA,
-            &codec::encode_append_data(self.axes.figure_id(), self.index(), &flat),
-        )?;
+        let rolling = self.append_flat(&flat)?;
         self.state.has_data.store(true, Ordering::SeqCst);
-        self.axes.fit_points3(&x, &y, &z)?;
+        if rolling {
+            self.axes.follow_data()?;
+        } else {
+            self.axes.fit_points3(&x, &y, &z)?;
+        }
         Ok(self)
     }
 
@@ -512,7 +594,12 @@ impl Series {
         self.set_props(match self.kind() {
             SeriesKind::Line => vec![LineProp::Width(width).into()],
             SeriesKind::Line3d => vec![Line3dProp::Width(width).into()],
-            _ => vec![], // no width: nothing is sent
+            kind => {
+                return Err(Error::invalid(format!(
+                    "a {} series has no line width",
+                    kind.wire_name()
+                )))
+            }
         })
     }
 

@@ -245,11 +245,13 @@ pub(crate) fn connect_with_retry(
     let pinned = explicit.is_some_and(|p| !p.is_empty())
         || std::env::var("SPECTRA_SOCKET").is_ok_and(|p| !p.is_empty());
     // Discovered sockets that belong to an in-process app's topic broker: it
-    // relays topics but never answers figure requests, so skip it.
+    // relays topics but never answers figure requests, so skip it. And backends
+    // that refuse this client, such as one of another version that still runs.
     let mut rejected: HashSet<String> = HashSet::new();
     let mut last: Option<Error> = None;
     for attempt in 1..=attempts {
         let result = (|| loop {
+            let running = launcher::current_brokers();
             let mut path = launcher::resolve_socket_path(explicit);
             if rejected.contains(&path) {
                 path.clear();
@@ -262,7 +264,14 @@ pub(crate) fn connect_with_retry(
                     "no running Spectra backend found (auto_launch is off and SPECTRA_SOCKET is unset)",
                 ));
             }
-            let (t, w) = handshake_with_mode(&path, p::CLIENT_SCRIPT, client_name)?;
+            let (t, w) = match handshake_with_mode(&path, p::CLIENT_SCRIPT, client_name) {
+                // One that was just started would refuse the next time too.
+                Err(Error::Backend { .. }) if auto_launch && !pinned && running.contains(&path) => {
+                    rejected.insert(path);
+                    continue;
+                }
+                other => other?,
+            };
             if w.mode != "inproc" || pinned {
                 return Ok((t, w, path));
             }
@@ -509,6 +518,24 @@ impl Session {
                 *guard = None;
                 self.mark_all_hidden();
                 false
+            }
+        }
+    }
+
+    /// Handle the messages that have arrived, without waiting for more.
+    pub(crate) fn read_waiting_events(&self) {
+        while let Ok(mut guard) = self.inner.transport.try_lock() {
+            let Some(t) = guard.as_mut().filter(|t| t.readable()) else {
+                return;
+            };
+            match t.poll(Duration::ZERO) {
+                Ok(Polled::Message(m)) => self.handle_event(&m),
+                Ok(Polled::Nothing) => return,
+                Ok(Polled::Closed) | Err(_) => {
+                    *guard = None;
+                    self.mark_all_hidden();
+                    return;
+                }
             }
         }
     }

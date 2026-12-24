@@ -69,6 +69,8 @@ class RemotePlaybackClock
 // time jump back, and a streaming one would draw the first part twice.  So it
 // runs from the first report of its window on.  A figure that is not in front
 // has no report of its own: it takes the time of another one in its window.
+// Behind a figure without an animation there is no report at all until the user
+// shows it: it runs on the app's clock at once, and goes on from there.
 class PlaybackClocks
 {
    public:
@@ -85,7 +87,15 @@ class PlaybackClocks
     explicit PlaybackClocks(double start_s) : start_(start_s) {}
 
     // Figure @p id is in the window of the figures of @p group (0: its own).
-    void add(uint64_t id, uint32_t group) { figures_[id].group = group; }
+    // @p behind_still: the one in front there has no animation.  @p open_ended:
+    // its animation has no duration, so its time must not start again.
+    void add(uint64_t id, uint32_t group, bool behind_still = false, bool open_ended = true)
+    {
+        Entry& figure     = figures_[id];
+        figure.group      = group;
+        figure.wait       = behind_still ? 0.0 : LONGEST_WAIT_S;
+        figure.open_ended = open_ended;
+    }
 
     void apply(uint64_t id, RemotePlaybackState state, double playhead, double now_s)
     {
@@ -102,17 +112,28 @@ class PlaybackClocks
                 if (e.group == figure.group && e.clock.synced())
                     clock = &e.clock;
         if (clock)
-            return Time{clock->time(now_s), clock->playing()};
-        if (now_s - start_ < LONGEST_WAIT_S)
+        {
+            const double time = clock->time(now_s);
+            if (figure.own_time > 0.0 && figure.open_ended)
+                figure.ahead = std::max(0.0, figure.own_time - time);
+            figure.own_time = 0.0;
+            return Time{time + figure.ahead, clock->playing()};
+        }
+        if (now_s - start_ < figure.wait)
             return std::nullopt;
-        return Time{now_s - start_ - LONGEST_WAIT_S, true};
+        figure.own_time = now_s - start_ - figure.wait;
+        return Time{figure.own_time, true};
     }
 
    private:
     struct Entry
     {
         RemotePlaybackClock clock;
-        uint32_t            group = 0;
+        uint32_t            group      = 0;
+        double              wait       = LONGEST_WAIT_S;
+        bool                open_ended = true;
+        double              own_time   = 0.0;   // last time on the app's clock
+        double              ahead      = 0.0;   // of the window's timeline
     };
     std::unordered_map<uint64_t, Entry> figures_;
     double                              start_;

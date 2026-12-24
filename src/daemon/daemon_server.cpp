@@ -387,8 +387,6 @@ PublishScope::PublishScope(DaemonContext& ctx, ipc::MessageType t) : ctx_(ctx)
         return;
     ctx_.pacer->deferring = defers_publish(t);
     ctx_.pacer->change    = change_of(t);
-    if (t == ipc::MessageType::REQ_APPLY_OPS)
-        flush_waiting(ctx_);
 }
 
 PublishScope::~PublishScope()
@@ -403,6 +401,13 @@ void flush_waiting(DaemonContext& ctx)
         return;
     const auto ids = ctx.pacer->waiting();
     if (!ids.empty())
+        send_to_windows(ctx, {}, ids, ipc::INVALID_WINDOW);
+}
+
+void flush_waiting(DaemonContext& ctx, uint64_t id)
+{
+    const uint64_t ids[] = {id};
+    if (ctx.pacer && ctx.pacer->is_waiting(id))
         send_to_windows(ctx, {}, ids, ipc::INVALID_WINDOW);
 }
 

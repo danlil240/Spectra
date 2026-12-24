@@ -488,8 +488,8 @@ def check_value_tables(schema: dict) -> None:
 
 def gen_props(nodes: list[Node], schema: dict) -> str:
     o = [HEADER, "#pragma once\n"]
-    o.append("#include <array>\n#include <cstdint>\n#include <memory>\n#include <string>\n"
-             "#include <string_view>\n#include <vector>\n\n#include \"doc_state_generated.h\"\n")
+    o.append("#include <array>\n#include <cstdint>\n#include <cstring>\n#include <memory>\n#include <string>\n"
+             "#include <string_view>\n#include <type_traits>\n#include <vector>\n\n#include \"doc_state_generated.h\"\n")
     o.append("namespace spectra::doc\n{\n")
     o.append("// What a change of a property invalidates (the schema's `affects`).\n"
              "enum class Affects : uint8_t\n{\n    None,\n    Style,\n    View,\n    Layout,\n};\n")
@@ -498,12 +498,23 @@ def gen_props(nodes: list[Node], schema: dict) -> str:
     o.append("struct PropInfo\n{\n    uint16_t         id;\n    std::string_view name;\n"
              "    uint8_t          flags;\n    Affects          affects;\n};\n")
     o.append("template <class State>\nstruct StateTraits;\n")
-    o.append("namespace detail\n{\ntemplate <class T>\nbool same_value(const T& a, const T& b)\n{\n"
-             "    return a == b;\n}\ntemplate <class T>\n"
+    o.append("namespace detail\n{\n"
+             "template <class T>\nstd::string packed(const T& value)\n{\n"
+             "    flatbuffers::FlatBufferBuilder fbb;\n"
+             "    fbb.Finish(T::TableType::Pack(fbb, &value));\n"
+             "    return {reinterpret_cast<const char*>(fbb.GetBufferPointer()), fbb.GetSize()};\n}\n"
+             "// A value that is not a number is the same as itself: two sides that compare\n"
+             "// their documents would else find a change for ever.\n"
+             "template <class T>\nbool same_value(const T& a, const T& b)\n{\n"
+             "    if (a == b)\n        return true;\n"
+             "    if constexpr (std::is_trivially_copyable_v<T>)\n"
+             "        return std::memcmp(&a, &b, sizeof(T)) == 0;\n"
+             "    else if constexpr (requires { typename T::TableType; })\n"
+             "        return packed(a) == packed(b);\n"
+             "    else\n        return false;\n}\ntemplate <class T>\n"
              "bool same_value(const std::unique_ptr<T>& a, const std::unique_ptr<T>& b)\n{\n"
-             "    return a && b ? *a == *b : a == b;\n}\ntemplate <class T>\n"
-             "bool same_value(const std::vector<std::unique_ptr<T>>& a,\n"
-             "                const std::vector<std::unique_ptr<T>>& b)\n{\n"
+             "    return a && b ? same_value(*a, *b) : a == b;\n}\ntemplate <class T>\n"
+             "bool same_value(const std::vector<T>& a, const std::vector<T>& b)\n{\n"
              "    if (a.size() != b.size())\n        return false;\n"
              "    for (size_t i = 0; i < a.size(); ++i)\n"
              "        if (!same_value(a[i], b[i]))\n            return false;\n"

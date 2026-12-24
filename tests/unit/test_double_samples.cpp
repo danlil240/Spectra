@@ -503,6 +503,54 @@ TEST(DoubleSamples, WindowsGetThem)
     EXPECT_EQ(points_of(series(*b.window, 1)).x.size(), 20u);
 }
 
+TEST(DoubleSamples, WindowsGetThoseOf3DStreams)
+{
+    daemon::FigureStore store;
+    const uint64_t      id = store.create_figure("f");
+    store.add_axes(id, 0, 1, 0, 1, true);
+    daemon::WindowFeed      feed{store};
+    ipc::DocumentReceiver   receiver;
+    ipc::FigureDocument     cache;
+    std::unique_ptr<Figure> window;
+    const auto              take = [&](const std::vector<ipc::Message>& messages)
+    {
+        for (const auto& m : messages)
+            if (auto event = receiver.receive(m))
+            {
+                const bool shown = window != nullptr;
+                if (agent::take_document(cache, shown, std::move(*event), window.get(), nullptr)
+                        .rebuild
+                    || !shown)
+                    window = ipc::build_figure(cache);
+            }
+    };
+    uint32_t line = 0, dots = 0;
+    store.add_series_with_diff(id, "l", "line3d", 0, line);
+    store.add_series_with_diff(id, "s", "scatter3d", 0, dots);
+    take(ipc::document_messages(feed.documents({id})[0], 1, 1, 1));
+
+    for (int k = 0; k < 30; ++k)
+    {
+        const Doubles         point{0.1 * k, NORTH + 0.01 * k, 1.0 * k};
+        ipc::StateDiffPayload diff, rest;
+        diff.ops = {store.append_series_data(id, line, point),
+                    store.append_series_data(id, dots, point, 20)};
+        for (auto& u : feed.window_updates(diff, 1, rest, [](uint64_t) { return true; }))
+            take(u.messages);
+    }
+    ASSERT_TRUE(window);
+    const auto& own    = store.live_figure(id)->all_axes()[0]->series();
+    const auto& shown  = window->all_axes()[0]->series();
+    const auto  l      = numbers_of(*own[0]);
+    const auto  newest = numbers_of(*own[1]);
+    ASSERT_EQ(l[1].size(), 30u);
+    ASSERT_EQ(newest[1].size(), 20u);
+    EXPECT_EQ(l[1].back(), NORTH + 0.01 * 29);
+    EXPECT_EQ(newest[1].front(), NORTH + 0.01 * 10);
+    for (size_t i = 0; i < 2; ++i)
+        EXPECT_EQ(numbers_of(*shown[i]), numbers_of(*own[i])) << i;
+}
+
 // Topics publish absolute doubles, usually seconds since 1970.
 TEST(DoubleSamples, RetainedTopicSamplesAreExact)
 {

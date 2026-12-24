@@ -123,7 +123,7 @@ TEST(TransitionEngine, MultipleAxesAnimateIndependently)
     ax2.xlim(0, 10);
     ax2.ylim(0, 10);
 
-    ctrl.animate_axis_limits(ax1, {5, 5}, {5, 5}, 0.1f, ease::linear);
+    ctrl.animate_axis_limits(ax1, {4, 6}, {4, 6}, 0.1f, ease::linear);
     ctrl.animate_axis_limits(ax2, {-5, 15}, {-5, 15}, 0.2f, ease::linear);
     EXPECT_EQ(ctrl.active_count(), 2u);
 
@@ -131,8 +131,8 @@ TEST(TransitionEngine, MultipleAxesAnimateIndependently)
     EXPECT_EQ(ctrl.active_count(), 1u);
 
     auto x1 = ax1.x_limits();
-    EXPECT_FLOAT_EQ(x1.min, 5.0f);
-    EXPECT_FLOAT_EQ(x1.max, 5.0f);
+    EXPECT_FLOAT_EQ(x1.min, 4.0f);
+    EXPECT_FLOAT_EQ(x1.max, 6.0f);
 
     ctrl.update(0.1f);
     EXPECT_FALSE(ctrl.has_active_animations());

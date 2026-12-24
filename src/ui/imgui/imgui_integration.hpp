@@ -229,7 +229,9 @@ class ImGuiIntegration
 
    public:
     // A popup modal (Settings, export dialog, confirm prompt) is open.
-    bool               modal_open() const;
+    bool modal_open() const;
+    // A list or menu is open on top; the keys are for it.
+    bool               popup_open() const;
     bool               is_tab_interacting() const;
     bool               is_menu_open() const { return !open_menu_label_.empty(); }
     const std::string& open_menu_label() const { return open_menu_label_; }
@@ -928,6 +930,8 @@ class ImGuiIntegration
     // Shared shell framework.
     void populate_status_bar(ui::shell::StatusBar& bar);
     void render_menubar_menu(const char* label, const MenuItemsFn& items);
+    // Width of a menu's button in the command bar.
+    float menubar_menu_width(const char* label) const;
 
     ui::shell::SpectraAppShell* app_shell() const { return app_shell_; }
     void set_app_shell(ui::shell::SpectraAppShell* shell) { app_shell_ = shell; }
@@ -1555,6 +1559,7 @@ class ImGuiIntegration
     {
         float x = 0, y = 0, w = 0, h = 0;
     } knobs_panel_rect_;
+    bool knobs_panel_placed_ = false;   // it opened at the corner that hides the least
 
     // Branded textures used by the empty-state welcome screen and top-left app mark
     VulkanBackend* backend_ = nullptr;

@@ -778,7 +778,7 @@ void RobotModelDisplay::ensure_description()
 {
 #ifdef SPECTRA_USE_ROS2
     // The description at hand stays valid when only the publisher's QoS changed.
-    const bool refresh = node_ && description_sub_ && description_qos_.outdated(*node_, topic_);
+    const bool refresh = description_sub_ && description_qos_.outdated(topic_discovery_, topic_);
     if (refresh)
         description_retry_.request();
     if (!description_retry_.due())
@@ -810,7 +810,7 @@ void RobotModelDisplay::ensure_description()
     {
         description_sub_ = node_->create_subscription<std_msgs::msg::String>(
             topic_,
-            description_qos_.choose(*node_, topic_, 1),
+            description_qos_.choose(info.publisher_qos, 1),
             [inbox = inbox_](const std_msgs::msg::String::ConstSharedPtr msg)
             {
                 std::lock_guard<std::mutex> lock(inbox->mutex);
@@ -920,7 +920,7 @@ void RobotModelDisplay::ensure_parameter()
 void RobotModelDisplay::ensure_joint_states()
 {
 #ifdef SPECTRA_USE_ROS2
-    if (joint_node_ && joint_sub_ && joint_qos_.outdated(*joint_node_, joint_state_topic_))
+    if (joint_sub_ && joint_qos_.outdated(topic_discovery_, joint_state_topic_))
         joint_retry_.request();
     if (!joint_retry_.due())
         return;
@@ -934,7 +934,7 @@ void RobotModelDisplay::ensure_joint_states()
     {
         joint_sub_ = joint_node_->create_subscription<sensor_msgs::msg::JointState>(
             joint_state_topic_,
-            joint_qos_.choose(*joint_node_, joint_state_topic_, 10),
+            joint_qos_.choose(info.publisher_qos, 10),
             [inbox = inbox_](const sensor_msgs::msg::JointState::ConstSharedPtr msg)
             {
                 const JointStateFrame       frame = adapt_joint_state(*msg);

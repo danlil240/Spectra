@@ -86,6 +86,9 @@ class LineSeries3D : public Series
     using Series::append;   // Bring base 2-arg append into scope (avoid -Woverloaded-virtual)
     void append(double x, double y, double z);
 
+    /// Drop the oldest points until at most max_points remain.
+    size_t trim_to_max_points(size_t max_points) override;
+
     LineSeries3D& width(float w)
     {
         line_width_ = w;
@@ -229,6 +232,10 @@ class ScatterSeries3D : public Series
     }
     using Series::append;   // Bring base 2-arg append into scope (avoid -Woverloaded-virtual)
     void append(double x, double y, double z);
+
+    /// Drop the oldest points (with their colour values and sizes) until at
+    /// most max_points remain.
+    size_t trim_to_max_points(size_t max_points) override;
 
     ScatterSeries3D& size(float s)
     {

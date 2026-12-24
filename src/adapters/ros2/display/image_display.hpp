@@ -10,6 +10,7 @@
 #include "display_subscription.hpp"
 #include "messages/image_adapter.hpp"
 #include "scene/scene_manager.hpp"
+#include "ui/window_dock_place.hpp"
 
 #include <sensor_msgs/msg/compressed_image.hpp>
 #include <sensor_msgs/msg/image.hpp>
@@ -50,6 +51,10 @@ class ImageDisplay : public DisplayPlugin
     void submit_renderables(SceneManager& scene) override;
     void draw_inspector_ui() override;
     void draw_auxiliary_ui() override;
+    bool shows_window() const override
+    {
+        return enabled_ && panel_visible_ && mode_ != Mode::Billboard3D;
+    }
 
     void                     set_topic(const std::string& topic) override;
     std::vector<std::string> compatible_message_types() const override
@@ -79,6 +84,11 @@ class ImageDisplay : public DisplayPlugin
     // once, then it follows the user.
     std::optional<std::array<int, 4>> window_place_;
     bool                              window_placed_{false};
+#ifdef SPECTRA_USE_IMGUI
+    // Where it is docked, or shall be after a restart.
+    std::optional<WindowDockPlace> dock_place_;
+    std::optional<int>             dock_attempts_;   // set while it is being docked
+#endif
 
     mutable std::mutex                frame_mutex_;   // guards the members up to pose_
     EncodingOverride                  encoding_override_{EncodingOverride::Auto};

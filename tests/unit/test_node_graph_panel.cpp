@@ -28,6 +28,12 @@
 #define private public
 #include "ui/node_graph_panel.hpp"
 #undef private
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+    #include <imgui_internal.h>
+
+    #include "ui/theme/theme.hpp"
+#endif
 
 using namespace spectra::adapters::ros2;
 
@@ -42,6 +48,7 @@ static TopicInfo make_topic(const std::string& name, int pubs = 1, int subs = 1)
     t.types            = {"std_msgs/msg/Float64"};
     t.publisher_count  = pubs;
     t.subscriber_count = subs;
+    t.details_known    = true;
     return t;
 }
 
@@ -446,6 +453,80 @@ TEST(NodeGraphPanel, SnapshotThreadSafe)
     }
     t.join();
 }
+
+// ---------------------------------------------------------------------------
+// Suite: Details of a node
+// ---------------------------------------------------------------------------
+
+TEST(NodeGraphPanel, CountsAreUnknownUntilRead)
+{
+    NodeGraphPanel p;
+    TopicInfo      topic = make_topic("/t", 0, 0);
+    topic.details_known  = false;
+    p.build_graph({topic}, {});
+    const auto snap = p.snapshot();
+    ASSERT_EQ(snap.nodes.size(), 1u);
+    EXPECT_EQ(snap.nodes[0].pub_count, -1);
+    EXPECT_EQ(snap.nodes[0].sub_count, -1);
+}
+
+#ifdef SPECTRA_USE_IMGUI
+// The details follow the mouse, so they are there only while it is on a node.
+TEST(NodeGraphPanel, DetailsAreShownOnlyOnANode)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1000.0f, 800.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.IniFilename = nullptr;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            w = 0, h = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+    {
+        NodeGraphPanel p;
+        p.set_title("graph");
+        p.build_graph({}, {make_node("/", "talker")});
+        const auto tooltip_at = [&](ImVec2 pos)
+        {
+            io.AddMousePosEvent(pos.x, pos.y);
+            for (int i = 0; i < 4; ++i)
+            {
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(0, 0));
+                ImGui::SetNextWindowSizeConstraints(ImVec2(800, 600), ImVec2(800, 600));
+                p.draw(nullptr);
+                ImGui::Render();
+            }
+            const ImGuiWindow* tooltip = ImGui::FindWindowByName("##Tooltip_00");
+            return tooltip && tooltip->Active;
+        };
+        tooltip_at(ImVec2(900, 700));
+        // Where the node is drawn: look for it on the canvas.
+        ImVec2 node(-1, -1);
+        for (float y = 100; y < 580 && node.x < 0; y += 10)
+        {
+            for (float x = 20; x < 780 && node.x < 0; x += 20)
+            {
+                if (tooltip_at(ImVec2(x, y)))
+                    node = ImVec2(x, y);
+            }
+        }
+        ASSERT_GT(node.x, 0.0f);
+
+        io.AddMouseButtonEvent(0, true);
+        EXPECT_TRUE(tooltip_at(node));
+        io.AddMouseButtonEvent(0, false);
+        EXPECT_TRUE(tooltip_at(node));
+        EXPECT_EQ(p.selected_id(), p.snapshot().nodes.at(0).id);
+        EXPECT_FALSE(tooltip_at(ImVec2(900, 700)));   // outside the panel
+    }
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // Suite: DrawNoOp (without ImGui context — draw must not crash)

@@ -413,3 +413,25 @@ TEST(BugfixCoreAxes, OneValueGetsRoomOfItsOwnSize)
         EXPECT_GT(huge.max, ns);
     }
 }
+
+// xlim(3, 3), as from constant data: the picture showed 2.5 to 3.5, and the
+// ticks were those of 2.7 to 3.3.
+TEST(BugfixCoreAxes, EqualLimitsShowTheRangeTheTicksAreFor)
+{
+    Axes ax;
+    ax.xlim(3.0, 3.0);
+    ax.ylim(0.0, 0.0);
+    EXPECT_LT(ax.x_limits().min, 3.0);
+    EXPECT_GT(ax.x_limits().max, 3.0);
+    EXPECT_DOUBLE_EQ(ax.y_limits().min, -0.5);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 0.5);
+    for (double t : ax.compute_x_ticks().positions)
+    {
+        EXPECT_GE(t, ax.x_limits().min - 1e-9);
+        EXPECT_LE(t, ax.x_limits().max + 1e-9);
+    }
+    Axes3D box;
+    box.zlim(-2.0, -2.0);
+    EXPECT_LT(box.z_limits().min, -2.0);
+    EXPECT_GT(box.z_limits().max, -2.0);
+}

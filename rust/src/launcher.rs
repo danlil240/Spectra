@@ -89,35 +89,37 @@ fn broker_sockets(dir: &Path) -> Vec<(SystemTime, String)> {
     out
 }
 
-/// Live broker sockets in the runtime directory, newest first.
-pub(crate) fn discover_live_brokers() -> Vec<String> {
-    let mut socks = broker_sockets(&runtime_socket_dir());
+/// Live broker sockets in `dir` that are not in `exclude`, newest first. Each is
+/// probed when it is asked for: the probe of a live one takes a moment.
+fn live_brokers<'a>(dir: &Path, exclude: &'a HashSet<String>) -> impl Iterator<Item = String> + 'a {
+    let mut socks = broker_sockets(dir);
     socks.sort_by_key(|s| std::cmp::Reverse(s.0));
     socks
         .into_iter()
         .map(|(_, p)| p)
-        .filter(|p| can_connect(p))
-        .collect()
+        .filter(|p| !exclude.contains(p) && can_connect(p))
 }
 
 /// Candidate socket paths in order of preference.
 pub(crate) fn socket_candidates(explicit: Option<&str>) -> Vec<String> {
-    if let Some(p) = explicit.filter(|p| !p.is_empty()) {
-        return vec![p.to_string()];
+    match pinned_socket(explicit) {
+        Some(p) => vec![p],
+        None => live_brokers(&runtime_socket_dir(), &HashSet::new()).collect(),
     }
-    if let Ok(p) = env::var("SPECTRA_SOCKET") {
-        if !p.is_empty() {
-            return vec![p];
-        }
-    }
-    discover_live_brokers()
+}
+
+/// The socket the caller or `SPECTRA_SOCKET` names.
+fn pinned_socket(explicit: Option<&str>) -> Option<String> {
+    explicit
+        .map(str::to_string)
+        .filter(|p| !p.is_empty())
+        .or_else(|| env::var("SPECTRA_SOCKET").ok().filter(|p| !p.is_empty()))
 }
 
 /// Preferred socket path, or "" when no broker is running yet.
 pub(crate) fn resolve_socket_path(explicit: Option<&str>) -> String {
-    socket_candidates(explicit)
-        .into_iter()
-        .next()
+    pinned_socket(explicit)
+        .or_else(|| live_brokers(&runtime_socket_dir(), &HashSet::new()).next())
         .unwrap_or_default()
 }
 
@@ -225,7 +227,7 @@ fn read_tail(path: &Path, max: u64) -> String {
     s
 }
 
-fn current_brokers() -> HashSet<String> {
+pub(crate) fn current_brokers() -> HashSet<String> {
     broker_sockets(&runtime_socket_dir())
         .into_iter()
         .map(|(_, p)| p)
@@ -252,10 +254,7 @@ pub(crate) fn ensure_backend_excluding(
     if !socket_path.is_empty() && can_connect(socket_path) {
         return Ok(socket_path.to_string());
     }
-    if let Some(found) = discover_live_brokers()
-        .into_iter()
-        .find(|p| !exclude.contains(p))
-    {
+    if let Some(found) = live_brokers(&runtime_socket_dir(), exclude).next() {
         if socket_path.is_empty() || found == socket_path {
             return Ok(found);
         }
@@ -410,6 +409,31 @@ mod tests {
     #[test]
     fn runtime_dir_is_absolute() {
         assert!(runtime_socket_dir().is_absolute());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn brokers_are_probed_one_by_one() {
+        use std::os::unix::net::UnixListener;
+        let dir = env::temp_dir().join(format!("spectra-rust-probe-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let listeners: Vec<_> = (1..=2)
+            .map(|n| UnixListener::bind(dir.join(format!("spectra-{n}.sock"))).unwrap())
+            .collect();
+        let none = HashSet::new();
+        let first = live_brokers(&dir, &none).next().unwrap();
+        let probed = listeners
+            .iter()
+            .filter(|l| {
+                l.set_nonblocking(true).unwrap();
+                l.accept().is_ok()
+            })
+            .count();
+        assert_eq!(probed, 1);
+        let rest: Vec<_> = live_brokers(&dir, &HashSet::from([first.clone()])).collect();
+        assert_eq!(rest.len(), 1);
+        assert_ne!(rest[0], first);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

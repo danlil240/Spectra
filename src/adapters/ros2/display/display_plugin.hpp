@@ -48,7 +48,7 @@ struct DisplayContext
 // One entry of the Displays panel.
 //
 // Everything runs on the UI thread except the subscription callbacks of the
-// topic displays, which run on an executor thread: what they share with the
+// topic displays, each on a thread of its own: what they share with the
 // rest is atomic or guarded by the display's own mutex.  Displays subscribe
 // through DisplaySubscription, which ends those callbacks before the display
 // goes.
@@ -91,6 +91,8 @@ class DisplayPlugin
     virtual void submit_renderables(SceneManager&) {}
     virtual void draw_inspector_ui() = 0;
     virtual void draw_auxiliary_ui() {}
+    // draw_auxiliary_ui() shows a window: it needs frames while the app is at rest.
+    virtual bool shows_window() const { return false; }
 
     virtual void                     set_topic(const std::string& topic) { topic_ = topic; }
     virtual std::string              topic() const { return topic_; }

@@ -89,7 +89,7 @@ struct GraphNode
     float vx{0.0f};
     float vy{0.0f};
 
-    // For topics: publisher_count, subscriber_count
+    // For topics: publisher_count, subscriber_count (-1: not known yet)
     int pub_count{0};
     int sub_count{0};
 
@@ -258,7 +258,10 @@ class NodeGraphPanel
     void draw_node(const GraphNode& n, float ox, float oy, float scale) const;
     void draw_edge(const GraphEdge& e, float ox, float oy, float scale) const;
     void draw_detail_popup(const GraphNode& n);
-    void draw_toolbar();
+
+    // Index of the node at a position of the layout, or npos.  Caller holds mutex_.
+    size_t node_at(float wx, float wy) const;
+    void   draw_toolbar();
 
     // Stable id → index lookup rebuilt after each graph change.
     void rebuild_index();

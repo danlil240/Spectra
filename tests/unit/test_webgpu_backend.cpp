@@ -35,6 +35,19 @@
 
 using namespace spectra;
 
+// ─── Uniform slots (always run) ──────────────────────────────────────────────
+
+TEST(WebGPUUniformSlots, NoTwoDrawsOfAFrameShareOne)
+{
+    std::set<std::pair<uint32_t, uint32_t>> seen;
+    for (uint32_t draw = 0; draw < 10000; ++draw)
+    {
+        const WebGPUUniformSlot slot = webgpu_uniform_slot(draw, 4096, 256);
+        EXPECT_LT(slot.offset, 4096u * 256u);
+        EXPECT_TRUE(seen.emplace(slot.page, slot.offset).second) << "draw " << draw;
+    }
+}
+
 // ─── WGSL shader embedding tests (always run) ────────────────────────────────
 
 TEST(WGSLShaderEmbedding, LineShaderNonEmpty)

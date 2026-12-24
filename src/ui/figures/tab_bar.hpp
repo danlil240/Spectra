@@ -58,9 +58,11 @@ class TabBar
     TabBar& operator=(const TabBar&) = delete;
 
     // Tab management
-    size_t             add_tab(const std::string& title, bool can_close = true);
-    void               remove_tab(size_t index);
-    void               clear_tabs();
+    size_t add_tab(const std::string& title, bool can_close = true);
+    void   remove_tab(size_t index);
+    void   clear_tabs();
+    // Replace all tabs without calling the callbacks.
+    void               set_tabs(const std::vector<std::string>& titles, size_t active);
     void               set_tab_title(size_t index, const std::string& title);
     const std::string& get_tab_title(size_t index) const;
 

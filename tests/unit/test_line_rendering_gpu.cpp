@@ -6,6 +6,7 @@
 //   * a translucent thick polyline is blended exactly once at its vertices
 //     (no darker overlap where segment quads meet);
 //   * an opaque thick polyline has a round join (no V-notch) at a sharp turn;
+//   * the edge of a line is as sharp in an export at twice the size;
 //   * a segment whose ends are far outside the view stays on its line.
 
 #include <gtest/gtest.h>
@@ -74,7 +75,7 @@ fs::path out_dir()
 // Render one figure filled by `fill` (unit data limits, no grid) and return
 // its PNG plus the plot viewport.
 template <typename Fill>
-bool render(const std::string& name, Fill fill, Image& img, spectra::Rect& vp)
+bool render(const std::string& name, Fill fill, Image& img, spectra::Rect& vp, uint32_t scale = 1)
 {
     const fs::path path = out_dir() / name;
     {
@@ -85,7 +86,7 @@ bool render(const std::string& name, Fill fill, Image& img, spectra::Rect& vp)
         ax.ylim(0.0, 1.0);
         ax.grid(false);
         fill(ax);
-        fig.save_png(path.string(), {.width = kW, .height = kH, .theme = "light"});
+        fig.save_png(path.string(), {.width = kW * scale, .height = kH * scale, .theme = "light"});
         app.run();
         fig.compute_layout();
         vp = fig.axes()[0]->viewport();
@@ -224,6 +225,41 @@ TEST(LineRenderingGpu, SharpTurnHasRoundJoin)
     EXPECT_GT(img.diff(px, py, bx, by), 100);
     at(16.0, px, py);
     EXPECT_LT(img.diff(px, py, bx, by), 10);
+}
+
+// The soft edge is one pixel of the image, also when each pixel of the figure
+// is drawn with two.
+TEST(LineRenderingGpu, EdgesStaySharpInALargerExport)
+{
+    for (const uint32_t scale : {1u, 2u})
+    {
+        Image         img;
+        spectra::Rect vp{};
+        ASSERT_TRUE(render(
+            "sharp_edge.png",
+            [&](spectra::Axes& ax)
+            {
+                ax.line(std::vector<float>{0.1f, 0.9f}, std::vector<float>{0.5f, 0.5f})
+                    .width(12.0f)
+                    .color(spectra::rgb(0.0f, 0.0f, 0.0f));
+            },
+            img,
+            vp,
+            scale));
+        const int s      = static_cast<int>(scale);
+        const int x      = to_px_x(vp, 0.5) * s;
+        const int middle = to_px_y(vp, 0.5) * s;
+        const int canvas = middle - 20 * s;
+        const int full   = img.diff(x, middle, x, canvas);
+        ASSERT_GT(full, 200);
+        int soft = 0;
+        for (int y = canvas; y < middle; ++y)
+        {
+            const int ink = img.diff(x, y, x, canvas);
+            soft += ink > 0 && ink < full;
+        }
+        EXPECT_LE(soft, 1) << "scale " << scale;
+    }
 }
 
 // Two samples 1000 apart in a view 2 wide: the ends of the segment are 10^5 px

@@ -164,8 +164,8 @@ size_t LineSeries3D::trim_to_max_points(size_t max_points)
     const size_t n = point_count();
     if (n <= max_points)
         return 0;
-    for (detail::Coordinates* c : {&x_, &y_, &z_})
-        c->erase_front(n - max_points);
+    for (detail::Coordinates* values : {&x_, &y_, &z_})
+        values->erase_front(n - max_points);
     dirty_ = true;
     return n - max_points;
 }
@@ -212,8 +212,8 @@ size_t ScatterSeries3D::trim_to_max_points(size_t max_points)
     }
     if (sizes_.size() == n)
         erase_first(n - max_points, {&sizes_});
-    for (detail::Coordinates* c : {&x_, &y_, &z_})
-        c->erase_front(n - max_points);
+    for (detail::Coordinates* values : {&x_, &y_, &z_})
+        values->erase_front(n - max_points);
     dirty_ = true;
     return n - max_points;
 }
@@ -231,7 +231,7 @@ ScatterSeries3D& ScatterSeries3D::clear_colormap_range()
 {
     colormap_set_ = false;
     recompute_colormap_range();
-    dirty_ = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -666,7 +666,7 @@ MeshSeries& MeshSeries::wireframe(bool w)
 {
     wireframe_ = w;
     rebuild_edges();
-    dirty_ = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -736,7 +736,7 @@ void MeshSeries::get_bounds(vec3& min_out, vec3& max_out) const
 SurfaceSeries& SurfaceSeries::colormap(const std::string& name)
 {
     colormap_ = Colormap::from_name(name).value_or(Colormap{});
-    dirty_    = true;
+    dirty_.restyle();
     return *this;
 }
 

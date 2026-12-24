@@ -181,13 +181,16 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
             (ax1 - ax0) / static_cast<double>(std::max<uint32_t>(1, line_view_.columns));
         const double inv_w = (col_w != 0.0 && std::isfinite(col_w)) ? 1.0 / col_w : 0.0;
         line_keep_scratch_.clear();
+        const StreamPosition stream = stream_position(line);
+        gpu.line_blocks.follow(stream.edition, stream.first);
         data::m4_decimate_sorted(
             ys,
             range.first_pt,
             static_cast<size_t>(range.first_pt) + range.pt_count,
             line_view_.columns,
             [&](size_t i) { return (to_axis_space(xscale, xs[i] + xoff) - ax0) * inv_w; },
-            line_keep_scratch_);
+            line_keep_scratch_,
+            &gpu.line_blocks);
         for (const uint32_t i : line_keep_scratch_)
         {
             px.push_back(xs[i]);

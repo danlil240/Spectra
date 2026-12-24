@@ -238,6 +238,71 @@ TEST_F(AutosaveTickTest, TickSavesAfterDebounce)
     EXPECT_FALSE(a.has_unsaved_changes());
 }
 
+// A folder that cannot be written must not cost an encode on every frame.
+TEST_F(AutosaveTickTest, AFailedTryWaitsForTheNextInterval)
+{
+    WorkspaceAutosave a;
+    const auto        blocker = std::filesystem::path(path_ + ".file");
+    std::ofstream(blocker) << "not a folder";
+    a.set_autosave_path((blocker / "autosave.spectra").string());
+    a.set_debounce(std::chrono::milliseconds(0));
+    a.set_interval(std::chrono::seconds(60));
+    int encoded = 0;
+    a.set_serialize_fn(
+        [&]
+        {
+            ++encoded;
+            return std::string("{}");
+        });
+    // The folder check comes before the encode, so count the tries that fail
+    // later as well: a serializer that throws.
+    WorkspaceAutosave b;
+    b.set_autosave_path(path_);
+    b.set_debounce(std::chrono::milliseconds(0));
+    b.set_interval(std::chrono::seconds(60));
+    b.set_serialize_fn(
+        [&]() -> std::string
+        {
+            ++encoded;
+            throw std::runtime_error("cannot be encoded");
+        });
+
+    a.mark_dirty();
+    b.mark_dirty();
+    for (int i = 0; i < 20; ++i)
+    {
+        a.tick();
+        b.tick();
+    }
+    EXPECT_EQ(encoded, 1);
+    EXPECT_TRUE(b.has_unsaved_changes());
+    EXPECT_EQ(b.time_since_last_save(), WorkspaceAutosave::Duration::max());
+    std::filesystem::remove(blocker);
+}
+
+#ifdef __linux__
+// /dev/full takes the open and refuses the bytes, like a full disk.
+TEST_F(AutosaveTickTest, AFullDiskKeepsTheLastGoodCopy)
+{
+    WorkspaceAutosave a;
+    a.set_autosave_path(path_);
+    a.set_serialize_fn([] { return std::string("good"); });
+    ASSERT_TRUE(a.save_now());
+
+    std::filesystem::create_symlink("/dev/full", path_ + ".tmp");
+    a.set_serialize_fn([] { return std::string("newer"); });
+    EXPECT_FALSE(a.save_now());
+
+    ASSERT_FALSE(std::filesystem::is_symlink(path_));
+    std::string   text;
+    std::ifstream in(path_);
+    in >> text;
+    EXPECT_EQ(text, "good");
+    std::error_code ec;
+    std::filesystem::remove(path_ + ".tmp", ec);
+}
+#endif
+
 // Changes that never pause (a slider held down, a script) must not hold the
 // autosave back for ever.
 TEST_F(AutosaveTickTest, ChangesWithoutAPauseAreSavedToo)

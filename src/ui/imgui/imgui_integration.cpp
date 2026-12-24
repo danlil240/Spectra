@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "imgui_integration_internal.hpp"
+    #include "core/bidi.hpp"
 
     #include <filesystem>
     #include <algorithm>
@@ -34,6 +35,7 @@
     // Embedded Spectra logo icon
     #include "spectra_icon_embedded.hpp"
 
+    #include "ui/imgui/nav_request.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/measure_math.hpp"
@@ -233,7 +235,7 @@ bool ImGuiIntegration::init(VulkanBackend& backend, GLFWwindow* window, bool ins
     ii.MinImageCount                = backend.min_image_count();
     ii.ImageCount                   = backend.image_count();
     ii.PipelineInfoMain.RenderPass  = backend.render_pass();
-    ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    ii.PipelineInfoMain.MSAASamples = static_cast<VkSampleCountFlagBits>(backend.msaa_samples());
 
     ImGui_ImplVulkan_Init(&ii);
 
@@ -286,7 +288,7 @@ bool ImGuiIntegration::init_sdl3(VulkanBackend& backend, SDL_Window* window)
     ii.MinImageCount                = backend.min_image_count();
     ii.ImageCount                   = backend.image_count();
     ii.PipelineInfoMain.RenderPass  = backend.render_pass();
-    ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    ii.PipelineInfoMain.MSAASamples = static_cast<VkSampleCountFlagBits>(backend.msaa_samples());
 
     ImGui_ImplVulkan_Init(&ii);
 
@@ -462,10 +464,11 @@ void ImGuiIntegration::on_swapchain_recreated(VulkanBackend& backend)
         ii.QueueFamily    = backend.graphics_queue_family();
         ii.Queue          = backend.graphics_queue();
         use_private_imgui_descriptor_pool(ii);
-        ii.MinImageCount                = backend.min_image_count();
-        ii.ImageCount                   = backend.image_count();
-        ii.PipelineInfoMain.RenderPass  = current_rp;
-        ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+        ii.MinImageCount               = backend.min_image_count();
+        ii.ImageCount                  = backend.image_count();
+        ii.PipelineInfoMain.RenderPass = current_rp;
+        ii.PipelineInfoMain.MSAASamples =
+            static_cast<VkSampleCountFlagBits>(backend.msaa_samples());
 
         ImGui_ImplVulkan_Init(&ii);
 
@@ -521,8 +524,13 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
         return true;
-    // The hover tooltip fading out: an idle app would keep it half drawn.
-    if (data_interaction_ && data_interaction_->tooltip_animating())
+    // A press and a release that came together are handled in two frames; what
+    // the second one opened (a context menu) needs frames to appear.
+    if (frames_due_ > 0)
+        return true;
+    // The hover tooltip, crosshair, legend rows or region fading: an idle app
+    // would keep them half drawn.
+    if (data_interaction_ && data_interaction_->fading())
         return true;
     // Modal scrim fading in/out (Settings): ImGui advances the
     // dim ratio per frame, so keep frames coming until it settles.
@@ -577,6 +585,7 @@ void ImGuiIntegration::new_frame()
     enable_docking_for_panels();
     ui::update_popup_navigation();
     ImGui::NewFrame();
+    frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
     if (export_dialog_)
         export_dialog_->poll_exports();
 
@@ -747,6 +756,7 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     enable_docking_for_panels();
     ui::update_popup_navigation();
     ImGui::NewFrame();
+    frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
     if (export_dialog_)
         export_dialog_->poll_exports();
 
@@ -1002,7 +1012,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                                        ui::is_light_plot_background(surface),
                                        ui::effective_figure_background(figure.style(), surface));
     }
-    ui::widgets::update_section_animations(dt);
+    ui::widgets::update_section_animations(dt, reduced_motion_);
 
     update_dock_space();
 
@@ -1020,10 +1030,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     {
         float target_h = (show_timeline_ && timeline_editor_) ? timeline_height_ : 0.0f;
         float cur_h    = layout_manager_->bottom_panel_height();
-        float new_h    = cur_h + (target_h - cur_h) * std::min(1.0f, 12.0f * dt);
-        if (std::abs(new_h - target_h) < 0.5f)
-            new_h = target_h;
-        layout_manager_->set_bottom_panel_height(new_h);
+        layout_manager_->set_bottom_panel_height(
+            LayoutManager::smooth_toward(cur_h, target_h, 12.0f, reduced_motion_ ? 0.0f : dt));
     }
 
     // Opaque chrome backdrops cover the plot clear color in UI zones during
@@ -2241,7 +2249,7 @@ std::string ImGuiIntegration::csv_dialog_title() const
     if (csv_batch_total_ > 1 && csv_batch_index_ >= 1)
         title += " (" + std::to_string(csv_batch_index_) + " of " + std::to_string(csv_batch_total_)
                  + ")";
-    return title;
+    return visual_order(title);
 }
 
 void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
@@ -2440,7 +2448,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
                       subtitle_size,
                       y,
                       ui::to_imu32(colors.text_secondary, 0.86f),
-                      "GPU-accelerated scientific visualization");
+                      "GPU-accelerated plotting of data files, logs and live streams");
         y += subtitle_size + hero_gap;
     }
 
@@ -2529,7 +2537,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
                     body_size,
                     ImVec2(x, text_y),
                     ui::to_imu32(colors.text_primary),
-                    shown.c_str());
+                    visual_order(shown).c_str());
         if (!detail.empty() && shown == label)
         {
             const float label_w =
@@ -2541,7 +2549,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
                             body_size,
                             ImVec2(dx, text_y),
                             ui::to_imu32(colors.text_tertiary),
-                            d.c_str());
+                            visual_order(d).c_str());
         }
         return clicked;
     };
@@ -2597,7 +2605,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
             if (row("##recent", icon, false, item.name, item.folder, item.kind))
                 clicked_recent = static_cast<int>(i);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-                ImGui::SetTooltip("%s", item.path.c_str());
+                ImGui::SetTooltip("%s", visual_order(item.path).c_str());
             ImGui::PopID();
         }
     }

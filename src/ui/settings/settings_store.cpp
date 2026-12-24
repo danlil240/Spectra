@@ -12,8 +12,10 @@
 #include <sstream>
 
 #include "core/axis_ticks.hpp"
+#include "platform/reduced_motion.hpp"
 #include "ui/commands/series_transform.hpp"
 #include "ui/theme/theme.hpp"
+#include "ui/workspace/workspace_document.hpp"
 
 namespace spectra::ui::settings
 {
@@ -212,6 +214,7 @@ std::string serialize(const SettingsData& d)
     os << "    \"nav_rail_visible\": " << (d.nav_rail_visible ? "true" : "false") << ",\n";
     os << "    \"timeline_visible\": " << (d.timeline_visible ? "true" : "false") << ",\n";
     os << "    \"ui_scale\": " << d.ui_scale << ",\n";
+    os << "    \"motion\": \"" << motion_key(d.motion) << "\",\n";
     os << "    \"transform_output\": \"" << transform_output_key(d.transform_output) << "\"\n";
     os << "  },\n";
     os << "  \"plot_defaults\": {\n";
@@ -288,6 +291,55 @@ std::string serialize(const SettingsData& d)
     return os.str();
 }
 
+// @p now with every setting that did not change since @p before taken from
+// @p file, which another process may have written.
+SettingsData merge_with_file(const SettingsData& file,
+                             const SettingsData& before,
+                             const SettingsData& now)
+{
+    SettingsData out  = now;
+    auto         take = [&](auto member)
+    {
+        if (now.*member == before.*member)
+            out.*member = file.*member;
+    };
+    take(&SettingsData::plot);
+    take(&SettingsData::default_theme);
+    take(&SettingsData::default_data_palette);
+    take(&SettingsData::last_dark_theme);
+    take(&SettingsData::last_light_theme);
+    take(&SettingsData::inspector_visible);
+    take(&SettingsData::nav_rail_visible);
+    take(&SettingsData::timeline_visible);
+    take(&SettingsData::ui_scale);
+    take(&SettingsData::transform_output);
+    take(&SettingsData::last_export_dir);
+    take(&SettingsData::export_dialog);
+    take(&SettingsData::disabled_native_plugins);
+    take(&SettingsData::plugin_scan_dirs);
+    take(&SettingsData::formula_presets);
+    if (now.glass == before.glass && now.glass_theme == before.glass_theme)
+    {
+        out.glass       = file.glass;
+        out.glass_theme = file.glass_theme;
+    }
+    if (now.recent_files == before.recent_files)
+    {
+        out.recent_files = file.recent_files;
+        return out;
+    }
+    // Both changed: this list first, then what the other process added.
+    auto has = [](const std::vector<std::string>& list, const std::string& f)
+    { return std::find(list.begin(), list.end(), f) != list.end(); };
+    for (const std::string& f : file.recent_files)
+    {
+        if (out.recent_files.size() < MAX_RECENT_FILES && !has(out.recent_files, f)
+            && !has(before.recent_files, f))
+            out.recent_files.push_back(f);
+    }
+    return out;
+}
+
 }   // namespace
 
 StartupTheme resolve_startup_theme(const SettingsData* user,
@@ -351,6 +403,7 @@ bool SettingsStore::load(const std::string& path)
     data_.timeline_visible = read_json_bool(json, "timeline_visible", data_.timeline_visible);
     data_.ui_scale         = ui::ThemeManager::clamp_ui_scale(
         static_cast<float>(read_json_number(json, "ui_scale", data_.ui_scale)));
+    data_.motion = motion_from_key(read_json_string(json, "motion"));
     if (const std::string output = read_json_string(json, "transform_output"); !output.empty())
         data_.transform_output = transform_output_from_key(output);
     else if (read_json_bool(json, "transform_overwrite", false))
@@ -469,16 +522,31 @@ bool SettingsStore::load(const std::string& path)
     }
 
     loaded_path_ = path;
+    saved_       = data_;
     return true;
 }
 
-bool SettingsStore::save() const
+bool SettingsStore::save()
 {
-    const std::string& path = loaded_path_.empty() ? default_path() : loaded_path_;
-    return save(path);
+    const std::string path = loaded_path_.empty() ? default_path() : loaded_path_;
+    // Another running Spectra may have saved since: write only what changed
+    // here and keep the rest of the file.
+    SettingsStore file;
+    file.data_ = data_;
+    file.load(path);
+    file.data_ = merge_with_file(file.data_, saved_, data_);
+    if (!file.save(path, &save_error_))
+    {
+        if (save_error_.empty())
+            save_error_ = "cannot write " + path;
+        return false;
+    }
+    saved_ = data_;
+    save_error_.clear();
+    return true;
 }
 
-bool SettingsStore::save(const std::string& path) const
+bool SettingsStore::save(const std::string& path, std::string* error) const
 {
     std::filesystem::path p(path);
     if (p.has_parent_path())
@@ -486,16 +554,40 @@ bool SettingsStore::save(const std::string& path) const
         std::error_code ec;
         std::filesystem::create_directories(p.parent_path(), ec);
     }
-    std::ofstream f(path);
-    if (!f.is_open())
-        return false;
-    f << serialize(data_);
-    return f.good();
+    return WorkspaceDocument::write_file(path, serialize(data_), error);
 }
 
 void SettingsStore::apply_to(ui::ThemeManager& tm) const
 {
     apply_startup_appearance(tm, &data_);
+}
+
+const char* motion_key(Motion m)
+{
+    switch (m)
+    {
+        case Motion::Full:
+            return "full";
+        case Motion::Reduced:
+            return "reduced";
+        case Motion::System:
+            break;
+    }
+    return "system";
+}
+
+Motion motion_from_key(const std::string& key)
+{
+    return key == "full" ? Motion::Full : (key == "reduced" ? Motion::Reduced : Motion::System);
+}
+
+bool SettingsStore::reduces_motion() const
+{
+    if (data_.motion != Motion::System)
+        return data_.motion == Motion::Reduced;
+    if (!system_reduces_motion_)
+        system_reduces_motion_ = platform::system_prefers_reduced_motion();
+    return *system_reduces_motion_;
 }
 
 bool SettingsStore::migrate_legacy_glass(const ui::ThemeManager& tm)
@@ -705,17 +797,6 @@ void SettingsStore::clear_recent_files()
 {
     data_.recent_files.clear();
     notify_change();
-}
-
-bool remember_toggle_themes(const ui::ThemeManager& tm, SettingsStore& store)
-{
-    SettingsData& d = store.data_mut();
-    if (d.last_dark_theme == tm.last_dark_theme() && d.last_light_theme == tm.last_light_theme())
-        return false;
-    d.last_dark_theme  = tm.last_dark_theme();
-    d.last_light_theme = tm.last_light_theme();
-    store.notify_change();
-    return true;
 }
 
 void SettingsStore::notify_change()

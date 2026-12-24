@@ -49,6 +49,15 @@ Differs how_differs(std::span<const uint8_t> a, std::span<const uint8_t> b)
 
 }   // namespace
 
+DataRevisions data_revisions(const Figure& fig, std::span<const Series* const> skip)
+{
+    DataRevisions out;
+    for (const Series* s : ipc::figure_series(fig))
+        if (s && s->node_id() != 0 && std::ranges::find(skip, s) == skip.end())
+            out[s->node_id()] = s->data_revision();
+    return out;
+}
+
 bool edit(UndoManager*                 mgr,
           Figure&                      fig,
           std::string                  label,
@@ -348,6 +357,7 @@ bool edit_structure(UndoManager*                                 mgr,
     std::vector<Figure*>                    figs;
     std::vector<ipc::FigureDocument>        befores;
     std::vector<std::vector<const Series*>> listed;
+    std::vector<DataRevisions>              revisions;
     // Every series of them with its node ID and axes before the change.
     using Where = std::pair<uint64_t, const AxesBase*>;
     std::unordered_map<const Series*, Where> was;
@@ -360,6 +370,7 @@ bool edit_structure(UndoManager*                                 mgr,
         figs.push_back(f);
         befores.push_back(std::move(d));
         listed.push_back(ipc::figure_series(*f));
+        revisions.push_back(data_revisions(*f));
         f->for_each_axes(
             [&](AxesBase* a)
             {
@@ -408,7 +419,13 @@ bool edit_structure(UndoManager*                                 mgr,
                         && it->second.first != 0 && it->second.second != a)
                         keep_in(self, *s);
             });
-    return record_structure(mgr, figs, std::move(befores), std::move(label), told, owner);
+    return record_structure(mgr,
+                            figs,
+                            std::move(befores),
+                            std::move(label),
+                            told,
+                            owner,
+                            std::move(revisions));
 }
 
 bool record_structure(UndoManager*                     mgr,
@@ -416,16 +433,20 @@ bool record_structure(UndoManager*                     mgr,
                       std::vector<ipc::FigureDocument> documents,
                       std::string                      label,
                       const StructureChange&           told,
-                      const void*                      owner)
+                      const void*                      owner,
+                      std::vector<DataRevisions>       revisions)
 {
     if (!mgr || figures.empty() || documents.size() != figures.size())
         return false;
+    revisions.resize(figures.size());
     // The figures an enclosing edit_structure() has are in its step.
     std::vector<Figure*>             figs;
     std::vector<ipc::FigureDocument> befores;
+    std::vector<DataRevisions>       there;
     for (size_t i = 0; i < figures.size(); ++i)
         if (figures[i] && !covered(mgr, figures[i]))
         {
+            there.push_back(std::move(revisions[i]));
             figs.push_back(figures[i]);
             befores.push_back(std::move(documents[i]));
         }
@@ -451,7 +472,8 @@ bool record_structure(UndoManager*                     mgr,
     {
         if (!figs[i])
             continue;
-        DocEdit    e{*figs[i], std::move(befores[i]), {}, {}, &told};
+        DocEdit e{*figs[i], std::move(befores[i]), {}, {}, &told};
+        e.revisions = std::move(there[i]);
         UndoAction part;
         part.description = label;
         part.owner       = owner;
@@ -478,15 +500,17 @@ bool record_structure(UndoManager*                     mgr,
             {
                 std::vector<ipc::SeriesOp> ops;
                 std::atomic<size_t>        bytes = 0;
+                StepRevisions              revisions;
             };
             auto held       = std::make_shared<Held>();
             held->ops       = std::move(inverse);
             held->bytes     = ipc::ops_bytes(held->ops);
+            held->revisions = {data_revisions(*figs[i], told.leaving), std::move(e.revisions)};
             Figure*    ptr  = figs[i];
             const auto flip = [ptr, held]
             {
                 std::string why;
-                if (!flip_ops(*ptr, held->ops, &why))
+                if (!flip_ops(*ptr, held->ops, &why, nullptr, &held->revisions))
                     SPECTRA_LOG_WARN("undo", "undo step does not flip: {}", why);
                 held->bytes = ipc::ops_bytes(held->ops);
             };
@@ -564,6 +588,46 @@ std::set<uint64_t> resampled_series(std::span<const ipc::SeriesOp> ops)
 
 }   // namespace
 
+namespace
+{
+
+// After a flip of @p ops: the data revisions of @p fig's series, which had
+// @p was before it (see flip_ops()).
+void restore_revisions(Figure&                        fig,
+                       const DataRevisions&           was,
+                       std::span<const ipc::SeriesOp> ops,
+                       const StepRevisions*           step)
+{
+    std::set<uint64_t> resampled;
+    for (const auto& op : ops)
+        if (op.kind == ipc::SeriesOp::Kind::Remove || op.kind == ipc::SeriesOp::Kind::Create
+            || op.kind == ipc::SeriesOp::Kind::Samples || op.kind == ipc::SeriesOp::Kind::Points)
+            resampled.insert(op.series);
+    const auto find = [](const DataRevisions& r, uint64_t id) -> std::optional<uint64_t>
+    {
+        const auto it = r.find(id);
+        return it == r.end() ? std::nullopt : std::optional(it->second);
+    };
+    fig.for_each_axes(
+        [&](AxesBase* a)
+        {
+            for (const auto& s : a->series())
+            {
+                if (!s)
+                    continue;
+                const uint64_t id    = s->node_id();
+                const auto     had   = find(was, id);
+                const auto     there = step ? find(step->there, id) : std::nullopt;
+                if (there && had == find(step->here, id))
+                    s->restore_data_revision(*there);
+                else if (had && !resampled.contains(id))
+                    s->restore_data_revision(*had);
+            }
+        });
+}
+
+}   // namespace
+
 bool points_alone(std::span<const ipc::SeriesOp> ops)
 {
     return resampled_series(ops).empty();
@@ -586,7 +650,8 @@ bool keep_op_points(const Figure& fig, const ipc::SeriesOp& op, ipc::FigureDocum
 bool flip_ops(Figure&                             fig,
               std::vector<ipc::SeriesOp>&         ops,
               std::string*                        why,
-              std::vector<std::unique_ptr<Axes>>* dropped)
+              std::vector<std::unique_ptr<Axes>>* dropped,
+              StepRevisions*                      revisions)
 {
     // The ops that still apply, one by one, to the figure as it is now; with
     // the samples of the series whose inverse needs them: one a Remove takes
@@ -641,9 +706,13 @@ bool flip_ops(Figure&                             fig,
         ops.clear();
         return false;
     }
+    DataRevisions was = data_revisions(fig);
     // They applied to the figure's own document: a refusal should not happen.
     if (!kept.empty() && !ipc::apply_ops(fig, kept, ipc::OpsMode::Strict, why, dropped))
         return false;
+    restore_revisions(fig, was, kept, kept.size() == ops.size() ? revisions : nullptr);
+    if (revisions)
+        *revisions = {data_revisions(fig), std::move(was)};
     ops = std::move(inverse);
     return true;
 }

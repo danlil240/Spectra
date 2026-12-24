@@ -209,19 +209,9 @@ bool VulkanBackend::readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint
     }
 
     // Record copy command
-    VkCommandBufferAllocateInfo alloc_info{};
-    alloc_info.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    alloc_info.commandPool        = command_pool_;
-    alloc_info.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    alloc_info.commandBufferCount = 1;
-
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
-    vkAllocateCommandBuffers(ctx_.device, &alloc_info, &cmd);
-
-    VkCommandBufferBeginInfo begin{};
-    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &begin);
+    VkCommandBuffer cmd = begin_capture_commands();
+    if (cmd == VK_NULL_HANDLE)
+        return false;
 
     // Transition source image to TRANSFER_SRC_OPTIMAL if needed
     if (src_layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
@@ -316,16 +306,8 @@ bool VulkanBackend::readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint
                              &barrier);
     }
 
-    vkEndCommandBuffer(cmd);
-
-    VkSubmitInfo submit{};
-    submit.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submit.commandBufferCount = 1;
-    submit.pCommandBuffers    = &cmd;
-    vkQueueSubmit(ctx_.graphics_queue, 1, &submit, VK_NULL_HANDLE);
-    vkQueueWaitIdle(ctx_.graphics_queue);
-
-    vkFreeCommandBuffers(ctx_.device, command_pool_, 1, &cmd);
+    if (!finish_capture_commands(cmd))
+        return false;
 
     // BGRA swapchain formats are swizzled to RGBA for PNG export; RGBA
     // formats (and the RGBA offscreen target) are copied as-is.
@@ -378,6 +360,59 @@ bool VulkanBackend::readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint
     }
 
     return true;
+}
+
+VkCommandBuffer VulkanBackend::begin_capture_commands()
+{
+    VkCommandBufferAllocateInfo alloc_info{};
+    alloc_info.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    alloc_info.commandPool        = command_pool_;
+    alloc_info.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    alloc_info.commandBufferCount = 1;
+
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    VkResult        r   = vkAllocateCommandBuffers(ctx_.device, &alloc_info, &cmd);
+    if (r == VK_SUCCESS)
+    {
+        VkCommandBufferBeginInfo begin{};
+        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        r           = vkBeginCommandBuffer(cmd, &begin);
+        if (r == VK_SUCCESS)
+            return cmd;
+        vkFreeCommandBuffers(ctx_.device, command_pool_, 1, &cmd);
+    }
+    SPECTRA_LOG_ERROR("vulkan",
+                      "The image cannot be read back: no command buffer (VkResult {})",
+                      static_cast<int>(r));
+    return VK_NULL_HANDLE;
+}
+
+bool VulkanBackend::finish_capture_commands(VkCommandBuffer cmd)
+{
+    bool     submitted = false;
+    VkResult r         = vkEndCommandBuffer(cmd);
+    if (r == VK_SUCCESS)
+    {
+        VkSubmitInfo submit{};
+        submit.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers    = &cmd;
+        r                         = vkQueueSubmit(ctx_.graphics_queue, 1, &submit, VK_NULL_HANDLE);
+        submitted                 = r == VK_SUCCESS;
+        if (submitted)
+            r = vkQueueWaitIdle(ctx_.graphics_queue);
+    }
+    if (r == VK_ERROR_DEVICE_LOST)
+        device_lost_ = true;
+    if (r != VK_SUCCESS)
+        SPECTRA_LOG_ERROR("vulkan",
+                          "The image cannot be read back: the GPU copy failed (VkResult {})",
+                          static_cast<int>(r));
+    // Still running when only the wait failed: left to its pool then.
+    if (!submitted || r == VK_SUCCESS || device_lost_)
+        vkFreeCommandBuffers(ctx_.device, command_pool_, 1, &cmd);
+    return r == VK_SUCCESS;
 }
 
 void VulkanBackend::request_framebuffer_capture(uint8_t* out_rgba, uint32_t width, uint32_t height)
@@ -522,19 +557,12 @@ bool VulkanBackend::do_capture_before_present()
         return false;
     }
 
-    VkCommandBufferAllocateInfo alloc_info{};
-    alloc_info.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    alloc_info.commandPool        = command_pool_;
-    alloc_info.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    alloc_info.commandBufferCount = 1;
-
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
-    vkAllocateCommandBuffers(ctx_.device, &alloc_info, &cmd);
-
-    VkCommandBufferBeginInfo begin{};
-    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &begin);
+    VkCommandBuffer cmd = begin_capture_commands();
+    if (cmd == VK_NULL_HANDLE)
+    {
+        cancel_pending_capture();
+        return false;
+    }
 
     if (src_layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
     {
@@ -606,14 +634,11 @@ bool VulkanBackend::do_capture_before_present()
                              &barrier);
     }
 
-    vkEndCommandBuffer(cmd);
-
-    VkSubmitInfo capture_submit{};
-    capture_submit.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    capture_submit.commandBufferCount = 1;
-    capture_submit.pCommandBuffers    = &cmd;
-    vkQueueSubmit(ctx_.graphics_queue, 1, &capture_submit, VK_NULL_HANDLE);
-    vkQueueWaitIdle(ctx_.graphics_queue);
+    if (!finish_capture_commands(cmd))
+    {
+        cancel_pending_capture();
+        return false;
+    }
 
     // Swizzle BGRA → RGBA if needed
     VkFormat   fmt = headless_ ? VK_FORMAT_R8G8B8A8_UNORM : active_window_->swapchain.image_format;
@@ -643,7 +668,6 @@ bool VulkanBackend::do_capture_before_present()
                                swap_rb);
     }
 
-    vkFreeCommandBuffers(ctx_.device, command_pool_, 1, &cmd);
     staging.destroy();
 
     pending_capture_.done   = true;

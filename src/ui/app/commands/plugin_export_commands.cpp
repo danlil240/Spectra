@@ -15,7 +15,7 @@
 #include "core/stored_samples.hpp"
 #include "ui/automation/automation_json.hpp"
 #include "ui/commands/command_registry.hpp"
-#include "ui/export_dialog.hpp"
+#include "ui/dialogs/file_dialog.hpp"
 #include "ui/theme/icons.hpp"
 
 namespace spectra
@@ -208,32 +208,39 @@ void PluginExportCommands::add_command(const ExportFormatInfo& format)
         if (!fig)
             return;
 
-        std::optional<std::string> path;
+        const auto write = [formats, format](const Figure& figure, const std::string& path)
+        {
+            const std::string json = figure_to_export_json(figure);
+            if (!formats->export_figure(format.name, json, nullptr, 0, 0, path))
+                SPECTRA_LOG_WARN("export", "Plugin export '{}' to '{}' failed", format.name, path);
+        };
         if (ask_path)
         {
-            path = ask_path(format);
-        }
-        else
-        {
-            const std::string pattern      = "*." + format.extension;
-            const std::string default_name = "spectra_export." + format.extension;
-            const char*       patterns[]   = {pattern.c_str()};
-            std::string       fallback_dir;
-            path = ask_export_path(("Export " + format.name).c_str(),
-                                   default_name.c_str(),
-                                   1,
-                                   patterns,
-                                   format.name.c_str(),
-                                   last_export_dir ? *last_export_dir : fallback_dir);
-        }
-        if (!path || path->empty())
+            if (const auto path = ask_path(format); path && !path->empty())
+                write(*fig, *path);
             return;
-
-        const std::string json = figure_to_export_json(*fig);
-        if (!formats->export_figure(format.name, json, nullptr, 0, 0, *path))
-        {
-            SPECTRA_LOG_WARN("export", "Plugin export '{}' to '{}' failed", format.name, *path);
         }
+        ask_save_path_async("Export " + format.name,
+                            "spectra_export." + format.extension,
+                            {"*." + format.extension},
+                            format.name,
+                            last_export_dir ? *last_export_dir : std::string(),
+                            [write, active_figure, last_export_dir, fig](const std::string& path)
+                            {
+                                // Another figure may be active, or this one gone, by now.
+                                if (*active_figure != fig)
+                                {
+                                    SPECTRA_LOG_WARN("export",
+                                                     "'{}' not written: the figure is no longer "
+                                                     "the active one",
+                                                     path);
+                                    return;
+                                }
+                                if (last_export_dir)
+                                    *last_export_dir =
+                                        std::filesystem::path(path).parent_path().string();
+                                write(*fig, path);
+                            });
     };
     options_.commands->register_command(std::move(cmd));
 

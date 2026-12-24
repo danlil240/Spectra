@@ -271,12 +271,23 @@ inline void draw_glass_card(ImDrawList*        dl,
                       p1,
                       color_u32(frost.with_alpha(std::clamp(fill_alpha, 0.05f, 1.0f))),
                       rounding);
-    dl->AddRectFilledMultiColor(p0,
-                                ImVec2(p1.x, p0.y + h * 0.5f),
-                                IM_COL32(220, 240, 255, 26),
-                                IM_COL32(220, 240, 255, 26),
-                                IM_COL32(255, 255, 255, 0),
-                                IM_COL32(255, 255, 255, 0));
+    // Sheen fading out towards the middle, with the round corners of the card
+    // (AddRectFilledMultiColor cannot round them).
+    const int   first = dl->VtxBuffer.Size;
+    const float mid   = p0.y + h * 0.5f;
+    dl->AddRectFilled(p0,
+                      ImVec2(p1.x, mid),
+                      IM_COL32(220, 240, 255, 26),
+                      rounding,
+                      ImDrawFlags_RoundCornersTop);
+    for (int i = first; i < dl->VtxBuffer.Size; ++i)
+    {
+        ImDrawVert& v    = dl->VtxBuffer[i];
+        const float left = std::clamp((mid - v.pos.y) / std::max(1.0f, h * 0.5f), 0.0f, 1.0f);
+        const auto  a    = static_cast<float>((v.col & IM_COL32_A_MASK) >> IM_COL32_A_SHIFT);
+        v.col =
+            (v.col & ~IM_COL32_A_MASK) | (static_cast<ImU32>(a * left + 0.5f) << IM_COL32_A_SHIFT);
+    }
     dl->AddLine(ImVec2(p0.x + rounding * 0.6f, p0.y + 1.0f),
                 ImVec2(p1.x - rounding * 0.6f, p0.y + 1.0f),
                 IM_COL32(230, 246, 255, 60),

@@ -1915,8 +1915,9 @@ void emit_legend(SceneContext& c, const AxesBase& axes, const LegendConfig& cfg)
         layout_static_legend(axes, cfg, labels, std::span(&font, 1), LegendPosition::None);
     if (!legend)
         return;
-    const Rect& r    = legend->box;
-    const auto& grid = legend->grid;
+    const Rect& r          = legend->box;
+    const auto& grid       = legend->grid;
+    const bool  cut_middle = legend_layout::labels_start_alike(labels);
 
     // Same rule as LegendInteraction (LegendConfig::uses_bg_color / uses_border_color).
     const Color bg     = cfg.uses_bg_color() ? cfg.bg_color : st.legend_bg;
@@ -1986,8 +1987,24 @@ void emit_legend(SceneContext& c, const AxesBase& axes, const LegendConfig& cfg)
                 break;
             }
         }
-        bool              truncated = false;
-        const std::string label     = fit_label(e.label, legend->label_width, font_px, truncated);
+        bool        truncated = false;
+        std::string label;
+        if (cut_middle && !mathtext::is_math_text(e.label))
+        {
+            const FittedLabel fitted = fit_label_middle(
+                e.label,
+                legend->label_width,
+                LabelFont::Label,
+                [font_px](const std::string& t, LabelFont)
+                { return measure_text_width(t, font_px); },
+                "\xE2\x80\xA6");
+            label     = fitted.text;
+            truncated = fitted.truncated;
+        }
+        else
+        {
+            label = fit_label(e.label, legend->label_width, font_px, truncated);
+        }
         if (truncated)   // full text as a hover tooltip in SVG viewers
         {
             VectorGroup g;
@@ -2605,7 +2622,7 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
               Color{g.r * 0.8f, g.g * 0.8f, g.b * 0.8f, g.a});
 
     // The axis arrows: a flat shaft and head for the renderer's solid ones.
-    for (const AxisArrow& a : axis_arrows(view))
+    for (const AxisArrow& a : axis_arrows(axes, view, cell))
     {
         const auto from = view.project(a.line.from);
         const auto tip  = view.project(a.line.to);

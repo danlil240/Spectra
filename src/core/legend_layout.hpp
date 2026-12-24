@@ -17,6 +17,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <spectra/axes.hpp>
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
@@ -1108,6 +1109,20 @@ inline std::string entry_label(const AxesBase& axes, const Series& s)
     return on_right_axis(axes, &s) ? s.label() + RIGHT_AXIS_SUFFIX : s.label();
 }
 
+// Two of the names start with the same LABEL_SHARED_START bytes
+// ("/fmu/out/vehicle_status.x" and ".y"): a name too long for the legend is
+// then cut in its middle, because the ends tell the series apart.
+inline constexpr size_t LABEL_SHARED_START = 8;
+inline bool             labels_start_alike(std::span<const std::string> labels)
+{
+    std::vector<std::string_view> starts;
+    for (const std::string& label : labels)
+        if (label.size() > LABEL_SHARED_START)
+            starts.push_back(std::string_view(label).substr(0, LABEL_SHARED_START));
+    std::sort(starts.begin(), starts.end());
+    return std::adjacent_find(starts.begin(), starts.end()) != starts.end();
+}
+
 // Series coloured by a colormap show its middle in the legend, not their own
 // colour, which is never drawn.  Nothing for the other series.
 inline std::optional<Color> swatch_colormap_color(const Series& s)
@@ -1376,6 +1391,23 @@ inline float reserved_width(const AxesBase&     axes,
     const float label_w  = max_label_width(legend_entries(axes), layout_font_px(cfg), &axes);
     return std::min(outside_reserved_width(axes, outside, cell.w),
                     detail::auto_strip_cap(cfg, label_w, cell.w));
+}
+
+// In a plot too narrow for a strip beside it, an automatic legend that covers
+// more than this share of the plot, or has no room for its names, is shown in
+// the window only while the pointer is over the plot.  Images keep it.
+inline constexpr float SMALL_PLOT_W           = AUTO_OUTSIDE_MIN_PLOT_W + AUTO_OUTSIDE_KEEP_LABEL_W;
+inline constexpr float SMALL_PLOT_MAX_COVER   = 0.25f;
+inline constexpr float SMALL_PLOT_MIN_LABEL_W = 32.0f;
+inline bool            on_hover_only(const Rect& plot,
+                                     float       box_w,
+                                     float       box_h,
+                                     float       label_w,
+                                     float       widest_label_w)
+{
+    return plot.w < SMALL_PLOT_W
+           && (box_w * box_h > SMALL_PLOT_MAX_COVER * plot.w * plot.h
+               || label_w < std::min(SMALL_PLOT_MIN_LABEL_W, widest_label_w));
 }
 
 // Position the legend drawers (window, GPU/PNG, SVG) use: OutsideRight for a

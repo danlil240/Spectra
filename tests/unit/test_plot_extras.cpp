@@ -341,6 +341,40 @@ TEST(M4Extrema, ReportsANonFiniteValueAnywhere)
     EXPECT_EQ(e.hi, 0u);
 }
 
+// Remembered blocks give the same answer, while samples come at the end and go
+// at the front, and after all of them were replaced.
+TEST(M4Extrema, BlocksAgreeWithAScan)
+{
+    std::mt19937   rng(5);
+    data::M4Blocks blocks;
+    for (uint64_t edition = 1; edition <= 20; ++edition)
+    {
+        data::Column y(1024);
+        for (int step = 0; step < 30; ++step)
+        {
+            std::vector<double> more(rng() % 3000);
+            for (double& v : more)
+                v = rng() % 5000 == 0 ? static_cast<double>(NaN) : static_cast<double>(rng() % 900);
+            y.append(std::span<const double>(more));
+            y.erase_front(rng() % 1500);
+            blocks.follow(edition, y.first_index());
+            const data::SampleView view(y);
+            for (int k = 0; k < 10 && y.size() > 0; ++k)
+            {
+                const size_t          begin = rng() % y.size();
+                const size_t          end   = begin + 1 + rng() % (y.size() - begin);
+                const data::M4Extrema want  = data::m4_extrema(view, begin, end);
+                const data::M4Extrema got   = blocks.extrema(view, begin, end);
+                ASSERT_EQ(got.finite, want.finite);
+                if (!want.finite)
+                    continue;
+                ASSERT_EQ(got.lo, want.lo) << begin << " to " << end;
+                ASSERT_EQ(got.hi, want.hi) << begin << " to " << end;
+            }
+        }
+    }
+}
+
 // The renderer's pass (one run per column, SIMD extrema) must keep exactly
 // the points the general per-point pass keeps, for every sorted x: linear,
 // reversed, log-like and degenerate views, repeated x, infinite x at either

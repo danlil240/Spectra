@@ -97,6 +97,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
              Figure* fig = active_figure;
              undo_mgr.begin_group("Reset view");
              input_handler.record_view_change(fig, "Reset view", before2d, std::move(after2d));
+             const ViewState before3d = input_handler.capture_figure_view_3d(*fig);
              // The 3D framing is document state: an edit by node ID.
              edit(&undo_mgr,
                   *fig,
@@ -108,38 +109,26 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                               ax3d->auto_fit();
                   });
              undo_mgr.end_group();
+             input_handler.ease_3d_views_from(before3d);
          }});
 
     // ─── Auto-Fit ────────────────────────────────────────────────────────
-    cmds.push_back(
-        {"view.autofit",
-         "Fit Active Axes",
-         "A",
-         "View",
-         0,
-         [&]()
-         {
-             if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
-             {
-                 ViewState before = input_handler.capture_view_3d(ax3d);
-                 ax3d->auto_fit();
-                 axis_link_mgr.propagate_from_3d(ax3d);
-                 input_handler.record_view_change_3d(ax3d, "Auto-fit 3D axes", std::move(before));
-             }
-             else if (auto* ax = input_handler.keyboard_axes())
-             {
-                 // The subplot, with its right Y axis (twinx) when it has one.
-                 if (ax->is_twin())
-                     ax = ax->twin_host();
-                 auto before = input_handler.capture_view_with_twin(ax);
-                 ax->auto_fit();
-                 axis_link_mgr.propagate_limits(ax, ax->x_limits(), ax->y_limits());
-                 input_handler.record_view_change(nullptr,
-                                                  "Auto-fit axes",
-                                                  std::move(before),
-                                                  input_handler.capture_view_with_twin(ax));
-             }
-         }});
+    cmds.push_back({"view.autofit",
+                    "Fit Active Axes",
+                    "A",
+                    "View",
+                    0,
+                    [&]()
+                    {
+                        if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
+                        {
+                            input_handler.fit_axes3d(ax3d, "Auto-fit 3D axes");
+                        }
+                        else if (auto* ax = input_handler.keyboard_axes())
+                        {
+                            input_handler.fit_axes_with_links(ax, "Auto-fit axes");
+                        }
+                    }});
 
     // The 2D axes a menu or palette command acts on: the hovered / right-
     // clicked one, else the last one clicked, else the figure's first.
@@ -579,48 +568,51 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     }
 
     // ─── Home ────────────────────────────────────────────────────────────
-    cmds.push_back({"view.home",
-                    "Original View",
-                    "Home",
-                    "View",
-                    static_cast<uint16_t>(ui::Icon::Home),
-                    [&]()
-                    {
-                        if (!active_figure)
-                            return;
-                        const ViewState before2d =
-                            InputHandler::capture_figure_view(*active_figure);
-                        auto& active_vm = fig_mgr.active_state();
-                        for (auto& ax : active_figure->axes_mut())
-                        {
-                            if (ax)
-                                fit_view(*ax, active_vm.home_limits_for(ax.get()));
-                        }
-                        Figure* fig = active_figure;
-                        undo_mgr.begin_group("Restore original view");
-                        input_handler.record_view_change(fig,
-                                                         "Restore original view",
-                                                         before2d,
-                                                         InputHandler::capture_figure_view(*fig));
-                        // The 3D framing and camera are document state: an edit by node ID.
-                        edit(&undo_mgr,
-                             *fig,
-                             "Restore original 3D view",
-                             [fig, &active_vm]()
-                             {
-                                 for (auto& ax_base : fig->all_axes_mut())
-                                 {
-                                     if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
-                                     {
-                                         // Fit the framing, then turn the camera back to
-                                         // the view the axes started with.
-                                         ax3d->auto_fit();
-                                         active_vm.restore_home_camera(*ax3d);
-                                     }
-                                 }
-                             });
-                        undo_mgr.end_group();
-                    }});
+    cmds.push_back(
+        {"view.home",
+         "Original View",
+         "Home",
+         "View",
+         static_cast<uint16_t>(ui::Icon::Home),
+         [&]()
+         {
+             if (!active_figure)
+                 return;
+             const ViewState before2d  = InputHandler::capture_figure_view(*active_figure);
+             auto&           active_vm = fig_mgr.active_state();
+             ViewState       after2d   = before2d;
+             for (auto& ax : active_figure->axes_mut())
+             {
+                 if (ax)
+                     input_handler.fit_axes(ax.get(), after2d, active_vm.home_limits_for(ax.get()));
+             }
+             Figure* fig = active_figure;
+             undo_mgr.begin_group("Restore original view");
+             input_handler.record_view_change(fig,
+                                              "Restore original view",
+                                              before2d,
+                                              std::move(after2d));
+             const ViewState before3d = input_handler.capture_figure_view_3d(*fig);
+             // The 3D framing and camera are document state: an edit by node ID.
+             edit(&undo_mgr,
+                  *fig,
+                  "Restore original 3D view",
+                  [fig, &active_vm]()
+                  {
+                      for (auto& ax_base : fig->all_axes_mut())
+                      {
+                          if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
+                          {
+                              // Fit the framing, then turn the camera back to
+                              // the view the axes started with.
+                              ax3d->auto_fit();
+                              active_vm.restore_home_camera(*ax3d);
+                          }
+                      }
+                  });
+             undo_mgr.end_group();
+             input_handler.ease_3d_views_from(before3d);
+         }});
 
     // ─── Zoom helper ─────────────────────────────────────────────────────
     // Zoom by `factor` (new span / old span) about the centre of the visible

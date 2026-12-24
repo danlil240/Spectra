@@ -49,24 +49,6 @@ TEST(WindowDefaults, FigureTitlesAreNumbered)
     EXPECT_EQ(FigureManager::default_title(3), "Figure 3");
 }
 
-TEST(ZoomLevel, AutoscaledViewIsHundredPercent)
-{
-    // Data spans 10 units; the padded autoscale view spans 11 (5% each side).
-    // This used to read "Zoom: 91%".
-    EXPECT_DOUBLE_EQ(zoom_level_for_ranges(10.0, 11.0), 1.0);
-    // A tight fit (explicit limits equal to the data extent) is also 100%.
-    EXPECT_DOUBLE_EQ(zoom_level_for_ranges(10.0, 10.0), 1.0);
-    EXPECT_DOUBLE_EQ(zoom_level_for_ranges(10.0, 10.5), 1.0);
-}
-
-TEST(ZoomLevel, ZoomInAndOutOutsideTheFitBand)
-{
-    EXPECT_DOUBLE_EQ(zoom_level_for_ranges(10.0, 5.0), 2.0);    // zoomed in 2x
-    EXPECT_DOUBLE_EQ(zoom_level_for_ranges(10.0, 22.0), 0.5);   // zoomed out 2x
-    // Tight autoscale has no padding band.
-    EXPECT_DOUBLE_EQ(zoom_level_for_ranges(10.0, 20.0, 0.0), 0.5);
-}
-
 // QA S3-17: the chip names the axis that is zoomed; a Y-only zoom (Ctrl+wheel)
 // shows a chip instead of none.
 TEST(ZoomLevel, ChipShowsXAndYZoom)
@@ -79,11 +61,19 @@ TEST(ZoomLevel, ChipShowsXAndYZoom)
     EXPECT_EQ(zoom_chip_label(25.0, 0.5), "Zoom X 25\u00d7  Y 0.5\u00d7");
 }
 
-TEST(ZoomLevel, DegenerateRangesReportHundredPercent)
+TEST(ZoomLevel, MeasuredOnScreenFromTheFirstView)
 {
-    EXPECT_DOUBLE_EQ(zoom_level_for_ranges(0.0, 10.0), 1.0);
-    EXPECT_DOUBLE_EQ(zoom_level_for_ranges(10.0, 0.0), 1.0);
-    EXPECT_DOUBLE_EQ(zoom_level_for_ranges(-1.0, 10.0), 1.0);
+    constexpr auto LIN = ScaleType::Linear;
+    EXPECT_DOUBLE_EQ(view_zoom_level(LIN, {0.0, 5.0}, {0.0, 10.0}), 2.0);
+    EXPECT_DOUBLE_EQ(view_zoom_level(LIN, {-5.0, 15.0}, {0.0, 10.0}), 0.5);
+    // Two of four decades.
+    EXPECT_DOUBLE_EQ(view_zoom_level(ScaleType::Log10, {1.0, 100.0}, {1.0, 1e4}), 2.0);
+    // A minute of an hour at epoch times.
+    EXPECT_DOUBLE_EQ(view_zoom_level(LIN, {1.7e9, 1.7e9 + 60.0}, {1.7e9, 1.7e9 + 3600.0}), 60.0);
+    // Nothing to compare with: no zoom.
+    EXPECT_DOUBLE_EQ(view_zoom_level(LIN, {0.0, 0.0}, {0.0, 10.0}), 1.0);
+    EXPECT_DOUBLE_EQ(view_zoom_level(LIN, {0.0, 1.0}, {0.0, 0.0}), 1.0);
+    EXPECT_DOUBLE_EQ(view_zoom_level(LIN, {0.0, 1.0}, {-1e12, 1e12}), 1.0);
 }
 
 }   // namespace spectra

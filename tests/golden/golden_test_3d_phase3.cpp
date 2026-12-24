@@ -613,7 +613,7 @@ TEST(Golden3DPhase3, LitSurfaceColormap)
 int main(int argc, char** argv)
 {
     ::testing::InitGoogleTest(&argc, argv);
-    g_app      = new spectra::App({.headless = true, .socket_path = ""});
+    g_app      = new spectra::App({.headless = true, .socket_path = "", .msaa = 1});
     int result = RUN_ALL_TESTS();
     ::_exit(result);
 }

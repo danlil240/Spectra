@@ -3,6 +3,7 @@
     #include "data_marker.hpp"
 
     #include <algorithm>
+    #include <cfloat>
     #include <cmath>
     #include <format>
     #include <imgui.h>
@@ -10,8 +11,10 @@
 
     #include "axes3d_pick.hpp"
     #include "axis_readout.hpp"
+    #include "core/label_layout.hpp"
     #include "measure_math.hpp"
     #include "readout_format.hpp"
+    #include "core/bidi.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
     #include "ui/overlay/overlay_scale.hpp"
@@ -336,6 +339,7 @@ struct TipBox
 {
     size_t      index = 0;              // into the marker list
     float       sx = 0.0f, sy = 0.0f;   // the point
+    std::string name;                   // cut to fit when long; empty: no name line
     std::string coord;
     std::string deriv;   // empty: no slope line
     float       name_h = 0.0f, coord_h = 0.0f;
@@ -360,6 +364,9 @@ bool in_viewport(float x, float y, const Rect& vp)
     return x >= vp.x && x <= vp.x + vp.w && y >= vp.y && y <= vp.y + vp.h;
 }
 
+// Widest tip text, unscaled: longer names are cut in the middle.
+constexpr float MAX_TIP_TEXT_W = 300.0f;
+
 // Measure the texts and position the box above the point; below it when it
 // would leave the plot at the top or cover a box in @p placed.
 void place_tip(TipBox&                    t,
@@ -372,18 +379,22 @@ void place_tip(TipBox&                    t,
     const auto size = [&](const std::string& text)
     {
         return text.empty() ? ImVec2(0, 0)
-                            : font->CalcTextSizeA(k.font_size,
-                                                  300.0f * ui::overlay_scale(),
-                                                  0.0f,
-                                                  text.c_str());
+                            : font->CalcTextSizeA(k.font_size, FLT_MAX, 0.0f, text.c_str());
     };
-    const ImVec2 name_sz  = size(name);
+    const float max_w = std::min(MAX_TIP_TEXT_W * ui::overlay_scale(),
+                                 std::max(0.0f, viewport.w - 4.0f - k.pad_x * 2.0f));
+    t.name            = fit_label_middle(name,
+                              max_w,
+                              LabelFont::Label,
+                              [&](const std::string& s, LabelFont) { return size(s).x; })
+                 .text;
+    const ImVec2 name_sz  = size(t.name);
     const ImVec2 coord_sz = size(t.coord);
     const ImVec2 deriv_sz = size(t.deriv);
     t.name_h              = name_sz.y;
     t.coord_h             = coord_sz.y;
 
-    const float text_h = coord_sz.y + (name.empty() ? 0.0f : name_sz.y + k.line_gap)
+    const float text_h = coord_sz.y + (t.name.empty() ? 0.0f : name_sz.y + k.line_gap)
                          + (t.deriv.empty() ? 0.0f : deriv_sz.y + k.line_gap);
     const float box_w = std::max({name_sz.x, coord_sz.x, deriv_sz.x}) + k.pad_x * 2.0f;
     const float box_h = text_h + k.pad_y * 2.0f;
@@ -627,9 +638,10 @@ void DataMarkerManager::draw(const AxisMapping& map,
         ImFont*     font = ImGui::GetFont();
         const float tx   = box_left + k.pad_x;
         float       ty   = box_top + k.pad_y;
-        if (!m.series_label.empty())
+        if (!tip.name.empty())
         {
-            fg->AddText(font, k.font_size, ImVec2(tx, ty), text_col, m.series_label.c_str());
+            const std::string shown = spectra::visual_order(tip.name);
+            fg->AddText(font, k.font_size, ImVec2(tx, ty), text_col, shown.c_str());
             ty += tip.name_h + k.line_gap;
         }
         fg->AddText(font, k.font_size, ImVec2(tx, ty), text_dim, tip.coord.c_str());
@@ -735,9 +747,10 @@ void DataMarkerManager::draw_3d(const Axes3D& axes3d, float opacity, ImDrawList*
         ImFont*     font = ImGui::GetFont();
         const float tx   = box_left + k.pad_x;
         float       ty   = box_top + k.pad_y;
-        if (!m.series_label.empty())
+        if (!tip.name.empty())
         {
-            fg->AddText(font, k.font_size, ImVec2(tx, ty), text_col, m.series_label.c_str());
+            const std::string shown = spectra::visual_order(tip.name);
+            fg->AddText(font, k.font_size, ImVec2(tx, ty), text_col, shown.c_str());
             ty += tip.name_h + k.line_gap;
         }
         fg->AddText(font, k.font_size, ImVec2(tx, ty), text_dim, tip.coord.c_str());

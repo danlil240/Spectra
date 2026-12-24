@@ -66,6 +66,7 @@ class PluginUiRegistry
 
    private:
     struct PanelState;
+    static void draw_guarded(PanelState& state);
     struct PanelRecord;
     struct ItemRecord;
 

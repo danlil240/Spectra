@@ -41,6 +41,8 @@ struct DataField
     std::string detail;             // secondary text (sample count, unit, rate, ...)
     uint64_t    key      = 0;       // provider-defined, stable while the source exists
     bool        disabled = false;   // listed but not plottable (e.g. a text column)
+
+    bool operator==(const DataField&) const = default;
 };
 
 // A container of fields (a file, a publisher, a plugin source, ...).
@@ -59,6 +61,8 @@ struct DataSource
     uint64_t               key   = 0;
     State                  state = State::Static;
     std::vector<DataField> fields;   // fields sharing a group are contiguous
+
+    bool operator==(const DataSource&) const = default;
 };
 
 // Where "Plot" puts a field: the axes to add a series to (file-backed

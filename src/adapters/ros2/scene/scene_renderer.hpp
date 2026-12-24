@@ -61,7 +61,9 @@ class SceneRenderer
     const SceneBufferCache& buffers() const { return buffers_; }
 
    private:
-    void ensure_pipelines(Backend& backend);
+    // False while a buffer every scene needs could not be created.
+    bool ensure_pipelines(Backend& backend);
+    void create_pipelines(Backend& backend);
     void render_background(Backend&                    backend,
                            const Rect&                 viewport,
                            const std::array<float, 4>& background_rgba);

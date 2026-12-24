@@ -1,6 +1,7 @@
 // data_sidebar.cpp — docked Data sidebar (ImGui view over DataSidebarModel).
 
 #include "ui/data_sidebar/data_sidebar.hpp"
+#include "core/bidi.hpp"
 
 #include <algorithm>
 #include <cfloat>
@@ -239,7 +240,7 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
                       btn,
                       ui::to_imu32(hovered ? th.text_primary : th.text_tertiary));
             if (hovered)
-                ImGui::SetTooltip("Close the Data sidebar");
+                ImGui::SetTooltip("Close the Data Sidebar");
             if (clicked)
                 layout_->set_left_panel_visible(false);
             ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_1));
@@ -702,14 +703,14 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             right_w = ImGui::CalcTextSize(right.c_str()).x;
             dl->AddText(ImVec2(p.x + avail - ui::tokens::SPACE_2 - right_w, ty),
                         ui::to_imu32(th.text_tertiary),
-                        right.c_str());
+                        visual_order(right).c_str());
             right_w += ui::tokens::SPACE_3;
         }
         dl->PopClipRect();
 
         const float label_max = p.x + avail - ui::tokens::SPACE_2 - right_w;
         dl->PushClipRect(p, ImVec2(std::max(x, label_max), p.y + row_h), true);
-        dl->AddText(ImVec2(x, ty), label_col, r.label.c_str());
+        dl->AddText(ImVec2(x, ty), label_col, visual_order(r.label).c_str());
         dl->PopClipRect();
 
         ImGui::PopID();

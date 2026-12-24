@@ -99,6 +99,8 @@ struct DecodeOptions
     // Arrays and sequences longer than this are consumed but not reported, so
     // images and point clouds do not explode into millions of fields.
     size_t max_array_elements = 64;
+    // Optional: told the path and length of each array left out for that.
+    std::function<void(std::string_view path, size_t count)> on_skipped_array;
 };
 
 // Decode one CDR message (including its 4-byte encapsulation header).

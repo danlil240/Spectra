@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -312,6 +313,72 @@ size_t count_of(const std::vector<LoggedDraw>& draws, PipelineType type)
 }   // namespace
 
 // A twin shares its x axis: minor ticks on it are for its own y axis only.
+// Panning by fractions of a pixel moves ticks and their labels by whole pixels
+// and together, so that a label looks the same all the time and does not shiver
+// against its tick.
+TEST(FigureDecoration, TicksAndLabelsMoveByWholePixelsWhenPanned)
+{
+    Figure                   fig({.width = 640, .height = 480});
+    auto&                    ax = fig.subplot(1, 1, 1);
+    const std::vector<float> x{0.0f, 10.0f};
+    const std::vector<float> y{0.0f, 10.0f};
+    ax.line(x, y);
+    fig.legend().visible = false;
+
+    // The numbers of a log, `per` of them to a vertex.
+    const auto numbers = [](const std::string& log, int per)
+    {
+        std::string s = log;
+        std::replace(s.begin(), s.end(), ',', ' ');
+        std::istringstream                 in(s);
+        std::vector<std::array<double, 2>> out;
+        std::string                        word;
+        for (int i = 0; in >> word; ++i)
+        {
+            if (i % per == 0)
+                out.push_back({std::stod(word), 0.0});
+            else if (i % per == 1)
+                out.back()[1] = std::stod(word);
+        }
+        return out;
+    };
+    const auto whole = [](double v) { return std::abs(v - std::round(v)) < 0.02; };
+
+    ax.xlim(0.5, 9.5);
+    ax.ylim(0.5, 9.5);
+    GpuFrame                           frame(fig);
+    std::vector<std::array<double, 2>> first;
+    double                             moved = 0.0;
+    for (int step = 0; step <= 12; ++step)
+    {
+        SCOPED_TRACE(step);
+        const double pan = 0.0045 * step;   // about a quarter of a pixel
+        ax.xlim(0.5 + pan, 9.5 + pan);
+        ax.ylim(0.5 + pan, 9.5 + pan);
+        frame.draw(fig);
+        const auto labels = numbers(frame.backend.geometry_of(PipelineType::Text), 5);
+        const auto lines  = numbers(frame.backend.geometry_of(PipelineType::Grid), 2);
+        ASSERT_FALSE(labels.empty());
+        ASSERT_FALSE(lines.empty());
+        for (size_t i = 0; i + 1 < lines.size(); i += 2)
+        {
+            const bool upright = lines[i][0] == lines[i + 1][0];
+            EXPECT_TRUE(whole(lines[i][upright ? 0 : 1] - 0.5)) << "line " << i / 2;
+        }
+        if (first.empty())
+            first = labels;
+        ASSERT_EQ(labels.size(), first.size());
+        for (size_t i = 0; i < labels.size(); ++i)
+            for (const int axis : {0, 1})
+            {
+                const double d = labels[i][axis] - first[i][axis];
+                EXPECT_TRUE(whole(d)) << "corner " << i << " moved " << d;
+                moved = std::max(moved, std::abs(d));
+            }
+    }
+    EXPECT_GE(moved, 2.0);
+}
+
 TEST(FigureDecoration, TwinMinorTicksAddNothingToTheSharedXAxis)
 {
     auto marks_between_the_edges = [](bool twin_minor_ticks)

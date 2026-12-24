@@ -350,6 +350,65 @@ TEST(Column, AChunkTurnsToDoublesWhenAValueNeedsThem)
     EXPECT_FALSE(c.has_doubles());
 }
 
+// A copy costs no samples until one of the two changes, and never sees it.
+TEST(Column, ACopySharesTheChunksUntilOneChanges)
+{
+    const auto filled = []
+    {
+        Column c(4);
+        for (int i = 0; i < 10; ++i)
+            c.push_back(static_cast<float>(i));
+        return c;
+    };
+    const auto values = [](const Column& c)
+    {
+        std::vector<double> out;
+        for (std::size_t i = 0; i < c.size(); ++i)
+            out.push_back(c[i]);
+        return out;
+    };
+    const auto want = values(filled());
+
+    const std::vector<std::pair<const char*, void (*)(Column&)>> changes = {
+        {"push", [](Column& c) { c.push_back(10.0f); }},
+        {"push double", [](Column& c) { c.push_back(0.1); }},
+        {"set", [](Column& c) { c.set(1, 99.0); }},
+        {"set double", [](Column& c) { c.set(5, 0.1); }},
+        {"erase front", [](Column& c) { c.erase_front(3); }},
+        {"erase back", [](Column& c) { c.erase_back(3); }},
+        {"clear", [](Column& c) { c.clear(); }},
+        {"append", [](Column& c) { c.append(std::vector<float>(9, 1.0f)); }},
+        {"chunk size", [](Column& c) { c.set_chunk_size(3); }},
+        {"align",
+         [](Column& c)
+         {
+             c.erase_front(3);
+             c.align_front();
+         }},
+    };
+    for (const auto& [name, change] : changes)
+    {
+        SCOPED_TRACE(name);
+        Column       column = filled();
+        const Column copy   = column;
+        for (std::size_t i = 0; i < column.chunk_count(); ++i)
+            EXPECT_EQ(column.chunk(i).floats.data(), copy.chunk(i).floats.data());
+        change(column);
+        EXPECT_EQ(values(copy), want);
+
+        Column alone = filled();
+        change(alone);
+        EXPECT_EQ(values(column), values(alone));
+    }
+
+    // Only the changed chunk is copied.
+    Column       column = filled();
+    const Column copy   = column;
+    column.set(9, 1.0);
+    EXPECT_EQ(column.chunk(0).floats.data(), copy.chunk(0).floats.data());
+    EXPECT_NE(column.chunk(2).floats.data(), copy.chunk(2).floats.data());
+}
+
 TEST(Column, StreamIndexCountsErasedSamples)
 {
     Column c(4);

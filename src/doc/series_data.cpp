@@ -175,13 +175,21 @@ std::span<const double> as_doubles(const Stored::Values& v, std::vector<double>&
     return own;
 }
 
+// The offsets of a series, which go into every buffer of it.
+struct Offsets
+{
+    double x = 0.0;
+    double y = 0.0;
+    Offsets(const Series& s) : x(s.x_offset()), y(s.y_offset()) {}
+};
+
 // Without samples (NONE) the union is left out, its type too: a type without
 // a value is what strict verifiers (Rust's) refuse.
-std::vector<uint8_t> finish(Builder& b, const Series& s, fb::SeriesSamples type, Off<void> samples)
+std::vector<uint8_t> finish(Builder& b, const Offsets& s, fb::SeriesSamples type, Off<void> samples)
 {
     fb::SeriesDataBuilder data(b);
-    data.add_x_offset(s.x_offset());
-    data.add_y_offset(s.y_offset());
+    data.add_x_offset(s.x);
+    data.add_y_offset(s.y);
     if (type != fb::SeriesSamples::NONE)
     {
         data.add_samples(samples);
@@ -192,9 +200,9 @@ std::vector<uint8_t> finish(Builder& b, const Series& s, fb::SeriesSamples type,
     return {p, p + b.GetSize()};
 }
 
-// One buffer of @p s's samples, written by @p write(builder) -> Off<T>.
+// One buffer of the samples of a series with offsets @p s, written by @p write(builder) -> Off<T>.
 template <class T, class Write>
-std::vector<uint8_t> one(const Series& s, Write&& write)
+std::vector<uint8_t> one(const Offsets& s, Write&& write)
 {
     Builder b;
     b.ForceDefaults(true);
@@ -202,14 +210,16 @@ std::vector<uint8_t> one(const Series& s, Write&& write)
     return finish(b, s, fb::SeriesSamplesTraits<T>::enum_value, off.Union());
 }
 
-// The chunked line in buffers of @p block points, each passed to @p write.
+// A chunked line in buffers of @p block points, each passed to @p write.
 template <class Write>
-bool write_chunked(const ChunkedLineSeries& s, size_t block, Write&& write)
+bool write_chunked(const Offsets&          s,
+                   const data::SampleView& xs,
+                   const data::SampleView& ys,
+                   size_t                  block,
+                   Write&&                 write)
 {
-    const data::SampleView xs  = Stored::x(s);
-    const data::SampleView ys  = Stored::y(s);
-    const size_t           n   = s.point_count();
-    size_t                 off = 0;
+    const size_t n   = std::min(xs.size(), ys.size());
+    size_t       off = 0;
     do
     {
         const size_t k   = std::min(block, n - off);
@@ -226,6 +236,35 @@ bool write_chunked(const ChunkedLineSeries& s, size_t block, Write&& write)
         off += k;
     } while (off < n);
     return true;
+}
+
+// A line or scatter as one buffer.
+std::vector<uint8_t> line_buffer(const Offsets&          s,
+                                 const data::SampleView& xs,
+                                 const data::SampleView& ys)
+{
+    return one<fb::LineData>(s,
+                             [&](Builder& b)
+                             {
+                                 const Axis x = axis(b, xs);
+                                 const Axis y = axis(b, ys);
+                                 return fb::CreateLineData(b, x.f32, y.f32, x.f64, y.f64);
+                             });
+}
+
+std::vector<uint8_t> scatter_buffer(const Offsets&          s,
+                                    const data::SampleView& xs,
+                                    const data::SampleView& ys,
+                                    std::span<const float>  colors)
+{
+    return one<fb::ScatterData>(s,
+                                [&](Builder& b)
+                                {
+                                    const Axis x = axis(b, xs);
+                                    const Axis y = axis(b, ys);
+                                    const auto c = floats(b, colors);
+                                    return fb::CreateScatterData(b, x.f32, y.f32, c, x.f64, y.f64);
+                                });
 }
 
 // Points [first, first + count) of a line or scatter as one buffer.
@@ -354,6 +393,8 @@ std::vector<std::vector<uint8_t>> encode_samples(const Series& series, size_t bl
     {
         std::vector<std::vector<uint8_t>> out;
         write_chunked(*c,
+                      Stored::x(*c),
+                      Stored::y(*c),
                       block,
                       [&out](std::span<const uint8_t> b)
                       {
@@ -365,23 +406,9 @@ std::vector<std::vector<uint8_t>> encode_samples(const Series& series, size_t bl
     if (array_bytes(s) > MAX_SAMPLE_BYTES)
         return {};
     if (const auto* l = dynamic_cast<const LineSeries*>(&s))
-        return {one<fb::LineData>(s,
-                                  [&](Builder& b)
-                                  {
-                                      const Axis x = axis(b, x_samples(*l));
-                                      const Axis y = axis(b, y_samples(*l));
-                                      return fb::CreateLineData(b, x.f32, y.f32, x.f64, y.f64);
-                                  })};
+        return {line_buffer(s, x_samples(*l), y_samples(*l))};
     if (const auto* sc = dynamic_cast<const ScatterSeries*>(&s))
-        return {
-            one<fb::ScatterData>(s,
-                                 [&](Builder& b)
-                                 {
-                                     const Axis x = axis(b, x_samples(*sc));
-                                     const Axis y = axis(b, y_samples(*sc));
-                                     const auto c = floats(b, sc->color_values_data());
-                                     return fb::CreateScatterData(b, x.f32, y.f32, c, x.f64, y.f64);
-                                 })};
+        return {scatter_buffer(s, x_samples(*sc), y_samples(*sc), sc->color_values_data())};
     if (const auto* im = dynamic_cast<const ImageSeries*>(&s))
         return {one<fb::ImageData>(s,
                                    [&](Builder& b)
@@ -545,15 +572,65 @@ bool write_samples(const Series&                                        series,
                    const std::function<bool(std::span<const uint8_t>)>& write,
                    size_t                                               block_points)
 {
+    return SamplesCopy(series).write(write, block_points);
+}
+
+struct SamplesCopy::Points
+{
+    enum class Type
+    {
+        Line,
+        Scatter,
+        Chunked,
+    };
+    Type               type;
+    Offsets            offsets;
+    Stored::Columns    columns;
+    std::vector<float> colors = {};   // of a scatter
+};
+
+SamplesCopy::SamplesCopy(const Series& series)
+{
+    using Type = Points::Type;
     if (const auto* c = dynamic_cast<const ChunkedLineSeries*>(&series))
-        return write_chunked(*c, std::clamp<size_t>(block_points, 1, MAX_BLOCK_POINTS), write);
-    const auto buffers = encode_samples(series, block_points);
-    if (buffers.empty())
+        points_ = std::make_shared<Points>(Points{Type::Chunked, series, Stored::columns(*c)});
+    else if (const auto* l = dynamic_cast<const LineSeries*>(&series))
+        points_ = std::make_shared<Points>(Points{Type::Line, series, Stored::columns(*l)});
+    else if (const auto* sc = dynamic_cast<const ScatterSeries*>(&series))
+    {
+        const auto colors = sc->color_values_data();
+        points_           = std::make_shared<Points>(
+            Points{Type::Scatter, series, Stored::columns(*sc), {colors.begin(), colors.end()}});
+    }
+    else
+        encoded_ = encode_samples(series);
+}
+
+bool SamplesCopy::needs_doubles() const
+{
+    return points_
+           && (spectra::doc::needs_doubles(data::SampleView(points_->columns.first))
+               || spectra::doc::needs_doubles(data::SampleView(points_->columns.second)));
+}
+
+bool SamplesCopy::write(const std::function<bool(std::span<const uint8_t>)>& write,
+                        size_t                                               block_points) const
+{
+    if (!points_)
+        return !encoded_.empty() && std::ranges::all_of(encoded_, write);
+    const data::SampleView x(points_->columns.first);
+    const data::SampleView y(points_->columns.second);
+    if (points_->type == Points::Type::Chunked)
+        return write_chunked(points_->offsets,
+                             x,
+                             y,
+                             std::clamp<size_t>(block_points, 1, MAX_BLOCK_POINTS),
+                             write);
+    if (axis_bytes(x) + axis_bytes(y) + points_->colors.size() * sizeof(float) > MAX_SAMPLE_BYTES)
         return false;
-    for (const auto& b : buffers)
-        if (!write(b))
-            return false;
-    return true;
+    return write(points_->type == Points::Type::Line
+                     ? line_buffer(points_->offsets, x, y)
+                     : scatter_buffer(points_->offsets, x, y, points_->colors));
 }
 
 namespace

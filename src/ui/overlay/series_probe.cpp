@@ -543,6 +543,115 @@ std::optional<size_t> histogram_bin_at(const HistogramSeries& hist, double x, do
     return bin;
 }
 
+void visit_samples(const Series& s, double lo, double hi, const SampleFn& fn)
+{
+    const double xoff  = s.x_offset();
+    const double yoff  = s.y_offset();
+    const auto   visit = [&](size_t begin, size_t end, auto&& x, auto&& y)
+    {
+        for (size_t i = begin; i < end; ++i)
+            if (!fn(i, x(i) + xoff, y(i) + yoff))
+                return;
+    };
+    const auto visit_columns =
+        [&](const data::SampleView& xs, const data::SampleView& ys, bool sorted)
+    {
+        const size_t n = std::min(xs.size(), ys.size());
+        IndexRange   r{0, n};
+        if (sorted && n > 0)
+            r = sorted_window(xs.first(n), lo - xoff, hi - xoff);
+        visit(r.begin, r.end, [&](size_t i) { return xs[i]; }, [&](size_t i) { return ys[i]; });
+    };
+
+    if (const auto* ls = dynamic_cast<const LineSeries*>(&s))
+    {
+        visit_columns(x_samples(*ls), y_samples(*ls), ls->x_is_sorted());
+    }
+    else if (const auto* sc = dynamic_cast<const ScatterSeries*>(&s))
+    {
+        visit_columns(x_samples(*sc), y_samples(*sc), sc->x_is_sorted());
+    }
+    else if (const auto* cs = dynamic_cast<const ChunkedLineSeries*>(&s))
+    {
+        const size_t n     = cs->point_count();
+        const size_t begin = cs->lower_index(lo - xoff);
+        size_t       end   = cs->lower_index(hi - xoff);
+        while (end < n && cs->x_at(end) <= hi - xoff)   // equal x at the end
+            ++end;
+        visit(
+            begin > 0 ? begin - 1 : 0,
+            std::min(end + 1, n),
+            [&](size_t i) { return cs->x_at(i); },
+            [&](size_t i) { return cs->y_at(i); });
+    }
+    else if (const auto* st = dynamic_cast<const StemSeries*>(&s))
+    {
+        visit_columns(st->stem_x(), st->stem_y(), false);
+    }
+    else if (const auto* bs = dynamic_cast<const BarSeries*>(&s))
+    {
+        if (bs->orientation() == BarOrientation::Vertical)
+            visit_columns(bs->bar_positions(), bs->bar_heights(), false);
+        else
+            visit_columns(bs->bar_heights(), bs->bar_positions(), false);
+    }
+    else if (const auto* hs = dynamic_cast<const HistogramSeries*>(&s))
+    {
+        const auto& e = hs->bin_edges();
+        const auto& c = hs->bin_counts();
+        if (c.size() + 1 == e.size())
+            visit(
+                0,
+                c.size(),
+                [&](size_t i) { return (static_cast<double>(e[i]) + e[i + 1]) * 0.5; },
+                [&](size_t i) { return static_cast<double>(c[i]); });
+    }
+}
+
+bool area_in_box(const Series& s, double x_lo, double x_hi, double y_lo, double y_hi)
+{
+    x_lo -= s.x_offset();
+    x_hi -= s.x_offset();
+    y_lo -= s.y_offset();
+    y_hi -= s.y_offset();
+    const auto reaches = [](double from, double to, double lo, double hi)   // false when one is NaN
+    { return std::min(from, to) <= hi && std::max(from, to) >= lo; };
+
+    if (const auto* st = dynamic_cast<const StemSeries*>(&s))
+    {
+        const auto&  x = st->stem_x();
+        const auto&  y = st->stem_y();
+        const size_t n = std::min(x.size(), y.size());
+        for (size_t i = 0; i < n; ++i)
+            if (std::isfinite(y[i]) && reaches(x[i], x[i], x_lo, x_hi)
+                && reaches(st->baseline(), y[i], y_lo, y_hi))
+                return true;
+    }
+    else if (const auto* bs = dynamic_cast<const BarSeries*>(&s))
+    {
+        const bool   vert = bs->orientation() == BarOrientation::Vertical;
+        const auto&  pos  = bs->bar_positions();
+        const auto&  h    = bs->bar_heights();
+        const double hw   = static_cast<double>(bs->bar_width()) * 0.5;
+        const size_t n    = std::min(pos.size(), h.size());
+        for (size_t i = 0; i < n; ++i)
+            if (std::isfinite(h[i])
+                && reaches(pos[i] - hw, pos[i] + hw, vert ? x_lo : y_lo, vert ? x_hi : y_hi)
+                && reaches(bs->baseline(), h[i], vert ? y_lo : x_lo, vert ? y_hi : x_hi))
+                return true;
+    }
+    else if (const auto* hs = dynamic_cast<const HistogramSeries*>(&s))
+    {
+        const auto& e = hs->bin_edges();
+        const auto& c = hs->bin_counts();
+        for (size_t i = 0; i < c.size() && i + 1 < e.size(); ++i)
+            if (c[i] > 0.0f && reaches(e[i], e[i + 1], x_lo, x_hi)
+                && reaches(0.0, c[i], y_lo, y_hi))
+                return true;
+    }
+    return false;
+}
+
 std::optional<float> contour_level_for_point(const ContourSeries& contour, size_t point_index)
 {
     for (const auto& r : contour.level_ranges())

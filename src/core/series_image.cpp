@@ -153,7 +153,7 @@ ImageSeries& ImageSeries::colormap(const Colormap& cm)
 {
     colormap_       = cm;
     lut_generation_ = next_generation();
-    dirty_          = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -167,28 +167,28 @@ ImageSeries& ImageSeries::colormap_range(float vmin, float vmax)
     range_min_ = vmin;
     range_max_ = vmax;
     range_set_ = true;
-    dirty_     = true;
+    dirty_.restyle();
     return *this;
 }
 
 ImageSeries& ImageSeries::clear_colormap_range()
 {
     range_set_ = false;
-    dirty_     = true;
+    dirty_.restyle();
     return *this;
 }
 
 ImageSeries& ImageSeries::interpolation(ImageInterpolation mode)
 {
     interpolation_ = mode;
-    dirty_         = true;
+    dirty_.restyle();
     return *this;
 }
 
 ImageSeries& ImageSeries::origin(ImageOrigin o)
 {
     origin_ = o;
-    dirty_  = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -205,7 +205,7 @@ ImageSeries& ImageSeries::node_aligned(bool on)
         y0_            = -h;
         y1_            = static_cast<double>(rows_) - 1.0 + h;
     }
-    dirty_ = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -215,7 +215,7 @@ ImageSeries& ImageSeries::levels(std::vector<float> levels)
     if (levels_.size() < 2)
         levels_.clear();
     lut_generation_ = next_generation();
-    dirty_          = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -223,21 +223,21 @@ ImageSeries& ImageSeries::show_values(bool on, int decimals)
 {
     show_values_    = on;
     value_decimals_ = std::clamp(decimals, 0, 9);
-    dirty_          = true;
+    dirty_.restyle();
     return *this;
 }
 
 ImageSeries& ImageSeries::x_categories(std::vector<std::string> names)
 {
     x_categories_ = std::move(names);
-    dirty_        = true;
+    dirty_.restyle();
     return *this;
 }
 
 ImageSeries& ImageSeries::y_categories(std::vector<std::string> names)
 {
     y_categories_ = std::move(names);
-    dirty_        = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -394,7 +394,7 @@ ContourSeries& ContourSeries::levels(int n)
     level_count_ = std::max(1, n);
     explicit_levels_.clear();
     rebuild_geometry();
-    dirty_ = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -402,7 +402,7 @@ ContourSeries& ContourSeries::levels(std::vector<float> values)
 {
     explicit_levels_ = sorted_finite_unique(std::move(values));
     rebuild_geometry();
-    dirty_ = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -414,7 +414,7 @@ ContourSeries& ContourSeries::colormap(ColormapType cm)
 ContourSeries& ContourSeries::colormap(const Colormap& cm)
 {
     colormap_ = cm;
-    dirty_    = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -426,7 +426,7 @@ ContourSeries& ContourSeries::colormap_reversed(bool reversed)
 ContourSeries& ContourSeries::clear_colormap_range()
 {
     range_set_ = false;
-    dirty_     = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -445,7 +445,7 @@ ContourSeries& ContourSeries::colormap_range(float vmin, float vmax)
     range_min_ = vmin;
     range_max_ = vmax;
     range_set_ = true;
-    dirty_     = true;
+    dirty_.restyle();
     return *this;
 }
 

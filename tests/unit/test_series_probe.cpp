@@ -723,6 +723,63 @@ TEST(HoverHit, LargeSortedLineUsesWindowedSearch)
     EXPECT_LT(di.last_query_points_examined(), 5000u);
 }
 
+// A spiral is not sorted by x: only the parts near the pointer are looked at,
+// with the same result as for all samples.
+TEST(HoverHit, LargeUnsortedLineLooksOnlyNearThePointer)
+{
+    constexpr size_t N = 200'000;
+    for (const bool log_y : {false, true})
+    {
+        Figure fig({.width = 1000, .height = 500});
+        auto&  ax = make_axes(fig, -10.0, 10.0, log_y ? 0.1 : -10.0, log_y ? 100.0 : 10.0);
+        std::vector<float> x(N), y(N);
+        for (size_t i = 0; i < N; ++i)
+        {
+            const double t = static_cast<double>(i) / N;
+            const double r = 1.0 + 8.0 * t;
+            x[i]           = static_cast<float>(r * std::cos(60.0 * t));
+            y[i]           = static_cast<float>(r * std::sin(60.0 * t));
+        }
+        if (log_y)
+            ax.yscale(ScaleType::Log10);
+        ax.line(x, y);
+        const AxisMapping map(ax);
+        ImGui::CreateContext();
+        ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+        DataInteraction di;
+        for (const auto& [px, py] : {std::pair{620.0, 180.0}, {310.0, 240.0}, {500.0, 250.0}})
+        {
+            CursorReadout cur;
+            cur.valid    = true;
+            cur.screen_x = px;
+            cur.screen_y = py;
+            di.update(cur, fig);
+            ASSERT_TRUE(di.nearest_point().found);
+            EXPECT_LT(di.last_query_points_examined(), N / 4);
+
+            double nearest = 1e9;
+            for (size_t i = 0; i < N; ++i)
+                if (map.y_drawable(y[i]))
+                    nearest = std::min(
+                        nearest,
+                        std::hypot(map.to_screen_x(x[i]) - px, map.to_screen_y(y[i]) - py));
+            EXPECT_NEAR(di.nearest_point().distance_px, nearest, 0.1);
+
+            // Nothing changed: nothing to look for.
+            di.update(cur, fig);
+            EXPECT_EQ(di.last_query_points_examined(), 0u);
+            EXPECT_NEAR(di.nearest_point().distance_px, nearest, 0.1);
+            // The same place shows another part of the data.
+            const AxisLimits xl = ax.x_limits();
+            ax.xlim(xl.min + 1.0, xl.max + 1.0);
+            di.update(cur, fig);
+            EXPECT_GT(di.last_query_points_examined(), 0u);
+            ax.xlim(xl.min, xl.max);
+        }
+        ImGui::DestroyContext();
+    }
+}
+
 TEST(HoverHit, BarReportsHeight)
 {
     Figure             fig({.width = 1000, .height = 500});

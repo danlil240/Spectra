@@ -144,6 +144,11 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
              SPECTRA_LOG_INFO("clipboard",
                               "series.copy: copying " + std::to_string(list.size()) + " series");
              imgui_ui->series_clipboard()->copy_multi(list);
+             ui_ctx.toasts.info_replacing(
+                 "series.copy",
+                 list.size() > 1 ? "Copied " + std::to_string(list.size()) + " series"
+                 : list.front()->label().empty() ? std::string("Copied series")
+                                                 : "Copied " + list.front()->label());
          }});
 
     cmds.push_back(
@@ -225,6 +230,10 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                                   "series.paste: axes already has {} series (max {})",
                                   target->series().size(),
                                   kMaxSeriesPerAxes);
+                 ui_ctx.toasts.warning("Series not pasted",
+                                       "This plot already has "
+                                           + std::to_string(target->series().size())
+                                           + " series, the most a plot takes this way");
                  return;
              }
              const auto   snaps = imgui_ui->series_clipboard()->peek_all();

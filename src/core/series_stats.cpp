@@ -873,7 +873,7 @@ bool BarSeries::set_layout(float                offset,
     layout_bases_   = std::move(bases);
     layout_stacked_ = stacked;
     layout_origin_  = origin;
-    dirty_          = true;
+    dirty_.restyle();
     rebuild_geometry();
     return true;
 }

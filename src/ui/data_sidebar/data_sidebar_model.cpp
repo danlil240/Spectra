@@ -128,14 +128,22 @@ const std::vector<DataSource>& DataSidebarModel::sources(size_t provider) const
 
 void DataSidebarModel::refresh()
 {
+    // Runs twice a second while the sidebar is open: the search and the rows
+    // are done again only for a list that changed.
+    bool                    changed = false;
+    std::vector<DataSource> now;
     for (size_t i = 0; i < providers_.size(); ++i)
     {
-        sources_[i].clear();
-        providers_[i]->list_sources(sources_[i]);
+        now.clear();
+        providers_[i]->list_sources(now);
+        // The hint of a provider without sources may change on its own.
+        changed = changed || now.empty() || now != sources_[i];
+        std::swap(sources_[i], now);
     }
     drop_dead_series();
     adopt_found_series();
-    rebuild_rows();
+    if (changed)
+        rebuild_rows();
 }
 
 // ─── Search ──────────────────────────────────────────────────────────────────

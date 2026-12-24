@@ -405,6 +405,16 @@ TEST(DoubleSamples, FilesAndBuffersKeep3DOnes)
     ASSERT_EQ(to.size(), from.size());
     for (size_t i = 0; i < from.size(); ++i)
         EXPECT_EQ(numbers_of(*to[i]), numbers_of(*from[i])) << i;
+
+    // A save in the background writes a copy taken before.
+    LineSeries3D     line(Doubles{0.1}, Doubles{NORTH + 0.01}, Doubles{1.0});
+    const auto       before = numbers_of(line);
+    doc::SamplesCopy copy(line);
+    LineSeries3D     restored;
+    line.set_point_y(0, 0.0);
+    EXPECT_TRUE(copy.write([&](std::span<const uint8_t> bytes)
+                           { return doc::apply_samples(bytes, restored); }));
+    EXPECT_EQ(numbers_of(restored), before);
 }
 
 TEST(DoubleSamples, A3DBufferHasFloatsForOldReadersAndLoadsWithoutDoubles)

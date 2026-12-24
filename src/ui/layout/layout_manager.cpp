@@ -22,7 +22,7 @@ float LayoutManager::smooth_toward(float current, float target, float speed, flo
     float diff = target - current;
     if (std::abs(diff) < 0.5f)
         return target;   // Close enough → snap
-    return current + diff * std::min(1.0f, speed * dt);
+    return current + diff * std::min(MAX_ANIM_STEP, speed * dt);
 }
 
 void LayoutManager::update_inspector_animation(float dt)
@@ -42,8 +42,7 @@ void LayoutManager::update_inspector_animation(float dt)
         const float duration =
             opening ? ui::tokens::DURATION_INSPECTOR_OPEN : ui::tokens::DURATION_INSPECTOR_CLOSE;
         // Cap per-frame progress so a large DeltaTime spike cannot snap the panel.
-        constexpr float kMaxProgressStep = 0.25f;
-        const float     step             = std::min(dt / duration, kMaxProgressStep);
+        const float step = std::min(dt / duration, MAX_ANIM_STEP);
         if (opening)
             inspector_anim_t_ = std::min(target_t, inspector_anim_t_ + step);
         else

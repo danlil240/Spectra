@@ -275,6 +275,70 @@ TEST_F(InFlightBuffers, PartialWriteKeepsTheRestOfTheBuffer)
     }
 }
 
+// Data that no longer changes is drawn from a copy in the graphics card's memory.
+// The next write must reach the draws after it, and leave those before it alone.
+TEST_F(InFlightBuffers, StaticDataIsDrawnFromADeviceCopy)
+{
+    auto& vk = static_cast<VulkanBackend&>(*backend_);
+    vk.set_device_copy_budget(1024 * 1024);
+    constexpr size_t         BYTES = 200 * 1024;
+    const BufferHandle       vb    = backend_->create_buffer(BufferUsage::Vertex, BYTES);
+    const std::vector<float> off(BYTES / sizeof(float), -1.0f);
+    backend_->upload_buffer(vb, off.data(), BYTES);
+    auto write = [&](size_t part, float x0)
+    {
+        const auto verts = quad(x0, x0 + 8.0f);
+        backend_->upload_buffer(vb, verts.data(), sizeof(verts), part * sizeof(verts));
+    };
+    auto draw = [&]
+    {
+        backend_->bind_buffer(vb, 0);
+        backend_->draw(12);
+    };
+    write(0, 0.0f);
+    write(1, 16.0f);
+    for (int round = 0; round < 2; ++round)
+    {
+        SCOPED_TRACE(round);
+        for (int i = 0; i < 40; ++i)
+        {
+            ASSERT_TRUE(begin());
+            draw();
+            end();
+            ASSERT_TRUE(lit(4) && !lit(12) && lit(20) && !lit(36)) << "frame " << i;
+        }
+        EXPECT_EQ(vk.device_copy_bytes(), BYTES);
+
+        // Drawn, changed and drawn again, in one frame and over the next ones.
+        ASSERT_TRUE(begin());
+        draw();
+        write(1, 32.0f);
+        draw();
+        end();
+        EXPECT_TRUE(lit(4) && lit(20) && lit(36));
+        for (int i = 0; i < 4; ++i)
+        {
+            ASSERT_TRUE(begin());
+            draw();
+            end();
+            EXPECT_TRUE(lit(4) && !lit(20) && lit(36));
+        }
+        vk.advance_deferred_deletion();
+        EXPECT_EQ(vk.device_copy_bytes(), 0u);
+        write(1, 16.0f);
+    }
+
+    vk.set_device_copy_budget(BYTES - 1);
+    for (int i = 0; i < 40; ++i)
+    {
+        ASSERT_TRUE(begin());
+        draw();
+        end();
+    }
+    vk.advance_deferred_deletion();
+    EXPECT_EQ(vk.device_copy_bytes(), 0u) << "over the budget";
+}
+
 // Without memory for a buffer the frame goes on, without the draws that need it:
 // they must not read the buffer bound before.
 TEST_F(InFlightBuffers, DrawsWithoutTheirBufferAreLeftOut)

@@ -65,7 +65,8 @@ void CommandRegistry::unregister_command(const std::string& id)
 
 bool CommandRegistry::execute(const std::string& id)
 {
-    std::function<void()> cb;
+    std::function<void()>        cb;
+    std::function<std::string()> unavailable;
     {
         std::lock_guard lock(mutex_);
         auto            it = commands_.find(id);
@@ -79,7 +80,26 @@ bool CommandRegistry::execute(const std::string& id)
             ui::log_ui_action("command", id, "miss", "disabled");
             return false;
         }
-        cb = it->second.callback;
+        cb          = it->second.callback;
+        unavailable = it->second.unavailable;
+    }
+    if (unavailable)
+    {
+        if (const std::string reason = unavailable(); !reason.empty())
+        {
+            ui::log_ui_action("command", id, "skipped", reason);
+            Command            cmd;
+            UnavailableHandler handler;
+            {
+                std::lock_guard lock(mutex_);
+                handler = on_unavailable_;
+                if (auto it = commands_.find(id); it != commands_.end())
+                    cmd = it->second;
+            }
+            if (handler)
+                handler(cmd, reason);
+            return true;
+        }
     }
     if (!native_dialogs_enabled() && is_automation_side_effect_command(id))
     {
@@ -163,6 +183,11 @@ constexpr Synonym k_synonyms[] = {
     {"save image", "export"},
     {"quit", "exit"},
     {"exit", "quit"},
+    {"import", "open"},
+    {"load", "open"},
+    {"full screen", "fullscreen"},
+    {"new tab", "new figure"},
+    {"close tab", "close figure"},
 };
 
 }   // namespace
@@ -459,6 +484,19 @@ size_t CommandRegistry::count() const
 {
     std::lock_guard lock(mutex_);
     return commands_.size();
+}
+
+void CommandRegistry::set_unavailable(const std::string& id, std::function<std::string()> reason)
+{
+    std::lock_guard lock(mutex_);
+    if (auto it = commands_.find(id); it != commands_.end())
+        it->second.unavailable = std::move(reason);
+}
+
+void CommandRegistry::set_on_unavailable(UnavailableHandler handler)
+{
+    std::lock_guard lock(mutex_);
+    on_unavailable_ = std::move(handler);
 }
 
 void CommandRegistry::set_enabled(const std::string& id, bool enabled)

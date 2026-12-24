@@ -33,6 +33,46 @@ const float BAND_EPS = 1e-6;          // image_colormap::BAND_EPS
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 out_color;
 
+bool usable(vec4 s, bool rgba) {
+    return rgba || !(isnan(s.r) || isinf(s.r));
+}
+
+// Mean of the samples in the pixel around p, which is `cells` samples wide: one
+// of them alone would change with every move.  Every sample counts by the part
+// of it inside.  Samples without a value are left out; without any, `centre`.
+// Above 64 samples a pixel, 64 spread over it.
+vec4 pixel_mean(vec2 p, vec2 cells, ivec2 size, bool rgba, vec4 centre) {
+    vec2  lo    = clamp(p + 0.5 - cells * 0.5, vec2(0.0), vec2(size));
+    vec2  hi    = clamp(p + 0.5 + cells * 0.5, vec2(0.0), vec2(size));
+    ivec2 first = ivec2(floor(lo));
+    ivec2 need  = max(ivec2(ceil(hi)) - first, ivec2(1));
+    ivec2 n     = min(need, ivec2(8));
+    n.x         = min(need.x, 64 / n.y);
+    n.y         = min(need.y, 64 / n.x);
+
+    vec4  sum    = vec4(0.0);
+    float weight = 0.0;
+    vec2  full   = vec2(equal(n, need));   // 1: every sample is read
+    for (int i = 0; i < 64; ++i) {
+        if (i >= n.x * n.y)
+            break;
+        vec2 k    = vec2(i % n.x, i / n.x) + 0.5;
+        vec2 each = vec2(first) + k;
+        vec2 at   = mix(lo + k * (hi - lo) / vec2(n), each, full);
+        vec2 part = mix(vec2(1.0), min(hi, each + 0.5) - max(lo, each - 0.5), full);
+        vec4 s    = texelFetch(values_tex, clamp(ivec2(at), ivec2(0), size - 1), 0);
+        if (usable(s, rgba)) {
+            float w = max(part.x, 0.0) * max(part.y, 0.0);
+            sum += rgba ? vec4(s.rgb * s.a, s.a) * w : s * w;
+            weight += w;
+        }
+    }
+    if (weight <= 0.0)
+        return centre;
+    sum /= weight;
+    return rgba && sum.a > 0.0 ? vec4(sum.rgb / sum.a, sum.a) : sum;
+}
+
 void main() {
     uint  flags = uint(dash_count);
     ivec2 size  = textureSize(values_tex, 0);
@@ -46,8 +86,18 @@ void main() {
     vec2  pc      = clamp(p, vec2(0.0), vec2(size - 1));
     ivec2 nearest = clamp(ivec2(floor(pc + 0.5)), ivec2(0), size - 1);
 
+    // Samples per pixel along the grid's columns and rows.  One to a pixel, but
+    // for rounding, is shown as it is.
+    vec2 cells = fwidth(v_uv) * vec2(size);
+
     vec4 s;
-    if ((flags & FLAG_BILINEAR) != 0u) {
+    if (any(greaterThan(cells, vec2(1.01)))) {
+        s = pixel_mean(pc,
+                       cells,
+                       size,
+                       (flags & FLAG_RGBA) != 0u,
+                       texelFetch(values_tex, nearest, 0));
+    } else if ((flags & FLAG_BILINEAR) != 0u) {
         ivec2 i0 = ivec2(floor(pc));
         ivec2 i1 = min(i0 + 1, size - 1);
         vec2  f  = pc - vec2(i0);

@@ -3,6 +3,8 @@
 
 #include <imgui.h>
 
+#include <stdexcept>
+
 #include "mock_panel_counters.hpp"
 #include "ui/workspace/plugin_api.hpp"
 
@@ -20,12 +22,21 @@ void draw_hello(void* user_data, void* imgui_context)
     ++g_counters->draw_calls;
     g_counters->last_context   = imgui_context;
     g_counters->last_user_data = user_data;
+    if (g_counters->fail)
+    {
+        ImGui::PushID("left open");
+        ImGui::BeginChild("left open");
+        throw std::runtime_error("panel failed");
+    }
 }
 
 void run_hello(void* /*user_data*/)
 {
-    if (g_counters)
-        ++g_counters->command_calls;
+    if (!g_counters)
+        return;
+    ++g_counters->command_calls;
+    if (g_counters->fail)
+        throw std::runtime_error("command failed");
 }
 }   // namespace
 

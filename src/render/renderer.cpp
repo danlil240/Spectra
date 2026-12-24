@@ -1,6 +1,7 @@
 #include "renderer.hpp"
 
 #include "render/line_geometry.hpp"
+#include "render/pixel_scale.hpp"
 
 #include <cmath>
 
@@ -28,7 +29,6 @@
 #include "draw/plot_theme.hpp"
 #include "draw/series_look.hpp"
 #include "core/plugin_guard.hpp"
-#include "render/shape3d_sort.hpp"
 
 namespace spectra
 {
@@ -56,6 +56,24 @@ std::vector<double> Renderer::triangle_sort_key(const SeriesGpuData& gpu,
     key.push_back(static_cast<double>(gpu.geometry_serial));
     key.push_back(static_cast<double>(index_count));
     return key;
+}
+
+TriangleSortView Renderer::triangle_sort_view(const mat4& model, const Camera& cam)
+{
+    return {.model        = model,
+            .eye          = cam.position,
+            .forward      = vec3_normalize(cam.target - cam.position),
+            .orthographic = cam.projection_mode == Camera::ProjectionMode::Orthographic};
+}
+
+void Renderer::set_sorter_geometry(SeriesGpuData&            gpu,
+                                   std::span<const uint32_t> indices,
+                                   std::span<const float>    vertices)
+{
+    if (gpu.sorter_geometry == gpu.geometry_serial)
+        return;
+    gpu.sorter.set_geometry(indices, vertices);
+    gpu.sorter_geometry = gpu.geometry_serial;
 }
 
 void Renderer::upload_sorted_indices(SeriesGpuData& gpu)
@@ -96,12 +114,11 @@ void Renderer::prepare_shape3d_sorted_indices(SeriesGpuData&                    
         key.push_back(r.translucent() ? 1.0 : 0.0);
     if (key != gpu.sort_key)
     {
-        const bool ortho   = cam.projection_mode == Camera::ProjectionMode::Orthographic;
-        const vec3 forward = vec3_normalize(cam.target - cam.position);
         gpu.sorted_indices.assign(indices.begin(), indices.end());
         const Series3DGeometry geometry = gpu.module3d->geometry(series, gpu.origin3d);
-        const auto             vertices = geometry.vertices;
-        const auto             shapes   = series.shape_ranges();
+        set_sorter_geometry(gpu, indices, geometry.vertices);
+        const TriangleSortView view   = triangle_sort_view(model, cam);
+        const auto             shapes = series.shape_ranges();
         // Sort each translucent shape on its own: the 3D pass orders (and may
         // draw) translucent shapes individually, so a shape's index block must
         // stay intact, exactly as if it were its own series.
@@ -114,14 +131,11 @@ void Renderer::prepare_shape3d_sorted_indices(SeriesGpuData&                    
             const size_t shape_end =
                 std::min<size_t>(shapes.size(), static_cast<size_t>(r.first_shape) + r.shape_count);
             for (size_t si = r.first_shape; si < shape_end; ++si)
-                sort_triangles_back_to_front(gpu.sorted_indices,
-                                             shapes[si].first_index,
-                                             shapes[si].index_count,
-                                             vertices,
-                                             model,
-                                             cam.position,
-                                             forward,
-                                             ortho);
+                gpu.sorter.sort(indices,
+                                shapes[si].first_index / 3,
+                                shapes[si].index_count / 3,
+                                view,
+                                gpu.sorted_indices);
         }
         gpu.sort_key = std::move(key);
         ++gpu.sorted_version;
@@ -129,33 +143,39 @@ void Renderer::prepare_shape3d_sorted_indices(SeriesGpuData&                    
     upload_sorted_indices(gpu);
 }
 
-void Renderer::prepare_mesh_sorted_indices(SeriesGpuData&            gpu,
-                                           std::span<const uint32_t> indices,
-                                           std::span<const float>    vertices,
-                                           const mat4&               model,
-                                           const Camera&             cam)
+void Renderer::prepare_mesh_sorted_indices(SeriesGpuData& gpu,
+                                           const Series&  series,
+                                           const mat4&    model,
+                                           const Camera&  cam)
 {
-    if (indices.empty() || indices.size() != gpu.index_count)
-        return;   // not uploaded yet (or stale): draw unsorted this frame
-    if (indices.size() / 3 > kMaxSortedMeshTriangles)
-        return;   // too large to re-sort per camera move: draw in generation order
+    const size_t count = gpu.index_count;
+    if (count == 0)
+        return;   // not uploaded yet: draw unsorted this frame
 
-    auto key = triangle_sort_key(gpu, model, cam, indices.size());
+    auto       key    = triangle_sort_key(gpu, model, cam, count);
+    const bool moving = key != gpu.sort_view;
+    gpu.sort_view     = key;
     if (key != gpu.sort_key)
     {
-        const bool ortho   = cam.projection_mode == Camera::ProjectionMode::Orthographic;
-        const vec3 forward = vec3_normalize(cam.target - cam.position);
-        gpu.sorted_indices.assign(indices.begin(), indices.end());
-        sort_triangles_back_to_front(gpu.sorted_indices,
-                                     0,
-                                     gpu.sorted_indices.size(),
-                                     vertices,
-                                     model,
-                                     cam.position,
-                                     forward,
-                                     ortho);
-        gpu.sort_key = std::move(key);
-        ++gpu.sorted_version;
+        const TriangleSortView view = triangle_sort_view(model, cam);
+        // An order from nearly the same direction does until the camera rests: a
+        // few frames always follow the last one that moved it.
+        const bool usable = gpu.sorted_indices.size() == count
+                            && gpu.sorter_geometry == gpu.geometry_serial
+                            && vec3_dot(view.forward, gpu.sort_forward) > 0.985;   // 10 degrees
+        if (!moving || !usable || count / 3 <= kMeshTrianglesSortedEveryFrame)
+        {
+            // Only now: far from zero this makes all vertices again.
+            const Series3DGeometry g = gpu.module3d->geometry(series, gpu.origin3d);
+            if (g.triangles.size() != count)
+                return;   // not uploaded yet: draw unsorted this frame
+            gpu.sorted_indices.resize(count);
+            set_sorter_geometry(gpu, g.triangles, g.vertices);
+            gpu.sorter.sort(g.triangles, 0, count / 3, view, gpu.sorted_indices);
+            gpu.sort_key     = std::move(key);
+            gpu.sort_forward = view.forward;
+            ++gpu.sorted_version;
+        }
     }
     upload_sorted_indices(gpu);
 }
@@ -175,23 +195,45 @@ void Renderer::store_line_points(SeriesGpuData& gpu,
     ++gpu.line_points_serial;
 }
 
-BufferHandle Renderer::prepare_dash_phase_buffer(SeriesGpuData& gpu, float dash_total)
+BufferHandle Renderer::prepare_dash_phase_buffer(SeriesGpuData& gpu, const SeriesPushConstants& pc)
 {
+    const double period = pc.dash_total;
     // Stepped lines hold their line vertices first, then marker points.
     const size_t n = gpu.line_transformed ? gpu.line_vertex_count : gpu.uploaded_count;
-    if (n < 2 || gpu.line_points.size() != n * 2 || !(dash_total > 0.0f))
+    if (n < 2 || gpu.line_points.size() != n * 2 || !(period > 0.0))
         return {};
 
+    const LineScale scale{line_px_per_unit_x_, line_px_per_unit_y_};
+    if (gpu.dash_scale != scale && scale.x > 0.0 && scale.y > 0.0)
+    {
+        // The view centre is the origin of what the shader draws.
+        if (gpu.dash_scale.x > 0.0)
+            gpu.dash_start = std::fmod(gpu.dash_start
+                                           + dash_phase_shift(gpu.line_points,
+                                                              gpu.dash_scale,
+                                                              scale,
+                                                              -pc.data_offset_x,
+                                                              -pc.data_offset_y),
+                                       period);
+        gpu.dash_scale = scale;
+    }
+
     const SeriesGpuData::DashPhaseKey key{gpu.line_points_serial,
-                                          line_px_per_unit_x_,
-                                          line_px_per_unit_y_,
-                                          static_cast<double>(dash_total)};
+                                          scale.x,
+                                          scale.y,
+                                          period,
+                                          gpu.dash_start};
     const uint32_t                    slot = backend_.current_flight_frame() % FRAME_BUFFER_SLOTS;
     auto&                             buf  = gpu.dash_phase_buffer[slot];
     if (buf && gpu.dash_phase_key[slot] == key)
         return buf;
 
-    build_line_dash_phase(gpu.line_points, key.px_x, key.px_y, key.period, dash_phase_scratch_);
+    build_line_dash_phase(gpu.line_points,
+                          key.px_x,
+                          key.px_y,
+                          key.period,
+                          dash_phase_scratch_,
+                          key.start);
     const size_t bytes = dash_phase_scratch_.size() * sizeof(float);
     if (!buf || gpu.dash_phase_capacity[slot] < bytes)
     {
@@ -659,7 +701,7 @@ void Renderer::begin_render_pass()
     // begin_frame() succeeds, NOT here.  This ensures the fence wait has
     // completed before any GPU resources are freed.
 
-    text_renderer_.begin_frame_recording(backend_.current_flight_frame());
+    text_renderer_.begin_frame_recording(backend_.current_flight_frame(), backend_.pixel_scale());
     truncated_text_regions_.clear();
     plot_label_regions_.clear();
     ++render_pass_serial_;
@@ -676,7 +718,7 @@ void Renderer::begin_render_pass()
 
 void Renderer::begin_render_pass(const Color& clear_color)
 {
-    text_renderer_.begin_frame_recording(backend_.current_flight_frame());
+    text_renderer_.begin_frame_recording(backend_.current_flight_frame(), backend_.pixel_scale());
     truncated_text_regions_.clear();
     plot_label_regions_.clear();
     ++render_pass_serial_;
@@ -1008,6 +1050,21 @@ ExportViewport compute_export_viewport(uint32_t figure_width,
 
 // upload_series_data() — moved to render_upload.cpp
 
+// Changes a projection made for the viewport @p from so that it draws the same
+// pixels in the viewport @p to.
+static void keep_place_in_viewport(float (&m)[16], const Rect& from, const Rect& to, bool y_down)
+{
+    const float sx = from.w / to.w;
+    const float sy = from.h / to.h;
+    const float ox = (2.0f * from.x + from.w - 2.0f * to.x - to.w) / to.w;
+    const float oy = (2.0f * from.y + from.h - 2.0f * to.y - to.h) / to.h * (y_down ? 1.0f : -1.0f);
+    for (int col = 0; col < 4; ++col)
+    {
+        m[col * 4]     = sx * m[col * 4] + ox * m[col * 4 + 3];
+        m[col * 4 + 1] = sy * m[col * 4 + 1] + oy * m[col * 4 + 3];
+    }
+}
+
 void Renderer::render_axes(AxesBase&   axes,
                            const Rect& viewport,
                            uint32_t    fig_width,
@@ -1032,17 +1089,17 @@ void Renderer::render_axes(AxesBase&   axes,
     float       sy   = std::max(0.0f, clip.y);
     float       sx2  = std::min(static_cast<float>(fig_width), clip.x + clip.w);
     float       sy2  = std::min(static_cast<float>(fig_height), clip.y + clip.h);
-    float       sw   = std::max(0.0f, sx2 - sx);
-    float       sh   = std::max(0.0f, sy2 - sy);
 
     // Set scissor to clamped axes viewport
-    backend_.set_scissor(static_cast<int32_t>(sx),
-                         static_cast<int32_t>(sy),
-                         static_cast<uint32_t>(sw),
-                         static_cast<uint32_t>(sh));
+    const PixelRect clip_px = covering_pixels(sx, sy, sx2, sy2);
+    backend_.set_scissor(clip_px.x, clip_px.y, clip_px.w, clip_px.h);
 
+    // What is drawn is cut off at the viewport, not only at the scissor: a wider
+    // clip rectangle needs a wider viewport, with the picture kept in its place.
+    const bool wider = scissor && scissor->w >= 1.0f && scissor->h >= 1.0f;
+    const Rect drawn = wider ? *scissor : viewport;
     // Set viewport (Vulkan viewport can have negative origin for proper rendering)
-    backend_.set_viewport(viewport.x, viewport.y, viewport.w, viewport.h);
+    backend_.set_viewport(drawn.x, drawn.y, drawn.w, drawn.h);
 
     FrameUBO ubo{};
 
@@ -1085,6 +1142,9 @@ void Renderer::render_axes(AxesBase&   axes,
                                       cam.far_clip,
                                       ubo.projection);
         }
+
+        if (wider)
+            keep_place_in_viewport(ubo.projection, viewport, drawn, backend_.clip_y_down());
 
         // Camera view matrix
         const mat4& view = cam.view_matrix();
@@ -1177,11 +1237,11 @@ void Renderer::render_axes(AxesBase&   axes,
         ubo.light_dir[2]  = 1.0f;
     }
 
-    ubo.viewport_width  = viewport.w;
-    ubo.viewport_height = viewport.h;
+    ubo.viewport_width  = drawn.w;
+    ubo.viewport_height = drawn.h;
     ubo.time            = 0.0f;
-    ubo.viewport_x      = viewport.x;
-    ubo.viewport_y      = viewport.y;
+    ubo.viewport_x      = drawn.x;
+    ubo.viewport_y      = drawn.y;
     ubo.pixel_scale     = backend_.pixel_scale();
 
     backend_.upload_buffer(frame_ubo_buffer_, &ubo, sizeof(FrameUBO));
@@ -1202,7 +1262,7 @@ void Renderer::render_axes(AxesBase&   axes,
     if (auto* axes3d = dynamic_cast<Axes3D*>(&axes))
     {
         const Axes3DView view = axes3d_view(*axes3d);
-        render_axes3d_frame(*axes3d, view, ubo);
+        render_axes3d_frame(*axes3d, view, drawn, ubo);
 
         const Camera& cam       = view.camera;
         const vec3    cam_pos   = cam.position;
@@ -1287,10 +1347,7 @@ void Renderer::render_axes(AxesBase&   axes,
                 const Series3DPrimitive& main   = series3d_draws_.front();
                 const bool               blends = main.translucent();
                 if (blends && main.kind == Series3DPrimitive::Kind::Triangles)
-                {
-                    const Series3DGeometry g = module->geometry(*series_ptr, view.origin);
-                    prepare_mesh_sorted_indices(gpu, g.triangles, g.vertices, model_mat, cam);
-                }
+                    prepare_mesh_sorted_indices(gpu, *series_ptr, model_mat, cam);
                 using Kind = Series3DPrimitive::Kind;
                 if (!blends && (main.kind == Kind::Polyline || main.kind == Kind::Markers))
                 {

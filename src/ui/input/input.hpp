@@ -1,8 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -18,6 +20,7 @@ namespace spectra
 
 class AnimationController;
 class AxisLinkManager;
+enum class LinkAxis : uint8_t;
 class DataInteraction;
 class FigureViewModel;
 class GestureRecognizer;
@@ -159,6 +162,14 @@ class InputHandler
                    double cursor_y,
                    int    mods = 0);
 
+    // Whole wheel steps ease in over WHEEL_ANIM_DURATION instead of jumping,
+    // for a caller that runs update() every frame.  The finer steps of a
+    // touchpad always apply at once.
+    void set_smooth_wheel(bool on);
+
+    // Views go to their end at once: no wheel easing, no glide after a pan.
+    void set_reduced_motion(bool on) { reduced_motion_ = on; }
+
     // Per-frame update: advances animations and inertial pan. dt in seconds.
     void update(float dt);
 
@@ -171,7 +182,7 @@ class InputHandler
     GestureRecognizer* gesture_recognizer() const { return gesture_; }
 
     // Set the data interaction layer (owned externally)
-    void             set_data_interaction(DataInteraction* di) { data_interaction_ = di; }
+    void             set_data_interaction(DataInteraction* di);
     DataInteraction* data_interaction() const { return data_interaction_; }
 
     // Set the transition engine (owned externally by App)
@@ -260,7 +271,7 @@ class InputHandler
     // Snap radius of the Measure tool, in screen pixels.
     static constexpr double MEASURE_SNAP_PX = 12.0;
     // Data point under screen (x, y) in the measure axes (or the active one):
-    // the nearest sample within MEASURE_SNAP_PX unless Alt is held, else the
+    // the nearest sample within MEASURE_SNAP_PX (times the UI scale) unless Alt is held, else the
     // free position.  Returns true when it snapped.
     bool   measure_point_at(double x, double y, double& data_x, double& data_y) const;
     double measure_start_data_x() const { return measure_start_data_x_; }
@@ -272,7 +283,21 @@ class InputHandler
     // it back to @p home: animated, and automatic once it gets there, so the
     // plot goes on scaling to new data.  A plot following live data keeps
     // following.  Sets the final views in @p after; the caller records them.
-    void fit_axes(Axes* ax, ViewState& after, const HomeView* home = nullptr);
+    // Returns whether the view is still on its way there (animated).
+    bool fit_axes(Axes* ax, ViewState& after, const HomeView* home = nullptr);
+    // Fit one subplot (its right Y axis too) as one history entry; the axes
+    // linked to it move with it.  The fit of the A key, of a double-click and
+    // of the menus.
+    void fit_axes_with_links(Axes* ax, const char* label);
+    // Fit a 3D subplot (ranges and distance), animated, with the axes linked to
+    // it, as one history entry.
+    void fit_axes3d(Axes3D* ax, const char* label);
+    // The views of all 3D subplots of @p fig.
+    ViewState capture_figure_view_3d(Figure& fig) const;
+    // Move to the views the 3D axes of @p before have now from those they had.
+    void ease_3d_views_from(const ViewState& before);
+    // Zoom to these limits as one history entry, animated; linked axes follow.
+    void zoom_view(Axes* ax, AxisLimits x, AxisLimits y, const char* label);
 
     // True if any interaction animation is running (zoom, pan inertia, auto-fit)
     bool has_active_animations() const;
@@ -432,6 +457,22 @@ class InputHandler
 
     // ─── View history helpers (input_pan_zoom.cpp) ──────────────────────
     void cancel_view_animations(Axes* ax);
+    // The axes linked to @p ax go to @p x, @p y with it: at once, or
+    // (@p animated) in step with its running animation.  @p after gets the
+    // limits they end at.
+    void move_linked(Axes* ax, AxisLimits x, AxisLimits y, bool animated, ViewState& after);
+    // The range that shows the data of @p ax and of every axes linked to it on
+    // @p dim; nothing when it is not linked.
+    std::optional<AxisLimits> linked_fit(const Axes& ax, LinkAxis dim) const;
+    // After a fit of @p ax moved the axes linked to it: those whose own data
+    // give the range they got end automatic, like @p ax.
+    void release_linked(const Axes& ax, bool following, bool animated, ViewState& after);
+    // Start the glide after a pan drag released at (x, y).
+    void start_pan_glide(double x, double y);
+    // A drag that is moving the view (pan, right-drag zoom, 3D camera).
+    bool view_drag_active() const;
+    // Drop such a drag and put the view back where it started.
+    void cancel_view_drag();
     // Fits that reached their target become automatic (fit_axes()).
     void settle_fits();
     // True once the left-button pan moved far enough not to be a click.
@@ -561,6 +602,8 @@ class InputHandler
 
     // Fits on their way, by their final views (settle_fits()).
     std::vector<AxesView> running_fits_;
+    // The axes that move along with such a fit, by their final views.
+    std::vector<AxesView> linked_fits_;
     // An animation was running after the last update().
     bool animating_ = false;
 
@@ -631,9 +674,11 @@ class InputHandler
 
     // Pan tool: a data tip is being dragged along its series (not a pan).
     bool tip_dragging_ = false;
-    // The pan drag went past CLICK_THRESHOLD_PX; until then it moves nothing.
-    bool                    drag_moved_        = false;
+    // The pan drag went past click_distance(); until then it moves nothing.
+    bool drag_moved_ = false;
+    // A press that moves less than this is a click.
     static constexpr double CLICK_THRESHOLD_PX = 5.0;
+    double click_distance() const { return CLICK_THRESHOLD_PX * std::max(1.0f, ui_scale_); }
 
     // Annotate tool state
     bool   annotate_dragging_     = false;
@@ -666,21 +711,23 @@ class InputHandler
         XY,
         Z
     };
-    bool     rclick_zoom_dragging_      = false;
-    bool     rclick_zoom_3d_            = false;   // true when operating on Axes3D
-    ZoomAxis rclick_zoom_axis_          = ZoomAxis::None;
-    double   rclick_zoom_start_x_       = 0.0;
-    double   rclick_zoom_start_y_       = 0.0;
-    double   rclick_zoom_last_x_        = 0.0;
-    double   rclick_zoom_last_y_        = 0.0;
-    double   rclick_zoom_xlim_min_      = 0.0;
-    double   rclick_zoom_xlim_max_      = 0.0;
-    double   rclick_zoom_ylim_min_      = 0.0;
-    double   rclick_zoom_ylim_max_      = 0.0;
-    double   rclick_zoom_zlim_min_      = 0.0;
-    double   rclick_zoom_zlim_max_      = 0.0;
-    double   rclick_zoom_anchor_data_x_ = 0.0;   // data-space anchor (drag-start point)
-    double   rclick_zoom_anchor_data_y_ = 0.0;
+    bool     rclick_zoom_dragging_ = false;
+    bool     rclick_zoom_3d_       = false;   // true when operating on Axes3D
+    ZoomAxis rclick_zoom_axis_     = ZoomAxis::None;
+    double   rclick_zoom_start_x_  = 0.0;
+    double   rclick_zoom_start_y_  = 0.0;
+    // Zoom made so far, as the log of the span's factor, so that the pointer's
+    // place alone sets the zoom, however many events brought it there.
+    double rclick_zoom_done_x_        = 0.0;   // 3D: the one axis
+    double rclick_zoom_done_y_        = 0.0;
+    double rclick_zoom_xlim_min_      = 0.0;
+    double rclick_zoom_xlim_max_      = 0.0;
+    double rclick_zoom_ylim_min_      = 0.0;
+    double rclick_zoom_ylim_max_      = 0.0;
+    double rclick_zoom_zlim_min_      = 0.0;
+    double rclick_zoom_zlim_max_      = 0.0;
+    double rclick_zoom_anchor_data_x_ = 0.0;   // data-space anchor (drag-start point)
+    double rclick_zoom_anchor_data_y_ = 0.0;
     // Screen-space direction of each 3D axis (computed at drag start from camera MVP)
     // Stored as (dx, dy) normalized screen vectors for X, Y, Z axes
     float                   rclick_zoom_axis_sx_[3] = {};   // screen X component for axes [X, Y, Z]
@@ -690,12 +737,48 @@ class InputHandler
     static constexpr float  RCLICK_AXIS_1D_THRESHOLD_DEG =
         15.0f;   // 2D cone half-angle for pure X/Y
 
-    // Inertial pan tracking: velocity in screen px/sec at drag release
-    double last_move_x_ = 0.0;
-    double last_move_y_ = 0.0;
-    using Clock         = std::chrono::steady_clock;
-    Clock::time_point last_move_time_{};
-    Clock::time_point drag_start_time_{};
+    // Pointer positions of the last PAN_GLIDE_WINDOW of a pan drag (and the
+    // one before it): the speed at the release.
+    using Clock = std::chrono::steady_clock;
+    struct PanSample
+    {
+        Clock::time_point time{};
+        double            x = 0.0;
+        double            y = 0.0;
+    };
+    std::vector<PanSample>                     pan_trail_;
+    Clock::time_point                          drag_start_time_{};
+    static constexpr std::chrono::milliseconds PAN_GLIDE_WINDOW{80};
+    void                                       add_pan_sample(double x, double y);
+
+    // Axes whose animation the axes linked to them follow (move_linked()).
+    std::vector<LivePtr<Axes>> leading_axes_;
+
+    static constexpr float WHEEL_ANIM_DURATION = 0.1f;
+
+    // A view on its way to @p end: wheel steps (a new one moves the end, and the
+    // point under the pointer stays where it is all the way), or a 3D fit.
+    struct ViewGlide
+    {
+        LivePtr<AxesBase> axes;
+        ViewState         now;   // as the last frame left it: any other view was set meanwhile
+        ViewState         end;
+        bool              ranges_3d   = false;   // 3D wheel: the ranges, not the camera
+        float             seconds_now = 0.0f;    // a followed live window instead of limits
+        float             seconds_end = 0.0f;
+        float             elapsed     = 0.0f;
+        float             duration    = WHEEL_ANIM_DURATION;
+        bool              running() const { return axes.id() != 0; }
+    };
+    ViewGlide                                  glide_;
+    bool                                       smooth_wheel_   = false;
+    bool                                       reduced_motion_ = false;
+    Clock::time_point                          fine_scroll_{};   // last touchpad-like step
+    static constexpr std::chrono::milliseconds FINE_SCROLL_WINDOW{200};
+    bool                                       eases_in(double y_offset);
+    void set_ranges(Axes3D& ax, const AxisLimits& x, const AxisLimits& y, const AxisLimits& z);
+    void advance_glide(float dt);
+    void finish_glide(const ViewGlide& glide);
 
     // Zoom factor per scroll tick (0.25 = 25% range change per tick)
     static constexpr float ZOOM_FACTOR = 0.25f;
@@ -709,8 +792,8 @@ class InputHandler
     // Auto-fit animation duration (seconds)
     static constexpr float AUTOFIT_ANIM_DURATION = 0.25f;
 
-    // Minimum velocity (data-space units/sec) to trigger inertial pan
-    static constexpr float MIN_INERTIA_VELOCITY = 0.01f;
+    // Slowest release that glides, in pixels per second.
+    static constexpr double MIN_GLIDE_SPEED_PX = 60.0;
 
     // GLFW key constants (to avoid including GLFW in header)
     static constexpr int KEY_R       = 82;

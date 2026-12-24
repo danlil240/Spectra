@@ -24,6 +24,7 @@
 #endif
 
 #include <cmath>
+#include <format>
 #include <sstream>
 
 namespace spectra
@@ -288,6 +289,8 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
                 return;
             }
 
+            // As many digits as the value has (epoch times).
+            const auto         num = [](double v) { return std::format("{}", v); };
             std::ostringstream oss;
             oss << "{\"figure_id\":" << fig_id << ",\"width\":" << fig->width()
                 << ",\"height\":" << fig->height() << ",\"axes_count\":" << fig->axes().size()
@@ -306,8 +309,13 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
                 }
                 auto xl = ax->x_limits();
                 auto yl = ax->y_limits();
-                oss << "{\"index\":" << ai << ",\"x_min\":" << xl.min << ",\"x_max\":" << xl.max
-                    << ",\"y_min\":" << yl.min << ",\"y_max\":" << yl.max << ",\"series\":[";
+                oss << "{\"index\":" << ai << ",\"x_min\":" << num(xl.min)
+                    << ",\"x_max\":" << num(xl.max) << ",\"y_min\":" << num(yl.min)
+                    << ",\"y_max\":" << num(yl.max);
+                if (const Axes* right = ax->twin())
+                    oss << ",\"right_y_min\":" << num(right->y_limits().min)
+                        << ",\"right_y_max\":" << num(right->y_limits().max);
+                oss << ",\"series\":[";
                 for (size_t si = 0; si < ax->series().size(); ++si)
                 {
                     if (si > 0)
@@ -363,9 +371,10 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
                 auto xl = ax3d->x_limits();
                 auto yl = ax3d->y_limits();
                 auto zl = ax3d->z_limits();
-                oss << "{\"index\":" << ai << ",\"x_min\":" << xl.min << ",\"x_max\":" << xl.max
-                    << ",\"y_min\":" << yl.min << ",\"y_max\":" << yl.max << ",\"z_min\":" << zl.min
-                    << ",\"z_max\":" << zl.max << ",\"series_count\":" << ax3d->series().size()
+                oss << "{\"index\":" << ai << ",\"x_min\":" << num(xl.min)
+                    << ",\"x_max\":" << num(xl.max) << ",\"y_min\":" << num(yl.min)
+                    << ",\"y_max\":" << num(yl.max) << ",\"z_min\":" << num(zl.min)
+                    << ",\"z_max\":" << num(zl.max) << ",\"series_count\":" << ax3d->series().size()
                     << "}";
                 ++a3i;
             }

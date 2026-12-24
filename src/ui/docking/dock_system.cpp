@@ -483,6 +483,15 @@ DropTarget DockSystem::compute_drop_target(float x, float y) const
         return DropTarget{};
     }
 
+    // On a tab strip the tab goes between the tabs there: the strip handles it.
+    for (const auto* p : self->split_view_.all_panes())
+    {
+        const Rect h = p->bounds();
+        if (x >= h.x && x < h.x + h.w && y >= h.y - TAB_STRIP_MARGIN
+            && y < h.y + p->tab_height() + TAB_STRIP_MARGIN)
+            return DropTarget{};
+    }
+
     // Compute edge zones
     float edge_w = std::max(b.w * DROP_ZONE_FRACTION, DROP_ZONE_MIN_SIZE);
     float edge_h = std::max(b.h * DROP_ZONE_FRACTION, DROP_ZONE_MIN_SIZE);
@@ -510,10 +519,14 @@ DropTarget DockSystem::compute_drop_target(float x, float y) const
             }
         }
     };
-    try_edge(rel_x, edge_w, DropZone::Left);
-    try_edge(b.w - rel_x, edge_w, DropZone::Right);
-    try_edge(rel_y, edge_h, DropZone::Top);
-    try_edge(b.h - rel_y, edge_h, DropZone::Bottom);
+    // No room for another pane: only a move into this one is offered.
+    if (can_split())
+    {
+        try_edge(rel_x, edge_w, DropZone::Left);
+        try_edge(b.w - rel_x, edge_w, DropZone::Right);
+        try_edge(rel_y, edge_h, DropZone::Top);
+        try_edge(b.h - rel_y, edge_h, DropZone::Bottom);
+    }
 
     DropTarget target;
     target.zone           = zone;

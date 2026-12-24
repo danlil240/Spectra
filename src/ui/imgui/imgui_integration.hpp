@@ -189,7 +189,7 @@ class ImGuiIntegration
 
     // While the app shell has plugin panels that dock, submits the window's
     // dock space and keeps the canvas in its central node.
-    void update_dock_space();
+    void update_dock_space(bool home_screen = false);
     void render(VulkanBackend& backend) const;
 
     // Render a tearoff preview card into a preview window.

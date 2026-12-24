@@ -101,7 +101,7 @@ bool RosCore::init(int argc, char** argv)
 
     BagPlayerConfig playback;
     playback.frame_budget = kBagPlayBudget;
-    bag_player_           = std::make_unique<BagPlayer>(*intr_, playback);
+    bag_player_           = std::make_unique<BagPlayer>(playback);
     bag_display_sync_     = std::make_unique<BagDisplaySync>();
     bag_display_sync_->set_frame_budget(kBagSyncBudget);
 

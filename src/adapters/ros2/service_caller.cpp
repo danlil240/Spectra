@@ -185,24 +185,6 @@ double ServiceCaller::wall_time_s()
 // Service discovery
 // ---------------------------------------------------------------------------
 
-std::vector<ServiceEntry> ServiceCaller::query_services_from_node() const
-{
-    std::vector<ServiceEntry> result;
-    if (!node_)
-        return result;
-    auto raw = node_->get_service_names_and_types();
-    result.reserve(raw.size());
-    for (auto& [name, types] : raw)
-    {
-        ServiceEntry e;
-        e.name      = name;
-        e.all_types = types;
-        e.type      = types.empty() ? "" : types[0];
-        result.push_back(std::move(e));
-    }
-    return result;
-}
-
 ServiceEntry ServiceCaller::entry_from_info(const ServiceInfo& info) const
 {
     ServiceEntry e;
@@ -223,8 +205,8 @@ void ServiceCaller::refresh_services()
         for (auto& si : raw)
             fresh.push_back(entry_from_info(si));
     }
-    // Do NOT fall back to query_services_from_node() — that direct DDS
-    // graph call can deadlock with rmw_fastrtps's discovery thread when
+    // Do NOT fall back to node_->get_service_names_and_types() — that direct
+    // DDS graph call can deadlock with rmw_fastrtps's discovery thread when
     // namespaced participants are present.  Return empty and let the
     // caller retry after TopicDiscovery has refreshed.
 

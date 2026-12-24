@@ -166,8 +166,7 @@ class TopicDiscovery
     // Set the fully-qualified name of the spectra-ros own node to hide from
     // all panel data (node list, publisher_nodes, subscriber_nodes).
     // Pass an empty string to disable filtering (default).
-    void               set_self_node_name(const std::string& fq_name);
-    const std::string& self_node_name() const;
+    void set_self_node_name(const std::string& fq_name);
 
     // ---------- accessors (snapshot of last refresh) ---------------------
 
@@ -228,11 +227,6 @@ class TopicDiscovery
 
     // Enrich ALL topics at once (used by passes requested with refresh()).
     void enrich_all();
-
-    // Diff helpers — compare new snapshot against cache, fire callbacks.
-    void diff_topics(const std::vector<TopicInfo>& fresh);
-    void diff_services(const std::vector<ServiceInfo>& fresh);
-    void diff_nodes(const std::vector<NodeInfo>& fresh);
 
     // Query helpers.
     std::vector<TopicInfo>   query_topics() const;

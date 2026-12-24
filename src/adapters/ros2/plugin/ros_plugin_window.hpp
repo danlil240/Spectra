@@ -96,9 +96,6 @@ class RosPluginWindow final : public RosPanelActions
     bool is_favorite_topic(const std::string& topic) const override;
     void toggle_favorite_topic(const std::string& topic) override;
 
-    // The ROS menu's command ids, in menu order (panel toggles, then bag).
-    static std::vector<std::string> command_ids();
-
    private:
     void register_panels();
     void register_commands_and_menu();

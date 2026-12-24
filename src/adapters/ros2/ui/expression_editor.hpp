@@ -156,10 +156,6 @@ class ExpressionEditor
     // Force the input buffer to a specific string (e.g. after loading preset).
     void set_pending_expression(const std::string& expr);
 
-    // The series name typed next to the expression.
-    const std::string& pending_label() const { return label_buf_; }
-    void               set_pending_label(const std::string& label);
-
     // The last error message from the most recent compile attempt (empty = ok).
     const std::string& last_error() const { return last_error_; }
     int                last_error_col() const { return last_error_col_; }

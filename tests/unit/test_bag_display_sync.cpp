@@ -370,8 +370,7 @@ TEST_F(BagDisplaySyncTest, AStepBackReadsWhatThePlayheadNeeds)
 
 TEST_F(BagDisplaySyncTest, ThePlayerReadsOnlyTheTopicsThatAreShown)
 {
-    MessageIntrospector intr;
-    BagPlayer           player(intr);
+    BagPlayer player;
     player.set_topics({});
     ASSERT_TRUE(player.open(bag_dir_));
     std::vector<std::pair<std::string, int64_t>> given;
@@ -412,10 +411,9 @@ TEST_F(BagDisplaySyncTest, ThePlayerReadsOnlyTheTopicsThatAreShown)
 // Without waiting for the reader: the frame is not held, and nothing is lost.
 TEST_F(BagDisplaySyncTest, TheFrameDoesNotWaitForTheReader)
 {
-    MessageIntrospector intr;
-    BagPlayerConfig     config;
+    BagPlayerConfig config;
     config.frame_budget = std::chrono::milliseconds(5);
-    BagPlayer player(intr, config);
+    BagPlayer player(config);
     ASSERT_TRUE(player.open(bag_dir_));
     std::vector<int64_t> times;
     player.set_on_raw_message([&](const BagMessage& m) { times.push_back(m.timestamp_ns); });
@@ -547,8 +545,7 @@ TEST_F(BagDisplaySyncTest, ReopenReadsStaticAgain)
 
 TEST_F(BagDisplaySyncTest, PlayerOpenReadsNoMessages)
 {
-    auto intr   = std::make_unique<MessageIntrospector>();
-    auto player = std::make_unique<BagPlayer>(*intr);
+    auto player = std::make_unique<BagPlayer>();
 
     ASSERT_TRUE(player->open(bag_dir_));
     EXPECT_EQ(player->reader_messages_read(), 0u);

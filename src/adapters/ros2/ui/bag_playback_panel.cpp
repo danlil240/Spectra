@@ -249,51 +249,45 @@ void BagPlaybackPanel::draw_toolbar()
     ImGui::TextDisabled("%s", time_text.c_str());
 
     // Rate slider.
-    if (show_rate_slider_)
-    {
-        const double cur_rate = has_player ? player_->rate() : 1.0;
-        if (!rate_slider_dirty_)
-            rate_slider_ = static_cast<float>(cur_rate);
+    const double cur_rate = has_player ? player_->rate() : 1.0;
+    if (!rate_slider_dirty_)
+        rate_slider_ = static_cast<float>(cur_rate);
 
-        const float slider_w = ImGui::GetFontSize() * 6.0f;
-        same_line_if_fits(slider_w);
-        ImGui::SetNextItemWidth(slider_w);
-        ImGui::PushID("##rate_slider");
-        if (ImGui::SliderFloat("##r",
-                               &rate_slider_,
-                               0.1f,
-                               10.0f,
-                               rate_label(static_cast<double>(rate_slider_)).c_str(),
-                               ImGuiSliderFlags_Logarithmic))
-        {
-            rate_slider_dirty_ = true;
-            if (has_player)
-                player_->set_rate(static_cast<double>(rate_slider_));
-        }
-        if (!ImGui::IsItemActive())
-            rate_slider_dirty_ = false;
-        ImGui::PopID();
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Playback rate (0.1× – 10×)");
+    const float slider_w = ImGui::GetFontSize() * 6.0f;
+    same_line_if_fits(slider_w);
+    ImGui::SetNextItemWidth(slider_w);
+    ImGui::PushID("##rate_slider");
+    if (ImGui::SliderFloat("##r",
+                           &rate_slider_,
+                           0.1f,
+                           10.0f,
+                           rate_label(static_cast<double>(rate_slider_)).c_str(),
+                           ImGuiSliderFlags_Logarithmic))
+    {
+        rate_slider_dirty_ = true;
+        if (has_player)
+            player_->set_rate(static_cast<double>(rate_slider_));
     }
+    if (!ImGui::IsItemActive())
+        rate_slider_dirty_ = false;
+    ImGui::PopID();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Playback rate (0.1× – 10×)");
 
     // Loop toggle.
-    if (show_loop_button_)
+    const bool looping = has_player && player_->loop();
+    same_line_if_fits(button_width("Loop"));
+    if (looping)
+        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+    if (ImGui::Button("Loop"))
     {
-        const bool looping = has_player && player_->loop();
-        same_line_if_fits(button_width("Loop"));
-        if (looping)
-            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        if (ImGui::Button("Loop"))
-        {
-            if (has_player)
-                player_->set_loop(!looping);
-        }
-        if (looping)
-            ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Toggle loop playback");
+        if (has_player)
+            player_->set_loop(!looping);
     }
+    if (looping)
+        ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Toggle loop playback");
 }
 
 // ---------------------------------------------------------------------------

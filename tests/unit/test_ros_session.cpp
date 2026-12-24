@@ -1,13 +1,15 @@
 // test_ros_session.cpp — Unit tests for RosSession save/load (G3).
 //
 // All tests are pure C++ logic — no ROS2 runtime, no ImGui, no GPU.
-// Tests cover: JSON serialization, deserialization, round-trips, recent list,
-// auto-save, path helpers, edge cases.
+// Tests cover: JSON serialization, deserialization, round-trips, paths, edge cases.
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -21,18 +23,19 @@ using ros2::DisplaySessionEntry;
 using ros2::ExpressionEntry;
 using ros2::ExpressionPresetEntry;
 using ros2::PanelVisibility;
-using ros2::RecentEntry;
-using ros2::SaveResult;
-using ros2::LoadResult;
 using ros2::TopicMonitorState;
 
 // ===========================================================================
 // Helpers
 // ===========================================================================
 
-static std::string tmp_path(const std::string& name)
+static void read_preset(const std::string& path, RosSession& out)
 {
-    return std::string("/tmp/spectra_test_session_") + name;
+    std::ifstream      in(path, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    std::string error;
+    ASSERT_TRUE(RosSessionManager::deserialize(text.str(), out, error)) << error;
 }
 
 static RosSession make_session()
@@ -104,49 +107,6 @@ static RosSession make_session()
     s.topic_monitor.show_bw   = false;
 
     return s;
-}
-
-// ===========================================================================
-// Suite 1: JSON escape
-// ===========================================================================
-
-TEST(JsonEscape, Empty)
-{
-    EXPECT_EQ(RosSessionManager::json_escape(""), "");
-}
-
-TEST(JsonEscape, PlainAscii)
-{
-    EXPECT_EQ(RosSessionManager::json_escape("hello"), "hello");
-}
-
-TEST(JsonEscape, DoubleQuote)
-{
-    EXPECT_EQ(RosSessionManager::json_escape("say \"hi\""), "say \\\"hi\\\"");
-}
-
-TEST(JsonEscape, Backslash)
-{
-    EXPECT_EQ(RosSessionManager::json_escape("a\\b"), "a\\\\b");
-}
-
-TEST(JsonEscape, Newline)
-{
-    EXPECT_EQ(RosSessionManager::json_escape("line1\nline2"), "line1\\nline2");
-}
-
-TEST(JsonEscape, Tab)
-{
-    EXPECT_EQ(RosSessionManager::json_escape("col1\tcol2"), "col1\\tcol2");
-}
-
-TEST(JsonEscape, MixedSpecial)
-{
-    std::string s = "path/to\\\"file\"\n";
-    std::string e = RosSessionManager::json_escape(s);
-    EXPECT_NE(e.find("\\\\"), std::string::npos);
-    EXPECT_NE(e.find("\\\""), std::string::npos);
-    EXPECT_NE(e.find("\\n"), std::string::npos);
 }
 
 // ===========================================================================
@@ -227,34 +187,6 @@ TEST(JsonGetBool, Missing)
 }
 
 // ===========================================================================
-// Suite 3: ISO-8601 timestamp
-// ===========================================================================
-
-TEST(Iso8601, NonEmpty)
-{
-    std::string ts = RosSessionManager::current_iso8601();
-    EXPECT_FALSE(ts.empty());
-}
-
-TEST(Iso8601, EndsWithZ)
-{
-    std::string ts = RosSessionManager::current_iso8601();
-    EXPECT_EQ(ts.back(), 'Z');
-}
-
-TEST(Iso8601, HasTSeparator)
-{
-    std::string ts = RosSessionManager::current_iso8601();
-    EXPECT_NE(ts.find('T'), std::string::npos);
-}
-
-TEST(Iso8601, Length20)
-{
-    std::string ts = RosSessionManager::current_iso8601();
-    EXPECT_EQ(ts.size(), 20u);   // "YYYY-MM-DDTHH:MM:SSZ"
-}
-
-// ===========================================================================
 // Suite 4: serialize / deserialize round-trip
 // ===========================================================================
 
@@ -287,21 +219,6 @@ TEST(RoundTrip, InvalidUtf8InStringsDoesNotThrow)
     std::string err;
     ASSERT_TRUE(RosSessionManager::deserialize(json, out, err)) << err;
     EXPECT_NE(out.description.find("byte"), std::string::npos);
-}
-
-TEST(RoundTrip, InvalidUtf8SessionWriteReportsNoException)
-{
-    RosSession s;
-    s.version     = ros2::SESSION_FORMAT_VERSION;
-    s.description = std::string("\xA5\xA5");
-    const auto path =
-        (std::filesystem::temp_directory_path() / "spectra_ros_bad_utf8.json").string();
-    RosSessionManager mgr;
-    SaveResult        r;
-    ASSERT_NO_THROW(r = mgr.write_session(s, path));
-    EXPECT_TRUE(r.ok) << r.error;
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
 }
 
 TEST(RoundTrip, NodeName)
@@ -842,191 +759,11 @@ TEST(Deserialize, MissingAxisFieldsDefaultToTimeSeries)
 }
 
 // ===========================================================================
-// Suite 6: Save / load to disk
-// ===========================================================================
-
-TEST(SaveLoad, SaveAndLoadRoundTrip)
-{
-    RosSessionManager mgr;
-    RosSession        s    = make_session();
-    std::string       path = tmp_path("save_load.spectra-ros-session");
-
-    SaveResult sr = mgr.save(s, path);
-    ASSERT_TRUE(sr.ok) << sr.error;
-    EXPECT_EQ(sr.path, path);
-    EXPECT_TRUE(std::filesystem::exists(path));
-
-    LoadResult lr = mgr.load(path);
-    ASSERT_TRUE(lr.ok) << lr.error;
-    EXPECT_EQ(lr.session.node_name, s.node_name);
-    EXPECT_EQ(lr.session.layout, s.layout);
-    EXPECT_EQ(lr.session.subscriptions.size(), s.subscriptions.size());
-
-    std::filesystem::remove(path);
-}
-
-TEST(SaveLoad, SaveStampsTimestamp)
-{
-    RosSessionManager mgr;
-    RosSession        s;
-    std::string       path = tmp_path("stamp.spectra-ros-session");
-
-    SaveResult sr = mgr.save(s, path);
-    ASSERT_TRUE(sr.ok);
-
-    LoadResult lr = mgr.load(path);
-    ASSERT_TRUE(lr.ok);
-    EXPECT_FALSE(lr.session.saved_at.empty());
-    EXPECT_EQ(lr.session.saved_at.back(), 'Z');
-
-    std::filesystem::remove(path);
-}
-
-TEST(SaveLoad, EmptyPathFails)
-{
-    RosSessionManager mgr;
-    RosSession        s;
-    SaveResult        sr = mgr.save(s, "");
-    EXPECT_FALSE(sr.ok);
-    EXPECT_FALSE(sr.error.empty());
-}
-
-TEST(SaveLoad, LoadNonexistentFails)
-{
-    RosSessionManager mgr;
-    LoadResult        lr = mgr.load("/tmp/does_not_exist_xyz.spectra-ros-session");
-    EXPECT_FALSE(lr.ok);
-    EXPECT_FALSE(lr.error.empty());
-}
-
-TEST(SaveLoad, SaveSetsLastPath)
-{
-    RosSessionManager mgr;
-    RosSession        s;
-    std::string       path = tmp_path("last_path.spectra-ros-session");
-    mgr.save(s, path);
-    EXPECT_EQ(mgr.last_path(), path);
-    std::filesystem::remove(path);
-}
-
-TEST(SaveLoad, LoadSetsLastPath)
-{
-    RosSessionManager mgr;
-    RosSession        s;
-    std::string       path = tmp_path("load_last_path.spectra-ros-session");
-    mgr.save(s, path);
-    mgr.set_last_path("");   // reset
-
-    mgr.load(path);
-    EXPECT_EQ(mgr.last_path(), path);
-    std::filesystem::remove(path);
-}
-
-// ===========================================================================
-// Suite 7: auto_save
-// ===========================================================================
-
-TEST(AutoSave, NoLastPathFails)
-{
-    RosSessionManager mgr;
-    RosSession        s;
-    SaveResult        sr = mgr.auto_save(s);
-    EXPECT_FALSE(sr.ok);
-    EXPECT_FALSE(sr.error.empty());
-}
-
-TEST(AutoSave, AutoSaveToLastPath)
-{
-    RosSessionManager mgr;
-    RosSession        s;
-    s.node_name      = "auto_save_node";
-    std::string path = tmp_path("auto_save.spectra-ros-session");
-
-    mgr.set_last_path(path);
-    SaveResult sr = mgr.auto_save(s);
-    ASSERT_TRUE(sr.ok) << sr.error;
-    EXPECT_TRUE(std::filesystem::exists(path));
-
-    LoadResult lr = mgr.load(path);
-    ASSERT_TRUE(lr.ok);
-    EXPECT_EQ(lr.session.node_name, "auto_save_node");
-
-    std::filesystem::remove(path);
-}
-
-TEST(AutoSave, SaveThenAutoSaveUpdatesFile)
-{
-    RosSessionManager mgr;
-    RosSession        s1, s2;
-    s1.node_name     = "first";
-    s2.node_name     = "second";
-    std::string path = tmp_path("auto_save2.spectra-ros-session");
-
-    mgr.save(s1, path);
-    s2.node_name = "second";
-    mgr.auto_save(s2);
-
-    LoadResult lr = mgr.load(path);
-    ASSERT_TRUE(lr.ok);
-    EXPECT_EQ(lr.session.node_name, "second");
-
-    std::filesystem::remove(path);
-}
-
-// ===========================================================================
-// Suite 8: Recent list serialization
-// ===========================================================================
-
-TEST(RecentList, SerializeEmpty)
-{
-    std::string json = RosSessionManager::serialize_recent({});
-    EXPECT_NE(json.find('['), std::string::npos);
-    EXPECT_NE(json.find(']'), std::string::npos);
-}
-
-TEST(RecentList, SerializeDeserializeRoundTrip)
-{
-    std::vector<RecentEntry> entries;
-    RecentEntry              e1;
-    e1.path     = "/home/user/session1.spectra-ros-session";
-    e1.node     = "node1";
-    e1.saved_at = "2026-03-05T10:00:00Z";
-    entries.push_back(e1);
-
-    RecentEntry e2;
-    e2.path     = "/home/user/session2.spectra-ros-session";
-    e2.node     = "node2";
-    e2.saved_at = "2026-03-05T11:00:00Z";
-    entries.push_back(e2);
-
-    std::string json   = RosSessionManager::serialize_recent(entries);
-    auto        loaded = RosSessionManager::deserialize_recent(json);
-
-    ASSERT_EQ(loaded.size(), 2u);
-    EXPECT_EQ(loaded[0].path, e1.path);
-    EXPECT_EQ(loaded[0].node, e1.node);
-    EXPECT_EQ(loaded[0].saved_at, e1.saved_at);
-    EXPECT_EQ(loaded[1].path, e2.path);
-}
-
-TEST(RecentList, DeserializeEmptyJson)
-{
-    auto loaded = RosSessionManager::deserialize_recent("[]");
-    EXPECT_TRUE(loaded.empty());
-}
-
-TEST(RecentList, DeserializeInvalidJson)
-{
-    auto loaded = RosSessionManager::deserialize_recent("not json");
-    EXPECT_TRUE(loaded.empty());
-}
-
-// ===========================================================================
-// Suite 9: Recent list management (push_recent / remove_recent)
+// Suite 9: Files in the config directory
 // ===========================================================================
 
 // Use a private SPECTRA_CONFIG_DIR to avoid touching the real ~/.config
-struct RecentFixture : public ::testing::Test
+struct ConfigDirFixture : public ::testing::Test
 {
     std::string old_config_dir;
     bool        had_config_dir = false;
@@ -1054,136 +791,6 @@ struct RecentFixture : public ::testing::Test
         std::filesystem::remove_all(fake_home);
     }
 };
-
-TEST_F(RecentFixture, PushAndLoadRecent)
-{
-    RosSessionManager mgr;
-    mgr.push_recent("/path/to/session.spectra-ros-session", "my_node", "2026-03-05T12:00:00Z");
-
-    auto list = mgr.load_recent();
-    ASSERT_EQ(list.size(), 1u);
-    EXPECT_EQ(list[0].path, "/path/to/session.spectra-ros-session");
-    EXPECT_EQ(list[0].node, "my_node");
-}
-
-TEST_F(RecentFixture, PushPromotesExisting)
-{
-    RosSessionManager mgr;
-    mgr.push_recent("/path/a.spectra-ros-session", "a", "2026-01-01T00:00:00Z");
-    mgr.push_recent("/path/b.spectra-ros-session", "b", "2026-01-02T00:00:00Z");
-    mgr.push_recent("/path/a.spectra-ros-session", "a", "2026-01-03T00:00:00Z");
-
-    auto list = mgr.load_recent();
-    // 'a' should be at front after re-push, list should have 2 unique entries
-    ASSERT_EQ(list.size(), 2u);
-    EXPECT_EQ(list[0].path, "/path/a.spectra-ros-session");
-}
-
-TEST_F(RecentFixture, TrimsToMaxRecent)
-{
-    RosSessionManager mgr;
-    for (int i = 0; i < RosSessionManager::MAX_RECENT + 5; ++i)
-    {
-        mgr.push_recent("/path/s" + std::to_string(i) + ".spectra-ros-session",
-                        "node" + std::to_string(i),
-                        "2026-01-01T00:00:00Z");
-    }
-    auto list = mgr.load_recent();
-    EXPECT_LE(static_cast<int>(list.size()), RosSessionManager::MAX_RECENT);
-}
-
-TEST_F(RecentFixture, RemoveRecent)
-{
-    RosSessionManager mgr;
-    mgr.push_recent("/path/a.spectra-ros-session", "a", "");
-    mgr.push_recent("/path/b.spectra-ros-session", "b", "");
-    mgr.remove_recent("/path/a.spectra-ros-session");
-
-    auto list = mgr.load_recent();
-    ASSERT_EQ(list.size(), 1u);
-    EXPECT_EQ(list[0].path, "/path/b.spectra-ros-session");
-}
-
-TEST_F(RecentFixture, ClearRecent)
-{
-    RosSessionManager mgr;
-    mgr.push_recent("/path/a.spectra-ros-session", "a", "");
-    mgr.push_recent("/path/b.spectra-ros-session", "b", "");
-    mgr.clear_recent();
-
-    auto list = mgr.load_recent();
-    EXPECT_TRUE(list.empty());
-}
-
-TEST_F(RecentFixture, LoadRecentEmpty)
-{
-    RosSessionManager mgr;
-    auto              list = mgr.load_recent();
-    EXPECT_TRUE(list.empty());
-}
-
-// ===========================================================================
-// Suite 10: Path helpers
-// ===========================================================================
-
-TEST(PathHelpers, DefaultRecentPathContainsSpectra)
-{
-    std::string p = RosSessionManager::default_recent_path();
-    EXPECT_NE(p.find("spectra"), std::string::npos);
-    EXPECT_NE(p.find("ros_recent.json"), std::string::npos);
-}
-
-TEST(PathHelpers, DefaultSessionPathContainsNodeName)
-{
-    std::string p = RosSessionManager::default_session_path("my_robot");
-    EXPECT_NE(p.find("my_robot"), std::string::npos);
-    EXPECT_NE(p.find(".spectra-ros-session"), std::string::npos);
-}
-
-TEST(PathHelpers, DefaultSessionPathSanitisesSlash)
-{
-    std::string p = RosSessionManager::default_session_path("/ns/my_node");
-    EXPECT_EQ(p.find("/ns/my_node"), std::string::npos);
-    EXPECT_NE(p.find("_ns_my_node"), std::string::npos);
-}
-
-TEST(PathHelpers, DefaultSessionPathEmptyNode)
-{
-    std::string p = RosSessionManager::default_session_path("");
-    EXPECT_NE(p.find("default"), std::string::npos);
-}
-
-// ===========================================================================
-// Suite 11: SaveResult / LoadResult operator bool
-// ===========================================================================
-
-TEST(Results, SaveResultOk)
-{
-    SaveResult r;
-    r.ok = true;
-    EXPECT_TRUE(static_cast<bool>(r));
-}
-
-TEST(Results, SaveResultFail)
-{
-    SaveResult r;
-    r.ok = false;
-    EXPECT_FALSE(static_cast<bool>(r));
-}
-
-TEST(Results, LoadResultOk)
-{
-    LoadResult r;
-    r.ok = true;
-    EXPECT_TRUE(static_cast<bool>(r));
-}
-
-TEST(Results, LoadResultFail)
-{
-    LoadResult r;
-    r.ok = false;
-    EXPECT_FALSE(static_cast<bool>(r));
-}
 
 // ===========================================================================
 // Suite 12: Edge cases
@@ -1265,16 +872,6 @@ TEST(EdgeCases, DefaultPanelsWhenMissing)
     EXPECT_FALSE(out.panels.visible("ros.bag_info"));
 }
 
-TEST(EdgeCases, SessionExtConst)
-{
-    EXPECT_STREQ(RosSessionManager::SESSION_EXT, "spectra-ros-session");
-}
-
-TEST(EdgeCases, MaxRecentConst)
-{
-    EXPECT_EQ(RosSessionManager::MAX_RECENT, 10);
-}
-
 TEST(EdgeCases, FormatVersionConst)
 {
     EXPECT_EQ(ros2::SESSION_FORMAT_VERSION, 3);
@@ -1290,11 +887,10 @@ TEST(SessionPresets, TuningPresetLoadsWithPlots)
         std::string(SPECTRA_SOURCE_DIR) + "/sessions/presets/tuning.spectra-ros-session";
     ASSERT_TRUE(std::filesystem::exists(path)) << path;
 
-    RosSessionManager mgr;
-    const LoadResult  lr = mgr.load(path);
-    ASSERT_TRUE(lr.ok) << lr.error;
-    EXPECT_GE(lr.session.subscriptions.size(), 2u);
-    EXPECT_EQ(lr.session.layout, "default");
+    RosSession session;
+    ASSERT_NO_FATAL_FAILURE(read_preset(path, session));
+    EXPECT_GE(session.subscriptions.size(), 2u);
+    EXPECT_EQ(session.layout, "default");
 }
 
 TEST(SessionPresets, BagReviewPresetEnablesBagPanels)
@@ -1303,12 +899,11 @@ TEST(SessionPresets, BagReviewPresetEnablesBagPanels)
         std::string(SPECTRA_SOURCE_DIR) + "/sessions/presets/bag_review.spectra-ros-session";
     ASSERT_TRUE(std::filesystem::exists(path)) << path;
 
-    RosSessionManager mgr;
-    const LoadResult  lr = mgr.load(path);
-    ASSERT_TRUE(lr.ok) << lr.error;
-    EXPECT_TRUE(lr.session.panels.visible("ros.bag_info"));
-    EXPECT_TRUE(lr.session.panels.visible("ros.bag_playback"));
-    EXPECT_TRUE(lr.session.panels.visible("ros.plot_area"));
+    RosSession session;
+    ASSERT_NO_FATAL_FAILURE(read_preset(path, session));
+    EXPECT_TRUE(session.panels.visible("ros.bag_info"));
+    EXPECT_TRUE(session.panels.visible("ros.bag_playback"));
+    EXPECT_TRUE(session.panels.visible("ros.plot_area"));
 }
 
 TEST(SessionPresets, BringupPresetHasCmdVelPlots)
@@ -1317,11 +912,10 @@ TEST(SessionPresets, BringupPresetHasCmdVelPlots)
         std::string(SPECTRA_SOURCE_DIR) + "/sessions/presets/bringup.spectra-ros-session";
     ASSERT_TRUE(std::filesystem::exists(path)) << path;
 
-    RosSessionManager mgr;
-    const LoadResult  lr = mgr.load(path);
-    ASSERT_TRUE(lr.ok) << lr.error;
-    ASSERT_GE(lr.session.subscriptions.size(), 2u);
-    EXPECT_EQ(lr.session.subscriptions[0].topic, "/cmd_vel");
+    RosSession session;
+    ASSERT_NO_FATAL_FAILURE(read_preset(path, session));
+    ASSERT_GE(session.subscriptions.size(), 2u);
+    EXPECT_EQ(session.subscriptions[0].topic, "/cmd_vel");
 }
 
 // ===========================================================================
@@ -1498,30 +1092,7 @@ TEST(SessionV3, VersionOneFileLoadsWithDefaults)
     EXPECT_TRUE(out.subscriptions[0].style.visible);
 }
 
-// ===========================================================================
-// Suite: write_session / read_session leave the recent list alone
-// ===========================================================================
-
-TEST_F(RecentFixture, WriteAndReadSessionHaveNoSideEffects)
-{
-    RosSessionManager mgr;
-    RosSession        s;
-    s.node_name = "quiet";
-
-    const std::string path = (std::filesystem::path(fake_home) / "quiet.session.json").string();
-    const SaveResult  sr   = mgr.write_session(s, path);
-    ASSERT_TRUE(sr.ok) << sr.error;
-    EXPECT_TRUE(std::filesystem::exists(path));
-    EXPECT_TRUE(mgr.last_path().empty());
-
-    const LoadResult lr = mgr.read_session(path);
-    ASSERT_TRUE(lr.ok) << lr.error;
-    EXPECT_EQ(lr.session.node_name, "quiet");
-    EXPECT_TRUE(mgr.last_path().empty());
-    EXPECT_TRUE(mgr.load_recent().empty());
-}
-
-TEST_F(RecentFixture, DefaultAutosavePathIsInTheConfigDirectory)
+TEST_F(ConfigDirFixture, DefaultAutosavePathIsInTheConfigDirectory)
 {
     const std::filesystem::path path(RosSessionManager::default_autosave_path());
     EXPECT_EQ(path.filename().string(), "ros_autosave.session.json");

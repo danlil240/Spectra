@@ -278,19 +278,6 @@ float NodeGraphPanel::ideal_length() const
     return ideal_length_;
 }
 
-void NodeGraphPanel::set_layout_mode(GraphLayoutMode m)
-{
-    std::lock_guard<std::mutex> lock(mutex_);
-    layout_mode_ = m;
-    reset_layout_unlocked();
-}
-
-GraphLayoutMode NodeGraphPanel::layout_mode() const
-{
-    std::lock_guard<std::mutex> lock(mutex_);
-    return layout_mode_;
-}
-
 // ---------------------------------------------------------------------------
 // accessors
 // ---------------------------------------------------------------------------
@@ -350,19 +337,6 @@ void NodeGraphPanel::set_node_filter_callback(NodeFilterCallback cb)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     node_filter_cb_ = std::move(cb);
-}
-
-std::string NodeGraphPanel::selected_ros_node() const
-{
-    std::lock_guard<std::mutex> lock(mutex_);
-    // Return only if the selected item is a ROS node (not a topic).
-    if (selected_id_.empty())
-        return {};
-    auto it = node_index_.find(selected_id_);
-    if (it == node_index_.end())
-        return {};
-    const GraphNode& n = nodes_[it->second];
-    return (n.kind == GraphNodeKind::RosNode) ? n.id : std::string{};
 }
 
 // ---------------------------------------------------------------------------
@@ -1068,12 +1042,6 @@ void NodeGraphPanel::layout_steps(int n)
     std::lock_guard<std::mutex> lock(mutex_);
     for (int i = 0; i < n; ++i)
         layout_step_unlocked();
-}
-
-void NodeGraphPanel::layout_step()
-{
-    std::lock_guard<std::mutex> lock(mutex_);
-    layout_step_unlocked();
 }
 
 // ---------------------------------------------------------------------------

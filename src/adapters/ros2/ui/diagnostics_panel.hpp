@@ -7,37 +7,17 @@
 // tables.  A short sparkline history tracks status changes over time, and
 // alert callbacks fire on every OK→WARN/ERROR transition.
 //
-// ROS2 message layout (CDR, parsed without codegen):
-//   DiagnosticArray:
-//     std_msgs/Header header
-//     DiagnosticStatus[] status
-//       byte level          (0=OK, 1=WARN, 2=ERROR, 3=STALE)
-//       string name
-//       string message
-//       string hardware_id
-//       KeyValue[] values
-//         string key
-//         string value
-//
 // Thread model:
-//   push_message() — safe from ROS2 executor thread (lock-free ring buffer)
-//   poll() / draw() — render thread only (acquires mutex)
-//   All shared state behind mutex_
-//
-// CDR parsing:
-//   Uses raw byte arithmetic identical to the pattern in bag_player.cpp.
-//   String: 4-byte LE length + data (no null terminator in length).
-//   Sequence: 4-byte LE count + elements.
-//   No dependency on rosidl_typesupport at runtime (avoids schema lookup
-//   for this well-known fixed message type).
+//   The subscription callback (ROS2 executor thread) stages status arrays
+//   behind pending_mutex_; poll() / draw() run on the render thread only.
 //
 // Typical usage:
 //   DiagnosticsPanel panel;
 //   panel.set_node(&node);          // wire ROS2 node before calling start()
-//   panel.start();                  // creates GenericSubscription
+//   panel.start();                  // subscribes
 //
 //   // In render loop:
-//   panel.poll();                   // drain ring buffer into model
+//   panel.poll();                   // apply new statuses to the model
 //   panel.draw();                   // render ImGui window
 
 #include <atomic>
@@ -187,16 +167,6 @@ struct DiagnosticsModel
 };
 
 // ---------------------------------------------------------------------------
-// DiagRawMessage — raw CDR bytes of one DiagnosticArray, queued via ring.
-// ---------------------------------------------------------------------------
-
-struct DiagRawMessage
-{
-    std::vector<uint8_t> data;
-    int64_t              arrival_ns{0};
-};
-
-// ---------------------------------------------------------------------------
 // DiagnosticsPanel
 // ---------------------------------------------------------------------------
 
@@ -236,7 +206,7 @@ class DiagnosticsPanel
     // Per-frame update (render thread)
     // -----------------------------------------------------------------------
 
-    // Drain ring buffer, parse CDR, update model, fire alert callbacks.
+    // Apply the statuses that arrived, update model, fire alert callbacks.
     // Call once per frame before draw().
     void poll();
 
@@ -265,11 +235,6 @@ class DiagnosticsPanel
     void   set_stale_threshold_s(double s) { stale_threshold_s_ = s; }
     double stale_threshold_s() const { return stale_threshold_s_; }
 
-    // Maximum raw messages buffered from the executor thread (ring, default 256).
-    // Must be set before start().
-    void   set_ring_depth(size_t d) { ring_depth_ = d; }
-    size_t ring_depth() const { return ring_depth_; }
-
     // -----------------------------------------------------------------------
     // Callbacks
     // -----------------------------------------------------------------------
@@ -283,8 +248,8 @@ class DiagnosticsPanel
     // Testing helpers (no ImGui, no ROS2 runtime required)
     // -----------------------------------------------------------------------
 
-    // Inject a pre-built DiagStatus directly into the model (bypasses CDR +
-    // ring buffer).  Fires alert callback on transitions.  Render-thread only.
+    // Inject a pre-built DiagStatus directly into the model (bypasses the
+    // subscription).  Fires alert callback on transitions.  Render-thread only.
     void inject_status(const DiagStatus& s);
 
     // Inject a full DiagnosticArray (vector of statuses).
@@ -293,21 +258,11 @@ class DiagnosticsPanel
     // Access the model (render-thread only, after poll()).
     const DiagnosticsModel& model() const { return model_; }
 
-    // Number of raw messages waiting in the ring buffer.
-    size_t pending_raw() const;
-
     // Changes when statuses arrive or become stale.
     uint64_t activity() const
     {
         return model_.total_messages + static_cast<uint64_t>(model_.count_stale);
     }
-
-    // Parse a DiagnosticArray from raw CDR bytes.
-    // Static so it can be unit-tested independently.
-    // Returns parsed statuses; empty on parse failure.
-    static std::vector<DiagStatus> parse_diag_array(const uint8_t* data,
-                                                    size_t         len,
-                                                    int64_t        arrival_ns);
 
     // Compute RGBA badge colour for a DiagLevel.
     // Returns {r, g, b, a} in [0, 1] float range.
@@ -320,22 +275,6 @@ class DiagnosticsPanel
     // -----------------------------------------------------------------------
     // Internal helpers
     // -----------------------------------------------------------------------
-
-    // Low-level CDR helper: read a 4-byte LE uint32 from buf[offset].
-    // Returns 0 and sets offset beyond buf length on underflow.
-    static uint32_t read_u32(const uint8_t* buf, size_t len, size_t& offset);
-
-    // Read a CDR string (4-byte length + bytes, no null in length).
-    // Returns "" on underflow.
-    static std::string read_string(const uint8_t* buf, size_t len, size_t& offset);
-
-    // Read a single DiagnosticStatus from CDR at offset.
-    // Returns false on underflow.
-    static bool read_diag_status(const uint8_t* buf,
-                                 size_t         len,
-                                 size_t&        offset,
-                                 DiagStatus&    out,
-                                 int64_t        arrival_ns);
 
 #ifdef SPECTRA_USE_IMGUI
     // Draw the summary badge bar (OK/WARN/ERR/STALE counts).
@@ -356,21 +295,6 @@ class DiagnosticsPanel
 #endif
 
     // -----------------------------------------------------------------------
-    // Ring buffer (lock-free SPSC: executor = producer, poll = consumer)
-    // -----------------------------------------------------------------------
-
-    std::vector<DiagRawMessage> ring_;
-    size_t                      ring_mask_{0};
-    std::atomic<size_t>         ring_head_{0};   // producer
-    std::atomic<size_t>         ring_tail_{0};   // consumer
-
-    // Push a raw message from the executor thread.
-    void ring_push(DiagRawMessage msg);
-
-    // Pop one raw message on the render thread.
-    bool ring_pop(DiagRawMessage& out);
-
-    // -----------------------------------------------------------------------
     // State
     // -----------------------------------------------------------------------
 
@@ -387,7 +311,6 @@ class DiagnosticsPanel
     std::string topic_{"diagnostics"};   // without leading slash (rclcpp resolves)
     std::string title_{"Diagnostics"};
     double      stale_threshold_s_{5.0};
-    size_t      ring_depth_{256};
 
     // Model (render-thread only after construction).
     DiagnosticsModel model_;

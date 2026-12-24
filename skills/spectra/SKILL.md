@@ -33,18 +33,23 @@ Every route needs a working Vulkan 1.2 driver (Mesa, NVIDIA, AMD, Intel, or Molt
 A machine with no GPU can use Mesa's software driver (`mesa-vulkan-drivers` on Ubuntu,
 lavapipe/llvmpipe). It works but is slow, and Spectra logs a warning that says so.
 
-**Python (Linux x86_64, macOS, Windows x64):**
+**Start with pip.** It gives the Python API, the `spectra` app and the backend that Rust needs, on
+Linux x86_64, macOS and Windows x64. In a virtual environment it changes nothing else on the system:
 
 ```bash
-pip install spectra-plot      # Python API, the spectra app, spectra-backend
+pip install spectra-plot
 spectra --version
 ```
 
 No compiler or Vulkan SDK is needed. The Windows package does not contain the app, so there is no
 `spectra` command; its installer is on the releases page.
 
-**C++ on Ubuntu 22.04 / 24.04 / 26.04:** add the APT repository and install the `spectra`
-package. It contains the app, the headers, the static libraries and the CMake package.
+**Before you run any command with `sudo`, show it to the user and wait for their yes.** It changes
+the whole system, not only their project.
+
+**C++ on Ubuntu 22.04 / 24.04 / 26.04:** only C++ programs need the system package. It contains the
+app, the headers, the static libraries and the CMake package. These commands add the Spectra signing
+key and APT repository to the system, then install from it:
 
 ```bash
 curl -fsSL https://danlil240.github.io/Spectra/apt/spectra-archive-keyring.asc \
@@ -60,8 +65,7 @@ macOS and Windows packages (https://github.com/danlil240/Spectra/releases/latest
 from source with the steps in the README.
 
 **Rust:** the crate is not on crates.io. Add it from the Git tag that matches the installed
-Spectra, and install the backend with pip or apt (the crate starts `spectra-backend` from
-`PATH`):
+Spectra. The crate starts `spectra-backend` from `PATH`, which the pip package provides:
 
 ```bash
 cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.8.1
@@ -277,19 +281,20 @@ about 175 commands (split views, fit, log axes, linked axes, data tips, statisti
 themes, save, export), click and type, and take screenshots.
 
 ```bash
-export SPECTRA_MCP_TOKEN="$(openssl rand -hex 32)"
 SPECTRA_AUTOMATION=1 spectra data.csv &
-claude mcp add --transport http spectra http://127.0.0.1:8765/mcp \
-  --header "Authorization: Bearer $SPECTRA_MCP_TOKEN"
+python3 scripts/spectra_mcp.py get_state                     # script in this skill's folder
+python3 scripts/spectra_mcp.py wait_frames '{"count": 10}'   # tool name, then arguments as JSON
 ```
 
-The loop is: `get_state`, `execute_command`, `wait_frames`, then `get_figure_info` or
+The script finds the running app and signs in by itself, so there is no token or port to handle. The
+loop is: `get_state`, `execute_command`, `wait_frames`, then `get_figure_info` or
 `capture_screenshot` to check the result. It is off by default and gives full control of the
 app, so use it when the user asks you to operate Spectra. It also works for C++ programs, but
 not for windows opened from Python or Rust: for those, `savefig` a copy and look at it.
 
 Read [references/app-control.md](references/app-control.md) before using it. It has every tool,
-the command list, a client without MCP support, and how to get through file dialogs.
+the command list, how to add Spectra to Claude Code as an MCP server, and how to get through file
+dialogs.
 
 ## When something fails
 
@@ -298,9 +303,9 @@ the command list, a client without MCP support, and how to get through file dial
 | "Selected a CPU (software) Vulkan device" | No GPU driver found, so it uses llvmpipe. Fine for files; for speed, install the GPU's Vulkan driver and unset `VK_ICD_FILENAMES`. |
 | No Vulkan device at all | Install a Vulkan driver (`mesa-vulkan-drivers` on Ubuntu). Check with `vulkaninfo --summary`. |
 | "cannot open a window: no display found" | Headless machine: use `SPECTRA_DISPLAY=inline` and `savefig`. |
-| `spectra-backend native binary not found` | Install the `spectra-plot` wheel or the apt package, or set `SPECTRA_BACKEND_PATH`. |
+| `spectra-backend native binary not found` | Run `pip install spectra-plot`, or set `SPECTRA_BACKEND_PATH`. |
 | "this PC has no Vulkan (vulkan-1.dll)" | Install or update the graphics driver. |
-| `find_package(spectra)` cannot find Vulkan | `sudo apt install libvulkan-dev`. |
+| `find_package(spectra)` cannot find Vulkan | `sudo apt install libvulkan-dev`, after the user agrees. |
 | A topic plot stays empty | The topic name must match exactly; list topics in the app's Topics panel. Python's `subscribe_topic` needs the publisher to have declared the topic first. |
 | `import spectra` works but `sp.plot` is missing | Broken install: Python found an empty `spectra` folder. Check `spectra.__file__` (it must not be `None`), then `pip install --force-reinstall spectra-plot`. |
 | A few spikes flatten the rest of the plot | Set `ylim` from the data that matters and tell the user what is cut off. |

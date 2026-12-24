@@ -89,10 +89,9 @@ Open it with `spectra --layout figure/compare.spectra`. Keep the CSV files besid
   are not restored from a layout.
 
 **One file with the data inside:** open the layout with automation on, save it as a workspace, and
-give the user only the new file. `call` is the helper in [app-control.md](app-control.md).
+give the user only the new file. `call` comes from the script in [app-control.md](app-control.md#call-it).
 
 ```bash
-export SPECTRA_MCP_TOKEN="$(openssl rand -hex 32)"
 SPECTRA_AUTOMATION=1 spectra --layout figure/compare.spectra &
 ```
 

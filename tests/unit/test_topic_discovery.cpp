@@ -335,9 +335,9 @@ TEST_F(TopicDiscoveryTest, AddCallbackNotFiredForAlreadyKnownTopic)
 
     std::atomic<int> added_count{0};
     disc_->set_topic_callback(
-        [&](const TopicInfo&, bool added)
+        [&](const TopicInfo& t, bool added)
         {
-            if (added)
+            if (added && t.name == topic)   // other tests make topics too
                 ++added_count;
         });
 
@@ -348,7 +348,6 @@ TEST_F(TopicDiscoveryTest, AddCallbackNotFiredForAlreadyKnownTopic)
 TEST_F(TopicDiscoveryTest, RemoveCallbackFiredWhenTopicDisappears)
 {
     std::atomic<bool> removed{false};
-    std::string       removed_name;
 
     const std::string topic = topic_prefix_ + "_cb_remove";
 
@@ -364,25 +363,17 @@ TEST_F(TopicDiscoveryTest, RemoveCallbackFiredWhenTopicDisappears)
     disc_->set_topic_callback(
         [&](const TopicInfo& t, bool added)
         {
-            if (!added)
-            {
+            if (!added && t.name == topic)   // other tests end meanwhile
                 removed.store(true);
-                removed_name = t.name;
-            }
         });
 
     // Give the graph time to reflect the publisher destruction.
-    const bool removed_seen = wait_for(
+    EXPECT_TRUE(wait_for(
         [&]()
         {
             disc_->refresh();
             return removed.load();
-        },
-        30000ms);
-    (void)removed_seen;
-
-    EXPECT_TRUE(removed.load());
-    EXPECT_EQ(removed_name, topic);
+        }));
 }
 
 // ---------------------------------------------------------------------------
@@ -405,13 +396,16 @@ TEST_F(TopicDiscoveryTest, NodeAddCallbackFiredOnRefresh)
 
 TEST_F(TopicDiscoveryTest, NodeCallbackNotFiredTwiceForSameNode)
 {
-    disc_->refresh();   // populate cache
+    disc_->refresh();              // populate cache
+    std::set<std::string> known;   // nodes of other tests may come meanwhile
+    for (const NodeInfo& node : disc_->nodes())
+        known.insert(node.full_name);
 
     std::atomic<int> added_count{0};
     disc_->set_node_callback(
-        [&](const NodeInfo&, bool added)
+        [&](const NodeInfo& node, bool added)
         {
-            if (added)
+            if (added && known.contains(node.full_name))
                 ++added_count;
         });
 

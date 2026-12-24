@@ -34,6 +34,7 @@
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
     #include "ui/imgui/nav_request.hpp"
+    #include "ui/imgui/platform_windows.hpp"
     #include "ui/theme/theme_imgui.hpp"
     #include "ui/workspace/document_tracker.hpp"
     #include "ui/workspace/view_state.hpp"
@@ -431,7 +432,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             // Preview windows: render the preview card with actual figure data
             if (wctx->is_preview)
             {
-                if (not should_render_tick || waits_for_display(*wctx))
+                if (not should_render_tick || !window_mgr->preview_on_screen()
+                    || waits_for_display(*wctx))
                     continue;
 
                 if (wctx->ui_ctx && wctx->ui_ctx->imgui_ui)
@@ -448,6 +450,18 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                             dragged_fig = registry_.get(tdc->dragged_figure());
                             break;
                         }
+                    }
+
+                    // The card has the shape of the window it stands for: another
+                    // size than for the last drag.
+                    if (wctx->ui_ctx->needs_resize || wctx->swapchain_dirty
+                        || wctx->swapchain_invalidated)
+                    {
+                        wctx->swapchain_invalidated = false;
+                        vk->clear_swapchain_dirty();
+                        vk->recreate_swapchain(fb_w, fb_h);
+                        wctx->ui_ctx->imgui_ui->on_swapchain_recreated(*vk);
+                        wctx->ui_ctx->needs_resize = false;
                     }
 
                     wctx->ui_ctx->imgui_ui->new_frame();
@@ -1211,6 +1225,10 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             // the frame of the next click, which it would swallow.
             if (ui::nav_request_pending(*ImGui::GetCurrentContext()))
                 redraw_tracker_.mark_dirty("imgui_focus_request", wctx->id);
+
+            // Nothing of a minimised window is drawn, so its panels wait too.
+            if (!wctx->minimized && ui::platform_windows_need_frame())
+                redraw_tracker_.mark_dirty("panel window", wctx->id);
 
             // Queued keyboard characters (typing in the command bar, etc.).
             if (io.InputQueueCharacters.Size > 0)

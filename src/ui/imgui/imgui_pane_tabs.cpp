@@ -584,6 +584,16 @@ void ImGuiIntegration::draw_pane_tab_headers()
                                                             mouse.x,
                                                             mouse.y);
                         tab_drag_controller_->set_ghost_title(fig_title(tr.figure_index));
+                        // Its own window has this tab alone, first in the strip.
+                        float strip_x = ph.header_rect.x;
+                        float strip_y = ph.header_rect.y;
+                        for (const auto& other : headers)
+                        {
+                            strip_x = std::min(strip_x, other.header_rect.x);
+                            strip_y = std::min(strip_y, other.header_rect.y);
+                        }
+                        tab_drag_controller_->set_drop_anchor(strip_x + 2.0f + mouse.x - tr.x,
+                                                              strip_y + mouse.y - tr.y);
                     }
                     // After a very fast click the button is up already and no drag
                     // starts; the next press on the plot must not start one either.

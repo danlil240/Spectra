@@ -76,7 +76,10 @@ bool VulkanBackend::init_window_context(WindowContext& wctx, uint32_t width, uin
             ctx_.queue_families.present.value_or(ctx_.queue_families.graphics.value()),
             VK_NULL_HANDLE,
             VK_NULL_HANDLE,
-            vk_msaa);
+            vk_msaa,
+            VK_FORMAT_UNDEFINED,
+            nullptr,
+            wctx.never_wait_for_display);
 
         // Allocate command buffers and sync objects for this window
         create_command_buffers_for(wctx);
@@ -140,6 +143,8 @@ void VulkanBackend::destroy_window_context(WindowContext& wctx)
         auto* prev_ctx = ImGui::GetCurrentContext();
         auto* this_ctx = static_cast<ImGuiContext*>(wctx.imgui_context);
         ImGui::SetCurrentContext(this_ctx);
+        if (wctx.before_imgui_shutdown)
+            wctx.before_imgui_shutdown();
         ImGui_ImplVulkan_Shutdown();
     #ifdef SPECTRA_USE_GLFW
         ImGui_ImplGlfw_Shutdown();

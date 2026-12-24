@@ -1068,6 +1068,7 @@ TEST(UiShellButtons, EnsureContrastLeavesGoodPairsAlone)
 // open yet; core panels are left to ImGuiIntegration there.
 TEST(UiShellPanels, ExtensionPanelsDrawWithoutFigure)
 {
+    ImGuiScope                 context;
     ImGuiIntegration           imgui;
     ui::shell::SpectraAppShell shell(&imgui);
     shell.set_current_figure(nullptr);
@@ -1084,7 +1085,9 @@ TEST(UiShellPanels, ExtensionPanelsDrawWithoutFigure)
     shell.panels().add(
         std::make_unique<ui::shell::CallbackPanel>(info, [&](bool*) { ++core_draws; }));
 
-    shell.draw_extension_panels();
+    ImGui::NewFrame();
+    shell.draw_movable_panels();
+    ImGui::EndFrame();
     EXPECT_EQ(draws, 1);
     EXPECT_EQ(core_draws, 0);
 }

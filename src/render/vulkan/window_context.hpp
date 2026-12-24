@@ -97,6 +97,9 @@ struct WindowContext
         false;   // present returned OUT_OF_DATE — must recreate before next acquire
     bool surface_lost =
         false;   // acquire/present returned SURFACE_LOST — surface itself must be recreated
+    // A frame may be for a window that has just gone from the screen, which on
+    // Wayland would wait for ever.  Counts from the next swapchain on.
+    bool never_wait_for_display = false;
     // Created hidden; WindowManager::show_new_window() shows it.
     bool awaiting_first_frame = false;
     bool positioned           = false;   // at a place we chose, not the window system
@@ -135,6 +138,9 @@ struct WindowContext
     // Owned by this WindowContext — destroyed in VulkanBackend::destroy_window_context().
     // For the primary window, ImGui context is managed by ImGuiIntegration::init/shutdown.
     void* imgui_context = nullptr;
+    // Called with that context current, before its backends shut down: the UI closes
+    // the OS windows of panels, which use both.
+    void (*before_imgui_shutdown)() = nullptr;
 
     // Per-window UI subsystem bundle (owned by this window).
     // nullptr for legacy secondary windows that have no ImGui.

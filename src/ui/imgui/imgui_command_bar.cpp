@@ -1443,6 +1443,16 @@ void ImGuiIntegration::draw_plugins_panel()
         return;
     }
 
+    // The panel is narrow when it is docked: buttons go on in the next row.
+    const auto same_line_if_fits = [](const char* label)
+    {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float       width = ImGui::CalcTextSize(label).x + 2.0f * style.FramePadding.x;
+        const float       right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right)
+            ImGui::SameLine();
+    };
+
     if (!plugin_manager_)
     {
         ImGui::TextUnformatted("Plugin manager is not available in this runtime.");
@@ -1450,7 +1460,7 @@ void ImGuiIntegration::draw_plugins_panel()
         return;
     }
 
-    ImGui::TextUnformatted("Manage runtime plugins and extension points.");
+    ImGui::TextWrapped("Manage runtime plugins and extension points.");
     ImGui::Separator();
 
     if (ImGui::Button("Load Plugin...") && native_dialogs_enabled())
@@ -1476,7 +1486,7 @@ void ImGuiIntegration::draw_plugins_panel()
                             });
     }
 
-    ImGui::SameLine();
+    same_line_if_fits("Scan Plugin Dirs");
     if (ImGui::Button("Scan Plugin Dirs"))
     {
         int         loaded = 0;
@@ -1510,7 +1520,7 @@ void ImGuiIntegration::draw_plugins_panel()
                                + ", failed/skipped " + std::to_string(failed) + reasons;
     }
 
-    ImGui::SameLine();
+    same_line_if_fits("Rescan Default");
     if (ImGui::Button("Rescan Default"))
     {
         int         loaded = 0;
@@ -1538,10 +1548,12 @@ void ImGuiIntegration::draw_plugins_panel()
 
     ImGui::Spacing();
     ImGui::TextUnformatted("Custom scan directories:");
-    ImGui::PushItemWidth(-200.0f);
+    // A side panel is narrow: the folder keeps a readable width, its buttons go
+    // under it.
+    const float room = ImGui::GetContentRegionAvail().x;
+    ImGui::SetNextItemWidth(room > 420.0f ? room - 200.0f : room);
     ImGui::InputText("##plugin_scan_dir", plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_));
-    ImGui::PopItemWidth();
-    ImGui::SameLine();
+    same_line_if_fits("Browse...");
     const bool add_dir = std::exchange(plugin_scan_dir_chosen_, false);
     if (ImGui::Button("Browse...") && native_dialogs_enabled())
         ask_open_folder_async("Plugin folder to scan",
@@ -1554,7 +1566,7 @@ void ImGuiIntegration::draw_plugins_panel()
                                                 path.c_str());
                                   plugin_scan_dir_chosen_ = true;
                               });
-    ImGui::SameLine();
+    same_line_if_fits("Add Dir");
     if (ImGui::Button("Add Dir") || add_dir)
     {
         std::string dir = plugin_scan_dir_buf_;
@@ -1573,8 +1585,8 @@ void ImGuiIntegration::draw_plugins_panel()
     for (size_t i = 0; i < plugin_scan_dirs_.size(); ++i)
     {
         ImGui::PushID(static_cast<int>(i));
-        ImGui::TextUnformatted(plugin_scan_dirs_[i].c_str());
-        ImGui::SameLine();
+        ImGui::TextWrapped("%s", plugin_scan_dirs_[i].c_str());
+        same_line_if_fits("Remove");
         if (ImGui::SmallButton("Remove"))
         {
             plugin_scan_dirs_.erase(plugin_scan_dirs_.begin() + static_cast<long>(i));

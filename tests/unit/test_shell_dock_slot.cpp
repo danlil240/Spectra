@@ -106,8 +106,8 @@ std::unique_ptr<Panel> panel(const char* id, DockSlot slot, bool visible)
 }
 }   // namespace
 
-// Without plugin panels that dock, the main window keeps its layout as is.
-TEST(ShellDockSlot, DockSpaceOnlyForVisibleDockedExtensionPanels)
+// Without a panel that can dock, the main window keeps its layout as is.
+TEST(ShellDockSlot, DockSpaceOnlyForVisiblePanelsThatDock)
 {
     ImGuiIntegration imgui;
     SpectraAppShell  shell(&imgui);
@@ -116,8 +116,18 @@ TEST(ShellDockSlot, DockSpaceOnlyForVisibleDockedExtensionPanels)
     shell.panels().add(panel("core.timeline", DockSlot::Bottom, true));
     EXPECT_FALSE(shell.wants_dock_space());   // core panels keep their own layout
 
+    PanelInfo logs;
+    logs.id = logs.title = "core.logs";
+    logs.movable         = true;
+    shell.panels().add(std::make_unique<CallbackPanel>(logs, [](bool*) {}));
+    shell.panels().set_visible("core.logs", true);
+    EXPECT_TRUE(shell.wants_dock_space());   // but those that move dock
+    shell.panels().set_visible("core.logs", false);
+
+    // It opens floating, and can be dragged to a side of the window.
     shell.panels().add(panel("ext.floating", DockSlot::Floating, true));
-    EXPECT_FALSE(shell.wants_dock_space());
+    EXPECT_TRUE(shell.wants_dock_space());
+    shell.panels().set_visible("ext.floating", false);
 
     shell.panels().add(panel("ext.right", DockSlot::Right, false));
     EXPECT_FALSE(shell.wants_dock_space());   // hidden

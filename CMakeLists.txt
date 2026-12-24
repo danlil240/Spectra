@@ -398,6 +398,7 @@ foreach(_ui_src
     src/ui/panel/panel_detach_controller.cpp
     src/ui/shell/panel.cpp
     src/ui/shell/dock_slot.cpp
+    src/ui/shell/panel_docking.cpp
     src/ui/shell/panel_registry.cpp
     src/ui/shell/menu_bar.cpp
     src/ui/shell/app_menu_skeleton.cpp
@@ -412,6 +413,7 @@ foreach(_ui_src
     src/ui/animation/mode_transition.cpp
     src/ui/window/window_manager.cpp
     src/ui/window/window_glfw_callbacks.cpp
+    src/ui/window/window_panel_input.cpp
     src/ui/window/window_lifecycle.cpp
     src/ui/window/window_figure_ops.cpp
     src/ui/app/window_runtime.cpp
@@ -858,9 +860,9 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
 
     # ImGui core (always present when ImGui is enabled)
     if(SPECTRA_USE_GLFW)
-        set(_imgui_window_backend_src ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp)
+        set(_imgui_window_backend_src src/ui/imgui/imgui_glfw_backend.cpp)
     elseif(SPECTRA_USE_SDL3)
-        set(_imgui_window_backend_src ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp)
+        set(_imgui_window_backend_src src/ui/imgui/imgui_sdl3_backend.cpp)
     endif()
     target_sources(spectra PRIVATE
         ${imgui_SOURCE_DIR}/imgui.cpp
@@ -871,6 +873,8 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         ${_imgui_window_backend_src}
         ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
         src/ui/imgui/imgui_integration.cpp
+        src/ui/imgui/platform_windows.cpp
+        src/ui/imgui/platform_windows_native.cpp
         src/ui/imgui/imgui_command_bar.cpp
         src/ui/imgui/imgui_panels.cpp
         src/ui/imgui/imgui_pane_tabs.cpp

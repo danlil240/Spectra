@@ -698,6 +698,8 @@ void ThemeManager::apply_to_imgui()
     style.TabCloseButtonMinWidthSelected   = tokens::TAB_BAR_CLOSE_BTN_SIZE + 4.0f;
     style.TabCloseButtonMinWidthUnselected = tokens::TAB_BAR_CLOSE_BTN_SIZE;
     style.DockingSeparatorSize             = 2.0f;
+    style.DockingNodeHasCloseButton        = false;   // the tabs have their own
+    style.WindowMenuButtonPosition         = ImGuiDir_None;
 
     // Popup / tooltip — r12 for premium floating surfaces
     style.PopupRounding   = tokens::RADIUS_LG;
@@ -802,8 +804,8 @@ void ThemeManager::apply_to_imgui()
     imgui_colors[ImGuiCol_SeparatorHovered] = lin(colors.border_default);
     imgui_colors[ImGuiCol_SeparatorActive]  = lin(colors.accent, 1.0f);
 
-    // Resize grip
-    imgui_colors[ImGuiCol_ResizeGrip]        = lin(colors.border_default, 1.0f);
+    // Resize grip: shown under the pointer.  The edges resize too.
+    imgui_colors[ImGuiCol_ResizeGrip]        = lin(colors.border_default, 0.0f);
     imgui_colors[ImGuiCol_ResizeGripHovered] = lin(colors.accent, 1.0f);
     imgui_colors[ImGuiCol_ResizeGripActive]  = lin(colors.accent, 1.0f);
 
@@ -829,6 +831,7 @@ void ThemeManager::apply_to_imgui()
 
     // Drag and drop — muted accent, not shouty
     imgui_colors[ImGuiCol_DragDropTarget] = lin(colors.accent, 0.7f);
+    imgui_colors[ImGuiCol_DockingPreview] = lin(colors.accent, 0.45f);
 
     // Navigation — strong focus indicators for keyboard navigation
     imgui_colors[ImGuiCol_NavHighlight]          = lin(colors.focus_ring, 0.80f);

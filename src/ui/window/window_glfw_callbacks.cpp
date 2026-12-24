@@ -57,6 +57,12 @@ WindowContext* WindowManager::find_by_glfw_window(GLFWwindow* window) const
     return nullptr;
 }
 
+WindowContext* WindowManager::owner_of(GLFWwindow* window) const
+{
+    const auto it = panel_windows_.find(window);
+    return it == panel_windows_.end() ? find_by_glfw_window(window) : find_window(it->second);
+}
+
 void WindowManager::glfw_framebuffer_size_callback(GLFWwindow* window, int width, int height)
 {
     auto* mgr = static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
@@ -71,6 +77,9 @@ void WindowManager::glfw_framebuffer_size_callback(GLFWwindow* window, int width
     wctx->pending_width  = static_cast<uint32_t>(width);
     wctx->pending_height = static_cast<uint32_t>(height);
     wctx->resize_time    = std::chrono::steady_clock::now();
+    // On Wayland a new scale of the display is reported before the framebuffer
+    // has its new size, which the interface's scale also depends on.
+    mgr->update_display_scale(*wctx);
     mgr->request_redraw("resize");
 
     // Only pump during Win32 title-bar move / edge resize (modal loop blocks tick()).
@@ -174,6 +183,7 @@ void WindowManager::install_glfw_lifecycle_callbacks(GLFWwindow* glfw_win)
 {
     if (!glfw_win)
         return;
+    connect_wayland_drag();
     glfwSetFramebufferSizeCallback(glfw_win, glfw_framebuffer_size_callback);
     glfwSetWindowCloseCallback(glfw_win, glfw_window_close_callback);
     glfwSetWindowFocusCallback(glfw_win, glfw_window_focus_callback);
@@ -297,9 +307,7 @@ void WindowManager::glfw_mouse_button_callback(GLFWwindow* window, int button, i
 
     // Track mouse release for tab drag (callback-based).
     // This runs before the ui_ctx check so it catches events on preview windows too.
-    // Shortly after a new window was shown the release may be a false one: the
-    // X11 window manager grabs the pointer when a window is mapped, which sends
-    // a ButtonRelease to the source window.
+    // It may be a false one (see on_drag_button_released()).
     if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE)
         mgr->on_drag_button_released();
 
@@ -486,7 +494,7 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
     if (!mgr)
         return;
 
-    WindowContext* wctx = mgr->find_by_glfw_window(window);
+    WindowContext* wctx = mgr->owner_of(window);
     if (!wctx || !wctx->ui_ctx)
         return;
 
@@ -591,7 +599,7 @@ void WindowManager::glfw_char_callback(GLFWwindow* window, unsigned int codepoin
     if (!mgr)
         return;
 
-    WindowContext* wctx = mgr->find_by_glfw_window(window);
+    WindowContext* wctx = mgr->owner_of(window);
     if (!wctx || !wctx->ui_ctx)
         return;
 

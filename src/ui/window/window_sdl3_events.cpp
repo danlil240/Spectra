@@ -48,6 +48,27 @@ void WindowManager::process_sdl3_events()
             if (prev && prev != wc)
                 ImGui::SetCurrentContext(prev);
         }
+
+        // A panel's own window: ImGui has its input, the Spectra window it
+        // belongs to draws it and gets the keyboard shortcuts.
+        if (const SDL_Window* of = SDL_GetWindowFromEvent(&event))
+        {
+            const SDL_WindowID id = SDL_GetWindowID(const_cast<SDL_Window*>(of));
+            const auto         panel =
+                panel_windows_.find(reinterpret_cast<void*>(static_cast<intptr_t>(id)));
+            WindowContext* owner =
+                panel == panel_windows_.end() ? nullptr : find_window(panel->second);
+            if (owner)
+            {
+                request_redraw("panel_input", *owner);
+                const SDL_WindowID main =
+                    SDL_GetWindowID(static_cast<SDL_Window*>(owner->glfw_window));
+                if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP)
+                    event.key.windowID = main;
+                else
+                    continue;
+            }
+        }
     #endif
 
         switch (event.type)
@@ -138,6 +159,7 @@ void WindowManager::process_sdl3_events()
                             wctx->pending_width  = static_cast<uint32_t>(pw);
                             wctx->pending_height = static_cast<uint32_t>(ph);
                             wctx->resize_time    = std::chrono::steady_clock::now();
+                            update_display_scale(*wctx);
                         }
                         request_redraw("sdl_resize");
                         SPECTRA_LOG_DEBUG("window_manager",

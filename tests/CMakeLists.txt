@@ -263,6 +263,7 @@ set(SPECTRA_UNIT_TESTS
     test_shell_panel
     test_shell_panel_registry
     test_shell_dock_slot
+    test_panel_docking
     test_file_open_handlers
     test_native_plugin_manifest
     test_app_native_plugin_host
@@ -752,7 +753,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # UI shell follow-ups draw tooltip / status bar into a bare ImGui context.
-        if(_test MATCHES "^test_(ui_shell_fixes|ui_shell_welcome_gpu|context_menu_input_gpu|imgui_descriptor_pool_gpu|shell_dock_slot|offscreen_export_gpu|frame_loop)$" AND DEFINED imgui_SOURCE_DIR)
+        if(_test MATCHES "^test_(ui_shell_fixes|ui_shell_welcome_gpu|context_menu_input_gpu|imgui_descriptor_pool_gpu|shell_dock_slot|panel_docking|offscreen_export_gpu|frame_loop)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # These drive GLFW windows directly; glfw is PRIVATE to the spectra
@@ -982,6 +983,24 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_window_file_drop_glfw.cpp AND SP
         RESOURCE_LOCK gpu)
 endif()
 
+# A tab dragged out of its window: the card on the cursor and the drop.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_tab_tear_off.cpp AND SPECTRA_USE_GLFW
+   AND DEFINED _spectra_glfw_link)
+    add_spectra_test(unit test_tab_tear_off)
+    target_link_libraries(unit_test_tab_tear_off PRIVATE ${_spectra_glfw_link})
+    if(DEFINED imgui_SOURCE_DIR)
+        target_include_directories(unit_test_tab_tear_off SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    endif()
+    if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+        find_package(X11 QUIET)
+        if(X11_FOUND AND X11_Xrandr_FOUND)   # glfw3native.h includes Xrandr.h
+            target_link_libraries(unit_test_tab_tear_off PRIVATE X11::X11)
+            target_compile_definitions(unit_test_tab_tear_off PRIVATE SPECTRA_TEST_HAS_X11)
+        endif()
+    endif()
+    set_tests_properties(unit_test_tab_tear_off PROPERTIES RESOURCE_LOCK gpu TIMEOUT 120)
+endif()
+
 # Large text on the X11 clipboard (INCR), read back the way Tk does.  Needs an
 # X display: xvfb-run when available; skips otherwise.
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_x11_clipboard.cpp AND SPECTRA_USE_GLFW
@@ -1005,6 +1024,30 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_x11_clipboard.cpp AND SPECTRA_US
             RESOURCE_LOCK gpu
             TIMEOUT 120)
     endif()
+endif()
+
+# Windows with more pixels than units (HiDPI on Wayland), which X11 does not have:
+# the linker puts the test's own answers in place of the GLFW calls that tell
+# them apart.  Needs a display + Vulkan: xvfb-run when available; skips otherwise.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_hidpi_window.cpp AND SPECTRA_USE_IMGUI
+   AND SPECTRA_USE_GLFW AND DEFINED _spectra_glfw_link
+   AND UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND NOT BUILD_SHARED_LIBS)
+    add_spectra_test(unit test_hidpi_window)
+    target_link_libraries(unit_test_hidpi_window PRIVATE ${_spectra_glfw_link})
+    foreach(_call IN ITEMS GetWindowSize SetWindowSize SetWindowSizeLimits GetWindowContentScale)
+        target_link_options(unit_test_hidpi_window PRIVATE "LINKER:--wrap=glfw${_call}")
+    endforeach()
+    find_program(SPECTRA_XVFB_RUN xvfb-run)
+    if(SPECTRA_XVFB_RUN)
+        add_test(NAME unit_test_hidpi_window_xvfb
+            COMMAND ${SPECTRA_XVFB_RUN} -a $<TARGET_FILE:unit_test_hidpi_window>)
+        set_tests_properties(unit_test_hidpi_window_xvfb PROPERTIES
+            LABELS "gpu"
+            RESOURCE_LOCK gpu)
+    endif()
+    set_tests_properties(unit_test_hidpi_window PROPERTIES
+        LABELS "gpu"
+        RESOURCE_LOCK gpu)
 endif()
 
 # Same, through SDL3's SDL_EVENT_DROP_FILE (SDL3 builds only).

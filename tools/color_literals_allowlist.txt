@@ -34,6 +34,6 @@ src/ui/imgui/imgui_command_bar.cpp: const ImU32 vio    = IM_COL32(175, 105, 195,
 src/ui/imgui/imgui_command_bar.cpp: const ImU32 vio0   = IM_COL32(165, 95, 180, 0);
 
 # --- Neutral mid-grey (50%) with variable alpha: equally visible on light and dark ---
-src/ui/imgui/imgui_preview.cpp: dl->AddLine(ImVec2(px, gy), ImVec2(px + pw, gy), IM_COL32(128, 128, 128, ga), 1.0f);
-src/ui/imgui/imgui_preview.cpp: dl->AddLine(ImVec2(gx, py), ImVec2(gx, py + ph), IM_COL32(128, 128, 128, ga), 1.0f);
+src/ui/imgui/imgui_preview.cpp: dl->AddLine(ImVec2(px, gy), ImVec2(px + pw, gy), IM_COL32(128, 128, 128, ga), scale);
+src/ui/imgui/imgui_preview.cpp: dl->AddLine(ImVec2(gx, py), ImVec2(gx, py + ph), IM_COL32(128, 128, 128, ga), scale);
 src/ui/commands/command_palette.cpp: IM_COL32(128, 128, 128, track_alpha),

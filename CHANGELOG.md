@@ -11,6 +11,20 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- Panels leave the window: drag the header of Topics, Log Browser, Plugins or an add-on's panel out of
+  the Spectra window, also to another monitor, and drag it back. A side of the window lights up where the
+  panel would dock; dropped on the header of another panel it becomes a tab. A double-click on the header
+  takes the panel out or docks it, a right-click lists the places. Fields can be dragged from a panel
+  outside onto a plot. On native Wayland and in the browser panels float inside the window.
+
+### Changed
+
+- Topics, Log Browser and Plugins open docked at a side of the window, no longer over the plot.
+- A tab dragged out of its window opens with the tab under the cursor. The card on the cursor has the
+  shape of the window, is held by its title, and shows over other Spectra windows too.
+
 ### Removed
 
 - C++: `App::render_secondary_window`, which nothing used. Every window has the full interface.
@@ -18,16 +32,25 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Linux: dragging a tab out of its window works on a busy GNOME desktop. The drag ended as soon as the
+  tab left the window: no preview, and the new window opened at the window's edge.
+- The same in native Wayland (`SPECTRA_WAYLAND_NATIVE=1`, or a system without XWayland). There the
+  desktop chooses where the new window opens.
+- The card on the cursor is drawn at the right size on displays scaled above 100 %.
 - Links between 3D subplots are saved with workspaces and layouts, and linking them marks the file as
   changed. Before, they were gone after opening the file again.
 - A workspace or layout opened next to other figures brings its axis links along. Links also come back
   when one figure of a workspace is damaged.
 - **Link X/Y/Z Axes** in a figure with only 3D subplots shows a check mark while they are linked, and
   choosing it again unlinks them.
+- Dragging a docked panel loose could crash the app: it used a part of the layout that was just freed.
 - The packages for Ubuntu 26.04 are built with the standard libraries of Ubuntu, so they do not need a
   processor with AVX2.
 - Closing a window no longer asks to save an empty figure, or a saved figure, workspace or layout that was
   only opened. A file added to the window of another file still asks, because Save writes both.
+- Native Wayland (`SPECTRA_WAYLAND_NATIVE=1`) on a display with a scale, such as 150 or 200 %: the
+  interface has its normal size, plots fill the canvas and follow the mouse, and a tab torn out gets a
+  window of the right size.
 - On a scaled display under X11, XWayland and Windows, the small texts, icons and logo of the start page,
   the title bar of detached panels, and the lines, markers and arrowheads of plots are as large, compared
   to the rest, as at 100 %. Lines in exported images and files keep their width.

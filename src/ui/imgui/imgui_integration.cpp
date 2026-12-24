@@ -36,6 +36,7 @@
     #include "spectra_icon_embedded.hpp"
 
     #include "ui/imgui/nav_request.hpp"
+    #include "ui/imgui/platform_windows.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/measure_math.hpp"
@@ -161,6 +162,34 @@ const ui::ThemeColors& ImGuiIntegration::theme_colors() const
     return ui::theme();
 }
 
+// A panel outside the window has a swapchain of its own.  The colours are the
+// same only with the format of the main one (sRGB).
+void ImGuiIntegration::use_main_format_for_panels(const VulkanBackend&       backend,
+                                                  ImGui_ImplVulkan_InitInfo& ii)
+{
+    #ifdef IMGUI_IMPL_VULKAN_HAS_DYNAMIC_RENDERING
+    const auto* window = backend.active_window();
+    if (!window)
+        return;
+    const auto format     = std::make_shared<const VkFormat>(window->swapchain.image_format);
+    panel_surface_format_ = format;
+    ii.PipelineInfoForViewports.PipelineRenderingCreateInfo.colorAttachmentCount    = 1;
+    ii.PipelineInfoForViewports.PipelineRenderingCreateInfo.pColorAttachmentFormats = format.get();
+    #else
+    (void)backend;
+    (void)ii;
+    #endif
+}
+
+void ImGuiIntegration::route_panel_window_input()
+{
+    ui::set_platform_window_events({.created = [this](void* window)
+                                    {
+                                        if (window_manager_)
+                                            window_manager_->adopt_panel_window(window, window_id_);
+                                    }});
+}
+
     #ifdef SPECTRA_USE_GLFW
 bool ImGuiIntegration::init(VulkanBackend& backend, GLFWwindow* window, bool install_callbacks)
 {
@@ -237,7 +266,10 @@ bool ImGuiIntegration::init(VulkanBackend& backend, GLFWwindow* window, bool ins
     ii.PipelineInfoMain.RenderPass  = backend.render_pass();
     ii.PipelineInfoMain.MSAASamples = static_cast<VkSampleCountFlagBits>(backend.msaa_samples());
 
+    use_main_format_for_panels(backend, ii);
     ImGui_ImplVulkan_Init(&ii);
+    ui::init_platform_windows();
+    route_panel_window_input();
 
     cached_render_pass_ = vk_rp_to_u64(ii.PipelineInfoMain.RenderPass);
     initialized_        = true;
@@ -290,7 +322,10 @@ bool ImGuiIntegration::init_sdl3(VulkanBackend& backend, SDL_Window* window)
     ii.PipelineInfoMain.RenderPass  = backend.render_pass();
     ii.PipelineInfoMain.MSAASamples = static_cast<VkSampleCountFlagBits>(backend.msaa_samples());
 
+    use_main_format_for_panels(backend, ii);
     ImGui_ImplVulkan_Init(&ii);
+    ui::init_platform_windows();
+    route_panel_window_input();
 
     cached_render_pass_ = vk_rp_to_u64(ii.PipelineInfoMain.RenderPass);
     initialized_        = true;
@@ -392,6 +427,7 @@ void ImGuiIntegration::shutdown()
 
     FileDialogService::instance().cancel_for_context(this_ctx);
     destroy_logo_textures();
+    ui::shutdown_platform_windows();
     ImGui_ImplVulkan_Shutdown();
     if (!headless_)
     {
@@ -448,8 +484,6 @@ void ImGuiIntegration::on_swapchain_recreated(VulkanBackend& backend)
         SPECTRA_LOG_WARN(
             "imgui",
             "Render pass changed after swapchain recreation — reinitializing ImGui Vulkan backend");
-        ImGui_ImplVulkan_Shutdown();
-
         ImGui_ImplVulkan_InitInfo ii{};
         ii.Instance       = backend.instance();
         ii.PhysicalDevice = backend.physical_device();
@@ -457,13 +491,19 @@ void ImGuiIntegration::on_swapchain_recreated(VulkanBackend& backend)
         ii.QueueFamily    = backend.graphics_queue_family();
         ii.Queue          = backend.graphics_queue();
         use_private_imgui_descriptor_pool(ii);
+        use_main_format_for_panels(backend, ii);
         ii.MinImageCount               = backend.min_image_count();
         ii.ImageCount                  = backend.image_count();
         ii.PipelineInfoMain.RenderPass = current_rp;
         ii.PipelineInfoMain.MSAASamples =
             static_cast<VkSampleCountFlagBits>(backend.msaa_samples());
 
-        ImGui_ImplVulkan_Init(&ii);
+        ui::rebuild_renderer_backend(
+            [&ii]()
+            {
+                ImGui_ImplVulkan_Shutdown();
+                ImGui_ImplVulkan_Init(&ii);
+            });
 
         // Re-register the single shared logo texture after ImGui reinit
         // (corner is an alias — no separate remove/register needed).  Its old
@@ -499,6 +539,8 @@ void ImGuiIntegration::update_layout(float window_width, float window_height, fl
 bool ImGuiIntegration::has_active_chrome_animations() const
 {
     if (layout_manager_ && layout_manager_->is_animating())
+        return true;
+    if (app_shell_ && app_shell_->panels_settling())
         return true;
     if (ui::widgets::any_section_animations_active())
         return true;
@@ -574,7 +616,10 @@ void ImGuiIntegration::new_frame()
 {
     if (!initialized_)
         return;
+    ui::finish_undrawn_frame();
     ImGui_ImplVulkan_NewFrame();
+    if (mouse_passthrough_)   // the backend sets it from this, on every frame
+        ImGui::GetMainViewport()->Flags |= ImGuiViewportFlags_NoInputs;
     #ifdef SPECTRA_USE_GLFW
     apply_os_cursor_before_backend();
     ImGui_ImplGlfw_NewFrame();
@@ -585,7 +630,12 @@ void ImGuiIntegration::new_frame()
     restyle_if_theme_changed();
     enable_docking_for_panels();
     ui::update_popup_navigation();
-    ImGui::NewFrame();
+    ui::platform_windows_new_frame();
+    {
+        const ui::shell::PanelDocking::HostStyle panel_headers;
+        ImGui::NewFrame();
+    }
+    ui::keep_windows_in_main();
     frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
     if (export_dialog_)
         export_dialog_->poll_exports();
@@ -1789,6 +1839,7 @@ void ImGuiIntegration::update_dock_space(bool home_screen)
 {
     if (!app_shell_ || !layout_manager_)
         return;
+    app_shell_->follow_shown_panels();
     if (!app_shell_->wants_dock_space())
     {
         if (dock_canvas_override_)
@@ -1861,20 +1912,20 @@ void ImGuiIntegration::build_empty_ui()
         layout_session_->draw();
     }
 
-    // Plugins panel can be opened while no figure exists.
-    if (show_plugins_panel_)
-        draw_plugins_panel();
-
-    // Topics panel can be opened while no figure exists.
-    if (topics_panel_)
-        topics_panel_->draw();
-
-    // So can the log browser (open a log, then drop a field to create a figure).
-    if (log_browser_panel_)
+    // Panels can be opened while no figure exists: open a log, then drop a field
+    // to create one.
+    if (app_shell_)
     {
-        if (app_shell_)
-            app_shell_->prepare_core_dock("core.logs");
-        log_browser_panel_->draw();
+        app_shell_->draw_movable_panels();
+    }
+    else
+    {
+        if (show_plugins_panel_)
+            draw_plugins_panel();
+        if (topics_panel_)
+            topics_panel_->draw();
+        if (log_browser_panel_)
+            log_browser_panel_->draw();
     }
 
     // Settings panel can be opened while no figure exists.
@@ -1886,10 +1937,6 @@ void ImGuiIntegration::build_empty_ui()
         draw_shortcut_sheet();
     if (about_open_)
         draw_about_window();
-
-    // Plugin and adapter panels, too.
-    if (app_shell_)
-        app_shell_->draw_extension_panels();
 
     // Welcome-state drop target: allows dragging a topic to auto-create a new figure.
     draw_topic_drop_target_welcome();
@@ -2675,6 +2722,7 @@ void ImGuiIntegration::render(VulkanBackend& backend) const
     if (!initialized_)
         return;
     ui::keep_submenus_above_parents();
+    ui::platform_windows_end_frame();
     ImGui::Render();
     auto* dd = ImGui::GetDrawData();
     if (!dd)
@@ -2702,6 +2750,15 @@ void ImGuiIntegration::render(VulkanBackend& backend) const
         }
     }
     ImGui_ImplVulkan_RenderDrawData(dd, backend.current_command_buffer());
+    ui::present_platform_windows();
+}
+
+void ImGuiIntegration::after_present() const
+{
+    if (!initialized_)
+        return;
+    ImGui::SetCurrentContext(imgui_context_);
+    ui::release_platform_windows();
 }
 
 bool ImGuiIntegration::wants_capture_mouse() const

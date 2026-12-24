@@ -17,6 +17,7 @@
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
 #include <spectra/series_stats.hpp>
+#include <utility>
 #include <vector>
 
 #include "core/axes3d.hpp"
@@ -713,7 +714,7 @@ void Renderer::begin_render_pass()
     if (transparent_background_)
         bg_color = Color(0.0f, 0.0f, 0.0f, 0.0f);
     backend_.begin_render_pass(bg_color);
-    backend_.set_line_width(1.0f);   // Set default for VK_DYNAMIC_STATE_LINE_WIDTH
+    backend_.set_line_width(stroke_scale_);   // Set default for VK_DYNAMIC_STATE_LINE_WIDTH
 }
 
 void Renderer::begin_render_pass(const Color& clear_color)
@@ -723,7 +724,7 @@ void Renderer::begin_render_pass(const Color& clear_color)
     plot_label_regions_.clear();
     ++render_pass_serial_;
     backend_.begin_render_pass(clear_color);
-    backend_.set_line_width(1.0f);
+    backend_.set_line_width(stroke_scale_);
 }
 
 void Renderer::render_figure_content(Figure& figure)
@@ -949,6 +950,8 @@ void Renderer::render_figure(Figure& figure)
     const bool pointer        = pointer_valid_;
     legend_overlay_active_    = false;
     pointer_valid_            = false;
+    // Nor does it depend on the display that a window is on.
+    const float stroke_scale = std::exchange(stroke_scale_, 1.0f);
     // The figure is the whole image here: a background override fills all of
     // it, not just the axes-plus-margins region render_figure_background()
     // paints (the rest would keep the theme canvas: a two-tone export).
@@ -961,6 +964,7 @@ void Renderer::render_figure(Figure& figure)
     end_render_pass();
     legend_overlay_active_ = overlay_legend;
     pointer_valid_         = pointer;
+    stroke_scale_          = stroke_scale;
 }
 
 vec3 shader_light_dir(const Axes3D& axes)
@@ -1211,8 +1215,8 @@ void Renderer::render_axes(AxesBase&   axes,
         // Centered projection: maps [-half_range, +half_range] → NDC.
         // Translation term m[12] = 0 exactly, avoiding catastrophic cancellation.
         build_ortho_projection(-half_rx, half_rx, -half_ry, half_ry, ubo.projection);
-        line_px_per_unit_x_ = half_rx > 0.0 ? viewport.w / (2.0 * half_rx) : 0.0;
-        line_px_per_unit_y_ = half_ry > 0.0 ? viewport.h / (2.0 * half_ry) : 0.0;
+        line_px_per_unit_x_ = half_rx > 0.0 ? viewport.w / stroke_scale_ / (2.0 * half_rx) : 0.0;
+        line_px_per_unit_y_ = half_ry > 0.0 ? viewport.h / stroke_scale_ / (2.0 * half_ry) : 0.0;
 
         // Identity view matrix (2D)
         ubo.view[0]  = 1.0f;
@@ -1237,12 +1241,13 @@ void Renderer::render_axes(AxesBase&   axes,
         ubo.light_dir[2]  = 1.0f;
     }
 
-    ubo.viewport_width  = drawn.w;
-    ubo.viewport_height = drawn.h;
+    // The shaders size lines, dashes and markers in these pixels.
+    ubo.viewport_width  = drawn.w / stroke_scale_;
+    ubo.viewport_height = drawn.h / stroke_scale_;
     ubo.time            = 0.0f;
-    ubo.viewport_x      = drawn.x;
-    ubo.viewport_y      = drawn.y;
-    ubo.pixel_scale     = backend_.pixel_scale();
+    ubo.viewport_x      = drawn.x / stroke_scale_;
+    ubo.viewport_y      = drawn.y / stroke_scale_;
+    ubo.pixel_scale     = backend_.pixel_scale() * stroke_scale_;
 
     backend_.upload_buffer(frame_ubo_buffer_, &ubo, sizeof(FrameUBO));
     backend_.bind_buffer(frame_ubo_buffer_, 0);
@@ -1546,7 +1551,7 @@ void Renderer::render_axes(AxesBase&   axes,
                     static_cast<float>((agpu.cached_xlim_max - agpu.cached_xlim_min) / viewport.w);
                 const auto dppy =
                     static_cast<float>((agpu.cached_ylim_max - agpu.cached_ylim_min) / viewport.h);
-                if (module->set_pixel_scale(*series_ptr, dppx, dppy))
+                if (module->set_pixel_scale(*series_ptr, dppx, dppy, stroke_scale_))
                     need_upload = true;
             }
             // A decimated line was built for one view: rebuild it when the

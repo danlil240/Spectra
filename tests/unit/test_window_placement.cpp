@@ -144,3 +144,15 @@ TEST(WindowPlacement, WorkAreaWithMostOverlap)
     EXPECT_EQ(keep_window_in_work_area(2108, 131, 1184, 761, 8, 31, 8, 8, wa),
               (std::pair<int, int>{2108, 131}));
 }
+
+// The card on the cursor has the shape of the window it stands for.
+TEST(WindowPlacement, TearOffCardHasTheShapeOfTheWindow)
+{
+    EXPECT_EQ(tear_off_card_size(1500, 900), std::make_pair(320, 192));
+    EXPECT_EQ(tear_off_card_size(1200, 1200), std::make_pair(240, 240));
+    // Never too small to see, nor larger than the window's card box.
+    EXPECT_EQ(tear_off_card_size(3000, 300), std::make_pair(320, 120));
+    EXPECT_EQ(tear_off_card_size(300, 3000), std::make_pair(160, 240));
+    // Unknown size.
+    EXPECT_EQ(tear_off_card_size(0, 0), std::make_pair(320, 200));
+}

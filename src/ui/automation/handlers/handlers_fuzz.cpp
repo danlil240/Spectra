@@ -21,6 +21,7 @@
 #include "ui/ui_interaction_log.hpp"
 #include "ui/window/window_manager.hpp"
 
+#include "render/pixel_scale.hpp"
 #include "render/vulkan/window_context.hpp"
 
 #ifdef SPECTRA_USE_GLFW
@@ -210,8 +211,10 @@ void get_window_dims(App* app, double& width, double& height)
     height = 720.0;
     if (app && app->backend())
     {
-        width  = static_cast<double>(app->backend()->swapchain_width());
-        height = static_cast<double>(app->backend()->swapchain_height());
+        const Backend& backend = *app->backend();
+
+        width  = logical_extent(backend.swapchain_width(), backend.pixel_scale());
+        height = logical_extent(backend.swapchain_height(), backend.pixel_scale());
     }
     if (width < 1.0)
         width = 1280.0;

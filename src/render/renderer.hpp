@@ -257,6 +257,14 @@ class Renderer
     // the framebuffer holds premultiplied colour (see unpremultiply_rgba()).
     void set_transparent_background(bool transparent) { transparent_background_ = transparent; }
     bool transparent_background() const { return transparent_background_; }
+
+    // How much larger than at 100 % the plot's lines, dashes and markers are drawn:
+    // the scale of a window's display where a window unit is a pixel (X11, Windows).
+    // Where it is not (Wayland, macOS), Backend::pixel_scale() does it.  Set before
+    // begin_render_pass(); images (render_figure()) are always drawn at 1.
+    void  set_stroke_scale(float scale) { stroke_scale_ = scale > 0.0f ? scale : 1.0f; }
+    float stroke_scale() const { return stroke_scale_; }
+
     bool legend_overlay_active() const { return legend_overlay_active_; }
 
     // Pointer position (figure pixels) for hover feedback of the renderer-drawn
@@ -969,6 +977,7 @@ class Renderer
     bool                            legend_overlay_active_  = false;
     bool                            pointer_valid_          = false;
     bool                            transparent_background_ = false;
+    float                           stroke_scale_           = 1.0f;
     float                           pointer_x_              = 0.0f;
     float                           pointer_y_              = 0.0f;
     std::vector<LegendOverflowCell> legend_overflow_cells_;

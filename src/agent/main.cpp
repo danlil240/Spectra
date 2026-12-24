@@ -25,6 +25,7 @@
 #include "../ipc/message.hpp"
 #include "../ipc/transport.hpp"
 #include "../render/msaa_setting.hpp"
+#include "../render/pixel_scale.hpp"
 #include "../render/renderer.hpp"
 #include "../render/vulkan/vk_backend.hpp"
 #include "ui/commands/command_queue.hpp"
@@ -1135,8 +1136,10 @@ int main(int argc, char* argv[])
         auto fig = spectra::agent::build_again(id, d->second, window_ops);
         if (!fig)
             return false;
-        const uint32_t sw = backend->swapchain_width();
-        const uint32_t sh = backend->swapchain_height();
+        const uint32_t sw =
+            spectra::logical_extent(backend->swapchain_width(), backend->pixel_scale());
+        const uint32_t sh =
+            spectra::logical_extent(backend->swapchain_height(), backend->pixel_scale());
         if (sw > 0 && sh > 0)
             fig->set_size(sw, sh);
         float fps = d->second.live_fps;
@@ -1603,8 +1606,10 @@ int main(int argc, char* argv[])
         // the list go.  The others stay in the window, tab and view they have.
         if (cache_dirty)
         {
-            const uint32_t sw = backend->swapchain_width();
-            const uint32_t sh = backend->swapchain_height();
+            const uint32_t sw =
+                spectra::logical_extent(backend->swapchain_width(), backend->pixel_scale());
+            const uint32_t sh =
+                spectra::logical_extent(backend->swapchain_height(), backend->pixel_scale());
 #ifdef SPECTRA_USE_IMGUI
             const auto has_tab = [](const spectra::FigureManager& m, spectra::FigureId id)
             {

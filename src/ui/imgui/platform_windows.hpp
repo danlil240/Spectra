@@ -39,7 +39,8 @@ void platform_windows_new_frame();
 // (minimised, no swapchain image) ends without present_platform_windows(), and
 // the backend expects every listed viewport to have its window.
 void finish_undrawn_frame();
-// After ImGui::NewFrame(): see PlatformWindowScope.
+// After ImGui::NewFrame(): see PlatformWindowScope.  ImGui::GetBackgroundDrawList()
+// and GetForegroundDrawList() outside of a window are the Spectra window's then.
 void keep_windows_in_main();
 // Between the last widget and ImGui::Render().
 void platform_windows_end_frame();

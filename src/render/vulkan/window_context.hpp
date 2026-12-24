@@ -97,6 +97,9 @@ struct WindowContext
         false;   // present returned OUT_OF_DATE — must recreate before next acquire
     bool surface_lost =
         false;   // acquire/present returned SURFACE_LOST — surface itself must be recreated
+    // A frame may be for a window that has just gone from the screen, which on
+    // Wayland would wait for ever.  Counts from the next swapchain on.
+    bool never_wait_for_display = false;
     // Created hidden; WindowManager::show_new_window() shows it.
     bool awaiting_first_frame = false;
     bool positioned           = false;   // at a place we chose, not the window system

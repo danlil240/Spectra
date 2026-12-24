@@ -41,10 +41,12 @@ struct SwapchainSupportDetails
 SwapchainSupportDetails query_swapchain_support(VkPhysicalDevice device, VkSurfaceKHR surface);
 
 VkSurfaceFormatKHR choose_surface_format(const std::vector<VkSurfaceFormatKHR>& formats);
-VkPresentModeKHR   choose_present_mode(const std::vector<VkPresentModeKHR>& modes);
-VkExtent2D         choose_extent(const VkSurfaceCapabilitiesKHR& capabilities,
-                                 uint32_t                        width,
-                                 uint32_t                        height);
+// @p never_wait: a frame that waits for the display is replaced by the next one.
+VkPresentModeKHR choose_present_mode(const std::vector<VkPresentModeKHR>& modes,
+                                     bool                                 never_wait = false);
+VkExtent2D       choose_extent(const VkSurfaceCapabilitiesKHR& capabilities,
+                               uint32_t                        width,
+                               uint32_t                        height);
 
 // Size of the depth and MSAA images of a window resized to `needed`, when its
 // images are `have` big: the same while they fit without wasting more than half,
@@ -75,7 +77,8 @@ SwapchainContext create_swapchain(VkDevice              device,
                                   VkRenderPass          reuse_render_pass = VK_NULL_HANDLE,
                                   VkSampleCountFlagBits msaa_samples      = VK_SAMPLE_COUNT_1_BIT,
                                   VkFormat              required_format   = VK_FORMAT_UNDEFINED,
-                                  SwapchainContext*     resized           = nullptr);
+                                  SwapchainContext*     resized           = nullptr,
+                                  bool                  never_wait        = false);
 
 void destroy_swapchain(VkDevice device, SwapchainContext& ctx, bool skip_render_pass = false);
 

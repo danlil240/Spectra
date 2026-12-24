@@ -67,7 +67,8 @@ class TabDragController
         std::function<void(FigureId figure_id, float mouse_x, float mouse_y)>;
 
     // Called when a drop occurs outside all windows (spawn new window).
-    // Parameters: figure_id, screen_x, screen_y.
+    // Parameters: figure_id, and where the content of the new window goes on
+    // the screen (its tab is then under the cursor, see set_drop_anchor()).
     using DropOutsideCallback =
         std::function<void(FigureId figure_id, float screen_x, float screen_y)>;
 
@@ -98,6 +99,14 @@ class TabDragController
 
     // Set the source window ID so cross-window drops can be distinguished.
     void set_source_window_id(uint32_t id) { source_window_id_ = id; }
+
+    // The point of the window a tab dropped outside opens in that goes under
+    // the cursor, in that window's coordinates.  Set after on_mouse_down().
+    void set_drop_anchor(float x, float y)
+    {
+        drop_anchor_x_ = x;
+        drop_anchor_y_ = y;
+    }
 
     // Returns true if the preview window has been created for the current drag.
     bool is_preview_active() const { return preview_created_; }
@@ -191,6 +200,9 @@ class TabDragController
     float current_mouse_y_  = 0.0f;
     float current_screen_x_ = 0.0f;
     float current_screen_y_ = 0.0f;
+
+    float drop_anchor_x_ = 0.0f;
+    float drop_anchor_y_ = 0.0f;
 
     // Sub-states
     bool cross_pane_    = false;

@@ -813,10 +813,10 @@ void Renderer::render_grid_2d(Figure& figure)
             pc.color[3]   = color.a;
             pc.line_width = width;
             backend_.push_constants(pc);
-            backend_.set_line_width(std::max(1.0f, width));
+            backend_.set_line_width(std::max(1.0f, width) * stroke_scale_);
             backend_.bind_buffer(buffer, 0);
             backend_.draw(static_cast<uint32_t>(lines.size() * 2));
-            backend_.set_line_width(1.0f);
+            backend_.set_line_width(stroke_scale_);
         };
         auto to_color = [](const ui::Color& c) { return Color{c.r, c.g, c.b, c.a}; };
         draw_lines(grid.major,

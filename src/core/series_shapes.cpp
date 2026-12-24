@@ -710,7 +710,8 @@ void ShapeSeries::generate_arrow(const ShapeDef& def)
     float head_half_w;
     if (pixel_head)
     {
-        head_len    = std::max(ARROW_HEAD_MIN_PX, ARROW_HEAD_PER_LINE_WIDTH * def.line_width);
+        head_len =
+            std::max(ARROW_HEAD_MIN_PX, ARROW_HEAD_PER_LINE_WIDTH * def.line_width) * head_scale_;
         head_len    = std::min(head_len, len * ARROW_HEAD_MAX_FRAC);
         head_half_w = head_len * ARROW_HEAD_ASPECT;
     }
@@ -953,7 +954,19 @@ bool ShapeSeries::set_pixel_scale(float data_per_px_x, float data_per_px_y)
 
     data_per_px_x_ = data_per_px_x;
     data_per_px_y_ = data_per_px_y;
+    return resize_arrow_heads();
+}
 
+bool ShapeSeries::set_arrow_head_scale(float scale)
+{
+    if (!(scale > 0.0f) || !std::isfinite(scale) || scale == head_scale_)
+        return false;
+    head_scale_ = scale;
+    return resize_arrow_heads();
+}
+
+bool ShapeSeries::resize_arrow_heads()
+{
     // Only pixel-sized arrowheads depend on the scale.
     const bool affected = std::any_of(
         shapes_.begin(),

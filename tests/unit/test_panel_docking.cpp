@@ -392,6 +392,44 @@ TEST_F(PanelDockingTest, ADragOutlivesTheFocusGoingToAnotherWindow)
     ImGuiViewport* main  = ImGui::GetMainViewport();
     main->PlatformHandle = main->PlatformUserData = nullptr;
 }
+
+// The start page, the card of a dragged tab and the shade of dialogs are drawn
+// behind or over all windows.  Dear ImGui takes the viewport of the current
+// window for that, and with panels outside its implicit window had one of its
+// own that is never shown: the card was black and the start page lost its logo.
+TEST_F(PanelDockingTest, WhatIsDrawnBehindAndOverAllWindowsIsInTheSpectraWindow)
+{
+    fake_platform();
+    ui::init_platform_windows();
+    ImGuiViewport* main = ImGui::GetMainViewport();
+    for (int i = 0; i < 3; ++i)
+    {
+        ui::finish_undrawn_frame();
+        ui::platform_windows_new_frame();
+        ImGui::NewFrame();
+        ui::keep_windows_in_main();
+        EXPECT_EQ(ImGui::GetBackgroundDrawList(), ImGui::GetBackgroundDrawList(main)) << i;
+        EXPECT_EQ(ImGui::GetForegroundDrawList(), ImGui::GetForegroundDrawList(main)) << i;
+        EXPECT_EQ(ImGui::GetWindowViewport(), main) << i;
+        {
+            // A panel outside keeps its own.
+            const ui::PlatformWindowScope outside;
+            ImGui::SetNextWindowPos(ImVec2(1500.0f, 200.0f));
+            ImGui::Begin("outside");
+            EXPECT_NE(ImGui::GetWindowViewport(), main) << i;
+            ImGui::End();
+        }
+        EXPECT_EQ(ImGui::GetWindowViewport(), main) << i;
+        ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2(9, 9), IM_COL32_WHITE);
+        ui::platform_windows_end_frame();
+        ImGui::Render();
+        EXPECT_GT(ImGui::GetDrawData()->TotalVtxCount, 0) << i;
+        ui::present_platform_windows();
+    }
+    EXPECT_EQ(ImGui::GetPlatformIO().Viewports.Size, 2);   // the window and the panel
+    ui::shutdown_platform_windows();
+    main->PlatformHandle = main->PlatformUserData = nullptr;
+}
 #else
 TEST(PanelDocking, SkippedWithoutImGui)
 {

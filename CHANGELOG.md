@@ -22,6 +22,8 @@ summarise the main changes rather than listing every commit.
 ### Changed
 
 - Topics, Log Browser and Plugins open docked at a side of the window, no longer over the plot.
+- A tab dragged out of its window opens with the tab under the cursor. The card on the cursor has the
+  shape of the window, is held by its title, and shows over other Spectra windows too.
 
 ### Removed
 
@@ -30,6 +32,11 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Linux: dragging a tab out of its window works on a busy GNOME desktop. The drag ended as soon as the
+  tab left the window: no preview, and the new window opened at the window's edge.
+- The same in native Wayland (`SPECTRA_WAYLAND_NATIVE=1`, or a system without XWayland). There the
+  desktop chooses where the new window opens.
+- The card on the cursor is drawn at the right size on displays scaled above 100 %.
 - Links between 3D subplots are saved with workspaces and layouts, and linking them marks the file as
   changed. Before, they were gone after opening the file again.
 - A workspace or layout opened next to other figures brings its axis links along. Links also come back
@@ -41,6 +48,12 @@ summarise the main changes rather than listing every commit.
   processor with AVX2.
 - Closing a window no longer asks to save an empty figure, or a saved figure, workspace or layout that was
   only opened. A file added to the window of another file still asks, because Save writes both.
+- Native Wayland (`SPECTRA_WAYLAND_NATIVE=1`) on a display with a scale, such as 150 or 200 %: the
+  interface has its normal size, plots fill the canvas and follow the mouse, and a tab torn out gets a
+  window of the right size.
+- On a scaled display under X11, XWayland and Windows, the small texts, icons and logo of the start page,
+  the title bar of detached panels, and the lines, markers and arrowheads of plots are as large, compared
+  to the rest, as at 100 %. Lines in exported images and files keep their width.
 
 ## [0.8.1] - 2026-12-24
 

@@ -572,7 +572,6 @@ TEST_F(WindowQuit, QuickReleaseAfterTearOffIsNotLost)
     WindowManager* wm  = app_->window_manager();
     auto*          win = static_cast<GLFWwindow*>(wm->windows().front()->glfw_window);
     wm->begin_mouse_release_tracking();
-    wm->ignore_false_release();
     EXPECT_TRUE(wm->is_mouse_button_held(GLFW_MOUSE_BUTTON_LEFT));
     GLFWmousebuttonfun callback = glfwSetMouseButtonCallback(win, nullptr);
     glfwSetMouseButtonCallback(win, callback);

@@ -323,8 +323,19 @@ void platform_windows_new_frame()
 
 void keep_windows_in_main()
 {
-    if (state())
-        allow_platform_windows(false);
+    if (!state())
+        return;
+    allow_platform_windows(false);
+    // What is drawn behind or over all windows goes to the viewport of the current
+    // window.  Outside of Begin() that is Dear ImGui's implicit window, and
+    // ConfigViewportsNoAutoMerge gave it a viewport of its own that is never shown.
+    ImGuiContext& g    = *ImGui::GetCurrentContext();
+    auto*         main = static_cast<ImGuiViewportP*>(ImGui::GetMainViewport());
+    if (g.CurrentWindow && g.CurrentWindow->IsFallbackWindow && g.CurrentWindow->Viewport != main)
+    {
+        ImGui::SetWindowViewport(g.CurrentWindow, main);
+        g.CurrentViewport = main;
+    }
 }
 
 void platform_windows_end_frame()

@@ -115,7 +115,7 @@ class DataProvider
                                   uint64_t          field_key,
                                   const PlotTarget& target) = 0;
 
-    // Data binding URI (ui/workspace/data_binding.hpp) a series plotted from
+    // Data binding URI (core/data_binding.hpp) a series plotted from
     // this field carries, "" when fields are not bound.  The sidebar uses it to
     // find a field's series that was plotted some other way (e.g. by the CSV
     // Column Picker).

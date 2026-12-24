@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "../ipc/message.hpp"
+#include "topic_live_view.hpp"
 
 namespace spectra::daemon
 {
@@ -20,6 +22,9 @@ struct TopicSubscription
     uint64_t figure_id    = 0;
     uint32_t axes_index   = 0;
     uint32_t series_index = 0;
+    // The live window this subscription turned on (seconds; 0 = none).  Not
+    // part of its identity.
+    float live_window = 0.0f;
 
     bool operator==(const TopicSubscription& o) const noexcept
     {
@@ -131,6 +136,29 @@ class TopicRegistry
     std::optional<ipc::TopicKind> kind_of(const std::string& name) const;
     std::optional<uint32_t>       ring_capacity_of(const std::string& name) const;
 
+    // ─── Live time window ─────────────────────────────────────────────────
+
+    // Whether the topic's x runs forward, as time does: true until its samples
+    // go back a good part of the way they went forward (an XY path, a sweep
+    // sent again and again).  A few samples out of order do not count, and a
+    // publisher that declares the topic anew starts over.
+    bool runs_forward(const std::string& name) const;
+
+    // runs_forward() and the y range of the retained samples.
+    TopicShape shape_of(const std::string& name) const;
+
+    // The newest x published by the topics with a subscription that @p shown
+    // accepts, each since its publisher last declared it.  Nothing before the
+    // first sample.  Axes that share x share a right edge: ask for all of them.
+    // @p shown is called with the registry locked.
+    std::optional<double> newest_x(
+        const std::function<bool(const TopicSubscription&)>& shown) const;
+
+    // True once for a subscription that turned on a live window
+    // (TopicSubscription::live_window) when its topic no longer runs forward:
+    // the window does not suit it.
+    bool take_window_end(const TopicSubscription& sub);
+
     // Number of doubles per sample for a topic kind (2 for Scalar2D, 3 for Scalar3D).
     static size_t stride_for(ipc::TopicKind kind)
     {
@@ -153,12 +181,19 @@ class TopicRegistry
         uint32_t       ring_capacity    = 4096;
         // Last N samples (interleaved doubles). Used to prime late subscribers
         // immediately when a topic is dragged onto a plot.
-        std::deque<double>             ring;
-        uint64_t                       total_samples   = 0;
-        uint64_t                       last_publish_ns = 0;
-        double                         ewma_dt_ns      = 0.0;
+        std::deque<double> ring;
+        uint64_t           total_samples   = 0;
+        uint64_t           last_publish_ns = 0;
+        double             ewma_dt_ns      = 0.0;
+        // How x moved since the last declare(): see runs_forward().
+        std::optional<double>          last_x;
+        std::optional<double>          max_x;
+        double                         x_forward = 0.0;
+        double                         x_back    = 0.0;
         std::vector<TopicSubscription> subs;
     };
+
+    static bool runs_forward(const Topic& t);
 
     mutable std::mutex                     mutex_;
     std::unordered_map<std::string, Topic> topics_;

@@ -36,7 +36,7 @@
     #include "ui/app/window_png_export.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/settings/settings_store.hpp"
-    #include "ui/workspace/data_binding.hpp"
+    #include "core/data_binding.hpp"
 
     #include <algorithm>
     #include <cctype>

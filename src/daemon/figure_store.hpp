@@ -14,6 +14,7 @@
 
 #include "../ipc/figure_document.hpp"
 #include "../ipc/message.hpp"
+#include "topic_live_view.hpp"
 
 namespace spectra::daemon
 {
@@ -111,6 +112,26 @@ class FigureStore
     // ops to broadcast; empty when the axes does not follow, has no finite data
     // or already shows those limits.
     std::vector<ipc::DiffOp> fit_followed_axes(uint64_t figure_id, uint32_t axes_index);
+
+    // The live time window of a 2D axes that shows topics (topic_live_view.hpp).
+    // These have no DiffOp: publish the figure as changed.
+    //
+    // start_live_window() is start_live_view() on the axes; an axes with a live
+    // window no longer follows its data by fitting.
+    LiveView start_live_window(uint64_t          figure_id,
+                               uint32_t          axes_index,
+                               float             seconds,
+                               const TopicShape& topic);
+    // End the live window and fit all data again.
+    void end_live_window(uint64_t figure_id, uint32_t axes_index);
+    // This axes and those of the figure that share its x, and so its window.
+    std::vector<uint32_t> axes_sharing_x(uint64_t figure_id, uint32_t axes_index);
+    // keep_newest_in_view() on the axes; true if its view moved.
+    bool keep_newest_in_view(uint64_t figure_id, uint32_t axes_index, double newest_x);
+
+    // Where the data of a series comes from (Series::data_binding()).
+    void set_series_data_binding(uint64_t figure_id, uint32_t series_index, const std::string& uri);
+    std::string series_data_binding(uint64_t figure_id, uint32_t series_index);
 
     // Apply the built-in plot style `name` (StyleSheet) to a figure: new axes
     // and series follow it, existing ones are restyled like Figure::apply_style.

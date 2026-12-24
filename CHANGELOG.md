@@ -25,6 +25,11 @@ summarise the main changes rather than listing every commit.
 - C++: `App::render_secondary_window`, which nothing used. Every window has the full interface.
 - The packages no longer install the SpectraIcons font files, which the app did not use.
 
+### Fixed
+
+- The packages for Ubuntu 26.04 are built with the standard libraries of Ubuntu, so they do not need a
+  processor with AVX2.
+
 ## [0.8.1] - 2026-12-24
 
 This release is about smoothness: nothing that takes long holds a window any more, and several hundred
@@ -34,6 +39,7 @@ Programs that use the C++ library must be compiled again.
 ### Added
 
 - Settings, Appearance, Motion: follow the system, full or reduced motion.
+- Topics panel: a time window (5 s to 5 min, or all data) for topic plots, and Pause / Resume.
 - SVG and PDF: a series of more than 100 000 shapes is embedded as a picture, so that viewers can open
   the file. A box in the export dialog, `ExportOptions::vectors_only`, and `vectors_only` in Python and
   Rust keep the shapes.
@@ -50,6 +56,9 @@ Programs that use the C++ library must be compiled again.
 
 ### Changed
 
+- **A plotted topic shows its latest 10 seconds and follows them,** instead of all its samples. So Space,
+  End and the live pill pause and resume it. *All data* in the Topics panel gives the old view; topics
+  whose x is not a time still have it.
 - **A window stays open when a figure's animation with a duration ends.** Before, the app closed.
   Without a window it still ends.
 - **With windows open, the file of `Figure::save_png()` is written in the background:** it may not exist

@@ -653,7 +653,12 @@ std::vector<ipc::DiffOp> FigureStore::fit_followed_axes(uint64_t figure_id, uint
             pinned_z  = a3->explicit_zlim().has_value();
         }
         else if (auto* a2 = dynamic_cast<Axes*>(ax))
+        {
+            // Limits would pause the window of an axes linked to it.
+            if (a2->has_presented_buffer())
+                return {};
             pinned_xy = a2->explicit_xlim() && a2->explicit_ylim();
+        }
         // Only point series: bars, surfaces and the like are not fed by topics.
         // A 2D one keeps its extent up to date, so its points are not read again.
         auto add2 = [&](const Series& s, const detail::SeriesColumns& columns)
@@ -705,6 +710,99 @@ std::vector<ipc::DiffOp> FigureStore::fit_followed_axes(uint64_t figure_id, uint
             ops.push_back(set_axis_zlimits(figure_id, axes_index, z0, z1));
     }
     return ops;
+}
+
+// --- Live time window of topic plots ---
+
+LiveView FigureStore::start_live_window(uint64_t          figure_id,
+                                        uint32_t          axes_index,
+                                        float             seconds,
+                                        const TopicShape& topic)
+{
+    std::lock_guard lock(mu_);
+    FigureData*     fd = owned(figure_id);
+    auto*           ax = fd ? dynamic_cast<Axes*>(axes_at(*fd, axes_index)) : nullptr;
+    if (!ax)
+        return LiveView::AllData;
+    // Limits that only fitted the data so far are not the plot's own.
+    TopicShape shape = topic;
+    if (std::find(fd->follow_axes.begin(), fd->follow_axes.end(), axes_index)
+        != fd->follow_axes.end())
+        shape.y.reset();
+    const LiveView view = start_live_view(*ax, seconds, shape);
+    if (view != LiveView::AllData)
+        std::erase(fd->follow_axes, axes_index);
+    if (view == LiveView::Started)
+    {
+        // The window is that of every axes sharing x: those that fitted their
+        // data follow it too.
+        for (Axes* m : ax->shared_x_axes())
+        {
+            const int32_t index = axes_index_of(*fd, m);
+            if (index >= 0 && std::erase(fd->follow_axes, static_cast<uint32_t>(index)) > 0)
+                m->clear_ylim();
+        }
+        bump_revision();
+    }
+    return view;
+}
+
+void FigureStore::end_live_window(uint64_t figure_id, uint32_t axes_index)
+{
+    std::lock_guard lock(mu_);
+    FigureData*     fd = owned(figure_id);
+    auto*           ax = fd ? dynamic_cast<Axes*>(axes_at(*fd, axes_index)) : nullptr;
+    if (!ax || !ax->has_presented_buffer())
+        return;
+    ax->presented_buffer(0.0f);
+    if (std::find(fd->follow_axes.begin(), fd->follow_axes.end(), axes_index)
+        == fd->follow_axes.end())
+        fd->follow_axes.push_back(axes_index);
+    bump_revision();
+}
+
+std::vector<uint32_t> FigureStore::axes_sharing_x(uint64_t figure_id, uint32_t axes_index)
+{
+    std::lock_guard       lock(mu_);
+    std::vector<uint32_t> out{axes_index};
+    FigureData*           fd = owned(figure_id);
+    if (auto* ax = fd ? dynamic_cast<Axes*>(axes_at(*fd, axes_index)) : nullptr)
+        for (const Axes* m : ax->shared_x_axes())
+            if (const int32_t i = axes_index_of(*fd, m); i >= 0)
+                out.push_back(static_cast<uint32_t>(i));
+    return out;
+}
+
+bool FigureStore::keep_newest_in_view(uint64_t figure_id, uint32_t axes_index, double newest_x)
+{
+    std::lock_guard lock(mu_);
+    FigureData*     fd = owned(figure_id);
+    auto*           ax = fd ? dynamic_cast<Axes*>(axes_at(*fd, axes_index)) : nullptr;
+    if (!ax || !daemon::keep_newest_in_view(*ax, newest_x))
+        return false;
+    bump_revision();
+    return true;
+}
+
+void FigureStore::set_series_data_binding(uint64_t           figure_id,
+                                          uint32_t           series_index,
+                                          const std::string& uri)
+{
+    std::lock_guard lock(mu_);
+    FigureData*     fd = owned(figure_id);
+    if (Series* s = fd ? series_at(*fd, series_index) : nullptr)
+    {
+        s->set_data_binding(uri);
+        bump_revision();
+    }
+}
+
+std::string FigureStore::series_data_binding(uint64_t figure_id, uint32_t series_index)
+{
+    std::lock_guard lock(mu_);
+    FigureData*     fd = owned(figure_id);
+    const Series*   s  = fd ? series_at(*fd, series_index) : nullptr;
+    return s ? s->data_binding() : std::string();
 }
 
 bool FigureStore::set_figure_style(uint64_t figure_id, const std::string& name, ipc::DiffOp* op_out)
@@ -858,13 +956,14 @@ bool FigureStore::set_properties(uint64_t                  figure_id,
                         : a2 && doc::set_properties(*a2, props, state);
             if (!ok)
                 return fail(bad_state);
-            // Limits a client sets stop a topic-fed axes from following its
-            // data.
+            // Limits or a live window a client sets stop a topic-fed axes from
+            // being fitted to its data.
             const bool limits =
                 node == ipc::PropertyNode::Axes
                 && (a3 ? has(doc::Axes3DProp::XLimits) || has(doc::Axes3DProp::YLimits)
                              || has(doc::Axes3DProp::ZLimits)
-                       : has(doc::AxesProp::XLimits) || has(doc::AxesProp::YLimits));
+                       : has(doc::AxesProp::XLimits) || has(doc::AxesProp::YLimits)
+                             || has(doc::AxesProp::LiveWindow));
             if (limits)
                 fd->follow_axes.erase(
                     std::remove(fd->follow_axes.begin(), fd->follow_axes.end(), index),
@@ -1797,8 +1896,8 @@ bool FigureStore::apply_ops(uint64_t                       figure_id,
         const auto node = static_cast<ipc::PropertyNode>(op.node);
         if (node == ipc::PropertyNode::Axes)
         {
-            // Limits a window sets stop a topic-fed axes from following its
-            // data.
+            // Limits or a live window a window sets stop a topic-fed axes from
+            // being fitted to its data.
             for (AxesBase* ax : fd->axes)
             {
                 if (!ax || ax->node_id() != op.axes)
@@ -1807,7 +1906,8 @@ bool FigureStore::apply_ops(uint64_t                       figure_id,
                 const bool limits =
                     is3d ? has(doc::Axes3DProp::XLimits) || has(doc::Axes3DProp::YLimits)
                                || has(doc::Axes3DProp::ZLimits)
-                         : has(doc::AxesProp::XLimits) || has(doc::AxesProp::YLimits);
+                         : has(doc::AxesProp::XLimits) || has(doc::AxesProp::YLimits)
+                               || has(doc::AxesProp::LiveWindow);
                 const int32_t index = axes_index_of(*fd, ax);
                 if (limits && index >= 0)
                     fd->follow_axes.erase(std::remove(fd->follow_axes.begin(),

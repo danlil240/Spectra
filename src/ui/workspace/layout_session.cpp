@@ -9,7 +9,7 @@
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 
-#include "data_binding.hpp"
+#include "core/data_binding.hpp"
 #include "../dialogs/file_dialog.hpp"
 
 #ifdef SPECTRA_USE_IMGUI

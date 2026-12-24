@@ -112,6 +112,7 @@ set(SPECTRA_UNIT_TESTS
     test_window_quit
     test_frame_loop
     test_bugfix_app_topic
+    test_topic_live_window
     test_bugfix_core_axes
     test_axes_limit_cache
     test_axis_scale

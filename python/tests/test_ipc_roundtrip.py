@@ -27,6 +27,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from spectra import _protocol as P  # noqa: E402
+from spectra._errors import BackendError  # noqa: E402
 from spectra._session import Session  # noqa: E402
 from tests.doc_decode import decode_document, decode_samples  # noqa: E402
 
@@ -373,15 +374,18 @@ def test_set_properties_gives_the_recorded_figure(session):
     assert _close(limits(box), (-4.0, 4.0, -3.0, 3.0))
 
 
-def test_set_line_width_without_a_width_sends_nothing(session):
-    """Only line series have a width: on a scatter the setter sends nothing."""
+def test_set_line_width_without_a_width_is_an_error(session):
+    """Only line series have a width: a scatter says so, and sends nothing."""
     ax = session.figure().subplot(1, 1, 1)
     dots = ax.scatter([0.0, 1.0], [0.0, 1.0])
     sent = []
     request = session._request
     session._request = lambda t, p=b"": (sent.append(t), request(t, p))[1]
     try:
-        dots.set_line_width(4.0)
+        with pytest.raises(TypeError, match="'scatter' series has no line width"):
+            dots.set_line_width(4.0)
+        with pytest.raises(ValueError, match="palette index"):
+            dots.set_palette_index(1000000)
     finally:
         session._request = request
     assert sent == []
@@ -1310,3 +1314,55 @@ def test_both_transports_draw_the_same_picture(backend_session, local, tmp_path)
         fig.savefig(str(path), theme="light")
         files.append(path.read_bytes())
     assert files[0] == files[1]
+
+
+def test_a_figure_that_is_saved_does_not_stop_the_others(backend_session, tmp_path):
+    """savefig() of one program stopped every live plot of the backend until
+    the picture was drawn."""
+    import threading
+
+    fig = backend_session.figure()
+    n = 20_000
+    fig.subplot(1, 1, 1).line(list(range(n)), [math.sin(i) for i in range(n)])
+    try:
+        fig.savefig(str(tmp_path / "small.png"), width=100, height=100)
+    except BackendError as exc:
+        pytest.skip(f"no renderer: {exc}")
+    other = Session(socket=backend_session._socket_path, auto_launch=False)
+    try:
+        line = other.figure().subplot(1, 1, 1).line([0.0], [0.0])
+        spent = []
+
+        def save():
+            t = time.monotonic()
+            fig.savefig(str(tmp_path / "big.png"), width=6000, height=6000)
+            spent.append(time.monotonic() - t)
+
+        saving = threading.Thread(target=save)
+        saving.start()
+        slowest, answers = 0.0, 0
+        while saving.is_alive():
+            t = time.monotonic()
+            line.append([float(answers)], [0.0])
+            slowest = max(slowest, time.monotonic() - t)
+            answers += 1
+            time.sleep(0.005)
+        saving.join()
+    finally:
+        other.close()
+    assert spent and (tmp_path / "big.png").stat().st_size > 0
+    assert slowest < 0.5 * spent[0], (slowest, spent, answers)
+
+
+def test_a_figure_is_saved_without_its_background(backend_session, tmp_path):
+    fig = backend_session.figure()
+    fig.subplot(1, 1, 1).line([0.0, 1.0], [0.0, 1.0])
+    size = {}
+    for transparent in (False, True):
+        path = tmp_path / f"{transparent}.svg"
+        try:
+            fig.savefig(path, transparent=transparent)
+        except BackendError as exc:
+            pytest.skip(f"no renderer: {exc}")
+        size[transparent] = path.stat().st_size
+    assert size[True] < size[False]

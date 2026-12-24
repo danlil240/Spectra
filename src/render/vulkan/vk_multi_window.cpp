@@ -226,8 +226,7 @@ bool VulkanBackend::init_window_context_with_imgui(WindowContext& wctx,
     ImGuiContext* new_ctx = ImGui::CreateContext();
     ImGui::SetCurrentContext(new_ctx);
 
-    ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    ImGuiIO& io    = ImGui::GetIO();
     io.IniFilename = nullptr;
 
     #ifdef SPECTRA_USE_GLFW

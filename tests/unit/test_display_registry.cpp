@@ -85,6 +85,18 @@ TEST(GridDisplay, ConfigBlobRoundTrip)
     EXPECT_NE(display.serialize_config_blob().find("cell_count=42"), std::string::npos);
 }
 
+TEST(GridDisplay, StatusFollowsEnabled)
+{
+    GridDisplay    grid;
+    DisplayPlugin& display = grid;
+    display.on_enable(DisplayContext{});
+    EXPECT_EQ(display.status(), DisplayStatus::Ok);
+    EXPECT_EQ(display.status_text(), "Ready");
+    display.on_disable();
+    EXPECT_EQ(display.status(), DisplayStatus::Disabled);
+    EXPECT_EQ(display.status_text(), "Disabled");
+}
+
 TEST(GridDisplay, SubmitRenderablesAddsSceneEntity)
 {
     GridDisplay  display;

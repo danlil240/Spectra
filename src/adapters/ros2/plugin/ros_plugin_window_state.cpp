@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "bag_player.hpp"
+#include "display/config_blob.hpp"
 #include "figure_lines.hpp"
 #include "plugin_guard.hpp"
 #include "ros_bag_plots.hpp"
@@ -70,8 +71,8 @@ RosSavedState RosPluginWindow::capture_settings() const
     s.time_window_s   = plots_->view_seconds();
     s.pruning_enabled = plots_->history_seconds() > 0.0;
     s.fixed_frame     = core.fixed_frame();
-    if (const RosPluginBag* bag = plugin_.bag(); bag && bag->is_open())
-        s.bag_path = bag->path();
+    if (const RosPluginBag* bag = plugin_.bag())
+        s.bag_path = bag->is_open() ? bag->path() : bag->opening_path();
     for (const ExpressionPreset& p : expressions_->editor().presets())
         s.expression_presets.push_back({p.name, p.expression, p.variables});
     for (const auto& display : core.displays())
@@ -190,11 +191,16 @@ void RosPluginWindow::apply_settings(const RosSavedState& state)
     // An open bag stays: it was chosen after the file was written.
     std::error_code ec;
     RosPluginBag*   bag = plugin_.bag();
-    if (!s.bag_path.empty() && bag && !bag->is_open() && std::filesystem::exists(s.bag_path, ec))
+    if (!s.bag_path.empty() && bag && !bag->is_open() && !bag->is_opening()
+        && std::filesystem::exists(s.bag_path, ec))
     {
-        std::string error;
-        if (!bag->open(s.bag_path, error))
-            host_.toasts().error("Could not open the bag", error);
+        bag->start_open(
+            s.bag_path,
+            [this, alive = std::weak_ptr<int>(alive_)](bool ok, const std::string& error)
+            {
+                if (!ok && !alive.expired())
+                    host_.toasts().error("Could not open the bag", error);
+            });
     }
 }
 
@@ -222,10 +228,17 @@ void RosPluginWindow::apply_session(const RosSavedState& state)
     const RosSession&       s       = state.session;
     std::vector<RosSession> figures = state.more_figures;
     figures.insert(figures.begin(), s);
+    std::erase_if(figures,
+                  [](const RosSession& plots)
+                  { return plots.subscriptions.empty() && plots.expressions.empty(); });
+    if (!figures.empty())
+        when_bag_opened([this, figures = std::move(figures)] { add_session_figures(figures); });
+}
+
+void RosPluginWindow::add_session_figures(const std::vector<RosSession>& figures)
+{
     for (const RosSession& plots : figures)
     {
-        if (plots.subscriptions.empty() && plots.expressions.empty())
-            continue;
         with_new_figure(
             [this, plots](Figure& fig)
             {
@@ -343,13 +356,17 @@ void RosPluginWindow::restore_file_settings(const std::string& text)
         if (ax && saved.series < ax->series().size())
             ax->series_mut()[saved.series]->set_data_binding(saved.binding);
     }
-    for_each_line(all_figures(),
-                  [&](LineSeries& line, Axes& ax)
-                  {
-                      const auto spec = parse_plot_binding(line.data_binding());
-                      if (spec && line.point_count() == 0 && !spec_of(line))
-                          bind_line(line, ax, *spec);
-                  });
+    when_bag_opened(
+        [this]
+        {
+            for_each_line(all_figures(),
+                          [&](LineSeries& line, Axes& ax)
+                          {
+                              const auto spec = parse_plot_binding(line.data_binding());
+                              if (spec && line.point_count() == 0 && !spec_of(line))
+                                  bind_line(line, ax, *spec);
+                          });
+        });
     watched_settings_ = watched_settings();
 }
 
@@ -455,8 +472,8 @@ BindingResult RosPluginWindow::resolve_binding(const std::string& uri,
 
 std::string RosPluginWindow::watched_settings() const
 {
-    // The camera, the bag and the frame picked by itself are saved too, but
-    // are no edit of the file.
+    // The camera, the bag, the frame picked by itself and the places of windows are saved
+    // too, but are no edit of the file.
     RosSavedState state = capture_settings();
     RosSession&   s     = state.session;
     s.camera_pose       = {};
@@ -464,6 +481,8 @@ std::string RosPluginWindow::watched_settings() const
     s.fixed_frame.clear();
     if (!watches_displays_ || (s.displays.size() == 1 && s.displays[0].type_id == "grid"))
         s.displays.clear();
+    for (DisplaySessionEntry& display : s.displays)
+        display.config_blob = without_window_place(display.config_blob);
     return to_text(state);
 }
 

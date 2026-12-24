@@ -60,6 +60,17 @@ class FigureStore
     // Returns the axes index.
     uint32_t add_axes(uint64_t figure_id, bool is_3d = false);
 
+    // The axes at 1-based position @p index of a @p rows x @p cols grid (the
+    // figure's grid grows to it).  The figure's own grid gives the axes that is
+    // there; a cell that is taken otherwise, the next free one.  -1 for a position
+    // that does not exist.  *created is true when a new axes was added.
+    int32_t add_subplot(uint64_t figure_id,
+                        int32_t  rows,
+                        int32_t  cols,
+                        int32_t  index,
+                        bool     is_3d,
+                        bool*    created = nullptr);
+
     // The same with explicit x and y limits (and z 0..1 for a 3D axes).
     uint32_t add_axes(uint64_t figure_id,
                       double   x_min,
@@ -450,8 +461,9 @@ class FigureStore
     // The client number of axes @p ax (twins included), or -1.
     static int32_t            axes_index_of(const FigureData& fd, const AxesBase* ax);
     ipc::StateSnapshotPayload snapshot_locked(const std::vector<uint64_t>& figure_ids) const;
-    // add_axes(), with the limits x_min, x_max, y_min, y_max when given.
-    uint32_t new_axes(uint64_t figure_id, bool is_3d, const double* limits);
+    // add_axes(), with the limits x_min, x_max, y_min, y_max when given, in
+    // grid cell @p slot (-1, or one that is taken: the next free one).
+    uint32_t new_axes(FigureData& fd, bool is_3d, const double* limits, int slot = -1);
     // Applies @p op (client numbering) to the Figure.  False when it names
     // nothing there or is not an op a figure takes.
     bool apply(FigureData& fd, const ipc::DiffOp& op);

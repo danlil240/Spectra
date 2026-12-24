@@ -334,6 +334,10 @@ int native(int fd)
 
 int own_socket(int fd)
 {
+    // Not for the programs this one starts: a socket that they hold too does not
+    // end with this process.
+    if (fd >= 0)
+        ::fcntl(fd, F_SETFD, FD_CLOEXEC);
     #if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
     // No MSG_NOSIGNAL here: suppress SIGPIPE on the socket.
     if (fd >= 0)

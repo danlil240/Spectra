@@ -2,6 +2,9 @@
 
 import contextlib
 import ctypes
+import errno
+import math
+import os
 import select
 import socket
 import sys
@@ -55,14 +58,31 @@ def sleep(seconds: float) -> None:
         time.sleep(seconds)
 
 
+def readable(sock, timeout: float) -> bool:
+    """Whether *sock* (a socket or its number) has something to read within *timeout* s.
+
+    Raises ValueError or OSError when it is closed.
+    """
+    fd = sock if isinstance(sock, int) else sock.fileno()
+    if fd >= 1024 and hasattr(select, "poll"):   # more than select() can take
+        poll = select.poll()
+        poll.register(fd, select.POLLIN)
+        events = poll.poll(math.ceil(timeout * 1000))
+        if events and events[0][1] & select.POLLNVAL:
+            raise OSError(errno.EBADF, os.strerror(errno.EBADF))
+        return bool(events)
+    return bool(select.select([fd], [], [], timeout)[0])
+
+
 class Transport:
     """Wraps a Unix domain socket connection with framed message send/recv."""
 
-    __slots__ = ("_sock", "_seq")
+    __slots__ = ("_sock", "_seq", "broken")
 
     def __init__(self, sock: socket.socket) -> None:
         self._sock = sock
         self._seq = 0
+        self.broken: Optional[str] = None   # why a message was cut off, if one was
 
     @staticmethod
     def connect(path: str, timeout: float = 5.0) -> "Transport":
@@ -98,8 +118,7 @@ class Transport:
         if self._sock is None:
             return False
         try:
-            ready, _, _ = select.select([self._sock], [], [], 0)
-            if not ready:
+            if not readable(self._sock, 0):
                 return True
             data = self._sock.recv(1, socket.MSG_PEEK)
             return bool(data)
@@ -125,7 +144,7 @@ class Transport:
         Raises ValueError or OSError when the connection is closed.
         """
         with clock_for(timeout):
-            return bool(select.select([self.fileno()], [], [], timeout)[0])
+            return readable(self.fileno(), timeout)
 
     def send(
         self,
@@ -166,8 +185,16 @@ class Transport:
         except OSError as e:
             self.close()
             raise ConnectionError(f"Send failed: {e}") from e
+        except BaseException:   # Ctrl+C: part of the message may be sent
+            self._break_off()
+            raise
 
         return seq
+
+    def _break_off(self) -> None:
+        """Closes the connection in the middle of a message: the next would not be understood."""
+        self.broken = "The connection was interrupted in a message; create a new session"
+        self.close()
 
     def recv(self) -> Optional[dict]:
         """Receive a framed message. Returns dict with 'header' and 'payload' keys.
@@ -177,9 +204,18 @@ class Transport:
         """
         if self._sock is None:
             raise ConnectionError("Not connected")
+        header = bytearray()
+        try:
+            return self._recv_message(header)
+        except BaseException:
+            # Before the first byte (a timeout, Ctrl+C) nothing is lost.
+            if header and self.is_open:
+                self._break_off()
+            raise
 
+    def _recv_message(self, header: bytearray) -> Optional[dict]:
         # Read header
-        header_bytes = self._recvall(P.HEADER_SIZE)
+        header_bytes = self._recvall(P.HEADER_SIZE, header)
         if header_bytes is None:
             return None  # clean close
 
@@ -222,9 +258,10 @@ class Transport:
                 raise ConnectionError("Connection closed during send")
             sent += n
 
-    def _recvall(self, nbytes: int) -> Optional[bytes]:
-        """Receive exactly nbytes. Returns None on clean close."""
-        buf = bytearray()
+    def _recvall(self, nbytes: int, buf: Optional[bytearray] = None) -> Optional[bytes]:
+        """Receive exactly nbytes, into *buf* if given. Returns None on clean close."""
+        if buf is None:
+            buf = bytearray()
         while len(buf) < nbytes:
             try:
                 chunk = self._sock.recv(nbytes - len(buf))

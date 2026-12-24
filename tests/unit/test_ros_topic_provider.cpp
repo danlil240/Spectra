@@ -205,6 +205,52 @@ TEST_F(RosTopicProviderTest, HiddenFigureKeepsRecording)
     EXPECT_FALSE(redraw);
 }
 
+// A window at rest looks for data only now and then: a message for a plot on screen wakes it,
+// once until it has looked.  A plot in another tab does not.
+TEST_F(RosTopicProviderTest, AMessageForAShownPlotWakesTheWindow)
+{
+    auto             pub = publisher("/tp/wake");
+    std::atomic<int> woken{0};
+    RosLivePlots     plots(*core_, origin_ns_);
+    plots.set_wake([&] { ++woken; });
+    RosTopicProvider provider(*core_, plots);
+    Figure           plotted;
+    Figure           other;
+    Axes&            ax = plotted.subplot(1, 1, 1);
+    other.subplot(1, 1, 1);
+    ui::data_sidebar::PlotTarget target;
+    target.axes = &ax;
+    ASSERT_TRUE(provider.plot_topic_field("/tp/wake", "data", target).ok);
+    auto* line = dynamic_cast<LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(line, nullptr);
+    wait_matched(pub);
+
+    Figure* all[]     = {&plotted, &other};
+    Figure* hidden[]  = {&other};
+    Figure* visible[] = {&plotted};
+    plots.tick(hidden, all);
+    publish(pub, 1.0);
+    ASSERT_TRUE(wait_for(
+        [&]
+        {
+            plots.tick(hidden, all);
+            return line->point_count() == 1;
+        }));
+    EXPECT_EQ(woken, 0);
+
+    plots.tick(visible, all);
+    for (double v : {2.0, 3.0, 4.0})
+        publish(pub, v);
+    EXPECT_TRUE(wait_for([&] { return woken > 0; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_EQ(woken, 1);
+
+    plots.tick(visible, all);
+    EXPECT_EQ(line->point_count(), 4u);
+    publish(pub, 5.0);
+    EXPECT_TRUE(wait_for([&] { return woken == 2; }));
+}
+
 TEST_F(RosTopicProviderTest, PlotAppendsReceivedSamples)
 {
     auto             pub = publisher("/tp/f");
@@ -706,6 +752,9 @@ TEST_F(RosTopicProviderTest, RecordingBecomesABagOnePerProcess)
     EXPECT_TRUE(wait_for([&] { return recording.messages() >= 3; }));
     recording.stop();
     EXPECT_FALSE(recording.active());
+    EXPECT_TRUE(wait_for([&] { return !recording.saving(); }));
+    EXPECT_TRUE(recording.take_finished());
+    EXPECT_FALSE(recording.take_finished());   // once
     EXPECT_EQ(recording.path(), d.string());
     EXPECT_EQ(recording.take_error(), "");
 

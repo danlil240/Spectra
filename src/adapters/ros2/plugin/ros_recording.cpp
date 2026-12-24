@@ -53,10 +53,7 @@ std::string default_storage()
 
 RosRecording::RosRecording(RosCore& core) : core_(core) {}
 
-RosRecording::~RosRecording()
-{
-    stop();
-}
+RosRecording::~RosRecording() = default;   // the recorder writes the rest first
 
 bool RosRecording::start(const RosRecordingOptions& options, std::string& error)
 {
@@ -68,6 +65,11 @@ bool RosRecording::start(const RosRecordingOptions& options, std::string& error)
     if (active())
     {
         error = "Already recording to " + path_;
+        return false;
+    }
+    if (saving())
+    {
+        error = "Still saving " + path_;
         return false;
     }
     std::vector<std::string> topics = options.topics;
@@ -110,15 +112,38 @@ bool RosRecording::start(const RosRecordingOptions& options, std::string& error)
         return false;
     }
     path_        = path;
-    topic_count_ = topics.size();
+    topic_count_ = count_recorded(recorder_->topic_status());
+    finishing_   = false;
     return true;
 #endif
 }
 
 void RosRecording::stop()
 {
-    if (recorder_)
-        recorder_->stop();
+    if (!active())
+        return;
+    recorder_->request_stop();
+    finishing_ = true;
+}
+
+bool RosRecording::saving() const
+{
+    return recorder_ && recorder_->state() == RecordingState::Stopping;
+}
+
+bool RosRecording::take_finished()
+{
+    return finishing_ && !saving() && std::exchange(finishing_, false);
+}
+
+uint64_t RosRecording::queued() const
+{
+    return recorder_ ? recorder_->queued_message_count() : 0;
+}
+
+std::vector<RecordedTopic> RosRecording::topics() const
+{
+    return recorder_ ? recorder_->topic_status() : std::vector<RecordedTopic>{};
 }
 
 bool RosRecording::active() const
@@ -164,6 +189,12 @@ void RosRecordPanel::draw(bool* p_open)
     {
         if (recording_.active())
             draw_running();
+        else if (recording_.saving())
+        {
+            ImGui::TextWrapped("%s", recording_.path().c_str());
+            ImGui::Text("Saving, %llu messages left",
+                        static_cast<unsigned long long>(recording_.queued()));
+        }
         else
             draw_setup();
     }
@@ -188,6 +219,46 @@ void RosRecordPanel::draw_running()
                            static_cast<unsigned long long>(recording_.dropped()));
     if (ImGui::Button("Stop"))
         actions_.stop();
+    draw_topics();
+#endif
+}
+
+void RosRecordPanel::draw_topics()
+{
+#ifdef SPECTRA_USE_IMGUI
+    const double now = ImGui::GetTime();
+    if (topics_time_ < 0.0 || now - topics_time_ > 0.5)
+    {
+        shown_topics_ = recording_.topics();
+        std::erase_if(shown_topics_, [](const RecordedTopic& t) { return t.messages > 0; });
+        topics_time_ = now;
+    }
+    if (shown_topics_.empty())
+        return;
+    ImGui::TextColored(
+        spectra::ui::to_imvec4(spectra::ui::theme().warning),
+        shown_topics_.size() == 1 ? "%zu topic without messages" : "%zu topics without messages",
+        shown_topics_.size());
+    if (ImGui::BeginChild("##silent"))
+    {
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(shown_topics_.size()));
+        while (clipper.Step())
+        {
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+            {
+                const RecordedTopic& topic = shown_topics_[static_cast<size_t>(i)];
+                ImGui::TextUnformatted(topic.name.c_str());
+                ImGui::SameLine();
+                const std::string why = !topic.skipped.empty() ? "not recorded: " + topic.skipped
+                                        : topic.publishers == 0
+                                            ? std::string("no publisher")
+                                            : std::string("nothing published yet");
+                ImGui::TextDisabled("%s", why.substr(0, why.find('\n')).c_str());
+            }
+        }
+    }
+    ImGui::EndChild();
 #endif
 }
 

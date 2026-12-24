@@ -144,17 +144,35 @@ HandleResult handle_req_create_axes(DaemonContext& ctx, ClientSlot& slot, const 
         return HandleResult::Continue;
     }
 
-    ctx.store.set_grid(req->figure_id, req->grid_rows, req->grid_cols);
-
-    auto axes_idx = ctx.store.add_axes(req->figure_id, req->is_3d);
+    bool       created = false;
+    const auto at      = ctx.store.add_subplot(req->figure_id,
+                                          req->grid_rows,
+                                          req->grid_cols,
+                                          req->grid_index,
+                                          req->is_3d,
+                                          &created);
+    if (at < 0)
+    {
+        send_resp_err(*slot.conn,
+                      ctx.graph.session_id(),
+                      msg.header.request_id,
+                      400,
+                      "No subplot " + std::to_string(req->grid_index) + " in a grid of "
+                          + std::to_string(req->grid_rows) + " x "
+                          + std::to_string(req->grid_cols));
+        return HandleResult::Continue;
+    }
+    const auto axes_idx = static_cast<uint32_t>(at);
 
     SPECTRA_LOG_DEBUG("daemon",
-                      "Python: created axes {}{} in figure {}",
+                      "Python: {} axes {}{} in figure {}",
+                      created ? "created" : "found",
                       axes_idx,
                       req->is_3d ? " (3D)" : "",
                       req->figure_id);
 
     // Broadcast ADD_AXES diff to all agents
+    if (created)
     {
         ipc::DiffOp add_op;
         add_op.type       = ipc::DiffOp::Type::ADD_AXES;
@@ -372,7 +390,7 @@ HandleResult handle_req_show(DaemonContext& ctx, ClientSlot& slot, const ipc::Me
                                     req->window_id,
                                     ctx.graph.session_id(),
                                     assigned,
-                                    assigned.empty() ? req->figure_id : assigned[0]);
+                                    req->figure_id);
 
                 send_figures(*c.conn,
                              req->window_id,
@@ -459,7 +477,8 @@ HandleResult handle_req_append_data(DaemonContext& ctx, ClientSlot& slot, const 
     }
 
     begin_change(ctx, req->figure_id, part_id(msg.header.type, {req->series_index}));
-    auto op = ctx.store.append_series_data(req->figure_id, req->series_index, req->data);
+    auto op =
+        ctx.store.append_series_data(req->figure_id, req->series_index, req->data, req->max_points);
 
     ipc::StateDiffPayload diff;
     diff.base_revision = ctx.store.revision() - 1;
@@ -545,6 +564,14 @@ HandleResult handle_req_close_figure(DaemonContext& ctx, ClientSlot& slot, const
                       msg.header.request_id,
                       404,
                       "Figure not found");
+        return HandleResult::Continue;
+    }
+
+    // From a window: its user closed this figure there, and others are open.
+    if (slot.window_id != ipc::INVALID_WINDOW)
+    {
+        if (ctx.graph.unassign_figure(req->figure_id, slot.window_id))
+            notify_python_window_closed(ctx, req->figure_id, slot.window_id, "user_close");
         return HandleResult::Continue;
     }
 
@@ -1022,6 +1049,18 @@ HandleResult handle_req_anim_stop(DaemonContext& ctx, ClientSlot& slot, const ip
     return set_live_redraw(ctx, slot, msg, ipc::decode_req_anim_start(msg.payload), false);
 }
 
+static void answer_export(DaemonContext& ctx, ipc::Connection& conn, const ExportQueue::Done& done)
+{
+    const auto& [code, message] = done.result;
+    if (done.result.ok())
+    {
+        send_resp_ok(conn, ctx.graph.session_id(), done.request_id);
+        return;
+    }
+    SPECTRA_LOG_WARN("daemon", "Export of figure {} failed: {}", done.figure_id, message);
+    send_resp_err(conn, ctx.graph.session_id(), done.request_id, code, message);
+}
+
 HandleResult handle_req_export_figure(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_export_figure(msg.payload);
@@ -1036,7 +1075,7 @@ HandleResult handle_req_export_figure(DaemonContext& ctx, ClientSlot& slot, cons
     }
     // document(), not documents(): an export must not change what the
     // windows count as sent.
-    const auto doc = ctx.store.document(req->figure_id, true);
+    auto doc = ctx.store.document(req->figure_id, true);
     if (!doc)
     {
         send_resp_err(*slot.conn,
@@ -1051,21 +1090,28 @@ HandleResult handle_req_export_figure(DaemonContext& ctx, ClientSlot& slot, cons
                       "Python: REQ_EXPORT_FIGURE figure={} path={}",
                       req->figure_id,
                       req->path);
-    // Rendering blocks this loop for the export (typically well under a
-    // second); window heartbeats tolerate that.
-    const FigureExportResult res = export_figure(*doc, *req);
-    if (!res.ok())
-    {
-        SPECTRA_LOG_WARN("daemon", "Export of figure {} failed: {}", req->figure_id, res.message);
-        send_resp_err(*slot.conn,
-                      ctx.graph.session_id(),
-                      msg.header.request_id,
-                      res.code,
-                      res.message);
-        return HandleResult::Continue;
-    }
-    send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
+    if (ctx.exports)
+        ctx.exports->add({.document   = std::move(*doc),
+                          .request    = std::move(*req),
+                          .client_id  = slot.client_id,
+                          .request_id = msg.header.request_id});
+    else
+        answer_export(ctx,
+                      *slot.conn,
+                      {.result     = export_figure(*doc, *req),
+                       .figure_id  = req->figure_id,
+                       .request_id = msg.header.request_id});
     return HandleResult::Continue;
+}
+
+void answer_exports(DaemonContext& ctx)
+{
+    if (!ctx.exports)
+        return;
+    for (const auto& done : ctx.exports->take_done())
+        for (auto& c : ctx.clients)
+            if (c.client_id == done.client_id && c.conn && c.conn->is_open())
+                answer_export(ctx, *c.conn, done);
 }
 
 std::optional<HandleResult> handle_client_request(DaemonContext&      ctx,

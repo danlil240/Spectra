@@ -52,6 +52,7 @@
 
 #ifdef SPECTRA_ROS2_BAG
     #include "float64_test_bag.hpp"
+    #include "slow_file.hpp"
 #endif
 
 using namespace spectra;
@@ -304,6 +305,19 @@ class RosPluginTest : public ::testing::Test
     {
         ui_[i]->run_background_ticks();
         ui_[i]->fig_mgr->process_pending();
+    }
+    // Passes until window i says that `bag` is open.
+    bool opens(int i, const std::string& bag)
+    {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < until)
+        {
+            pass(i);
+            if (hosts_[i]->data_sidebar().status() == "Opened ROS bag " + bag)
+                return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
     }
     // The ROS panels window i shows, in kPanelIds order.
     std::vector<std::string> shown_panels(int i)
@@ -888,7 +902,7 @@ TEST_F(RosPluginTest, BagLineMovedWhileLoadingIsFilledInTheOtherWindow)
     NativePluginLoader& loader = load();
     loader.attach_window(window(0));
     loader.attach_window(window(1));
-    pass(0);
+    ASSERT_TRUE(opens(0, bag.folder));
     LineSeries* line = first_line(0);
     ASSERT_NE(line, nullptr);
     ASSERT_EQ(line->point_count(), 0u);   // asked for in this pass
@@ -1048,6 +1062,24 @@ TEST_F(RosPluginTest, DisplaysOfOneWindowDoNotModifyAnother)
     EXPECT_TRUE(ui_[0]->document.is_modified());
 }
 
+TEST_F(RosPluginTest, AnImageWindowAloneKeepsTheAppDrawing)
+{
+    load().attach_window(window(0));
+    const auto restore = [&](const std::string& blob)
+    {
+        ui_[0]->addon_settings.restore(
+            {{"ROS 2",
+              R"({"version": 3, "scene": {"displays": [{"type_id": "image", "topic": "/camera", )"
+              R"("enabled": true, "config_blob": ")"
+                  + blob + R"("}]}})"}});
+        pass(0);
+        return ui_[0]->run_background_ticks();
+    };
+    EXPECT_FALSE(restore("topic=/camera;panel_visible=0"));
+    EXPECT_TRUE(restore("topic=/camera;panel_visible=1"));
+    EXPECT_TRUE(shown_panels(0).empty());
+}
+
 TEST_F(RosPluginTest, FilesWithoutRosStoreNothingOfIt)
 {
     load().attach_window(window(0));
@@ -1118,6 +1150,7 @@ TEST_F(RosPluginTest, OpeningABagFeedsThePlayerAndTheLogBrowser)
     // A bag file: the player opens it, the window shows Bag Playback, and the
     // app goes on to open the file in its Log Browser.
     EXPECT_FALSE(host_.files_.open(1, bag.storage));
+    ASSERT_TRUE(opens(0, bag.storage));
     EXPECT_TRUE(close0->enabled());
     EXPECT_TRUE(ui_[0]->app_shell->panels().find("ros.bag_playback")->visible());
     EXPECT_FALSE(ui_[1]->app_shell->panels().find("ros.bag_playback")->visible());
@@ -1134,12 +1167,15 @@ TEST_F(RosPluginTest, OpeningABagFeedsThePlayerAndTheLogBrowser)
         return host_.files_.open(2, path);   // as the app's open path would
     };
     EXPECT_TRUE(host_.files_.open(2, bag.folder));
+    ASSERT_TRUE(opens(1, bag.folder));
     ASSERT_EQ(offered.size(), 1u);
     EXPECT_EQ(offered[0], bag.storage);
     EXPECT_TRUE(ui_[1]->app_shell->panels().find("ros.bag_playback")->visible());
 
     // A folder that is not a bag is not the plugin's.
-    EXPECT_FALSE(host_.files_.open(1, std::filesystem::temp_directory_path().string()));
+    const std::string empty = bag.folder + "_empty";
+    std::filesystem::create_directories(empty);
+    EXPECT_FALSE(host_.files_.open(1, empty));
     EXPECT_EQ(loader.status()[0].problem, "");
 }
 
@@ -1157,13 +1193,21 @@ TEST_F(RosPluginTest, NonBagMcapKeepsTheOpenBag)
     NativePluginLoader& loader = load();
     loader.attach_window(window(0));
     EXPECT_FALSE(host_.files_.open(1, bag.storage));
+    ASSERT_TRUE(opens(0, bag.storage));
     const ui::shell::MenuAction* close =
         find_menu_item(ui_[0]->app_shell->menu_bar().menu("ROS").items(), "ros.close_bag");
     ASSERT_NE(close, nullptr);
     ASSERT_TRUE(close->enabled());
 
     EXPECT_FALSE(host_.files_.open(1, other));
+    for (int i = 0; i < 50; ++i)
+    {
+        pass(0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
     EXPECT_TRUE(close->enabled());
+    EXPECT_EQ(hosts_[0]->data_sidebar().status(), "Opened ROS bag " + bag.storage);
+    EXPECT_TRUE(errors(0).empty());
     EXPECT_EQ(loader.status()[0].problem, "");
 }
 
@@ -1197,7 +1241,7 @@ TEST_F(RosPluginTest, StartBagIsOpenedAndItsTopicsPlotted)
     loader.attach_window(window(0));
     bool offered         = false;
     ui_[0]->open_file_fn = [&](const std::string&) { return offered = true; };
-    pass(0);
+    ASSERT_TRUE(opens(0, bag.folder));
     EXPECT_FALSE(offered);
     EXPECT_EQ(shown_panels(0), (std::vector<std::string>{"ros.bag_info", "ros.bag_playback"}));
     EXPECT_EQ(ui_[0]->title_document(), std::filesystem::path(bag.folder).filename().string());
@@ -1223,7 +1267,7 @@ TEST_F(RosPluginTest, PlotsOfAClosedBagStayInTheLastSession)
     ASSERT_FALSE(bag.storage.empty());
     host_.args = std::vector<std::string>{bag.folder, "--topics", "/b/closed"};
     load().attach_window(window(0));
-    pass(0);
+    ASSERT_TRUE(opens(0, bag.folder));
     const Bindings all = {{"ros:///b/closed#data"}};
     ASSERT_EQ(bindings(0), all);
     ui_[0]->cmd_registry.execute("ros.close_bag");
@@ -1285,7 +1329,7 @@ TEST_F(RosPluginTest, KeysDriveTheOpenBagOnly)
     EXPECT_TRUE(press());
     EXPECT_EQ(played, 1);
     host_.files_.open(1, bag.storage);
-    pass(0);
+    ASSERT_TRUE(opens(0, bag.storage));
     EXPECT_TRUE(press());
     EXPECT_EQ(played, 1);
     EXPECT_EQ(shortcuts.command_for_shortcut(space), "anim.toggle_play");
@@ -1358,9 +1402,14 @@ TEST_F(RosPluginTest, SwitchingOffEndsTheRecording)
     }
     ASSERT_TRUE(recording());
     ASSERT_TRUE(loader.set_enabled("ROS 2", false));
-    int closed = 0;   // a bag gets its metadata when it is closed
-    for (const auto& entry : fs::directory_iterator(home))
-        closed += fs::exists(entry.path() / "metadata.yaml");
+    // A bag gets its metadata when it is closed, after its last messages are written.
+    int closed = 0;
+    for (int i = 0; i < 500 && closed == 0; ++i)
+    {
+        for (const auto& entry : fs::directory_iterator(home))
+            closed += fs::exists(entry.path() / "metadata.yaml");
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
     EXPECT_EQ(closed, 1);
     ASSERT_TRUE(loader.set_enabled("ROS 2", true));
     pass(0);
@@ -1373,9 +1422,46 @@ TEST_F(RosPluginTest, MissingStartBagIsReported)
 {
     host_.args = std::vector<std::string>{"/nowhere/run.db3"};
     load().attach_window(window(0));
-    pass(0);
+    for (int i = 0; i < 1000 && errors(0).empty(); ++i)
+    {
+        pass(0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
     ASSERT_EQ(errors(0).size(), 1u);
     EXPECT_EQ(errors(0)[0].title, "Could not open the bag");
+}
+
+// A bag on a slow disk: the window goes on, says what it does and can stop it.
+TEST_F(RosPluginTest, ASlowBagDoesNotHoldTheWindow)
+{
+    SlowFile slow((std::filesystem::temp_directory_path() / "spectra_plugin_slow.mcap").string());
+    ASSERT_TRUE(slow.ok());
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    pass(0);
+    const ui::shell::MenuAction* close =
+        find_menu_item(ui_[0]->app_shell->menu_bar().menu("ROS").items(), "ros.close_bag");
+    ASSERT_NE(close, nullptr);
+    EXPECT_FALSE(close->enabled());
+
+    std::thread later(
+        [&]
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+            slow.release();
+        });
+    const auto start = std::chrono::steady_clock::now();
+    host_.files_.open(1, slow.path());
+    pass(0);
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
+    EXPECT_EQ(ui_[0]->app_shell->status_bar().plugin_segment_count(), 1u);
+    EXPECT_TRUE(close->enabled());
+    EXPECT_TRUE(ui_[0]->cmd_registry.execute("ros.close_bag"));   // stops it
+    pass(0);
+    EXPECT_FALSE(close->enabled());
+    EXPECT_EQ(ui_[0]->app_shell->status_bar().plugin_segment_count(), 0u);
+    later.join();
+    EXPECT_EQ(loader.status()[0].problem, "");
 }
 
 TEST_F(RosPluginTest, CloseBagCommandClosesIt)
@@ -1385,6 +1471,7 @@ TEST_F(RosPluginTest, CloseBagCommandClosesIt)
     NativePluginLoader& loader = load();
     loader.attach_window(window(0));
     host_.files_.open(1, bag.storage);
+    ASSERT_TRUE(opens(0, bag.storage));
     const ui::shell::MenuAction* close =
         find_menu_item(ui_[0]->app_shell->menu_bar().menu("ROS").items(), "ros.close_bag");
     ASSERT_NE(close, nullptr);

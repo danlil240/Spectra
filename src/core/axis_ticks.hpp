@@ -34,6 +34,15 @@ inline constexpr float TICK_LABEL_FONT_PX = 13.0f;
 /// Minimum distance between two stacked (y axis) category name ticks, in pixels.
 inline constexpr double CATEGORY_ROW_PX = 18.0;
 
+/// An empty range [v, v] shows a stretch around v; other ranges stay.
+inline AxisLimits widened(double min, double max)
+{
+    if (min != max)
+        return {min, max};
+    const double half = min != 0.0 ? (min < 0.0 ? -min : min) * 0.1 : 0.5;
+    return {min - half, max + half};
+}
+
 struct LinearTickOptions
 {
     /// Axis length on screen in pixels; <= 0 uses DEFAULT_TICK_AXIS_PX.

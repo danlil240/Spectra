@@ -212,66 +212,41 @@ void apply_live_fps(std::vector<spectra::ipc::SnapshotFigureState>& figures,
     }
 }
 
-// ─── Rebuild FigureRegistry from IPC cache ───────────────────────────────────
-// Re-creates the Figure objects of the snapshot's figure list from their
-// documents and registers them, in that order.  A figure without a usable
-// document is registered empty, so the list keeps its positions.
-// Returns the list of new FigureId values; @p built gets, at the same
-// positions, the IPC id of each figure built from its document (0: registered
-// empty).
-std::vector<spectra::FigureId> rebuild_registry_from_cache(
-    spectra::FigureRegistry&                              registry,
-    const std::vector<spectra::ipc::SnapshotFigureState>& cache,
-    const DocumentCache&                                  documents,
-    uint32_t                                              width,
-    uint32_t                                              height,
-    std::vector<uint64_t>&                                built)
+// ─── Figures from the IPC cache ──────────────────────────────────────────────
+// Listed figure @p snap from its document, at @p width x @p height when they
+// are given, with the window's unanswered edits (@p ops, may be nullptr) on
+// top.  nullptr without a usable document.
+std::unique_ptr<spectra::Figure> build_listed(const spectra::ipc::SnapshotFigureState& snap,
+                                              const DocumentCache&                     documents,
+                                              spectra::agent::WindowOps*               ops,
+                                              uint32_t                                 width,
+                                              uint32_t                                 height)
 {
-    built.clear();
-    // Clear existing figures
-    for (auto id : registry.all_ids())
-        registry.unregister_figure(id);
-
-    std::vector<spectra::FigureId> ids;
-    for (const auto& snap : cache)
+    const auto d = documents.find(snap.figure_id);
+    if (d == documents.end())
     {
-        std::unique_ptr<spectra::Figure> fig;
-        if (auto d = documents.find(snap.figure_id); d != documents.end())
-        {
-            fig = spectra::ipc::build_figure(d->second);
-            if (!fig)
-                SPECTRA_LOG_WARN("window",
-                                 "figure {} does not build from its document",
-                                 snap.figure_id);
-            else
-            {
-                if (width > 0 && height > 0)
-                    fig->set_size(width, height);
-                const float fps = std::max(snap.live_fps, d->second.live_fps);
-                if (fps > 0.0f)
-                {
-                    fig->anim_.live_streaming = true;
-                    fig->anim_.fps            = fps;
-                }
-            }
-        }
-        else
-            SPECTRA_LOG_WARN("window", "figure {} came without its document", snap.figure_id);
-        built.push_back(fig ? snap.figure_id : 0);
-        if (!fig)
-        {
-            spectra::FigureConfig cfg;
-            if (width > 0 && height > 0)
-            {
-                cfg.width  = width;
-                cfg.height = height;
-            }
-            fig = std::make_unique<spectra::Figure>(cfg);
-        }
-        auto id = registry.register_figure(std::move(fig));
-        ids.push_back(id);
+        SPECTRA_LOG_WARN("window", "figure {} came without its document", snap.figure_id);
+        return nullptr;
     }
-    return ids;
+    auto fig = ops ? spectra::agent::build_again(snap.figure_id, d->second, *ops)
+                   : spectra::ipc::build_figure(d->second);
+    if (!fig)
+    {
+        if (!ops)
+            SPECTRA_LOG_WARN("window",
+                             "figure {} does not build from its document",
+                             snap.figure_id);
+        return nullptr;
+    }
+    if (width > 0 && height > 0)
+        fig->set_size(width, height);
+    const float fps = std::max(snap.live_fps, d->second.live_fps);
+    if (fps > 0.0f)
+    {
+        fig->anim_.live_streaming = true;
+        fig->anim_.fps            = fps;
+    }
+    return fig;
 }
 
 }   // namespace
@@ -537,12 +512,19 @@ int main(int argc, char* argv[])
     // (FigureConfig / REQ_CREATE_FIGURE), exactly like App::run_inproc.
     spectra::FigureRegistry registry;
     // The IPC id of each built figure, at its position in all_ids (0: not
-    // built from its document), as of the last rebuild: the messages map to
+    // built from its document), as of the last snapshot: the messages map to
     // the built figures by these, not by assigned_figures or figure_cache,
-    // which change before the next rebuild.
-    std::vector<uint64_t> built_figures;
-    auto                  all_ids =
-        rebuild_registry_from_cache(registry, figure_cache, document_cache, 0, 0, built_figures);
+    // which change before the figures follow.
+    std::vector<uint64_t>          built_figures;
+    std::vector<spectra::FigureId> all_ids;
+    spectra::agent::follow_list(
+        registry,
+        figure_cache,
+        {},
+        [&](const spectra::ipc::SnapshotFigureState& snap)
+        { return build_listed(snap, document_cache, nullptr, 0, 0); },
+        all_ids,
+        built_figures);
     cache_dirty = false;
     // The figure built for IPC figure @p id; nullptr when there is none.
     auto built_figure = [&built_figures, &all_ids, &registry](uint64_t id) -> spectra::Figure*
@@ -1133,7 +1115,7 @@ int main(int argc, char* argv[])
     // Builds figure @p id again from its cache in place of the built one,
     // under the same registry ID (its tab, dock pane and window stay); the
     // other figures are left as they are.  False when it is not built or its
-    // cache does not build: the caller builds them all again.
+    // cache does not build: the caller follows the list of figures again.
     const auto rebuild_one = [&](uint64_t id) -> bool
     {
         size_t slot = built_figures.size();
@@ -1330,8 +1312,13 @@ int main(int argc, char* argv[])
         for (const uint64_t id : window_undo->take_rebuild())
             rebuild_ids.push_back(id);
 
-        // ── Drain all pending IPC messages (non-blocking) ────────────────
-        for (;;)
+        // ── Take the pending IPC messages (non-blocking) ─────────────────
+        // A program that sends faster than they apply does not keep the window
+        // from drawing: the rest waits for the next pass, which the watcher
+        // starts at once.
+        const auto take_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(8);
+        for (bool first = true; first || std::chrono::steady_clock::now() < take_until;
+             first      = false)
         {
             spectra::ipc::PollSocket backend{.fd = conn->fd()};
             if (spectra::ipc::poll_sockets({&backend, 1}, 0) <= 0)
@@ -1592,9 +1579,9 @@ int main(int argc, char* argv[])
 #endif
 
         // ── Build again the figures that did not take a change ───────────
-        // One by one; the others stay as they are.  A figure that is not
-        // built, or does not build, builds them all again.
-        if (!cache_dirty && !rebuild_ids.empty())
+        // One by one; the others stay as they are.
+        std::vector<uint64_t> not_built;
+        if (!rebuild_ids.empty())
         {
             std::vector<uint64_t> done;
             for (const uint64_t id : rebuild_ids)
@@ -1603,140 +1590,155 @@ int main(int argc, char* argv[])
                     continue;
                 done.push_back(id);
                 if (!rebuild_one(id))
-                {
-                    cache_dirty = true;
-                    break;
-                }
+                    not_built.push_back(id);
             }
+            cache_dirty = cache_dirty || !not_built.empty();
             session.redraw_tracker().mark_dirty("ipc_figure_rebuild");
         }
         rebuild_ids.clear();
 
-        // ── Apply full rebuild if snapshot changed ───────────────────────
+        // ── Follow the list of figures ───────────────────────────────────
+        // New figures become tabs of the first window and figures that left
+        // the list go.  The others stay in the window, tab and view they have.
         if (cache_dirty)
         {
-            uint32_t sw = backend->swapchain_width();
-            uint32_t sh = backend->swapchain_height();
-            // The figures are destroyed: undo actions with callbacks into them
-            // go; those made of ops (agent/window_undo.hpp) stay.
-            for_each_undo(
-                [](spectra::UndoManager& mgr)
-                { mgr.remove_if([](const spectra::UndoAction& a) { return !a.by_ops; }); });
-            all_ids = rebuild_registry_from_cache(registry,
-                                                  figure_cache,
-                                                  document_cache,
-                                                  sw,
-                                                  sh,
-                                                  built_figures);
-            window_ops.rebuilt();
-            // The cache is the backend's state; this window's unanswered
-            // property edits go back on top (the backend applies them yet).
-            for (const uint64_t id : built_figures)
+            const uint32_t sw = backend->swapchain_width();
+            const uint32_t sh = backend->swapchain_height();
+#ifdef SPECTRA_USE_IMGUI
+            const auto has_tab = [](const spectra::FigureManager& m, spectra::FigureId id)
             {
-                spectra::Figure* fig = built_figure(id);
-                const auto       d   = document_cache.find(id);
-                if (!fig || d == document_cache.end())
+                const auto& tabs = m.figure_ids();
+                return std::find(tabs.begin(), tabs.end(), id) != tabs.end();
+            };
+#endif
+
+            const auto change = spectra::agent::follow_list(
+                registry,
+                figure_cache,
+                not_built,
+                [&](const spectra::ipc::SnapshotFigureState& snap)
+                { return build_listed(snap, document_cache, &window_ops, sw, sh); },
+                all_ids,
+                built_figures);
+
+            for (const spectra::FigureId id : change.gone)
+            {
+                spectra::Figure* fig = registry.get(id);
+                if (!fig)
                     continue;
-                const std::vector<uint8_t> shadow = window_ops.shadow(id, d->second);
-                if (shadow != d->second.doc
-                    && !spectra::ipc::update_figure(*fig, d->second.doc, shadow))
-                    SPECTRA_LOG_WARN("window",
-                                     "figure {}: this window's edits do not apply again",
-                                     id);
+                drop_callback_steps(*fig);
+                (void)forget_figure(fig);
+                if (frame_state.active_figure == fig)
+                {
+                    frame_state.active_figure    = nullptr;
+                    frame_state.active_figure_id = spectra::INVALID_FIGURE_ID;
+                }
+                if (active_figure == fig)
+                    active_figure = nullptr;
+                for_each_ui(
+                    [&](spectra::WindowUIContext& ui)
+                    {
+#ifdef SPECTRA_USE_IMGUI
+                        if (ui.per_window_active_figure == fig)
+                            ui.per_window_active_figure = nullptr;
+                        if (!ui.fig_mgr || !has_tab(*ui.fig_mgr, id))
+                            return;
+                        if (auto& dock = ui.dock_system; dock.is_split())
+                            if (auto* pane = dock.split_view().pane_for_figure(id))
+                            {
+                                if (pane->figure_count() <= 1)
+                                    dock.close_split(id);
+                                else
+                                    pane->remove_figure(id);
+                            }
+                        ui.fig_mgr->remove_figure(id);
+#endif
+                        (void)ui;
+                    });
+                if (renderer_ptr)
+                    renderer_ptr->notify_figure_removed(fig);
+                registry.unregister_figure(id);
             }
+
             if (!all_ids.empty())
             {
-                // Use ipc_active_figure_id to find the correct figure.
-                // The IPC figure IDs don't match registry IDs (registry
-                // assigns new IDs), so match by index in assigned_figures.
                 spectra::FigureId target_id = all_ids[0];
-                if (ipc_active_figure_id != 0)
-                {
-                    for (size_t i = 0; i < assigned_figures.size() && i < all_ids.size(); ++i)
-                    {
-                        if (assigned_figures[i] == ipc_active_figure_id)
-                        {
-                            target_id = all_ids[i];
-                            break;
-                        }
-                    }
-                }
-                frame_state.active_figure_id = target_id;
-                frame_state.active_figure    = registry.get(target_id);
-                active_figure                = frame_state.active_figure;
-
-                // Sync FigureManager so tab bar reflects the new figures
+                for (size_t i = 0; i < all_ids.size() && i < figure_cache.size(); ++i)
+                    if (ipc_active_figure_id != 0
+                        && figure_cache[i].figure_id == ipc_active_figure_id)
+                        target_id = all_ids[i];
 #ifdef SPECTRA_USE_IMGUI
                 if (ui_ctx_ptr && ui_ctx_ptr->fig_mgr)
                 {
                     auto* fm = ui_ctx_ptr->fig_mgr;
-                    // Remove stale figures from FigureManager
-                    auto old_ids = fm->figure_ids();
-                    for (auto old_id : old_ids)
+                    for (size_t i = 0; i < all_ids.size() && i < figure_cache.size(); ++i)
                     {
-                        if (std::find(all_ids.begin(), all_ids.end(), old_id) == all_ids.end())
-                            fm->remove_figure(old_id);
-                    }
-                    // Add new figures that aren't in FigureManager yet
-                    for (size_t fi = 0; fi < all_ids.size(); ++fi)
-                    {
-                        auto new_id = all_ids[fi];
-                        if (std::find(old_ids.begin(), old_ids.end(), new_id) == old_ids.end())
+                        const std::string& title = figure_cache[i].title;
+                        if (std::find(change.added.begin(), change.added.end(), all_ids[i])
+                            != change.added.end())
                         {
                             spectra::FigureState st;
-                            if (fi < figure_cache.size() && !figure_cache[fi].title.empty())
-                                st.set_custom_title(figure_cache[fi].title);
-                            fm->add_figure(new_id, std::move(st));
+                            if (!title.empty())
+                                st.set_custom_title(title);
+                            fm->add_figure(all_ids[i], std::move(st));
                         }
+                        else if (!title.empty())
+                            for_each_ui(
+                                [&](spectra::WindowUIContext& ui)
+                                {
+                                    if (ui.fig_mgr && has_tab(*ui.fig_mgr, all_ids[i]))
+                                        ui.fig_mgr->set_title(all_ids[i], title);
+                                });
                     }
-                    // Set titles from snapshot for existing figures too
-                    for (size_t fi = 0; fi < all_ids.size() && fi < figure_cache.size(); ++fi)
-                    {
-                        if (!figure_cache[fi].title.empty())
-                            fm->set_title(all_ids[fi], figure_cache[fi].title);
-                    }
-                    // Switch to the target figure
+                    // A figure of another window is not this one's to show, and
+                    // one that goes does not change the tab the user looks at.
+                    const bool only_gone = change.added.empty() && !change.gone.empty();
+                    if (!has_tab(*fm, target_id) || (only_gone && has_tab(*fm, fm->active_index())))
+                        target_id = fm->active_index();
                     fm->switch_to(target_id);
                 }
 #endif
+                frame_state.active_figure_id = target_id;
+                frame_state.active_figure    = registry.get(target_id);
+                active_figure                = frame_state.active_figure;
 
-#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-                // Sync WindowContext
-                if (window_mgr && !window_mgr->windows().empty())
-                {
-                    auto* wctx = window_mgr->windows()[0];
-                    wctx->assigned_figures.clear();
-                    for (auto id : all_ids)
-                        wctx->assigned_figures.push_back(id);
-                    wctx->active_figure_id = target_id;
-                }
-#endif
-
-                // CRITICAL: rebuild_registry_from_cache destroys the previous
-                // Figure objects.  Any UI subsystem holding raw Figure*/Axes*
-                // pointers (input_handler in particular, used by the topics
-                // drop target's hit-test) must be re-pointed at the new live
-                // figure or it will dereference freed memory on the next
-                // interaction.  This was the crash on second topic drop.
 #ifdef SPECTRA_USE_IMGUI
                 if (ui_ctx_ptr && frame_state.active_figure)
-                {
-                    ui_ctx_ptr->input_handler.set_figure(frame_state.active_figure);
-                    if (!frame_state.active_figure->axes().empty()
-                        && frame_state.active_figure->axes()[0])
-                    {
-                        ui_ctx_ptr->input_handler.set_active_axes(
-                            frame_state.active_figure->axes()[0].get());
-                        const auto& vp = frame_state.active_figure->axes()[0]->viewport();
-                        ui_ctx_ptr->input_handler.set_viewport(vp.x, vp.y, vp.w, vp.h);
-                    }
-                    else
-                    {
-                        ui_ctx_ptr->input_handler.set_active_axes(nullptr);
-                    }
-                }
+                    show_in({ui_ctx_ptr}, frame_state.active_figure);
 #endif
             }
+
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+            if (window_mgr)
+            {
+                std::vector<spectra::WindowContext*> emptied;
+                bool                                 others = false;
+                for (auto* wctx : window_mgr->windows())
+                {
+                    if (!wctx || wctx->should_close || wctx->is_preview
+                        || wctx->panel_draw_callback)
+                        continue;
+                    auto&      shown = wctx->assigned_figures;
+                    const bool had   = !shown.empty();
+                    for (const spectra::FigureId id : change.gone)
+                        std::erase(shown, id);
+                    if (wctx->ui_ctx.get() == ui_ctx_ptr)
+                    {
+                        shown.insert(shown.end(), change.added.begin(), change.added.end());
+                        wctx->active_figure_id = frame_state.active_figure_id;
+                    }
+                    else if (!registry.get(wctx->active_figure_id) && !shown.empty())
+                        wctx->active_figure_id = shown.front();
+                    others = others || !shown.empty();
+                    if (had && shown.empty())
+                        emptied.push_back(wctx);
+                }
+                // A window whose last figure is gone closes while others show one.
+                if (others)
+                    for (auto* wctx : emptied)
+                        window_mgr->retire_window(*wctx);
+            }
+#endif
             cache_dirty = false;
             session.redraw_tracker().mark_dirty("ipc_cache_rebuild");
         }
@@ -1942,6 +1944,24 @@ int main(int argc, char* argv[])
                     export_wm,
                     &theme_mgr))
                 session.redraw_tracker().mark_dirty("png export");
+        }
+
+        // ── Figures the user closed here (a tab, one window of several) ──
+        for (size_t i = std::min(all_ids.size(), built_figures.size()); i-- > 0;)
+        {
+            const uint64_t id = built_figures[i];
+            if (id == 0 || registry.get(all_ids[i]))
+                continue;
+            all_ids.erase(all_ids.begin() + static_cast<std::ptrdiff_t>(i));
+            built_figures.erase(built_figures.begin() + static_cast<std::ptrdiff_t>(i));
+            std::erase(assigned_figures, id);
+            std::erase_if(figure_cache, [id](const auto& f) { return f.figure_id == id; });
+            document_cache.erase(id);
+            send_ipc(*conn,
+                     spectra::ipc::MessageType::REQ_CLOSE_FIGURE,
+                     session_id,
+                     ipc_window_id,
+                     spectra::ipc::encode_req_close_figure({id}));
         }
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)

@@ -965,25 +965,37 @@ WindowContext* WindowManager::create_window_with_ui(uint32_t           width,
     // tear-offs near screen edges never spawn mostly off-screen).
     if (explicit_pos)
     {
-        int clamped_x = screen_x;
-        int clamped_y = screen_y;
+        int                         clamped_x = screen_x;
+        int                         clamped_y = screen_y;
+        std::vector<ScreenWorkArea> areas;
+        int                         win_w = static_cast<int>(width);
+        int                         win_h = static_cast<int>(height);
 #ifdef SPECTRA_USE_GLFW
         int           mon_count = 0;
         GLFWmonitor** mons      = glfwGetMonitors(&mon_count);
-        if (mons && mon_count > 0)
+        for (int i = 0; mons && i < mon_count; ++i)
         {
-            std::vector<ScreenWorkArea> areas;
-            areas.reserve(static_cast<size_t>(mon_count));
-            for (int i = 0; i < mon_count; ++i)
-            {
-                ScreenWorkArea a;
-                glfwGetMonitorWorkarea(mons[i], &a.x, &a.y, &a.w, &a.h);
-                areas.push_back(a);
-            }
-            int win_w = static_cast<int>(width);
-            int win_h = static_cast<int>(height);
-            if (wctx->glfw_window)
-                glfwGetWindowSize(static_cast<GLFWwindow*>(wctx->glfw_window), &win_w, &win_h);
+            ScreenWorkArea a;
+            glfwGetMonitorWorkarea(mons[i], &a.x, &a.y, &a.w, &a.h);
+            areas.push_back(a);
+        }
+        if (wctx->glfw_window)
+            glfwGetWindowSize(static_cast<GLFWwindow*>(wctx->glfw_window), &win_w, &win_h);
+#elif defined(SPECTRA_USE_SDL3)
+        int            display_count = 0;
+        SDL_DisplayID* displays      = SDL_GetDisplays(&display_count);
+        for (int i = 0; displays && i < display_count; ++i)
+        {
+            SDL_Rect r{};
+            if (SDL_GetDisplayUsableBounds(displays[i], &r))
+                areas.push_back({r.x, r.y, r.w, r.h});
+        }
+        SDL_free(displays);
+        if (wctx->glfw_window)
+            SDL_GetWindowSize(static_cast<SDL_Window*>(wctx->glfw_window), &win_w, &win_h);
+#endif
+        if (!areas.empty())
+        {
             int idx = work_area_with_most_overlap(screen_x, screen_y, win_w, win_h, areas);
             if (idx < 0)
             {
@@ -1013,7 +1025,6 @@ WindowContext* WindowManager::create_window_with_ui(uint32_t           width,
                 clamped_y     = ky;
             }
         }
-#endif
         set_window_position(*wctx, clamped_x, clamped_y);
     }
 

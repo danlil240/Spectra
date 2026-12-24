@@ -14,6 +14,7 @@
     #include <unordered_map>
     #include <vector>
 
+    #include "core/legend_layout.hpp"
     #include "core/live_objects.hpp"
     #include "legend_solo.hpp"
 
@@ -265,7 +266,8 @@ class LegendInteraction
     // When that corner last changed (ImGui time), for the move rate limit.
     std::unordered_map<OffsetKey, double> best_corner_moved_at_;
     // What that corner was decided from (legend_layout::best_corner_inputs).
-    std::unordered_map<OffsetKey, uint64_t> best_corner_inputs_;
+    std::unordered_map<OffsetKey, uint64_t>                     best_corner_inputs_;
+    std::unordered_map<OffsetKey, legend_layout::StreamingData> streaming_;
 
     // "+N more" cell per (figure, axes), as drawn by the last draw().
     std::unordered_map<OffsetKey, OverflowCell> overflow_cells_;

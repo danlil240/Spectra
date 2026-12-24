@@ -202,6 +202,8 @@ TEST_F(CrossCodecCppRead, DecodeReqExportFigure)
     EXPECT_EQ(req->width, 640u);
     EXPECT_EQ(req->height, 480u);
     EXPECT_EQ(req->theme, "light");
+    EXPECT_FALSE(req->transparent);
+    EXPECT_TRUE(req->vectors_only);
 }
 
 TEST_F(CrossCodecCppRead, DecodeReqDestroyFigure)
@@ -211,4 +213,19 @@ TEST_F(CrossCodecCppRead, DecodeReqDestroyFigure)
     auto req = decode_req_destroy_figure(data);
     ASSERT_TRUE(req.has_value());
     EXPECT_EQ(req->figure_id, 99u);
+}
+
+TEST(CrossCodecRoundTrip, AppendDataMaxPoints)
+{
+    ReqAppendDataPayload p;
+    p.figure_id  = 7;
+    p.data       = {1.0, 2.0};
+    p.max_points = 500;
+    auto r       = decode_req_append_data(encode_req_append_data(p));
+    ASSERT_TRUE(r);
+    EXPECT_EQ(r->max_points, 500u);
+    p.max_points = 0;
+    r            = decode_req_append_data(encode_req_append_data(p));
+    ASSERT_TRUE(r);
+    EXPECT_EQ(r->max_points, 0u);
 }

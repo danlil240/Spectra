@@ -239,6 +239,8 @@ int main(int argc, char* argv[])
                       &samples_chunks,
                               {},
                       &pacer};
+    ExportQueue           exports;
+    ctx.exports = &exports;
 
     bool had_agents = false;
 
@@ -298,6 +300,9 @@ int main(int argc, char* argv[])
         const int waiting_ms      = publish_timeout_ms(ctx);
         if (waiting_ms >= 0)
             poll_timeout_ms = std::min(poll_timeout_ms, waiting_ms);
+        // The export thread does not wake the wait.
+        if (exports.busy())
+            poll_timeout_ms = std::min(poll_timeout_ms, 5);
         if (spectra::ipc::poll_sockets(sockets, poll_timeout_ms) < 0)
         {
             std::cerr << "[spectra-backend] poll() error\n";
@@ -308,6 +313,8 @@ int main(int argc, char* argv[])
         for (size_t i = 0; i < clients.size(); ++i)
             if (sockets[1 + i].writable && clients[i].conn)
                 clients[i].conn->flush();
+
+        answer_exports(ctx);
 
         // Accept new connections
         if (sockets[0].readable)

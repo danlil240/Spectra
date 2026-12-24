@@ -466,8 +466,13 @@ void WindowManager::process_sdl3_events()
                             }
 
                             // A modal dialog owns the keyboard: no shortcut may
-                            // act on the plot behind it.
-                            if (imgui_ui && imgui_ui->modal_open())
+                            // act on the plot behind it.  So does an open list or
+                            // menu; a key that was down before it opened is still
+                            // released.
+                            if (imgui_ui
+                                && (imgui_ui->modal_open()
+                                    || (imgui_ui->popup_open()
+                                        && event.type == SDL_EVENT_KEY_DOWN)))
                             {
                                 if (prev_ctx)
                                     ImGui::SetCurrentContext(prev_ctx);

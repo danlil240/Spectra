@@ -4,7 +4,10 @@
 
     #include <SDL3/SDL.h>
 
+    #include <tuple>
+
     #include "event_wait.hpp"
+    #include "window_placement.hpp"
 
 namespace spectra
 {
@@ -15,8 +18,13 @@ void scale_new_window_to_display(SDL_Window* window, int& width, int& height)
     const float scale   = density > 0.0f ? SDL_GetWindowDisplayScale(window) / density : 1.0f;
     if (!(scale > 1.0f))
         return;
-    width  = static_cast<int>(static_cast<float>(width) * scale);
-    height = static_cast<int>(static_cast<float>(height) * scale);
+    ScreenWorkArea area;
+    if (SDL_Rect r{}; SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &r))
+        area = {r.x, r.y, r.w, r.h};
+    std::tie(width, height) =
+        fit_window_to_work_area(static_cast<int>(static_cast<float>(width) * scale),
+                                static_cast<int>(static_cast<float>(height) * scale),
+                                area);
     SDL_SetWindowSize(window, width, height);
 }
 

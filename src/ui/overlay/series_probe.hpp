@@ -120,12 +120,13 @@ class XIndex
 
     /// Makes room for the work of one frame.
     void begin_frame();
-    /// True when a series was left out in this frame.
+    /// True when a value of this frame is not the final one.
     bool incomplete() const { return incomplete_; }
 
-    /// As sample_unsorted_at_x() of the samples of @p series.  Invalid while the
-    /// index is not made.  Of rows in random order a sample within @p tolerance
-    /// of @p lx is near enough, and one out of many when none is that near.
+    /// As sample_unsorted_at_x() of the samples of @p series.  Of rows in random
+    /// order a sample within @p tolerance of @p lx is near enough, and one out of
+    /// many when none is that near.  While the index is not made, only evenly
+    /// spaced samples count, and the ones around the nearest of them.
     ProbeSample at(const Series&           series,
                    const data::SampleView& x,
                    const data::SampleView& y,

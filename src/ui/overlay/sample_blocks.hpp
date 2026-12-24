@@ -44,6 +44,7 @@ struct StreamBlocks
     std::uint64_t      series  = 0;       // Series::instance_id()
     std::uint64_t      edition = 0;       // of the samples, see StreamPosition
     bool               used    = false;   // in the search that runs now
+    bool               fresh   = true;    // not in a search before this one
     std::uint64_t      first   = 0;       // number of list[0]
     std::vector<Block> list;
 
@@ -79,7 +80,10 @@ class BlockCache
     void begin_search()
     {
         for (auto& b : all_)
-            b.used = false;
+        {
+            b.used  = false;
+            b.fresh = false;
+        }
     }
     void drop_unused()
     {

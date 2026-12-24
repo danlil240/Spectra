@@ -4,7 +4,7 @@
 // The code is shared with the main app in math/spectrum_view.hpp; these names
 // stay for the PX4 code and its tests.
 //
-//   auto psd = px4_psd_us(times_us, values);           // or px4_psd(seconds, values)
+//   auto psd = px4_psd_us(times_us, values);
 //   if (psd.ok())
 //       axes.line().set_x(psd.frequency_hz).set_y(psd.psd);
 
@@ -36,26 +36,12 @@ inline std::vector<double> px4_us_to_seconds(std::span<const uint64_t> t_us)
 }
 }   // namespace detail
 
-[[nodiscard]] inline PsdResult px4_psd(std::span<const double>   t_s,
-                                       std::span<const float>    values,
-                                       const Px4SpectrumOptions& opts = {})
-{
-    return spectra::series_psd(t_s, values, opts);
-}
-
 [[nodiscard]] inline PsdResult px4_psd_us(std::span<const uint64_t> t_us,
                                           std::span<const float>    values,
                                           const Px4SpectrumOptions& opts = {})
 {
     const std::vector<double> t = detail::px4_us_to_seconds(t_us);
     return spectra::series_psd(t, values, opts);
-}
-
-[[nodiscard]] inline SpectrogramResult px4_spectrogram(std::span<const double>   t_s,
-                                                       std::span<const float>    values,
-                                                       const Px4SpectrumOptions& opts = {})
-{
-    return spectra::series_spectrogram(t_s, values, opts);
 }
 
 [[nodiscard]] inline SpectrogramResult px4_spectrogram_us(std::span<const uint64_t> t_us,

@@ -240,6 +240,13 @@ if(SPECTRA_PYTHON_WHEEL
     message(STATUS "SPECTRA_PYTHON_WHEEL: forcing portable x86_64 ISA (-march=x86-64 -mtune=generic)")
 endif()
 
+# GCC 15 turns {c - h, c + h} into a wrong fused multiply-add where the CPU it
+# builds for has one (-march=x86-64-v3, the default of Ubuntu's amd64v3 GCC).
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15
+   AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>")
+endif()
+
 # MSVC reads sources in the system code page unless told otherwise, which
 # mangles UTF-8 literals in the UI ("Zoom 0.59\u00d7" rendered a box).
 if(MSVC)

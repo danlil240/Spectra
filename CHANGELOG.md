@@ -221,6 +221,11 @@ Programs that use the C++ library must be compiled again.
   something moves.
 - The app uses much less CPU while nothing happens.
 
+**Packages**
+
+- The packages for Ubuntu 26.04 run on every x86-64 processor: they were built for ones with AVX2 only,
+  and a fault of that compiler gave PX4 tracks a wrong scale. Builds from source with GCC 15 avoid it too.
+
 ## [0.8.0] - 2026-12-23
 
 The PX4 and ROS 2 parts are now add-ons to one app, and Python, C++ and Rust programs open live plot

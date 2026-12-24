@@ -31,6 +31,9 @@ summarise the main changes rather than listing every commit.
 - On a scaled display under X11, XWayland and Windows, the small texts, icons and logo of the start page,
   the title bar of detached panels, and the lines, markers and arrowheads of plots are as large, compared
   to the rest, as at 100 %. Lines in exported images and files keep their width.
+- On the same displays, annotations, texts of shapes, numbers in heatmaps, colorbars, menus, the status bar,
+  the handle of the inspector, the hint in a plot without data, and lines and labels in 3D ROS scenes are as
+  large as at 100 % too, and axes no longer get about twice as many ticks. Exported files are unchanged.
 
 ## [0.8.1] - 2026-12-24
 

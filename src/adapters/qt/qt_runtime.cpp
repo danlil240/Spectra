@@ -952,8 +952,9 @@ void QtRuntime::render_figure(QWindow* window, Figure& figure)
         // The plot text and its room follow the interface scale the host has set.
         const float ui_scale = theme_mgr_.ui_scale();
         Margins     fig_margins;
-        fig_margins.left   = fig_style.margin_left * ui_scale;
-        fig_margins.right  = LayoutManager::plot_margin_right(fig_style.margin_right * ui_scale);
+        fig_margins.left = fig_style.margin_left * ui_scale;
+        fig_margins.right =
+            LayoutManager::plot_margin_right(fig_style.margin_right * ui_scale, ui_scale);
         fig_margins.top    = fig_style.margin_top * ui_scale;
         fig_margins.bottom = fig_style.margin_bottom * ui_scale;
 

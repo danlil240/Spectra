@@ -67,7 +67,7 @@ void AxesBase::set_viewport(const Rect& r, float outside_legend_width)
         cell.w -= w;
     }
     viewport_ = colorbar_layout::wants_colorbar(*this)
-                    ? colorbar_layout::shrink_cell(cell, !colorbar_label_.empty())
+                    ? colorbar_layout::shrink_cell(cell, !colorbar_label_.empty(), text_scale_)
                     : cell;
 }
 
@@ -2443,7 +2443,8 @@ TickResult Axes::ticks_of(bool x_axis) const
     const bool       datetime = x_axis ? x_datetime_ : y_datetime_;
     if (const auto& manual = x_axis ? manual_xticks_ : manual_yticks_)
         return fixed_ticks(*manual, lim, datetime);
-    const double    axis_px = x_axis ? viewport_.w : viewport_.h;
+    // The distances between ticks are for labels at text scale 1.
+    const double    axis_px = (x_axis ? viewport_.w : viewport_.h) / text_scale_;
     const ScaleType scale   = x_axis ? xscale_ : yscale_;
 
     std::lock_guard lock(tick_mutex_);

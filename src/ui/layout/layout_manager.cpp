@@ -387,9 +387,9 @@ float LayoutManager::min_window_height(bool nav_rail_visible,
     return h + WINDOW_MIN_HEIGHT_NO_NAV;
 }
 
-float LayoutManager::plot_margin_right(float figure_margin_right)
+float LayoutManager::plot_margin_right(float figure_margin_right, float ui_scale)
 {
-    return std::max(figure_margin_right, INSPECTOR_TAB_CLEARANCE);
+    return std::max(figure_margin_right, INSPECTOR_TAB_CLEARANCE * ui_scale);
 }
 
 float LayoutManager::min_window_width(bool nav_rail_visible)

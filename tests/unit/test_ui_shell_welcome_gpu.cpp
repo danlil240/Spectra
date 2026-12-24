@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <string_view>
 #include <vector>
 
 #ifdef SPECTRA_USE_IMGUI
@@ -91,6 +92,113 @@ TEST(UiShellWelcomeGpu, CommandPaletteDrawsWithoutAFigure)
     backend.shutdown();
 }
 
+namespace
+{
+
+// The corners of the letters, icons and pictures in the windows whose name starts
+// with `window` (null: the background): every four vertices that show an upright
+// part of a texture.  A larger rounded frame has more corners, so frames are left out.
+std::vector<ImVec2> picture_corners(const char* window)
+{
+    std::vector<const ImDrawList*> lists;
+    if (!window)
+        lists.push_back(ImGui::GetBackgroundDrawList(ImGui::GetMainViewport()));
+    else
+        for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+            if (w->Active && !w->Hidden && std::string_view(w->Name).starts_with(window))
+                lists.push_back(w->DrawList);
+    std::vector<ImVec2> out;
+    for (const ImDrawList* drawn : lists)
+    {
+        for (int v = 0; v + 3 < drawn->VtxBuffer.Size;)
+        {
+            const ImDrawVert* q       = &drawn->VtxBuffer[v];
+            const bool        picture = q[0].uv.x == q[3].uv.x && q[1].uv.x == q[2].uv.x
+                                 && q[0].uv.x != q[1].uv.x && q[0].uv.y == q[1].uv.y
+                                 && q[2].uv.y == q[3].uv.y && q[0].uv.y != q[3].uv.y;
+            for (int corner = 0; picture && corner < 4; ++corner)
+                out.push_back(q[corner].pos);
+            v += picture ? 4 : 1;
+        }
+    }
+    return out;
+}
+
+// Compares windows of 800 x 600 on displays at 100 % and 200 %.
+struct ScaledWindows
+{
+    ImGuiIntegration& ui;
+    Figure*           figure = nullptr;   // null: the start page
+    const char*       menu   = nullptr;   // opened with a click
+
+    std::vector<ImVec2> corners(const char* window, float scale) const
+    {
+        ImGuiIntegration::HeadlessFrameInput fi{};
+        fi.display_w = 800.0f * scale;
+        fi.display_h = 600.0f * scale;
+        std::vector<ImVec2> out;
+        const auto          frame = [&]()
+        {
+            ui.new_frame_headless(fi);
+            if (figure)
+            {
+                ui.build_ui(*figure);
+                const Rect canvas = ui.get_layout_manager().canvas_rect();
+                for (const auto& axes : figure->axes())
+                    axes->set_viewport(canvas);
+            }
+            else
+                ui.build_empty_ui();
+            out = picture_corners(window);
+            ImGui::EndFrame();
+        };
+        ui.set_display_scale(scale);
+        for (int i = 0; i < 4; ++i)
+            frame();
+        Rect button;
+        if (menu && ui.menu_button_rect(menu, button))
+        {
+            fi.mouse_x = button.x + button.w * 0.5f;
+            fi.mouse_y = button.y + button.h * 0.5f;
+            frame();
+            fi.mouse_down[0] = true;
+            frame();
+            fi.mouse_down[0] = false;
+            for (int i = 0; i < 3; ++i)
+                frame();
+            const std::vector<ImVec2> open = out;
+            ImGui::ClosePopupsExceptModals();
+            ui.dismiss_automation_capture();
+            return open;
+        }
+        return out;
+    }
+
+    // Compares what is left of `right`, a fraction of the width.
+    void expect_doubled(const char* window, float right = 1.0f) const
+    {
+        SCOPED_TRACE(window ? window : "background");
+        auto at_1 = corners(window, 1.0f);
+        auto at_2 = corners(window, 2.0f);
+        std::erase_if(at_1, [&](const ImVec2& p) { return p.x > right * 800.0f; });
+        std::erase_if(at_2, [&](const ImVec2& p) { return p.x > right * 1600.0f; });
+        ASSERT_FALSE(at_1.empty());
+        ASSERT_EQ(at_1.size(), at_2.size()) << "another text, or a text cut off";
+        ImVec2 off;
+        for (size_t i = 0; i < at_1.size(); ++i)
+        {
+            off.x = std::max(off.x, std::abs(at_2[i].x - 2.0f * at_1[i].x));
+            off.y = std::max(off.y, std::abs(at_2[i].y - 2.0f * at_1[i].y));
+        }
+        // Letters are spaced for the size they are drawn at, so the ends of a long
+        // text are a few pixels off.
+        EXPECT_LE(off.x, 20.0f);
+        EXPECT_LE(off.y, 4.0f);
+    }
+};
+
+}   // namespace
+
 // On a display at 200 % the start page is the one at 100 % with twice the
 // pixels: small texts, icons and logo too.
 TEST(UiShellWelcomeGpu, TheStartPageHasTheScaleOfTheDisplay)
@@ -108,64 +216,41 @@ TEST(UiShellWelcomeGpu, TheStartPageHasTheScaleOfTheDisplay)
         ui.set_theme_manager(&tm);
         ASSERT_TRUE(ui.init_headless(backend, 1600, 1200));
 
-        // The corners of the letters, icons and pictures that `window` (null: the
-        // background) draws: every four vertices that show an upright part of a
-        // texture.  A larger rounded frame has more corners, so frames are left out.
-        const auto corners = [&](const char* window, bool figure, float scale)
-        {
-            std::vector<ImVec2> out;
-            ui.set_display_scale(scale);
-            for (int i = 0; i < 4; ++i)
-            {
-                ImGuiIntegration::HeadlessFrameInput fi{};
-                fi.display_w = 800.0f * scale;
-                fi.display_h = 600.0f * scale;
-                ui.new_frame_headless(fi);
-                if (figure)
-                    ui.build_ui(empty);
-                else
-                    ui.build_empty_ui();
-                const ImGuiWindow* w = window ? ImGui::FindWindowByName(window) : nullptr;
-                const ImDrawList*  drawn =
-                    window ? (w && w->Active ? w->DrawList : nullptr)
-                            : ImGui::GetBackgroundDrawList(ImGui::GetMainViewport());
-                out.clear();
-                for (int v = 0; drawn && v + 3 < drawn->VtxBuffer.Size;)
-                {
-                    const ImDrawVert* q       = &drawn->VtxBuffer[v];
-                    const bool        picture = q[0].uv.x == q[3].uv.x && q[1].uv.x == q[2].uv.x
-                                         && q[0].uv.x != q[1].uv.x && q[0].uv.y == q[1].uv.y
-                                         && q[2].uv.y == q[3].uv.y && q[0].uv.y != q[3].uv.y;
-                    for (int corner = 0; picture && corner < 4; ++corner)
-                        out.push_back(q[corner].pos);
-                    v += picture ? 4 : 1;
-                }
-                ImGui::EndFrame();
-            }
-            return out;
-        };
-        const auto expect_doubled = [&](const char* window, bool figure)
-        {
-            SCOPED_TRACE(window ? window : "background");
-            const auto at_1 = corners(window, figure, 1.0f);
-            const auto at_2 = corners(window, figure, 2.0f);
-            ASSERT_FALSE(at_1.empty());
-            ASSERT_EQ(at_1.size(), at_2.size()) << "another text, or a text cut off";
-            ImVec2 off;
-            for (size_t i = 0; i < at_1.size(); ++i)
-            {
-                off.x = std::max(off.x, std::abs(at_2[i].x - 2.0f * at_1[i].x));
-                off.y = std::max(off.y, std::abs(at_2[i].y - 2.0f * at_1[i].y));
-            }
-            // Letters are spaced for the size they are drawn at, so the ends of a long
-            // text are a few pixels off.
-            EXPECT_LE(off.x, 20.0f);
-            EXPECT_LE(off.y, 4.0f);
-        };
-        expect_doubled(nullptr, false);   // logo, title, hints and version
-        expect_doubled("##welcome_start", false);
-        expect_doubled("##welcome_recent", false);
-        expect_doubled("##canvas_welcome", true);
+        const ScaledWindows page{.ui = ui};
+        page.expect_doubled(nullptr);   // logo, title, hints and version
+        page.expect_doubled("##welcome_start");
+        page.expect_doubled("##welcome_recent");
+        ScaledWindows{.ui = ui, .figure = &empty}.expect_doubled("##canvas_welcome");
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// So are the parts around a plot, and the hint in a plot without data.
+TEST(UiShellWelcomeGpu, BarsMenusAndHintsHaveTheScaleOfTheDisplay)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(1600, 1200));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        Figure fig(FigureConfig{.width = 800, .height = 600});
+        fig.subplot(1, 1, 1);
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 1600, 1200));
+
+        const ScaledWindows window{.ui = ui, .figure = &fig};
+        // The chips on the left: the hint beside them shows as much as fits, and
+        // the badge on the right may show the frame rate.
+        window.expect_doubled("##AppShellStatusBar", 0.3f);
+        window.expect_doubled("##commandbar");
+        window.expect_doubled("##inspector_toggle");
+        window.expect_doubled("##empty_axes_hint");
+        ScaledWindows{.ui = ui, .figure = &fig, .menu = "Axes"}.expect_doubled("##Popup");
     }
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();

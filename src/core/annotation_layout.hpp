@@ -2,6 +2,7 @@
 
 // Screen-space layout helpers for Axes text annotations, shared by the GPU
 // renderer and the SVG exporter so both place text and arrows identically.
+// Sizes are in pixels at text scale 1 (AxesBase::text_scale()).
 
 #include <cmath>
 #include <spectra/annotation.hpp>
@@ -94,11 +95,16 @@ inline Box bounds(const Quad& q)
 
 // Screen-space extent an annotation's arrow starts from: its text box (with
 // the background box padding, when it has one) rotated about the anchor.
-inline Box annotation_extent(const TextAnnotation& ann, float ax, float ay, float w, float h)
+inline Box annotation_extent(const TextAnnotation& ann,
+                             float                 ax,
+                             float                 ay,
+                             float                 w,
+                             float                 h,
+                             float                 text_scale = 1.0f)
 {
     Box b = text_box(ax, ay, w, h, ann.halign(), ann.valign());
     if (ann.bbox())
-        b = padded(b, ann.bbox()->pad);
+        b = padded(b, ann.bbox()->pad * text_scale);
     if (ann.rotation() == 0.0f)
         return b;
     return bounds(rotate_box(b, ax, ay, ann.rotation()));
@@ -156,11 +162,11 @@ struct Arrow
 
 // Compute the arrow for text box `b` pointing at (tx, ty).  Returns false when
 // there is nothing to draw (target hidden by the text, or arrow under 1 px).
-inline bool arrow_geometry(const Box& b, float tx, float ty, Arrow& a)
+inline bool arrow_geometry(const Box& b, float tx, float ty, Arrow& a, float text_scale = 1.0f)
 {
     float sx = 0.0f;
     float sy = 0.0f;
-    if (!arrow_start(b, tx, ty, ARROW_GAP, sx, sy))
+    if (!arrow_start(b, tx, ty, ARROW_GAP * text_scale, sx, sy))
         return false;
     const float dx  = tx - sx;
     const float dy  = ty - sy;
@@ -169,7 +175,8 @@ inline bool arrow_geometry(const Box& b, float tx, float ty, Arrow& a)
         return false;
     const float ux = dx / len;
     const float uy = dy / len;
-    const float hl = std::fmin(ARROW_HEAD_LEN, len);
+    const float hl = std::fmin(ARROW_HEAD_LEN * text_scale, len);
+    const float hw = ARROW_HEAD_HALF_W * text_scale;
     const float bx = tx - ux * hl;
     const float by = ty - uy * hl;
 
@@ -181,10 +188,10 @@ inline bool arrow_geometry(const Box& b, float tx, float ty, Arrow& a)
     a.ty = ty;
     a.nx = -uy;
     a.ny = ux;
-    a.lx = bx + a.nx * ARROW_HEAD_HALF_W;
-    a.ly = by + a.ny * ARROW_HEAD_HALF_W;
-    a.rx = bx - a.nx * ARROW_HEAD_HALF_W;
-    a.ry = by - a.ny * ARROW_HEAD_HALF_W;
+    a.lx = bx + a.nx * hw;
+    a.ly = by + a.ny * hw;
+    a.rx = bx - a.nx * hw;
+    a.ry = by - a.ny * hw;
     return true;
 }
 

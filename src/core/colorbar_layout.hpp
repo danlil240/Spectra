@@ -31,8 +31,9 @@
 namespace spectra::colorbar_layout
 {
 
-// Geometry (pixels).  The strip is GAP + BAR_WIDTH + TICK_LENGTH + LABEL_GAP
-// + LABEL_WIDTH wide; tick labels are left-aligned inside LABEL_WIDTH.
+// Geometry (pixels at text scale 1, see AxesBase::text_scale()).  The strip is
+// GAP + BAR_WIDTH + TICK_LENGTH + LABEL_GAP + LABEL_WIDTH wide; tick labels are
+// left-aligned inside LABEL_WIDTH.
 inline constexpr float GAP            = 14.0f;
 inline constexpr float BAR_WIDTH      = 14.0f;
 inline constexpr float TICK_LENGTH    = 4.0f;
@@ -119,37 +120,37 @@ inline bool wants_colorbar(const AxesBase& axes)
 }
 
 // Width taken from a layout cell of width cell_w for the colorbar strip.
-inline float reserved_width(float cell_w, bool has_label = false)
+inline float reserved_width(float cell_w, bool has_label = false, float text_scale = 1.0f)
 {
     return std::clamp(cell_w * MAX_RESERVED_FRACTION,
                       0.0f,
-                      RESERVED_WIDTH + (has_label ? TITLE_WIDTH : 0.0f));
+                      (RESERVED_WIDTH + (has_label ? TITLE_WIDTH : 0.0f)) * text_scale);
 }
 
 // The plot area left after carving the colorbar strip out of a layout cell.
-inline Rect shrink_cell(const Rect& cell, bool has_label = false)
+inline Rect shrink_cell(const Rect& cell, bool has_label = false, float text_scale = 1.0f)
 {
     Rect r = cell;
-    r.w    = std::max(0.0f, cell.w - reserved_width(cell.w, has_label));
+    r.w    = std::max(0.0f, cell.w - reserved_width(cell.w, has_label, text_scale));
     return r;
 }
 
 // Centre of the colorbar label (text rotated by -90 degrees, reading upwards)
 // for a bar at bar: in the TITLE_WIDTH strip right of the tick labels.
-inline void label_center(const Rect& bar, float& cx, float& cy)
+inline void label_center(const Rect& bar, float& cx, float& cy, float text_scale = 1.0f)
 {
-    cx = bar.x + bar.w + TICK_LENGTH + LABEL_GAP + LABEL_WIDTH + TITLE_WIDTH * 0.5f;
+    cx = bar.x + bar.w + (TICK_LENGTH + LABEL_GAP + LABEL_WIDTH + TITLE_WIDTH * 0.5f) * text_scale;
     cy = bar.y + bar.h * 0.5f;
 }
 
 // Gradient bar rectangle for an axes whose (already shrunk) plot area is vp.
 // 2D: spans the full plot height.  3D: the central 70% (the 3D viewport also
 // holds the title and the projected box, which is smaller than the viewport).
-inline Rect bar_rect(const Rect& vp, bool is_3d)
+inline Rect bar_rect(const Rect& vp, bool is_3d, float text_scale = 1.0f)
 {
     Rect r;
-    r.x = vp.x + vp.w + GAP;
-    r.w = BAR_WIDTH;
+    r.x = vp.x + vp.w + GAP * text_scale;
+    r.w = BAR_WIDTH * text_scale;
     if (is_3d)
     {
         r.h = vp.h * 0.7f;
@@ -309,7 +310,8 @@ inline std::optional<Colorbar> layout(const AxesBase& axes)
     if (!axes.colorbar_visible())
         return std::nullopt;
     auto       source = find_source(axes);
-    const Rect bar    = bar_rect(axes.viewport(), dynamic_cast<const Axes3D*>(&axes) != nullptr);
+    const Rect bar =
+        bar_rect(axes.viewport(), dynamic_cast<const Axes3D*>(&axes) != nullptr, axes.text_scale());
     if (!source || bar.h < 4.0f)
         return std::nullopt;
     Colorbar     out{std::move(*source), bar, {}, {}};

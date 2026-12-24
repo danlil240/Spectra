@@ -90,6 +90,15 @@ static void set_pc_color_geom(float dst[4], const ui::Color& src, const ui::Plot
     dst[3] = src.a;
 }
 
+// Font of a text inside the plot area: as the caller set it (<= 0: Label), times the
+// text scale of its axes (AxesBase::text_scale()).
+static TextRenderer::ScaledFont annotation_font(float font_size, float text_scale)
+{
+    TextRenderer::ScaledFont font = TextRenderer::scaled_font(font_size);
+    font.scale *= text_scale;
+    return font;
+}
+
 void Renderer::render_plot_text(Figure& figure)
 {
     if (!text_renderer_.is_initialized())
@@ -160,6 +169,7 @@ void Renderer::render_plot_text(Figure& figure)
         auto&       axes    = *axes_ptr;
         const auto& vp      = axes.viewport();
         const bool  right_y = axes.is_twin();
+        const float ts      = axes.text_scale();
 
         // Skip axes entirely outside the framebuffer (scrolled off-screen)
         if (vp.y + vp.h < 0.0f || vp.y > static_cast<float>(fig_h))
@@ -339,9 +349,10 @@ void Renderer::render_plot_text(Figure& figure)
         if (vp.w > 0.0f && vp.h > 0.0f)
         {
             bool              clipped = false;
-            const TextMeasure font{[&](const std::string& t)
-                                   { return text_renderer_.measure_text(t, FontSize::Tick).width; },
-                                   text_renderer_.measure_text("0", FontSize::Tick).height};
+            const TextMeasure font{
+                [&](const std::string& t)
+                { return text_renderer_.measure_text(t, FontSize::Tick, ts).width; },
+                text_renderer_.measure_text("0", FontSize::Tick, ts).height};
             for (const auto& sp : axes.series())
             {
                 const auto* img = dynamic_cast<const ImageSeries*>(sp.get());
@@ -388,7 +399,8 @@ void Renderer::render_plot_text(Figure& figure)
                                                  FontSize::Tick,
                                                  trgba,
                                                  TextAlign::Center,
-                                                 TextVAlign::Middle);
+                                                 TextVAlign::Middle,
+                                                 ts);
                     }
                 }
             }
@@ -420,7 +432,7 @@ void Renderer::render_plot_text(Figure& figure)
                                      | (static_cast<uint32_t>(ta) << 24);
 
                 // Explicit sizes are drawn at exactly that pixel size; 0 = Label.
-                const auto sf        = TextRenderer::scaled_font(ann.font_size);
+                const auto sf        = annotation_font(ann.font_size, ts);
                 auto       ta_align  = static_cast<TextAlign>(std::clamp(ann.align, 0, 2));
                 auto       ta_valign = static_cast<TextVAlign>(std::clamp(ann.valign, 0, 2));
 
@@ -460,7 +472,7 @@ void Renderer::render_plot_text(Figure& figure)
                 }
                 // Drawn at exactly font_size() pixels (a baked preset scaled), not
                 // snapped to the nearest preset; 0 keeps the Label preset.
-                const auto sf     = TextRenderer::scaled_font(ann->font_size());
+                const auto sf     = annotation_font(ann->font_size(), ts);
                 const auto halign = static_cast<TextAlign>(ann->halign());
                 const auto valign = static_cast<TextVAlign>(ann->valign());
                 // Rotation is counter-clockwise; the text renderer turns clockwise.
@@ -490,9 +502,10 @@ void Renderer::render_plot_text(Figure& figure)
                                     | (static_cast<uint32_t>(hc->g * 255.0f) << 8)
                                     | (static_cast<uint32_t>(hc->b * 255.0f) << 16)
                                     | (static_cast<uint32_t>(hc->a * 255.0f) << 24);
+                    const float halo = ann->halo_width() * ts;
                     for (int k = 0; k < annotation_layout::HALO_COPIES; ++k)
-                        draw(px + annotation_layout::HALO_DIR_X[k] * ann->halo_width(),
-                             py + annotation_layout::HALO_DIR_Y[k] * ann->halo_width(),
+                        draw(px + annotation_layout::HALO_DIR_X[k] * halo,
+                             py + annotation_layout::HALO_DIR_Y[k] * halo,
                              halo_rgba);
                 }
                 draw(px, py, rgba);
@@ -618,7 +631,7 @@ Rect Renderer::figure_background_region(const Figure& figure)
             // an overridden (e.g. white "paper") plot background.
             Rect vp = plot;
             if (colorbar_layout::wants_colorbar(*ax))
-                vp.w += std::min(colorbar_layout::RESERVED_WIDTH,
+                vp.w += std::min(colorbar_layout::RESERVED_WIDTH * ax->text_scale(),
                                  plot.w * colorbar_layout::MAX_RESERVED_FRACTION
                                      / (1.0f - colorbar_layout::MAX_RESERVED_FRACTION));
             if (const Rect& lg = ax->outside_legend_area(); lg.w > 0.0f && lg.h > 0.0f)
@@ -936,12 +949,11 @@ void Renderer::render_plot_geometry(Figure& figure)
 }
 
 // Append a convex polygon (screen px, `n` xy pairs) as {x, y, alpha} triangles
-// for the stat_fill pipeline: an opaque fan plus a 1 px fringe fading to zero
-// alpha, which anti-aliases the edges without MSAA.
-static void append_aa_convex_polygon(std::vector<float>& out, const float* pts, int n)
+// for the stat_fill pipeline: an opaque fan plus a fringe of `fringe` px fading to
+// zero alpha, which anti-aliases the edges without MSAA.
+static void append_aa_convex_polygon(std::vector<float>& out, const float* pts, int n, float fringe)
 {
-    constexpr float fringe = 1.0f;
-    constexpr int   max_n  = 8;
+    constexpr int max_n = 8;
     if (n < 3 || n > max_n)
         return;
 
@@ -1016,7 +1028,10 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
     auto            data_to_px_x = [&map](double x) { return static_cast<float>(map.map_x(x)); };
     auto            data_to_px_y = [&map](double y) { return static_cast<float>(map.map_y(y)); };
 
-    constexpr float shaft_half_w = 0.5f;   // 1 px core + 1 px anti-aliased fringe
+    // At text scale 1 a line is a 1 px core + 1 px anti-aliased fringe; the fringe is a
+    // good part of its width, so it grows too.
+    const float ts           = axes.text_scale();
+    const float shaft_half_w = 0.5f * ts;
 
     annotation_tri_scratch_.clear();
     annotation_arrow_draws_.clear();
@@ -1061,7 +1076,7 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
         float h = 0.0f;
         if (text_renderer_.is_initialized() && !ann->text().empty())
         {
-            const auto sf  = TextRenderer::scaled_font(ann->font_size());
+            const auto sf  = annotation_font(ann->font_size(), ts);
             auto       ext = text_renderer_.measure_text(ann->text(), sf.preset, sf.scale);
             w              = ext.width;
             h              = ext.height;
@@ -1073,13 +1088,13 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
             const auto& bb  = *ann->bbox();
             const auto  box = annotation_layout::padded(
                 annotation_layout::text_box(ax, ay, w, h, ann->halign(), ann->valign()),
-                bb.pad);
+                bb.pad * ts);
             const auto  q      = annotation_layout::rotate_box(box, ax, ay, ann->rotation());
             const float quad[] = {q.x[0], q.y[0], q.x[1], q.y[1], q.x[2], q.y[2], q.x[3], q.y[3]};
             float       fill[4];
             rgba_of(bb.fill, colors.bg_canvas, 0.9f, fill);
             auto first = static_cast<uint32_t>(annotation_tri_scratch_.size() / 3);
-            append_aa_convex_polygon(annotation_tri_scratch_, quad, 4);
+            append_aa_convex_polygon(annotation_tri_scratch_, quad, 4, ts);
             push_draw(first, fill);
 
             if (bb.edge_width > 0.0f)
@@ -1098,7 +1113,7 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
                         continue;
                     // Like the arrow shaft: half width plus the AA fringe added by
                     // append_aa_convex_polygon.
-                    const float hw     = bb.edge_width * 0.5f;
+                    const float hw     = bb.edge_width * 0.5f * ts;
                     const float nx     = -dy / len * hw;
                     const float ny     = dx / len * hw;
                     const float side[] = {q.x[i] + nx,
@@ -1109,7 +1124,7 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
                                           q.y[j] - ny,
                                           q.x[i] - nx,
                                           q.y[i] - ny};
-                    append_aa_convex_polygon(annotation_tri_scratch_, side, 4);
+                    append_aa_convex_polygon(annotation_tri_scratch_, side, 4, ts);
                 }
                 push_draw(first, edge);
             }
@@ -1122,9 +1137,9 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
         if (!std::isfinite(tx) || !std::isfinite(ty))
             continue;
 
-        const auto               box = annotation_layout::annotation_extent(*ann, ax, ay, w, h);
+        const auto               box = annotation_layout::annotation_extent(*ann, ax, ay, w, h, ts);
         annotation_layout::Arrow g;
-        if (!annotation_layout::arrow_geometry(box, tx, ty, g))
+        if (!annotation_layout::arrow_geometry(box, tx, ty, g, ts))
             continue;
 
         const auto  first   = static_cast<uint32_t>(annotation_tri_scratch_.size() / 3);
@@ -1138,8 +1153,8 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
                                g.sx - g.nx * hw,
                                g.sy - g.ny * hw};
         const float head[]  = {g.tx, g.ty, g.lx, g.ly, g.rx, g.ry};
-        append_aa_convex_polygon(annotation_tri_scratch_, shaft, 4);
-        append_aa_convex_polygon(annotation_tri_scratch_, head, 3);
+        append_aa_convex_polygon(annotation_tri_scratch_, shaft, 4, ts);
+        append_aa_convex_polygon(annotation_tri_scratch_, head, 3, ts);
 
         float col[4];
         rgba_of(ann->color(), colors.text_primary, colors.text_primary.a, col);

@@ -3149,6 +3149,7 @@ void emit_colorbar(SceneContext& c, const AxesBase& axes)
         return;
     const Rect&     bar = colorbar->bar;
     const SvgStyle& st  = c.style;
+    const float     ts  = axes.text_scale();
 
     c.w.begin_group(named_group(2, "colorbar"));
 
@@ -3179,27 +3180,27 @@ void emit_colorbar(SceneContext& c, const AxesBase& axes)
         c.w.line(4,
                  x,
                  y,
-                 x + colorbar_layout::TICK_LENGTH,
+                 x + colorbar_layout::TICK_LENGTH * ts,
                  y,
                  stroke_style(st.axis_line, 1.0f, st.axis_line.a));
         emit_text(c.w,
                   tick.label,
-                  x + colorbar_layout::TICK_LENGTH + colorbar_layout::LABEL_GAP,
+                  x + (colorbar_layout::TICK_LENGTH + colorbar_layout::LABEL_GAP) * ts,
                   y,
-                  TICK_FONT_PX,
+                  TICK_FONT_PX * ts,
                   st.tick_label,
                   "start",
                   VAlign::Middle);
     }
     float cx = 0.0f;
     float cy = 0.0f;
-    colorbar_layout::label_center(bar, cx, cy);
+    colorbar_layout::label_center(bar, cx, cy, ts);
     if (!colorbar->shared_label.empty())
         emit_text(c.w,
                   colorbar->shared_label,
                   bar.x,
-                  bar.y - colorbar_layout::LABEL_GAP,
-                  TICK_FONT_PX,
+                  bar.y - colorbar_layout::LABEL_GAP * ts,
+                  TICK_FONT_PX * ts,
                   st.tick_label,
                   "start",
                   VAlign::Bottom);
@@ -3207,7 +3208,7 @@ void emit_colorbar(SceneContext& c, const AxesBase& axes)
               axes.colorbar_label(),
               cx,
               cy,
-              LABEL_FONT_PX,
+              LABEL_FONT_PX * ts,
               st.text_primary,
               "middle",
               VAlign::Middle,

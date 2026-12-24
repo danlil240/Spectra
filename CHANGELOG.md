@@ -109,7 +109,12 @@ Programs that use the C++ library must be compiled again.
   tab sticking to the mouse.
 - Clicks in dialogs, menus and panels no longer reach the plots, tabs or splitters under them. Arrow
   keys, Enter and Escape work in open lists and menus and no longer move the plot behind them.
-- Moving the pointer over a large unsorted series no longer slows the window down.
+- Moving the pointer over a plot no longer slows the window down, whatever the size of the data: a search
+  that takes longer runs in the background, and the data tip follows when the pointer rests. The same goes
+  for dragged tips, the measure tool and the crosshair readout.
+- Panning and zooming where no data is no longer stalls with millions of points, and the arrow to data out
+  of view works for chunked lines too.
+- Zooming and resizing figures with many subplots is several times faster.
 - Undo brings back a deleted heatmap or contour plot with its colour bar, covers data tips, notes, Zoom to
   ROI and CSV imports, and follows a figure to another window.
 - Region statistics and box selection count chunked, stem, bar and histogram series.

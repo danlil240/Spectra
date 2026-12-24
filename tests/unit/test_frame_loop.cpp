@@ -283,6 +283,14 @@ TEST_F(FrameLoop, EachWindowHasTheScaleOfItsDisplay)
 // Lines and markers of a plot too, where the display's scale is not the backend's.
 TEST_F(FrameLoop, PlotLinesHaveTheScaleOfTheDisplay)
 {
+    // Below its smallest size at 200 % the window would grow, and a new size brings
+    // the scale of the display back that the test runs on.
+    glfwSetWindowSize(static_cast<GLFWwindow*>(window().glfw_window), 900, 700);
+    for (int i = 0; i < 200 && window().pending_width != 900u; ++i)
+        app_->step();
+    ASSERT_EQ(window().pending_width, 900u);
+    settle();
+
     ASSERT_EQ(app_->backend()->pixel_scale(), 1.0f);
     EXPECT_EQ(app_->renderer()->stroke_scale(), window().ui_ctx->imgui_ui->display_scale());
     window().ui_ctx->imgui_ui->set_display_scale(2.0f);

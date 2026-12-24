@@ -270,6 +270,8 @@ TEST_F(RosBagPlotsTest, WithoutABagTheTopicPlotsLive)
 // A bag on a slow disk: the open one plays on until the new one is there.
 TEST_F(RosBagPlotsTest, ABagIsOpenedInTheBackground)
 {
+    if (!ros_reads_mcap())
+        GTEST_SKIP() << "rosbag2_storage_mcap is not installed";
     const auto first  = float64_test_bag::write("bag_plots_first", "/bag_plots/one", {1, 2});
     const auto second = float64_test_bag::write("bag_plots_second", "/bag_plots/two", {3, 4});
     open_bag(first);

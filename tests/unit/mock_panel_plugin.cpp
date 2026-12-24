@@ -22,6 +22,8 @@ void draw_hello(void* user_data, void* imgui_context)
 {
     if (!g_counters)
         return;
+    // On Windows the plugin has its own copy of Dear ImGui.
+    ImGui::SetCurrentContext(static_cast<ImGuiContext*>(imgui_context));
     ++g_counters->draw_calls;
     g_counters->last_context   = imgui_context;
     g_counters->last_user_data = user_data;

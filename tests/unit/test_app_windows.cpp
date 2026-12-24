@@ -345,7 +345,7 @@ TEST(AppWindows, AWindowThatDoesNotReadGetsTheAppsNewestFigure)
         daemon::flush_due(b.ctx);
         if (!has_message(*window.conn))
             continue;
-        const auto m = window.conn->recv();
+        const auto m = test::receive(*window.conn, to_window);
         ASSERT_TRUE(m);
         auto event = receiver.receive(*m);
         if (event && event->kind == ipc::DocumentReceiver::Event::Kind::Properties)

@@ -259,8 +259,25 @@ struct PacedBackend
         daemon::flush_due(ctx);
     }
 
-    // Every message waiting for the window, fed to its copy; how many.
+    // Every message waiting for the window, fed to its copy; how many.  The
+    // backend sends the rest of a long one meanwhile.
     int read_window()
+    {
+        int   n       = 0;
+        auto& backend = *clients[1].conn;
+        while (backend.flush() && readable(window->fd()))
+        {
+            auto m = test::receive(*window, backend);
+            if (!m)
+                break;
+            copy.feed(*m);
+            ++n;
+        }
+        return n;
+    }
+
+    // The same in the window's own thread, while another one runs the backend.
+    int read_window_only()
     {
         int n = 0;
         while (readable(window->fd()))
@@ -608,7 +625,7 @@ TEST(PublishPacer, ABusyWindowGetsTheNewestStateNotEveryChange)
         [&]
         {
             while (!stop)
-                if (b.read_window() == 0)
+                if (b.read_window_only() == 0)
                     std::this_thread::sleep_for(1ms);
         });
     const auto end = std::chrono::steady_clock::now() + 20s;

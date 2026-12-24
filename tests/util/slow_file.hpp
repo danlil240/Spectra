@@ -6,11 +6,27 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <fcntl.h>
+#include <filesystem>
+#include <sstream>
 #include <string>
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
+
+// Whether ROS 2 can read .mcap bags here: an extra package on Humble.  Without it a slow
+// .mcap file is refused at once, unopened.
+inline bool ros_reads_mcap()
+{
+    const char*        prefixes = std::getenv("AMENT_PREFIX_PATH");
+    std::istringstream list(prefixes ? prefixes : "");
+    for (std::string prefix; std::getline(list, prefix, ':');)
+        if (std::filesystem::exists(
+                prefix + "/share/ament_index/resource_index/packages/rosbag2_storage_mcap"))
+            return true;
+    return false;
+}
 
 class SlowFile
 {

@@ -207,19 +207,15 @@ def test_wrong_backend_path_warns(tmp_path, monkeypatch):
         _launcher._find_backend_binary()
 
 
-def test_only_the_first_live_broker_is_probed(isolated_runtime):
+def test_only_the_first_live_broker_is_probed(isolated_runtime, monkeypatch):
+    probed = []
+    can_connect = _launcher._can_connect
+    monkeypatch.setattr(
+        _launcher, "_can_connect", lambda path: probed.append(path) or can_connect(path)
+    )
     servers = [unix_server(isolated_runtime / f"spectra-{n}.sock") for n in (1, 2, 3)]
     try:
-        assert _launcher.resolve_socket_path().endswith(".sock")
-        probed = 0
-        for server in servers:
-            server.settimeout(0.05)
-            try:
-                server.accept()[0].close()
-                probed += 1
-            except OSError:
-                pass
-        assert probed == 1
+        assert [_launcher.resolve_socket_path()] == probed
     finally:
         for server in servers:
             server.close()

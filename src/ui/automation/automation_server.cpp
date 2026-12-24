@@ -42,10 +42,13 @@ namespace
 {
 
 // Wakes the UI thread from WindowManager::wait_events_timeout().  Both calls
-// are documented as safe from any thread.
+// are documented as safe from any thread, but before glfwInit() GLFW notes an
+// error, in one place for all threads: one client at a time.
 void wake_main_loop()
 {
 #ifdef SPECTRA_USE_GLFW
+    static std::mutex mutex;
+    std::lock_guard   lock(mutex);
     glfwPostEmptyEvent();
 #elif defined(SPECTRA_USE_SDL3)
     SDL_Event ev{};

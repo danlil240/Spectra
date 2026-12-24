@@ -1434,6 +1434,8 @@ TEST_F(RosPluginTest, MissingStartBagIsReported)
 // A bag on a slow disk: the window goes on, says what it does and can stop it.
 TEST_F(RosPluginTest, ASlowBagDoesNotHoldTheWindow)
 {
+    if (!ros_reads_mcap())
+        GTEST_SKIP() << "rosbag2_storage_mcap is not installed";
     SlowFile slow((std::filesystem::temp_directory_path() / "spectra_plugin_slow.mcap").string());
     ASSERT_TRUE(slow.ok());
     NativePluginLoader& loader = load();

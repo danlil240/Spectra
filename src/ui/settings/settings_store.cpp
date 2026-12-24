@@ -236,7 +236,8 @@ std::string serialize(const SettingsData& d)
     os << "    \"export_height_in\": " << e.height_in << ",\n";
     os << "    \"export_dpi\": " << e.dpi << ",\n";
     os << "    \"export_scale\": " << e.scale << ",\n";
-    os << "    \"export_transparent\": " << (e.transparent ? "true" : "false") << "\n";
+    os << "    \"export_transparent\": " << (e.transparent ? "true" : "false") << ",\n";
+    os << "    \"export_vectors_only\": " << (e.vectors_only ? "true" : "false") << "\n";
     os << "  },\n";
     // Glass / transparency (Settings -> Appearance).  "glass_custom" is always
     // written so a reader can tell "defaults" from "file predates glass".
@@ -392,7 +393,8 @@ bool SettingsStore::load(const std::string& path)
         e.dpi         = static_cast<float>(read_json_number(json, "export_dpi", e.dpi));
         e.scale       = static_cast<float>(read_json_number(json, "export_scale", e.scale));
         e.transparent = read_json_bool(json, "export_transparent", e.transparent);
-        e             = sanitized(e);
+        e.vectors_only = read_json_bool(json, "export_vectors_only", e.vectors_only);
+        e              = sanitized(e);
     }
     has_saved_glass_ = json_has_key_token(json, "glass_custom");
     data_.glass.reset();

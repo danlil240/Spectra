@@ -7,7 +7,7 @@ namespace spectra
 
 std::optional<Axes3DView::ScreenPoint> Axes3DView::project(const vec3& data) const
 {
-    const vec4 c = mat4_mul_vec4(data_to_clip, vec4{data, 1.0});
+    const vec4 c = mat4_mul_vec4(data_to_clip, vec4{data - origin, 1.0});
     if (!(c.w > 0.001) || !std::isfinite(c.x) || !std::isfinite(c.y))
         return std::nullopt;
     return ScreenPoint{static_cast<float>(viewport.x + (c.x / c.w + 1.0) * 0.5 * viewport.w),
@@ -37,7 +37,8 @@ Axes3DView axes3d_view(const Axes3D& axes)
     v.projection.m[0] *= fit;
     v.projection.m[5] *= fit;
     v.view         = v.camera.view_matrix();
-    v.model        = axes.data_to_normalized_matrix();
+    v.origin       = axes.draw_origin();
+    v.model        = axes.data_to_normalized_matrix(v.origin);
     v.data_to_clip = mat4_mul(v.projection, mat4_mul(v.view, v.model));
     v.faces        = axes3d_box::compute_faces(v.camera, mat4_mul(v.projection, v.view));
     return v;

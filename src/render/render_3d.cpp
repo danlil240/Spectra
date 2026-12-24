@@ -78,8 +78,8 @@ void Renderer::render_axes3d_frame(Axes3D& axes, const Axes3DView& view, const F
             grid_scratch_.clear();
             for (const Line3D& l : make())
                 for (const vec3& v : {l.from, l.to})
-                    for (const double x : {v.x, v.y, v.z})
-                        grid_scratch_.push_back(static_cast<float>(x));
+                    for (int a = 0; a < 3; ++a)
+                        grid_scratch_.push_back(static_cast<float>(v[a] - view.origin[a]));
             const size_t bytes = grid_scratch_.size() * sizeof(float);
             if (bytes > 0)
             {
@@ -312,8 +312,7 @@ void Renderer::render_arrows(Axes3D& axes, const Axes3DView& view, const FrameUB
     // The shafts are round in box space, not in data space with its own scale per
     // axis: build them there.
     for (const AxisArrow& a : arrows)
-        emit_arrow_3d(mat4_mul_vec4(view.model, vec4{a.line.from, 1.0}).xyz(),
-                      mat4_mul_vec4(view.model, vec4{a.line.to, 1.0}).xyz());
+        emit_arrow_3d(view.to_box(a.line.from), view.to_box(a.line.to));
 
     // Triangles per arrow: shaft body (SEGMENTS*2) + shaft cap (SEGMENTS)
     //                     + cone body (SEGMENTS) + cone cap (SEGMENTS)
@@ -458,9 +457,11 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
             case Kind::Polyline:
                 if (count < 2 || !require_pipeline(line3d_pipeline_, "3D line"))
                     break;
-                pc.line_width = p.size;
-                pc._pad2[0]   = p.depth_shade;   // line3d.frag
-                pc._pad2[1]   = static_cast<float>(pass);
+                pc.line_width  = p.size;
+                pc._pad2[0]    = p.depth_shade;   // line3d.frag
+                pc._pad2[1]    = static_cast<float>(pass);
+                pc.line_style  = p.first;   // line3d.vert: the points it joins
+                pc.marker_type = p.first + count - 1;
                 cmd().bind_pipeline(blend ? line3d_transparent_pipeline_ : line3d_pipeline_);
                 cmd().push_constants(pc);
                 cmd().bind_buffer(gpu.ssbo, 0);
@@ -526,8 +527,8 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                     if (!lut)
                         break;
                     pc.dash_count      = p.colormap && !p.colormap->is_none() ? 1 : 0;
-                    pc.dash_pattern[0] = p.value_min;
-                    pc.dash_pattern[1] = p.value_max;
+                    pc.dash_pattern[0] = static_cast<float>(p.value_min - gpu.origin3d.z);
+                    pc.dash_pattern[1] = static_cast<float>(p.value_max - gpu.origin3d.z);
                     pc.dash_pattern[2] = p.value_alpha ? 1.0f : 0.0f;
                     pc.dash_pattern[3] = p.alpha_min;
                     pc.dash_pattern[4] = p.alpha_max;

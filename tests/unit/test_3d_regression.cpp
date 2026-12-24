@@ -421,11 +421,11 @@ TEST_F(Regression3DTest, ColormapAlphaEnableDisable)
 // 7. MSAA Configuration Regression
 // ═══════════════════════════════════════════════════════════════════════════════
 
-TEST_F(Regression3DTest, MSAADefault1x)
+TEST_F(Regression3DTest, MSAADefault4x)
 {
     auto* backend = app_->backend();
     ASSERT_NE(backend, nullptr);
-    EXPECT_EQ(backend->msaa_samples(), 1u);
+    EXPECT_EQ(backend->msaa_samples(), 4u);
 }
 
 TEST_F(Regression3DTest, MSAASet4x)

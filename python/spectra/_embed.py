@@ -213,45 +213,45 @@ def _load_lib() -> ctypes.CDLL:
     _lib.spectra_figure_subplot3d.restype = ctypes.c_void_p
 
     # Series
-    _lib.spectra_axes_line.argtypes = [
+    _lib.spectra_axes_line_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
         ctypes.c_char_p,
     ]
-    _lib.spectra_axes_line.restype = ctypes.c_void_p
+    _lib.spectra_axes_line_f64.restype = ctypes.c_void_p
 
-    _lib.spectra_axes_scatter.argtypes = [
+    _lib.spectra_axes_scatter_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
         ctypes.c_char_p,
     ]
-    _lib.spectra_axes_scatter.restype = ctypes.c_void_p
+    _lib.spectra_axes_scatter_f64.restype = ctypes.c_void_p
 
-    _lib.spectra_series_set_x.argtypes = [
+    _lib.spectra_series_set_x_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
     ]
-    _lib.spectra_series_set_x.restype = None
+    _lib.spectra_series_set_x_f64.restype = None
 
-    _lib.spectra_series_set_y.argtypes = [
+    _lib.spectra_series_set_y_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
     ]
-    _lib.spectra_series_set_y.restype = None
+    _lib.spectra_series_set_y_f64.restype = None
 
-    _lib.spectra_series_set_data.argtypes = [
+    _lib.spectra_series_set_data_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
     ]
-    _lib.spectra_series_set_data.restype = None
+    _lib.spectra_series_set_data_f64.restype = None
 
     # Rendering
     _lib.spectra_embed_render.argtypes = [
@@ -414,19 +414,19 @@ def _load_lib() -> ctypes.CDLL:
     _lib.spectra_axes_set_title.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
     _lib.spectra_axes_set_title.restype = None
 
-    _lib.spectra_axes_set_xlim.argtypes = [
+    _lib.spectra_axes_set_xlim_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.c_float,
-        ctypes.c_float,
+        ctypes.c_double,
+        ctypes.c_double,
     ]
-    _lib.spectra_axes_set_xlim.restype = None
+    _lib.spectra_axes_set_xlim_f64.restype = None
 
-    _lib.spectra_axes_set_ylim.argtypes = [
+    _lib.spectra_axes_set_ylim_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.c_float,
-        ctypes.c_float,
+        ctypes.c_double,
+        ctypes.c_double,
     ]
-    _lib.spectra_axes_set_ylim.restype = None
+    _lib.spectra_axes_set_ylim_f64.restype = None
 
     if hasattr(_lib, "spectra_axes_get_xlim"):
         _lib.spectra_axes_get_xlim.argtypes = [
@@ -532,19 +532,19 @@ def _load_lib() -> ctypes.CDLL:
     _lib.spectra_series_set_label.restype = None
 
     # ── Series streaming ──────────────────────────────────────────────────
-    _lib.spectra_series_append_xy.argtypes = [
+    _lib.spectra_series_append_xy_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.c_float,
-        ctypes.c_float,
+        ctypes.c_double,
+        ctypes.c_double,
     ]
-    _lib.spectra_series_append_xy.restype = None
-    _lib.spectra_series_append_data.argtypes = [
+    _lib.spectra_series_append_xy_f64.restype = None
+    _lib.spectra_series_append_data_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
     ]
-    _lib.spectra_series_append_data.restype = None
+    _lib.spectra_series_append_data_f64.restype = None
     _lib.spectra_series_set_capacity.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
     _lib.spectra_series_set_capacity.restype = None
     _lib.spectra_series_clear.argtypes = [ctypes.c_void_p]
@@ -577,40 +577,40 @@ def _load_lib() -> ctypes.CDLL:
     _lib.spectra_series_set_histogram_gradient.restype = None
 
     # ── 3D series ─────────────────────────────────────────────────────────
-    _lib.spectra_axes3d_line.argtypes = [
+    _lib.spectra_axes3d_line_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
         ctypes.c_char_p,
     ]
-    _lib.spectra_axes3d_line.restype = ctypes.c_void_p
-    _lib.spectra_axes3d_scatter.argtypes = [
+    _lib.spectra_axes3d_line_f64.restype = ctypes.c_void_p
+    _lib.spectra_axes3d_scatter_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
         ctypes.c_char_p,
     ]
-    _lib.spectra_axes3d_scatter.restype = ctypes.c_void_p
-    _lib.spectra_axes3d_surf.argtypes = [
+    _lib.spectra_axes3d_scatter_f64.restype = ctypes.c_void_p
+    _lib.spectra_axes3d_surf_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_char_p,
     ]
-    _lib.spectra_axes3d_surf.restype = ctypes.c_void_p
-    _lib.spectra_series_set_z.argtypes = [
+    _lib.spectra_axes3d_surf_f64.restype = ctypes.c_void_p
+    _lib.spectra_series_set_z_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
     ]
-    _lib.spectra_series_set_z.restype = None
+    _lib.spectra_series_set_z_f64.restype = None
     _lib.spectra_series_set_colormap.argtypes = [ctypes.c_void_p, ctypes.c_int]
     _lib.spectra_series_set_colormap.restype = None
     _lib.spectra_series_set_colormap_range.argtypes = [
@@ -712,14 +712,14 @@ def _load_lib() -> ctypes.CDLL:
     return _lib
 
 
-# ─── Helper: convert Python list/numpy array to ctypes float pointer ─────────
+# ─── Helper: convert Python list/numpy array to ctypes pointers ──────────────
 
 
-def _to_cfloat(data) -> Tuple[ctypes.POINTER(ctypes.c_float), int, object]:
-    """Convert a sequence/ndarray to (float pointer, count, owner).
+def _to_cvalues(data, ctype) -> Tuple[object, int]:
+    """Convert a sequence/ndarray to (pointer to @p ctype, count).
 
-    For contiguous float32 numpy arrays this is zero-copy; the returned owner
-    must be kept alive by the caller for as long as the pointer is used.
+    The pointer keeps the memory alive.  A contiguous numpy array of the same
+    type is not copied.
     """
     try:
         import numpy as np
@@ -729,21 +729,24 @@ def _to_cfloat(data) -> Tuple[ctypes.POINTER(ctypes.c_float), int, object]:
                 from ._easy import _numpy_to_array
 
                 data = _numpy_to_array(np, data)
-            arr = np.ascontiguousarray(_unmasked(np, data), dtype=np.float32)
-            ptr = arr.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
-            return ptr, arr.size, arr
+            arr = np.ascontiguousarray(_unmasked(np, data), dtype=ctype)
+            return arr.ctypes.data_as(ctypes.POINTER(ctype)), arr.size
     except ImportError:
         pass
 
     n = len(data)
-    arr = (ctypes.c_float * n)(*data)
-    return ctypes.cast(arr, ctypes.POINTER(ctypes.c_float)), n, arr
+    arr = (ctype * n)(*data)
+    return ctypes.cast(arr, ctypes.POINTER(ctype)), n
 
 
 def _to_float_ptr(data) -> Tuple[ctypes.POINTER(ctypes.c_float), int]:
     """Convert a sequence of floats to (ctypes float pointer, count)."""
-    ptr, n, _owner = _to_cfloat(data)
-    return ptr, n
+    return _to_cvalues(data, ctypes.c_float)
+
+
+def _to_double_ptr(data) -> Tuple[ctypes.POINTER(ctypes.c_double), int]:
+    """Convert a sequence of floats to (ctypes double pointer, count)."""
+    return _to_cvalues(data, ctypes.c_double)
 
 
 # ─── Constants ───────────────────────────────────────────────────────────────
@@ -961,19 +964,19 @@ class EmbedSeries:
         self._surface = surface
 
     def set_x(self, data) -> None:
-        ptr, n = _to_float_ptr(data)
-        self._lib.spectra_series_set_x(self._handle, ptr, n)
+        ptr, n = _to_double_ptr(data)
+        self._lib.spectra_series_set_x_f64(self._handle, ptr, n)
 
     def set_y(self, data) -> None:
-        ptr, n = _to_float_ptr(data)
-        self._lib.spectra_series_set_y(self._handle, ptr, n)
+        ptr, n = _to_double_ptr(data)
+        self._lib.spectra_series_set_y_f64(self._handle, ptr, n)
 
     def set_data(self, x, y) -> None:
         """Update both X and Y data atomically (no intermediate mismatch)."""
-        xp, xn = _to_float_ptr(x)
-        yp, yn = _to_float_ptr(y)
+        xp, xn = _to_double_ptr(x)
+        yp, yn = _to_double_ptr(y)
         assert xn == yn, f"x and y must have same length ({xn} vs {yn})"
-        self._lib.spectra_series_set_data(self._handle, xp, yp, xn)
+        self._lib.spectra_series_set_data_f64(self._handle, xp, yp, xn)
 
     def _node(self) -> "_SpectraNode":
         return self._lib.spectra_series_node(self._handle)
@@ -1039,14 +1042,14 @@ class EmbedSeries:
 
     def append_xy(self, x: float, y: float) -> None:
         """Append a single (x, y) sample to the series."""
-        self._lib.spectra_series_append_xy(self._handle, x, y)
+        self._lib.spectra_series_append_xy_f64(self._handle, x, y)
 
     def append_data(self, x, y) -> None:
         """Append a batch of (x, y) samples to the series."""
-        xp, xn = _to_float_ptr(x)
-        yp, yn = _to_float_ptr(y)
+        xp, xn = _to_double_ptr(x)
+        yp, yn = _to_double_ptr(y)
         assert xn == yn, f"x and y must have same length ({xn} vs {yn})"
-        self._lib.spectra_series_append_data(self._handle, xp, yp, xn)
+        self._lib.spectra_series_append_data_f64(self._handle, xp, yp, xn)
 
     def set_capacity(self, max_points: int) -> None:
         """Cap the number of retained points (ring buffer; 0 = unbounded)."""
@@ -1115,8 +1118,8 @@ class EmbedSeries:
 
     def set_z(self, z) -> None:
         """Update the Z data for a 3D line/scatter series."""
-        zp, zn = _to_float_ptr(z)
-        self._lib.spectra_series_set_z(self._handle, zp, zn)
+        zp, zn = _to_double_ptr(z)
+        self._lib.spectra_series_set_z_f64(self._handle, zp, zn)
 
     def _set_colormap_name(self, name: str) -> None:
         if not self._lib.spectra_series_set_colormap_name(
@@ -1218,11 +1221,11 @@ class EmbedAxes:
         _set_node(self._lib, node, "a text annotation", properties)
 
     def line(self, x, y, label: Optional[str] = None) -> EmbedSeries:
-        xp, n = _to_float_ptr(x)
-        yp, yn = _to_float_ptr(y)
+        xp, n = _to_double_ptr(x)
+        yp, yn = _to_double_ptr(y)
         assert n == yn, f"x and y must have same length ({n} vs {yn})"
         lbl = label.encode("utf-8") if label else None
-        h = self._lib.spectra_axes_line(self._handle, xp, yp, n, lbl)
+        h = self._lib.spectra_axes_line_f64(self._handle, xp, yp, n, lbl)
         if not h:
             raise RuntimeError("Failed to create line series")
         return EmbedSeries(h, self._surface)
@@ -1238,11 +1241,11 @@ class EmbedAxes:
             c: Optional per-point color values for colormap coloring.
             cmap: Colormap name (e.g., 'viridis', 'cividis', 'RdBu_r'). Default: 'viridis'.
         """
-        xp, n = _to_float_ptr(x)
-        yp, yn = _to_float_ptr(y)
+        xp, n = _to_double_ptr(x)
+        yp, yn = _to_double_ptr(y)
         assert n == yn, f"x and y must have same length ({n} vs {yn})"
         lbl = label.encode("utf-8") if label else None
-        h = self._lib.spectra_axes_scatter(self._handle, xp, yp, n, lbl)
+        h = self._lib.spectra_axes_scatter_f64(self._handle, xp, yp, n, lbl)
         if not h:
             raise RuntimeError("Failed to create scatter series")
         series = EmbedSeries(h, self._surface)
@@ -1316,11 +1319,11 @@ class EmbedAxes:
 
     def set_xlim(self, min_val: float, max_val: float) -> None:
         """Set X-axis limits."""
-        self._lib.spectra_axes_set_xlim(self._handle, min_val, max_val)
+        self._lib.spectra_axes_set_xlim_f64(self._handle, min_val, max_val)
 
     def set_ylim(self, min_val: float, max_val: float) -> None:
         """Set Y-axis limits."""
-        self._lib.spectra_axes_set_ylim(self._handle, min_val, max_val)
+        self._lib.spectra_axes_set_ylim_f64(self._handle, min_val, max_val)
 
     def get_xlim(self) -> tuple[float, float]:
         """Get current X-axis limits (xmin, xmax)."""
@@ -1419,24 +1422,24 @@ class EmbedAxes:
 
     def line3d(self, x, y, z, label: Optional[str] = None) -> EmbedSeries:
         """Add a 3D line series (requires a 3D subplot)."""
-        xp, n = _to_float_ptr(x)
-        yp, yn = _to_float_ptr(y)
-        zp, zn = _to_float_ptr(z)
+        xp, n = _to_double_ptr(x)
+        yp, yn = _to_double_ptr(y)
+        zp, zn = _to_double_ptr(z)
         assert n == yn == zn, f"x, y, z must have same length ({n}, {yn}, {zn})"
         lbl = label.encode("utf-8") if label else None
-        h = self._lib.spectra_axes3d_line(self._handle, xp, yp, zp, n, lbl)
+        h = self._lib.spectra_axes3d_line_f64(self._handle, xp, yp, zp, n, lbl)
         if not h:
             raise RuntimeError("Failed to create 3D line series")
         return EmbedSeries(h, self._surface)
 
     def scatter3d(self, x, y, z, label: Optional[str] = None) -> EmbedSeries:
         """Add a 3D scatter series (requires a 3D subplot)."""
-        xp, n = _to_float_ptr(x)
-        yp, yn = _to_float_ptr(y)
-        zp, zn = _to_float_ptr(z)
+        xp, n = _to_double_ptr(x)
+        yp, yn = _to_double_ptr(y)
+        zp, zn = _to_double_ptr(z)
         assert n == yn == zn, f"x, y, z must have same length ({n}, {yn}, {zn})"
         lbl = label.encode("utf-8") if label else None
-        h = self._lib.spectra_axes3d_scatter(self._handle, xp, yp, zp, n, lbl)
+        h = self._lib.spectra_axes3d_scatter_f64(self._handle, xp, yp, zp, n, lbl)
         if not h:
             raise RuntimeError("Failed to create 3D scatter series")
         return EmbedSeries(h, self._surface)
@@ -1448,12 +1451,12 @@ class EmbedAxes:
 
         ``z_values`` is row-major with ``len(x_grid) * len(y_grid)`` entries.
         """
-        xp, nx = _to_float_ptr(x_grid)
-        yp, ny = _to_float_ptr(y_grid)
-        zp, nz = _to_float_ptr(z_values)
+        xp, nx = _to_double_ptr(x_grid)
+        yp, ny = _to_double_ptr(y_grid)
+        zp, nz = _to_double_ptr(z_values)
         assert nz == nx * ny, f"z_values must have nx*ny entries ({nz} vs {nx*ny})"
         lbl = label.encode("utf-8") if label else None
-        h = self._lib.spectra_axes3d_surf(self._handle, xp, nx, yp, ny, zp, lbl)
+        h = self._lib.spectra_axes3d_surf_f64(self._handle, xp, nx, yp, ny, zp, lbl)
         if not h:
             raise RuntimeError("Failed to create 3D surface series")
         return EmbedSeries(h, self._surface)

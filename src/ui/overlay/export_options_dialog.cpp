@@ -135,6 +135,7 @@ OffscreenExportJob ExportOptionsDialog::make_job(const Figure&               fig
     job.export_theme = ui::settings::export_theme_name(s);
     job.style        = s.style;
     job.transparent  = s.transparent;
+    job.vectors_only = s.vectors_only;
     return job;
 }
 
@@ -527,6 +528,11 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
     }
 
     ui::widgets::checkbox_field("Transparent background", s.transparent);
+    ImGui::BeginDisabled(raster);
+    ui::widgets::checkbox_field("Large series as shapes", s.vectors_only);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Off: a series with more than 100,000 shapes is embedded as a picture");
+    ImGui::EndDisabled();
 
     s = ui::settings::sanitized(s);
 

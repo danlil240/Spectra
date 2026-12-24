@@ -7,13 +7,16 @@
 #include <spectra/series_shapes3d.hpp>
 
 #include "backend.hpp"
+#include "data/line_decimation.hpp"
 #include "data/line_density.hpp"
 #include "data/sample_view.hpp"
 #include "draw/axes3d_view.hpp"
 #include "draw/series3d_module.hpp"
 #include "draw/series_module.hpp"
 #include "gpu_command_list.hpp"
+#include "line_geometry.hpp"
 #include "series_type_registry.hpp"
+#include "shape3d_sort.hpp"
 #include "text_fit.hpp"
 #include "text_renderer.hpp"
 
@@ -633,6 +636,10 @@ class Renderer
         // Series::change_generation() it was computed from (0: never).
         vec3     centroid{0.0f, 0.0f, 0.0f};
         uint64_t centroid_generation = 0;
+        // ... of each of a ShapeSeries3D's shape_ranges().
+        std::vector<vec3> shape_centroids;
+        // Positions of a 3D series were uploaded relative to this.
+        vec3 origin3d;
         // ImageSeries: value (or RGBA) texture and colormap lookup table.
         // Replaced via destroy_texture (deferred by the backend) and freed by
         // destroy_series_buffers on the render thread.
@@ -660,8 +667,12 @@ class Renderer
         // prepare_mesh_sorted_indices).  Uploaded per frame slot so the
         // in-flight frame's copy is never overwritten.
         uint64_t              geometry_serial = 0;
+        TriangleSorter        sorter;
+        uint64_t              sorter_geometry = 0;   // geometry_serial it was given
         std::vector<uint32_t> sorted_indices;
         std::vector<double>   sort_key;
+        std::vector<double>   sort_view;      // key of the last frame, sorted or not
+        vec3                  sort_forward;   // where the camera looked for sort_key
         uint64_t              sorted_version = 0;
         BufferHandle          sorted_index_buffer[FRAME_BUFFER_SLOTS];
         size_t                sorted_index_capacity[FRAME_BUFFER_SLOTS] = {};
@@ -674,8 +685,10 @@ class Renderer
         // Line2D drawn from derived geometry (step corners and/or M4
         // decimation): the ssbo holds line_vertex_count line vertices, then
         // (steps with markers) the data points for the markers at marker_base.
-        bool      line_transformed  = false;
-        bool      line_decimated    = false;
+        bool line_transformed = false;
+        bool line_decimated   = false;
+        // Lowest and highest values, for decimating again when the view moves.
+        data::M4Blocks line_blocks;
         // The line vertices are the data points from line_window_first on.
         bool      line_window       = false;
         uint32_t  line_window_first = 0;
@@ -703,8 +716,12 @@ class Renderer
             double   px_x                                  = 0.0;
             double   px_y                                  = 0.0;
             double   period                                = 0.0;
+            double   start                                 = 0.0;
             bool     operator==(const DashPhaseKey&) const = default;
         };
+        // Dash phase at the first point, for the scale it was last drawn with.
+        double       dash_start = 0.0;
+        LineScale    dash_scale;
         BufferHandle dash_phase_buffer[FRAME_BUFFER_SLOTS];
         size_t       dash_phase_capacity[FRAME_BUFFER_SLOTS] = {};
         DashPhaseKey dash_phase_key[FRAME_BUFFER_SLOTS];
@@ -800,8 +817,10 @@ class Renderer
     // Incremented by begin_render_pass(); tags per-pass state such as
     // SeriesGpuData::sorted_ready_serial.
     uint64_t render_pass_serial_ = 0;
-    // Data z of the 3D box floor (back z pane) the current axes' surface
-    // contour projections are drawn on; set per 3D axes before its series.
+    // Axes3DView::origin of the 3D axes being drawn.
+    vec3 origin3d_;
+    // Data z (from that origin) of the 3D box floor (back z pane) the current axes'
+    // surface contour projections are drawn on; set per 3D axes before its series.
     float contour_floor_z_ = 0.0f;
 
     // Sorts the triangles of @p series' translucent ranges back to front for
@@ -809,19 +828,24 @@ class Renderer
     // transparency changed) and uploads them into this frame slot's sorted
     // index buffer; sets gpu.sorted_ready_slot.  Render thread only.
     // Same for a translucent solid SurfaceSeries / MeshSeries: all of its
-    // triangles (6-float position+normal vertices) as one sorted block.
-    // Skipped above kMaxSortedMeshTriangles (drawn in generation order).
-    static constexpr size_t kMaxSortedMeshTriangles = 262144;
-    void                    prepare_mesh_sorted_indices(SeriesGpuData&            gpu,
-                                                        std::span<const uint32_t> indices,
-                                                        std::span<const float>    vertices,
-                                                        const mat4&               model,
-                                                        const Camera&             cam);
+    // triangles (6-float position+normal vertices) as one sorted block.  With
+    // more triangles than this a sort takes a good part of a frame: while the
+    // camera moves in a window, it is then only done again after a turn.
+    static constexpr size_t kMeshTrianglesSortedEveryFrame = 262144;
+    void                    prepare_mesh_sorted_indices(SeriesGpuData& gpu,
+                                                        const Series&  series,
+                                                        const mat4&    model,
+                                                        const Camera&  cam);
     // Cache key of a camera/geometry-dependent triangle sort.
     static std::vector<double> triangle_sort_key(const SeriesGpuData& gpu,
                                                  const mat4&          model,
                                                  const Camera&        cam,
                                                  size_t               index_count);
+    static TriangleSortView    triangle_sort_view(const mat4& model, const Camera& cam);
+    // Gives gpu.sorter the geometry that was uploaded, unless it has it.
+    static void set_sorter_geometry(SeriesGpuData&            gpu,
+                                    std::span<const uint32_t> indices,
+                                    std::span<const float>    vertices);
     // This pass's back-to-front sorted index buffer when @p transparent and one
     // was prepared, otherwise the series' generation-order index buffer.
     BufferHandle sorted_index_buffer_or(const SeriesGpuData& gpu, bool transparent) const
@@ -837,7 +861,7 @@ class Renderer
     void upload_sorted_indices(SeriesGpuData& gpu);
     // (x, y, dash phase) buffer for a dashed 2D line drawn this frame, or a
     // null handle when the series has no CPU point copy (see line_points).
-    BufferHandle prepare_dash_phase_buffer(SeriesGpuData& gpu, float dash_total);
+    BufferHandle prepare_dash_phase_buffer(SeriesGpuData& gpu, const SeriesPushConstants& pc);
     // Draw segments [first_seg, first_seg + seg_count) of the series' point
     // buffer with the line pipeline as one joined polyline (a dashed one with
     // a continuous dash phase).

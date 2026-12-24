@@ -428,7 +428,12 @@ set(SPECTRA_UNIT_TESTS
     test_redraw_shown
     test_tab_drag_start
     test_qt_resize_throttle
+    test_line3d_joints_gpu
+    test_image_minify_gpu
+    test_msaa_gpu
     test_popup_keys
+    test_raster_sink
+    test_exact_samples_3d
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms
@@ -664,6 +669,9 @@ set(SPECTRA_GPU_TESTS
     test_offscreen_export_gpu
     test_window_png_export_gpu
     test_3d_overlap_gpu
+    test_line3d_joints_gpu
+    test_image_minify_gpu
+    test_msaa_gpu
 )
 
 foreach(_test ${SPECTRA_UNIT_TESTS})

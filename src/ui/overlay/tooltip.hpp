@@ -47,7 +47,7 @@ struct NearestPointResult
     // epoch-scale timestamps and large offsets keep their precision.
     double                data_x      = 0.0;
     double                data_y      = 0.0;
-    float                 data_z      = 0.0f;
+    double                data_z      = 0.0;
     float                 screen_x    = 0.0f;
     float                 screen_y    = 0.0f;
     float                 distance_px = 0.0f;

@@ -229,6 +229,21 @@ TEST(SceneRenderer, ReleaseDestroysEveryBufferAndPipeline)
     EXPECT_FALSE(f.backend.draws_of(spectra::PipelineType::PointCloud).empty());
 }
 
+TEST(SceneRenderer, ASceneWithoutGpuMemoryIsDrawnOnceThereIsSome)
+{
+    SceneFixture f;
+    f.scene.add_entity(cube_entity({}));
+    f.backend.out_of_memory = true;
+    f.render();
+    EXPECT_TRUE(f.backend.draws.empty()) << "nothing to draw from";
+
+    f.backend.out_of_memory = false;
+    f.backend.next_frame();
+    f.render();
+    EXPECT_EQ(f.backend.draws_of(spectra::PipelineType::Overlay).size(), 1u);
+    EXPECT_EQ(f.backend.draws_of(spectra::PipelineType::Marker3D).size(), 1u);
+}
+
 TEST(SceneRenderer, DrawsAnIndexedMeshByKey)
 {
     SceneFixture                          f;

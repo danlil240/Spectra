@@ -379,6 +379,41 @@ TEST(BugfixCoreAxes, LimitsThatAreNotNumbersAreIgnored)
     EXPECT_DOUBLE_EQ(ax3.z_limits().min, 2.0);
 }
 
+// ─── Data that is all one value ──────────────────────────────────────────────
+
+TEST(BugfixCoreAxes, OneValueGetsRoomOfItsOwnSize)
+{
+    const auto limits = [](double v, AutoscaleMode mode)
+    {
+        const std::vector<double> x = {0.0, 1.0, 2.0};
+        const std::vector<double> y = {v, v, v};
+        Axes                      ax;
+        ax.line(x, y);
+        ax.autoscale_mode(mode);
+        return ax.y_limits();
+    };
+    for (const auto mode : {AutoscaleMode::Padded, AutoscaleMode::Tight})
+    {
+        // Ordinary values: half a unit on each side, as before.
+        EXPECT_DOUBLE_EQ(limits(0.0, mode).min, -0.5);
+        EXPECT_DOUBLE_EQ(limits(20.0, mode).max, 20.5);
+
+        // A tiny value is told apart from 0.
+        const AxisLimits tiny = limits(1e-6, mode);
+        EXPECT_GT(tiny.min, 0.0);
+        EXPECT_LT(tiny.max, 1e-5);
+        const AxisLimits below = limits(-1e-6, mode);
+        EXPECT_LT(below.max, 0.0);
+        EXPECT_GT(below.min, -1e-5);
+
+        // Epoch nanoseconds are 256 apart in a double.
+        const double     ns   = 1766480523123456789.0;
+        const AxisLimits huge = limits(ns, mode);
+        EXPECT_LT(huge.min, ns);
+        EXPECT_GT(huge.max, ns);
+    }
+}
+
 // xlim(3, 3), as from constant data: the picture showed 2.5 to 3.5, and the
 // ticks were those of 2.7 to 3.3.
 TEST(BugfixCoreAxes, EqualLimitsShowTheRangeTheTicksAreFor)

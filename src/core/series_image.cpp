@@ -436,6 +436,7 @@ ContourSeries& ContourSeries::clear_extent()
     if (!explicit_coords_)
         reset_coordinates();
     rebuild_geometry();
+    dirty_ = true;
     return *this;
 }
 

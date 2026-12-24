@@ -37,10 +37,42 @@ S& with_samples(S& s, const SeriesSnapshot& snap)
     return s;
 }
 
-// For a 3D series, whose samples are floats.
-std::vector<float> as_floats(const std::vector<float>& floats, const std::vector<double>& doubles)
+// The samples of a 3D series, which are absolute.
+template <class S>
+void take_samples_3d(SeriesSnapshot& snap, const S& series)
 {
-    return doubles.empty() ? floats : std::vector<float>(doubles.begin(), doubles.end());
+    SampleCopy x(series.x_samples());
+    SampleCopy y(series.y_samples());
+    SampleCopy z(series.z_samples());
+    snap.x_data    = std::move(x.floats);
+    snap.x_doubles = std::move(x.doubles);
+    snap.y_data    = std::move(y.floats);
+    snap.y_doubles = std::move(y.doubles);
+    snap.z_data    = std::move(z.floats);
+    snap.z_doubles = std::move(z.doubles);
+}
+
+// Gives a 3D series the samples; those of a 2D one are on the plane z = 0.
+template <class S>
+S& with_samples_3d(S& s, const SeriesSnapshot& snap)
+{
+    const auto absolute =
+        [](const std::vector<float>& floats, const std::vector<double>& doubles, double offset)
+    {
+        std::vector<double> out = doubles;
+        if (doubles.empty())
+            out.assign(floats.begin(), floats.end());
+        for (double& v : out)
+            v += offset;
+        return out;
+    };
+    const auto x = absolute(snap.x_data, snap.x_doubles, snap.x_offset);
+    const auto y = absolute(snap.y_data, snap.y_doubles, snap.y_offset);
+    auto       z = absolute(snap.z_data, snap.z_doubles, 0.0);
+    if (snap.is_2d())
+        z.assign(x.size(), 0.0);
+    s.set_x(x).set_y(y).set_z(z);
+    return s;
 }
 
 }   // namespace
@@ -77,23 +109,13 @@ SeriesSnapshot SeriesClipboard::snapshot(const Series& series)
     {
         snap.type       = SeriesSnapshot::Type::Line3D;
         snap.line_width = line3d->width();
-        auto xd         = line3d->x_data();
-        auto yd         = line3d->y_data();
-        auto zd         = line3d->z_data();
-        snap.x_data.assign(xd.begin(), xd.end());
-        snap.y_data.assign(yd.begin(), yd.end());
-        snap.z_data.assign(zd.begin(), zd.end());
+        take_samples_3d(snap, *line3d);
     }
     else if (const auto* scatter3d = dynamic_cast<const ScatterSeries3D*>(&series))
     {
         snap.type       = SeriesSnapshot::Type::Scatter3D;
         snap.point_size = scatter3d->size();
-        auto xd         = scatter3d->x_data();
-        auto yd         = scatter3d->y_data();
-        auto zd         = scatter3d->z_data();
-        snap.x_data.assign(xd.begin(), xd.end());
-        snap.y_data.assign(yd.begin(), yd.end());
-        snap.z_data.assign(zd.begin(), zd.end());
+        take_samples_3d(snap, *scatter3d);
     }
     // Bars and histograms (S2-38: Plot as Bar / Histogram is undoable)
     else if (const auto* bars = dynamic_cast<const BarSeries*>(&series))
@@ -166,14 +188,14 @@ Series* SeriesClipboard::paste_to(AxesBase& axes_base, const SeriesSnapshot& sna
         // 3D → 2D: project by dropping z
         if (snap.type == SeriesSnapshot::Type::Line3D)
         {
-            auto& s = axes_2d->line(snap.x_data, snap.y_data);
+            auto& s = with_samples(axes_2d->line(), snap);
             apply_style(s, snap);
             s.width(snap.line_width);
             return &s;
         }
         if (snap.type == SeriesSnapshot::Type::Scatter3D)
         {
-            auto& s = axes_2d->scatter(snap.x_data, snap.y_data);
+            auto& s = with_samples(axes_2d->scatter(), snap);
             apply_style(s, snap);
             s.size(snap.point_size);
             return &s;
@@ -204,39 +226,21 @@ Series* SeriesClipboard::paste_to(AxesBase& axes_base, const SeriesSnapshot& sna
     // ── Paste into 3D axes ──────────────────────────────────────────────
     if (axes_3d)
     {
-        if (snap.type == SeriesSnapshot::Type::Line3D)
+        const auto finish = [&snap](Series& s)
         {
-            auto& s = axes_3d->line3d(snap.x_data, snap.y_data, snap.z_data);
             apply_style(s, snap);
-            s.width(snap.line_width);
+            s.x_offset(0.0);   // the samples have it
+            s.y_offset(0.0);
             return &s;
-        }
-        if (snap.type == SeriesSnapshot::Type::Scatter3D)
-        {
-            auto& s = axes_3d->scatter3d(snap.x_data, snap.y_data, snap.z_data);
-            apply_style(s, snap);
-            s.size(snap.point_size);
-            return &s;
-        }
-        // 2D → 3D: add z=0
-        if (snap.type == SeriesSnapshot::Type::Line)
-        {
-            const auto x = as_floats(snap.x_data, snap.x_doubles);
-            const auto y = as_floats(snap.y_data, snap.y_doubles);
-            auto&      s = axes_3d->line3d(x, y, std::vector<float>(x.size(), 0.0f));
-            apply_style(s, snap);
-            s.width(snap.line_width);
-            return &s;
-        }
-        if (snap.type == SeriesSnapshot::Type::Scatter)
-        {
-            const auto x = as_floats(snap.x_data, snap.x_doubles);
-            const auto y = as_floats(snap.y_data, snap.y_doubles);
-            auto&      s = axes_3d->scatter3d(x, y, std::vector<float>(x.size(), 0.0f));
-            apply_style(s, snap);
-            s.size(snap.point_size);
-            return &s;
-        }
+        };
+        constexpr std::span<const float> none;
+        if (snap.type == SeriesSnapshot::Type::Line3D || snap.type == SeriesSnapshot::Type::Line)
+            return finish(
+                with_samples_3d(axes_3d->line3d(none, none, none), snap).width(snap.line_width));
+        if (snap.type == SeriesSnapshot::Type::Scatter3D
+            || snap.type == SeriesSnapshot::Type::Scatter)
+            return finish(
+                with_samples_3d(axes_3d->scatter3d(none, none, none), snap).size(snap.point_size));
     }
 
     return nullptr;

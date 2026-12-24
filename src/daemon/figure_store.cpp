@@ -669,8 +669,7 @@ std::vector<ipc::DiffOp> FigureStore::fit_followed_axes(uint64_t figure_id, uint
                 ry.add(s.y_offset() + b.max);
             }
         };
-        auto add3 =
-            [&](std::span<const float> xs, std::span<const float> ys, std::span<const float> zs)
+        auto add3 = [&](const SampleChunk& xs, const SampleChunk& ys, const SampleChunk& zs)
         {
             const size_t n = std::min({xs.size(), ys.size(), zs.size()});
             for (size_t i = 0; i < n; ++i)
@@ -687,9 +686,9 @@ std::vector<ipc::DiffOp> FigureStore::fit_followed_axes(uint64_t figure_id, uint
             else if (auto* sc = dynamic_cast<const ScatterSeries*>(p.get()))
                 add2(*sc, sc->columns());
             else if (auto* l3 = dynamic_cast<const LineSeries3D*>(p.get()))
-                add3(l3->x_data(), l3->y_data(), l3->z_data());
+                add3(l3->x_samples(), l3->y_samples(), l3->z_samples());
             else if (auto* s3 = dynamic_cast<const ScatterSeries3D*>(p.get()))
-                add3(s3->x_data(), s3->y_data(), s3->z_data());
+                add3(s3->x_samples(), s3->y_samples(), s3->z_samples());
         }
     }
     if (!rx.any || !ry.any)
@@ -1134,12 +1133,12 @@ ipc::DiffOp FigureStore::set_series_points(uint64_t                   figure_id,
     }
     else if (auto* l3 = dynamic_cast<LineSeries3D*>(s))
     {
-        auto [xs, ys, zs] = deinterleave<3, float>(data);
+        auto [xs, ys, zs] = deinterleave<3, double>(data);
         l3->set_x(xs).set_y(ys).set_z(zs);
     }
     else if (auto* s3 = dynamic_cast<ScatterSeries3D*>(s))
     {
-        auto [xs, ys, zs] = deinterleave<3, float>(data);
+        auto [xs, ys, zs] = deinterleave<3, double>(data);
         s3->set_x(xs).set_y(ys).set_z(zs);
     }
     else

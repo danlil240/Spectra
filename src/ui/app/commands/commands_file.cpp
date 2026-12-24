@@ -952,7 +952,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         }
 
         SPECTRA_LOG_INFO("layout",
-                         "Opened layout {}: {} bound, {} waiting for topics, {} unresolved",
+                         "Opened layout {}: {} bound, {} waiting, {} unresolved",
                          path,
                          result.count(BindingStatus::Bound),
                          result.count(BindingStatus::Waiting),

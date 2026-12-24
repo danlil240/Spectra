@@ -32,8 +32,9 @@ size_t next_power_of_two(size_t n)
     return p;
 }
 
-// In-place iterative Cooley-Tukey radix-2 DIT FFT
-void fft_radix2(std::vector<std::complex<float>>& buf)
+// In-place iterative Cooley-Tukey radix-2 DIT FFT.  Double precision: float
+// rounding would limit the dynamic range of a spectrum in dB.
+void fft_radix2(std::vector<std::complex<double>>& buf)
 {
     const size_t N = buf.size();
     if (N <= 1)
@@ -53,33 +54,68 @@ void fft_radix2(std::vector<std::complex<float>>& buf)
             std::swap(buf[i], buf[j]);
     }
 
+    // Rotation factors, each computed directly so that no error accumulates.
+    std::vector<std::complex<double>> rotation(N / 2);
+    for (size_t j = 0; j < N / 2; ++j)
+    {
+        const double angle = -2.0 * M_PI * static_cast<double>(j) / static_cast<double>(N);
+        rotation[j]        = {std::cos(angle), std::sin(angle)};
+    }
+
     // Butterfly stages
     for (size_t len = 2; len <= N; len <<= 1)
     {
-        const float angle = -2.0f * static_cast<float>(M_PI) / static_cast<float>(len);
-        const std::complex<float> wn(std::cos(angle), std::sin(angle));
-
+        const size_t stride = N / len;
         for (size_t i = 0; i < N; i += len)
         {
-            std::complex<float> w(1.0f, 0.0f);
             for (size_t j = 0; j < len / 2; ++j)
             {
-                std::complex<float> u = buf[i + j];
-                std::complex<float> v = buf[i + j + len / 2] * w;
-                buf[i + j]            = u + v;
-                buf[i + j + len / 2]  = u - v;
-                w *= wn;
+                const std::complex<double> u = buf[i + j];
+                const std::complex<double> v = buf[i + j + len / 2] * rotation[j * stride];
+                buf[i + j]                   = u + v;
+                buf[i + j + len / 2]         = u - v;
             }
         }
     }
 }
 
+// The usual step of increasing times, or 0 when there is none.  Pauses do not
+// count, and the mean of the steps near the median evens out times that were
+// rounded to float.
+double typical_step(std::span<const double> x)
+{
+    std::vector<double> steps;
+    steps.reserve(x.size());
+    for (size_t i = 1; i < x.size(); ++i)
+    {
+        const double d = x[i] - x[i - 1];
+        if (std::isfinite(d) && d > 0.0)
+            steps.push_back(d);
+    }
+    if (steps.empty())
+        return 0.0;
+    const auto mid = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
+    std::nth_element(steps.begin(), mid, steps.end());
+    const double median = *mid;
+    double       sum    = 0.0;
+    size_t       count  = 0;
+    for (double d : steps)
+    {
+        if (d >= 0.5 * median && d <= 1.5 * median)
+        {
+            sum += d;
+            ++count;
+        }
+    }
+    return sum / static_cast<double>(count);
+}
+
 template <class LogFn>
-void apply_positive_log(std::span<const float> x_in,
-                        std::span<const float> y_in,
-                        std::vector<float>&    x_out,
-                        std::vector<float>&    y_out,
-                        LogFn                  log_fn)
+void apply_positive_log(std::span<const double> x_in,
+                        std::span<const double> y_in,
+                        std::vector<double>&    x_out,
+                        std::vector<double>&    y_out,
+                        LogFn                   log_fn)
 {
     // Every sample stays; a value <= 0 has no logarithm and becomes NaN, a
     // gap in the line.  Dropping it let the line join its neighbours across
@@ -88,15 +124,15 @@ void apply_positive_log(std::span<const float> x_in,
     x_out.assign(x_in.begin(), x_in.begin() + static_cast<std::ptrdiff_t>(n));
     y_out.resize(n);
     for (size_t i = 0; i < n; ++i)
-        y_out[i] = y_in[i] > 0.0f ? log_fn(y_in[i]) : std::numeric_limits<float>::quiet_NaN();
+        y_out[i] = y_in[i] > 0.0 ? log_fn(y_in[i]) : std::numeric_limits<double>::quiet_NaN();
 }
 
 template <class Fn>
-void apply_elementwise_y(std::span<const float> x_in,
-                         std::span<const float> y_in,
-                         std::vector<float>&    x_out,
-                         std::vector<float>&    y_out,
-                         Fn                     fn)
+void apply_elementwise_y(std::span<const double> x_in,
+                         std::span<const double> y_in,
+                         std::vector<double>&    x_out,
+                         std::vector<double>&    y_out,
+                         Fn                      fn)
 {
     const size_t n = std::min(x_in.size(), y_in.size());
     x_out.assign(x_in.begin(), x_in.begin() + static_cast<std::ptrdiff_t>(n));
@@ -183,6 +219,28 @@ void DataTransform::apply_y(std::span<const float> x_in,
                             std::vector<float>&    x_out,
                             std::vector<float>&    y_out) const
 {
+    const std::vector<double> x(x_in.begin(), x_in.end());
+    const std::vector<double> y(y_in.begin(), y_in.end());
+    std::vector<double>       rx;
+    std::vector<double>       ry;
+    apply_y(x, y, rx, ry);
+    const auto narrow = [](const std::vector<double>& from, std::vector<float>& to)
+    {
+        to.resize(from.size());
+        std::transform(from.begin(),
+                       from.end(),
+                       to.begin(),
+                       [](double v) { return static_cast<float>(v); });
+    };
+    narrow(rx, x_out);
+    narrow(ry, y_out);
+}
+
+void DataTransform::apply_y(std::span<const double> x_in,
+                            std::span<const double> y_in,
+                            std::vector<double>&    x_out,
+                            std::vector<double>&    y_out) const
+{
     switch (type_)
     {
         case TransformType::Identity:
@@ -240,7 +298,26 @@ void DataTransform::apply_y(std::span<const float> x_in,
             }
             else if (custom_ && custom_->xy_func)
             {
-                custom_->xy_func(x_in, y_in, x_out, y_out);
+                // Its interface has floats.
+                const std::vector<float> x(x_in.begin(), x_in.end());
+                const std::vector<float> y(y_in.begin(), y_in.end());
+                std::vector<float>       rx;
+                std::vector<float>       ry;
+                custom_->xy_func(x, y, rx, ry);
+                // x left as it was: not rounded either.
+                const bool same_x =
+                    rx.size() <= x.size()
+                    && std::equal(rx.begin(),
+                                  rx.end(),
+                                  x.begin(),
+                                  [](float l, float r)
+                                  { return l == r || (std::isnan(l) && std::isnan(r)); });
+                if (same_x)
+                    x_out.assign(x_in.begin(),
+                                 x_in.begin() + static_cast<std::ptrdiff_t>(rx.size()));
+                else
+                    x_out.assign(rx.begin(), rx.end());
+                y_out.assign(ry.begin(), ry.end());
             }
             else if (custom_ && custom_->func)
             {
@@ -249,7 +326,7 @@ void DataTransform::apply_y(std::span<const float> x_in,
                 y_out.resize(n);
                 for (size_t i = 0; i < n; ++i)
                 {
-                    y_out[i] = custom_->func(y_in[i]);
+                    y_out[i] = custom_->func(static_cast<float>(y_in[i]));
                 }
             }
             else
@@ -259,32 +336,6 @@ void DataTransform::apply_y(std::span<const float> x_in,
             break;
         }
     }
-}
-
-std::optional<double> DataTransform::result_origin(double y_origin) const
-{
-    switch (type_)
-    {
-        case TransformType::Derivative:
-        case TransformType::Diff:
-        case TransformType::Normalize:
-        case TransformType::Standardize:
-            return 0.0;   // only differences count
-        case TransformType::Identity:
-        case TransformType::Offset:
-            return y_origin;
-        case TransformType::Negate:
-            return -y_origin;
-        case TransformType::Scale:
-            return y_origin * static_cast<double>(params_.scale_factor);
-        case TransformType::FFT:
-            if (params_.fft_remove_dc)
-                return 0.0;
-            break;
-        default:
-            break;
-    }
-    return std::nullopt;
 }
 
 float DataTransform::apply_scalar(float value) const
@@ -417,52 +468,52 @@ std::string DataTransform::description() const
 
 // ─── Built-in transform implementations ─────────────────────────────────────
 
-void DataTransform::apply_identity(std::span<const float> x_in,
-                                   std::span<const float> y_in,
-                                   std::vector<float>&    x_out,
-                                   std::vector<float>&    y_out) const
+void DataTransform::apply_identity(std::span<const double> x_in,
+                                   std::span<const double> y_in,
+                                   std::vector<double>&    x_out,
+                                   std::vector<double>&    y_out) const
 {
     const size_t n = std::min(x_in.size(), y_in.size());
     x_out.assign(x_in.begin(), x_in.begin() + static_cast<std::ptrdiff_t>(n));
     y_out.assign(y_in.begin(), y_in.begin() + static_cast<std::ptrdiff_t>(n));
 }
 
-void DataTransform::apply_log10(std::span<const float> x_in,
-                                std::span<const float> y_in,
-                                std::vector<float>&    x_out,
-                                std::vector<float>&    y_out) const
+void DataTransform::apply_log10(std::span<const double> x_in,
+                                std::span<const double> y_in,
+                                std::vector<double>&    x_out,
+                                std::vector<double>&    y_out) const
 {
-    apply_positive_log(x_in, y_in, x_out, y_out, [](float v) { return std::log10(v); });
+    apply_positive_log(x_in, y_in, x_out, y_out, [](double v) { return std::log10(v); });
 }
 
-void DataTransform::apply_ln(std::span<const float> x_in,
-                             std::span<const float> y_in,
-                             std::vector<float>&    x_out,
-                             std::vector<float>&    y_out) const
+void DataTransform::apply_ln(std::span<const double> x_in,
+                             std::span<const double> y_in,
+                             std::vector<double>&    x_out,
+                             std::vector<double>&    y_out) const
 {
-    apply_positive_log(x_in, y_in, x_out, y_out, [](float v) { return std::log(v); });
+    apply_positive_log(x_in, y_in, x_out, y_out, [](double v) { return std::log(v); });
 }
 
-void DataTransform::apply_abs(std::span<const float> x_in,
-                              std::span<const float> y_in,
-                              std::vector<float>&    x_out,
-                              std::vector<float>&    y_out) const
+void DataTransform::apply_abs(std::span<const double> x_in,
+                              std::span<const double> y_in,
+                              std::vector<double>&    x_out,
+                              std::vector<double>&    y_out) const
 {
-    apply_elementwise_y(x_in, y_in, x_out, y_out, [](float v) { return std::abs(v); });
+    apply_elementwise_y(x_in, y_in, x_out, y_out, [](double v) { return std::abs(v); });
 }
 
-void DataTransform::apply_negate(std::span<const float> x_in,
-                                 std::span<const float> y_in,
-                                 std::vector<float>&    x_out,
-                                 std::vector<float>&    y_out) const
+void DataTransform::apply_negate(std::span<const double> x_in,
+                                 std::span<const double> y_in,
+                                 std::vector<double>&    x_out,
+                                 std::vector<double>&    y_out) const
 {
-    apply_elementwise_y(x_in, y_in, x_out, y_out, [](float v) { return -v; });
+    apply_elementwise_y(x_in, y_in, x_out, y_out, [](double v) { return -v; });
 }
 
-void DataTransform::apply_normalize(std::span<const float> x_in,
-                                    std::span<const float> y_in,
-                                    std::vector<float>&    x_out,
-                                    std::vector<float>&    y_out) const
+void DataTransform::apply_normalize(std::span<const double> x_in,
+                                    std::span<const double> y_in,
+                                    std::vector<double>&    x_out,
+                                    std::vector<double>&    y_out) const
 {
     const size_t n = std::min(x_in.size(), y_in.size());
     x_out.assign(x_in.begin(), x_in.begin() + static_cast<std::ptrdiff_t>(n));
@@ -477,12 +528,12 @@ void DataTransform::apply_normalize(std::span<const float> x_in,
     bool   any_finite = false;
     for (size_t i = 0; i < n; ++i)
     {
-        const float v = y_in[i];
+        const double v = y_in[i];
         if (!std::isfinite(v))
             continue;
         any_finite = true;
-        ymin       = std::min(ymin, static_cast<double>(v));
-        ymax       = std::max(ymax, static_cast<double>(v));
+        ymin       = std::min(ymin, v);
+        ymax       = std::max(ymax, v);
     }
 
     if (!any_finite)
@@ -495,7 +546,7 @@ void DataTransform::apply_normalize(std::span<const float> x_in,
     const double range = ymax - ymin;
     for (size_t i = 0; i < n; ++i)
     {
-        const float v = y_in[i];
+        const double v = y_in[i];
         if (!std::isfinite(v))
         {
             // Pass non-finite samples through (NaN stays a gap, +/-Inf keeps its sign).
@@ -504,19 +555,19 @@ void DataTransform::apply_normalize(std::span<const float> x_in,
         else if (range == 0.0)
         {
             // All finite values are the same — map to 0.5
-            y_out[i] = 0.5f;
+            y_out[i] = 0.5;
         }
         else
         {
-            y_out[i] = static_cast<float>((static_cast<double>(v) - ymin) / range);
+            y_out[i] = (v - ymin) / range;
         }
     }
 }
 
-void DataTransform::apply_standardize(std::span<const float> x_in,
-                                      std::span<const float> y_in,
-                                      std::vector<float>&    x_out,
-                                      std::vector<float>&    y_out) const
+void DataTransform::apply_standardize(std::span<const double> x_in,
+                                      std::span<const double> y_in,
+                                      std::vector<double>&    x_out,
+                                      std::vector<double>&    y_out) const
 {
     const size_t n = std::min(x_in.size(), y_in.size());
     x_out.assign(x_in.begin(), x_in.begin() + static_cast<std::ptrdiff_t>(n));
@@ -532,7 +583,7 @@ void DataTransform::apply_standardize(std::span<const float> x_in,
     {
         if (!std::isfinite(y_in[i]))
             continue;
-        sum += static_cast<double>(y_in[i]);
+        sum += y_in[i];
         ++count;
     }
 
@@ -549,27 +600,27 @@ void DataTransform::apply_standardize(std::span<const float> x_in,
     {
         if (!std::isfinite(y_in[i]))
             continue;
-        double d = static_cast<double>(y_in[i]) - mean;
+        double d = y_in[i] - mean;
         var_sum += d * d;
     }
     const double stddev = std::sqrt(var_sum / static_cast<double>(count));
 
     for (size_t i = 0; i < n; ++i)
     {
-        const float v = y_in[i];
+        const double v = y_in[i];
         if (!std::isfinite(v))
             y_out[i] = v;
         else if (stddev == 0.0 || !std::isfinite(stddev))
-            y_out[i] = 0.0f;
+            y_out[i] = 0.0;
         else
-            y_out[i] = static_cast<float>((static_cast<double>(v) - mean) / stddev);
+            y_out[i] = (v - mean) / stddev;
     }
 }
 
-void DataTransform::apply_derivative(std::span<const float> x_in,
-                                     std::span<const float> y_in,
-                                     std::vector<float>&    x_out,
-                                     std::vector<float>&    y_out) const
+void DataTransform::apply_derivative(std::span<const double> x_in,
+                                     std::span<const double> y_in,
+                                     std::vector<double>&    x_out,
+                                     std::vector<double>&    y_out) const
 {
     const size_t n = std::min(x_in.size(), y_in.size());
     if (n < 2)
@@ -589,17 +640,17 @@ void DataTransform::apply_derivative(std::span<const float> x_in,
 
     for (size_t i = 0; i < out_n; ++i)
     {
-        float dx = x_in[i + 1] - x_in[i];
-        float dy = y_in[i + 1] - y_in[i];
-        x_out[i] = (x_in[i] + x_in[i + 1]) * 0.5f;
-        y_out[i] = (dx != 0.0f) ? (dy / dx) : 0.0f;
+        double dx = x_in[i + 1] - x_in[i];
+        double dy = y_in[i + 1] - y_in[i];
+        x_out[i]  = (x_in[i] + x_in[i + 1]) * 0.5;
+        y_out[i]  = (dx != 0.0) ? (dy / dx) : 0.0;
     }
 }
 
-void DataTransform::apply_cumulative_sum(std::span<const float> x_in,
-                                         std::span<const float> y_in,
-                                         std::vector<float>&    x_out,
-                                         std::vector<float>&    y_out) const
+void DataTransform::apply_cumulative_sum(std::span<const double> x_in,
+                                         std::span<const double> y_in,
+                                         std::vector<double>&    x_out,
+                                         std::vector<double>&    y_out) const
 {
     const size_t n = std::min(x_in.size(), y_in.size());
     x_out.assign(x_in.begin(), x_in.begin() + static_cast<std::ptrdiff_t>(n));
@@ -613,18 +664,18 @@ void DataTransform::apply_cumulative_sum(std::span<const float> x_in,
     {
         if (!std::isfinite(y_in[i]))
         {
-            y_out[i] = std::numeric_limits<float>::quiet_NaN();
+            y_out[i] = std::numeric_limits<double>::quiet_NaN();
             continue;
         }
-        running += static_cast<double>(y_in[i]);
-        y_out[i] = static_cast<float>(running);
+        running += y_in[i];
+        y_out[i] = running;
     }
 }
 
-void DataTransform::apply_diff(std::span<const float> x_in,
-                               std::span<const float> y_in,
-                               std::vector<float>&    x_out,
-                               std::vector<float>&    y_out) const
+void DataTransform::apply_diff(std::span<const double> x_in,
+                               std::span<const double> y_in,
+                               std::vector<double>&    x_out,
+                               std::vector<double>&    y_out) const
 {
     const size_t n = std::min(x_in.size(), y_in.size());
     if (n < 2)
@@ -645,36 +696,36 @@ void DataTransform::apply_diff(std::span<const float> x_in,
     }
 }
 
-void DataTransform::apply_scale(std::span<const float> x_in,
-                                std::span<const float> y_in,
-                                std::vector<float>&    x_out,
-                                std::vector<float>&    y_out) const
+void DataTransform::apply_scale(std::span<const double> x_in,
+                                std::span<const double> y_in,
+                                std::vector<double>&    x_out,
+                                std::vector<double>&    y_out) const
 {
-    const float s = params_.scale_factor;
-    apply_elementwise_y(x_in, y_in, x_out, y_out, [s](float v) { return v * s; });
+    const double s = params_.scale_factor;
+    apply_elementwise_y(x_in, y_in, x_out, y_out, [s](double v) { return v * s; });
 }
 
-void DataTransform::apply_offset(std::span<const float> x_in,
-                                 std::span<const float> y_in,
-                                 std::vector<float>&    x_out,
-                                 std::vector<float>&    y_out) const
+void DataTransform::apply_offset(std::span<const double> x_in,
+                                 std::span<const double> y_in,
+                                 std::vector<double>&    x_out,
+                                 std::vector<double>&    y_out) const
 {
-    const float o = params_.offset_value;
-    apply_elementwise_y(x_in, y_in, x_out, y_out, [o](float v) { return v + o; });
+    const double o = params_.offset_value;
+    apply_elementwise_y(x_in, y_in, x_out, y_out, [o](double v) { return v + o; });
 }
 
-void DataTransform::apply_clamp(std::span<const float> x_in,
-                                std::span<const float> y_in,
-                                std::vector<float>&    x_out,
-                                std::vector<float>&    y_out) const
+void DataTransform::apply_clamp(std::span<const double> x_in,
+                                std::span<const double> y_in,
+                                std::vector<double>&    x_out,
+                                std::vector<double>&    y_out) const
 {
-    const float lo = params_.clamp_min;
-    const float hi = params_.clamp_max;
+    const double lo = params_.clamp_min;
+    const double hi = params_.clamp_max;
     apply_elementwise_y(x_in,
                         y_in,
                         x_out,
                         y_out,
-                        [lo, hi](float v) { return std::clamp(v, lo, hi); });
+                        [lo, hi](double v) { return std::clamp(v, lo, hi); });
 }
 
 // ─── FFT (left-sided magnitude spectrum) ────────────────────────────────────
@@ -688,10 +739,10 @@ void DataTransform::apply_clamp(std::span<const float> x_in,
 //   - Magnitudes are normalized by 2/n (except DC and Nyquist which are 1/n), where n is
 //     the real (unpadded) sample count
 
-void DataTransform::apply_fft(std::span<const float> x_in,
-                              std::span<const float> y_in,
-                              std::vector<float>&    x_out,
-                              std::vector<float>&    y_out) const
+void DataTransform::apply_fft(std::span<const double> x_in,
+                              std::span<const double> y_in,
+                              std::vector<double>&    x_out,
+                              std::vector<double>&    y_out) const
 {
     const size_t n = y_in.size();
     if (n == 0)
@@ -708,7 +759,7 @@ void DataTransform::apply_fft(std::span<const float> x_in,
     {
         if (std::isfinite(y_in[i]))
         {
-            finite_sum += static_cast<double>(y_in[i]);
+            finite_sum += y_in[i];
             ++finite_count;
         }
     }
@@ -719,19 +770,19 @@ void DataTransform::apply_fft(std::span<const float> x_in,
     const size_t N = next_power_of_two(n);
 
     // Fill complex buffer (real signal, zero imaginary)
-    std::vector<std::complex<float>> buf(N, {0.0f, 0.0f});
-    double                           window_sum = 0.0;
-    const double                     denom_w    = (n > 1) ? static_cast<double>(n - 1) : 1.0;
+    std::vector<std::complex<double>> buf(N, {0.0, 0.0});
+    double                            window_sum = 0.0;
+    const double                      denom_w    = (n > 1) ? static_cast<double>(n - 1) : 1.0;
     for (size_t i = 0; i < n; ++i)
     {
-        double sample = std::isfinite(y_in[i]) ? static_cast<double>(y_in[i]) : mean_y;
+        double sample = std::isfinite(y_in[i]) ? y_in[i] : mean_y;
         if (params_.fft_remove_dc)
             sample -= mean_y;
         double w = 1.0;
         if (params_.fft_hann_window && n > 1)
             w = 0.5 * (1.0 - std::cos(2.0 * M_PI * static_cast<double>(i) / denom_w));
         window_sum += w;
-        buf[i] = {static_cast<float>(sample * w), 0.0f};
+        buf[i] = {sample * w, 0.0};
     }
 
     // In-place FFT
@@ -741,34 +792,17 @@ void DataTransform::apply_fft(std::span<const float> x_in,
     const size_t out_n = N / 2 + 1;
     // Normalize by the coherent window sum (equals n for rectangular window;
     // compensates for Hann window's 0.5 coherent gain).
-    const float inv_n =
-        (window_sum > 0.0) ? static_cast<float>(1.0 / window_sum) : (1.0f / static_cast<float>(n));
+    const double inv_n = 1.0 / (window_sum > 0.0 ? window_sum : static_cast<double>(n));
 
     // Calculate sampling rate: use explicit parameter if provided, otherwise infer in double
     double sample_rate = 1.0;   // default fallback
-    if (params_.fft_sample_rate > 0.0f && std::isfinite(params_.fft_sample_rate))
+    if (params_.fft_sample_rate > 0.0 && std::isfinite(params_.fft_sample_rate))
     {
         sample_rate = static_cast<double>(params_.fft_sample_rate);
     }
-    else if (x_in.size() >= 2)
+    else if (const double dt = typical_step(x_in); dt > 0.0)
     {
-        double dt_sum   = 0.0;
-        size_t dt_count = 0;
-        for (size_t i = 1; i < x_in.size(); ++i)
-        {
-            const double d = static_cast<double>(x_in[i]) - static_cast<double>(x_in[i - 1]);
-            if (std::isfinite(d) && d > 0.0)
-            {
-                dt_sum += d;
-                ++dt_count;
-            }
-        }
-        if (dt_count > 0)
-        {
-            const double dt = dt_sum / static_cast<double>(dt_count);
-            if (dt > 0.0)
-                sample_rate = 1.0 / dt;
-        }
+        sample_rate = 1.0 / dt;
     }
 
     const double freq_step = sample_rate / static_cast<double>(N);
@@ -778,19 +812,19 @@ void DataTransform::apply_fft(std::span<const float> x_in,
 
     for (size_t i = 0; i < out_n; ++i)
     {
-        x_out[i] = static_cast<float>(static_cast<double>(i) * freq_step);
+        x_out[i] = static_cast<double>(i) * freq_step;
 
-        float mag = std::abs(buf[i]) * inv_n;
+        double mag = std::abs(buf[i]) * inv_n;
         // Double the magnitude for non-DC, non-Nyquist bins (energy from negative freqs)
         if (i > 0 && i < N / 2)
         {
-            mag *= 2.0f;
+            mag *= 2.0;
         }
 
         if (params_.fft_db)
         {
             // Convert to dB: 20*log10(mag), floor at -200 dB
-            y_out[i] = (mag > 0.0f) ? 20.0f * std::log10(mag) : -200.0f;
+            y_out[i] = mag > 0.0 ? std::max(20.0 * std::log10(mag), -200.0) : -200.0;
         }
         else
         {
@@ -1320,46 +1354,6 @@ const char* transform_type_name(TransformType type)
 namespace
 {
 
-// Double-precision radix-2 DIT FFT (the float one above would limit the dynamic
-// range of a spectrogram in dB).
-void fft_radix2_d(std::vector<std::complex<double>>& buf)
-{
-    const size_t N = buf.size();
-    if (N <= 1)
-        return;
-
-    for (size_t i = 1, j = 0; i < N; ++i)
-    {
-        size_t bit = N >> 1;
-        while (j & bit)
-        {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j ^= bit;
-        if (i < j)
-            std::swap(buf[i], buf[j]);
-    }
-
-    for (size_t len = 2; len <= N; len <<= 1)
-    {
-        const double angle = -2.0 * M_PI / static_cast<double>(len);
-        for (size_t i = 0; i < N; i += len)
-        {
-            for (size_t j = 0; j < len / 2; ++j)
-            {
-                // Direct sin/cos per butterfly: no accumulated twiddle error.
-                const std::complex<double> w(std::cos(angle * static_cast<double>(j)),
-                                             std::sin(angle * static_cast<double>(j)));
-                const std::complex<double> u = buf[i + j];
-                const std::complex<double> v = buf[i + j + len / 2] * w;
-                buf[i + j]                   = u + v;
-                buf[i + j + len / 2]         = u - v;
-            }
-        }
-    }
-}
-
 struct SpectralPlan
 {
     double              fs{0.0};
@@ -1477,7 +1471,7 @@ bool segment_periodogram(const SpectralPlan&                plan,
     for (size_t i = 0; i < plan.seg; ++i)
         buf[i] =
             std::complex<double>((static_cast<double>(y[first + i]) - mean) * plan.window[i], 0.0);
-    fft_radix2_d(buf);
+    fft_radix2(buf);
 
     const size_t half  = plan.nfft / 2;
     const double scale = 1.0 / (plan.fs * plan.window_power);

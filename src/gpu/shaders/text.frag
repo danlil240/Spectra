@@ -9,15 +9,15 @@ layout(location = 1) in vec4 frag_color;
 layout(location = 0) out vec4 out_color;
 
 void main() {
-    // Atlas stores coverage in alpha channel (oversampled rasterization).
-    float coverage = texture(font_atlas, frag_uv).a;
+    // The atlas has 4 texels per pixel of the font's own size, and each holds the
+    // coverage of a whole pixel around it.  So one texel is the answer at that
+    // size; averaging a pixel's worth of them again would only blur it.
+    float coverage = textureGrad(font_atlas, frag_uv, dFdx(frag_uv) * 0.25, dFdy(frag_uv) * 0.25).a;
+    // Strokes thinner than a pixel never cover one: raise the contrast around one
+    // half, so that they reach their full colour without getting heavier.
+    coverage = clamp((coverage - 0.2) / 0.6, 0.0, 1.0);
     if (coverage < 0.005)
         discard;
 
-    // Sharpen edges while preserving thin strokes (small tick labels).
-    // Low threshold (0.05) keeps fine detail; upper bound (0.55) makes the
-    // transition to full opacity happen sooner, giving crisp glyph edges.
-    float alpha = smoothstep(0.05, 0.55, coverage);
-
-    out_color = vec4(frag_color.rgb, frag_color.a * alpha);
+    out_color = vec4(frag_color.rgb, frag_color.a * coverage);
 }

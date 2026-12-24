@@ -138,4 +138,31 @@ const Bounds& BlockBounds::update(const Column& column, double offset)
     return total_;
 }
 
+Bounds BlockBounds::range(const Column& column, double offset, std::size_t lo, std::size_t hi)
+{
+    update(column, offset);
+    Bounds     out;
+    const auto read = [&](std::uint64_t from, std::uint64_t to)
+    {
+        if (from < to)
+            column.for_each_run(from - begin_,
+                                to - begin_,
+                                [&](auto run, std::size_t) { add_run(out, run, offset); });
+    };
+    const std::uint64_t from  = begin_ + lo;
+    const std::uint64_t to    = begin_ + hi;
+    const std::uint64_t first = (from + BLOCK - 1) / BLOCK;   // whole blocks [first, last)
+    const std::uint64_t last  = to / BLOCK;
+    if (first >= last)
+    {
+        read(from, to);
+        return out;
+    }
+    read(from, first * BLOCK);
+    for (std::uint64_t b = first; b < last; ++b)
+        out.add(blocks_[b - begin_ / BLOCK]);
+    read(last * BLOCK, to);
+    return out;
+}
+
 }   // namespace spectra::data

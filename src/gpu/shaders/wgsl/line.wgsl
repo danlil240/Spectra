@@ -273,7 +273,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if (nb & 16u) != 0u && seg_dist(q, in.seg4.xy, in.seg4.zw) < d { discard; }
 
     let half_w = series_pc.line_width * 0.5;
-    let aa     = 1.0;
+    let aa     = 1.0 / ps;
 
     var dist = d;
     if series_pc.dash_count > 0 && series_pc.dash_total > 0.0 {

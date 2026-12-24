@@ -21,7 +21,9 @@ struct Axes3DView
     double lo[3] = {};   // limits: x, y, z
     double hi[3] = {};
 
-    // Data space -> box space (the box is centred on the origin, half its size
+    // The matrices count from this point of data space (Axes3D::draw_origin()).
+    vec3 origin;
+    // Data space - origin -> box space (the box is centred on zero, half its size
     // is Axes3D::box_half_size()) -> camera -> clip space.
     mat4 model, view, projection;
     mat4 data_to_clip;
@@ -35,6 +37,10 @@ struct Axes3DView
     };
     // Nothing for a point behind the camera.
     [[nodiscard]] std::optional<ScreenPoint> project(const vec3& data) const;
+    [[nodiscard]] vec3                       to_box(const vec3& data) const
+    {
+        return mat4_mul_vec4(model, vec4{data - origin, 1.0}).xyz();
+    }
 };
 
 Axes3DView axes3d_view(const Axes3D& axes);

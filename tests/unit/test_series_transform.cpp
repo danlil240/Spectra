@@ -2,6 +2,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <cctype>
 #include <gtest/gtest.h>
@@ -11,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "core/stored_samples.hpp"
 #include "math/data_transform.hpp"
 #include "ui/commands/ops_undo.hpp"
 #include "ui/commands/series_combine.hpp"
@@ -723,10 +725,10 @@ TEST(SeriesTransformSubplot, OtherUnitsLeaveTheSharedAxes)
     spec.suffix        = "FFT";
     spec.x_absolute    = true;
     spec.changes_units = true;
-    spec.fn            = [](std::span<const float>,
-                 std::span<const float>,
-                 std::vector<float>& x,
-                 std::vector<float>& y)
+    spec.fn            = [](std::span<const double>,
+                 std::span<const double>,
+                 std::vector<double>& x,
+                 std::vector<double>& y)
     {
         x = {0, 50, 100};
         y = {0, 500, 1000};
@@ -774,6 +776,72 @@ TEST(SeriesTransformSubplot, NothingIsAppliedWithoutAFigure)
                                                nullptr);
     EXPECT_EQ(result.applied, 0u);
     EXPECT_EQ(p.top->series().size(), 2u);
+}
+
+// ─── Small changes of a large value ─────────────────────────────────────────
+
+// Air pressure with a ripple of 1 cPa: floats of the whole value have steps of
+// 0.0078 Pa and turn the result into stairs.
+TEST(SeriesTransformPrecision, EveryTransformKeepsSmallChangesOfALargeValue)
+{
+    constexpr int       N = 256;
+    std::vector<double> x(N);
+    std::vector<double> y(N);
+    for (int i = 0; i < N; ++i)
+    {
+        x[i] = 0.01 * i;
+        y[i] = 101325.0 + 0.01 * std::sin(2.0 * 3.14159265358979 * 8.0 * i / N);
+    }
+    const auto value = [](const Series& s, std::size_t i)
+    { return s.y_offset() + detail::stored_y(s)[i]; };
+
+    const std::vector<std::pair<std::string, std::function<double(double)>>> cases = {
+        {"Log10", [](double v) { return std::log10(v); }},
+        {"Ln", [](double v) { return std::log(v); }},
+        {"Abs", [](double v) { return std::abs(v); }},
+        {"Negate", [](double v) { return -v; }},
+    };
+    for (const auto& [name, expected] : cases)
+    {
+        Figure      fig;
+        Axes&       ax     = fig.subplot(1, 1, 1);
+        LineSeries& line   = ax.line(std::span<const double>(x), std::span<const double>(y));
+        const auto  result = apply_series_transform({{&ax, &line}},
+                                                   registry_spec(name),
+                                                   SeriesTransformMode::Copy,
+                                                   nullptr);
+        ASSERT_EQ(result.created.size(), 1u);
+        for (int i = 0; i < N; ++i)
+            EXPECT_NEAR(value(*result.created[0], i), expected(y[i]), 1e-10) << name << " " << i;
+    }
+
+    Figure      fig;
+    Axes&       ax   = fig.subplot(1, 1, 1);
+    LineSeries& line = ax.line(std::span<const double>(x), std::span<const double>(y));
+    const auto  of   = [&](const char* name) -> const Series&
+    {
+        return *apply_series_transform({{&ax, &line}},
+                                       registry_spec(name),
+                                       SeriesTransformMode::Copy,
+                                       nullptr)
+                    .created.at(0);
+    };
+    const Series& sum     = of("CumulativeSum");
+    double        running = 0.0;
+    for (int i = 0; i < N; ++i)
+        EXPECT_NEAR(value(sum, i), running += y[i], 1e-6) << i;
+
+    // The 8 cycles are one line of the spectrum; the others are empty.
+    const Series& spectrum = of("FFT");
+    EXPECT_NEAR(value(spectrum, 0), 101325.0, 1e-6);
+    for (int i = 1; i < N / 2; ++i)
+        EXPECT_NEAR(value(spectrum, i), i == 8 ? 0.01 : 0.0, 1e-7) << i;
+
+    ASSERT_TRUE(ui::register_formula_preset("Test twice", "y * 2", false, &fig));
+    const Series& twice = of("Test twice");
+    TransformRegistry::instance().unregister_transform("Test twice");
+    for (int i = 0; i < N; ++i)
+        EXPECT_NEAR(value(twice, i), 2.0 * y[i], 1e-9) << i;
 }
 
 // ─── Combine ────────────────────────────────────────────────────────────────
@@ -1339,7 +1407,7 @@ TEST(SeriesTransformDialog, PreviewIsWhatApplyGives)
     ASSERT_EQ(applied.size(), preview.y.size());
     EXPECT_TRUE(std::isnan(applied[0]) && std::isnan(preview.y[0]));
     for (size_t i = 1; i < applied.size(); ++i)
-        EXPECT_EQ(applied[i], preview.y[i]);
+        EXPECT_EQ(applied[i], static_cast<float>(preview.y[i]));
 }
 
 // A formula of named series has the times of all of them, in the preview and
@@ -1356,17 +1424,17 @@ TEST(SeriesTransformDialog, OneResultHasTheTimesOfEverySeriesItNames)
     const auto preview = dlg.preview();
     EXPECT_EQ(preview.samples, 3u);
     EXPECT_EQ(preview.x, (std::vector<double>{0, 0.25, 1}));
-    EXPECT_EQ(preview.y, (std::vector<float>{6, 7.5f, 12}));
+    EXPECT_EQ(preview.y, (std::vector<double>{6, 7.5, 12}));
     ASSERT_TRUE(dlg.apply());
     const auto* out = dynamic_cast<const LineSeries*>(ax.series().back().get());
     ASSERT_NE(out, nullptr);
     EXPECT_EQ(to_vec(out->x_data()), (std::vector<float>(preview.x.begin(), preview.x.end())));
-    EXPECT_EQ(to_vec(out->y_data()), preview.y);
+    EXPECT_EQ(to_vec(out->y_data()), (std::vector<float>(preview.y.begin(), preview.y.end())));
 
     const std::string name = "MergedPreset_test";
     ASSERT_TRUE(ui::register_formula_preset(name, "a - b", false, &fig));
     apply_series_transform({{&ax, &a}}, registry_spec(name), SeriesTransformMode::Copy, nullptr);
-    EXPECT_EQ(y_of(*ax.series().back()), preview.y);
+    EXPECT_EQ(y_of(*ax.series().back()), (std::vector<float>(preview.y.begin(), preview.y.end())));
     TransformRegistry::instance().unregister_transform(name);
     clear_origin_transform(name);
 
@@ -1374,7 +1442,7 @@ TEST(SeriesTransformDialog, OneResultHasTheTimesOfEverySeriesItNames)
     sel.select_series(&fig, &ax, 0, &a, 0);
     dlg.preselect(resolve_transform_targets(sel, &fig, nullptr));
     dlg.set_formula("y - b");
-    EXPECT_EQ(dlg.preview().y, (std::vector<float>{6, 12}));
+    EXPECT_EQ(dlg.preview().y, (std::vector<double>{6, 12}));
 }
 
 // Data replaced by as many samples (an animation) is new data; it is computed
@@ -1385,14 +1453,14 @@ TEST(SeriesTransformDialog, ShownPreviewFollowsTheData)
     ui::CustomTransformDialog dlg;
     dlg.open(&p.fig);
     dlg.set_formula("speed * 2");
-    EXPECT_EQ(dlg.shown_preview(10.0).y, (std::vector<float>{0, 4, 8, 12}));
+    EXPECT_EQ(dlg.shown_preview(10.0).y, (std::vector<double>{0, 4, 8, 12}));
     dynamic_cast<LineSeries*>(p.speed)->set_y(std::vector<float>{1, 1, 1, 1});
-    EXPECT_EQ(dlg.shown_preview(10.1).y, (std::vector<float>{0, 4, 8, 12}));
-    EXPECT_EQ(dlg.shown_preview(10.5).y, (std::vector<float>{2, 2, 2, 2}));
+    EXPECT_EQ(dlg.shown_preview(10.1).y, (std::vector<double>{0, 4, 8, 12}));
+    EXPECT_EQ(dlg.shown_preview(10.5).y, (std::vector<double>{2, 2, 2, 2}));
     p.speed->y_offset(3.0);
-    EXPECT_EQ(dlg.shown_preview(11.0).y, (std::vector<float>{8, 8, 8, 8}));
+    EXPECT_EQ(dlg.shown_preview(11.0).y, (std::vector<double>{8, 8, 8, 8}));
     dlg.set_formula("speed * 3");
-    EXPECT_EQ(dlg.shown_preview(11.0).y, (std::vector<float>{12, 12, 12, 12}));
+    EXPECT_EQ(dlg.shown_preview(11.0).y, (std::vector<double>{12, 12, 12, 12}));
 }
 
 TEST(SeriesTransformDialog, PreviewOfALongSeriesIsBounded)

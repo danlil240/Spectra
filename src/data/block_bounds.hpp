@@ -34,7 +34,9 @@ class BlockBounds
     /// Bounds of @p column now.  Call clear() first when samples were replaced or
     /// removed at the end.
     const Bounds& update(const Column& column, double offset);
-    void          clear();
+    /// The same for its samples at the positions [lo, hi).
+    Bounds range(const Column& column, double offset, std::size_t lo, std::size_t hi);
+    void   clear();
 
    private:
     std::deque<Bounds> blocks_;

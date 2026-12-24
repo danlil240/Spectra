@@ -14,10 +14,10 @@ namespace spectra
 namespace
 {
 
-void assign_coord(std::vector<float>& out, std::span<const float> in, SeriesDirtyFlag& dirty)
+// Whether a float holds `v` (missing samples included).
+bool float_exact(double v)
 {
-    out.assign(in.begin(), in.end());
-    dirty.store(true, std::memory_order_release);
+    return static_cast<double>(static_cast<float>(v)) == v || std::isnan(v);
 }
 
 // Removes the first @p n values of each.
@@ -29,12 +29,12 @@ void erase_first(size_t n, std::initializer_list<std::vector<float>*> values)
 
 // Mean of the finite values of one coordinate, so that a gap in the data does not
 // lose the place of the whole series.
-double finite_mean(std::span<const float> values, size_t count, size_t stride = 1)
+double finite_mean(const SampleChunk& values, size_t count, size_t first = 0, size_t stride = 1)
 {
     double sum = 0.0;
     size_t n   = 0;
     for (size_t i = 0; i < count; ++i)
-        if (const float v = values[i * stride]; std::isfinite(v))
+        if (const double v = values[first + i * stride]; std::isfinite(v))
         {
             sum += v;
             ++n;
@@ -42,42 +42,103 @@ double finite_mean(std::span<const float> values, size_t count, size_t stride = 
     return n > 0 ? sum / static_cast<double>(n) : 0.0;
 }
 
-vec3 compute_centroid_xyz(const std::vector<float>& x,
-                          const std::vector<float>& y,
-                          const std::vector<float>& z)
+// Point i of a series of coordinates, or of interleaved vertices.
+template <typename Point>
+void get_bounds_of(size_t n, const Point& point, vec3& min_out, vec3& max_out)
 {
-    const size_t n = std::min({x.size(), y.size(), z.size()});
-    return {finite_mean(x, n), finite_mean(y, n), finite_mean(z, n)};
-}
-
-void get_bounds_xyz(const std::vector<float>& x,
-                    const std::vector<float>& y,
-                    const std::vector<float>& z,
-                    vec3&                     min_out,
-                    vec3&                     max_out)
-{
-    const size_t n = std::min({x.size(), y.size(), z.size()});
     if (n == 0)
     {
         min_out = max_out = {0.0f, 0.0f, 0.0f};
         return;
     }
-
-    min_out = {x[0], y[0], z[0]};
-    max_out = min_out;
-
+    min_out = max_out = point(0);
     for (size_t i = 1; i < n; ++i)
     {
-        min_out.x = std::fmin(min_out.x, x[i]);
-        min_out.y = std::fmin(min_out.y, y[i]);
-        min_out.z = std::fmin(min_out.z, z[i]);
-        max_out.x = std::fmax(max_out.x, x[i]);
-        max_out.y = std::fmax(max_out.y, y[i]);
-        max_out.z = std::fmax(max_out.z, z[i]);
+        const vec3 p = point(i);
+        min_out.x    = std::fmin(min_out.x, p.x);
+        min_out.y    = std::fmin(min_out.y, p.y);
+        min_out.z    = std::fmin(min_out.z, p.z);
+        max_out.x    = std::fmax(max_out.x, p.x);
+        max_out.y    = std::fmax(max_out.y, p.y);
+        max_out.z    = std::fmax(max_out.z, p.z);
     }
 }
 
+template <typename S>
+vec3 points_centroid(const S& s)
+{
+    const size_t n = s.point_count();
+    return {finite_mean(s.x_samples(), n),
+            finite_mean(s.y_samples(), n),
+            finite_mean(s.z_samples(), n)};
+}
+
+template <typename S>
+void points_bounds(const S& s, vec3& min_out, vec3& max_out)
+{
+    const SampleChunk x = s.x_samples();
+    const SampleChunk y = s.y_samples();
+    const SampleChunk z = s.z_samples();
+    get_bounds_of(
+        s.point_count(),
+        [&](size_t i) { return vec3{x[i], y[i], z[i]}; },
+        min_out,
+        max_out);
+}
+
 }   // anonymous namespace
+
+// ─── Coordinates ─────────────────────────────────────────────────────────────
+
+void detail::Coordinates::assign(std::span<const float> values)
+{
+    floats_.assign(values.begin(), values.end());
+    doubles_.clear();
+}
+
+void detail::Coordinates::assign(std::span<const double> values)
+{
+    floats_.resize(values.size());
+    std::transform(values.begin(),
+                   values.end(),
+                   floats_.begin(),
+                   [](double v) { return static_cast<float>(v); });
+    if (std::all_of(values.begin(), values.end(), float_exact))
+        doubles_.clear();
+    else
+        doubles_.assign(values.begin(), values.end());
+}
+
+void detail::Coordinates::append(double value)
+{
+    if (doubles_.empty() && !float_exact(value))
+        doubles_.assign(floats_.begin(), floats_.end());
+    // With no point yet there are no doubles to tell from exact floats.
+    const bool exact = !doubles_.empty() || !float_exact(value);
+    floats_.push_back(static_cast<float>(value));
+    if (exact)
+        doubles_.push_back(value);
+}
+
+bool detail::Coordinates::set(size_t index, double value)
+{
+    if (index >= floats_.size())
+        return false;
+    if (doubles_.empty() && !float_exact(value))
+        doubles_.assign(floats_.begin(), floats_.end());
+    floats_[index] = static_cast<float>(value);
+    if (!doubles_.empty())
+        doubles_[index] = value;
+    return true;
+}
+
+void detail::Coordinates::erase_front(size_t count)
+{
+    const auto n = static_cast<std::ptrdiff_t>(std::min(count, floats_.size()));
+    floats_.erase(floats_.begin(), floats_.begin() + n);
+    if (!doubles_.empty())
+        doubles_.erase(doubles_.begin(), doubles_.begin() + n);
+}
 
 // ─── LineSeries3D ────────────────────────────────────────────────────────────
 
@@ -90,29 +151,11 @@ LineSeries3D::LineSeries3D(std::span<const float> x,
     set_z(z);
 }
 
-LineSeries3D& LineSeries3D::set_x(std::span<const float> x)
+void LineSeries3D::append(double x, double y, double z)
 {
-    assign_coord(x_, x, dirty_);
-    return *this;
-}
-
-LineSeries3D& LineSeries3D::set_y(std::span<const float> y)
-{
-    assign_coord(y_, y, dirty_);
-    return *this;
-}
-
-LineSeries3D& LineSeries3D::set_z(std::span<const float> z)
-{
-    assign_coord(z_, z, dirty_);
-    return *this;
-}
-
-void LineSeries3D::append(float x, float y, float z)
-{
-    x_.push_back(x);
-    y_.push_back(y);
-    z_.push_back(z);
+    x_.append(x);
+    y_.append(y);
+    z_.append(z);
     dirty_ = true;
 }
 
@@ -121,19 +164,20 @@ size_t LineSeries3D::trim_to_max_points(size_t max_points)
     const size_t n = point_count();
     if (n <= max_points)
         return 0;
-    erase_first(n - max_points, {&x_, &y_, &z_});
+    for (detail::Coordinates* values : {&x_, &y_, &z_})
+        values->erase_front(n - max_points);
     dirty_ = true;
     return n - max_points;
 }
 
 vec3 LineSeries3D::compute_centroid() const
 {
-    return compute_centroid_xyz(x_, y_, z_);
+    return points_centroid(*this);
 }
 
 void LineSeries3D::get_bounds(vec3& min_out, vec3& max_out) const
 {
-    get_bounds_xyz(x_, y_, z_, min_out, max_out);
+    points_bounds(*this, min_out, max_out);
 }
 
 // ─── ScatterSeries3D ─────────────────────────────────────────────────────────
@@ -147,29 +191,11 @@ ScatterSeries3D::ScatterSeries3D(std::span<const float> x,
     set_z(z);
 }
 
-ScatterSeries3D& ScatterSeries3D::set_x(std::span<const float> x)
+void ScatterSeries3D::append(double x, double y, double z)
 {
-    assign_coord(x_, x, dirty_);
-    return *this;
-}
-
-ScatterSeries3D& ScatterSeries3D::set_y(std::span<const float> y)
-{
-    assign_coord(y_, y, dirty_);
-    return *this;
-}
-
-ScatterSeries3D& ScatterSeries3D::set_z(std::span<const float> z)
-{
-    assign_coord(z_, z, dirty_);
-    return *this;
-}
-
-void ScatterSeries3D::append(float x, float y, float z)
-{
-    x_.push_back(x);
-    y_.push_back(y);
-    z_.push_back(z);
+    x_.append(x);
+    y_.append(y);
+    z_.append(z);
     dirty_ = true;
 }
 
@@ -186,7 +212,8 @@ size_t ScatterSeries3D::trim_to_max_points(size_t max_points)
     }
     if (sizes_.size() == n)
         erase_first(n - max_points, {&sizes_});
-    erase_first(n - max_points, {&x_, &y_, &z_});
+    for (detail::Coordinates* values : {&x_, &y_, &z_})
+        values->erase_front(n - max_points);
     dirty_ = true;
     return n - max_points;
 }
@@ -261,12 +288,12 @@ float ScatterSeries3D::max_point_size() const
 
 vec3 ScatterSeries3D::compute_centroid() const
 {
-    return compute_centroid_xyz(x_, y_, z_);
+    return points_centroid(*this);
 }
 
 void ScatterSeries3D::get_bounds(vec3& min_out, vec3& max_out) const
 {
-    get_bounds_xyz(x_, y_, z_, min_out, max_out);
+    points_bounds(*this, min_out, max_out);
 }
 
 // ─── SurfaceSeries ───────────────────────────────────────────────────────────
@@ -282,17 +309,33 @@ void SurfaceSeries::set_data(std::span<const float> x_grid,
                              std::span<const float> y_grid,
                              std::span<const float> z_values)
 {
-    x_grid_.assign(x_grid.begin(), x_grid.end());
-    y_grid_.assign(y_grid.begin(), y_grid.end());
-    z_values_.assign(z_values.begin(), z_values.end());
+    x_grid_.assign(x_grid);
+    y_grid_.assign(y_grid);
+    z_values_.assign(z_values);
+    data_changed();
+}
 
+void SurfaceSeries::set_data_f64(std::span<const double> x_grid,
+                                 std::span<const double> y_grid,
+                                 std::span<const double> z_values)
+{
+    x_grid_.assign(x_grid);
+    y_grid_.assign(y_grid);
+    z_values_.assign(z_values);
+    data_changed();
+}
+
+void SurfaceSeries::data_changed()
+{
     cols_ = static_cast<int>(x_grid_.size());
     rows_ = static_cast<int>(y_grid_.size());
 
     // Finite data z range: the default colormap range.
-    bool any = false;
-    for (float z : z_values_)
+    const SampleChunk zs  = z_values_.samples();
+    bool              any = false;
+    for (size_t i = 0; i < zs.size(); ++i)
     {
+        const double z = zs[i];
         if (!std::isfinite(z))
             continue;
         if (!any)
@@ -306,8 +349,8 @@ void SurfaceSeries::set_data(std::span<const float> x_grid,
     }
     if (!any)
     {
-        z_min_ = 0.0f;
-        z_max_ = 1.0f;
+        z_min_ = 0.0;
+        z_max_ = 1.0;
     }
 
     mesh_generated_           = false;
@@ -336,48 +379,60 @@ void SurfaceSeries::generate_mesh()
     mesh_.vertex_count = rows_ * cols_;
     mesh_.vertices.reserve(mesh_.vertex_count * 6);
 
-    for (int i = 0; i < rows_; ++i)
+    // The slopes are differences of samples: of the doubles, where there are any.
+    const auto add_vertices =
+        [&]<typename Real>(const auto& xs, const auto& ys, const auto& zs, Real)
     {
-        for (int j = 0; j < cols_; ++j)
+        for (int i = 0; i < rows_; ++i)
         {
-            float x = x_grid_[j];
-            float y = y_grid_[i];
-            float z = z_values_[i * cols_ + j];
+            for (int j = 0; j < cols_; ++j)
+            {
+                const auto x = static_cast<float>(xs[j]);
+                const auto y = static_cast<float>(ys[i]);
+                const auto z = static_cast<float>(zs[i * cols_ + j]);
 
-            // Central differences in the interior, one-sided differences on the
-            // grid border (neighbour indices clamped), so every vertex gets a
-            // normal that follows the surface slope.
-            const int j0 = (j > 0) ? j - 1 : j;
-            const int j1 = (j < cols_ - 1) ? j + 1 : j;
-            const int i0 = (i > 0) ? i - 1 : i;
-            const int i1 = (i < rows_ - 1) ? i + 1 : i;
+                // Central differences in the interior, one-sided differences on the
+                // grid border (neighbour indices clamped), so every vertex gets a
+                // normal that follows the surface slope.
+                const int j0 = (j > 0) ? j - 1 : j;
+                const int j1 = (j < cols_ - 1) ? j + 1 : j;
+                const int i0 = (i > 0) ? i - 1 : i;
+                const int i1 = (i < rows_ - 1) ? i + 1 : i;
 
-            const float span_x = x_grid_[j1] - x_grid_[j0];
-            const float span_y = y_grid_[i1] - y_grid_[i0];
+                const Real span_x = xs[j1] - xs[j0];
+                const Real span_y = ys[i1] - ys[i0];
 
-            float dz_dx = 0.0f;
-            float dz_dy = 0.0f;
-            if (span_x != 0.0f)
-                dz_dx = (z_values_[i * cols_ + j1] - z_values_[i * cols_ + j0]) / span_x;
-            if (span_y != 0.0f)
-                dz_dy = (z_values_[i1 * cols_ + j] - z_values_[i0 * cols_ + j]) / span_y;
-            if (!std::isfinite(dz_dx))
-                dz_dx = 0.0f;
-            if (!std::isfinite(dz_dy))
-                dz_dy = 0.0f;
+                Real dz_dx = 0;
+                Real dz_dy = 0;
+                if (span_x != 0)
+                    dz_dx = (zs[i * cols_ + j1] - zs[i * cols_ + j0]) / span_x;
+                if (span_y != 0)
+                    dz_dy = (zs[i1 * cols_ + j] - zs[i0 * cols_ + j]) / span_y;
+                if (!std::isfinite(dz_dx))
+                    dz_dx = 0;
+                if (!std::isfinite(dz_dy))
+                    dz_dy = 0;
 
-            vec3 tangent_x{1.0f, 0.0f, dz_dx};
-            vec3 tangent_y{0.0f, 1.0f, dz_dy};
-            vec3 normal = vec3_normalize(vec3_cross(tangent_x, tangent_y));
+                vec3 tangent_x{1.0, 0.0, dz_dx};
+                vec3 tangent_y{0.0, 1.0, dz_dy};
+                vec3 normal = vec3_normalize(vec3_cross(tangent_x, tangent_y));
 
-            mesh_.vertices.push_back(x);
-            mesh_.vertices.push_back(y);
-            mesh_.vertices.push_back(z);
-            mesh_.vertices.push_back(normal.x);
-            mesh_.vertices.push_back(normal.y);
-            mesh_.vertices.push_back(normal.z);
+                mesh_.vertices.push_back(x);
+                mesh_.vertices.push_back(y);
+                mesh_.vertices.push_back(z);
+                mesh_.vertices.push_back(normal.x);
+                mesh_.vertices.push_back(normal.y);
+                mesh_.vertices.push_back(normal.z);
+            }
         }
-    }
+    };
+    const SampleChunk xs = x_grid_.samples();
+    const SampleChunk ys = y_grid_.samples();
+    const SampleChunk zs = z_values_.samples();
+    if (xs.doubles().empty() && ys.doubles().empty() && zs.doubles().empty())
+        add_vertices(xs.floats(), ys.floats(), zs.floats(), 0.0f);
+    else
+        add_vertices(xs, ys, zs, 0.0);
 
     mesh_.triangle_count = (rows_ - 1) * (cols_ - 1) * 2;
     mesh_.indices.reserve(mesh_.triangle_count * 3);
@@ -404,7 +459,7 @@ void SurfaceSeries::generate_mesh()
     mesh_generated_ = true;
 }
 
-std::vector<float> SurfaceSeries::contour_segments() const
+std::vector<float> SurfaceSeries::contour_segments(const vec3& origin) const
 {
     std::vector<float> out;
     if (rows_ < 2 || cols_ < 2)
@@ -415,25 +470,51 @@ std::vector<float> SurfaceSeries::contour_segments() const
         return out;
 
     // Fractional grid index -> grid coordinate (linear between nodes).
-    auto grid_at = [](const std::vector<float>& g, float f)
+    auto grid_at = []<typename Real>(const auto& g, float f, Real from)
     {
         const float  cl = std::clamp(f, 0.0f, static_cast<float>(g.size() - 1));
         const auto   i0 = static_cast<size_t>(cl);
         const size_t i1 = std::min(i0 + 1, g.size() - 1);
         const float  t  = cl - static_cast<float>(i0);
-        return g[i0] + (g[i1] - g[i0]) * t;
+        const Real   v  = g[i0] + (g[i1] - g[i0]) * t;
+        return static_cast<float>(v - from);
     };
     auto push = [&](float x, float y, float level)
     { out.insert(out.end(), {x, y, level, 0.0f, 0.0f, 0.0f}); };
 
-    for (float level : contour::auto_levels(z_min_, z_max_, contour_levels_, false))
+    // Floats as they are, or relative to the origin.
+    const SampleChunk      xs    = x_grid_.samples();
+    const SampleChunk      ys    = y_grid_.samples();
+    const SampleChunk      zs    = z_values_.samples();
+    const bool             plain = origin == vec3{} && xs.doubles().empty() && ys.doubles().empty();
+    std::vector<float>     shifted;
+    std::span<const float> z = z_values_.floats();
+    if (origin.z != 0.0)
     {
-        for (const auto& line : contour::trace(z_values_, uc, ur, level))
+        shifted.reserve(zs.size());
+        for (size_t i = 0; i < zs.size(); ++i)
+            shifted.push_back(static_cast<float>(zs[i] - origin.z));
+        z = shifted;
+    }
+
+    for (const double value : contour::nice_levels(z_min_, z_max_, contour_levels_, false))
+    {
+        const auto level = static_cast<float>(value - origin.z);
+        for (const auto& line : contour::trace(z, uc, ur, level))
         {
+            const auto add = [&](size_t k)
+            {
+                if (plain)
+                    push(grid_at(xs.floats(), line.x[k], 0.0f),
+                         grid_at(ys.floats(), line.y[k], 0.0f),
+                         level);
+                else
+                    push(grid_at(xs, line.x[k], origin.x), grid_at(ys, line.y[k], origin.y), level);
+            };
             for (size_t k = 0; k + 1 < line.x.size() && k + 1 < line.y.size(); ++k)
             {
-                push(grid_at(x_grid_, line.x[k]), grid_at(y_grid_, line.y[k]), level);
-                push(grid_at(x_grid_, line.x[k + 1]), grid_at(y_grid_, line.y[k + 1]), level);
+                add(k);
+                add(k + 1);
             }
         }
     }
@@ -466,9 +547,9 @@ void SurfaceSeries::generate_wireframe_mesh()
     {
         for (int j = 0; j < cols_; ++j)
         {
-            float x = x_grid_[j];
-            float y = y_grid_[i];
-            float z = z_values_[i * cols_ + j];
+            const float x = x_grid_.floats()[j];
+            const float y = y_grid_.floats()[i];
+            const float z = z_values_.floats()[i * cols_ + j];
 
             // Normal pointing up for wireframe (not used for lighting but needed for vertex layout)
             wireframe_mesh_.vertices.push_back(x);
@@ -505,30 +586,34 @@ void SurfaceSeries::generate_wireframe_mesh()
 
 vec3 SurfaceSeries::compute_centroid() const
 {
-    if (x_grid_.empty() || y_grid_.empty() || z_values_.empty())
-    {
+    if (x_grid_.size() == 0 || y_grid_.size() == 0 || z_values_.size() == 0)
         return {0.0f, 0.0f, 0.0f};
-    }
-
-    return {finite_mean(x_grid_, x_grid_.size()),
-            finite_mean(y_grid_, y_grid_.size()),
-            finite_mean(z_values_, z_values_.size())};
+    return {finite_mean(x_grid_.samples(), x_grid_.size()),
+            finite_mean(y_grid_.samples(), y_grid_.size()),
+            finite_mean(z_values_.samples(), z_values_.size())};
 }
 
 void SurfaceSeries::get_bounds(vec3& min_out, vec3& max_out) const
 {
-    if (x_grid_.empty() || y_grid_.empty() || z_values_.empty())
-    {
-        min_out = max_out = {0.0f, 0.0f, 0.0f};
+    min_out = max_out = {0.0f, 0.0f, 0.0f};
+    if (x_grid_.size() == 0 || y_grid_.size() == 0 || z_values_.size() == 0)
         return;
-    }
-
-    auto [x_min, x_max] = std::minmax_element(x_grid_.begin(), x_grid_.end());
-    auto [y_min, y_max] = std::minmax_element(y_grid_.begin(), y_grid_.end());
-    auto [z_min, z_max] = std::minmax_element(z_values_.begin(), z_values_.end());
-
-    min_out = {*x_min, *y_min, *z_min};
-    max_out = {*x_max, *y_max, *z_max};
+    const auto range = [](const auto& values, double& lo, double& hi)
+    {
+        const auto [min, max] = std::minmax_element(values.begin(), values.end());
+        lo                    = *min;
+        hi                    = *max;
+    };
+    const auto of = [&](const detail::Coordinates& c, double& lo, double& hi)
+    {
+        if (const SampleChunk s = c.samples(); s.doubles().empty())
+            range(s.floats(), lo, hi);
+        else
+            range(s.doubles(), lo, hi);
+    };
+    of(x_grid_, min_out.x, max_out.x);
+    of(y_grid_, min_out.y, max_out.y);
+    of(z_values_, min_out.z, max_out.z);
 }
 
 // ─── MeshSeries ──────────────────────────────────────────────────────────────
@@ -547,8 +632,27 @@ void MeshSeries::set_vertices(std::span<const float> vertices)
     // only complete vertices stay valid because no complete vertex is removed.
     const size_t usable = vertices.size() - vertices.size() % 6;
     vertices_.assign(vertices.begin(), vertices.begin() + static_cast<ptrdiff_t>(usable));
+    vertices64_.clear();
     rebuild_edges();
     dirty_ = true;
+}
+
+void MeshSeries::set_vertices_f64(std::span<const double> vertices)
+{
+    std::vector<float> rounded(vertices.size());
+    std::transform(vertices.begin(),
+                   vertices.end(),
+                   rounded.begin(),
+                   [](double v) { return static_cast<float>(v); });
+    set_vertices(std::span<const float>(rounded));
+    // A rounded normal is good enough; a rounded position is not.
+    for (size_t i = 0; i < vertices_.size(); ++i)
+        if (i % 6 < 3 && !float_exact(vertices[i]))
+        {
+            vertices64_.assign(vertices.begin(),
+                               vertices.begin() + static_cast<ptrdiff_t>(vertices_.size()));
+            break;
+        }
 }
 
 void MeshSeries::set_indices(std::span<const uint32_t> indices)
@@ -612,38 +716,19 @@ std::vector<uint32_t> MeshSeries::unique_edges(std::span<const uint32_t> tri_ind
 
 vec3 MeshSeries::compute_centroid() const
 {
-    const std::span<const float> v = vertices_;
-    const size_t                 n = v.size() / 6;
-    if (n == 0)
-        return {0.0f, 0.0f, 0.0f};
-    return {finite_mean(v, n, 6), finite_mean(v.subspan(1), n, 6), finite_mean(v.subspan(2), n, 6)};
+    const SampleChunk v = vertex_samples();
+    const size_t      n = vertex_count();
+    return {finite_mean(v, n, 0, 6), finite_mean(v, n, 1, 6), finite_mean(v, n, 2, 6)};
 }
 
 void MeshSeries::get_bounds(vec3& min_out, vec3& max_out) const
 {
-    if (vertices_.size() < 6)
-    {
-        min_out = max_out = {0.0f, 0.0f, 0.0f};
-        return;
-    }
-
-    min_out = {vertices_[0], vertices_[1], vertices_[2]};
-    max_out = min_out;
-
-    size_t vertex_count = vertices_.size() / 6;
-    for (size_t i = 1; i < vertex_count; ++i)
-    {
-        float x = vertices_[i * 6 + 0];
-        float y = vertices_[i * 6 + 1];
-        float z = vertices_[i * 6 + 2];
-
-        min_out.x = std::fmin(min_out.x, x);
-        min_out.y = std::fmin(min_out.y, y);
-        min_out.z = std::fmin(min_out.z, z);
-        max_out.x = std::fmax(max_out.x, x);
-        max_out.y = std::fmax(max_out.y, y);
-        max_out.z = std::fmax(max_out.z, z);
-    }
+    const SampleChunk v = vertex_samples();
+    get_bounds_of(
+        vertex_count(),
+        [&](size_t i) { return vec3{v[i * 6], v[i * 6 + 1], v[i * 6 + 2]}; },
+        min_out,
+        max_out);
 }
 
 // ─── Colormap Support ─────────────────────────────────────────────────────────

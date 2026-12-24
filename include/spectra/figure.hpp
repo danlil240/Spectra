@@ -155,10 +155,12 @@ struct FigureExportRequest
     bool        png_window_capture = false;
     std::string svg_path;
     std::string svg_theme;   ///< empty = active app theme
-    bool        svg_transparent = false;
+    bool        svg_transparent  = false;
+    bool        svg_vectors_only = false;
     std::string pdf_path;
     std::string pdf_theme;   ///< empty = active app theme
-    bool        pdf_transparent = false;
+    bool        pdf_transparent  = false;
+    bool        pdf_vectors_only = false;
     std::string video_path;
 };
 
@@ -178,6 +180,10 @@ struct ExportOptions
     /// PNG resolution in pixels per inch, stored in the file (pHYs chunk) so
     /// print and layout tools place it at its physical size.  0 = not written.
     float dpi = 0.0f;
+    /// SVG / PDF: write every series as shapes.  By default a series of more than
+    /// about 100,000 shapes is embedded as a picture, because viewers open such a
+    /// file slowly or not at all.  Ignored for PNG.
+    bool vectors_only = false;
 };
 
 /// @brief Animation state set by AnimationBuilder, driven by WindowRuntime.

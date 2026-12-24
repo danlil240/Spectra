@@ -6,6 +6,7 @@
 #include <cctype>
 #include <atomic>
 #include <chrono>
+#include <clocale>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -40,7 +41,7 @@ bool try_parse_double(std::string_view s, double& out)
         return false;
     char        stack[64];
     std::string heap;
-    const char* text = nullptr;
+    char*       text = nullptr;
     if (s.size() < sizeof(stack))
     {
         std::memcpy(stack, s.data(), s.size());
@@ -50,10 +51,21 @@ bool try_parse_double(std::string_view s, double& out)
     else
     {
         heap.assign(s);
-        text = heap.c_str();
+        text = heap.data();
     }
-    char*        end = nullptr;
-    const double val = std::strtod(text, &end);
+    char*  end = nullptr;
+    double val = std::strtod(text, &end);
+    // The host program may have set a locale with another decimal point.
+    // (No std::from_chars: Apple's libc++ lacks it for floating point.)
+    if (*end == '.')
+    {
+        const std::lconv* locale = std::localeconv();
+        if (locale->decimal_point[0] != '.' && locale->decimal_point[1] == '\0')
+        {
+            *end = locale->decimal_point[0];
+            val  = std::strtod(text, &end);
+        }
+    }
     if (end == text || *end != '\0')
         return false;
     out = val;
@@ -607,23 +619,74 @@ void unroll_midnights(std::vector<double>& values)
         values = std::move(unrolled);
 }
 
-// Next line of `text` from `pos` (which moves past it), without its line end.
-std::string_view next_line(std::string_view text, size_t& pos)
-{
-    const size_t     nl   = text.find('\n', pos);
-    const size_t     end  = nl == std::string_view::npos ? text.size() : nl;
-    std::string_view line = text.substr(pos, end - pos);
-    pos                   = nl == std::string_view::npos ? text.size() : nl + 1;
-    if (!line.empty() && line.back() == '\r')
-        line.remove_suffix(1);
-    return line;
-}
-
 // Blank lines and '#' / '//' comment lines carry no data.
 bool is_skippable_line(std::string_view line)
 {
     const std::string_view t = trim_view(line);
     return t.empty() || t.front() == '#' || (t.size() >= 2 && t[0] == '/' && t[1] == '/');
+}
+
+// Where the row that starts `text` ends: at the first line end outside a quoted
+// field, so a field may span lines.  Only a quote where a field starts opens
+// one, and only a quote where a field ends closes it.  Anything else (5" pipe,
+// a quote that is never closed) is no such field: the row then ends with its
+// first line, and no later row is lost.
+size_t find_row_end(std::string_view text)
+{
+    static constexpr size_t           MAX_QUOTED_FIELD = 64 * 1024;
+    static constexpr std::string_view AROUND_FIELDS    = ",;|\t \r\n";
+
+    auto is_sep = [](char c) { return AROUND_FIELDS.find(c) != std::string_view::npos; };
+
+    const size_t           first_nl = std::min(text.find('\n'), text.size());
+    const std::string_view first    = text.substr(0, first_nl);
+    if (first.find('"') == std::string_view::npos || is_skippable_line(first))
+        return first_nl;
+
+    size_t i = 0;
+    while (i < text.size() && text[i] != '\n')
+    {
+        if (text[i] != '"' || (i > 0 && !is_sep(text[i - 1])))
+        {
+            ++i;
+            continue;
+        }
+        const size_t limit = std::min(text.size(), i + MAX_QUOTED_FIELD);
+        size_t       close = i + 1;
+        while (close < limit)
+        {
+            if (text[close] != '"')
+                ++close;
+            else if (close + 1 < limit && text[close + 1] == '"')
+                close += 2;   // "" is a quote inside the field
+            else
+                break;
+        }
+        if (close >= limit || (close + 1 < text.size() && !is_sep(text[close + 1])))
+            return first_nl;
+        i = close + 1;
+    }
+    return i;
+}
+
+// Next row of `text` from `pos` (which moves past it), without its line end.
+std::string_view next_line(std::string_view text, size_t& pos)
+{
+    const size_t     end  = pos + find_row_end(text.substr(pos));
+    std::string_view line = text.substr(pos, end - pos);
+    pos                   = std::min(end + 1, text.size());
+    if (!line.empty() && line.back() == '\r')
+        line.remove_suffix(1);
+    return line;
+}
+
+// The text of a cell on one line, for names and the preview.
+std::string single_line(std::string_view cell)
+{
+    std::string out(cell);
+    std::erase(out, '\r');
+    std::replace(out.begin(), out.end(), '\n', ' ');
+    return out;
 }
 
 // Number of `delim` separators in `line` outside double quotes.
@@ -933,7 +996,7 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     if (has_header)
     {
         for (std::string_view f : fields)
-            result.headers.emplace_back(f);
+            result.headers.push_back(single_line(f));
         disambiguate_headers(result.headers);
     }
     else
@@ -1007,7 +1070,7 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
         {
             auto& row = result.preview.emplace_back(ncols);
             for (size_t c = 0; c < ncols && c < fields.size(); ++c)
-                row[c].assign(fields[c]);
+                row[c] = single_line(fields[c]);
         }
         for (size_t c = 0; c < ncols; ++c)
         {

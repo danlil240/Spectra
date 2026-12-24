@@ -30,7 +30,7 @@ struct DataMarker
     // epoch-scale timestamps and large offsets keep their precision.
     double                  data_x = 0.0;
     double                  data_y = 0.0;
-    float                   data_z = 0.0f;
+    double                  data_z = 0.0;
     SeriesRef<const Series> series;
     size_t                  point_index = 0;
     Color                   color       = colors::white;
@@ -88,15 +88,15 @@ class DataMarkerManager
                        float         dy_dx       = 0.0f,
                        bool          dy_dx_valid = false);
 
-    void add_3d(float         data_x,
-                float         data_y,
-                float         data_z,
+    void add_3d(double        data_x,
+                double        data_y,
+                double        data_z,
                 const Series* series,
                 size_t        index,
                 const Axes3D* axes3d);
-    bool toggle_or_add_3d(float         data_x,
-                          float         data_y,
-                          float         data_z,
+    bool toggle_or_add_3d(double        data_x,
+                          double        data_y,
+                          double        data_z,
                           const Series* series,
                           size_t        index,
                           const Axes3D* axes3d);

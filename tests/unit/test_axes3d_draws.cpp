@@ -516,13 +516,13 @@ TEST(Axes3DDraws, EveryTypeIsFoundAndListsWhatItDraws)
                 module->build(
                     SeriesView{.series = *s, .color = s->color(), .background = colors::white},
                     draws);
-                const Series3DGeometry g = module->geometry(*s);
+                const Series3DGeometry g = module->geometry(*s, {});
                 for (const Series3DPrimitive& p : draws)
                 {
                     using Kind = Series3DPrimitive::Kind;
                     if (p.kind == Kind::FloorLines)
                     {
-                        EXPECT_FALSE(module->floor_lines(*s).empty()) << module->name;
+                        EXPECT_FALSE(module->floor_lines(*s, {}).empty()) << module->name;
                         continue;
                     }
                     const size_t size = p.kind == Kind::Triangles ? g.triangles.size()
@@ -690,14 +690,14 @@ TEST(Axes3DDraws, GapsDoNotUpsetTheOrderOfTriangles)
             vertices.insert(vertices.end(), {0.0f, 0.0f, 1.0f});
             indices.push_back(t * 3 + k);
         }
-    sort_triangles_back_to_front(indices,
-                                 0,
-                                 indices.size(),
-                                 vertices,
-                                 mat4_identity(),
-                                 {0.0, 0.0, 100.0},
-                                 {0.0, 0.0, -1.0},
-                                 false);
+    TriangleSorter sorter;
+    sorter.set_geometry(indices, vertices);
+    const auto generated = indices;
+    sorter.sort(generated,
+                0,
+                generated.size() / 3,
+                {mat4_identity(), {0.0, 0.0, 100.0}, {0.0, 0.0, -1.0}, false},
+                indices);
     float last = -1.0f;   // the eye is at z = 100: the lowest is the farthest
     for (size_t i = 0; i < indices.size(); i += 3)
     {
@@ -707,6 +707,73 @@ TEST(Axes3DDraws, GapsDoNotUpsetTheOrderOfTriangles)
         EXPECT_GT(z, last);
         last = z;
     }
+}
+
+TEST(Axes3DDraws, LargeTranslucentMeshesAreDrawnBackToFront)
+{
+    constexpr uint32_t    n = 368;   // n * n * 2 = 270848 triangles
+    std::vector<float>    vertices;
+    std::vector<uint32_t> indices;
+    for (uint32_t j = 0; j <= n; ++j)
+        for (uint32_t i = 0; i <= n; ++i)
+        {
+            const float x = static_cast<float>(i) / n;
+            const float y = static_cast<float>(j) / n;
+            vertices.insert(vertices.end(),
+                            {x, y, std::sin(9.0f * x + 5.0f * y), 0.0f, 0.0f, 1.0f});
+        }
+    for (uint32_t j = 0; j < n; ++j)
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            const uint32_t a = j * (n + 1) + i;
+            indices.insert(indices.end(), {a, a + 1, a + n + 1, a + 1, a + n + 2, a + n + 1});
+        }
+    Figure fig({.width = 600, .height = 500});
+    auto&  ax = fig.subplot3d(1, 1, 1);
+    ax.mesh(vertices, indices).opacity(0.5f);
+
+    // The largest step towards the back between two triangles in drawing order.
+    const auto disorder = [&](const DrawLogBackend& backend)
+    {
+        const mat4 model = ax.data_to_normalized_matrix();
+        const vec3 eye   = ax.camera().position;
+        for (const LoggedDraw& d : backend.draws)
+        {
+            if (d.pipeline != PipelineType::Mesh3D_Transparent)
+                continue;
+            const std::vector<float> raw = backend.floats(d.indices);
+            std::vector<uint32_t>    order(raw.size());
+            std::memcpy(order.data(), raw.data(), raw.size() * sizeof(float));
+            EXPECT_EQ(order.size(), indices.size());
+            double worst = 0.0;
+            double last  = std::numeric_limits<double>::infinity();
+            for (size_t t = 0; t + 2 < order.size(); t += 3)
+            {
+                vec3 c{0.0, 0.0, 0.0};
+                for (size_t k = 0; k < 3; ++k)
+                {
+                    const float* v = &vertices[size_t{order[t + k]} * 6];
+                    c              = c + vec3{v[0], v[1], v[2]} * (1.0 / 3.0);
+                }
+                const vec4   w    = mat4_mul_vec4(model, {c.x, c.y, c.z, 1.0});
+                const double dist = vec3_length(vec3{w.x, w.y, w.z} - eye);
+                worst             = std::max(worst, dist - last);
+                last              = dist;
+            }
+            return worst;
+        }
+        ADD_FAILURE() << "the mesh was not drawn";
+        return 0.0;
+    };
+    GpuFrame frame(fig);
+    EXPECT_LT(disorder(frame.backend), 1e-3);
+
+    // Moving a little keeps the order; the next frame at rest has the exact one.
+    ax.camera().set_azimuth(ax.camera().azimuth + 3.0f);
+    frame.draw(fig);
+    EXPECT_LT(disorder(frame.backend), 0.5);
+    frame.draw(fig);
+    EXPECT_LT(disorder(frame.backend), 1e-3);
 }
 
 // A plugin's shader reads the colour, the opacity or both.

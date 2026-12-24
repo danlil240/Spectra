@@ -143,7 +143,6 @@ void LayoutManager::compute_zones()
     inspector_rect_   = compute_inspector();
     left_panel_rect_  = compute_left_panel();
     status_bar_rect_  = compute_status_bar();
-    tab_bar_rect_     = compute_tab_bar();
     workspace_rect_   = compute_workspace();
     canvas_rect_      = canvas_override_set_ ? canvas_override_ : workspace_rect_;
 }
@@ -188,17 +187,6 @@ Rect LayoutManager::compute_status_bar() const
     return Rect{0.0f, window_height_ - status_bar_height(), window_width_, status_bar_height()};
 }
 
-Rect LayoutManager::compute_tab_bar() const
-{
-    if (!tab_bar_visible_)
-    {
-        return Rect{0.0f, 0.0f, 0.0f, 0.0f};
-    }
-    float x = nav_rail_anim_width_ + left_fit_width_ + PLOT_LEFT_MARGIN;
-    float w = window_width_ - x - inspector_anim_width_;
-    return Rect{x, command_bar_height(), std::max(0.0f, w), tab_bar_height()};
-}
-
 Rect LayoutManager::workspace_rect() const
 {
     return workspace_rect_;
@@ -212,21 +200,7 @@ Rect LayoutManager::compute_workspace() const
 
     float h = window_height_ - command_bar_height() - status_bar_height() - bottom_panel_height_;
 
-    // Offset canvas below tab bar when visible
-    if (tab_bar_visible_)
-    {
-        y += tab_bar_height();
-        h -= tab_bar_height();
-    }
-
     return Rect{x, y, std::max(0.0f, w), std::max(0.0f, h)};
-}
-
-Rect LayoutManager::compute_canvas() const
-{
-    if (canvas_override_set_)
-        return canvas_override_;
-    return compute_workspace();
 }
 
 // Zone rectangle getters
@@ -253,11 +227,6 @@ Rect LayoutManager::left_panel_rect() const
 Rect LayoutManager::status_bar_rect() const
 {
     return status_bar_rect_;
-}
-
-Rect LayoutManager::tab_bar_rect() const
-{
-    return tab_bar_rect_;
 }
 
 float LayoutManager::nav_rail_width() const
@@ -356,11 +325,6 @@ void LayoutManager::set_nav_rail_expanded(bool expanded)
 {
     nav_rail_expanded_ = expanded;
     fit_to_window();
-}
-
-void LayoutManager::set_tab_bar_visible(bool visible)
-{
-    tab_bar_visible_ = visible;
 }
 
 float LayoutManager::nav_rail_content_height(int   button_count,

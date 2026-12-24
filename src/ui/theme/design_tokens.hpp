@@ -197,11 +197,9 @@ constexpr float NAV_RAIL_BORDER_ALPHA_ACTIVE    = 0.55f;
 constexpr float NAV_RAIL_BORDER_ALPHA_HOVER     = 0.36f;
 
 // Tab bar
-constexpr float TAB_BAR_SELECTED_HEIGHT_EXTRA = 3.0f;    // selected tab grows upward
-constexpr float TAB_BAR_HORIZONTAL_PADDING    = 22.0f;   // title side padding
+constexpr float TAB_BAR_SELECTED_HEIGHT_EXTRA = 3.0f;   // selected tab grows upward
 constexpr float TAB_BAR_CLOSE_BTN_SIZE        = 14.0f;
 constexpr float TAB_BAR_CLOSE_BTN_PAD_RIGHT   = 10.0f;
-constexpr float TAB_BAR_PLUS_SIZE             = 6.0f;   // half-bar of plus sign
 constexpr float TAB_BAR_UNDERLINE_HEIGHT      = 2.5f;
 constexpr float TAB_BAR_RADIUS                = 8.0f;   // r8
 constexpr float TAB_BAR_MIN_WIDTH             = 104.0f;
@@ -237,24 +235,18 @@ constexpr float CANVAS_FRAME_GLOW_ALPHA   = 0.10f;
 constexpr float CANVAS_VIGNETTE_ALPHA     = 0.16f;
 
 // ROS / product panel component geometry
-constexpr float TOOLBAR_BUTTON_SIZE     = 28.0f;
-constexpr float TOOLBAR_BUTTON_GAP      = 4.0f;
-constexpr float TOOLBAR_HEIGHT          = 36.0f;
-constexpr float STAT_CARD_MIN_WIDTH     = 120.0f;
-constexpr float STAT_CARD_HEIGHT        = 64.0f;
-constexpr float STAT_CARD_GAP           = 8.0f;
-constexpr float EMPTY_STATE_ICON_SIZE   = 40.0f;
-constexpr float EMPTY_STATE_MAX_WIDTH   = 360.0f;
-constexpr float EMPTY_STATE_ACTION_GAP  = 8.0f;
-constexpr float DROP_ZONE_BORDER_WIDTH  = 2.0f;
-constexpr float DROP_ZONE_DASH_LEN      = 8.0f;
-constexpr float DROP_ZONE_ALPHA_VALID   = 0.22f;
-constexpr float DROP_ZONE_ALPHA_INVALID = 0.14f;
-constexpr float PANEL_HEADER_HEIGHT     = 40.0f;
-constexpr float SEARCH_BOX_HEIGHT       = 28.0f;
-constexpr float SEARCH_CLEAR_BTN_SIZE   = 18.0f;
-constexpr float LEGEND_ROW_HEIGHT       = 22.0f;
-constexpr float LEGEND_SWATCH_SIZE      = 10.0f;
-constexpr float TIME_PRESET_BTN_WIDTH   = 36.0f;
+constexpr float TOOLBAR_BUTTON_SIZE    = 28.0f;
+constexpr float TOOLBAR_HEIGHT         = 36.0f;
+constexpr float STAT_CARD_MIN_WIDTH    = 120.0f;
+constexpr float STAT_CARD_HEIGHT       = 64.0f;
+constexpr float STAT_CARD_GAP          = 8.0f;
+constexpr float EMPTY_STATE_ICON_SIZE  = 40.0f;
+constexpr float EMPTY_STATE_MAX_WIDTH  = 360.0f;
+constexpr float EMPTY_STATE_ACTION_GAP = 8.0f;
+constexpr float SEARCH_BOX_HEIGHT      = 28.0f;
+constexpr float SEARCH_CLEAR_BTN_SIZE  = 18.0f;
+constexpr float LEGEND_ROW_HEIGHT      = 22.0f;
+constexpr float LEGEND_SWATCH_SIZE     = 10.0f;
+constexpr float TIME_PRESET_BTN_WIDTH  = 36.0f;
 
 }   // namespace spectra::ui::tokens

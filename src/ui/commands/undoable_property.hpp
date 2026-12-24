@@ -151,47 +151,13 @@ inline void undoable_set_line_width(UndoManager* mgr, Figure& fig, LineSeries& l
 
 // ─── Marker size ─────────────────────────────────────────────────────────────
 
-inline void undoable_set_marker_size(UndoManager*   mgr,
-                                     Figure&        fig,
-                                     ScatterSeries& sc,
-                                     float          new_size)
-{
-    edit(mgr, fig, "Change marker size", [&] { sc.size(new_size); });
-}
-
 // ─── Line style ──────────────────────────────────────────────────────────────
-
-inline void undoable_set_line_style(UndoManager* mgr, Figure& fig, Series& s, LineStyle new_style)
-{
-    edit(mgr, fig, "Change line style", [&] { s.line_style(new_style); });
-}
 
 // ─── Marker style ────────────────────────────────────────────────────────────
 
-inline void undoable_set_marker_style(UndoManager* mgr,
-                                      Figure&      fig,
-                                      Series&      s,
-                                      MarkerStyle  new_style)
-{
-    edit(mgr, fig, "Change marker style", [&] { s.marker_style(new_style); });
-}
-
 // ─── Series marker size (on base Series) ─────────────────────────────────────
 
-inline void undoable_set_series_marker_size(UndoManager* mgr,
-                                            Figure&      fig,
-                                            Series&      s,
-                                            float        new_size)
-{
-    edit(mgr, fig, "Change marker size", [&] { s.marker_size(new_size); });
-}
-
 // ─── Series opacity ──────────────────────────────────────────────────────────
-
-inline void undoable_set_opacity(UndoManager* mgr, Figure& fig, Series& s, float new_opacity)
-{
-    edit(mgr, fig, "Change opacity", [&] { s.opacity(new_opacity); });
-}
 
 // ─── Legend visibility ───────────────────────────────────────────────────────
 

@@ -310,9 +310,6 @@ class InputHandler
     // where float would quantize to ~128 s steps.
     void screen_to_data(double screen_x, double screen_y, double& data_x, double& data_y) const;
 
-    // Hit-test: find which Axes the cursor is over (public for context menu)
-    Axes* hit_test_axes(double screen_x, double screen_y) const;
-
     // Hit-test all axes (including 3D) — returns AxesBase*
     AxesBase* hit_test_all_axes(double screen_x, double screen_y) const;
 
@@ -451,8 +448,6 @@ class InputHandler
                                const char*   undo_label,
                                bool          target_auto_ortho);
     void set_axes3d_auto_ortho(const Axes3D* axes3d, bool on);
-    // Click on the view cube of a 3D axes; true when consumed.
-    bool handle_view_cube_click(Axes3D* axes3d, double x, double y);
     void update_axes3d_arrow_hover(AxesBase* hit_base, double x, double y);
 
     // ─── View history helpers (input_pan_zoom.cpp) ──────────────────────
@@ -635,9 +630,6 @@ class InputHandler
     static constexpr std::chrono::milliseconds WHEEL_COALESCE_WINDOW{600};
 
     // 3D drag undo snapshots (captured at drag-start)
-    AxisLimits      drag3d_start_xlim_{};
-    AxisLimits      drag3d_start_ylim_{};
-    AxisLimits      drag3d_start_zlim_{};
     Camera          drag3d_start_camera_{};
     ViewState       drag3d_start_view_;   // for the view history entry of the drag
     LivePtr<Axes3D> drag3d_axes_;
@@ -800,7 +792,6 @@ class InputHandler
     static constexpr int KEY_S       = 83;
     static constexpr int KEY_C       = 67;
     static constexpr int KEY_A       = 65;
-    static constexpr int KEY_Q       = 81;
     static constexpr int KEY_ESCAPE  = 256;
     static constexpr int MOD_SHIFT   = 0x0001;
     static constexpr int MOD_CONTROL = 0x0002;

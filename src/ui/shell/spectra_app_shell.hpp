@@ -32,7 +32,6 @@ class SpectraAppShell : public AppShell
    public:
     explicit SpectraAppShell(spectra::ImGuiIntegration* imgui = nullptr);
 
-    void bind_imgui(spectra::ImGuiIntegration* imgui);
     void set_layout_manager(spectra::LayoutManager* lm);
     void set_current_figure(spectra::Figure* figure);
 
@@ -74,7 +73,6 @@ class SpectraAppShell : public AppShell
     bool toggle_panel(std::string_view id);
 
     std::map<std::string, bool> capture_panel_visibility() const;
-    void                        apply_panel_visibility(const std::map<std::string, bool>& vis);
 
     // Command that toggles a core panel ("core.timeline" -> "panel.toggle_timeline").
     static std::string panel_command_id(const std::string& panel_id);

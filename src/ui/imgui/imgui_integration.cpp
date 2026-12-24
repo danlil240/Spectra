@@ -377,13 +377,6 @@ void ImGuiIntegration::enable_docking()
     #endif
 }
 
-void ImGuiIntegration::enable_viewports()
-{
-    // Multi-viewport is incompatible with Spectra's overlay coordinate
-    // system (all positions are window-relative, ViewportsEnable switches
-    // them to screen-absolute).  Kept as a no-op for API stability.
-}
-
 void ImGuiIntegration::shutdown()
 {
     if (!initialized_)
@@ -861,7 +854,7 @@ namespace
 {
 
 // The view cube of every 3D axes of `figure` (geometry: ui/overlay/view_cube.hpp;
-// clicks are handled by InputHandler::handle_view_cube_click).
+// clicks are handled by InputHandler).
 void draw_view_cubes(Figure& figure, ImDrawList* dl, ImFont* font, float ui_scale)
 {
     if (!dl)
@@ -2703,11 +2696,6 @@ void ImGuiIntegration::render(VulkanBackend& backend) const
         }
     }
     ImGui_ImplVulkan_RenderDrawData(dd, backend.current_command_buffer());
-}
-
-void ImGuiIntegration::render_viewports()
-{
-    // No-op — see enable_viewports().
 }
 
 bool ImGuiIntegration::wants_capture_mouse() const

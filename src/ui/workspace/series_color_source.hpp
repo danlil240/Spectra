@@ -63,10 +63,4 @@ inline void apply_color_source(Series& s, const SeriesColorSource& src, const Co
     s.color(resolved);
 }
 
-// Copies @p from's colour and its source onto @p to.
-inline void copy_color_source(Series& to, const Series& from)
-{
-    apply_color_source(to, color_source_of(from), from.color());
-}
-
 }   // namespace spectra

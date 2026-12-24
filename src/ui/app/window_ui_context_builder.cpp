@@ -437,43 +437,6 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             if (index < ids.size())
                 fig_mgr_ptr->queue_close(ids[index]);
         });
-    ui->figure_tabs->set_tab_add_callback([fig_mgr_ptr]() { fig_mgr_ptr->queue_create(); });
-    ui->figure_tabs->set_tab_duplicate_callback(
-        [fig_mgr_ptr](size_t index)
-        {
-            const auto& ids = fig_mgr_ptr->figure_ids();
-            if (index < ids.size())
-                fig_mgr_ptr->duplicate_figure(ids[index]);
-        });
-    ui->figure_tabs->set_tab_close_all_except_callback(
-        [fig_mgr_ptr](size_t index)
-        {
-            const auto& ids = fig_mgr_ptr->figure_ids();
-            if (index < ids.size())
-                fig_mgr_ptr->close_all_except(ids[index]);
-        });
-    ui->figure_tabs->set_tab_close_to_right_callback(
-        [fig_mgr_ptr](size_t index)
-        {
-            const auto& ids = fig_mgr_ptr->figure_ids();
-            if (index < ids.size())
-                fig_mgr_ptr->close_to_right(ids[index]);
-        });
-    ui->figure_tabs->set_tab_rename_callback(
-        [fig_mgr_ptr, undo = &ui->undo_mgr](size_t index, const std::string& title)
-        {
-            const auto& ids = fig_mgr_ptr->figure_ids();
-            if (index < ids.size())
-                rename_figure_undoable(*fig_mgr_ptr, undo, ids[index], title);
-        });
-
-    ui->figure_tabs->set_tab_drag_out_callback([dock_ptr](size_t index, float mx, float my)
-                                               { dock_ptr->begin_drag(index, mx, my); });
-    ui->figure_tabs->set_tab_drag_update_callback([dock_ptr](size_t, float mx, float my)
-                                                  { dock_ptr->update_drag(mx, my); });
-    ui->figure_tabs->set_tab_drag_end_callback([dock_ptr](size_t, float mx, float my)
-                                               { dock_ptr->end_drag(mx, my); });
-    ui->figure_tabs->set_tab_drag_cancel_callback([dock_ptr](size_t) { dock_ptr->cancel_drag(); });
 
     ui->overlay_registry = options.overlay_registry;
     ui->plugin_manager   = options.plugin_manager;
@@ -483,7 +446,6 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui = std::make_unique<ImGuiIntegration>();
         ui->imgui_ui->set_theme_manager(options.theme_mgr);
         ui->imgui_ui->set_dock_system(&ui->dock_system);
-        ui->imgui_ui->set_tab_bar(ui->figure_tabs.get());
         ui->imgui_ui->set_command_palette(&ui->cmd_palette);
         ui->imgui_ui->set_command_registry(&ui->cmd_registry);
         ui->imgui_ui->set_shortcut_manager(&ui->shortcut_mgr);

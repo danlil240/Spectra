@@ -503,4 +503,3 @@ TEST_F(BoxZoomTest, CtrlDragBoxZoomDoesNotPan)
     auto xlim_after = axes().x_limits();
     EXPECT_NE(xlim_after.min, xlim_before.min);
 }
-

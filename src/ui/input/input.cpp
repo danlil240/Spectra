@@ -332,25 +332,6 @@ bool InputHandler::point_in_interaction_rect(double x, double y) const
 
 // ─── Hit-testing ────────────────────────────────────────────────────────────
 
-Axes* InputHandler::hit_test_axes(double screen_x, double screen_y) const
-{
-    if (!figure_)
-        return nullptr;
-
-    for (auto& axes_ptr : figure_->axes())
-    {
-        if (!axes_ptr)
-            continue;
-        const auto& vp = axes_ptr->viewport();
-        if (static_cast<float>(screen_x) >= vp.x && static_cast<float>(screen_x) <= vp.x + vp.w
-            && static_cast<float>(screen_y) >= vp.y && static_cast<float>(screen_y) <= vp.y + vp.h)
-        {
-            return axes_ptr.get();
-        }
-    }
-    return nullptr;
-}
-
 const Rect& InputHandler::viewport_for_axes(const AxesBase* axes) const
 {
     if (axes)

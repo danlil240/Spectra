@@ -194,9 +194,9 @@ class RegionSelect
     RegionStatistics stats_;
 
     // Animation
-    float             opacity_           = 0.0f;
-    float             target_            = 0.0f;   // the fade ends here
-    int               drawn_             = -1;     // frame of the last draw
+    float opacity_ = 0.0f;
+    float target_  = 0.0f;   // the fade ends here
+    int   drawn_   = -1;     // frame of the last draw
 
     // Fonts
     ImFont* font_body_    = nullptr;

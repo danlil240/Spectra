@@ -164,25 +164,6 @@ void InputHandler::toggle_axes3d_projection(Axes3D* axes3d)
     undo_mgr_->end_group();
 }
 
-bool InputHandler::handle_view_cube_click(Axes3D* axes3d, double x, double y)
-{
-    const view_cube::Hit hit =
-        view_cube::hit_test(*axes3d, static_cast<float>(x), static_cast<float>(y), ui_scale_);
-    switch (hit.kind)
-    {
-        case view_cube::HitKind::Face:
-            SPECTRA_LOG_DEBUG("input", "View cube click — snap to preset view");
-            apply_axes3d_view_preset(axes3d, hit.preset);
-            return true;
-        case view_cube::HitKind::ProjectionToggle:
-            toggle_axes3d_projection(axes3d);
-            return true;
-        case view_cube::HitKind::None:
-            break;
-    }
-    return false;
-}
-
 // ─── 3D camera interaction (orbit, right-click zoom, middle/Shift+Left pan) ─
 
 void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
@@ -202,9 +183,6 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
         drag_start_y_        = y;
         mode_                = InteractionMode::Dragging;
         drag3d_axes_         = axes3d;
-        drag3d_start_xlim_   = axes3d->x_limits();
-        drag3d_start_ylim_   = axes3d->y_limits();
-        drag3d_start_zlim_   = axes3d->z_limits();
         drag3d_start_camera_ = axes3d->camera();
         drag3d_start_view_   = capture_view_3d(axes3d);
     };
@@ -282,9 +260,6 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
         mode_             = InteractionMode::Dragging;
         // Capture state for undo
         drag3d_axes_         = axes3d;
-        drag3d_start_xlim_   = axes3d->x_limits();
-        drag3d_start_ylim_   = axes3d->y_limits();
-        drag3d_start_zlim_   = axes3d->z_limits();
         drag3d_start_camera_ = axes3d->camera();
         drag3d_start_view_   = capture_view_3d(axes3d);
         return;
@@ -364,9 +339,6 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
         mode_                 = InteractionMode::Dragging;
         // Capture state for undo
         drag3d_axes_         = axes3d;
-        drag3d_start_xlim_   = axes3d->x_limits();
-        drag3d_start_ylim_   = axes3d->y_limits();
-        drag3d_start_zlim_   = axes3d->z_limits();
         drag3d_start_camera_ = axes3d->camera();
         drag3d_start_view_   = capture_view_3d(axes3d);
         // Project normalized-cube unit axes via proj * view (NOT proj * view * model,
@@ -1875,11 +1847,7 @@ bool InputHandler::fit_axes(Axes* ax, ViewState& after, const HomeView* home)
     }
     const auto go = [&](Axes& axes, const AxesView& to)
     {
-        anim_ctrl_->animate_axis_limits(axes,
-                                        to.x,
-                                        to.y,
-                                        AUTOFIT_ANIM_DURATION,
-                                        ease::ease_out);
+        anim_ctrl_->animate_axis_limits(axes, to.x, to.y, AUTOFIT_ANIM_DURATION, ease::ease_out);
         std::erase_if(running_fits_, [&](const AxesView& f) { return f.axes == &axes; });
         running_fits_.push_back(to);
     };

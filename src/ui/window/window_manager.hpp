@@ -453,13 +453,6 @@ class WindowManager
     void shutdown();
 
    private:
-    // Create Vulkan resources (surface, swapchain, cmd buffers, sync) for a
-    // WindowContext that already has a valid glfw_window pointer.
-    bool init_vulkan_resources(WindowContext& wctx, uint32_t width, uint32_t height);
-
-    // Destroy Vulkan resources for a window context (surface, swapchain, etc).
-    void destroy_vulkan_resources(WindowContext& wctx);
-
     // Rebuild the active_ptrs_ cache from windows_.
     void rebuild_active_list();
 
@@ -484,9 +477,6 @@ class WindowManager
 
     // Helper: find the WindowContext for a GLFW window handle
     WindowContext* find_by_glfw_window(GLFWwindow* window) const;
-
-    // Helper: find the WindowContext for an SDL3 window handle
-    WindowContext* find_by_sdl3_window(SDL_Window* window) const;
 
     // Every window, or only `of` for what stays inside it (the pointer over it,
     // the wheel).
@@ -534,7 +524,6 @@ class WindowManager
 
     // Tearoff preview window (0 = none active)
     uint32_t preview_window_id_ = 0;
-    bool     preview_rendered_  = false;   // True after preview has been rendered at least once
 
     // Pre-created hidden preview window for instant tearoff.
     // Lives outside windows_ when pooled; moved in on show, back on hide.

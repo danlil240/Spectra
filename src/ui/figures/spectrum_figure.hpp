@@ -132,19 +132,10 @@ bool redraw_spectrum(UndoManager*            undo,
                      const std::string&      label,
                      std::string&            error);
 
-// Opens a new figure with build_spectrum_figure() and switches to it.  On
-// failure no figure is left behind: returns INVALID_FIGURE_ID with `error` set.
-// `source_out`, when given, receives the samples (to redraw with other settings).
-FigureId open_spectrum_figure(FigureManager&          figures,
-                              const Series&           series,
-                              SpectrumView            view,
-                              std::string&            error,
-                              SpectrumTimeUnit        unit       = SpectrumTimeUnit::Seconds,
-                              const SpectrumSettings& settings   = {},
-                              SpectrumSource*         source_out = nullptr);
-
-// The same, from samples already read (spectrum_source()); `source_out`, when
-// given, receives them.
+// Opens a new figure with build_spectrum_figure() and switches to it, from
+// samples already read (spectrum_source()).  On failure no figure is left
+// behind: returns INVALID_FIGURE_ID with `error` set.  `source_out`, when
+// given, receives the samples (to redraw with other settings).
 FigureId open_spectrum_figure(FigureManager&          figures,
                               SpectrumSource          source,
                               std::string&            error,

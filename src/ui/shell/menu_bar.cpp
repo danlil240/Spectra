@@ -14,10 +14,6 @@ namespace spectra::ui::shell
 {
 namespace
 {
-}   // namespace
-
-namespace
-{
 using ImGuiMenuItem = spectra::ImGuiIntegration::MenuItem;
 
 void append_separator(std::vector<ImGuiMenuItem>& out)
@@ -89,54 +85,6 @@ std::vector<spectra::ImGuiIntegration::MenuItem> to_imgui_menu_items(
         out.pop_back();
     return out;
 }
-
-namespace
-{
-void render_menu_items(const std::vector<MenuAction>& items, const ShortcutResolver& resolve)
-{
-    for (const MenuAction& action : items)
-    {
-        if (action.separator)
-        {
-            ImGui::Separator();
-            continue;
-        }
-
-        if (!action.submenu.empty())
-        {
-            if (ImGui::BeginMenu(action.label.c_str()))
-            {
-                render_menu_items(action.submenu, resolve);
-                ImGui::EndMenu();
-            }
-            continue;
-        }
-
-        const bool  en           = !action.enabled || action.enabled();
-        const bool  is_checkable = static_cast<bool>(action.checked);
-        const bool  chk          = is_checkable && action.checked();
-        std::string shortcut     = action.shortcut;
-        if (shortcut.empty() && !action.command_id.empty() && resolve)
-            shortcut = resolve(action.command_id);
-        const char* shortcut_ptr = shortcut.empty() ? nullptr : shortcut.c_str();
-
-        std::string label = action.dynamic_label ? action.dynamic_label() : action.label;
-        if (label.empty())
-            label = action.label;
-        if (ImGui::MenuItem(label.c_str(), shortcut_ptr, chk, en) && action.on_click)
-        {
-            log_ui_action("menu", action.label, "ok");
-            action.on_click();
-        }
-        if (action.tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        {
-            const std::string tip = action.tooltip();
-            if (!tip.empty())
-                ImGui::SetTooltip("%s", tip.c_str());
-        }
-    }
-}
-}   // namespace
 
 Menu::Menu(std::string name) : name_(std::move(name)) {}
 
@@ -344,72 +292,10 @@ std::vector<spectra::ImGuiIntegration::MenuItem> MenuBar::imgui_items(const Menu
     return to_imgui_menu_items(menu.items(), shortcut_resolver_);
 }
 
-void MenuBar::draw()
-{
-    if (!ImGui::BeginMainMenuBar())
-        return;
-
-    for (const Menu& m : menus_)
-    {
-        if (ImGui::BeginMenu(m.name().c_str()))
-        {
-            if (m.item_source())
-            {
-                for (const ImGuiMenuItem& item : m.item_source()())
-                {
-                    if (item.label.empty())
-                        ImGui::Separator();
-                    else if (ImGui::MenuItem(
-                                 item.label.c_str(),
-                                 item.shortcut.empty() ? nullptr : item.shortcut.c_str(),
-                                 item.checked && item.checked(),
-                                 static_cast<bool>(item.callback))
-                             && item.callback)
-                        item.callback();
-                }
-            }
-            else
-            {
-                render_menu_items(m.items(), shortcut_resolver_);
-            }
-            ImGui::EndMenu();
-        }
-    }
-
-    ImGui::EndMainMenuBar();
-}
-
-void MenuBar::set_trailing_draw(std::function<void()> fn)
-{
-    trailing_draw_ = std::move(fn);
-}
-
 void MenuBar::set_shortcut_resolver(ShortcutResolver fn)
 {
     shortcut_resolver_ = std::move(fn);
 }
 
-void MenuBar::draw_command_bar(spectra::ImGuiIntegration* imgui)
-{
-    if (!imgui)
-        return;
-
-    if (!imgui->begin_command_bar())
-    {
-        imgui->end_command_bar();
-        return;
-    }
-
-    for (const Menu& m : menus_)
-    {
-        imgui->render_menubar_menu(m.name().c_str(), [this, &m]() { return imgui_items(m); });
-        ImGui::SameLine();
-    }
-
-    if (trailing_draw_)
-        trailing_draw_();
-
-    imgui->end_command_bar();
-}
 }   // namespace spectra::ui::shell
 #endif   // SPECTRA_USE_IMGUI

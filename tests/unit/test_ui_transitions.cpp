@@ -296,7 +296,6 @@ TEST(UiTransitions, LayoutUpdatePerformance)
     LayoutManager lm;
     lm.set_inspector_visible(true);
     lm.set_nav_rail_expanded(true);
-    lm.set_tab_bar_visible(true);
 
     auto start = std::chrono::high_resolution_clock::now();
     for (int i = 0; i < 1000; ++i)

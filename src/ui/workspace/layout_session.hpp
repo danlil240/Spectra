@@ -37,8 +37,7 @@ class LayoutSession
     FileCsvBindingProvider& csv_provider() { return csv_; }
     // Resolves ulog:// bindings (the PX4 viewer registers its open log).  Not
     // owned; clear it before the provider goes away.
-    void                 set_ulog_provider(UlogBindingProvider* provider) { ulog_ = provider; }
-    UlogBindingProvider* ulog_provider() const { return ulog_; }
+    void set_ulog_provider(UlogBindingProvider* provider) { ulog_ = provider; }
     // Resolves the bindings of an add-on's own URI scheme ("ros"); an empty
     // @p fn takes it back.
     void            set_binding_provider(const std::string& scheme, BindingFn fn);

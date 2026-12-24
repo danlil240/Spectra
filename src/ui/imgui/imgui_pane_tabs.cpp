@@ -593,19 +593,11 @@ void ImGuiIntegration::draw_pane_tab_headers()
                     pane_tab_drag_.source_pane_id = ph.pane->id();
                     pane_tab_drag_.dragged_figure_index =
                         pressed ? tr.figure_index : INVALID_FIGURE_ID;
-                    pane_tab_drag_.drag_start_x  = mouse.x;
-                    pane_tab_drag_.drag_start_y  = mouse.y;
-                    pane_tab_drag_.cross_pane    = false;
-                    pane_tab_drag_.dock_dragging = false;
-                    // Capture source tab rect for preview animation origin
-                    pane_tab_drag_.source_tab_x    = tr.x;
-                    pane_tab_drag_.source_tab_y    = tr.y;
-                    pane_tab_drag_.source_tab_w    = tr.w;
-                    pane_tab_drag_.source_tab_h    = tr.h;
-                    pane_tab_drag_.preview_active  = false;
-                    pane_tab_drag_.preview_scale   = 0.0f;
-                    pane_tab_drag_.preview_opacity = 0.0f;
-                    pane_tab_drag_.preview_shadow  = 0.0f;
+                    pane_tab_drag_.drag_start_x   = mouse.x;
+                    pane_tab_drag_.drag_start_y   = mouse.y;
+                    pane_tab_drag_.cross_pane     = false;
+                    pane_tab_drag_.dock_dragging  = false;
+                    pane_tab_drag_.preview_active = false;
                 }
 
                 // Right-click context menu (opened once in Phase 5 ##pane_tab_popup_host)

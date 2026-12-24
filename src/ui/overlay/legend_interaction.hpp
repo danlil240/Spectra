@@ -88,12 +88,6 @@ class LegendInteraction
     // A row is still fading after the last update().
     bool animating() const { return rows_fading_; }
 
-    // Get the effective opacity for a series (for use by the renderer).
-    float series_opacity(const Series* series) const;
-
-    // Check if a series is toggled visible by the user.
-    bool is_series_visible(const Series* series) const;
-
     // Series whose legend row the pointer was over at the last draw (its
     // instance ID, 0 when none).  Its axes' other visible series are dimmed
     // by the renderer while it is hovered (dimmed_series()).

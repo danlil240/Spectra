@@ -422,8 +422,6 @@ struct EmbedSurface::Impl
                     });
 
                 // Apply UI chrome visibility from config
-                imgui_ui->get_layout_manager().set_tab_bar_visible(
-                    false);   // Always off for embed (single figure)
                 apply_chrome();
             }
         }
@@ -567,9 +565,6 @@ struct EmbedSurface::Impl
             // Consume scroll (one-shot per frame, like GLFW)
             mouse_wheel   = 0.0f;
             mouse_wheel_h = 0.0f;
-
-            // Always hide tab bar for embed (single-figure surface)
-            imgui_ui->get_layout_manager().set_tab_bar_visible(false);
 
             // Pre-compute subplot layout BEFORE build_ui so that legend
             // positions are correct on the very first rendered frame.

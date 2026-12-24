@@ -24,13 +24,11 @@ class PanelRegistry
     // The same, placed before the panel @p before_id in menus and the nav rail
     // (at the end when there is none).
     Panel* add_before(std::unique_ptr<Panel> p, std::string_view before_id);
-    // Removes and destroys the panel with @p id.  Not during draw_all().
+    // Removes and destroys the panel with @p id.  Not while the panels are drawn.
     bool   remove(std::string_view id);
     Panel* find(std::string_view id) const;
     bool   set_visible(std::string_view id, bool v);
     bool   toggle(std::string_view id);
-
-    void draw_all();
 
     std::vector<Panel*>      all() const;
     std::vector<Panel*>      in_category(std::string_view cat) const;

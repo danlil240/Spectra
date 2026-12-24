@@ -834,14 +834,12 @@ int main(int argc, char* argv[])
     if (ui_ctx_ptr && ui_ctx_ptr->fig_mgr)
     {
         spectra::WindowUIContextRuntimeWireOptions wire_opts;
-        wire_opts.ui_ctx                      = ui_ctx_ptr;
-        wire_opts.registry                    = &registry;
-        wire_opts.session                     = &session;
-        wire_opts.active_figure               = active_figure;
-        wire_opts.has_animation               = frame_state.has_animation;
-        wire_opts.tab_split_mode              = spectra::TabSplitMode::DuplicateThenSplit;
-        wire_opts.tab_drag_already_wired      = ui_built_by_builder;
-        wire_opts.enable_window_tab_callbacks = true;
+        wire_opts.ui_ctx                 = ui_ctx_ptr;
+        wire_opts.registry               = &registry;
+        wire_opts.session                = &session;
+        wire_opts.active_figure          = active_figure;
+        wire_opts.has_animation          = frame_state.has_animation;
+        wire_opts.tab_drag_already_wired = ui_built_by_builder;
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
         wire_opts.window_manager = window_mgr.get();
     #endif

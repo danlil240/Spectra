@@ -63,9 +63,6 @@ struct HelpMenuOptions
 };
 void add_help_items(Menu& help, RegistrySource registry, const HelpMenuOptions& options = {});
 
-// Rail buttons every app ends with: Settings (the Settings window) and Help
-// (the shortcut sheet), in that order.
-NavItem settings_rail_item(std::function<spectra::ImGuiIntegration*()> imgui);
 NavItem help_rail_item(RegistrySource registry);
 }   // namespace spectra::ui::shell
 #endif   // SPECTRA_USE_IMGUI

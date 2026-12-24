@@ -128,11 +128,6 @@ void GlfwAdapter::poll_events()
     glfwPollEvents();
 }
 
-void GlfwAdapter::wait_events()
-{
-    glfwWaitEvents();
-}
-
 bool GlfwAdapter::should_close() const
 {
     return (window_ ? glfwWindowShouldClose(window_) : 1) != 0;
@@ -157,19 +152,6 @@ void GlfwAdapter::framebuffer_size(uint32_t& width, uint32_t& height) const
     {
         width  = 0;
         height = 0;
-    }
-}
-
-void GlfwAdapter::mouse_position(double& x, double& y) const
-{
-    if (window_)
-    {
-        glfwGetCursorPos(window_, &x, &y);
-    }
-    else
-    {
-        x = 0.0;
-        y = 0.0;
     }
 }
 
@@ -199,25 +181,10 @@ void GlfwAdapter::window_size(int& width, int& height) const
     }
 }
 
-void GlfwAdapter::hide_window()
-{
-    if (window_)
-        glfwHideWindow(window_);
-}
-
 void GlfwAdapter::show_window()
 {
     if (window_)
         show_window_on_screen(window_, /*positioned=*/false);
-}
-
-bool GlfwAdapter::is_mouse_button_pressed(int button) const
-{
-    if (window_)
-    {
-        return glfwGetMouseButton(window_, button) == GLFW_PRESS;
-    }
-    return false;
 }
 
 }   // namespace spectra

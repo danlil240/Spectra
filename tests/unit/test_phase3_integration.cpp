@@ -663,23 +663,6 @@ TEST(RecordingTimelineIntegration, ConfigValidation)
     (void)ok;
 }
 
-TEST(RecordingTimelineIntegration, MultiPaneConfig)
-{
-    RecordingConfig config;
-    config.format     = RecordingFormat::PNG_Sequence;
-    config.width      = 1280;
-    config.height     = 720;
-    config.fps        = 30.0f;
-    config.start_time = 0.0f;
-    config.end_time   = 1.0f;
-    config.pane_count = 4;
-    // Auto-grid: should compute 2x2 layout
-    config.output_path = (std::filesystem::temp_directory_path() / "spectra_rec_multi").string();
-
-    EXPECT_EQ(config.pane_count, 4u);
-    EXPECT_TRUE(config.pane_rects.empty());   // Auto-grid when empty
-}
-
 // ═══════════════════════════════════════════════════════════════════════════════
 // Integration: Full workspace v3 round-trip with all Phase 3 features
 // ═══════════════════════════════════════════════════════════════════════════════

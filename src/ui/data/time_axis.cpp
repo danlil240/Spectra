@@ -50,16 +50,6 @@ void shift_series(Axes& ax, double delta)
 
 }   // namespace
 
-void shift_x_axis(Axes& ax, double delta)
-{
-    if (delta == 0.0)
-        return;
-    const AxisLimits xl = ax.x_limits();
-    shift_series(ax, delta);
-    if (std::isfinite(xl.min) && std::isfinite(xl.max))
-        ax.xlim(xl.min + delta, xl.max + delta);
-}
-
 void set_x_axis_datetime(const std::vector<Axes*>& axes, bool on)
 {
     // Limits are read before anything moves: axes that share their x axis

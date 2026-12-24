@@ -59,6 +59,7 @@
     #include "ui/workspace/document_session.hpp"
     #include "ui/workspace/document_tracker.hpp"
     #include "ui/workspace/figure_serializer.hpp"
+    #include "ui/workspace/workspace.hpp"
     #include "ui/workspace/workspace_document.hpp"
 
     #ifdef _WIN32
@@ -2010,6 +2011,13 @@ class FileModelFixture : public ::testing::Test
         return *ui_ctx_;
     }
 
+    // How the frame loop tracks changes: the user's, then the program's.
+    static void frame(WindowUIContext& ui)
+    {
+        ui.document.detect_changes();
+        ui.document.absorb_external_changes();
+    }
+
     // What WindowRuntime does after a frame: series and axes leave now.
     static void end_frame(WindowUIContext& ui)
     {
@@ -2587,6 +2595,187 @@ TEST_F(FileModelFixture, OpenedFilesNameTheirTabsAndSayWhereTheyGo)
     ASSERT_EQ(ui.fig_mgr->count(), 2u);
     EXPECT_EQ(ui.fig_mgr->get_title(ui.fig_mgr->figure_ids()[0]), "alpha");
     EXPECT_EQ(ui.fig_mgr->get_title(ui.fig_mgr->figure_ids()[1]), "beta");
+    fs::remove_all(dir);
+}
+
+// New Figure from the start page, then Exit: "Save changes to Untitled?" about
+// a figure with nothing in it.
+TEST_F(FileModelFixture, AnEmptyFigureIsNothingToSave)
+{
+    auto& ui = build(INVALID_FIGURE_ID);
+    frame(ui);
+    const auto new_figure = [&]
+    {
+        EXPECT_TRUE(ui.cmd_registry.execute("figure.new"));
+        ui.fig_mgr->process_pending();
+        frame(ui);
+        return ui.fig_mgr->active_index();
+    };
+    const FigureId id = new_figure();
+    ASSERT_EQ(ui.fig_mgr->count(), 1u);
+    EXPECT_FALSE(ui.document.is_modified());
+    EXPECT_TRUE(ui.document.confirm_close_window({}));
+
+    // Its settings and further empty tabs do not make it work to keep.
+    Figure& fig = *registry_.get(id);
+    fig.axes()[0]->grid(false);
+    fig.subplot(2, 1, 2);
+    const FigureId other = new_figure();
+    EXPECT_FALSE(ui.document.is_modified());
+    EXPECT_FALSE(ui.document.is_figure_modified(id));
+    ui.fig_mgr->queue_close_keep_window(other);
+    ui.fig_mgr->process_pending();
+    frame(ui);
+    EXPECT_FALSE(ui.document.is_modified());
+
+    // Data is, and so is text that was typed.
+    fig.axes()[0]->line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    frame(ui);
+    EXPECT_TRUE(ui.document.is_figure_modified(id));
+    EXPECT_FALSE(ui.document.confirm_close_window({}));
+    ui.document.resolve_prompt(UnsavedChangesPrompt::Choice::Cancel);
+    fig.axes()[0]->clear_series();
+    frame(ui);
+    EXPECT_FALSE(ui.document.is_modified());
+    fig.axes()[0]->xlabel("time");
+    frame(ui);
+    EXPECT_TRUE(ui.document.is_modified());
+}
+
+// A plot closed with Don't Save next to an empty tab leaves nothing to save.
+TEST_F(FileModelFixture, AnEmptyFigureThatIsLeftIsNothingToSave)
+{
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id);
+    frame(ui);
+    ui.fig_mgr->queue_create();
+    ui.fig_mgr->process_pending();
+    frame(ui);
+    EXPECT_FALSE(ui.document.is_modified());
+    ui.fig_mgr->queue_close_keep_window(id);
+    ui.fig_mgr->process_pending();
+    frame(ui);
+    ASSERT_EQ(ui.fig_mgr->count(), 1u);
+    EXPECT_FALSE(ui.document.is_modified());
+}
+
+// Deleting the plots of a file changes that file: this still asks.
+TEST_F(FileModelFixture, EmptyingTheFigureOfAFileAsks)
+{
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id);
+    ASSERT_TRUE(ui.document.save_to((config_dir_ / "run.spectra").string()));
+    frame(ui);
+    registry_.get(id)->axes()[0]->clear_series();
+    frame(ui);
+    EXPECT_TRUE(ui.document.is_figure_modified(id));
+    EXPECT_FALSE(ui.document.confirm_close_window({}));
+}
+
+// A saved figure, workspace or layout that was only opened is in its file:
+// closing asks nothing, whether the window was empty or had an empty figure.
+TEST_F(FileModelFixture, AFileThatWasOnlyOpenedIsNothingToSave)
+{
+    const fs::path    dir       = fresh_dir("only_opened");
+    const std::string workspace = (dir / "workspace.spectra").string();
+    const std::string figure    = (dir / "figure.spectra").string();
+    const std::string layout    = (dir / "layout.spectra").string();
+    {
+        const FigureId id = registry_.register_figure(figure_with_line());
+        auto&          ui = build(id);
+        ASSERT_TRUE(ui.document.save_to(workspace));
+        ASSERT_TRUE(FigureSerializer::save(figure, *registry_.get(id)));
+        WorkspaceData data = Workspace::capture({registry_.get(id)}, 0, "", false, 0.0f, false);
+        Workspace::make_layout(data);
+        ASSERT_TRUE(Workspace::save(layout, data));
+        ui_ctx_.reset();
+    }
+    for (const std::string& path : {workspace, figure, layout})
+    {
+        for (const bool empty_figure : {false, true})
+        {
+            SCOPED_TRACE(path + (empty_figure ? " next to an empty figure" : ""));
+            auto& ui = build(INVALID_FIGURE_ID);
+            frame(ui);
+            if (empty_figure)
+            {
+                ui.fig_mgr->queue_create();
+                ui.fig_mgr->process_pending();
+                frame(ui);
+            }
+            ASSERT_TRUE(ui.open_file_fn(path));
+            ui.fig_mgr->process_pending();
+            frame(ui);
+            EXPECT_FALSE(ui.document.is_modified());
+            EXPECT_TRUE(ui.document.confirm_close_window({}));
+
+            // An edit asks, as before.
+            const FigureId id = ui.fig_mgr->figure_ids().back();
+            registry_.get(id)->axes()[0]->title("edited");
+            frame(ui);
+            EXPECT_TRUE(ui.document.is_figure_modified(id));
+            EXPECT_FALSE(ui.document.confirm_close_window({}));
+            ui_ctx_.reset();
+        }
+    }
+
+    // Opening a file does not hide an edit made before it.
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id);
+    frame(ui);
+    registry_.get(id)->axes()[0]->title("edited");
+    ASSERT_TRUE(ui.open_file_fn(figure));
+    frame(ui);
+    EXPECT_TRUE(ui.document.is_figure_modified(id));
+    EXPECT_FALSE(ui.document.is_figure_modified(ui.fig_mgr->figure_ids().back()));
+    ui_ctx_.reset();
+
+    // Added to the file of the window: Save would write both, so this asks.
+    auto& ui2 = build(INVALID_FIGURE_ID);
+    ASSERT_TRUE(ui2.open_file_fn(workspace));
+    frame(ui2);
+    ASSERT_TRUE(ui2.open_file_fn(figure));
+    frame(ui2);
+    EXPECT_TRUE(ui2.document.is_modified());
+    fs::remove_all(dir);
+}
+
+// The data of a layout is read in the background when its file is large: that
+// it arrives later is not an edit either.
+TEST_F(FileModelFixture, LayoutDataThatArrivesLaterIsNothingToSave)
+{
+    const fs::path dir = fresh_dir("late_layout");
+    {
+        std::string text = "t,a\n";
+        for (size_t n = 0; text.size() < FileCsvBindingProvider::BACKGROUND_BYTES; ++n)
+            text += std::to_string(n) + "," + std::to_string(n) + ".5\n";
+        std::ofstream(dir / "large.csv", std::ios::binary) << text;
+    }
+    const std::string layout = (dir / "layout.spectra").string();
+    {
+        auto fig = figure_with_line();
+        fig->axes()[0]->series()[0]->set_data_binding("csv://large.csv?x=t#a");
+        WorkspaceData data = Workspace::capture({fig.get()}, 0, "", false, 0.0f, false);
+        Workspace::make_layout(data);
+        ASSERT_TRUE(Workspace::save(layout, data));
+    }
+    auto& ui = build(INVALID_FIGURE_ID);
+    frame(ui);
+    ASSERT_TRUE(ui.open_file_fn(layout));
+    frame(ui);
+    ASSERT_TRUE(ui.layout_session.loading().has_value());
+    EXPECT_FALSE(ui.document.is_modified());
+    for (int i = 0; i < 2000 && ui.layout_session.loading(); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        ui.layout_session.poll();
+        frame(ui);
+    }
+    const Figure* fig  = registry_.get(ui.fig_mgr->figure_ids().back());
+    const auto*   line = dynamic_cast<LineSeries*>(fig->axes()[0]->series()[0].get());
+    ASSERT_NE(line, nullptr);
+    EXPECT_GT(line->point_count(), 1000u);
+    EXPECT_FALSE(ui.document.is_modified());
     fs::remove_all(dir);
 }
 

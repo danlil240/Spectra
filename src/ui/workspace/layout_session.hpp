@@ -25,6 +25,8 @@ class LayoutSession
    public:
     // Opens a layout file; returns false (and logs why) on failure.
     using OpenFn = std::function<bool(const std::string& path)>;
+    // Runs its argument.
+    using FillGuard = std::function<void(const std::function<void()>& fill)>;
 
     LayoutSession();
     LayoutSession(const LayoutSession&)            = delete;
@@ -45,6 +47,8 @@ class LayoutSession
 
     void set_open_handler(OpenFn fn) { open_fn_ = std::move(fn); }
     bool open(const std::string& path) { return open_fn_ ? open_fn_(path) : false; }
+    // Called with what fills series in poll(): it is not an edit of the user.
+    void set_fill_guard(FillGuard fn) { fill_guard_ = std::move(fn); }
     // Open @p path at the next poll() (startup --layout, menu clicks).
     void request_open(std::string path) { pending_opens_.push_back(std::move(path)); }
     bool has_pending_open() const { return !pending_opens_.empty(); }
@@ -98,6 +102,7 @@ class LayoutSession
     BindingFns                     addon_bindings_;
     RecentLayouts                  recent_;
     OpenFn                         open_fn_;
+    FillGuard                      fill_guard_;
     std::vector<std::string>       pending_opens_;
     std::vector<LayoutBindingSlot> slots_;
     bool                           visible_  = false;

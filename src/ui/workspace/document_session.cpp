@@ -582,6 +582,21 @@ void DocumentSession::detect_changes()
         saved_tracker_->detect(now);
     if (tracker_.detect(now))
         autosave_.mark_dirty();
+    // The same when only empty figures are left and no file had them.  Not
+    // after mark_modified(): what changed then is not in the figures.
+    if (now.blank() && path_.empty() && !saving() && !tracker_.is_forced()
+        && tracker_.is_modified())
+    {
+        tracker_.mark_saved(now);
+        discard_autosave();
+    }
+}
+
+void DocumentSession::figures_opened()
+{
+    // A Save As that is still being written gives the window a file.
+    if (path_.empty() && !saving())
+        absorb_external_changes();
 }
 
 void DocumentSession::absorb_external_changes()

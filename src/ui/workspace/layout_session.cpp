@@ -45,12 +45,20 @@ void LayoutSession::poll()
 
     if (!csv_.poll() || !registry_)
         return;
-    for (auto& slot : slots_)
+    const auto fill = [this]()
     {
-        const auto b = parse_data_binding(slot.uri);
-        if (slot.result.status == BindingStatus::Waiting && b && b->scheme == BindingScheme::Csv)
-            rebind_slot(slot, slot.uri, *registry_, resolver());
-    }
+        for (auto& slot : slots_)
+        {
+            const auto b = parse_data_binding(slot.uri);
+            if (slot.result.status == BindingStatus::Waiting && b
+                && b->scheme == BindingScheme::Csv)
+                rebind_slot(slot, slot.uri, *registry_, resolver());
+        }
+    };
+    if (fill_guard_)
+        fill_guard_(fill);
+    else
+        fill();
     release_files();
     if (unresolved_count() > 0)
         visible_ = true;

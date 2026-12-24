@@ -332,7 +332,8 @@ TopicShape TopicRegistry::shape_of(const std::string& name) const
     return shape;
 }
 
-std::optional<double> TopicRegistry::newest_x(uint64_t figure_id, uint32_t axes_index) const
+std::optional<double> TopicRegistry::newest_x(
+    const std::function<bool(const TopicSubscription&)>& shown) const
 {
     std::lock_guard<std::mutex> lk(mutex_);
     std::optional<double>       newest;
@@ -341,10 +342,7 @@ std::optional<double> TopicRegistry::newest_x(uint64_t figure_id, uint32_t axes_
         const Topic& t = kv.second;
         if (!t.max_x || (newest && *t.max_x <= *newest))
             continue;
-        if (std::any_of(t.subs.begin(),
-                        t.subs.end(),
-                        [&](const TopicSubscription& s)
-                        { return s.figure_id == figure_id && s.axes_index == axes_index; }))
+        if (std::any_of(t.subs.begin(), t.subs.end(), shown))
             newest = t.max_x;
     }
     return newest;

@@ -16,7 +16,7 @@
 
 #include "ui/commands/undo_manager.hpp"
 #include "ui/figures/spectrum_figure.hpp"
-#include "ui/workspace/data_binding.hpp"
+#include "core/data_binding.hpp"
 
 using namespace spectra;
 

@@ -1,9 +1,10 @@
 #include "topic_message_handler.hpp"
 
+#include <algorithm>
 #include <iostream>
 
 #include "../ipc/codec.hpp"
-#include "../ui/workspace/data_binding.hpp"
+#include "../core/data_binding.hpp"
 
 namespace spectra::daemon
 {
@@ -73,6 +74,20 @@ void broadcast_topic_list_changed(DaemonContext& ctx)
     }
 }
 
+// The newest x of the topics in this axes and in those that share its x.
+static std::optional<double> newest_topic_x(DaemonContext& ctx,
+                                            uint64_t       figure_id,
+                                            uint32_t       axes_index)
+{
+    const auto axes = ctx.store.axes_sharing_x(figure_id, axes_index);
+    return ctx.topics.newest_x(
+        [&](const TopicSubscription& s)
+        {
+            return s.figure_id == figure_id
+                   && std::find(axes.begin(), axes.end(), s.axes_index) != axes.end();
+        });
+}
+
 void append_topic_samples_to_subscribers(DaemonContext&                        ctx,
                                          const std::string&                    name,
                                          const std::vector<double>&            samples,
@@ -96,7 +111,7 @@ void append_topic_samples_to_subscribers(DaemonContext&                        c
             ctx.store.end_live_window(s.figure_id, s.axes_index);
             changed.push_back(s.figure_id);
         }
-        else if (const auto x = ctx.topics.newest_x(s.figure_id, s.axes_index);
+        else if (const auto x = newest_topic_x(ctx, s.figure_id, s.axes_index);
                  x && ctx.store.keep_newest_in_view(s.figure_id, s.axes_index, *x))
             changed.push_back(s.figure_id);
         for (auto& op : ctx.store.fit_followed_axes(s.figure_id, s.axes_index))
@@ -316,9 +331,9 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
     }
 
     TopicSubscription sub;
-    sub.figure_id    = req->figure_id;
-    sub.axes_index   = req->axes_index;
-    sub.series_index = series_index;
+    sub.figure_id       = req->figure_id;
+    sub.axes_index      = req->axes_index;
+    sub.series_index    = series_index;
     const LiveView view = ctx.store.start_live_window(req->figure_id,
                                                       req->axes_index,
                                                       req->live_window,
@@ -349,7 +364,7 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
         for (auto& op : ctx.store.fit_followed_axes(req->figure_id, req->axes_index))
             subscription_diff.ops.push_back(std::move(op));
     }
-    else if (const auto x = ctx.topics.newest_x(req->figure_id, req->axes_index))
+    else if (const auto x = newest_topic_x(ctx, req->figure_id, req->axes_index))
         ctx.store.keep_newest_in_view(req->figure_id, req->axes_index, *x);
 
     // The series' data source and the live window have no op.

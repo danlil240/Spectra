@@ -5,7 +5,7 @@
 
 #include <spectra/series.hpp>
 
-#include "ui/workspace/data_binding.hpp"
+#include "core/data_binding.hpp"
 
 namespace spectra::ui::topics
 {

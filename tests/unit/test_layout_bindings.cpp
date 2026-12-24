@@ -25,7 +25,7 @@
 #include "daemon/topic_registry.hpp"
 #include "math/data_transform.hpp"
 #include "ui/workspace/binding_resolver.hpp"
-#include "ui/workspace/data_binding.hpp"
+#include "core/data_binding.hpp"
 #include "ui/workspace/layout.hpp"
 #include "ui/workspace/layout_session.hpp"
 #include "ui/workspace/workspace.hpp"

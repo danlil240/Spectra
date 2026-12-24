@@ -45,6 +45,7 @@
 namespace spectra
 {
 
+class Axes;
 class AxesBase;
 class FigureRegistry;
 class Series;
@@ -166,7 +167,12 @@ class InprocTopicServer final : public daemon::TopicSink, public TopicBindingPro
         const Series*             series    = nullptr;
     };
     std::unordered_map<uint32_t /*sub id*/, Binding> bindings_;
-    uint32_t                                         next_sub_id_{1};
+
+    // daemon::keep_newest_in_view() with the topics of @p ax and of the axes
+    // that share its x.  Main thread.
+    void keep_newest_in_view(Axes& ax);
+
+    uint32_t next_sub_id_{1};
 
     // Guards topic_changed_fn_ (and its invocation) and panel_.
     std::mutex               cb_mu_;

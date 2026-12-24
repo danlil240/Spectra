@@ -235,6 +235,26 @@ TEST_F(TopicPlot, FollowsTheTopicNotAStaticCurve)
     expect_x(21.0, 31.0);
 }
 
+// Plots that share x share the right edge: the one whose topic is behind must
+// not pull the others back.
+TEST_F(TopicPlot, SharedXFollowsTheNewestTopicOfAllPlots)
+{
+    Axes& other = fig_->subplot(2, 1, 2);
+    other.sharex(*ax_);
+    run("fast", 0.0, 100.0);
+    run("slow", 0.0, 10.0);
+    ASSERT_TRUE(panel_.submit_subscribe("fast", fig_id_, 0));
+    ASSERT_TRUE(panel_.submit_subscribe("slow", fig_id_, 1));
+    frame();
+    expect_x(90.0, 100.0);
+
+    run("fast", 100.1, 101.0);
+    run("slow", 10.1, 11.0);
+    frame();
+    expect_x(91.0, 101.0);
+    EXPECT_NEAR(other.x_limits().max, 101.0, 1e-6);
+}
+
 TEST_F(TopicPlot, PausedPlotStaysStillWhileSamplesArrive)
 {
     run("a", 0.0, 30.0);
@@ -374,10 +394,10 @@ struct FakeBackend
         topics.declare("a", ipc::TopicKind::Scalar2D, "s", 4096, PUBLISHER);
     }
 
-    void run(double from, double to)
+    void run(double from, double to, const std::string& topic = "a")
     {
         ipc::ReqPublishTopicSamplesPayload p;
-        p.name = "a";
+        p.name = topic;
         for (int i = 0; i <= static_cast<int>((to - from) * 10.0 + 0.5); ++i)
             p.samples.insert(p.samples.end(), {from + i * 0.1, 1.0 * (i % 7)});
         ipc::Message m;
@@ -386,16 +406,25 @@ struct FakeBackend
         daemon::handle_req_publish_topic_samples(ctx, clients[0], m);
     }
 
-    void subscribe(float live_window)
+    void subscribe(float live_window, const std::string& topic = "a", uint32_t axes = 0)
     {
         ipc::ReqSubscribeTopicPayload p;
-        p.name        = "a";
+        p.name        = topic;
         p.figure_id   = figure;
+        p.axes_index  = axes;
         p.live_window = live_window;
         ipc::Message m;
         m.header.type = ipc::MessageType::REQ_SUBSCRIBE_TOPIC;
         m.payload     = ipc::encode_req_subscribe_topic(p);
         daemon::handle_req_subscribe_topic(ctx, clients[0], m);
+    }
+
+    // A second axes that shares x with the first, and a topic "slow" for it.
+    void link_second_plot()
+    {
+        ASSERT_EQ(store.add_axes(figure, 2, 1, 2, false), 1u);
+        const_cast<Figure*>(store.live_figure(figure))->share_x(ShareAxes::All);
+        topics.declare("slow", ipc::TopicKind::Scalar2D, "s", 4096, PUBLISHER);
     }
 
     AxisLimits x() const
@@ -511,4 +540,37 @@ TEST(BackendTopicWindow, TheSeriesNamesItsTopic)
     b.run(0.0, 1.0);
     b.subscribe(10.0f);
     EXPECT_EQ(b.store.series_data_binding(b.figure, 0), "topic://a");
+}
+
+// Plots that share x share the window: the topic that is behind must not pull
+// the others back.
+TEST(BackendTopicWindow, SharedXFollowsTheNewestTopicOfAllPlots)
+{
+    FakeBackend b;
+    b.link_second_plot();
+    b.run(0.0, 100.0);
+    b.run(0.0, 10.0, "slow");
+    b.subscribe(10.0f);
+    b.subscribe(10.0f, "slow", 1);
+    EXPECT_NEAR(b.x().max, 100.0, 1e-6);
+    b.run(100.1, 101.0);
+    b.run(10.1, 11.0, "slow");
+    EXPECT_NEAR(b.x().min, 91.0, 1e-6);
+    EXPECT_NEAR(b.x().max, 101.0, 1e-6);
+}
+
+// A plot that fitted all its data must not set the limits of the window that a
+// linked plot turned on: that would pause it.
+TEST(BackendTopicWindow, SharedXWindowIsNotPausedByAFittedPlot)
+{
+    FakeBackend b;
+    b.link_second_plot();
+    b.run(0.0, 100.0);
+    b.run(0.0, 10.0, "slow");
+    b.subscribe(0.0f, "slow", 1);
+    b.subscribe(10.0f);
+    b.run(10.1, 11.0, "slow");
+    b.run(100.1, 101.0);
+    EXPECT_NEAR(b.x().min, 91.0, 1e-6);
+    EXPECT_NEAR(b.x().max, 101.0, 1e-6);
 }

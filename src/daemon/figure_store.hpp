@@ -124,6 +124,8 @@ class FigureStore
                                const TopicShape& topic);
     // End the live window and fit all data again.
     void end_live_window(uint64_t figure_id, uint32_t axes_index);
+    // This axes and those of the figure that share its x, and so its window.
+    std::vector<uint32_t> axes_sharing_x(uint64_t figure_id, uint32_t axes_index);
     // keep_newest_in_view() on the axes; true if its view moved.
     bool keep_newest_in_view(uint64_t figure_id, uint32_t axes_index, double newest_x);
 

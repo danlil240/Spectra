@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -146,9 +147,12 @@ class TopicRegistry
     // runs_forward() and the y range of the retained samples.
     TopicShape shape_of(const std::string& name) const;
 
-    // The newest x that the topics shown in this axes published, each since
-    // its publisher last declared it.  Nothing before the first sample.
-    std::optional<double> newest_x(uint64_t figure_id, uint32_t axes_index) const;
+    // The newest x published by the topics with a subscription that @p shown
+    // accepts, each since its publisher last declared it.  Nothing before the
+    // first sample.  Axes that share x share a right edge: ask for all of them.
+    // @p shown is called with the registry locked.
+    std::optional<double> newest_x(
+        const std::function<bool(const TopicSubscription&)>& shown) const;
 
     // True once for a subscription that turned on a live window
     // (TopicSubscription::live_window) when its topic no longer runs forward:
@@ -177,10 +181,10 @@ class TopicRegistry
         uint32_t       ring_capacity    = 4096;
         // Last N samples (interleaved doubles). Used to prime late subscribers
         // immediately when a topic is dragged onto a plot.
-        std::deque<double>             ring;
-        uint64_t                       total_samples   = 0;
-        uint64_t                       last_publish_ns = 0;
-        double                         ewma_dt_ns      = 0.0;
+        std::deque<double> ring;
+        uint64_t           total_samples   = 0;
+        uint64_t           last_publish_ns = 0;
+        double             ewma_dt_ns      = 0.0;
         // How x moved since the last declare(): see runs_forward().
         std::optional<double>          last_x;
         std::optional<double>          max_x;

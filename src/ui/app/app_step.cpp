@@ -39,7 +39,7 @@
 #include "window_ui_context_builder.hpp"
 #include "window_ui_context.hpp"
 #include "window_png_export.hpp"
-#include "ui/workspace/data_binding.hpp"
+#include "core/data_binding.hpp"
 #include "ui/workspace/plugin_api.hpp"
 #include "ui/workspace/native_plugin_loader.hpp"
 #include "ui/workspace/plugin_ui_registry.hpp"

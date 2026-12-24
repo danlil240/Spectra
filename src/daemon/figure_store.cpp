@@ -653,7 +653,12 @@ std::vector<ipc::DiffOp> FigureStore::fit_followed_axes(uint64_t figure_id, uint
             pinned_z  = a3->explicit_zlim().has_value();
         }
         else if (auto* a2 = dynamic_cast<Axes*>(ax))
+        {
+            // Limits would pause the window of an axes linked to it.
+            if (a2->has_presented_buffer())
+                return {};
             pinned_xy = a2->explicit_xlim() && a2->explicit_ylim();
+        }
         // Only point series: bars, surfaces and the like are not fed by topics.
         // A 2D one keeps its extent up to date, so its points are not read again.
         auto add2 = [&](const Series& s, const detail::SeriesColumns& columns)
@@ -728,7 +733,17 @@ LiveView FigureStore::start_live_window(uint64_t          figure_id,
     if (view != LiveView::AllData)
         std::erase(fd->follow_axes, axes_index);
     if (view == LiveView::Started)
+    {
+        // The window is that of every axes sharing x: those that fitted their
+        // data follow it too.
+        for (Axes* m : ax->shared_x_axes())
+        {
+            const int32_t index = axes_index_of(*fd, m);
+            if (index >= 0 && std::erase(fd->follow_axes, static_cast<uint32_t>(index)) > 0)
+                m->clear_ylim();
+        }
         bump_revision();
+    }
     return view;
 }
 
@@ -744,6 +759,18 @@ void FigureStore::end_live_window(uint64_t figure_id, uint32_t axes_index)
         == fd->follow_axes.end())
         fd->follow_axes.push_back(axes_index);
     bump_revision();
+}
+
+std::vector<uint32_t> FigureStore::axes_sharing_x(uint64_t figure_id, uint32_t axes_index)
+{
+    std::lock_guard       lock(mu_);
+    std::vector<uint32_t> out{axes_index};
+    FigureData*           fd = owned(figure_id);
+    if (auto* ax = fd ? dynamic_cast<Axes*>(axes_at(*fd, axes_index)) : nullptr)
+        for (const Axes* m : ax->shared_x_axes())
+            if (const int32_t i = axes_index_of(*fd, m); i >= 0)
+                out.push_back(static_cast<uint32_t>(i));
+    return out;
 }
 
 bool FigureStore::keep_newest_in_view(uint64_t figure_id, uint32_t axes_index, double newest_x)

@@ -2,8 +2,10 @@
 
 #include "inproc_topic_server.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <spectra/logger.hpp>
 #ifdef _WIN32
     #include <process.h>
@@ -15,7 +17,7 @@
 #include "../daemon/topic_live_view.hpp"
 #include "../ipc/codec.hpp"
 #include "../ipc/transport.hpp"
-#include "../ui/workspace/data_binding.hpp"
+#include "../core/data_binding.hpp"
 #include "spectra/axes.hpp"
 #include "spectra/figure.hpp"
 #include "spectra/figure_registry.hpp"
@@ -568,17 +570,15 @@ void InprocTopicServer::subscribe_from_panel(const ui::topics::SubscribeRequest&
     sub.axes_index           = req.axes_index;
     sub.series_index         = sub_id;
     ipc::TopicKind      kind = ipc::TopicKind::Scalar2D;
-    std::vector<double>   retained_samples;
-    bool                  subscribed = false;
-    daemon::LiveView      view       = daemon::LiveView::AllData;
-    std::optional<double> newest_x;
+    std::vector<double> retained_samples;
+    bool                subscribed = false;
+    daemon::LiveView    view       = daemon::LiveView::AllData;
     {
         std::lock_guard lock(reg_mu_);
         view = daemon::start_live_view(*ax, req.live_window, registry_.shape_of(req.topic_name));
         if (view == daemon::LiveView::Started)
             sub.live_window = req.live_window;
         subscribed = registry_.subscribe(req.topic_name, sub, &kind, &retained_samples);
-        newest_x   = registry_.newest_x(req.figure_id, req.axes_index);
     }
     if (subscribed)
         bindings_[sub_id] = Binding{sub, req.figure_id, ax, &ls};
@@ -596,8 +596,8 @@ void InprocTopicServer::subscribe_from_panel(const ui::topics::SubscribeRequest&
     // "fit".  The flag self-disables the first time the user pans or zooms.
     if (view == daemon::LiveView::AllData)
         ax->set_topic_auto_zoom(true);
-    else if (newest_x)
-        daemon::keep_newest_in_view(*ax, *newest_x);
+    else
+        keep_newest_in_view(*ax);
 
     SPECTRA_LOG_DEBUG("topics",
                       "Subscribed {} -> fig={} axes={} sub_id={}",
@@ -684,6 +684,27 @@ size_t InprocTopicServer::pending_point_count() const
     return pending_points_;
 }
 
+void InprocTopicServer::keep_newest_in_view(Axes& ax)
+{
+    // Axes that share x share the right edge, also those of another figure.
+    std::vector<const AxesBase*> group{&ax};
+    for (const Axes* m : ax.shared_x_axes())
+        group.push_back(m);
+    std::optional<double> newest_x;
+    {
+        std::lock_guard lock(reg_mu_);
+        newest_x = registry_.newest_x(
+            [&](const daemon::TopicSubscription& s)
+            {
+                const auto it = bindings_.find(s.series_index);
+                return it != bindings_.end()
+                       && std::find(group.begin(), group.end(), it->second.axes) != group.end();
+            });
+    }
+    if (newest_x)
+        daemon::keep_newest_in_view(ax, *newest_x);
+}
+
 void InprocTopicServer::drain_pending()
 {
     std::vector<PendingBatch> batches;
@@ -746,20 +767,18 @@ void InprocTopicServer::drain_pending()
         auto* ax = dynamic_cast<Axes*>(it->second.axes);
         if (!ax || !ax->has_presented_buffer())
             continue;
-        bool                  window_ends = false;
-        std::optional<double> newest_x;
+        bool window_ends = false;
         {
             std::lock_guard lock(reg_mu_);
             window_ends = registry_.take_window_end(it->second.sub);
-            newest_x    = registry_.newest_x(it->second.sub.figure_id, it->second.sub.axes_index);
         }
         if (window_ends)
         {
             ax->presented_buffer(0.0f);
             ax->set_topic_auto_zoom(true);
         }
-        else if (newest_x)
-            daemon::keep_newest_in_view(*ax, *newest_x);
+        else
+            keep_newest_in_view(*ax);
     }
 
     if (dropped_any)

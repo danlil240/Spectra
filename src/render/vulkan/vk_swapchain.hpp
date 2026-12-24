@@ -17,6 +17,8 @@ struct SwapchainContext
     VkRenderPass               render_pass = VK_NULL_HANDLE;
     std::vector<VkFramebuffer> framebuffers;
     uint32_t                   current_image_index = 0;
+    // Size of the depth and MSAA images: at least the extent (attachment_extent).
+    VkExtent2D attachment_extent = {0, 0};
     // Depth buffer (shared across all framebuffers)
     VkImage        depth_image  = VK_NULL_HANDLE;
     VkDeviceMemory depth_memory = VK_NULL_HANDLE;
@@ -47,6 +49,11 @@ VkExtent2D         choose_extent(const VkSurfaceCapabilitiesKHR& capabilities,
                                  uint32_t                        width,
                                  uint32_t                        height);
 
+// Size of the depth and MSAA images of a window resized to `needed`, when its
+// images are `have` big: the same while they fit without wasting more than half,
+// so most steps of a resize make none; otherwise with room for the next steps.
+VkExtent2D attachment_extent(VkExtent2D needed, VkExtent2D have, uint32_t max_size);
+
 VkRenderPass create_render_pass(VkDevice              device,
                                 VkFormat              color_format,
                                 VkFormat              depth_format = VK_FORMAT_D32_SFLOAT,
@@ -58,6 +65,8 @@ VkRenderPass create_render_pass(VkDevice              device,
 // that color format (the reused render pass was built for it); if the surface
 // no longer supports it, creation fails instead of producing framebuffers
 // that are incompatible with the render pass.
+// The depth and MSAA images of `resized` move to the new swapchain if they fit;
+// on failure `resized` keeps them.
 SwapchainContext create_swapchain(VkDevice              device,
                                   VkPhysicalDevice      physical_device,
                                   VkSurfaceKHR          surface,
@@ -68,7 +77,8 @@ SwapchainContext create_swapchain(VkDevice              device,
                                   VkSwapchainKHR        old_swapchain     = VK_NULL_HANDLE,
                                   VkRenderPass          reuse_render_pass = VK_NULL_HANDLE,
                                   VkSampleCountFlagBits msaa_samples      = VK_SAMPLE_COUNT_1_BIT,
-                                  VkFormat              required_format   = VK_FORMAT_UNDEFINED);
+                                  VkFormat              required_format   = VK_FORMAT_UNDEFINED,
+                                  SwapchainContext*     resized           = nullptr);
 
 void destroy_swapchain(VkDevice device, SwapchainContext& ctx, bool skip_render_pass = false);
 

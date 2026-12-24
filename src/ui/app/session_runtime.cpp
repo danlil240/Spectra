@@ -209,10 +209,13 @@ void SessionRuntime::wait_for_display(WindowManager& windows)
 {
     auto&                       vk = static_cast<VulkanBackend&>(backend_);
     std::vector<WindowContext*> next;
+    // While a window is resized its next size would come after the image, which
+    // is then taken in vain: the driver needs longer to replace such a swapchain.
+    const auto resizing_since = std::chrono::steady_clock::now() - std::chrono::milliseconds(250);
     for (auto* w : windows.windows())
         if (w->ui_ctx && !w->should_close && !w->minimized && !w->needs_resize
-            && !w->awaiting_first_frame && !w->swapchain_dirty && !w->swapchain_invalidated
-            && redraw_tracker_.will_redraw(w->id))
+            && w->resize_time < resizing_since && !w->awaiting_first_frame && !w->swapchain_dirty
+            && !w->swapchain_invalidated && redraw_tracker_.will_redraw(w->id))
             next.push_back(w);
     if (next.size() == 1)
     {

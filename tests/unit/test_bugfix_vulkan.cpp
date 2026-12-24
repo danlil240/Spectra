@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "render/vulkan/vk_frame_utils.hpp"
+#include "render/vulkan/vk_swapchain.hpp"
 
 using spectra::vk::classify_ubo_slot_reuse;
 using spectra::vk::clamp_line_width;
@@ -43,6 +44,25 @@ TEST(BugfixVulkanDeferredFree, OtherWindowSubmitsDoNotFreeEarly)
     EXPECT_FALSE(deferred_free_is_safe(stamp, completed));
     completed = 2;   // a later submission's fence observed
     EXPECT_TRUE(deferred_free_is_safe(stamp, completed));
+}
+
+// ─── Depth and MSAA images of a resized window ───────────────────────────────
+
+TEST(AttachmentExtent, IsKeptWhileItFitsWithoutWaste)
+{
+    const auto size = [](VkExtent2D needed, VkExtent2D have, uint32_t max_size = 16384)
+    {
+        const VkExtent2D e = spectra::vk::attachment_extent(needed, have, max_size);
+        return std::pair{e.width, e.height};
+    };
+    using Size = std::pair<uint32_t, uint32_t>;
+    EXPECT_EQ(size({1000, 700}, {1280, 768}), Size(1280, 768));    // smaller: kept
+    EXPECT_EQ(size({1281, 700}, {1280, 768}), Size(1536, 768));    // too narrow
+    EXPECT_EQ(size({1000, 769}, {1280, 768}), Size(1024, 1024));   // too low
+    EXPECT_EQ(size({640, 480}, {3840, 2160}), Size(768, 512));     // far too big
+    EXPECT_EQ(size({800, 600}, {0, 0}), Size(1024, 768));
+    EXPECT_EQ(size({4000, 600}, {0, 0}, 4096), Size(4096, 768));
+    EXPECT_EQ(size({5000, 600}, {0, 0}, 5100), Size(5100, 768));   // never above the limit
 }
 
 // ─── Line width (bug #104) ───────────────────────────────────────────────────

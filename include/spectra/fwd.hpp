@@ -45,7 +45,6 @@ class RingBuffer;
 
 class Animator;
 class AnimationController;
-class TransitionEngine;
 class RegionSelect;
 class LegendInteraction;
 struct Frame;

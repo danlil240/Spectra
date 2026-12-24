@@ -160,12 +160,6 @@ bool DataInteraction::select_point(const Series* series, size_t point_index)
     return true;
 }
 
-void DataInteraction::set_transition_engine(TransitionEngine* te)
-{
-    region_.set_transition_engine(te);
-    legend_.set_transition_engine(te);
-}
-
 // Objects can die between frames (undo, another window's ops): drop the state
 // that names them, so DataInteraction keeps working with live objects only,
 // without the caller having to notify it.

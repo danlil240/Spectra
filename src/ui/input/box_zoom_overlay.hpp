@@ -9,19 +9,13 @@
 namespace spectra
 {
 
-class TransitionEngine;
-
 // Visual overlay for box zoom selection rectangle.
 // Renders a semi-transparent filled rectangle with dashed border,
 // corner handles, and dimension labels during box zoom drag.
-// Integrates with TransitionEngine for animated appearance/disappearance.
 class BoxZoomOverlay
 {
    public:
     BoxZoomOverlay() = default;
-
-    // Set the transition engine for animated opacity (optional, graceful fallback)
-    void set_transition_engine(TransitionEngine* te) { transition_engine_ = te; }
 
     // Set the input handler to read box zoom state from
     void set_input_handler(const InputHandler* ih) { input_handler_ = ih; }
@@ -73,8 +67,7 @@ class BoxZoomOverlay
                                   float        vp_h,
                                   unsigned int col) const;
 
-    const InputHandler* input_handler_     = nullptr;
-    TransitionEngine*   transition_engine_ = nullptr;
+    const InputHandler* input_handler_ = nullptr;
 
     // Current state
     bool  active_  = false;

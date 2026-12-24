@@ -25,7 +25,6 @@ namespace spectra
 
 class Axes;
 class Figure;
-class TransitionEngine;
 
 // Statistics computed for a selected region of data points.  Values are
 // absolute data coordinates (series x_offset/y_offset included), in double so
@@ -96,9 +95,6 @@ class RegionSelect
 
     // Set fonts for the mini-toolbar rendering
     void set_fonts(ImFont* body, ImFont* heading);
-
-    // Set the transition engine for animated opacity (optional)
-    void set_transition_engine(TransitionEngine* te) { transition_engine_ = te; }
 
     // ─── Selection lifecycle ────────────────────────────────────────────
 
@@ -201,7 +197,6 @@ class RegionSelect
     float             opacity_           = 0.0f;
     float             target_            = 0.0f;   // the fade ends here
     int               drawn_             = -1;     // frame of the last draw
-    TransitionEngine* transition_engine_ = nullptr;
 
     // Fonts
     ImFont* font_body_    = nullptr;

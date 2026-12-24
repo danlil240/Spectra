@@ -16,7 +16,6 @@
 #include <vector>
 
 #include "ui/animation/animation_controller.hpp"
-#include "ui/animation/transition_engine.hpp"
 #include "ui/data/axis_link.hpp"
 #include "ui/overlay/axis_mapping.hpp"
 
@@ -135,31 +134,6 @@ TEST(LogOverlays, InertialPanGlidesInDecades)
     EXPECT_GT(yl.min, 0.0);
     EXPECT_LT(yl.min, 1.0);
     EXPECT_NEAR(yl.max / yl.min, 16.0, 1e-6);
-}
-
-TEST(LogOverlays, TransitionEngineInertialPanKeepsLogRatios)
-{
-    LogAxes          t;
-    TransitionEngine te;
-    // A linear displacement of -20 data units/s would push [1, 100] below 0.
-    te.animate_inertial_pan(t.ax, -2.0f, 0.0f, 0.5f);
-    for (int i = 0; i < 60; ++i)
-        te.update(1.0f / 60.0f);
-
-    const auto xl = t.ax.x_limits();
-    EXPECT_GT(xl.min, 0.0);
-    EXPECT_LT(xl.min, 1.0);
-    EXPECT_NEAR(xl.max / xl.min, 100.0, 1e-6);
-
-    // Linear axes still move by data units.
-    Axes lin;
-    lin.xlim(0.0, 10.0);
-    lin.ylim(0.0, 10.0);
-    te.animate_inertial_pan(lin, 3.0f, 0.0f, 1.0f);
-    for (int i = 0; i < 120; ++i)
-        te.update(1.0f / 60.0f);
-    EXPECT_NEAR(lin.x_limits().max - lin.x_limits().min, 10.0, 1e-4);
-    EXPECT_GT(lin.x_limits().min, 0.5);
 }
 
 // ─── Linked axes ────────────────────────────────────────────────────────────

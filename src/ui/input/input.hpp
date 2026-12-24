@@ -25,7 +25,6 @@ class DataInteraction;
 class FigureViewModel;
 class GestureRecognizer;
 class ShortcutManager;
-class TransitionEngine;
 class UndoManager;
 namespace ui
 {
@@ -184,11 +183,6 @@ class InputHandler
     // Set the data interaction layer (owned externally)
     void             set_data_interaction(DataInteraction* di);
     DataInteraction* data_interaction() const { return data_interaction_; }
-
-    // Set the transition engine (owned externally by App)
-    // When set, preferred over AnimationController for all animations.
-    void              set_transition_engine(TransitionEngine* te) { transition_engine_ = te; }
-    TransitionEngine* transition_engine() const { return transition_engine_; }
 
     // Set the shortcut manager (owned externally by App)
     void             set_shortcut_manager(ShortcutManager* sm) { shortcut_mgr_ = sm; }
@@ -577,9 +571,6 @@ class InputHandler
 
     // Data interaction layer (not owned)
     DataInteraction* data_interaction_ = nullptr;
-
-    // Transition engine (not owned) — preferred over anim_ctrl_ when available
-    TransitionEngine* transition_engine_ = nullptr;
 
     // Shortcut manager (not owned)
     ShortcutManager* shortcut_mgr_ = nullptr;

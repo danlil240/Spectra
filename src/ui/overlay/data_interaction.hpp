@@ -303,9 +303,6 @@ class DataInteraction
     void end_annotation_drag();
     bool is_annotation_dragging() const { return annotations_.is_dragging(); }
 
-    // Set the transition engine for animated markers/regions
-    void set_transition_engine(class TransitionEngine* te);
-
     // Set the axis link manager for shared cursor across subplots
     void             set_axis_link_manager(class AxisLinkManager* alm) { axis_link_mgr_ = alm; }
     AxisLinkManager* axis_link_manager() const { return axis_link_mgr_; }

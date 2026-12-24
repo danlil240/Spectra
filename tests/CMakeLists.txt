@@ -185,7 +185,7 @@ set(SPECTRA_UNIT_TESTS
     test_animation_controller
     test_gesture_recognizer
     test_data_interaction
-    test_transition_engine
+    test_ui_transitions
     test_theme
     test_command_registry
     test_axes_context_menu

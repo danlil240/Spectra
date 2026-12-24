@@ -14,7 +14,6 @@
 #include "core/series_columns.hpp"
 #include "gesture_recognizer.hpp"
 #include "ui/animation/animation_controller.hpp"
-#include "ui/animation/transition_engine.hpp"
 #include "ui/camera/view_presets.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
@@ -74,12 +73,7 @@ void InputHandler::animate_axes3d_camera(Axes3D*       axes3d,
     if (target.projection_mode == Camera::ProjectionMode::Perspective)
         cam.projection_mode = Camera::ProjectionMode::Perspective;
 
-    if (transition_engine_)
-    {
-        transition_engine_->cancel_for_camera(&cam);
-        transition_engine_->animate_camera(cam, target, AUTOFIT_ANIM_DURATION, ease::ease_out);
-    }
-    else if (anim_ctrl_)
+    if (anim_ctrl_)
     {
         anim_ctrl_->cancel_all();
         anim_ctrl_->animate_camera(cam, target, AUTOFIT_ANIM_DURATION, ease::ease_out);
@@ -137,8 +131,6 @@ void InputHandler::toggle_axes3d_projection(Axes3D* axes3d)
 {
     if (!axes3d)
         return;
-    if (transition_engine_)
-        transition_engine_->cancel_for_camera(&axes3d->camera());
     Camera after = toggled_projection(axes3d->camera());
     after.update_position_from_orbit();
     const char* label       = after.projection_mode == Camera::ProjectionMode::Orthographic
@@ -202,9 +194,7 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
 {
     auto begin_3d_pan = [&](int btn)
     {
-        if (transition_engine_)
-            transition_engine_->cancel_for_camera(&axes3d->camera());
-        else if (anim_ctrl_)
+        if (anim_ctrl_)
             anim_ctrl_->cancel_for_camera(&axes3d->camera());
         is_3d_pan_drag_      = true;
         pan_3d_button_       = btn;
@@ -281,9 +271,7 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
             return;
         }
 
-        if (transition_engine_)
-            transition_engine_->cancel_for_camera(&axes3d->camera());
-        else if (anim_ctrl_)
+        if (anim_ctrl_)
             anim_ctrl_->cancel_for_camera(&axes3d->camera());
 
         is_3d_orbit_drag_ = true;
@@ -484,9 +472,7 @@ void InputHandler::handle_mouse_button_middle_pan(int action, double x, double y
     if (action == ACTION_PRESS && !middle_pan_dragging_ && active_axes_)
     {
         // Cancel any running animations
-        if (transition_engine_)
-            transition_engine_->cancel_for_axes(active_axes_);
-        else if (anim_ctrl_)
+        if (anim_ctrl_)
             anim_ctrl_->cancel_for_axes(active_axes_);
 
         middle_pan_dragging_ = true;
@@ -515,9 +501,7 @@ void InputHandler::handle_mouse_button_rclick_zoom(int action, double x, double 
     if (action == ACTION_PRESS && !rclick_zoom_dragging_ && active_axes_)
     {
         // Cancel any running animations
-        if (transition_engine_)
-            transition_engine_->cancel_for_axes(active_axes_);
-        else if (anim_ctrl_)
+        if (anim_ctrl_)
             anim_ctrl_->cancel_for_axes(active_axes_);
 
         rclick_zoom_dragging_ = true;
@@ -550,11 +534,7 @@ void InputHandler::handle_mouse_button_box_zoom(int action, double x, double y)
     if (action == ACTION_PRESS && mode_ == InteractionMode::Idle && active_axes_)
     {
         // Cancel any running animations on this axes
-        if (transition_engine_)
-        {
-            transition_engine_->cancel_for_axes(active_axes_);
-        }
-        else if (anim_ctrl_)
+        if (anim_ctrl_)
         {
             anim_ctrl_->cancel_for_axes(active_axes_);
         }
@@ -584,11 +564,7 @@ void InputHandler::handle_mouse_button_pan(int action, int mods, double x, doubl
         finalize_pending_view();
 
         // Cancel any running animations on this axes (new input overrides)
-        if (transition_engine_)
-        {
-            transition_engine_->cancel_for_axes(active_axes_);
-        }
-        else if (anim_ctrl_)
+        if (anim_ctrl_)
         {
             anim_ctrl_->cancel_for_axes(active_axes_);
         }
@@ -731,7 +707,7 @@ void InputHandler::add_pan_sample(double x, double y)
 
 void InputHandler::start_pan_glide(double x, double y)
 {
-    if ((!transition_engine_ && !anim_ctrl_) || !active_axes_ || reduced_motion_)
+    if (!anim_ctrl_ || !active_axes_ || reduced_motion_)
         return;
     add_pan_sample(x, y);
     // The speed over the last moments of the drag: a pointer that rested
@@ -759,10 +735,7 @@ void InputHandler::start_pan_glide(double x, double y)
     const AxisLimits ly = axis_space_limits(ax.yscale(), ax.y_limits());
     const auto       vx = static_cast<float>(-vx_px * (lx.max - lx.min) / vp.w);
     const auto       vy = static_cast<float>(vy_px * (ly.max - ly.min) / vp.h);
-    if (transition_engine_)
-        transition_engine_->animate_inertial_pan(ax, vx, vy, PAN_INERTIA_DURATION);
-    else
-        anim_ctrl_->animate_inertial_pan(ax, vx, vy, PAN_INERTIA_DURATION);
+    anim_ctrl_->animate_inertial_pan(ax, vx, vy, PAN_INERTIA_DURATION);
     leading_axes_.emplace_back(&ax);
 }
 
@@ -778,9 +751,7 @@ void InputHandler::handle_mouse_move_3d_drag(double x, double y)
 
         if (is_3d_orbit_drag_)
         {
-            if (transition_engine_)
-                transition_engine_->cancel_for_camera(&cam);
-            else if (anim_ctrl_)
+            if (anim_ctrl_)
                 anim_ctrl_->cancel_all();
             // A view preset switched to orthographic; orbiting away from the
             // axis view returns to perspective (an explicit choice is kept).
@@ -1094,8 +1065,6 @@ void InputHandler::handle_scroll_3d(Axes3D* axes3d,
         // Move the camera (perspective distance / orthographic size) toward
         // the point under the cursor: the ranges stay, so nothing is clipped
         // at the box faces, and the point under the cursor stays put.
-        if (transition_engine_)
-            transition_engine_->cancel_for_camera(&axes3d->camera());
         if (anim_ctrl_)
             anim_ctrl_->cancel_for_camera(&axes3d->camera());
         Camera&     cam      = axes3d->camera();
@@ -1421,7 +1390,7 @@ ViewState InputHandler::capture_figure_view_3d(Figure& fig) const
 void InputHandler::ease_3d_views_from(const ViewState& before)
 {
     finish_glide(std::exchange(glide_, {}));
-    if (!transition_engine_ && !anim_ctrl_)
+    if (!anim_ctrl_)
         return;
     ViewGlide glide;
     for (const AxesView& from : before)
@@ -1433,8 +1402,6 @@ void InputHandler::ease_3d_views_from(const ViewState& before)
         Camera&        cam = ax->camera();
         if (same_ranges(*ax, from) && same_place(cam, from.camera) && same_angles(cam, from.camera))
             continue;
-        if (transition_engine_)
-            transition_engine_->cancel_for_camera(&cam);
         if (anim_ctrl_)
             anim_ctrl_->cancel_for_camera(&cam);
         if (!same_ranges(*ax, from))
@@ -1684,8 +1651,6 @@ void InputHandler::cancel_view_animations(Axes* ax)
         return;
     if (glide_.axes.is(ax) || find_axes_view(glide_.end, ax))
         glide_ = {};
-    if (transition_engine_)
-        transition_engine_->cancel_for_axes(ax);
     if (anim_ctrl_)
         anim_ctrl_->cancel_for_axes(ax);
     if (ax->twin())
@@ -1844,12 +1809,8 @@ void InputHandler::zoom_view(Axes* ax, AxisLimits x, AxisLimits y, const char* l
     finalize_pending_view();
     const ViewState before   = capture_view(ax);
     ViewState       after    = before;
-    const bool      animated = transition_engine_ || anim_ctrl_;
-    if (transition_engine_)
-    {
-        transition_engine_->animate_limits(*ax, x, y, ZOOM_ANIM_DURATION, ease::ease_out);
-    }
-    else if (anim_ctrl_)
+    const bool      animated = anim_ctrl_ != nullptr;
+    if (anim_ctrl_)
     {
         anim_ctrl_->animate_axis_limits(*ax, x, y, ZOOM_ANIM_DURATION, ease::ease_out);
     }
@@ -1901,7 +1862,7 @@ bool InputHandler::fit_axes(Axes* ax, ViewState& after, const HomeView* home)
     // there would stop it), and one that showed its fit already.
     const bool there = same_limits(old_x, target.x) && same_limits(old_y, target.y)
                        && (!right || same_limits(old_right, right_target.y));
-    if (there || target.following || (!transition_engine_ && !anim_ctrl_))
+    if (there || target.following || !anim_ctrl_)
         return false;
     ax->xlim(old_x.min, old_x.max);
     ax->ylim(old_y.min, old_y.max);
@@ -1914,18 +1875,11 @@ bool InputHandler::fit_axes(Axes* ax, ViewState& after, const HomeView* home)
     }
     const auto go = [&](Axes& axes, const AxesView& to)
     {
-        if (transition_engine_)
-            transition_engine_->animate_limits(axes,
-                                               to.x,
-                                               to.y,
-                                               AUTOFIT_ANIM_DURATION,
-                                               ease::ease_out);
-        else
-            anim_ctrl_->animate_axis_limits(axes,
-                                            to.x,
-                                            to.y,
-                                            AUTOFIT_ANIM_DURATION,
-                                            ease::ease_out);
+        anim_ctrl_->animate_axis_limits(axes,
+                                        to.x,
+                                        to.y,
+                                        AUTOFIT_ANIM_DURATION,
+                                        ease::ease_out);
         std::erase_if(running_fits_, [&](const AxesView& f) { return f.axes == &axes; });
         running_fits_.push_back(to);
     };
@@ -1956,8 +1910,7 @@ void InputHandler::settle_fits()
             return true;
         AxisLimits x;
         AxisLimits y;
-        if ((transition_engine_ && transition_engine_->get_pending_target(ax, x, y))
-            || (anim_ctrl_ && anim_ctrl_->get_pending_target(ax, x, y)))
+        if (anim_ctrl_ && anim_ctrl_->get_pending_target(ax, x, y))
             return !(same(x, f.x) && same(y, f.y));   // false: still on its way
         // Arrived.  Anything else interrupted it, and what it set stays.
         release(f);
@@ -1987,8 +1940,6 @@ void InputHandler::apply_view(Figure* fig, const ViewState& state)
                              all3d.end(),
                              [&](const auto& p) { return p.get() == ax3d; }))
                 continue;
-            if (transition_engine_)
-                transition_engine_->cancel_for_camera(&ax3d->camera());
             if (anim_ctrl_)
                 anim_ctrl_->cancel_for_camera(&ax3d->camera());
             set_axes3d_auto_ortho(ax3d, v.auto_ortho);

@@ -24,6 +24,7 @@
     #include "ui/input/tool_hints.hpp"
     #include "ui/overlay/axis_readout.hpp"
     #include "ui/overlay/live_status.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/readout_format.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/shell/status_bar.hpp"
@@ -84,6 +85,7 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
         {.label = "Open File\xE2\x80\xA6", .id = "open_file", .primary = false},
     }};
 
+    const float s = ui::overlay_scale();
     for (size_t i = 0; i < empty_axes.size(); ++i)
     {
         const Rect& vp    = empty_axes[i]->viewport();
@@ -95,10 +97,11 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
         // Just wider than the subtitle so empty_state()'s left-aligned wrap
         // reads centred; tall enough for icon, title, two subtitle lines and
         // the button.
-        const float text_w = ImGui::CalcTextSize(subtitle.c_str()).x + ui::tokens::SPACE_2;
-        const float block_w =
-            std::min({ui::tokens::EMPTY_STATE_MAX_WIDTH, vp.w - 32.0f, std::max(220.0f, text_w)});
-        const float line_h = ImGui::GetTextLineHeightWithSpacing();
+        const float text_w  = ImGui::CalcTextSize(subtitle.c_str()).x + ui::tokens::SPACE_2 * s;
+        const float block_w = std::min({ui::tokens::EMPTY_STATE_MAX_WIDTH * s,
+                                        vp.w - 32.0f * s,
+                                        std::max(220.0f * s, text_w)});
+        const float line_h  = ImGui::GetTextLineHeightWithSpacing();
         // The subtitle wraps in a narrow pane: measure it at the block width
         // so the button is dropped instead of drawn cut off.
         const float subtitle_h =
@@ -107,18 +110,20 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
         // drawn at this width (an estimate for the first frame).
         thread_local std::unordered_map<int, float> measured_h;
         const int                                   width_key = static_cast<int>(block_w);
-        const float                                 button_h =
-            ImGui::GetFrameHeight() + ui::tokens::SPACE_2 + 2.0f * ImGui::GetStyle().ItemSpacing.y;
+        const float button_h = ImGui::GetFrameHeight() + ui::tokens::SPACE_2 * s
+                               + 2.0f * ImGui::GetStyle().ItemSpacing.y;
         const auto  known  = measured_h.find(width_key);
         const float full_h = known != measured_h.end()
                                  ? known->second
-                                 : ui::tokens::EMPTY_STATE_ICON_SIZE + 2.0f * line_h + subtitle_h
-                                       + button_h + 3.0f * ui::tokens::SPACE_2;
+                                 : ui::tokens::EMPTY_STATE_ICON_SIZE * s + 2.0f * line_h
+                                       + subtitle_h + button_h + 3.0f * ui::tokens::SPACE_2 * s;
         // A short or narrow axes (e.g. a split pane) drops the button rather
         // than drawing it cut off; the subtitle still says how to add data.
-        const float button_w = ImGui::CalcTextSize(actions[0].label).x + 2.0f * ui::tokens::SPACE_4;
-        const bool  with_button = full_h <= vp.h - 16.0f && button_w <= block_w;
-        const float block_h     = std::min(vp.h - 16.0f, with_button ? full_h : full_h - button_h);
+        const float button_w =
+            ImGui::CalcTextSize(actions[0].label).x + 2.0f * ui::tokens::SPACE_4 * s;
+        const float room_h      = vp.h - 16.0f * s;
+        const bool  with_button = full_h <= room_h && button_w <= block_w;
+        const float block_h     = std::min(room_h, with_button ? full_h : full_h - button_h);
         ImGui::SetNextWindowPos(
             ImVec2(std::floor(mid_x - block_w * 0.5f), std::floor(mid_y - block_h * 0.5f)));
         ImGui::SetNextWindowSize(ImVec2(block_w, block_h));
@@ -765,13 +770,14 @@ void ImGuiIntegration::draw_inspector_toggle()
     bool is_open = layout_manager_->is_inspector_visible();
 
     // Chevron tab on the canvas/inspector seam — wide hit target, compact visual pill.
-    constexpr float VIS_W          = LayoutManager::INSPECTOR_TAB_WIDTH;
-    constexpr float VIS_H          = LayoutManager::INSPECTOR_TAB_HEIGHT;
-    constexpr float BTN_ROUNDING   = 11.0f;
-    constexpr float HIT_EXTRA_LEFT = 12.0f;
-    constexpr float HIT_EXTRA_VERT = 10.0f;
-    const float     hit_w          = VIS_W + HIT_EXTRA_LEFT;
-    const float     hit_h          = VIS_H + 2.0f * HIT_EXTRA_VERT;
+    const float ui_s           = layout_manager_->ui_scale();
+    const float VIS_W          = LayoutManager::INSPECTOR_TAB_WIDTH * ui_s;
+    const float VIS_H          = LayoutManager::INSPECTOR_TAB_HEIGHT * ui_s;
+    const float BTN_ROUNDING   = 11.0f * ui_s;
+    const float HIT_EXTRA_LEFT = 12.0f * ui_s;
+    const float HIT_EXTRA_VERT = 10.0f * ui_s;
+    const float hit_w          = VIS_W + HIT_EXTRA_LEFT;
+    const float hit_h          = VIS_H + 2.0f * HIT_EXTRA_VERT;
 
     float vis_x = canvas.x + canvas.w - VIS_W;
     if (is_open)
@@ -838,7 +844,7 @@ void ImGuiIntegration::draw_inspector_toggle()
                                  hovered ? 210 : 120),
                         BTN_ROUNDING,
                         tab_corners,
-                        hovered ? 1.5f : 1.0f);
+                        (hovered ? 1.5f : 1.0f) * ui_s);
         }
 
         // Chevron icon centered in the tab
@@ -856,7 +862,7 @@ void ImGuiIntegration::draw_inspector_toggle()
                                                                 colors.text_primary.b,
                                                                 0.72f));
 
-            const float icon_sz = icon_font_ptr->LegacySize * 1.15f;
+            const float icon_sz = icon_font_ptr->LegacySize * 1.15f * ui_s;
             ImVec2      isz     = icon_font_ptr->CalcTextSizeA(icon_sz, FLT_MAX, 0.0f, chevron);
             const float ix      = std::floor(vis_x + (VIS_W - isz.x) * 0.5f);
             const float iy      = std::floor(vis_y + (VIS_H - icon_sz) * 0.5f);
@@ -890,12 +896,14 @@ namespace
 // hand cursor and @p tooltip on hover; true when clicked.
 bool status_pill_clicked(const char* tooltip)
 {
-    ImVec2 mn = ImGui::GetItemRectMin();
-    ImVec2 mx = ImGui::GetItemRectMax();
-    mn.x -= ui::tokens::STATUS_BAR_PILL_PAD_H;
-    mx.x += ui::tokens::STATUS_BAR_PILL_PAD_H;
-    mn.y -= ui::tokens::STATUS_BAR_PILL_PAD_V;
-    mx.y += ui::tokens::STATUS_BAR_PILL_PAD_V;
+    ImVec2      mn    = ImGui::GetItemRectMin();
+    ImVec2      mx    = ImGui::GetItemRectMax();
+    const float pad_h = ui::tokens::STATUS_BAR_PILL_PAD_H * ui::overlay_scale();
+    const float pad_v = ui::tokens::STATUS_BAR_PILL_PAD_V * ui::overlay_scale();
+    mn.x -= pad_h;
+    mx.x += pad_h;
+    mn.y -= pad_v;
+    mx.y += pad_v;
     if (!ImGui::IsWindowHovered() || !ImGui::IsMouseHoveringRect(mn, mx))
         return false;
     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -951,10 +959,12 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
              // pushes pills past the child's clip rect and trims their bottom edge.
              const float bar_h       = ImGui::GetWindowHeight();
              const float text_h      = ImGui::GetTextLineHeight();
-             const float pill_h      = ui::tokens::STATUS_BAR_PILL_HEIGHT;
-             const float pill_pad_h  = ui::tokens::STATUS_BAR_PILL_PAD_H;
-             const float pill_pad_v  = ui::tokens::STATUS_BAR_PILL_PAD_V;
-             const float pill_radius = ui::tokens::STATUS_BAR_PILL_RADIUS;
+             const float ui_s        = ui::overlay_scale();
+             const float pill_h      = ui::tokens::STATUS_BAR_PILL_HEIGHT * ui_s;
+             const float pill_pad_h  = ui::tokens::STATUS_BAR_PILL_PAD_H * ui_s;
+             const float pill_pad_v  = ui::tokens::STATUS_BAR_PILL_PAD_V * ui_s;
+             const float pill_radius = ui::tokens::STATUS_BAR_PILL_RADIUS * ui_s;
+             const float group_gap   = ui::tokens::STATUS_BAR_GROUP_GAP * ui_s;
 
              float y_offset = (bar_h - pill_h) * 0.5f;
              ImGui::SetCursorPosY(y_offset + (pill_h - text_h) * 0.5f);
@@ -1047,7 +1057,7 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                      ImGui::SetClipboardText(cursor_buf.c_str());
              }
 
-             ImGui::SameLine(0.0f, ui::tokens::STATUS_BAR_GROUP_GAP);
+             ImGui::SameLine(0.0f, group_gap);
              {
                  const char* mode_label = "Navigate";
                  ui::Color   mode_color = colors.text_secondary;
@@ -1099,7 +1109,7 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  {
                      const std::string lbl = st.following ? "Live" : ui::live_pill_label(st);
                      const ui::Color&  col = st.following ? colors.success : colors.warning;
-                     ImGui::SameLine(0.0f, ui::tokens::STATUS_BAR_GROUP_GAP);
+                     ImGui::SameLine(0.0f, group_gap);
                      draw_pill(lbl.c_str(), col, colors.bg_tertiary, 0.20f, col);
                      if (status_pill_clicked(st.following ? "Pause live follow"
                                                           : "Follow live data (End)"))
@@ -1121,7 +1131,7 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  zoom_fig_live ? std::string() : zoom_chip_label(zoom_level_, zoom_level_y_);
              if (!zoom_buf.empty())
              {
-                 ImGui::SameLine(0.0f, ui::tokens::STATUS_BAR_GROUP_GAP);
+                 ImGui::SameLine(0.0f, group_gap);
                  const ImVec2 pill_pos = ImGui::GetCursorScreenPos();
                  draw_pill(zoom_buf.c_str(),
                            colors.text_secondary,
@@ -1196,8 +1206,9 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
              ImGui::PushFont(font_heading_);
 
              const float text_h      = ImGui::GetTextLineHeight();
-             const float pill_h      = ui::tokens::STATUS_BAR_PILL_HEIGHT;
-             const float pill_radius = ui::tokens::STATUS_BAR_PILL_RADIUS;
+             const float ui_s        = ui::overlay_scale();
+             const float pill_h      = ui::tokens::STATUS_BAR_PILL_HEIGHT * ui_s;
+             const float pill_radius = ui::tokens::STATUS_BAR_PILL_RADIUS * ui_s;
              // See left-segment comment: center against the actual column child
              // height, not the outer bar rect (which includes vertical padding).
              const float bar_h = ImGui::GetWindowHeight();
@@ -1207,8 +1218,8 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
              fps_badge_.on_frame(ui::FpsBadgeState::Clock::now());
              const bool        fps_live  = fps_badge_.is_live();
              const std::string fps_buf   = fps_badge_.label();
-             const float       fps_pad_h = ui::tokens::STATUS_BAR_FPS_PILL_PAD_H;
-             const float       fps_pad_v = ui::tokens::STATUS_BAR_FPS_PILL_PAD_V;
+             const float       fps_pad_h = ui::tokens::STATUS_BAR_FPS_PILL_PAD_H * ui_s;
+             const float       fps_pad_v = ui::tokens::STATUS_BAR_FPS_PILL_PAD_V * ui_s;
              // The badge keeps one width for "Idle" and any "NN fps", so it
              // does not jump on each interaction (QA S4-34).
              const float fps_text_w = ImGui::CalcTextSize(fps_buf.c_str()).x;
@@ -1216,11 +1227,11 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  std::max(fps_text_w, ImGui::CalcTextSize(ui::FpsBadgeState::kWidestLabel).x);
              const float right_w = fps_slot_w + fps_pad_h * 2.0f;
              const float right_x =
-                 ImGui::GetWindowWidth() - right_w - ui::tokens::STATUS_BAR_PADDING_H;
+                 ImGui::GetWindowWidth() - right_w - ui::tokens::STATUS_BAR_PADDING_H * ui_s;
              const float center_end = ImGui::GetCursorPosX();
              // Not in a window screenshot: the frame rate is not part of the picture.
              const bool capturing = backend_ && backend_->has_pending_surface_capture();
-             const bool show_perf = !capturing && right_x > center_end + ui::tokens::SPACE_3;
+             const bool show_perf = !capturing && right_x > center_end + ui::tokens::SPACE_3 * ui_s;
              if (!show_perf)
              {
                  ImGui::PopFont();
@@ -1327,12 +1338,13 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::splitter_menu_items(
 void ImGuiIntegration::draw_splitter_menu()
 {
     const auto& colors = theme_colors();
+    const float ui_s   = ui::overlay_scale();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_2));
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, ui::tokens::RADIUS_LG);
+                        ImVec2(ui::tokens::SPACE_2 * ui_s, ui::tokens::SPACE_2 * ui_s));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, ui::tokens::RADIUS_LG * ui_s);
     ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.5f);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
-                        ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_1));
+                        ImVec2(ui::tokens::SPACE_2 * ui_s, ui::tokens::SPACE_1 * ui_s));
     ImGui::PushStyleColor(
         ImGuiCol_PopupBg,
         ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f));

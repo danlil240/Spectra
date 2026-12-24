@@ -167,8 +167,8 @@ class LayoutManager
     static constexpr float INSPECTOR_TAB_CLEARANCE = INSPECTOR_TAB_WIDTH + 10.0f;
 
     // Right margin to use for subplot layout in a canvas that shows the inspector tab:
-    // the figure's own margin, widened so the tab never sits on the plot area.
-    static float plot_margin_right(float figure_margin_right);
+    // the figure's own margin (at ui_scale), widened so the tab never sits on the plot area.
+    static float plot_margin_right(float figure_margin_right, float ui_scale = 1.0f);
 
     static float nav_rail_content_height(int button_count, int separator_count, float cell_scale);
     static float nav_rail_nominal_content_height();

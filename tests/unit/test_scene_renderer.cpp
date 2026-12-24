@@ -156,6 +156,41 @@ TEST(SceneRenderer, OpaqueLinesAreACorePassAndAFringePass)
     EXPECT_EQ(fringe[0].storage, core[0].storage);
 }
 
+// On a display at 200 % the shaders see the same viewport with two pixels to its
+// unit, so lines and points are twice as thick.
+TEST(SceneRenderer, LinesHaveTheScaleOfTheDisplay)
+{
+    const auto ubo = [](float scale)
+    {
+        SceneFixture f;
+        SceneEntity  path;
+        path.polyline.emplace();
+        path.polyline->data = make_points(10, 1.0f);
+        f.scene.add_entity(path);
+        f.renderer.render_geometry(f.backend,
+                                   f.scene,
+                                   f.camera,
+                                   {10.0f * scale, 20.0f * scale, 400.0f * scale, 300.0f * scale},
+                                   {0.0f, 0.0f, 0.0f, 1.0f},
+                                   f.images,
+                                   scale);
+        spectra::FrameUBO out{};
+        for (const auto& [id, buffer] : f.backend.buffers)
+            if (buffer.usage == spectra::BufferUsage::Uniform)
+                std::memcpy(&out, buffer.bytes.data(), sizeof(out));
+        return out;
+    };
+    const auto at_1 = ubo(1.0f);
+    const auto at_2 = ubo(2.0f);
+    EXPECT_FLOAT_EQ(at_1.viewport_width, 400.0f);
+    EXPECT_FLOAT_EQ(at_2.viewport_width, at_1.viewport_width);
+    EXPECT_FLOAT_EQ(at_2.viewport_height, at_1.viewport_height);
+    EXPECT_FLOAT_EQ(at_2.viewport_x, at_1.viewport_x);
+    EXPECT_FLOAT_EQ(at_2.viewport_y, at_1.viewport_y);
+    EXPECT_FLOAT_EQ(at_1.pixel_scale, 1.0f);
+    EXPECT_FLOAT_EQ(at_2.pixel_scale, 2.0f);
+}
+
 TEST(SceneRenderer, OneUniformUploadServesThousandsOfMarkers)
 {
     SceneFixture f;

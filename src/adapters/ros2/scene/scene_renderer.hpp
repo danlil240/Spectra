@@ -42,13 +42,15 @@ class SceneRenderer
                 const std::array<float, 4>& background_rgba,
                 SceneImageStore&            images);
 
-    // The part of render() without labels.  Calls images.sync().
+    // The part of render() without labels.  Calls images.sync().  Lines and points
+    // are drawn `stroke_scale` times as thick (Renderer::stroke_scale()).
     void render_geometry(Backend&                    backend,
                          const SceneManager&         scene,
                          const Camera&               camera,
                          const Rect&                 viewport,
                          const std::array<float, 4>& background_rgba,
-                         SceneImageStore&            images);
+                         SceneImageStore&            images,
+                         float                       stroke_scale = 1.0f);
 
     // Call instead of render() in frames that do not show the scene.
     void idle(Backend& backend);

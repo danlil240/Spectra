@@ -15,6 +15,7 @@
     #include <vector>
 
     #include "field_layout.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme_imgui.hpp"
     #include "ui/ui_interaction_log.hpp"
@@ -1419,6 +1420,8 @@ int empty_state_actions(std::span<const EmptyStateAction> actions, float start_x
     if (actions.empty())
         return -1;
     const auto&         c       = theme();
+    const float         s       = overlay_scale();
+    const float         gap     = tokens::EMPTY_STATE_ACTION_GAP * s;
     int                 clicked = -1;
     float               total_w = 0.0f;
     std::vector<ImVec2> sizes;
@@ -1426,11 +1429,12 @@ int empty_state_actions(std::span<const EmptyStateAction> actions, float start_x
     for (const EmptyStateAction& action : actions)
     {
         const ImVec2 text_sz = ImGui::CalcTextSize(action.label ? action.label : "");
-        ImVec2 size(std::max(72.0f, text_sz.x + tokens::SPACE_4 * 2.0f), ImGui::GetFrameHeight());
+        ImVec2       size(std::max(72.0f * s, text_sz.x + tokens::SPACE_4 * 2.0f * s),
+                    ImGui::GetFrameHeight());
         sizes.push_back(size);
         total_w += size.x;
     }
-    total_w += tokens::EMPTY_STATE_ACTION_GAP * static_cast<float>(actions.size() - 1);
+    total_w += gap * static_cast<float>(actions.size() - 1);
     const bool stack_actions = total_w > max_w;
     if (!stack_actions)
         ImGui::SetCursorPosX(start_x + std::max(0.0f, (max_w - total_w) * 0.5f));
@@ -1443,7 +1447,7 @@ int empty_state_actions(std::span<const EmptyStateAction> actions, float start_x
             ImGui::SetCursorPosX(start_x + std::max(0.0f, (max_w - sizes[i].x) * 0.5f));
         }
         ImGui::PushID(action.id ? action.id : action.label);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * s);
         // Contrast-checked against the chrome backdrop (welcome screen fill).
         const ActionButtonColors bc       = action_button_colors(c, action.primary, c.bg_primary);
         const bool               bordered = bc.border.a > 0.0f;
@@ -1465,7 +1469,7 @@ int empty_state_actions(std::span<const EmptyStateAction> actions, float start_x
         ImGui::PopStyleVar(2);
         ImGui::PopID();
         if (i + 1 < actions.size())
-            ImGui::SameLine(0.0f, tokens::EMPTY_STATE_ACTION_GAP);
+            ImGui::SameLine(0.0f, gap);
     }
     return clicked;
 }
@@ -1478,7 +1482,8 @@ int empty_state(ui::Icon                          icon,
     const auto& c = theme();
 
     const float avail_w = ImGui::GetContentRegionAvail().x;
-    const float max_w   = std::min(tokens::EMPTY_STATE_MAX_WIDTH, std::max(120.0f, avail_w));
+    const float s       = overlay_scale();
+    const float max_w = std::min(tokens::EMPTY_STATE_MAX_WIDTH * s, std::max(120.0f * s, avail_w));
     const float start_x = ImGui::GetCursorPosX() + std::max(0.0f, (avail_w - max_w) * 0.5f);
 
     ImGui::PushID(title ? title : "empty_state");
@@ -1497,7 +1502,7 @@ int empty_state(ui::Icon                          icon,
     if (ImFont* f = icon_font(tokens::EMPTY_STATE_ICON_SIZE); f)
         ImGui::PopFont();
 
-    ImGui::Dummy(ImVec2(0.0f, tokens::SPACE_2));
+    ImGui::Dummy(ImVec2(0.0f, tokens::SPACE_2 * s));
     ImGui::PushStyleColor(
         ImGuiCol_Text,
         ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, c.text_primary.a));
@@ -1508,7 +1513,7 @@ int empty_state(ui::Icon                          icon,
 
     if (subtitle && subtitle[0] != '\0')
     {
-        ImGui::Dummy(ImVec2(0.0f, tokens::SPACE_1));
+        ImGui::Dummy(ImVec2(0.0f, tokens::SPACE_1 * s));
         // PushTextWrapPos takes a window-local x, like start_x.
         ImGui::PushTextWrapPos(start_x + max_w);
         ImGui::PushStyleColor(
@@ -1523,7 +1528,7 @@ int empty_state(ui::Icon                          icon,
     int clicked = -1;
     if (!actions.empty())
     {
-        ImGui::Dummy(ImVec2(0.0f, tokens::SPACE_2));
+        ImGui::Dummy(ImVec2(0.0f, tokens::SPACE_2 * s));
         clicked = empty_state_actions(actions, start_x, max_w);
     }
 

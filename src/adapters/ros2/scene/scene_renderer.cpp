@@ -340,7 +340,8 @@ void SceneRenderer::render_geometry(Backend&                    backend,
                                     const Camera&               camera,
                                     const Rect&                 viewport,
                                     const std::array<float, 4>& background_rgba,
-                                    SceneImageStore&            images)
+                                    SceneImageStore&            images,
+                                    float                       stroke_scale)
 {
     idle_frames_ = 0;
     if (viewport.w < 1.0f || viewport.h < 1.0f)
@@ -379,11 +380,12 @@ void SceneRenderer::render_geometry(Backend&                    backend,
         std::memcpy(ubo.view, view.m, sizeof(ubo.view));
         for (int d = 0; d < 16; d += 5)
             ubo.model[d] = 1.0f;
-        ubo.viewport_width  = viewport.w;
-        ubo.viewport_height = viewport.h;
-        ubo.viewport_x      = viewport.x;
-        ubo.viewport_y      = viewport.y;
-        ubo.pixel_scale     = backend.pixel_scale();
+        // The shaders size lines and points in these pixels.
+        ubo.viewport_width  = viewport.w / stroke_scale;
+        ubo.viewport_height = viewport.h / stroke_scale;
+        ubo.viewport_x      = viewport.x / stroke_scale;
+        ubo.viewport_y      = viewport.y / stroke_scale;
+        ubo.pixel_scale     = backend.pixel_scale() * stroke_scale;
         ubo.camera_pos[0]   = static_cast<float>(camera.position.x);
         ubo.camera_pos[1]   = static_cast<float>(camera.position.y);
         ubo.camera_pos[2]   = static_cast<float>(camera.position.z);
@@ -417,7 +419,14 @@ void SceneRenderer::render(Renderer&                   renderer,
                            const std::array<float, 4>& background_rgba,
                            SceneImageStore&            images)
 {
-    render_geometry(renderer.backend(), scene, camera, viewport, background_rgba, images);
+    const float stroke_scale = renderer.stroke_scale();
+    render_geometry(renderer.backend(),
+                    scene,
+                    camera,
+                    viewport,
+                    background_rgba,
+                    images,
+                    stroke_scale);
 
     // Depth-tested labels (TF frame names, text markers).
     auto& text_renderer = renderer.text_renderer();
@@ -446,12 +455,13 @@ void SceneRenderer::render(Renderer&                   renderer,
 
         text_renderer.draw_text_depth(entity.text,
                                       x,
-                                      y - 14.0f,
+                                      y - 14.0f * stroke_scale,
                                       depth,
                                       FontSize::Tick,
                                       pack_scene_rgba(entity.color),
                                       TextAlign::Center,
-                                      TextVAlign::Bottom);
+                                      TextVAlign::Bottom,
+                                      stroke_scale);
     }
 
     // The window flushes plot text only while a plot canvas is visible, so the

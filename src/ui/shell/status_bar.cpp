@@ -45,7 +45,8 @@ void StatusBar::draw()
     if (!layout_manager_)
         return;
 
-    const Rect bounds = layout_manager_->status_bar_rect();
+    const Rect  bounds = layout_manager_->status_bar_rect();
+    const float ui_s   = layout_manager_->ui_scale();
     ImGui::SetNextWindowPos(ImVec2(bounds.x, bounds.y));
     ImGui::SetNextWindowSize(ImVec2(bounds.w, bounds.h));
 
@@ -57,7 +58,7 @@ void StatusBar::draw()
     // No vertical padding: the column children span the full bar height, so the
     // segments' vertical centring matches the bar and nothing is clipped.
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::STATUS_BAR_PADDING_H, 0.0f));
+                        ImVec2(ui::tokens::STATUS_BAR_PADDING_H * ui_s, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
@@ -106,7 +107,7 @@ void StatusBar::draw()
                     if (!draw_fn)
                         continue;
                     if (!first)
-                        ImGui::SameLine(0.0f, ui::tokens::STATUS_BAR_GROUP_GAP);
+                        ImGui::SameLine(0.0f, ui::tokens::STATUS_BAR_GROUP_GAP * ui_s);
                     ImGui::SetCursorPosY((col_h - ImGui::GetTextLineHeight()) * 0.5f);
                     ImGui::PushID(static_cast<int>(id));
                     draw_fn();
@@ -119,7 +120,7 @@ void StatusBar::draw()
                 if (segment.align != align || !segment.draw_fn)
                     continue;
                 if (!first)
-                    ImGui::SameLine(0.0f, ui::tokens::STATUS_BAR_GROUP_GAP);
+                    ImGui::SameLine(0.0f, ui::tokens::STATUS_BAR_GROUP_GAP * ui_s);
                 segment.draw_fn();
                 first = false;
             }

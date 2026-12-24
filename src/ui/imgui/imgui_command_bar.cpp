@@ -13,6 +13,7 @@
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/series_combine.hpp"
     #include "ui/commands/series_transform.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
@@ -292,7 +293,8 @@ float ImGuiIntegration::menubar_menu_width(const char* label) const
     ImGui::PushFont(font_menubar_);
     const float text = ImGui::CalcTextSize(label).x;
     ImGui::PopFont();
-    return text + 2.0f * ui::tokens::SPACE_3;
+    // The padding of the button in draw_menubar_menu().
+    return text + 2.0f * ui::tokens::SPACE_3 * ui::overlay_scale();
 }
 
 // ─── Legacy Methods (removed — use SpectraAppShell / draw_command_bar) ────────
@@ -306,6 +308,7 @@ float ImGuiIntegration::menubar_menu_width(const char* label) const
 void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& items)
 {
     const auto& colors       = theme_colors();
+    const float ui_s         = ui::overlay_scale();
     bool        menu_is_open = open_menu_label_ == label;
 
     ImGui::PushFont(font_menubar_);
@@ -325,8 +328,8 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& i
     ImGui::PushStyleColor(ImGuiCol_ButtonActive,
                           ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.24f));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                        ImVec2(ui::tokens::SPACE_3, ui::tokens::SPACE_2 + 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD);
+                        ImVec2(ui::tokens::SPACE_3 * ui_s, (ui::tokens::SPACE_2 + 1.0f) * ui_s));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD * ui_s);
 
     // Remember button rect for popup positioning and auto-close
     ImVec2 btn_pos     = ImGui::GetCursorScreenPos();
@@ -361,22 +364,23 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& i
     }
 
     // Anchor popup at button's bottom-left corner (not at mouse position)
-    ImGui::SetNextWindowPos(ImVec2(btn_pos.x, btn_max.y + 2.0f));
+    const float popup_y = btn_max.y + 2.0f * ui_s;
+    ImGui::SetNextWindowPos(ImVec2(btn_pos.x, popup_y));
     // A menu taller than the room below the button scrolls inside the window
     // instead of running off its bottom edge (QA S3-33).
     ImGui::SetNextWindowSizeConstraints(
         ImVec2(0.0f, 0.0f),
         ImVec2(FLT_MAX,
-               std::max(ImGui::GetIO().DisplaySize.y - (btn_max.y + 2.0f) - ui::tokens::SPACE_2,
+               std::max(ImGui::GetIO().DisplaySize.y - popup_y - ui::tokens::SPACE_2 * ui_s,
                         4.0f * ImGui::GetFrameHeight())));
 
     // Modern popup styling
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_2));
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, ui::tokens::RADIUS_LG);
+                        ImVec2(ui::tokens::SPACE_2 * ui_s, ui::tokens::SPACE_2 * ui_s));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, ui::tokens::RADIUS_LG * ui_s);
     ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.5f);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
-                        ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_1));
+                        ImVec2(ui::tokens::SPACE_2 * ui_s, ui::tokens::SPACE_1 * ui_s));
     ImGui::PushStyleColor(
         ImGuiCol_PopupBg,
         ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f));
@@ -409,7 +413,7 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& i
 
         // Multi-layer soft shadow behind popup (elevation 3)
         ImDrawList* bg_dl        = ImGui::GetBackgroundDrawList();
-        float       popup_shadow = ui::tokens::ELEVATION_3_SPREAD;
+        float       popup_shadow = ui::tokens::ELEVATION_3_SPREAD * ui_s;
         for (int si = 1; si <= 4; ++si)
         {
             float st    = static_cast<float>(si) / 4.0f;
@@ -419,7 +423,7 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& i
                 ImVec2(popup_pos.x + soff * 0.3f, popup_pos.y + soff * 0.5f),
                 ImVec2(popup_pos.x + popup_size.x + soff * 0.5f, popup_pos.y + popup_size.y + soff),
                 IM_COL32(0, 0, 0, static_cast<int>(salph * 255)),
-                ui::tokens::RADIUS_LG + soff * 0.5f);
+                ui::tokens::RADIUS_LG * ui_s + soff * 0.5f);
         }
 
         draw_menu_rows(items(), 0);
@@ -466,9 +470,11 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
         return {l, it.shortcut};
     };
 
-    const float pad_x     = ui::tokens::SPACE_2;
+    const float ui_s      = ui::overlay_scale();
+    const float gap       = ui::tokens::SPACE_2 * ui_s;
+    const float pad_x     = gap;
     const float line_h    = ImGui::GetTextLineHeight();
-    const float item_h    = line_h + 10.0f;
+    const float item_h    = line_h + 10.0f * ui_s;
     const float check_w   = line_h * 0.8f;
     bool        has_check = false;
     bool        has_icon  = false;
@@ -492,15 +498,15 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
                     .x);
         }
     }
-    const float check_col   = has_check ? check_w + ui::tokens::SPACE_2 : 0.0f;
+    const float check_col   = has_check ? check_w + gap : 0.0f;
     const float icon_sz     = line_h;
-    const float icon_col    = has_icon ? icon_sz + ui::tokens::SPACE_2 : 0.0f;
+    const float icon_col    = has_icon ? icon_sz + gap : 0.0f;
     const float label_x     = pad_x + check_col + icon_col;
     bool        has_submenu = false;
     for (const auto& item : items)
         has_submenu = has_submenu || !item.children.empty();
     const float chevron_w = has_submenu ? line_h : 0.0f;
-    const float short_gap = (max_short > 0.0f || has_submenu) ? ui::tokens::SPACE_6 : 0.0f;
+    const float short_gap = (max_short > 0.0f || has_submenu) ? ui::tokens::SPACE_6 * ui_s : 0.0f;
     const float row_w = label_x + max_label + short_gap + std::max(max_short, chevron_w) + pad_x;
 
     auto to_u32 = [](const ui::Color& c, float a)
@@ -512,7 +518,7 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
     {
         if (item.label.empty())
         {
-            ImGui::Dummy(ImVec2(0, 2));
+            ImGui::Dummy(ImVec2(0, 2.0f * ui_s));
             ImGui::PushStyleColor(ImGuiCol_Separator,
                                   ImVec4(colors.border_subtle.r,
                                          colors.border_subtle.g,
@@ -520,7 +526,7 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
                                          0.3f));
             ImGui::Separator();
             ImGui::PopStyleColor();
-            ImGui::Dummy(ImVec2(0, 2));
+            ImGui::Dummy(ImVec2(0, 2.0f * ui_s));
             continue;
         }
 
@@ -642,8 +648,7 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
                 {
                     if (!ImGui::IsPopupOpen(sub_id))
                         ImGui::OpenPopup(sub_id);
-                    ImGui::SetNextWindowPos(
-                        ImVec2(rmax.x + ui::tokens::SPACE_2, rmin.y - ui::tokens::SPACE_2));
+                    ImGui::SetNextWindowPos(ImVec2(rmax.x + gap, rmin.y - gap));
                     if (ImGui::BeginPopup(sub_id))
                     {
                         if (draw_menu_rows(item.children, depth + 1))
@@ -938,7 +943,7 @@ void ImGuiIntegration::draw_command_bar()
             const float home_btn = 28.0f * ui_s;
             ImGui::PushFont(font_icon_);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD * ui_s);
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
@@ -967,7 +972,7 @@ void ImGuiIntegration::draw_command_bar()
                                             static_cast<uint8_t>(fill.g * 255),
                                             static_cast<uint8_t>(fill.b * 255),
                                             140),
-                                   ui::tokens::RADIUS_MD);
+                                   ui::tokens::RADIUS_MD * ui_s);
             }
 
             const char* home_icon = ui::icon_str(ui::Icon::Home);

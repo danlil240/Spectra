@@ -28,6 +28,7 @@
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_stats.hpp>
 
+#include "core/figure_layout.hpp"
 #include "core/legend_layout.hpp"
 #include "draw/legend.hpp"
 #include "render/renderer.hpp"
@@ -602,7 +603,125 @@ void strokes(Figure& fig)
     fig.subplot3d(1, 2, 2).line3d(kX, kY, kY);
 }
 
+// Every text of a plot that is not a tick label, axis label or title.
+void notes(Figure& fig)
+{
+    auto& text = fig.subplot(1, 3, 1);
+    text.line(kX, kY);
+    text.annotate("peak", 4.0f, 5.0f, 2.0f, 2.0f).bbox(true);
+    text.text(3.0f, 4.5f, "halo").halo(true).halo_width(2.0f);
+    text.text(2.0f, 3.0f, "large").font_size(20.0f);
+    text.text(4.0f, 2.0f, "turned").rotation(30.0f).bbox(true);
+    auto& shapes = fig.subplot(1, 3, 2);
+    shapes.shapes().rect(1.0f, 1.0f, 2.0f, 1.0f).text(2.0f, 1.5f, "box");
+    auto& image = fig.subplot(1, 3, 3);
+    image.heatmap(cells(6), 3, 2, {"a", "b", "c"}, {"d", "e"});
+    image.set_colorbar_label("Heat");
+    image.show_colorbar(true);
+}
+
+// A colorbar whose numbers share an exponent, above the bar.
+void large_values(Figure& fig)
+{
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> z  = cells(12);
+    for (float& v : z)
+        v *= 1e6f;
+    ax.imshow(z, 4, 3);
+    ax.show_colorbar(true);
+}
+
+// Draws the figure as a window at this display scale shows it.
+void draw_window(GpuFrame& frame, Figure& fig, float scale)
+{
+    const auto& style = fig.style();
+    Margins     margins;
+    margins.left   = style.margin_left * scale;
+    margins.right  = style.margin_right * scale;
+    margins.top    = style.margin_top * scale;
+    margins.bottom = style.margin_bottom * scale;
+    const Rect all{0.0f, 0.0f, static_cast<float>(fig.width()), static_cast<float>(fig.height())};
+    layout_figure(fig, all, margins, 0.0f, scale);
+    frame.backend.draws.clear();
+    frame.renderer.set_stroke_scale(scale);
+    frame.renderer.begin_render_pass();
+    frame.renderer.render_figure_content(fig);
+    frame.renderer.render_text(all.w, all.h);
+}
+
 }   // namespace
+
+// All that is drawn around the data at 200 % is what is drawn at 100 % with twice
+// the pixels: the same ticks, and annotations, texts of shapes, numbers of a
+// heatmap and colorbars of the same size.
+TEST(FigureDecoration, TextsTicksAndColorbarsHaveTheScaleOfTheDisplay)
+{
+    // The positions (pixels) of the vertices that one pipeline draws.
+    const auto positions = [](const GpuFrame& frame, PipelineType type, size_t stride)
+    {
+        std::vector<std::array<float, 2>> out;
+        for (const auto& d : frame.backend.draws)
+        {
+            if (d.pipeline != type)
+                continue;
+            const std::vector<float> data = frame.backend.floats(d.buffer);
+            for (size_t v = d.first; v < d.first + d.vertices; ++v)
+            {
+                if ((v + 1) * stride > data.size())
+                {
+                    ADD_FAILURE() << "a draw past the end of its buffer";
+                    return out;
+                }
+                out.push_back({data[v * stride], data[v * stride + 1]});
+            }
+        }
+        return out;
+    };
+    struct Kind
+    {
+        const char*  what;
+        PipelineType type;
+        size_t       stride;      // floats per vertex
+        float        tolerance;   // pixels at 200 %
+    };
+    // Letters start at whole pixels and are spaced for the size they are drawn at.
+    const Kind kinds[] = {{"text", PipelineType::Text, 6, 6.0f},
+                          {"boxes and arrows of annotations", PipelineType::StatFill, 3, 6.0f},
+                          {"ticks, frames and outlines of colorbars", PipelineType::Grid, 2, 2.1f}};
+    struct Scene
+    {
+        const char* name;
+        void (*fill)(Figure&);
+    };
+    const Scene scenes[] = {{"notes", notes},
+                            {"colorbars", colorbars},
+                            {"large values", large_values}};
+    for (const auto& [name, fill] : scenes)
+    {
+        SCOPED_TRACE(name);
+        Figure small({.width = 1200, .height = 500});
+        Figure large({.width = 2400, .height = 1000});
+        fill(small);
+        fill(large);
+        GpuFrame at_1(small);
+        GpuFrame at_2(large);
+        draw_window(at_1, small, 1.0f);
+        draw_window(at_2, large, 2.0f);
+        for (const Kind& kind : kinds)
+        {
+            SCOPED_TRACE(kind.what);
+            const auto one = positions(at_1, kind.type, kind.stride);
+            const auto two = positions(at_2, kind.type, kind.stride);
+            ASSERT_EQ(one.size(), two.size());
+            float off = 0.0f;
+            for (size_t i = 0; i < one.size(); ++i)
+                for (size_t k = 0; k < 2; ++k)
+                    off = std::max(off, std::abs(two[i][k] - 2.0f * one[i][k]));
+            EXPECT_LE(off, kind.tolerance);
+        }
+        EXPECT_FALSE(positions(at_1, PipelineType::Text, 6).empty());
+    }
+}
 
 // The figure in a window at 200 % is the one at 100 % with twice the pixels:
 // the shaders see the same viewport with two pixels to its unit, as on Wayland.
@@ -704,6 +823,12 @@ TEST(FigureDecoration, ExportsDoNotHaveTheScaleOfTheDisplay)
 {
     Figure fig({.width = 800, .height = 400});
     strokes(fig);
+    auto& texts = fig.axes().front();
+    texts->annotate("peak", 4.0f, 5.0f, 2.0f, 2.0f).bbox(true);
+    texts->shapes().text(2.0f, 1.5f, "box");
+    texts->scatter(kX, kY).color_values(kY).colormap(ColormapType::Viridis);
+    texts->show_colorbar(true);
+    texts->set_colorbar_label("Heat");
     GpuFrame          frame(fig);
     const std::string svg = SvgExporter::to_string(fig);
     const std::string pdf = PdfExporter::to_string(fig);
@@ -713,8 +838,9 @@ TEST(FigureDecoration, ExportsDoNotHaveTheScaleOfTheDisplay)
     ASSERT_FALSE(image.empty());
 
     frame.renderer.set_stroke_scale(2.0f);
-    frame.draw(fig);   // the window
+    frame.draw(fig, 2.0f);   // the window
     EXPECT_NE(frame.backend.full_log(), image);
+    fig.compute_layout();   // as for every file
     EXPECT_EQ(SvgExporter::to_string(fig), svg);
     EXPECT_EQ(PdfExporter::to_string(fig), pdf);
     frame.backend.draws.clear();

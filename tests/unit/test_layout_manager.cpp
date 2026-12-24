@@ -336,6 +336,10 @@ TEST(LayoutManager, PlotMarginRightClearsInspectorTab)
     EXPECT_FLOAT_EQ(LayoutManager::plot_margin_right(0.0f), LayoutManager::INSPECTOR_TAB_CLEARANCE);
     // A figure that already asks for more room keeps its own margin.
     EXPECT_FLOAT_EQ(LayoutManager::plot_margin_right(80.0f), 80.0f);
+    // The tab is as large as the interface.
+    EXPECT_FLOAT_EQ(LayoutManager::plot_margin_right(40.0f, 2.0f),
+                    2.0f * LayoutManager::INSPECTOR_TAB_CLEARANCE);
+    EXPECT_FLOAT_EQ(LayoutManager::plot_margin_right(80.0f, 2.0f), 80.0f);
 }
 
 TEST(LayoutManager, MinWindowSizeDoesNotDependOnNavRailHeight)

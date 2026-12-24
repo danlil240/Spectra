@@ -602,6 +602,7 @@ void Renderer::build_colorbar(AxesBase& axes)
         return;
     const Rect& bar = colorbar->bar;
     const auto& tc  = plot_colors();
+    const float ts  = axes.text_scale();
 
     AnnotationBuilder b{annotation_vertex_scratch_, annotation_point_scratch_};
 
@@ -632,29 +633,32 @@ void Renderer::build_colorbar(AxesBase& axes)
     for (const auto& tick : colorbar->ticks)
     {
         const float y = static_cast<float>(tick.y);
-        b.line(x, y, x + colorbar_layout::TICK_LENGTH, y);
+        b.line(x, y, x + colorbar_layout::TICK_LENGTH * ts, y);
         if (text_renderer_.is_initialized())
-            text_renderer_.draw_text(tick.label,
-                                     x + colorbar_layout::TICK_LENGTH + colorbar_layout::LABEL_GAP,
-                                     y,
-                                     FontSize::Tick,
-                                     tick_col,
-                                     TextAlign::Left,
-                                     TextVAlign::Middle);
+            text_renderer_.draw_text(
+                tick.label,
+                x + (colorbar_layout::TICK_LENGTH + colorbar_layout::LABEL_GAP) * ts,
+                y,
+                FontSize::Tick,
+                tick_col,
+                TextAlign::Left,
+                TextVAlign::Middle,
+                ts);
     }
     if (!colorbar->shared_label.empty() && text_renderer_.is_initialized())
         text_renderer_.draw_text(colorbar->shared_label,
                                  bar.x,
-                                 bar.y - colorbar_layout::LABEL_GAP,
+                                 bar.y - colorbar_layout::LABEL_GAP * ts,
                                  FontSize::Tick,
                                  tick_col,
                                  TextAlign::Left,
-                                 TextVAlign::Bottom);
+                                 TextVAlign::Bottom,
+                                 ts);
     if (!axes.colorbar_label().empty() && text_renderer_.is_initialized())
     {
         float cx = 0.0f;
         float cy = 0.0f;
-        colorbar_layout::label_center(bar, cx, cy);
+        colorbar_layout::label_center(bar, cx, cy, ts);
         constexpr float neg_90_deg = -1.5707963f;   // reads upwards, like a y label
         text_renderer_.draw_text_rotated(axes.colorbar_label(),
                                          cx,
@@ -663,7 +667,8 @@ void Renderer::build_colorbar(AxesBase& axes)
                                          FontSize::Label,
                                          pack_rgba(theme_color(tc.text_primary, theme_)),
                                          TextAlign::Center,
-                                         TextVAlign::Middle);
+                                         TextVAlign::Middle,
+                                         ts);
     }
     SeriesPushConstants pc{};
     set_color(pc, theme_color(tc.axis_line, theme_));

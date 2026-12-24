@@ -630,7 +630,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             fig_margins.left = af_style.margin_left * plot_scale;
             // Keep the plot clear of the inspector tab on the canvas' right edge.
             fig_margins.right =
-                LayoutManager::plot_margin_right(af_style.margin_right * plot_scale);
+                LayoutManager::plot_margin_right(af_style.margin_right * plot_scale, plot_scale);
             fig_margins.top    = af_style.margin_top * plot_scale;
             fig_margins.bottom = af_style.margin_bottom * plot_scale;
 

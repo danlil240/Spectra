@@ -71,6 +71,10 @@ pub struct ExportOptions {
     pub format: ImageFormat,
     /// Theme for this file, e.g. `"light"` or `"dark"` (empty = the saved theme).
     pub theme: String,
+    /// Leave the figure background out.
+    pub transparent: bool,
+    /// SVG, PDF: write also a very large series as shapes, not as a picture.
+    pub vectors_only: bool,
 }
 
 /// A figure owned by the backend: a window with a grid of subplots.
@@ -281,6 +285,9 @@ impl Figure {
 
     /// Whether the figure's window is open.
     pub fn is_visible(&self) -> bool {
+        if self.state.visible.load(Ordering::SeqCst) {
+            self.session.read_waiting_events();
+        }
         self.state.visible.load(Ordering::SeqCst)
     }
 
@@ -362,6 +369,7 @@ impl Figure {
             opts.width,
             opts.height,
             &opts.theme,
+            (opts.transparent, opts.vectors_only),
         );
         self.session.request(p::REQ_EXPORT_FIGURE, &payload)?;
         Ok(target)
@@ -387,7 +395,7 @@ impl Figure {
             width,
             height,
             format,
-            theme: String::new(),
+            ..Default::default()
         };
         self.savefig_with(&path, &opts)?;
         let bytes = std::fs::read(&path);

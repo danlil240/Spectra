@@ -194,7 +194,7 @@ void ServiceCallerPanel::draw(bool* p_open)
     if (refresh_requested_ && caller_)
     {
         caller_->refresh_services();
-        services_snap_     = caller_->services();
+        services_snap_ = caller_->services();
         std::ranges::sort(services_snap_, {}, &ServiceEntry::name);
         refresh_requested_ = false;
     }

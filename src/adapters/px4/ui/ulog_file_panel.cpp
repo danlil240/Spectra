@@ -5,8 +5,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
-    #include "ui/export_dialog.hpp"
-    #include "ui/native_dialog_policy.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/theme/theme_imgui.hpp"
     #ifdef IMGUI_HAS_DOCK
         #include <imgui_internal.h>
@@ -23,6 +22,7 @@
 #include <format>
 #include <cstring>
 #include <tuple>
+#include <utility>
 
 namespace spectra::px4
 {
@@ -711,40 +711,33 @@ void ULogFilePanel::draw_params_table()
                              sizeof(param_export_path_));
     ImGui::SameLine();
     ImGui::BeginDisabled(params.empty());
+    std::string export_to = std::exchange(*param_export_chosen_, {});
+    if (!export_to.empty())
+        param_export_dir_ = std::filesystem::path(export_to).parent_path().string();
     if (ImGui::Button("Export .params"))
     {
-        std::string path = param_export_path_;
-        if (path.empty())
+        export_to = param_export_path_;
+        if (export_to.empty())
         {
             const std::string stem = std::filesystem::path(reader_.metadata().path).stem().string();
-            const std::string default_name =
-                (stem.empty() ? std::string("parameters") : stem) + ".params";
-            const char* patterns[] = {"*.params"};
-            // Honours SPECTRA_NO_NATIVE_DIALOGS: no dialog, no path.
-            const auto chosen = spectra::ask_export_path("Export parameters",
-                                                         default_name.c_str(),
-                                                         1,
-                                                         patterns,
-                                                         "QGroundControl parameters (*.params)",
-                                                         param_export_dir_);
-            if (chosen)
-                path = *chosen;
-            else
-                param_export_status_ = spectra::native_dialogs_enabled()
-                                           ? "Export cancelled."
-                                           : "Native dialogs are disabled: type a path in the "
-                                             "field and press Export again.";
+            spectra::ask_save_path_async(
+                "Export parameters",
+                (stem.empty() ? std::string("parameters") : stem) + ".params",
+                {"*.params"},
+                "QGroundControl parameters (*.params)",
+                param_export_dir_,
+                [chosen = param_export_chosen_](const std::string& path) { *chosen = path; });
         }
-        if (!path.empty())
-        {
-            // Make sure the order matches the filters before writing.
-            std::string error;
-            param_export_status_ = export_shown_parameters(path, error)
-                                       ? "Wrote " + std::to_string(param_order_.size())
-                                             + " parameters, as they were at the log start, to "
-                                             + path
-                                       : "Export failed: " + error;
-        }
+    }
+    if (!export_to.empty())
+    {
+        // Make sure the order matches the filters before writing.
+        std::string error;
+        param_export_status_ = export_shown_parameters(export_to, error)
+                                   ? "Wrote " + std::to_string(param_order_.size())
+                                         + " parameters, as they were at the log start, to "
+                                         + export_to
+                                   : "Export failed: " + error;
     }
     ImGui::EndDisabled();
     if (!param_export_status_.empty())

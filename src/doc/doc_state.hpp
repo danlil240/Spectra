@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <flatbuffers/flatbuffers.h>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -169,10 +170,10 @@ std::vector<uint8_t> encode_points(const Series& series, size_t first, size_t co
 // are for append_points().  Empty for another type or no points.
 std::vector<std::vector<uint8_t>> encode_point_blocks(const Series& series, size_t block_points);
 
-// Appends the points of LineData or ScatterData buffer @p bytes to @p series, a
-// line or scatter.  Its offsets stay: the points are relative to them.  False,
+// Appends the points of buffer @p bytes to @p series, a line or scatter (2D or
+// 3D) of the buffer's type.  Its offsets stay: the points are relative to them.  False,
 // the series unchanged, when the buffer does not verify, is of another type, or
-// its x and y differ in length.
+// its x, y (and z) differ in length.
 bool append_points(std::span<const uint8_t> bytes, Series& series);
 
 // Gives @p series the next of the buffers that hold one series' samples (after
@@ -350,5 +351,26 @@ const char* kind_table_name(const Series& series);
 bool write_samples(const Series&                                        series,
                    const std::function<bool(std::span<const uint8_t>)>& write,
                    size_t block_points = size_t{1} << 20);
+
+// The samples of a series as they are now, for another thread to write while
+// the series goes on changing.  Lines and scatters, the types that get long,
+// share their samples with the series until it changes them (data::Column); any
+// other type is encoded here.  Destroy it on the thread of the series, once the
+// other one is done with it.
+class SamplesCopy
+{
+   public:
+    explicit SamplesCopy(const Series& series);
+
+    // samples_need_doubles() and write_samples() of the series.
+    bool needs_doubles() const;
+    bool write(const std::function<bool(std::span<const uint8_t>)>& write,
+               size_t block_points = size_t{1} << 20) const;
+
+   private:
+    struct Points;
+    std::shared_ptr<const Points>     points_;    // of a line or scatter
+    std::vector<std::vector<uint8_t>> encoded_;   // otherwise
+};
 
 }   // namespace spectra::doc

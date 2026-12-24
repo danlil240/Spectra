@@ -268,6 +268,14 @@ std::vector<float> stacked_triangles()
     return v;
 }
 
+void sort_all(std::vector<uint32_t>& idx, const std::vector<float>& v, const TriangleSortView& view)
+{
+    TriangleSorter sorter;
+    sorter.set_geometry(idx, v);
+    const auto src = idx;
+    sorter.sort(src, 0, src.size() / 3, view, idx);
+}
+
 float tri_z(const std::vector<float>& v, const std::vector<uint32_t>& idx, size_t tri)
 {
     return v[idx[tri * 3] * 6 + 2];
@@ -282,12 +290,12 @@ TEST(Shape3DTriangleSort, BackToFrontForCamera)
     const mat4            id  = mat4_identity();
 
     // Camera above (+z): farthest is z = 0, nearest z = 2.
-    sort_triangles_back_to_front(idx, 0, idx.size(), v, id, {0, 0, 10}, {0, 0, -1}, false);
+    sort_all(idx, v, {id, {0, 0, 10}, {0, 0, -1}, false});
     EXPECT_FLOAT_EQ(tri_z(v, idx, 0), 0.0f);
     EXPECT_FLOAT_EQ(tri_z(v, idx, 2), 2.0f);
 
     // Camera below: order reverses.  Orthographic uses depth along forward.
-    sort_triangles_back_to_front(idx, 0, idx.size(), v, id, {0, 0, -10}, {0, 0, 1}, true);
+    sort_all(idx, v, {id, {0, 0, -10}, {0, 0, 1}, true});
     EXPECT_FLOAT_EQ(tri_z(v, idx, 0), 2.0f);
     EXPECT_FLOAT_EQ(tri_z(v, idx, 2), 0.0f);
 
@@ -304,21 +312,38 @@ TEST(Shape3DTriangleSort, OnlyTouchesTheGivenRange)
     const auto            v   = stacked_triangles();
     std::vector<uint32_t> idx = {0, 1, 2, 3, 4, 5, 6, 7, 8};
     // Sort only triangles 1..2 with the camera below: they swap, 0 stays.
-    sort_triangles_back_to_front(idx, 3, 6, v, mat4_identity(), {0, 0, -10}, {0, 0, 1}, false);
+    const TriangleSortView below{mat4_identity(), {0, 0, -10}, {0, 0, 1}, false};
+    TriangleSorter         sorter;
+    sorter.set_geometry(idx, v);
+    const auto src = idx;
+    sorter.sort(src, 1, 2, below, idx);
     EXPECT_EQ(idx[0], 0u);
     EXPECT_FLOAT_EQ(tri_z(v, idx, 1), 2.0f);
     EXPECT_FLOAT_EQ(tri_z(v, idx, 2), 1.0f);
 
-    // Out-of-range vertex references leave the range untouched.
-    std::vector<uint32_t> bad    = {0, 1, 2, 99, 4, 5};
-    const auto            before = bad;
-    sort_triangles_back_to_front(bad,
-                                 0,
-                                 bad.size(),
-                                 v,
-                                 mat4_identity(),
-                                 {0, 0, -10},
-                                 {0, 0, 1},
-                                 false);
-    EXPECT_EQ(bad, before);
+    // A triangle with a vertex that does not exist is kept, before the others.
+    std::vector<uint32_t> bad = {0, 1, 2, 99, 4, 5};
+    sort_all(bad, v, below);
+    EXPECT_EQ(bad, (std::vector<uint32_t>{0, 1, 2, 99, 4, 5}));
+}
+
+TEST(Shape3DTriangleSort, ManyTrianglesAreInOrderToo)
+{
+    // Large sorts take another way than small ones.
+    std::vector<float>    v;
+    std::vector<uint32_t> idx;
+    for (uint32_t t = 0; t < 20000; ++t)
+        for (uint32_t k = 0; k < 3; ++k)
+        {
+            const auto z = static_cast<float>(t * 7919 % 20000);
+            v.insert(v.end(), {k == 1 ? 1.0f : 0.0f, k == 2 ? 1.0f : 0.0f, z, 0.0f, 0.0f, 1.0f});
+            idx.push_back(t * 3 + k);
+        }
+    for (const bool ortho : {false, true})
+    {
+        auto sorted = idx;
+        sort_all(sorted, v, {mat4_identity(), {0, 0, 1e5}, {0, 0, -1}, ortho});
+        for (size_t t = 1; t < 20000; ++t)
+            ASSERT_GT(tri_z(v, sorted, t), tri_z(v, sorted, t - 1)) << t;
+    }
 }

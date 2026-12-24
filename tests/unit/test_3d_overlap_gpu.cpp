@@ -7,8 +7,10 @@
 #include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_shapes3d.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <functional>
 #include <string>
 #include <vector>
@@ -184,4 +186,116 @@ TEST(Overlap3DGpu, AThinStrokeHidesTheOneBehindIt)
     if (!seen.ok)
         GTEST_SKIP() << "No Vulkan device";
     EXPECT_LT(seen.bluest, 60) << "the far marker shows through the near one";
+}
+
+namespace
+{
+
+// Something of every kind around `at`, without the labels around the box.
+std::vector<uint8_t> picture_around(const vec3& at)
+{
+    App app({.headless = true, .socket_path = ""});
+    if (!app.ok())
+        return {};
+    auto&      fig = app.figure({.width = W, .height = H});
+    auto&      ax  = fig.subplot3d(1, 1, 1);
+    const auto x   = [&](std::vector<double> v)
+    {
+        for (double& d : v)
+            d += at.x;
+        return v;
+    };
+    const auto y = [&](std::vector<double> v)
+    {
+        for (double& d : v)
+            d += at.y;
+        return v;
+    };
+    const auto z = [&](std::vector<double> v)
+    {
+        for (double& d : v)
+            d += at.z;
+        return v;
+    };
+    ax.surface(x({-1, 0, 1}), y({-1, 0, 1}), z({-1, -0.5, 0, -0.5, 0, 0.5, 0, 0.5, 1}))
+        .colormap(ColormapType::Viridis)
+        .contour_projection(true)
+        .opacity(0.6f);
+    ax.line3d(x({-0.75, -0.5, 0.25, 0.625}),
+              y({-0.5, 0.75, 0.125, -0.25}),
+              z({-0.25, 0.5, -0.625, 0.875}));
+    ax.scatter3d(x({-0.5, 0.5}), y({0.5, -0.5}), z({0.25, 0.5})).size(20.0f);
+    ax.shapes3d()
+        .box(at.x + 0.5, at.y, at.z, 0.25, 0.125, 0.0625)
+        .sphere(at.x, at.y + 0.5, at.z + 0.5, 0.25)
+        .opacity(0.5f);
+    ax.xlim(at.x - 1.0, at.x + 1.0);
+    ax.ylim(at.y - 1.0, at.y + 1.0);
+    ax.zlim(at.z - 1.0, at.z + 1.0);
+    fig.legend().visible = false;
+    app.run();
+
+    std::vector<uint8_t> px(size_t{W} * H * 4);
+    if (!app.backend()->readback_framebuffer(px.data(), W, H))
+        return {};
+    return px;
+}
+
+}   // namespace
+
+// A float holds these to half a metre at best: drawn from floats, the scene would
+// be a few steps.
+TEST(FarFromZero3DGpu, APlotLooksAsItDoesAroundZero)
+{
+    const auto near_zero = picture_around({0.0, 0.0, 0.0});
+    const auto far_away  = picture_around({500000.0, 5250000.0, -2000000.0});
+    if (near_zero.empty() || far_away.empty())
+        GTEST_SKIP() << "No Vulkan device";
+    size_t seen = 0, different = 0;
+    // The inside of the box, away from the tick labels.
+    for (uint32_t py = H / 4; py < H * 3 / 4; ++py)
+        for (uint32_t px = W * 3 / 8; px < W * 5 / 8; ++px)
+        {
+            const uint8_t* a = &near_zero[(size_t{py} * W + px) * 4];
+            const uint8_t* b = &far_away[(size_t{py} * W + px) * 4];
+            int            d = 0;
+            for (int c = 0; c < 3; ++c)
+                d = std::max(d, std::abs(a[c] - b[c]));
+            ++seen;
+            different += d > 16 ? 1 : 0;
+        }
+    EXPECT_LT(different, seen / 100);
+}
+
+// The front corner of the box is a little below the plot area in the start
+// view.  It is drawn there, in the margin, and at the place it projects to.
+TEST(Start3DViewGpu, TheFrontCornerOfTheBoxIsDrawn)
+{
+    App app({.headless = true, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device";
+    auto& fig = app.figure({.width = 1280, .height = 960});
+    auto& ax  = fig.subplot3d(1, 1, 1);
+    ax.xlim(-1.0, 1.0);
+    ax.ylim(-1.0, 1.0);
+    ax.zlim(-1.0, 1.0);
+    ax.grid_planes(Axes3D::GridPlane::None);
+    fig.legend().visible = false;
+    app.run();
+
+    std::vector<uint8_t> px(size_t{1280} * 960 * 4);
+    ASSERT_TRUE(app.backend()->readback_framebuffer(px.data(), 1280, 960));
+    const auto at     = [&](int x, int y) { return &px[(static_cast<size_t>(y) * 1280 + x) * 4]; };
+    const auto corner = project_axes3d_data_point(ax, {1.0, 1.0, -1.0});
+    const int  cx     = static_cast<int>(corner.screen_x);
+    const int  cy     = static_cast<int>(corner.screen_y);
+    ASSERT_GT(corner.screen_y, ax.viewport().y + ax.viewport().h + 4.0f);
+
+    const uint8_t* background = at(2, 2);
+    int            drawn      = 0;
+    for (int y = cy - 2; y <= cy + 1; ++y)
+        for (int x = cx - 4; x <= cx + 4; ++x)
+            for (int c = 0; c < 3; ++c)
+                drawn = std::max(drawn, std::abs(at(x, y)[c] - background[c]));
+    EXPECT_GT(drawn, 25) << "nothing at the corner";
 }

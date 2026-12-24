@@ -618,11 +618,16 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(spectra PRIVATE -Wno-error=maybe-uninitialized)
 endif()
 
+if(WIN32)
+    target_link_libraries(spectra-core PRIVATE winmm)   # a finer clock for short waits
+endif()
 target_link_libraries(spectra PUBLIC spectra-core Vulkan::Vulkan)
 # dlopen: fontconfig is loaded at run time for fallback-font lookup (font_fallback.cpp).
 target_link_libraries(spectra PRIVATE ${CMAKE_DL_LIBS})
 if(WIN32)
-    target_link_libraries(spectra PRIVATE ws2_32 winmm)   # sockets and their waits (src/ipc)
+    target_link_libraries(spectra PRIVATE ws2_32)   # sockets (src/ipc)
+elseif(APPLE)
+    target_link_libraries(spectra PRIVATE "-framework CoreFoundation")   # reduced_motion.cpp
 endif()
 
 target_compile_definitions(spectra PUBLIC
@@ -942,6 +947,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/app/commands/commands_tools.cpp
         src/ui/app/commands/commands_plot.cpp
         src/ui/app/commands/commands_data.cpp
+        src/ui/app/commands/command_availability.cpp
         src/ui/app/commands/commands_app.cpp
         src/ui/app/commands/plugin_export_commands.cpp
         src/ui/app/commands/commands_style.cpp

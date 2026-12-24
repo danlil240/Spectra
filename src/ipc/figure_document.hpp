@@ -100,6 +100,31 @@ std::vector<FigureSamples> appended_samples(const Series&           like,
                                             const data::SampleView& ys,
                                             uint32_t                keep_points);
 
+// The newest @p points points of a line or scatter series (2D or 3D), as
+// STATE_SAMPLES blocks that append them; empty when the series has fewer
+// (trimmed past them) or is of another type.
+std::vector<FigureSamples> newest_samples(const Series& s,
+                                          uint32_t      index,
+                                          size_t        points,
+                                          uint32_t      keep);
+
+// Which points of a 2D line or scatter series were sent (its stream position).
+struct SentSamples
+{
+    SentSamples() = default;
+    explicit SentSamples(const Series& s);
+
+    uint64_t edition  = 0;   // 0: not known, everything is sent
+    uint64_t first    = 0;   // stream indices [first, end)
+    uint64_t end      = 0;
+    double   x_offset = 0.0;
+    double   y_offset = 0.0;
+};
+
+// What a copy that has @p sent of @p s needs: only the new points when points
+// were just added (and old ones dropped), else all.  @p sent is then what it has.
+std::vector<FigureSamples> changed_samples(const Series& s, uint32_t index, SentSamples& sent);
+
 // A new figure from @p d.  nullptr when the document does not verify or does
 // not build, or a samples buffer does not apply.
 std::unique_ptr<Figure> build_figure(const FigureDocument& d);

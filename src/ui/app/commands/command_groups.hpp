@@ -14,6 +14,10 @@ struct CommandContext;
 struct CommandDescriptor;
 class FigureManager;
 class DocumentSession;
+namespace ui
+{
+class ToastQueue;
+}
 
 // (ImGui builds only.)  Closes figure @p id the way Ctrl+W does: asks Save / Don't Save / Cancel
 // when it has unsaved changes, and closing the last figure leaves the start
@@ -24,6 +28,7 @@ class DocumentSession;
 // WindowManager::close_window_with_last_figure).
 void request_close_figure(FigureManager&               fig_mgr,
                           DocumentSession&             document,
+                          ui::ToastQueue&              toasts,
                           FigureId                     id,
                           const std::function<bool()>& close_window = {});
 // The same for several tabs at once ("Close Others", "Close to the Right" of
@@ -32,6 +37,13 @@ void request_close_figures(FigureManager&        fig_mgr,
                            DocumentSession&      document,
                            std::vector<FigureId> ids,
                            FigureId              stays);
+
+// Closes figure @p id.  One that shows data can be brought back: the toast
+// "<verb> <title>" offers it.
+void close_figure_reopenable(FigureManager&  fig_mgr,
+                             ui::ToastQueue& toasts,
+                             FigureId        id,
+                             const char*     verb = "Closed");
 
 // Each function returns a list of descriptors for its category.
 std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx);

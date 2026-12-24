@@ -235,6 +235,7 @@ set(SPECTRA_ROS_CORE_SOURCES
     ui/inspector_panel.cpp
     ui/scene_viewport.cpp
     ui/tf_tree_panel.cpp
+    ui/window_dock_place.cpp
     ros_core.cpp
     ros_panels.cpp
     service_caller.cpp

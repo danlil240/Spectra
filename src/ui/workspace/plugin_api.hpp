@@ -841,8 +841,8 @@ class PluginManager
     void detach_host();
 
     // Load a plugin from a shared library path.
-    // Returns true on success.
-    bool load_plugin(const std::string& path);
+    // Returns true on success; otherwise @p error says why not.
+    bool load_plugin(const std::string& path, std::string* error = nullptr);
 
     // Unload a plugin by name.  Before shutdown and before the library is
     // closed, removes everything registered with the plugin's callbacks

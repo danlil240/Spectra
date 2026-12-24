@@ -794,7 +794,8 @@ void SpectraAppShell::draw_menus_inline()
 
     menu_bar_.draw_inline(
         [this](const char* label, const spectra::ImGuiIntegration::MenuItemsFn& items)
-        { imgui_->render_menubar_menu(label, items); });
+        { imgui_->render_menubar_menu(label, items); },
+        [this](const char* label) { return imgui_->menubar_menu_width(label); });
 }
 
 void SpectraAppShell::draw_registered_panels()
@@ -1256,7 +1257,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     auto window_command = [imgui](const char* command_id)
     { return imgui->command_registry_ && imgui->command_registry_->find(command_id); };
     if (window_command("app.new_window"))
-        file.add(figure_command("New Window", "app.new_window"));
+        file.add(command("New Window", "app.new_window"));
     file.add(command("Open...", "file.open"));
     file.add(command("Open Log...", "file.open_log"));
     file.add(command("Open Layout...", "file.open_layout"));
@@ -1333,6 +1334,18 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     view.add(command("Next View", "view.forward"));
     view.add(command("Toggle Grid", "view.toggle_grid"));
     view.add(command("Toggle Legend", "view.toggle_legend"));
+    if (window_command("view.fullscreen"))
+        view.add(command("Toggle Fullscreen Canvas", "view.fullscreen"));
+    if (window_command("view.ui_scale_increase"))
+    {
+        MenuAction scale;
+        scale.label   = "UI Scale";
+        scale.cascade = true;
+        scale.submenu.push_back(command("Larger", "view.ui_scale_increase"));
+        scale.submenu.push_back(command("Smaller", "view.ui_scale_decrease"));
+        scale.submenu.push_back(command("Reset (100%)", "view.ui_scale_reset"));
+        view.add(std::move(scale));
+    }
     {
         MenuAction view3d;
         view3d.label   = "3D View";

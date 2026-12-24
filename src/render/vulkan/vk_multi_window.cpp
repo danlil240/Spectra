@@ -226,8 +226,7 @@ bool VulkanBackend::init_window_context_with_imgui(WindowContext& wctx,
     ImGuiContext* new_ctx = ImGui::CreateContext();
     ImGui::SetCurrentContext(new_ctx);
 
-    ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    ImGuiIO& io    = ImGui::GetIO();
     io.IniFilename = nullptr;
 
     #ifdef SPECTRA_USE_GLFW
@@ -251,7 +250,7 @@ bool VulkanBackend::init_window_context_with_imgui(WindowContext& wctx,
     ii.MinImageCount                = 2;
     ii.ImageCount                   = static_cast<uint32_t>(wctx.swapchain.images.size());
     ii.PipelineInfoMain.RenderPass  = wctx.swapchain.render_pass;
-    ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    ii.PipelineInfoMain.MSAASamples = static_cast<VkSampleCountFlagBits>(msaa_samples_);
 
     ImGui_ImplVulkan_Init(&ii);
 

@@ -545,6 +545,47 @@ TEST(LegendBoundsImGui, InteractiveLegendStaysInsideNarrowAxes)
     ImGui::DestroyContext();
 }
 
+// In a small plot the automatic legend waits for the pointer; one the user
+// placed, and one in a plot with room, are always there.
+TEST(LegendBoundsImGui, SmallPlotShowsItsAutomaticLegendOnHover)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(800.0f, 600.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+    ui::ThemeManager theme;
+    Axes             ax;
+    ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f}).label("velocity x");
+    ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{1.0f, 0.0f}).label("velocity y");
+
+    const auto shown = [&](Rect vp, LegendPosition position, ImVec2 pointer)
+    {
+        LegendInteraction legend;
+        legend.set_theme_manager(&theme);
+        LegendConfig cfg;
+        cfg.position = position;
+        io.AddMousePosEvent(pointer.x, pointer.y);
+        ImGui::NewFrame();
+        legend.draw(ax, vp, 0, cfg, 1);
+        const ImGuiWindow* win  = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
+        const bool         here = win && win->Active;
+        ImGui::Render();
+        return here;
+    };
+    const Rect   small{20.0f, 20.0f, 160.0f, 90.0f};
+    const Rect   large{20.0f, 20.0f, 600.0f, 400.0f};
+    const ImVec2 away(700.0f, 500.0f);
+    EXPECT_FALSE(shown(small, LegendPosition::Best, away));
+    EXPECT_TRUE(shown(small, LegendPosition::Best, ImVec2(100.0f, 60.0f)));
+    EXPECT_TRUE(shown(small, LegendPosition::TopLeft, away));
+    EXPECT_TRUE(shown(large, LegendPosition::Best, away));
+    ImGui::DestroyContext();
+}
+
 // An entry dragged onto another plot moves the series, not the legend; the
 // same drag inside its own plot moves the legend.
 TEST(LegendBoundsImGui, EntryDraggedToAnotherPlotLeavesTheLegend)
@@ -1232,6 +1273,21 @@ TEST(LegendBoundsImGui, OnlyAPressOnTheLegendDragsIt)
     EXPECT_NEAR(dx, 40.0f, 1.0f);
     EXPECT_NEAR(dy, 20.0f, 1.0f);
 
+    // Dragged past the edge it stops there, and comes back with the pointer.
+    float gx = lx + 40.0f, gy = ly + 20.0f;
+    frame(gx, gy, false);
+    frame(gx, gy, true);
+    frame(gx + 900.0f, gy, true);
+    frame(gx + 900.0f, gy, false);
+    frame(gx + 900.0f, gy, false);
+    const float edge = win->Pos.x;
+    gx               = edge + win->Size.x - 6.0f;
+    frame(gx, gy, false);
+    frame(gx, gy, true);
+    frame(gx - 50.0f, gy, true);
+    frame(gx - 50.0f, gy, false);
+    EXPECT_NEAR(win->Pos.x, edge - 50.0f, 1.0f);
+
     ImGui::DestroyContext();
 }
 
@@ -1305,3 +1361,22 @@ TEST(LegendBoundsImGui, OutsideStripShowsShortLabelsInFullAtLargerUiScale)
 }
 
 #endif
+
+// The legend of a plot that a program streams into jumped between corners.
+TEST(LegendBounds, StreamedDataHoldsTheCorner)
+{
+    legend_layout::StreamingData data;
+    // A program that builds its plot is not a stream, nor is a change now and then.
+    std::uint64_t n = 0;
+    for (int i = 0; i < 3; ++i)
+        EXPECT_FALSE(data.update(++n, 0.1 * i));
+    for (int i = 1; i < 20; ++i)
+        EXPECT_FALSE(data.update(++n, 5.0 * i));
+    // Many in a row are, also between them.
+    for (int i = 0; i < 10; ++i)
+        data.update(++n, 200.0 + 0.1 * i);
+    EXPECT_TRUE(data.update(n, 202.0));
+    // It ended.
+    EXPECT_FALSE(data.update(n, 204.0));
+    EXPECT_FALSE(data.update(++n, 204.1));
+}

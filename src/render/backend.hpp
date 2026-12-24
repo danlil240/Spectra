@@ -327,6 +327,9 @@ class Backend : public GpuCommandSink
     // keeps returning false, so frame loops must check this and shut down.
     virtual bool is_device_lost() const { return false; }
 
+    // True when the processor draws (a software driver), not a GPU.
+    virtual bool draws_on_cpu() const { return false; }
+
     // Render pass
     virtual void begin_render_pass(const Color& clear_color = colors::white) = 0;
     virtual void end_render_pass()                                           = 0;

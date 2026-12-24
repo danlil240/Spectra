@@ -127,6 +127,19 @@ class TestSeries:
         series.set_x([10, 20, 30])
         series.set_y([100, 200, 300])
 
+    def test_unix_times_keep_their_seconds(self):
+        t0 = 1766480523.0
+        ax = EmbedSurface(128, 128).figure().subplot(1, 1, 1)
+        series = ax.line([t0, t0 + 1, t0 + 2], [0, 1, 4])
+        assert ax.get_xlim() == pytest.approx((t0, t0 + 2), abs=0.5, rel=0)
+        series.append_xy(t0 + 3, 1)
+        series.append_data([t0 + 4, t0 + 5], [1, 2])
+        assert ax.get_xlim() == pytest.approx((t0, t0 + 5), abs=0.5, rel=0)
+        series.set_data([t0 + 10, t0 + 11], [1, 2])
+        assert ax.get_xlim() == pytest.approx((t0 + 10, t0 + 11), abs=0.5, rel=0)
+        ax.set_xlim(t0 + 0.25, t0 + 0.75)
+        assert ax.get_xlim() == (t0 + 0.25, t0 + 0.75)
+
     def test_numpy_data(self):
         """Verify numpy arrays work if numpy is available."""
         try:

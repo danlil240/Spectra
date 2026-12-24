@@ -23,6 +23,7 @@ struct DisplayFacts
     std::string           subscription_problem;   // why there is none, empty = subscribed
     bool                  wrong_type{false};      // ... because of the type of the topic
     std::optional<double> silent_for;             // seconds without a message, when overdue
+    std::string           message_problem;        // the last message was not taken in
     bool                  bag_mode{false};        // messages come from a bag
 
     // Of the data.
@@ -45,6 +46,8 @@ inline DisplayState display_state(const DisplayFacts& facts)
 {
     if (facts.wrong_type)
         return {DisplayStatus::Error, facts.subscription_problem};
+    if (!facts.message_problem.empty())
+        return {DisplayStatus::Error, facts.message_problem};
     if (!facts.has_data)
     {
         if (facts.bag_mode)

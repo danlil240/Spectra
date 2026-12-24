@@ -39,6 +39,7 @@
 #include <span>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 #include "ipc/figure_document.hpp"
@@ -52,6 +53,18 @@ class Axes;
 class Figure;
 class Series;
 class UndoManager;
+
+// Series::data_revision() of a figure's series by node ID.
+using DataRevisions = std::unordered_map<uint64_t, uint64_t>;
+DataRevisions data_revisions(const Figure& fig, std::span<const Series* const> skip = {});
+
+// The figure's data revisions on both sides of a structure step.  A flip that
+// finds a series at `here` leaves it at `there`: its samples are those it had.
+struct StepRevisions
+{
+    DataRevisions here;    // where the step was made or last flipped to
+    DataRevisions there;   // where its flip leads
+};
 
 // What a structure change tells edit_structure() about what it did.  The
 // samples the step needs are those of the series it names here and with
@@ -90,6 +103,8 @@ struct DocEdit
     // step (a window marks the ops queued, which reach the backend in no
     // step) and returns.  `figure` is one of the step's figures.
     bool dropped = false;
+    // An edit_structure(): the data revisions before the change.
+    DataRevisions revisions = {};
 };
 
 // Runs @p change on @p fig, records it as Set ops by node ID and pushes one
@@ -180,13 +195,15 @@ void keep_samples(const Series& series);
 void keep_points(const Series& series, size_t first, size_t count);
 
 // edit_structure() of a change made already: @p befores are the documents
-// (with samples) of @p figs before it, in the same order.
+// (with samples) of @p figs before it, and @p revisions (may be empty) their
+// data revisions then, in the same order.
 bool record_structure(UndoManager*                     mgr,
                       std::span<Figure* const>         figs,
                       std::vector<ipc::FigureDocument> befores,
                       std::string                      label,
-                      const StructureChange&           told  = {},
-                      const void*                      owner = nullptr);
+                      const StructureChange&           told      = {},
+                      const void*                      owner     = nullptr,
+                      std::vector<DataRevisions>       revisions = {});
 
 // Gives every axes and series of @p fig with node ID 0 (but @p skip) one
 // from @p new_id, or, when it is empty, the next of the figure's own
@@ -222,14 +239,17 @@ bool keep_op_points(const Figure& fig, const ipc::SeriesOp& op, ipc::FigureDocum
 // (@p ops empties: the step does nothing from then on) or do not apply (the
 // figure and @p ops stay).  Structure ops destroy series and axes: flip them
 // where nothing in the UI points into the figure.  The axes a Layout op
-// takes away go to @p dropped when given (else they are destroyed).
+// takes away go to @p dropped when given (else they are destroyed).  Only the
+// series whose samples it changes get a new data revision, or the one they
+// had on that side when @p revisions knows it.
 //
 // A Points op applies only while its points are the ones the step left there:
 // in a stream that dropped samples since, or a series given other data, they
 // are other samples, and stay as they are.
 bool flip_ops(Figure&                             fig,
               std::vector<ipc::SeriesOp>&         ops,
-              std::string*                        why     = nullptr,
-              std::vector<std::unique_ptr<Axes>>* dropped = nullptr);
+              std::string*                        why       = nullptr,
+              std::vector<std::unique_ptr<Axes>>* dropped   = nullptr,
+              StepRevisions*                      revisions = nullptr);
 
 }   // namespace spectra

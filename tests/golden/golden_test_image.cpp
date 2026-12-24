@@ -235,7 +235,8 @@ TEST(GoldenImageGrid, Contour)
 int main(int argc, char** argv)
 {
     ::testing::InitGoogleTest(&argc, argv);
-    g_app = new spectra::App({.headless = true, .socket_path = "", .theme = SPECTRA_GOLDEN_THEME});
+    g_app = new spectra::App(
+        {.headless = true, .socket_path = "", .theme = SPECTRA_GOLDEN_THEME, .msaa = 1});
     int result = RUN_ALL_TESTS();
     ::_exit(result);
 }

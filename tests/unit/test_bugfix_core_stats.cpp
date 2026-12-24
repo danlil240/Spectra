@@ -249,3 +249,35 @@ TEST(BugfixCoreStats, ViolinGradientIsSymmetric)
     EXPECT_TRUE(saw_left_edge);
     EXPECT_TRUE(saw_right_edge);
 }
+
+// The outlines are kept from one change to the next.
+TEST(BugfixCoreStats, ViolinChangesInAnyOrderDrawTheSameShapes)
+{
+    const std::vector<float> a = {1.0f, 2.0f, 2.5f, 3.0f, 7.0f};
+    const std::vector<float> b = {-4.0f, 0.0f, 0.5f, 0.6f};
+
+    ViolinSeries changed;
+    changed.add_violin(1.0f, a);
+    changed.resolution(20);
+    changed.add_violin(2.0f, b);
+    changed.violin_width(0.4f);
+    changed.resolution(35);
+
+    ViolinSeries fresh;
+    fresh.resolution(35);
+    fresh.violin_width(0.4f);
+    fresh.add_violin(1.0f, a);
+    fresh.add_violin(2.0f, b);
+
+    const auto same = [](std::span<const float> l, std::span<const float> r)
+    {
+        return std::equal(l.begin(),
+                          l.end(),
+                          r.begin(),
+                          r.end(),
+                          [](float p, float q) { return p == q || (p != p && q != q); });
+    };
+    EXPECT_FALSE(changed.x_data().empty());
+    EXPECT_TRUE(same(changed.x_data(), fresh.x_data()));
+    EXPECT_TRUE(same(changed.y_data(), fresh.y_data()));
+}

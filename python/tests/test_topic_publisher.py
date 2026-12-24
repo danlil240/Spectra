@@ -3,11 +3,14 @@
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from spectra import _protocol as P
 from spectra._codec import PayloadEncoder
 from spectra._errors import ConnectionError as SpectraConnectionError
+from spectra._errors import TimeoutError as SpectraTimeoutError
 import spectra.topic as topic_mod
 
 
@@ -164,3 +167,61 @@ def test_public_names_used_by_the_docs():
     assert callable(spectra.save_session) and callable(spectra.restore_session)
     assert hasattr(spectra.Axes, "subscribe_topic")
     assert "EmbedSurface" in spectra.__all__
+
+
+def _publisher(monkeypatch, connect):
+    monkeypatch.setattr(topic_mod, "resolve_socket_candidates", lambda explicit=None: ["a.sock"])
+    monkeypatch.setattr(topic_mod.Transport, "connect", staticmethod(connect))
+    return topic_mod.Publisher("demo", auto_launch=False)
+
+
+def test_samples_that_are_not_confirmed_in_time_are_not_sent_again(monkeypatch):
+    class BusyBroker(FakeTransport):
+        busy = True
+
+        def recv(self):
+            if self.busy and self.sent[-1] == P.REQ_PUBLISH_TOPIC_SAMPLES:
+                raise SpectraTimeoutError("busy")
+            return super().recv()
+
+        def wait_readable(self, timeout):
+            return not self.busy
+
+    made = []
+
+    def connect(path):
+        made.append(BusyBroker(path))
+        return made[-1]
+
+    pub = _publisher(monkeypatch, connect)
+    pub.publish(1.0, 2.0)
+    pub.publish([1.0, 2.0], [3.0, 4.0])   # the broker is still busy: does not wait again
+    assert len(made) == 1
+    assert made[0].sent.count(P.REQ_PUBLISH_TOPIC_SAMPLES) == 1
+    assert pub.dropped == 2
+    made[0].busy = False
+    pub.publish(1.0, 2.0)
+    assert made[0].sent.count(P.REQ_PUBLISH_TOPIC_SAMPLES) == 2
+    assert pub.dropped == 2
+
+
+def test_lost_samples_are_counted(monkeypatch):
+    made = []
+
+    def connect(path):
+        made.append(FakeTransport(path, welcome=not made))
+        return made[-1]
+
+    pub = _publisher(monkeypatch, connect)
+    pub.publish(1.0, 2.0)
+    assert pub.dropped == 0
+    made[0].alive = False
+    pub.publish([1.0, 2.0, 3.0], [1.0, 2.0, 3.0])
+    assert pub.dropped == 3
+
+
+def test_publish_takes_numpy_numbers():
+    np = pytest.importorskip("numpy")
+    pub = _bare_publisher()
+    assert pub._flatten((np.float32(1), np.int64(2))) == [1.0, 2.0]
+    assert pub._flatten(([np.int32(1), np.float32(2)],)) == [1.0, 2.0]

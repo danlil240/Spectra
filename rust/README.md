@@ -63,7 +63,8 @@ The API mirrors the Python client.
 - Every other property a saved figure has, with `set()` on figures, axes, series and annotations:
   `ax.set([AxesProp::MinorGrid(false), AxesProp::TickLength(8.0)])?`. The properties, with their
   defaults, are the enums of `spectra_plot::props`.
-- Live data: `Series::append`, `FramePacer` for your own loop, and `Figure::animate` for a
+- Live data: `Series::append`, with `Series::set_max_points` for a rolling window,
+  `Series::set_grid` for images, `FramePacer` for your own loop, and `Figure::animate` for a
   timed callback.
 - Topics: `Publisher` streams samples by name, `Axes::subscribe_topic` plots them live, with
   the axes following the data until you set limits.

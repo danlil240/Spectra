@@ -27,6 +27,10 @@
 namespace spectra::adapters::ros2
 {
 
+// How long a frame may read a bag for the 3D view and TF.  A jump of the playhead over
+// much of the bag takes several frames, and the window stays usable.
+static constexpr std::chrono::milliseconds kBagSyncBudget{15};
+
 RosCore::RosCore(RosCoreConfig cfg) : cfg_(std::move(cfg)) {}
 
 RosCore::~RosCore()
@@ -71,6 +75,7 @@ bool RosCore::init(int argc, char** argv)
     tf_.set_node(bridge_->node());
 
     discovery_ = std::make_unique<TopicDiscovery>(bridge_->node());
+    display_topics_.clear();
     discovery_->set_self_node_name(bridge_->node()->get_fully_qualified_name());
     discovery_->set_error_handler(error_fn_);
     discovery_->set_topic_callback([this](const TopicInfo& info, bool added)
@@ -93,6 +98,7 @@ bool RosCore::init(int argc, char** argv)
 
     bag_player_       = std::make_unique<BagPlayer>(*intr_);
     bag_display_sync_ = std::make_unique<BagDisplaySync>();
+    bag_display_sync_->set_frame_budget(kBagSyncBudget);
 
     register_builtin_displays();
     install_arrival_observer();
@@ -397,24 +403,31 @@ void RosCore::refresh_scene(float dt, const RosSceneFrame& frame)
         }
     }
 
+    bag_feed_behind_ = false;
     if (bag_display_sync_ && bag_display_sync_->is_open() && bag_player_ && bag_player_->is_open())
     {
         const int64_t start_ns     = bag_player_->metadata().start_time_ns;
         context.bag_lookup_time_ns = start_ns + static_cast<int64_t>(frame.bag_playhead_sec * 1e9);
 
+        // Image displays have windows of their own; the others show in the 3D view only.
+        bool                        shown = frame.on_screen || frame.tf_tree_visible;
         std::vector<DisplayPlugin*> display_ptrs;
         display_ptrs.reserve(displays_.size());
         for (auto& display : displays_)
         {
-            if (display)
-                display_ptrs.push_back(display.get());
+            if (!display)
+                continue;
+            display_ptrs.push_back(display.get());
+            shown = shown || (display->enabled() && display->type_id() == "image");
         }
 
-        bag_display_sync_->sync_to_playhead(frame.bag_playhead_sec,
-                                            start_ns,
-                                            tf_.buffer(),
-                                            display_ptrs,
-                                            frame.tf_tree_visible);
+        if (shown)
+            bag_display_sync_->sync_to_playhead(frame.bag_playhead_sec,
+                                                start_ns,
+                                                tf_.buffer(),
+                                                display_ptrs,
+                                                frame.tf_tree_visible);
+        bag_feed_behind_ = shown && bag_display_sync_->behind();
     }
 
     std::unordered_map<DisplayPlugin*, bool> next_activation_state;
@@ -453,6 +466,18 @@ void RosCore::refresh_scene(float dt, const RosSceneFrame& frame)
     }
 
     display_activation_state_.swap(next_activation_state);
+
+    std::vector<std::string> topics;
+    for (const auto& display : displays_)
+    {
+        if (display && display->enabled() && !display->topic().empty())
+            topics.push_back(display->topic());
+    }
+    if (discovery_ && topics != display_topics_)
+    {
+        discovery_->set_display_topics(topics);
+        display_topics_ = std::move(topics);
+    }
 }
 
 void RosCore::reset_bag_display_state()

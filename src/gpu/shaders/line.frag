@@ -110,8 +110,8 @@ void main()
         discard;
 
     float half_w = line_width * 0.5;
-    // AA feather width in pixels — 1.0px gives crisp but smooth edges
-    float aa = 1.0;
+    // The soft edge is one framebuffer pixel wide.
+    float aa = 1.0 / ps;
 
     float dist = d;
     if (dash_count > 0 && dash_total > 0.0)
@@ -124,7 +124,7 @@ void main()
         dist      = length(vec2(max(s, 0.0), d));
     }
 
-    float alpha = smoothstep(half_w + aa, half_w, dist);
+    float alpha = 1.0 - smoothstep(half_w, half_w + aa, dist);
     if (alpha < 0.002)
         discard;
 

@@ -74,6 +74,11 @@ class QtRuntime
 
     bool is_initialized() const { return initialized_; }
 
+    // True once the GPU device was lost (driver reset or update).  No frame can
+    // be drawn from then on: begin_frame() and render_window() return false.
+    // To go on, tell the user or replace the runtime by a new one.
+    bool device_lost() const;
+
     // Adopt an existing VkInstance (e.g. from host app).
     // Must be called BEFORE init() if the host already created a VkInstance.
     // If not called, init() creates its own instance.
@@ -176,10 +181,8 @@ class QtRuntime
     // True while `window` should be drawn again without a new event.
     bool needs_frame(QWindow* window) const;
 
-    // The GPU device was lost (driver reset or update): no frame can be drawn any more.
-    // Release this runtime and make a new one.  The callback is called once, from the
-    // event loop.
-    bool device_lost() const;
+    // Called once, from the event loop, when device_lost() turns true.  It may replace the
+    // runtime by a new one.
     using DeviceLostCallback = std::function<void()>;
     void set_device_lost_callback(DeviceLostCallback cb);
 

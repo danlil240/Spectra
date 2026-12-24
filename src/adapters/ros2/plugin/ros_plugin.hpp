@@ -96,7 +96,15 @@ class RosPlugin final : public NativePlugin
     // its storage file goes to the Log Browser (true).  Anything else, or a
     // window without ROS panels (the plugin switched off): false.
     // A .spectra-ros-session file opens its panels and plots (true).
+    // Bags are opened in the background: a folder that turns out to be no bag is
+    // reported in the window.
     bool open_from_app(uint32_t window_id, const std::string& path);
+    // A bag of open_from_app() is through; `storage` is what the Log Browser gets.
+    void bag_opened(uint32_t           window_id,
+                    const std::string& path,
+                    const std::string& storage,
+                    bool               ok,
+                    const std::string& error);
 
     // The window whose images the scene's image displays use this frame (the
     // first one showing the 3D scene, else the first attached); it also draws

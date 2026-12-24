@@ -15,6 +15,9 @@ class GridDisplay : public DisplayPlugin
 
     std::vector<std::string> compatible_message_types() const override { return {}; }
 
+    void on_enable(const DisplayContext& context) override;
+    void on_disable() override;
+
     std::string serialize_config_blob() const override;
     void        deserialize_config_blob(const std::string& blob) override;
     void        submit_renderables(SceneManager& scene) override;

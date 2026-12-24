@@ -52,7 +52,8 @@ class Placer
         return b.x0 >= cell_.x - TOLERANCE && b.x1 <= cell_.x + cell_.w + TOLERANCE
                && b.y0 >= cell_.y - TOLERANCE && b.y1 <= cell_.y + cell_.h + TOLERANCE;
     }
-    void add(const Box& b) { placed_.push_back(b); }
+    void                      add(const Box& b) { placed_.push_back(b); }
+    [[nodiscard]] const Rect& cell() const { return cell_; }
 
     // How far down `b` has to go to get below the labels in its way.
     [[nodiscard]] float shift_below(const Box& b) const
@@ -187,7 +188,7 @@ void place_arrow_labels(const Axes3D&      axes,
     constexpr float    OFFSET     = 8.0f;
     const std::string* names[3]   = {&axes.get_xlabel(), &axes.get_ylabel(), &axes.get_zlabel()};
     const char*        letters[3] = {"X", "Y", "Z"};
-    const auto         arrows     = axis_arrows(view);
+    const auto         arrows     = axis_arrows(axes, view, placer.cell());
     for (int a = 0; a < 3; ++a)
     {
         const auto ai   = static_cast<size_t>(a);

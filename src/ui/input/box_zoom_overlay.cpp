@@ -257,7 +257,7 @@ void BoxZoomOverlay::draw_dimension_label_impl(float        x0,
     ImU32       bg_col = IM_COL32(static_cast<uint8_t>(colors.bg_elevated.r * 255),
                             static_cast<uint8_t>(colors.bg_elevated.g * 255),
                             static_cast<uint8_t>(colors.bg_elevated.b * 255),
-                            static_cast<uint8_t>(0.88f * 255));
+                            static_cast<uint8_t>(0.88f * opacity_ * 255));
     dl->AddRectFilled(ImVec2(label_x - pad_x, label_y - pad_y),
                       ImVec2(label_x + text_size.x + pad_x, label_y + text_size.y + pad_y),
                       bg_col,
@@ -267,7 +267,7 @@ void BoxZoomOverlay::draw_dimension_label_impl(float        x0,
                 IM_COL32(static_cast<uint8_t>(colors.border_default.r * 255),
                          static_cast<uint8_t>(colors.border_default.g * 255),
                          static_cast<uint8_t>(colors.border_default.b * 255),
-                         96),
+                         static_cast<uint8_t>(96.0f * opacity_)),
                 ui::tokens::RADIUS_SM);
 
     dl->AddText(ImVec2(label_x, label_y), col, buf.c_str());

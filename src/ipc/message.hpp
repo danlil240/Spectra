@@ -681,6 +681,8 @@ struct ReqAppendDataPayload
     // Interleaved x,y pairs to append.  On the wire as floats when these hold
     // every value exactly, else as doubles.
     std::vector<double> data;
+    // Then keep the newest this many points of the series (0 = all).
+    uint32_t max_points = 0;
 };
 
 // The node of a figure a REQ_SET_PROPERTIES names (spectra_ipc.fbs).
@@ -809,7 +811,9 @@ struct ReqExportFigurePayload
     std::string format;       // "png" or "svg"; empty = from the path's extension (default png)
     uint32_t    width  = 0;   // PNG size in pixels; 0 = the figure's size
     uint32_t    height = 0;
-    std::string theme;   // e.g. "light"; empty = the user's saved theme
+    std::string theme;                  // e.g. "light"; empty = the user's saved theme
+    bool        transparent  = false;   // no figure background
+    bool        vectors_only = false;   // SVG, PDF: never embed a large series as a picture
 };
 
 // Python → Backend: start live streaming / animation at target FPS.

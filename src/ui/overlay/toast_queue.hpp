@@ -5,7 +5,7 @@
 // corner of the window (ImGuiIntegration::draw_toasts()).
 //
 // Info and success toasts dismiss themselves after a few seconds; error
-// toasts stay until clicked.  The queue is plain data so it can be unit
+// toasts stay longer.  The queue is plain data so it can be unit
 // tested and filled from command callbacks without ImGui.
 
 #include <cstdint>
@@ -67,6 +67,7 @@ class ToastQueue
 {
    public:
     static constexpr float  DEFAULT_LIFETIME = 4.0f;
+    static constexpr float  ERROR_LIFETIME   = 15.0f;
     static constexpr size_t MAX_VISIBLE      = 5;
 
     uint64_t push(ToastKind kind, std::string title, std::string detail = {});
@@ -84,6 +85,7 @@ class ToastQueue
     }
     uint64_t error(std::string title, std::string detail = {})
     {
+        // The same text as an error still shown restarts that one.
         return push(ToastKind::Error, std::move(title), std::move(detail));
     }
 
@@ -108,12 +110,12 @@ class ToastQueue
     void clear() { toasts_.clear(); }
 
     // Oldest first.  At most MAX_VISIBLE: pushing more drops the oldest
-    // self-dismissing toast (errors are dropped only when all are errors).
+    // toast that is no error (errors are dropped only when all are errors).
     const std::deque<Toast>& toasts() const { return toasts_; }
     bool                     empty() const { return toasts_.empty(); }
     size_t                   size() const { return toasts_.size(); }
 
-    // Error toasts persist; others use DEFAULT_LIFETIME.
+    // Errors stay for ERROR_LIFETIME, others for DEFAULT_LIFETIME.
     static float lifetime_for(ToastKind kind);
 
     // Short detail line for a file toast: the folder that holds `path`.

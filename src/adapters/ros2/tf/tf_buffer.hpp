@@ -61,9 +61,9 @@ struct TfTreeSnapshot
     uint64_t                                                  snapshot_ns{0};
     uint32_t                                                  total_frames{0};
     // Of the frames that have a parent; a root has no transform of its own.
-    uint32_t                                                  static_frames{0};
-    uint32_t                                                  dynamic_frames{0};
-    uint32_t                                                  stale_frames{0};
+    uint32_t static_frames{0};
+    uint32_t dynamic_frames{0};
+    uint32_t stale_frames{0};
 };
 
 struct TransformResult

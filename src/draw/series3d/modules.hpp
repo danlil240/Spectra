@@ -26,6 +26,32 @@ vec3 centroid(const Series& s)
     return static_cast<const T&>(s).compute_centroid();
 }
 
+// One coordinate of the first n points, relative to `origin`; `own` holds the
+// result unless the series' floats already are it.
+inline std::span<const float> relative(std::span<const float> floats,
+                                       const SampleChunk&     values,
+                                       size_t                 n,
+                                       double                 origin,
+                                       std::vector<float>&    own)
+{
+    if (origin == 0.0)
+        return floats.first(n);
+    own.resize(n);
+    for (size_t i = 0; i < n; ++i)
+        own[i] = static_cast<float>(values[i] - origin);
+    return own;
+}
+
+// The points of a line or scatter.
+template <typename T>
+void set_points(Series3DGeometry& g, const T& s, const vec3& origin)
+{
+    const size_t n = s.point_count();
+    g.x            = relative(s.x_data(), s.x_samples(), n, origin.x, g.own[0]);
+    g.y            = relative(s.y_data(), s.y_samples(), n, origin.y, g.own[1]);
+    g.z            = relative(s.z_data(), s.z_samples(), n, origin.z, g.own[2]);
+}
+
 inline Series3DPrimitive& add(std::vector<Series3DPrimitive>& out,
                               Series3DPrimitive::Kind         kind,
                               const char*                     name,

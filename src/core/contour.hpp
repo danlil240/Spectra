@@ -32,5 +32,7 @@ std::vector<Polyline> trace(std::span<const float> z, size_t cols, size_t rows, 
 /// and the last >= zmax, so the bands cover the whole range.  Empty for a
 /// non-finite or flat range (cover_range: a single band around the value).
 std::vector<float> auto_levels(float zmin, float zmax, int n, bool cover_range);
+/// The same in full precision.
+std::vector<double> nice_levels(double zmin, double zmax, int n, bool cover_range);
 
 }   // namespace spectra::contour

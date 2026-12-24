@@ -91,8 +91,8 @@ void hash_colormap(Hasher& h, const Colormap& cm)
     }
 }
 
-// The properties a series type adds.  Setters often do not raise the data
-// generation, so each one is read.  Shapes are left out: every change of them
+// The properties a series type adds.  Their setters do not raise the data
+// revision, so each one is read.  Shapes are left out: every change of them
 // goes through the series and does raise it.
 void hash_kind(Hasher& h, const Series& series)
 {
@@ -213,17 +213,19 @@ void hash_ticks(Hasher& h, const TickResult* t)
 
 void hash_axes(Hasher& h, const AxesBase& ax)
 {
-    h.value(reinterpret_cast<uintptr_t>(&ax));
     h.values(ax.get_title(), ax.grid_enabled());
     const auto& st = ax.axis_style();
     h.values(st.tick_color, st.label_color, st.grid_color, st.tick_length, st.label_size);
     h.values(st.title_size, st.grid_width, st.tick_size);
     h.values(ax.default_line_width(), ax.default_marker_size());
-    // Left out: limits, autoscale mode, live window and camera.  Panning,
-    // zooming and orbiting change them (see view_state.hpp).
+    // Left out: limits, the live window's edge and the camera.  Panning,
+    // zooming, orbiting and new data change them (see view_state.hpp).
     if (const auto* a2 = dynamic_cast<const Axes*>(&ax))
     {
         h.values(a2->get_xlabel(), a2->get_ylabel(), a2->xscale(), a2->yscale());
+        // The length of a live view is saved nowhere else, so it counts also
+        // when the wheel changes it.
+        h.values(a2->autoscale_mode(), a2->presented_buffer_seconds());
         h.values(a2->xaxis_datetime(), a2->yaxis_datetime(), a2->xaxis_time_origin());
         h.values(a2->minor_grid_enabled(), a2->minor_ticks_enabled(), a2->border_enabled());
         h.values(a2->despined(), a2->tick_direction(), a2->bar_mode());
@@ -249,9 +251,7 @@ void hash_axes(Hasher& h, const AxesBase& ax)
     for (const auto& s : ax.series())
     {
         if (s)
-            h.values(reinterpret_cast<uintptr_t>(s.get()),
-                     s->change_generation(),
-                     series_properties_fingerprint(*s));
+            h.values(s->data_revision(), series_properties_fingerprint(*s));
     }
 }
 
@@ -386,6 +386,20 @@ void DocumentTracker::mark_saved(const Snapshot& now)
     structure_   = Entry{now.structure, now.structure, false};
     initialized_ = true;
     forced_      = false;
+}
+
+void DocumentTracker::set_filed(const Snapshot& now)
+{
+    detect(now);
+    saved_ids_.clear();
+    for (const auto& [id, fp] : now.figures)
+    {
+        saved_ids_.push_back(id);
+        figures_[id].added   = false;
+        figures_[id].unfiled = false;
+    }
+    structure_ = Entry{now.structure, now.structure, false};
+    forced_    = false;
 }
 
 bool DocumentTracker::is_modified() const

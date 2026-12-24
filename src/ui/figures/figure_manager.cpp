@@ -1,11 +1,14 @@
 #include "figure_manager.hpp"
 
+#include <algorithm>
 #include <cassert>
+#include <filesystem>
 #include <spectra/axes3d.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/window_defaults.hpp>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 #include "tab_bar.hpp"
@@ -267,18 +270,19 @@ size_t series_bytes(const Figure& figure)
 }
 }   // namespace
 
+bool FigureManager::has_data(FigureId id) const
+{
+    const Figure* fig = registry_.get(id);
+    if (!fig)
+        return false;
+    auto shows = [](const auto& ax) { return ax && !ax->series().empty(); };
+    return std::any_of(fig->axes().begin(), fig->axes().end(), shows)
+           || std::any_of(fig->all_axes().begin(), fig->all_axes().end(), shows);
+}
+
 void FigureManager::discard_figure(FigureId id)
 {
-    Figure* fig      = registry_.get(id);
-    bool    has_data = false;
-    if (fig)
-    {
-        for (const auto& ax : fig->axes())
-            has_data = has_data || (ax && !ax->series().empty());
-        for (const auto& ax : fig->all_axes())
-            has_data = has_data || (ax && !ax->series().empty());
-    }
-    if (!has_data)
+    if (!has_data(id))
     {
         registry_.unregister_figure(id);
         return;
@@ -514,6 +518,33 @@ void FigureManager::move_tab(FigureId from_index, FigureId to_index)
     sync_tab_bar();
 }
 
+void FigureManager::set_tab_order(std::span<const FigureId> order)
+{
+    std::vector<FigureId> ids;
+    ids.reserve(ordered_ids_.size());
+    auto take = [&ids](FigureId id)
+    {
+        if (std::find(ids.begin(), ids.end(), id) == ids.end())
+            ids.push_back(id);
+    };
+    for (FigureId id : order)
+        if (id_to_pos(id) != SIZE_MAX)
+            take(id);
+    for (FigureId id : ordered_ids_)
+        take(id);
+    if (ids == ordered_ids_)
+        return;
+    ordered_ids_ = std::move(ids);
+    if (tab_bar_)
+    {
+        std::vector<std::string> titles;
+        for (FigureId id : ordered_ids_)
+            titles.push_back(get_title(id));
+        const size_t active_pos = id_to_pos(active_index_);
+        tab_bar_->set_tabs(titles, active_pos != SIZE_MAX ? active_pos : 0);
+    }
+}
+
 Figure* FigureManager::active_figure() const
 {
     return registry_.get(active_index_);
@@ -593,6 +624,18 @@ void FigureManager::set_title(FigureId index, const std::string& title)
     }
 }
 
+void FigureManager::name_after_file(FigureId index, const std::string& path)
+{
+    const std::string          title  = get_title(index);
+    constexpr std::string_view prefix = "Figure ";
+    const bool                 is_default =
+        title.starts_with(prefix) && title.size() > prefix.size()
+        && title.find_first_not_of("0123456789", prefix.size()) == std::string::npos;
+    const std::string stem = std::filesystem::path(path).stem().string();
+    if (is_default && !stem.empty())
+        set_title(index, stem);
+}
+
 void FigureManager::mark_modified(FigureId index, bool modified)
 {
     ensure_states();
@@ -634,13 +677,17 @@ bool FigureManager::process_pending()
     }
 
     // Closing a figure may queue again (the tab bar's callback): run a
-    // moved-out copy.
+    // moved-out copy.  A switch asked for before wins over the tab that the
+    // closing itself makes active.
+    const FigureId wanted = std::exchange(pending_switch_, INVALID_FIGURE_ID);
     for (const auto& [id, keep_window] : std::exchange(pending_closes_, {}))
     {
         close_figure(id, keep_window);
         changed = true;
     }
 
+    if (id_to_pos(wanted) != SIZE_MAX)
+        pending_switch_ = wanted;
     if (pending_switch_ != INVALID_FIGURE_ID)
     {
         FigureId idx    = pending_switch_;

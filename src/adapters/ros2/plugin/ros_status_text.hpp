@@ -14,7 +14,9 @@ struct RosStatus
     bool        running{false};   // the node's executor spins
     std::string node;             // "/spectra_ros"
     bool        sim_time{false};
-    std::string bag;   // name of the open bag, empty when none
+    std::string bag;       // name of the open bag, empty when none
+    std::string opening;   // name of a bag that is being opened, and since when
+    double      opening_s{0.0};
     bool        bag_playing{false};
     double      playhead_s{0.0};
     double      duration_s{0.0};
@@ -39,6 +41,12 @@ inline std::string ros_status_text(const RosStatus& s)
                       s.duration_s,
                       s.bag_playing ? "" : " (paused)");
         out += "  |  " + s.bag + buf;
+    }
+    if (!s.opening.empty())
+    {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), " (%.0f s)", s.opening_s);
+        out += "  |  opening " + s.opening + buf;
     }
     if (s.recording)
     {

@@ -55,7 +55,7 @@ struct FormulaPreview
 {
     std::string         source;   // the series whose samples it is computed on
     std::vector<double> x;        // as stored in the result, relative to its offset
-    std::vector<float>  y;
+    std::vector<double> y;
     size_t              samples = 0;   // of the whole series; x and y have at most MAX_SAMPLES
     size_t              gaps    = 0;   // samples without a value among those
     double              lo = 0.0, hi = 0.0;   // range of the finite values

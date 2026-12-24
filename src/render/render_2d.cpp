@@ -309,6 +309,9 @@ void Renderer::draw_series_markers(SeriesGpuData&         gpu,
     pc.marker_type = marker.marker_type;
     pc._pad2[1]    = marker.edge_mix;
     pc.point_size  = p.size;
+    // Points apart in the buffer: scatter.vert reads every stride-th one.
+    const uint32_t stride = with_values ? 1 : p.stride;
+    pc.line_style         = stride == 1 ? 0 : (first % stride) << 16 | stride;
 
     cmd().bind_pipeline(with_values ? scatter_colormap_pipeline_ : scatter_pipeline_);
     if (with_values)
@@ -317,11 +320,7 @@ void Renderer::draw_series_markers(SeriesGpuData&         gpu,
     cmd().bind_buffer(points, 0);
     // The first point is the first *instance*: scatter.vert reads
     // points[gl_InstanceIndex] and uses gl_VertexIndex % 6 as the corner.
-    if (p.stride == 1)
-        cmd().draw_instanced(6, count, 0, first);
-    else
-        for (uint32_t i = 0; i < count; ++i)
-            cmd().draw_instanced(6, 1, 0, first + i * p.stride);
+    cmd().draw_instanced(6, count, 0, first / stride);
 }
 
 void Renderer::draw_series_image(const ImageSeries& image,
@@ -504,7 +503,7 @@ void Renderer::draw_polyline(SeriesPushConstants pc,
     if (seg_count == 0 || !gpu.ssbo)
         return;
     const BufferHandle phase =
-        pc.dash_count > 0 ? prepare_dash_phase_buffer(gpu, pc.dash_total) : BufferHandle{};
+        pc.dash_count > 0 ? prepare_dash_phase_buffer(gpu, pc) : BufferHandle{};
     set_line_polyline(pc, first_seg, first_seg + seg_count, static_cast<bool>(phase));
     cmd().bind_pipeline(line_pipeline_);
     cmd().push_constants(pc);

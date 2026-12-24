@@ -1171,6 +1171,8 @@ void Px4LogFileView::draw(Figure* figure)
     } clear_figure{draw_figure_};
 
     sync_comparison();
+    if (figure && !csv_path_->empty())
+        export_csv(*figure, std::exchange(*csv_path_, {}));
 
     if (ImGui::Button("Preset..."))
     {
@@ -1207,9 +1209,8 @@ void Px4LogFileView::draw(Figure* figure)
     if (ImGui::Button("Export CSV..."))
     {
         const std::string name = std::filesystem::path(name_).stem().string() + ".csv";
-        const std::string path = browser_.ask_save_path(name);
-        if (!path.empty())
-            export_csv(*figure, path);
+        browser_.ask_save_path(name,
+                               [chosen = csv_path_](const std::string& path) { *chosen = path; });
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))

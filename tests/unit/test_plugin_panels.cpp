@@ -183,6 +183,30 @@ TEST_F(PluginPanels, RegisterDrawUnload)
     EXPECT_FALSE(a_.menus.has_menu("Mock"));
 }
 
+// A throwing plugin command or panel ended the app.
+TEST_F(PluginPanels, AThrowingPluginDoesNotEndTheApp)
+{
+    ui_.sync();
+    Panel* panel = a_.panels.find("mock.hello");
+    ASSERT_NE(panel, nullptr);
+    counters_.fail = 1;
+    EXPECT_TRUE(a_.commands.execute("mock.hello.run"));
+    EXPECT_EQ(counters_.command_calls, 1);
+
+    ImGuiScope scope;
+    draw_in_frame(*panel);
+    EXPECT_EQ(counters_.draw_calls, 1);
+    draw_in_frame(*panel);   // not asked again ...
+    EXPECT_EQ(counters_.draw_calls, 1);
+
+    counters_.fail = 0;   // ... until the plugin is switched on again
+    manager_.set_plugin_enabled(kPlugin, false);
+    manager_.set_plugin_enabled(kPlugin, true);
+    ui_.sync();
+    draw_in_frame(*panel);
+    EXPECT_EQ(counters_.draw_calls, 2);
+}
+
 TEST_F(PluginPanels, ImGuiVersionMismatchRefused)
 {
     EXPECT_EQ(counters_.bad_imgui_rc, -2);

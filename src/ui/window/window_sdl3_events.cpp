@@ -451,6 +451,17 @@ void WindowManager::process_sdl3_events()
                                 break;
                             }
 
+                            // An open list or menu owns the keys; a key that was down
+                            // before it opened is still released.
+                            if (imgui_ui && imgui_ui->popup_open()
+                                && event.type == SDL_EVENT_KEY_DOWN)
+                            {
+                                if (prev_ctx)
+                                    ImGui::SetCurrentContext(prev_ctx);
+                                request_redraw("sdl_key");
+                                break;
+                            }
+
                             const bool want_text_input =
                                 ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput;
                             constexpr int SDL_PRESS_VAL_  = 1;

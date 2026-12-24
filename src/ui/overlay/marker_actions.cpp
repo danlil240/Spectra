@@ -63,9 +63,9 @@ int find_marker(const DataInteraction& di, const DataMarker& m)
 // reused by a later series).
 struct SavedTip
 {
-    size_t        index;
-    DataMarker    tip;
-    std::uint64_t series_id;
+    size_t     index;
+    DataMarker tip;
+    SeriesKey  series;
 };
 
 // The figure a step was made on (see DataInteraction::StepFigure): by its ID
@@ -89,7 +89,7 @@ void restore_markers(DataInteraction&                   di,
         return;
     for (const auto& s : saved)
     {
-        const std::optional<DataMarker> live = rebind_tip(s.tip, s.series_id, *fig);
+        const std::optional<DataMarker> live = rebind_tip(s.tip, s.series, *fig);
         if (live && marker_in_figure(*live, *fig) && find_marker(di, *live) < 0)
             di.insert_marker(s.index, *live);
     }
@@ -105,7 +105,7 @@ void remove_saved(DataInteraction&                   di,
         return;
     for (const auto& s : saved)
     {
-        const std::optional<DataMarker> live = rebind_tip(s.tip, s.series_id, *fig);
+        const std::optional<DataMarker> live = rebind_tip(s.tip, s.series, *fig);
         if (!live)
             continue;
         const int i = find_marker(di, *live);
@@ -122,14 +122,24 @@ bool marker_in_figure(const DataMarker& m, const Figure& figure)
     return axes != nullptr && series_in(*axes, m.series.get());
 }
 
-const Series* find_series_by_id(const Figure& figure, std::uint64_t id)
+SeriesKey::SeriesKey(const DataMarker& tip) : instance(tip.series.id())
 {
-    if (id == 0)
-        return nullptr;
-    auto in_axes = [id](const AxesBase& a) -> const Series*
+    if (const Series* s = tip.series.get())
+        node = s->node_id();
+}
+
+bool SeriesKey::matches(const Series& series) const
+{
+    return (instance != 0 && series.instance_id() == instance)
+           || (node != 0 && series.node_id() == node);
+}
+
+const Series* find_series_by_id(const Figure& figure, SeriesKey key)
+{
+    auto in_axes = [key](const AxesBase& a) -> const Series*
     {
         for (const auto& sp : a.series())
-            if (sp && sp->instance_id() == id)
+            if (sp && key.matches(*sp))
                 return sp.get();
         return nullptr;
     };
@@ -144,15 +154,13 @@ const Series* find_series_by_id(const Figure& figure, std::uint64_t id)
     return found;
 }
 
-std::optional<DataMarker> rebind_tip(DataMarker tip, std::uint64_t series_id, const Figure& figure)
+std::optional<DataMarker> rebind_tip(DataMarker tip, SeriesKey key, const Figure& figure)
 {
-    if (series_id == 0)
-        return std::nullopt;
-    auto rebind = [&tip, series_id](const AxesBase& a) -> std::optional<DataMarker>
+    auto rebind = [&tip, key](const AxesBase& a) -> std::optional<DataMarker>
     {
         const Series* live = nullptr;
         for (const auto& sp : a.series())
-            if (sp && sp->instance_id() == series_id)
+            if (sp && key.matches(*sp))
             {
                 live = sp.get();
                 break;
@@ -207,7 +215,7 @@ bool remove_marker_undoable(DataInteraction& di,
     if (idx >= di.markers().size())
         return false;
     const DataMarker      m = di.markers()[idx];
-    std::vector<SavedTip> saved{{idx, m, m.series.id()}};
+    std::vector<SavedTip> saved{{idx, m, SeriesKey(m)}};
     di.remove_marker(idx);
     if (undo)
     {
@@ -245,7 +253,7 @@ size_t clear_figure_markers_undoable(DataInteraction& di,
     for (size_t i : indices)
     {
         const DataMarker m = di.markers()[i];
-        saved.push_back({i, m, m.series.id()});
+        saved.push_back({i, m, SeriesKey(m)});
     }
     for (auto it = indices.rbegin(); it != indices.rend(); ++it)
         di.remove_marker(*it);

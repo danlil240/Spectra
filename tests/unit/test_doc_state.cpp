@@ -184,8 +184,7 @@ bool counts_as_edit(P prop)
     if constexpr (std::is_same_v<S, fb::FigureStateT>)
         return name != "width" && name != "height";
     if constexpr (std::is_same_v<S, fb::AxesStateT>)
-        return name != "x_limits" && name != "y_limits" && name != "autoscale_mode"
-               && name != "live_window" && name != "live_window_edge";
+        return name != "x_limits" && name != "y_limits" && name != "live_window_edge";
     if constexpr (std::is_same_v<S, fb::Axes3DStateT>)
         return name.find("_limits") == std::string::npos && name.find("camera_") != 0;
     return name != "shapes";
@@ -370,6 +369,46 @@ TEST(DocSamples, WriteSamplesGivesTheSameBuffers)
             },
             BLOCK));
         EXPECT_EQ(written, encode_samples(*s, BLOCK)) << s->label();
+    }
+
+    // A copy taken before the samples change still writes the old ones.
+    Figure                                         changing;
+    std::vector<std::vector<std::vector<uint8_t>>> before;
+    std::vector<SamplesCopy>                       copies;
+    test::build_fixture_figure(changing);
+    test::add_sample_variety(changing);
+    for (const Series* s : document_series(changing))
+    {
+        before.push_back(encode_samples(*s, BLOCK));
+        copies.emplace_back(*s);
+        EXPECT_EQ(copies.back().needs_doubles(), samples_need_doubles(*s)) << s->label();
+    }
+    size_t changed = 0;
+    for (const auto& ax : changing.axes())
+        for (const auto& s : ax->series())
+        {
+            if (auto* line = dynamic_cast<LineSeries*>(s.get()))
+                line->append(1e6f, 0.0f);
+            else if (auto* dots = dynamic_cast<ScatterSeries*>(s.get()))
+                dots->append(1e6f, 0.0f);
+            else if (auto* chunked = dynamic_cast<ChunkedLineSeries*>(s.get()))
+                chunked->erase_before(1e30f);
+            else
+                continue;
+            ++changed;
+        }
+    EXPECT_GE(changed, 3u);
+    for (size_t i = 0; i < copies.size(); ++i)
+    {
+        std::vector<std::vector<uint8_t>> written;
+        ASSERT_TRUE(copies[i].write(
+            [&written](std::span<const uint8_t> b)
+            {
+                written.emplace_back(b.begin(), b.end());
+                return true;
+            },
+            BLOCK));
+        EXPECT_EQ(written, before[i]) << i;
     }
 
     // A writer that stops stops the series.

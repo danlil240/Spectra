@@ -70,6 +70,8 @@ std::vector<AutomationHandlerEntry> make_command_handlers()
             {
                 if (auto* sess = app->session())
                     sess->redraw_tracker().mark_dirty("execute_command");
+                // The script may read the saved file next.
+                ui_ctx->document.finish_saves();
             }
             req.response_json =
                 ok ? json_ok(req.id, R"({"executed":")" + json_escape(cmd_id) + "\"}")

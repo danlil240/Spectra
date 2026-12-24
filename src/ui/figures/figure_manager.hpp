@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <span>
 #include <spectra/figure.hpp>
 #include <spectra/fwd.hpp>
 #include <spectra/series.hpp>
@@ -70,6 +71,8 @@ class FigureManager
     void                    set_reopen_memory_limit(size_t bytes) { reopen_memory_limit_ = bytes; }
     FigureId                reopen_closed();
     size_t                  reopenable_count() const { return closed_.size(); }
+    // Whether figure @p id shows any series (closing it keeps it for reopening).
+    bool has_data(FigureId id) const;
 
     // Cross-window figure transfer (does NOT unregister from FigureRegistry)
     // remove_figure: removes from this manager's ordered list and tab bar,
@@ -86,6 +89,9 @@ class FigureManager
     void switch_to_next();
     void switch_to_previous();
     void move_tab(FigureId from_index, FigureId to_index);
+    // Take over the order of the drawn tabs, so that the tab shortcuts and
+    // the saved workspace follow it.  Figures not in @p order go last.
+    void set_tab_order(std::span<const FigureId> order);
 
     // State queries
     FigureId active_index() const { return active_index_; }
@@ -106,8 +112,10 @@ class FigureManager
     // Title management
     std::string get_title(FigureId index) const;
     void        set_title(FigureId index, const std::string& title);
-    void        mark_modified(FigureId index, bool modified = true);
-    bool        is_modified(FigureId index) const;
+    // Names a tab that is still called "Figure N" after the file it shows.
+    void name_after_file(FigureId index, const std::string& path);
+    void mark_modified(FigureId index, bool modified = true);
+    bool is_modified(FigureId index) const;
 
     // Callbacks
     void set_on_figure_changed(FigureChangeCallback cb) { on_figure_changed_ = std::move(cb); }

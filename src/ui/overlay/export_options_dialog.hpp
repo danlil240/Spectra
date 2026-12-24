@@ -157,10 +157,14 @@ class ExportOptionsDialog
     bool                               open_        = false;
     bool                               first_frame_ = false;
     // Height of the options + preview body last frame, and whether it scrolls.
-    float       body_content_h_ = 320.0f;
-    bool        body_scrolled_  = false;
-    bool        preview_dirty_  = true;
-    double      dirty_since_    = 0.0;
+    float body_content_h_ = 320.0f;
+    bool  body_scrolled_  = false;
+    // Centred until its automatic size has settled.
+    bool        centring_      = true;
+    float       width_         = 0.0f;   // in the last frame
+    float       height_        = 0.0f;
+    bool        preview_dirty_ = true;
+    double      dirty_since_   = 0.0;
     std::string status_;
     bool        status_error_ = false;
     // The file the dialog is waiting for; empty: none.

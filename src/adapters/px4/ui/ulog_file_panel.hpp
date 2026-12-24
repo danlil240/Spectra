@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -261,6 +262,8 @@ class ULogFilePanel
     char                    param_export_path_[512]{};
     std::string             param_export_status_;
     std::string             param_export_dir_;
+    // Set by the save dialog, which may outlive this panel.
+    std::shared_ptr<std::string> param_export_chosen_ = std::make_shared<std::string>();
 
     FieldCallback field_cb_;
     bool          new_subplot_supported_{false};

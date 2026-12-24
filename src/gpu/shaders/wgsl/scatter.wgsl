@@ -100,7 +100,13 @@ fn vs_main(
     @builtin(vertex_index)   vertex_index  : u32,
     @builtin(instance_index) instance_index: u32,
 ) -> VertexOutput {
-    let i = instance_index * 2u;
+    // line_style: 0, or every how many-th point (low 16 bits) from which one
+    // (high 16 bits) is drawn.
+    var point_index = instance_index;
+    if series_pc.line_style != 0u {
+        point_index = point_index * (series_pc.line_style & 0xFFFFu) + (series_pc.line_style >> 16u);
+    }
+    let i = point_index * 2u;
     return marker_quad(vertex_index, vec2<f32>(vertex_data[i], vertex_data[i + 1u]));
 }
 

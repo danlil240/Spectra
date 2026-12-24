@@ -62,8 +62,8 @@ struct Series3DPrimitive
     // none (the series color).  Null: a series without a colormap.  Markers
     // only say that they have one; the colours are in `point_color`.
     const Colormap* colormap    = nullptr;
-    float           value_min   = 0.0f;
-    float           value_max   = 1.0f;
+    double          value_min   = 0.0;
+    double          value_max   = 1.0;
     bool            value_alpha = false;   // so does their alpha
     float           alpha_min   = 1.0f;
     float           alpha_max   = 1.0f;
@@ -86,7 +86,7 @@ struct Series3DPrimitive
     // Place of data value `z` in the colormap, 0..1 (as surface3d.frag).
     [[nodiscard]] float value_position(double z) const
     {
-        const double range = static_cast<double>(value_max) - value_min;
+        const double range = value_max - value_min;
         if (!(range > 1e-30 || range < -1e-30))
             return 0.5f;
         const double t = (z - value_min) / range;
@@ -109,7 +109,8 @@ struct Series3DPrimitive
     }
 };
 
-// The arrays the primitives index.  Spans borrow from the series.
+// The arrays the primitives index, with positions relative to the origin that was
+// asked for.  Spans borrow from the series or from `own`.
 struct Series3DGeometry
 {
     Series3DGeometry()                                   = default;
@@ -128,6 +129,8 @@ struct Series3DGeometry
     std::span<const float>    vertices;
     std::span<const uint32_t> triangles;
     std::span<const uint32_t> edges;
+
+    std::vector<float> own[3];
 };
 
 struct Series3DModule
@@ -136,7 +139,7 @@ struct Series3DModule
 
     bool (*matches)(const Series&);
     vec3 (*centroid)(const Series&);
-    Series3DGeometry (*geometry)(const Series&);
+    Series3DGeometry (*geometry)(const Series&, const vec3& origin);
     // Lists what the series draws, in drawing order.
     void (*build)(const SeriesView&, std::vector<Series3DPrimitive>&);
 
@@ -144,7 +147,7 @@ struct Series3DModule
 
     // Lines on the floor of the box: vertex pairs laid out like
     // Series3DGeometry::vertices, with the data value for a z.  Costly.
-    std::vector<float> (*floor_lines)(const Series&) = nullptr;
+    std::vector<float> (*floor_lines)(const Series&, const vec3& origin) = nullptr;
     // Makes what geometry() lends from the series' data.
     void (*prepare)(Series&) = nullptr;
     // A prepared copy when the series itself is not (an export can run before

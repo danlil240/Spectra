@@ -161,6 +161,7 @@ https://github.com/danlil240/Spectra/tree/main/examples/plugins.
 | `SPECTRA_SOCKET` | Socket of the backend to use |
 | `SPECTRA_BACKEND_PATH` | Where `spectra-backend` is |
 | `SPECTRA_NO_DAEMON_DISCOVERY=1` | App: ignore a running backend |
+| `SPECTRA_MSAA=1`, `2`, `4` or `8` | Samples per pixel of windows and exports. Default 4 (windows on a computer without a GPU: 1); 1 is fastest |
 | `SPECTRA_CONFIG_DIR` | Settings folder. An empty folder gives default settings |
 | `SPECTRA_LOG_LEVEL`, `SPECTRA_LOG_FILE` | Logging in the app and backend |
 | `SPECTRA_LOG` | Logging in the Python client |

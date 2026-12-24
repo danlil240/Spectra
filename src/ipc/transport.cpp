@@ -18,6 +18,7 @@
 #include <spectra/logger.hpp>
 
 #include "codec.hpp"
+#include "core/fine_clock.hpp"
 #include "core/utf8_path.hpp"
 
 #ifdef _WIN32
@@ -34,7 +35,6 @@
     #include <windows.h>
 // clang-format on
     #include <process.h>
-    #include <timeapi.h>
     #define getpid _getpid
 #else
     #include <csignal>
@@ -59,32 +59,6 @@ struct FileId
     bool     foreign   = false;   // Windows: made by another account
     uint64_t dev       = 0;
     uint64_t ino       = 0;
-};
-
-// Windows ends a wait at its next clock tick, 15.6 ms apart, unless the program
-// asks for a finer clock.  Idle loops, which wait longer, do not need one.
-class FineClock
-{
-   public:
-#ifdef _WIN32
-    explicit FineClock(int wait_ms) : fine_(wait_ms > 0 && wait_ms < 50)
-    {
-        if (fine_)
-            timeBeginPeriod(1);
-    }
-    ~FineClock()
-    {
-        if (fine_)
-            timeEndPeriod(1);
-    }
-    FineClock(const FineClock&)            = delete;
-    FineClock& operator=(const FineClock&) = delete;
-
-   private:
-    bool fine_;
-#else
-    explicit FineClock(int /*wait_ms*/) {}
-#endif
 };
 
 #ifdef _WIN32
@@ -334,6 +308,10 @@ int native(int fd)
 
 int own_socket(int fd)
 {
+    // Not for the programs this one starts: a socket that they hold too does not
+    // end with this process.
+    if (fd >= 0)
+        ::fcntl(fd, F_SETFD, FD_CLOEXEC);
     #if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
     // No MSG_NOSIGNAL here: suppress SIGPIPE on the socket.
     if (fd >= 0)
@@ -877,7 +855,7 @@ int poll_sockets(std::span<PollSocket> sockets, int timeout_ms)
     }
 
     {
-        [[maybe_unused]] const FineClock clock(timeout_ms);
+        [[maybe_unused]] const spectra::FineClock clock(timeout_ms);
         if (fd_poll(entries.data(), entries.size(), timeout_ms) < 0)
             return interrupted() ? 0 : -1;
     }

@@ -2,6 +2,8 @@
     #include "ui/shell/menu_bar.hpp"
 
     #include <algorithm>
+    #include <iterator>
+    #include <utility>
 
     #include "imgui.h"
     #include "ui/imgui/imgui_integration.hpp"
@@ -272,16 +274,67 @@ void MenuBar::bind_panel_registry(PanelRegistry&   registry,
 
 void MenuBar::draw_inline(
     const std::function<void(const char*                                   label,
-                             const spectra::ImGuiIntegration::MenuItemsFn& items)>& draw_fn) const
+                             const spectra::ImGuiIntegration::MenuItemsFn& items)>& draw_fn,
+    const std::function<float(const char*)>& label_width) const
 {
     if (!draw_fn)
         return;
 
-    for (const Menu& m : menus_)
+    size_t shown = menus_.size();
+    if (label_width)
     {
+        std::vector<float> widths;
+        widths.reserve(menus_.size());
+        for (const Menu& m : menus_)
+            widths.push_back(label_width(m.name().c_str()));
+        shown = menus_that_fit(widths,
+                               ImGui::GetStyle().ItemSpacing.x,
+                               label_width("More"),
+                               ImGui::GetContentRegionAvail().x);
+    }
+    for (size_t i = 0; i < shown; ++i)
+    {
+        const Menu& m = menus_[i];
         draw_fn(m.name().c_str(), [this, &m]() { return imgui_items(m); });
         ImGui::SameLine();
     }
+    if (shown < menus_.size())
+    {
+        draw_fn("More", [this, shown]() { return imgui_items_from(shown); });
+        ImGui::SameLine();
+    }
+}
+
+size_t MenuBar::menus_that_fit(std::span<const float> widths,
+                               float                  spacing,
+                               float                  more,
+                               float                  available)
+{
+    size_t fit  = 0;   // menus with room for "More" after them
+    float  used = 0.0f;
+    for (size_t i = 0; i < widths.size(); ++i)
+    {
+        used += widths[i];
+        if (used + spacing + more <= available)
+            fit = i + 1;
+        if (i + 1 < widths.size())
+            used += spacing;
+    }
+    return used <= available ? widths.size() : fit;
+}
+
+std::vector<spectra::ImGuiIntegration::MenuItem> MenuBar::imgui_items_from(size_t first) const
+{
+    std::vector<spectra::ImGuiIntegration::MenuItem> all;
+    for (size_t i = first; i < menus_.size(); ++i)
+    {
+        if (!all.empty())
+            all.emplace_back("");
+        all.emplace_back(menus_[i].name()).heading = true;
+        auto items                                 = imgui_items(menus_[i]);
+        std::move(items.begin(), items.end(), std::back_inserter(all));
+    }
+    return all;
 }
 
 std::vector<spectra::ImGuiIntegration::MenuItem> MenuBar::imgui_items(const Menu& menu) const

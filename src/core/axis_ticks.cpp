@@ -64,12 +64,13 @@ std::string superscript_int(int e)
 }
 
 // Compact positive number for the corner label: "100", "7.9", "1.7×10⁹", "10⁷".
+// Prints every digit clean() keeps, so offset + tick label is the exact value.
 std::string compact_number(double a)
 {
     if (a >= 1e-3 && a < 1e5)
-        return std::format("{:.12g}", a);
+        return std::format("{:.14g}", a);
     int         e  = static_cast<int>(std::floor(std::log10(a)));
-    std::string ms = std::format("{:.12g}", a / pow10i(e));
+    std::string ms = std::format("{:.14g}", a / pow10i(e));
     if (ms == "10")
     {
         ms = "1";
@@ -431,8 +432,8 @@ TickResult generate_linear_ticks(double lo, double hi, const LinearTickOptions& 
     const double range = hi - lo;
     if (range == 0.0)
     {
-        const double half = lo != 0.0 ? std::abs(lo) * 0.1 : 0.5;
-        return generate_linear_ticks(lo - half, lo + half, opt);
+        const AxisLimits around = widened(lo, hi);
+        return generate_linear_ticks(around.min, around.max, opt);
     }
 
     // Below double precision of the values themselves ticks would coincide:

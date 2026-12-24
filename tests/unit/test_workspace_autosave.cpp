@@ -126,6 +126,23 @@ TEST_F(AutosaveSaveTest, TimeSinceLastSaveAfterSave)
     EXPECT_LT(a.time_since_last_save(), std::chrono::seconds(5));
 }
 
+// What an autosave holds is what there was when it began, not when the file was written.
+TEST_F(AutosaveSaveTest, SavedSinceMeansFromTheBeginning)
+{
+    WorkspaceAutosave a;
+    a.set_autosave_path(path_);
+    const auto before = WorkspaceAutosave::Clock::now();
+    EXPECT_FALSE(a.saved_since(WorkspaceAutosave::TimePoint{}));   // nothing saved yet
+
+    a.begin();
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    const auto between = WorkspaceAutosave::Clock::now();
+    EXPECT_FALSE(a.saved_since(before));
+    a.finish(true);
+    EXPECT_TRUE(a.saved_since(before));
+    EXPECT_FALSE(a.saved_since(between));
+}
+
 TEST_F(AutosaveSaveTest, SaveNowWithoutSerializeFn)
 {
     WorkspaceAutosave a;

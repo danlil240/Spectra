@@ -845,8 +845,7 @@ void DocumentSession::tick_autosave()
                              autosave_error_told_ + ". Save the workspace to keep your changes.");
     }
     // The restored work is in this window's autosave now.
-    if (!restored_files_.empty()
-        && autosave_.time_since_last_save() <= WorkspaceAutosave::Clock::now() - restored_at_)
+    if (!restored_files_.empty() && autosave_.saved_since(restored_at_))
         remove_restored_files();
 }
 

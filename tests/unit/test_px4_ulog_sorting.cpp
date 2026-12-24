@@ -237,12 +237,15 @@ TEST_F(Px4UlogSortingTest, FixtureParsesWithExpectedContent)
     const auto* bat = reader_.data_for("battery_status");
     ASSERT_NE(bat, nullptr);
     ASSERT_EQ(bat->rows.size(), 10u);
-    auto [t, volts] = bat->extract_field("voltage_v");
-    ASSERT_EQ(volts.size(), 10u);
-    ASSERT_EQ(t.size(), 10u);
-    EXPECT_FLOAT_EQ(volts.front(), 16.0f);
-    EXPECT_NEAR(volts.back(), 15.1f, 1e-5f);
-    EXPECT_NEAR(t.back() - t.front(), 0.9f, 1e-5f);   // 10 Hz
+    ASSERT_NE(bat->format, nullptr);
+    const auto& fields  = bat->format->fields;
+    const auto  voltage = std::find_if(fields.begin(),
+                                      fields.end(),
+                                      [](const auto& f) { return f.name == "voltage_v"; });
+    ASSERT_NE(voltage, fields.end());
+    EXPECT_FLOAT_EQ(bat->rows[0].field_at<float>(voltage->offset), 16.0f);
+    EXPECT_NEAR(bat->rows[9].field_at<float>(voltage->offset), 15.1f, 1e-5f);
+    EXPECT_EQ(bat->rows[9].timestamp_us - bat->rows[0].timestamp_us, 900000u);   // 10 Hz
 }
 
 // Topic tree: topics alphabetical, fields in format order, arrays expanded.

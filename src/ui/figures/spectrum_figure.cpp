@@ -401,20 +401,6 @@ bool redraw_spectrum(UndoManager*            undo,
 }
 
 FigureId open_spectrum_figure(FigureManager&          figures,
-                              const Series&           series,
-                              SpectrumView            view,
-                              std::string&            error,
-                              SpectrumTimeUnit        unit,
-                              const SpectrumSettings& settings,
-                              SpectrumSource*         source_out)
-{
-    SpectrumSource source;
-    if (!spectrum_source(series, view, unit, source, error))
-        return INVALID_FIGURE_ID;   // nothing created yet
-    return open_spectrum_figure(figures, std::move(source), error, settings, source_out);
-}
-
-FigureId open_spectrum_figure(FigureManager&          figures,
                               SpectrumSource          source,
                               std::string&            error,
                               const SpectrumSettings& settings,

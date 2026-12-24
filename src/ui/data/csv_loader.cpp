@@ -1250,31 +1250,4 @@ CsvData csv_with_date_order(CsvData data, size_t column, CsvDateOrder order)
     return data;
 }
 
-std::vector<std::string> list_csv_files(const std::string& directory)
-{
-    std::vector<std::string> files;
-    try
-    {
-        for (const auto& entry : std::filesystem::directory_iterator(directory))
-        {
-            if (!entry.is_regular_file())
-                continue;
-            auto ext = entry.path().extension().string();
-            // Case-insensitive .csv check
-            std::transform(ext.begin(),
-                           ext.end(),
-                           ext.begin(),
-                           [](unsigned char c) { return std::tolower(c); });
-            if (ext == ".csv" || ext == ".tsv" || ext == ".txt")
-                files.push_back(entry.path().string());
-        }
-        std::sort(files.begin(), files.end());
-    }
-    catch (const std::exception&)
-    {
-        // Directory not accessible — return empty
-    }
-    return files;
-}
-
 }   // namespace spectra

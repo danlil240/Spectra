@@ -839,19 +839,11 @@ TEST(RosPanels, RequestsGoToTheActions)
 }
 
 #ifdef SPECTRA_USE_IMGUI
-TEST(RosPanels, RegistersTheSpectraRosPanelIds)
+TEST(RosPanels, ListsTheSpectraRosPanelIds)
 {
-    RunningCore rc("ros_panels_ids");
-    ASSERT_TRUE(rc.ok);
-    RecordingActions actions;
-    RosPanels        panels(rc.core, actions);
-
-    spectra::ui::shell::PanelRegistry registry;
-    panels.register_panels(registry);
-
     std::vector<std::string> ids;
-    for (const auto* panel : registry.all())
-        ids.push_back(panel->id());
+    for (const RosPanels::PanelSpec& spec : RosPanels::panel_specs())
+        ids.push_back(spec.id);
     const std::vector<std::string> want{"ros.topic_list",
                                         "ros.topic_echo",
                                         "ros.topic_stats",
@@ -867,8 +859,5 @@ TEST(RosPanels, RegistersTheSpectraRosPanelIds)
                                         "ros.param_editor",
                                         "ros.service_caller"};
     EXPECT_EQ(ids, want);
-
-    panels.unregister_panels(registry);
-    EXPECT_TRUE(registry.all().empty());
 }
 #endif

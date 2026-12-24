@@ -367,11 +367,6 @@ void info_row(const char* label, const char* value)
     text_row(label, value, 0.45f);
 }
 
-void info_row_mono(const char* label, const char* value)
-{
-    text_row(label, value, 0.45f);
-}
-
 // End of the visible part of an ImGui label ("Text##id" -> "Text").
 static const char* visible_label_end(const char* label)
 {
@@ -773,44 +768,6 @@ bool drag_field(const char* label, float& value, float speed, float min, float m
 }
 
 // ─── Drag Field 2 ───────────────────────────────────────────────────────────
-
-bool drag_field2(const char* label, float& v0, float& v1, float speed, const char* fmt)
-{
-    const auto& c = theme();
-    ImGui::PushID(label);
-
-    // Side-by-side label-value layout
-    field_label(label);
-
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
-
-    ImGuiID wid = ImGui::GetID("##drag2");
-    float   ht  = widget_hover_t(wid);
-    float   hr  = c.bg_tertiary.r + 0.03f * ht;
-    float   hg  = c.bg_tertiary.g + 0.03f * ht;
-    float   hb  = c.bg_tertiary.b + 0.03f * ht;
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(hr, hg, hb, c.bg_tertiary.a));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(hr, hg, hb, c.bg_tertiary.a));
-    ImGui::PushItemWidth(-1);
-
-    filter_typed_number_input();
-    float v[2]    = {v0, v1};
-    bool  changed = ImGui::DragFloat2("##drag2", v, speed, 0.0f, 0.0f, fmt);
-    if (changed)
-    {
-        v0 = v[0];
-        v1 = v[1];
-    }
-
-    update_widget_hover(wid, ImGui::IsItemHovered());
-    draw_focus_ring_if_needed();
-
-    ImGui::PopItemWidth();
-    ImGui::PopStyleColor(2);
-    ImGui::PopStyleVar();
-    ImGui::PopID();
-    return changed;
-}
 
 // ─── Range Field ────────────────────────────────────────────────────────────
 
@@ -1455,30 +1412,6 @@ bool chip(const char* label, bool active)
 
 // ─── Panel Title ──────────────────────────────────────────────────────────────
 
-void panel_title(const char* title, const char* subtitle, ImFont* title_font)
-{
-    const auto& c = theme();
-
-    if (title_font)
-        ImGui::PushFont(title_font);
-    ImGui::PushStyleColor(
-        ImGuiCol_Text,
-        ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, c.text_primary.a));
-    ImGui::TextUnformatted(title);
-    ImGui::PopStyleColor();
-    if (title_font)
-        ImGui::PopFont();
-
-    if (subtitle && subtitle[0] != '\0')
-    {
-        ImGui::PushStyleColor(
-            ImGuiCol_Text,
-            ImVec4(c.text_tertiary.r, c.text_tertiary.g, c.text_tertiary.b, c.text_tertiary.a));
-        ImGui::TextUnformatted(subtitle);
-        ImGui::PopStyleColor();
-    }
-}
-
 // ─── Phase ROS UX Primitives ────────────────────────────────────────────────
 
 int empty_state_actions(std::span<const EmptyStateAction> actions, float start_x, float max_w)
@@ -1595,63 +1528,6 @@ int empty_state(ui::Icon                          icon,
     }
 
     ImGui::EndGroup();
-    ImGui::PopID();
-    return clicked;
-}
-
-int panel_header(const char*                        title,
-                 const char*                        subtitle,
-                 std::span<const PanelHeaderAction> right_actions)
-{
-    const auto& c = theme();
-    ImGui::PushID(title ? title : "panel_header");
-
-    const ImVec2 pos = ImGui::GetCursorScreenPos();
-    const float  w   = ImGui::GetContentRegionAvail().x;
-    const float  h   = tokens::PANEL_HEADER_HEIGHT;
-    ImDrawList*  dl  = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(pos,
-                      ImVec2(pos.x + w, pos.y + h),
-                      ImGui::ColorConvertFloat4ToU32(
-                          ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, 0.35f)),
-                      tokens::RADIUS_MD);
-
-    ImGui::SetCursorScreenPos(ImVec2(pos.x + tokens::SPACE_3, pos.y + tokens::SPACE_1));
-    ImGui::PushStyleColor(ImGuiCol_Text,
-                          ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, 1.0f));
-    ImGui::TextUnformatted(title ? title : "");
-    ImGui::PopStyleColor();
-    if (subtitle && subtitle[0] != '\0')
-    {
-        ImGui::SetCursorScreenPos(ImVec2(pos.x + tokens::SPACE_3, pos.y + tokens::SPACE_1 + 17.0f));
-        ImGui::PushStyleColor(
-            ImGuiCol_Text,
-            ImVec4(c.text_tertiary.r, c.text_tertiary.g, c.text_tertiary.b, c.text_tertiary.a));
-        ImGui::TextUnformatted(subtitle);
-        ImGui::PopStyleColor();
-    }
-
-    int clicked = -1;
-    if (!right_actions.empty())
-    {
-        float x = pos.x + w - tokens::SPACE_2
-                  - static_cast<float>(right_actions.size()) * tokens::TOOLBAR_BUTTON_SIZE
-                  - static_cast<float>(right_actions.size() - 1) * tokens::TOOLBAR_BUTTON_GAP;
-        ImGui::SetCursorScreenPos(ImVec2(x, pos.y + (h - tokens::TOOLBAR_BUTTON_SIZE) * 0.5f));
-        for (size_t i = 0; i < right_actions.size(); ++i)
-        {
-            const auto& action = right_actions[i];
-            ImGui::PushID(action.id ? action.id : action.tooltip);
-            if (toolbar_button(action.icon, action.tooltip, action.active))
-                clicked = static_cast<int>(i);
-            ImGui::PopID();
-            if (i + 1 < right_actions.size())
-                ImGui::SameLine(0.0f, tokens::TOOLBAR_BUTTON_GAP);
-        }
-    }
-
-    ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y + h + tokens::SPACE_2));
-    ImGui::Dummy(ImVec2(0.0f, 0.0f));
     ImGui::PopID();
     return clicked;
 }
@@ -1853,88 +1729,6 @@ void status_pill(const char* label, const Color& color, bool dot)
     ImGui::Dummy(ImVec2(w, h));
 }
 
-float status_pill_width(const char* label, bool dot)
-{
-    const ImVec2 text  = ImGui::CalcTextSize(label ? label : "");
-    const float  dot_w = dot ? 8.0f + tokens::SPACE_1 : 0.0f;
-    return text.x + dot_w + tokens::STATUS_BAR_PILL_PAD_H * 2.0f;
-}
-
-void draw_status_pills(std::span<const StatusPillSpec> pills, float gap)
-{
-    const float start_x    = ImGui::GetCursorPosX();
-    const float right_edge = ImGui::GetWindowContentRegionMax().x;
-    const float max_width  = std::max(0.0f, right_edge - start_x);
-    float       used_width = 0.0f;
-    bool        drew_any   = false;
-    for (size_t i = 0; i < pills.size(); ++i)
-    {
-        const float pill_w = status_pill_width(pills[i].label.c_str(), pills[i].dot);
-        const float needed = pill_w + (drew_any ? gap : 0.0f);
-        if (drew_any && used_width + needed > max_width - 1.0f)
-            break;
-        if (!drew_any && pill_w > max_width - 1.0f && max_width > 1.0f)
-        {
-            status_pill(pills[i].label.c_str(), pills[i].color, pills[i].dot);
-            break;
-        }
-        if (drew_any)
-            ImGui::SameLine(0.0f, gap);
-        status_pill(pills[i].label.c_str(), pills[i].color, pills[i].dot);
-        used_width += needed;
-        drew_any = true;
-    }
-}
-
-void drop_zone_overlay(const ImVec2& min, const ImVec2& max, const char* label, bool valid)
-{
-    const auto&          c = theme();
-    const spectra::Color accent =
-        valid ? spectra::Color{c.accent.r, c.accent.g, c.accent.b, c.accent.a}
-              : spectra::Color{c.warning.r, c.warning.g, c.warning.b, c.warning.a};
-    const float alpha = valid ? tokens::DROP_ZONE_ALPHA_VALID : tokens::DROP_ZONE_ALPHA_INVALID;
-    ImDrawList* dl    = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(min,
-                      max,
-                      ImGui::ColorConvertFloat4ToU32(ImVec4(accent.r, accent.g, accent.b, alpha)),
-                      tokens::RADIUS_LG);
-
-    const ImU32 border =
-        ImGui::ColorConvertFloat4ToU32(ImVec4(accent.r, accent.g, accent.b, 0.85f));
-    const float dash = tokens::DROP_ZONE_DASH_LEN;
-    const float gap  = dash * 0.65f;
-    for (float x = min.x; x < max.x; x += dash + gap)
-    {
-        dl->AddLine(ImVec2(x, min.y),
-                    ImVec2(std::min(x + dash, max.x), min.y),
-                    border,
-                    tokens::DROP_ZONE_BORDER_WIDTH);
-        dl->AddLine(ImVec2(x, max.y),
-                    ImVec2(std::min(x + dash, max.x), max.y),
-                    border,
-                    tokens::DROP_ZONE_BORDER_WIDTH);
-    }
-    for (float y = min.y; y < max.y; y += dash + gap)
-    {
-        dl->AddLine(ImVec2(min.x, y),
-                    ImVec2(min.x, std::min(y + dash, max.y)),
-                    border,
-                    tokens::DROP_ZONE_BORDER_WIDTH);
-        dl->AddLine(ImVec2(max.x, y),
-                    ImVec2(max.x, std::min(y + dash, max.y)),
-                    border,
-                    tokens::DROP_ZONE_BORDER_WIDTH);
-    }
-    if (label && label[0] != '\0')
-    {
-        const ImVec2 sz = ImGui::CalcTextSize(label);
-        dl->AddText(ImVec2((min.x + max.x - sz.x) * 0.5f, (min.y + max.y - sz.y) * 0.5f),
-                    ImGui::ColorConvertFloat4ToU32(
-                        ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, 0.95f)),
-                    label);
-    }
-}
-
 void skeleton_rows(int count, float row_height)
 {
     const auto& c  = theme();
@@ -2081,67 +1875,7 @@ void sparkline(const char*            id,
 
 // ─── Progress Bar ───────────────────────────────────────────────────────────
 
-void progress_bar(const char* label, float fraction, const char* overlay)
-{
-    const auto& c = theme();
-    ImGui::PushID(label);
-
-    ImGui::PushStyleColor(
-        ImGuiCol_Text,
-        ImVec4(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, c.text_secondary.a));
-    ImGui::TextUnformatted(label);
-    ImGui::PopStyleColor();
-
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_SM);
-    ImGui::PushStyleColor(
-        ImGuiCol_FrameBg,
-        ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, c.bg_tertiary.a));
-    ImGui::PushStyleColor(ImGuiCol_PlotHistogram,
-                          ImVec4(c.accent.r, c.accent.g, c.accent.b, c.accent.a));
-
-    ImGui::ProgressBar(fraction, ImVec2(-1, 0), overlay);
-
-    ImGui::PopStyleColor(2);
-    ImGui::PopStyleVar();
-    ImGui::PopID();
-}
-
 // ─── Badge ──────────────────────────────────────────────────────────────────
-
-void badge(const char* text, const spectra::Color& bg, const spectra::Color& fg)
-{
-    const auto& c = theme();
-
-    spectra::Color bg_col = (bg.r > 0.0f || bg.g > 0.0f || bg.b > 0.0f)
-                                ? bg
-                                : spectra::Color{c.accent_muted.r,
-                                                 c.accent_muted.g,
-                                                 c.accent_muted.b,
-                                                 c.accent_muted.a};
-    spectra::Color fg_col = (fg.r > 0.0f || fg.g > 0.0f || fg.b > 0.0f)
-                                ? fg
-                                : spectra::Color{c.accent.r, c.accent.g, c.accent.b, c.accent.a};
-
-    ImVec2 text_size = ImGui::CalcTextSize(text);
-    float  pad_x     = tokens::SPACE_2;
-    float  pad_y     = 2.0f;
-    float  total_w   = text_size.x + pad_x * 2.0f;
-    float  total_h   = text_size.y + pad_y * 2.0f;
-
-    ImVec2      pos  = ImGui::GetCursorScreenPos();
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-
-    ImU32 bg32 = ImGui::ColorConvertFloat4ToU32(ImVec4(bg_col.r, bg_col.g, bg_col.b, bg_col.a));
-    draw->AddRectFilled(pos, ImVec2(pos.x + total_w, pos.y + total_h), bg32, tokens::RADIUS_PILL);
-
-    ImGui::SetCursorScreenPos(ImVec2(pos.x + pad_x, pos.y + pad_y));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(fg_col.r, fg_col.g, fg_col.b, fg_col.a));
-    ImGui::TextUnformatted(text);
-    ImGui::PopStyleColor();
-
-    ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y + total_h + 2.0f));
-    ImGui::Dummy(ImVec2(total_w, 0));   // Advance cursor
-}
 
 // ─── Separator Label ────────────────────────────────────────────────────────
 
@@ -2240,27 +1974,6 @@ void stat_row(const char* label, const char* value, const char* unit)
     {
         text_row(label, value, 0.4f);
     }
-}
-
-void stat_row_colored(const char*           label,
-                      const char*           value,
-                      const spectra::Color& dot_color,
-                      const char*           unit)
-{
-    // const auto& c = theme();  // Currently unused
-
-    // Color dot
-    ImVec2      pos    = ImGui::GetCursorScreenPos();
-    ImDrawList* draw   = ImGui::GetWindowDrawList();
-    float       dot_r  = 4.0f;
-    float       text_h = ImGui::GetTextLineHeight();
-    ImU32       col32 =
-        ImGui::ColorConvertFloat4ToU32(ImVec4(dot_color.r, dot_color.g, dot_color.b, dot_color.a));
-    draw->AddCircleFilled(ImVec2(pos.x + dot_r, pos.y + text_h * 0.5f), dot_r, col32);
-    ImGui::Dummy(ImVec2(dot_r * 2.0f + 4.0f, 0));
-    ImGui::SameLine();
-
-    stat_row(label, value, unit);
 }
 
 // ─── Focus Ring ─────────────────────────────────────────────────────────────

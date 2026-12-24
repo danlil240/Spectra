@@ -37,8 +37,8 @@
 //   }
 //
 // The binding keeps a pointer to the engine and spans of the series: both must
-// outlive it.  Call reset() (or make a new binding) before the next run of
-// points, so deriv / integ / lowpass start over.
+// outlive it.  Make a new binding before the next run of points, so deriv / integ / lowpass start
+// over.
 
 #include <cstddef>
 #include <cstdint>
@@ -109,9 +109,6 @@ class ExpressionPoints
 
     // The formula at one point.  NaN when the engine has no compiled formula.
     double evaluate(double x, double y, size_t i, size_t n);
-
-    // Forget what deriv / integ / lowpass remember.
-    void reset();
 
    private:
     enum class Source : uint8_t

@@ -37,8 +37,6 @@ class ULogFilePanel
     // `topics` lists the topic tree (the log's fields, with its derived signals).
     ULogFilePanel(const ULogReader& reader, const Px4TopicLister& topics);
 
-    // Retarget the topic listing (another log).
-    void set_topic_lister(const Px4TopicLister& topics) { topics_ = &topics; }
     ~ULogFilePanel();
 
     ULogFilePanel(const ULogFilePanel&)            = delete;
@@ -111,9 +109,6 @@ class ULogFilePanel
     // .params file.  False and a message in
     // `error` when the file cannot be written.
     bool export_shown_parameters(const std::string& path, std::string& error);
-
-    // Last opened file path.
-    const std::string& current_file() const { return current_file_; }
 
     // Row order of the Parameters table as last drawn: indices into
     // reader.parameters(), following the table's click-to-sort state.
@@ -196,8 +191,6 @@ class ULogFilePanel
     const ULogReader&     reader_;
     const Px4TopicLister* topics_;
     uint32_t              drag_source_id_{0};
-
-    std::string current_file_;
 
     const ULogReader*     comparison_reader_{nullptr};
     const Px4TopicLister* comparison_mgr_{nullptr};

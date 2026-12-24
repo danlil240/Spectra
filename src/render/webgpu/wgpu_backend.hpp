@@ -162,13 +162,6 @@ class WebGPUBackend : public Backend
     WGPUShaderModule   create_shader_module(const char* wgsl_source) const;
     WGPUPipelineLayout layout_for_type(PipelineType type) const;
 
-    // ── Bind group cache helpers ─────────────────────────────────────────────
-    WGPUBindGroup get_or_create_ssbo_bind_group(uint64_t buffer_id, WGPUBuffer buf, uint64_t size);
-    WGPUBindGroup get_or_create_texture_bind_group(uint64_t        tex_id,
-                                                   WGPUTextureView view,
-                                                   WGPUSampler     smp);
-    void          invalidate_bind_group_for_buffer(uint64_t buffer_id);
-    void          invalidate_bind_group_for_texture(uint64_t tex_id);
     // Bind group 0 at the last FrameUBO and SeriesPC written.
     void bind_frame_group();
 
@@ -188,9 +181,6 @@ class WebGPUBackend : public Backend
     // page (Module.spectraOnFirstFrame) and errors to Module.spectraOnError.
     void begin_frame_error_scope();
     void end_frame_error_scope();
-
-    // ── Readback helper (headless / offscreen) ───────────────────────────────
-    bool do_readback(uint8_t* out_rgba, uint32_t width, uint32_t height) const;
 
     // ── Device ──────────────────────────────────────────────────────────────
     WGPUInstance instance_ = nullptr;
@@ -285,9 +275,6 @@ class WebGPUBackend : public Backend
     };
     std::unordered_map<uint64_t, BufferEntry> buffers_;
     uint64_t                                  next_buffer_id_ = 1;
-
-    // Currently bound index buffer (for draw_indexed).
-    WGPUBuffer current_index_buf_ = nullptr;
 
     // ── Texture registry ─────────────────────────────────────────────────────
     struct TextureEntry

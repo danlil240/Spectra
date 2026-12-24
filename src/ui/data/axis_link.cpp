@@ -814,21 +814,6 @@ void AxisLinkManager::notify()
     }
 }
 
-std::vector<Axes*> AxisLinkManager::peers_in_group_unlocked(const LinkGroup& group,
-                                                            const Axes*      ax) const
-{
-    std::vector<Axes*> result;
-    for (const auto& ref : group.members)
-    {
-        Axes* member = ref.get();
-        if (member != nullptr && member != ax)
-        {
-            result.push_back(member);
-        }
-    }
-    return result;
-}
-
 // ─── Whole-set link actions ──────────────────────────────────────────────────
 
 bool axes_all_linked(const AxisLinkManager& mgr, const std::vector<Axes*>& axes, LinkAxis axis)

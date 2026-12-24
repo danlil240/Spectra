@@ -36,8 +36,4 @@ PrimitiveMesh generate_cylinder(int slices = 24);
 /// @param slices  Number of radial divisions (>= 4).
 PrimitiveMesh generate_cone(int slices = 24);
 
-/// Arrow along +X axis: shaft cylinder + cone head.  Total length 1.
-/// Shaft radius 0.02, head radius 0.06, head length 0.2.
-PrimitiveMesh generate_arrow(int slices = 16);
-
 }   // namespace spectra::adapters::ros2

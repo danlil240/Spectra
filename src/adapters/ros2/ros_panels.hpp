@@ -51,10 +51,6 @@ namespace spectra
 {
 class Backend;
 class Renderer;
-namespace ui::shell
-{
-class PanelRegistry;
-}
 }   // namespace spectra
 
 namespace spectra::adapters::ros2
@@ -178,10 +174,6 @@ class RosPanels
     // Safe to call twice; drawing again makes them again.
     void release_gpu(Backend& backend);
 
-    // Panel ids, in registration order.
-    static const std::vector<std::string>& topic_panel_ids();
-    static const std::vector<std::string>& tool_panel_ids();
-
 #ifdef SPECTRA_USE_IMGUI
     // How spectra-ros registers each panel, in registration order.  A host
     // with its own layout (the main app's ROS plugin) registers from this
@@ -198,13 +190,6 @@ class RosPanels
     };
     static const std::vector<PanelSpec>& panel_specs();
 
-    // Topic Monitor, Echo, Stats.
-    void register_topic_panels(spectra::ui::shell::PanelRegistry& registry);
-    // Bag Info … Service Caller.
-    void register_tool_panels(spectra::ui::shell::PanelRegistry& registry);
-    void register_panels(spectra::ui::shell::PanelRegistry& registry);
-    // Remove every panel registered above (the registry must not be drawing).
-    void unregister_panels(spectra::ui::shell::PanelRegistry& registry);
 #endif
 
    private:

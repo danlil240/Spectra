@@ -14,7 +14,7 @@
 #include "ui/figures/figure_manager.hpp"
 #include <spectra/figure_registry.hpp>
 #include "ui/commands/shortcut_manager.hpp"
-#include "ui/animation/transition_engine.hpp"
+#include "ui/animation/animation_controller.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/commands/undoable_property.hpp"
 #include "ui/workspace/workspace.hpp"
@@ -401,14 +401,14 @@ TEST_F(FigureManagerWorkspaceIntegration, DuplicateThenSave)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Integration: TransitionEngine + UndoManager
+// Integration: AnimationController + UndoManager
 // ═══════════════════════════════════════════════════════════════════════════════
 
 TEST(TransitionUndoIntegration, AnimatedLimitChangeWithUndo)
 {
-    TransitionEngine te;
-    UndoManager      mgr;
-    Axes             ax;
+    AnimationController te;
+    UndoManager         mgr;
+    Axes                ax;
     ax.xlim(0.0f, 10.0f);
     ax.ylim(0.0f, 10.0f);
 
@@ -417,7 +417,7 @@ TEST(TransitionUndoIntegration, AnimatedLimitChangeWithUndo)
     auto old_y = ax.y_limits();
 
     // Start animated transition
-    te.animate_limits(ax, {2.0f, 8.0f}, {2.0f, 8.0f}, 0.3f, ease::ease_out);
+    te.animate_axis_limits(ax, {2.0f, 8.0f}, {2.0f, 8.0f}, 0.3f, ease::ease_out);
 
     // Run animation to completion
     for (int i = 0; i < 30; ++i)
@@ -454,15 +454,15 @@ TEST(TransitionUndoIntegration, AnimatedLimitChangeWithUndo)
 
 TEST(TransitionUndoIntegration, CancelAnimationThenUndo)
 {
-    TransitionEngine te;
-    UndoManager      mgr;
-    Axes             ax;
+    AnimationController te;
+    UndoManager         mgr;
+    Axes                ax;
     ax.xlim(0.0f, 10.0f);
 
     auto old_x = ax.x_limits();
 
     // Start animation
-    te.animate_limits(ax, {5.0f, 5.0f}, {0.0f, 10.0f}, 1.0f);
+    te.animate_axis_limits(ax, {5.0f, 5.0f}, {0.0f, 10.0f}, 1.0f, ease::ease_out);
 
     // Partially animate
     te.update(0.1f);

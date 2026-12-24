@@ -2,7 +2,7 @@
 //
 // These tests do NOT require a ROS2 executor or ImGui context.
 // All statistics computation is exercised through inject_sample() /
-// compute_now() / snapshot() — the pure C++ path.
+// snapshot() — the pure C++ path.
 //
 // Test structure:
 //   Construction        (3)

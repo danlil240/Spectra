@@ -172,39 +172,6 @@ TEST(LayoutManager, NavRailCustomWidth)
     EXPECT_FLOAT_EQ(nr.w, 180.0f);
 }
 
-// ─── Tab Bar ────────────────────────────────────────────────────────────────
-
-TEST(LayoutManager, TabBarHiddenByDefault)
-{
-    LayoutManager lm;
-    lm.update(1280.0f, 720.0f);
-
-    EXPECT_FALSE(lm.is_tab_bar_visible());
-    auto tb = lm.tab_bar_rect();
-    EXPECT_FLOAT_EQ(tb.w, 0.0f);
-    EXPECT_FLOAT_EQ(tb.h, 0.0f);
-}
-
-TEST(LayoutManager, TabBarVisibleOffsetsCanvas)
-{
-    LayoutManager lm;
-    lm.set_tab_bar_visible(true);
-    lm.update(1280.0f, 720.0f);
-
-    auto tb = lm.tab_bar_rect();
-    EXPECT_GT(tb.w, 0.0f);
-    EXPECT_FLOAT_EQ(tb.h, LayoutManager::TAB_BAR_HEIGHT);
-    EXPECT_FLOAT_EQ(tb.y, LayoutManager::COMMAND_BAR_HEIGHT);
-
-    // Canvas should be pushed down by tab bar height
-    auto cv = lm.canvas_rect();
-    EXPECT_FLOAT_EQ(cv.y, LayoutManager::COMMAND_BAR_HEIGHT + LayoutManager::TAB_BAR_HEIGHT);
-
-    float content_h = 720.0f - LayoutManager::COMMAND_BAR_HEIGHT - LayoutManager::STATUS_BAR_HEIGHT
-                      - LayoutManager::TAB_BAR_HEIGHT;
-    EXPECT_FLOAT_EQ(cv.h, content_h);
-}
-
 // ─── Animation ──────────────────────────────────────────────────────────────
 
 TEST(LayoutManager, AnimationProgressesWithDt)
@@ -282,24 +249,17 @@ TEST(LayoutManager, AllZonesOpenSimultaneously)
     LayoutManager lm;
     lm.set_inspector_visible(true);
     lm.set_nav_rail_expanded(true);
-    lm.set_tab_bar_visible(true);
     lm.update(1920.0f, 1080.0f);
 
     auto cv   = lm.canvas_rect();
     auto insp = lm.inspector_rect();
-    auto tb   = lm.tab_bar_rect();
 
     const float nav_w = LayoutManager::NAV_RAIL_EXPANDED_WIDTH;
     EXPECT_NEAR(nav_w + cv.w + insp.w, 1920.0f, 1.0f);
 
-    // Tab bar starts at plot grid (canvas + left margin) and is narrower
-    EXPECT_FLOAT_EQ(tb.x, nav_w + LayoutManager::PLOT_LEFT_MARGIN);
-    EXPECT_FLOAT_EQ(tb.w, cv.w - LayoutManager::PLOT_LEFT_MARGIN);
-
     EXPECT_FLOAT_EQ(cv.x, nav_w);
 
-    // Canvas starts below tab bar
-    EXPECT_FLOAT_EQ(cv.y, LayoutManager::COMMAND_BAR_HEIGHT + LayoutManager::TAB_BAR_HEIGHT);
+    EXPECT_FLOAT_EQ(cv.y, LayoutManager::COMMAND_BAR_HEIGHT);
 }
 
 TEST(LayoutManager, NavRailScaleFitsContent)

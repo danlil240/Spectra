@@ -5,13 +5,8 @@
 #include "core/config_paths.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <cstdio>
-#include <format>
-#include <cstring>
 #include <exception>
-#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -563,241 +558,8 @@ bool deserialize_session_v2_json(const json& root, RosSession& out, std::string&
 RosSessionManager::RosSessionManager() = default;
 
 // ---------------------------------------------------------------------------
-// save
+// favorite topics
 // ---------------------------------------------------------------------------
-
-SaveResult RosSessionManager::write_session(const RosSession& session, const std::string& path)
-{
-    SaveResult result;
-    result.path = path;
-
-    if (path.empty())
-    {
-        result.error = "path is empty";
-        return result;
-    }
-
-    if (!ensure_directory(path))
-    {
-        result.error = "failed to create parent directory for: " + path;
-        return result;
-    }
-
-    std::string json;
-    try
-    {
-        json = serialize(session);
-    }
-    catch (const std::exception& e)
-    {
-        result.error = std::string("failed to serialize session: ") + e.what();
-        return result;
-    }
-    if (!write_file(path, json))
-    {
-        result.error = "failed to write session file: " + path;
-        return result;
-    }
-
-    result.ok = true;
-    return result;
-}
-
-SaveResult RosSessionManager::save(const RosSession& session, const std::string& path)
-{
-    // Stamp the saved_at field.
-    RosSession stamped = session;
-    stamped.saved_at   = current_iso8601();
-
-    SaveResult result = write_session(stamped, path);
-    if (!result.ok)
-        return result;
-
-    last_path_ = path;
-    push_recent(path, session.node_name, stamped.saved_at);
-    return result;
-}
-
-// ---------------------------------------------------------------------------
-// load
-// ---------------------------------------------------------------------------
-
-LoadResult RosSessionManager::read_session(const std::string& path)
-{
-    LoadResult result;
-    result.path = path;
-
-    if (path.empty())
-    {
-        result.error = "path is empty";
-        return result;
-    }
-
-    std::string content;
-    if (!read_file(path, content))
-    {
-        result.error = "failed to read session file: " + path;
-        return result;
-    }
-
-    std::string err;
-    if (!deserialize(content, result.session, err))
-    {
-        result.error = "JSON parse error: " + err;
-        return result;
-    }
-
-    result.ok = true;
-    return result;
-}
-
-LoadResult RosSessionManager::load(const std::string& path)
-{
-    LoadResult result = read_session(path);
-    if (!result.ok)
-        return result;
-
-    last_path_ = path;
-    push_recent(path, result.session.node_name, result.session.saved_at);
-    return result;
-}
-
-// ---------------------------------------------------------------------------
-// auto_save
-// ---------------------------------------------------------------------------
-
-SaveResult RosSessionManager::auto_save(const RosSession& session)
-{
-    if (last_path_.empty())
-    {
-        SaveResult r;
-        r.ok    = false;
-        r.error = "no last_path set — use save() first or set_last_path()";
-        return r;
-    }
-    return save(session, last_path_);
-}
-
-// ---------------------------------------------------------------------------
-// recent list
-// ---------------------------------------------------------------------------
-
-std::vector<RecentEntry> RosSessionManager::load_recent()
-{
-    std::string path = default_recent_path();
-    std::string content;
-    if (!read_file(path, content))
-    {
-        return {};
-    }
-    return deserialize_recent(content);
-}
-
-bool RosSessionManager::save_recent(const std::vector<RecentEntry>& entries)
-{
-    std::string path = default_recent_path();
-    if (!ensure_directory(path))
-    {
-        return false;
-    }
-    std::string json = serialize_recent(entries);
-    return write_file(path, json);
-}
-
-void RosSessionManager::push_recent(const std::string& path,
-                                    const std::string& node,
-                                    const std::string& saved_at)
-{
-    auto list = load_recent();
-
-    // Remove any existing entry with the same path.
-    list.erase(std::remove_if(list.begin(),
-                              list.end(),
-                              [&path](const RecentEntry& e) { return e.path == path; }),
-               list.end());
-
-    // Insert at front.
-    RecentEntry e;
-    e.path     = path;
-    e.node     = node;
-    e.saved_at = saved_at.empty() ? current_iso8601() : saved_at;
-    list.insert(list.begin(), e);
-
-    // Trim to MAX_RECENT.
-    if (static_cast<int>(list.size()) > MAX_RECENT)
-    {
-        list.resize(MAX_RECENT);
-    }
-
-    save_recent(list);
-}
-
-void RosSessionManager::remove_recent(const std::string& path)
-{
-    auto list = load_recent();
-    list.erase(std::remove_if(list.begin(),
-                              list.end(),
-                              [&path](const RecentEntry& e) { return e.path == path; }),
-               list.end());
-    save_recent(list);
-}
-
-void RosSessionManager::clear_recent()
-{
-    save_recent({});
-}
-
-std::vector<std::string> RosSessionManager::load_recent_bags()
-{
-    std::string content;
-    if (!read_file(default_recent_bags_path(), content))
-        return {};
-
-    try
-    {
-        const json parsed = json::parse(content);
-        if (!parsed.is_array())
-            return {};
-        std::vector<std::string> bags;
-        for (const auto& item : parsed)
-        {
-            if (item.is_string() && !item.get<std::string>().empty())
-                bags.push_back(item.get<std::string>());
-        }
-        if (static_cast<int>(bags.size()) > MAX_RECENT_BAGS)
-            bags.resize(MAX_RECENT_BAGS);
-        return bags;
-    }
-    catch (...)
-    {
-        return {};
-    }
-}
-
-void RosSessionManager::push_recent_bag(const std::string& path)
-{
-    if (path.empty())
-        return;
-    auto bags = load_recent_bags();
-    bags.erase(std::remove(bags.begin(), bags.end(), path), bags.end());
-    bags.insert(bags.begin(), path);
-    if (static_cast<int>(bags.size()) > MAX_RECENT_BAGS)
-        bags.resize(MAX_RECENT_BAGS);
-
-    if (!ensure_directory(default_recent_bags_path()))
-        return;
-    json out = json::array();
-    for (const auto& b : bags)
-        out.push_back(b);
-    write_file(default_recent_bags_path(), dump_json(out, 2));
-}
-
-void RosSessionManager::clear_recent_bags()
-{
-    if (!ensure_directory(default_recent_bags_path()))
-        return;
-    write_file(default_recent_bags_path(), dump_json(json::array()));
-}
 
 std::vector<std::string> RosSessionManager::load_favorites()
 {
@@ -844,32 +606,6 @@ bool RosSessionManager::save_favorites(const std::vector<std::string>& topics)
     return write_file(default_favorites_path(), dump_json(out, 2));
 }
 
-bool RosSessionManager::toggle_favorite(const std::string& topic)
-{
-    if (topic.empty())
-        return false;
-    auto       favorites = load_favorites();
-    const auto it        = std::find(favorites.begin(), favorites.end(), topic);
-    bool       added     = false;
-    if (it == favorites.end())
-    {
-        favorites.push_back(topic);
-        added = true;
-    }
-    else
-    {
-        favorites.erase(it);
-    }
-    save_favorites(favorites);
-    return added;
-}
-
-bool RosSessionManager::is_favorite(const std::string& topic)
-{
-    const auto favorites = load_favorites();
-    return std::find(favorites.begin(), favorites.end(), topic) != favorites.end();
-}
-
 // ---------------------------------------------------------------------------
 // Paths
 // ---------------------------------------------------------------------------
@@ -887,16 +623,6 @@ std::string ros_config_dir()
 }
 }   // namespace
 
-std::string RosSessionManager::default_recent_path()
-{
-    return ros_config_dir() + "/ros_recent.json";
-}
-
-std::string RosSessionManager::default_recent_bags_path()
-{
-    return ros_config_dir() + "/ros_recent_bags.json";
-}
-
 std::string RosSessionManager::default_favorites_path()
 {
     return ros_config_dir() + "/ros_favorites.json";
@@ -905,63 +631,6 @@ std::string RosSessionManager::default_favorites_path()
 std::string RosSessionManager::default_autosave_path()
 {
     return ros_config_dir() + "/ros_autosave.session.json";
-}
-
-std::string RosSessionManager::default_session_path(const std::string& node_name)
-{
-    std::string name = node_name.empty() ? "default" : node_name;
-    // Sanitise: replace '/' with '_'
-    for (char& c : name)
-    {
-        if (c == '/' || c == '\\' || c == ':')
-            c = '_';
-    }
-    return ros_config_dir() + "/sessions/" + name + ".spectra-ros-session";
-}
-
-// ===========================================================================
-// JSON serialization
-// ===========================================================================
-
-// ---------------------------------------------------------------------------
-// json_escape
-// ---------------------------------------------------------------------------
-
-std::string RosSessionManager::json_escape(const std::string& s)
-{
-    std::string out;
-    out.reserve(s.size() + 8);
-    for (unsigned char c : s)
-    {
-        switch (c)
-        {
-            case '"':
-                out += "\\\"";
-                break;
-            case '\\':
-                out += "\\\\";
-                break;
-            case '\n':
-                out += "\\n";
-                break;
-            case '\r':
-                out += "\\r";
-                break;
-            case '\t':
-                out += "\\t";
-                break;
-            default:
-                if (c < 0x20)
-                {
-                    out += std::format("\\u{:04x}", static_cast<unsigned>(c));
-                }
-                else
-                {
-                    out += static_cast<char>(c);
-                }
-        }
-    }
-    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -1112,146 +781,6 @@ bool RosSessionManager::json_get_bool(const std::string& json,
 }
 
 // ---------------------------------------------------------------------------
-// current_iso8601
-// ---------------------------------------------------------------------------
-
-std::string RosSessionManager::current_iso8601()
-{
-    auto        now = std::chrono::system_clock::now();
-    std::time_t t   = std::chrono::system_clock::to_time_t(now);
-    struct std::tm tm_utc
-    {
-    };
-#if defined(_WIN32)
-    gmtime_s(&tm_utc, &t);
-#else
-    gmtime_r(&t, &tm_utc);
-#endif
-    return std::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-                       tm_utc.tm_year + 1900,
-                       tm_utc.tm_mon + 1,
-                       tm_utc.tm_mday,
-                       tm_utc.tm_hour,
-                       tm_utc.tm_min,
-                       tm_utc.tm_sec);
-}
-
-// ---------------------------------------------------------------------------
-// build_object — minimal JSON object builder from initializer list
-// ---------------------------------------------------------------------------
-
-std::string RosSessionManager::build_object(
-    std::initializer_list<std::pair<std::string, std::string>> kv)
-{
-    std::string out   = "{";
-    bool        first = true;
-    for (const auto& [k, v] : kv)
-    {
-        if (!first)
-            out += ",";
-        out += "\n  \"";
-        out += k;
-        out += "\": ";
-        out += v;
-        first = false;
-    }
-    out += "\n}";
-    return out;
-}
-
-// ---------------------------------------------------------------------------
-// serialize_subscription
-// ---------------------------------------------------------------------------
-
-std::string RosSessionManager::serialize_subscription(const SubscriptionEntry& e)
-{
-    std::string out = "{";
-    out += R"("topic":")" + json_escape(e.topic) + "\",";
-    out += R"("field_path":")" + json_escape(e.field_path) + "\",";
-    out += R"("type_name":")" + json_escape(e.type_name) + "\",";
-    out += "\"subplot_slot\":" + std::to_string(e.subplot_slot) + ",";
-    out += "\"time_window_s\":" + std::to_string(e.time_window_s) + ",";
-    out += "\"scroll_paused\":" + std::string(e.scroll_paused ? "true" : "false");
-    out += "}";
-    return out;
-}
-
-static std::string serialize_var_binding(const ExpressionEntry::VarBinding& b)
-{
-    std::string out = "{";
-    out += R"("variable":")" + RosSessionManager::json_escape(b.variable) + "\",";
-    out += R"("topic":")" + RosSessionManager::json_escape(b.topic) + "\",";
-    out += R"("field_path":")" + RosSessionManager::json_escape(b.field_path) + "\"";
-    out += "}";
-    return out;
-}
-
-// ---------------------------------------------------------------------------
-// serialize_expression
-// ---------------------------------------------------------------------------
-
-std::string RosSessionManager::serialize_expression(const ExpressionEntry& e)
-{
-    std::string out = "{";
-    out += R"("expression":")" + json_escape(e.expression) + "\",";
-    out += R"("label":")" + json_escape(e.label) + "\",";
-    out += "\"subplot_slot\":" + std::to_string(e.subplot_slot) + ",";
-    out += "\"bindings\":[";
-    for (size_t i = 0; i < e.bindings.size(); ++i)
-    {
-        if (i > 0)
-            out += ",";
-        out += serialize_var_binding(e.bindings[i]);
-    }
-    out += "]}";
-    return out;
-}
-
-// ---------------------------------------------------------------------------
-// serialize_preset
-// ---------------------------------------------------------------------------
-
-std::string RosSessionManager::serialize_preset(const ExpressionPresetEntry& e)
-{
-    std::string out = "{";
-    out += R"("name":")" + json_escape(e.name) + "\",";
-    out += R"("expression":")" + json_escape(e.expression) + "\",";
-    out += "\"variables\":[";
-    for (size_t i = 0; i < e.variables.size(); ++i)
-    {
-        if (i > 0)
-            out += ",";
-        out += "\"" + json_escape(e.variables[i]) + "\"";
-    }
-    out += "]}";
-    return out;
-}
-
-// ---------------------------------------------------------------------------
-// serialize_display
-// ---------------------------------------------------------------------------
-
-std::string RosSessionManager::serialize_display(const DisplaySessionEntry& e)
-{
-    std::string out = "{";
-    out += R"("type_id":")" + json_escape(e.type_id) + "\",";
-    out += R"("topic":")" + json_escape(e.topic) + "\",";
-    out += "\"enabled\":" + std::string(e.enabled ? "true" : "false") + ",";
-    out += R"("config_blob":")" + json_escape(e.config_blob) + "\"";
-    out += "}";
-    return out;
-}
-
-// ---------------------------------------------------------------------------
-// serialize_panels
-// ---------------------------------------------------------------------------
-
-std::string RosSessionManager::serialize_panels(const PanelVisibility& p)
-{
-    return dump_json(to_json(p));
-}
-
-// ---------------------------------------------------------------------------
 // serialize (full session)
 // ---------------------------------------------------------------------------
 
@@ -1261,10 +790,6 @@ std::string RosSessionManager::serialize(const RosSession& session)
     normalized.version    = SESSION_FORMAT_VERSION;
     return dump_json(serialize_session_v2_json(normalized), 2) + "\n";
 }
-
-// ===========================================================================
-// JSON deserialization
-// ===========================================================================
 
 // ---------------------------------------------------------------------------
 // extract_array — pull the JSON array body for a given key
@@ -1761,52 +1286,6 @@ bool RosSessionManager::deserialize(const std::string& text,
         error_out = e.what();
         return false;
     }
-}
-
-// ---------------------------------------------------------------------------
-// serialize_recent
-// ---------------------------------------------------------------------------
-
-std::string RosSessionManager::serialize_recent(const std::vector<RecentEntry>& entries)
-{
-    std::string out = "[\n";
-    for (size_t i = 0; i < entries.size(); ++i)
-    {
-        if (i > 0)
-            out += ",\n";
-        const auto& e = entries[i];
-        out += R"(  {"path":")" + json_escape(e.path)
-               + "\","
-                 "\"node\":\""
-               + json_escape(e.node)
-               + "\","
-                 "\"saved_at\":\""
-               + json_escape(e.saved_at) + "\"}";
-    }
-    out += "\n]\n";
-    return out;
-}
-
-// ---------------------------------------------------------------------------
-// deserialize_recent
-// ---------------------------------------------------------------------------
-
-std::vector<RecentEntry> RosSessionManager::deserialize_recent(const std::string& json)
-{
-    std::vector<RecentEntry> result;
-    // The recent file is a top-level array — parse objects directly.
-    for (const auto& obj : split_objects(json))
-    {
-        RecentEntry e;
-        e.path     = json_get_string(obj, "path");
-        e.node     = json_get_string(obj, "node");
-        e.saved_at = json_get_string(obj, "saved_at");
-        if (!e.path.empty())
-        {
-            result.push_back(std::move(e));
-        }
-    }
-    return result;
 }
 
 // ===========================================================================

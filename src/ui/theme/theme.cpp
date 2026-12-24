@@ -879,26 +879,6 @@ void ThemeManager::set_ui_scale(float scale)
     apply_to_imgui();   // current ImGui context; others resync in new_frame()
 }
 
-void ThemeManager::apply_to_renderer(Renderer& renderer)
-{
-    if (!current_theme_)
-        return;
-
-    // Update renderer with theme-aware plot colors
-    // This would require the renderer to have methods to set these colors
-    // For now, this is a placeholder for the concept
-
-    // The renderer would need to be updated to use:
-    // - colors.bg_primary for canvas background
-    // - colors.grid_line for grid lines
-    // - colors.axis_line for axis lines
-    // - colors.tick_label for tick labels
-    // - colors.crosshair for crosshair
-    // - colors.selection_fill/border for selections
-
-    (void)renderer;   // Suppress unused parameter warning
-}
-
 void ThemeManager::transition_to(const std::string& name, float duration_sec)
 {
     auto it = themes_.find(name);

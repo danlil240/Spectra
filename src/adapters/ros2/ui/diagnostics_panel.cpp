@@ -169,15 +169,6 @@ bool DiagnosticsPanel::start()
     if (!node_)
         return false;
 
-    // Allocate ring buffer (power-of-two).
-    size_t cap = 1;
-    while (cap < ring_depth_)
-        cap <<= 1;
-    ring_.resize(cap);
-    ring_mask_ = cap - 1;
-    ring_head_.store(0, std::memory_order_relaxed);
-    ring_tail_.store(0, std::memory_order_relaxed);
-
     gate_ = std::make_shared<CallbackGate>();
     try
     {
@@ -226,13 +217,6 @@ bool DiagnosticsPanel::start()
     return true;
 #else
     // Without ROS2, start() can still be used in inject_* test mode.
-    size_t cap = 1;
-    while (cap < ring_depth_)
-        cap <<= 1;
-    ring_.resize(cap);
-    ring_mask_ = cap - 1;
-    ring_head_.store(0, std::memory_order_relaxed);
-    ring_tail_.store(0, std::memory_order_relaxed);
     running_.store(true, std::memory_order_release);
     return true;
 #endif
@@ -256,196 +240,7 @@ void DiagnosticsPanel::stop()
 }
 
 // ---------------------------------------------------------------------------
-// Ring buffer
-// ---------------------------------------------------------------------------
-
-void DiagnosticsPanel::ring_push(DiagRawMessage msg)
-{
-    if (ring_.empty())
-        return;
-
-    const size_t head = ring_head_.load(std::memory_order_relaxed);
-    const size_t next = (head + 1) & ring_mask_;
-    // If full (next == tail), we drop oldest by advancing tail.
-    if (next == ring_tail_.load(std::memory_order_acquire))
-    {
-        // Drop oldest: advance tail.
-        ring_tail_.fetch_add(1, std::memory_order_release);
-        // Adjust to mask.
-        ring_tail_.store(ring_tail_.load() & ring_mask_, std::memory_order_release);
-    }
-    ring_[head & ring_mask_] = std::move(msg);
-    ring_head_.store((head + 1) & ring_mask_, std::memory_order_release);
-}
-
-bool DiagnosticsPanel::ring_pop(DiagRawMessage& out)
-{
-    if (ring_.empty())
-        return false;
-
-    const size_t tail = ring_tail_.load(std::memory_order_relaxed);
-    if (tail == ring_head_.load(std::memory_order_acquire))
-        return false;
-
-    out = std::move(ring_[tail]);
-    ring_tail_.store((tail + 1) & ring_mask_, std::memory_order_release);
-    return true;
-}
-
-size_t DiagnosticsPanel::pending_raw() const
-{
-    if (ring_.empty())
-        return 0;
-    const size_t h = ring_head_.load(std::memory_order_acquire);
-    const size_t t = ring_tail_.load(std::memory_order_acquire);
-    if (h >= t)
-        return h - t;
-    return ring_.size() - t + h;
-}
-
-// ---------------------------------------------------------------------------
-// CDR parsing helpers
-// ---------------------------------------------------------------------------
-
-uint32_t DiagnosticsPanel::read_u32(const uint8_t* buf, size_t len, size_t& offset)
-{
-    if (offset + 4 > len)
-    {
-        offset = len + 1;   // signal underflow
-        return 0;
-    }
-    uint32_t v = 0;
-    std::memcpy(&v, buf + offset, 4);
-    offset += 4;
-    // CDR is LE on x86/ARM; if needed a byte-swap would go here.
-    return v;
-}
-
-std::string DiagnosticsPanel::read_string(const uint8_t* buf, size_t len, size_t& offset)
-{
-    const uint32_t slen = read_u32(buf, len, offset);
-    if (offset > len)
-        return {};
-    if (slen == 0)
-        return {};
-    if (offset + slen > len)
-    {
-        offset = len + 1;
-        return {};
-    }
-
-    std::string s(reinterpret_cast<const char*>(buf + offset), slen);
-    offset += slen;
-    // CDR strings include a null terminator in the length — strip it.
-    if (!s.empty() && s.back() == '\0')
-        s.pop_back();
-    // CDR: pad to 4-byte alignment after string data.
-    while (offset % 4 != 0 && offset < len)
-        ++offset;
-    return s;
-}
-
-bool DiagnosticsPanel::read_diag_status(const uint8_t* buf,
-                                        size_t         len,
-                                        size_t&        offset,
-                                        DiagStatus&    out,
-                                        int64_t        arrival_ns)
-{
-    // byte level (but CDR pads to 4 bytes for the sequence element start)
-    if (offset + 1 > len)
-        return false;
-    out.level = static_cast<DiagLevel>(buf[offset]);
-    offset += 1;
-    // padding: skip 1 byte to align to 2, then name string starts (CDR 4-byte aligned)
-    // CDR: level is byte[1] then name is string[4-aligned from message start].
-    // Alignment within a sequence element is from the start of the element.
-    // byte → 3 bytes pad → string (4-byte aligned from element start).
-    while (offset % 4 != 0 && offset < len)
-        ++offset;
-
-    out.name = read_string(buf, len, offset);
-    if (offset > len)
-        return false;
-    out.message = read_string(buf, len, offset);
-    if (offset > len)
-        return false;
-    out.hardware_id = read_string(buf, len, offset);
-    if (offset > len)
-        return false;
-
-    // values[] sequence
-    const uint32_t nkv = read_u32(buf, len, offset);
-    if (offset > len)
-        return false;
-    out.values.reserve(nkv);
-    for (uint32_t i = 0; i < nkv; ++i)
-    {
-        DiagKeyValue kv;
-        kv.key = read_string(buf, len, offset);
-        if (offset > len)
-            return false;
-        kv.value = read_string(buf, len, offset);
-        if (offset > len)
-            return false;
-        out.values.push_back(std::move(kv));
-    }
-
-    out.arrival_ns = arrival_ns;
-    return true;
-}
-
-// ---------------------------------------------------------------------------
-// parse_diag_array — static, fully unit-testable
-// ---------------------------------------------------------------------------
-
-std::vector<DiagStatus> DiagnosticsPanel::parse_diag_array(const uint8_t* data,
-                                                           size_t         len,
-                                                           int64_t        arrival_ns)
-{
-    std::vector<DiagStatus> result;
-    if (!data || len < 4)
-        return result;
-
-    size_t offset = 0;
-
-    // CDR encapsulation header: 4 bytes (0x00 0x01 0x00 0x00 for LE).
-    // Skip it.
-    offset += 4;
-
-    // std_msgs/Header:
-    //   uint32 seq (ROS1 only — in ROS2 /Humble it's stamp + frame_id)
-    //   builtin_interfaces/Time stamp  (int32 sec, uint32 nanosec) = 8 bytes
-    //   string frame_id
-
-    // stamp: sec (4) + nanosec (4) = 8 bytes
-    if (offset + 8 > len)
-        return result;
-    offset += 8;   // skip stamp
-
-    // frame_id string
-    read_string(data, len, offset);
-    if (offset > len)
-        return result;
-
-    // status[] sequence count
-    const uint32_t n = read_u32(data, len, offset);
-    if (offset > len)
-        return result;
-
-    result.reserve(n);
-    for (uint32_t i = 0; i < n; ++i)
-    {
-        DiagStatus s;
-        if (!read_diag_status(data, len, offset, s, arrival_ns))
-            break;
-        result.push_back(std::move(s));
-    }
-
-    return result;
-}
-
-// ---------------------------------------------------------------------------
-// poll — drain ring, parse, update model
+// poll — apply what arrived, update model
 // ---------------------------------------------------------------------------
 
 void DiagnosticsPanel::poll()
@@ -461,25 +256,6 @@ void DiagnosticsPanel::poll()
     for (auto& batch : pending_batches)
     {
         for (auto& s : batch)
-        {
-            const std::string transitioned = model_.apply(s);
-            if (!transitioned.empty() && alert_cb_)
-            {
-                const auto& comp = model_.components.at(transitioned);
-                if (comp.level == DiagLevel::Warn || comp.level == DiagLevel::Error)
-                {
-                    alert_cb_(transitioned, comp.level);
-                }
-            }
-        }
-    }
-
-    // Drain ring buffer.
-    DiagRawMessage raw;
-    while (ring_pop(raw))
-    {
-        auto statuses = parse_diag_array(raw.data.data(), raw.data.size(), raw.arrival_ns);
-        for (auto& s : statuses)
         {
             const std::string transitioned = model_.apply(s);
             if (!transitioned.empty() && alert_cb_)

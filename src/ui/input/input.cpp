@@ -12,7 +12,6 @@
 #include "ui/ui_interaction_log.hpp"
 #include "ui/overlay/axes3d_axis_pick.hpp"
 #include "ui/animation/animation_controller.hpp"
-#include "ui/animation/transition_engine.hpp"
 #include "ui/commands/shortcut_manager.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/axis_link.hpp"
@@ -333,25 +332,6 @@ bool InputHandler::point_in_interaction_rect(double x, double y) const
 
 // ─── Hit-testing ────────────────────────────────────────────────────────────
 
-Axes* InputHandler::hit_test_axes(double screen_x, double screen_y) const
-{
-    if (!figure_)
-        return nullptr;
-
-    for (auto& axes_ptr : figure_->axes())
-    {
-        if (!axes_ptr)
-            continue;
-        const auto& vp = axes_ptr->viewport();
-        if (static_cast<float>(screen_x) >= vp.x && static_cast<float>(screen_x) <= vp.x + vp.w
-            && static_cast<float>(screen_y) >= vp.y && static_cast<float>(screen_y) <= vp.y + vp.h)
-        {
-            return axes_ptr.get();
-        }
-    }
-    return nullptr;
-}
-
 const Rect& InputHandler::viewport_for_axes(const AxesBase* axes) const
 {
     if (axes)
@@ -495,14 +475,10 @@ void InputHandler::clear_figure_cache(Figure* fig)
                 continue;
             if (anim_ctrl_)
                 anim_ctrl_->cancel_for_axes(ax.get());
-            if (transition_engine_)
-                transition_engine_->cancel_for_axes(ax.get());
             if (Axes* twin = ax->twin())
             {
                 if (anim_ctrl_)
                     anim_ctrl_->cancel_for_axes(twin);
-                if (transition_engine_)
-                    transition_engine_->cancel_for_axes(twin);
             }
         }
         for (const auto& ax_base : fig->all_axes())
@@ -511,8 +487,6 @@ void InputHandler::clear_figure_cache(Figure* fig)
             {
                 if (anim_ctrl_)
                     anim_ctrl_->cancel_for_camera(&ax3d->camera());
-                if (transition_engine_)
-                    transition_engine_->cancel_for_camera(&ax3d->camera());
                 set_axes3d_auto_ortho(ax3d, false);
             }
         }
@@ -521,8 +495,6 @@ void InputHandler::clear_figure_cache(Figure* fig)
     {
         if (anim_ctrl_)
             anim_ctrl_->cancel_all();
-        if (transition_engine_)
-            transition_engine_->cancel_all();
         auto_ortho_axes_.clear();
     }
 
@@ -1405,10 +1377,6 @@ void InputHandler::update(float dt)
     for (const LivePtr<Axes>& lead : leading_axes_)
         if (Axes* ax = lead.get())
             leads.push_back({ax, ax->x_limits(), ax->y_limits()});
-    if (transition_engine_)
-    {
-        transition_engine_->update(step);
-    }
     if (anim_ctrl_)
     {
         anim_ctrl_->update(step);
@@ -1446,8 +1414,6 @@ void InputHandler::update(float dt)
 bool InputHandler::has_active_animations() const
 {
     if (glide_.running())
-        return true;
-    if (transition_engine_ && transition_engine_->has_active_animations())
         return true;
     return (anim_ctrl_ != nullptr) && anim_ctrl_->has_active_animations();
 }

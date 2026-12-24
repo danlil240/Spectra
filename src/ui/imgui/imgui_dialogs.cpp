@@ -856,13 +856,6 @@ void ImGuiIntegration::draw_transform_params_dialog()
     ImGui::End();
 }
 
-void ImGuiIntegration::set_spectrum_settings(const SpectrumSettings& s)
-{
-    spectrum_settings_ = s;
-    if (spectrum_redraw_)
-        spectrum_redraw_(spectrum_settings_);
-}
-
 void ImGuiIntegration::open_spectrum_options()
 {
     // The active spectrum figure's own settings; the app's last ones when it

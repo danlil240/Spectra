@@ -178,23 +178,6 @@ TEST(TabBar, TabChangeCallbackNotFiredForSameTab)
     EXPECT_EQ(call_count, 0);
 }
 
-TEST(TabBar, AddTabDoesNotFireCallback)
-{
-    TabBar tb;
-    int    add_count = 0;
-    tb.set_tab_add_callback([&add_count]() { ++add_count; });
-
-    // add_tab() is called programmatically by FigureManager,
-    // so it must NOT fire on_tab_add_ (which would re-queue a create).
-    // The callback is only fired by the + button UI interaction.
-    tb.add_tab("New");
-    EXPECT_EQ(add_count, 0);
-
-    tb.add_tab("Another");
-    EXPECT_EQ(add_count, 0);
-    EXPECT_EQ(tb.get_tab_count(), 3u);   // 1 default + 2 added
-}
-
 TEST(TabBar, TabCloseCallbackFires)
 {
     TabBar tb;

@@ -179,9 +179,7 @@ bool VulkanBackend::init(bool headless)
             ctx_.queue_families.present = ctx_.queue_families.graphics;
         }
         if (!shared_device_)
-            ctx_.device = vk::create_logical_device(ctx_.physical_device,
-                                                    ctx_.queue_families,
-                                                    enable_validation);
+            ctx_.device = vk::create_logical_device(ctx_.physical_device, ctx_.queue_families);
         {
             // create_logical_device enables wideLines exactly when supported.
             VkPhysicalDeviceFeatures supported{};
@@ -445,7 +443,6 @@ bool VulkanBackend::create_surface(void* native_window)
             "Failed to create Vulkan surface with host: " + std::string(surface_host_->name()));
         return false;
     }
-    surface_host_->on_surface_created(native_window, active_window_->surface);
 
     // Re-query present support for the created surface, but keep device-created queue
     // family indices stable. The logical device was created before surface creation,
@@ -488,7 +485,6 @@ void VulkanBackend::destroy_surface_for(WindowContext& wctx)
 
     if (surface_host_)
     {
-        surface_host_->on_surface_about_to_destroy(wctx.native_window, wctx.surface);
         surface_host_->destroy_surface(ctx_.instance, wctx.surface);
     }
     else

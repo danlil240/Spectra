@@ -153,7 +153,7 @@ void TopicDetailStats::compute(int64_t now_ns, int64_t window_ns)
     }
 
     // --- Drop detection ---
-    // Reset drop flag; TopicStatsOverlay::compute_now() applies the actual threshold.
+    // Reset drop flag; TopicStatsOverlay::snapshot() applies the actual threshold.
     drop_detected = false;
 }
 
@@ -223,24 +223,6 @@ void TopicStatsOverlay::set_window_ms(int ms)
 void TopicStatsOverlay::set_drop_factor(double factor)
 {
     drop_factor_ = (factor > 1.0) ? factor : 2.0;
-}
-
-void TopicStatsOverlay::compute_now(int64_t now_ns_val)
-{
-    std::lock_guard<std::mutex> lk(mutex_);
-    const int64_t               window_ns = static_cast<int64_t>(window_ms_) * 1'000'000LL;
-    stats_.compute(now_ns_val, window_ns);
-
-    // Apply drop detection using our factor.
-    if (stats_.hz_avg > 0.0 && stats_.last_gap_ns > 0)
-    {
-        const double expected_ns = 1e9 / stats_.hz_avg;
-        stats_.drop_detected = static_cast<double>(stats_.last_gap_ns) > drop_factor_ * expected_ns;
-    }
-    else
-    {
-        stats_.drop_detected = false;
-    }
 }
 
 TopicStatsOverlay::StatsSnapshot TopicStatsOverlay::snapshot()
@@ -327,24 +309,6 @@ int64_t TopicStatsOverlay::now_ns()
 // ---------------------------------------------------------------------------
 
 #ifdef SPECTRA_USE_IMGUI
-
-void TopicStatsOverlay::draw_stat_row(const char* label, const std::string& value, bool highlight)
-{
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::TextDisabled("%s", label);
-    ImGui::TableSetColumnIndex(1);
-    if (highlight)
-    {
-        ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().warning));
-        ImGui::TextUnformatted(value.c_str());
-        ImGui::PopStyleColor();
-    }
-    else
-    {
-        ImGui::TextUnformatted(value.c_str());
-    }
-}
 
 void TopicStatsOverlay::draw_inline()
 {
@@ -516,12 +480,6 @@ void TopicStatsOverlay::draw(bool* p_open)
 }
 
 #else   // SPECTRA_USE_IMGUI
-
-void TopicStatsOverlay::draw_stat_row(const char* /*label*/,
-                                      const std::string& /*value*/,
-                                      bool /*highlight*/)
-{
-}
 
 void TopicStatsOverlay::draw_inline() {}
 

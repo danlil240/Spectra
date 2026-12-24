@@ -212,7 +212,6 @@ class Px4Bridge
         return s == BridgeState::Connected || s == BridgeState::Listening
                || s == BridgeState::Receiving || s == BridgeState::LinkLost;
     }
-    bool is_link_lost() const { return state() == BridgeState::LinkLost; }
     // Between start() and shutdown(), whether the link is up or not.
     bool is_active() const
     {

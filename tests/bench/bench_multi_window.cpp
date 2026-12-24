@@ -14,8 +14,7 @@ using spectra::bench::app_failed;
 // ═══════════════════════════════════════════════════════════════════════════════
 // Multi-Window Benchmark Scaffolding
 //
-// Phase 0: Single-window baselines (always available).
-// Phase 2+: Multi-window benchmarks (behind SPECTRA_HAS_WINDOW_MANAGER guard).
+// Single-window baselines, and N independent headless apps.
 //
 // These benchmarks establish frame-time baselines before the multi-window
 // refactor and measure per-window overhead.
@@ -260,27 +259,9 @@ static void BM_SingleWindow_Readback(benchmark::State& state)
 BENCHMARK(BM_SingleWindow_Readback)->Unit(benchmark::kMicrosecond);
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Phase 2 — Multi-Window Benchmarks
-// ═══════════════════════════════════════════════════════════════════════════════
-
-#ifdef SPECTRA_HAS_WINDOW_MANAGER
-
-// Placeholder benchmarks — will be implemented when WindowManager exists.
-// Patterns:
-//   BM_MultiWindow_2Windows_Line1K
-//   BM_MultiWindow_3Windows_Line1K
-//   BM_MultiWindow_WindowCreateDestroy
-//   BM_MultiWindow_ResizeOneWindow
-//   BM_MultiWindow_FrameTimeScaling (1..8 windows)
-
-#endif   // SPECTRA_HAS_WINDOW_MANAGER
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// Phase 2 Stub — Simulated Multi-Window (always runs)
+// Simulated Multi-Window
 // Uses N independent headless Apps to establish baseline overhead.
 // ═══════════════════════════════════════════════════════════════════════════════
-
-#ifndef SPECTRA_HAS_WINDOW_MANAGER
 
 static void BM_StubMultiWindow_2Apps(benchmark::State& state)
 {
@@ -343,5 +324,3 @@ static void BM_StubMultiWindow_SequentialCreateDestroy(benchmark::State& state)
     }
 }
 BENCHMARK(BM_StubMultiWindow_SequentialCreateDestroy)->Unit(benchmark::kMillisecond);
-
-#endif   // !SPECTRA_HAS_WINDOW_MANAGER

@@ -297,9 +297,6 @@ class ServiceCaller
     // Join workers that have finished (called under workers_mutex_).
     void reap_workers_locked();
 
-    // Query services directly from the node (fallback if no discovery).
-    std::vector<ServiceEntry> query_services_from_node() const;
-
     // Build a ServiceEntry from a ServiceInfo.
     ServiceEntry entry_from_info(const ServiceInfo& info) const;
 

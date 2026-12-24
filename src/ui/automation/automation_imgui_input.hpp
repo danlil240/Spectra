@@ -76,8 +76,6 @@ inline void cancel_tab_drag_capture(WindowUIContext* ui_ctx)
         return;
     if (ui_ctx->tab_drag_controller.is_active())
         ui_ctx->tab_drag_controller.cancel();
-    if (ui_ctx->figure_tabs)
-        ui_ctx->figure_tabs->cancel_drag();
     if (ui_ctx->imgui_ui)
         ui_ctx->imgui_ui->cancel_tab_drag_state();
 }

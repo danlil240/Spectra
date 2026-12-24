@@ -129,21 +129,13 @@ class MenuBar
     // A menu's items as drawn: its item source, or its actions with their shortcuts.
     std::vector<spectra::ImGuiIntegration::MenuItem> imgui_items(const Menu& menu) const;
 
-    void set_trailing_draw(std::function<void()> fn);
-
     // Supplies shortcut text for items that name a command_id but no explicit shortcut.
     void                    set_shortcut_resolver(ShortcutResolver fn);
     const ShortcutResolver& shortcut_resolver() const { return shortcut_resolver_; }
 
-    // Vision command-bar frame + inline menus (requires bound ImGuiIntegration).
-    void draw_command_bar(spectra::ImGuiIntegration* imgui);
-
-    void draw();
-
    private:
-    std::deque<Menu>      menus_;
-    std::function<void()> trailing_draw_;
-    ShortcutResolver      shortcut_resolver_;
+    std::deque<Menu> menus_;
+    ShortcutResolver shortcut_resolver_;
 };
 
 // Shared converter for Vision command-bar menu rendering. Submenus are flattened

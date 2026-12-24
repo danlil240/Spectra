@@ -1,6 +1,6 @@
 #pragma once
 
-// Assigns the subplot grid cells (compute_subplot_layout) to a figure's axes
+// Assigns the subplot grid cells (compute_grid_layout) to a figure's axes
 // and adapts each plot area to what is drawn around it:
 //
 //  * Left margin: grows when the y tick labels (+ y axis label) of a 2D axes
@@ -65,17 +65,6 @@ float bottom_label_extent(const Axes& axes, const AxisTextMetrics& m);
 /// drawn there.
 float top_label_extent(const Axes& axes, const AxisTextMetrics& m);
 
-/// Set the viewports of @p fig's axes from @p rects (row-major, one per grid
-/// slot, as returned by compute_subplot_layout with @p margins).
-/// @p text_scale (the UI scale on screen, 1 for exports) scales the axes text,
-/// tick marks and their padding; it is stored on every axes
-/// (AxesBase::text_scale()) for the renderer and exporters.  The top, bottom
-/// and left margins grow (per row / column) when the text needs more room.
-void apply_subplot_layout(Figure&                  fig,
-                          const std::vector<Rect>& rects,
-                          const Margins&           margins,
-                          float                    text_scale = 1.0f);
-
 /// Room already free around the plot areas of each grid column (left) and
 /// row (top, bottom), in pixels: the outer margin or the gap to the
 /// neighbour minus what the neighbour needs.  The margins only grow by what
@@ -87,8 +76,10 @@ struct SubplotRoom
     std::vector<float> bottom;   // per row
 };
 
-/// Same, with the room given per column / row (@p room).  Leaves the axes'
-/// text scale as it is.
+/// Set the viewports of @p fig's axes from @p rects (row-major, one per grid
+/// slot, as returned by compute_grid_layout), with @p room free around them.
+/// The top, bottom and left margins grow (per row / column) when the text needs
+/// more room.  Leaves the axes' text scale as it is.
 // @p keep_legend_inside (one per slot): see legend_layout::keeps_side().
 void apply_subplot_layout(Figure&                  fig,
                           const std::vector<Rect>& rects,

@@ -1577,7 +1577,6 @@ void WebGPUBackend::bind_index_buffer(BufferHandle handle)
     if (it == buffers_.end())
         return;
 
-    current_index_buf_ = it->second.buffer;
     wgpuRenderPassEncoderSetIndexBuffer(pass_encoder_,
                                         it->second.buffer,
                                         WGPUIndexFormat_Uint32,

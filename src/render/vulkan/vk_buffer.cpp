@@ -147,42 +147,6 @@ void GpuBuffer::destroy()
     }
 }
 
-// --- RingBuffer ---
-
-void RingBuffer::init(VkDevice           device,
-                      VkPhysicalDevice   physical_device,
-                      VkDeviceSize       frame_size,
-                      uint32_t           frame_count,
-                      VkBufferUsageFlags usage)
-{
-    frame_size_    = frame_size;
-    frame_count_   = frame_count;
-    current_frame_ = 0;
-
-    buffer_ = GpuBuffer::create(
-        device,
-        physical_device,
-        frame_size * frame_count,
-        usage,
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-}
-
-void RingBuffer::destroy()
-{
-    buffer_.destroy();
-}
-
-void RingBuffer::advance_frame()
-{
-    current_frame_ = (current_frame_ + 1) % frame_count_;
-}
-
-void RingBuffer::write(const void* data, VkDeviceSize size, VkDeviceSize offset_in_frame)
-{
-    VkDeviceSize abs_offset = current_frame_ * frame_size_ + offset_in_frame;
-    buffer_.upload(data, size, abs_offset);
-}
-
 // --- Staging upload ---
 
 void staging_upload(VkDevice         device,

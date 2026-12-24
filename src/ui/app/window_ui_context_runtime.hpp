@@ -19,12 +19,6 @@ class SessionRuntime;
 class WindowManager;
 #endif
 
-enum class TabSplitMode
-{
-    SplitPane,            // Split an existing multi-tab pane (inproc App)
-    DuplicateThenSplit,   // Duplicate figure, then split (multiproc agent)
-};
-
 struct WindowUIContextRuntimeWireOptions
 {
     WindowUIContext* ui_ctx        = nullptr;
@@ -33,11 +27,9 @@ struct WindowUIContextRuntimeWireOptions
     Figure*          active_figure = nullptr;
     bool             has_animation = false;
 
-    TabSplitMode tab_split_mode = TabSplitMode::SplitPane;
     // When true, skip on_drop_outside/on_drop_on_window (builder or WindowManager
     // already wired them). WindowManager pointer is always assigned when provided.
-    bool tab_drag_already_wired      = false;
-    bool enable_window_tab_callbacks = true;
+    bool tab_drag_already_wired = false;
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     WindowManager* window_manager = nullptr;

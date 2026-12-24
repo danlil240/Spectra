@@ -119,60 +119,6 @@ bool FieldDragDrop::begin_drag_source(const FieldDragPayload& payload)
 }
 
 // ---------------------------------------------------------------------------
-// FieldDragDrop::accept_drop_current_axes
-// ---------------------------------------------------------------------------
-
-bool FieldDragDrop::accept_drop_current_axes()
-{
-#ifdef SPECTRA_USE_IMGUI
-    if (!ImGui::GetCurrentContext())
-        return false;
-    if (!ImGui::BeginDragDropTarget())
-        return false;
-
-    bool accepted = false;
-    if (const ImGuiPayload* imgui_payload = ImGui::AcceptDragDropPayload(DRAG_TYPE))
-    {
-        const auto*      raw = static_cast<const RawPayload*>(imgui_payload->Data);
-        FieldDragPayload p   = from_raw(*raw);
-        fire_request(p, PlotTarget::CurrentAxes);
-        accepted = true;
-    }
-    ImGui::EndDragDropTarget();
-    return accepted;
-#else
-    return false;
-#endif
-}
-
-// ---------------------------------------------------------------------------
-// FieldDragDrop::accept_drop_new_window
-// ---------------------------------------------------------------------------
-
-bool FieldDragDrop::accept_drop_new_window()
-{
-#ifdef SPECTRA_USE_IMGUI
-    if (!ImGui::GetCurrentContext())
-        return false;
-    if (!ImGui::BeginDragDropTarget())
-        return false;
-
-    bool accepted = false;
-    if (const ImGuiPayload* imgui_payload = ImGui::AcceptDragDropPayload(DRAG_TYPE))
-    {
-        const auto*      raw = static_cast<const RawPayload*>(imgui_payload->Data);
-        FieldDragPayload p   = from_raw(*raw);
-        fire_request(p, PlotTarget::NewWindow);
-        accepted = true;
-    }
-    ImGui::EndDragDropTarget();
-    return accepted;
-#else
-    return false;
-#endif
-}
-
-// ---------------------------------------------------------------------------
 // FieldDragDrop::show_context_menu
 // ---------------------------------------------------------------------------
 
@@ -222,109 +168,6 @@ void FieldDragDrop::show_context_menu(const FieldDragPayload& payload, const cha
 }
 
 // ---------------------------------------------------------------------------
-// FieldDragDrop::draw_drop_zone
-// ---------------------------------------------------------------------------
-
-bool FieldDragDrop::draw_drop_zone()
-{
-#ifdef SPECTRA_USE_IMGUI
-    if (!ImGui::GetCurrentContext())
-        return false;
-    // Invisible button covering the entire content region acts as the drop target.
-    ImVec2 avail = ImGui::GetContentRegionAvail();
-    if (avail.x <= 0.0f)
-        avail.x = 1.0f;
-    if (avail.y <= 0.0f)
-        avail.y = 1.0f;
-
-    const ImVec2 pos = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##drop_zone", avail);
-
-    // Highlighted overlay when a compatible payload is in flight.
-    if (is_dragging())
-    {
-        const bool  hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-        const ImU32 fill_col =
-            spectra::ui::to_imu32(spectra::ui::theme().accent, hovered ? 0.22f : 0.09f);
-        const ImU32 border_col =
-            spectra::ui::to_imu32(spectra::ui::theme().accent, hovered ? 0.86f : 0.40f);
-
-        ImDrawList*  dl   = ImGui::GetWindowDrawList();
-        const ImVec2 pmax = {pos.x + avail.x, pos.y + avail.y};
-        dl->AddRectFilled(pos, pmax, fill_col, 4.0f);
-        dl->AddRect(pos, pmax, border_col, 4.0f, 0, 2.0f);
-
-        if (hovered)
-        {
-            // Center label.
-            const char*  lbl      = "Drop to plot here";
-            const ImVec2 text_sz  = ImGui::CalcTextSize(lbl);
-            const ImVec2 text_pos = {pos.x + (avail.x - text_sz.x) * 0.5f,
-                                     pos.y + (avail.y - text_sz.y) * 0.5f};
-            dl->AddText(text_pos, spectra::ui::to_imu32(spectra::ui::theme().accent), lbl);
-        }
-    }
-
-    return accept_drop_current_axes();
-#else
-    return false;
-#endif
-}
-
-// ---------------------------------------------------------------------------
-// FieldDragDrop::is_dragging
-// ---------------------------------------------------------------------------
-
-bool FieldDragDrop::is_dragging() const
-{
-#ifdef SPECTRA_USE_IMGUI
-    if (!ImGui::GetCurrentContext())
-        return false;
-    const ImGuiPayload* payload = ImGui::GetDragDropPayload();
-    return payload != nullptr && payload->IsDataType(DRAG_TYPE) && payload->Data != nullptr;
-#else
-    return false;
-#endif
-}
-
-// ---------------------------------------------------------------------------
-// FieldDragDrop::try_get_dragging_payload
-// ---------------------------------------------------------------------------
-
-bool FieldDragDrop::try_get_dragging_payload(FieldDragPayload& out) const
-{
-#ifdef SPECTRA_USE_IMGUI
-    if (!ImGui::GetCurrentContext())
-        return false;
-    const ImGuiPayload* payload = ImGui::GetDragDropPayload();
-    if (!payload || !payload->IsDataType(DRAG_TYPE) || !payload->Data)
-        return false;
-    const auto* raw = static_cast<const RawPayload*>(payload->Data);
-    out             = from_raw(*raw);
-    return true;
-#else
-    (void)out;
-    return false;
-#endif
-}
-
-bool FieldDragDrop::try_parse_imgui_payload(const ImGuiPayload* imgui_payload,
-                                            FieldDragPayload&   out)
-{
-#ifdef SPECTRA_USE_IMGUI
-    if (!imgui_payload || !imgui_payload->IsDataType(DRAG_TYPE) || imgui_payload->DataSize < 0)
-        return false;
-    return parse_payload_bytes(imgui_payload->Data,
-                               static_cast<size_t>(imgui_payload->DataSize),
-                               out);
-#else
-    (void)imgui_payload;
-    (void)out;
-    return false;
-#endif
-}
-
-// ---------------------------------------------------------------------------
 // FieldDragDrop::consume_pending_request
 // ---------------------------------------------------------------------------
 
@@ -336,20 +179,7 @@ bool FieldDragDrop::consume_pending_request(FieldDragPayload& payload_out, PlotT
     payload_out = pending_payload_;
     target_out  = pending_target_;
     pending_    = false;
-
-    // The caller handles the request; do not also fire the callback, or the
-    // request would run twice.
     return true;
-}
-
-// ---------------------------------------------------------------------------
-// FieldDragDrop::fire_request (private)
-// ---------------------------------------------------------------------------
-
-void FieldDragDrop::fire_request(const FieldDragPayload& payload, PlotTarget target)
-{
-    if (request_cb_)
-        request_cb_(payload, target);
 }
 
 }   // namespace spectra::adapters::ros2

@@ -185,7 +185,6 @@ class FrameProfiler
         history_counters_.clear();
     }
 
-    uint64_t total_frame_count() const { return total_frame_count_; }
     uint32_t hitch_count() const { return hitch_count_; }
 
    private:
@@ -282,7 +281,6 @@ class FrameProfiler
     void     set_target_fps(float) {}
     void     increment_counter(const char*, uint32_t = 1) {}
     void     log_if_ready() {}
-    uint64_t total_frame_count() const { return 0; }
     uint32_t hitch_count() const { return 0; }
 };
 

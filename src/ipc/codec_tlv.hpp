@@ -26,7 +26,6 @@ class PayloadDecoder
     uint8_t  tag() const { return tag_; }
     uint32_t field_len() const { return len_; }
 
-    uint16_t    as_u16() const;
     uint32_t    as_u32() const;
     uint64_t    as_u64() const;
     std::string as_string() const;
@@ -141,8 +140,6 @@ static constexpr uint8_t TAG_SERIES_AXES_INDEX = 0xB2;
 // 0xB3-0xB5 were the chunk tags of the removed REQ_SET_DATA; do not reuse.
 
 float                tlv_payload_as_float(const PayloadDecoder& dec);
-double               tlv_payload_as_double(const PayloadDecoder& dec);
-bool                 tlv_payload_as_bool(const PayloadDecoder& dec);
 std::vector<float>   tlv_payload_as_float_array(const PayloadDecoder& dec);
 std::vector<uint8_t> tlv_payload_as_blob(const PayloadDecoder& dec);
 

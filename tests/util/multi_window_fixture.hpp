@@ -26,16 +26,6 @@
 namespace spectra::test
 {
 
-// ─── Phase Guards ────────────────────────────────────────────────────────────
-// Define these in CMake or before including this header to enable phase-
-// specific test code.  They are OFF by default so the scaffolding compiles
-// against the current single-window codebase.
-//
-//   SPECTRA_HAS_WINDOW_CONTEXT   — WindowContext exists
-//   SPECTRA_HAS_WINDOW_MANAGER   — WindowManager exists
-//   SPECTRA_HAS_FIGURE_REGISTRY  — FigureRegistry exists
-//   SPECTRA_HAS_TEAR_OFF         — tab tear-off works
-
 // ─── Single-Window Headless Fixture ──────────────────────────────────────────
 // Always available. Used for regression testing.
 
@@ -97,55 +87,9 @@ class SingleWindowFixture : public ::testing::Test
     std::unique_ptr<App> app_;
 };
 
-// ─── Multi-Window Fixture (Phase 2+) ────────────────────────────────────────
-// Enabled when WindowManager is available.
-// Otherwise this is a stub that creates N headless single-window Apps
-// as a stand-in.
-
-#ifdef SPECTRA_HAS_WINDOW_MANAGER
-
-// Forward declarations
-// #include "render/vulkan/window_context.hpp"
-// #include "ui/window/window_manager.hpp"
-
-class MultiWindowFixture : public ::testing::Test
-{
-   protected:
-    void SetUp() override
-    {
-        // Will be implemented when WindowManager exists:
-        // app_ = std::make_unique<App>(AppConfig{.headless = true, .socket_path = ""});
-        // window_mgr_ will be extracted from app_ or created alongside it
-    }
-
-    void TearDown() override
-    {
-        // Destroy all windows, wait for GPU idle
-    }
-
-    // Create N windows, each with its own swapchain
-    // Returns window IDs
-    // std::vector<uint32_t> create_windows(size_t count, uint32_t w = 640, uint32_t h = 480);
-
-    // Render one frame across all windows
-    // bool render_all_windows();
-
-    // Resize a specific window
-    // bool resize_window(uint32_t window_id, uint32_t w, uint32_t h);
-
-    // Close a specific window
-    // bool close_window(uint32_t window_id);
-
-    // Get number of active windows
-    // size_t active_window_count() const;
-
-    // std::unique_ptr<App> app_;
-};
-
-#else
+// ─── Multi-Window Fixture ────────────────────────────────────────
 
 // Stub: creates N independent headless Apps to simulate multi-window
-// This lets us write test structure now and swap in real multi-window later.
 //
 // NOTE: Apps are intentionally NOT destroyed between tests. Destroying multiple
 // VkInstance objects sequentially in the same process crashes the NVIDIA driver
@@ -216,18 +160,6 @@ class MultiWindowFixture : public ::testing::Test
 
     std::vector<std::unique_ptr<App>> apps_;
 };
-
-#endif   // SPECTRA_HAS_WINDOW_MANAGER
-
-// ─── Figure Registry Fixture (Phase 3+) ─────────────────────────────────────
-// Enabled when FigureRegistry is available.
-
-#ifdef SPECTRA_HAS_FIGURE_REGISTRY
-
-// Will be implemented when FigureRegistry exists
-// class FigureRegistryFixture : public ::testing::Test { ... };
-
-#endif
 
 // ─── Timing Utility ──────────────────────────────────────────────────────────
 // Measures wall-clock time for a callable. Useful for frame time assertions.

@@ -54,9 +54,6 @@ class ProcessManager
     //                  --window <wid>
     pid_t spawn_agent_for_window(ipc::WindowId wid);
 
-    // Check if a PID is still alive (via waitpid WNOHANG).
-    bool is_alive(pid_t pid) const;
-
     struct Ended
     {
         pid_t         pid       = 0;

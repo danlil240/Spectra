@@ -1,8 +1,8 @@
 // test_diagnostics_panel.cpp — Unit tests for DiagnosticsPanel (F6).
 //
 // All tests run without a ROS2 runtime, Vulkan context, or ImGui context.
-// CDR parsing, model logic, sparkline history, alert callbacks, and ring
-// buffer behaviour are all exercised via the public testing helpers.
+// Model logic, sparkline history and alert callbacks are exercised via the
+// public testing helpers.
 
 #include <gtest/gtest.h>
 
@@ -36,71 +36,6 @@ static DiagStatus make_status_kv(const std::string&                             
     for (auto& [k, v] : kvs)
         s.values.push_back({k, v});
     return s;
-}
-
-// Tiny CDR builder — just enough to produce a valid DiagnosticArray blob
-// for parse_diag_array tests.
-static void append_u32(std::vector<uint8_t>& buf, uint32_t v)
-{
-    buf.push_back(static_cast<uint8_t>(v & 0xFF));
-    buf.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
-    buf.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
-    buf.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
-}
-
-static void append_string(std::vector<uint8_t>& buf, const std::string& s)
-{
-    // CDR: 4-byte length including null terminator, then bytes+null
-    const uint32_t len = static_cast<uint32_t>(s.size()) + 1;
-    append_u32(buf, len);
-    for (char c : s)
-        buf.push_back(static_cast<uint8_t>(c));
-    buf.push_back(0);   // null terminator
-    // pad to 4-byte boundary from buffer start
-    while (buf.size() % 4 != 0)
-        buf.push_back(0);
-}
-
-static std::vector<uint8_t> build_diag_array(const std::vector<DiagStatus>& statuses)
-{
-    std::vector<uint8_t> buf;
-
-    // CDR encapsulation header (little-endian)
-    buf.push_back(0x00);
-    buf.push_back(0x01);
-    buf.push_back(0x00);
-    buf.push_back(0x00);
-
-    // std_msgs/Header: stamp (8 bytes) + frame_id string
-    append_u32(buf, 0);       // sec
-    append_u32(buf, 0);       // nanosec
-    append_string(buf, "");   // frame_id
-
-    // status[] count
-    append_u32(buf, static_cast<uint32_t>(statuses.size()));
-
-    for (const auto& s : statuses)
-    {
-        // Align to 4 from element start: write level byte then 3 pad bytes
-        const size_t elem_start = buf.size();
-        buf.push_back(static_cast<uint8_t>(s.level));
-        // pad to 4-byte from elem_start
-        while ((buf.size() - elem_start) % 4 != 0)
-            buf.push_back(0);
-
-        append_string(buf, s.name);
-        append_string(buf, s.message);
-        append_string(buf, s.hardware_id);
-
-        // values[]
-        append_u32(buf, static_cast<uint32_t>(s.values.size()));
-        for (const auto& kv : s.values)
-        {
-            append_string(buf, kv.key);
-            append_string(buf, kv.value);
-        }
-    }
-    return buf;
 }
 
 // ===========================================================================
@@ -365,123 +300,6 @@ TEST(DiagnosticsModel, TotalMessagesIncrement)
 }
 
 // ===========================================================================
-// CDR parse_diag_array
-// ===========================================================================
-
-TEST(ParseDiagArray, EmptyBuffer)
-{
-    auto r = DiagnosticsPanel::parse_diag_array(nullptr, 0, 0);
-    EXPECT_TRUE(r.empty());
-}
-
-TEST(ParseDiagArray, TooShortBuffer)
-{
-    std::vector<uint8_t> buf(3, 0x00);
-    auto                 r = DiagnosticsPanel::parse_diag_array(buf.data(), buf.size(), 0);
-    EXPECT_TRUE(r.empty());
-}
-
-TEST(ParseDiagArray, SingleStatusOK)
-{
-    DiagStatus s      = make_status("motor", DiagLevel::OK, "Running fine", "motor_0");
-    auto       blob   = build_diag_array({s});
-    auto       result = DiagnosticsPanel::parse_diag_array(blob.data(), blob.size(), 12345LL);
-
-    ASSERT_EQ(1u, result.size());
-    EXPECT_EQ(DiagLevel::OK, result[0].level);
-    EXPECT_EQ("motor", result[0].name);
-    EXPECT_EQ("Running fine", result[0].message);
-    EXPECT_EQ("motor_0", result[0].hardware_id);
-    EXPECT_EQ(12345LL, result[0].arrival_ns);
-}
-
-TEST(ParseDiagArray, SingleStatusWarn)
-{
-    DiagStatus s      = make_status("battery", DiagLevel::Warn, "Low voltage");
-    auto       blob   = build_diag_array({s});
-    auto       result = DiagnosticsPanel::parse_diag_array(blob.data(), blob.size(), 0);
-    ASSERT_EQ(1u, result.size());
-    EXPECT_EQ(DiagLevel::Warn, result[0].level);
-    EXPECT_EQ("Low voltage", result[0].message);
-}
-
-TEST(ParseDiagArray, SingleStatusError)
-{
-    DiagStatus s      = make_status("lidar", DiagLevel::Error, "Timeout");
-    auto       blob   = build_diag_array({s});
-    auto       result = DiagnosticsPanel::parse_diag_array(blob.data(), blob.size(), 0);
-    ASSERT_EQ(1u, result.size());
-    EXPECT_EQ(DiagLevel::Error, result[0].level);
-}
-
-TEST(ParseDiagArray, SingleStatusStale)
-{
-    DiagStatus s      = make_status("imu", DiagLevel::Stale);
-    auto       blob   = build_diag_array({s});
-    auto       result = DiagnosticsPanel::parse_diag_array(blob.data(), blob.size(), 0);
-    ASSERT_EQ(1u, result.size());
-    EXPECT_EQ(DiagLevel::Stale, result[0].level);
-}
-
-TEST(ParseDiagArray, MultipleStatuses)
-{
-    std::vector<DiagStatus> statuses = {
-        make_status("a", DiagLevel::OK),
-        make_status("b", DiagLevel::Warn),
-        make_status("c", DiagLevel::Error),
-    };
-    auto blob   = build_diag_array(statuses);
-    auto result = DiagnosticsPanel::parse_diag_array(blob.data(), blob.size(), 0);
-    ASSERT_EQ(3u, result.size());
-    EXPECT_EQ("a", result[0].name);
-    EXPECT_EQ("b", result[1].name);
-    EXPECT_EQ("c", result[2].name);
-}
-
-TEST(ParseDiagArray, KeyValuePairs)
-{
-    DiagStatus s      = make_status_kv("cam",
-                                  DiagLevel::OK,
-                                       {{"fps", "30"}, {"exposure", "100us"}, {"gain", "1.0"}});
-    auto       blob   = build_diag_array({s});
-    auto       result = DiagnosticsPanel::parse_diag_array(blob.data(), blob.size(), 0);
-    ASSERT_EQ(1u, result.size());
-    ASSERT_EQ(3u, result[0].values.size());
-    EXPECT_EQ("fps", result[0].values[0].key);
-    EXPECT_EQ("30", result[0].values[0].value);
-    EXPECT_EQ("exposure", result[0].values[1].key);
-    EXPECT_EQ("100us", result[0].values[1].value);
-    EXPECT_EQ("gain", result[0].values[2].key);
-}
-
-TEST(ParseDiagArray, EmptyStatusArray)
-{
-    auto blob   = build_diag_array({});
-    auto result = DiagnosticsPanel::parse_diag_array(blob.data(), blob.size(), 0);
-    EXPECT_TRUE(result.empty());
-}
-
-TEST(ParseDiagArray, ArrivalNsPreserved)
-{
-    DiagStatus s      = make_status("x", DiagLevel::OK);
-    auto       blob   = build_diag_array({s});
-    auto       result = DiagnosticsPanel::parse_diag_array(blob.data(), blob.size(), 9999LL);
-    ASSERT_EQ(1u, result.size());
-    EXPECT_EQ(9999LL, result[0].arrival_ns);
-}
-
-TEST(ParseDiagArray, EmptyStringsInStatus)
-{
-    DiagStatus s      = make_status("", DiagLevel::OK, "", "");
-    auto       blob   = build_diag_array({s});
-    auto       result = DiagnosticsPanel::parse_diag_array(blob.data(), blob.size(), 0);
-    ASSERT_EQ(1u, result.size());
-    EXPECT_TRUE(result[0].name.empty());
-    EXPECT_TRUE(result[0].message.empty());
-    EXPECT_TRUE(result[0].hardware_id.empty());
-}
-
-// ===========================================================================
 // DiagnosticsPanel — inject_status and inject_array
 // ===========================================================================
 
@@ -670,19 +488,6 @@ TEST(DiagnosticsPanel, SetTitle)
     EXPECT_EQ("Robot Diagnostics", panel.title());
 }
 
-TEST(DiagnosticsPanel, DefaultRingDepth)
-{
-    DiagnosticsPanel panel;
-    EXPECT_EQ(256u, panel.ring_depth());
-}
-
-TEST(DiagnosticsPanel, SetRingDepth)
-{
-    DiagnosticsPanel panel;
-    panel.set_ring_depth(512);
-    EXPECT_EQ(512u, panel.ring_depth());
-}
-
 // ===========================================================================
 // Running state (without ROS2)
 // ===========================================================================
@@ -718,16 +523,6 @@ TEST(DiagnosticsPanel, StopIdempotent)
     panel.stop();
     panel.stop();
     EXPECT_FALSE(panel.is_running());
-}
-
-// ===========================================================================
-// PendingRaw (ring buffer)
-// ===========================================================================
-
-TEST(DiagnosticsPanel, PendingRawZeroBeforeStart)
-{
-    DiagnosticsPanel panel;
-    EXPECT_EQ(0u, panel.pending_raw());
 }
 
 // ===========================================================================
@@ -783,27 +578,6 @@ TEST(DiagnosticsPanel, MultipleAlertCallbacksOnlyLastWins)
     panel.inject_status(make_status("x", DiagLevel::Error));
     EXPECT_EQ(0, calls_first);
     EXPECT_EQ(1, calls_last);
-}
-
-TEST(DiagnosticsPanel, ParseRoundTripMultipleKV)
-{
-    DiagStatus s      = make_status_kv("sensor",
-                                  DiagLevel::Warn,
-                                       {
-                                      {"temperature", "85.3"},
-                                      {"voltage", "11.8"},
-                                      {"current", "2.1"},
-                                      {"rpm", "3000"},
-                                      {"status_code", "0x04"},
-                                  });
-    auto       blob   = build_diag_array({s});
-    auto       result = DiagnosticsPanel::parse_diag_array(blob.data(), blob.size(), 0);
-    ASSERT_EQ(1u, result.size());
-    ASSERT_EQ(5u, result[0].values.size());
-    EXPECT_EQ("temperature", result[0].values[0].key);
-    EXPECT_EQ("85.3", result[0].values[0].value);
-    EXPECT_EQ("status_code", result[0].values[4].key);
-    EXPECT_EQ("0x04", result[0].values[4].value);
 }
 
 TEST(DiagnosticsPanel, ModelOrderPreservesInsertionOrder)

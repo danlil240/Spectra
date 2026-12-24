@@ -48,11 +48,6 @@ class PayloadEncoder:
         u32 = struct.unpack("<I", bits)[0]
         self.put_u32(tag, u32)
 
-    def put_double(self, tag: int, val: float) -> None:
-        bits = struct.pack("<d", val)
-        u64 = struct.unpack("<Q", bits)[0]
-        self.put_u64(tag, u64)
-
     def put_bool(self, tag: int, val: bool) -> None:
         self.put_u16(tag, 1 if val else 0)
 
@@ -102,10 +97,6 @@ class PayloadDecoder:
     def tag(self) -> int:
         return self._tag
 
-    @property
-    def field_len(self) -> int:
-        return self._len
-
     def as_u16(self) -> int:
         if self._len < 2:
             return 0
@@ -130,10 +121,6 @@ class PayloadDecoder:
     def as_float(self) -> float:
         bits = self.as_u32()
         return struct.unpack("<f", struct.pack("<I", bits))[0]
-
-    def as_double(self) -> float:
-        bits = self.as_u64()
-        return struct.unpack("<d", struct.pack("<Q", bits))[0]
 
     def as_bool(self) -> bool:
         return self.as_u16() != 0
@@ -302,10 +289,6 @@ def encode_req_reconnect(session_id: int, session_token: str = "") -> bytes:
     return fb_codec.encode_fb_req_reconnect(session_id=session_id, session_token=session_token)
 
 def encode_req_list_figures() -> bytes:
-    return b""
-
-
-def encode_req_disconnect() -> bytes:
     return b""
 
 

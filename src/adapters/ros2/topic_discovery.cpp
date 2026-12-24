@@ -243,12 +243,6 @@ void TopicDiscovery::set_self_node_name(const std::string& fq_name)
     self_node_name_ = fq_name;
 }
 
-const std::string& TopicDiscovery::self_node_name() const
-{
-    std::lock_guard<std::mutex> lock(mutex_);
-    return self_node_name_;
-}
-
 bool TopicDiscovery::is_self(const std::string& fq_name) const
 {
     return !self_node_name_.empty() && fq_name == self_node_name_;
@@ -673,125 +667,6 @@ void TopicDiscovery::enrich(const std::string& name)
     {
         it->second = std::move(updated);
         generation_.fetch_add(1, std::memory_order_acq_rel);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// diff helpers
-// ---------------------------------------------------------------------------
-
-void TopicDiscovery::diff_topics(const std::vector<TopicInfo>& fresh)
-{
-    // Build a set of new topic names.
-    std::unordered_map<std::string, const TopicInfo*> fresh_map;
-    fresh_map.reserve(fresh.size());
-    for (const auto& t : fresh)
-        fresh_map[t.name] = &t;
-
-    // Fire removed callbacks for topics that have disappeared.
-    std::vector<std::string> removed_keys;
-    for (const auto& [name, info] : topic_map_)
-    {
-        if (!fresh_map.contains(name))
-        {
-            if (topic_cb_)
-                topic_cb_(info, false);
-            removed_keys.push_back(name);
-        }
-    }
-    for (const auto& k : removed_keys)
-        topic_map_.erase(k);
-
-    // Fire added callbacks for new topics; update counts for existing ones.
-    for (const auto& t : fresh)
-    {
-        auto it = topic_map_.find(t.name);
-        if (it == topic_map_.end())
-        {
-            topic_map_[t.name] = t;
-            if (topic_cb_)
-                topic_cb_(t, true);
-        }
-        else
-        {
-            // Update types (which come from the lightweight query) but
-            // preserve enriched per-topic data (pub/sub counts, QoS) that
-            // was filled in by enrich_batch().  The lightweight query_topics()
-            // returns 0 for counts; overwriting would discard valid data.
-            it->second.types = t.types;
-        }
-    }
-}
-
-void TopicDiscovery::diff_services(const std::vector<ServiceInfo>& fresh)
-{
-    std::unordered_map<std::string, const ServiceInfo*> fresh_map;
-    fresh_map.reserve(fresh.size());
-    for (const auto& s : fresh)
-        fresh_map[s.name] = &s;
-
-    std::vector<std::string> removed_keys;
-    for (const auto& [name, info] : service_map_)
-    {
-        if (!fresh_map.contains(name))
-        {
-            if (service_cb_)
-                service_cb_(info, false);
-            removed_keys.push_back(name);
-        }
-    }
-    for (const auto& k : removed_keys)
-        service_map_.erase(k);
-
-    for (const auto& s : fresh)
-    {
-        if (!service_map_.contains(s.name))
-        {
-            service_map_[s.name] = s;
-            if (service_cb_)
-                service_cb_(s, true);
-        }
-        else
-        {
-            service_map_[s.name] = s;
-        }
-    }
-}
-
-void TopicDiscovery::diff_nodes(const std::vector<NodeInfo>& fresh)
-{
-    std::unordered_map<std::string, const NodeInfo*> fresh_map;
-    fresh_map.reserve(fresh.size());
-    for (const auto& n : fresh)
-        fresh_map[n.full_name] = &n;
-
-    std::vector<std::string> removed_keys;
-    for (const auto& [name, info] : node_map_)
-    {
-        if (!fresh_map.contains(name))
-        {
-            if (node_cb_)
-                node_cb_(info, false);
-            removed_keys.push_back(name);
-        }
-    }
-    for (const auto& k : removed_keys)
-        node_map_.erase(k);
-
-    for (const auto& n : fresh)
-    {
-        if (is_self(n.full_name))
-            continue;
-        if (!node_map_.contains(n.full_name))
-        {
-            node_map_[n.full_name] = n;
-            if (node_cb_)
-                node_cb_(n, true);
-        }
-        else
-        {
-            node_map_[n.full_name] = n;
-        }
     }
 }
 

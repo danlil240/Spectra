@@ -205,9 +205,6 @@ class TopicStatsOverlay
     // Compute and return a fresh snapshot (acquires lock).
     StatsSnapshot snapshot();
 
-    // Force-compute stats using an explicit now_ns (for testing).
-    void compute_now(int64_t now_ns);
-
     // Direct access to raw stats object (render-thread only, no lock).
     const TopicDetailStats& stats() const { return stats_; }
 
@@ -230,9 +227,6 @@ class TopicStatsOverlay
     static int64_t now_ns();
 
     // ---- draw helpers -------------------------------------------------------
-
-    // Draw one labelled stat row: Label | Value (uses ImGui columns).
-    static void draw_stat_row(const char* label, const std::string& value, bool highlight = false);
 
     // ---- data ---------------------------------------------------------------
 

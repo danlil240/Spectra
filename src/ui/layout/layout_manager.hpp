@@ -43,7 +43,6 @@ class LayoutManager
     // zero width when hidden or auto-hidden.
     Rect left_panel_rect() const;
     Rect status_bar_rect() const;
-    Rect tab_bar_rect() const;
 
     // Configuration
     void set_inspector_visible(bool visible);
@@ -51,7 +50,6 @@ class LayoutManager
     void set_nav_rail_width(float width);
     void set_nav_rail_visible(bool visible);
     void set_nav_rail_expanded(bool expanded);
-    void set_tab_bar_visible(bool visible);
     void reset_inspector_width();
     void set_left_panel_visible(bool visible);
     void set_left_panel_width(float width);   // clamped to LEFT_PANEL_MIN/MAX_WIDTH
@@ -63,7 +61,6 @@ class LayoutManager
     float ui_scale() const { return ui_scale_; }
     float status_bar_height() const { return STATUS_BAR_HEIGHT * ui_scale_; }
     float command_bar_height() const { return COMMAND_BAR_HEIGHT * ui_scale_; }
-    float tab_bar_height() const { return TAB_BAR_HEIGHT * ui_scale_; }
     // Cell scale for a rail of this many buttons / separators: the UI scale,
     // reduced when the rail is too short to fit them at full size.
     float nav_rail_cell_scale(int button_count, int separator_count) const;
@@ -111,7 +108,6 @@ class LayoutManager
     bool  is_nav_rail_expanded() const { return nav_rail_expanded_; }
     float nav_rail_width() const;
     float nav_rail_animated_width() const { return nav_rail_anim_width_; }
-    bool  is_tab_bar_visible() const { return tab_bar_visible_; }
     bool  is_animating() const;
 
     // When true, panel width animations snap instantly (live window resize).
@@ -131,8 +127,6 @@ class LayoutManager
     static constexpr float NAV_RAIL_EXPANDED_WIDTH  = 200.0f;
     static constexpr float NAV_TOOLBAR_INSET =
         72.0f;   // Nav rail width (full-height docked rail, no floating offset)
-    static constexpr float PLOT_LEFT_MARGIN =
-        100.0f;   // Default plot left margin (matches Margins::left) for tab alignment
     static constexpr float INSPECTOR_DEFAULT_WIDTH = 320.0f;
     static constexpr float INSPECTOR_MIN_WIDTH     = 240.0f;
     static constexpr float INSPECTOR_MAX_WIDTH     = 480.0f;
@@ -201,7 +195,6 @@ class LayoutManager
     Rect inspector_rect_;
     Rect left_panel_rect_;
     Rect status_bar_rect_;
-    Rect tab_bar_rect_;
 
     // Configuration state
     bool  inspector_visible_        = false;
@@ -210,7 +203,6 @@ class LayoutManager
     bool  nav_rail_expanded_        = false;
     float nav_rail_collapsed_width_ = NAV_RAIL_COLLAPSED_WIDTH;
     float nav_rail_expanded_width_  = NAV_RAIL_EXPANDED_WIDTH;
-    bool  tab_bar_visible_          = false;
     float bottom_panel_height_      = 0.0f;   // Timeline panel height (0 when hidden)
     bool  left_panel_visible_       = false;
     float left_panel_width_         = LEFT_PANEL_DEFAULT_WIDTH;
@@ -247,12 +239,10 @@ class LayoutManager
     void compute_zones();
     Rect compute_command_bar() const;
     Rect compute_nav_rail() const;
-    Rect compute_canvas() const;
     Rect compute_workspace() const;
     Rect compute_inspector() const;
     Rect compute_left_panel() const;
     Rect compute_status_bar() const;
-    Rect compute_tab_bar() const;
 };
 
 }   // namespace spectra

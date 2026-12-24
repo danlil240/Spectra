@@ -63,7 +63,6 @@ class PluginUiRegistry
     bool sync();
 
     size_t panel_count() const;
-    size_t menu_item_count() const;
 
    private:
     struct PanelState;

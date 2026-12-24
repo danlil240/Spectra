@@ -57,22 +57,24 @@ template <typename MsgT>
 void write_message(rosbag2_cpp::Writer& writer,
                    const std::string&   topic,
                    int64_t              time_ns,
-                   const MsgT&          message)
+                   const MsgT&          message,
+                   size_t               shorten = 1)   // 2 = write half of its bytes
 {
     rclcpp::Serialization<MsgT> serializer;
     rclcpp::SerializedMessage   serialized;
     serializer.serialize_message(&message, &serialized);
-    const auto& raw = serialized.get_rcl_serialized_message();
+    const auto&  raw    = serialized.get_rcl_serialized_message();
+    const size_t length = raw.buffer_length / shorten;
 
     auto bag_msg        = std::make_shared<rosbag2_storage::SerializedBagMessage>();
     bag_msg->topic_name = topic;
     bag_compat::set_bag_message_timestamp(*bag_msg, time_ns);
     bag_msg->serialized_data                  = std::make_shared<rcutils_uint8_array_t>();
     bag_msg->serialized_data->allocator       = rcutils_get_default_allocator();
-    bag_msg->serialized_data->buffer_length   = raw.buffer_length;
-    bag_msg->serialized_data->buffer_capacity = raw.buffer_length;
-    bag_msg->serialized_data->buffer          = new uint8_t[raw.buffer_length];
-    std::memcpy(bag_msg->serialized_data->buffer, raw.buffer, raw.buffer_length);
+    bag_msg->serialized_data->buffer_length   = length;
+    bag_msg->serialized_data->buffer_capacity = length;
+    bag_msg->serialized_data->buffer          = new uint8_t[length];
+    std::memcpy(bag_msg->serialized_data->buffer, raw.buffer, length);
     writer.write(bag_msg);
 }
 
@@ -169,6 +171,51 @@ class BagSeriesLoaderTest : public ::testing::Test
 // ============================================================
 // BagSeriesLoader
 // ============================================================
+
+TEST_F(BagSeriesLoaderTest, UndecodableMessageIsSkippedAndCounted)
+{
+    // /p with a frame_id of varying length in front of the values; one message
+    // is cut in half.
+    constexpr int     kMessages  = 8;
+    constexpr int     kTruncated = 2;
+    const std::string dir        = bag_dir_ + "_truncated";
+    {
+        rosbag2_storage::StorageOptions opts;
+        opts.uri        = dir;
+        opts.storage_id = "sqlite3";
+        rosbag2_cpp::Writer writer;
+        writer.open(opts);
+
+        rosbag2_storage::TopicMetadata meta;
+        meta.serialization_format = "cdr";
+        meta.name                 = "/p";
+        meta.type                 = "geometry_msgs/msg/PointStamped";
+        writer.create_topic(meta);
+        for (int i = 0; i < kMessages; ++i)
+        {
+            geometry_msgs::msg::PointStamped p;
+            p.header.frame_id = std::string(static_cast<size_t>((i * 3) % 11), 'f');
+            p.point.x         = 10.0 + i;
+            write_message(writer, "/p", kStartNs + i * kStepNs, p, i == kTruncated ? 2 : 1);
+        }
+    }
+
+    BagSeriesLoader loader(intr_);
+    loader.request(dir, {{"/p", "point.x", TimeSource::Receive}});
+    loader.wait_idle();
+    const auto      results = loader.take_results();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+
+    ASSERT_EQ(results.size(), 1u);
+    ASSERT_TRUE(results[0].ok()) << results[0].error;
+    EXPECT_EQ(loader.decode_failures(), 1u);
+    std::vector<double> want;
+    for (int i = 0; i < kMessages; ++i)
+        if (i != kTruncated)
+            want.push_back(10.0 + i);
+    EXPECT_EQ(std::vector<double>(results[0].y.begin(), results[0].y.end()), want);
+}
 
 TEST_F(BagSeriesLoaderTest, DecodesTheFullSeriesOfTwoTopicsWithExactValues)
 {

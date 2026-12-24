@@ -1128,17 +1128,6 @@ void TopicEchoPanel::draw_message_content(const std::shared_ptr<const EchoMessag
     ImGui::TextUnformatted(view_text_.c_str(), view_text_.c_str() + view_text_.size());
 }
 
-void TopicEchoPanel::sync_workspace(const std::string& topic,
-                                    const std::string& type,
-                                    bool               selection_changed)
-{
-    if (manually_pinned_ || !selection_changed || topic.empty())
-        return;
-    if (topic == topic_name_)
-        return;
-    set_topic(topic, type);
-}
-
 void TopicEchoPanel::draw_controls()
 {
     const auto& th = spectra::ui::theme();

@@ -2589,32 +2589,6 @@ bool FigureSerializer::has_figure_magic(std::string_view head)
 
 // ─── Dialog wrappers ────────────────────────────────────────────────────────
 
-bool FigureSerializer::save_with_dialog(const Figure& figure, const OverlaySnapshot* overlay)
-{
-    FileDialogRequest req;
-    req.kind         = FileDialogRequest::Kind::Save;
-    req.title        = "Save Figure";
-    req.default_name = "figure.spectra";
-    req.patterns     = {"*.spectra"};
-    req.description  = "Spectra Figure";
-    const auto path  = FileDialogService::instance().run_blocking(req);
-    if (!path)
-        return false;
-    return save(*path, figure, overlay);
-}
-
-bool FigureSerializer::load_with_dialog(Figure& figure, OverlaySnapshot* overlay)
-{
-    const auto path = ask_open_path("Open Figure", {}, {"*.spectra"}, "Spectra Figure");
-    if (!path)
-        return false;
-    const auto bytes = read_checked(*path);
-    if (!bytes)
-        return false;
-    std::istringstream in(*bytes, std::ios::binary);
-    return load(in, figure, overlay);
-}
-
 std::optional<std::string> FigureSerializer::read_checked(const std::string& path)
 {
     // Read once, so the check and the caller's load see the same bytes.

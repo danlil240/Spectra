@@ -988,11 +988,6 @@ def scale_to_wire(scale: str) -> int:
     return _SCALES[key]
 
 
-# Fill style of bar / histogram series (BarState / HistogramState fields).
-STAT_DEFAULT_FILL_ALPHA = 0.88
-STAT_DEFAULT_EDGE_WIDTH = 1.0
-
-
 def _fill_style(fill_alpha: Optional[float], edge_width: Optional[float],
                 edge_color: Optional[Sequence[float]]) -> dict:
     """Fill-style property values for the given arguments only ({} keeps the

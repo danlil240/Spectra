@@ -350,7 +350,7 @@ def generate_report(unused_files, unused_headers, unused_targets, unused_assets,
         f.write("\n")
         
         f.write("## Next Actions\n")
-        f.write("1. **Remove Animator/Timeline**: These are old animation classes superseded by `TimelineEditor`/`TransitionEngine`.\n")
+        f.write("1. **Remove Animator/Timeline**: These are old animation classes superseded by `TimelineEditor`/`AnimationController`.\n")
         f.write("2. **Remove Unused Assets**: Delete the reported unused assets (if any remain).\n")
         f.write("3. **Clean Unused Targets**: Remove unused targets from CMakeLists.txt.\n")
         f.write("4. **Review Obsolete Blocks**: Check the TODOs and deprecated warnings.\n")

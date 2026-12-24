@@ -4,7 +4,6 @@
 #include "ui/animation/animation_controller.hpp"
 #include "ui/input/gesture_recognizer.hpp"
 #include "ui/input/input.hpp"
-#include "ui/animation/transition_engine.hpp"
 
 using namespace spectra;
 
@@ -285,43 +284,13 @@ TEST_F(BoxZoomTest, AnimatedBoxZoomWithAnimController)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Animated box zoom with TransitionEngine (preferred)
+// Ctrl+drag box zoom is animated
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_F(BoxZoomTest, TransitionEnginePreferredOverAnimController)
+TEST_F(BoxZoomTest, CtrlDragBoxZoomIsAnimated)
 {
     AnimationController anim_ctrl;
-    TransitionEngine    trans_engine;
     handler_.set_animation_controller(&anim_ctrl);
-    handler_.set_transition_engine(&trans_engine);
-    handler_.set_tool_mode(ToolMode::BoxZoom);
-
-    auto&  vp = axes().viewport();
-    double x0 = vp.x + vp.w * 0.25;
-    double y0 = vp.y + vp.h * 0.25;
-    double x1 = vp.x + vp.w * 0.75;
-    double y1 = vp.y + vp.h * 0.75;
-
-    handler_.on_mouse_button(0, 1, 0, x0, y0);
-    handler_.on_mouse_move(x1, y1);
-    handler_.on_mouse_button(0, 0, 0, x1, y1);
-
-    // TransitionEngine should have the animation, not AnimationController
-    EXPECT_TRUE(trans_engine.has_active_animations());
-    EXPECT_FALSE(anim_ctrl.has_active_animations());
-
-    trans_engine.update(0.5f);
-    EXPECT_FALSE(trans_engine.has_active_animations());
-
-    auto xlim = axes().x_limits();
-    EXPECT_NEAR(xlim.min, 2.5f, 0.5f);
-    EXPECT_NEAR(xlim.max, 7.5f, 0.5f);
-}
-
-TEST_F(BoxZoomTest, TransitionEngineUsedForCtrlDragBoxZoom)
-{
-    TransitionEngine trans_engine;
-    handler_.set_transition_engine(&trans_engine);
     handler_.set_tool_mode(ToolMode::Pan);
 
     auto&  vp = axes().viewport();
@@ -334,8 +303,8 @@ TEST_F(BoxZoomTest, TransitionEngineUsedForCtrlDragBoxZoom)
     handler_.on_mouse_move(x1, y1);
     handler_.on_mouse_button(0, 0, 0, x1, y1);
 
-    EXPECT_TRUE(trans_engine.has_active_animations());
-    trans_engine.update(0.5f);
+    EXPECT_TRUE(anim_ctrl.has_active_animations());
+    anim_ctrl.update(0.5f);
 
     auto xlim = axes().x_limits();
     EXPECT_NEAR(xlim.min, 2.5f, 0.5f);
@@ -381,132 +350,56 @@ TEST_F(BoxZoomTest, DoubleClickAutoFitWithAnimController)
     EXPECT_NE(xlim.max, 7.0f);
 }
 
-TEST_F(BoxZoomTest, DoubleClickAutoFitWithTransitionEngine)
-{
-    TransitionEngine  trans_engine;
-    GestureRecognizer gesture;
-    handler_.set_transition_engine(&trans_engine);
-    handler_.set_gesture_recognizer(&gesture);
-    handler_.set_tool_mode(ToolMode::Pan);
-
-    // Zoom in first
-    axes().xlim(3.0f, 7.0f);
-    axes().ylim(3.0f, 7.0f);
-
-    auto&  vp = axes().viewport();
-    double cx = vp.x + vp.w * 0.5;
-    double cy = vp.y + vp.h * 0.5;
-
-    // First click
-    handler_.on_mouse_button(0, 1, 0, cx, cy);
-    handler_.on_mouse_button(0, 0, 0, cx, cy);
-
-    // Second click (double-click)
-    handler_.on_mouse_button(0, 1, 0, cx, cy);
-
-    // TransitionEngine should have the animation
-    EXPECT_TRUE(trans_engine.has_active_animations());
-
-    trans_engine.update(0.5f);
-
-    auto xlim = axes().x_limits();
-    EXPECT_NE(xlim.min, 3.0f);
-    EXPECT_NE(xlim.max, 7.0f);
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
-// TransitionEngine integration for scroll zoom cancel
+// Scroll zoom cancels a running animation
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_F(BoxZoomTest, ScrollCancelsTransitionEngineAnimations)
+TEST_F(BoxZoomTest, ScrollCancelsAnimations)
 {
-    TransitionEngine trans_engine;
-    handler_.set_transition_engine(&trans_engine);
+    AnimationController anim_ctrl;
+    handler_.set_animation_controller(&anim_ctrl);
 
     auto&  vp = axes().viewport();
     double cx = vp.x + vp.w * 0.5;
     double cy = vp.y + vp.h * 0.5;
 
     // Start a limit animation
-    trans_engine.animate_limits(axes(), {2, 8}, {2, 8}, 1.0f);
-    EXPECT_TRUE(trans_engine.has_active_animations());
+    anim_ctrl.animate_axis_limits(axes(), {2, 8}, {2, 8}, 1.0f, ease::linear);
+    EXPECT_TRUE(anim_ctrl.has_active_animations());
 
     // Scroll should cancel it
     handler_.on_scroll(0.0, 1.0, cx, cy);
-    trans_engine.update(0.01f);   // GC
-    EXPECT_FALSE(trans_engine.has_active_animations());
+    anim_ctrl.update(0.01f);   // GC
+    EXPECT_FALSE(anim_ctrl.has_active_animations());
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// has_active_animations with TransitionEngine
+// has_active_animations
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_F(BoxZoomTest, HasActiveAnimationsChecksTransitionEngine)
-{
-    TransitionEngine trans_engine;
-    handler_.set_transition_engine(&trans_engine);
-
-    EXPECT_FALSE(handler_.has_active_animations());
-
-    trans_engine.animate_limits(axes(), {2, 8}, {2, 8}, 1.0f);
-    EXPECT_TRUE(handler_.has_active_animations());
-
-    trans_engine.cancel_all();
-    trans_engine.update(0.01f);
-    EXPECT_FALSE(handler_.has_active_animations());
-}
-
-TEST_F(BoxZoomTest, HasActiveAnimationsChecksBothEngines)
+TEST_F(BoxZoomTest, HasActiveAnimationsAsksTheController)
 {
     AnimationController anim_ctrl;
-    TransitionEngine    trans_engine;
     handler_.set_animation_controller(&anim_ctrl);
-    handler_.set_transition_engine(&trans_engine);
 
     EXPECT_FALSE(handler_.has_active_animations());
 
     anim_ctrl.animate_axis_limits(axes(), {2, 8}, {2, 8}, 1.0f, ease::linear);
     EXPECT_TRUE(handler_.has_active_animations());
+
+    anim_ctrl.cancel_all();
+    anim_ctrl.update(0.01f);
+    EXPECT_FALSE(handler_.has_active_animations());
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// update() drives both engines
+// Keyboard shortcut R (reset view)
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_F(BoxZoomTest, UpdateDrivesBothEngines)
+TEST_F(BoxZoomTest, ResetViewIsAnimated)
 {
     AnimationController anim_ctrl;
-    TransitionEngine    trans_engine;
     handler_.set_animation_controller(&anim_ctrl);
-    handler_.set_transition_engine(&trans_engine);
-
-    Axes ax2;
-    ax2.xlim(0, 10);
-    ax2.ylim(0, 10);
-
-    anim_ctrl.animate_axis_limits(ax2, {5, 5}, {5, 5}, 0.1f, ease::linear);
-    trans_engine.animate_limits(axes(), {5, 5}, {5, 5}, 0.1f);
-
-    EXPECT_TRUE(anim_ctrl.has_active_animations());
-    EXPECT_TRUE(trans_engine.has_active_animations());
-
-    handler_.update(0.5f);   // the first frame draws the start
-    EXPECT_TRUE(anim_ctrl.has_active_animations());
-    EXPECT_TRUE(trans_engine.has_active_animations());
-    handler_.update(0.5f);
-
-    EXPECT_FALSE(anim_ctrl.has_active_animations());
-    EXPECT_FALSE(trans_engine.has_active_animations());
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Keyboard shortcut R (reset view) with TransitionEngine
-// ═══════════════════════════════════════════════════════════════════════════
-
-TEST_F(BoxZoomTest, ResetViewUsesTransitionEngine)
-{
-    TransitionEngine trans_engine;
-    handler_.set_transition_engine(&trans_engine);
 
     axes().xlim(3.0f, 7.0f);
     axes().ylim(3.0f, 7.0f);
@@ -514,9 +407,9 @@ TEST_F(BoxZoomTest, ResetViewUsesTransitionEngine)
     // Press R
     handler_.on_key(82, 1, 0);
 
-    EXPECT_TRUE(trans_engine.has_active_animations());
+    EXPECT_TRUE(anim_ctrl.has_active_animations());
 
-    trans_engine.update(0.5f);
+    anim_ctrl.update(0.5f);
 
     auto xlim = axes().x_limits();
     EXPECT_NE(xlim.min, 3.0f);
@@ -524,13 +417,13 @@ TEST_F(BoxZoomTest, ResetViewUsesTransitionEngine)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Keyboard shortcut A (auto-fit) with TransitionEngine
+// Keyboard shortcut A (auto-fit)
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_F(BoxZoomTest, AutoFitKeyUsesTransitionEngine)
+TEST_F(BoxZoomTest, AutoFitKeyIsAnimated)
 {
-    TransitionEngine trans_engine;
-    handler_.set_transition_engine(&trans_engine);
+    AnimationController anim_ctrl;
+    handler_.set_animation_controller(&anim_ctrl);
 
     axes().xlim(3.0f, 7.0f);
     axes().ylim(3.0f, 7.0f);
@@ -538,9 +431,9 @@ TEST_F(BoxZoomTest, AutoFitKeyUsesTransitionEngine)
     // Press A
     handler_.on_key(65, 1, 0);
 
-    EXPECT_TRUE(trans_engine.has_active_animations());
+    EXPECT_TRUE(anim_ctrl.has_active_animations());
 
-    trans_engine.update(0.5f);
+    anim_ctrl.update(0.5f);
 
     auto xlim = axes().x_limits();
     EXPECT_NE(xlim.min, 3.0f);
@@ -609,30 +502,4 @@ TEST_F(BoxZoomTest, CtrlDragBoxZoomDoesNotPan)
     // After release, limits should have changed (box zoom applied)
     auto xlim_after = axes().x_limits();
     EXPECT_NE(xlim_after.min, xlim_before.min);
-}
-
-TEST_F(BoxZoomTest, TransitionEngineFallbackToAnimController)
-{
-    // When only AnimationController is set (no TransitionEngine),
-    // it should still work
-    AnimationController anim_ctrl;
-    handler_.set_animation_controller(&anim_ctrl);
-    handler_.set_tool_mode(ToolMode::BoxZoom);
-
-    auto&  vp = axes().viewport();
-    double x0 = vp.x + vp.w * 0.25;
-    double y0 = vp.y + vp.h * 0.25;
-    double x1 = vp.x + vp.w * 0.75;
-    double y1 = vp.y + vp.h * 0.75;
-
-    handler_.on_mouse_button(0, 1, 0, x0, y0);
-    handler_.on_mouse_move(x1, y1);
-    handler_.on_mouse_button(0, 0, 0, x1, y1);
-
-    EXPECT_TRUE(anim_ctrl.has_active_animations());
-    anim_ctrl.update(0.5f);
-
-    auto xlim = axes().x_limits();
-    EXPECT_NEAR(xlim.min, 2.5f, 0.5f);
-    EXPECT_NEAR(xlim.max, 7.5f, 0.5f);
 }

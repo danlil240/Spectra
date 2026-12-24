@@ -38,13 +38,6 @@ enum class SubplotKind
     Spectrogram
 };
 
-// True for the kinds whose X axis is the log time: they follow the time origin, the linked X
-// range and "centre on time".
-inline constexpr bool has_time_axis(SubplotKind kind)
-{
-    return kind == SubplotKind::Time || kind == SubplotKind::Spectrogram;
-}
-
 // Key stored in sessions and presets: "time", "spectrum", "trajectory", "spectrogram".
 inline const char* subplot_kind_name(SubplotKind kind)
 {

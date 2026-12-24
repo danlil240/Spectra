@@ -129,27 +129,6 @@ void add_help_items(Menu& help, RegistrySource registry, const HelpMenuOptions& 
                                static_cast<uint16_t>(Icon::Info)));
 }
 
-NavItem settings_rail_item(std::function<spectra::ImGuiIntegration*()> imgui)
-{
-    NavItem item;
-    item.icon      = Icon::Settings;
-    item.label     = "Settings";
-    item.id        = "core.settings";
-    item.tooltip   = "Settings";
-    item.is_active = [imgui]()
-    {
-        spectra::ImGuiIntegration* ui = imgui ? imgui() : nullptr;
-        return ui && ui->settings_panel() && ui->settings_panel()->is_visible();
-    };
-    item.on_click = [imgui]()
-    {
-        spectra::ImGuiIntegration* ui = imgui ? imgui() : nullptr;
-        if (ui && ui->settings_panel())
-            ui->settings_panel()->set_visible(!ui->settings_panel()->is_visible());
-    };
-    return item;
-}
-
 NavItem help_rail_item(RegistrySource registry)
 {
     NavItem item;

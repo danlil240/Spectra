@@ -47,7 +47,6 @@
     #include "ui/overlay/overlay_registry.hpp"
     #include "math/data_transform.hpp"
     #include "ui/animation/mode_transition.hpp"
-    #include "ui/figures/tab_bar.hpp"
     #include "ui/figures/tab_drag_controller.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/animation/timeline_editor.hpp"

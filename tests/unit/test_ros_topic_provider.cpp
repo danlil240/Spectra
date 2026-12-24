@@ -798,7 +798,7 @@ TEST_F(RosTopicProviderTest, RecordingBecomesABagOnePerProcess)
     EXPECT_EQ(recording.path(), d.string());
     EXPECT_EQ(recording.take_error(), "");
 
-    BagPlayer player(*core_->introspector());
+    BagPlayer player;
     ASSERT_TRUE(player.open(d.string())) << player.last_error();
     ASSERT_EQ(player.metadata().topics.size(), 1u);
     EXPECT_EQ(player.metadata().topics[0].name, "/tp/rec");
@@ -827,7 +827,7 @@ TEST_F(RosTopicProviderTest, BagKeysPlayAndStep)
                                              1'000'000'000'000,
                                              1'000'000'000);
     ASSERT_FALSE(bag.storage.empty());
-    BagPlayer player(*core_->introspector());
+    BagPlayer player;
     ASSERT_TRUE(player.open(bag.storage)) << player.last_error();
     ASSERT_NEAR(player.duration_sec(), 10.0, 1e-6);
 

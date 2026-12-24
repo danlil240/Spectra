@@ -1,6 +1,6 @@
 // window_sdl3_events.cpp — SDL3 event pump for WindowManager.
 // Parallel to window_glfw_callbacks.cpp; defines process_sdl3_events()
-// and find_by_sdl3_window() as WindowManager member functions.
+// as a WindowManager member function.
 
 #ifdef SPECTRA_USE_SDL3
 
@@ -27,17 +27,6 @@
 
 namespace spectra
 {
-
-WindowContext* WindowManager::find_by_sdl3_window(SDL_Window* win) const
-{
-    void* vp = static_cast<void*>(win);
-    for (auto* wctx : active_ptrs_)
-    {
-        if (wctx && wctx->glfw_window == vp)
-            return wctx;
-    }
-    return nullptr;
-}
 
 void WindowManager::process_sdl3_events()
 {

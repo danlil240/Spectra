@@ -46,13 +46,6 @@ size_t FigureManager::id_to_pos(FigureId id) const
     return SIZE_MAX;
 }
 
-FigureId FigureManager::pos_to_id(size_t pos) const
-{
-    if (pos < ordered_ids_.size())
-        return ordered_ids_[pos];
-    return INVALID_FIGURE_ID;
-}
-
 void FigureManager::set_tab_bar(TabBar* tab_bar)
 {
     tab_bar_ = tab_bar;

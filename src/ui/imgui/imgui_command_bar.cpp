@@ -646,9 +646,6 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
                         ImVec2(rmax.x + ui::tokens::SPACE_2, rmin.y - ui::tokens::SPACE_2));
                     if (ImGui::BeginPopup(sub_id))
                     {
-                        const ImVec2 wp    = ImGui::GetWindowPos();
-                        const ImVec2 ws    = ImGui::GetWindowSize();
-                        open_submenu_rect_ = Rect{wp.x, wp.y, ws.x, ws.y};
                         if (draw_menu_rows(item.children, depth + 1))
                         {
                             ImGui::CloseCurrentPopup();
@@ -684,55 +681,9 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
         ImGui::CloseCurrentPopup();
         open_menu_label_.clear();
         open_submenu_label_.clear();
-        open_submenu_rect_ = Rect{};
     }
 
     return close_menu;
-}
-
-// Helper for drawing toolbar buttons with modern hover styling and themed tooltips
-void ImGuiIntegration::draw_toolbar_button(const char*                  icon,
-                                           const std::function<void()>& callback,
-                                           const char*                  tooltip,
-                                           bool                         is_active,
-                                           float                        icon_scale)
-{
-    const auto& colors = theme_colors();
-    // Use per-instance font_icon_ (not the IconFont singleton) so that
-    // secondary windows use their own atlas font, avoiding TexID mismatch.
-    ImGui::PushFont(font_icon_);
-
-    ui::Color bg  = ui::control_surface_color(colors, is_active, false);
-    ui::Color txt = ui::control_text_color(colors, is_active, false);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(bg.r, bg.g, bg.b, is_active ? 0.90f : 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(txt.r, txt.g, txt.b, ui::shell_text_alpha(txt.a)));
-    ImGui::PushStyleColor(
-        ImGuiCol_ButtonHovered,
-        ImVec4(colors.bg_tertiary.r, colors.bg_tertiary.g, colors.bg_tertiary.b, 0.72f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive,
-                          ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.28f));
-    const float pad       = ui::tokens::SPACE_2 * icon_scale;
-    const float roundness = ui::tokens::RADIUS_MD * icon_scale;
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(pad + 2.0f, pad));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, roundness);
-
-    ImGui::SetWindowFontScale(icon_scale);
-    if (ImGui::Button(icon))
-    {
-        if (callback)
-            callback();
-    }
-    ImGui::SetWindowFontScale(1.0f);
-
-    // Store tooltip for deferred rendering at the end of build_ui
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort) && tooltip)
-    {
-        deferred_tooltip_ = tooltip;
-    }
-
-    ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor(4);
-    ImGui::PopFont();
 }
 
 // ─── Layout-Based Drawing Methods ─────────────────────────────────────────────
@@ -1803,9 +1754,6 @@ void ImGuiIntegration::draw_chrome_backdrops()
             }
         }
     }
-
-    if (layout_manager_->is_tab_bar_visible())
-        draw_zone(layout_manager_->tab_bar_rect(), ui::GlassSurface::Toolbar, 0.0f);
 
     if (layout_manager_->left_panel_rect().w >= 1.0f)
         draw_zone(layout_manager_->left_panel_rect(), ui::GlassSurface::Panel, 0.0f);

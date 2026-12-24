@@ -596,13 +596,6 @@ const uint8_t* FontFallbackChain::font_data(int index) const
     return entries_[index]->file.data();
 }
 
-int FontFallbackChain::font_offset(int index) const
-{
-    if (!font_data(index))
-        return 0;
-    return entries_[index]->offset;
-}
-
 const void* FontFallbackChain::font_info(int index) const
 {
     if (!font_data(index))

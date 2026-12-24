@@ -465,22 +465,6 @@ void LegendInteraction::update(float dt, Figure& figure)
 
 // ─── Queries ────────────────────────────────────────────────────────────────
 
-float LegendInteraction::series_opacity(const Series* series) const
-{
-    auto it = series ? series_states_.find(series->instance_id()) : series_states_.end();
-    if (it != series_states_.end())
-        return it->second.opacity;
-    return series ? (series->visible() ? 1.0f : 0.0f) : 1.0f;
-}
-
-bool LegendInteraction::is_series_visible(const Series* series) const
-{
-    auto it = series ? series_states_.find(series->instance_id()) : series_states_.end();
-    if (it != series_states_.end())
-        return it->second.user_visible;
-    return series ? series->visible() : true;
-}
-
 // ─── Drawing ────────────────────────────────────────────────────────────────
 
 bool LegendInteraction::draw(AxesBase&           axes,

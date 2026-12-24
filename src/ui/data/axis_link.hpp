@@ -229,9 +229,6 @@ class AxisLinkManager
    private:
     void notify();
 
-    // Get peers for a given axes in a specific group (excluding the axes itself).
-    std::vector<Axes*> peers_in_group_unlocked(const LinkGroup& group, const Axes* ax) const;
-
     mutable std::mutex                           mutex_;
     std::unordered_map<LinkGroupId, LinkGroup>   groups_;
     std::unordered_map<LinkGroupId, Link3DGroup> groups_3d_;

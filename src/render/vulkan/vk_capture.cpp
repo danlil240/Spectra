@@ -415,11 +415,6 @@ bool VulkanBackend::finish_capture_commands(VkCommandBuffer cmd)
     return r == VK_SUCCESS;
 }
 
-void VulkanBackend::request_framebuffer_capture(uint8_t* out_rgba, uint32_t width, uint32_t height)
-{
-    request_framebuffer_capture(out_rgba, width, height, nullptr);
-}
-
 void VulkanBackend::request_framebuffer_capture(uint8_t*       out_rgba,
                                                 uint32_t       width,
                                                 uint32_t       height,

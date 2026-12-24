@@ -4,9 +4,19 @@
 
 using namespace spectra;
 
+// A grid of equal cells, each with the margins @p m around its plot area.
+static std::vector<Rect> cells(float w, float h, int rows, int cols, const Margins& m = {})
+{
+    GridSpacing sp;
+    sp.outer = m;
+    sp.col_gaps.assign(static_cast<size_t>(cols - 1), m.left + m.right);
+    sp.row_gaps.assign(static_cast<size_t>(rows - 1), m.top + m.bottom);
+    return compute_grid_layout(w, h, rows, cols, sp);
+}
+
 TEST(SubplotLayout, SingleCell)
 {
-    auto rects = compute_subplot_layout(1280.0f, 720.0f, 1, 1);
+    auto rects = cells(1280.0f, 720.0f, 1, 1);
     ASSERT_EQ(rects.size(), 1u);
 
     // Default margins: left=60, right=40, top=40, bottom=50
@@ -19,7 +29,7 @@ TEST(SubplotLayout, SingleCell)
 
 TEST(SubplotLayout, TwoByOneGrid)
 {
-    auto rects = compute_subplot_layout(1920.0f, 1080.0f, 2, 1);
+    auto rects = cells(1920.0f, 1080.0f, 2, 1);
     ASSERT_EQ(rects.size(), 2u);
 
     float cell_h = 1080.0f / 2.0f;   // 540
@@ -39,7 +49,7 @@ TEST(SubplotLayout, TwoByOneGrid)
 
 TEST(SubplotLayout, OneByTwoGrid)
 {
-    auto rects = compute_subplot_layout(1000.0f, 500.0f, 1, 2);
+    auto rects = cells(1000.0f, 500.0f, 1, 2);
     ASSERT_EQ(rects.size(), 2u);
 
     float cell_w = 1000.0f / 2.0f;   // 500
@@ -59,7 +69,7 @@ TEST(SubplotLayout, OneByTwoGrid)
 
 TEST(SubplotLayout, TwoByTwoGrid)
 {
-    auto rects = compute_subplot_layout(800.0f, 600.0f, 2, 2);
+    auto rects = cells(800.0f, 600.0f, 2, 2);
     ASSERT_EQ(rects.size(), 4u);
 
     float cell_w = 400.0f;
@@ -93,7 +103,7 @@ TEST(SubplotLayout, TwoByTwoGrid)
 TEST(SubplotLayout, CustomMargins)
 {
     Margins m{10.0f, 10.0f, 10.0f, 10.0f};
-    auto    rects = compute_subplot_layout(100.0f, 100.0f, 1, 1, m);
+    auto    rects = cells(100.0f, 100.0f, 1, 1, m);
     ASSERT_EQ(rects.size(), 1u);
     EXPECT_FLOAT_EQ(rects[0].x, 10.0f);
     EXPECT_FLOAT_EQ(rects[0].y, 10.0f);
@@ -104,7 +114,7 @@ TEST(SubplotLayout, CustomMargins)
 TEST(SubplotLayout, TinyFigureClampsToZero)
 {
     // Margins larger than cell — should clamp to 0 width/height
-    auto rects = compute_subplot_layout(50.0f, 50.0f, 1, 1);
+    auto rects = cells(50.0f, 50.0f, 1, 1);
     ASSERT_EQ(rects.size(), 1u);
     EXPECT_GE(rects[0].w, 0.0f);
     EXPECT_GE(rects[0].h, 0.0f);

@@ -236,7 +236,6 @@ class App
 
     void run_inproc();
     void run_multiproc();
-    void render_secondary_window(struct WindowContext* wctx);
     /// One pass of the frame loop.  @p idle_wait_s: the longest it waits for an
     /// event when nothing has to be drawn.
     StepResult run_frame(double idle_wait_s);

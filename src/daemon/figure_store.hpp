@@ -219,7 +219,6 @@ class FigureStore
 
     // Interactive parameter knobs (shown in the PARAMETERS panel).
     bool add_knob(const ipc::SnapshotKnobState& knob);
-    bool set_knob_value(const std::string& name, float value);
 
     // REQ_SET_PROPERTIES: sets the properties @p props (property IDs of the
     // node's doc state table) of one node of a figure this store draws to

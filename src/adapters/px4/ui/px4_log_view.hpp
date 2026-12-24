@@ -140,9 +140,8 @@ class Px4LogView
     // the X label that says so.  Applied to each figure by update(), which
     // keeps the part of the flight in view.
     // `time_of_day`: X is then seconds of the day, shown as hours, minutes and seconds.
-    void               set_time_offset(double offset, std::string label, bool time_of_day = false);
-    double             time_offset() const { return offset_; }
-    const std::string& time_label() const { return time_label_; }
+    void   set_time_offset(double offset, std::string label, bool time_of_day = false);
+    double time_offset() const { return offset_; }
 
     // ─── Flight modes and events ─────────────────────────────────────────
 

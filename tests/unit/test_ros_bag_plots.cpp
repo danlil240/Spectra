@@ -261,6 +261,7 @@ TEST_F(RosBagPlotsTest, WithoutABagTheTopicPlotsLive)
 
     open_bag(bag);
     bag_->close();
+    target.axes = &fig.subplot(2, 1, 2);
     ASSERT_TRUE(provider_->plot_topic("/bag_plots/c", "", "", target).ok);
     EXPECT_EQ(plots_->feed_count(), 2u);
     EXPECT_EQ(bag_plots_->pending_count(), 0u);
@@ -367,16 +368,20 @@ TEST_F(RosBagPlotsTest, TwoPlotsOfOneFieldBothFill)
     open_bag(bag);
 
     Figure     fig;
-    Axes&      ax = fig.subplot(1, 1, 1);
+    Axes*      cells[] = {&fig.subplot(2, 1, 1), &fig.subplot(2, 1, 2)};
     PlotTarget target;
-    target.axes = &ax;
-    ASSERT_TRUE(provider_->plot_topic("/bag_plots/f", "data", "", target).ok);
-    ASSERT_TRUE(provider_->plot_topic("/bag_plots/f", "data", "", target).ok);
-    ASSERT_EQ(ax.series().size(), 2u);
-    ASSERT_TRUE(load({&fig}));
-    for (const auto& s : ax.series())
+    for (Axes* ax : cells)
     {
-        const auto* line = dynamic_cast<const LineSeries*>(s.get());
+        target.axes = ax;
+        ASSERT_TRUE(provider_->plot_topic("/bag_plots/f", "data", "", target).ok);
+        // Again in the same plot: it is there already.
+        ASSERT_TRUE(provider_->plot_topic("/bag_plots/f", "data", "", target).ok);
+        ASSERT_EQ(ax->series().size(), 1u);
+    }
+    ASSERT_TRUE(load({&fig}));
+    for (Axes* ax : cells)
+    {
+        const auto* line = dynamic_cast<const LineSeries*>(ax->series()[0].get());
         ASSERT_NE(line, nullptr);
         EXPECT_EQ(ys(*line), (std::vector<double>{3, 4}));
     }

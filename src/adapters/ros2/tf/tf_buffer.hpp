@@ -128,7 +128,12 @@ class TfBuffer
     // Stored receive timestamps for one frame (bounded by the Hz window).
     size_t   recv_timestamp_count(const std::string& frame_id) const;
     uint64_t tree_rebuild_count() const;
-    bool     has_frame(const std::string& frame_id) const;
+    // Grows with every transform received.
+    uint64_t update_count() const;
+    // The root with the most frames below it, the first by name of several; empty
+    // without frames.
+    std::string main_root() const;
+    bool        has_frame(const std::string& frame_id) const;
 
     TfTreeSnapshot  snapshot() const;
     TransformResult lookup_transform(const std::string& source_frame,
@@ -191,6 +196,7 @@ class TfBuffer
     uint64_t                                                    playback_ns_{0};
     uint64_t cache_duration_ns_{10'000'000'000ULL};
     uint64_t tree_rebuild_count_{0};
+    uint64_t update_count_{0};
 };
 
 }   // namespace spectra::adapters::ros2

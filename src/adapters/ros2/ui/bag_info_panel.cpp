@@ -7,6 +7,7 @@
 #include <format>
 
 #include "bag_disk_size.hpp"
+#include "local_time.hpp"
 #include "plugin/ros_start_config.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -57,14 +58,7 @@ std::string BagSummary::format_time(double seconds_epoch)
     if (seconds_epoch <= 0.0)
         return "—";
 
-    const auto total_s = static_cast<int64_t>(seconds_epoch);
-    const int  ms      = static_cast<int>((seconds_epoch - static_cast<double>(total_s)) * 1000.0);
-
-    const int64_t h = total_s / 3600;
-    const int64_t m = (total_s % 3600) / 60;
-    const int64_t s = total_s % 60;
-
-    return std::format("{:02}:{:02}:{:02}.{:03}", h % 24, m, s, ms);
+    return local_date_time_text(std::llround(seconds_epoch * 1e6) * 1000);
 }
 
 // ---------------------------------------------------------------------------

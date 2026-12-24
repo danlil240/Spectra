@@ -65,7 +65,10 @@ class FigureManager
     // first, at most MAX_REOPENABLE; empty figures are not kept) come back
     // one at a time as new tabs.  Returns the reopened figure, or
     // INVALID_FIGURE_ID when there is none.
+    // The samples of the older ones count too: they go when all of them together need more
+    // than the memory limit.  The figure closed last is always kept.
     static constexpr size_t MAX_REOPENABLE = 10;
+    void                    set_reopen_memory_limit(size_t bytes) { reopen_memory_limit_ = bytes; }
     FigureId                reopen_closed();
     size_t                  reopenable_count() const { return closed_.size(); }
     // Whether figure @p id shows any series (closing it keeps it for reopening).
@@ -171,8 +174,10 @@ class FigureManager
     {
         std::unique_ptr<Figure> figure;
         std::string             title;
+        size_t                  bytes = 0;   // of its series
     };
     std::vector<ClosedFigure> closed_;
+    size_t                    reopen_memory_limit_ = size_t{256} << 20;
     // Removes @p id from the registry: kept for reopen_closed() when it has
     // data, destroyed otherwise.
     void discard_figure(FigureId id);

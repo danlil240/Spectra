@@ -106,8 +106,9 @@ class DisplaySubscription
         void take(const std::function<void()>& show);
 
         const std::string  topic;
-        mutable std::mutex mutex;   // guards the two below
+        mutable std::mutex mutex;   // guards the three below
         MessageAge         age;
+        uint64_t           messages{0};
         std::string        failure;   // of the last message
         RosErrorSink       errors;
         CallbackThread     thread;   // last: it stops first

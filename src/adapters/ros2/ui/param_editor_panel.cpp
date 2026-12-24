@@ -2,6 +2,7 @@
 
 #include "ui/param_editor_panel.hpp"
 #include "ui/floating_window_placement.hpp"
+#include "ui/toolbar_wrap.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -181,6 +182,20 @@ rcl_interfaces::msg::ParameterValue ParamValue::to_msg() const
     return msg;
 }
 
+namespace
+{
+
+// A whole number keeps its point, so that it reads as a double.
+std::string double_text(double v, int digits)
+{
+    std::string s = std::format("{:.{}g}", v, digits);
+    if (s.find_first_not_of("+-0123456789") == std::string::npos)
+        s += ".0";
+    return s;
+}
+
+}   // namespace
+
 std::string ParamValue::to_display_string(size_t max_len) const
 {
     std::string s;
@@ -196,7 +211,7 @@ std::string ParamValue::to_display_string(size_t max_len) const
             s = std::to_string(int_val);
             break;
         case ParamType::Double:
-            s = std::format("{:.8g}", double_val);
+            s = double_text(double_val, 8);
             break;
         case ParamType::String:
             s = "\"" + string_val + "\"";
@@ -250,7 +265,7 @@ std::string ParamValue::to_display_string(size_t max_len) const
             {
                 if (i > 0)
                     s += ",";
-                s += std::format("{:.4g}", double_array[i]);
+                s += double_text(double_array[i], 4);
             }
             if (s.size() >= max_len)
                 s += "...";
@@ -361,7 +376,6 @@ double drag_speed_for(const ParamDescriptor& desc, double value)
 
 ParamEditorPanel::ParamEditorPanel(rclcpp::Node::SharedPtr node) : node_(std::move(node))
 {
-    std::memset(node_input_buf_, 0, sizeof(node_input_buf_));
     std::memset(search_buf_, 0, sizeof(search_buf_));
     std::memset(preset_name_buf_, 0, sizeof(preset_name_buf_));
     std::memset(preset_path_buf_, 0, sizeof(preset_path_buf_));
@@ -412,11 +426,6 @@ void ParamEditorPanel::set_target_node(const std::string& node_name)
     target_generation_.fetch_add(1, std::memory_order_acq_rel);
     refresh_requested_ = false;
     refreshing_.store(false);
-    if (!node_name.empty())
-    {
-        node_name.copy(node_input_buf_, sizeof(node_input_buf_) - 1);
-        node_input_buf_[std::min(node_name.size(), sizeof(node_input_buf_) - 1)] = '\0';
-    }
 }
 
 std::string ParamEditorPanel::target_node() const
@@ -1335,6 +1344,44 @@ std::string without_comment(const std::string& line)
 
 }   // namespace
 
+std::string ParamEditorPanel::array_text(const ParamValue& value)
+{
+    std::string out  = "[";
+    const auto  list = [&out](const auto& values, const auto& text)
+    {
+        for (size_t i = 0; i < values.size(); ++i)
+            out += (i ? ", " : "") + text(values[i]);
+    };
+    switch (value.type)
+    {
+        case ParamType::BoolArray:
+            list(value.bool_array, [](bool b) { return std::string(b ? "true" : "false"); });
+            break;
+        case ParamType::IntegerArray:
+            list(value.int_array, [](int64_t i) { return std::to_string(i); });
+            break;
+        case ParamType::DoubleArray:
+            list(value.double_array, yaml_double);
+            break;
+        case ParamType::StringArray:
+            list(value.string_array, yaml_string);
+            break;
+        default:
+            break;
+    }
+    return out + "]";
+}
+
+bool ParamEditorPanel::parse_array(const std::string& text, ParamType type, ParamValue& out)
+{
+    size_t pos = 0;
+    skip_spaces(text, pos);
+    std::string list = text.substr(pos);
+    if (!list.starts_with('['))   // the brackets may be left out
+        list = "[" + list + "]";
+    return type != ParamType::ByteArray && read_value(list, 0, out) && convert_value(out, type);
+}
+
 std::string ParamEditorPanel::serialize_yaml(
     const std::string&                                 node_name,
     const std::unordered_map<std::string, ParamValue>& params)
@@ -1778,43 +1825,29 @@ void ParamEditorPanel::draw(bool* p_open)
 
 void ParamEditorPanel::draw_toolbar()
 {
-    // Node-name input
-    ImGui::SetNextItemWidth(260.0f);
-    if (ImGui::InputText("##node",
-                         node_input_buf_,
-                         sizeof(node_input_buf_),
-                         ImGuiInputTextFlags_EnterReturnsTrue))
-    {
-        set_target_node(std::string(node_input_buf_));
-        refresh();
-    }
-    ImGui::SameLine();
+    draw_node_choice();
+    same_line_if_fits(button_width("Refresh"));
 
     // Auto-refresh: only attempt once when the node name changes.
     // Do NOT auto-fire every frame — that spams detached threads with
     // DDS graph queries that deadlock with rmw_fastrtps discovery.
+    bool has_target   = false;
     bool auto_refresh = false;
-    if (!is_loaded() && !is_refreshing() && node_input_buf_[0] != '\0')
     {
-        // Only auto-refresh if the target hasn't been attempted yet.
         std::lock_guard<std::mutex> lk(mutex_);
-        if (last_error_.empty() && !target_node_.empty())
-            auto_refresh = true;
+        has_target   = !target_node_.empty();
+        auto_refresh = has_target && last_error_.empty() && !is_loaded() && !is_refreshing();
     }
-
+    ImGui::BeginDisabled(!has_target || is_refreshing());
     if (ImGui::Button("Refresh") || auto_refresh)
-    {
-        set_target_node(std::string(node_input_buf_));
         refresh();
-    }
-    if (is_refreshing())
-    {
-        ImGui::SameLine();
-        ImGui::TextDisabled("(refreshing…)");
-    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(is_refreshing() ? "Reading the parameters…"
+                                          : "Read the parameters again");
 
     // Live-edit toggle
-    ImGui::SameLine();
+    same_line_if_fits(checkbox_width("Live-edit"));
     bool live = false;
     {
         std::lock_guard<std::mutex> lk(mutex_);
@@ -1829,18 +1862,23 @@ void ParamEditorPanel::draw_toolbar()
     // Apply / Discard (apply mode only)
     if (!live)
     {
-        ImGui::SameLine();
         size_t            dirty     = staged_count();
-        const std::string apply_lbl = std::format("Apply ({})##apply", dirty);
+        const std::string apply_lbl = std::format("Apply ({})", dirty);
+        same_line_if_fits(button_width(apply_lbl.c_str()));
+        ImGui::PushID("apply");
         if (ImGui::Button(apply_lbl.c_str()))
             apply_staged();
-        ImGui::SameLine();
+        ImGui::PopID();
+        same_line_if_fits(button_width("Discard"));
         if (ImGui::Button("Discard"))
+        {
             discard_staged();
+            array_name_.clear();
+        }
     }
 
     // Undo
-    ImGui::SameLine();
+    same_line_if_fits(button_width("Undo"));
     bool can = can_undo();
     if (!can)
         ImGui::BeginDisabled();
@@ -1850,23 +1888,68 @@ void ParamEditorPanel::draw_toolbar()
         ImGui::EndDisabled();
 
     // Presets
-    ImGui::SameLine();
+    same_line_if_fits(button_width("Presets…"));
     if (ImGui::Button("Presets…"))
         show_preset_popup_ = true;
 
     // Search / filter
     ImGui::SetNextItemWidth(200.0f);
     ImGui::InputTextWithHint("##search", "Filter params…", search_buf_, sizeof(search_buf_));
-    ImGui::SameLine();
-    if (ImGui::Checkbox("Show read-only", &show_read_only_))
-    {
-    }
+    same_line_if_fits(checkbox_width("Show read-only"));
+    ImGui::Checkbox("Show read-only", &show_read_only_);
 
     // Sort mode
-    ImGui::SameLine();
+    same_line_if_fits(100.0f + ImGui::CalcTextSize("Sort").x
+                      + ImGui::GetStyle().ItemInnerSpacing.x);
     ImGui::SetNextItemWidth(100.0f);
     const char* sort_items[] = {"Name", "Type"};
     ImGui::Combo("Sort", &sort_mode_, sort_items, 2);
+}
+
+void ParamEditorPanel::draw_node_choice()
+{
+    const std::string target = target_node();
+    ImGui::SetNextItemWidth(std::min(260.0f, ImGui::GetContentRegionAvail().x));
+    if (!ImGui::BeginCombo("##node",
+                           target.empty() ? "Choose a node…" : target.c_str(),
+                           ImGuiComboFlags_HeightLarge))
+        return;
+    if (ImGui::IsWindowAppearing())
+    {
+        node_names_ = node_list_ ? node_list_() : std::vector<std::string>{};
+        std::sort(node_names_.begin(), node_names_.end());
+        node_filter_buf_[0] = '\0';
+        ImGui::SetKeyboardFocusHere();
+    }
+    const auto choose = [this](const std::string& name)
+    {
+        set_target_node(name);
+        refresh();
+        ImGui::CloseCurrentPopup();
+    };
+    ImGui::SetNextItemWidth(-1);
+    const bool enter = ImGui::InputTextWithHint("##filter",
+                                                "Filter, or type a name…",
+                                                node_filter_buf_,
+                                                sizeof(node_filter_buf_),
+                                                ImGuiInputTextFlags_EnterReturnsTrue);
+
+    const std::string  typed = node_filter_buf_;
+    const std::string* first = nullptr;
+    for (const std::string& name : node_names_)
+    {
+        if (name.find(typed) == std::string::npos)
+            continue;
+        if (!first)
+            first = &name;
+        if (ImGui::Selectable(name.c_str(), name == target))
+            choose(name);
+    }
+    if (!first)
+        ImGui::TextDisabled("%s", typed.empty() ? "No nodes found" : "Enter opens this name");
+    if (enter && !typed.empty())
+        choose(first ? *first : typed);
+    ImGui::EndCombo();
 }
 
 void ParamEditorPanel::draw_error_banner()
@@ -1890,7 +1973,7 @@ void ParamEditorPanel::draw_param_table()
 {
     if (!is_loaded() && !is_refreshing())
     {
-        ImGui::TextDisabled("Enter a node name and click Refresh.");
+        ImGui::TextDisabled("Choose a node to see its parameters.");
         return;
     }
     if (is_refreshing() && !is_loaded())
@@ -2038,7 +2121,7 @@ void ParamEditorPanel::draw_param_row(ParamEntry& entry)
                 edit = draw_string_widget(entry);
                 break;
             default:
-                draw_array_widget(entry);
+                edit = draw_array_widget(entry);
                 break;
         }
         if (edit != Edit::None)
@@ -2099,6 +2182,8 @@ ParamEditorPanel::Edit ParamEditorPanel::draw_double_widget(ParamEntry& entry)
     const double hi        = entry.descriptor.float_range_max;
     const double speed     = drag_speed_for(entry.descriptor, v);
     ImGui::SetNextItemWidth(-1);
+    // A whole number shows its point, so that it reads as a double.
+    const bool whole = std::abs(v) < 1e9 && v == std::floor(v);
     // NoRoundToFormat: the display format must not round the stored value.
     const bool changed = ImGui::DragScalar("##v",
                                            ImGuiDataType_Double,
@@ -2106,7 +2191,7 @@ ParamEditorPanel::Edit ParamEditorPanel::draw_double_widget(ParamEntry& entry)
                                            static_cast<float>(speed),
                                            has_range ? &lo : nullptr,
                                            has_range ? &hi : nullptr,
-                                           "%.9g",
+                                           whole ? "%.1f" : "%.9g",
                                            ImGuiSliderFlags_NoRoundToFormat);
     if (ImGui::IsItemDeactivatedAfterEdit())
         return Edit::Finished;
@@ -2127,24 +2212,75 @@ ParamEditorPanel::Edit ParamEditorPanel::draw_string_widget(ParamEntry& entry)
     }
     std::string text = entry.staged.string_val;
     ImGui::SetNextItemWidth(-1);
-    if (!ImGui::InputText("##v",
-                          text.data(),
-                          text.capacity() + 1,
-                          ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize,
-                          resize_string,
-                          &text))
-        return Edit::None;
+    const bool changed      = ImGui::InputText("##v",
+                                          text.data(),
+                                          text.capacity() + 1,
+                                          ImGuiInputTextFlags_CallbackResize,
+                                          resize_string,
+                                          &text);
     entry.staged.string_val = std::move(text);
-    return Edit::Finished;
+    // Enter ends the edit, and so does a click elsewhere.
+    if (ImGui::IsItemDeactivatedAfterEdit())
+        return Edit::Finished;
+    return changed ? Edit::Changing : Edit::None;
 }
 
-void ParamEditorPanel::draw_array_widget(const ParamEntry& entry)
+ParamEditorPanel::Edit ParamEditorPanel::draw_array_widget(ParamEntry& entry)
 {
-    // Arrays are display-only (editing large arrays inline is impractical)
-    std::string disp = entry.current.to_display_string(56);
-    ImGui::TextDisabled("%s", disp.c_str());
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", entry.current.to_display_string(512).c_str());
+    // Long lists (a table of a controller, say) are not something to edit in one line.
+    constexpr size_t MAX_EDITABLE = 4096;
+    std::string      text         = array_text(entry.staged);
+    if (entry.type == ParamType::ByteArray || entry.type == ParamType::NotSet
+        || text.size() > MAX_EDITABLE)
+    {
+        ImGui::TextDisabled("%s", entry.current.to_display_string(56).c_str());
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", entry.current.to_display_string(512).c_str());
+        return Edit::None;
+    }
+
+    const std::string key  = target_node() + " " + entry.name;
+    const bool        mine = array_name_ == key;
+    if (mine)
+        text = array_text_;
+    // The mark stands behind the field, which stays where it is.
+    const bool  marked = mine && array_invalid_;
+    const float mark_w = ImGui::CalcTextSize("[!]").x + ImGui::GetStyle().ItemSpacing.x;
+    ImGui::SetNextItemWidth(marked ? -mark_w : -1.0f);
+    if (ImGui::InputText("##v",
+                         text.data(),
+                         text.capacity() + 1,
+                         ImGuiInputTextFlags_CallbackResize,
+                         resize_string,
+                         &text))
+    {
+        array_name_    = key;
+        array_text_    = text;
+        array_invalid_ = false;
+    }
+    const bool ended = ImGui::IsItemDeactivatedAfterEdit();
+    if (marked)
+    {
+        ImGui::SameLine();
+        ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().error), "[!]");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Not written: this is not a list of type %s",
+                              param_type_name(entry.type));
+    }
+    if (!ended)
+        return Edit::None;
+    ParamValue value;
+    if (!parse_array(text, entry.type, value))
+    {
+        array_name_    = key;   // the text stays, to be corrected
+        array_text_    = text;
+        array_invalid_ = true;
+        return Edit::None;
+    }
+    array_name_.clear();
+    array_invalid_ = false;
+    entry.staged   = value;
+    return Edit::Finished;
 }
 
 void ParamEditorPanel::drop_abandoned_edit()

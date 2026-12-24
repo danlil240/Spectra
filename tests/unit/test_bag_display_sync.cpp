@@ -5,6 +5,7 @@
 // The bag is a real rosbag2 bag: /tf (a frame moving along x), /tf_static (one
 // fixed transform) and /other (messages the sync must not read).
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -12,6 +13,8 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -290,18 +293,23 @@ TEST_F(BagDisplaySyncTest, ALongWayIsReadInParts)
     sync_.set_frame_budget(std::chrono::nanoseconds(0));   // one message per call
 
     sync_to(sync_, tf_, 8.0, true);
-    EXPECT_EQ(sync_.sync_messages_read(), 1u);
+    EXPECT_LE(sync_.sync_messages_read(), 1u);
     EXPECT_TRUE(sync_.behind());
 
-    // A drag back to where the feed has not been yet: it does not start again.
-    sync_to(sync_, tf_, 5.0, true);
+    // The playhead is dragged on and on: a jump under way is finished first, and then goes
+    // to where the playhead is by then.
+    for (int i = 0; i < 40; ++i)
+        sync_to(sync_, tf_, 7.0 - 0.05 * i, true);
     EXPECT_EQ(sync_.resync_count(), 1u);
 
     int calls = 0;
-    while (sync_.behind() && ++calls < 1000)
+    while (sync_.behind() && ++calls < 100000)
+    {
         sync_to(sync_, tf_, 5.0, true);   // the playhead rests
-    EXPECT_LT(calls, 60);
-    EXPECT_EQ(sync_.resync_count(), 1u);
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+    }
+    EXPECT_FALSE(sync_.behind());
+    EXPECT_EQ(sync_.resync_count(), 2u);
 
     BagDisplaySync fresh;
     TfBuffer       fresh_buffer;
@@ -311,9 +319,114 @@ TEST_F(BagDisplaySyncTest, ALongWayIsReadInParts)
     ASSERT_TRUE(lookup(tf_, 5.0).ok);
     EXPECT_DOUBLE_EQ(lookup(tf_, 5.0).tx, lookup(fresh_buffer, 5.0).tx);
 
-    // Behind the feed: from the start again.
     sync_to(sync_, tf_, 2.0, true);
-    EXPECT_EQ(sync_.resync_count(), 2u);
+    EXPECT_EQ(sync_.resync_count(), 3u);
+}
+
+// The bag was read from its start for every step back.
+TEST_F(BagDisplaySyncTest, AStepBackReadsWhatThePlayheadNeeds)
+{
+    TfBuffer          fresh_buffer;
+    RobotModelDisplay robot;
+    OdometryDisplay   odometry;
+    odometry.set_topic("/odom");
+    DisplayContext context;
+    context.fixed_frame = "map";
+    context.tf_buffer   = &tf_;
+    robot.on_enable(context);
+    odometry.on_enable(context);
+
+    tf_.set_cache_duration_s(2.0);
+    ASSERT_TRUE(sync_.open(bag_dir_));
+    const auto play_to = [&](double seconds, std::vector<DisplayPlugin*> displays)
+    {
+        sync_.sync_to_playhead(seconds, kStartNs, tf_, displays, true);
+        for (DisplayPlugin* display : displays)
+            display->on_update(0.0f);
+    };
+    play_to(9.5, {});
+    const uint64_t before = sync_.sync_messages_read();
+    play_to(9.0, {});
+    EXPECT_LE(sync_.sync_messages_read() - before, 21u);   // 2 s of /tf at 10 Hz
+
+    BagDisplaySync fresh;
+    fresh_buffer.set_cache_duration_s(2.0);
+    ASSERT_TRUE(fresh.open(bag_dir_));
+    sync_to(fresh, fresh_buffer, 9.0, true);
+    ASSERT_TRUE(lookup(tf_, 8.0).ok);
+    EXPECT_DOUBLE_EQ(lookup(tf_, 8.0).tx, lookup(fresh_buffer, 8.0).tx);
+    EXPECT_EQ(sync_.static_messages_read(), 1u);
+
+    // Published once, at the start, and still the robot's description.
+    play_to(8.5, {&robot});
+    EXPECT_EQ(robot.robot_description().links.size(), 2u);
+    EXPECT_NEAR(robot.link_transform("arm").translation.z, 85.0, 1e-9);
+
+    // A display that is switched on while the playhead rests gets its picture.
+    play_to(8.5, {&robot, &odometry});
+    EXPECT_NEAR(odometry.trail().back().x, 8.5, 1e-9);
+}
+
+TEST_F(BagDisplaySyncTest, ThePlayerReadsOnlyTheTopicsThatAreShown)
+{
+    MessageIntrospector intr;
+    BagPlayer           player(intr);
+    player.set_topics({});
+    ASSERT_TRUE(player.open(bag_dir_));
+    std::vector<std::pair<std::string, int64_t>> given;
+    player.set_on_raw_message(
+        [&](const BagMessage& m)
+        { given.emplace_back(m.topic, (m.timestamp_ns - kStartNs) / kStepNs); });
+    player.play();
+    player.advance(6.0);
+    EXPECT_EQ(player.reader_messages_read(), 0u);
+    EXPECT_DOUBLE_EQ(player.playhead_sec(), 6.0);
+    player.pause();
+
+    // The panel opens, or shows another topic, at rest: the message of that time.
+    player.set_topics({"/other"});
+    EXPECT_TRUE(player.behind());
+    player.advance(0.0);
+    EXPECT_FALSE(player.behind());
+    using Given = std::vector<std::pair<std::string, int64_t>>;
+    EXPECT_EQ(given, (Given{{"/other", 60}}));
+
+    // A drag: only the place where a frame is drawn counts.
+    given.clear();
+    for (int i = 0; i < 50; ++i)
+        player.seek(5.0 - 0.05 * i);
+    player.seek(3.05);
+    player.advance(0.0);
+    EXPECT_EQ(given, (Given{{"/other", 30}}));
+
+    given.clear();
+    player.play();
+    player.advance(0.2);
+    EXPECT_EQ(given, (Given{{"/other", 31}, {"/other", 32}}));
+    player.advance(100.0);
+    EXPECT_EQ(given.size(), 70u);
+    EXPECT_EQ(given.back().second, 100);
+}
+
+// Without waiting for the reader: the frame is not held, and nothing is lost.
+TEST_F(BagDisplaySyncTest, TheFrameDoesNotWaitForTheReader)
+{
+    MessageIntrospector intr;
+    BagPlayerConfig     config;
+    config.frame_budget = std::chrono::milliseconds(5);
+    BagPlayer player(intr, config);
+    ASSERT_TRUE(player.open(bag_dir_));
+    std::vector<int64_t> times;
+    player.set_on_raw_message([&](const BagMessage& m) { times.push_back(m.timestamp_ns); });
+    player.play();
+    for (int i = 0; i < 5000 && player.is_playing(); ++i)
+    {
+        player.advance(1.0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_TRUE(player.is_stopped());
+    EXPECT_EQ(times.size(), player.metadata().message_count);
+    EXPECT_TRUE(std::is_sorted(times.begin(), times.end()));
 }
 
 TEST_F(BagDisplaySyncTest, ForwardAfterBackwardKeepsReading)

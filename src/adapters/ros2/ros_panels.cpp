@@ -48,6 +48,7 @@ RosPanels::RosPanels(RosCore& core, RosPanelActions& actions)
     diagnostics_->start();
 
     displays_ = std::make_unique<DisplaysPanel>();
+    displays_->set_header([this] { draw_fixed_frame_choice(); });
     displays_->set_title("Displays");
 
     node_graph_ = std::make_unique<NodeGraphPanel>();
@@ -67,6 +68,19 @@ RosPanels::RosPanels(RosCore& core, RosPanelActions& actions)
     param_editor_ = std::make_unique<ParamEditorPanel>(bridge->node());
     param_editor_->set_title("Parameter Editor");
     param_editor_->set_live_edit(true);
+    param_editor_->set_node_list(
+        [this]
+        {
+            std::vector<std::string> names;
+            for (const NodeInfo& node : core_.discovery()->nodes())
+            {
+                // Names with an underscore in front are hidden ones, such as those of ros2
+                // commands.
+                if (!node.name.starts_with('_'))
+                    names.push_back(node.full_name);
+            }
+            return names;
+        });
 
     service_caller_ = std::make_unique<ServiceCallerPanel>(core_.service_caller());
     service_caller_->set_title("Service Caller");
@@ -232,7 +246,7 @@ void RosPanels::wire_callbacks()
 TopicRateState RosPanels::topic_rate_state(const std::string& topic, const std::string& type) const
 {
     if (bag_topic_names_.contains(topic))
-        return TopicRateState::Measured;   // counted from bag playback
+        return TopicRateState::Measured;   // as recorded
     const Ros2Bridge*           bridge = core_.bridge();
     const TopicSubscriptionHub* hub    = bridge ? bridge->hub() : nullptr;
     return monitor_policy_.state(topic, type, hub && hub->has_subscription(topic));
@@ -255,6 +269,11 @@ void RosPanels::poll(double now_s, float dt)
     diagnostics_->poll();
 }
 
+uint64_t RosPanels::activity() const
+{
+    return diagnostics_->activity() + node_graph_->layout_step_count();
+}
+
 void RosPanels::update_topic_monitors(double now_s)
 {
     Ros2Bridge* bridge = core_.bridge();
@@ -262,7 +281,7 @@ void RosPanels::update_topic_monitors(double now_s)
         return;
 
     std::vector<MonitoredTopic> shown = topic_list_->take_shown_topics();
-    // Bag topics are counted from playback, not from a live subscription.
+    // Bag topics show the rate they were recorded with.
     std::erase_if(shown,
                   [this](const MonitoredTopic& t) { return bag_topic_names_.contains(t.topic); });
     if (topic_stats_->take_shown())
@@ -311,7 +330,8 @@ void RosPanels::show_topic(const std::string& topic, const std::string& type)
 void RosPanels::set_bag_mode(bool on)
 {
     // The Topic Monitor lists the open bag's topics beside the live ones.
-    std::vector<TopicInfo> bag_topics;
+    std::vector<TopicInfo>                  bag_topics;
+    std::unordered_map<std::string, double> rates;
     bag_topic_names_.clear();
     const BagPlayer* player = core_.bag_player();
     if (on && player && player->is_open())
@@ -323,9 +343,12 @@ void RosPanels::set_bag_mode(bool on)
             topic.types = {info.type};
             bag_topics.push_back(std::move(topic));
             bag_topic_names_.insert(info.name);
+            const double seconds = player->metadata().duration_sec();
+            rates[info.name] =
+                seconds > 0.0 ? static_cast<double>(info.message_count) / seconds : 0.0;
         }
     }
-    topic_list_->set_bag_topics(bag_topics);
+    topic_list_->set_bag_topics(bag_topics, std::move(rates));
     raise_playback_ = on ? 3 : 0;
 
     if (!topic_echo_)
@@ -344,10 +367,15 @@ void RosPanels::set_bag_playhead(double sec)
 #ifdef SPECTRA_ROS2_BAG
 void RosPanels::ingest_bag_message(const BagMessage& msg, int64_t bag_start_ns)
 {
-    if (bag_topic_names_.contains(msg.topic))
-        topic_list_->notify_message(msg.topic, msg.serialized_data.size());
     if (topic_echo_ && core_.introspector())
         topic_echo_->ingest_bag_message(msg, *core_.introspector(), bag_start_ns);
+}
+
+std::string RosPanels::bag_topic_wanted() const
+{
+    return topic_echo_ && topic_echo_->bag_echo_mode() && topic_echo_->wanted()
+               ? topic_echo_->topic_name()
+               : std::string();
 }
 #endif
 
@@ -429,6 +457,33 @@ void RosPanels::draw_displays(bool* p_open)
     displays_->draw(p_open, core_.display_registry(), context, core_.displays());
 #else
     (void)p_open;
+#endif
+}
+
+void RosPanels::draw_fixed_frame_choice()
+{
+#ifdef SPECTRA_USE_IMGUI
+    const std::string& chosen    = core_.chosen_fixed_frame();
+    const std::string& current   = core_.fixed_frame();
+    const std::string  automatic = current.empty() || !chosen.empty()
+                                       ? std::string("Automatic")
+                                       : "Automatic (" + current + ")";
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Fixed frame");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##fixed_frame", chosen.empty() ? automatic.c_str() : chosen.c_str()))
+    {
+        if (ImGui::Selectable(automatic.c_str(), chosen.empty()))
+            actions_.request_fixed_frame({});
+        for (const std::string& frame : core_.known_frames())
+        {
+            if (ImGui::Selectable(frame.c_str(), frame == chosen))
+                actions_.request_fixed_frame(frame);
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::Separator();
 #endif
 }
 
@@ -523,7 +578,7 @@ void RosPanels::render_scene(Renderer& renderer, bool scene_panel_visible)
                             core_.scene(),
                             scene_viewport_->camera(),
                             rect,
-                            scene_viewport_->background_rgba(),
+                            scene_viewport_->shown_background_rgba(),
                             scene_images_);
 }
 

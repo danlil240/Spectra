@@ -3,6 +3,7 @@
 #include "ui/workspace/plugin_ui_registry.hpp"
 
 #include <algorithm>
+#include <optional>
 
 #include "core/plugin_guard.hpp"
 #include "ui/commands/command_registry.hpp"
@@ -70,6 +71,7 @@ struct PluginUiRegistry::PanelRecord
     const void*                 owner           = nullptr;
     std::shared_ptr<PanelState> state;   // created by sync()
     ui::shell::PanelRegistry*   installed_in = nullptr;
+    std::optional<bool>         shown;   // in the window it was in before
 };
 
 struct PluginUiRegistry::ItemRecord
@@ -95,7 +97,17 @@ void PluginUiRegistry::set_host(ui::shell::PanelRegistry* panels,
         // The previous host is going away: forget what was installed there
         // (a new registry may even reuse its address).
         for (auto& rec : panel_records_)
+        {
+#ifdef SPECTRA_USE_IMGUI
+            if (rec.installed_in && rec.installed_in == panels_)
+                if (const ui::shell::Panel* panel = panels_->find(rec.id))
+                    rec.shown = panel->visible();
+#endif
             rec.installed_in = nullptr;
+            if (rec.state)
+                rec.state->alive = false;
+            rec.state.reset();   // sync() makes a new one for the new host
+        }
         for (auto& rec : item_records_)
             rec.installed_in = nullptr;
         created_menus_.clear();
@@ -347,6 +359,9 @@ bool PluginUiRegistry::sync()
                 continue;
             rec.installed_in = panels_;
             changed          = true;
+            if (rec.shown)
+                panels_->set_visible(rec.id, *rec.shown);
+            rec.shown.reset();
         }
         if (!rec.enabled)
         {

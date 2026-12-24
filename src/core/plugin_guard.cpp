@@ -9,6 +9,7 @@
 #ifndef _WIN32
     #include <csetjmp>
     #include <csignal>
+    #include <cstring>
 #endif
 
 namespace spectra
@@ -26,6 +27,31 @@ namespace
 thread_local sigjmp_buf            t_jmp_buf;
 thread_local volatile sig_atomic_t t_in_guard      = 0;
 thread_local volatile int          t_caught_signal = 0;
+
+// Puts back the guard of an enclosing guarded call when a call ends: a plugin callback may
+// call into the host, which calls a plugin again.
+class OuterGuard
+{
+   public:
+    OuterGuard() : in_guard_(t_in_guard)
+    {
+        if (in_guard_)
+            std::memcpy(&jmp_buf_, &t_jmp_buf, sizeof(jmp_buf_));
+    }
+    ~OuterGuard()
+    {
+        t_in_guard = 0;
+        if (in_guard_)
+            std::memcpy(&t_jmp_buf, &jmp_buf_, sizeof(jmp_buf_));
+        t_in_guard = in_guard_;
+    }
+    OuterGuard(const OuterGuard&)            = delete;
+    OuterGuard& operator=(const OuterGuard&) = delete;
+
+   private:
+    sig_atomic_t in_guard_;
+    sigjmp_buf   jmp_buf_;
+};
 
 // Previous signal handlers, saved once at first use.
 struct OldHandlers
@@ -142,7 +168,7 @@ PluginCallResult plugin_guard_invoke(const char* context_name,
     // t_in_guard flag ensures only the calling thread will longjmp.
     std::call_once(s_init_flag, install_signal_handlers);
 
-    t_in_guard      = 1;
+    const OuterGuard outer;
     t_caught_signal = 0;
 
     if (sigsetjmp(t_jmp_buf, 1) != 0)
@@ -158,6 +184,8 @@ PluginCallResult plugin_guard_invoke(const char* context_name,
         record_fault(reason);
         return PluginCallResult::Signal;
     }
+
+    t_in_guard = 1;
 
     // Normal path — call the plugin callback inside a try/catch.
     try

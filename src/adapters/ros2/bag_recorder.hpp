@@ -204,8 +204,8 @@ class BagRecorder
     // Every topic that start() was asked for; kept until the next start().
     std::vector<RecordedTopic> topic_status() const;
 
-    // Messages dropped since start() because the queue was full or the bag could
-    // no longer be written.
+    // Messages dropped since start() because the queue was full, and those that were
+    // waiting when the bag could no longer be written.
     uint64_t dropped_message_count() const noexcept;
 
     // Messages waiting for the writer thread right now.
@@ -231,7 +231,7 @@ class BagRecorder
     using SplitCallback = std::function<void(const RecordingSplitInfo&)>;
     void set_split_callback(SplitCallback cb);
 
-    // Called on each message write error.
+    // Called when the bag can no longer be written, which ends the recording.
     using ErrorCallback = std::function<void(const std::string& error)>;
     void set_error_callback(ErrorCallback cb);
 
@@ -292,6 +292,10 @@ class BagRecorder
 
     // Writer thread body: pops the queue and writes until stopped and drained.
     void writer_loop();
+
+    // The bag cannot be written any more: ends the recording and reports `why`.
+    // Caller must hold mutex_ (writer thread).
+    void fail(const std::string& why);
 
     // Write one message to the bag (takes mutex_).
     void write_message(const QueuedMessage& m);

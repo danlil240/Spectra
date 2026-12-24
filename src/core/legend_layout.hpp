@@ -220,10 +220,10 @@ inline GridLayout compute_static_grid(int   n,
     if (!g.scroll)   // a wider column can only reduce capacity, but be safe
         return g;
 
-    const int slots = g.cols * g.visible_rows;
+    const int cells = g.cols * g.visible_rows;
     g.rows          = g.visible_rows;
     g.scroll        = false;
-    g.shown         = std::max(0, std::min(n, slots - 1));
+    g.shown         = std::max(0, std::min(n, cells - 1));
     g.overflow      = n - g.shown;
     return g;
 }

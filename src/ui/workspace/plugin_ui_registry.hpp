@@ -41,9 +41,10 @@ class PluginUiRegistry
     PluginUiRegistry& operator=(const PluginUiRegistry&) = delete;
 
     // The host window's registries (any may be null: nothing is installed).
-    // Panels and items already installed in the previous host are left
-    // there: call this when that window is going away, after its plugins were
-    // unloaded.
+    // Call this when the previous window is going away, while its registries
+    // still exist.  Panels and items installed there are left there, dead; those
+    // of plugins that stay loaded are installed in the new host by sync(), a
+    // panel shown or hidden as it was.
     void set_host(ui::shell::PanelRegistry* panels,
                   ui::shell::MenuBar*       menus,
                   CommandRegistry*          commands);

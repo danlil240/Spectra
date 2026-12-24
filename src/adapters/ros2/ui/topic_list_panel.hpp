@@ -43,6 +43,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -76,7 +77,7 @@ struct TopicStats
 
     // Last computed values (updated a few times a second by prune_and_compute())
     double hz{0.0};              // messages per second (raw)
-    double displayed_hz{0.0};    // EMA-smoothed Hz shown in the UI
+    double displayed_hz{0.0};    // smoothed Hz shown in the UI
     double bandwidth_bps{0.0};   // bytes per second
 
     // True if a message arrived within a grace period (adaptive to frequency)
@@ -84,6 +85,14 @@ struct TopicStats
 
     // Timestamp of the most recently received message (ns)
     int64_t last_msg_ns{0};
+    size_t  last_size{0};
+
+    // Time between the last two messages; 0 when the messages before the last one were not
+    // counted, as `gap` says of the next one.
+    int64_t last_interval_ns{0};
+    bool    gap{false};
+
+    int64_t last_compute_ns{0};
 
     // Cumulative counters
     uint64_t total_messages{0};
@@ -177,6 +186,15 @@ class TopicListPanel
 
     // Text of a Pubs or Subs cell: without the app's own endpoints, "..." while not known.
     static std::string endpoint_text(const TopicInfo& info, int total, int local);
+
+    // Warning about a topic that has more than one type ("" else).
+    static std::string type_conflict_text(const TopicInfo& info);
+
+    // "310 topics", or "12 of 310 topics" when a filter hides some.
+    static std::string count_text(size_t listed, size_t all);
+
+    // What to do when no other node is found.
+    static std::string no_nodes_text(std::optional<size_t> domain);
 
     // Why a topic is not measured ("" when it is).
     static const char* rate_state_reason(TopicRateState state);
@@ -293,8 +311,10 @@ class TopicListPanel
     std::vector<TopicInfo> topics() const;
 
     // Topics of the open bag, listed after the live ones (a name in both is
-    // listed once).  Empty when no bag is open.
-    void set_bag_topics(const std::vector<TopicInfo>& topics);
+    // listed once).  Empty when no bag is open.  `hz`: the mean rates of the
+    // recording by topic name, which the list shows for them.
+    void set_bag_topics(const std::vector<TopicInfo>&           topics,
+                        std::unordered_map<std::string, double> hz = {});
 
     // Return a snapshot of all stats maps (for testing).
     struct StatsSnapshot
@@ -308,6 +328,9 @@ class TopicListPanel
 
     // Number of topics currently tracked (with or without discovery).
     size_t topic_count() const;
+
+    // True when nothing but the app's own node is on the ROS network, as far as known.
+    bool only_own_topics() const;
 
     // Number of topics that match the current filter string.
     size_t filtered_topic_count() const;
@@ -418,7 +441,9 @@ class TopicListPanel
     void note_rate_filter_candidates();
 
     // Entry of a row's context menu that measures a large topic or stops doing so.
-    void draw_measure_menu_item(const TopicInfo& info, TopicRateState state);
+    void                  set_filter_changed();
+    std::optional<size_t> domain_id() const;
+    void                  draw_measure_menu_item(const TopicInfo& info, TopicRateState state);
 
     // Tell the discovery whose counts to read first.
     void report_shown_topics();
@@ -469,10 +494,11 @@ class TopicListPanel
     mutable std::mutex                          stats_mutex_;
     std::unordered_map<std::string, TopicStats> stats_map_;   // topic → stats
 
-    mutable std::mutex     topics_mutex_;
-    std::vector<TopicInfo> topics_;        // live_topics_ followed by bag_topics_
-    std::vector<TopicInfo> live_topics_;   // snapshot from last discovery refresh
-    std::vector<TopicInfo> bag_topics_;    // topics of the open bag
+    mutable std::mutex                      topics_mutex_;
+    std::vector<TopicInfo>                  topics_;        // live_topics_ followed by bag_topics_
+    std::vector<TopicInfo>                  live_topics_;   // snapshot from last discovery refresh
+    std::vector<TopicInfo>                  bag_topics_;    // topics of the open bag
+    std::unordered_map<std::string, double> bag_hz_;        // and their recorded rates
 
     // Beside topics_, entry by entry (render-thread only).
     std::vector<SearchKey>                  search_keys_;
@@ -486,6 +512,7 @@ class TopicListPanel
 
     // The rows that pass the filter, sorted by name.
     bool                rows_dirty_{true};
+    bool                scroll_to_top_{false};   // the filter changed
     std::vector<size_t> favorite_rows_;
     std::vector<size_t> flat_rows_;   // all but the favorites
     std::vector<size_t> root_rows_;   // those of root_topics_

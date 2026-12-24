@@ -126,26 +126,14 @@ TEST(BagSummaryFormatTime, Negative)
     EXPECT_EQ(BagSummary::format_time(-1.0), "—");
 }
 
-TEST(BagSummaryFormatTime, Midnight)
+// Date, local time and the zone.
+TEST(BagSummaryFormatTime, LocalTimeWithDateAndZone)
 {
-    // t = 0 seconds past epoch → 00:00:00.000
-    // Actual wall-clock wrapping doesn't matter for unit tests; we just
-    // verify the format pattern.
-    const std::string r = BagSummary::format_time(1.0);
-    // Must contain colons and a dot.
-    EXPECT_NE(r.find(':'), std::string::npos);
-    EXPECT_NE(r.find('.'), std::string::npos);
-}
-
-TEST(BagSummaryFormatTime, Milliseconds)
-{
-    // Feed a value where fractional seconds give 500 ms.
-    // We can't know the absolute hour/minute (epoch-dependent), but the
-    // millisecond portion must be 500.
-    const std::string r = BagSummary::format_time(1000.5);
-    EXPECT_TRUE(r.size() >= 11);   // "HH:MM:SS.mmm" = 12 chars
-    // Last 3 chars should be "500"
-    EXPECT_EQ(r.substr(r.size() - 3), "500");
+    setenv("TZ", "XST-2", 1);   // two hours ahead of UTC
+    tzset();
+    EXPECT_EQ(BagSummary::format_time(1'700'000'000.5), "2023-11-15 00:13:20.500 XST");
+    unsetenv("TZ");
+    tzset();
 }
 
 // ============================================================================

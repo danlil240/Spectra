@@ -49,9 +49,11 @@ class TopicMonitorPolicy
 
     struct Config
     {
-        double shown_timeout_s{0.25};   // a row not reported for this long is off screen
-        double dwell_s{0.25};           // on screen this long before it is subscribed
-        double grace_s{3.0};            // off screen this long before it is dropped
+        // A row not reported for this long is off screen.  Longer than the time between two
+        // frames of a window at rest.
+        double shown_timeout_s{0.6};
+        double dwell_s{0.25};   // on screen this long before it is subscribed
+        double grace_s{3.0};    // off screen this long before it is dropped
         size_t max_monitors{MAX_MONITORS};
         size_t max_starts_per_update{4};   // making a subscription takes milliseconds
     };

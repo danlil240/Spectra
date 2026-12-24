@@ -4,6 +4,7 @@
 // another field of the same topic (XY), or an expression over fields; which
 // clock its samples are placed by, and how its values are scaled.
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,6 +13,12 @@
 
 #include "expression_series.hpp"
 #include "ros_time_source.hpp"
+
+namespace spectra
+{
+class Axes;
+class LineSeries;
+}   // namespace spectra
 
 namespace spectra::adapters::ros2
 {
@@ -43,6 +50,12 @@ bool valid_scale(double scale, double offset);
 
 // "/imu/linear_acceleration.x x 2 + 1": the name of a new line.
 std::string plot_label(const RosPlotSpec& spec);
+
+// The visible line of `ax` that shows the same already, or null; one that was hidden is
+// shown again.  `spec_of` gives what a line shows, null for other lines.
+LineSeries* same_line(Axes&                                                 ax,
+                      const RosPlotSpec&                                    spec,
+                      const std::function<const RosPlotSpec*(LineSeries&)>& spec_of);
 
 // The line's source as a data-binding URI, which layouts store
 // (Series::data_binding()):

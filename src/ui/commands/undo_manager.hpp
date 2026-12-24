@@ -194,8 +194,20 @@ class UndoManager
     void     set_edit_hook(EditHook hook);
     EditHook edit_hook() const;
 
+    // The manager calls on this one go to; this one itself by default.  Plugins keep one
+    // handle for as long as they are loaded, while the window it stands for may change
+    // (PluginManager::move_to_window()).
+    UndoManager& target()
+    {
+        UndoManager* to = forward_to_.load();
+        return to ? *to : *this;
+    }
+    void set_forward(UndoManager* to) { forward_to_.store(to); }
+
    private:
     void trim_locked();
+
+    std::atomic<UndoManager*> forward_to_{nullptr};
 
     std::function<void(UndoAction&)> push_hook_;
     EditHook                         edit_hook_;

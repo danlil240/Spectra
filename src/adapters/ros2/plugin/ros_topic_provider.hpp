@@ -74,6 +74,7 @@ class RosTopicProvider final : public ui::data_sidebar::DataProvider
         std::string              type;
         uint64_t                 key          = 0;
         bool                     fields_known = false;
+        bool                     type_missing = false;   // its package is not installed here
         std::vector<std::string> fields;
     };
 

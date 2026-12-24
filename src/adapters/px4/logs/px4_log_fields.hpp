@@ -10,7 +10,9 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -47,6 +49,9 @@ class Px4TopicLister
         return false;
     }
 };
+
+// The value PX4 logs in this field for "not known" or "no output", if it has one.
+std::optional<double> px4_no_value(std::string_view topic, std::string_view path);
 
 class Px4LogFields : public Px4TopicLister
 {
@@ -86,7 +91,8 @@ class Px4LogFields : public Px4TopicLister
     // The inverse: "name" for instance 0, "name[N]" for the others.
     static std::string topic_key(const std::string& topic, uint8_t multi_id);
 
-    // One field's samples (seconds as double).  A field that is not logged is
+    // One field's samples (seconds as double), NaN where PX4 logged its value for "not
+    // known" (a battery current of -1) or "no output" (65535).  A field that is not logged is
     // computed when it is a derived signal of the topic; topic kFormulaTopic
     // evaluates `field` as a formula.  False when it cannot be read.
     bool read(const std::string&   topic,

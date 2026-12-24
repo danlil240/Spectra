@@ -650,6 +650,28 @@ TEST(NodeGraphPanel, AnUnchangedGraphIsNotRebuilt)
     rclcpp::shutdown();
 }
 
+// The whole graph is in view at the start, labels included.
+TEST(NodeGraphPanel, TheViewFitsTheGraph)
+{
+    GraphBounds        bounds;
+    const GraphNodeBox box = graph_node_box(GraphNodeKind::RosNode, 200.0f);
+    bounds.add(-700.0f, -300.0f, box);
+    bounds.add(700.0f, 300.0f, box);
+    const GraphView view = fit_graph_view(bounds, 600.0f, 500.0f);
+    EXPECT_LT(view.scale, 1.0f);
+    EXPECT_GE((-700.0f - box.half_w) * view.scale + view.ox, 0.0f);
+    EXPECT_LE((700.0f + box.half_w) * view.scale + view.ox, 600.0f);
+    EXPECT_GE((-300.0f - box.half_h) * view.scale + view.oy, 0.0f);
+    EXPECT_LE((300.0f + box.half_h) * view.scale + view.oy, 500.0f);
+
+    GraphBounds one;
+    one.add(50.0f, 20.0f, box);
+    const GraphView single = fit_graph_view(one, 600.0f, 500.0f);
+    EXPECT_FLOAT_EQ(single.scale, 1.0f);
+    EXPECT_FLOAT_EQ(50.0f + single.ox, 300.0f);
+    EXPECT_FLOAT_EQ(fit_graph_view(GraphBounds{}, 600.0f, 500.0f).scale, 1.0f);
+}
+
 // A click selects the box under the mouse, not one that is 50 units away.
 TEST(NodeGraphPanel, AClickHitsTheBoxOnly)
 {

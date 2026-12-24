@@ -191,8 +191,12 @@ void ServiceCallerPanel::draw(bool* p_open)
     (void)p_open;
     return;
 #else
-    if (refresh_requested_ && caller_)
+    // The list follows discovery, also for services that start later.
+    const TopicDiscovery* discovery  = caller_ ? caller_->discovery() : nullptr;
+    const uint64_t        generation = discovery ? discovery->generation() : 0;
+    if (caller_ && (refresh_requested_ || generation != seen_generation_))
     {
+        seen_generation_ = generation;
         caller_->refresh_services();
         services_snap_ = caller_->services();
         std::ranges::sort(services_snap_, {}, &ServiceEntry::name);
@@ -323,10 +327,8 @@ void ServiceCallerPanel::draw_service_list(float /*pane_width*/)
         ++shown;
     }
     if (shown == 0)
-        ImGui::TextWrapped(filter_lower.empty()
-                               ? "No other node offers a service. While a bag is reviewed no "
-                                 "node runs; start the nodes, then press Refresh."
-                               : "No service matches the filter.");
+        ImGui::TextWrapped(filter_lower.empty() ? "No other node offers a service."
+                                                : "No service matches the filter.");
 #endif
 }
 

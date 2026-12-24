@@ -242,6 +242,7 @@ set(SPECTRA_ROS_CORE_SOURCES
     service_message_codec.cpp
     ui/service_caller_panel.cpp
     ui/bag_info_panel.cpp
+    bag_feed.cpp
     bag_player.cpp
     bag_field_spec.cpp
     bag_display_sync.cpp

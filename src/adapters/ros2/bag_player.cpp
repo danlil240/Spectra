@@ -30,6 +30,9 @@ BagPlayer::BagPlayer(MessageIntrospector& intr, BagPlayerConfig config)
     : intr_(intr), config_(config), rate_(std::clamp(config.rate, MIN_RATE, MAX_RATE)),
       loop_(config.loop)
 {
+    // The clock never skips messages; move_playhead() says when it may.
+    feed_.set_jump_ns(std::numeric_limits<int64_t>::max());
+    feed_.set_queue_bytes(16u * 1024 * 1024);
 }
 
 BagPlayer::~BagPlayer()
@@ -52,9 +55,14 @@ bool BagPlayer::open(const std::string& bag_path, const std::vector<std::string>
         last_error_ = reader.last_error();
         return false;
     }
-    if (!topics.empty())
-        reader.set_topic_filter(topics);
     open(std::move(reader), bag_path);
+    if (!topics.empty())
+    {
+        set_topics(topics);
+        std::lock_guard<std::mutex> lk(mutex_);
+        wanted_.reset();   // for this bag only
+        behind_ = false;
+    }
     return true;
 }
 
@@ -62,12 +70,25 @@ void BagPlayer::open(BagReader&& reader, const std::string& bag_path)
 {
     close();
     std::lock_guard<std::mutex> lk(mutex_);
-    std::swap(reader_, reader);
+    metadata_ = reader.metadata();
+    feed_.open(std::move(reader));
     bag_path_    = bag_path;
-    metadata_    = reader_.metadata();
     bag_time_ns_ = metadata_.start_time_ns;
     open_        = true;
     last_error_.clear();
+
+    std::vector<BagFeedTopic> topics;
+    if (wanted_)
+    {
+        for (const std::string& name : *wanted_)
+            topics.push_back({name});
+    }
+    else
+    {
+        for (const BagTopicInfo& info : metadata_.topics)
+            topics.push_back({info.name});
+    }
+    feed_.set_topics(std::move(topics));
 }
 
 void BagPlayer::close()
@@ -77,8 +98,9 @@ void BagPlayer::close()
     if (!open_)
         return;
 
-    reader_.close();
-    lookahead_msg_.reset();
+    feed_.close();
+    behind_                = false;
+    given_until_ns_        = std::numeric_limits<int64_t>::min();
     open_                  = false;
     state_                 = PlayerState::Stopped;
     playhead_sec_          = 0.0;
@@ -137,10 +159,7 @@ void BagPlayer::play()
         // Seek to beginning if at the end.
         if (playhead_sec_ >= duration_sec())
         {
-            playhead_sec_ = 0.0;
-            bag_time_ns_  = metadata_.start_time_ns;
-            lookahead_msg_.reset();
-            reader_.seek_begin();
+            move_playhead(0.0);
             total_injected_ = 0;
         }
     }
@@ -169,10 +188,7 @@ void BagPlayer::stop()
         // Reset to beginning.
         if (open_)
         {
-            playhead_sec_ = 0.0;
-            bag_time_ns_  = metadata_.start_time_ns;
-            lookahead_msg_.reset();
-            reader_.seek_begin();
+            move_playhead(0.0);
             total_injected_ = 0;
         }
     }
@@ -230,21 +246,48 @@ bool BagPlayer::seek(double offset_sec)
     if (!open_)
         return false;
 
-    const double clamped = clamp_offset(offset_sec);
-    playhead_sec_        = clamped;
-    bag_time_ns_         = offset_to_ns(clamped);
-
-    lookahead_msg_.reset();
+    move_playhead(clamp_offset(offset_sec));
     total_injected_ = 0;   // a seek starts a new playback pass
-    const bool ok   = reader_.seek(bag_time_ns_);
-    if (!ok)
-        last_error_ = reader_.last_error();
+    behind_         = !feed_.topics().empty();
 
     if (on_playhead_)
         pending_events_.push_back([cb = on_playhead_, ph = playhead_sec_] { cb(ph); });
     dispatch_events(lk);
+    return true;
+}
 
-    return ok;
+void BagPlayer::move_playhead(double offset_sec)
+{
+    // Further ahead than this the bag is not read through.
+    constexpr int64_t READ_THROUGH_NS = 10'000'000'000;
+
+    playhead_sec_ = offset_sec;
+    bag_time_ns_  = offset_to_ns(offset_sec);
+    if (bag_time_ns_ - feed_.position_ns() > READ_THROUGH_NS)
+        feed_.reset();
+}
+
+void BagPlayer::set_topics(const std::vector<std::string>& topics)
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+    wanted_ = topics;
+    if (!open_)
+        return;
+    std::vector<BagFeedTopic> wanted;
+    for (const std::string& name : topics)
+        wanted.push_back({name});
+    const std::vector<BagFeedTopic> before = feed_.topics();
+    feed_.set_topics(std::move(wanted));
+    if (feed_.topics() == before)
+        return;
+    behind_         = !feed_.topics().empty();
+    given_until_ns_ = std::numeric_limits<int64_t>::min();
+}
+
+bool BagPlayer::behind() const
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+    return behind_;
 }
 
 bool BagPlayer::seek_begin()
@@ -332,8 +375,18 @@ bool BagPlayer::advance(double dt)
 {
     std::unique_lock<std::mutex> lk(mutex_);
 
-    if (!open_ || state_ != PlayerState::Playing)
-        return state_ != PlayerState::Stopped;
+    if (!open_)
+        return false;
+    injected_ = 0;
+    if (state_ != PlayerState::Playing)
+    {
+        // At rest only what a moved playhead shows.
+        const bool active = state_ != PlayerState::Stopped;
+        if (behind_)
+            behind_ = !inject_until(bag_time_ns_);
+        dispatch_events(lk);
+        return active;
+    }
 
     const double bag_dt = dt * rate_;
     const double new_ph = playhead_sec_ + bag_dt;
@@ -342,7 +395,8 @@ bool BagPlayer::advance(double dt)
     // Check if we've reached (or passed) the end.
     if (new_ph >= dur)
     {
-        if (!inject_until(metadata_.end_time_ns))
+        behind_ = !inject_until(bag_time_ns_) || !inject_until(metadata_.end_time_ns);
+        if (behind_)
         {
             // More than one frame takes: wait at the end until the rest is out.
             playhead_sec_ = dur;
@@ -351,10 +405,7 @@ bool BagPlayer::advance(double dt)
         else if (loop_)
         {
             // Loop: reset to beginning.
-            playhead_sec_ = 0.0;
-            bag_time_ns_  = metadata_.start_time_ns;
-            lookahead_msg_.reset();
-            reader_.seek_begin();
+            move_playhead(0.0);
             total_injected_ = 0;
         }
         else
@@ -368,9 +419,9 @@ bool BagPlayer::advance(double dt)
     {
         // Normal advance: inject messages in [current, new_ph].
         const int64_t end_ns = offset_to_ns(new_ph);
-        inject_until(end_ns);
-        playhead_sec_ = new_ph;
-        bag_time_ns_  = end_ns;
+        behind_              = !inject_until(bag_time_ns_) || !inject_until(end_ns);
+        playhead_sec_        = new_ph;
+        bag_time_ns_         = end_ns;
     }
 
     if (on_playhead_)
@@ -434,42 +485,26 @@ uint64_t BagPlayer::total_decode_failures() const noexcept
 bool BagPlayer::inject_until(int64_t end_ns)
 {
     // Called with mutex_ already held.
-    uint32_t       injected   = 0;
-    const uint32_t max_inject = config_.max_inject_per_frame;
-
-    // Consume the cached lookahead message first (if any).
-    if (lookahead_msg_.has_value())
-    {
-        auto& la = *lookahead_msg_;
-        if (la.timestamp_ns > end_ns)
-            return true;   // still ahead of current window
-
-        inject_message(std::move(la));
-        ++injected;
-        ++total_injected_;
-        lookahead_msg_.reset();
-    }
-
-    BagMessage msg;
-    while (reader_.has_next() && injected < max_inject)
-    {
-        if (!reader_.read_next(msg))
-            return true;
-
-        if (msg.timestamp_ns > end_ns)
+    constexpr int64_t NEVER = std::numeric_limits<int64_t>::min();
+    const bool        done  = feed_.move_to(
+        end_ns,
+        config_.frame_budget,
+        [this]
         {
-            // Cache the overshot message for the next advance() call
-            // instead of seeking back (rosbag2 reopens the DB on seek).
-            lookahead_msg_ = std::move(msg);
-            return true;
-        }
-
-        inject_message(std::move(msg));
-        ++injected;
-        ++total_injected_;
-    }
-
-    return !reader_.has_next();
+            if (feed_.position_ns() < given_until_ns_)
+                given_until_ns_ = NEVER;   // rewound: everything counts again
+        },
+        [this](BagMessage&& message)
+        {
+            if (!feed_.arrived() && message.timestamp_ns <= given_until_ns_)
+                return true;
+            inject_message(std::move(message));
+            ++total_injected_;
+            return ++injected_ < config_.max_inject_per_frame;
+        });
+    if (feed_.arrived())
+        given_until_ns_ = feed_.position_ns();
+    return done;
 }
 
 // ---------------------------------------------------------------------------
@@ -570,13 +605,13 @@ void BagPlayer::note_decode_failure(TopicFields&       tf,
 uint64_t BagPlayer::bag_open_count() const
 {
     std::lock_guard<std::mutex> lk(mutex_);
-    return reader_.open_count();
+    return feed_.open_count();
 }
 
 uint64_t BagPlayer::reader_messages_read() const
 {
     std::lock_guard<std::mutex> lk(mutex_);
-    return reader_.messages_read();
+    return feed_.messages_read();
 }
 
 // ---------------------------------------------------------------------------

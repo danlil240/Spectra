@@ -4,6 +4,8 @@
 
 #include "core/bidi.hpp"
 #include "ui/app/launch_files.hpp"
+#include "ui/commands/doc_edit.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/time_axis.hpp"
 
@@ -307,6 +309,27 @@ Figure* LogBrowserPanel::new_figure(const std::string& title) const
     return figure_factory_ ? figure_factory_(title) : nullptr;
 }
 
+void LogBrowserPanel::edit(const Figure*                figure,
+                           const Axes*                  target,
+                           const std::string&           label,
+                           const std::function<void()>& change) const
+{
+    if (edit_)
+        edit_(figure, target, label, change);
+    else
+        change();
+}
+
+std::vector<Figure*> LogBrowserPanel::figures() const
+{
+    return figure_list_ ? figure_list_() : std::vector<Figure*>{};
+}
+
+bool LogBrowserPanel::show_figure(const Figure& figure) const
+{
+    return show_figure_ && show_figure_(figure);
+}
+
 void LogBrowserPanel::ask_save_path(const std::string&                      default_name,
                                     std::function<void(const std::string&)> on_path) const
 {
@@ -401,12 +424,44 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
 LineSeries* LogBrowserPanel::plot_payload(const LogFieldDragPayload& payload, Axes* target)
 {
     LineSeries* line = nullptr;
-    auto        plot = [&]() { line = plot_field(payload.file_id, payload.field_index, target); };
-    if (plot_step_)
-        plot_step_(plot);
-    else
-        plot();
+    edit(nullptr,
+         target,
+         "Plot field",
+         [&] { line = plot_field(payload.file_id, payload.field_index, target); });
     return line;
+}
+
+void LogBrowserPanel::before_undo(Figure& figure)
+{
+    for (auto& f : files_)
+        if (f.view)
+            f.view->before_undo(figure);
+}
+
+void push_before_undo(UndoManager& undo, LogBrowserPanel& panel, std::function<Figure*()> find)
+{
+    UndoAction step;
+    step.undo_fn = [&panel, find = std::move(find)]
+    {
+        if (Figure* figure = find())
+            panel.before_undo(*figure);
+    };
+    step.redo_fn = [] {};
+    step.owner   = &UI_STATE_OWNER;   // the marks are no part of the document
+    undo.push(std::move(step));
+}
+
+void edit_plots(UndoManager&                 undo,
+                LogBrowserPanel&             panel,
+                Figure&                      figure,
+                std::function<Figure*()>     find,
+                const std::string&           label,
+                const std::function<void()>& change)
+{
+    undo.begin_group(label);
+    if (edit_structure(&undo, figure, label, [&](StructureChange&) { change(); }))
+        push_before_undo(undo, panel, std::move(find));
+    undo.end_group();
 }
 
 void LogBrowserPanel::update_figure(Figure& figure)

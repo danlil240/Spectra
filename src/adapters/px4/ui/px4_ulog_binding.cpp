@@ -2,6 +2,7 @@
 
 #include <spectra/series.hpp>
 
+#include "adapters/px4/logs/px4_derived.hpp"
 #include "adapters/px4/ui/px4_log_plots.hpp"
 
 #include <algorithm>
@@ -68,7 +69,11 @@ spectra::BindingResult Px4UlogBindingProvider::bind_ulog(const std::string& topi
                               : "no topic " + topic_text + " in the open ULog");
     }
     const size_t samples = values.size();
-    set_field_samples(*line, log, std::move(times), std::move(values));
+    set_field_samples(*line,
+                      log,
+                      std::move(times),
+                      std::move(values),
+                      angle_full_turn(topic, field));
     return {spectra::BindingStatus::Bound,
             std::to_string(samples) + " samples from " + topic_text + "." + field};
 }

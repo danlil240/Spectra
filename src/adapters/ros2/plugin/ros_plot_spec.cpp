@@ -1,5 +1,8 @@
 #include "ros_plot_spec.hpp"
 
+#include <spectra/axes.hpp>
+#include <spectra/series.hpp>
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -99,6 +102,23 @@ std::string plot_label(const RosPlotSpec& spec)
     else if (spec.offset < 0.0)
         out += std::format(" - {:g}", -spec.offset);
     return out;
+}
+
+LineSeries* same_line(Axes&                                                 ax,
+                      const RosPlotSpec&                                    spec,
+                      const std::function<const RosPlotSpec*(LineSeries&)>& spec_of)
+{
+    const std::string wanted = plot_binding(spec);
+    for (const auto& series : ax.series())
+    {
+        auto*              line  = dynamic_cast<LineSeries*>(series.get());
+        const RosPlotSpec* shown = line ? spec_of(*line) : nullptr;
+        if (!shown || plot_binding(*shown) != wanted)
+            continue;
+        line->visible(true);
+        return line;
+    }
+    return nullptr;
 }
 
 std::string plot_binding(const RosPlotSpec& spec)

@@ -134,7 +134,8 @@ size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
                              bool                       drop_missing,
                              const HasFieldFn&          has_field_comparison,
                              const BestInstanceFn&      best_instance,
-                             const BestInstanceFn&      best_instance_comparison)
+                             const BestInstanceFn&      best_instance_comparison,
+                             std::vector<std::string>*  not_found)
 {
     size_t settled = 0;
     for (auto& group : groups)
@@ -207,6 +208,8 @@ size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
             }
             f.auto_instance = false;
             f.alternatives.clear();
+            if (!found && not_found)
+                not_found->push_back(first_default);
             if (found)
                 ++settled;
             else if (drop_missing)
@@ -221,6 +224,16 @@ size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
     }
     std::erase_if(groups, [](const SubplotGroup& g) { return g.fields.empty(); });
     return settled;
+}
+
+std::string px4_name_list(const std::vector<std::string>& names, size_t most)
+{
+    std::string out;
+    for (size_t i = 0; i < std::min(names.size(), most); ++i)
+        out += (i ? ", " : " (") + names[i];
+    if (names.size() > most)
+        out += " and " + std::to_string(names.size() - most) + " more";
+    return out.empty() ? out : out + ")";
 }
 
 }   // namespace spectra::px4

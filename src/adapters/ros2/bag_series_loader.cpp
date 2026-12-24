@@ -176,6 +176,17 @@ void BagSeriesLoader::run_worker()
             }
             job = std::move(jobs_.front());
             jobs_.pop_front();
+            // One pass over the bag for everything that waits for it.
+            while (!jobs_.empty() && jobs_.front().bag_path == job.bag_path)
+            {
+                for (BagSeriesRequest& r : jobs_.front().requests)
+                {
+                    if (std::find(job.requests.begin(), job.requests.end(), r)
+                        == job.requests.end())
+                        job.requests.push_back(std::move(r));
+                }
+                jobs_.pop_front();
+            }
         }
 
         std::vector<BagSeriesResult> results;

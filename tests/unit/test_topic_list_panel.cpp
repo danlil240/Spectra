@@ -245,8 +245,9 @@ TEST(TopicStats, SingleMessage)
     TopicStats st;
     st.push(1'000'000'000LL, 64);
     st.prune_and_compute(1'000'100'000LL);   // 100 µs later
-    // Only 1 sample → hz = 1.0 (special case), bw still 0
-    EXPECT_DOUBLE_EQ(st.hz, 1.0);
+    // One message says nothing about the rate.
+    EXPECT_DOUBLE_EQ(st.hz, 0.0);
+    EXPECT_TRUE(st.active);
     EXPECT_EQ(st.total_messages, 1u);
     EXPECT_EQ(st.total_bytes, 64u);
 }
@@ -332,6 +333,101 @@ TEST(TopicStats, Counters)
     st.push(200LL, 300);
     EXPECT_EQ(st.total_messages, 2u);
     EXPECT_EQ(st.total_bytes, 500u);
+}
+
+// A message every 2.5 s, computed four times a second: the rate stays where it is.
+TEST(TopicStats, SlowTopicHasASteadyRate)
+{
+    constexpr int64_t MS = 1'000'000;
+    TopicStats        st;
+    for (int64_t t = 0; t <= 20'000 * MS; t += 250 * MS)
+    {
+        if (t % (2'500 * MS) == 0)
+            st.push(t + 1, 100);
+        st.prune_and_compute(t + 2);
+        if (t < 2'500 * MS)
+            continue;   // one message so far
+        ASSERT_NEAR(st.displayed_hz, 0.4, 0.001) << "at " << t / MS << " ms";
+        EXPECT_NEAR(st.bandwidth_bps, 40.0, 0.1);
+        EXPECT_TRUE(st.active);
+    }
+    // The publisher is gone.
+    st.prune_and_compute(29'000 * MS);
+    EXPECT_DOUBLE_EQ(st.displayed_hz, 0.0);
+    EXPECT_FALSE(st.active);
+}
+
+// The time without a subscription is no period.
+TEST(TopicStats, GapIsNoPeriod)
+{
+    TopicStats st;
+    st.push(1'000'000'000, 8);
+    st.gap = true;
+    st.push(61'000'000'000, 8);
+    st.prune_and_compute(61'100'000'000);
+    EXPECT_DOUBLE_EQ(st.displayed_hz, 0.0);
+}
+
+TEST(TopicStats, SmoothingDoesNotDependOnTheNumberOfUpdates)
+{
+    constexpr int64_t MS   = 1'000'000;
+    const auto        rate = [&](int64_t step)
+    {
+        // 10 Hz, after 100 Hz were shown.
+        TopicStats st;
+        for (int64_t t = 0; t <= 1'500 * MS; t += 100 * MS)
+            st.push(t, 8);
+        st.displayed_hz    = 100.0;
+        st.last_compute_ns = 1'000 * MS;
+        for (int64_t t = 1'000 * MS + step; t <= 1'500 * MS; t += step)
+            st.prune_and_compute(t);
+        return st.displayed_hz;
+    };
+    EXPECT_NEAR(rate(250 * MS), rate(10 * MS), 0.5);
+}
+
+TEST(TopicListPanel, OnlyOwnTopicsAreRecognised)
+{
+    TopicInfo own              = make_topic("/rosout");
+    own.publisher_count        = 1;
+    own.local_publisher_count  = 1;
+    own.subscriber_count       = 0;
+    own.local_subscriber_count = 0;
+    TopicListPanel panel;
+    EXPECT_FALSE(panel.only_own_topics());
+    own.details_known = false;
+    panel.set_topics({own});
+    EXPECT_FALSE(panel.only_own_topics());   // not known yet
+    own.details_known = true;
+    panel.set_topics({own});
+    EXPECT_TRUE(panel.only_own_topics());
+
+    TopicInfo other             = own;
+    other.name                  = "/imu";
+    other.local_publisher_count = 0;
+    panel.set_topics({own, other});
+    EXPECT_FALSE(panel.only_own_topics());
+
+    panel.set_topics({own});
+    panel.set_bag_topics({make_topic("/odom")});
+    EXPECT_FALSE(panel.only_own_topics());
+    EXPECT_NE(TopicListPanel::no_nodes_text(7).find("on domain 7"), std::string::npos);
+}
+
+TEST(TopicListPanel, ConflictingTypesAreNamed)
+{
+    TopicInfo info = make_topic("/x", "std_msgs/msg/Float64");
+    EXPECT_TRUE(TopicListPanel::type_conflict_text(info).empty());
+    info.types.push_back("std_msgs/msg/String");
+    EXPECT_NE(TopicListPanel::type_conflict_text(info).find("std_msgs/msg/String"),
+              std::string::npos);
+}
+
+TEST(TopicListPanel, CountFollowsTheFilter)
+{
+    EXPECT_EQ(TopicListPanel::count_text(310, 310), "310 topics");
+    EXPECT_EQ(TopicListPanel::count_text(12, 310), "12 of 310 topics");
+    EXPECT_EQ(TopicListPanel::count_text(1, 1), "1 topic");
 }
 
 // ---------------------------------------------------------------------------

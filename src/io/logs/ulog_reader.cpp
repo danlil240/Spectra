@@ -500,6 +500,14 @@ bool ULogReader::open_impl(const std::string& file_path)
     size_t begin = data_offset;
     for (uint64_t at : metadata_.appended_offsets)
     {
+        count_rows(file_data, static_cast<size_t>(at), begin);
+        begin = static_cast<size_t>(at);
+    }
+    count_rows(file_data, file_size, begin);
+
+    begin = data_offset;
+    for (uint64_t at : metadata_.appended_offsets)
+    {
         if (!parse_data_section(file_data, static_cast<size_t>(at), begin))
             return false;
         begin = static_cast<size_t>(at);
@@ -549,6 +557,7 @@ bool ULogReader::open_impl(const std::string& file_path)
 
     for (auto& [key, ts] : data_)
         ts.rows.shrink_to_fit();
+    rows_by_msg_id_ = {};
 
     open_ = true;
     return true;
@@ -564,6 +573,7 @@ void ULogReader::close()
     formats_.clear();
     subscriptions_.clear();
     by_msg_id_.clear();
+    rows_by_msg_id_.clear();
     data_.clear();
     unknown_msg_id_count_ = 0;
     info_messages_.clear();
@@ -708,7 +718,7 @@ bool ULogReader::parse_header(const uint8_t* data, size_t size)
     // Check magic bytes.
     if (std::memcmp(data, k_magic, k_magic_size) != 0)
     {
-        last_error_ = "ULogReader: invalid ULog magic bytes";
+        last_error_ = "this is not a ULog file";
         return false;
     }
 
@@ -1115,6 +1125,25 @@ bool ULogReader::parse_definitions(const uint8_t* data, size_t size, size_t& off
 // ---------------------------------------------------------------------------
 // parse_data_section
 // ---------------------------------------------------------------------------
+
+void ULogReader::count_rows(const uint8_t* data, size_t limit, size_t offset)
+{
+    while (offset + MSG_HEADER_SIZE <= limit)
+    {
+        const size_t len = read_u16(data + offset);
+        const size_t end = offset + MSG_HEADER_SIZE + len;
+        if (end > limit || cancelled())
+            return;
+        if (data[offset + 2] == MSG_DATA && len >= 10)
+        {
+            const size_t id = read_u16(data + offset + MSG_HEADER_SIZE);
+            if (rows_by_msg_id_.size() <= id)
+                rows_by_msg_id_.resize(id + 1);
+            ++rows_by_msg_id_[id];
+        }
+        offset = end;
+    }
+}
 
 bool ULogReader::parse_data_section(const uint8_t* data, size_t limit, size_t offset)
 {
@@ -1591,6 +1620,11 @@ bool ULogReader::parse_data_message(const uint8_t* payload, uint16_t len)
     // Store the full field data (starting after msg_id), including the
     // timestamp field.  This way, field offsets from the FORMAT definition
     // map directly into the record.
+    const size_t stride = ts->format && ts->format->byte_size != 0
+                              ? static_cast<size_t>(ts->format->byte_size)
+                              : static_cast<size_t>(len - 2);
+    if (ts->rows.empty() && msg_id < rows_by_msg_id_.size())
+        ts->rows.reserve(rows_by_msg_id_[msg_id], stride);
     ts->rows.append(timestamp, payload + 2, len - 2, ts->format ? ts->format->byte_size : 0);
     return true;
 }

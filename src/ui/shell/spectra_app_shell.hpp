@@ -11,6 +11,7 @@
     #include <vector>
 
     #include "ui/shell/app_shell.hpp"
+    #include "ui/shell/dock_slot.hpp"
     #include "ui/theme/icons.hpp"
 
 namespace spectra
@@ -147,6 +148,7 @@ class SpectraAppShell : public AppShell
     uint64_t                    recent_menu_revision_  = 0;
     unsigned int                main_dockspace_id_     = 0;
     std::array<unsigned int, 3> slot_nodes_{};   // Left, Right, Bottom
+    CanvasRoom                  canvas_room_;
     // Panels with a dock_share() that were put in their place.
     std::unordered_set<std::string> placed_panels_;
 };

@@ -180,18 +180,24 @@ TEST(RingBuffer, FIFOOrder)
     }
 }
 
-TEST(RingBuffer, DropOldestWhenFull)
+// Only the consumer takes samples out: a full buffer refuses new ones, and says so.
+TEST(RingBuffer, AFullBufferTakesNoMore)
 {
-    RingBuffer rb(4);   // capacity 4
-    for (int i = 0; i < 6; ++i)
-        rb.push({static_cast<int64_t>(i), static_cast<double>(i)});
+    RingBuffer    rb(16);
+    const int64_t capacity = static_cast<int64_t>(rb.capacity());
+    for (int64_t i = 0; i < capacity; ++i)
+        EXPECT_TRUE(rb.push({i, static_cast<double>(i)}));
+    EXPECT_FALSE(rb.push({capacity, 0.0}));
+    EXPECT_EQ(rb.size(), rb.capacity());
 
-    // Buffer is full; should contain the 4 most-recent or oldest 4 depending
-    // on drop policy.  Our push() drops oldest on overflow.
-    // After pushing 6 into a 4-slot buffer: indices 2,3,4,5 remain.
     FieldSample s;
-    ASSERT_TRUE(rb.pop(s));
-    EXPECT_GE(s.timestamp_ns, 0LL);   // some valid entry survived
+    for (int64_t i = 0; i < capacity; ++i)
+    {
+        ASSERT_TRUE(rb.pop(s));
+        EXPECT_EQ(s.timestamp_ns, i);
+    }
+    EXPECT_FALSE(rb.pop(s));
+    EXPECT_TRUE(rb.push({capacity, 0.0}));
 }
 
 TEST(RingBuffer, Peek)
@@ -716,7 +722,7 @@ TEST_F(GenericSubscriberTest, PendingBeforeStart)
 // Suite 10: High-frequency stress (ring buffer overflow behaviour)
 // ===========================================================================
 
-TEST_F(GenericSubscriberTest, RingBufferOverflowDropsOldest)
+TEST_F(GenericSubscriberTest, RingBufferOverflowIsCounted)
 {
     const std::string topic = "/gs_test_overflow";
     const size_t      depth = 16;   // tiny buffer
@@ -744,8 +750,11 @@ TEST_F(GenericSubscriberTest, RingBufferOverflowDropsOldest)
     // Buffer should be full but not exceed capacity.
     EXPECT_LE(sub.pending(id), depth);
 
-    // Stats must count ring drops.
-    EXPECT_GT(sub.stats().samples_dropped, 0u);
+    // Every sample is in the buffer or counted as lost.
+    const SubscriberStats stats = sub.stats();
+    EXPECT_GT(stats.samples_dropped, 0u);
+    EXPECT_EQ(stats.samples_written + stats.samples_dropped, stats.messages_received);
+    EXPECT_EQ(sub.pending(id), stats.samples_written);
 
     sub.stop();
 }

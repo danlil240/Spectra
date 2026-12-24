@@ -89,5 +89,7 @@ std::span<const std::string_view> mav_value_names(const MavMessageDef& msg);
 
 // Unit of a decoded value ("roll", "q[2]"); "" when it has none.
 std::string_view mav_value_unit(const MavMessageDef& msg, std::string_view value_name);
+// Is it always a whole number (an integer field that is not scaled)?
+bool mav_value_is_whole(const MavMessageDef& msg, std::string_view value_name);
 
 }   // namespace spectra::px4

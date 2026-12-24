@@ -235,6 +235,7 @@ struct TopicMonitorState
     bool show_pubs{true};
     bool show_subs{true};
     bool show_bw{true};
+    bool show_age{true};
 };
 
 // ---------------------------------------------------------------------------

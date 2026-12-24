@@ -54,6 +54,8 @@ Programs that use the C++ library must be compiled again.
   and the layout of many plots with shared axes.
 - Saving and autosaving happen in the background, also for large images, surfaces and 3D plots.
 - Resizing a window no longer waits for the GPU at each step.
+- Pan and zoom follow the pointer more closely. A window is drawn only for what happens in it, and a slow
+  monitor no longer slows the windows on a faster one.
 - In a split view every pane keeps its data tips and notes; the tooltip and crosshair work in the pane
   under the mouse, and the crosshair shows its place on linked plots.
 - Commands that cannot work say what is missing, and the palette lists the best match first.
@@ -116,7 +118,15 @@ Programs that use the C++ library must be compiled again.
   a tab flicked quickly out of a window becomes a window (X11).
 - New windows appear with their content instead of empty, and a minimised window is no longer drawn.
 - New data shows at once in a window at rest.
-- Copy as Image and Export no longer stop the window until the image is written.
+- Copy as Image and Export no longer stop the window until the image is written, several exports at once
+  no longer disturb each other or the window's style, and an export no longer takes Ctrl+C.
+- Closing a window while images are written or a large CSV loads is immediate.
+- On a scaled display (Windows, X11) the interface and plot text have the right size, each window for the
+  display it is on.
+- Live plots and animations go on while a window is moved or resized on Windows.
+- Legend, data tips and overlays stay with the plot when the layout changes.
+- The mouse wheel zooms the plot right after the pointer leaves a panel.
+- SDL3 builds: shortcuts no longer act on the plot behind an open dialog.
 - The tab strip, data tips, tooltips, crosshair labels and notes follow the UI scale. Docked panels leave
   room for the plot in small windows, the export dialog fits them, and the tool rail keeps Settings and
   Help in view.
@@ -163,9 +173,12 @@ Programs that use the C++ library must be compiled again.
 - Ctrl+C during a call does not break the session, and programs with more than 1024 open files work.
 - Curves bound to a slider follow it at 60 Hz.
 - Thread-safe series apply changes in the order they were made.
+- `App::step()` in a program's own loop draws every change at once and never waits longer than a frame.
 - Embedding: `background_alpha`, the redraw callback and the tooltip callback work.
 - Qt: deleting a window without `detach_window()` is safe, a canvas keeps drawing while it is resized, and
-  several canvases no longer share hover and keyboard state.
+  several canvases no longer share hover and keyboard state. Tick labels, legend and margins follow the
+  interface scale a host sets.
+- The overlays of plugins are drawn on 2D plots.
 - Plugins stay loaded when their window closes, a plugin that fails to load says why, and an error in a
   plugin's command or panel no longer ends the app.
 

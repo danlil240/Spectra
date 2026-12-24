@@ -150,6 +150,9 @@ class AxisLinkManager
     // Add a 3D axes to an existing group.
     void add_to_group_3d(LinkGroupId id, Axes3D* ax);
 
+    // Remove 3D axes from one 3D group.
+    void remove_from_group_3d(LinkGroupId id, const std::vector<Axes3D*>& axes);
+
     // Remove a 3D axes from all 3D groups.
     void remove_from_all_3d(Axes3D* ax);
 
@@ -195,6 +198,9 @@ class AxisLinkManager
     // Get all groups.
     const std::unordered_map<LinkGroupId, LinkGroup>& groups() const;
 
+    // Get all 3D groups.
+    const std::unordered_map<LinkGroupId, Link3DGroup>& groups_3d() const { return groups_3d_; }
+
     // Total number of groups.
     size_t group_count() const;
 
@@ -206,8 +212,18 @@ class AxisLinkManager
     using AxesToIndex = std::function<int(const Axes*)>;
     using IndexToAxes = std::function<Axes*(int)>;
 
-    std::string serialize(const AxesToIndex& mapper) const;
-    void        deserialize(const std::string& json, const IndexToAxes& mapper);
+    // 3D axes have positions of their own; without a 3D mapper their links are
+    // left out.
+    using Axes3DToIndex = std::function<int(const Axes3D*)>;
+    using IndexToAxes3D = std::function<Axes3D*(int)>;
+
+    std::string serialize(const AxesToIndex& mapper, const Axes3DToIndex& mapper3d = {}) const;
+    // Replaces every group, or with @p keep_existing adds the saved ones to
+    // them.  A saved group with fewer than two axes left is dropped.
+    void deserialize(const std::string&   json,
+                     const IndexToAxes&   mapper,
+                     const IndexToAxes3D& mapper3d      = {},
+                     bool                 keep_existing = false);
 
     // ── Callbacks ────────────────────────────────────────────────────
 
@@ -268,5 +284,15 @@ size_t unlink_axes(AxisLinkManager& mgr, const std::vector<Axes*>& axes, LinkAxi
 // Same for 3D axes: link all on `axis` (X, Y, Z or All) and copy the first
 // one's linked limits to the others.
 size_t link_axes3d_synced(AxisLinkManager& mgr, const std::vector<Axes3D*>& axes, LinkAxis axis);
+bool axes3d_all_linked(const AxisLinkManager& mgr, const std::vector<Axes3D*>& axes, LinkAxis axis);
+size_t unlink_axes3d(AxisLinkManager& mgr, const std::vector<Axes3D*>& axes, LinkAxis axis);
+
+// Are the subplots of one figure linked on `axis`?  2D and 3D subplots are
+// linked separately; a kind with fewer than two subplots, or without the
+// dimension, does not count.
+bool subplots_all_linked(const AxisLinkManager&      mgr,
+                         const std::vector<Axes*>&   axes2d,
+                         const std::vector<Axes3D*>& axes3d,
+                         LinkAxis                    axis);
 
 }   // namespace spectra

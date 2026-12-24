@@ -66,10 +66,13 @@ std::vector<CommandDescriptor> make_axes_commands(CommandContext& ctx)
             return;
         }
         const LinkAxis axis2d = axis & LinkAxis::Both;
-        if (a2.size() >= 2 && static_cast<uint8_t>(axis2d) != 0
-            && axes_all_linked(link_mgr, a2, axis2d))
+        if (axis == LinkAxis::All && a3.size() >= 2)
+            what = "X, Y and Z";
+        if (subplots_all_linked(link_mgr, a2, a3, axis))
         {
-            unlink_axes(link_mgr, a2, axis2d);
+            if (static_cast<uint8_t>(axis2d) != 0)
+                unlink_axes(link_mgr, a2, axis2d);
+            unlink_axes3d(link_mgr, a3, axis);
             link_mgr.clear_shared_cursor();
             toasts.info(std::string(what) + " axes unlinked");
             SPECTRA_LOG_INFO("axes_link", std::string("Unlinked ") + what);

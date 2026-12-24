@@ -1054,19 +1054,20 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
         axes_items.emplace_back("", nullptr);
     }
 
-    std::vector<Axes*> axes2d;
-    size_t             n3d = 0;
+    std::vector<Axes*>   axes2d;
+    std::vector<Axes3D*> axes3d;
     if (current_figure_)
     {
         for (auto& ax : current_figure_->axes_mut())
             if (ax)
                 axes2d.push_back(ax.get());
         for (auto& ab : current_figure_->all_axes_mut())
-            if (dynamic_cast<Axes3D*>(ab.get()))
-                ++n3d;
+            if (auto* a3 = dynamic_cast<Axes3D*>(ab.get()))
+                axes3d.push_back(a3);
     }
-    const bool can_link    = axis_link_mgr_ && (axes2d.size() >= 2 || n3d >= 2);
-    const bool can_link_3d = axis_link_mgr_ && n3d >= 2;
+    const size_t n3d         = axes3d.size();
+    const bool   can_link    = axis_link_mgr_ && (axes2d.size() >= 2 || n3d >= 2);
+    const bool   can_link_3d = axis_link_mgr_ && n3d >= 2;
 
     auto link_item = [&](const char* label, const char* id, LinkAxis axis, bool enabled)
     {
@@ -1081,7 +1082,7 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
         if (shortcut_manager_ && command_registry_)
             item.shortcut = menu_shortcut_text(shortcut_manager_, command_registry_, id);
         const bool linked =
-            axis_link_mgr_ && axes2d.size() >= 2 && axes_all_linked(*axis_link_mgr_, axes2d, axis);
+            axis_link_mgr_ && subplots_all_linked(*axis_link_mgr_, axes2d, axes3d, axis);
         item.checked = [linked]() { return linked; };
         if (!enabled)
             item.tooltip = [axis]() -> std::string
@@ -1094,7 +1095,7 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
     link_item("Link X Axes", "axes.link_x", LinkAxis::X, can_link);
     link_item("Link Y Axes", "axes.link_y", LinkAxis::Y, can_link);
     link_item("Link Z Axes", "axes.link_z", LinkAxis::Z, can_link_3d);
-    link_item("Link All Axes", "axes.link_all", LinkAxis::Both, can_link);
+    link_item("Link All Axes", "axes.link_all", LinkAxis::All, can_link);
     axes_items.emplace_back("", nullptr);
     {
         MenuItem item("Link X Across All Figures",

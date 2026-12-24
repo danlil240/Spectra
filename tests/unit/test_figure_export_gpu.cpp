@@ -8,7 +8,6 @@
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_stats.hpp>
 
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -16,6 +15,7 @@
 
 #include "daemon/figure_export.hpp"
 #include "daemon/figure_store.hpp"
+#include "env_guard.hpp"
 #include "ipc/figure_document.hpp"
 #include "support/series_samples.hpp"
 
@@ -38,9 +38,7 @@ class FigureExportGpu : public ::testing::Test
         // Keep the user's saved settings out of the export.
         cfg_dir_ = dir_ / "config";
         fs::create_directories(cfg_dir_);
-#ifndef _WIN32
-        ::setenv("SPECTRA_CONFIG_DIR", cfg_dir_.c_str(), 1);
-#endif
+        config_env_.set(cfg_dir_.string());
 
         fid_          = model_.create_figure("export", 640, 400);
         const auto ax = model_.add_axes(fid_, -0.5, 3.5, 0.0, 10.0);
@@ -60,9 +58,6 @@ class FigureExportGpu : public ::testing::Test
 
     void TearDown() override
     {
-#ifndef _WIN32
-        ::unsetenv("SPECTRA_CONFIG_DIR");
-#endif
         std::error_code ec;
         fs::remove_all(dir_, ec);
     }
@@ -88,6 +83,7 @@ class FigureExportGpu : public ::testing::Test
 
     fs::path            dir_;
     fs::path            cfg_dir_;
+    test::EnvGuard      config_env_{"SPECTRA_CONFIG_DIR"};
     daemon::FigureStore model_;
     uint64_t            fid_ = 0;
 };

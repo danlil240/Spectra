@@ -1372,7 +1372,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
             draw_plugins_panel();
 
         if (topics_panel_)
-            topics_panel_->draw();
+            topics_panel_->draw(current_figure_);
         if (log_browser_panel_)
             log_browser_panel_->draw(current_figure_);
     }

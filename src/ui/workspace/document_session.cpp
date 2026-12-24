@@ -582,6 +582,22 @@ void DocumentSession::detect_changes()
         saved_tracker_->detect(now);
     if (tracker_.detect(now))
         autosave_.mark_dirty();
+    // The same when only figures are left that were always empty.  One that was
+    // emptied is a change, and so is mark_modified(): both count as modified.
+    if (now.blank() && path_.empty() && !saving() && tracker_.is_modified()
+        && std::ranges::none_of(now.figures,
+                                [this](const auto& f) { return is_figure_modified(f.first); }))
+    {
+        tracker_.mark_saved(now);
+        discard_autosave();
+    }
+}
+
+void DocumentSession::figures_opened()
+{
+    // A Save As that is still being written gives the window a file.
+    if (path_.empty() && !saving())
+        absorb_external_changes();
 }
 
 void DocumentSession::absorb_external_changes()
@@ -845,8 +861,7 @@ void DocumentSession::tick_autosave()
                              autosave_error_told_ + ". Save the workspace to keep your changes.");
     }
     // The restored work is in this window's autosave now.
-    if (!restored_files_.empty()
-        && autosave_.time_since_last_save() <= WorkspaceAutosave::Clock::now() - restored_at_)
+    if (!restored_files_.empty() && autosave_.saved_since(restored_at_))
         remove_restored_files();
 }
 

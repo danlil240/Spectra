@@ -34,6 +34,11 @@ struct Window
                 s.structure = 17;
                 for (const auto& [id, fig] : figures)
                 {
+                    if (is_blank_figure(*fig))
+                    {
+                        s.figures.emplace_back(id, k_blank_figure);
+                        continue;
+                    }
                     s.structure = s.structure * 31 + id;
                     s.figures.emplace_back(id, figure_fingerprint(*fig));
                 }
@@ -132,6 +137,29 @@ TEST(FigureHandover, ATabTheUserMadeIsUnsavedWork)
     move_figure(w1, w2, 2);
     EXPECT_TRUE(w2.doc.is_modified());
     EXPECT_FALSE(w1.doc.is_modified()) << "the first window is as it was before the new tab";
+}
+
+// An empty tab torn off into a window of its own: nothing to ask there, until
+// something is plotted in it.
+TEST(FigureHandover, AnEmptyTabIsNoUnsavedWork)
+{
+    auto   a = make_figure();
+    Figure empty;
+    empty.subplot(1, 1, 1);
+    Window w1, w2;
+    w1.add(1, *a);
+    w1.doc.adopt_opened("one.spectra");
+    w1.frame();
+    w1.add(2, empty);
+    w1.frame();
+    move_figure(w1, w2, 2);
+    EXPECT_FALSE(w1.doc.is_modified());
+    EXPECT_FALSE(w2.doc.is_modified());
+    EXPECT_TRUE(w2.doc.confirm_close_window({}));
+
+    empty.axes_mut()[0]->line(std::vector<float>{0, 1}, std::vector<float>{0, 1});
+    w2.frame();
+    EXPECT_TRUE(w2.doc.is_figure_modified(2));
 }
 
 TEST(FigureHandover, FileGoesAlongOnlyWithItsLastFigure)

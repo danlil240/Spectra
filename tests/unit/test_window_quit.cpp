@@ -25,6 +25,7 @@
 #include "ui/figures/figure_manager.hpp"
 #include "ui/window/window_manager.hpp"
 #include "ui/workspace/document_session.hpp"
+#include "ui/workspace/figure_serializer.hpp"
 
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
@@ -133,6 +134,65 @@ TEST_F(WindowQuit, CancelledExitKeepsEveryWindowAndTheShownFigure)
     ui.document.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
     app_->step();
     EXPECT_EQ(wm->window_count(), 0u);
+}
+
+// Exit with an empty new figure asked to save it.
+TEST_F(WindowQuit, ExitWithAnEmptyFigureAsksNothing)
+{
+    WindowManager*   wm = app_->window_manager();
+    WindowUIContext& ui = *wm->windows().front()->ui_ctx;
+    ASSERT_TRUE(ui.cmd_registry.execute("figure.close"));
+    steps(3);
+    ASSERT_EQ(ui.fig_mgr->count(), 0u);
+    ASSERT_TRUE(ui.cmd_registry.execute("figure.new"));
+    steps(5);
+    ASSERT_EQ(ui.fig_mgr->count(), 1u);
+    EXPECT_FALSE(ui.document.is_modified());
+    ASSERT_TRUE(ui.cmd_registry.execute("app.quit"));
+    app_->step();
+    EXPECT_EQ(wm->window_count(), 0u);
+}
+
+// A file that was only opened and looked at, drawn for a while: nothing the
+// window does by itself may count as a change.
+TEST_F(WindowQuit, ExitAfterOpeningAFileAsksNothing)
+{
+    namespace fs       = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "spectra_only_opened_test";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    WindowManager*   wm  = app_->window_manager();
+    WindowUIContext& ui  = *wm->windows().front()->ui_ctx;
+    Figure*          fig = ui.fig_mgr->get_figure(ui.fig_mgr->active_index());
+    ASSERT_NE(fig, nullptr);
+    test::build_fixture_figure(*fig);
+    steps(2);
+    const std::string figure    = (dir / "figure.spectra").string();
+    const std::string workspace = (dir / "workspace.spectra").string();
+    ASSERT_TRUE(FigureSerializer::save(figure, *fig));
+    bool saved = false;
+    ui.document.save_to(workspace, [&saved](bool ok) { saved = ok; });
+    for (int i = 0; i < 500 && !saved; ++i)
+        steps(1);
+    ASSERT_TRUE(saved);
+
+    for (const std::string& path : {workspace, figure})
+    {
+        SCOPED_TRACE(path);
+        while (ui.fig_mgr->count() > 0)
+        {
+            ui.fig_mgr->queue_close_keep_window(ui.fig_mgr->active_index());
+            steps(2);
+        }
+        ASSERT_TRUE(ui.open_file_fn(path));
+        steps(10);
+        ASSERT_EQ(ui.fig_mgr->count(), 1u);
+        EXPECT_FALSE(ui.document.is_modified());
+    }
+    ASSERT_TRUE(ui.cmd_registry.execute("app.quit"));
+    app_->step();
+    EXPECT_EQ(wm->window_count(), 0u);
+    fs::remove_all(dir);
 }
 
 // Alt+F4 on an idle window with unsaved changes: the question waited for the
@@ -437,7 +497,10 @@ TEST_F(WindowQuit, WindowWhoseLastTabMovedAwayIsGone)
     ASSERT_EQ(wm->window_count(), 2u);
     WindowContext* second = wm->windows().back();
     const FigureId moved  = second->ui_ctx->fig_mgr->figure_ids().front();
-    second->ui_ctx->document.mark_modified();
+    second->ui_ctx->fig_mgr->get_figure(moved)->axes_mut()[0]->line(std::vector<float>{0.0f, 1.0f},
+                                                                    std::vector<float>{0.0f, 1.0f});
+    steps(2);
+    ASSERT_TRUE(second->ui_ctx->document.is_modified());
 
     app_->session()->queue_move({moved, main_win->id, 0, 0.0f, 0.0f, INVALID_FIGURE_ID});
     steps(4);

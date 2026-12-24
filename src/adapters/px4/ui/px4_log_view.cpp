@@ -19,7 +19,7 @@
 #include "io/logs/ulog_log_reader.hpp"
 #include "adapters/px4/ui/px4_layout_loader.hpp"
 #include "adapters/px4/ui/ulog_file_panel.hpp"
-#include "ui/workspace/data_binding.hpp"
+#include "core/data_binding.hpp"
 
 namespace spectra::px4
 {

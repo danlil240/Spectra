@@ -35,7 +35,7 @@
     #include "ui/app/window_png_export.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/settings/settings_store.hpp"
-    #include "ui/workspace/data_binding.hpp"
+    #include "core/data_binding.hpp"
 
     #include <algorithm>
     #include <cctype>
@@ -452,8 +452,15 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                                              return i < axes.size() ? axes[i] : nullptr;
                                          });
     };
+    // Notes live in DataInteraction, also those of a figure without data.
+    auto is_blank = [&](const Figure& fig)
+    {
+        return is_blank_figure(fig)
+               && (!data_interaction
+                   || data_interaction->capture_overlay_snapshot(fig).annotations.empty());
+    };
     // Which axes are linked on what, whatever the groups are called.
-    auto axis_links_fingerprint = [&]() -> uint64_t
+    auto axis_links_fingerprint = [&, is_blank]() -> uint64_t
     {
         uint64_t sum = 0;   // groups have no order
         for (const auto& [group_id, group] : ui_ctx.axis_link_mgr.groups())
@@ -463,7 +470,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             for (FigureId id : fig_mgr.figure_ids())
             {
                 Figure* fig = registry.get(id);
-                if (!fig)
+                if (!fig || is_blank(*fig))
                     continue;
                 for (size_t i = 0; i < fig->axes().size(); ++i)
                 {
@@ -657,16 +664,22 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     document.set_toasts(&toasts);
     document.set_capture_fn(capture_document);
     document.set_snapshot_fn(
-        [&, axis_links_fingerprint]()
+        [&, axis_links_fingerprint, is_blank]()
         {
             DocumentTracker::Snapshot snap;
             uint64_t                  h = 1469598103934665603ULL;
             for (FigureId id : fig_mgr.figure_ids())
             {
+                Figure* fig = registry.get(id);
+                if (fig && is_blank(*fig))
+                {
+                    snap.figures.emplace_back(id, k_blank_figure);
+                    continue;
+                }
                 const std::string title = fig_mgr.get_title(id);
                 h                       = (h ^ static_cast<uint64_t>(id)) * 1099511628211ULL;
                 h                       = (h ^ std::hash<std::string>{}(title)) * 1099511628211ULL;
-                if (Figure* fig = registry.get(id))
+                if (fig)
                 {
                     // Data tips and annotations live in DataInteraction, not
                     // the Figure, but are saved with it: editing them counts.
@@ -1108,6 +1121,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
          move_file_to_new_window](const std::string& path) -> bool
         {
             const std::string name = file_name_of(path);
+            document.detect_changes();   // made before the file came
             switch (WorkspaceDocument::sniff_file(path))
             {
                 case SpectraFileKind::Missing:
@@ -1129,6 +1143,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     // Three files opened are three tabs "Figure 1" otherwise.
                     if (const auto ids = fig_mgr.figure_ids(); ids.size() == open_before + 1)
                         fig_mgr.name_after_file(ids.back(), path);
+                    document.figures_opened();
                     if (damaged > 0)
                     {
                         // Not the save target: saving would write the file
@@ -1172,6 +1187,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                         toasts.error("Could not open " + name, "The figure file is damaged");
                         return false;
                     }
+                    document.figures_opened();
                     layout_session.recent().push(path);
                     toasts.success("Opened " + name, ui::ToastQueue::folder_detail(path));
                     return true;
@@ -1181,6 +1197,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                         toasts.error("Could not open " + name, "Not a valid Spectra layout");
                         return false;
                     }
+                    document.figures_opened();
                     return true;
                 case SpectraFileKind::Unknown:
                 default:
@@ -1189,6 +1206,13 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             }
         });
     document.set_open_fn(open_workspace_document);
+    layout_session.set_fill_guard(
+        [&](const std::function<void()>& fill)
+        {
+            document.detect_changes();
+            fill();
+            document.absorb_external_changes();
+        });
 
     cmds.push_back({"file.open_layout",
                     "Open Layout...",

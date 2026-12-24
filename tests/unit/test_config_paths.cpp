@@ -175,6 +175,18 @@ TEST(ConfigDirEnvironment, RestoredAfterScope)
     }
 }
 
+// ─── The test programs themselves ────────────────────────────────────────────
+
+// Run by ctest or by hand, a test program must not see the settings of the
+// person who runs it (tests/util/private_config_dir.cpp).
+TEST(ConfigDirInTests, StartsAsAnEmptyFolder)
+{
+    const fs::path dir = spectra::user_config_dir();
+    EXPECT_TRUE(spectra::user_config_dir_overridden());
+    ASSERT_TRUE(fs::is_directory(dir)) << dir;
+    EXPECT_TRUE(fs::is_empty(dir)) << dir;
+}
+
 // ─── Every per-user file follows the config dir ──────────────────────────────
 
 #ifdef SPECTRA_USE_IMGUI

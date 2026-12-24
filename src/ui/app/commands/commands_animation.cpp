@@ -54,31 +54,8 @@ std::vector<CommandDescriptor> make_animation_commands(CommandContext& ctx)
                         // still saying "Following" (and the next Space only
                         // toggled the follow, never the clock).
                         Figure* fig = active_figure;
-                        if (fig)
-                        {
-                            bool any_live   = false;
-                            bool all_follow = true;
-                            for (const auto& ax : fig->axes())
-                            {
-                                if (!ax || !ax->has_presented_buffer())
-                                    continue;
-                                any_live   = true;
-                                all_follow = all_follow && ax->is_presented_buffer_following();
-                            }
-                            if (any_live)
-                            {
-                                for (auto& ax : fig->axes_mut())
-                                {
-                                    if (!ax || !ax->has_presented_buffer())
-                                        continue;
-                                    if (all_follow)
-                                        ui::pause_live_follow(*ax);
-                                    else
-                                        ui::resume_live_follow(*ax);
-                                }
-                                return;
-                            }
-                        }
+                        if (fig && ui::toggle_live_follow(*fig))
+                            return;
                         // Always allow pausing/stopping if already playing.
                         if (timeline_editor.is_playing())
                         {

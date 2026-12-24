@@ -308,6 +308,28 @@ uint64_t figure_fingerprint(const Figure& figure)
     return h.get();
 }
 
+bool is_blank_figure(const Figure& figure)
+{
+    bool blank = figure.suptitle().empty();
+    figure.for_each_axes(
+        [&blank](const AxesBase* ax)
+        {
+            blank = blank && ax->series().empty() && ax->get_title().empty();
+            if (const auto* a2 = dynamic_cast<const Axes*>(ax))
+                blank = blank && a2->get_xlabel().empty() && a2->get_ylabel().empty()
+                        && a2->annotations().empty();
+            else if (const auto* a3 = dynamic_cast<const Axes3D*>(ax))
+                blank = blank && a3->get_xlabel().empty() && a3->get_ylabel().empty()
+                        && a3->get_zlabel().empty();
+        });
+    return blank;
+}
+
+bool DocumentTracker::Snapshot::blank() const
+{
+    return std::ranges::all_of(figures, [](const auto& f) { return f.second == k_blank_figure; });
+}
+
 bool DocumentTracker::detect(const Snapshot& now)
 {
     if (!initialized_)
@@ -408,7 +430,7 @@ bool DocumentTracker::is_modified() const
         return true;
     for (const auto& [id, e] : figures_)
     {
-        if (e.modified || e.unfiled)
+        if (e.unsaved())
             return true;
     }
     return false;
@@ -421,7 +443,7 @@ bool DocumentTracker::is_figure_modified(FigureId id) const
         return false;
     // A document-wide mark (restored autosave, merged open) cannot say which
     // figure changed: treat every figure as modified so closing one prompts.
-    return forced_ || it->second.modified || it->second.unfiled;
+    return forced_ || it->second.unsaved();
 }
 
 bool DocumentTracker::was_saved(FigureId id) const
@@ -433,7 +455,7 @@ size_t DocumentTracker::modified_figure_count() const
 {
     size_t n = 0;
     for (const auto& [id, e] : figures_)
-        n += (e.modified || e.unfiled) ? 1 : 0;
+        n += e.unsaved() ? 1 : 0;
     return n;
 }
 

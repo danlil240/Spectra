@@ -19,7 +19,7 @@
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/topics/topics_panel.hpp"
 #include "ui/data/csv_plot.hpp"
-#include "ui/workspace/data_binding.hpp"
+#include "core/data_binding.hpp"
 
 namespace spectra::ui::data_sidebar
 {

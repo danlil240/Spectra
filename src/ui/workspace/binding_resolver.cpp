@@ -8,7 +8,7 @@
 #include <system_error>
 
 #include "core/data_origin.hpp"
-#include "data_binding.hpp"
+#include "core/data_binding.hpp"
 #include "math/data_transform.hpp"
 
 namespace spectra

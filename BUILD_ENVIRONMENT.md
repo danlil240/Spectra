@@ -156,8 +156,10 @@ files and sessions) lives in one config directory (`src/core/config_paths.hpp`),
 2. `$XDG_CONFIG_HOME/spectra` if `XDG_CONFIG_HOME` is set and absolute (not on Windows);
 3. `$HOME/.config/spectra` (falling back to `%USERPROFILE%\.config\spectra`) — the historical default.
 
-Tests, QA runs and screenshot scripts should export `SPECTRA_CONFIG_DIR=$(mktemp -d)` instead of
-overriding `HOME`; windowed apps then cannot read saved user settings. Log files follow
+The C++ test programs do this for themselves: each run gets a new, empty config directory, under
+`ctest` and when started directly (`tests/util/private_config_dir.cpp`). QA runs and screenshot
+scripts should export `SPECTRA_CONFIG_DIR=$(mktemp -d)` instead of overriding `HOME`; windowed apps
+then cannot read saved user settings. Log files follow
 `XDG_STATE_HOME` separately (`$HOME/.local/state/spectra` by default). A legacy
 `~/.spectra/default_theme.json` is still read when the config directory is not redirected.
 

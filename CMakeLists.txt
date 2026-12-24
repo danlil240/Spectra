@@ -430,7 +430,6 @@ foreach(_ui_src
     src/ui/dialogs/file_dialog.cpp
     src/ui/ui_interaction_log.cpp
     src/ui/workspace/figure_serializer.cpp
-    src/ui/workspace/data_binding.cpp
     src/ui/workspace/binding_resolver.cpp
     src/ui/commands/series_clipboard.cpp
     src/ui/commands/series_ops.cpp
@@ -965,6 +964,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/export_options_dialog.cpp
         src/ui/overlay/csv_export_dialog.cpp
         src/ui/topics/topics_panel.cpp
+        src/ui/topics/topic_window.cpp
         src/ui/logs/log_browser_panel.cpp
         src/ui/data_sidebar/data_sidebar_model.cpp
         src/ui/data_sidebar/builtin_providers.cpp

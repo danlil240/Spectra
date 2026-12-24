@@ -1545,6 +1545,7 @@ std::vector<uint8_t> encode_fb_req_subscribe_topic(const ReqSubscribeTopicPayloa
     b.add_figure_id(p.figure_id);
     b.add_axes_index(p.axes_index);
     b.add_series_index(p.series_index);
+    b.add_live_window(p.live_window);
     fbb.Finish(b.Finish());
     return finalize(fbb);
 }
@@ -1561,6 +1562,7 @@ std::optional<ReqSubscribeTopicPayload> decode_fb_req_subscribe_topic(std::span<
     p.figure_id    = fb->figure_id();
     p.axes_index   = fb->axes_index();
     p.series_index = fb->series_index();
+    p.live_window  = fb->live_window();
     return p;
 }
 

@@ -28,6 +28,10 @@ summarise the main changes rather than listing every commit.
 - The same in native Wayland (`SPECTRA_WAYLAND_NATIVE=1`, or a system without XWayland). There the
   desktop chooses where the new window opens.
 - The card on the cursor is drawn at the right size on displays scaled above 100 %.
+- The packages for Ubuntu 26.04 are built with the standard libraries of Ubuntu, so they do not need a
+  processor with AVX2.
+- Closing a window no longer asks to save an empty figure, or a saved figure, workspace or layout that was
+  only opened. A file added to the window of another file still asks, because Save writes both.
 
 ## [0.8.1] - 2026-12-24
 
@@ -38,6 +42,7 @@ Programs that use the C++ library must be compiled again.
 ### Added
 
 - Settings, Appearance, Motion: follow the system, full or reduced motion.
+- Topics panel: a time window (5 s to 5 min, or all data) for topic plots, and Pause / Resume.
 - SVG and PDF: a series of more than 100 000 shapes is embedded as a picture, so that viewers can open
   the file. A box in the export dialog, `ExportOptions::vectors_only`, and `vectors_only` in Python and
   Rust keep the shapes.
@@ -54,6 +59,9 @@ Programs that use the C++ library must be compiled again.
 
 ### Changed
 
+- **A plotted topic shows its latest 10 seconds and follows them,** instead of all its samples. So Space,
+  End and the live pill pause and resume it. *All data* in the Topics panel gives the old view; topics
+  whose x is not a time still have it.
 - **A window stays open when a figure's animation with a duration ends.** Before, the app closed.
   Without a window it still ends.
 - **With windows open, the file of `Figure::save_png()` is written in the background:** it may not exist

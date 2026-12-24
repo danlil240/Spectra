@@ -598,7 +598,7 @@ TEST(UiShellWelcomeGpu, EscPutsTheRestorePromptOffAndKeepsTheAutosave)
             fi.display_h = 600.0f;
             ui.new_frame_headless(fi);
             ui.build_empty_ui();
-            open = ImGui::IsPopupOpen(kPopup, ImGuiPopupFlags_AnyPopupLevel);
+            open = ImGui::IsPopupOpen(kPopup);
             ImGui::EndFrame();
         };
         frame();

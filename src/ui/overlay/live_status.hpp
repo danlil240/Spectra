@@ -5,6 +5,7 @@
 // newest sample the view's right edge is.  Header-only and toolkit-free.
 
 #include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -78,6 +79,42 @@ inline void pause_live_follow(Axes& axes)
         return;
     const AxisLimits x = axes.x_limits();
     axes.xlim(x.min, x.max);
+}
+
+// Live state of a whole figure: following while every live axes does, and
+// behind as far as the axes that is furthest behind.
+inline LiveAxesStatus live_status(const Figure& figure)
+{
+    LiveAxesStatus all;
+    all.following = true;
+    for (const auto& ax : figure.axes())
+    {
+        if (!ax || !ax->has_presented_buffer())
+            continue;
+        const LiveAxesStatus st = live_status(*ax);
+        all.live                = true;
+        all.following           = all.following && st.following;
+        all.behind_seconds      = std::max(all.behind_seconds, st.behind_seconds);
+    }
+    all.following = all.live && all.following;
+    return all;
+}
+
+// Pause every live axes of @p figure, or resume them all when one is paused.
+// False when the figure has none.
+inline bool toggle_live_follow(Figure& figure)
+{
+    const LiveAxesStatus st = live_status(figure);
+    for (auto& ax : figure.axes_mut())
+    {
+        if (!ax || !ax->has_presented_buffer())
+            continue;
+        if (st.following)
+            pause_live_follow(*ax);
+        else
+            resume_live_follow(*ax);
+    }
+    return st.live;
 }
 
 }   // namespace spectra::ui

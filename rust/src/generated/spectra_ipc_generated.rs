@@ -8132,6 +8132,7 @@ impl<'a> ReqSubscribeTopicPayload<'a> {
   pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 6;
   pub const VT_AXES_INDEX: flatbuffers::VOffsetT = 8;
   pub const VT_SERIES_INDEX: flatbuffers::VOffsetT = 10;
+  pub const VT_LIVE_WINDOW: flatbuffers::VOffsetT = 12;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -8144,6 +8145,7 @@ impl<'a> ReqSubscribeTopicPayload<'a> {
   ) -> flatbuffers::WIPOffset<ReqSubscribeTopicPayload<'bldr>> {
     let mut builder = ReqSubscribeTopicPayloadBuilder::new(_fbb);
     builder.add_figure_id(args.figure_id);
+    builder.add_live_window(args.live_window);
     builder.add_series_index(args.series_index);
     builder.add_axes_index(args.axes_index);
     if let Some(x) = args.name { builder.add_name(x); }
@@ -8179,6 +8181,13 @@ impl<'a> ReqSubscribeTopicPayload<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<u32>(ReqSubscribeTopicPayload::VT_SERIES_INDEX, Some(4294967295)).unwrap()}
   }
+  #[inline]
+  pub fn live_window(&self) -> f32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f32>(ReqSubscribeTopicPayload::VT_LIVE_WINDOW, Some(0.0)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for ReqSubscribeTopicPayload<'_> {
@@ -8192,6 +8201,7 @@ impl flatbuffers::Verifiable for ReqSubscribeTopicPayload<'_> {
      .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
      .visit_field::<u32>("axes_index", Self::VT_AXES_INDEX, false)?
      .visit_field::<u32>("series_index", Self::VT_SERIES_INDEX, false)?
+     .visit_field::<f32>("live_window", Self::VT_LIVE_WINDOW, false)?
      .finish();
     Ok(())
   }
@@ -8201,6 +8211,7 @@ pub struct ReqSubscribeTopicPayloadArgs<'a> {
     pub figure_id: u64,
     pub axes_index: u32,
     pub series_index: u32,
+    pub live_window: f32,
 }
 impl<'a> Default for ReqSubscribeTopicPayloadArgs<'a> {
   #[inline]
@@ -8210,6 +8221,7 @@ impl<'a> Default for ReqSubscribeTopicPayloadArgs<'a> {
       figure_id: 0,
       axes_index: 0,
       series_index: 4294967295,
+      live_window: 0.0,
     }
   }
 }
@@ -8236,6 +8248,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqSubscribeTopicPayloadBuilder
     self.fbb_.push_slot::<u32>(ReqSubscribeTopicPayload::VT_SERIES_INDEX, series_index, 4294967295);
   }
   #[inline]
+  pub fn add_live_window(&mut self, live_window: f32) {
+    self.fbb_.push_slot::<f32>(ReqSubscribeTopicPayload::VT_LIVE_WINDOW, live_window, 0.0);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqSubscribeTopicPayloadBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     ReqSubscribeTopicPayloadBuilder {
@@ -8257,6 +8273,7 @@ impl core::fmt::Debug for ReqSubscribeTopicPayload<'_> {
       ds.field("figure_id", &self.figure_id());
       ds.field("axes_index", &self.axes_index());
       ds.field("series_index", &self.series_index());
+      ds.field("live_window", &self.live_window());
       ds.finish()
   }
 }

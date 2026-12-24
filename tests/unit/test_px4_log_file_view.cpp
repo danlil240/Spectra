@@ -33,7 +33,7 @@
 #include "ui/commands/undo_manager.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/theme/theme.hpp"
-#include "ui/workspace/data_binding.hpp"
+#include "core/data_binding.hpp"
 #include "ulog_builder.hpp"
 
 using spectra::Axes;

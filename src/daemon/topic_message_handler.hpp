@@ -28,12 +28,15 @@ HandleResult handle_req_unsubscribe_topic(DaemonContext&      ctx,
 HandleResult handle_req_list_topics(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 
 // Append interleaved topic samples to every subscribed series, adding one
-// SET_SERIES_DATA op per live subscriber to `diff` (not broadcast).
+// SET_SERIES_DATA op per live subscriber to `diff` (not broadcast).  `changed`
+// gets the figures whose live window changed, which has no op: publish them with
+// the diff.
 void append_topic_samples_to_subscribers(DaemonContext&                        ctx,
                                          const std::string&                    name,
                                          const std::vector<double>&            samples,
                                          const std::vector<TopicSubscription>& subs,
-                                         ipc::StateDiffPayload&                diff);
+                                         ipc::StateDiffPayload&                diff,
+                                         std::vector<uint64_t>&                changed);
 
 // Publish everything bridges queued since the last call (event loop thread
 // only): declares new topics, fans samples out to subscribed series in one

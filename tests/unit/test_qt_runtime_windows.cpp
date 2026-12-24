@@ -24,6 +24,7 @@
 #include "adapters/qt/qt_runtime.hpp"
 #include "render/pixel_scale.hpp"
 #include "ui/input/input.hpp"
+#include "ui/theme/theme.hpp"
 
 namespace
 {
@@ -153,6 +154,24 @@ TEST_F(QtRuntimeWindows, HoverEndsWhenTheMouseLeavesTheWindow)
     QCoreApplication::sendEvent(w.get(), &leave);
     EXPECT_FALSE(input.cursor_readout().valid);
     EXPECT_TRUE(renders(*w));
+    w.reset();
+    rt_.shutdown();
+}
+#endif
+
+#ifdef SPECTRA_USE_IMGUI
+// Tick labels and legend grow with the interface scale, like the rest of the canvas.
+TEST_F(QtRuntimeWindows, PlotTextFollowsTheInterfaceScale)
+{
+    auto w = shown_window();
+    if (!attach(*w))
+        GTEST_SKIP() << "no window surface";
+    ASSERT_TRUE(renders(*w));
+    EXPECT_FLOAT_EQ(fig_.axes()[0]->text_scale(), 1.0f);
+
+    rt_.theme_manager().set_ui_scale(1.5f);
+    ASSERT_TRUE(renders(*w));
+    EXPECT_FLOAT_EQ(fig_.axes()[0]->text_scale(), 1.5f);
     w.reset();
     rt_.shutdown();
 }

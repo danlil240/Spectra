@@ -20,9 +20,6 @@ class Axes;
 // x values at or above this are taken for Unix epoch seconds (year 2001+).
 inline constexpr double EPOCH_SECONDS_MIN = 1.0e9;
 
-// Shift every series of `ax` and its x limits by `delta` seconds.
-void shift_x_axis(Axes& ax, double delta);
-
 // Switch `ax` to date/time ticks (`on`) or to seconds from start.  Epoch-scale
 // data is shifted so the readout stays meaningful either way; data that is
 // already small (boot time, plain seconds) only changes its tick labels.

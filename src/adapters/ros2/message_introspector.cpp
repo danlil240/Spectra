@@ -573,16 +573,6 @@ static bool parse_type_string(const std::string& type_name,
     return !package.empty() && !subfolder.empty() && !msg_name.empty();
 }
 
-// Replace '/' with '__' for symbol names.
-[[maybe_unused]] static std::string to_symbol_part(const std::string& s)
-{
-    std::string r = s;
-    for (char& c : r)
-        if (c == '/')
-            c = '_';
-    return r;
-}
-
 std::shared_ptr<const MessageSchema> MessageIntrospector::introspect(const std::string& type_name)
 {
     {

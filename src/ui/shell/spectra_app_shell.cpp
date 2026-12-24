@@ -695,19 +695,7 @@ void SpectraNavRail::draw_markers_popover()
 
 // ─── SpectraAppShell ─────────────────────────────────────────────────────────
 
-SpectraAppShell::SpectraAppShell(spectra::ImGuiIntegration* imgui) : imgui_(imgui)
-{
-    config_.dockspace  = false;
-    config_.menu_bar   = false;
-    config_.nav_rail   = false;
-    config_.status_bar = false;
-    config_.app_name   = "Spectra";
-}
-
-void SpectraAppShell::bind_imgui(spectra::ImGuiIntegration* imgui)
-{
-    imgui_ = imgui;
-}
+SpectraAppShell::SpectraAppShell(spectra::ImGuiIntegration* imgui) : imgui_(imgui) {}
 
 void SpectraAppShell::set_layout_manager(spectra::LayoutManager* lm)
 {
@@ -800,12 +788,6 @@ bool SpectraAppShell::toggle_panel(std::string_view id)
 std::map<std::string, bool> SpectraAppShell::capture_panel_visibility() const
 {
     return panels_.capture_visibility();
-}
-
-void SpectraAppShell::apply_panel_visibility(const std::map<std::string, bool>& vis)
-{
-    panels_.apply_visibility(vis);
-    sync_panel_state_to_imgui();
 }
 
 void SpectraAppShell::draw_nav_rail()

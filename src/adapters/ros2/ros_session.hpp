@@ -20,16 +20,10 @@
 // Format: UTF-8 JSON with extension `.spectra-ros-session`.
 // Version field allows future forward-compatibility checks.
 //
-// Recent sessions list:
-//   - Stored at ~/.config/spectra/ros_recent.json
-//   - Up to MAX_RECENT entries (MRU order)
-//   - Each entry: { "path": "...", "node": "...", "saved_at": "<ISO8601>" }
-//
 // Autosave:
 //   The add-on writes ros_autosave.session.json (config dir) for windows started
 //   as spectra-ros and restores it at the next start.  It never writes to a
-//   loaded session file.  RosSessionManager::auto_save() saves to the last-used
-//   path.
+//   loaded session file.
 //
 // Thread-safety:
 //   All RosSessionManager methods must be called from the render thread.
@@ -315,57 +309,12 @@ struct RosSession
 };
 
 // ---------------------------------------------------------------------------
-// RecentEntry — one item in the recent-sessions list
-// ---------------------------------------------------------------------------
-
-struct RecentEntry
-{
-    std::string path;       // Absolute path to .spectra-ros-session file
-    std::string node;       // node_name stored in the session
-    std::string saved_at;   // ISO-8601 timestamp from the session file
-};
-
-// ---------------------------------------------------------------------------
-// SaveResult / LoadResult
-// ---------------------------------------------------------------------------
-
-struct SaveResult
-{
-    bool        ok{false};
-    std::string error;   // empty when ok == true
-    std::string path;    // path written (same as input, resolved)
-
-    explicit operator bool() const { return ok; }
-};
-
-struct LoadResult
-{
-    bool        ok{false};
-    std::string error;
-    std::string path;
-    RosSession  session;
-
-    explicit operator bool() const { return ok; }
-};
-
-// ---------------------------------------------------------------------------
-// SessionMergeOptions — import content from another session without replacing
-// layout / panels (Phase B7).
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// RosSessionManager — save / load / recent-list management
+// RosSessionManager — session text, favorite topics and paths
 // ---------------------------------------------------------------------------
 
 class RosSessionManager
 {
    public:
-    // Maximum number of entries kept in the recent list.
-    static constexpr int MAX_RECENT = 10;
-
-    // Default file extension (without dot).
-    static constexpr const char* SESSION_EXT = "spectra-ros-session";
-
     // ------------------------------------------------------------------
     // Construction
     // ------------------------------------------------------------------
@@ -380,80 +329,6 @@ class RosSessionManager
     RosSessionManager& operator=(RosSessionManager&&)      = delete;
 
     // ------------------------------------------------------------------
-    // Save
-    // ------------------------------------------------------------------
-
-    // Serialize `session` to JSON and write to `path`.
-    // Creates parent directories if they don't exist.
-    // Updates the recent-sessions list on success.
-    // Returns SaveResult with ok == true on success.
-    SaveResult save(const RosSession& session, const std::string& path);
-
-    // ------------------------------------------------------------------
-    // Load
-    // ------------------------------------------------------------------
-
-    // Read and parse a .spectra-ros-session JSON file from `path`.
-    // Returns LoadResult; on success result.session is populated.
-    // Also updates the recent-sessions list to promote the entry.
-    LoadResult load(const std::string& path);
-
-    // Write / read a session file with no side effects: the recent list and
-    // last_path() are left alone.  Used by the autosave.
-    SaveResult write_session(const RosSession& session, const std::string& path);
-    LoadResult read_session(const std::string& path);
-
-    // ------------------------------------------------------------------
-    // Auto-save
-    // ------------------------------------------------------------------
-
-    // Save `session` to the last-used path (set by previous save() or load()).
-    // No-op if no last_path is set (returns ok=false, no error set).
-    SaveResult auto_save(const RosSession& session);
-
-    // Set / get the path used for the next auto_save().
-    void               set_last_path(const std::string& path) { last_path_ = path; }
-    const std::string& last_path() const { return last_path_; }
-
-    // ------------------------------------------------------------------
-    // Recent sessions list
-    // ------------------------------------------------------------------
-
-    // Load the recent-sessions list from disk (~/.config/spectra/ros_recent.json).
-    // Returns the list (or empty on I/O error).
-    std::vector<RecentEntry> load_recent();
-
-    // Save the current in-memory recent list to disk.
-    // Called automatically after save() and load(); rarely needed directly.
-    bool save_recent(const std::vector<RecentEntry>& entries);
-
-    // Add or promote a path/node/saved_at entry to the front of the list.
-    // Trims to MAX_RECENT. Saves to disk.
-    void push_recent(const std::string& path, const std::string& node, const std::string& saved_at);
-
-    // Remove an entry from the recent list by path.
-    void remove_recent(const std::string& path);
-
-    // Clear the entire recent list and remove from disk.
-    void clear_recent();
-
-    // ------------------------------------------------------------------
-    // Recent bags (own file next to the recent-sessions list)
-    // ------------------------------------------------------------------
-
-    // Maximum number of bags kept in the recent-bags list.
-    static constexpr int MAX_RECENT_BAGS = 10;
-
-    // Paths, most recent first.  Empty on a missing or unreadable file.
-    std::vector<std::string> load_recent_bags();
-
-    // Move `path` to the front (no duplicates) and cap the list at MAX_RECENT_BAGS.
-    void push_recent_bag(const std::string& path);
-
-    // Empty the recent-bags list.
-    void clear_recent_bags();
-
-    // ------------------------------------------------------------------
     // Favorite topics
     // ------------------------------------------------------------------
 
@@ -461,29 +336,15 @@ class RosSessionManager
     std::vector<std::string> load_favorites();
     bool                     save_favorites(const std::vector<std::string>& topics);
 
-    // Toggle/query a favorite topic in the persisted favorites list.
-    bool toggle_favorite(const std::string& topic);
-    bool is_favorite(const std::string& topic);
-
     // ------------------------------------------------------------------
     // Paths
     // ------------------------------------------------------------------
-
-    // Default recent-sessions list path: ~/.config/spectra/ros_recent.json
-    static std::string default_recent_path();
-
-    // Default recent-bags list path: <config dir>/ros_recent_bags.json
-    static std::string default_recent_bags_path();
 
     // Default favorite topics path: ~/.config/spectra/ros_favorites.json
     static std::string default_favorites_path();
 
     // Autosave file: <config dir>/ros_autosave.session.json
     static std::string default_autosave_path();
-
-    // Build a suggested save path for `node_name` in the default config dir.
-    // E.g. ~/.config/spectra/sessions/<node_name>.spectra-ros-session
-    static std::string default_session_path(const std::string& node_name);
 
     // ------------------------------------------------------------------
     // JSON helpers (public for testing)
@@ -497,16 +358,6 @@ class RosSessionManager
     static bool deserialize(const std::string& text,
                             RosSession&        session_out,
                             std::string&       error_out);
-
-    // Serialize / deserialize the recent list.
-    static std::string              serialize_recent(const std::vector<RecentEntry>& entries);
-    static std::vector<RecentEntry> deserialize_recent(const std::string& json);
-
-    // Current UTC time as ISO-8601 string (e.g. "2026-03-05T20:30:00Z").
-    static std::string current_iso8601();
-
-    // Escape a string for embedding in JSON (handles \, ", control chars).
-    static std::string json_escape(const std::string& s);
 
     // Parse a string value from a flat JSON object for a given key.
     // Returns empty string if key not found.
@@ -541,17 +392,7 @@ class RosSessionManager
     // Read entire file into string. Returns false on error.
     static bool read_file(const std::string& path, std::string& content_out);
 
-    // Build a JSON object string from key→value pairs.
-    // Values already JSON-encoded (caller must quote strings).
-    static std::string build_object(std::initializer_list<std::pair<std::string, std::string>> kv);
-
-    // Serialize / deserialize individual nested structs.
-    static std::string serialize_subscription(const SubscriptionEntry& e);
-    static std::string serialize_expression(const ExpressionEntry& e);
-    static std::string serialize_preset(const ExpressionPresetEntry& e);
-    static std::string serialize_display(const DisplaySessionEntry& e);
-    static std::string serialize_panels(const PanelVisibility& p);
-
+    // Read the nested structs of a version 1 file.
     static SubscriptionEntry     deserialize_subscription(const std::string& json);
     static ExpressionEntry       deserialize_expression(const std::string& json);
     static ExpressionPresetEntry deserialize_preset(const std::string& json);
@@ -564,12 +405,6 @@ class RosSessionManager
 
     // Split a JSON array body into individual object strings (balanced-brace).
     static std::vector<std::string> split_objects(const std::string& array_body);
-
-    // ------------------------------------------------------------------
-    // Members
-    // ------------------------------------------------------------------
-
-    std::string last_path_;   // last save() or load() path for auto_save()
 };
 
 }   // namespace spectra::adapters::ros2

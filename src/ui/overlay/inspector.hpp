@@ -123,9 +123,6 @@ class Inspector
     void set_plot_as_fn(PlotAsFn fn) { plot_as_fn_ = std::move(fn); }
     bool has_plot_as_fn() const { return static_cast<bool>(plot_as_fn_); }
 
-    /// Draw plugin status section (call from app context when plugin_mgr is available).
-    void draw_plugin_status(const PluginManager& plugin_mgr);
-
    private:
     void draw_figure_properties(Figure& fig);
     void draw_legend_basics(LegendConfig& leg);

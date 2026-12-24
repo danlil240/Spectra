@@ -1,9 +1,9 @@
 // test_field_drag_drop.cpp — unit tests for FieldDragDrop and FieldDragPayload.
 //
 // These tests exercise all non-ImGui logic (payload construction, context menu
-// pending state, consume_pending_request, callback routing).  ImGui draw paths
-// (begin_drag_source, accept_drop_*, draw_drop_zone, is_dragging) require a live
-// ImGui context and are tested via visual smoke-test in the ROS2 adapter demo.
+// pending state, consume_pending_request).  The ImGui draw paths
+// (begin_drag_source, the context menu) require a live ImGui context and are tested via visual
+// smoke-test in the ROS2 adapter demo.
 
 #include <gtest/gtest.h>
 
@@ -98,56 +98,9 @@ TEST(FieldDragDropConstruction, DefaultNoPending)
     EXPECT_FALSE(dd.consume_pending_request(p, t));
 }
 
-TEST(FieldDragDropConstruction, DefaultNotDragging)
-{
-    FieldDragDrop dd;
-    // Without ImGui context, is_dragging returns false.
-    EXPECT_FALSE(dd.is_dragging());
-}
-
-TEST(FieldDragDropConstruction, DefaultTryGetPayloadFalse)
-{
-    FieldDragDrop    dd;
-    FieldDragPayload out;
-    EXPECT_FALSE(dd.try_get_dragging_payload(out));
-}
-
 // ---------------------------------------------------------------------------
 // FieldDragDrop — callback registration
 // ---------------------------------------------------------------------------
-
-TEST(FieldDragDropCallback, SetAndFiredViaConsume)
-{
-    FieldDragDrop dd;
-
-    bool             fired = false;
-    FieldDragPayload fired_payload;
-    PlotTarget       fired_target = PlotTarget::NewWindow;
-
-    dd.set_plot_request_callback(
-        [&](const FieldDragPayload& p, PlotTarget t)
-        {
-            fired         = true;
-            fired_payload = p;
-            fired_target  = t;
-        });
-
-    // Simulate context menu selection by injecting pending state via the
-    // (white-box) consume path.  We directly set the private pending state
-    // by calling consume_pending_request after manually priming it through
-    // the only non-ImGui setter — which is consume_pending_request itself
-    // (it reads pending_ and clears it).
-    //
-    // Since FieldDragDrop only populates pending_ via show_context_menu
-    // (ImGui-guarded), we test the callback path by using the public
-    // fire_request indirectly: we verify consume_pending_request returns
-    // false when nothing is queued (and callback is NOT spuriously called).
-    FieldDragPayload out_p;
-    PlotTarget       out_t;
-    bool             consumed = dd.consume_pending_request(out_p, out_t);
-    EXPECT_FALSE(consumed);
-    EXPECT_FALSE(fired);   // callback must NOT fire when nothing pending
-}
 
 TEST(FieldDragDropCallback, NullCallbackSafe)
 {
@@ -168,16 +121,6 @@ TEST(FieldDragDropType, DragTypeString)
 }
 
 // ---------------------------------------------------------------------------
-// FieldDragDrop — end_drag_source is a no-op (must not crash)
-// ---------------------------------------------------------------------------
-
-TEST(FieldDragDropNoOp, EndDragSourceSafe)
-{
-    FieldDragDrop dd;
-    EXPECT_NO_THROW(dd.end_drag_source());
-}
-
-// ---------------------------------------------------------------------------
 // FieldDragDrop — multiple consume calls
 // ---------------------------------------------------------------------------
 
@@ -189,29 +132,6 @@ TEST(FieldDragDropConsume, MultipleConsumeReturnsFalse)
     EXPECT_FALSE(dd.consume_pending_request(p, t));
     EXPECT_FALSE(dd.consume_pending_request(p, t));
     EXPECT_FALSE(dd.consume_pending_request(p, t));
-}
-
-// ---------------------------------------------------------------------------
-// FieldDragDrop — callback replaced
-// ---------------------------------------------------------------------------
-
-TEST(FieldDragDropCallback, ReplacedCallbackNoSpuriousFire)
-{
-    FieldDragDrop dd;
-
-    int call_count_a = 0;
-    int call_count_b = 0;
-
-    dd.set_plot_request_callback([&](const FieldDragPayload&, PlotTarget) { ++call_count_a; });
-
-    dd.set_plot_request_callback([&](const FieldDragPayload&, PlotTarget) { ++call_count_b; });
-
-    FieldDragPayload p;
-    PlotTarget       t;
-    dd.consume_pending_request(p, t);
-
-    EXPECT_EQ(call_count_a, 0);
-    EXPECT_EQ(call_count_b, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -271,33 +191,6 @@ TEST(FieldDragPayloadRoundTrip, EmptyFieldPathValid)
 // FieldDragDrop — accept_drop without ImGui context (no-op, no crash)
 // ---------------------------------------------------------------------------
 
-TEST(FieldDragDropNoOp, AcceptDropCurrentAxesNoImGui)
-{
-    FieldDragDrop dd;
-    EXPECT_NO_THROW({
-        bool r = dd.accept_drop_current_axes();
-        EXPECT_FALSE(r);
-    });
-}
-
-TEST(FieldDragDropNoOp, AcceptDropNewWindowNoImGui)
-{
-    FieldDragDrop dd;
-    EXPECT_NO_THROW({
-        bool r = dd.accept_drop_new_window();
-        EXPECT_FALSE(r);
-    });
-}
-
-TEST(FieldDragDropNoOp, DrawDropZoneNoImGui)
-{
-    FieldDragDrop dd;
-    EXPECT_NO_THROW({
-        bool r = dd.draw_drop_zone();
-        EXPECT_FALSE(r);
-    });
-}
-
 TEST(FieldDragDropNoOp, BeginDragSourceNoImGui)
 {
     FieldDragDrop    dd;
@@ -325,27 +218,9 @@ TEST(FieldDragDropNoOp, ShowContextMenuNoImGui)
 // observable boundary instead.
 // ---------------------------------------------------------------------------
 
-TEST(FieldDragDropIntegration, ConsumeWithNoPendingDoesNotFireCallback)
+TEST(FieldDragDropIntegration, ConsumePendingHandsBackPayloadOnce)
 {
     FieldDragDrop dd;
-
-    bool fired = false;
-    dd.set_plot_request_callback([&](const FieldDragPayload&, PlotTarget) { fired = true; });
-
-    FieldDragPayload p;
-    PlotTarget       t;
-    bool             consumed = dd.consume_pending_request(p, t);
-
-    EXPECT_FALSE(consumed);
-    EXPECT_FALSE(fired);
-}
-
-TEST(FieldDragDropIntegration, ConsumePendingHandsBackPayloadWithoutFiringCallback)
-{
-    FieldDragDrop dd;
-
-    int calls = 0;
-    dd.set_plot_request_callback([&](const FieldDragPayload&, PlotTarget) { ++calls; });
 
     dd.pending_payload_.topic_name = "/imu";
     dd.pending_target_             = PlotTarget::CurrentAxes;
@@ -356,22 +231,7 @@ TEST(FieldDragDropIntegration, ConsumePendingHandsBackPayloadWithoutFiringCallba
     EXPECT_TRUE(dd.consume_pending_request(p, t));
     EXPECT_EQ(p.topic_name, "/imu");
     EXPECT_EQ(t, PlotTarget::CurrentAxes);
-    // The caller handles the request; the callback must not run a second time.
-    EXPECT_EQ(calls, 0);
     EXPECT_FALSE(dd.consume_pending_request(p, t));
-}
-
-TEST(FieldDragDropIntegration, NullCallbackSetAfterNonNull)
-{
-    FieldDragDrop dd;
-
-    dd.set_plot_request_callback([](const FieldDragPayload&, PlotTarget) {});
-    // Replace with null (empty function).
-    dd.set_plot_request_callback(nullptr);
-
-    FieldDragPayload p;
-    PlotTarget       t;
-    EXPECT_NO_THROW(dd.consume_pending_request(p, t));
 }
 
 // ---------------------------------------------------------------------------

@@ -94,7 +94,4 @@ std::string csv_problems(const CsvData& data);
 // columns, and orders the column already has, are left as they are.
 CsvData csv_with_date_order(CsvData data, size_t column, CsvDateOrder order);
 
-// List .csv files in a directory (non-recursive).
-std::vector<std::string> list_csv_files(const std::string& directory);
-
 }   // namespace spectra

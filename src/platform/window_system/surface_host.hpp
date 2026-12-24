@@ -48,18 +48,6 @@ class SurfaceHost
         return true;
     }
 
-    // Optional lifecycle hooks for adapters that need to observe surface changes.
-    virtual void on_surface_created(void* native_window, VkSurfaceKHR surface) const
-    {
-        (void)native_window;
-        (void)surface;
-    }
-    virtual void on_surface_about_to_destroy(void* native_window, VkSurfaceKHR surface) const
-    {
-        (void)native_window;
-        (void)surface;
-    }
-
     // Destroy a surface created by this host.
     // Default behavior matches GLFW/native Vulkan ownership.
     // Qt overrides this with a no-op because QVulkanInstance owns the surface.

@@ -446,21 +446,6 @@ void set_text_scale(Figure& fig, float text_scale)
 
 void apply_subplot_layout(Figure&                  fig,
                           const std::vector<Rect>& rects,
-                          const Margins&           margins,
-                          float                    text_scale)
-{
-    set_text_scale(fig, text_scale);
-    const size_t cols = static_cast<size_t>(std::max(1, fig.grid_cols()));
-    const size_t rows = (rects.size() + cols - 1) / cols;
-    SubplotRoom  room;
-    room.left.assign(cols, margins.left);
-    room.top.assign(rows, margins.top);
-    room.bottom.assign(rows, margins.bottom);
-    apply_subplot_layout(fig, rects, room, legends_kept_inside(fig, rects.size()));
-}
-
-void apply_subplot_layout(Figure&                  fig,
-                          const std::vector<Rect>& rects,
                           const SubplotRoom&       room,
                           const std::vector<bool>& keep_legend_inside)
 {

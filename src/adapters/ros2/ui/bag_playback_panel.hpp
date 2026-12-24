@@ -77,12 +77,6 @@ class BagPlaybackPanel
     }
     const std::string& opening() const { return opening_; }
 
-    // Show the loop toggle button.
-    void set_show_loop_button(bool v) { show_loop_button_ = v; }
-
-    // Show the rate slider (allows 0.1×–10×).
-    void set_show_rate_slider(bool v) { show_rate_slider_ = v; }
-
     // ------------------------------------------------------------------
     // Timeline event markers
     // ------------------------------------------------------------------
@@ -145,9 +139,6 @@ class BagPlaybackPanel
     std::function<void()> cancel_opening_;
 
     float progress_bar_height_{12.0f};
-
-    bool show_loop_button_{true};
-    bool show_rate_slider_{true};
 
     // Rate slider state (local to avoid ImGui id conflicts).
     float rate_slider_{1.0f};

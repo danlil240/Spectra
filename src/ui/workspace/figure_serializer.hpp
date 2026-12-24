@@ -59,14 +59,6 @@ class FigureSerializer
 
     // True if @p head (the first bytes of a file) starts with the figure magic.
     static bool has_figure_magic(std::string_view head);
-
-    // Open a native OS save dialog and save the figure.
-    // Returns true if the user selected a file and save succeeded.
-    static bool save_with_dialog(const Figure& figure, const OverlaySnapshot* overlay = nullptr);
-
-    // Open a native OS open dialog and load into the figure.
-    // Returns true if the user selected a file and load succeeded.
-    static bool load_with_dialog(Figure& figure, OverlaySnapshot* overlay = nullptr);
 };
 
 }   // namespace spectra

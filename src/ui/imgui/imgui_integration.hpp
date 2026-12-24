@@ -106,7 +106,6 @@ class PluginManager;
 struct NativePluginStatus;
 class Renderer;
 class ShortcutManager;
-class TabBar;
 class TimelineEditor;
 class UndoManager;
 class VulkanBackend;
@@ -654,10 +653,6 @@ class ImGuiIntegration
     // ROI tool: copy (or export to a .csv) the rows of @p axes in [x_min, x_max].
     void region_csv_action(bool export_csv, const Axes* axes, double x_min, double x_max);
 
-    // Tab bar (owned externally by App)
-    void    set_tab_bar(TabBar* tb) { tab_bar_ = tb; }
-    TabBar* tab_bar() const { return tab_bar_; }
-
     // Tab drag controller (owned externally by WindowUIContext)
     void set_tab_drag_controller(TabDragController* tdc) { tab_drag_controller_ = tdc; }
     TabDragController* tab_drag_controller() const { return tab_drag_controller_; }
@@ -795,7 +790,6 @@ class ImGuiIntegration
     // `active_settings` gives the active spectrum figure's own settings (none
     // when it is none): what the dialog starts from.
     const SpectrumSettings& spectrum_settings() const { return spectrum_settings_; }
-    void                    set_spectrum_settings(const SpectrumSettings& s);
     void                    open_spectrum_options();
     bool                    is_spectrum_options_open() const { return spectrum_options_open_; }
     // Statistics window (Tools > Statistics..., S5-27): the active figure's
@@ -820,13 +814,8 @@ class ImGuiIntegration
     // NewFrame() to avoid an ImGui assertion.
     void enable_docking();
 
-    // Enable ImGui multi-viewport support (tear-off OS windows).
-    // Must be called BEFORE the first NewFrame().
-    void enable_viewports();
-
-    // Render secondary viewport windows (detached panels in their own OS windows).
-    // Must be called AFTER the main render pass ends and command buffer is submitted.
-    void render_viewports();
+    // ImGui multi-viewport stays off: overlay positions are window-relative, and
+    // ViewportsEnable would switch them to screen-absolute.
 
     // Series selection from canvas click (updates inspector context, toggles on re-click)
     void select_series(Figure* fig, Axes* ax, int ax_idx, Series* s, int s_idx);
@@ -982,7 +971,6 @@ class ImGuiIntegration
 
     void draw_chrome_backdrops();
     void draw_command_bar();
-    void draw_tab_bar();
     void draw_nav_rail();
     void draw_canvas(Figure& figure);
     void draw_inspector(Figure& figure);
@@ -1044,11 +1032,6 @@ class ImGuiIntegration
     // Viewport-wide drop zone used on the empty-app welcome screen.
     void draw_welcome_drop_overlay(const char*                                     payload_type,
                                    const std::function<void(const ImGuiPayload*)>& on_drop);
-    void draw_toolbar_button(const char*                  icon,
-                             const std::function<void()>& callback,
-                             const char*                  tooltip,
-                             bool                         is_active  = false,
-                             float                        icon_scale = 1.0f);
     void draw_menubar_menu(const char* label, const MenuItemsFn& items);
     void draw_fallback_menus();
 
@@ -1125,9 +1108,8 @@ class ImGuiIntegration
     // Per-window ImGui context and font atlas (owned).
     // Each window gets its own context+atlas so secondary window init
     // mid-frame doesn't touch the primary's locked shared atlas.
-    ImGuiContext*                imgui_context_ = nullptr;
-    float                        display_scale_ = 1.0f;
-    std::unique_ptr<ImFontAtlas> owned_font_atlas_;
+    ImGuiContext* imgui_context_ = nullptr;
+    float         display_scale_ = 1.0f;
 
     // Fonts at different sizes
     ImFont* font_body_    = nullptr;   // FONT_BODY (16px) — body text, controls
@@ -1262,7 +1244,6 @@ class ImGuiIntegration
     SeriesTransformMode                     transform_output_ = SeriesTransformMode::Copy;
 
     // Tab bar (not owned)
-    TabBar* tab_bar_ = nullptr;
 
     // Tab drag controller (not owned)
     TabDragController* tab_drag_controller_ = nullptr;
@@ -1309,7 +1290,6 @@ class ImGuiIntegration
     LivePtr<AxesBase> context_menu_pressed_axes_ = nullptr;
     float             context_menu_press_x_      = 0.0f;
     float             context_menu_press_y_      = 0.0f;
-    // bool context_menu_open_ = false;  // Currently unused
 
     // Series under the right-click (see set_series_context_menu) and its rename popup.
     // The series may be removed while the menu is open: the refs resolve to
@@ -1334,14 +1314,7 @@ class ImGuiIntegration
         size_t   hover_insert_idx = SIZE_MAX;   // 0-based insertion slot in hover_pane_id
 
         // Tearoff preview card animation
-        float preview_scale   = 0.0f;   // 0→1 animated scale of the preview card
-        float preview_opacity = 0.0f;   // 0→1 animated opacity
-        float preview_shadow  = 0.0f;   // 0→1 animated shadow intensity
-        float source_tab_x    = 0.0f;   // Source tab position (animation origin)
-        float source_tab_y    = 0.0f;
-        float source_tab_w    = 0.0f;
-        float source_tab_h    = 0.0f;
-        bool  preview_active  = false;   // True once drag exceeds vertical threshold
+        bool preview_active = false;   // True once drag exceeds vertical threshold
     };
     PaneTabDragState pane_tab_drag_;
     bool             pane_tab_hovered_ = false;   // True when mouse is over a pane tab header
@@ -1386,15 +1359,6 @@ class ImGuiIntegration
         float target_gap  = 0.0f;   // Target gap width
     };
     InsertionGap insertion_gap_;
-
-    // Non-split drag-to-split state
-    struct TabDragSplitState
-    {
-        bool     active          = false;   // True when a main tab bar tab is being dock-dragged
-        DropZone suggested_zone  = DropZone::None;
-        float    overlay_opacity = 0.0f;   // Animated overlay opacity
-    };
-    TabDragSplitState tab_drag_split_;
 
     // Figure title lookup callback (set by App)
     std::function<std::string(FigureId)> get_figure_title_;
@@ -1474,9 +1438,7 @@ class ImGuiIntegration
     bool            recovery_offered_ = false;
     bool            recovery_quiet_   = false;
     ui::ToastQueue* toasts_           = nullptr;
-    std::string     open_submenu_label_;    // cascading submenu open in the command bar
-    Rect            open_submenu_rect_{};   // its popup rect last frame (menu auto-close)
-    bool            submenu_item_clicked_ = false;
+    std::string     open_submenu_label_;   // cascading submenu open in the command bar
 
     // Draws the rows of a command-bar menu (and cascading submenus) in the
     // current popup.  Returns true when an item ran and the menu should close.

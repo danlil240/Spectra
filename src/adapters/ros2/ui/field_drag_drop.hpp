@@ -5,20 +5,20 @@
 // Provides two interaction modes to add a (topic, field_path) pair to a Spectra plot:
 //
 //   1. Drag source  — any ImGui widget (e.g. a numeric row in TopicEchoPanel or a topic
-//      row in TopicListPanel) calls begin_drag_source() / end_drag_source() around its
+//      row in TopicListPanel) calls begin_drag_source() after its
 //      Selectable / TreeNode call.  ImGui carries the FieldDragPayload while the mouse is
 //      held.
 //
-//   2. Drop target  — a plot canvas or empty area calls accept_drop() each frame; if a
-//      payload is released, the appropriate PlotTarget action fires.
+//   2. Drop target  — the host accepts DRAG_TYPE over the canvas and reads the payload
+//      with parse_payload_bytes().
 //
 //   3. Right-click context menu — any widget calls show_context_menu() on the item under
 //      the mouse; a popup offers two actions:
 //        • "Plot in current axes"
 //        • "Plot in new subplot"
 //
-// The target actions are routed through a PlotRequestCallback so that the caller
-// owns the plots.
+// The caller takes the chosen menu action with consume_pending_request() and owns
+// the plots.
 //
 // Thread-safety:
 //   All methods must be called from the ImGui render thread only.
@@ -30,13 +30,8 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <string>
 #include <vector>
-
-#ifdef SPECTRA_USE_IMGUI
-struct ImGuiPayload;
-#endif
 
 namespace spectra::adapters::ros2
 {
@@ -85,11 +80,6 @@ enum class PlotTarget : uint8_t
 };
 
 // ---------------------------------------------------------------------------
-// PlotRequestCallback — fired when the user commits a drop or menu action.
-// ---------------------------------------------------------------------------
-using PlotRequestCallback = std::function<void(const FieldDragPayload& payload, PlotTarget target)>;
-
-// ---------------------------------------------------------------------------
 // FieldDragDrop — stateful controller for C3 interaction.
 // ---------------------------------------------------------------------------
 
@@ -107,11 +97,6 @@ class FieldDragDrop
     FieldDragDrop(FieldDragDrop&&)                 = delete;
     FieldDragDrop& operator=(FieldDragDrop&&)      = delete;
 
-    // ---------- wiring -------------------------------------------------------
-
-    // Set the callback that is invoked whenever the user requests a plot action.
-    void set_plot_request_callback(PlotRequestCallback cb) { request_cb_ = std::move(cb); }
-
     // ---------- drag source helpers ------------------------------------------
 
     // Call this immediately AFTER an ImGui::Selectable / TreeNode etc.
@@ -123,51 +108,18 @@ class FieldDragDrop
     // Returns true if a drag is currently in progress from this source.
     bool begin_drag_source(const FieldDragPayload& payload);
 
-    // No-op counterpart (reserved for symmetry; currently empty).
-    void end_drag_source() {}
-
-    // ---------- drop target helpers ------------------------------------------
-
-    // Call this over any region that should accept drops (e.g. a plot canvas).
-    // If a FieldDragPayload is released over this region, fires request_cb_
-    // with PlotTarget::CurrentAxes.
-    //
-    // Returns true if a drop was accepted this frame.
-    bool accept_drop_current_axes();
-
-    // Same but fires with PlotTarget::NewWindow.
-    bool accept_drop_new_window();
-
     // ---------- context menu -------------------------------------------------
 
     // Call this after ImGui::Selectable / TreeNode etc. to attach a right-click
     // context menu popup.
     //
-    // When any of the three menu items is chosen, fires request_cb_ with the
-    // corresponding target.
+    // A chosen item is queued for consume_pending_request().
     //
     // `popup_id` must be unique per call site (used as ImGui popup label).
     void show_context_menu(const FieldDragPayload& payload, const char* popup_id = "##field_ctx");
 
     // Emit the plot menu items inside an already-open BeginPopupContextItem().
     void draw_context_menu_items(const FieldDragPayload& payload);
-
-    // ---------- empty-area drop zone -----------------------------------------
-
-    // Render an invisible drop zone that covers the full content region.
-    // Useful for plot canvas areas.  If a payload drops here, fires
-    // request_cb_ with PlotTarget::CurrentAxes.
-    //
-    // Returns true if something was dropped.
-    bool draw_drop_zone();
-
-    // ---------- state queries ------------------------------------------------
-
-    // True if a ROS2_FIELD drag is currently in flight (any source).
-    bool is_dragging() const;
-
-    // The payload currently in flight, if any.  Only valid while is_dragging().
-    bool try_get_dragging_payload(FieldDragPayload& out) const;
 
     // ---------- pending action (populated by context menu, consumed by frame) --
 
@@ -180,16 +132,7 @@ class FieldDragDrop
     static std::vector<unsigned char> encode_payload(const FieldDragPayload& payload);
     static bool parse_payload_bytes(const void* data, size_t size, FieldDragPayload& out);
 
-#ifdef SPECTRA_USE_IMGUI
-    // Parse an ImGui drag-drop payload emitted by FieldDragDrop::begin_drag_source.
-    static bool try_parse_imgui_payload(const ImGuiPayload* imgui_payload, FieldDragPayload& out);
-#endif
-
    private:
-    void fire_request(const FieldDragPayload& payload, PlotTarget target);
-
-    PlotRequestCallback request_cb_;
-
     // Pending action from context menu (fires next frame, avoids reentrant call
     // inside the ImGui popup stack).
     bool             pending_{false};

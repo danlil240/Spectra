@@ -155,8 +155,7 @@ class FigureManager
     TabBar*                                       tab_bar_      = nullptr;
 
     // Convert positional index to FigureId and vice versa
-    size_t   id_to_pos(FigureId id) const;
-    FigureId pos_to_id(size_t pos) const;
+    size_t id_to_pos(FigureId id) const;
 
     // Pending operations (processed in process_pending())
     FigureId                                   pending_switch_ = INVALID_FIGURE_ID;

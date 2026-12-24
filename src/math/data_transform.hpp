@@ -46,7 +46,6 @@ struct TransformParams
     float clamp_min       = 0.0f;    // For Clamp transform
     float clamp_max       = 1.0f;    // For Clamp transform
     float log_base        = 10.0f;   // For custom log base (unused by Log10/Ln)
-    bool  skip_nan        = true;    // Skip NaN values in output
     bool  fft_db          = false;   // For FFT: output in dB (20*log10(mag))
     float fft_sample_rate = 0.0f;    // For FFT: sample rate for frequency axis
     bool  fft_hann_window = false;   // For FFT: apply Hann window (coherent-gain compensated)

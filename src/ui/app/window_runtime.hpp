@@ -26,7 +26,6 @@ struct FrameState
     Figure*  active_figure       = nullptr;
     FigureId active_figure_id    = INVALID_FIGURE_ID;
     bool     has_animation       = false;
-    float    anim_time           = 0.0f;
     bool     imgui_frame_started = false;
 };
 

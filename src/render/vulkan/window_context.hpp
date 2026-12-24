@@ -91,9 +91,6 @@ struct WindowContext
     // The next frame's image is there (VulkanBackend::acquire_frame).
     bool image_acquired = false;
 
-    // Per-window frame UBO (different viewport dimensions per window)
-    BufferHandle frame_ubo_buffer;
-
     // Swapchain state
     bool swapchain_dirty = false;
     bool swapchain_invalidated =
@@ -133,7 +130,6 @@ struct WindowContext
     uint32_t                              pending_width  = 0;
     uint32_t                              pending_height = 0;
     std::chrono::steady_clock::time_point resize_time;
-    std::chrono::steady_clock::time_point last_swapchain_recreate_time;
 
     // Per-window ImGui context (nullptr if this window has no ImGui).
     // Owned by this WindowContext — destroyed in VulkanBackend::destroy_window_context().

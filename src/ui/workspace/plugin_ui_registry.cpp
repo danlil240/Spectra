@@ -241,13 +241,6 @@ size_t PluginUiRegistry::panel_count() const
                                              [](const PanelRecord& r) { return r.alive; }));
 }
 
-size_t PluginUiRegistry::menu_item_count() const
-{
-    return static_cast<size_t>(std::count_if(item_records_.begin(),
-                                             item_records_.end(),
-                                             [](const ItemRecord& r) { return r.alive; }));
-}
-
 #ifdef SPECTRA_USE_IMGUI
 
 namespace

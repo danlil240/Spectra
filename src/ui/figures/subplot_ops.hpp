@@ -30,9 +30,4 @@ Axes* add_subplot(Figure& fig, const Axes* near, bool right);
 // `fig` does not own `axes`.
 std::unique_ptr<Axes> detach_subplot(Figure& fig, const Axes* axes, size_t& slot, int min_rows);
 
-// Redo: put a detached subplot back at `slot` of a `rows` x `cols` grid.
-// Fails (and leaves `axes` with the caller) when the grid has another
-// column count now or the slot is taken.
-bool reattach_subplot(Figure& fig, std::unique_ptr<Axes>& axes, size_t slot, int rows, int cols);
-
 }   // namespace spectra

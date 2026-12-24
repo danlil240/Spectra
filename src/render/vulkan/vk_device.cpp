@@ -372,9 +372,7 @@ uint32_t graphics_queue_count(VkPhysicalDevice physical_device, const QueueFamil
                : 1u;
 }
 
-VkDevice create_logical_device(VkPhysicalDevice          physical_device,
-                               const QueueFamilyIndices& indices,
-                               bool                      enable_validation)
+VkDevice create_logical_device(VkPhysicalDevice physical_device, const QueueFamilyIndices& indices)
 {
     std::set<uint32_t> unique_families;
     if (indices.graphics.has_value())
@@ -420,7 +418,6 @@ VkDevice create_logical_device(VkPhysicalDevice          physical_device,
     // No device layers: they are ignored since Vulkan 1.0 and current
     // validation layers reject them (VUID-VkDeviceCreateInfo-enabledLayerCount-12384).
     // Validation is enabled on the instance.
-    (void)enable_validation;
 
     VkDevice device = VK_NULL_HANDLE;
     VkResult result = vkCreateDevice(physical_device, &create_info, nullptr, &device);

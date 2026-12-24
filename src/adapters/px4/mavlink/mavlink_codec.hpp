@@ -72,9 +72,6 @@ size_t decode_mavlink_frame(const uint8_t*      data,
                             TelemetryMessage&   out,
                             MavlinkFrameStatus* status = nullptr);
 
-// Largest possible frame: v2 header, payload, CRC, signature.
-inline constexpr size_t MAVLINK_MAX_FRAME = 10 + 255 + 2 + 13;
-
 // ── Sending ────────────────────────────────────────────────────────────────
 //
 // Spectra observes.  It can announce itself as a ground station, so that links

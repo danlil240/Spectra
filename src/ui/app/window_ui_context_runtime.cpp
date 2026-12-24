@@ -110,82 +110,6 @@ void wire_input_handler_from_figure(WindowUIContext& ui_ctx, Figure* figure)
 }
     #endif
 
-void wire_tab_split_callbacks(TabBar&        tabs,
-                              DockSystem&    dock_system,
-                              FigureManager& fig_mgr,
-                              TabSplitMode   mode)
-{
-    if (mode == TabSplitMode::DuplicateThenSplit)
-    {
-        tabs.set_tab_split_right_callback(
-            [&dock_system, &fig_mgr](size_t pos)
-            {
-                if (pos >= fig_mgr.figure_ids().size())
-                    return;
-                const FigureId id      = fig_mgr.figure_ids()[pos];
-                const FigureId new_fig = fig_mgr.duplicate_figure(id);
-                if (new_fig == INVALID_FIGURE_ID)
-                    return;
-                dock_system.split_figure_right(id, new_fig);
-                dock_system.set_active_figure_index(id);
-            });
-
-        tabs.set_tab_split_down_callback(
-            [&dock_system, &fig_mgr](size_t pos)
-            {
-                if (pos >= fig_mgr.figure_ids().size())
-                    return;
-                const FigureId id      = fig_mgr.figure_ids()[pos];
-                const FigureId new_fig = fig_mgr.duplicate_figure(id);
-                if (new_fig == INVALID_FIGURE_ID)
-                    return;
-                dock_system.split_figure_down(id, new_fig);
-                dock_system.set_active_figure_index(id);
-            });
-        return;
-    }
-
-    tabs.set_tab_split_right_callback(
-        [&dock_system, &fig_mgr](size_t pos)
-        {
-            if (pos >= fig_mgr.figure_ids().size())
-                return;
-            const FigureId id   = fig_mgr.figure_ids()[pos];
-            auto*          pane = dock_system.split_view().root()
-                                      ? dock_system.split_view().root()->find_by_figure(id)
-                                      : nullptr;
-            if (!pane || pane->figure_count() < 2)
-                return;
-            auto* new_pane = dock_system.split_figure_right(id, id);
-            if (!new_pane)
-                return;
-            auto* parent = new_pane->parent();
-            if (parent && parent->first())
-                parent->first()->remove_figure(id);
-            dock_system.set_active_figure_index(id);
-        });
-
-    tabs.set_tab_split_down_callback(
-        [&dock_system, &fig_mgr](size_t pos)
-        {
-            if (pos >= fig_mgr.figure_ids().size())
-                return;
-            const FigureId id   = fig_mgr.figure_ids()[pos];
-            auto*          pane = dock_system.split_view().root()
-                                      ? dock_system.split_view().root()->find_by_figure(id)
-                                      : nullptr;
-            if (!pane || pane->figure_count() < 2)
-                return;
-            auto* new_pane = dock_system.split_figure_down(id, id);
-            if (!new_pane)
-                return;
-            auto* parent = new_pane->parent();
-            if (parent && parent->first())
-                parent->first()->remove_figure(id);
-            dock_system.set_active_figure_index(id);
-        });
-}
-
 }   // namespace
 
 void wire_window_ui_runtime(const WindowUIContextRuntimeWireOptions& options)
@@ -210,25 +134,6 @@ void wire_window_ui_runtime(const WindowUIContextRuntimeWireOptions& options)
         wire_input_handler_from_figure(ui_ctx, options.active_figure);
     }
     #endif
-
-    if (options.enable_window_tab_callbacks && ui_ctx.figure_tabs)
-    {
-        wire_tab_split_callbacks(*ui_ctx.figure_tabs,
-                                 ui_ctx.dock_system,
-                                 fig_mgr,
-                                 options.tab_split_mode);
-
-        ui_ctx.figure_tabs->set_tab_detach_callback(
-            [&fig_mgr, &session, &registry](size_t pos, float screen_x, float screen_y)
-            {
-                if (pos >= fig_mgr.figure_ids().size())
-                    return;
-                const FigureId id = fig_mgr.figure_ids()[pos];
-                if (fig_mgr.count() <= 1)
-                    return;
-                queue_figure_detach(session, registry, fig_mgr, id, screen_x, screen_y);
-            });
-    }
 
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     if (!options.tab_drag_already_wired && options.window_manager)

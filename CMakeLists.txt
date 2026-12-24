@@ -385,7 +385,6 @@ foreach(_ui_src
     src/ui/figures/tab_bar.cpp
     src/ui/animation/animation_controller.cpp
     src/ui/input/gesture_recognizer.cpp
-    src/ui/animation/transition_engine.cpp
     src/ui/figures/figure_manager.cpp
     src/ui/figures/spectrum_figure.cpp
     src/ui/viewmodel/figure_view_model.cpp
@@ -1536,8 +1535,6 @@ if(SPECTRA_INSTALL)
 # Data assets (fonts, icons)
 install(FILES
     third_party/Inter-Regular.ttf
-    third_party/SpectraIcons.ttf
-    third_party/SpectraIcons.otf
     DESTINATION ${CMAKE_INSTALL_DATADIR}/spectra/fonts
 )
 if(SPECTRA_HICOLOR_ICONS_GENERATED)

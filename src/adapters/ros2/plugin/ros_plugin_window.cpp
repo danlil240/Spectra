@@ -398,28 +398,6 @@ RosPluginWindow::~RosPluginWindow()
     guarded(errors, "ROS detach window", [&] { plots_.reset(); });
 }
 
-std::vector<std::string> RosPluginWindow::command_ids()
-{
-    std::vector<std::string> ids;
-    for (const MenuSection& section : menu_sections())
-    {
-        for (const char* id : section.panel_ids)
-            ids.push_back(panel_command_id(id));
-    }
-    for (const std::string& layout : ros_layout_names())
-        ids.push_back(layout_command_id(layout));
-    for (const BagCommand& cmd : bag_commands())
-        ids.push_back(cmd.id);
-    ids.push_back(kRecordCommand);
-    ids.push_back(kVideoCommand);
-    ids.push_back(kReconnectCommand);
-    ids.push_back(kCsvCommand);
-    ids.push_back("ros.open_bag");
-    ids.push_back("ros.open_bag_folder");
-    ids.push_back("ros.close_bag");
-    return ids;
-}
-
 void RosPluginWindow::register_panels()
 {
 #ifdef SPECTRA_USE_IMGUI

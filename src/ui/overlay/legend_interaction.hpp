@@ -30,8 +30,6 @@ struct ThemeColors;
 namespace spectra
 {
 
-class TransitionEngine;
-
 // Per-series animation state for legend interaction.
 struct LegendSeriesState
 {
@@ -49,9 +47,6 @@ class LegendInteraction
 
     // Set fonts for legend rendering
     void set_fonts(ImFont* body, ImFont* icon);
-
-    // Set the transition engine for smooth opacity animations (optional)
-    void set_transition_engine(TransitionEngine* te) { transition_engine_ = te; }
 
     // ─── Per-frame update ───────────────────────────────────────────────
 
@@ -92,12 +87,6 @@ class LegendInteraction
 
     // A row is still fading after the last update().
     bool animating() const { return rows_fading_; }
-
-    // Get the effective opacity for a series (for use by the renderer).
-    float series_opacity(const Series* series) const;
-
-    // Check if a series is toggled visible by the user.
-    bool is_series_visible(const Series* series) const;
 
     // Series whose legend row the pointer was over at the last draw (its
     // instance ID, 0 when none).  Its axes' other visible series are dimmed
@@ -325,9 +314,6 @@ class LegendInteraction
     bool  toggleable_      = true;
     float ui_scale_        = 1.0f;   // text scale of the axes being drawn
     float toggle_duration_ = 0.2f;
-
-    // External systems
-    TransitionEngine* transition_engine_ = nullptr;
 
     ui::ThemeManager* theme_mgr_ = nullptr;
 };

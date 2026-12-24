@@ -15,7 +15,7 @@
 #include "ui/figures/figure_manager.hpp"
 #include <spectra/figure_registry.hpp>
 #include "ui/commands/shortcut_manager.hpp"
-#include "ui/animation/transition_engine.hpp"
+#include "ui/animation/animation_controller.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/workspace/workspace.hpp"
 
@@ -494,34 +494,12 @@ static void BM_FigureManager_ProcessPending(benchmark::State& state)
 }
 BENCHMARK(BM_FigureManager_ProcessPending)->Unit(benchmark::kNanosecond);
 
-// ─── TransitionEngine Phase 2 benchmarks ────────────────────────────────────
+// ─── AnimationController benchmarks ────────────────────────────────────
 
-static void BM_TransitionEngine_AnimateFloat_10(benchmark::State& state)
+static void BM_AnimationController_AnimateLimits_10(benchmark::State& state)
 {
-    TransitionEngine   te;
-    std::vector<float> targets(10, 0.0f);
-
-    for (auto _ : state)
-    {
-        state.PauseTiming();
-        te.cancel_all();
-        for (auto& t : targets)
-            t = 0.0f;
-        for (auto& t : targets)
-        {
-            te.animate(t, 1.0f, 0.3f, ease::ease_out);
-        }
-        state.ResumeTiming();
-
-        te.update(0.016f);
-    }
-}
-BENCHMARK(BM_TransitionEngine_AnimateFloat_10)->Unit(benchmark::kMicrosecond);
-
-static void BM_TransitionEngine_AnimateLimits_10(benchmark::State& state)
-{
-    TransitionEngine  te;
-    std::vector<Axes> axes(10);
+    AnimationController te;
+    std::vector<Axes>   axes(10);
     for (auto& ax : axes)
     {
         ax.xlim(0, 10);
@@ -539,33 +517,14 @@ static void BM_TransitionEngine_AnimateLimits_10(benchmark::State& state)
         }
         for (auto& ax : axes)
         {
-            te.animate_limits(ax, {2, 8}, {2, 8}, 0.3f, ease::ease_out);
+            te.animate_axis_limits(ax, {2, 8}, {2, 8}, 0.3f, ease::ease_out);
         }
         state.ResumeTiming();
 
         te.update(0.016f);
     }
 }
-BENCHMARK(BM_TransitionEngine_AnimateLimits_10)->Unit(benchmark::kMicrosecond);
-
-static void BM_TransitionEngine_CancelAll(benchmark::State& state)
-{
-    TransitionEngine   te;
-    std::vector<float> targets(50, 0.0f);
-
-    for (auto _ : state)
-    {
-        state.PauseTiming();
-        for (auto& t : targets)
-        {
-            te.animate(t, 1.0f, 1.0f, ease::ease_out);
-        }
-        state.ResumeTiming();
-
-        te.cancel_all();
-    }
-}
-BENCHMARK(BM_TransitionEngine_CancelAll)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_AnimationController_AnimateLimits_10)->Unit(benchmark::kMicrosecond);
 
 // ─── Inspector statistics computation benchmarks ────────────────────────────
 

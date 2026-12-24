@@ -213,13 +213,13 @@ TEST(AxisTextStyleLayout, TextScaleIsStoredAndGrowsTheMargins)
     auto&         ax  = plot_axes(fig, 1, 2, 1);
     auto&         ax3 = fig.subplot3d(1, 2, 2);
     const Margins margins{60.0f, 40.0f, 50.0f, 40.0f};
-    const auto    rects = compute_subplot_layout(800.0f, 600.0f, 1, 2, margins);
+    const Rect    window{0.0f, 0.0f, 800.0f, 600.0f};
 
-    apply_subplot_layout(fig, rects, margins, 1.0f);
+    layout_figure(fig, window, margins, 0.0f, 1.0f);
     const Rect plain = ax.viewport();
     EXPECT_EQ(ax.text_scale(), 1.0f);
 
-    apply_subplot_layout(fig, rects, margins, 2.0f);
+    layout_figure(fig, window, margins, 0.0f, 2.0f);
     EXPECT_EQ(ax.text_scale(), 2.0f);
     EXPECT_EQ(ax3.text_scale(), 2.0f);
     EXPECT_EQ(axis_text_metrics(ax).tick_px, 26.0f);

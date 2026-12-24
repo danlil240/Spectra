@@ -1186,18 +1186,4 @@ void ask_open_folder_async(const std::string&                      title,
     FileDialogService::instance().request(std::move(req), std::move(on_path));
 }
 
-std::optional<std::string> ask_open_path(const std::string&              title,
-                                         const std::string&              start_dir,
-                                         const std::vector<std::string>& patterns,
-                                         const std::string&              description)
-{
-    FileDialogRequest req;
-    req.kind        = FileDialogRequest::Kind::Open;
-    req.title       = title;
-    req.patterns    = patterns;
-    req.description = description;
-    req.start_dir   = start_dir;
-    return FileDialogService::instance().run_blocking(req);
-}
-
 }   // namespace spectra

@@ -88,12 +88,6 @@ void Sdl3Adapter::poll_events()
     }
 }
 
-void Sdl3Adapter::wait_events()
-{
-    SDL_WaitEvent(nullptr);   // leaves the event queued for poll_events()
-    poll_events();
-}
-
 void Sdl3Adapter::wait_events_timeout(double timeout_seconds)
 {
     if (timeout_seconds > 0.0)
@@ -115,14 +109,6 @@ void Sdl3Adapter::framebuffer_size(uint32_t& width, uint32_t& height) const
     height = static_cast<uint32_t>(h);
 }
 
-void Sdl3Adapter::mouse_position(double& x, double& y) const
-{
-    float fx = 0.0f, fy = 0.0f;
-    SDL_GetMouseState(&fx, &fy);
-    x = static_cast<double>(fx);
-    y = static_cast<double>(fy);
-}
-
 void Sdl3Adapter::window_pos(int& x, int& y) const
 {
     if (window_)
@@ -139,40 +125,10 @@ void Sdl3Adapter::window_size(int& width, int& height) const
         width = height = 0;
 }
 
-void Sdl3Adapter::hide_window()
-{
-    if (window_)
-        SDL_HideWindow(window_);
-}
-
 void Sdl3Adapter::show_window()
 {
     if (window_)
         SDL_ShowWindow(window_);
-}
-
-bool Sdl3Adapter::is_mouse_button_pressed(int button) const
-{
-    // button: 0=left, 1=right, 2=middle (GLFW convention)
-    // SDL3: SDL_BUTTON_LEFT=1, SDL_BUTTON_RIGHT=3, SDL_BUTTON_MIDDLE=2
-    int sdl_btn = 0;
-    switch (button)
-    {
-        case 0:
-            sdl_btn = SDL_BUTTON_LEFT;
-            break;
-        case 1:
-            sdl_btn = SDL_BUTTON_RIGHT;
-            break;
-        case 2:
-            sdl_btn = SDL_BUTTON_MIDDLE;
-            break;
-        default:
-            sdl_btn = button + 1;
-            break;
-    }
-    SDL_MouseButtonFlags state = SDL_GetMouseState(nullptr, nullptr);
-    return (state & SDL_BUTTON_MASK(sdl_btn)) != 0;
 }
 
 }   // namespace spectra

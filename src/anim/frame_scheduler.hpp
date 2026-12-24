@@ -30,11 +30,6 @@ class FrameScheduler
     void set_mode(Mode mode) { mode_ = mode; }
     Mode mode() const { return mode_; }
 
-    // Fixed timestep for deterministic replay
-    void set_fixed_timestep(float dt);
-    void clear_fixed_timestep();
-    bool has_fixed_timestep() const { return use_fixed_timestep_; }
-
     // Call at the start and end of each frame
     void begin_frame();
     void end_frame();
@@ -67,11 +62,6 @@ class FrameScheduler
 
     float target_fps_ = 60.0f;
     Mode  mode_       = Mode::TargetFPS;
-
-    // Fixed timestep
-    bool  use_fixed_timestep_ = false;
-    float fixed_dt_           = 1.0f / 60.0f;
-    float accumulator_        = 0.0f;
 
     // Timing
     TimePoint start_time_;

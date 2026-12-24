@@ -47,14 +47,6 @@ void ExpressionEditor::set_pending_expression(const std::string& expr)
     validate();
 }
 
-void ExpressionEditor::set_pending_label(const std::string& label)
-{
-    size_t copy_len = std::min(label.size(), LABEL_BUF_SIZE - 1);
-    std::memset(label_buf_raw_, 0, sizeof(label_buf_raw_));
-    std::memcpy(label_buf_raw_, label.c_str(), copy_len);
-    label_buf_ = label_buf_raw_;
-}
-
 void ExpressionEditor::set_presets(const std::vector<ExpressionPreset>& presets)
 {
     std::string json = "[";

@@ -661,7 +661,6 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         // use the axes' places of this frame, the ones the plot is drawn at.
         ImGuiIO& io     = ImGui::GetIO();
         auto&    layout = imgui_ui->get_layout_manager();
-        layout.set_tab_bar_visible(false);
         layout.set_nav_rail_visible(imgui_ui->is_nav_rail_visible());
         imgui_ui->set_reduced_motion(reduced_motion);
         // No time step: panels go to their size at once.
@@ -702,12 +701,6 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     #if defined(SPECTRA_USE_GLFW) && defined(SPECTRA_USE_IMGUI)
         apply_title_bar_theme(ui_ctx);
     #endif
-
-        // Old TabBar is replaced by unified pane tab headers
-        // (drawn by draw_pane_tab_headers in ImGuiIntegration)
-        // Always hide the layout manager's tab bar zone so canvas
-        // extends into that space — pane headers draw in the canvas area.
-        imgui_ui->get_layout_manager().set_tab_bar_visible(false);
 
         // Handle interaction state from UI — Home restores original view
         if (active_figure && imgui_ui->should_reset_view())
@@ -834,9 +827,6 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             imgui_ui->set_zoom_level(static_cast<float>(zoom_x));
             imgui_ui->set_zoom_level_y(static_cast<float>(zoom_y));
         }
-
-        // Always hide old tab bar — unified pane tab headers handle all tabs
-        imgui_ui->get_layout_manager().set_tab_bar_visible(false);
 
         if (profiler)
             profiler->end_stage("imgui_build");

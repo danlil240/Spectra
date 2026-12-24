@@ -5,15 +5,6 @@
 #include "bag_player.hpp"
 
 #include <algorithm>
-#include <cassert>
-#include <cmath>
-#include <cstring>
-#include <stdexcept>
-
-#include <spectra/logger.hpp>
-
-#include "cdr_field_decoder.hpp"
-#include "message_introspector.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -26,9 +17,8 @@ namespace spectra::adapters::ros2
 // Construction / Destruction
 // ---------------------------------------------------------------------------
 
-BagPlayer::BagPlayer(MessageIntrospector& intr, BagPlayerConfig config)
-    : intr_(intr), config_(config), rate_(std::clamp(config.rate, MIN_RATE, MAX_RATE)),
-      loop_(config.loop)
+BagPlayer::BagPlayer(BagPlayerConfig config)
+    : config_(config), rate_(std::clamp(config.rate, MIN_RATE, MAX_RATE)), loop_(config.loop)
 {
     // The clock never skips messages; move_playhead() says when it may.
     feed_.set_jump_ns(std::numeric_limits<int64_t>::max());
@@ -99,15 +89,13 @@ void BagPlayer::close()
         return;
 
     feed_.close();
-    behind_                = false;
-    given_until_ns_        = std::numeric_limits<int64_t>::min();
-    open_                  = false;
-    state_                 = PlayerState::Stopped;
-    playhead_sec_          = 0.0;
-    bag_time_ns_           = 0;
-    total_injected_        = 0;
-    total_decode_failures_ = 0;
-    topic_fields_.clear();
+    behind_         = false;
+    given_until_ns_ = std::numeric_limits<int64_t>::min();
+    open_           = false;
+    state_          = PlayerState::Stopped;
+    playhead_sec_   = 0.0;
+    bag_time_ns_    = 0;
+    total_injected_ = 0;
 }
 
 bool BagPlayer::is_open() const noexcept
@@ -137,11 +125,6 @@ const BagMetadata& BagPlayer::metadata() const noexcept
 double BagPlayer::duration_sec() const noexcept
 {
     return metadata_.duration_sec();
-}
-
-double BagPlayer::start_time_sec() const noexcept
-{
-    return metadata_.start_time_sec();
 }
 
 // ---------------------------------------------------------------------------
@@ -448,12 +431,6 @@ void BagPlayer::set_on_playhead(PlayheadCallback cb)
     on_playhead_ = std::move(cb);
 }
 
-void BagPlayer::set_on_message(MessageCallback cb)
-{
-    std::lock_guard<std::mutex> lk(mutex_);
-    on_message_ = std::move(cb);
-}
-
 void BagPlayer::set_on_raw_message(RawMessageCallback cb)
 {
     std::lock_guard<std::mutex> lk(mutex_);
@@ -470,12 +447,6 @@ uint64_t BagPlayer::total_injected() const noexcept
 {
     std::lock_guard<std::mutex> lk(mutex_);
     return total_injected_;
-}
-
-uint64_t BagPlayer::total_decode_failures() const noexcept
-{
-    std::lock_guard<std::mutex> lk(mutex_);
-    return total_decode_failures_;
 }
 
 // ---------------------------------------------------------------------------
@@ -518,88 +489,8 @@ void BagPlayer::inject_message(BagMessage&& msg)
     if (!msg.valid())
         return;
 
-    // Nothing consumes decoded values: skip the deserialization, and the copy.
-    if (!on_message_)
-    {
-        if (on_raw_message_)
-            pending_events_.push_back([cb = on_raw_message_, m = std::move(msg)] { cb(m); });
-        return;
-    }
     if (on_raw_message_)
-        pending_events_.push_back([cb = on_raw_message_, m = msg] { cb(m); });
-
-    // Lazy-build the decoder and the accessors for this topic's numeric fields.
-    auto& tf = topic_fields_[msg.topic];
-    if (!tf.scanned)
-    {
-        tf.scanned = true;
-
-        auto schema = intr_.introspect(msg.type);
-        if (schema)
-        {
-            tf.decoder = CdrMessageDecoder::create(msg.type);
-            if (tf.decoder)
-            {
-                for (const auto& field_path : cdr_decodable_paths(*schema))
-                {
-                    FieldAccessor acc = intr_.make_accessor(*schema, field_path);
-                    if (!acc.valid())
-                        continue;
-                    tf.paths.push_back(field_path);
-                    tf.accessors.push_back(std::move(acc));
-                }
-                tf.values.assign(tf.accessors.size(), 0.0);
-            }
-        }
-    }
-
-#ifdef SPECTRA_ROS2_BAG
-    if (!tf.decoder)
-    {
-        note_decode_failure(tf, msg.topic, "no type support for '" + msg.type + "'");
-        return;
-    }
-    if (tf.accessors.empty())
-        return;
-
-    // The serialized bytes (CDR header included) go through the type support
-    // into a real message object; values are read from that object.
-    if (!decode_cdr_fields(*tf.decoder, msg.serialized_data, tf.accessors, tf.values))
-    {
-        note_decode_failure(tf, msg.topic, "truncated or malformed message");
-        return;
-    }
-
-    const double bag_time_sec = static_cast<double>(msg.timestamp_ns) * 1e-9
-                                - static_cast<double>(metadata_.start_time_ns) * 1e-9;
-
-    for (size_t fi = 0; fi < tf.paths.size(); ++fi)
-    {
-        const double value = tf.values[fi];
-        if (std::isnan(value))
-            continue;
-
-        pending_events_.push_back([cb = on_message_, topic = msg.topic, bag_time_sec, value]
-                                  { cb(topic, bag_time_sec, value); });
-    }
-#endif   // SPECTRA_ROS2_BAG
-}
-
-void BagPlayer::note_decode_failure(TopicFields&       tf,
-                                    const std::string& topic,
-                                    const std::string& reason)
-{
-    // Called with mutex_ already held.
-    ++tf.decode_failures;
-    ++total_decode_failures_;
-    if (!tf.failure_reported)
-    {
-        tf.failure_reported = true;
-        SPECTRA_LOG_WARN("ros",
-                         "bag topic '{}': skipping messages that cannot be decoded ({})",
-                         topic,
-                         reason);
-    }
+        pending_events_.push_back([cb = on_raw_message_, m = std::move(msg)] { cb(m); });
 }
 
 uint64_t BagPlayer::bag_open_count() const
@@ -649,11 +540,6 @@ double BagPlayer::clamp_offset(double sec) const noexcept
 int64_t BagPlayer::offset_to_ns(double offset_sec) const noexcept
 {
     return metadata_.start_time_ns + static_cast<int64_t>(offset_sec * 1e9);
-}
-
-double BagPlayer::ns_to_offset(int64_t ns) const noexcept
-{
-    return static_cast<double>(ns - metadata_.start_time_ns) * 1e-9;
 }
 
 }   // namespace spectra::adapters::ros2

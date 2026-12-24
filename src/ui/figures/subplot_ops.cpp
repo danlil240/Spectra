@@ -99,28 +99,4 @@ std::unique_ptr<Axes> detach_subplot(Figure& fig, const Axes* axes, size_t& slot
     return nullptr;
 }
 
-bool reattach_subplot(Figure& fig, std::unique_ptr<Axes>& axes, size_t slot, int rows, int cols)
-{
-    if (!axes || fig.grid_cols() != cols || slot >= static_cast<size_t>(rows) * cols)
-        return false;
-    for (const auto& ax : fig.all_axes())
-    {
-        if (ax)
-            return false;   // 3D figure: not a plain 2D grid
-    }
-    auto& list = fig.axes_mut();
-    if (slot < list.size() && list[slot])
-        return false;
-    if (slot >= list.size())
-        list.resize(slot + 1);
-    list[slot] = std::move(axes);
-    fig.set_grid(std::max(rows, fig.grid_rows()), cols);
-    // Rejoin the figure's shared x / y groups.
-    if (fig.share_x() != ShareAxes::None)
-        fig.share_x(fig.share_x());
-    if (fig.share_y() != ShareAxes::None)
-        fig.share_y(fig.share_y());
-    return true;
-}
-
 }   // namespace spectra

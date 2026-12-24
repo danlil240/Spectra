@@ -78,15 +78,6 @@ bool PanelRegistry::toggle(std::string_view id)
     return true;
 }
 
-void PanelRegistry::draw_all()
-{
-    for (const auto& panel : panels_)
-    {
-        if (panel->visible())
-            panel->draw();
-    }
-}
-
 std::vector<Panel*> PanelRegistry::all() const
 {
     std::vector<Panel*> result;

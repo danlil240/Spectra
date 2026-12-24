@@ -202,9 +202,6 @@ class NodeGraphPanel
     void  set_ideal_length(float l);   // ideal edge length (default 200)
     float ideal_length() const;
 
-    // Layout mode (default: Hierarchical).
-    void            set_layout_mode(GraphLayoutMode m);
-    GraphLayoutMode layout_mode() const;
     // Steps the animated layout has made; it stands still when this does.
     uint64_t layout_step_count() const { return layout_steps_; }
 
@@ -251,10 +248,6 @@ class NodeGraphPanel
     using NodeFilterCallback = std::function<void(const std::string& node_name)>;
     void set_node_filter_callback(NodeFilterCallback cb);
 
-    // Returns the name of the currently selected graph node (empty = none).
-    // Filtered topic list can use this on each refresh.
-    std::string selected_ros_node() const;
-
     // ---------- graph building helpers (public for testing) --------------
 
     // Build the internal graph from a topics + nodes snapshot.
@@ -263,9 +256,6 @@ class NodeGraphPanel
 
     // Run N steps of the force-directed layout.
     void layout_steps(int n);
-
-    // Single layout step (exposed for unit tests — acquires lock).
-    void layout_step();
 
    private:
     // ---------- internal graph state (all protected by mutex_) ----------

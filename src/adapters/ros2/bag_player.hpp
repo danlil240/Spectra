@@ -10,7 +10,7 @@
 //   - Plots do not grow during playback: their whole series is loaded from the
 //     bag up front (BagSeriesLoader) and the playhead only moves over them.
 //     Playback reads only the topics of set_topics() (Topic Echo) and hands
-//     their messages to the raw-message and message callbacks.
+//     their messages to the raw-message callback.
 //
 // State machine:
 //   Stopped ──play()──► Playing ──pause()──► Paused ──play()──► Playing
@@ -24,9 +24,7 @@
 //   r=2.0  → double speed
 //
 // Message callbacks:
-//   set_on_raw_message() receives every bag message as it is read;
-//   set_on_message() receives (topic, bag_time_sec, value) for each numeric
-//   field, with the time in seconds from the bag start.
+//   set_on_raw_message() receives every bag message as it is read.
 //
 // Thread-safety:
 //   All public API is thread-safe (internal mutex).
@@ -43,12 +41,9 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "bag_feed.hpp"
-#include "cdr_field_decoder.hpp"
-#include "message_introspector.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -98,9 +93,8 @@ class BagPlayer
     // ------------------------------------------------------------------
 
     // Construct without opening a bag.
-    // intr   — must outlive BagPlayer; used to decode message fields.
     // config — optional player configuration.
-    explicit BagPlayer(MessageIntrospector& intr, BagPlayerConfig config = {});
+    explicit BagPlayer(BagPlayerConfig config = {});
 
     ~BagPlayer();
 
@@ -132,7 +126,6 @@ class BagPlayer
     // Bag metadata accessors (valid after open()).
     const BagMetadata& metadata() const noexcept;
     double             duration_sec() const noexcept;
-    double             start_time_sec() const noexcept;
 
     // ------------------------------------------------------------------
     // Transport controls
@@ -228,15 +221,11 @@ class BagPlayer
     using StateCallback = std::function<void(PlayerState)>;
     // Called when the playhead moves (seconds from bag start).
     using PlayheadCallback = std::function<void(double)>;
-    // Called each time a message is injected (topic, bag_time_sec, value).
-    using MessageCallback =
-        std::function<void(const std::string& topic, double bag_time_sec, double value)>;
-    // Called once per bag message before field extraction (echo / log panels).
+    // Called once per bag message (echo / log panels).
     using RawMessageCallback = std::function<void(const BagMessage&)>;
 
     void set_on_state_change(StateCallback cb);
     void set_on_playhead(PlayheadCallback cb);
-    void set_on_message(MessageCallback cb);
     void set_on_raw_message(RawMessageCallback cb);
 
     // ------------------------------------------------------------------
@@ -250,11 +239,6 @@ class BagPlayer
     // loop restart or play() from the end.
     uint64_t total_injected() const noexcept;
 
-    // Messages skipped because their bytes could not be decoded (truncated,
-    // malformed, or a type without type support) since the last open().
-    // Each topic logs the first failure once.
-    uint64_t total_decode_failures() const noexcept;
-
    private:
     // ------------------------------------------------------------------
     // Internal helpers
@@ -267,12 +251,8 @@ class BagPlayer
     // Move the playhead with mutex_ held.
     void move_playhead(double offset_sec);
 
-    // Hand a single BagMessage to the raw-message and decoded-field callbacks.
+    // Hand a single BagMessage to the raw-message callback.
     void inject_message(BagMessage&& msg);
-
-    struct TopicFields;
-    // Count a skipped message; the first one per topic is logged.
-    void note_decode_failure(TopicFields& tf, const std::string& topic, const std::string& reason);
 
     // State transition helper: sets state_ and queues the state callback.
     // Called with mutex_ held; the callback fires later via dispatch_events().
@@ -288,9 +268,6 @@ class BagPlayer
     // Convert bag start-relative seconds → absolute bag ns.
     int64_t offset_to_ns(double offset_sec) const noexcept;
 
-    // Convert absolute bag ns → start-relative seconds.
-    double ns_to_offset(int64_t ns) const noexcept;
-
     // ------------------------------------------------------------------
     // Members
     // ------------------------------------------------------------------
@@ -301,8 +278,7 @@ class BagPlayer
     // functions and their arguments); run by dispatch_events() after unlock.
     std::vector<std::function<void()>> pending_events_;
 
-    MessageIntrospector& intr_;
-    BagPlayerConfig      config_;
+    BagPlayerConfig config_;
 
     BagFeed     feed_;
     BagMetadata metadata_;
@@ -322,7 +298,6 @@ class BagPlayer
 
     // Statistics.
     uint64_t total_injected_{0};
-    uint64_t total_decode_failures_{0};
 
     // The playhead was moved, or other topics are wanted: they are not out yet.
     bool behind_{false};
@@ -332,27 +307,10 @@ class BagPlayer
     // Callbacks.
     StateCallback      on_state_change_;
     PlayheadCallback   on_playhead_;
-    MessageCallback    on_message_;
     RawMessageCallback on_raw_message_;
 
     std::optional<std::vector<std::string>> wanted_;        // set_topics()
     uint32_t                                injected_{0};   // in this advance()
-
-    // Per-topic decode state, built on the first message of each topic.  The
-    // decoder owns one message object that is reused for every message.
-    struct TopicFields
-    {
-        bool scanned{false};
-
-        std::unique_ptr<CdrMessageDecoder> decoder;
-        std::vector<std::string>           paths;       // numeric field paths
-        std::vector<FieldAccessor>         accessors;   // same order as paths
-        std::vector<double>                values;      // scratch, same order
-
-        uint64_t decode_failures{0};   // messages skipped (truncated, bad type)
-        bool     failure_reported{false};
-    };
-    std::unordered_map<std::string, TopicFields> topic_fields_;
 };
 
 }   // namespace spectra::adapters::ros2

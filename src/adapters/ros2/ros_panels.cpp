@@ -11,7 +11,6 @@
     #include <imgui.h>
 
     #include "ui/shell/panel.hpp"
-    #include "ui/shell/panel_registry.hpp"
     #include "ui/theme/icons.hpp"
 #endif
 
@@ -164,8 +163,6 @@ void RosPanels::wire_callbacks()
                                       { monitor_policy_.set_requested(topic, measure); });
 
     drag_drop_ = std::make_unique<FieldDragDrop>();
-    drag_drop_->set_plot_request_callback([this](const FieldDragPayload& payload, PlotTarget target)
-                                          { actions_.request_plot_drop(payload, target); });
     topic_list_->set_drag_drop(drag_drop_.get());
     topic_echo_->set_drag_drop(drag_drop_.get());
 
@@ -586,36 +583,9 @@ void RosPanels::render_scene(Renderer& renderer, bool scene_panel_visible)
 // Panel registration
 // ---------------------------------------------------------------------------
 
-const std::vector<std::string>& RosPanels::topic_panel_ids()
-{
-    static const std::vector<std::string> ids{"ros.topic_list",
-                                              "ros.topic_echo",
-                                              "ros.topic_stats"};
-    return ids;
-}
-
-const std::vector<std::string>& RosPanels::tool_panel_ids()
-{
-    static const std::vector<std::string> ids{"ros.bag_info",
-                                              "ros.bag_playback",
-                                              "ros.log_viewer",
-                                              "ros.diagnostics",
-                                              "ros.node_graph",
-                                              "ros.displays",
-                                              "ros.scene_viewport",
-                                              "ros.inspector",
-                                              "ros.tf_tree",
-                                              "ros.param_editor",
-                                              "ros.service_caller"};
-    return ids;
-}
-
 #ifdef SPECTRA_USE_IMGUI
 using spectra::ui::Icon;
-using spectra::ui::shell::CallbackPanel;
 using spectra::ui::shell::DockSlot;
-using spectra::ui::shell::PanelInfo;
-using spectra::ui::shell::PanelRegistry;
 
 const std::vector<RosPanels::PanelSpec>& RosPanels::panel_specs()
 {
@@ -640,51 +610,6 @@ const std::vector<RosPanels::PanelSpec>& RosPanels::panel_specs()
     return specs;
 }
 
-namespace
-{
-void add_panels(RosPanels& panels, PanelRegistry& registry, const std::vector<std::string>& ids)
-{
-    for (const RosPanels::PanelSpec& spec : RosPanels::panel_specs())
-    {
-        if (std::find(ids.begin(), ids.end(), spec.id) == ids.end())
-            continue;
-        PanelInfo info;
-        info.id              = spec.id;
-        info.title           = spec.title;
-        info.category        = spec.category;
-        info.icon            = spec.icon;
-        info.slot            = spec.slot;
-        info.default_visible = spec.default_visible;
-        registry.add(std::make_unique<CallbackPanel>(std::move(info),
-                                                     [&panels, draw = spec.draw](bool* p_open)
-                                                     { (panels.*draw)(p_open); }));
-    }
-}
-}   // namespace
-
-void RosPanels::register_topic_panels(PanelRegistry& registry)
-{
-    add_panels(*this, registry, topic_panel_ids());
-}
-
-void RosPanels::register_tool_panels(PanelRegistry& registry)
-{
-    add_panels(*this, registry, tool_panel_ids());
-}
-
-void RosPanels::register_panels(PanelRegistry& registry)
-{
-    register_topic_panels(registry);
-    register_tool_panels(registry);
-}
-
-void RosPanels::unregister_panels(PanelRegistry& registry)
-{
-    for (const auto& id : topic_panel_ids())
-        registry.remove(id);
-    for (const auto& id : tool_panel_ids())
-        registry.remove(id);
-}
 #endif
 
 }   // namespace spectra::adapters::ros2

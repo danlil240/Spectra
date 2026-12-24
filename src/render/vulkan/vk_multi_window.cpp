@@ -19,14 +19,10 @@
     #include <imgui.h>
     #ifdef SPECTRA_USE_GLFW
         #include <imgui_impl_glfw.h>
-
-        #include "platform/text_clipboard.hpp"
     #elif defined(SPECTRA_USE_SDL3)
         #include <imgui_impl_sdl3.h>
     #endif
     #include <imgui_impl_vulkan.h>
-
-    #include "imgui_descriptor_pool.hpp"
 #endif
 
 namespace spectra
@@ -39,44 +35,6 @@ bool VulkanBackend::recreate_swapchain_for(WindowContext& wctx, uint32_t width, 
     bool ok           = recreate_swapchain(width, height);
     active_window_    = prev_active;
     return ok;
-}
-
-bool VulkanBackend::recreate_swapchain_for_with_imgui(WindowContext& wctx,
-                                                      uint32_t       width,
-                                                      uint32_t       height)
-{
-    // Fall back to plain recreate if this window has no ImGui context
-    if (!wctx.imgui_context)
-    {
-        return recreate_swapchain_for(wctx, width, height);
-    }
-
-    // Recreate the swapchain (saves/restores active_window_ internally)
-    if (!recreate_swapchain_for(wctx, width, height))
-    {
-        return false;
-    }
-
-#if defined(SPECTRA_USE_IMGUI) && (defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3))
-    // Section 3F constraint 4: Update only this window's ImGui backend
-    // with the new image count.  The render pass handle is reused during
-    // recreate_swapchain (format doesn't change on resize), so we only
-    // need to update MinImageCount.
-    auto* prev_imgui_ctx = ImGui::GetCurrentContext();
-    ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx.imgui_context));
-
-    ImGui_ImplVulkan_SetMinImageCount(static_cast<uint32_t>(wctx.swapchain.images.size()));
-
-    SPECTRA_LOG_INFO("vulkan",
-                     "Window " + std::to_string(wctx.id)
-                         + " swapchain recreated with ImGui update: "
-                         + std::to_string(wctx.swapchain.extent.width) + "x"
-                         + std::to_string(wctx.swapchain.extent.height));
-
-    ImGui::SetCurrentContext(prev_imgui_ctx);
-#endif
-
-    return true;
 }
 
 bool VulkanBackend::init_window_context(WindowContext& wctx, uint32_t width, uint32_t height)
@@ -105,7 +63,6 @@ bool VulkanBackend::init_window_context(WindowContext& wctx, uint32_t width, uin
             active_window_ = prev_active;
             return false;
         }
-        surface_host_->on_surface_created(wctx.native_window, wctx.surface);
 
         // Create swapchain for this window
         auto vk_msaa   = static_cast<VkSampleCountFlagBits>(msaa_samples_);
@@ -144,133 +101,6 @@ bool VulkanBackend::init_window_context(WindowContext& wctx, uint32_t width, uin
         active_window_ = prev_active;
         return false;
     }
-}
-
-bool VulkanBackend::init_window_context_with_imgui(WindowContext& wctx,
-                                                   uint32_t       width,
-                                                   uint32_t       height)
-{
-    // Step 1: Create Vulkan resources (surface, swapchain, cmd buffers, sync)
-    if (!init_window_context(wctx, width, height))
-    {
-        return false;
-    }
-
-    // Step 2 (Section 3F constraint 2): Assert swapchain format matches primary.
-    // Different surfaces can yield different VkSurfaceFormatKHR on exotic
-    // multi-monitor setups.  If they differ, log a warning — the render pass
-    // and pipelines were created for the primary's format, so a mismatch would
-    // cause validation errors.  In practice this is extremely rare on the same GPU.
-    if (wctx.swapchain.image_format != initial_window_->swapchain.image_format)
-    {
-        SPECTRA_LOG_WARN("vulkan",
-                         "Window " + std::to_string(wctx.id) + " swapchain format ("
-                             + std::to_string(wctx.swapchain.image_format)
-                             + ") differs from primary ("
-                             + std::to_string(initial_window_->swapchain.image_format)
-                             + "). Recreating swapchain with primary format.");
-
-        // Force-recreate with the primary's format by destroying and recreating
-        // the swapchain.  The surface must support the primary format — if not,
-        // this will fail and we bail out.
-        auto* prev_active = active_window_;
-        active_window_    = &wctx;
-
-        vk::destroy_swapchain(ctx_.device, wctx.swapchain);
-
-        try
-        {
-            auto vk_msaa   = static_cast<VkSampleCountFlagBits>(msaa_samples_);
-            wctx.swapchain = vk::create_swapchain(
-                ctx_.device,
-                ctx_.physical_device,
-                wctx.surface,
-                width,
-                height,
-                ctx_.queue_families.graphics.value(),
-                ctx_.queue_families.present.value_or(ctx_.queue_families.graphics.value()),
-                VK_NULL_HANDLE,
-                VK_NULL_HANDLE,
-                vk_msaa);
-        }
-        catch (const std::exception& e)
-        {
-            SPECTRA_LOG_ERROR(
-                "vulkan",
-                "Failed to recreate swapchain with primary format: " + std::string(e.what()));
-            active_window_ = prev_active;
-            return false;
-        }
-
-        active_window_ = prev_active;
-
-        if (wctx.swapchain.image_format != initial_window_->swapchain.image_format)
-        {
-            SPECTRA_LOG_ERROR("vulkan",
-                              "Window " + std::to_string(wctx.id)
-                                  + " still has mismatched format after recreation — aborting");
-            return false;
-        }
-    }
-
-#if defined(SPECTRA_USE_IMGUI) && (defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3))
-    // Step 3: Initialize per-window ImGui context.
-    // Each window gets its own ImGui context for complete isolation.
-    auto* prev_imgui_ctx = ImGui::GetCurrentContext();
-    auto* prev_active    = active_window_;
-
-    // Section 3F constraint 1: set_active_window so render_pass() returns
-    // this window's render pass (not the primary's).
-    active_window_ = &wctx;
-
-    ImGuiContext* new_ctx = ImGui::CreateContext();
-    ImGui::SetCurrentContext(new_ctx);
-
-    ImGuiIO& io    = ImGui::GetIO();
-    io.IniFilename = nullptr;
-
-    #ifdef SPECTRA_USE_GLFW
-    auto* glfw_win = static_cast<GLFWwindow*>(wctx.glfw_window);
-    ImGui_ImplGlfw_InitForVulkan(glfw_win, true);
-    ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text)
-    { platform::set_clipboard_text(text); };
-    #elif defined(SPECTRA_USE_SDL3)
-    auto* sdl_win = static_cast<SDL_Window*>(wctx.glfw_window);
-    ImGui_ImplSDL3_InitForVulkan(sdl_win);
-    #endif   // windowing backend
-
-    // Section 3F constraint 3: use per-window ImageCount
-    ImGui_ImplVulkan_InitInfo ii{};
-    ii.Instance       = ctx_.instance;
-    ii.PhysicalDevice = ctx_.physical_device;
-    ii.Device         = ctx_.device;
-    ii.QueueFamily    = ctx_.queue_families.graphics.value_or(0);
-    ii.Queue          = ctx_.graphics_queue;
-    use_private_imgui_descriptor_pool(ii);
-    ii.MinImageCount                = 2;
-    ii.ImageCount                   = static_cast<uint32_t>(wctx.swapchain.images.size());
-    ii.PipelineInfoMain.RenderPass  = wctx.swapchain.render_pass;
-    ii.PipelineInfoMain.MSAASamples = static_cast<VkSampleCountFlagBits>(msaa_samples_);
-
-    ImGui_ImplVulkan_Init(&ii);
-
-    // Store the ImGui context handle on the WindowContext so callers can
-    // switch to it with ImGui::SetCurrentContext() before each frame.
-    wctx.imgui_context = new_ctx;
-
-    SPECTRA_LOG_INFO("imgui",
-                     "Per-window ImGui context created for window " + std::to_string(wctx.id));
-
-    // Restore previous ImGui context and active window
-    ImGui::SetCurrentContext(prev_imgui_ctx);
-    active_window_ = prev_active;
-#else
-    (void)wctx;
-    (void)width;
-    (void)height;
-#endif
-
-    return true;
 }
 
 void VulkanBackend::wait_window_fences(WindowContext& wctx) const

@@ -130,9 +130,6 @@ class Transport:
         if self._sock is not None:
             self._sock.settimeout(seconds)
 
-    def get_timeout(self) -> Optional[float]:
-        return None if self._sock is None else self._sock.gettimeout()
-
     def fileno(self) -> int:
         if self._sock is None:
             return -1
@@ -342,9 +339,6 @@ class LocalTransport:
 
     def set_timeout(self, seconds: Optional[float]) -> None:
         """No effect: requests are answered by this process."""
-
-    def get_timeout(self) -> Optional[float]:
-        return None
 
     def fileno(self) -> int:
         return -1

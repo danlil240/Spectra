@@ -221,11 +221,4 @@ void ask_open_folder_async(const std::string&                      title,
                            const std::string&                      start_dir,
                            std::function<void(const std::string&)> on_path);
 
-/// Blocking Open dialog (legacy call sites): nullopt when cancelled or when
-/// native dialogs are off.
-std::optional<std::string> ask_open_path(const std::string&              title,
-                                         const std::string&              start_dir,
-                                         const std::vector<std::string>& patterns,
-                                         const std::string&              description);
-
 }   // namespace spectra

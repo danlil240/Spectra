@@ -177,7 +177,6 @@ endif()
 # shell (its own plots, exports and sessions) goes into the static adapter
 # only.
 set(SPECTRA_ROS_CORE_SOURCES
-    ros2_adapter.cpp
     ros2_bridge.cpp
     topic_discovery.cpp
     message_introspector.cpp

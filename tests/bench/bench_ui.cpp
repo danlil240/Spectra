@@ -29,7 +29,6 @@ static void BM_LayoutUpdate_AllPanelsOpen(benchmark::State& state)
     LayoutManager lm;
     lm.set_inspector_visible(true);
     lm.set_nav_rail_expanded(true);
-    lm.set_tab_bar_visible(true);
     lm.update(1920.0f, 1080.0f, 0.0f);
 
     for (auto _ : state)

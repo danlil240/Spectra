@@ -303,14 +303,15 @@ anim.record("orbit.mp4");
 
 ```cpp
 // Smooth camera transition
-ax.camera().azimuth = 0.0f;
-// ... later ...
-transition_engine.animate_camera(
-    ax.camera(), 
-    target_camera, 
-    2.0f,  // duration
-    easing::ease_in_out_cubic
-);
+fig.animate()
+    .fps(60)
+    .duration(2.0f)
+    .on_frame([&](spectra::Frame& f)
+    {
+        const float t = spectra::ease::ease_in_out(f.elapsed_sec / 2.0f);
+        ax.camera().set_azimuth(90.0f * t);
+    })
+    .play();
 ```
 
 ### Custom Mesh Generation

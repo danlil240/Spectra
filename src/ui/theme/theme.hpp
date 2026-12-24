@@ -207,8 +207,7 @@ class ThemeManager : public PlotTheme
     void set_styles_imgui(bool on) { styles_imgui_ = on; }
 
     // Theme application
-    void apply_to_imgui();                              // Updates all ImGui style colors
-    void apply_to_renderer(class Renderer& renderer);   // Updates plot colors
+    void apply_to_imgui();   // Updates all ImGui style colors
 
     // Animated theme transition
     void transition_to(const std::string& name, float duration_sec = tokens::DURATION_SLOW);
@@ -535,15 +534,10 @@ inline float smooth_hover_state(float current_t, float dt, bool is_hovered)
 // These helpers centralize the visual language for the app shell so header,
 // tab bar, rail, and status bar share one set of rules instead of magic values.
 
-// Readability-preserving alpha floors for shell surfaces and text.
+// Readability-preserving alpha floor for shell surfaces.
 inline float shell_surface_alpha(float requested)
 {
     return std::max(requested, 0.55f);
-}
-
-inline float shell_text_alpha(float requested)
-{
-    return std::max(requested, 0.86f);
 }
 
 // Common shell interaction-state colors derived from the current theme.

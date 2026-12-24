@@ -13,7 +13,6 @@ namespace spectra
 {
 
 class Axes3D;
-class TransitionEngine;
 class Figure;
 
 // Transition direction for 2D↔3D mode switching.

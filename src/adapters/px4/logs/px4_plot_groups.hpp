@@ -120,31 +120,10 @@ struct SubplotGroup
     double range_to{0.0};
     bool   has_range() const { return range_to > range_from; }
 
-    // The lines of a Spectrum / Trajectory group, computed when the group is built or its
-    // fields change (not every frame), and the series that show them.
-    struct DerivedLine
-    {
-        std::string         label;
-        std::vector<double> x;
-        std::vector<double> y;
-    };
-    std::vector<DerivedLine> derived;
-    // Spectrogram: the image, and the time offset it was last drawn with.
-    SpectrogramImage                    image;
-    double                              image_offset{0.0};
-    std::vector<const spectra::Series*> derived_series;
-    const spectra::Axes*                derived_axes{nullptr};
-    bool                                derived_dirty{true};
     // Trajectory: the box of the track, and the limits last set to show it to scale.
     bool                track_known{false};
     spectra::AxisLimits track_x{}, track_y{};
     spectra::AxisLimits scaled_x{}, scaled_y{};
-
-    // Title / labels / grid are applied when the group is created or its field
-    // list changes (style_dirty), not every frame, so edits made to the axes
-    // afterwards survive.
-    bool                 style_dirty{true};
-    const spectra::Axes* styled_axes{nullptr};
 };
 
 // Keeps a track to scale while the plot area changes size and after "fit to data".

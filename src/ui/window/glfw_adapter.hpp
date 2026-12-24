@@ -42,9 +42,6 @@ class GlfwAdapter
     // Poll events (call once per frame)
     void poll_events();
 
-    // Wait for events (blocks until an event arrives — used when minimized)
-    void wait_events();
-
     // Check if window should close
     bool should_close() const;
 
@@ -54,21 +51,13 @@ class GlfwAdapter
     // Get current framebuffer size
     void framebuffer_size(uint32_t& width, uint32_t& height) const;
 
-    // Get current mouse position
-    void mouse_position(double& x, double& y) const;
-
     // Get window position on screen (top-left corner)
     void window_pos(int& x, int& y) const;
 
     // Get window size in screen coordinates
     void window_size(int& width, int& height) const;
 
-    // Hide / show the window (for multi-window: hide primary when closed)
-    void hide_window();
     void show_window();
-
-    // Check if a mouse button is pressed
-    bool is_mouse_button_pressed(int button) const;
 
    private:
     GLFWwindow* window_ = nullptr;

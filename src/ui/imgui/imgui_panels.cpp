@@ -32,63 +32,6 @@
 namespace spectra
 {
 
-void ImGuiIntegration::draw_tab_bar()
-{
-    if (!layout_manager_ || !tab_bar_)
-        return;
-    if (!layout_manager_->is_tab_bar_visible())
-        return;
-
-    Rect bounds = layout_manager_->tab_bar_rect();
-    if (bounds.w < 1.0f || bounds.h < 1.0f)
-        return;
-
-    // Create an ImGui window for the tab bar so that GetWindowDrawList(),
-    // OpenPopup(), and BeginPopup() all work correctly inside TabBar::draw()
-    ImGui::SetNextWindowPos(ImVec2(bounds.x, bounds.y));
-    ImGui::SetNextWindowSize(ImVec2(bounds.w, bounds.h));
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
-                             | ImGuiWindowFlags_NoSavedSettings
-                             | ImGuiWindowFlags_NoBringToFrontOnFocus
-                             | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoScrollbar
-                             | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground;
-
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
-
-    if (ImGui::Begin("##tabbar_host", nullptr, flags))
-    {
-        ImDrawList* dl   = ImGui::GetWindowDrawList();
-        ImVec2      wpos = ImGui::GetWindowPos();
-        ImVec2      wsz  = ImGui::GetWindowSize();
-        const auto& c    = theme_colors();
-
-        // Subtle shadow beneath the tab bar — shares elevation language with header.
-        for (int i = 0; i < 3; ++i)
-        {
-            float t     = static_cast<float>(i) / 3.0f;
-            float alpha = 0.07f * (1.0f - t);
-            float off   = 1.0f + t * ui::tokens::ELEVATION_1_SPREAD;
-            dl->AddRectFilled(ImVec2(wpos.x, wpos.y + wsz.y),
-                              ImVec2(wpos.x + wsz.x, wpos.y + wsz.y + off),
-                              IM_COL32(0, 0, 0, static_cast<int>(alpha * 255)));
-        }
-        dl->AddLine(ImVec2(wpos.x, std::floor(wpos.y + wsz.y) - 1.0f),
-                    ImVec2(wpos.x + wsz.x, std::floor(wpos.y + wsz.y) - 1.0f),
-                    IM_COL32(static_cast<uint8_t>(c.border_subtle.r * 255),
-                             static_cast<uint8_t>(c.border_subtle.g * 255),
-                             static_cast<uint8_t>(c.border_subtle.b * 255),
-                             80),
-                    1.0f);
-        tab_bar_->draw(bounds, dock_system_ != nullptr);
-    }
-    ImGui::End();
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(3);
-}
-
 void ImGuiIntegration::draw_canvas(Figure& figure)
 {
     if (app_shell_)

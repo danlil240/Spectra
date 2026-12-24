@@ -21,7 +21,6 @@
 #include "bag_player.hpp"
 #include "ui/bag_playback_panel.hpp"
 
-#include "message_introspector.hpp"
 #include "ros2_bridge.hpp"
 
 #ifdef SPECTRA_ROS2_BAG
@@ -33,7 +32,6 @@
     #include <rosbag2_storage/serialized_bag_message.hpp>
     #include <rosbag2_storage/storage_options.hpp>
     #include <rosbag2_storage/topic_metadata.hpp>
-    #include <sensor_msgs/msg/imu.hpp>
 
     #include "bag_message_compat.hpp"
 namespace fs = std::filesystem;
@@ -149,21 +147,16 @@ static void remove_bag(const std::string& dir)
 #endif   // SPECTRA_ROS2_BAG
 
 // ---------------------------------------------------------------------------
-// Logic-only tests: a BagPlayer needs a MessageIntrospector and no ROS 2 graph.
+// Logic-only tests: a BagPlayer needs no ROS 2 graph.
 // ---------------------------------------------------------------------------
 
 // Fixture used for pure-logic (no-bag) tests.
 class BagPlayerLogicTest : public ::testing::Test
 {
    protected:
-    void SetUp() override
-    {
-        intr_   = std::make_unique<MessageIntrospector>();
-        player_ = std::make_unique<BagPlayer>(*intr_);
-    }
+    void SetUp() override { player_ = std::make_unique<BagPlayer>(); }
 
-    std::unique_ptr<MessageIntrospector> intr_;
-    std::unique_ptr<BagPlayer>           player_;
+    std::unique_ptr<BagPlayer> player_;
 };
 
 // ===========================================================================
@@ -187,7 +180,7 @@ TEST_F(BagPlayerLogicTest, ConstructionWithConfig)
     cfg.rate                 = 2.0;
     cfg.loop                 = true;
     cfg.max_inject_per_frame = 500;
-    BagPlayer p2(*intr_, cfg);
+    BagPlayer p2(cfg);
     EXPECT_DOUBLE_EQ(p2.rate(), 2.0);
     EXPECT_TRUE(p2.loop());
     EXPECT_EQ(p2.max_inject_per_frame(), 500u);
@@ -309,7 +302,7 @@ TEST_F(BagPlayerLogicTest, ConfigRateClampedOnConstruct)
 {
     BagPlayerConfig cfg;
     cfg.rate = 0.0001;
-    BagPlayer p(*intr_, cfg);
+    BagPlayer p(cfg);
     EXPECT_DOUBLE_EQ(p.rate(), BagPlayer::MIN_RATE);
 }
 
@@ -415,12 +408,6 @@ TEST_F(BagPlayerLogicTest, PlayheadCallbackRegistration)
     EXPECT_EQ(fired, 0);
 }
 
-TEST_F(BagPlayerLogicTest, MessageCallbackRegistration)
-{
-    // Just verify it can be set without crash.
-    player_->set_on_message([](const std::string&, double, double) {});
-}
-
 // ===========================================================================
 // Suite 11: advance() without open bag
 // ===========================================================================
@@ -518,8 +505,7 @@ TEST(BagPlaybackPanelTest, ConstructionNullPlayer)
 
 TEST(BagPlaybackPanelTest, SetPlayer)
 {
-    MessageIntrospector intr;
-    BagPlayer           player(intr);
+    BagPlayer player;
 
     BagPlaybackPanel panel;
     panel.set_player(&player);
@@ -576,22 +562,16 @@ TEST(PlayerStateTest, EnumValues)
 class BagPlayerBagTest : public ::testing::Test
 {
    protected:
-    void SetUp() override
-    {
-        intr_   = std::make_unique<MessageIntrospector>();
-        player_ = std::make_unique<BagPlayer>(*intr_);
-    }
+    void SetUp() override { player_ = std::make_unique<BagPlayer>(); }
 
     void TearDown() override
     {
         player_.reset();
-        intr_.reset();
         remove_bag(bag_dir_);
     }
 
-    std::unique_ptr<MessageIntrospector> intr_;
-    std::unique_ptr<BagPlayer>           player_;
-    std::string                          bag_dir_;
+    std::unique_ptr<BagPlayer> player_;
+    std::string                bag_dir_;
 };
 
 // ---------------------------------------------------------------------------
@@ -894,7 +874,7 @@ TEST_F(BagPlayerBagTest, NoMessageIsLostAtTheEnd)
     ASSERT_FALSE(bag_dir_.empty());
     for (const bool loop : {false, true})
     {
-        BagPlayer player(*intr_);
+        BagPlayer player;
         ASSERT_TRUE(player.open(bag_dir_));
         const uint64_t total = player.metadata().message_count;
         ASSERT_GT(total, 5u);
@@ -972,23 +952,6 @@ TEST_F(BagPlayerBagTest, ProgressOneAtEnd)
 // Message callback
 // ---------------------------------------------------------------------------
 
-TEST_F(BagPlayerBagTest, MessageCallbackFiredDuringAdvance)
-{
-    bag_dir_ = write_float64_bag("msg_cb", 10, 1000.0, 0.1);
-    ASSERT_TRUE(player_->open(bag_dir_));
-
-    std::vector<std::string> topics;
-    player_->set_on_message([&](const std::string& t, double, double) { topics.push_back(t); });
-
-    player_->play();
-    player_->advance(player_->duration_sec() + 0.1);
-
-    // The callback fires once per injected message (may be 0 if introspection
-    // can't resolve the CDR stub field — depends on ROS2 environment).
-    // Just check no crash.
-    (void)topics;
-}
-
 // ---------------------------------------------------------------------------
 // Callbacks run outside the player's mutex (WO-06): they may re-enter the player.
 // ---------------------------------------------------------------------------
@@ -1061,109 +1024,6 @@ TEST_F(BagPlayerBagTest, AdvanceFiresRawMessagesBeforePlayhead)
     EXPECT_EQ(events.back(), 'p');
     EXPECT_EQ(events.front(), 'r');
     EXPECT_EQ(std::count(events.begin(), events.end(), 'p'), 1);
-}
-
-// ---------------------------------------------------------------------------
-// Field decoding of stamped messages (frame_id string before the data fields)
-// ---------------------------------------------------------------------------
-
-namespace
-{
-
-// Imu bag on /imu: messages 0..n-1 carry frame_id of length (i * 3) % 11 and
-// angular_velocity.x == 10 + i.  Message `truncated_index` (if >= 0) is cut in
-// half so it cannot be decoded.
-static std::string write_imu_bag(const std::string& name, int n_msgs, int truncated_index)
-{
-    const std::string dir = make_temp_bag_dir(name);
-    try
-    {
-        rosbag2_storage::StorageOptions opts;
-        opts.uri        = dir;
-        opts.storage_id = "sqlite3";
-        rosbag2_cpp::Writer writer;
-        writer.open(opts);
-
-        rosbag2_storage::TopicMetadata meta;
-        meta.name                 = "/imu";
-        meta.type                 = "sensor_msgs/msg/Imu";
-        meta.serialization_format = "cdr";
-        writer.create_topic(meta);
-
-        rclcpp::Serialization<sensor_msgs::msg::Imu> serializer;
-        for (int i = 0; i < n_msgs; ++i)
-        {
-            sensor_msgs::msg::Imu imu;
-            imu.header.frame_id    = std::string(static_cast<size_t>((i * 3) % 11), 'f');
-            imu.angular_velocity.x = 10.0 + i;
-
-            rclcpp::SerializedMessage ser;
-            serializer.serialize_message(&imu, &ser);
-            const auto&  rcl = ser.get_rcl_serialized_message();
-            const size_t len = (i == truncated_index) ? rcl.buffer_length / 2 : rcl.buffer_length;
-
-            auto msg        = std::make_shared<rosbag2_storage::SerializedBagMessage>();
-            msg->topic_name = "/imu";
-            bag_compat::set_bag_message_timestamp(*msg,
-                                                  static_cast<int64_t>((1000.0 + i * 0.1) * 1e9));
-            msg->serialized_data                  = std::make_shared<rcutils_uint8_array_t>();
-            msg->serialized_data->allocator       = rcutils_get_default_allocator();
-            msg->serialized_data->buffer_length   = len;
-            msg->serialized_data->buffer_capacity = len;
-            msg->serialized_data->buffer          = new uint8_t[len];
-            std::memcpy(msg->serialized_data->buffer, rcl.buffer, len);
-            writer.write(msg);
-        }
-    }
-    catch (...)
-    {
-        return {};
-    }
-    return dir;
-}
-
-}   // anonymous namespace
-
-TEST_F(BagPlayerBagTest, StampedMessageValuesSurviveVaryingFrameIdLength)
-{
-    bag_dir_ = write_imu_bag("imu_values", 8, -1);
-    ASSERT_FALSE(bag_dir_.empty());
-    ASSERT_TRUE(player_->open(bag_dir_));
-
-    std::vector<double> values;
-    player_->set_on_message(
-        [&](const std::string& topic, double, double v)
-        {
-            if (topic == "/imu")
-                values.push_back(v);
-        });
-    // Collect angular_velocity.x only: it is the only non-zero numeric field.
-    std::vector<double> got;
-    player_->play();
-    player_->advance(player_->duration_sec() + 0.1);
-
-    for (double v : values)
-        if (v != 0.0 && v != 1.0)
-            got.push_back(v);
-    ASSERT_EQ(got.size(), 8u);
-    for (size_t i = 0; i < got.size(); ++i)
-        EXPECT_DOUBLE_EQ(got[i], 10.0 + static_cast<double>(i));
-    EXPECT_EQ(player_->total_decode_failures(), 0u);
-}
-
-TEST_F(BagPlayerBagTest, UndecodableMessageIsSkippedAndCounted)
-{
-    bag_dir_ = write_imu_bag("imu_truncated", 6, 2);
-    ASSERT_FALSE(bag_dir_.empty());
-    ASSERT_TRUE(player_->open(bag_dir_));
-
-    size_t calls = 0;
-    player_->set_on_message([&](const std::string&, double, double) { ++calls; });
-    player_->play();
-    player_->advance(player_->duration_sec() + 0.1);
-
-    EXPECT_EQ(player_->total_decode_failures(), 1u);
-    EXPECT_GT(calls, 0u);   // the other five messages still produced values
 }
 
 #endif   // SPECTRA_ROS2_BAG

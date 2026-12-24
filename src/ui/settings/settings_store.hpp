@@ -55,6 +55,16 @@ struct FormulaPreset
     bool operator==(const FormulaPreset&) const = default;
 };
 
+// Motion of views and panels: as the system asks for, always, or none.
+enum class Motion
+{
+    System,
+    Full,
+    Reduced,
+};
+const char* motion_key(Motion m);   // as saved: "system", "full", "reduced"
+Motion      motion_from_key(const std::string& key);
+
 struct SettingsData
 {
     PlotDefaults plot;
@@ -72,6 +82,8 @@ struct SettingsData
     bool timeline_visible  = false;
     // App UI scale (1.0 = 100%); clamped to ThemeManager::UI_SCALE_MIN..MAX.
     float ui_scale = 1.0f;
+    // Views, panels and the wheel zoom glide, or go to their end at once.
+    Motion motion = Motion::System;
     // Where the Transforms menu and the Custom Formula dialog put the result
     // (default Copy: next to the source).  Older files have the bool
     // "transform_overwrite" instead, read as Overwrite when true.
@@ -209,6 +221,10 @@ class SettingsStore
     const SettingsData& data() const { return data_; }
     SettingsData&       data_mut() { return data_; }
 
+    // Whether views and panels go to their end at once: SettingsData::motion,
+    // and what the system asks for (looked up once, on the first call).
+    bool reduces_motion() const;
+
     // apply_startup_appearance(tm, &data()).
     void apply_to(ui::ThemeManager& tm) const;
 
@@ -250,6 +266,8 @@ class SettingsStore
     ChangeCallback on_change_;
     std::string    loaded_path_;
     bool           has_saved_glass_ = false;
+
+    mutable std::optional<bool> system_reduces_motion_;
 };
 
 }   // namespace spectra::ui::settings

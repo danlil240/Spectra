@@ -208,6 +208,8 @@ class ImGuiIntegration
         return *layout_manager_;
     }
     void update_layout(float window_width, float window_height, float dt = 0.0f);
+    // Panels and sections open and close at once.
+    void set_reduced_motion(bool on) { reduced_motion_ = on; }
 
     // True while inspector/nav layout, section fold, theme, or mode transitions run.
     // Used by the event-driven render loop to avoid sleeping through UI animations.
@@ -694,7 +696,7 @@ class ImGuiIntegration
 
     // Move a tab into another pane of this window (undoable); the tab stays
     // the shown one.  Used by the tab menu and by a drop on a pane's tabs.
-    void move_tab_to_pane(FigureId figure, uint32_t pane_id);
+    void move_tab_to_pane(FigureId figure, uint32_t pane_id, size_t insert_idx = SIZE_MAX);
 
     // CSV plot callback: called when the user confirms the column picker.
     // The request names the file, the shared parsed data, the X / Y / Z
@@ -1156,6 +1158,8 @@ class ImGuiIntegration
     double cursor_data_z_     = 0.0;
     bool   cursor_data_valid_ = false;
     bool   cursor_data_3d_    = false;
+    bool   reduced_motion_    = false;
+    int    frames_due_        = 0;   // see ui::frames_due_after_input()
     float  zoom_level_        = 1.0f;
     float  zoom_level_y_      = 1.0f;
 

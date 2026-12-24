@@ -1174,6 +1174,48 @@ TEST(ImGuiFocusRequest, PendingUntilTheNextFrameAppliesIt)
     EXPECT_TRUE(run(true));
 }
 
+// A press and a release that arrive together take two frames; the frame loop
+// draws on until the second is handled.
+TEST(ImGuiQueuedInput, AFastClickShowsWhatItOpens)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(400.0f, 300.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+    int        due   = 0;
+    bool       seen  = false;
+    const auto frame = [&]()
+    {
+        ImGui::NewFrame();
+        due = ui::frames_due_after_input(*ImGui::GetCurrentContext(), due);
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+            ImGui::OpenPopup("menu");
+        if (ImGui::BeginPopup("menu"))
+        {
+            ImGui::TextUnformatted("item");
+            const ImGuiWindow* w = ImGui::GetCurrentWindow();
+            seen                 = !w->Hidden;
+            ImGui::EndPopup();
+        }
+        ImGui::Render();
+    };
+    frame();
+    EXPECT_EQ(due, 0);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+    frame();
+    int drawn = 0;
+    for (; due > 0 && drawn < 10; ++drawn)
+        frame();
+    EXPECT_TRUE(seen);
+    EXPECT_LT(drawn, 10);   // and then it rests
+    ImGui::DestroyContext();
+}
+
 // QA S2-27: with the main window in Select, a detached or new window started
 // in Pan (its rail and status bar said Pan).  Windows share one tool now.
 TEST_F(UiShellFixture, WindowsShareTheTool)

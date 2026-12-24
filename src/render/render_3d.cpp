@@ -48,7 +48,10 @@ static void set_pc_color_3d(float dst[4], const ui::Color& src, const ui::PlotTh
     dst[3] = src.a;
 }
 
-void Renderer::render_axes3d_frame(Axes3D& axes, const Axes3DView& view, const FrameUBO& ubo)
+void Renderer::render_axes3d_frame(Axes3D&           axes,
+                                   const Axes3DView& view,
+                                   const Rect&       cell,
+                                   const FrameUBO&   ubo)
 {
     auto&          gpu  = axes_gpu_data_[&axes];
     const uint32_t slot = backend_.current_flight_frame() % FRAME_BUFFER_SLOTS;
@@ -128,13 +131,16 @@ void Renderer::render_axes3d_frame(Axes3D& axes, const Axes3DView& view, const F
          ui::Color(grid.r * 0.8f, grid.g * 0.8f, grid.b * 0.8f, grid.a),
          1.5f,
          [&] { return tick_marks(view, axis_ticks()); });
-    render_arrows(axes, view, ubo);
+    render_arrows(axes, view, cell, ubo);
 }
 
-void Renderer::render_arrows(Axes3D& axes, const Axes3DView& view, const FrameUBO& ubo)
+void Renderer::render_arrows(Axes3D&           axes,
+                             const Axes3DView& view,
+                             const Rect&       cell,
+                             const FrameUBO&   ubo)
 {
     auto&                          gpu    = axes_gpu_data_[&axes];
-    const std::array<AxisArrow, 3> arrows = axis_arrows(view);
+    const std::array<AxisArrow, 3> arrows = axis_arrows(axes, view, cell);
 
     // In normalized space, box_half_size is the reference for arrow thickness.
     float hs = spectra::Axes3D::box_half_size();
@@ -143,7 +149,7 @@ void Renderer::render_arrows(Axes3D& axes, const Axes3DView& view, const FrameUB
     constexpr int   SEGMENTS    = 16;
     constexpr float SHAFT_FRAC  = 0.018f;   // shaft radius as fraction of box half-size
     constexpr float CONE_FRAC   = 0.048f;   // cone radius as fraction of box half-size
-    constexpr float CONE_LENGTH = 0.25f;    // cone length as fraction of arrow length
+    constexpr float CONE_LENGTH = 0.09f;    // cone length as fraction of box half-size
     constexpr float PI          = 3.14159265358979f;
 
     float shaft_r = hs * SHAFT_FRAC;
@@ -196,7 +202,8 @@ void Renderer::render_arrows(Axes3D& axes, const Axes3DView& view, const FrameUB
         vec3 v{};
         make_basis(d, u, v);
 
-        float cone_len  = total_len * CONE_LENGTH;
+        // A shortened arrow keeps the shape of its head.
+        float cone_len  = std::min(hs * CONE_LENGTH, total_len * 0.7f);
         float shaft_len = total_len - cone_len;
 
         vec3 shaft_end = {

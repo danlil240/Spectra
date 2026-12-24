@@ -15,6 +15,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <spectra/axes.hpp>
@@ -958,6 +959,32 @@ TEST(Axes3DDraws, ExportClipsSeriesToTheLimits)
             EXPECT_GE(part.xy[i], lo->x - 0.5f) << part.text;
             EXPECT_LE(part.xy[i], hi->x + 0.5f) << part.text;
         }
+}
+
+// An axis arrow that starts at the front corner ends inside the plot, with room
+// for its name.
+TEST(Axes3DDraws, ArrowsAtTheFrontCornerKeepTheirNames)
+{
+    for (const auto& [w, h, azimuth, elevation] : {std::tuple{1600u, 1000u, 45.0f, 30.0f},
+                                                   {1600u, 1000u, 135.0f, 35.0f},
+                                                   {1600u, 1000u, 315.0f, 35.0f},
+                                                   {1200u, 500u, 135.0f, 35.0f},
+                                                   {640u, 480u, 135.0f, 35.0f},
+                                                   {500u, 800u, 135.0f, 35.0f}})
+    {
+        SCOPED_TRACE(std::to_string(w) + "x" + std::to_string(h) + " " + std::to_string(azimuth));
+        Figure fig({.width = w, .height = h});
+        auto&  ax = fig.subplot3d(1, 1, 1);
+        ax.line3d(kX, kY, kZ);
+        ax.camera().set_azimuth(azimuth).set_elevation(elevation);
+        fig.compute_layout();
+        std::string names;
+        for (const SvgText& t : texts_of(SvgExporter::to_string(fig)))
+            if (t.text == "X" || t.text == "Y" || t.text == "Z")
+                names += t.text;
+        std::sort(names.begin(), names.end());
+        EXPECT_EQ(names, "XYZ");
+    }
 }
 
 // Tick labels are placed first; an arrow label gives way to them, not they to it.

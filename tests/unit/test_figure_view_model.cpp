@@ -206,21 +206,6 @@ TEST(FigureViewModelTest, NoCallbackOnSameValue)
     EXPECT_EQ(call_count, 0);
 }
 
-TEST(FigureViewModelTest, ZoomCacheAccessors)
-{
-    FigureViewModel vm;
-    EXPECT_FALSE(vm.zoom_cache_valid());
-
-    vm.set_zoom_cache(-100.0f, 100.0f, 5);
-    EXPECT_TRUE(vm.zoom_cache_valid());
-    EXPECT_FLOAT_EQ(vm.cached_data_min(), -100.0f);
-    EXPECT_FLOAT_EQ(vm.cached_data_max(), 100.0f);
-    EXPECT_EQ(vm.zoom_cache_key(), 5u);
-
-    vm.invalidate_zoom_cache();
-    EXPECT_FALSE(vm.zoom_cache_valid());
-}
-
 TEST(FigureViewModelTest, HomeCameraRestoresOrientationAndProjection)
 {
     Figure  fig;
@@ -291,10 +276,6 @@ TEST(FigureViewModelTest, DefaultPerFigureViewState)
     Figure          fig;
     auto&           ax = fig.subplot(1, 1, 1);
     EXPECT_EQ(vm.home_limits_for(&ax), nullptr);
-    EXPECT_FLOAT_EQ(vm.cached_data_min(), 0.0f);
-    EXPECT_FLOAT_EQ(vm.cached_data_max(), 0.0f);
-    EXPECT_EQ(vm.zoom_cache_key(), 0u);
-    EXPECT_FALSE(vm.zoom_cache_valid());
 }
 
 TEST(FigureViewModelTest, ModelPointerWiredOnConstruction)

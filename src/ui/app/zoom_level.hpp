@@ -1,108 +1,26 @@
 #pragma once
 
-#include <algorithm>
 #include <cmath>
-#include <cstddef>
-#include <cstdint>
 #include <format>
-#include <span>
-#include <spectra/axes.hpp>
-#include <spectra/series.hpp>
 #include <string>
 
-#include "data/block_bounds.hpp"
-#include "data/sample_view.hpp"
+#include "core/axis_scale.hpp"
 
 namespace spectra
 {
 
-// Coordinates at or beyond this magnitude are reference-line sentinels, not
-// data: Axes::axhline()/axvline() and the Python hline()/vline() helpers draw
-// their lines out to +-1e12 so they span any view.
-inline constexpr float ZOOM_EXTENT_SENTINEL = 1e11f;
-
-// Grow [lo, hi] to cover the finite, non-sentinel values of @p values.
-// Used for the status-bar zoom: an infinite reference line must not count as
-// data extent (it made a plain plot read "Zoom: 1.40e+13%").
-inline void accumulate_zoom_extent(std::span<const float> values, float& lo, float& hi)
+// Zoom factor of a view against the one it is measured from (1: the same span,
+// 2: half of it).  Measured on screen: decades on a log axis.  1 when there is
+// nothing to compare with, such as the fit of a plot holding only reference
+// lines drawn as plain series, which run from -1e12 to 1e12.
+inline double view_zoom_level(ScaleType scale, const AxisLimits& view, const AxisLimits& reference)
 {
-    for (float v : values)
-    {
-        if (!std::isfinite(v) || std::fabs(v) >= ZOOM_EXTENT_SENTINEL)
-            continue;
-        if (v < lo)
-            lo = v;
-        if (v > hi)
-            hi = v;
-    }
-}
-
-// The same from the known bounds of the values; reads them only when there is a
-// sentinel among them.
-inline void accumulate_zoom_extent(const data::SampleView& values,
-                                   const data::Bounds&     bounds,
-                                   float&                  lo,
-                                   float&                  hi)
-{
-    if (!bounds.has)
-        return;
-    if (std::max(std::fabs(bounds.min), std::fabs(bounds.max)) < ZOOM_EXTENT_SENTINEL)
-    {
-        lo = std::min(lo, static_cast<float>(bounds.min));
-        hi = std::max(hi, static_cast<float>(bounds.max));
-        return;
-    }
-    for (size_t i = 0; i < values.size(); ++i)
-    {
-        const auto v = static_cast<float>(values[i]);
-        accumulate_zoom_extent(std::span(&v, 1), lo, hi);
-    }
-}
-
-// Names the data an axes shows: other axes, other series and changed samples
-// give another key.  Extents kept under one key are not another plot's.
-inline std::uint64_t zoom_data_key(const Axes& axes)
-{
-    std::uint64_t key = 1469598103934665603ULL;
-    const auto    add = [&key](std::uint64_t v) { key = (key ^ v) * 1099511628211ULL; };
-    add(reinterpret_cast<std::uintptr_t>(&axes));
-    for (const auto& s : axes.series())
-    {
-        if (!s)
-            continue;
-        add(s->instance_id());
-        add(s->change_generation());
-    }
-    return key;
-}
-
-// Fraction of the data range that autoscale adds on each side of an axis in
-// the Fit/Padded modes (mirrors finalize_extent() in src/core/axes.cpp).
-inline constexpr double AUTOSCALE_PAD_FRACTION = 0.05;
-
-// Zoom level reported by the status bar ("Zoom: N%"), as a factor.
-//
-// The view counts as unzoomed (1.0) whenever it frames the data the way
-// autoscale does: anywhere from a tight fit (view == data extent) up to the
-// padded fit (data extent plus @p pad_fraction on each side).  Without this
-// band a freshly autoscaled plot read "Zoom: 91%" because the 5% padding made
-// the view wider than the raw data.  Zooming in past the tight fit gives a
-// factor > 1, zooming out past the padded fit a factor < 1; the function is
-// continuous at both edges.
-//
-// Returns 1.0 when either range is not positive (nothing to compare).
-inline double zoom_level_for_ranges(double data_range,
-                                    double view_range,
-                                    double pad_fraction = AUTOSCALE_PAD_FRACTION)
-{
-    if (!(data_range > 0.0) || !(view_range > 0.0))
+    if (reference.min <= -1e11 && reference.max >= 1e11)
         return 1.0;
-    if (view_range < data_range)
-        return data_range / view_range;
-    const double padded_range = data_range * (1.0 + 2.0 * pad_fraction);
-    if (view_range > padded_range)
-        return padded_range / view_range;
-    return 1.0;
+    const AxisLimits v    = axis_space_limits(scale, view);
+    const AxisLimits r    = axis_space_limits(scale, reference);
+    const double     zoom = std::abs(r.max - r.min) / std::abs(v.max - v.min);
+    return std::isfinite(zoom) && zoom > 0.0 ? zoom : 1.0;
 }
 
 // Status-bar zoom chip text for the horizontal (@p zx) and vertical (@p zy)

@@ -9,8 +9,8 @@
     #include <spectra/axes.hpp>
     #include <spectra/series.hpp>
 
-    #include "core/series_columns.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
+    #include "ui/overlay/series_probe.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
 
@@ -140,8 +140,7 @@ void RegionSelect::begin(double screen_x, double screen_y, const AxisMapping& ma
 {
     dragging_      = true;
     has_selection_ = false;
-    selected_points_.clear();
-    stats_ = {};
+    stats_         = {};
 
     screen_start_x_ = screen_x;
     screen_start_y_ = screen_y;
@@ -186,208 +185,130 @@ void RegionSelect::finish(const Axes* axes)
     has_selection_ = true;
 
     if (axes)
-    {
-        collect_points(axes);
-        compute_statistics();
-    }
+        compute_statistics(*axes);
+}
+
+bool RegionSelect::animating() const
+{
+    return opacity_ != target_ && drawn_ == ImGui::GetFrameCount();
 }
 
 void RegionSelect::dismiss()
 {
     dragging_      = false;
     has_selection_ = false;
-    selected_points_.clear();
-    stats_   = {};
-    opacity_ = 0.0f;
+    stats_         = {};
+    opacity_       = 0.0f;
 }
 
-// ─── Point collection ───────────────────────────────────────────────────────
+// ─── Statistics ─────────────────────────────────────────────────────────────
 
-void RegionSelect::collect_points(const Axes* axes)
+namespace
 {
-    selected_points_.clear();
-    right_axis_series_.clear();
-    if (!axes)
-        return;
+// Running statistics of y (Welford), and where its extremes are.
+struct RunningStats
+{
+    size_t count      = 0;
+    double mean       = 0.0;
+    double spread     = 0.0;   // sum of squared differences from the mean
+    double sum_sq     = 0.0;
+    double x_min      = 0.0;
+    double x_max      = 0.0;
+    double y_min      = 0.0;
+    double y_max      = 0.0;
+    double x_at_y_min = 0.0;
+    double x_at_y_max = 0.0;
 
-    const double xmin = std::min(data_x0_, data_x1_);
-    const double xmax = std::max(data_x0_, data_x1_);
-    collect_points(*axes, xmin, xmax, std::min(data_y0_, data_y1_), std::max(data_y0_, data_y1_));
+    void add(double x, double y)
+    {
+        const bool   first = count++ == 0;
+        const double d     = y - mean;
+        mean += d / static_cast<double>(count);
+        spread += d * (y - mean);
+        sum_sq += y * y;
+        x_min = first ? x : std::min(x_min, x);
+        x_max = first ? x : std::max(x_max, x);
+        if (first || y < y_min)
+        {
+            y_min      = y;
+            x_at_y_min = x;
+        }
+        if (first || y > y_max)
+        {
+            y_max      = y;
+            x_at_y_max = x;
+        }
+    }
 
+    // RegionStatistics and its PerSeries name these alike.
+    template <typename Out>
+    void write_y(Out& out) const
+    {
+        out.y_min      = y_min;
+        out.y_max      = y_max;
+        out.x_at_y_min = x_at_y_min;
+        out.x_at_y_max = x_at_y_max;
+        out.y_mean     = mean;
+        out.y_rms      = std::sqrt(sum_sq / static_cast<double>(count));
+        out.y_std      = count > 1 ? std::sqrt(spread / static_cast<double>(count - 1)) : 0.0;
+    }
+};
+}   // namespace
+
+void RegionSelect::compute_statistics(const Axes& axes)
+{
+    stats_ = {};
+    RunningStats all;
+    const double x0 = data_x_min();
+    const double x1 = data_x_max();
+
+    const auto add_axes = [&](const Axes& ax, double y0, double y1)
+    {
+        for (const auto& series : ax.series())
+        {
+            if (!series || !series->visible())
+                continue;
+            RunningStats one;
+            probe::visit_samples(*series,
+                                 x0,
+                                 x1,
+                                 [&](size_t, double x, double y)
+                                 {
+                                     if (x >= x0 && x <= x1 && y >= y0 && y <= y1)
+                                     {
+                                         one.add(x, y);
+                                         all.add(x, y);
+                                     }
+                                     return true;
+                                 });
+            if (one.count == 0)
+                continue;
+            RegionStatistics::PerSeries ps;
+            ps.label = series->label().empty() ? "Series" : series->label();
+            if (ax.is_twin())
+                ps.label += " (R)";   // in the right Y axis' units
+            ps.count = one.count;
+            one.write_y(ps);
+            stats_.per_series.push_back(std::move(ps));
+        }
+    };
+    add_axes(axes, data_y_min(), data_y_max());
     // The right Y axis (twinx) shares the plot area: its series inside the
     // same box, read on its own y scale.
-    if (const Axes* tw = axes->twin())
+    if (const Axes* tw = axes.twin())
     {
         const AxisMapping map(*tw);
         const double      y0 = map.to_data_y(screen_start_y_);
         const double      y1 = map.to_data_y(screen_end_y_);
-        collect_points(*tw, xmin, xmax, std::min(y0, y1), std::max(y0, y1));
+        add_axes(*tw, std::min(y0, y1), std::max(y0, y1));
     }
-}
 
-void RegionSelect::collect_points(const Axes& axes,
-                                  double      xmin,
-                                  double      xmax,
-                                  double      ymin,
-                                  double      ymax)
-{
-    for (auto& series_ptr : axes.series())
-    {
-        if (!series_ptr || !series_ptr->visible())
-            continue;
-        if (axes.is_twin())
-            right_axis_series_.push_back(series_ptr.get());
-
-        data::SampleView x_data;
-        data::SampleView y_data;
-        size_t           count = 0;
-
-        if (auto* ls = dynamic_cast<LineSeries*>(series_ptr.get()))
-        {
-            x_data = x_samples(*ls);
-            y_data = y_samples(*ls);
-            count  = ls->point_count();
-        }
-        else if (auto* sc = dynamic_cast<ScatterSeries*>(series_ptr.get()))
-        {
-            x_data = x_samples(*sc);
-            y_data = y_samples(*sc);
-            count  = sc->point_count();
-        }
-
-        if (!x_data || !y_data || count == 0)
-            continue;
-
-        // Compare absolute values (stored value + offset) so series
-        // with an x/y offset are selected where they are drawn.
-        const double xoff = series_ptr->x_offset();
-        const double yoff = series_ptr->y_offset();
-        for (size_t i = 0; i < count; ++i)
-        {
-            const double x = xoff + x_data[i];
-            const double y = yoff + y_data[i];
-            if (x >= xmin && x <= xmax && y >= ymin && y <= ymax)
-                selected_points_.push_back({series_ptr.get(), i, x, y});
-        }
-    }
-}
-
-void RegionSelect::compute_statistics()
-{
-    stats_ = {};
-    if (selected_points_.empty())
+    if (all.count == 0)
         return;
-
-    stats_.point_count = selected_points_.size();
-    stats_.x_min       = selected_points_[0].data_x;
-    stats_.x_max       = selected_points_[0].data_x;
-    stats_.y_min       = selected_points_[0].data_y;
-    stats_.y_max       = selected_points_[0].data_y;
-    stats_.x_at_y_min  = selected_points_[0].data_x;
-    stats_.x_at_y_max  = selected_points_[0].data_x;
-
-    double sum_y    = 0.0;
-    double sum_sq_y = 0.0;
-    for (const auto& pt : selected_points_)
-    {
-        if (!std::isfinite(pt.data_x) || !std::isfinite(pt.data_y))
-            continue;
-        stats_.x_min = std::min(stats_.x_min, pt.data_x);
-        stats_.x_max = std::max(stats_.x_max, pt.data_x);
-        if (pt.data_y < stats_.y_min)
-        {
-            stats_.y_min      = pt.data_y;
-            stats_.x_at_y_min = pt.data_x;
-        }
-        if (pt.data_y > stats_.y_max)
-        {
-            stats_.y_max      = pt.data_y;
-            stats_.x_at_y_max = pt.data_x;
-        }
-        sum_y += pt.data_y;
-        sum_sq_y += pt.data_y * pt.data_y;
-    }
-
-    stats_.y_mean = sum_y / static_cast<double>(stats_.point_count);
-    stats_.y_rms  = std::sqrt(sum_sq_y / static_cast<double>(stats_.point_count));
-
-    // Standard deviation (sample)
-    if (stats_.point_count > 1)
-    {
-        double sum_sq = 0.0;
-        for (const auto& pt : selected_points_)
-        {
-            const double diff = pt.data_y - stats_.y_mean;
-            sum_sq += diff * diff;
-        }
-        stats_.y_std = std::sqrt(sum_sq / static_cast<double>(stats_.point_count - 1));
-    }
-
-    // Per-series breakdown so multi-series plots don't silently blend unrelated signals.
-    std::vector<const Series*> order;
-    std::uint64_t              last_id = 0;   // a series' points are stored together:
-    for (const auto& pt : selected_points_)   // look each series up about once
-    {
-        if (pt.series.id() == last_id)
-            continue;
-        last_id          = pt.series.id();
-        const Series* sp = pt.series.get();
-        if (sp == nullptr)
-            continue;   // series gone: its points are not reported
-        if (std::find(order.begin(), order.end(), sp) == order.end())
-            order.push_back(sp);
-    }
-    stats_.per_series.clear();
-    for (const Series* sp : order)
-    {
-        RegionStatistics::PerSeries ps;
-        ps.label = (sp && !sp->label().empty()) ? sp->label() : "Series";
-        const bool on_right =
-            std::any_of(right_axis_series_.begin(),
-                        right_axis_series_.end(),
-                        [sp](const SeriesRef<const Series>& r) { return r.is(sp); });
-        if (on_right)
-            ps.label += " (R)";   // in the right Y axis' units
-        double sy = 0.0, ssq = 0.0;
-        bool   first = true;
-        for (const auto& pt : selected_points_)
-        {
-            if (!pt.series.is(sp) || !std::isfinite(pt.data_y))
-                continue;
-            if (first || pt.data_y < ps.y_min)
-            {
-                ps.y_min      = pt.data_y;
-                ps.x_at_y_min = pt.data_x;
-            }
-            if (first || pt.data_y > ps.y_max)
-            {
-                ps.y_max      = pt.data_y;
-                ps.x_at_y_max = pt.data_x;
-            }
-            first = false;
-            sy += pt.data_y;
-            ssq += pt.data_y * pt.data_y;
-            ++ps.count;
-        }
-        if (ps.count > 0)
-        {
-            ps.y_mean = sy / static_cast<double>(ps.count);
-            ps.y_rms  = std::sqrt(ssq / static_cast<double>(ps.count));
-            if (ps.count > 1)
-            {
-                double vsum = 0.0;
-                for (const auto& pt : selected_points_)
-                {
-                    if (!pt.series.is(sp) || !std::isfinite(pt.data_y))
-                        continue;
-                    const double d = pt.data_y - ps.y_mean;
-                    vsum += d * d;
-                }
-                ps.y_std = std::sqrt(vsum / static_cast<double>(ps.count - 1));
-            }
-            stats_.per_series.push_back(std::move(ps));
-        }
-    }
+    stats_.point_count = all.count;
+    stats_.x_min       = all.x_min;
+    stats_.x_max       = all.x_max;
+    all.write_y(stats_);
 }
 
 // ─── Drawing ────────────────────────────────────────────────────────────────
@@ -413,6 +334,8 @@ void RegionSelect::draw(const AxisMapping& map, float window_width, float window
     // Animate opacity
     float target = visible ? 1.0f : 0.0f;
     float dt     = ImGui::GetIO().DeltaTime;
+    target_      = target;
+    drawn_       = ImGui::GetFrameCount();
     opacity_ += (target - opacity_) * std::min(1.0f, 12.0f * dt);
     if (std::abs(opacity_ - target) < 0.01f)
         opacity_ = target;
@@ -612,9 +535,19 @@ void RegionSelect::draw_mini_toolbar(float       rx0,
             ImGui::SameLine();
             if (ImGui::SmallButton("Zoom to ROI"))
             {
-                target->xlim(x_lo, x_hi);
-                target->ylim(y_lo, y_hi);
+                Axes* const      ax = target;
+                const AxisLimits x{x_lo, x_hi};
+                const AxisLimits y{y_lo, y_hi};
                 dismiss();
+                if (on_zoom_)
+                {
+                    on_zoom_(ax, x, y);
+                }
+                else
+                {
+                    ax->xlim(x.min, x.max);
+                    ax->ylim(y.min, y.max);
+                }
             }
         }
         if (on_action_)

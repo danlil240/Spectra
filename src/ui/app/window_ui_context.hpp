@@ -186,9 +186,6 @@ struct WindowUIContext
     // commands always reference the correct figure in secondary windows.
     Figure*  per_window_active_figure    = nullptr;
     FigureId per_window_active_figure_id = INVALID_FIGURE_ID;
-
-    // NOTE: cached_data_min/max, zoom_cache_key, zoom_cache_valid
-    // have been migrated to FigureViewModel (per-figure state).
 #endif
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)

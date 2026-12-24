@@ -1188,8 +1188,8 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  }
              }
 
-             // Zoom: only while the view is zoomed relative to the autoscaled
-             // (fitted) view; a constant "Zoom: 100%" said nothing.  Click to fit.
+             // Zoom: only while the view is zoomed relative to the one the plot
+             // opened with; a constant "Zoom: 100%" said nothing.  Click to fit.
              // Not for live data: the fitted extent grows with every sample,
              // so the factor would only count up.
              bool zoom_fig_live = false;
@@ -1222,7 +1222,7 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  if (ImGui::IsItemHovered())
                  {
                      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                     ImGui::SetTooltip("Zoom of the first plot relative to its fitted view.\n"
+                     ImGui::SetTooltip("Zoom of the first plot relative to its first view.\n"
                                        "Click to fit the view to the data.");
                  }
              }

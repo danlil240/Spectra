@@ -83,6 +83,14 @@ void TabBar::clear_tabs()
     is_dragging_   = false;
 }
 
+void TabBar::set_tabs(const std::vector<std::string>& titles, size_t active)
+{
+    clear_tabs();
+    for (const std::string& title : titles)
+        tabs_.emplace_back(title, true);
+    active_tab_ = active < tabs_.size() ? active : 0;
+}
+
 void TabBar::set_tab_title(size_t index, const std::string& title)
 {
     if (index < tabs_.size())

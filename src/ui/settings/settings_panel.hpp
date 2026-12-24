@@ -86,6 +86,7 @@ class SettingsPanel
     void draw_palette_section();
     void draw_cvd_section();
     void draw_scale_section();
+    void draw_motion_section();
     void draw_files_section();
     void draw_glass_section();
     void draw_appearance_footer();

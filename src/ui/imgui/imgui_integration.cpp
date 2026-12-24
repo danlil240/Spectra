@@ -35,6 +35,7 @@
     // Embedded Spectra logo icon
     #include "spectra_icon_embedded.hpp"
 
+    #include "ui/imgui/nav_request.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/measure_math.hpp"
@@ -523,8 +524,13 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
         return true;
-    // The hover tooltip fading out: an idle app would keep it half drawn.
-    if (data_interaction_ && data_interaction_->tooltip_animating())
+    // A press and a release that came together are handled in two frames; what
+    // the second one opened (a context menu) needs frames to appear.
+    if (frames_due_ > 0)
+        return true;
+    // The hover tooltip, crosshair, legend rows or region fading: an idle app
+    // would keep them half drawn.
+    if (data_interaction_ && data_interaction_->fading())
         return true;
     // Modal scrim fading in/out (Settings): ImGui advances the
     // dim ratio per frame, so keep frames coming until it settles.
@@ -579,6 +585,7 @@ void ImGuiIntegration::new_frame()
     enable_docking_for_panels();
     ui::update_popup_navigation();
     ImGui::NewFrame();
+    frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
     if (export_dialog_)
         export_dialog_->poll_exports();
 
@@ -749,6 +756,7 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     enable_docking_for_panels();
     ui::update_popup_navigation();
     ImGui::NewFrame();
+    frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
     if (export_dialog_)
         export_dialog_->poll_exports();
 
@@ -1004,7 +1012,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                                        ui::is_light_plot_background(surface),
                                        ui::effective_figure_background(figure.style(), surface));
     }
-    ui::widgets::update_section_animations(dt);
+    ui::widgets::update_section_animations(dt, reduced_motion_);
 
     update_dock_space();
 
@@ -1022,10 +1030,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     {
         float target_h = (show_timeline_ && timeline_editor_) ? timeline_height_ : 0.0f;
         float cur_h    = layout_manager_->bottom_panel_height();
-        float new_h    = cur_h + (target_h - cur_h) * std::min(1.0f, 12.0f * dt);
-        if (std::abs(new_h - target_h) < 0.5f)
-            new_h = target_h;
-        layout_manager_->set_bottom_panel_height(new_h);
+        layout_manager_->set_bottom_panel_height(
+            LayoutManager::smooth_toward(cur_h, target_h, 12.0f, reduced_motion_ ? 0.0f : dt));
     }
 
     // Opaque chrome backdrops cover the plot clear color in UI zones during

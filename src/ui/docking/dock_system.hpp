@@ -179,6 +179,10 @@ class DockSystem
             on_layout_changed_();
     }
 
+    // A tab dragged within this many pixels of a tab strip is dropped into
+    // the strip, not onto the plot next to it.
+    static constexpr float TAB_STRIP_MARGIN = 10.0f;
+
    private:
     SplitViewManager split_view_;
 

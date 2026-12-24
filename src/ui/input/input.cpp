@@ -34,6 +34,14 @@ constexpr int ACTION_PRESS         = 1;
 constexpr int ACTION_RELEASE       = 0;
 }   // anonymous namespace
 
+void InputHandler::set_data_interaction(DataInteraction* di)
+{
+    data_interaction_ = di;
+    if (di)
+        di->set_region_zoom_callback([this](Axes* ax, AxisLimits x, AxisLimits y)
+                                     { zoom_view(ax, x, y, "Zoom to region"); });
+}
+
 // ─── Tool mode ──────────────────────────────────────────────────────────────
 
 void InputHandler::set_tool_mode(ToolMode new_tool)
@@ -47,8 +55,9 @@ void InputHandler::set_tool_mode(ToolMode new_tool)
     if (mode_ == InteractionMode::Dragging && !is_3d_orbit_drag_ && !is_3d_pan_drag_
         && !rclick_zoom_dragging_)
     {
+        if (gutter_drag_ == AxisGutter::None)
+            end_view_gesture("Pan");
         cancel_active_gesture();
-        end_view_gesture("Pan");
         mode_ = InteractionMode::Idle;
     }
 
@@ -147,7 +156,49 @@ bool InputHandler::has_active_gesture() const
         return true;
     if (annotate_dragging_ || annotate_press_active_ || tip_dragging_)
         return true;
+    if (view_drag_active())
+        return true;
     return data_interaction_ && data_interaction_->annotations().is_editing();
+}
+
+bool InputHandler::view_drag_active() const
+{
+    if (rclick_zoom_dragging_)
+        return rclick_zoom_axis_ != ZoomAxis::None;
+    if (is_3d_orbit_drag_ || is_3d_pan_drag_ || middle_pan_dragging_)
+        return true;
+    return view_gesture_open_ && mode_ == InteractionMode::Dragging && tool_mode_ == ToolMode::Pan
+           && drag_moved_;
+}
+
+void InputHandler::cancel_view_drag()
+{
+    if (is_3d_orbit_drag_ || is_3d_pan_drag_ || (rclick_zoom_dragging_ && rclick_zoom_3d_))
+    {
+        if (Axes3D* ax = drag3d_axes_.get(); ax && figure_)
+        {
+            apply_view(figure_, drag3d_start_view_);
+            if (axis_link_mgr_)
+                axis_link_mgr_->propagate_from_3d(ax);
+        }
+        drag3d_axes_          = nullptr;
+        view_cube_face_armed_ = false;
+    }
+    else if (view_gesture_open_ && view_gesture_figure_)
+    {
+        apply_view(view_gesture_figure_, view_gesture_before_);
+    }
+    view_gesture_open_ = false;
+    view_gesture_before_.clear();
+    is_3d_orbit_drag_     = false;
+    is_3d_pan_drag_       = false;
+    rclick_zoom_dragging_ = false;
+    rclick_zoom_3d_       = false;
+    rclick_zoom_axis_     = ZoomAxis::None;
+    middle_pan_dragging_  = false;
+    mode_                 = InteractionMode::Idle;
+    if (gesture_)
+        gesture_->cancel_click();
 }
 
 bool InputHandler::cancel_active_gesture()
@@ -158,6 +209,13 @@ bool InputHandler::cancel_active_gesture()
     if (gutter_drag_ != AxisGutter::None)
     {
         end_gutter_drag(false);
+        cancelled = true;
+    }
+
+    // Pan, right-drag zoom, 3D orbit / pan: back to the view it started from.
+    if (view_drag_active())
+    {
+        cancel_view_drag();
         cancelled = true;
     }
 
@@ -569,6 +627,7 @@ void InputHandler::on_mouse_button(int button, int action, int mods, double x, d
 
     if (action == ACTION_PRESS)
     {
+        glide_ = {};   // a press takes the view as it is
         ui::log_ui_action("input",
                           std::to_string(button),
                           "ok",
@@ -913,7 +972,7 @@ void InputHandler::on_mouse_move(double x, double y)
     // Middle-mouse pan (works in all tool modes)
     if (middle_pan_dragging_ && !middle_pan_moved_)
         middle_pan_moved_ =
-            std::hypot(x - middle_pan_start_x_, y - middle_pan_start_y_) >= CLICK_THRESHOLD_PX;
+            std::hypot(x - middle_pan_start_x_, y - middle_pan_start_y_) >= click_distance();
     if (middle_pan_dragging_ && middle_pan_moved_ && active_axes_)
     {
         // Same as the left-drag pan: shift by a fraction of the axis-space
@@ -1197,14 +1256,7 @@ void InputHandler::on_key(int key, int action, int mods)
     if (key == KEY_A && !(mods & MOD_CONTROL))
     {
         // Animated auto-fit active axes only
-        if (active_axes_)
-        {
-            finalize_pending_view();
-            const ViewState before = capture_view_with_twin(active_axes_);
-            ViewState       after  = before;
-            fit_axes(active_axes_, after);
-            record_view_change(figure_, "Auto-fit", before, std::move(after));
-        }
+        fit_axes_with_links(active_axes_, "Auto-fit");
         return;
     }
 }
@@ -1256,9 +1308,6 @@ void InputHandler::apply_box_zoom()
 
     if (kind != BoxZoomKind::None)
     {
-        finalize_pending_view();
-        const ViewState before = capture_view(active_axes_);
-
         AxisLimits target_x{xmin, xmax};
         AxisLimits target_y{ymin, ymax};
         if (kind == BoxZoomKind::X)
@@ -1266,41 +1315,10 @@ void InputHandler::apply_box_zoom()
         else if (kind == BoxZoomKind::Y)
             target_x = active_axes_->x_limits();
 
-        // Animated box zoom transition
-        if (transition_engine_)
-        {
-            transition_engine_->animate_limits(*active_axes_,
-                                               target_x,
-                                               target_y,
-                                               ZOOM_ANIM_DURATION,
-                                               ease::ease_out);
-        }
-        else if (anim_ctrl_)
-        {
-            anim_ctrl_->animate_axis_limits(*active_axes_,
-                                            target_x,
-                                            target_y,
-                                            ZOOM_ANIM_DURATION,
-                                            ease::ease_out);
-        }
-        else
-        {
-            set_axes_xlim(active_axes_, target_x.min, target_x.max);
-            set_axes_ylim(active_axes_, target_y.min, target_y.max);
-        }
-
-        // Propagate box zoom to linked axes
-        if (axis_link_mgr_)
-        {
-            axis_link_mgr_->propagate_limits(active_axes_, target_x, target_y);
-        }
-
-        ViewState after = capture_view(active_axes_);
-        set_axes_view(after, active_axes_, target_x, target_y);
         const char* label = kind == BoxZoomKind::X   ? "Zoom X"
                             : kind == BoxZoomKind::Y ? "Zoom Y"
                                                      : "Box zoom";
-        record_view_change(figure_, label, before, std::move(after));
+        zoom_view(active_axes_, target_x, target_y, label);
     }
 
     box_zoom_.active = false;
@@ -1373,7 +1391,20 @@ void InputHandler::update(float dt)
     // The first frame of an animation draws its start: dt then covers the
     // idle wait before the key or click that started it, and would skip most
     // of the motion.
-    const float step = animating_ ? dt : 0.0f;
+    float step = animating_ ? dt : 0.0f;
+    if (reduced_motion_)
+        step = dt = 1e3f;   // past the end of any
+    // Axes linked to an animated one take each step it makes.
+    struct Lead
+    {
+        Axes*      axes;
+        AxisLimits x;
+        AxisLimits y;
+    };
+    std::vector<Lead> leads;
+    for (const LivePtr<Axes>& lead : leading_axes_)
+        if (Axes* ax = lead.get())
+            leads.push_back({ax, ax->x_limits(), ax->y_limits()});
     if (transition_engine_)
     {
         transition_engine_->update(step);
@@ -1382,7 +1413,23 @@ void InputHandler::update(float dt)
     {
         anim_ctrl_->update(step);
     }
+    advance_glide(dt);
     animating_ = has_active_animations();
+    for (const Lead& lead : leads)
+    {
+        const AxisLimits x     = lead.axes->x_limits();
+        const AxisLimits y     = lead.axes->y_limits();
+        const bool       moved = x.min != lead.x.min || x.max != lead.x.max || y.min != lead.y.min
+                           || y.max != lead.y.max;
+        if (moved && axis_link_mgr_)
+            axis_link_mgr_->propagate_limits(lead.axes, x, y);
+    }
+    if (!animating_)
+        leading_axes_.clear();
+    // The right Y axis of a running fit has its own way to go.
+    for (const AxesView& f : running_fits_)
+        if (Axes* ax = f.axes; ax && ax->twin())
+            ax->mark_twin_y_synced();
     settle_fits();
     // An animated view change (inertia, box zoom, auto-fit) has settled:
     // its history entry gets the final limits.
@@ -1394,6 +1441,8 @@ void InputHandler::update(float dt)
 
 bool InputHandler::has_active_animations() const
 {
+    if (glide_.running())
+        return true;
     if (transition_engine_ && transition_engine_->has_active_animations())
         return true;
     return (anim_ctrl_ != nullptr) && anim_ctrl_->has_active_animations();

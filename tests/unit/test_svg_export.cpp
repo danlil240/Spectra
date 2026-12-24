@@ -195,6 +195,31 @@ TEST(SvgExport, ContainsAxisLabels)
     EXPECT_NE(svg.find("Y Label"), std::string::npos);
 }
 
+TEST(SvgExport, TickLabelsOfTinyStepsAreNotZero)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y  = {0.0f, 1.0f, 2.0f};
+    ax.line(x, y);
+    ax.xlim(0.0, 5e-7);
+    ax.ylim(0.0, 5e-9);
+    fig.compute_layout();
+    const std::string svg   = SvgExporter::to_string(fig);
+    int               zeros = 0, others = 0;
+    for (size_t at = svg.find("</text>"); at != std::string::npos; at = svg.find("</text>", at + 1))
+    {
+        const size_t      from  = svg.rfind('>', at) + 1;
+        const std::string text  = svg.substr(from, at - from);
+        char*             end   = nullptr;
+        const double      value = std::strtod(text.c_str(), &end);
+        if (end != text.c_str())   // not the factor at the end of the axis
+            (value == 0.0 ? zeros : others)++;
+    }
+    EXPECT_LE(zeros, 2) << svg;   // the label at zero of each axis
+    EXPECT_GE(others, 6);
+}
+
 TEST(SvgExport, ContainsLegendEntry)
 {
     auto        fig = make_line_figure();

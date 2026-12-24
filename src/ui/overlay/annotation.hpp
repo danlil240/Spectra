@@ -2,6 +2,8 @@
 
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <functional>
+    #include <optional>
     #include <spectra/color.hpp>
     #include <spectra/series.hpp>
     #include <string>
@@ -70,6 +72,16 @@ class AnnotationManager
     // Clear all annotations.
     void clear();
 
+    // End the text entry with @p text; an empty one removes the annotation.
+    void commit_edit(const std::string& text);
+
+    // Called when a text entry changed something: the annotation at @p index
+    // before (none: it is new) and after (none: it was removed).
+    using EditedCallback = std::function<void(size_t                           index,
+                                              const std::optional<Annotation>& before,
+                                              const std::optional<Annotation>& after)>;
+    void set_on_edited(EditedCallback cb) { on_edited_ = std::move(cb); }
+
     // Cancel any active editing (e.g. when switching tool modes).
     void cancel_editing();
 
@@ -105,6 +117,13 @@ class AnnotationManager
     // Is a drag currently in progress?
     bool is_dragging() const { return drag_active_; }
 
+    // The annotation being dragged, nullptr when none.
+    const Annotation* dragged() const
+    {
+        return drag_active_ && drag_index_ < annotations_.size() ? &annotations_[drag_index_]
+                                                                 : nullptr;
+    }
+
     // Check if any annotation is currently being edited.
     bool is_editing() const;
 
@@ -138,6 +157,9 @@ class AnnotationManager
     char        edit_buf_[512] = {};
     std::string edit_original_text_;
     bool        edit_just_opened_ = false;
+
+    std::optional<Annotation> edit_before_;   // none while a new one gets its text
+    EditedCallback            on_edited_;
 };
 
 }   // namespace spectra

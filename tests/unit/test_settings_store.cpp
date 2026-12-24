@@ -7,6 +7,7 @@
 #include <spectra/series.hpp>
 #include <string>
 
+#include "platform/reduced_motion.hpp"
 #include "ui/settings/settings_store.hpp"
 
 using spectra::ui::settings::reads_user_settings;
@@ -115,6 +116,36 @@ TEST(StartupTheme, LoadedSettingsFileFeedsResolver)
     EXPECT_EQ(overridden.data_palette, "ibm");
 
     std::filesystem::remove(path);
+}
+
+TEST(MotionSetting, IsSavedAndOverridesTheSystem)
+{
+    using spectra::ui::settings::Motion;
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_motion_test_"
+           + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".json");
+    SettingsStore store;
+    store.data_mut().motion = Motion::Reduced;
+    EXPECT_TRUE(store.reduces_motion());
+    ASSERT_TRUE(store.save(path.string()));
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    EXPECT_EQ(loaded.data().motion, Motion::Reduced);
+    loaded.data_mut().motion = Motion::Full;
+    EXPECT_FALSE(loaded.reduces_motion());
+    std::filesystem::remove(path);
+}
+
+TEST(MotionSetting, ReadsDesktopFiles)
+{
+    using spectra::platform::ini_value;
+    const std::string ini = "[Settings]\r\ngtk-enable-animations = false\r\nother=1\n[KDE]\n"
+                            "AnimationDurationFactor=0";
+    EXPECT_EQ(ini_value(ini, "gtk-enable-animations"), "false");
+    EXPECT_EQ(ini_value(ini, "AnimationDurationFactor"), "0");
+    EXPECT_EQ(ini_value(ini, "animations"), "");
+    EXPECT_EQ(ini_value("", "x"), "");
 }
 
 // ─── Recent data files (start page) ──────────────────────────────────────────

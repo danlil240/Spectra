@@ -343,7 +343,7 @@ class Renderer
     // Paint FigureStyle::background over the figure region when the figure
     // overrides the theme canvas colour (the render-pass clear always uses the theme).
     void render_figure_background(Figure& figure);
-    // `scissor` (optional) replaces the viewport as the clip rectangle.
+    // `scissor` (optional) replaces the viewport as the area that is drawn on.
     void render_axes(AxesBase&   axes,
                      const Rect& viewport,
                      uint32_t    fig_width,
@@ -351,7 +351,11 @@ class Renderer
                      const Rect* scissor = nullptr);
     // Grid planes, box, tick marks and arrows of a 3D axes.  `ubo` is the frame
     // UBO of its series, bound again at the end.
-    void render_axes3d_frame(Axes3D& axes, const Axes3DView& view, const FrameUBO& ubo);
+    // `cell`: where the axes may draw (axes3d_cell_rect()).
+    void render_axes3d_frame(Axes3D&           axes,
+                             const Axes3DView& view,
+                             const Rect&       cell,
+                             const FrameUBO&   ubo);
 
     // Visible x-range for 2D culling (nullopt = draw all)
     struct VisibleRange
@@ -411,7 +415,7 @@ class Renderer
                                    float  far_clip,
                                    float* m);
 
-    void render_arrows(Axes3D& axes, const Axes3DView& view, const FrameUBO& ubo);
+    void render_arrows(Axes3D& axes, const Axes3DView& view, const Rect& cell, const FrameUBO& ubo);
     // Fills the depth cue fields of a 3D axes' frame UBO (its view must be set).
     void set_depth_cue(FrameUBO& ubo, const Axes3D& axes);
 

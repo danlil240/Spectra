@@ -1050,6 +1050,21 @@ ExportViewport compute_export_viewport(uint32_t figure_width,
 
 // upload_series_data() — moved to render_upload.cpp
 
+// Changes a projection made for the viewport @p from so that it draws the same
+// pixels in the viewport @p to.
+static void keep_place_in_viewport(float (&m)[16], const Rect& from, const Rect& to, bool y_down)
+{
+    const float sx = from.w / to.w;
+    const float sy = from.h / to.h;
+    const float ox = (2.0f * from.x + from.w - 2.0f * to.x - to.w) / to.w;
+    const float oy = (2.0f * from.y + from.h - 2.0f * to.y - to.h) / to.h * (y_down ? 1.0f : -1.0f);
+    for (int col = 0; col < 4; ++col)
+    {
+        m[col * 4]     = sx * m[col * 4] + ox * m[col * 4 + 3];
+        m[col * 4 + 1] = sy * m[col * 4 + 1] + oy * m[col * 4 + 3];
+    }
+}
+
 void Renderer::render_axes(AxesBase&   axes,
                            const Rect& viewport,
                            uint32_t    fig_width,
@@ -1079,8 +1094,12 @@ void Renderer::render_axes(AxesBase&   axes,
     const PixelRect clip_px = covering_pixels(sx, sy, sx2, sy2);
     backend_.set_scissor(clip_px.x, clip_px.y, clip_px.w, clip_px.h);
 
+    // What is drawn is cut off at the viewport, not only at the scissor: a wider
+    // clip rectangle needs a wider viewport, with the picture kept in its place.
+    const bool wider = scissor && scissor->w >= 1.0f && scissor->h >= 1.0f;
+    const Rect drawn = wider ? *scissor : viewport;
     // Set viewport (Vulkan viewport can have negative origin for proper rendering)
-    backend_.set_viewport(viewport.x, viewport.y, viewport.w, viewport.h);
+    backend_.set_viewport(drawn.x, drawn.y, drawn.w, drawn.h);
 
     FrameUBO ubo{};
 
@@ -1123,6 +1142,9 @@ void Renderer::render_axes(AxesBase&   axes,
                                       cam.far_clip,
                                       ubo.projection);
         }
+
+        if (wider)
+            keep_place_in_viewport(ubo.projection, viewport, drawn, backend_.clip_y_down());
 
         // Camera view matrix
         const mat4& view = cam.view_matrix();
@@ -1215,11 +1237,11 @@ void Renderer::render_axes(AxesBase&   axes,
         ubo.light_dir[2]  = 1.0f;
     }
 
-    ubo.viewport_width  = viewport.w;
-    ubo.viewport_height = viewport.h;
+    ubo.viewport_width  = drawn.w;
+    ubo.viewport_height = drawn.h;
     ubo.time            = 0.0f;
-    ubo.viewport_x      = viewport.x;
-    ubo.viewport_y      = viewport.y;
+    ubo.viewport_x      = drawn.x;
+    ubo.viewport_y      = drawn.y;
     ubo.pixel_scale     = backend_.pixel_scale();
 
     backend_.upload_buffer(frame_ubo_buffer_, &ubo, sizeof(FrameUBO));
@@ -1240,7 +1262,7 @@ void Renderer::render_axes(AxesBase&   axes,
     if (auto* axes3d = dynamic_cast<Axes3D*>(&axes))
     {
         const Axes3DView view = axes3d_view(*axes3d);
-        render_axes3d_frame(*axes3d, view, ubo);
+        render_axes3d_frame(*axes3d, view, drawn, ubo);
 
         const Camera& cam       = view.camera;
         const vec3    cam_pos   = cam.position;

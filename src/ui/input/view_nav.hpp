@@ -11,6 +11,8 @@
 #include <limits>
 #include <spectra/axes.hpp>
 
+#include "core/axis_scale.hpp"
+
 namespace spectra
 {
 
@@ -154,6 +156,27 @@ inline AxisLimits clamp_min_span(AxisLimits lim, bool* clamped = nullptr)
     if (clamped)
         *clamped = clamp;
     return lim;
+}
+
+// Widest zoomed view of a log axis, in decades: past it the ticks of the data
+// lie in a few pixels, and soon one end of the axis is no longer a number.
+inline constexpr double MAX_LOG_SPAN_DECADES = 60.0;
+
+// Stop a zoom out at the widest useful view: @p zoomed when it is one, else
+// the view before it, @p from.  @p clamped (optional) reports the limit.
+inline AxisLimits clamp_max_span(ScaleType  scale,
+                                 AxisLimits from,
+                                 AxisLimits zoomed,
+                                 bool*      clamped = nullptr)
+{
+    bool too_wide = !std::isfinite(zoomed.min) || !std::isfinite(zoomed.max)
+                    || !std::isfinite(zoomed.max - zoomed.min);
+    if (!too_wide && is_log_scale(scale) && zoomed.max - zoomed.min > from.max - from.min)
+        too_wide =
+            !(zoomed.min > 0.0) || std::log10(zoomed.max / zoomed.min) > MAX_LOG_SPAN_DECADES;
+    if (clamped)
+        *clamped = too_wide;
+    return too_wide ? from : zoomed;
 }
 
 // Fraction of the axis span one horizontal wheel step pans by.

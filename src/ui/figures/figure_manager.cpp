@@ -489,6 +489,33 @@ void FigureManager::move_tab(FigureId from_index, FigureId to_index)
     sync_tab_bar();
 }
 
+void FigureManager::set_tab_order(std::span<const FigureId> order)
+{
+    std::vector<FigureId> ids;
+    ids.reserve(ordered_ids_.size());
+    auto take = [&ids](FigureId id)
+    {
+        if (std::find(ids.begin(), ids.end(), id) == ids.end())
+            ids.push_back(id);
+    };
+    for (FigureId id : order)
+        if (id_to_pos(id) != SIZE_MAX)
+            take(id);
+    for (FigureId id : ordered_ids_)
+        take(id);
+    if (ids == ordered_ids_)
+        return;
+    ordered_ids_ = std::move(ids);
+    if (tab_bar_)
+    {
+        std::vector<std::string> titles;
+        for (FigureId id : ordered_ids_)
+            titles.push_back(get_title(id));
+        const size_t active_pos = id_to_pos(active_index_);
+        tab_bar_->set_tabs(titles, active_pos != SIZE_MAX ? active_pos : 0);
+    }
+}
+
 Figure* FigureManager::active_figure() const
 {
     return registry_.get(active_index_);
@@ -621,13 +648,17 @@ bool FigureManager::process_pending()
     }
 
     // Closing a figure may queue again (the tab bar's callback): run a
-    // moved-out copy.
+    // moved-out copy.  A switch asked for before wins over the tab that the
+    // closing itself makes active.
+    const FigureId wanted = std::exchange(pending_switch_, INVALID_FIGURE_ID);
     for (const auto& [id, keep_window] : std::exchange(pending_closes_, {}))
     {
         close_figure(id, keep_window);
         changed = true;
     }
 
+    if (id_to_pos(wanted) != SIZE_MAX)
+        pending_switch_ = wanted;
     if (pending_switch_ != INVALID_FIGURE_ID)
     {
         FigureId idx    = pending_switch_;

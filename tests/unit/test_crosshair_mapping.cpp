@@ -369,6 +369,36 @@ TEST_F(CrosshairDrawTest, LinkedLogSubplotLineFollowsLinearSourceValue)
     EXPECT_NEAR(vertical_line_x(*dl, BOTTOM_VP), mid_x(BOTTOM_VP), 1.0);   // log midpoint = 10
 }
 
+// A subplot with an X axis of its own (a spectrum under a time plot) gets no
+// line, unless it is linked.
+TEST_F(CrosshairDrawTest, UnrelatedSubplotGetsNoVerticalLine)
+{
+    TwoAxes t;
+    t.top.xlim(1.0, 100.0);
+    t.top.ylim(0.0, 1.0);
+    t.bottom.xlim(0.0, 500.0);
+    t.bottom.ylim(100.0, 200.0);
+    Crosshair ch;
+    ch.set_theme_manager(&theme_);
+    ch.set_enabled(true);
+    CursorReadout cur;
+    cur.valid    = true;
+    cur.screen_x = mid_x(TOP_VP);
+    cur.screen_y = mid_y(TOP_VP);
+
+    auto dl = new_list();
+    ch.draw_all_axes(cur, t.fig, nullptr, dl.get());
+    EXPECT_GT(dl->VtxBuffer.Size, 0);
+    EXPECT_TRUE(std::isnan(vertical_line_x(*dl, BOTTOM_VP)));
+
+    AxisLinkManager links;
+    links.link(&t.top, &t.bottom, LinkAxis::X);
+    t.bottom.xlim(0.0, 500.0);
+    dl = new_list();
+    ch.draw_all_axes(cur, t.fig, &links, dl.get());
+    EXPECT_FALSE(std::isnan(vertical_line_x(*dl, BOTTOM_VP)));
+}
+
 TEST_F(CrosshairDrawTest, SharedCursorBroadcastUsesLogScale)
 {
     TwoAxes t;

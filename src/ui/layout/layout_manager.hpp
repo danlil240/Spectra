@@ -28,6 +28,10 @@ class LayoutManager
      */
     void update(float window_width, float window_height, float dt = 0.0f);
 
+    // One frame of a panel size on its way to @p target.  A long frame (a
+    // stall, the first one after idling) moves it a step, not all the way.
+    static float smooth_toward(float current, float target, float speed, float dt);
+
     // Zone rectangle queries
     Rect command_bar_rect() const;
     Rect nav_rail_rect() const;
@@ -142,6 +146,7 @@ class LayoutManager
     static constexpr float TAB_BAR_HEIGHT           = 40.0f;
     static constexpr float RESIZE_HANDLE_WIDTH      = 6.0f;
     static constexpr float ANIM_SPEED               = 12.0f;   // Nav rail exponential smoothing
+    static constexpr float MAX_ANIM_STEP            = 0.25f;   // largest share of the way per frame
 
     // Nav rail vertical content (icon+label buttons stacked in draw_nav_rail).
     // SpectraNavRail: 8 tools + 8 panels + Help = 17 buttons, 4 section separators.
@@ -235,9 +240,8 @@ class LayoutManager
     bool resize_active_ = false;
 
     // Helper: exponential smoothing toward target (nav rail)
-    static float smooth_toward(float current, float target, float speed, float dt);
-    void         update_inspector_animation(float dt);
-    void         fit_to_window();
+    void update_inspector_animation(float dt);
+    void fit_to_window();
 
     // Helper methods
     void compute_zones();

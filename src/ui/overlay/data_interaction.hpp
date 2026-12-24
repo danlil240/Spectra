@@ -5,6 +5,7 @@
     #include <cstdint>
     #include <functional>
     #include <memory>
+    #include <optional>
     #include <string>
     #include <vector>
     #include <spectra/figure.hpp>
@@ -20,6 +21,7 @@
     #include "ui/input/input.hpp"
     #include "legend_interaction.hpp"
     #include "offview_hint.hpp"
+    #include "sample_blocks.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/input/region_select.hpp"
     #include "tooltip.hpp"
@@ -144,8 +146,13 @@ class DataInteraction
 
     // Tooltip control
     bool tooltip_active() const { return tooltip_.enabled(); }
-    // The hover tooltip is fading in or out: keep drawing frames (S5-12).
-    bool tooltip_animating() const { return tooltip_.animating(); }
+    // The hover tooltip, crosshair, a legend row or the region is fading in or
+    // out: keep drawing frames (S5-12).
+    bool fading() const
+    {
+        return tooltip_.animating() || crosshair_.animating() || legend_.animating()
+               || region_.animating();
+    }
     void set_tooltip(bool e) { tooltip_.set_enabled(e); }
 
     // True while something else has the pointer, such as a panel that lies over the axes or hides
@@ -242,6 +249,10 @@ class DataInteraction
     using RegionActionCallback =
         std::function<void(bool export_csv, const Axes* axes, double x_min, double x_max)>;
     void set_region_action_callback(RegionActionCallback cb);
+    void set_region_zoom_callback(RegionSelect::ZoomCallback cb)
+    {
+        region_.set_zoom_callback(std::move(cb));
+    }
 
     // Rectangle multi-select: select all series whose data intersects a screen-space rectangle.
     // Fires the on_rect_series_selected_ callback with all matching series.
@@ -273,7 +284,10 @@ class DataInteraction
     AxisLinkManager* axis_link_manager() const { return axis_link_mgr_; }
 
     // Set optional UndoManager so marker & annotation edits support Ctrl+Z / Ctrl+Y.
-    void set_undo_manager(class UndoManager* um) { undo_mgr_ = um; }
+    void set_undo_manager(class UndoManager* um);
+
+    // The key that fits the active axes, for hints; empty: none is bound.
+    void set_fit_key(std::function<std::string()> key) { fit_key_ = std::move(key); }
 
     // Undo steps that reach this object hold alive() and do nothing once it expired.
     std::weak_ptr<const void> alive() const { return alive_.watch(); }
@@ -299,6 +313,8 @@ class DataInteraction
     // Set snap radius for nearest-point detection (in pixels)
     void  set_snap_radius(float px);
     float snap_radius() const { return tooltip_.snap_radius(); }
+    // How far from a sample a click still selects it or pins a tip.
+    float select_radius() const;
 
     // Invalidate cached figure pointer (call when a figure is destroyed).
     // Scoped strictly to @p fig when non-null so closing one tab never wipes
@@ -388,6 +404,7 @@ class DataInteraction
                   size_t            to_pt);
     // The step for pinning (pin) or removing a tip: one of the two above each way.
     UndoAction         tip_step(std::string label, bool pin, size_t idx, const DataMarker& snap);
+    void               remove_tip(size_t idx);   // with its undo step
     static const Axes* axes_by_node(const Figure& fig, std::uint64_t node);
     void               restore_annotation(const StepFigure& on,
                                           size_t            hint,
@@ -397,6 +414,19 @@ class DataInteraction
                                        size_t            hint,
                                        const Annotation& snap,
                                        std::uint64_t     axes_node);
+    // Where an annotation is, for its undo steps.
+    struct AnnotationPlace
+    {
+        StepFigure    figure;
+        std::uint64_t axes_node = 0;
+    };
+    AnnotationPlace annotation_place(const Annotation& a);
+    // One step from @p before to @p after (none: it was not there).
+    void push_annotation_step(std::string               label,
+                              const AnnotationPlace&    place,
+                              size_t                    idx,
+                              std::optional<Annotation> before,
+                              std::optional<Annotation> after);
 
     // Dispatch series/point callbacks from current nearest_ selection.
     // Returns true when dispatch succeeded.
@@ -447,17 +477,23 @@ class DataInteraction
         return AxisMapping(active_viewport_, {xlim_min_, xlim_max_}, {ylim_min_, ylim_max_});
     }
 
-    NearestPointResult   nearest_;
-    Tooltip              tooltip_;
-    Crosshair            crosshair_;
-    CompareReadout       compare_;
-    bool                 compare_drawn_      = false;
-    bool                 compare_suppressed_ = false;
-    bool                 hover_suppressed_   = false;
-    bool                 spikes3d_enabled_   = true;
-    bool                 spikes3d_drawn_     = false;
-    DataMarkerManager    markers_;
-    AnnotationManager    annotations_;
+    NearestPointResult           nearest_;
+    Tooltip                      tooltip_;
+    Crosshair                    crosshair_;
+    CompareReadout               compare_;
+    bool                         compare_drawn_      = false;
+    bool                         compare_suppressed_ = false;
+    bool                         hover_suppressed_   = false;
+    bool                         spikes3d_enabled_   = true;
+    bool                         spikes3d_drawn_     = false;
+    DataMarkerManager            markers_;
+    AnnotationManager            annotations_;
+    std::function<std::string()> fit_key_;
+    AnnotationPlace              edited_place_;   // of the annotation whose text is open
+
+    std::optional<Annotation> dragged_before_;   // the annotation a drag started on
+    size_t                    dragged_index_ = 0;
+
     RegionSelect         region_;
     RegionActionCallback region_action_;
     LegendInteraction    legend_;
@@ -494,6 +530,20 @@ class DataInteraction
     // so it stays in the correct subplot when the cursor moves.
     LivePtr<Axes>  region_axes_                = nullptr;
     mutable size_t last_query_points_examined_ = 0;
+    // What the result of the search depends on, and its last result: an animation
+    // under a resting pointer does not repeat a long search.  Empty with 3D axes.
+    void nearest_key(const CursorReadout& cursor, Figure& figure, std::vector<double>& key) const;
+    NearestPointResult          search_nearest(const CursorReadout& cursor, Figure& figure) const;
+    mutable std::vector<double> nearest_key_, nearest_key_scratch_;
+    mutable NearestPointResult  nearest_result_;
+
+    // For the search for the nearest sample, of series in unsorted order.
+    const SampleBlocks&               sample_blocks(const Series&           series,
+                                                    const data::SampleView& x,
+                                                    const data::SampleView& y,
+                                                    size_t                  count) const;
+    mutable std::vector<SampleBlocks> sample_blocks_;
+    mutable std::vector<double>       block_distance_;   // reused by each search
 };
 
 }   // namespace spectra

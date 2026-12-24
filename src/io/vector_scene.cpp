@@ -2505,7 +2505,7 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
               Color{g.r * 0.8f, g.g * 0.8f, g.b * 0.8f, g.a});
 
     // The axis arrows: a flat shaft and head for the renderer's solid ones.
-    for (const AxisArrow& a : axis_arrows(view))
+    for (const AxisArrow& a : axis_arrows(axes, view, cell))
     {
         const auto from = view.project(a.line.from);
         const auto tip  = view.project(a.line.to);

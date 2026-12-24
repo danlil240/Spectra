@@ -582,10 +582,11 @@ void DocumentSession::detect_changes()
         saved_tracker_->detect(now);
     if (tracker_.detect(now))
         autosave_.mark_dirty();
-    // The same when only empty figures are left and no file had them.  Not
-    // after mark_modified(): what changed then is not in the figures.
-    if (now.blank() && path_.empty() && !saving() && !tracker_.is_forced()
-        && tracker_.is_modified())
+    // The same when only figures are left that were always empty.  One that was
+    // emptied is a change, and so is mark_modified(): both count as modified.
+    if (now.blank() && path_.empty() && !saving() && tracker_.is_modified()
+        && std::ranges::none_of(now.figures,
+                                [this](const auto& f) { return is_figure_modified(f.first); }))
     {
         tracker_.mark_saved(now);
         discard_autosave();

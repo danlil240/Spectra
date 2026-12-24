@@ -2672,6 +2672,39 @@ TEST_F(FileModelFixture, EmptyingTheFigureOfAFileAsks)
     EXPECT_FALSE(ui.document.confirm_close_window({}));
 }
 
+// The same for a saved figure or layout, whose file the window does not keep as
+// its own.
+TEST_F(FileModelFixture, EmptyingAnOpenedFigureOrLayoutAsks)
+{
+    const fs::path    dir    = fresh_dir("emptied");
+    const std::string figure = (dir / "figure.spectra").string();
+    const std::string layout = (dir / "layout.spectra").string();
+    {
+        const auto fig = figure_with_line();
+        ASSERT_TRUE(FigureSerializer::save(figure, *fig));
+        WorkspaceData data = Workspace::capture({fig.get()}, 0, "", false, 0.0f, false);
+        Workspace::make_layout(data);
+        ASSERT_TRUE(Workspace::save(layout, data));
+    }
+    for (const std::string& path : {figure, layout})
+    {
+        SCOPED_TRACE(path);
+        auto& ui = build(INVALID_FIGURE_ID);
+        frame(ui);
+        ASSERT_TRUE(ui.open_file_fn(path));
+        frame(ui);
+        ASSERT_FALSE(ui.document.is_modified());
+        const FigureId id = ui.fig_mgr->figure_ids().back();
+        registry_.get(id)->axes()[0]->clear_series();
+        for (int i = 0; i < 3; ++i)
+            frame(ui);
+        EXPECT_TRUE(ui.document.is_figure_modified(id));
+        EXPECT_FALSE(ui.document.confirm_close_window({}));
+        ui_ctx_.reset();
+    }
+    fs::remove_all(dir);
+}
+
 // A saved figure, workspace or layout that was only opened is in its file:
 // closing asks nothing, whether the window was empty or had an empty figure.
 TEST_F(FileModelFixture, AFileThatWasOnlyOpenedIsNothingToSave)

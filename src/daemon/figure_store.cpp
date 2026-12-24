@@ -138,14 +138,6 @@ Series* add_typed_series(AxesBase& ax, const std::string& type)
     return &ax.adopt_series(std::move(s));
 }
 
-// Keeps the newest @p keep of @p v's points (all when keep is 0).
-template <typename T>
-void keep_newest(std::vector<T>& v, size_t keep)
-{
-    if (keep > 0 && v.size() > keep)
-        v.erase(v.begin(), v.end() - static_cast<std::ptrdiff_t>(keep));
-}
-
 // The current limits of an axes (2D or 3D).
 bool limits_of(const AxesBase* ax, AxisLimits& x, AxisLimits& y, AxisLimits* z = nullptr)
 {
@@ -184,14 +176,6 @@ using Stored = detail::StoredSamples;
 Stored::Values doubles(const std::vector<double>& v)
 {
     return {.floats = {}, .doubles = v};
-}
-
-std::vector<double> all(const data::SampleView& v)
-{
-    std::vector<double> out(v.size());
-    for (size_t i = 0; i < out.size(); ++i)
-        out[i] = v[i];
-    return out;
 }
 
 ipc::DiffOp axes_op(ipc::DiffOp::Type type, uint64_t figure_id, uint32_t axes_index)
@@ -426,7 +410,43 @@ bool FigureStore::get_grid(uint64_t figure_id, int32_t& rows, int32_t& cols) con
 
 uint32_t FigureStore::add_axes(uint64_t figure_id, bool is_3d)
 {
-    return new_axes(figure_id, is_3d, nullptr);
+    std::lock_guard lock(mu_);
+    FigureData*     fd = owned(figure_id);
+    return fd ? new_axes(*fd, is_3d, nullptr) : 0;
+}
+
+int32_t FigureStore::add_subplot(uint64_t figure_id,
+                                 int32_t  rows,
+                                 int32_t  cols,
+                                 int32_t  index,
+                                 bool     is_3d,
+                                 bool*    created)
+{
+    if (created)
+        *created = false;
+    if (rows < 1 || cols < 1 || rows > MAX_GRID_DIM || cols > MAX_GRID_DIM || index < 1
+        || index > rows * cols)
+        return -1;
+    std::lock_guard lock(mu_);
+    FigureData*     fd = owned(figure_id);
+    if (!fd)
+        return -1;
+    Figure&    fig      = *fd->live;
+    const bool own_grid = rows == fig.grid_rows() && cols == fig.grid_cols();
+    fig.set_grid(std::max(rows, fig.grid_rows()), std::max(cols, fig.grid_cols()));
+    const int slot = (index - 1) / cols * fig.grid_cols() + (index - 1) % cols;
+    if (own_grid)
+    {
+        const auto      at = static_cast<size_t>(slot);
+        const AxesBase* there =
+            is_3d ? (at < fig.all_axes().size() ? fig.all_axes()[at].get() : nullptr)
+                  : (at < fig.axes().size() ? fig.axes()[at].get() : nullptr);
+        if (const int32_t i = there ? axes_index_of(*fd, there) : -1; i >= 0)
+            return i;
+    }
+    if (created)
+        *created = true;
+    return static_cast<int32_t>(new_axes(*fd, is_3d, nullptr, slot));
 }
 
 uint32_t FigureStore::add_axes(uint64_t figure_id,
@@ -436,17 +456,17 @@ uint32_t FigureStore::add_axes(uint64_t figure_id,
                                double   y_max,
                                bool     is_3d)
 {
-    const double limits[4] = {x_min, x_max, y_min, y_max};
-    return new_axes(figure_id, is_3d, limits);
-}
-
-uint32_t FigureStore::new_axes(uint64_t figure_id, bool is_3d, const double* limits)
-{
+    const double    limits[4] = {x_min, x_max, y_min, y_max};
     std::lock_guard lock(mu_);
     FigureData*     fd = owned(figure_id);
-    if (!fd || fd->axes.size() >= MAX_AXES)
+    return fd ? new_axes(*fd, is_3d, limits) : 0;
+}
+
+uint32_t FigureStore::new_axes(FigureData& fd, bool is_3d, const double* limits, int slot)
+{
+    if (fd.axes.size() >= MAX_AXES)
         return 0;
-    Figure& fig = *fd->live;
+    Figure& fig = *fd.live;
 
     // The next grid slot: the first cell neither axes() nor all_axes() holds
     // (a window's Layout may have moved or removed axes, so the count of
@@ -457,9 +477,12 @@ uint32_t FigureStore::new_axes(uint64_t figure_id, bool is_3d, const double* lim
         return (i < fig.axes().size() && fig.axes()[i] != nullptr)
                || (i < fig.all_axes().size() && fig.all_axes()[i] != nullptr);
     };
-    int slot = 0;
-    while (taken(static_cast<size_t>(slot)))
-        ++slot;
+    if (slot < 0 || taken(static_cast<size_t>(slot)))
+    {
+        slot = 0;
+        while (taken(static_cast<size_t>(slot)))
+            ++slot;
+    }
     int       rows = std::max(1, fig.grid_rows());
     const int cols = std::max(1, fig.grid_cols());
     while (rows * cols < slot + 1)
@@ -487,9 +510,9 @@ uint32_t FigureStore::new_axes(uint64_t figure_id, bool is_3d, const double* lim
         }
         ax = &a2;
     }
-    fd->axes.push_back(ax);
+    fd.axes.push_back(ax);
     bump_revision();
-    return static_cast<uint32_t>(fd->axes.size() - 1);
+    return static_cast<uint32_t>(fd.axes.size() - 1);
 }
 
 int32_t FigureStore::add_twin_axes(uint64_t figure_id, uint32_t host_index, bool* created)
@@ -632,17 +655,21 @@ std::vector<ipc::DiffOp> FigureStore::fit_followed_axes(uint64_t figure_id, uint
         else if (auto* a2 = dynamic_cast<Axes*>(ax))
             pinned_xy = a2->explicit_xlim() && a2->explicit_ylim();
         // Only point series: bars, surfaces and the like are not fed by topics.
-        auto add2 = [&](const Series& s, const data::SampleView& xs, const data::SampleView& ys)
+        // A 2D one keeps its extent up to date, so its points are not read again.
+        auto add2 = [&](const Series& s, const detail::SeriesColumns& columns)
         {
-            const size_t n = std::min(xs.size(), ys.size());
-            for (size_t i = 0; i < n; ++i)
+            if (const auto b = columns.x_bounds(s.x_offset()); b.has)
             {
-                rx.add(s.x_offset() + xs[i]);
-                ry.add(s.y_offset() + ys[i]);
+                rx.add(s.x_offset() + b.min);
+                rx.add(s.x_offset() + b.max);
+            }
+            if (const auto b = columns.y_bounds(s.y_offset()); b.has)
+            {
+                ry.add(s.y_offset() + b.min);
+                ry.add(s.y_offset() + b.max);
             }
         };
-        auto add3 =
-            [&](std::span<const float> xs, std::span<const float> ys, std::span<const float> zs)
+        auto add3 = [&](const SampleChunk& xs, const SampleChunk& ys, const SampleChunk& zs)
         {
             const size_t n = std::min({xs.size(), ys.size(), zs.size()});
             for (size_t i = 0; i < n; ++i)
@@ -655,13 +682,13 @@ std::vector<ipc::DiffOp> FigureStore::fit_followed_axes(uint64_t figure_id, uint
         for (const auto& p : ax->series())
         {
             if (auto* line = dynamic_cast<const LineSeries*>(p.get()))
-                add2(*line, x_samples(*line), y_samples(*line));
+                add2(*line, line->columns());
             else if (auto* sc = dynamic_cast<const ScatterSeries*>(p.get()))
-                add2(*sc, x_samples(*sc), y_samples(*sc));
+                add2(*sc, sc->columns());
             else if (auto* l3 = dynamic_cast<const LineSeries3D*>(p.get()))
-                add3(l3->x_data(), l3->y_data(), l3->z_data());
+                add3(l3->x_samples(), l3->y_samples(), l3->z_samples());
             else if (auto* s3 = dynamic_cast<const ScatterSeries3D*>(p.get()))
-                add3(s3->x_data(), s3->y_data(), s3->z_data());
+                add3(s3->x_samples(), s3->y_samples(), s3->z_samples());
         }
     }
     if (!rx.any || !ry.any)
@@ -798,7 +825,8 @@ bool FigureStore::set_properties(uint64_t                  figure_id,
                                                       "other clients cannot change it"
                                               : "Figure not found");
     const std::string bad_state =
-        "The state does not verify, or a property ID is not one of the node's";
+        "The state does not verify, a limit is not finite, or a property ID is not one of the "
+        "node's";
     auto has = [&](auto prop)
     { return std::find(props.begin(), props.end(), static_cast<uint16_t>(prop)) != props.end(); };
 
@@ -1105,12 +1133,12 @@ ipc::DiffOp FigureStore::set_series_points(uint64_t                   figure_id,
     }
     else if (auto* l3 = dynamic_cast<LineSeries3D*>(s))
     {
-        auto [xs, ys, zs] = deinterleave<3, float>(data);
+        auto [xs, ys, zs] = deinterleave<3, double>(data);
         l3->set_x(xs).set_y(ys).set_z(zs);
     }
     else if (auto* s3 = dynamic_cast<ScatterSeries3D*>(s))
     {
-        auto [xs, ys, zs] = deinterleave<3, float>(data);
+        auto [xs, ys, zs] = deinterleave<3, double>(data);
         s3->set_x(xs).set_y(ys).set_z(zs);
     }
     else
@@ -1139,65 +1167,39 @@ ipc::DiffOp FigureStore::append_series_data(uint64_t                   figure_id
         bump_revision();
         return op;
     }
-    op.axes_index   = fd->series[series_index].axes_index;
-    const auto keep = static_cast<uint32_t>(max_points);
-    auto*      line = dynamic_cast<LineSeries*>(s);
-    auto*      sc   = dynamic_cast<ScatterSeries*>(s);
-    auto*      l3   = dynamic_cast<LineSeries3D*>(s);
-    auto*      s3   = dynamic_cast<ScatterSeries3D*>(s);
-    if ((line || (sc && keep == 0)) && data.size() % 2 == 0)
+    op.axes_index    = fd->series[series_index].axes_index;
+    const auto keep  = static_cast<uint32_t>(max_points);
+    auto*      line  = dynamic_cast<LineSeries*>(s);
+    auto*      sc    = dynamic_cast<ScatterSeries*>(s);
+    auto*      l3    = dynamic_cast<LineSeries3D*>(s);
+    auto*      s3    = dynamic_cast<ScatterSeries3D*>(s);
+    size_t     added = 0;
+    if ((line || sc) && data.size() % 2 == 0)
     {
-        // A line, or a scatter without a rolling window: the points are
-        // appended here and in the windows.
         const auto [xs, ys] = deinterleave<2, double>(data);
         if (line)
             Stored::append(*line, doubles(xs), doubles(ys));
         else
             Stored::append(*sc, doubles(xs), doubles(ys));
-        if (keep > 0 && line)
-            line->trim_to_max_points(keep);
-        if (observer_)
-            observer_->points_appended(fd->id, s->instance_id(), data.size() / 2, keep);
-    }
-    else if (sc && data.size() % 2 == 0)
-    {
-        // A scatter's rolling window: the windows take its samples whole.
-        std::vector<double> xs = all(x_samples(*sc));
-        std::vector<double> ys = all(y_samples(*sc));
-        for (size_t i = 0; i + 1 < data.size(); i += 2)
-        {
-            xs.push_back(data[i]);
-            ys.push_back(data[i + 1]);
-        }
-        keep_newest(xs, keep);
-        keep_newest(ys, keep);
-        Stored::set(*sc, doubles(xs), doubles(ys));
-        note_samples(*fd, s);
+        added = data.size() / 2;
     }
     else if ((l3 || s3) && data.size() % 3 == 0)
     {
-        // 3D points: the windows take the samples whole.
-        auto grow = [&](auto& p)
+        for (size_t i = 0; i + 2 < data.size(); i += 3)
         {
-            std::vector<float> xs(p.x_data().begin(), p.x_data().end());
-            std::vector<float> ys(p.y_data().begin(), p.y_data().end());
-            std::vector<float> zs(p.z_data().begin(), p.z_data().end());
-            for (size_t i = 0; i + 2 < data.size(); i += 3)
-            {
-                xs.push_back(static_cast<float>(data[i]));
-                ys.push_back(static_cast<float>(data[i + 1]));
-                zs.push_back(static_cast<float>(data[i + 2]));
-            }
-            keep_newest(xs, keep);
-            keep_newest(ys, keep);
-            keep_newest(zs, keep);
-            p.set_x(xs).set_y(ys).set_z(zs);
-        };
-        if (l3)
-            grow(*l3);
-        else
-            grow(*s3);
-        note_samples(*fd, s);
+            if (l3)
+                l3->append(data[i], data[i + 1], data[i + 2]);
+            else
+                s3->append(data[i], data[i + 1], data[i + 2]);
+        }
+        added = data.size() / 3;
+    }
+    if (added > 0)
+    {
+        if (keep > 0)
+            s->trim_to_max_points(keep);
+        if (observer_)
+            observer_->points_appended(fd->id, s->instance_id(), added, keep);
     }
     op.f1 = s->x_offset();
     op.f2 = s->y_offset();
@@ -1213,8 +1215,8 @@ ipc::DiffOp FigureStore::append_series_data(uint64_t                   figure_id
 void FigureStore::set_live_fps(uint64_t figure_id, float fps)
 {
     std::lock_guard lock(mu_);
-    if (FigureData* fd = owned(figure_id))
-        fd->live_fps = fps;
+    if (auto it = figures_.find(figure_id); it != figures_.end())
+        it->second.live_fps = fps;
 }
 
 bool FigureStore::add_knob(const ipc::SnapshotKnobState& knob)
@@ -1250,17 +1252,22 @@ bool FigureStore::set_knob_value(const std::string& name, float value)
 std::vector<uint64_t> FigureStore::load_snapshot(const ipc::StateSnapshotPayload& snap)
 {
     std::lock_guard lock(mu_);
-    for (const auto& [id, fd] : figures_)
-        note_reset(id);
-    figures_.clear();
-    figure_order_.clear();
-    knobs_ = snap.knobs;   // store knob definitions
+    for (const auto& knob : snap.knobs)
+    {
+        const auto known = std::find_if(knobs_.begin(),
+                                        knobs_.end(),
+                                        [&](const auto& k) { return k.name == knob.name; });
+        if (known != knobs_.end())
+            *known = knob;
+        else
+            knobs_.push_back(knob);
+    }
 
     std::vector<uint64_t> ids;
     for (const auto& fig : snap.figures)
     {
         uint64_t id = fig.figure_id;
-        if (id == 0)
+        if (id == 0 || figures_.contains(id))
             id = next_figure_id_++;
         else if (id >= next_figure_id_)
             next_figure_id_ = id + 1;

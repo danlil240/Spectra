@@ -38,18 +38,87 @@ const AxesView* find_axes3d_view(const ViewState& state, const Axes3D* ax)
     return nullptr;
 }
 
-void set_axes_view(ViewState& state, Axes* ax, AxisLimits x, AxisLimits y)
+AxesView axes_view_of(Axes& ax)
+{
+    AxesView v;
+    v.axes      = &ax;
+    v.x         = ax.x_limits();
+    v.y         = ax.y_limits();
+    v.auto_x    = !ax.explicit_xlim().has_value();
+    v.auto_y    = !ax.explicit_ylim().has_value();
+    v.following = ax.is_presented_buffer_following();
+    return v;
+}
+
+AxesView fit_view(Axes& ax, const HomeView* home)
+{
+    ax.auto_fit();
+    if (home)
+    {
+        if (!home->auto_x)
+            ax.xlim(home->x.min, home->x.max);
+        if (!home->auto_y)
+            ax.ylim(home->y.min, home->y.max);
+        if (home->following)
+            ax.resume_follow();
+    }
+    // Both y axes are where they belong: the right one must not be moved
+    // along with the left one's change.
+    if (ax.twin())
+        ax.mark_twin_y_synced();
+    return axes_view_of(ax);
+}
+
+void set_axes_view(ViewState& state, const AxesView& view)
 {
     for (auto& v : state)
     {
-        if (v.axes == ax)
+        if (v.axes == view.axes)
         {
-            v.x = x;
-            v.y = y;
+            v = view;
             return;
         }
     }
-    state.push_back({ax, x, y});
+    state.push_back(view);
+}
+
+void set_axes_view(ViewState& state, Axes* ax, AxisLimits x, AxisLimits y)
+{
+    set_axes_view(state, AxesView{ax, x, y});
+}
+
+void restore_2d_views(const ViewState& state)
+{
+    for (const auto& v : state)
+    {
+        Axes* ax = v.axes;
+        if (!ax)
+            continue;
+        // xlim() pauses live follow (and tells listeners the limits); an
+        // automatic dimension then lets go of them again.
+        ax->xlim(v.x.min, v.x.max);
+        if (v.auto_x)
+            ax->clear_xlim();
+        ax->ylim(v.y.min, v.y.max);
+        if (v.auto_y)
+            ax->clear_ylim();
+    }
+    // Last: xlim() of an axes sharing its x pauses this one too.
+    for (const auto& v : state)
+    {
+        Axes* ax = v.axes;
+        if (ax && v.following)
+            ax->resume_follow();
+    }
+    // A state holding both y ranges of an axes with a right Y axis (twinx)
+    // set them both: the left one's change must not move the right one again
+    // (Axes::sync_twin_y).
+    for (const auto& v : state)
+    {
+        Axes* ax = v.axes;
+        if (ax && ax->twin() && find_axes_view(state, ax->twin()))
+            ax->mark_twin_y_synced();
+    }
 }
 
 namespace
@@ -97,7 +166,8 @@ bool same_view(const ViewState& a, const ViewState& b)
 
 size_t apply_view_state(Figure& fig, const ViewState& state)
 {
-    size_t applied = 0;
+    size_t    applied = 0;
+    ViewState flat;
     for (const auto& v : state)
     {
         Axes3D* ax3d = v.axes3d;
@@ -119,19 +189,10 @@ size_t apply_view_state(Figure& fig, const ViewState& state)
         Axes* ax = v.axes;
         if (!ax || !figure_has_2d_axes(fig, ax))
             continue;
-        ax->xlim(v.x.min, v.x.max);
-        ax->ylim(v.y.min, v.y.max);
+        flat.push_back(v);
         ++applied;
     }
-    // A state holding both y ranges of an axes with a right Y axis (twinx)
-    // set them both: the left one's change must not move the right one again
-    // (Axes::sync_twin_y).
-    for (const auto& v : state)
-    {
-        Axes* ax = v.axes;
-        if (ax && figure_has_2d_axes(fig, ax) && ax->twin() && find_axes_view(state, ax->twin()))
-            ax->mark_twin_y_synced();
-    }
+    restore_2d_views(flat);
     return applied;
 }
 
@@ -160,7 +221,7 @@ ViewHistory::PushResult ViewHistory::push(std::string       label,
             {
                 if (!v.axes3d)
                 {
-                    set_axes_view(top->after, v.axes, v.x, v.y);
+                    set_axes_view(top->after, v);
                     continue;
                 }
                 auto it = std::find_if(top->after.begin(),

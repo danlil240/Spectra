@@ -35,6 +35,7 @@ from spectra._codec import (
     decode_welcome,
 )
 from spectra import _protocol as P
+from spectra import _samples
 
 
 def write_payloads(out_dir: str) -> None:
@@ -78,12 +79,20 @@ def write_payloads(out_dir: str) -> None:
 
     # req_export_figure.bin
     data = encode_req_export_figure(
-        figure_id=42, path="/tmp/cross/plot.svg", fmt="svg", width=640, height=480, theme="light"
+        figure_id=42, path="/tmp/cross/plot.svg", fmt="svg", width=640, height=480, theme="light",
+        vectors_only=True,
     )
     with open(os.path.join(out_dir, "req_export_figure.bin"), "wb") as f:
         f.write(data)
 
-    print(f"Wrote 8 payload files to {out_dir}")
+    # samples_line3d.bin, samples_surface.bin — SeriesData with doubles
+    north = [5250000.01, 5250000.02]
+    with open(os.path.join(out_dir, "samples_line3d.bin"), "wb") as f:
+        f.write(_samples.line3d([0.1, 0.2], north, [1.0, 2.0]))
+    with open(os.path.join(out_dir, "samples_surface.bin"), "wb") as f:
+        f.write(_samples.surface([0.0, 1.0], north, [0.1, 0.2, 0.3, 0.4]))
+
+    print(f"Wrote 10 payload files to {out_dir}")
 
 
 def write_cpp_style_payloads(out_dir: str) -> None:
@@ -158,7 +167,8 @@ class TestExportFigurePayload:
         assert data[0] == P.PAYLOAD_FORMAT_FLATBUFFERS
         d = decode_req_export_figure(data)
         assert d == {"figure_id": 7, "path": "/a b/ü.png", "format": "png",
-                     "width": 800, "height": 600, "theme": "dark"}
+                     "width": 800, "height": 600, "theme": "dark",
+                     "transparent": False, "vectors_only": False}
 
     def test_defaults(self):
         d = decode_req_export_figure(encode_req_export_figure(figure_id=1, path="/x.png"))
@@ -376,3 +386,13 @@ if __name__ == "__main__":
         # Run as pytest
         import pytest
         sys.exit(pytest.main([__file__, "-v"]))
+
+
+def test_append_data_has_a_rolling_window():
+    from spectra import _codec as codec
+
+    payload = codec.encode_req_append_data(1, 2, [1.0, 2.0], max_points=500)
+    assert codec.decode_req_append_data(payload) == {
+        "figure_id": 1, "series_index": 2, "data": [1.0, 2.0], "max_points": 500}
+    # What older clients send.
+    assert codec.decode_req_append_data(codec.encode_req_append_data(1, 2, [1.0]))["max_points"] == 0

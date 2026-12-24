@@ -172,7 +172,14 @@ class Axes3D : public AxesBase
     // Returns a model matrix that maps data coordinates [xlim, ylim, zlim]
     // into a fixed-size normalized cube [-box_half_size, +box_half_size]³.
     // This keeps the bounding box a constant visual size regardless of zoom.
-    mat4 data_to_normalized_matrix() const;
+    mat4 data_to_normalized_matrix() const { return data_to_normalized_matrix({}); }
+    // The same for coordinates relative to `origin`.
+    mat4 data_to_normalized_matrix(const vec3& origin) const;
+
+    // What is drawn is given to the GPU, which counts in floats, relative to this
+    // point: zero unless the limits are narrow for their distance from it.  It
+    // stays while the view moves by a small part.
+    vec3 draw_origin() const;
 
     // The half-size of the fixed normalized bounding box in world units.
     static constexpr float box_half_size() { return 3.0f; }
@@ -211,7 +218,43 @@ class Axes3D : public AxesBase
                              std::span<const float> y_grid,
                              std::span<const float> z_values);
     MeshSeries&      mesh(std::span<const float> vertices, std::span<const uint32_t> indices);
-    ShapeSeries3D&   shapes3d();
+
+    /// The same from doubles: positions far from zero, such as map coordinates in
+    /// metres, keep their small differences.
+    template <typename = void>
+    LineSeries3D& line3d(std::span<const double> x,
+                         std::span<const double> y,
+                         std::span<const double> z)
+    {
+        constexpr std::span<const float> none;
+        return line3d(none, none, none).set_x(x).set_y(y).set_z(z);
+    }
+    template <typename = void>
+    ScatterSeries3D& scatter3d(std::span<const double> x,
+                               std::span<const double> y,
+                               std::span<const double> z)
+    {
+        constexpr std::span<const float> none;
+        return scatter3d(none, none, none).set_x(x).set_y(y).set_z(z);
+    }
+    template <typename = void>
+    SurfaceSeries& surface(std::span<const double> x_grid,
+                           std::span<const double> y_grid,
+                           std::span<const double> z_values)
+    {
+        constexpr std::span<const float> none;
+        SurfaceSeries&                   s = surface(none, none, none);
+        s.set_data(x_grid, y_grid, z_values);
+        return s;
+    }
+    template <typename = void>
+    MeshSeries& mesh(std::span<const double> vertices, std::span<const uint32_t> indices)
+    {
+        MeshSeries& s = mesh(std::span<const float>{}, indices);
+        s.set_vertices(vertices);
+        return s;
+    }
+    ShapeSeries3D& shapes3d();
 
    private:
     // Padded bounding box of all series data (what auto_fit() would set).

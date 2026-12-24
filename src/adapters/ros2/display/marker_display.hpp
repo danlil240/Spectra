@@ -1,7 +1,8 @@
 #pragma once
 
-#include <array>
+#include <atomic>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -10,16 +11,10 @@
 #include <vector>
 
 #include "display_plugin.hpp"
-#include "display_qos.hpp"
-#include "subscribe_retry.hpp"
+#include "display_subscription.hpp"
 #include "mesh/mesh_library.hpp"
 #include "messages/marker_adapter.hpp"
 #include "scene/scene_manager.hpp"
-
-#ifdef SPECTRA_USE_ROS2
-    #include <visualization_msgs/msg/marker.hpp>
-    #include <visualization_msgs/msg/marker_array.hpp>
-#endif
 
 namespace spectra::adapters::ros2
 {
@@ -52,9 +47,13 @@ class MarkerDisplay : public DisplayPlugin
     std::string serialize_config_blob() const override;
     void        deserialize_config_blob(const std::string& blob) override;
 
-    void   ingest_marker_data(const MarkerData& marker);
-    void   clear_playback() override;
-    size_t marker_count() const;
+    // As if the marker had arrived at `now_ns`: bag time during playback, else the steady
+    // clock, which is also the default.
+    void ingest_marker_data(const MarkerData& marker, uint64_t now_ns = 0);
+    void clear_playback() override;
+    // Markers stay until they are replaced, deleted or expire.
+    int64_t playback_history_ns() const override { return std::numeric_limits<int64_t>::max(); }
+    size_t  marker_count() const;
 
    private:
     // Markers of one message usually share frame and stamp, and so the pose.
@@ -70,7 +69,7 @@ class MarkerDisplay : public DisplayPlugin
         std::shared_ptr<SceneEntity> entity;
         std::shared_ptr<SharedPose>  frame;
         SceneResourceId              id;
-        uint64_t                     expires_steady_ns{0};
+        uint64_t                     expires_ns{0};   // on the clock it arrived by
         // Mesh resources only; the entity gets its mesh when the file is loaded.
         std::shared_ptr<const MeshAsset> mesh;
         bool                             mesh_colors{false};
@@ -82,14 +81,10 @@ class MarkerDisplay : public DisplayPlugin
     void sweep_expired_markers();
     void resolve_poses();
     void update_meshes();
-    void handle_marker(const MarkerData& marker);
 
-    SubscribeRetry        subscribe_retry_;
-    std::string           subscribed_topic_;
-    std::string           subscribed_type_;
-    bool                  show_expired_count_{false};
-    bool                  use_message_stamp_{true};
-    std::array<char, 256> topic_input_{};
+    std::string       subscribed_type_;
+    bool              show_expired_count_{false};
+    std::atomic<bool> use_message_stamp_{true};
 
     mutable std::mutex                             markers_mutex_;   // down to expired_count_
     std::map<MarkerKey, StoredMarker>              markers_;         // ordered: stable drawing
@@ -97,12 +92,7 @@ class MarkerDisplay : public DisplayPlugin
     uint64_t                                       expired_count_{0};
     std::string                                    mesh_problem_;   // UI thread only
 
-#ifdef SPECTRA_USE_ROS2
-    DisplayQos                                                            subscription_qos_;
-    rclcpp::Node::SharedPtr                                               node_;
-    rclcpp::Subscription<visualization_msgs::msg::Marker>::SharedPtr      marker_sub_;
-    rclcpp::Subscription<visualization_msgs::msg::MarkerArray>::SharedPtr marker_array_sub_;
-#endif
+    DisplaySubscription subscription_;   // last: its callback uses the rest
 };
 
 }   // namespace spectra::adapters::ros2

@@ -92,8 +92,12 @@ void RobotModelDisplay::on_enable(const DisplayContext& context)
 {
     update_context(context);
 #ifdef SPECTRA_USE_ROS2
-    node_ = context.node;
+    // A bag often lacks the description of its robot: a live one serves.  Joint states
+    // are those of the bag.
+    node_       = context.live_node ? context.live_node : context.node;
+    joint_node_ = context.node;
 #endif
+    bag_topics_ = context.bag_topics;
     change_source();
     joint_retry_.request();
     status_      = DisplayStatus::Warn;
@@ -105,6 +109,7 @@ void RobotModelDisplay::on_disable()
     drop_source();
 #ifdef SPECTRA_USE_ROS2
     joint_sub_.reset();
+    joint_node_.reset();
     node_.reset();
 #endif
     status_      = DisplayStatus::Disabled;
@@ -773,12 +778,18 @@ void RobotModelDisplay::ensure_description()
 {
 #ifdef SPECTRA_USE_ROS2
     // The description at hand stays valid when only the publisher's QoS changed.
-    const bool refresh = node_ && description_sub_ && description_qos_.outdated(*node_, topic_);
+    const bool refresh = description_sub_ && description_qos_.outdated(topic_discovery_, topic_);
     if (refresh)
         description_retry_.request();
     if (!description_retry_.due())
         return;
     description_sub_.reset();
+    if (std::ranges::find(bag_topics_, std::pair{topic_, std::string(kStringType)})
+        != bag_topics_.end())
+    {
+        source_status_ = "No " + topic_ + " in the bag up to here";
+        return;
+    }
     if (!node_ || !topic_discovery_ || topic_.empty())
     {
         source_status_ = topic_.empty() ? "No description topic chosen" : "";
@@ -799,7 +810,7 @@ void RobotModelDisplay::ensure_description()
     {
         description_sub_ = node_->create_subscription<std_msgs::msg::String>(
             topic_,
-            description_qos_.choose(*node_, topic_, 1),
+            description_qos_.choose(info.publisher_qos, 1),
             [inbox = inbox_](const std_msgs::msg::String::ConstSharedPtr msg)
             {
                 std::lock_guard<std::mutex> lock(inbox->mutex);
@@ -909,21 +920,21 @@ void RobotModelDisplay::ensure_parameter()
 void RobotModelDisplay::ensure_joint_states()
 {
 #ifdef SPECTRA_USE_ROS2
-    if (node_ && joint_sub_ && joint_qos_.outdated(*node_, joint_state_topic_))
+    if (joint_sub_ && joint_qos_.outdated(topic_discovery_, joint_state_topic_))
         joint_retry_.request();
     if (!joint_retry_.due())
         return;
     joint_sub_.reset();
-    if (!node_ || !topic_discovery_ || joint_state_topic_.empty())
+    if (!joint_node_ || !topic_discovery_ || joint_state_topic_.empty())
         return;
     const TopicInfo info = topic_discovery_->topic(joint_state_topic_);
     if (info.types.empty() || info.types.front() != kJointStateType)
         return;   // not there yet; TF alone is fine
     try
     {
-        joint_sub_ = node_->create_subscription<sensor_msgs::msg::JointState>(
+        joint_sub_ = joint_node_->create_subscription<sensor_msgs::msg::JointState>(
             joint_state_topic_,
-            joint_qos_.choose(*node_, joint_state_topic_, 10),
+            joint_qos_.choose(info.publisher_qos, 10),
             [inbox = inbox_](const sensor_msgs::msg::JointState::ConstSharedPtr msg)
             {
                 const JointStateFrame       frame = adapt_joint_state(*msg);

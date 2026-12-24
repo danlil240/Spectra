@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <span>
 #include <spectra/figure.hpp>
 #include <spectra/fwd.hpp>
 #include <spectra/series.hpp>
@@ -64,9 +65,14 @@ class FigureManager
     // first, at most MAX_REOPENABLE; empty figures are not kept) come back
     // one at a time as new tabs.  Returns the reopened figure, or
     // INVALID_FIGURE_ID when there is none.
+    // The samples of the older ones count too: they go when all of them together need more
+    // than the memory limit.  The figure closed last is always kept.
     static constexpr size_t MAX_REOPENABLE = 10;
+    void                    set_reopen_memory_limit(size_t bytes) { reopen_memory_limit_ = bytes; }
     FigureId                reopen_closed();
     size_t                  reopenable_count() const { return closed_.size(); }
+    // Whether figure @p id shows any series (closing it keeps it for reopening).
+    bool has_data(FigureId id) const;
 
     // Cross-window figure transfer (does NOT unregister from FigureRegistry)
     // remove_figure: removes from this manager's ordered list and tab bar,
@@ -83,6 +89,9 @@ class FigureManager
     void switch_to_next();
     void switch_to_previous();
     void move_tab(FigureId from_index, FigureId to_index);
+    // Take over the order of the drawn tabs, so that the tab shortcuts and
+    // the saved workspace follow it.  Figures not in @p order go last.
+    void set_tab_order(std::span<const FigureId> order);
 
     // State queries
     FigureId active_index() const { return active_index_; }
@@ -103,8 +112,10 @@ class FigureManager
     // Title management
     std::string get_title(FigureId index) const;
     void        set_title(FigureId index, const std::string& title);
-    void        mark_modified(FigureId index, bool modified = true);
-    bool        is_modified(FigureId index) const;
+    // Names a tab that is still called "Figure N" after the file it shows.
+    void name_after_file(FigureId index, const std::string& path);
+    void mark_modified(FigureId index, bool modified = true);
+    bool is_modified(FigureId index) const;
 
     // Callbacks
     void set_on_figure_changed(FigureChangeCallback cb) { on_figure_changed_ = std::move(cb); }
@@ -148,10 +159,9 @@ class FigureManager
     FigureId pos_to_id(size_t pos) const;
 
     // Pending operations (processed in process_pending())
-    FigureId                                   pending_switch_            = INVALID_FIGURE_ID;
-    FigureId                                   pending_close_             = INVALID_FIGURE_ID;
-    bool                                       pending_close_keep_window_ = false;
-    bool                                       pending_create_            = false;
+    FigureId                                   pending_switch_ = INVALID_FIGURE_ID;
+    std::vector<std::pair<FigureId, bool>>     pending_closes_;   // figure, keep the window
+    bool                                       pending_create_ = false;
     std::vector<std::function<void(FigureId)>> pending_create_callbacks_;
 
     // Callbacks
@@ -164,8 +174,10 @@ class FigureManager
     {
         std::unique_ptr<Figure> figure;
         std::string             title;
+        size_t                  bytes = 0;   // of its series
     };
     std::vector<ClosedFigure> closed_;
+    size_t                    reopen_memory_limit_ = size_t{256} << 20;
     // Removes @p id from the registry: kept for reopen_closed() when it has
     // data, destroyed otherwise.
     void discard_figure(FigureId id);

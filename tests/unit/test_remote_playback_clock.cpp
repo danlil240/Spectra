@@ -237,3 +237,64 @@ TEST(RemotePlaybackWire, SetAnimPlaybackRoundTrips)
     EXPECT_EQ(back->ops[0].series_index, static_cast<uint32_t>(RemotePlaybackState::Paused));
     EXPECT_DOUBLE_EQ(back->ops[0].f1, 2.5);
 }
+
+// The callback ran on the app's clock till the window opened, then from 0
+// again: a streaming figure drew its first part twice.
+TEST(PlaybackClocks, TheTimeOfACallbackNeverGoesBack)
+{
+    PlaybackClocks clocks(100.0);
+    clocks.add(1, 0);
+    EXPECT_FALSE(clocks.at(1, 100.0));
+    EXPECT_FALSE(clocks.at(1, 100.3)) << "its window is still opening";
+    clocks.apply(1, RemotePlaybackState::Playing, 0.02, 100.4);
+    ASSERT_TRUE(clocks.at(1, 100.5));
+    EXPECT_NEAR(clocks.at(1, 100.5)->seconds, 0.12, 1e-9);
+    clocks.apply(1, RemotePlaybackState::Paused, 0.2, 100.6);
+    EXPECT_FALSE(clocks.at(1, 101.0)->playing);
+}
+
+TEST(PlaybackClocks, AFigureBehindAnotherTabTakesItsWindowsTime)
+{
+    PlaybackClocks clocks(0.0);
+    clocks.add(1, 1);
+    clocks.add(2, 1);
+    clocks.add(3, 2);   // in another window
+    clocks.apply(1, RemotePlaybackState::Playing, 0.0, 1.0);
+    ASSERT_TRUE(clocks.at(2, 1.5));
+    EXPECT_NEAR(clocks.at(2, 1.5)->seconds, 0.5, 1e-9);
+    EXPECT_FALSE(clocks.at(3, 1.5));
+}
+
+TEST(PlaybackClocks, AWindowWithoutATimelineRunsOnTheAppsClock)
+{
+    PlaybackClocks clocks(0.0);
+    clocks.add(1, 0);
+    EXPECT_FALSE(clocks.at(1, PlaybackClocks::LONGEST_WAIT_S - 0.1));
+    ASSERT_TRUE(clocks.at(1, PlaybackClocks::LONGEST_WAIT_S + 0.5));
+    EXPECT_NEAR(clocks.at(1, PlaybackClocks::LONGEST_WAIT_S + 0.5)->seconds, 0.5, 1e-9);
+}
+
+// Behind a tab without an animation nobody reported a time: the callback stood
+// still for the longest wait, and began again at 0 when its tab was shown.
+TEST(PlaybackClocks, AFigureBehindAStillTabRunsAtOnceAndGoesOnWhenItIsShown)
+{
+    PlaybackClocks clocks(100.0);
+    clocks.add(2, 1, true);
+    ASSERT_TRUE(clocks.at(2, 100.5));
+    EXPECT_NEAR(clocks.at(2, 100.5)->seconds, 0.5, 1e-9);
+    EXPECT_NEAR(clocks.at(2, 120.0)->seconds, 20.0, 1e-9);
+    clocks.apply(2, RemotePlaybackState::Playing, 0.0, 120.1);
+    EXPECT_NEAR(clocks.at(2, 120.1)->seconds, 20.0, 1e-9);
+    EXPECT_NEAR(clocks.at(2, 121.1)->seconds, 21.0, 1e-9);
+    clocks.apply(2, RemotePlaybackState::Paused, 1.5, 121.6);
+    EXPECT_NEAR(clocks.at(2, 130.0)->seconds, 21.5, 1e-9);
+}
+
+TEST(PlaybackClocks, AnAnimationWithADurationBeginsWhenItIsShown)
+{
+    PlaybackClocks clocks(0.0);
+    clocks.add(2, 1, true, false);
+    EXPECT_NEAR(clocks.at(2, 20.0)->seconds, 20.0, 1e-9);
+    clocks.apply(2, RemotePlaybackState::Playing, 0.0, 20.0);
+    EXPECT_NEAR(clocks.at(2, 21.0)->seconds, 1.0, 1e-9);
+}

@@ -58,13 +58,15 @@ struct SeriesPC {
 
 struct VertexOutput {
     @builtin(position)                clip_pos    : vec4<f32>,
-    // Screen positions of points i-2 .. i+3 (P2 -> P3 is this segment), in
-    // logical px with y up from the viewport's bottom edge.
-    @location(0) @interpolate(flat)   p01         : vec4<f32>,
-    @location(1) @interpolate(flat)   p23         : vec4<f32>,
-    @location(2) @interpolate(flat)   p45         : vec4<f32>,
-    @location(3) @interpolate(flat)   phase       : f32,
-    @location(4) @interpolate(flat)   neighbours  : u32,
+    // Start (xy) and end (zw) of the segments i-2 .. i+2 (seg2 is this one),
+    // in logical px with y up from the viewport's bottom edge.
+    @location(0) @interpolate(flat)   seg0        : vec4<f32>,
+    @location(1) @interpolate(flat)   seg1        : vec4<f32>,
+    @location(2) @interpolate(flat)   seg2        : vec4<f32>,
+    @location(3) @interpolate(flat)   seg3        : vec4<f32>,
+    @location(4) @interpolate(flat)   seg4        : vec4<f32>,
+    @location(5) @interpolate(flat)   phase       : f32,
+    @location(6) @interpolate(flat)   neighbours  : u32,
 };
 
 const PHASE_FLAG   : u32 = 0x80000000u;
@@ -87,7 +89,39 @@ fn to_screen(p: vec2<f32>, mvp: mat4x4<f32>, viewport_size: vec2<f32>) -> vec2<f
     let data_offset = vec2<f32>(series_pc.data_offset_x, series_pc.data_offset_y);
     let clip = mvp * vec4<f32>(p + data_offset, 0.0, 1.0);
     let s    = (clip.xy / clip.w * 0.5 + vec2<f32>(0.5)) * viewport_size;
-    return clamp(s, vec2<f32>(-SCREEN_GUARD), viewport_size + vec2<f32>(SCREEN_GUARD));
+    // Keeps the arithmetic of clip_segment() finite.
+    return clamp(s, vec2<f32>(-1e15), vec2<f32>(1e15));
+}
+
+// p, or where the segment from p to q enters the guard band if p is outside.
+fn enter_guard(p: vec2<f32>, q: vec2<f32>, lo: vec2<f32>, hi: vec2<f32>) -> vec2<f32> {
+    var r = p;
+    if p.x < lo.x || p.x > hi.x {
+        let edge = select(hi.x, lo.x, p.x < lo.x);
+        r = vec2<f32>(edge, p.y + (edge - p.x) * ((q.y - p.y) / (q.x - p.x)));
+    }
+    if r.y < lo.y || r.y > hi.y {
+        let edge = select(hi.y, lo.y, r.y < lo.y);
+        r = vec2<f32>(p.x + (edge - p.y) * ((q.x - p.x) / (q.y - p.y)), edge);
+    }
+    return r;
+}
+
+struct ClippedSegment {
+    seg    : vec4<f32>,
+    exists : bool,
+};
+
+// Cuts a segment to the guard band, see line.vert.
+fn clip_segment(a: vec2<f32>, b: vec2<f32>, viewport_size: vec2<f32>) -> ClippedSegment {
+    let lo = vec2<f32>(-SCREEN_GUARD);
+    let hi = viewport_size + vec2<f32>(SCREEN_GUARD);
+    if any(max(a, b) < lo) || any(min(a, b) > hi) {
+        return ClippedSegment(vec4<f32>(0.0), false);
+    }
+    let p = enter_guard(a, b, lo, hi);
+    let q = enter_guard(b, a, lo, hi);
+    return ClippedSegment(vec4<f32>(p, q), all(min(p, q) >= lo) && all(max(p, q) <= hi));
 }
 
 // ── Vertex shader ─────────────────────────────────────────────────────────────
@@ -124,14 +158,24 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
         }
     }
 
-    var nb = 0u;
-    if ok[0] && ok[1] { nb = nb | 1u; }
-    if ok[1] && ok[2] { nb = nb | 2u; }
-    if ok[3] && ok[4] { nb = nb | 8u; }
-    if ok[4] && ok[5] { nb = nb | 16u; }
+    var segs: array<vec4<f32>, 5>;
+    var drawable = false;
+    var nb       = 0u;
+    for (var k = 0; k < 5; k++) {
+        segs[k] = vec4<f32>(0.0);
+        if !(ok[k] && ok[k + 1]) { continue; }
+        let clipped = clip_segment(pts[k], pts[k + 1], viewport_size);
+        if !clipped.exists { continue; }
+        segs[k] = clipped.seg;
+        if k == 2 {
+            drawable = true;
+        } else {
+            nb = nb | (1u << u32(k));
+        }
+    }
 
-    let s0 = pts[2];
-    let s1 = pts[3];
+    let s0 = segs[2].xy;
+    let s1 = segs[2].zw;
 
     var dir = s1 - s0;
     let seg_len = length(dir);
@@ -150,19 +194,26 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     let screen_pos = base + dir * along * ext + perp * side * ext;
     let ndc        = (screen_pos / viewport_size) * 2.0 - vec2<f32>(1.0);
 
-    if ok[2] && ok[3] {
+    if drawable {
         out.clip_pos = vec4<f32>(ndc, 0.0, 1.0);
     } else {
         out.clip_pos = vec4<f32>(0.0);
     }
 
-    out.p01        = vec4<f32>(pts[0], pts[1]);
-    out.p23        = vec4<f32>(s0, s1);
-    out.p45        = vec4<f32>(pts[4], pts[5]);
+    out.seg0       = segs[0];
+    out.seg1       = segs[1];
+    out.seg2       = segs[2];
+    out.seg3       = segs[3];
+    out.seg4       = segs[4];
     out.neighbours = nb;
     out.phase      = 0.0;
     if has_phase() {
         out.phase = vertex_data[segment_index * 3 + 2];
+    }
+    // The dashes count from the point, also when the segment was cut.
+    if drawable && series_pc.dash_total > 0.0 && any(s0 != pts[2]) {
+        let t     = out.phase + distance(pts[2], s0);
+        out.phase = t - series_pc.dash_total * floor(t / series_pc.dash_total);
     }
 
     return out;
@@ -211,18 +262,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let fb = in.clip_pos.xy / ps - frame.viewport_origin;
     let q  = vec2<f32>(fb.x, frame.viewport_height - fb.y);
 
-    let a = in.p23.xy;
-    let b = in.p23.zw;
+    let a = in.seg2.xy;
+    let b = in.seg2.zw;
     let d = seg_dist(q, a, b);
 
     let nb = in.neighbours;
-    if (nb & 1u) != 0u && seg_dist(q, in.p01.xy, in.p01.zw) <= d { discard; }
-    if (nb & 2u) != 0u && seg_dist(q, in.p01.zw, a) <= d { discard; }
-    if (nb & 8u) != 0u && seg_dist(q, b, in.p45.xy) < d { discard; }
-    if (nb & 16u) != 0u && seg_dist(q, in.p45.xy, in.p45.zw) < d { discard; }
+    if (nb & 1u) != 0u && seg_dist(q, in.seg0.xy, in.seg0.zw) <= d { discard; }
+    if (nb & 2u) != 0u && seg_dist(q, in.seg1.xy, in.seg1.zw) <= d { discard; }
+    if (nb & 8u) != 0u && seg_dist(q, in.seg3.xy, in.seg3.zw) < d { discard; }
+    if (nb & 16u) != 0u && seg_dist(q, in.seg4.xy, in.seg4.zw) < d { discard; }
 
     let half_w = series_pc.line_width * 0.5;
-    let aa     = 1.0;
+    let aa     = 1.0 / ps;
 
     var dist = d;
     if series_pc.dash_count > 0 && series_pc.dash_total > 0.0 {

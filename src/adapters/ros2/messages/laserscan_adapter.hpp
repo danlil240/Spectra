@@ -44,6 +44,7 @@ struct LaserScanFrame
 };
 
 #ifdef SPECTRA_USE_ROS2
+// A scan that hit nothing in range gives an empty frame; one without ranges gives nullopt.
 inline std::optional<LaserScanFrame> adapt_laserscan_message(
     const sensor_msgs::msg::LaserScan& message,
     const std::string&                 topic,
@@ -114,8 +115,10 @@ inline std::optional<LaserScanFrame> adapt_laserscan_message(
         ++frame.point_count;
     }
 
-    if (frame.point_count == 0)
+    if (message.ranges.empty())
         return std::nullopt;
+    if (frame.point_count == 0)
+        return frame;
 
     frame.min_bounds    = min_bounds;
     frame.max_bounds    = max_bounds;

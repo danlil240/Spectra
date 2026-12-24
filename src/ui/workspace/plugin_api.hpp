@@ -807,16 +807,16 @@ struct PluginEntry
 class PluginManager
 {
    public:
-    PluginManager() = default;
+    PluginManager();
     ~PluginManager();
 
     PluginManager(const PluginManager&)            = delete;
     PluginManager& operator=(const PluginManager&) = delete;
 
     // Set the host services that plugins can access.
-    void set_command_registry(CommandRegistry* reg) { registry_ = reg; }
-    void set_shortcut_manager(ShortcutManager* mgr) { shortcut_mgr_ = mgr; }
-    void set_undo_manager(UndoManager* undo) { undo_mgr_ = undo; }
+    void set_command_registry(CommandRegistry* reg);
+    void set_shortcut_manager(ShortcutManager* mgr);
+    void set_undo_manager(UndoManager* undo);
     void set_transform_registry(class TransformRegistry* reg) { transform_reg_ = reg; }
     void set_overlay_registry(OverlayRegistry* reg) { overlay_reg_ = reg; }
     void set_export_format_registry(ExportFormatRegistry* reg) { export_format_reg_ = reg; }
@@ -826,6 +826,13 @@ class PluginManager
     void set_series_type_registry(SeriesTypeRegistry* reg) { series_type_reg_ = reg; }
     void set_backend(Backend* backend) { backend_ = backend; }
 
+    // The window whose services plugins use is about to close: moves the plugins to another
+    // one's.  They stay loaded and keep their state; their commands (enabled or not) and
+    // shortcuts are registered there, and the handles they were given at init go there from
+    // now on.  Their undo steps end with the old window.  Move their panels and menu items
+    // afterwards, with PluginUiRegistry::set_host().  All three non-null, UI thread.
+    void move_to_window(CommandRegistry* reg, ShortcutManager* shortcuts, UndoManager* undo);
+
     // Forget every host service set above.  Call after unload_all() when a
     // host registry, command registry, undo stack or backend is about to be
     // destroyed while the manager lives on: later unloads (including the one
@@ -834,8 +841,8 @@ class PluginManager
     void detach_host();
 
     // Load a plugin from a shared library path.
-    // Returns true on success.
-    bool load_plugin(const std::string& path);
+    // Returns true on success; otherwise @p error says why not.
+    bool load_plugin(const std::string& path, std::string* error = nullptr);
 
     // Unload a plugin by name.  Before shutdown and before the library is
     // closed, removes everything registered with the plugin's callbacks
@@ -890,16 +897,20 @@ class PluginManager
     bool deserialize_state(const std::string& json);
 
    private:
-    CommandRegistry*         registry_          = nullptr;
-    ShortcutManager*         shortcut_mgr_      = nullptr;
-    UndoManager*             undo_mgr_          = nullptr;
-    TransformRegistry*       transform_reg_     = nullptr;
-    OverlayRegistry*         overlay_reg_       = nullptr;
-    ExportFormatRegistry*    export_format_reg_ = nullptr;
-    DataSourceRegistry*      data_source_reg_   = nullptr;
-    PluginUiRegistry*        ui_reg_            = nullptr;
-    SeriesTypeRegistry*      series_type_reg_   = nullptr;
-    Backend*                 backend_           = nullptr;
+    CommandRegistry*      registry_          = nullptr;
+    ShortcutManager*      shortcut_mgr_      = nullptr;
+    UndoManager*          undo_mgr_          = nullptr;
+    TransformRegistry*    transform_reg_     = nullptr;
+    OverlayRegistry*      overlay_reg_       = nullptr;
+    ExportFormatRegistry* export_format_reg_ = nullptr;
+    DataSourceRegistry*   data_source_reg_   = nullptr;
+    PluginUiRegistry*     ui_reg_            = nullptr;
+    SeriesTypeRegistry*   series_type_reg_   = nullptr;
+    Backend*              backend_           = nullptr;
+    // What plugins hold: stand-ins that forward to the first three services above.
+    struct HostHandles;
+    std::unique_ptr<HostHandles> handles_;
+
     mutable std::mutex       mutex_;
     std::vector<PluginEntry> plugins_;
 

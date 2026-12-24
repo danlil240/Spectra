@@ -148,44 +148,44 @@ def scatter(x, y, x_offset: float = 0.0, y_offset: float = 0.0,
     return _finish(builder, 2, builder.EndObject(), x_offset, y_offset)
 
 
+def _floats_and_doubles(builder: flatbuffers.Builder, arrays):
+    """The float32 vectors of @p arrays (1-D or 2-D), and a float64 one beside
+    each that float32 would round (else 0): ((x, y, z), (x64, y64, z64))."""
+    f32, f64 = [], []
+    for values in arrays:
+        flat = values.ravel() if hasattr(values, "ravel") else _flat(values)
+        f32.append(_vec(builder, flat))
+        f64.append(0 if fits_float32(flat) else vec64(builder, flat))
+    return f32, f64
+
+
+def _xyz(samples_type: int, first64: int, arrays, x_offset: float, y_offset: float) -> bytes:
+    """A table of three float32 vectors from slot 0 and their float64 ones from
+    @p first64."""
+    builder = _builder(*arrays)
+    f32, f64 = _floats_and_doubles(builder, arrays)
+    builder.StartObject(first64 + 3)
+    _add_offsets(builder, 0, f32)
+    _add_offsets(builder, first64, f64)
+    return _finish(builder, samples_type, builder.EndObject(), x_offset, y_offset)
+
+
 def line3d(x, y, z, x_offset: float = 0.0, y_offset: float = 0.0) -> bytes:
-    """Line3DData {x, y, z} (union type 13); mesh series use it too."""
-    builder = flatbuffers.Builder(64)
-    x_off = _vec(builder, x)
-    y_off = _vec(builder, y)
-    z_off = _vec(builder, z)
-    builder.StartObject(3)
-    builder.PrependUOffsetTRelativeSlot(0, x_off, 0)
-    builder.PrependUOffsetTRelativeSlot(1, y_off, 0)
-    builder.PrependUOffsetTRelativeSlot(2, z_off, 0)
-    return _finish(builder, 13, builder.EndObject(), x_offset, y_offset)
+    """Line3DData {x, y, z, x64, y64, z64} (union type 13); mesh series use it too."""
+    return _xyz(13, 3, (x, y, z), x_offset, y_offset)
 
 
 def scatter3d(x, y, z, x_offset: float = 0.0, y_offset: float = 0.0) -> bytes:
-    """Scatter3DData {x, y, z} (union type 14); color values and sizes omitted."""
-    builder = flatbuffers.Builder(64)
-    x_off = _vec(builder, x)
-    y_off = _vec(builder, y)
-    z_off = _vec(builder, z)
-    builder.StartObject(3)
-    builder.PrependUOffsetTRelativeSlot(0, x_off, 0)
-    builder.PrependUOffsetTRelativeSlot(1, y_off, 0)
-    builder.PrependUOffsetTRelativeSlot(2, z_off, 0)
-    return _finish(builder, 14, builder.EndObject(), x_offset, y_offset)
+    """Scatter3DData {x, y, z, color_values, sizes, x64, y64, z64} (union type 14);
+    color values and sizes omitted."""
+    return _xyz(14, 5, (x, y, z), x_offset, y_offset)
 
 
 def surface(x_grid, y_grid, z, x_offset: float = 0.0, y_offset: float = 0.0) -> bytes:
-    """SurfaceData {x_grid, y_grid, z} (union type 15).  x_grid holds the cols
-    x values, y_grid the rows y values, z is rows * cols, z[row * cols + col]."""
-    builder = flatbuffers.Builder(64)
-    xg_off = _vec(builder, x_grid)
-    yg_off = _vec(builder, y_grid)
-    z_off = _vec(builder, z)
-    builder.StartObject(3)
-    builder.PrependUOffsetTRelativeSlot(0, xg_off, 0)
-    builder.PrependUOffsetTRelativeSlot(1, yg_off, 0)
-    builder.PrependUOffsetTRelativeSlot(2, z_off, 0)
-    return _finish(builder, 15, builder.EndObject(), x_offset, y_offset)
+    """SurfaceData {x_grid, y_grid, z, x_grid64, y_grid64, z64} (union type 15).
+    x_grid holds the cols x values, y_grid the rows y values, z is rows * cols,
+    z[row * cols + col]."""
+    return _xyz(15, 3, (x_grid, y_grid, z), x_offset, y_offset)
 
 
 def bar(positions, heights, x_offset: float = 0.0, y_offset: float = 0.0) -> bytes:

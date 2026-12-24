@@ -29,6 +29,9 @@ spectra::quat make_quat(double x, double y, double z, double w)
 
 void TfFrameStats::push(uint64_t now_ns, uint64_t stale_threshold_ms, uint64_t hz_window_ns)
 {
+    // A bag played again from an earlier time: what came later does not count.
+    if (!recv_timestamps_ns.empty() && now_ns + hz_window_ns < recv_timestamps_ns.back())
+        recv_timestamps_ns.clear();
     recv_timestamps_ns.push_back(now_ns);
     const uint64_t window_start = now_ns > hz_window_ns ? now_ns - hz_window_ns : 0;
     while (!recv_timestamps_ns.empty() && recv_timestamps_ns.front() < window_start)
@@ -67,9 +70,9 @@ void TfBuffer::inject_transform(const TransformStamp& ts)
     if (parent_frame.empty() || child_frame.empty() || parent_frame == child_frame)
         return;
 
-    const uint64_t recv_ns = ts.recv_ns != 0 ? ts.recv_ns : steady_now_ns();
-
     std::lock_guard<std::mutex> lock(mutex_);
+    const uint64_t              recv_ns = ts.recv_ns != 0 ? ts.recv_ns : now_unlocked();
+    ++update_count_;
 
     TimedTransform timed;
     timed.stamp_ns  = ts.stamp_ns;
@@ -77,8 +80,11 @@ void TfBuffer::inject_transform(const TransformStamp& ts)
     timed.is_static = ts.is_static;
 
     auto& history = history_by_child_[child_frame];
-    // An unstamped sample cannot be ordered in time: keep only the latest.
-    if (timed.is_static || timed.stamp_ns == 0)
+    // An unstamped sample cannot be ordered in time: keep only the latest.  After time went
+    // back, the newest sample would hide all that follow.
+    const bool time_went_back =
+        !history.empty() && timed.stamp_ns + kTimeJumpNs < history.back().stamp_ns;
+    if (timed.is_static || timed.stamp_ns == 0 || time_went_back)
     {
         history.clear();
         history.push_back(timed);
@@ -130,6 +136,35 @@ uint64_t TfBuffer::tree_rebuild_count() const
     return tree_rebuild_count_;
 }
 
+uint64_t TfBuffer::update_count() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return update_count_;
+}
+
+std::string TfBuffer::main_root() const
+{
+    std::lock_guard<std::mutex>             lock(mutex_);
+    std::unordered_map<std::string, size_t> below;
+    for (const auto& [frame, stats] : frames_)
+    {
+        const std::vector<std::string> chain = chain_to_root_unlocked(frame);
+        if (!chain.empty())
+            ++below[chain.back()];
+    }
+    std::string root;
+    size_t      most = 0;
+    for (const auto& [name, count] : below)
+    {
+        if (count > most || (count == most && name < root))
+        {
+            root = name;
+            most = count;
+        }
+    }
+    return root;
+}
+
 void TfBuffer::clear()
 {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -137,6 +172,39 @@ void TfBuffer::clear()
     parent_of_.clear();
     children_of_.clear();
     history_by_child_.clear();
+    ++tree_rebuild_count_;
+}
+
+void TfBuffer::clear_dynamic()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::erase_if(parent_of_,
+                  [this](const auto& edge) { return !frames_.at(edge.first).is_static; });
+    std::erase_if(history_by_child_,
+                  [this](const auto& entry) { return !parent_of_.contains(entry.first); });
+    rebuild_tree_unlocked();
+    std::erase_if(
+        frames_,
+        [this](const auto& entry)
+        { return !parent_of_.contains(entry.first) && !children_of_.contains(entry.first); });
+    for (auto& [name, stats] : frames_)
+    {
+        if (parent_of_.contains(name))
+            continue;
+        stats          = {};   // now a root
+        stats.frame_id = name;
+    }
+}
+
+void TfBuffer::set_playback_time_ns(uint64_t now_ns)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    playback_ns_ = now_ns;
+}
+
+uint64_t TfBuffer::now_unlocked() const
+{
+    return playback_ns_ != 0 ? playback_ns_ : steady_now_ns();
 }
 
 void TfBuffer::set_stale_threshold_ms(uint64_t ms)
@@ -194,7 +262,7 @@ TfTreeSnapshot TfBuffer::snapshot() const
     std::lock_guard<std::mutex> lock(mutex_);
 
     TfTreeSnapshot snapshot;
-    snapshot.snapshot_ns        = steady_now_ns();
+    snapshot.snapshot_ns        = now_unlocked();
     const uint64_t hz_window_ns = hz_window_ms_ * 1'000'000ULL;
 
     for (const auto& [_, stats] : frames_)
@@ -225,7 +293,7 @@ TfTreeSnapshot TfBuffer::snapshot() const
 
         if (frame.is_static)
             ++snapshot.static_frames;
-        else
+        else if (frame.ever_received)
             ++snapshot.dynamic_frames;
         if (frame.stale)
             ++snapshot.stale_frames;

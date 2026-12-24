@@ -18,7 +18,8 @@
 #include "draw/plot_colors.hpp"
 #include "draw/plot_theme.hpp"
 
-struct ImVec4;   // Forward declaration for ImGui
+struct ImVec4;   // Forward declarations for ImGui
+struct ImGuiContext;
 
 namespace spectra::ui
 {
@@ -183,7 +184,7 @@ class ThemeManager : public PlotTheme
                             float              duration_sec = tokens::DURATION_SLOW);
     bool is_palette_transitioning() const;
 
-    // App UI scale (1.0 = 100%), clamped to [UI_SCALE_MIN, UI_SCALE_MAX].
+    // App UI scale setting (1.0 = 100%), clamped to [UI_SCALE_MIN, UI_SCALE_MAX].
     // apply_to_imgui() scales ImGui sizes and fonts by it; overlays receive it
     // through ImGui's FontScaleMain.  set_ui_scale() re-applies to the current
     // ImGui context.
@@ -191,7 +192,19 @@ class ThemeManager : public PlotTheme
     static constexpr float UI_SCALE_MAX = 2.0f;
     static float           clamp_ui_scale(float scale);
     void                   set_ui_scale(float scale);
-    float                  ui_scale() const { return ui_scale_; }
+    // The scale to draw at: the setting times the one of the display that the
+    // window of the current ImGui context is on.
+    float ui_scale() const;
+    float user_ui_scale() const { return ui_scale_; }   // the setting alone
+
+    // Displays of different scale can show windows at the same time, so the
+    // scale of a display is kept with the ImGui context of each window.  `scale`
+    // belongs to the caller and must outlive the context.
+    static void set_display_scale(ImGuiContext& context, const float* scale);
+
+    // False: never touches the current ImGui context.  For the headless App that
+    // renders an export on a worker thread while a window builds its UI.
+    void set_styles_imgui(bool on) { styles_imgui_ = on; }
 
     // Theme application
     void apply_to_imgui();                              // Updates all ImGui style colors
@@ -357,6 +370,7 @@ class ThemeManager : public PlotTheme
     bool unregister_user_theme(const std::string& id);
     bool unregister_user_data_palette(const std::string& id);
 
+    bool                                   styles_imgui_ = true;
     std::unordered_map<std::string, Theme> themes_;
     std::string                            current_theme_name_ = "night";
     Theme*                                 current_theme_      = nullptr;

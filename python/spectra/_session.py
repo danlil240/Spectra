@@ -6,8 +6,13 @@ from typing import List, Optional, Union, TYPE_CHECKING
 
 from . import _protocol as P
 from . import _codec as codec
-from ._transport import LocalTransport, Transport
-from ._launcher import default_transport, ensure_backend, resolve_socket_path
+from ._transport import LocalTransport, Transport, sleep
+from ._launcher import (
+    _broker_sockets,
+    default_transport,
+    ensure_backend,
+    resolve_socket_path,
+)
 from ._errors import (
     ConnectionError,
     ProtocolError,
@@ -131,18 +136,29 @@ class Session:
 
         # Sockets found by discovery that turned out to be an in-process app's
         # topic broker. Those only relay topics and never answer figure
-        # requests, so the session must not attach to them.
+        # requests, so the session must not attach to them.  And backends that
+        # refuse this client, such as one of another version that still runs.
         rejected: set = set()
         pinned = bool(socket) or bool(os.environ.get("SPECTRA_SOCKET"))
 
         for attempt in range(1, max_attempts + 1):
             try:
                 while True:
+                    running = _broker_sockets()
                     if auto_launch:
                         self._socket_path = ensure_backend(
                             self._socket_path, exclude=rejected
                         )
-                    self._connect()
+                    try:
+                        self._connect()
+                    except ProtocolError as exc:
+                        # One that was just started would refuse the next time too.
+                        if pinned or not auto_launch or self._socket_path not in running:
+                            raise
+                        log.warning("%s: %s; starting another backend", self._socket_path, exc)
+                        rejected.add(self._socket_path)
+                        self._socket_path = ""
+                        continue
                     if self._backend_mode != "inproc" or pinned:
                         return  # success
                     log.info(
@@ -285,7 +301,8 @@ class Session:
         # close() in another thread takes self._transport away.
         transport = self._transport
         if transport is None or not transport.is_open:
-            raise ConnectionError("Not connected to backend")
+            raise ConnectionError(
+                getattr(transport, "broken", None) or "Not connected to backend")
 
         with self._lock:
             req_id = self._next_req_id_unlocked()
@@ -322,7 +339,7 @@ class Session:
                 if hdr["type"] == P.RESP_ERR:
                     rid, code, message = codec.decode_resp_err(msg["payload"])
                     if rid == req_id or rid == 0:
-                        log.error("backend error code=%d msg=%s", code, message)
+                        log.debug("backend error code=%d msg=%s", code, message)
                         raise BackendError(code, message)
 
                 # Check for matching request_id
@@ -394,6 +411,16 @@ class Session:
             figure_id, window_id, reason = codec.decode_evt_window_closed(msg["payload"])
             log.info("EVT_WINDOW_CLOSED figure=%d window=%d reason=%s",
                      figure_id, window_id, reason)
+            if reason.startswith("failed to start"):
+                import warnings
+
+                warnings.warn(
+                    f"the window of figure {figure_id} did not open ({reason[17:]}). "
+                    "SPECTRA_DEBUG_LOG=<file>, set before the backend starts, keeps what "
+                    "the backend and its windows report.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
             # Mark figure as not visible
             for fig in self._figures:
                 if fig._id == figure_id:
@@ -509,14 +536,52 @@ class Session:
             except (ValueError, OSError):
                 break
 
-            if ready:
-                with self._lock:
-                    msg = self._transport.recv()
-                if msg is None:
-                    break
-                self._handle_event(msg)
+            if ready and not self._read_event():
+                break
 
+        if any(f._visible for f in self._figures) and not self._closed:
+            log.warning("the connection to the Spectra backend was lost; its windows are closed")
         log.debug("show() returning")
+
+    def _read_event(self, wait: float = 0.01) -> bool:
+        """Handle the message that ``wait_readable()`` reported.  False when the
+        connection is closed.
+
+        Another thread's request may be reading it, or have read it: then
+        nothing is left here, and ``recv()`` would wait for the next message
+        with the lock held.  ``wait``: how long to leave the socket to a request
+        that is under way.
+        """
+        transport = self._transport
+        if transport is None:
+            return False
+        if not self._lock.acquire(blocking=False):
+            sleep(wait)
+            return True
+        try:
+            if not transport.wait_readable(0):
+                return True
+            msg = transport.recv()
+        except ValueError:   # closed meanwhile
+            return False
+        finally:
+            self._lock.release()
+        if msg is None:
+            return False
+        self._handle_event(msg)
+        return True
+
+    def _read_waiting_events(self) -> None:
+        """Handle the messages that have arrived, without waiting for more."""
+        try:
+            while (self._transport is not None and not self._lock.locked()
+                   and self._transport.wait_readable(0)):
+                if not self._read_event(0):
+                    for fig in self._figures:
+                        fig._visible = False
+                    break
+        except (ValueError, OSError):   # closed meanwhile
+            pass
 
     @property
     def blob_store(self) -> BlobStore:

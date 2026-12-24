@@ -226,8 +226,7 @@ bool VulkanBackend::init_window_context_with_imgui(WindowContext& wctx,
     ImGuiContext* new_ctx = ImGui::CreateContext();
     ImGui::SetCurrentContext(new_ctx);
 
-    ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    ImGuiIO& io    = ImGui::GetIO();
     io.IniFilename = nullptr;
 
     #ifdef SPECTRA_USE_GLFW
@@ -251,7 +250,7 @@ bool VulkanBackend::init_window_context_with_imgui(WindowContext& wctx,
     ii.MinImageCount                = 2;
     ii.ImageCount                   = static_cast<uint32_t>(wctx.swapchain.images.size());
     ii.PipelineInfoMain.RenderPass  = wctx.swapchain.render_pass;
-    ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    ii.PipelineInfoMain.MSAASamples = static_cast<VkSampleCountFlagBits>(msaa_samples_);
 
     ImGui_ImplVulkan_Init(&ii);
 
@@ -291,13 +290,14 @@ void VulkanBackend::destroy_window_context(WindowContext& wctx)
     // A capture aimed at this window can never run once it is gone.
     if (pending_capture_.target_window == &wctx)
         cancel_pending_capture();
+    give_up_acquired_image(wctx);
 
     // Wait for ALL GPU work to complete before destroying sync objects.
     // vkWaitForFences alone is insufficient — semaphores may still be
     // referenced by pending vkQueueSubmit/vkQueuePresentKHR operations.
     if (ctx_.device != VK_NULL_HANDLE)
     {
-        if (vkDeviceWaitIdle(ctx_.device) == VK_SUCCESS)
+        if (wait_for_queues() == VK_SUCCESS)
             note_all_submissions_completed();
     }
 
@@ -343,6 +343,7 @@ void VulkanBackend::destroy_window_context(WindowContext& wctx)
     wctx.current_cmd = VK_NULL_HANDLE;
 
     // Destroy swapchain
+    free_retired_swapchains(wctx, /*idle=*/true);
     vk::destroy_swapchain(ctx_.device, wctx.swapchain);
 
     // Destroy surface

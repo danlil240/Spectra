@@ -495,6 +495,11 @@ std::optional<size_t> step_index(const Series& series, size_t index, int delta)
     return static_cast<size_t>(target);
 }
 
+bool slides_along_x(const Series& series)
+{
+    return samples_of(series).sorted;
+}
+
 std::optional<size_t> drag_index(const Series& series, const AxisMapping& map, double sx, double sy)
 {
     const SeriesSamples s = samples_of(series);

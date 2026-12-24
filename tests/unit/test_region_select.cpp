@@ -3,8 +3,10 @@
 #include <gtest/gtest.h>
 #include <memory>
 #include <spectra/axes.hpp>
+#include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_stats.hpp>
 #include <vector>
 
 // RegionSelect is ImGui-guarded. These tests exercise the pure-logic parts
@@ -451,44 +453,48 @@ TEST(RegionSelectWeakHandles, TargetAxesDestroyedGoesInactive)
     rs.update_drag(m.to_screen_x(5.5), m.to_screen_y(-0.5), m);
     rs.finish(axes.get());
     ASSERT_TRUE(rs.has_selection());
-    ASSERT_GT(rs.selected_points().size(), 0u);
+    ASSERT_GT(rs.statistics().point_count, 0u);
 
     axes.reset();   // destroyed without set_target_axes(nullptr)
 
     // The next update / query does not crash, and the region is inactive.
     rs.update_drag(m.to_screen_x(5.5), m.to_screen_y(-0.5), m);
     EXPECT_FALSE(rs.has_selection());
-    EXPECT_EQ(rs.selected_points().size(), 0u);   // the series died with the axes
 }
 
-TEST(RegionSelectWeakHandles, PointsOfARemovedSeriesAreNotReported)
+// Every kind of series with samples is counted: chunked lines (what log files
+// open as), stems and bars, not only lines and scatter plots.
+TEST(RegionSelectSeriesKinds, ChunkedStemAndBarSamplesAreCounted)
 {
-    auto axes = std::make_unique<Axes>();
-    axes->xlim(0.0f, 10.0f);
-    axes->ylim(0.0f, 10.0f);
-    axes->set_viewport(Rect{0.0f, 0.0f, 800.0f, 600.0f});
-    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
-    std::vector<float> y1 = {0.0f, 1.0f, 2.0f, 3.0f};
-    std::vector<float> y2 = {3.0f, 3.0f, 3.0f, 3.0f};
-    axes->line(x, y1).label("keep");
-    axes->line(x, y2).label("remove");
+    Axes axes;
+    axes.xlim(0.0f, 10.0f);
+    axes.ylim(0.0f, 10.0f);
+    axes.set_viewport(Rect{0.0f, 0.0f, 800.0f, 600.0f});
+    const std::vector<float> x = {1.0f, 2.0f, 3.0f, 4.0f, 9.0f};
+    const std::vector<float> y = {2.0f, 4.0f, 6.0f, 8.0f, 1.0f};
 
-    const AxisMapping     m(*axes);
+    ChunkedLineSeries& chunked = axes.chunked_line();
+    chunked.set_data(x, y);
+    chunked.label("log");
+    axes.stem(x, y).label("stem");
+    axes.bar(x, y).label("bar");
+
+    const AxisMapping     m(axes);
     spectra::RegionSelect rs;
-    rs.begin(m.to_screen_x(-0.5), m.to_screen_y(3.5), m);
-    rs.update_drag(m.to_screen_x(3.5), m.to_screen_y(-0.5), m);
-    rs.finish(axes.get());
-    ASSERT_TRUE(rs.has_selection());
-    ASSERT_EQ(rs.selected_points().size(), 8u);   // 4 points from each series
-
-    EXPECT_TRUE(axes->remove_series(1));   // the "remove" series is destroyed
-
-    const auto live = rs.selected_points();
-    EXPECT_EQ(live.size(), 4u);
-    for (const auto& p : live)
+    rs.begin(m.to_screen_x(1.5), m.to_screen_y(9.0), m);
+    rs.update_drag(m.to_screen_x(4.0), m.to_screen_y(0.5), m);   // the edge counts
+    rs.finish(&axes);
+    const auto& st = rs.statistics();
+    EXPECT_EQ(st.point_count, 9u);
+    EXPECT_NEAR(st.y_mean, 6.0, 1e-9);
+    ASSERT_EQ(st.per_series.size(), 3u);
+    for (const auto& ps : st.per_series)
     {
-        ASSERT_NE(p.series.get(), nullptr);
-        EXPECT_EQ(p.series.get()->label(), "keep");
+        SCOPED_TRACE(ps.label);
+        EXPECT_EQ(ps.count, 3u);
+        EXPECT_NEAR(ps.y_std, 2.0, 1e-9);
+        EXPECT_DOUBLE_EQ(ps.y_max, 8.0);
+        EXPECT_DOUBLE_EQ(ps.x_at_y_max, 4.0);
     }
 }
 #endif

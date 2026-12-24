@@ -2,7 +2,10 @@
 
 #include "log_browser_panel.hpp"
 
+#include "core/bidi.hpp"
 #include "ui/app/launch_files.hpp"
+#include "ui/commands/doc_edit.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/time_axis.hpp"
 
@@ -24,6 +27,7 @@
     #include <imgui.h>
     #include <imgui_internal.h>
 
+    #include "ui/shell/floating_panel.hpp"
     #include "ui/theme/theme_imgui.hpp"
 #endif
 
@@ -305,9 +309,32 @@ Figure* LogBrowserPanel::new_figure(const std::string& title) const
     return figure_factory_ ? figure_factory_(title) : nullptr;
 }
 
-std::string LogBrowserPanel::ask_save_path(const std::string& default_name) const
+void LogBrowserPanel::edit(const Figure*                figure,
+                           const Axes*                  target,
+                           const std::string&           label,
+                           const std::function<void()>& change) const
 {
-    return save_path_cb_ ? save_path_cb_(default_name) : std::string();
+    if (edit_)
+        edit_(figure, target, label, change);
+    else
+        change();
+}
+
+std::vector<Figure*> LogBrowserPanel::figures() const
+{
+    return figure_list_ ? figure_list_() : std::vector<Figure*>{};
+}
+
+bool LogBrowserPanel::show_figure(const Figure& figure) const
+{
+    return show_figure_ && show_figure_(figure);
+}
+
+void LogBrowserPanel::ask_save_path(const std::string&                      default_name,
+                                    std::function<void(const std::string&)> on_path) const
+{
+    if (save_path_cb_)
+        save_path_cb_(default_name, std::move(on_path));
 }
 
 void LogBrowserPanel::close_file(uint32_t file_id)
@@ -378,7 +405,7 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
     const double time_shift = log_time_shift(*ax, data.time.front());
     auto&        line       = ax->line();
     line.set_x(std::span<const double>(data.time));
-    line.set_y(std::span<const float>(data.values));
+    line.set_y(std::span<const double>(data.values));
     line.x_offset(line.x_offset() - time_shift);
     line.label(field.full_name());
     if (first_series && ax->xlabel().empty())
@@ -392,6 +419,49 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
         "Plotted " + field.full_name() + " (" + std::to_string(data.time.size()) + " samples)",
         false);
     return &line;
+}
+
+LineSeries* LogBrowserPanel::plot_payload(const LogFieldDragPayload& payload, Axes* target)
+{
+    LineSeries* line = nullptr;
+    edit(nullptr,
+         target,
+         "Plot field",
+         [&] { line = plot_field(payload.file_id, payload.field_index, target); });
+    return line;
+}
+
+void LogBrowserPanel::before_undo(Figure& figure)
+{
+    for (auto& f : files_)
+        if (f.view)
+            f.view->before_undo(figure);
+}
+
+void push_before_undo(UndoManager& undo, LogBrowserPanel& panel, std::function<Figure*()> find)
+{
+    UndoAction step;
+    step.undo_fn = [&panel, find = std::move(find)]
+    {
+        if (Figure* figure = find())
+            panel.before_undo(*figure);
+    };
+    step.redo_fn = [] {};
+    step.owner   = &UI_STATE_OWNER;   // the marks are no part of the document
+    undo.push(std::move(step));
+}
+
+void edit_plots(UndoManager&                 undo,
+                LogBrowserPanel&             panel,
+                Figure&                      figure,
+                std::function<Figure*()>     find,
+                const std::string&           label,
+                const std::function<void()>& change)
+{
+    undo.begin_group(label);
+    if (edit_structure(&undo, figure, label, [&](StructureChange&) { change(); }))
+        push_before_undo(undo, panel, std::move(find));
+    undo.end_group();
 }
 
 void LogBrowserPanel::update_figure(Figure& figure)
@@ -410,16 +480,19 @@ void LogBrowserPanel::set_filter(const std::string& text)
     filter_buf_[n] = '\0';
 }
 
-bool LogBrowserPanel::subtree_matches(const OpenFile& file, const sl::LogFieldNode& node) const
+bool LogBrowserPanel::collect_matches(OpenFile& file, const sl::LogFieldNode& node) const
 {
+    bool any = false;
     if (node.field_index >= 0)
     {
         const auto& fields = file.reader->fields();
-        return sl::field_matches_filter(fields[static_cast<size_t>(node.field_index)], filter_buf_);
+        any = sl::field_matches_filter(fields[static_cast<size_t>(node.field_index)], filter_buf_);
     }
-    return std::any_of(node.children.begin(),
-                       node.children.end(),
-                       [&](const sl::LogFieldNode& c) { return subtree_matches(file, c); });
+    for (const sl::LogFieldNode& c : node.children)
+        any |= collect_matches(file, c);
+    if (any)
+        file.matches.insert(&node);
+    return any;
 }
 
 #ifndef SPECTRA_USE_IMGUI
@@ -455,8 +528,7 @@ void LogBrowserPanel::draw(Figure* figure)
     {
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         const float          h  = std::min(720.0f, vp->WorkSize.y * 0.8f);
-        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 80.0f, vp->WorkPos.y + 60.0f),
-                                ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowPos(ui::shell::floating_panel_pos(0), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowSize(ImVec2(520.0f, h), ImGuiCond_FirstUseEver);
     }
     if (!ImGui::Begin("Log Browser", &visible_))
@@ -541,6 +613,13 @@ void LogBrowserPanel::draw_file(OpenFile& file, bool filtering)
             return;
         }
 
+        if (filtering && file.matches_for != filter_buf_)
+        {
+            file.matches.clear();
+            for (const auto& topic : file.tree.children)
+                collect_matches(file, topic);
+            file.matches_for = filter_buf_;
+        }
         bool any = false;
         for (const auto& topic : file.tree.children)
             any |= draw_node(file, topic, filtering);
@@ -554,11 +633,24 @@ void LogBrowserPanel::draw_file(OpenFile& file, bool filtering)
 
 bool LogBrowserPanel::draw_node(const OpenFile& file, const sl::LogFieldNode& node, bool filtering)
 {
-    if (filtering && !subtree_matches(file, node))
+    if (filtering && !file.matches.contains(&node))
         return false;
 
     if (node.field_index >= 0)
     {
+        // A field far outside the visible part only takes its space.  The
+        // rows next to it are drawn, for the arrow keys; and all of them
+        // during a drag, whose source row may be scrolled away.
+        const float row_h  = ImGui::GetTextLineHeight();
+        const float margin = 4.0f * ImGui::GetTextLineHeightWithSpacing();
+        const float y      = ImGui::GetCursorScreenPos().y;
+        const float top    = ImGui::GetWindowPos().y;
+        if ((y + row_h < top - margin || y > top + ImGui::GetWindowHeight() + margin)
+            && !ImGui::GetDragDropPayload())
+        {
+            ImGui::Dummy(ImVec2(0.0f, row_h));
+            return true;
+        }
         const auto&         fields = file.reader->fields();
         const sl::LogField& field  = fields[static_cast<size_t>(node.field_index)];
 
@@ -567,7 +659,7 @@ bool LogBrowserPanel::draw_node(const OpenFile& file, const sl::LogFieldNode& no
                           ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen
                               | ImGuiTreeNodeFlags_SpanAvailWidth);
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-            plot_field(file.id, static_cast<size_t>(node.field_index));
+            plot_payload({file.id, static_cast<uint32_t>(node.field_index)});
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
         {
             ImGui::SetTooltip("%s\ntype: %s%s%s\nsamples: %zu\nDrag onto a plot or double-click",
@@ -583,7 +675,7 @@ bool LogBrowserPanel::draw_node(const OpenFile& file, const sl::LogFieldNode& no
             payload.file_id     = file.id;
             payload.field_index = static_cast<uint32_t>(node.field_index);
             ImGui::SetDragDropPayload(LOG_FIELD_DRAG_TYPE, &payload, sizeof(payload));
-            ImGui::TextUnformatted(field.full_name().c_str());
+            ImGui::TextUnformatted(visual_order(field.full_name()).c_str());
             ImGui::EndDragDropSource();
         }
         ImGui::SameLine();

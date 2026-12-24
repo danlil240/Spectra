@@ -688,6 +688,37 @@ TEST(SplitViewEdgeCases, ConstFindByFigure)
     EXPECT_NE(found, nullptr);
 }
 
+// "Close Others" / "Close to the Right" act on the tabs as they are drawn.
+TEST(SplitPaneTabs, HeaderHeightFollowsTheUiScale)
+{
+    SplitViewManager split;
+    const Rect       canvas{0.0f, 0.0f, 800.0f, 600.0f};
+    split.update_layout(canvas);
+    EXPECT_FLOAT_EQ(split.all_panes()[0]->content_bounds().y, SplitPane::PANE_TAB_HEIGHT);
+    split.set_ui_scale(2.0f);
+    split.update_layout(canvas);
+    ASSERT_NE(split.split_active(SplitDirection::Vertical, 7), nullptr);
+    for (const SplitPane* pane : split.all_panes())
+    {
+        const Rect b = pane->bounds();
+        const Rect c = pane->content_bounds();
+        EXPECT_FLOAT_EQ(c.y - b.y, 2.0f * SplitPane::PANE_TAB_HEIGHT);
+        EXPECT_FLOAT_EQ(c.y + c.h, b.y + b.h);
+    }
+}
+
+TEST(SplitPaneTabs, NeighboursFollowTheDrawnOrder)
+{
+    SplitPane pane(10);
+    pane.add_figure(20);
+    pane.add_figure(30);
+    pane.reorder_figure(30, 0);   // drawn: 30 10 20
+    EXPECT_EQ(pane.tabs_besides(10), (std::vector<FigureId>{30, 20}));
+    EXPECT_EQ(pane.tabs_right_of(10), (std::vector<FigureId>{20}));
+    EXPECT_TRUE(pane.tabs_right_of(20).empty());
+    EXPECT_TRUE(pane.tabs_besides(99).empty());
+}
+
 TEST(SplitPaneTabs, ReorderAndInsertAt)
 {
     SplitPane pane(10);
@@ -795,4 +826,31 @@ TEST(SplitViewManagerSplitter, NarrowViewportDragDoesNotInvertBounds)
     EXPECT_GE(splitter->split_ratio(), SplitPane::MIN_RATIO);
     EXPECT_LE(splitter->split_ratio(), SplitPane::MAX_RATIO);
     mgr.end_splitter_drag();
+}
+
+TEST(SplitPaneLayout, SplitterSitsOnTheGapInANarrowWindow)
+{
+    SplitViewManager svm;
+    svm.update_layout(Rect{0, 0, 1000, 600});
+    ASSERT_NE(svm.split_pane(0, SplitDirection::Horizontal, 1, 0.15f), nullptr);
+    svm.update_layout(Rect{0, 0, 300, 600});   // 15 % is less than the smallest pane
+
+    const auto* root = svm.root();
+    const Rect  gap  = root->splitter_rect();
+    EXPECT_FLOAT_EQ(gap.x, root->first()->bounds().x + root->first()->bounds().w);
+    EXPECT_FLOAT_EQ(gap.x + gap.w, root->second()->bounds().x);
+}
+
+TEST(SplitPaneTabs, NewAndClosedFiguresKeepTheOrderOfTheUser)
+{
+    SplitPane pane(1);
+    pane.add_figure(2);
+    pane.add_figure(3);
+    pane.reorder_figure(3, 0);
+    ASSERT_EQ(pane.figure_indices(), (std::vector<FigureId>{3, 1, 2}));
+
+    pane.sync_figures(std::vector<FigureId>{1, 2, 3, 4});
+    EXPECT_EQ(pane.figure_indices(), (std::vector<FigureId>{3, 1, 2, 4}));
+    pane.sync_figures(std::vector<FigureId>{2, 3, 4});
+    EXPECT_EQ(pane.figure_indices(), (std::vector<FigureId>{3, 2, 4}));
 }

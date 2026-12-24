@@ -13,6 +13,7 @@
 #include <spectra/app.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 #include <vector>
 
@@ -25,17 +26,26 @@
 
 #ifdef __linux__
     #include <dlfcn.h>
+    #ifdef SPECTRA_USE_GLFW
+        #define GLFW_INCLUDE_NONE
+        #include <GLFW/glfw3.h>
+    #endif
 
 // Calls the code under test makes into the Vulkan loader.  These definitions
 // take precedence over the loader's, count the call and forward it.
-static int g_queue_waits         = 0;
-static int g_destroyed_pipelines = 0;
+static int  g_queue_waits         = 0;
+static bool g_replacing_swapchain = false;   // from its creation to its first image
+static int  g_resize_waits        = 0;       // queue waits meanwhile
+static int  g_destroyed_pipelines = 0;
+static int  g_created_attachments = 0;   // depth and MSAA images
+static int  g_acquired_images     = 0;
 
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkQueueWaitIdle(VkQueue queue)
 {
     static const auto next =
         reinterpret_cast<PFN_vkQueueWaitIdle>(dlsym(RTLD_NEXT, "vkQueueWaitIdle"));
     ++g_queue_waits;
+    g_resize_waits += g_replacing_swapchain ? 1 : 0;
     return next(queue);
 }
 
@@ -47,6 +57,45 @@ extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyPipeline(VkDevice                
         reinterpret_cast<PFN_vkDestroyPipeline>(dlsym(RTLD_NEXT, "vkDestroyPipeline"));
     ++g_destroyed_pipelines;
     next(device, pipeline, allocator);
+}
+
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkCreateImage(VkDevice                     device,
+                                                        const VkImageCreateInfo*     info,
+                                                        const VkAllocationCallbacks* allocator,
+                                                        VkImage*                     image)
+{
+    static const auto next = reinterpret_cast<PFN_vkCreateImage>(dlsym(RTLD_NEXT, "vkCreateImage"));
+    const bool        attachment = (info->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0
+                            || info->samples != VK_SAMPLE_COUNT_1_BIT;
+    g_created_attachments += attachment ? 1 : 0;
+    return next(device, info, allocator, image);
+}
+
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL
+vkCreateSwapchainKHR(VkDevice                        device,
+                     const VkSwapchainCreateInfoKHR* info,
+                     const VkAllocationCallbacks*    allocator,
+                     VkSwapchainKHR*                 swapchain)
+{
+    static const auto next =
+        reinterpret_cast<PFN_vkCreateSwapchainKHR>(dlsym(RTLD_NEXT, "vkCreateSwapchainKHR"));
+    g_replacing_swapchain = info->oldSwapchain != VK_NULL_HANDLE;
+    return next(device, info, allocator, swapchain);
+}
+
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImageKHR(VkDevice       device,
+                                                                VkSwapchainKHR swapchain,
+                                                                uint64_t       timeout,
+                                                                VkSemaphore    semaphore,
+                                                                VkFence        fence,
+                                                                uint32_t*      index)
+{
+    static const auto next =
+        reinterpret_cast<PFN_vkAcquireNextImageKHR>(dlsym(RTLD_NEXT, "vkAcquireNextImageKHR"));
+    g_replacing_swapchain = false;
+    const VkResult result = next(device, swapchain, timeout, semaphore, fence, index);
+    g_acquired_images += result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR ? 1 : 0;
+    return result;
 }
 #endif
 
@@ -270,6 +319,115 @@ TEST_F(InFlightBuffers, PartialWriteKeepsTheRestOfTheBuffer)
     }
 }
 
+// Data that no longer changes is drawn from a copy in the graphics card's memory.
+// The next write must reach the draws after it, and leave those before it alone.
+TEST_F(InFlightBuffers, StaticDataIsDrawnFromADeviceCopy)
+{
+    auto& vk = static_cast<VulkanBackend&>(*backend_);
+    vk.set_device_copy_budget(1024 * 1024);
+    constexpr size_t         BYTES = 200 * 1024;
+    const BufferHandle       vb    = backend_->create_buffer(BufferUsage::Vertex, BYTES);
+    const std::vector<float> off(BYTES / sizeof(float), -1.0f);
+    backend_->upload_buffer(vb, off.data(), BYTES);
+    auto write = [&](size_t part, float x0)
+    {
+        const auto verts = quad(x0, x0 + 8.0f);
+        backend_->upload_buffer(vb, verts.data(), sizeof(verts), part * sizeof(verts));
+    };
+    auto draw = [&]
+    {
+        backend_->bind_buffer(vb, 0);
+        backend_->draw(12);
+    };
+    write(0, 0.0f);
+    write(1, 16.0f);
+    for (int round = 0; round < 2; ++round)
+    {
+        SCOPED_TRACE(round);
+        for (int i = 0; i < 40; ++i)
+        {
+            ASSERT_TRUE(begin());
+            draw();
+            end();
+            ASSERT_TRUE(lit(4) && !lit(12) && lit(20) && !lit(36)) << "frame " << i;
+        }
+        EXPECT_EQ(vk.device_copy_bytes(), BYTES);
+
+        // Drawn, changed and drawn again, in one frame and over the next ones.
+        ASSERT_TRUE(begin());
+        draw();
+        write(1, 32.0f);
+        draw();
+        end();
+        EXPECT_TRUE(lit(4) && lit(20) && lit(36));
+        for (int i = 0; i < 4; ++i)
+        {
+            ASSERT_TRUE(begin());
+            draw();
+            end();
+            EXPECT_TRUE(lit(4) && !lit(20) && lit(36));
+        }
+        vk.advance_deferred_deletion();
+        EXPECT_EQ(vk.device_copy_bytes(), 0u);
+        write(1, 16.0f);
+    }
+
+    vk.set_device_copy_budget(BYTES - 1);
+    for (int i = 0; i < 40; ++i)
+    {
+        ASSERT_TRUE(begin());
+        draw();
+        end();
+    }
+    vk.advance_deferred_deletion();
+    EXPECT_EQ(vk.device_copy_bytes(), 0u) << "over the budget";
+}
+
+// Without memory for a buffer the frame goes on, without the draws that need it:
+// they must not read the buffer bound before.
+TEST_F(InFlightBuffers, DrawsWithoutTheirBufferAreLeftOut)
+{
+    auto       errors = std::make_shared<int>(0);
+    const auto sink   = Logger::instance().add_sink(
+        [errors](const Logger::LogEntry& e) { *errors += e.level >= LogLevel::Error ? 1 : 0; });
+
+    constexpr size_t TOO_MUCH = size_t{1} << 50;
+    BufferHandle     none;
+    for (const BufferUsage usage : {BufferUsage::Storage, BufferUsage::Vertex, BufferUsage::Index})
+    {
+        ASSERT_NO_THROW(none = backend_->create_buffer(usage, TOO_MUCH));
+        EXPECT_FALSE(none);
+    }
+    EXPECT_EQ(*errors, 1) << "said once, not for every buffer of every frame";
+    Logger::instance().remove_sink(sink);
+
+    const auto         verts = quad(0.0f, 8.0f);
+    const BufferHandle vb    = backend_->create_buffer(BufferUsage::Vertex, sizeof(verts));
+    backend_->upload_buffer(vb, verts.data(), sizeof(verts));
+    const std::array<uint32_t, 6> indices{0, 1, 2, 3, 4, 5};
+    const BufferHandle            ib = backend_->create_buffer(BufferUsage::Index, sizeof(indices));
+    backend_->upload_buffer(ib, indices.data(), sizeof(indices));
+
+    ASSERT_TRUE(begin());
+    backend_->bind_buffer(vb, 0);
+    backend_->draw(6);
+
+    SeriesPushConstants black{};
+    black.color[3] = 1.0f;
+    black.opacity  = 1.0f;
+    backend_->push_constants(black);
+    backend_->bind_index_buffer(none);
+    backend_->draw_indexed(6);
+    backend_->bind_index_buffer(ib);
+    backend_->upload_buffer(none, verts.data(), sizeof(verts));
+    backend_->bind_buffer(none, 0);
+    backend_->draw(6);
+    backend_->draw_instanced(6, 1);
+    backend_->draw_indexed(6);
+    end();
+    EXPECT_TRUE(lit(4)) << "a draw used the buffer bound before";
+}
+
 // A plot whose points arrive over many frames ends up as the same picture as one
 // that got them all at once.
 TEST(StreamedPlot, LooksLikeOneDrawnAtOnce)
@@ -383,6 +541,24 @@ TEST_F(InFlightBuffers, PipelineOutlivesTheFrameThatUsesIt)
     EXPECT_EQ(g_destroyed_pipelines, before + 1) << "not destroyed after the frame completed";
 }
 
+// A colormap, image or glyph atlas may be created in any frame.
+TEST_F(InFlightBuffers, CreatingATextureDoesNotWaitForTheGpu)
+{
+    const std::vector<uint8_t> rgba(64 * 64 * 4, 200);
+    const std::vector<float>   values(64 * 64, 0.5f);
+    ASSERT_TRUE(begin());
+    g_queue_waits = 0;
+
+    const TextureHandle image = backend_->create_texture(64, 64, rgba.data());
+    const TextureHandle data  = backend_->create_data_texture(64, 64, values.data());
+    EXPECT_TRUE(image);
+    EXPECT_TRUE(data);
+    backend_->destroy_texture(image);   // while the copy may still be running
+    EXPECT_EQ(g_queue_waits, 0);
+    EXPECT_FALSE(backend_->update_texture(data, 64, 64, rgba.data())) << "not an RGBA texture";
+    end();
+}
+
 // Windows share the renderer, but none may wait until the GPU has finished the
 // frame of another one: that makes every extra window cost a full GPU frame.
 TEST(InFlightFrames, WindowsDoNotWaitForEachOther)
@@ -419,4 +595,44 @@ TEST(InFlightFrames, WindowsDoNotWaitForEachOther)
     EXPECT_EQ(windows->windows().size(), 4u);
     app.shutdown_runtime();
 }
+
+    #ifdef SPECTRA_USE_GLFW
+// Every step of a window resize replaces the swapchain.  Waiting for the GPU to
+// finish all frames each time makes the drag stutter.
+TEST(InFlightFrames, ResizingAWindowDoesNotWaitForTheGpu)
+{
+    if (!has_display())
+        GTEST_SKIP() << "No display (run under xvfb-run)";
+
+    App                      app(AppConfig{.headless = false, .socket_path = ""});
+    const std::vector<float> x{0.0f, 1.0f, 2.0f};
+    app.figure({.width = 640, .height = 480}).subplot(1, 1, 1).line(x, x);
+    app.init_runtime();
+    WindowManager* windows = app.window_manager();
+    if (!app.session() || !windows || windows->windows().empty())
+        GTEST_SKIP() << "No windowed Vulkan backend";
+    auto* window = static_cast<GLFWwindow*>(windows->windows().front()->glfw_window);
+    for (int i = 0; i < 10; ++i)
+        app.step();
+
+    const uint32_t first_width = app.backend()->swapchain_width();
+    constexpr int  STEPS       = 40;
+    g_resize_waits             = 0;
+    g_created_attachments      = 0;
+    g_acquired_images          = 0;
+    for (int i = 0; i < STEPS; ++i)
+    {
+        glfwSetWindowSize(window, 700 + i * 4, 520 + i * 2);
+        app.step();
+    }
+    EXPECT_LT(g_created_attachments, STEPS / 4) << "new depth and MSAA images for each size";
+    EXPECT_LT(g_acquired_images, STEPS * 5 / 4) << "images taken from swapchains that go away";
+    for (int i = 0; i < 5; ++i)
+        app.step();
+    EXPECT_NE(app.backend()->swapchain_width(), first_width);
+    // Not counted: the interface waits when it uploads new glyphs.
+    EXPECT_LT(g_resize_waits, STEPS / 4);
+    app.shutdown_runtime();
+}
+    #endif
 #endif

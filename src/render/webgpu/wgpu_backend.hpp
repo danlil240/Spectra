@@ -10,12 +10,15 @@
 #ifdef SPECTRA_USE_WEBGPU
 
     #include <cstdint>
+    #include <map>
     #include <memory>
     #include <string>
     #include <unordered_map>
+    #include <utility>
     #include <vector>
 
     #include "../backend.hpp"
+    #include "wgpu_pipeline_support.hpp"
 
 // Forward-declare opaque WebGPU handle types so callers do not have to pull in
 // the full webgpu.h header.
@@ -63,7 +66,7 @@ namespace spectra
 //
 // Key architectural differences from VulkanBackend:
 //  • No push constants — SeriesPushConstants are emulated via a small uniform
-//    buffer (series_pc_buffer_) written with wgpuQueueWriteBuffer before draw.
+//    buffer (series_pcs_) written with wgpuQueueWriteBuffer before draw.
 //  • Three pipeline layout families:
 //     - pl_ssbo_   : group 0 (FrameUBO + SeriesPC) + group 1 (storage buffer)
 //     - pl_vertex_ : group 0 only  (vertex-attribute shaders: grid, stat_fill)
@@ -166,7 +169,7 @@ class WebGPUBackend : public Backend
                                                    WGPUSampler     smp);
     void          invalidate_bind_group_for_buffer(uint64_t buffer_id);
     void          invalidate_bind_group_for_texture(uint64_t tex_id);
-    // Bind group 0 at the current FrameUBO and SeriesPC ring offsets.
+    // Bind group 0 at the last FrameUBO and SeriesPC written.
     void bind_frame_group();
 
     // ── Surface format ───────────────────────────────────────────────────────
@@ -236,15 +239,26 @@ class WebGPUBackend : public Backend
     WGPUPipelineLayout pl_ssbo_texture_ = nullptr;   // group0 + group1_ssbo + group2 texture
 
     // ── Per-frame uniform buffers ────────────────────────────────────────────
-    // frame_ubo_ring_: large ring buffer for FrameUBO slots (dynamic offset)
-    // series_pc_buf_: ring buffer of SeriesPushConstants slots (dynamic offset)
-    WGPUBuffer frame_ubo_ring_   = nullptr;
-    WGPUBuffer series_pc_buf_    = nullptr;
-    uint32_t   frame_ubo_offset_ = 0;   // current dynamic offset
+    // One kind of uniform.  Every upload of a frame gets its own slot (dynamic
+    // offset); a frame with more uploads than there are slots adds a page.
+    struct UniformPages
+    {
+        const char*             label      = "";
+        uint32_t                slot_size  = 0;
+        uint32_t                page_slots = 0;
+        std::vector<WGPUBuffer> pages;
+        uint32_t                used = 0;   // slots written in this frame
+        WebGPUUniformSlot       bound;      // the last one
+    };
+    UniformPages frame_ubos_;   // FrameUBO
+    UniformPages series_pcs_;   // SeriesPushConstants, one per draw
 
-    // Bind group referencing both frame UBO and series PC (group 0).
-    // Re-created if the underlying buffers change.
-    WGPUBindGroup frame_bind_group_ = nullptr;
+    bool add_uniform_page(UniformPages& uniforms);
+    void write_uniform(UniformPages& uniforms, const void* data, size_t size_bytes);
+
+    // Group 0 for a page of each.
+    WGPUBindGroup frame_bind_group(uint32_t ubo_page, uint32_t pc_page);
+    std::map<std::pair<uint32_t, uint32_t>, WGPUBindGroup> frame_bind_groups_;
 
     // ── Pipeline registry ────────────────────────────────────────────────────
     struct PipelineEntry
@@ -271,14 +285,6 @@ class WebGPUBackend : public Backend
     };
     std::unordered_map<uint64_t, BufferEntry> buffers_;
     uint64_t                                  next_buffer_id_ = 1;
-
-    // Last Uniform buffer dynamic offset (set by upload_buffer for Uniform).
-    uint32_t ubo_bound_offset_ = 0;
-    // Ring write cursor — advances with each UBO upload, reset per frame.
-    uint32_t ubo_ring_write_head_ = 0;
-    // SeriesPC ring: slot used by the next draw, and the write cursor.
-    uint32_t series_pc_bound_offset_ = 0;
-    uint32_t series_pc_write_head_   = 0;
 
     // Currently bound index buffer (for draw_indexed).
     WGPUBuffer current_index_buf_ = nullptr;

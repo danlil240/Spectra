@@ -123,7 +123,7 @@ def test_long_xdg_pins_short_socket(tmp_path, monkeypatch):
     monkeypatch.setenv("SPECTRA_BACKEND_PATH", backend)
     # /tmp is shared: a Spectra app running on this machine must not be
     # discovered in place of the fake backend.
-    monkeypatch.setattr(_launcher, "_discover_live_brokers", lambda exclude=None: [])
+    monkeypatch.setattr(_launcher, "_discover_live_brokers", lambda exclude=None, limit=None: [])
     with pytest.raises(RuntimeError):
         _launcher.ensure_backend("", timeout=5.0)
     args = argv_file.read_text().splitlines()
@@ -205,3 +205,17 @@ def test_wrong_backend_path_warns(tmp_path, monkeypatch):
     monkeypatch.setenv("SPECTRA_BACKEND_PATH", str(tmp_path / "no-such-backend"))
     with pytest.warns(RuntimeWarning, match="SPECTRA_BACKEND_PATH"):
         _launcher._find_backend_binary()
+
+
+def test_only_the_first_live_broker_is_probed(isolated_runtime, monkeypatch):
+    probed = []
+    can_connect = _launcher._can_connect
+    monkeypatch.setattr(
+        _launcher, "_can_connect", lambda path: probed.append(path) or can_connect(path)
+    )
+    servers = [unix_server(isolated_runtime / f"spectra-{n}.sock") for n in (1, 2, 3)]
+    try:
+        assert [_launcher.resolve_socket_path()] == probed
+    finally:
+        for server in servers:
+            server.close()

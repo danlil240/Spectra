@@ -4,6 +4,16 @@
 #include "ui/automation/automation_json.hpp"
 #include "ui/automation/automation_server.hpp"
 
+#ifndef _WIN32
+    #include <sys/socket.h>
+    #include <sys/un.h>
+    #include <unistd.h>
+
+    #include <cstring>
+    #include <string>
+    #include <vector>
+#endif
+
 using namespace spectra;
 
 TEST(AutomationDispatch, JsonHasKeyFindsPresentKey)
@@ -96,3 +106,39 @@ TEST(AutomationDispatch, WrapHandlerRejectsMissingParams)
     EXPECT_NE(req.response_json.find("\"ok\":false"), std::string::npos);
     EXPECT_NE(req.response_json.find("Missing parameter: command_id"), std::string::npos);
 }
+
+#ifndef _WIN32
+// stop() closed the sockets its client threads still used and closed again,
+// and did not wait for them.
+TEST(AutomationServer, StopWaitsForItsClients)
+{
+    const std::string path = "/tmp/spectra_auto_stop_" + std::to_string(::getpid()) + ".sock";
+    for (int round = 0; round < 10; ++round)
+    {
+        AutomationServer server;
+        ASSERT_TRUE(server.start(path));
+        std::vector<int> clients;
+        for (int i = 0; i < 4; ++i)
+        {
+            const int   fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+            sockaddr_un addr{};
+            addr.sun_family = AF_UNIX;
+            std::strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
+            ASSERT_EQ(::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)), 0);
+            // Nobody answers this one: the client thread is waiting when we stop.
+            const std::string req = "{\"method\":\"ping\",\"params\":{}}\n";
+            ASSERT_EQ(::write(fd, req.data(), req.size()), static_cast<ssize_t>(req.size()));
+            clients.push_back(fd);
+        }
+        server.stop();
+        for (int fd : clients)
+        {
+            char buf[256];
+            while (::read(fd, buf, sizeof(buf)) > 0)
+            {
+            }
+            EXPECT_EQ(::close(fd), 0);   // still ours, not closed by the server
+        }
+    }
+}
+#endif

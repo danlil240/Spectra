@@ -27,7 +27,7 @@ struct OverlaySnapshot
         std::string series_label;
         size_t      point_index  = 0;
         size_t      axes_index   = 0;
-        float       data_z       = 0.0f;
+        double      data_z       = 0.0;
         bool        is_3d        = false;
         int         series_index = -1;   // -1 = fall back to series_label match
     };

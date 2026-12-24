@@ -29,6 +29,8 @@
 #ifdef SPECTRA_USE_SDL3
     #include <SDL3/SDL.h>
     #include <SDL3/SDL_vulkan.h>
+
+    #include "sdl3_adapter.hpp"
 #endif
 
 #ifdef SPECTRA_USE_IMGUI
@@ -42,7 +44,6 @@
     #include "ui/app/register_commands.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include <spectra/figure_registry.hpp>
-    #include "ui/figures/subplot_ops.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/figures/tab_bar.hpp"
 #endif
@@ -53,9 +54,44 @@
 namespace spectra
 {
 
+struct WindowManager::UnfinishedExports
+{
+#ifdef SPECTRA_USE_IMGUI
+    ExportOptionsDialog::Unfinished rest;
+#endif
+};
+
 WindowManager::~WindowManager()
 {
     shutdown();
+}
+
+void WindowManager::collect_unfinished_exports([[maybe_unused]] bool wait)
+{
+#ifdef SPECTRA_USE_IMGUI
+    std::erase_if(unfinished_exports_,
+                  [wait](const std::shared_ptr<UnfinishedExports>& e)
+                  {
+                      if (!wait && e->rest.busy())
+                          return false;
+                      e->rest.finish();
+                      return true;
+                  });
+#endif
+}
+
+void WindowManager::hide_all()
+{
+    for (const auto& wctx : windows_)
+    {
+        if (!wctx->glfw_window)
+            continue;
+#ifdef SPECTRA_USE_GLFW
+        glfwHideWindow(static_cast<GLFWwindow*>(wctx->glfw_window));
+#elif defined(SPECTRA_USE_SDL3)
+        SDL_HideWindow(static_cast<SDL_Window*>(wctx->glfw_window));
+#endif
+    }
 }
 
 void WindowManager::init(VulkanBackend*    backend,
@@ -119,7 +155,8 @@ WindowContext* WindowManager::create_initial_window(void* glfw_window)
 
 WindowContext* WindowManager::create_window(uint32_t           width,
                                             uint32_t           height,
-                                            const std::string& title)
+                                            const std::string& title,
+                                            bool               show)
 {
     if (!backend_)
     {
@@ -139,6 +176,9 @@ WindowContext* WindowManager::create_window(uint32_t           width,
         ScreenWorkArea wa;
         if (primary_work_area(wa))
         {
+#ifdef SPECTRA_USE_GLFW
+            wa = work_area_in_window_units(wa, glfwGetPrimaryMonitor());
+#endif
             const auto fit =
                 fit_window_to_work_area(static_cast<int>(width), static_cast<int>(height), wa);
             width  = static_cast<uint32_t>(fit.first);
@@ -150,12 +190,15 @@ WindowContext* WindowManager::create_window(uint32_t           width,
     // Create GLFW window (shared context not needed — Vulkan doesn't use GL contexts)
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
     set_wayland_app_id();
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     GLFWwindow* glfw_win = glfwCreateWindow(static_cast<int>(width),
                                             static_cast<int>(height),
                                             title.c_str(),
                                             nullptr,
                                             nullptr);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
     if (!glfw_win)
     {
         SPECTRA_LOG_ERROR("window_manager", "create_window: glfwCreateWindow failed");
@@ -180,38 +223,16 @@ WindowContext* WindowManager::create_window(uint32_t           width,
 
     set_window_icon(glfw_win);
 
-    // The OS picks the first position; on Windows it can leave the bottom of
-    // the window under the taskbar.  Pull it fully into the work area of the
-    // monitor it is on (not the primary one: that would move it off a
-    // secondary display).
-    {
-        ScreenWorkArea wa;
-        if (work_area_for_window(glfw_win, wa))
-        {
-            int x = 0, y = 0, fl = 0, ft = 0, fr = 0, fb = 0;
-            glfwGetWindowPos(glfw_win, &x, &y);
-            glfwGetWindowFrameSize(glfw_win, &fl, &ft, &fr, &fb);
-            const auto pos = keep_window_in_work_area(x,
-                                                      y,
-                                                      static_cast<int>(width),
-                                                      static_cast<int>(height),
-                                                      fl,
-                                                      ft,
-                                                      fr,
-                                                      fb,
-                                                      wa);
-            if (pos.first != x || pos.second != y)
-                glfwSetWindowPos(glfw_win, pos.first, pos.second);
-        }
-    }
-
     glfwSetWindowUserPointer(glfw_win, this);
     install_glfw_lifecycle_callbacks(glfw_win);
     glfwSetDropCallback(glfw_win, glfw_drop_callback);
 
-    WindowContext* ptr = wctx.get();
+    WindowContext* ptr        = wctx.get();
+    ptr->awaiting_first_frame = true;
     windows_.push_back(std::move(wctx));
     rebuild_active_list();
+    if (show)
+        show_new_window(*ptr);
 
     SPECTRA_LOG_DEBUG("window_manager",
                       "Created window " + std::to_string(ptr->id) + ": " + std::to_string(width)
@@ -220,6 +241,7 @@ WindowContext* WindowManager::create_window(uint32_t           width,
         event_system_->window_opened().emit({ptr->id});
     return ptr;
 #elif defined(SPECTRA_USE_SDL3)
+    (void)show;   // SDL windows are shown at once.
     auto* sdl_win = SDL_CreateWindow(title.c_str(),
                                      static_cast<int>(width),
                                      static_cast<int>(height),
@@ -230,6 +252,11 @@ WindowContext* WindowManager::create_window(uint32_t           width,
                           std::string("create_window: SDL_CreateWindow failed: ") + SDL_GetError());
         return nullptr;
     }
+    int scaled_w = static_cast<int>(width);
+    int scaled_h = static_cast<int>(height);
+    scale_new_window_to_display(sdl_win, scaled_w, scaled_h);
+    width  = static_cast<uint32_t>(scaled_w);
+    height = static_cast<uint32_t>(scaled_h);
 
     auto wctx           = std::make_unique<WindowContext>();
     wctx->id            = next_window_id_++;
@@ -260,6 +287,7 @@ WindowContext* WindowManager::create_window(uint32_t           width,
     (void)width;
     (void)height;
     (void)title;
+    (void)show;
     SPECTRA_LOG_ERROR("window_manager", "create_window: no windowing backend available");
     return nullptr;
 #endif
@@ -282,6 +310,42 @@ void WindowManager::close_step(uint32_t window_id, uint64_t attempt)
     pending_close_ids_.push_back(window_id);
 }
 
+void WindowManager::show_new_window(WindowContext& wctx)
+{
+    if (!wctx.awaiting_first_frame)
+        return;
+    wctx.awaiting_first_frame = false;
+#ifdef SPECTRA_USE_GLFW
+    if (wctx.glfw_window)
+        show_window_on_screen(static_cast<GLFWwindow*>(wctx.glfw_window), wctx.positioned);
+#endif
+}
+
+void WindowManager::warmup_preview_when_shown()
+{
+    const bool shown =
+        std::none_of(active_ptrs_.begin(),
+                     active_ptrs_.end(),
+                     [](const WindowContext* w) { return w && w->awaiting_first_frame; });
+    if (!preview_warmup_wanted_ || !shown || active_ptrs_.empty())
+        return;
+    preview_warmup_wanted_ = false;
+    warmup_preview_window();
+}
+
+void WindowManager::retire_window(WindowContext& wctx)
+{
+#ifdef SPECTRA_USE_GLFW
+    if (wctx.glfw_window)
+        glfwHideWindow(static_cast<GLFWwindow*>(wctx.glfw_window));
+#elif defined(SPECTRA_USE_SDL3)
+    if (wctx.glfw_window)
+        SDL_HideWindow(static_cast<SDL_Window*>(wctx.glfw_window));
+#endif
+    wctx.should_close = true;
+    pending_close_ids_.push_back(wctx.id);
+}
+
 void WindowManager::request_quit()
 {
     quit_step(next_close_attempt_++);
@@ -295,7 +359,9 @@ void WindowManager::quit_step(uint64_t attempt)
     const std::vector<WindowContext*> windows = active_ptrs_;
     for (WindowContext* wctx : windows)
     {
-        if (wctx && !confirm_close(*wctx, [this, attempt]() { quit_step(attempt); }, attempt))
+        // A window on its way out is hidden: a prompt in it is never answered.
+        if (wctx && !wctx->should_close
+            && !confirm_close(*wctx, [this, attempt]() { quit_step(attempt); }, attempt))
         {
             // The prompt is in that window: bring it to the front.
 #ifdef SPECTRA_USE_GLFW
@@ -326,7 +392,10 @@ bool WindowManager::confirm_close(WindowContext&        wctx,
 #ifdef SPECTRA_USE_IMGUI
     if (wctx.is_preview || wctx.is_panel || !wctx.ui_ctx || !wctx.ui_ctx->imgui_ui)
         return true;
-    return wctx.ui_ctx->document.confirm_close_window(std::move(again), attempt);
+    if (wctx.ui_ctx->document.confirm_close_window(std::move(again), attempt))
+        return true;
+    request_redraw("close");   // an idle window must show the question
+    return false;
 #else
     (void)wctx;
     (void)again;
@@ -349,8 +418,7 @@ void WindowManager::destroy_window(uint32_t window_id)
     // Wait for all GPU work to complete before destroying any resources.
     // Without this, ImGui shutdown frees descriptor sets / pipelines / buffers
     // that are still referenced by in-flight command buffers.
-    if (backend_->device() != VK_NULL_HANDLE)
-        vkDeviceWaitIdle(backend_->device());
+    backend_->wait_idle();
 
     // Plugins detach here, while the window's figures still exist.
     if (wctx.ui_ctx && window_ui_destroying_handler_)
@@ -371,6 +439,9 @@ void WindowManager::destroy_window(uint32_t window_id)
 #endif
         for (FigureId fig_id : wctx.assigned_figures)
         {
+            // Another window may have shown this figure before: its undo steps
+            // and axis links must not outlive it.
+            clear_figure_caches(registry_->get(fig_id));
             if (figure_unregistering_handler_)
             {
                 if (Figure* fig = registry_->get(fig_id))
@@ -404,6 +475,13 @@ void WindowManager::destroy_window(uint32_t window_id)
         // ImGuiIntegration::shutdown() already destroyed the ImGui context.
         // Null it out so destroy_window_context() doesn't double-shutdown.
         wctx.imgui_context = nullptr;
+        // Images it still renders do not hold up this window or the others.
+        auto unfinished = std::make_shared<UnfinishedExports>(
+            UnfinishedExports{wctx.ui_ctx->export_dialog.take_unfinished()});
+        if (unfinished->rest.busy())
+            unfinished_exports_.push_back(std::move(unfinished));
+        else
+            unfinished->rest.finish();
 #endif
         wctx.ui_ctx.reset();
     }
@@ -437,6 +515,8 @@ void WindowManager::destroy_window(uint32_t window_id)
 
 void WindowManager::process_pending_closes()
 {
+    collect_unfinished_exports(false);
+
     // Check GLFW should_close flags on all windows
 #ifdef SPECTRA_USE_GLFW
     for (auto& wctx : windows_)
@@ -474,12 +554,18 @@ void WindowManager::process_pending_closes()
 
 void WindowManager::shutdown()
 {
+    {
+        std::lock_guard lock(wake_gate_->mutex);
+        wake_gate_->open = false;
+    }
+
+    collect_unfinished_exports(true);
+
     if (!backend_)
         return;
 
     // Wait for all GPU work to complete before destroying any window resources.
-    if (backend_->device() != VK_NULL_HANDLE)
-        vkDeviceWaitIdle(backend_->device());
+    backend_->wait_idle();
 
     // Destroy all windows (reverse order)
     while (!windows_.empty())
@@ -586,6 +672,7 @@ WindowUIContextBuildOptions WindowManager::make_ui_build_options(WindowContext& 
     WindowUIContextBuildOptions options;
     options.registry                = registry_;
     options.theme_mgr               = theme_mgr_;
+    options.backend                 = backend_;
     options.initial_figure_id       = initial_figure_id;
     options.plugin_manager          = plugin_manager_;
     options.export_format_registry  = export_format_registry_;
@@ -667,6 +754,7 @@ bool WindowManager::init_minimal_window_imgui(WindowContext& wctx)
         return false;
 
     wctx.ui_ctx = std::move(ui);
+    update_display_scale(wctx);
     return true;
 #else
     (void)wctx;
@@ -792,6 +880,7 @@ WindowContext* WindowManager::create_first_window_with_ui(void*                 
     if (glfw_win)
     {
         glfwSetWindowUserPointer(glfw_win, this);
+        wctx_ptr->awaiting_first_frame = glfwGetWindowAttrib(glfw_win, GLFW_VISIBLE) == GLFW_FALSE;
     }
 #endif
 
@@ -869,33 +958,46 @@ WindowContext* WindowManager::create_window_with_ui(uint32_t           width,
         explicit_pos = next_cascade_position(width, height, screen_x, screen_y);
 
     // Create the base window (GLFW + Vulkan resources)
-    auto* wctx = create_window(width, height, title);
+    auto* wctx = create_window(width, height, title, /*show=*/false);
     if (!wctx)
         return nullptr;
+    wctx->positioned = explicit_pos;
 
     // Set window position (clamped inside the target monitor's work area so
     // tear-offs near screen edges never spawn mostly off-screen).
     if (explicit_pos)
     {
-        int clamped_x = screen_x;
-        int clamped_y = screen_y;
+        int                         clamped_x = screen_x;
+        int                         clamped_y = screen_y;
+        std::vector<ScreenWorkArea> areas;
+        int                         win_w = static_cast<int>(width);
+        int                         win_h = static_cast<int>(height);
 #ifdef SPECTRA_USE_GLFW
         int           mon_count = 0;
         GLFWmonitor** mons      = glfwGetMonitors(&mon_count);
-        if (mons && mon_count > 0)
+        for (int i = 0; mons && i < mon_count; ++i)
         {
-            std::vector<ScreenWorkArea> areas;
-            areas.reserve(static_cast<size_t>(mon_count));
-            for (int i = 0; i < mon_count; ++i)
-            {
-                ScreenWorkArea a;
-                glfwGetMonitorWorkarea(mons[i], &a.x, &a.y, &a.w, &a.h);
-                areas.push_back(a);
-            }
-            int win_w = static_cast<int>(width);
-            int win_h = static_cast<int>(height);
-            if (wctx->glfw_window)
-                glfwGetWindowSize(static_cast<GLFWwindow*>(wctx->glfw_window), &win_w, &win_h);
+            ScreenWorkArea a;
+            glfwGetMonitorWorkarea(mons[i], &a.x, &a.y, &a.w, &a.h);
+            areas.push_back(a);
+        }
+        if (wctx->glfw_window)
+            glfwGetWindowSize(static_cast<GLFWwindow*>(wctx->glfw_window), &win_w, &win_h);
+#elif defined(SPECTRA_USE_SDL3)
+        int            display_count = 0;
+        SDL_DisplayID* displays      = SDL_GetDisplays(&display_count);
+        for (int i = 0; displays && i < display_count; ++i)
+        {
+            SDL_Rect r{};
+            if (SDL_GetDisplayUsableBounds(displays[i], &r))
+                areas.push_back({r.x, r.y, r.w, r.h});
+        }
+        SDL_free(displays);
+        if (wctx->glfw_window)
+            SDL_GetWindowSize(static_cast<SDL_Window*>(wctx->glfw_window), &win_w, &win_h);
+#endif
+        if (!areas.empty())
+        {
             int idx = work_area_with_most_overlap(screen_x, screen_y, win_w, win_h, areas);
             if (idx < 0)
             {
@@ -925,7 +1027,6 @@ WindowContext* WindowManager::create_window_with_ui(uint32_t           width,
                 clamped_y     = ky;
             }
         }
-#endif
         set_window_position(*wctx, clamped_x, clamped_y);
     }
 
@@ -996,8 +1097,7 @@ bool WindowManager::init_window_ui(WindowContext& wctx, FigureId initial_figure_
 
     wire_tab_drag_handlers(*ui);
 
-    // Peer-window parity: wire Detach to Window + CSV plot + Log Browser axes provider
-    // on secondary windows just like the initial window.
+    // Peer-window parity: Detach to Window works in every window.
     if (ui->imgui_ui && ui->fig_mgr)
     {
         auto* fig_mgr_ptr = ui->fig_mgr;
@@ -1015,27 +1115,12 @@ bool WindowManager::init_window_ui(WindowContext& wctx, FigureId initial_figure_
                     handler(fid, w, h, title, static_cast<int>(sx), static_cast<int>(sy));
                 });
         }
-        ui->log_browser_panel.set_axes_provider(
-            [fig_mgr_ptr, reg, undo = &ui->undo_mgr]() -> Axes*
-            {
-                FigureId active_id = fig_mgr_ptr->active_index();
-                Figure*  fig       = reg ? reg->get(active_id) : nullptr;
-                if (!fig)
-                {
-                    active_id = fig_mgr_ptr->create_figure(FigureConfig{});
-                    fig       = reg ? reg->get(active_id) : nullptr;
-                    if (!fig)
-                        return nullptr;
-                }
-                if (!fig->axes().empty() && fig->axes().front())
-                    return fig->axes().front().get();
-                return &first_plot_or_new(undo, *fig);
-            });
     }
 
     SPECTRA_LOG_DEBUG("imgui", "Created ImGui context for window " + std::to_string(wctx.id));
 
     wctx.ui_ctx = std::move(ui);
+    update_display_scale(wctx);
     if (window_ui_created_handler_)
         window_ui_created_handler_(wctx);
 #else

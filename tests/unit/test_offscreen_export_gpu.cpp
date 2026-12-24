@@ -5,13 +5,17 @@
 
 #include <gtest/gtest.h>
 
+#include <spectra/app.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 
+#include <atomic>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -19,6 +23,11 @@
 #include "stb_image.h"
 #include "ui/app/offscreen_export.hpp"
 #include "ui/settings/export_settings.hpp"
+#include "ui/workspace/figure_copy.hpp"
+
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+#endif
 
 using namespace spectra;
 namespace fs = std::filesystem;
@@ -43,8 +52,8 @@ class OffscreenExportGpu : public ::testing::Test
         ax.line(x, y).label("data");
         ax.title("Offscreen");
 
-        job_.figure_file = (dir_ / "copy.spectra").string();
-        ASSERT_TRUE(snapshot_figure(fig_, job_.figure_file));
+        copy_.emplace(fig_);
+        job_.figure             = &*copy_;
         job_.app_theme          = "dark";
         job_.size.layout_width  = 400;
         job_.size.layout_height = 300;
@@ -65,9 +74,10 @@ class OffscreenExportGpu : public ::testing::Test
         return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
     }
 
-    fs::path           dir_;
-    Figure             fig_;
-    OffscreenExportJob job_;
+    fs::path                  dir_;
+    Figure                    fig_;
+    std::optional<FigureCopy> copy_;
+    OffscreenExportJob        job_;
 };
 
 TEST_F(OffscreenExportGpu, PngHasTheScaledSizeAndATransparentBackground)
@@ -141,6 +151,103 @@ TEST_F(OffscreenExportGpu, PreviewOnAWorkerThreadFitsTheBox)
     // 400 x 300 layout shrunk to fit 200 x 200.
     EXPECT_EQ(img.width, 200u);
     EXPECT_EQ(img.height, 150u);
+}
+
+// The window's export, a copy from the Export dialog and its preview each have
+// a thread of their own.
+TEST_F(OffscreenExportGpu, ExportsFromTwoThreadsAtOnceComeOutRight)
+{
+    constexpr int      ROUNDS = 4;
+    OffscreenExportJob jobs[2]{job_, job_};
+    jobs[0].app_theme         = "light";
+    jobs[1].size.pixel_width  = 400;
+    jobs[1].size.pixel_height = 300;
+    std::string alone[2];
+    for (int i = 0; i < 2; ++i)
+    {
+        jobs[i].out_path = (dir_ / ("alone" + std::to_string(i) + ".png")).string();
+        ASSERT_TRUE(run_offscreen_export(jobs[i]));
+        alone[i] = read_all(jobs[i].out_path);
+    }
+    ASSERT_NE(alone[0], alone[1]);
+
+    std::string together[2][ROUNDS];
+    const auto  render = [&](int i)
+    {
+        OffscreenExportJob job = jobs[i];
+        job.out_path           = (dir_ / ("together" + std::to_string(i) + ".png")).string();
+        for (std::string& png : together[i])
+            if (run_offscreen_export(job))
+                png = read_all(job.out_path);
+    };
+    std::thread first(render, 0);
+    std::thread second(render, 1);
+    first.join();
+    second.join();
+    for (int i = 0; i < 2; ++i)
+        for (const std::string& png : together[i])
+            EXPECT_TRUE(png == alone[i]) << "job " << i;
+}
+
+#ifdef SPECTRA_USE_IMGUI
+// The window builds its UI while a worker renders: its scaled style stays.
+TEST_F(OffscreenExportGpu, AnExportLeavesTheStyleOfTheWindowAlone)
+{
+    ImGui::CreateContext();
+    ImGui::GetStyle().ScaleAllSizes(1.5f);
+    ImGui::GetStyle().Colors[ImGuiCol_Text] = ImVec4(0.1f, 0.2f, 0.3f, 1.0f);
+    const float padding                     = ImGui::GetStyle().WindowPadding.x;
+    job_.out_path                           = (dir_ / "style.png").string();
+    bool        ok                          = false;
+    std::thread worker([&] { ok = run_offscreen_export(job_); });
+    worker.join();
+    EXPECT_TRUE(ok);
+    EXPECT_EQ(ImGui::GetStyle().WindowPadding.x, padding);
+    EXPECT_EQ(ImGui::GetStyle().Colors[ImGuiCol_Text].x, 0.1f);
+    ImGui::DestroyContext();
+}
+#endif
+
+#ifndef _WIN32
+// A program with its own loop has no handler for Ctrl+C: an image that is being
+// rendered must not swallow it.
+TEST_F(OffscreenExportGpu, AnExportDoesNotTakeCtrlC)
+{
+    job_.out_path = (dir_ / "signal.png").string();
+    std::atomic<bool> done{false};
+    std::thread       worker(
+        [&]
+        {
+            run_offscreen_export(job_);
+            done = true;
+        });
+    bool taken = false;
+    while (!done)
+    {
+        struct sigaction now
+        {
+        };
+        sigaction(SIGINT, nullptr, &now);
+        taken = taken || now.sa_handler != SIG_DFL;
+    }
+    worker.join();
+    EXPECT_FALSE(taken);
+}
+#endif
+
+// Ctrl+C in the program while an image waits: it is still written, not blank.
+// (Last: the request stays set for the process.)
+TEST_F(OffscreenExportGpu, AnImageIsDrawnAfterAnExitRequest)
+{
+    job_.size.pixel_width  = job_.size.layout_width;
+    job_.size.pixel_height = job_.size.layout_height;
+    job_.out_path          = (dir_ / "before.png").string();
+    ASSERT_TRUE(run_offscreen_export(job_));
+    const std::string before = read_all(job_.out_path);
+    App::request_exit();
+    job_.out_path = (dir_ / "after.png").string();
+    ASSERT_TRUE(run_offscreen_export(job_));
+    EXPECT_TRUE(read_all(job_.out_path) == before);
 }
 
 }   // namespace

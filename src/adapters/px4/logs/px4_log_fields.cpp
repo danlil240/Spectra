@@ -1,6 +1,7 @@
 #include "adapters/px4/logs/px4_log_fields.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <charconv>
 
 #include "adapters/px4/logs/px4_derived.hpp"
@@ -21,6 +22,13 @@ std::string field_path(const std::string& field, int array_idx)
 
 Px4LogFields::Px4LogFields(const logs::ULogLogReader& index) : ulog_(&index.ulog()), index_(&index)
 {
+}
+
+Px4LogFields Px4LogFields::with_euler_cache() const
+{
+    Px4LogFields out = *this;
+    out.euler_cache_ = std::make_shared<EulerCache>();
+    return out;
 }
 
 bool Px4LogFields::valid() const
@@ -77,7 +85,7 @@ std::vector<Px4TopicInstance> Px4LogFields::topic_instances(const std::string& t
             if (idx && index_->read(*idx, connected) && !connected.values.empty())
             {
                 size_t on = 0;
-                for (float v : connected.values)
+                for (double v : connected.values)
                     on += v != 0.0f ? 1 : 0;
                 in.connected_fraction =
                     static_cast<double>(on) / static_cast<double>(connected.values.size());
@@ -85,6 +93,14 @@ std::vector<Px4TopicInstance> Px4LogFields::topic_instances(const std::string& t
         }
         result.push_back(in);
     }
+    // With several EKF2 instances the instance number of an estimator topic is that of its EKF.
+    logs::LogSeries used;
+    if (result.size() > 1 && topic.starts_with("estimator_"))
+        if (const auto idx = index_->find_field("estimator_selector_status", "primary_instance");
+            idx && index_->read(*idx, used))
+            for (Px4TopicInstance& in : result)
+                in.selected = static_cast<size_t>(
+                    std::count(used.values.begin(), used.values.end(), in.multi_id));
     std::sort(result.begin(),
               result.end(),
               [](const Px4TopicInstance& a, const Px4TopicInstance& b)
@@ -120,12 +136,31 @@ std::vector<std::string> Px4LogFields::topic_fields(const std::string& topic,
     return result;
 }
 
+std::optional<double> px4_no_value(std::string_view topic, std::string_view path)
+{
+    if (topic == "battery_status")
+    {
+        for (const std::string_view f : {"current_a",
+                                         "current_filtered_a",
+                                         "current_average_a",
+                                         "discharged_mah",
+                                         "remaining",
+                                         "scale"})
+            if (path == f)
+                return -1.0;
+    }
+    // While disarmed or not driven at all: far above any real output.
+    if (topic.starts_with("actuator_outputs") && path.starts_with("output["))
+        return 65535.0;
+    return std::nullopt;
+}
+
 bool Px4LogFields::read(const std::string&   topic,
                         const std::string&   field,
                         int                  array_idx,
                         uint8_t              multi_id,
                         std::vector<double>& times,
-                        std::vector<float>&  values) const
+                        std::vector<double>& values) const
 {
     if (!valid())
         return false;
@@ -151,16 +186,19 @@ bool Px4LogFields::read(const std::string&   topic,
                    uint8_t              m,
                    const std::string&   p,
                    std::vector<double>& ts,
-                   std::vector<float>&  vs) { return read(t, p, -1, m, ts, vs); },
+                   std::vector<double>& vs) { return read(t, p, -1, m, ts, vs); },
             times,
-            values);
+            values,
+            euler_cache_.get());
     }
 
     logs::LogSeries series;
     if (!index_->read(*idx, series))
         return false;
-    times  = std::move(series.time);
-    values = std::move(series.values);
+    times = std::move(series.time);
+    values.assign(series.values.begin(), series.values.end());
+    if (const auto none = px4_no_value(topic, field_path(field, array_idx)))
+        std::replace(values.begin(), values.end(), *none, std::numeric_limits<double>::quiet_NaN());
     return true;
 }
 
@@ -203,7 +241,7 @@ bool Px4LogFields::has_field(const std::string& topic,
 
 bool Px4LogFields::evaluate_formula_text(const std::string&   text,
                                          std::vector<double>& times,
-                                         std::vector<float>&  values,
+                                         std::vector<double>& values,
                                          std::string&         error) const
 {
     times.clear();
@@ -222,7 +260,7 @@ bool Px4LogFields::evaluate_formula_text(const std::string&   text,
                uint8_t              m,
                const std::string&   p,
                std::vector<double>& ts,
-               std::vector<float>&  vs) { return read(t, p, -1, m, ts, vs); },
+               std::vector<double>& vs) { return read(t, p, -1, m, ts, vs); },
         [this](const std::string& topic) { return best_instance(topic); },
         times,
         values,

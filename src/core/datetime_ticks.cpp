@@ -233,7 +233,7 @@ TickResult label_ticks(std::vector<double> pos, const Candidate& c)
             case Unit::Minute:
             case Unit::Hour:
                 // Midnight ticks name the new day instead of "00:00".
-                if (ct.hour == 0 && ct.minute == 0)
+                if (ct.hour == 0 && ct.minute == 0 && !is_time_of_day(t))
                     r.labels.push_back(month_day(ct));
                 else
                     r.labels.push_back(std::format("{:02}:{:02}", ct.hour, ct.minute));
@@ -263,16 +263,19 @@ TickResult label_ticks(std::vector<double> pos, const Candidate& c)
 
     // Coarser context in the axis corner.
     const CivilTime first = civil_from_epoch(r.positions.front());
+    const bool      dated = !is_time_of_day(r.positions.front());
     switch (c.unit)
     {
         case Unit::Fraction:
-            r.offset_label =
-                std::format("{} {:02}:{:02}", date_iso(first), first.hour, first.minute);
+            r.offset_label = std::format("{:02}:{:02}", first.hour, first.minute);
+            if (dated)
+                r.offset_label = date_iso(first) + " " + r.offset_label;
             break;
         case Unit::Second:
         case Unit::Minute:
         case Unit::Hour:
-            r.offset_label = date_iso(first);
+            if (dated)
+                r.offset_label = date_iso(first);
             break;
         case Unit::Day:
             r.offset_label = year_span(r.positions);
@@ -316,6 +319,71 @@ int64_t days_from_civil(int64_t y, int m, int d)
     return era * 146097 + doe - 719468;
 }
 
+TickResult label_datetime_ticks(std::vector<double> positions)
+{
+    // The coarsest unit that names every position exactly.
+    const auto fits = [&](auto&& on_unit)
+    {
+        return std::all_of(positions.begin(),
+                           positions.end(),
+                           [&](double t) { return on_unit(civil_from_epoch(t)); });
+    };
+    const auto midnight = [](const CivilTime& c)
+    { return c.hour == 0 && c.minute == 0 && c.second == 0.0; };
+
+    Candidate c{Unit::Fraction, 1e-6, 1e-6};
+    if (fits([&](const CivilTime& t) { return midnight(t) && t.month == 1 && t.day == 1; }))
+        c = {Unit::Year, 1.0, 1.0};
+    else if (fits([&](const CivilTime& t) { return midnight(t) && t.day == 1; }))
+        c = {Unit::Month, 1.0, 1.0};
+    else if (fits(midnight))
+        c = {Unit::Day, 1.0, 1.0};
+    else if (fits([](const CivilTime& t) { return t.second == 0.0; }))
+        c = {Unit::Minute, 1.0, 1.0};
+    else if (fits([](const CivilTime& t) { return t.second == std::floor(t.second); }))
+        c = {Unit::Second, 1.0, 1.0};
+    else
+    {
+        // As few digits as the times need, down to a microsecond.
+        for (int d = 1; d < 6; ++d)
+        {
+            const double scale = std::pow(10.0, d);
+            if (fits(
+                    [&](const CivilTime& t) {
+                        return std::abs(t.second * scale - std::round(t.second * scale))
+                               < 5e-7 * scale;
+                    }))
+            {
+                c.count = 1.0 / scale;
+                break;
+            }
+        }
+    }
+    TickResult r = label_ticks(std::move(positions), c);
+    if (r.positions.empty() || c.unit == Unit::Year || c.unit == Unit::Month || c.unit == Unit::Day)
+        return r;
+
+    // The corner names the first tick only: a tick of another day (or minute,
+    // where the label holds just the seconds) says which one it is.
+    const CivilTime first      = civil_from_epoch(r.positions.front());
+    const CivilTime last       = civil_from_epoch(r.positions.back());
+    const bool      one_day    = date_iso(first) == date_iso(last);
+    const bool      one_minute = one_day && first.hour == last.hour && first.minute == last.minute;
+    for (size_t i = 0; i < r.positions.size(); ++i)
+    {
+        const CivilTime t        = civil_from_epoch(r.positions[i]);
+        const bool      is_named = is_time_of_day(r.positions[i])
+                              || (c.unit == Unit::Minute && t.hour == 0 && t.minute == 0);
+        if (c.unit == Unit::Fraction && !one_minute)
+            r.labels[i] = std::format("{:02}:{:02}:{}", t.hour, t.minute, r.labels[i]);
+        if (!one_day && !is_named)
+            r.labels[i] = month_day(t) + " " + r.labels[i];
+    }
+    if (c.unit == Unit::Fraction && !one_minute)
+        r.offset_label = is_time_of_day(r.positions.front()) ? std::string() : date_iso(first);
+    return r;
+}
+
 CivilTime civil_from_epoch(double t)
 {
     CivilTime c;
@@ -324,8 +392,11 @@ CivilTime civil_from_epoch(double t)
     t                 = std::clamp(t, -MAX_ABS_EPOCH, MAX_ABS_EPOCH);
     const double days = std::floor(t / SECONDS_PER_DAY);
     double       sod  = t - days * SECONDS_PER_DAY;   // seconds of day, [0, 86400)
-    // Values a hair below a whole second print as that second.
-    if (const double r = std::round(sod); std::abs(sod - r) < 1e-6 * std::max(1.0, sod))
+    // Values a hair below a whole second print as that second: a hair is the
+    // rounding error of t itself, never a time a sample can really have.
+    const double at   = std::abs(t);
+    const double hair = 1e-9 + 2.0 * (std::nextafter(at, 2.0 * MAX_ABS_EPOCH) - at);
+    if (const double r = std::round(sod); std::abs(sod - r) <= hair)
         sod = r;
     auto z = static_cast<int64_t>(days);
     if (sod >= SECONDS_PER_DAY)
@@ -376,7 +447,8 @@ std::string format_datetime_readout(double t, double resolution)
     std::string out = std::format("{:04}-{:02}-{:02}", c.year, c.month, c.day);
     if (!show_time)
         return out;
-    out += std::format(" {:02}:{:02}", c.hour, c.minute);
+    const std::string time = std::format("{:02}:{:02}", c.hour, c.minute);
+    out                    = is_time_of_day(t) ? time : out + " " + time;
     if (!show_seconds)
         return out;
     if (decimals == 0)

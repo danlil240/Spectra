@@ -2,6 +2,7 @@
 // compatibility with existing workspaces, and binding resolution with fake
 // topic / CSV providers.
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -13,6 +14,7 @@
 #include <spectra/series.hpp>
 #include <sstream>
 #include <string>
+#include <thread>
 #ifdef _WIN32
     #include <process.h>
     #define getpid _getpid
@@ -111,16 +113,15 @@ class FakeCsv : public CsvBindingProvider
         return it == files.end() ? missing : it->second;
     }
 
-    void add(const std::string&              name,
-             std::vector<std::string>        headers,
-             std::vector<std::vector<float>> cols)
+    void add(const std::string&               name,
+             std::vector<std::string>         headers,
+             std::vector<std::vector<double>> cols)
     {
         CsvData d;
-        d.headers  = std::move(headers);
-        d.columns  = std::move(cols);
-        d.num_cols = d.columns.size();
-        d.num_rows = d.columns.empty() ? 0 : d.columns[0].size();
-        d.column_offsets.assign(d.num_cols, 0.0);
+        d.headers   = std::move(headers);
+        d.columns   = std::move(cols);
+        d.num_cols  = d.columns.size();
+        d.num_rows  = d.columns.empty() ? 0 : d.columns[0].size();
         files[name] = std::move(d);
     }
 };
@@ -216,6 +217,10 @@ TEST(DataBindingUri, CsvWithAndWithoutXColumn)
     ASSERT_TRUE(no_x);
     EXPECT_TRUE(no_x->x_field.empty());
     EXPECT_EQ(csv_binding_uri("data.csv", "", "y"), "csv://data.csv#y");
+    const auto dated = parse_data_binding("csv://data.csv?x=day&dates=dmy#y");
+    ASSERT_TRUE(dated.has_value());
+    EXPECT_EQ(dated->x_dates, "dmy");
+    EXPECT_EQ(format_data_binding(*dated), "csv://data.csv?x=day&dates=dmy#y");
 
     // Unknown query keys are ignored (forward compatibility).
     auto extra = parse_data_binding("csv://d.csv?unit=m&x=t#y");
@@ -253,7 +258,7 @@ TEST(DataBindingUri, UlogIsReserved)
     EXPECT_EQ(b->field, "q[0]");
     EXPECT_EQ(format_data_binding(*b), "ulog://vehicle_attitude.q[0]");
 
-    DataBinding dotted{BindingScheme::Ulog, "a.b", "c.d", ""};
+    DataBinding dotted{BindingScheme::Ulog, "a.b", "c.d", "", ""};
     auto        rt = parse_data_binding(format_data_binding(dotted));
     ASSERT_TRUE(rt);
     EXPECT_EQ(*rt, dotted);
@@ -710,10 +715,52 @@ TEST(LayoutResolve, FileCsvProviderSearchesDirsAndPickedFiles)
     fs::remove_all(dir);
 }
 
+// Wide values with small changes: a 0.01 Pa step on 101325 Pa, 7 decimals of
+// latitude.  Neither the values nor their derivative may come out as stairs.
+TEST(LayoutResolve, CsvValuesKeepTheirDigitsAlsoThroughATransform)
+{
+    FakeCsv             csv;
+    std::vector<double> t;
+    std::vector<double> p;
+    for (int i = 0; i < 100; ++i)
+    {
+        t.push_back(1.7e9 + 0.01 * i);
+        p.push_back(101325.0 + 0.001 * i);
+    }
+    csv.add("log.csv", {"t", "p"}, {t, p});
+    BindingResolver resolver(nullptr, &csv);
+
+    LineSeries plain;
+    ASSERT_EQ(resolver.resolve("csv://log.csv?x=t#p", plain, 1, 0, {}).status,
+              BindingStatus::Bound);
+    for (size_t i = 0; i < t.size(); ++i)
+    {
+        EXPECT_DOUBLE_EQ(plain.x_offset() + plain.x_at(i), t[i]);
+        EXPECT_DOUBLE_EQ(plain.y_offset() + plain.y_at(i), p[i]);
+    }
+
+    const LayoutTransformStep step{static_cast<int>(TransformType::Derivative), 0.0f, true};
+    LineSeries                slope;
+    ASSERT_EQ(resolver.resolve("csv://log.csv?x=t#p", slope, 1, 0, std::span(&step, 1)).status,
+              BindingStatus::Bound);
+    ASSERT_EQ(slope.point_count(), t.size() - 1);
+    for (size_t i = 0; i < slope.point_count(); ++i)
+        EXPECT_NEAR(slope.y_offset() + slope.y_at(i), 0.1, 1e-3);
+
+    // The spectrum starts at 0 Hz, not at the time of the log.
+    const LayoutTransformStep fft{static_cast<int>(TransformType::FFT), 0.0f, true};
+    LineSeries                spectrum;
+    ASSERT_EQ(resolver.resolve("csv://log.csv?x=t#p", spectrum, 1, 0, std::span(&fft, 1)).status,
+              BindingStatus::Bound);
+    ASSERT_GT(spectrum.point_count(), 1u);
+    EXPECT_EQ(spectrum.x_offset() + spectrum.x_at(0), 0.0);
+    EXPECT_NEAR(spectrum.x_offset() + spectrum.x_at(spectrum.point_count() - 1), 50.0, 0.1);
+}
+
 TEST(LayoutResolve, TransformStepsMatchDataTransforms)
 {
-    std::vector<float>               x = {0, 1, 2};
-    std::vector<float>               y = {-3, 1, 5};
+    std::vector<double>              x = {0, 1, 2};
+    std::vector<double>              y = {-3, 1, 5};
     std::vector<LayoutTransformStep> steps;
     steps.push_back({static_cast<int>(TransformType::Abs), 0.0f, true});
     steps.push_back({static_cast<int>(TransformType::Clamp), 4.0f, true});
@@ -918,4 +965,67 @@ TEST(LayoutDataDirs, SavedAbsoluteAndRelativeAndSearchedInOrder)
     ws.data_dirs = {"/x"};
     EXPECT_EQ(Workspace::serialize_json(ws).find("data_dirs"), std::string::npos);
     fs::remove_all(root);
+}
+
+// The window stays usable while a large file is read, and the parsed copy goes
+// away once the series have their data.
+TEST(LayoutSession, ALargeCsvIsReadInTheBackground)
+{
+    const fs::path dir = fs::temp_directory_path() / "spectra_layout_large_csv";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string path = (dir / "large.csv").string();
+    std::size_t       rows = 0;
+    {
+        std::string text = "t,a,b\n";
+        while (text.size() < FileCsvBindingProvider::BACKGROUND_BYTES)
+        {
+            const std::string n = std::to_string(rows++);
+            text += n + "," + n + ".5,-" + n + "\n";
+        }
+        std::ofstream(path, std::ios::binary) << text;
+    }
+
+    FigureRegistry registry;
+    const FigureId id = registry.register_figure(std::make_unique<Figure>());
+    Axes&          ax = registry.get(id)->subplot(1, 1, 1);
+    LayoutSession  session;
+    session.set_figure_registry(&registry);
+    session.csv_provider().add_search_dir(dir.string());
+    LayoutOpenResult opened;
+    for (const char* column : {"a", "b", "none"})
+    {
+        LayoutBindingSlot slot;
+        slot.figure_id = id;
+        slot.series    = &ax.line(std::span<const float>{}, std::span<const float>{});
+        slot.label     = column;
+        slot.uri       = std::string("csv://large.csv?x=t#") + column;
+        slot.result    = session.resolver().resolve(slot.uri, *ax.series_mut().back(), id, 0);
+        EXPECT_EQ(slot.result.status, BindingStatus::Waiting) << slot.result.message;
+        opened.slots.push_back(slot);
+    }
+    session.adopt(std::move(opened));
+    ASSERT_TRUE(session.loading().has_value());
+    EXPECT_EQ(fs::path(session.loading()->path), fs::path(path));
+    EXPECT_FALSE(session.is_visible());
+
+    for (int i = 0; i < 2000 && session.loading(); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        session.poll();
+    }
+    ASSERT_FALSE(session.loading().has_value());
+    EXPECT_EQ(session.slots()[0].result.status, BindingStatus::Bound);
+    EXPECT_EQ(session.slots()[1].result.status, BindingStatus::Bound);
+    EXPECT_EQ(session.slots()[2].result.status, BindingStatus::Unresolved);
+    EXPECT_TRUE(session.is_visible()) << "the missing column is shown";
+    const auto& b = dynamic_cast<const LineSeries&>(*ax.series()[1]);
+    ASSERT_EQ(b.point_count(), rows);
+    EXPECT_EQ(b.y_at(rows - 1) + b.y_offset(), -static_cast<double>(rows - 1));
+
+    // Not in the cache any more: another binding reads the file again.
+    EXPECT_FALSE(session.csv_provider().ready(path));
+    while (!session.csv_provider().poll())
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    fs::remove_all(dir);
 }

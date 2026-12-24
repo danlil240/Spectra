@@ -9,6 +9,7 @@ import pytest
 
 from spectra import _session
 from spectra._errors import ConnectionError as SpectraConnectionError
+from spectra._errors import ProtocolError
 
 
 def _install_fakes(monkeypatch, modes, launched):
@@ -65,3 +66,35 @@ def test_no_auto_launch_reports_inproc_only(monkeypatch):
     _install_fakes(monkeypatch, {"/run/app.sock": "inproc"}, launched)
     with pytest.raises(SpectraConnectionError, match="in-process"):
         _session.Session(auto_launch=False)
+
+
+def _refuse(monkeypatch, sockets):
+    accept = _session.Session._connect
+
+    def connect(self):
+        if self._socket_path in sockets:
+            raise ProtocolError("this Spectra backend speaks IPC protocol 2")
+        accept(self)
+
+    monkeypatch.setattr(_session.Session, "_connect", connect)
+    monkeypatch.setattr(_session, "_broker_sockets", lambda: {"/run/app.sock"})
+
+
+def test_a_running_backend_of_another_version_is_passed_over(monkeypatch):
+    launched = []
+    _install_fakes(monkeypatch, {"/run/spectra-backend.sock": "multiproc"}, launched)
+    _refuse(monkeypatch, {"/run/app.sock"})
+    s = _session.Session()
+    assert s._socket_path == "/run/spectra-backend.sock"
+    assert launched[-1][1] == frozenset({"/run/app.sock"})
+
+
+def test_a_refusal_is_an_error_when_no_other_backend_can_help(monkeypatch):
+    launched = []
+    _install_fakes(monkeypatch, {}, launched)
+    _refuse(monkeypatch, {"/run/app.sock", "/run/spectra-backend.sock", "/run/pinned.sock"})
+    with pytest.raises(ProtocolError, match="protocol 2"):
+        _session.Session()   # the one it started refuses it as well
+    assert len(launched) == 2
+    with pytest.raises(ProtocolError, match="protocol 2"):
+        _session.Session(socket="/run/pinned.sock")

@@ -123,4 +123,13 @@ std::string_view mav_value_unit(const MavMessageDef& msg, std::string_view value
     return {};
 }
 
+bool mav_value_is_whole(const MavMessageDef& msg, std::string_view value_name)
+{
+    const std::string_view field = value_name.substr(0, value_name.find('['));
+    for (const MavFieldDef& f : mav_fields(msg))
+        if (field == f.name)
+            return f.type != MavFieldType::F32 && f.type != MavFieldType::F64 && f.scale == 1.0;
+    return false;
+}
+
 }   // namespace spectra::px4

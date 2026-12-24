@@ -496,6 +496,19 @@ TEST(TickFormatting, FormatterRoundTripsAndNeverPrintsNegativeZero)
     EXPECT_EQ(format_tick_offset(choose_tick_format(mid, 2.0, 999.0, 1005.0)), "");
 }
 
+TEST(TickFormatting, TheOffsetShowsEveryDigit)
+{
+    // A linear axis in epoch microseconds, zoomed in to about 100 us.
+    const double              t   = 1766480523456700.0;
+    const std::vector<double> pos = {t, t + 20.0, t + 40.0};
+    const TickFormat          f   = choose_tick_format(pos, 20.0, t - 5.0, t + 45.0);
+    ASSERT_NE(f.offset, 0.0);
+
+    const std::string text     = format_tick_offset(f);   // "+1.7664805234567×10¹⁵"
+    const double      mantissa = std::stod(text.substr(1, text.find("×") - 1));
+    EXPECT_DOUBLE_EQ(mantissa * 1e15, f.offset) << text;
+}
+
 TEST(TickFormatting, LabelsMatchPositionsWithoutOffset)
 {
     Axes ax;
@@ -507,6 +520,50 @@ TEST(TickFormatting, LabelsMatchPositionsWithoutOffset)
     {
         EXPECT_DOUBLE_EQ(std::stod(t.labels[i]), t.positions[i]);
     }
+}
+
+// Steps of 1e-6 and below: no label may lose the digits of its step (they
+// read "0" on every tick), in any number format and with an offset.
+TEST(TickFormatting, SmallStepsKeepTheirDigits)
+{
+    struct Restore
+    {
+        ~Restore() { set_tick_label_style({}); }
+    } restore;
+
+    for (TickNumberFormat format :
+         {TickNumberFormat::Auto, TickNumberFormat::Plain, TickNumberFormat::Scientific})
+    {
+        set_tick_label_style({format, '.'});
+        for (double base : {0.0, 0.003703, -0.003703, 1.0})
+        {
+            for (double step : {1e-6, 5e-7, 2.5e-7, 2e-9, 1e-12})
+            {
+                std::vector<double> pos;
+                for (int i = 0; i < 5; ++i)
+                    pos.push_back(base + i * step);
+                const TickFormat f = choose_tick_format(pos, step, pos.front(), pos.back());
+                for (double v : pos)
+                {
+                    const std::string label = format_tick_label(v, f);
+                    const double back = std::stod(label) * std::pow(10.0, f.exponent) + f.offset;
+                    EXPECT_NEAR(back, v, step * 0.01)
+                        << label << " step " << step << " format " << static_cast<int>(format);
+                }
+            }
+        }
+    }
+}
+
+TEST(TickFormatting, NarrowRangeNearZeroHasDistinctLabels)
+{
+    Axes ax;
+    ax.ylim(0.003703, 0.003707);
+    with_viewport(ax, 600.0f, 300.0f);
+    const auto t = ax.compute_y_ticks();
+    ASSERT_GE(t.labels.size(), 3u);
+    for (size_t i = 1; i < t.labels.size(); ++i)
+        EXPECT_NE(t.labels[i], t.labels[i - 1]);
 }
 
 // Settings -> Plot Defaults: tick number format and decimal separator.

@@ -9,7 +9,6 @@
 #include <cmath>
 #include <cstdint>
 
-#include <fstream>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
@@ -22,9 +21,9 @@
 #include "io/font_subset.hpp"
 #include "io/svg_export_internal.hpp"
 #include "core/text_metrics.hpp"
-#include "core/utf8_path.hpp"
 #include "io/vector_scene.hpp"
 #include "io/vector_writer.hpp"
+#include "io/write_file.hpp"
 
 namespace spectra
 {
@@ -612,13 +611,7 @@ bool svg_export_write(const std::string&   path,
                       const SvgExportHost& host)
 {
     const std::string content = svg_export_to_string(figure, style, host);
-
-    std::ofstream file(path_from_utf8(path), std::ios::binary);
-    if (!file.is_open())
-        return false;
-
-    file << content;
-    return file.good();
+    return io::write_file(path, content);
 }
 
 }   // namespace spectra

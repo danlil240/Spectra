@@ -1,11 +1,18 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <spectra/chunked_series.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
 #include <utility>
 #include <vector>
 
+#include "core/series_columns.hpp"
+#include "data/block_bounds.hpp"
 #include "data/column.hpp"
 #include "data/sample_view.hpp"
 
@@ -35,8 +42,41 @@ struct StoredSamples
     static bool set_point(LineSeries& s, std::size_t index, double x, double y);
     static bool set_point(ScatterSeries& s, std::size_t index, double x, double y);
 
+    // Copies of the x and y columns.  They share the samples until the series
+    // changes: see data::Column for who may read and destroy them.
+    using Columns = std::pair<data::Column, data::Column>;
+    static Columns columns(const LineSeries& s);
+    static Columns columns(const ScatterSeries& s);
+    static Columns columns(const ChunkedLineSeries& s);
+
+    // The values of an image or contour, the points of a 3D series (x, y, z) and
+    // the data of a mesh as they are now: see SharedValues.
+    template <class T>
+    using Lent   = std::shared_ptr<const std::vector<T>>;
+    using Lent3D = std::array<Coordinates::Shared, 3>;
+    static Lent<float>         values(const ImageSeries& s);
+    static Lent<float>         values(const ContourSeries& s);
+    static Lent3D              points(const LineSeries3D& s);
+    static Lent3D              points(const ScatterSeries3D& s);
+    static Lent3D              points(const SurfaceSeries& s);
+    static Coordinates::Shared vertices(const MeshSeries& s);
+    static Lent<std::uint32_t> indices(const MeshSeries& s);
+
+    // All of a series that is not kept in columns (3D series, stems, the lines of
+    // a contour) as it is now: its spans stay valid while this lives.  The rules
+    // of SharedValues.  Null for another type.
+    static std::shared_ptr<const void> share(const Series& s);
+
+    // Where the samples are in the stream of appends (StreamPosition).  Types
+    // that are only set as a whole get a new edition with every change.
+    static StreamPosition position(const Series& s);
+    static StreamPosition position(const ChunkedLineSeries& s);
+
     static data::SampleView x(const ChunkedLineSeries& s);
     static data::SampleView y(const ChunkedLineSeries& s);
+    // Extent of the finite x (y) of the points [lo, hi); see data::Bounds.
+    static data::Bounds x_bounds(const ChunkedLineSeries& s, std::size_t lo, std::size_t hi);
+    static data::Bounds y_bounds(const ChunkedLineSeries& s, std::size_t lo, std::size_t hi);
 
    private:
     template <typename S>

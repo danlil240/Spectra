@@ -7,6 +7,7 @@
 #include <format>
 
 #include "bag_disk_size.hpp"
+#include "local_time.hpp"
 #include "plugin/ros_start_config.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -57,14 +58,7 @@ std::string BagSummary::format_time(double seconds_epoch)
     if (seconds_epoch <= 0.0)
         return "—";
 
-    const auto total_s = static_cast<int64_t>(seconds_epoch);
-    const int  ms      = static_cast<int>((seconds_epoch - static_cast<double>(total_s)) * 1000.0);
-
-    const int64_t h = total_s / 3600;
-    const int64_t m = (total_s % 3600) / 60;
-    const int64_t s = total_s % 60;
-
-    return std::format("{:02}:{:02}:{:02}.{:03}", h % 24, m, s, ms);
+    return local_date_time_text(std::llround(seconds_epoch * 1e6) * 1000);
 }
 
 // ---------------------------------------------------------------------------
@@ -90,10 +84,7 @@ bool BagInfoPanel::open_bag(const std::string& path)
         return false;
     }
 
-    refresh_summary();
-
-    if (opened_cb_)
-        opened_cb_(path);
+    show_bag(reader_.metadata(), path, bag_size_on_disk(path));
 
     // Release storage — BagPlayer owns live playback; keeping two SQLite readers
     // on the same bag directory can deadlock on some platforms.
@@ -125,20 +116,14 @@ bool BagInfoPanel::is_bag_path(const std::string& path)
 }
 
 // ---------------------------------------------------------------------------
-// refresh_summary — build BagSummary from reader state
+// show_bag — build BagSummary from the metadata
 // ---------------------------------------------------------------------------
 
-void BagInfoPanel::refresh_summary()
+void BagInfoPanel::show_bag(const BagMetadata& m, const std::string& path, uint64_t size)
 {
-    summary_ = BagSummary{};
-
-    if (!reader_.is_open())
-    {
-        summary_.last_error = reader_.last_error();
-        return;
-    }
-
-    const BagMetadata& m = reader_.metadata();
+    summary_        = BagSummary{};
+    selected_index_ = -1;
+    open_path_      = path;
 
     summary_.is_open         = true;
     summary_.path            = m.path;
@@ -148,8 +133,8 @@ void BagInfoPanel::refresh_summary()
     summary_.end_time_sec    = m.end_time_sec();
     summary_.message_count   = m.message_count;
     summary_.compressed_size = m.compressed_size;
-    if (summary_.compressed_size == 0 && !open_path_.empty())
-        summary_.compressed_size = bag_size_on_disk(open_path_);
+    if (summary_.compressed_size == 0)
+        summary_.compressed_size = size;
 
     summary_.topics.reserve(m.topics.size());
     for (const auto& t : m.topics)
@@ -165,6 +150,9 @@ void BagInfoPanel::refresh_summary()
     std::sort(summary_.topics.begin(),
               summary_.topics.end(),
               [](const BagTopicRow& a, const BagTopicRow& b) { return a.name < b.name; });
+
+    if (opened_cb_)
+        opened_cb_(path);
 }
 
 // ---------------------------------------------------------------------------
@@ -276,12 +264,14 @@ void BagInfoPanel::draw_metadata_section()
             close_bag();
     }
 
-    ImGui::TextDisabled("%s  |  %s  |  %llu msgs  |  %s  |  %zu topics",
-                        summary_.storage_id.empty() ? "bag" : summary_.storage_id.c_str(),
-                        summary_.duration_string().c_str(),
-                        static_cast<unsigned long long>(summary_.message_count),
-                        BagSummary::format_size(summary_.compressed_size).c_str(),
-                        summary_.topic_count());
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s  |  %s  |  %llu msgs  |  %s  |  %zu topics",
+                       summary_.storage_id.empty() ? "bag" : summary_.storage_id.c_str(),
+                       summary_.duration_string().c_str(),
+                       static_cast<unsigned long long>(summary_.message_count),
+                       BagSummary::format_size(summary_.compressed_size).c_str(),
+                       summary_.topic_count());
+    ImGui::PopStyleColor();
 
     if (ImGui::TreeNode("Details##bag_meta_details"))
     {

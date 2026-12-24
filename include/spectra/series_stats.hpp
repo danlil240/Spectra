@@ -45,7 +45,7 @@ class BandSeries : public Series
     BandSeries& fill_opacity(float value)
     {
         fill_opacity_ = std::clamp(value, 0.0f, 1.0f);
-        dirty_        = true;
+        dirty_.restyle();
         return *this;
     }
     float fill_opacity() const { return fill_opacity_; }
@@ -53,7 +53,7 @@ class BandSeries : public Series
     BandSeries& edge_width(float value)
     {
         edge_width_ = std::max(value, 0.0f);
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
     float edge_width() const { return edge_width_; }
@@ -61,7 +61,7 @@ class BandSeries : public Series
     BandSeries& show_edges(bool value)
     {
         show_edges_ = value;
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
     bool show_edges() const { return show_edges_; }
@@ -162,7 +162,7 @@ class BoxPlotSeries : public Series
     BoxPlotSeries& box_width(float w)
     {
         box_width_ = w;
-        dirty_     = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -172,7 +172,7 @@ class BoxPlotSeries : public Series
     BoxPlotSeries& show_outliers(bool show)
     {
         show_outliers_ = show;
-        dirty_         = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -184,7 +184,7 @@ class BoxPlotSeries : public Series
     BoxPlotSeries& notched(bool n)
     {
         notched_ = n;
-        dirty_   = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -206,7 +206,7 @@ class BoxPlotSeries : public Series
     BoxPlotSeries& gradient(bool g)
     {
         gradient_ = g;
-        dirty_    = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -217,7 +217,7 @@ class BoxPlotSeries : public Series
     BoxPlotSeries& fill_alpha(float a)
     {
         style_.fill_alpha = StatFillStyle::sanitize_alpha(a);
-        dirty_            = true;
+        dirty_.restyle();
         return *this;
     }
     float fill_alpha() const { return style_.fill_alpha; }
@@ -226,7 +226,7 @@ class BoxPlotSeries : public Series
     BoxPlotSeries& edge_width(float w)
     {
         style_.edge_width = StatFillStyle::sanitize_width(w);
-        dirty_            = true;
+        dirty_.restyle();
         return *this;
     }
     float edge_width() const { return style_.edge_width; }
@@ -235,7 +235,7 @@ class BoxPlotSeries : public Series
     BoxPlotSeries& edge_color(std::optional<Color> c)
     {
         style_.edge_color = c;
-        dirty_            = true;
+        dirty_.restyle();
         return *this;
     }
     std::optional<Color> edge_color() const { return style_.edge_color; }
@@ -315,7 +315,7 @@ class ViolinSeries : public Series
     ViolinSeries& violin_width(float w)
     {
         violin_width_ = w;
-        dirty_        = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -325,7 +325,7 @@ class ViolinSeries : public Series
     ViolinSeries& resolution(int n)
     {
         resolution_ = (n < 2) ? 2 : n;
-        dirty_      = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -335,7 +335,7 @@ class ViolinSeries : public Series
     ViolinSeries& show_box(bool show)
     {
         show_box_ = show;
-        dirty_    = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -354,7 +354,7 @@ class ViolinSeries : public Series
     ViolinSeries& gradient(bool g)
     {
         gradient_ = g;
-        dirty_    = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -365,7 +365,7 @@ class ViolinSeries : public Series
     ViolinSeries& fill_alpha(float a)
     {
         style_.fill_alpha = StatFillStyle::sanitize_alpha(a);
-        dirty_            = true;
+        dirty_.restyle();
         return *this;
     }
     float fill_alpha() const { return style_.fill_alpha; }
@@ -374,7 +374,7 @@ class ViolinSeries : public Series
     ViolinSeries& edge_width(float w)
     {
         style_.edge_width = StatFillStyle::sanitize_width(w);
-        dirty_            = true;
+        dirty_.restyle();
         return *this;
     }
     float edge_width() const { return style_.edge_width; }
@@ -383,7 +383,7 @@ class ViolinSeries : public Series
     ViolinSeries& edge_color(std::optional<Color> c)
     {
         style_.edge_color = c;
-        dirty_            = true;
+        dirty_.restyle();
         return *this;
     }
     std::optional<Color> edge_color() const { return style_.edge_color; }
@@ -426,7 +426,19 @@ class ViolinSeries : public Series
     void rebuild_geometry();
 
    private:
+    // The normalised outline of a violin.  Its samples never change, so only
+    // another resolution needs a new one.
+    struct Density
+    {
+        int                resolution = 0;
+        std::vector<float> sorted;   // samples
+        std::vector<float> y;
+        std::vector<float> width;   // 0..1
+    };
+    static void compute_density(const ViolinData& violin, int resolution, Density& out);
+
     std::vector<ViolinData> violins_;
+    std::vector<Density>    densities_;   // of violins_
     float                   violin_width_ = 0.8f;
     int                     resolution_   = 50;
     bool                    show_box_     = true;
@@ -457,8 +469,8 @@ class HistogramSeries : public Series
     // Number of bins
     HistogramSeries& bins(int n)
     {
-        bins_  = n;
-        dirty_ = true;
+        bins_ = n;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -468,7 +480,7 @@ class HistogramSeries : public Series
     HistogramSeries& cumulative(bool c)
     {
         cumulative_ = c;
-        dirty_      = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -478,7 +490,7 @@ class HistogramSeries : public Series
     HistogramSeries& density(bool d)
     {
         density_ = d;
-        dirty_   = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -497,7 +509,7 @@ class HistogramSeries : public Series
     HistogramSeries& gradient(bool g)
     {
         gradient_ = g;
-        dirty_    = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -508,7 +520,7 @@ class HistogramSeries : public Series
     HistogramSeries& fill_alpha(float a)
     {
         style_.fill_alpha = StatFillStyle::sanitize_alpha(a);
-        dirty_            = true;
+        dirty_.restyle();
         return *this;
     }
     float fill_alpha() const { return style_.fill_alpha; }
@@ -517,7 +529,7 @@ class HistogramSeries : public Series
     HistogramSeries& edge_width(float w)
     {
         style_.edge_width = StatFillStyle::sanitize_width(w);
-        dirty_            = true;
+        dirty_.restyle();
         return *this;
     }
     float edge_width() const { return style_.edge_width; }
@@ -526,7 +538,7 @@ class HistogramSeries : public Series
     HistogramSeries& edge_color(std::optional<Color> c)
     {
         style_.edge_color = c;
-        dirty_            = true;
+        dirty_.restyle();
         return *this;
     }
     std::optional<Color> edge_color() const { return style_.edge_color; }
@@ -607,7 +619,7 @@ class BarSeries : public Series
     BarSeries& bar_width(float w)
     {
         bar_width_ = w;
-        dirty_     = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -617,7 +629,7 @@ class BarSeries : public Series
     BarSeries& baseline(float b)
     {
         baseline_ = b;
-        dirty_    = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -627,7 +639,7 @@ class BarSeries : public Series
     BarSeries& orientation(BarOrientation o)
     {
         orientation_ = o;
-        dirty_       = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -647,7 +659,7 @@ class BarSeries : public Series
     BarSeries& gradient(bool g)
     {
         gradient_ = g;
-        dirty_    = true;
+        dirty_.restyle();
         rebuild_geometry();
         return *this;
     }
@@ -658,7 +670,7 @@ class BarSeries : public Series
     BarSeries& fill_alpha(float a)
     {
         style_.fill_alpha = StatFillStyle::sanitize_alpha(a);
-        dirty_            = true;
+        dirty_.restyle();
         return *this;
     }
     float fill_alpha() const { return style_.fill_alpha; }
@@ -667,7 +679,7 @@ class BarSeries : public Series
     BarSeries& edge_width(float w)
     {
         style_.edge_width = StatFillStyle::sanitize_width(w);
-        dirty_            = true;
+        dirty_.restyle();
         return *this;
     }
     float edge_width() const { return style_.edge_width; }
@@ -676,7 +688,7 @@ class BarSeries : public Series
     BarSeries& edge_color(std::optional<Color> c)
     {
         style_.edge_color = c;
-        dirty_            = true;
+        dirty_.restyle();
         return *this;
     }
     std::optional<Color> edge_color() const { return style_.edge_color; }
@@ -726,6 +738,7 @@ class BarSeries : public Series
     BarSeries& categories(std::vector<std::string> labels)
     {
         categories_ = std::move(labels);
+        dirty_      = true;
         return *this;
     }
     const std::vector<std::string>& categories() const { return categories_; }
@@ -791,7 +804,7 @@ class StemSeries : public Series
     StemSeries& baseline(float b)
     {
         baseline_ = b;
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     float baseline() const { return baseline_; }
@@ -800,7 +813,7 @@ class StemSeries : public Series
     StemSeries& stem_width(float w)
     {
         stem_width_ = w;
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
     float stem_width() const { return stem_width_; }
@@ -809,7 +822,7 @@ class StemSeries : public Series
     StemSeries& show_heads(bool show)
     {
         show_heads_ = show;
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
     bool show_heads() const { return show_heads_; }
@@ -820,8 +833,8 @@ class StemSeries : public Series
     size_t                 point_count() const { return line_x_.size(); }
 
     // Access raw data
-    [[nodiscard]] const std::vector<float>& stem_x() const { return x_; }
-    [[nodiscard]] const std::vector<float>& stem_y() const { return y_; }
+    [[nodiscard]] const std::vector<float>& stem_x() const { return x_.get(); }
+    [[nodiscard]] const std::vector<float>& stem_y() const { return y_.get(); }
 
     // Fluent setters
     using Series::color;
@@ -846,11 +859,12 @@ class StemSeries : public Series
     void rebuild_geometry();
 
    private:
-    std::vector<float> x_;
-    std::vector<float> y_;
-    float              baseline_   = 0.0f;
-    float              stem_width_ = 1.5f;
-    bool               show_heads_ = true;
+    friend struct detail::StoredSamples;
+    detail::SharedValues<float> x_;
+    detail::SharedValues<float> y_;
+    float                       baseline_   = 0.0f;
+    float                       stem_width_ = 1.5f;
+    bool                        show_heads_ = true;
 
     // Generated geometry (vertical line segments with NaN breaks)
     std::vector<float> line_x_;

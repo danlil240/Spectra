@@ -106,12 +106,15 @@ std::string known_hint(const logs::LogReader& reader, const std::string& topic)
 // sample logged at 1.1 s with a 1.0 s origin.
 constexpr double kTimeTol = 5e-7;
 
-struct Column
+// The shortest text that gives the value back: "0.1" for a float field (it is
+// 0.10000000149 as a double), all digits of an integer or a double field.
+std::string value_text(double v)
 {
-    std::string         name;
-    std::vector<double> t;   // seconds in the export time base
-    std::vector<float>  v;
-};
+    if (std::trunc(v) == v && std::abs(v) < 9007199254740992.0)
+        return std::format("{:.0f}", v);
+    const float f = static_cast<float>(v);
+    return static_cast<double>(f) == v ? std::format("{}", f) : std::format("{}", v);
+}
 
 // "name" -> ("name", 0); "name[2]" -> ("name", 2).
 std::pair<std::string, uint8_t> split_instance(const std::string& key)
@@ -190,7 +193,7 @@ bool px4_csv_column_known(const logs::LogReader& reader,
 bool px4_read_csv_column(const logs::LogReader& reader,
                          const std::string&     spec,
                          std::vector<double>&   t,
-                         std::vector<float>&    v,
+                         std::vector<double>&   v,
                          std::string&           error)
 {
     if (const auto idx = px4_resolve_csv_column(reader, spec, error))
@@ -202,7 +205,7 @@ bool px4_read_csv_column(const logs::LogReader& reader,
             return false;
         }
         t = std::move(series.time);
-        v = std::move(series.values);
+        v.assign(series.values.begin(), series.values.end());
         error.clear();
         return true;
     }
@@ -219,14 +222,14 @@ bool px4_read_csv_column(const logs::LogReader& reader,
                                 uint8_t              multi_id,
                                 const std::string&   in_path,
                                 std::vector<double>& ts,
-                                std::vector<float>&  vs)
+                                std::vector<double>& vs)
     {
         const auto      idx = reader.find_field(instance_key(in_topic, multi_id), in_path);
         logs::LogSeries series;
         if (!idx || !reader.read(*idx, series))
             return false;
         ts = std::move(series.time);
-        vs = std::move(series.values);
+        vs.assign(series.values.begin(), series.values.end());
         return true;
     };
     if (!compute_derived_signal(*def, split_instance(topic).second, read, t, v))
@@ -246,7 +249,29 @@ bool px4_export_csv(const logs::LogReader&     reader,
                     std::string&               error)
 {
     stats = {};
-    if (opts.columns.empty())
+    std::vector<Px4CsvColumn> cols;
+    cols.reserve(opts.columns.size());
+    for (const auto& spec : opts.columns)
+    {
+        Px4CsvColumn c;
+        c.name = spec;
+        if (!px4_read_csv_column(reader, spec, c.t, c.v, error))
+            return false;
+        for (double& t : c.t)
+            t -= time_origin_s;
+        cols.push_back(std::move(c));
+    }
+    return px4_write_csv(std::move(cols), opts, out, stats, error);
+}
+
+bool px4_write_csv(std::vector<Px4CsvColumn>  cols,
+                   const Px4CsvExportOptions& opts,
+                   std::ostream&              out,
+                   Px4CsvExportStats&         stats,
+                   std::string&               error)
+{
+    stats = {};
+    if (cols.empty())
     {
         error = "no fields requested";
         return false;
@@ -262,19 +287,9 @@ bool px4_export_csv(const logs::LogReader&     reader,
         return false;
     }
 
-    // Read the columns.
-    std::vector<Column> cols;
-    cols.reserve(opts.columns.size());
-    for (const auto& spec : opts.columns)
+    // Keep the samples inside [t0, t1].
+    for (Px4CsvColumn& c : cols)
     {
-        Column c;
-        c.name = spec;
-        if (!px4_read_csv_column(reader, spec, c.t, c.v, error))
-            return false;
-        for (double& t : c.t)
-            t -= time_origin_s;
-
-        // Keep the samples inside [t0, t1].
         const size_t lo =
             opts.t0_s
                 ? static_cast<size_t>(
@@ -296,7 +311,6 @@ bool px4_export_csv(const logs::LogReader&     reader,
             c.v.erase(c.v.begin(),
                       c.v.begin() + static_cast<std::ptrdiff_t>(std::min(keep_from, hi)));
         }
-        cols.push_back(std::move(c));
     }
 
     // Row times.
@@ -363,15 +377,15 @@ bool px4_export_csv(const logs::LogReader&     reader,
         out << std::format("{:.6f}", std::abs(t) < kTimeTol ? 0.0 : t);
         for (size_t i = 0; i < cols.size(); ++i)
         {
-            const Column& c = cols[i];
-            size_t&       p = pos[i];
+            const Px4CsvColumn& c = cols[i];
+            size_t&             p = pos[i];
             out << ',';
             if (opts.resample_hz > 0.0)
             {
                 while (p + 1 < c.t.size() && c.t[p + 1] <= t + kTimeTol)
                     ++p;
                 if (!c.t.empty() && c.t[p] <= t + kTimeTol)
-                    out << std::format("{}", c.v[p]);
+                    out << value_text(c.v[p]);
             }
             else
             {
@@ -382,7 +396,7 @@ bool px4_export_csv(const logs::LogReader&     reader,
                     // Several samples at one time: the last one wins.
                     while (p + 1 < c.t.size() && c.t[p + 1] == t)
                         ++p;
-                    out << std::format("{}", c.v[p]);
+                    out << value_text(c.v[p]);
                 }
             }
         }
@@ -442,6 +456,9 @@ int px4_export_csv_file(const std::string&         ulog_path,
     }
     err << "spectra-px4: wrote " << stats.rows << " rows x " << stats.columns << " fields to "
         << csv_path << '\n';
+    const auto& meta = reader.ulog().metadata();
+    if (meta.damaged())
+        err << "spectra-px4: warning: " << meta.damage_summary() << '\n';
     return 0;
 }
 

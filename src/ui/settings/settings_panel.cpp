@@ -11,14 +11,11 @@
 
     #include <imgui.h>
 
-    #include "../../../third_party/tinyfiledialogs.h"
-
     #include "core/config_paths.hpp"
     #include "settings_layout.hpp"
     #include "settings_search.hpp"
     #include "settings_store.hpp"
-    #include "ui/dialog_env_guard.hpp"
-    #include "ui/export_dialog.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/native_dialog_policy.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_config.hpp"
@@ -323,8 +320,36 @@ static const ImGuiKey k_capturable_keys[] = {
 
 // ─── SettingsPanel::draw ─────────────────────────────────────────────────────
 
+void SettingsPanel::set_settings_store(SettingsStore* store)
+{
+    store_              = store;
+    shortcuts_revision_ = store ? store->shortcuts_revision() : 0;
+}
+
+void SettingsPanel::edit_shortcuts(const std::function<void(ShortcutConfig&)>& change)
+{
+    const std::string path = ShortcutConfig::default_path();
+    const bool        ok   = shortcut_cfg_->edit_file(path, change);
+    if (!store_)
+        return;
+    if (!ok)
+        store_->report_save_error("cannot write " + path);
+    store_->shortcuts_saved();
+    shortcuts_revision_ = store_->shortcuts_revision();
+}
+
+void SettingsPanel::sync_shortcuts()
+{
+    if (!store_ || !shortcut_cfg_ || shortcuts_revision_ == store_->shortcuts_revision())
+        return;
+    shortcuts_revision_ = store_->shortcuts_revision();
+    if (shortcut_cfg_->load(ShortcutConfig::default_path()))
+        shortcut_cfg_->apply_overrides();
+}
+
 void SettingsPanel::draw()
 {
+    sync_shortcuts();
     // Settings is a modal: ImGui dims everything behind it with a scrim
     // (ImGuiCol_ModalWindowDimBg) and keeps input away from the plot underneath.
     // visible_ stays the source of truth; the popup follows it.
@@ -605,6 +630,10 @@ const SettingsPanel::Section* SettingsPanel::sections(size_t& count)
          "UI Scale",
          "zoom size dpi font text bigger smaller",
          &SettingsPanel::draw_scale_section},
+        {0,
+         "Motion",
+         "animation animations reduce reduced motion glide smooth accessibility",
+         &SettingsPanel::draw_motion_section},
         {0,
          "Theme & Palette Files",
          "import export user custom theme palette file folder json load reload",
@@ -1087,8 +1116,8 @@ void SettingsPanel::draw_scale_section()
     // App UI scale: applied when chosen (not while dragging) and saved.
     ImGui::SetNextItemWidth(200.0f * ImGui::GetFontSize() / 16.0f);
     static constexpr int k_scales[] = {75, 90, 100, 110, 125, 150, 175, 200};
-    const int            current = static_cast<int>(std::lround(theme_mgr_->ui_scale() * 100.0f));
-    const std::string    preview = std::to_string(current) + "%";
+    const int         current = static_cast<int>(std::lround(theme_mgr_->user_ui_scale() * 100.0f));
+    const std::string preview = std::to_string(current) + "%";
     if (ImGui::BeginCombo("##ui_scale", preview.c_str()))
     {
         for (int pct : k_scales)
@@ -1099,7 +1128,7 @@ void SettingsPanel::draw_scale_section()
             {
                 const float scale = static_cast<float>(pct) / 100.0f;
                 theme_mgr_->set_ui_scale(scale);
-                d.ui_scale = theme_mgr_->ui_scale();
+                d.ui_scale = theme_mgr_->user_ui_scale();
                 store_->notify_change();
             }
             if (selected)
@@ -1107,6 +1136,25 @@ void SettingsPanel::draw_scale_section()
         }
         ImGui::EndCombo();
     }
+}
+
+void SettingsPanel::draw_motion_section()
+{
+    if (!store_)
+        return;
+    auto& d = store_->data_mut();
+    draw_section_heading("Motion");
+
+    static constexpr const char* k_labels[] = {"As the system asks", "Full", "Reduced"};
+    int                          current    = static_cast<int>(d.motion);
+    ImGui::SetNextItemWidth(200.0f * ImGui::GetFontSize() / 16.0f);
+    if (ImGui::Combo("##motion", &current, k_labels, IM_ARRAYSIZE(k_labels)))
+    {
+        d.motion = static_cast<Motion>(current);
+        store_->notify_change();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Reduced: views and panels go to their end at once");
 }
 
 void SettingsPanel::draw_files_section()
@@ -1134,68 +1182,58 @@ void SettingsPanel::draw_files_section()
     const bool dialogs = native_dialogs_enabled();
     ImGui::BeginDisabled(!dialogs);
     if (ImGui::Button("Import..."))
-    {
-        DialogEnvGuard env_guard;
-        char const*    filters[1] = {"*.json"};
-        const char*    home       = std::getenv("HOME");
-        if (!home || !*home)
-            home = std::getenv("USERPROFILE");
-        std::string start = (home && *home) ? std::string(home) + "/" : "/";
-        const char* path  = tinyfd_openFileDialog("Import Theme or Palette",
-                                                 start.c_str(),
-                                                 1,
-                                                 filters,
-                                                 "Spectra theme / palette (*.json)",
-                                                 0);
-        if (path)
-        {
-            const auto res      = theme_mgr_->import_user_file(path, cfg);
-            files_status_error_ = !res.ok;
-            files_status_       = res.ok ? std::string("Imported ")
-                                         + (res.is_palette ? "palette '" : "theme '") + res.id + "'"
-                                         : "Import failed: " + res.error;
-        }
-    }
+        ask_open_path_async("Import Theme or Palette",
+                            {"*.json"},
+                            "Spectra theme / palette (*.json)",
+                            "",
+                            [this, cfg](const std::string& path)
+                            {
+                                if (!theme_mgr_)
+                                    return;
+                                const auto res      = theme_mgr_->import_user_file(path, cfg);
+                                files_status_error_ = !res.ok;
+                                files_status_ =
+                                    res.ok ? std::string("Imported ")
+                                                 + (res.is_palette ? "palette '" : "theme '")
+                                                 + res.id + "'"
+                                           : "Import failed: " + res.error;
+                            });
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Copy a theme or palette .json into your user folder and add it");
     ImGui::SameLine();
-    if (ImGui::Button("Export Theme..."))
+    // Writes @p id with @p write to the file the user names.
+    const auto export_file =
+        [this](const char* title, const char* description, const std::string& id, auto write)
     {
-        DialogEnvGuard    env_guard;
-        const std::string id      = theme_mgr_->current_theme_name();
-        const std::string name    = id + ".json";
-        char const*       pats[1] = {"*.json"};
-        if (auto path = ask_export_path("Export Theme",
-                                        name.c_str(),
-                                        1,
-                                        pats,
-                                        "Spectra theme (*.json)",
-                                        last_export_dir_))
-        {
-            const bool ok       = theme_mgr_->export_theme_file(id, *path);
-            files_status_error_ = !ok;
-            files_status_       = ok ? "Exported theme to " + *path : "Could not write " + *path;
-        }
-    }
+        ask_save_path_async(
+            title,
+            id + ".json",
+            {"*.json"},
+            description,
+            last_export_dir_,
+            [this, id, write](const std::string& path)
+            {
+                if (!theme_mgr_)
+                    return;
+                last_export_dir_    = std::filesystem::path(path).parent_path().string();
+                const bool ok       = write(*theme_mgr_, id, path);
+                files_status_error_ = !ok;
+                files_status_       = ok ? "Exported to " + path : "Could not write " + path;
+            });
+    };
+    if (ImGui::Button("Export Theme..."))
+        export_file("Export Theme",
+                    "Spectra theme (*.json)",
+                    theme_mgr_->current_theme_name(),
+                    [](ui::ThemeManager& tm, const std::string& id, const std::string& path)
+                    { return tm.export_theme_file(id, path); });
     ImGui::SameLine();
     if (ImGui::Button("Export Palette..."))
-    {
-        DialogEnvGuard    env_guard;
-        const std::string id      = theme_mgr_->current_data_palette_name();
-        const std::string name    = id + ".json";
-        char const*       pats[1] = {"*.json"};
-        if (auto path = ask_export_path("Export Palette",
-                                        name.c_str(),
-                                        1,
-                                        pats,
-                                        "Spectra palette (*.json)",
-                                        last_export_dir_))
-        {
-            const bool ok       = theme_mgr_->export_data_palette_file(id, *path);
-            files_status_error_ = !ok;
-            files_status_       = ok ? "Exported palette to " + *path : "Could not write " + *path;
-        }
-    }
+        export_file("Export Palette",
+                    "Spectra palette (*.json)",
+                    theme_mgr_->current_data_palette_name(),
+                    [](ui::ThemeManager& tm, const std::string& id, const std::string& path)
+                    { return tm.export_data_palette_file(id, path); });
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Reload"))
@@ -1241,6 +1279,7 @@ void SettingsPanel::draw_glass_section()
 
     ui::ThemeGlassSettings glass         = theme_mgr_->glass();
     bool                   glass_changed = false;
+    bool                   glass_settled = false;
 
     auto glass_slider = [&](const char* label, float* value)
     {
@@ -1249,6 +1288,7 @@ void SettingsPanel::draw_glass_section()
         ImGui::SetNextItemWidth(-1.0f);
         if (ImGui::SliderFloat("##v", value, 0.0f, 1.0f, "%.2f"))
             glass_changed = true;
+        glass_settled |= ImGui::IsItemDeactivatedAfterEdit();
         ImGui::PopID();
     };
 
@@ -1258,12 +1298,12 @@ void SettingsPanel::draw_glass_section()
     glass_slider("Toolbar Transparency", &glass.toolbar_alpha);
     glass_slider("Glow Strength", &glass.glow_strength);
 
-    // Saved to settings.json for the active theme (restored at startup).
     if (glass_changed)
-    {
         theme_mgr_->set_glass_settings(glass, true);
+    // Saved to settings.json for the active theme (restored at startup) when
+    // the slider is released: a drag must not write the file at every step.
+    if (glass_settled)
         remember_glass(*theme_mgr_, *store_);
-    }
 
     if (ImGui::Button("Reset glass"))
     {
@@ -1423,10 +1463,12 @@ void SettingsPanel::draw_shortcuts_tab()
         ImGui::PopStyleColor();
         if (ImGui::SmallButton("Replace##sc_conflict"))
         {
-            shortcut_cfg_->set_override(pending_conflict_existing_cmd_, "");
-            shortcut_cfg_->set_override(pending_conflict_cmd_, pending_conflict_sc_);
-            shortcut_cfg_->apply_overrides();
-            shortcut_cfg_->save(ShortcutConfig::default_path());
+            edit_shortcuts(
+                [this](ShortcutConfig& c)
+                {
+                    c.set_override(pending_conflict_existing_cmd_, "");
+                    c.set_override(pending_conflict_cmd_, pending_conflict_sc_);
+                });
             pending_conflict_cmd_.clear();
             pending_conflict_sc_.clear();
             pending_conflict_existing_cmd_.clear();
@@ -1540,9 +1582,8 @@ void SettingsPanel::draw_shortcuts_tab()
                         }
                         else
                         {
-                            shortcut_cfg_->set_override(row.command_id, new_sc);
-                            shortcut_cfg_->apply_overrides();
-                            shortcut_cfg_->save(ShortcutConfig::default_path());
+                            edit_shortcuts([&](ShortcutConfig& c)
+                                           { c.set_override(row.command_id, new_sc); });
                         }
                     }
                     capturing_shortcut_ = false;
@@ -1590,9 +1631,8 @@ void SettingsPanel::draw_shortcuts_tab()
                     ImGui::SameLine();
                     if (ImGui::SmallButton("Clear"))
                     {
-                        shortcut_cfg_->set_override(row.command_id, "");
-                        shortcut_cfg_->apply_overrides();
-                        shortcut_cfg_->save(ShortcutConfig::default_path());
+                        edit_shortcuts([&](ShortcutConfig& c)
+                                       { c.set_override(row.command_id, ""); });
                     }
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Unbind shortcut");
@@ -1602,9 +1642,8 @@ void SettingsPanel::draw_shortcuts_tab()
                     ImGui::SameLine();
                     if (ImGui::SmallButton("X"))
                     {
-                        shortcut_cfg_->remove_override(row.command_id);
-                        shortcut_cfg_->apply_overrides();
-                        shortcut_cfg_->save(ShortcutConfig::default_path());
+                        edit_shortcuts([&](ShortcutConfig& c)
+                                       { c.remove_override(row.command_id); });
                     }
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Revert to default shortcut");
@@ -1634,9 +1673,7 @@ void SettingsPanel::draw_shortcuts_footer()
         if (ImGui::Button("Confirm Reset Shortcuts"))
         {
             confirm_reset_shortcuts = false;
-            shortcut_cfg_->reset_all();
-            shortcut_cfg_->apply_overrides();
-            shortcut_cfg_->save(ShortcutConfig::default_path());
+            edit_shortcuts([](ShortcutConfig& c) { c.reset_all(); });
         }
         ImGui::SameLine();
         if (ImGui::Button("Cancel##reset_shortcuts"))

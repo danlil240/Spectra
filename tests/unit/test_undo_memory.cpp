@@ -25,7 +25,9 @@
 #include "ipc/figure_ops.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/ops_undo.hpp"
+#include "ui/commands/plot_kind.hpp"
 #include "ui/commands/undo_manager.hpp"
+#include "ui/input/selection_context.hpp"
 
 namespace
 {
@@ -511,4 +513,31 @@ TEST(UndoMemory, AGroupCountsItsSteps)
     app.mgr.end_group();
     EXPECT_EQ(app.mgr.undo_count(), 1u);
     EXPECT_GE(app.mgr.memory_bytes(), 160'000u);
+}
+
+// The Plot menu asks what a series can be drawn as while it is on screen: the
+// answer must not copy the samples.
+TEST(PlotAsMenu, AsksWithoutCopyingTheSamples)
+{
+    Figure                   fig;
+    auto&                    ax = fig.subplot(1, 1, 1);
+    const std::vector<float> ramp(100'000, 1.0f);
+    const Series&            line     = ax.line(ramp, ramp);
+    const size_t             one_copy = ramp.size() * sizeof(float);
+
+    size_t targets = 0;
+    EXPECT_LT(allocated([&]() { targets = resolve_plot_as_targets({}, &fig, &ax).targets.size(); }),
+              one_copy / 10);
+    EXPECT_EQ(targets, 1u);
+    bool histogram_ok = false;
+    bool bar_ok       = true;
+    EXPECT_LT(allocated(
+                  [&]()
+                  {
+                      histogram_ok = plot_as_blocked_reason(line, PlotKind::Histogram).empty();
+                      bar_ok       = plot_as_blocked_reason(line, PlotKind::Bar).empty();
+                  }),
+              one_copy / 10);
+    EXPECT_TRUE(histogram_ok);
+    EXPECT_FALSE(bar_ok);
 }

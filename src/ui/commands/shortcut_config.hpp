@@ -64,6 +64,10 @@ class ShortcutConfig
     // Does NOT auto-apply; call apply_overrides() after loading.
     bool load(const std::string& path);
 
+    // Reads @p path again, runs @p change on the result, applies it and saves:
+    // bindings that another window or process saved meanwhile are kept.
+    bool edit_file(const std::string& path, const std::function<void(ShortcutConfig&)>& change);
+
     // Default config file path (<config dir>/keybindings.json, see core/config_paths.hpp).
     static std::string default_path();
 

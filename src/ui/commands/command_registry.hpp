@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -27,6 +28,13 @@ struct Command
     // Opaque owner token (e.g. the plugin module that registered the command);
     // nullptr for host commands.  Used to remove a plugin's commands on unload.
     const void* owner = nullptr;
+
+    // Why the command would do nothing right now ("No series is selected"),
+    // "" when it works.  Unset: it always works.  Cheap: the palette asks it
+    // for every visible row on every frame.
+    std::function<std::string()> unavailable;
+
+    std::string unavailable_reason() const { return unavailable ? unavailable() : std::string(); }
 };
 
 // Result from a fuzzy search query.
@@ -72,7 +80,8 @@ class CommandRegistry
     // Unregister a command by id.
     void unregister_command(const std::string& id);
 
-    // Execute a command by id. Returns false if not found or disabled.
+    // Execute a command by id. Returns false if not found or disabled.  A
+    // command that is unavailable is not run; the handler below hears why.
     bool execute(const std::string& id);
 
     // Fuzzy search across all commands. Returns results sorted by score (descending).
@@ -105,6 +114,12 @@ class CommandRegistry
     // Enable/disable a command.
     void set_enabled(const std::string& id, bool enabled);
 
+    // Sets Command::unavailable of a registered command (no-op otherwise).
+    void set_unavailable(const std::string& id, std::function<std::string()> reason);
+    // Called instead of the command when it is unavailable, with the reason.
+    using UnavailableHandler = std::function<void(const Command&, const std::string& reason)>;
+    void set_on_unavailable(UnavailableHandler handler);
+
     // Ids of all commands whose Command::owner is `owner` (empty for nullptr).
     std::vector<std::string> ids_owned_by(const void* owner) const;
 
@@ -118,10 +133,22 @@ class CommandRegistry
     // every-word match; shorter ones also match scattered letters.
     static int fuzzy_score(const std::string& query, const std::string& text);
 
+    // The registry calls on this one go to; this one itself by default.  Plugins keep one
+    // handle for as long as they are loaded, while the window it stands for may change
+    // (PluginManager::move_to_window()).
+    CommandRegistry& target()
+    {
+        CommandRegistry* to = forward_to_.load();
+        return to ? *to : *this;
+    }
+    void set_forward(CommandRegistry* to) { forward_to_.store(to); }
+
    private:
+    std::atomic<CommandRegistry*>            forward_to_{nullptr};
     mutable std::mutex                       mutex_;
     std::unordered_map<std::string, Command> commands_;
     std::vector<std::string>                 recent_ids_;   // Most recent first
+    UnavailableHandler                       on_unavailable_;
     static constexpr size_t                  MAX_RECENT = 20;
 };
 

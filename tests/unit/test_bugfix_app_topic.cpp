@@ -289,3 +289,32 @@ TEST_F(InprocTopicServerTest, LayoutBindingToDeclaredTopicGetsRetainedSamples)
               TopicBindingProvider::Result::Unavailable);
     EXPECT_EQ(server_.bind_topic("now", 9999, 0, ls), TopicBindingProvider::Result::Unavailable);
 }
+
+// An idle main loop is told once that samples wait, and again after it took them.
+TEST_F(InprocTopicServerTest, WakesTheOwnerWhenSamplesArrive)
+{
+    std::atomic<int>  wakes{0};
+    InprocTopicServer server;
+    server.set_wake_fn([&]() { ++wakes; });
+    server_.stop();
+    const std::string path = server.start(&registry_);
+    ASSERT_FALSE(path.empty());
+    ui::topics::TopicsPanel panel;
+    server.wire_topics_panel(panel, &registry_);
+    RawPublisher pub;
+    ASSERT_TRUE(pub.connect(path));
+    ASSERT_TRUE(pub.declare("a"));
+    ASSERT_TRUE(pub.publish("a", {1.0, 1.0}));
+    EXPECT_EQ(wakes, 0) << "nobody shows this topic";
+
+    ASSERT_TRUE(panel.submit_subscribe("a", fig_id_, 0));
+    drain_and_commit(server, *ax_);
+    ASSERT_TRUE(pub.publish("a", {2.0, 2.0}));
+    ASSERT_TRUE(pub.publish("a", {3.0, 3.0}));
+    EXPECT_EQ(wakes, 1);
+    drain_and_commit(server, *ax_);
+    ASSERT_TRUE(pub.publish("a", {4.0, 4.0}));
+    EXPECT_EQ(wakes, 2);
+    pub.close();
+    server.stop();
+}

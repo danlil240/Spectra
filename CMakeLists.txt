@@ -240,6 +240,13 @@ if(SPECTRA_PYTHON_WHEEL
     message(STATUS "SPECTRA_PYTHON_WHEEL: forcing portable x86_64 ISA (-march=x86-64 -mtune=generic)")
 endif()
 
+# GCC 15 turns {c - h, c + h} into a wrong fused multiply-add where the CPU it
+# builds for has one (-march=x86-64-v3, the default of Ubuntu's amd64v3 GCC).
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15
+   AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>")
+endif()
+
 # MSVC reads sources in the system code page unless told otherwise, which
 # mangles UTF-8 literals in the UI ("Zoom 0.59\u00d7" rendered a box).
 if(MSVC)
@@ -334,6 +341,7 @@ file(GLOB_RECURSE SPECTRA_DOC_SOURCES   src/doc/*.cpp)
 file(GLOB_RECURSE SPECTRA_IPC_SOURCES   src/ipc/*.cpp)
 file(GLOB SPECTRA_DAEMON_SOURCES
     src/daemon/session_graph.cpp
+    src/daemon/heartbeat_monitor.cpp
     src/daemon/process_manager.cpp
     src/daemon/figure_store.cpp
     src/daemon/window_feed.cpp
@@ -343,6 +351,7 @@ file(GLOB SPECTRA_DAEMON_SOURCES
     src/daemon/topic_message_handler.cpp
     src/daemon/figure_export.cpp
     src/daemon/local_client.cpp
+    src/agent/socket_watcher.cpp
     src/agent/window_ops.cpp
     src/agent/window_replica.cpp
     src/agent/window_undo.cpp
@@ -364,6 +373,7 @@ foreach(_ui_src
     src/ui/app/window_manager_bootstrap.cpp
     src/ui/app/window_ui_context_runtime.cpp
     src/ui/app/window_png_export.cpp
+    src/ui/app/offscreen_png_queue.cpp
     src/ui/app/render_to_file.cpp
     src/ui/input/input.cpp
     src/ui/input/input_pan_zoom.cpp
@@ -433,6 +443,8 @@ foreach(_ui_src
     src/ui/plot/plot_annotations.cpp
     src/ui/overlay/overlay_registry.cpp
     src/ui/overlay/series_probe.cpp
+    src/ui/overlay/axes3d_pick.cpp
+    src/ui/overlay/nearest_search.cpp
     src/ui/overlay/measure_math.cpp
     src/ui/overlay/offview_hint.cpp
     src/adapters/data_source_registry.cpp
@@ -615,11 +627,16 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(spectra PRIVATE -Wno-error=maybe-uninitialized)
 endif()
 
+if(WIN32)
+    target_link_libraries(spectra-core PRIVATE winmm)   # a finer clock for short waits
+endif()
 target_link_libraries(spectra PUBLIC spectra-core Vulkan::Vulkan)
 # dlopen: fontconfig is loaded at run time for fallback-font lookup (font_fallback.cpp).
 target_link_libraries(spectra PRIVATE ${CMAKE_DL_LIBS})
 if(WIN32)
-    target_link_libraries(spectra PRIVATE ws2_32 winmm)   # sockets and their waits (src/ipc)
+    target_link_libraries(spectra PRIVATE ws2_32)   # sockets (src/ipc)
+elseif(APPLE)
+    target_link_libraries(spectra PRIVATE "-framework CoreFoundation")   # reduced_motion.cpp
 endif()
 
 target_compile_definitions(spectra PUBLIC
@@ -939,6 +956,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/app/commands/commands_tools.cpp
         src/ui/app/commands/commands_plot.cpp
         src/ui/app/commands/commands_data.cpp
+        src/ui/app/commands/command_availability.cpp
         src/ui/app/commands/commands_app.cpp
         src/ui/app/commands/plugin_export_commands.cpp
         src/ui/app/commands/commands_style.cpp
@@ -1092,6 +1110,7 @@ if((SPECTRA_PX4_PLUGIN OR SPECTRA_USE_PX4) AND NOT EMSCRIPTEN)
     add_library(spectra_px4 STATIC
         ${_spectra_px4_sources}
         src/adapters/px4/ui/px4_log_plots.cpp
+        src/adapters/px4/ui/px4_layout_loader.cpp
         src/adapters/px4/ui/px4_ulog_binding.cpp
         src/adapters/px4/ui/mavlink_live.cpp
         src/adapters/px4/ui/mavlink_panel.cpp
@@ -1297,7 +1316,6 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
         add_executable(spectra-backend
             src/daemon/main.cpp
             src/daemon/agent_message_handler.cpp
-            src/daemon/heartbeat_monitor.cpp
         )
         target_link_libraries(spectra-backend PRIVATE ${_app_runtime})
         target_compile_features(spectra-backend PRIVATE cxx_std_20)

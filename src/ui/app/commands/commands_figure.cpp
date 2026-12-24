@@ -19,14 +19,36 @@
     #include "ui/theme/icons.hpp"
 #endif
 
+#include <algorithm>
+#include <iterator>
 #include <string>
+#include <vector>
 
 namespace spectra
 {
 
 #ifdef SPECTRA_USE_IMGUI
+void close_figure_reopenable(FigureManager&  fig_mgr,
+                             ui::ToastQueue& toasts,
+                             FigureId        id,
+                             const char*     verb)
+{
+    if (!fig_mgr.get_figure(id))
+        return;
+    if (fig_mgr.has_data(id))
+    {
+        // One toast at a time: its button reopens the figure closed last.
+        const uint64_t toast =
+            toasts.info_replacing("closed_figure", std::string(verb) + " " + fig_mgr.get_title(id));
+        toasts.set_lifetime(toast, 8.0f);
+        toasts.set_action(toast, "Reopen", [&fig_mgr]() { fig_mgr.reopen_closed(); });
+    }
+    fig_mgr.queue_close_keep_window(id);
+}
+
 void request_close_figure(FigureManager&               fig_mgr,
                           DocumentSession&             document,
+                          ui::ToastQueue&              toasts,
                           FigureId                     id,
                           const std::function<bool()>& close_window)
 {
@@ -39,8 +61,38 @@ void request_close_figure(FigureManager&               fig_mgr,
     document.prompt().request(
         UnsavedChangesPrompt::Reason::CloseFigure,
         document.is_figure_modified(id),
-        [&fig_mgr, id]() { fig_mgr.queue_close_keep_window(id); },
+        [&fig_mgr, &toasts, id]() { close_figure_reopenable(fig_mgr, toasts, id); },
         "\"" + fig_mgr.get_title(id) + "\"");
+}
+
+void request_close_figures(FigureManager&        fig_mgr,
+                           DocumentSession&      document,
+                           std::vector<FigureId> ids,
+                           FigureId              stays)
+{
+    std::erase_if(ids, [&](FigureId id) { return id == stays || !fig_mgr.get_figure(id); });
+    if (ids.empty())
+        return;
+    std::vector<FigureId> unsaved;
+    std::copy_if(ids.begin(),
+                 ids.end(),
+                 std::back_inserter(unsaved),
+                 [&](FigureId id) { return document.is_figure_modified(id); });
+    const std::string subject = unsaved.size() == 1
+                                    ? "\"" + fig_mgr.get_title(unsaved.front()) + "\""
+                                    : std::to_string(unsaved.size()) + " figures";
+    document.prompt().request(
+        UnsavedChangesPrompt::Reason::CloseFigure,
+        !unsaved.empty(),
+        [&fig_mgr, ids, stays]()
+        {
+            for (FigureId id : ids)
+                fig_mgr.queue_close_keep_window(id);
+            // The shown tab closes: show the one that stays.
+            if (std::find(ids.begin(), ids.end(), fig_mgr.active_index()) != ids.end())
+                fig_mgr.queue_switch(stays);
+        },
+        subject);
 }
 
 #endif
@@ -65,21 +117,18 @@ std::vector<CommandDescriptor> make_figure_commands(CommandContext& ctx)
                     "Ctrl+T",
                     "Figure",
                     static_cast<uint16_t>(ui::Icon::Plus),
-                    [&fig_mgr, &undo_mgr]()
+                    [&fig_mgr, &undo_mgr, &toasts = ctx.ui_ctx.toasts]()
                     {
                         // Undo closes the new figure again; redo opens another.
                         auto id = std::make_shared<FigureId>(INVALID_FIGURE_ID);
                         fig_mgr.queue_create(
-                            [&fig_mgr, &undo_mgr, id](FigureId created)
+                            [&fig_mgr, &undo_mgr, &toasts, id](FigureId created)
                             {
                                 *id = created;
                                 undo_mgr.push(UndoAction{
                                     "New figure",
-                                    [&fig_mgr, id]()
-                                    {
-                                        if (fig_mgr.get_figure(*id))
-                                            fig_mgr.queue_close_keep_window(*id);
-                                    },
+                                    [&fig_mgr, &toasts, id]()
+                                    { close_figure_reopenable(fig_mgr, toasts, *id); },
                                     [&fig_mgr, id]() {
                                         fig_mgr.queue_create([id](FigureId again) { *id = again; });
                                     }});
@@ -92,12 +141,12 @@ std::vector<CommandDescriptor> make_figure_commands(CommandContext& ctx)
          "Ctrl+W",
          "Figure",
          static_cast<uint16_t>(ui::Icon::Close),
-         [&fig_mgr, &document, close_window]()
+         [&fig_mgr, &document, &toasts = ctx.ui_ctx.toasts, close_window]()
          {
              // Ctrl+W / Q close the figure, never the app: the last
              // one leaves the start page (in a second window it
              // closes that window).  Unsaved changes ask first.
-             request_close_figure(fig_mgr, document, fig_mgr.active_index(), close_window);
+             request_close_figure(fig_mgr, document, toasts, fig_mgr.active_index(), close_window);
          }});
 
     // Brings back the figure closed last (tab menu; Ctrl+Shift+T is Topics).

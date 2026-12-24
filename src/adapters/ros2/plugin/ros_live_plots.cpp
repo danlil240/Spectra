@@ -9,7 +9,6 @@
 #include <cmath>
 #include <limits>
 #include <rclcpp/rclcpp.hpp>
-#include <set>
 #include <utility>
 #include <vector>
 
@@ -39,6 +38,11 @@ constexpr int64_t kClockRestartNs = kNsPerS;
 // One late message may too, so it takes this many in a row.
 constexpr double kStampRestartS       = 1.0;
 constexpr int    kStampRestartSamples = 3;
+
+std::string missing_type_text(const std::string& type)
+{
+    return "The ROS type " + type + " is not installed on this machine";
+}
 
 }   // namespace
 
@@ -110,8 +114,10 @@ RosLivePlots::Topic* RosLivePlots::subscribe(const std::string& topic, std::stri
     t.clock = std::make_shared<ArrivalClock>();
     // When messages arrive, for the topic's state.  Hub thread; one writer.
     t.sub->set_message_callback(
-        [arrival = t.clock, clock = clock_](const SubscriberStats&)
+        [arrival = t.clock, clock = clock_, wake = wake_](const SubscriberStats&)
         {
+            if (wake && arrival->wake_wanted.exchange(false, std::memory_order_acq_rel))
+                wake();
             if (!clock)
                 return;
             const int64_t now  = clock->now().nanoseconds();
@@ -131,7 +137,7 @@ RosLivePlots::Topic* RosLivePlots::subscribe(const std::string& topic, std::stri
         });
     if (!t.sub->start())
     {
-        error = "The ROS type " + type + " is not available on this machine";
+        error = missing_type_text(type);
         return nullptr;
     }
     t.subscribed_ns      = node_now_ns();
@@ -322,7 +328,10 @@ bool RosLivePlots::connect(Feed& feed, std::string& error)
         spec.field = default_plot_field(core_, core_.topic_type(spec.topic));
         if (spec.field.empty())
         {
-            error = "No numeric field to plot in " + spec.topic;
+            const std::string type = core_.topic_type(spec.topic);
+            error                  = core_.introspector() && core_.introspector()->introspect(type)
+                                         ? "No numeric field to plot in " + spec.topic
+                                         : missing_type_text(type);
             return false;
         }
     }
@@ -382,6 +391,8 @@ LineSeries* RosLivePlots::plot_when_ready(const RosPlotSpec& spec, Axes& ax, std
     const bool first = ax.series().empty();
     if (!make_feed(spec, ax, feed, error))
         return nullptr;
+    if (LineSeries* shown = same_line(ax, feed.spec, [this](LineSeries& l) { return spec_of(l); }))
+        return shown;
     LineSeries& line = ax.line();
     line.label(plot_label(feed.spec));
     if (first && !spec.is_xy())
@@ -447,6 +458,7 @@ void RosLivePlots::attach(LineSeries& line, Axes& ax, Feed feed)
             ax.ylabel(feed.spec.field);
     }
     feed.instance = line.instance_id();
+    failed_.erase(feed.instance);
     line.set_data_binding(plot_binding(feed.spec));
     feeds_[&line] = std::move(feed);
 }
@@ -522,6 +534,7 @@ void RosLivePlots::connect_waiting(std::span<Figure* const> figures)
         {
             const std::vector<std::string> topics = feed.spec.topics();
             error_                                = error;
+            failed_[feed.instance]                = error;
             it                                    = feeds_.erase(it);
             release_unused(topics);
             continue;
@@ -576,7 +589,48 @@ bool RosLivePlots::in_order(LineSeries& s, Feed& feed, double x)
         s.set_y(std::span<const double>{});
         return true;
     }
+    ++feed.late;
     return false;
+}
+
+std::string RosLivePlots::note(const Axes& ax) const
+{
+    std::string text;
+    for (const auto& sp : ax.series())
+    {
+        const auto* line = dynamic_cast<const LineSeries*>(sp.get());
+        if (!line)
+            continue;
+        if (line->point_count() > 0)
+            return {};
+        if (!text.empty())
+            continue;
+        if (const auto why = failed_.find(line->instance_id()); why != failed_.end())
+            text = why->second;
+        const auto it = feeds_.find(sp.get());
+        if (it == feeds_.end() || it->second.instance != line->instance_id())
+            continue;
+        for (const std::string& topic : it->second.spec.topics())
+        {
+            if (it->second.waiting() && core_.topic_type(topic).empty())
+                text = "Waiting for " + topic;
+            const auto t = topics_.find(topic);
+            if (t != topics_.end() && t->second.clock && t->second.clock->last_ns.load() <= 0
+                && node_now_ns() - t->second.subscribed_ns > kNsPerS)
+                text = "No message on " + topic + " yet";
+        }
+    }
+    return text;
+}
+
+RosLivePlots::Losses RosLivePlots::losses() const
+{
+    Losses out;
+    for (const auto& [name, topic] : topics_)
+        out.dropped += topic.sub ? topic.sub->stats().samples_dropped : 0;
+    for (const auto& [series, feed] : feeds_)
+        out.late += feed.late;
+    return out;
 }
 
 void RosLivePlots::append(LineSeries& s, Feed& feed, double x, double y)
@@ -746,6 +800,26 @@ size_t RosLivePlots::update(Figure& figure)
     return added;
 }
 
+void RosLivePlots::want_wake(Figure& figure)
+{
+    for_each_axes(figure,
+                  [&](Axes& ax)
+                  {
+                      for (const auto& sp : ax.series())
+                      {
+                          const auto it = feeds_.find(sp.get());
+                          if (it == feeds_.end())
+                              continue;
+                          for (const Input& in : it->second.inputs)
+                          {
+                              if (const auto t = topics_.find(in.topic); t != topics_.end())
+                                  t->second.clock->wake_wanted.store(true,
+                                                                     std::memory_order_release);
+                          }
+                      }
+                  });
+}
+
 bool RosLivePlots::tick(std::span<Figure* const> shown, std::span<Figure* const> all)
 {
     if (feeds_.empty() && topics_.empty())
@@ -754,22 +828,28 @@ bool RosLivePlots::tick(std::span<Figure* const> shown, std::span<Figure* const>
     // Feeds whose series is gone (removed, or its figure closed).
     if (!feeds_.empty())
     {
-        std::set<std::pair<const Series*, uint64_t>> alive;
+        for (auto& [series, feed] : feeds_)
+            feed.alive = false;
         for (Figure* fig : all.empty() ? shown : all)
         {
             if (!fig)
                 continue;
-            for_each_axes(*fig,
-                          [&](Axes& ax)
-                          {
-                              for (const auto& sp : ax.series())
-                                  alive.emplace(sp.get(), sp->instance_id());
-                          });
+            for_each_axes(
+                *fig,
+                [&](Axes& ax)
+                {
+                    for (const auto& sp : ax.series())
+                    {
+                        const auto it = feeds_.find(sp.get());
+                        if (it != feeds_.end() && it->second.instance == sp->instance_id())
+                            it->second.alive = true;
+                    }
+                });
         }
         std::vector<std::string> touched;
         for (auto it = feeds_.begin(); it != feeds_.end();)
         {
-            if (alive.count({it->first, it->second.instance}) != 0)
+            if (it->second.alive)
             {
                 ++it;
                 continue;
@@ -790,6 +870,12 @@ bool RosLivePlots::tick(std::span<Figure* const> shown, std::span<Figure* const>
     auto is_shown = [&](const Figure* fig)
     { return std::find(shown.begin(), shown.end(), fig) != shown.end(); };
     bool redraw = false;
+    // Before the samples are taken, so that one that comes meanwhile is not left waiting.
+    for (Figure* fig : shown)
+    {
+        if (fig)
+            want_wake(*fig);
+    }
     for (Figure* fig : all.empty() ? shown : all)
     {
         if (fig && update(*fig) > 0 && is_shown(fig))

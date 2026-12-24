@@ -17,6 +17,143 @@
 namespace spectra
 {
 
+VulkanBackend::FrameAcquire VulkanBackend::acquire_frame(WindowContext& wctx,
+                                                         uint64_t       timeout_ns,
+                                                         FrameProfiler* profiler)
+{
+    if (device_lost_ || headless_)
+        return FrameAcquire::Failed;
+    if (wctx.image_acquired)
+        return FrameAcquire::Ready;
+
+    // Windowed mode — refuse to run on a window whose swapchain or per-frame
+    // objects are missing (failed/partial recreation); the caller recreates it.
+    {
+        const size_t fence_count = wctx.in_flight_fences.size();
+        if (wctx.swapchain.swapchain == VK_NULL_HANDLE || fence_count == 0
+            || wctx.image_available_semaphores.size() != fence_count
+            || wctx.command_buffers.size() < fence_count
+            || wctx.fence_submit_index.size() != fence_count
+            || wctx.swapchain.framebuffers.size() != wctx.swapchain.images.size())
+        {
+            wctx.swapchain_dirty       = true;
+            wctx.swapchain_invalidated = true;
+            return FrameAcquire::Failed;
+        }
+        if (wctx.current_flight_frame >= fence_count)
+            wctx.current_flight_frame = 0;
+    }
+
+    // Windowed mode — wait for this slot's previous work to finish.
+    if (profiler)
+        profiler->begin_stage("vk_wait_fences");
+    VkResult fence_status = vkWaitForFences(ctx_.device,
+                                            1,
+                                            &wctx.in_flight_fences[wctx.current_flight_frame],
+                                            VK_TRUE,
+                                            timeout_ns);
+    if (profiler)
+        profiler->end_stage("vk_wait_fences");
+    if (fence_status == VK_ERROR_DEVICE_LOST)
+    {
+        device_lost_ = true;
+        SPECTRA_LOG_ERROR("vulkan", "acquire_frame: device lost while waiting on fence");
+        return FrameAcquire::Failed;
+    }
+    if (fence_status == VK_TIMEOUT)
+    {
+        // Previous frame's GPU work hasn't finished within the timeout.
+        // Skip this window for the current tick to avoid blocking the
+        // entire render loop (other windows, input processing, animations).
+        if (timeout_ns > 0)
+            SPECTRA_LOG_DEBUG("vulkan", "acquire_frame: fence wait timed out, skipping frame");
+        return FrameAcquire::Busy;
+    }
+    if (fence_status != VK_SUCCESS)
+    {
+        SPECTRA_LOG_ERROR("vulkan",
+                          "acquire_frame: fence wait failed with result "
+                              + std::to_string(static_cast<int>(fence_status)));
+        return FrameAcquire::Failed;
+    }
+    // The slot's previous submission (and every earlier one on the queue) is done.
+    note_fence_completed(wctx, wctx.current_flight_frame);
+    free_retired_swapchains(wctx);
+
+    // Acquire next swapchain image BEFORE resetting fence.
+    // Bounded timeout prevents indefinite stalls when the compositor
+    // is slow to deliver images (resize storms, minimized windows).
+    if (profiler)
+        profiler->begin_stage("vk_acquire");
+    VkResult result =
+        vkAcquireNextImageKHR(ctx_.device,
+                              wctx.swapchain.swapchain,
+                              timeout_ns,
+                              wctx.image_available_semaphores[wctx.current_flight_frame],
+                              VK_NULL_HANDLE,
+                              &wctx.current_image_index);
+    if (profiler)
+        profiler->end_stage("vk_acquire");
+
+    if (result == VK_ERROR_OUT_OF_DATE_KHR)
+    {
+        wctx.swapchain_invalidated = true;
+        return FrameAcquire::Failed;   // Swapchain truly unusable — caller must recreate
+    }
+    if (result == VK_ERROR_SURFACE_LOST_KHR)
+    {
+        // The surface itself is gone (compositor restart, display change).
+        // Mark for full surface + swapchain recreation.
+        wctx.surface_lost          = true;
+        wctx.swapchain_dirty       = true;
+        wctx.swapchain_invalidated = true;
+        SPECTRA_LOG_WARN("vulkan", "acquire_frame: acquire returned SURFACE_LOST, will recreate");
+        return FrameAcquire::Failed;
+    }
+    if (result == VK_TIMEOUT || result == VK_NOT_READY)
+    {
+        // Compositor hasn't delivered an image within the timeout.
+        // Skip this window for the current tick — don't block the loop.
+        if (timeout_ns > 0)
+            SPECTRA_LOG_DEBUG("vulkan", "acquire_frame: acquire timed out, skipping frame");
+        return FrameAcquire::Busy;
+    }
+    if (result == VK_SUBOPTIMAL_KHR)
+    {
+        // Surface size no longer matches the swapchain.  Skip this frame and
+        // let the caller recreate — presenting a stretched image causes
+        // visible brightness flicker and misaligned UI chrome during resize.
+        // The acquire succeeded, so the image_available semaphore has a
+        // pending signal that nothing will wait on: consume it now so the
+        // semaphore is never re-acquired while still signalled
+        // (VUID-vkAcquireNextImageKHR-semaphore-01286).
+        consume_unused_acquire(wctx);
+        wctx.swapchain_dirty       = true;
+        wctx.swapchain_invalidated = true;
+        return FrameAcquire::Failed;
+    }
+    if (result == VK_ERROR_DEVICE_LOST)
+    {
+        device_lost_ = true;
+        SPECTRA_LOG_ERROR("vulkan", "acquire_frame: device lost during acquire");
+        return FrameAcquire::Failed;
+    }
+    if (result != VK_SUCCESS)
+    {
+        // Any other failure leaves the image index undefined and the
+        // semaphore unsignalled: never record or submit with them.
+        SPECTRA_LOG_ERROR("vulkan",
+                          "acquire_frame: acquire failed with result "
+                              + std::to_string(static_cast<int>(result)));
+        wctx.swapchain_dirty       = true;
+        wctx.swapchain_invalidated = true;
+        return FrameAcquire::Failed;
+    }
+
+    wctx.image_acquired = true;
+    return FrameAcquire::Ready;
+}
+
 bool VulkanBackend::begin_frame(FrameProfiler* profiler)
 {
     // NOTE: do NOT reset ubo_next_offset_ here.  In multi-window mode,
@@ -51,131 +188,9 @@ bool VulkanBackend::begin_frame(FrameProfiler* profiler)
         return true;
     }
 
-    // Windowed mode — refuse to run on a window whose swapchain or per-frame
-    // objects are missing (failed/partial recreation); the caller recreates it.
-    {
-        auto&        w           = *active_window_;
-        const size_t fence_count = w.in_flight_fences.size();
-        if (w.swapchain.swapchain == VK_NULL_HANDLE || fence_count == 0
-            || w.image_available_semaphores.size() != fence_count
-            || w.command_buffers.size() < fence_count || w.fence_submit_index.size() != fence_count
-            || w.swapchain.framebuffers.size() != w.swapchain.images.size())
-        {
-            w.swapchain_dirty       = true;
-            w.swapchain_invalidated = true;
-            return false;
-        }
-        if (w.current_flight_frame >= fence_count)
-            w.current_flight_frame = 0;
-    }
-
-    // Windowed mode — wait for this slot's previous work to finish.
-    // Use a bounded timeout (100ms) to prevent indefinite stalls when
-    // the presentation engine is backed up (multi-window, resize storms).
-    static constexpr uint64_t FENCE_TIMEOUT_NS   = 100'000'000;   // 100ms
-    static constexpr uint64_t ACQUIRE_TIMEOUT_NS = 100'000'000;   // 100ms
-    if (profiler)
-        profiler->begin_stage("vk_wait_fences");
-    VkResult fence_status =
-        vkWaitForFences(ctx_.device,
-                        1,
-                        &active_window_->in_flight_fences[active_window_->current_flight_frame],
-                        VK_TRUE,
-                        FENCE_TIMEOUT_NS);
-    if (profiler)
-        profiler->end_stage("vk_wait_fences");
-    if (fence_status == VK_ERROR_DEVICE_LOST)
-    {
-        device_lost_ = true;
-        SPECTRA_LOG_ERROR("vulkan", "begin_frame: device lost while waiting on fence");
+    if (acquire_frame(*active_window_, FRAME_WAIT_NS, profiler) != FrameAcquire::Ready)
         return false;
-    }
-    if (fence_status == VK_TIMEOUT)
-    {
-        // Previous frame's GPU work hasn't finished within the timeout.
-        // Skip this window for the current tick to avoid blocking the
-        // entire render loop (other windows, input processing, animations).
-        SPECTRA_LOG_DEBUG("vulkan", "begin_frame: fence wait timed out, skipping frame");
-        return false;
-    }
-    if (fence_status != VK_SUCCESS)
-    {
-        SPECTRA_LOG_ERROR("vulkan",
-                          "begin_frame: fence wait failed with result "
-                              + std::to_string(static_cast<int>(fence_status)));
-        return false;
-    }
-    // The slot's previous submission (and every earlier one on the queue) is done.
-    note_fence_completed(*active_window_, active_window_->current_flight_frame);
-
-    // Acquire next swapchain image BEFORE resetting fence.
-    // Bounded timeout prevents indefinite stalls when the compositor
-    // is slow to deliver images (resize storms, minimized windows).
-    if (profiler)
-        profiler->begin_stage("vk_acquire");
-    VkResult result = vkAcquireNextImageKHR(
-        ctx_.device,
-        active_window_->swapchain.swapchain,
-        ACQUIRE_TIMEOUT_NS,
-        active_window_->image_available_semaphores[active_window_->current_flight_frame],
-        VK_NULL_HANDLE,
-        &active_window_->current_image_index);
-    if (profiler)
-        profiler->end_stage("vk_acquire");
-
-    if (result == VK_ERROR_OUT_OF_DATE_KHR)
-    {
-        active_window_->swapchain_invalidated = true;
-        return false;   // Swapchain truly unusable — caller must recreate
-    }
-    if (result == VK_ERROR_SURFACE_LOST_KHR)
-    {
-        // The surface itself is gone (compositor restart, display change).
-        // Mark for full surface + swapchain recreation.
-        active_window_->surface_lost          = true;
-        active_window_->swapchain_dirty       = true;
-        active_window_->swapchain_invalidated = true;
-        SPECTRA_LOG_WARN("vulkan", "begin_frame: acquire returned SURFACE_LOST, will recreate");
-        return false;
-    }
-    if (result == VK_TIMEOUT || result == VK_NOT_READY)
-    {
-        // Compositor hasn't delivered an image within the timeout.
-        // Skip this window for the current tick — don't block the loop.
-        SPECTRA_LOG_DEBUG("vulkan", "begin_frame: acquire timed out, skipping frame");
-        return false;
-    }
-    if (result == VK_SUBOPTIMAL_KHR)
-    {
-        // Surface size no longer matches the swapchain.  Skip this frame and
-        // let the caller recreate — presenting a stretched image causes
-        // visible brightness flicker and misaligned UI chrome during resize.
-        // The acquire succeeded, so the image_available semaphore has a
-        // pending signal that nothing will wait on: consume it now so the
-        // semaphore is never re-acquired while still signalled
-        // (VUID-vkAcquireNextImageKHR-semaphore-01286).
-        consume_unused_acquire(*active_window_);
-        active_window_->swapchain_dirty       = true;
-        active_window_->swapchain_invalidated = true;
-        return false;
-    }
-    if (result == VK_ERROR_DEVICE_LOST)
-    {
-        device_lost_ = true;
-        SPECTRA_LOG_ERROR("vulkan", "begin_frame: device lost during acquire");
-        return false;
-    }
-    if (result != VK_SUCCESS)
-    {
-        // Any other failure leaves the image index undefined and the
-        // semaphore unsignalled: never record or submit with them.
-        SPECTRA_LOG_ERROR(
-            "vulkan",
-            "begin_frame: acquire failed with result " + std::to_string(static_cast<int>(result)));
-        active_window_->swapchain_dirty       = true;
-        active_window_->swapchain_invalidated = true;
-        return false;
-    }
+    active_window_->image_acquired = false;   // end_frame() presents it
 
     // Only reset fence after successful acquisition
     vkResetFences(ctx_.device,
@@ -381,6 +396,8 @@ void VulkanBackend::begin_render_pass(const Color& clear_color)
     }
 
     vkCmdBeginRenderPass(active_window_->current_cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
+    geometry_missing_ = false;
+    indices_missing_  = false;
 }
 
 void VulkanBackend::end_render_pass()
@@ -397,6 +414,9 @@ void VulkanBackend::bind_pipeline(PipelineHandle handle)
         auto layout_it = pipeline_layouts_.find(handle.id);
         current_pipeline_layout_ =
             (layout_it != pipeline_layouts_.end()) ? layout_it->second : pipeline_layout_;
+        const auto type_it = pipeline_types_.find(handle.id);
+        pipeline_reads_buffer_ =
+            type_it == pipeline_types_.end() || type_it->second != PipelineType::Image2D;
     }
 }
 
@@ -404,14 +424,20 @@ void VulkanBackend::bind_buffer(BufferHandle handle, uint32_t binding)
 {
     auto it = buffers_.find(handle.id);
     if (it == buffers_.end())
+    {
+        geometry_missing_ = true;
         return;
+    }
 
-    auto& entry    = it->second;
-    entry.last_use = frame_counter_ + 1;   // the submission being recorded
+    auto& entry = it->second;
+    auto& mem   = memory_for_draw(entry);
+    if (entry.usage != BufferUsage::Uniform)
+        geometry_missing_ =
+            entry.usage == BufferUsage::Storage && mem.descriptor_set == VK_NULL_HANDLE;
 
     VkPipelineLayout layout =
         current_pipeline_layout_ ? current_pipeline_layout_ : pipeline_layout_;
-    if (entry.usage == BufferUsage::Uniform && entry.descriptor_set != VK_NULL_HANDLE)
+    if (entry.usage == BufferUsage::Uniform && mem.descriptor_set != VK_NULL_HANDLE)
     {
         uint32_t dynamic_offset = ubo_bound_offset_;
         vkCmdBindDescriptorSets(active_window_->current_cmd,
@@ -419,25 +445,25 @@ void VulkanBackend::bind_buffer(BufferHandle handle, uint32_t binding)
                                 layout,
                                 0,
                                 1,
-                                &entry.descriptor_set,
+                                &mem.descriptor_set,
                                 1,
                                 &dynamic_offset);
     }
-    else if (entry.usage == BufferUsage::Storage && entry.descriptor_set != VK_NULL_HANDLE)
+    else if (entry.usage == BufferUsage::Storage && mem.descriptor_set != VK_NULL_HANDLE)
     {
         vkCmdBindDescriptorSets(active_window_->current_cmd,
                                 VK_PIPELINE_BIND_POINT_GRAPHICS,
                                 layout,
                                 1,
                                 1,
-                                &entry.descriptor_set,
+                                &mem.descriptor_set,
                                 0,
                                 nullptr);
     }
     else if (entry.usage == BufferUsage::Vertex)
     {
         // Only actual vertex buffers may be bound as vertex buffers.
-        VkBuffer     bufs[]    = {entry.gpu_buffer.buffer()};
+        VkBuffer     bufs[]    = {mem.gpu_buffer.buffer()};
         VkDeviceSize offsets[] = {0};
         vkCmdBindVertexBuffers(active_window_->current_cmd, binding, 1, bufs, offsets);
     }
@@ -446,14 +472,13 @@ void VulkanBackend::bind_buffer(BufferHandle handle, uint32_t binding)
 
 void VulkanBackend::bind_index_buffer(BufferHandle handle)
 {
-    auto it = buffers_.find(handle.id);
-    if (it == buffers_.end())
+    auto it          = buffers_.find(handle.id);
+    indices_missing_ = it == buffers_.end();
+    if (indices_missing_)
         return;
 
-    auto& entry    = it->second;
-    entry.last_use = frame_counter_ + 1;
     vkCmdBindIndexBuffer(active_window_->current_cmd,
-                         entry.gpu_buffer.buffer(),
+                         memory_for_draw(it->second).gpu_buffer.buffer(),
                          0,
                          VK_INDEX_TYPE_UINT32);
 }
@@ -541,6 +566,8 @@ void VulkanBackend::set_line_width(float width)
 
 void VulkanBackend::draw(uint32_t vertex_count, uint32_t first_vertex)
 {
+    if (geometry_missing_ && pipeline_reads_buffer_)
+        return;
     vkCmdDraw(active_window_->current_cmd, vertex_count, 1, first_vertex, 0);
 }
 
@@ -549,6 +576,8 @@ void VulkanBackend::draw_instanced(uint32_t vertex_count,
                                    uint32_t first_vertex,
                                    uint32_t first_instance)
 {
+    if (geometry_missing_ && pipeline_reads_buffer_)
+        return;
     vkCmdDraw(active_window_->current_cmd,
               vertex_count,
               instance_count,
@@ -558,6 +587,8 @@ void VulkanBackend::draw_instanced(uint32_t vertex_count,
 
 void VulkanBackend::draw_indexed(uint32_t index_count, uint32_t first_index, int32_t vertex_offset)
 {
+    if (geometry_missing_ || indices_missing_)
+        return;
     vkCmdDrawIndexed(active_window_->current_cmd, index_count, 1, first_index, vertex_offset, 0);
 }
 
@@ -567,6 +598,8 @@ void VulkanBackend::draw_indexed_instanced(uint32_t index_count,
                                            int32_t  vertex_offset,
                                            uint32_t first_instance)
 {
+    if (geometry_missing_ || indices_missing_)
+        return;
     vkCmdDrawIndexed(active_window_->current_cmd,
                      index_count,
                      instance_count,

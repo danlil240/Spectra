@@ -698,6 +698,50 @@ TEST(ArrayFields, TypedListsBecomeJsonArrays)
               R"([{"x":1,"y":2},{"x":3}])");
 }
 
+// A replayed call fills the form with what was sent, also lists and texts with commas.
+TEST(ArrayFields, ReplayKeepsLists)
+{
+    const auto field = [](const char* path, FieldType type, bool array, const char* value)
+    {
+        ServiceFieldValue fv;
+        fv.path      = path;
+        fv.type      = type;
+        fv.is_array  = array;
+        fv.value_str = value;
+        return fv;
+    };
+    const std::vector<ServiceFieldValue> sent = {
+        field("ids", FieldType::Int32, true, "[1, 2, 3]"),
+        field("names", FieldType::String, true, "[\"a, b\", \"c]\"]"),
+        field("note", FieldType::String, false, "say \"x\", {y}\nz"),
+        field("empty", FieldType::String, false, ""),
+        field("pose.x", FieldType::Float64, false, "1.5"),
+        field("on", FieldType::Bool, false, "true"),
+    };
+    CallRecord rec;
+    rec.service_name = "/s";
+    rec.request_json = ServiceCaller::fields_to_json(sent);
+    CallRecord copy;
+    ASSERT_TRUE(ServiceCaller::record_from_json(ServiceCaller::record_to_json(rec), copy));
+
+    std::vector<ServiceFieldValue> form = sent;
+    for (auto& fv : form)
+        fv.value_str = "0";
+    ASSERT_TRUE(ServiceCaller::json_to_fields(copy.request_json, form));
+    EXPECT_EQ(form[0].value_str, "[1,2,3]");
+    EXPECT_EQ(form[1].value_str, "[\"a, b\",\"c]\"]");
+    EXPECT_EQ(form[2].value_str, sent[2].value_str);
+    EXPECT_EQ(form[3].value_str, "");
+    EXPECT_EQ(form[4].value_str, "1.5");
+    EXPECT_EQ(form[5].value_str, "true");
+
+    ASSERT_TRUE(ServiceCaller::json_to_fields(R"({"pose": {"x": 2.5}})", form));
+    EXPECT_EQ(form[4].value_str, "2.5");
+    // A number that is a text must not throw.
+    EXPECT_TRUE(
+        ServiceCaller::record_from_json(R"({"service": "/s", "latency_ms": "fast"})", copy));
+}
+
 TEST(ArrayFields, SchemaArraysAreOneListField)
 {
     MessageSchema   schema;

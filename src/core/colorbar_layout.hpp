@@ -25,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include "axis_ticks.hpp"
 #include "image_colormap.hpp"
 
 namespace spectra::colorbar_layout
@@ -89,7 +90,11 @@ inline std::optional<Source> find_source(const AxesBase& axes)
                 continue;
             // surface3d.frag maps the data z over the series' effective
             // colormap range (explicit colormap_range, else the data z range).
-            return Source{sf->cmap(), Mapping::Surface, sf->colormap_min(), sf->colormap_max(), {}};
+            return Source{sf->cmap(),
+                          Mapping::Surface,
+                          sf->color_value_min(),
+                          sf->color_value_max(),
+                          {}};
         }
         if (const auto* img = dynamic_cast<const ImageSeries*>(sp.get()))
         {
@@ -188,14 +193,20 @@ struct Tick
     std::string label;
 };
 
+// Numbers of this size are written with a shared "×10ⁿ" above the bar.
+inline bool needs_shared_exponent(double v)
+{
+    const double av = std::abs(v);
+    return av != 0.0 && (av >= 1e5 || av < 1e-3);
+}
+
 // Format a tick value with just enough decimals for the given step.
 inline std::string format_tick(double v, double step)
 {
     if (std::abs(v) < step * 1e-6)
         v = 0.0;
-    const double av = std::abs(v);
-    if (av != 0.0 && (av >= 1e5 || av < 1e-3))
-        return std::format("{:.2g}", v);
+    if (needs_shared_exponent(v))
+        return std::format("{:.4g}", v);
     // Fewest decimals that represent the step exactly (0.25 -> 2, 5 -> 0).
     int decimals = 0;
     for (double scaled = step; decimals < 6; ++decimals, scaled *= 10.0)
@@ -207,8 +218,10 @@ inline std::string format_tick(double v, double step)
 }
 
 // About 4-6 "nice" ticks (1/2/2.5/5 x 10^n steps) inside [vmin, vmax].  A
-// degenerate range yields a single tick at the value.
-inline std::vector<Tick> compute_ticks(double vmin, double vmax)
+// degenerate range yields a single tick at the value.  Very large and very
+// small numbers are labelled as on an axis (choose_tick_format): *shared gets
+// the part common to all of them ("×10⁵", "+10⁶") and must then be shown too.
+inline std::vector<Tick> compute_ticks(double vmin, double vmax, std::string* shared = nullptr)
 {
     std::vector<Tick> ticks;
     if (!std::isfinite(vmin) || !std::isfinite(vmax))
@@ -257,6 +270,21 @@ inline std::vector<Tick> compute_ticks(double vmin, double vmax)
             break;
         ticks.push_back({v, format_tick(v, best)});
     }
+    const bool plain = std::none_of(
+        ticks.begin(),
+        ticks.end(),
+        [&](const Tick& t)
+        { return std::abs(t.value) >= best * 1e-6 && needs_shared_exponent(t.value); });
+    if (plain || !shared)
+        return ticks;
+
+    std::vector<double> values;
+    for (const Tick& t : ticks)
+        values.push_back(t.value);
+    const TickFormat fmt = choose_tick_format(values, best, vmin, vmax);
+    for (Tick& t : ticks)
+        t.label = format_tick_label(t.value, fmt);
+    *shared = format_tick_offset(fmt);
     return ticks;
 }
 
@@ -272,6 +300,7 @@ struct Colorbar
     Source                  source;
     Rect                    bar;
     std::vector<PlacedTick> ticks;
+    std::string             shared_label;   // "×10⁵" for all ticks: above the bar's left edge
 };
 
 // The colorbar of an axes that wants one and has room for it.
@@ -283,9 +312,9 @@ inline std::optional<Colorbar> layout(const AxesBase& axes)
     const Rect bar    = bar_rect(axes.viewport(), dynamic_cast<const Axes3D*>(&axes) != nullptr);
     if (!source || bar.h < 4.0f)
         return std::nullopt;
-    Colorbar     out{std::move(*source), bar, {}};
+    Colorbar     out{std::move(*source), bar, {}, {}};
     const double range = out.source.vmax - out.source.vmin;
-    for (auto& tick : compute_ticks(out.source.vmin, out.source.vmax))
+    for (auto& tick : compute_ticks(out.source.vmin, out.source.vmax, &out.shared_label))
     {
         const double t = range != 0.0 ? (tick.value - out.source.vmin) / range : 0.5;
         out.ticks.push_back(

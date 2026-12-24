@@ -3,13 +3,17 @@
     #include "annotation.hpp"
 
     #include <algorithm>
+    #include <cfloat>
     #include <cmath>
     #include <cstring>
     #include <format>
     #include <imgui.h>
     #include <spectra/axes.hpp>
+    #include <utility>
 
+    #include "core/bidi.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
 
 namespace spectra
 {
@@ -43,6 +47,7 @@ size_t AnnotationManager::add(double data_x, double data_y, const Axes* axes)
     // Prepare edit buffer
     std::memset(edit_buf_, 0, sizeof(edit_buf_));
     edit_original_text_.clear();
+    edit_before_.reset();
     edit_just_opened_ = true;
 
     return idx;
@@ -62,6 +67,7 @@ void AnnotationManager::begin_edit(size_t index)
     for (auto& ann : annotations_)
         ann.editing = false;
     auto& a             = annotations_[index];
+    edit_before_        = a;
     a.editing           = true;
     edit_original_text_ = a.text;
     std::memset(edit_buf_, 0, sizeof(edit_buf_));
@@ -115,6 +121,28 @@ void AnnotationManager::clear()
 {
     annotations_.clear();
     drag_active_ = false;
+}
+
+void AnnotationManager::commit_edit(const std::string& text)
+{
+    const auto it = std::find_if(annotations_.begin(),
+                                 annotations_.end(),
+                                 [](const Annotation& a) { return a.editing; });
+    if (it == annotations_.end())
+        return;
+    const auto                index  = static_cast<size_t>(it - annotations_.begin());
+    std::optional<Annotation> before = std::exchange(edit_before_, std::nullopt);
+    std::optional<Annotation> after;
+    it->text    = text;
+    it->editing = false;
+    if (text.empty())
+        remove(index);
+    else
+        after = *it;
+    std::memset(edit_buf_, 0, sizeof(edit_buf_));
+    const bool changed = before ? before->text != text : after.has_value();
+    if (changed && on_edited_)
+        on_edited_(index, before, after);
 }
 
 void AnnotationManager::cancel_editing()
@@ -180,6 +208,41 @@ void AnnotationManager::cancel_drag()
     drag_active_ = false;
 }
 
+namespace
+{
+// Widest annotation text, unscaled: longer notes wrap.
+constexpr float MAX_ANNOTATION_TEXT_W = 400.0f;
+
+// The box of an annotation's text, kept inside the plot.
+struct AnnotationBox
+{
+    float left = 0.0f, top = 0.0f, width = 0.0f, height = 0.0f;
+    float wrap = 0.0f;   // width its text wraps at
+};
+
+AnnotationBox annotation_box(const char* text,
+                             float       cx,
+                             float       cy,
+                             ImFont*     font,
+                             float       font_size,
+                             float       pad_x,
+                             float       pad_y,
+                             const Rect& plot)
+{
+    AnnotationBox b;
+    b.wrap             = std::max(font_size * 4.0f,
+                      std::min(MAX_ANNOTATION_TEXT_W * ui::overlay_scale(), plot.w - pad_x * 2.0f));
+    const ImVec2 size  = font->CalcTextSizeA(font_size, FLT_MAX, b.wrap, text);
+    b.width            = size.x + pad_x * 2.0f;
+    b.height           = size.y + pad_y * 2.0f;
+    const float room_x = std::max(plot.x, plot.x + plot.w - b.width);
+    const float room_y = std::max(plot.y, plot.y + plot.h - b.height);
+    b.left             = std::clamp(cx - b.width * 0.5f, plot.x, room_x);
+    b.top              = std::clamp(cy - b.height * 0.5f, plot.y, room_y);
+    return b;
+}
+}   // namespace
+
 int AnnotationManager::hit_test(float              screen_x,
                                 float              screen_y,
                                 const AxisMapping& map,
@@ -187,9 +250,11 @@ int AnnotationManager::hit_test(float              screen_x,
                                 const Axes*        filter_axes) const
 {
     ImFont*     font  = font_body_ ? font_body_ : ImGui::GetFont();
-    const float fs    = font->LegacySize;
-    const float pad_x = 10.0f;
-    const float pad_y = 6.0f;
+    const float scale = ui::overlay_scale();
+    const float fs    = ui::overlay_font_size(font);
+    const float pad_x = 10.0f * scale;
+    const float pad_y = 6.0f * scale;
+    radius_px *= scale;
 
     for (size_t i = 0; i < annotations_.size(); ++i)
     {
@@ -206,20 +271,24 @@ int AnnotationManager::hit_test(float              screen_x,
         const auto sx = static_cast<float>(map.to_screen_x(a.data_x));
         const auto sy = static_cast<float>(map.to_screen_y(a.data_y));
 
+        // Not drawn while its anchor is outside the viewport.
+        const Rect& viewport = map.viewport();
+        if (sx < viewport.x || sx > viewport.x + viewport.w || sy < viewport.y
+            || sy > viewport.y + viewport.h)
+            continue;
+
         // Annotation box position
         float box_cx = sx + a.offset_x;
         float box_cy = sy + a.offset_y;
 
         // Compute box size from text
-        const char* display_text = a.text.empty() ? "Click to type..." : a.text.c_str();
-        ImVec2      text_sz      = font->CalcTextSizeA(fs, 400.0f, 0.0f, display_text);
-        float       box_w        = text_sz.x + pad_x * 2.0f;
-        float       box_h        = text_sz.y + pad_y * 2.0f;
-
-        float box_left  = box_cx - box_w * 0.5f;
-        float box_right = box_cx + box_w * 0.5f;
-        float box_top   = box_cy - box_h * 0.5f;
-        float box_bot   = box_cy + box_h * 0.5f;
+        const char*         display_text = a.text.empty() ? "Click to type..." : a.text.c_str();
+        const AnnotationBox box =
+            annotation_box(display_text, box_cx, box_cy, font, fs, pad_x, pad_y, viewport);
+        const float box_left  = box.left;
+        const float box_right = box.left + box.width;
+        const float box_top   = box.top;
+        const float box_bot   = box.top + box.height;
 
         // Hit test the box
         constexpr float hit_margin = 4.0f;
@@ -252,11 +321,12 @@ void AnnotationManager::draw(const AxisMapping& map,
     const auto& colors   = theme_mgr_->colors();
     ImDrawList* fg       = dl ? dl : ImGui::GetForegroundDrawList();
     ImFont*     font     = font_body_ ? font_body_ : ImGui::GetFont();
-    const float fs       = font->LegacySize;
-    const float pad_x    = 10.0f;
-    const float pad_y    = 6.0f;
-    const float corner_r = 8.0f;
-    const float dot_r    = 3.5f;
+    const float scale    = ui::overlay_scale();
+    const float fs       = ui::overlay_font_size(font);
+    const float pad_x    = 10.0f * scale;
+    const float pad_y    = 6.0f * scale;
+    const float corner_r = 8.0f * scale;
+    const float dot_r    = 3.5f * scale;
 
     for (size_t i = 0; i < annotations_.size(); ++i)
     {
@@ -303,8 +373,9 @@ void AnnotationManager::draw(const AxisMapping& map,
             fg->AddLine(ImVec2(sx, sy), ImVec2(box_cx, box_cy), line_col, 1.0f);
 
             // Draw ImGui input at the box position
-            ImGui::SetNextWindowPos(ImVec2(box_cx - 100.0f, box_cy - 14.0f), ImGuiCond_Always);
-            ImGui::SetNextWindowSize(ImVec2(220.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowPos(ImVec2(box_cx - 100.0f * scale, box_cy - 14.0f * scale),
+                                    ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(220.0f * scale, 0.0f), ImGuiCond_Always);
 
             const std::string win_id = std::format("##ann_edit_{}", i);
 
@@ -325,7 +396,7 @@ void AnnotationManager::draw(const AxisMapping& map,
             if (ImGui::Begin(win_id.c_str(), nullptr, win_flags))
             {
                 ImGui::PushFont(font);
-                ImGui::PushItemWidth(200.0f);
+                ImGui::PushItemWidth(200.0f * scale);
 
                 const std::string input_id = std::format("##ann_input_{}", i);
 
@@ -345,29 +416,15 @@ void AnnotationManager::draw(const AxisMapping& map,
                 const bool esc_pressed = ImGui::IsKeyPressed(ImGuiKey_Escape);
                 const bool deactivated = ImGui::IsItemDeactivated();
 
-                // Cancel on Escape (restores previous text, or removes empty new annotation)
-                if (esc_pressed)
+                // Escape restores the previous text (a new, empty annotation
+                // goes); Enter or clicking away takes the new one.
+                if (esc_pressed || committed || deactivated)
                 {
-                    a.text    = edit_original_text_;
-                    a.editing = false;
-                    if (a.text.empty())
-                    {
-                        annotations_.erase(annotations_.begin() + static_cast<std::ptrdiff_t>(i));
+                    const size_t      count = annotations_.size();
+                    const std::string text  = esc_pressed ? edit_original_text_ : edit_buf_;
+                    commit_edit(text);
+                    if (annotations_.size() < count)
                         --i;
-                    }
-                    std::memset(edit_buf_, 0, sizeof(edit_buf_));
-                }
-                // Commit on Enter or clicking away (focus loss)
-                else if (committed || deactivated)
-                {
-                    a.text    = edit_buf_;
-                    a.editing = false;
-                    if (a.text.empty())
-                    {
-                        annotations_.erase(annotations_.begin() + static_cast<std::ptrdiff_t>(i));
-                        --i;
-                    }
-                    std::memset(edit_buf_, 0, sizeof(edit_buf_));
                 }
 
                 ImGui::PopItemWidth();
@@ -384,11 +441,14 @@ void AnnotationManager::draw(const AxisMapping& map,
         if (a.text.empty())
             continue;   // Don't render empty annotations
 
-        ImVec2 text_sz  = font->CalcTextSizeA(fs, 400.0f, 0.0f, display_text);
-        float  box_w    = text_sz.x + pad_x * 2.0f;
-        float  box_h    = text_sz.y + pad_y * 2.0f;
-        float  box_left = box_cx - box_w * 0.5f;
-        float  box_top  = box_cy - box_h * 0.5f;
+        const AnnotationBox box =
+            annotation_box(display_text, box_cx, box_cy, font, fs, pad_x, pad_y, viewport);
+        const float box_w    = box.width;
+        const float box_h    = box.height;
+        const float box_left = box.left;
+        const float box_top  = box.top;
+        box_cx               = box_left + box_w * 0.5f;
+        box_cy               = box_top + box_h * 0.5f;
 
         // ── Anchor dot ──────────────────────────────────────────────────
         ImU32 dot_bg = ImGui::ColorConvertFloat4ToU32(
@@ -450,7 +510,13 @@ void AnnotationManager::draw(const AxisMapping& map,
                          colors.text_primary.b,
                          opacity);
         ImU32 text_col = ImGui::ColorConvertFloat4ToU32(tc);
-        fg->AddText(font, fs, ImVec2(box_left + pad_x, box_top + pad_y), text_col, display_text);
+        fg->AddText(font,
+                    fs,
+                    ImVec2(box_left + pad_x, box_top + pad_y),
+                    text_col,
+                    visual_order(display_text).c_str(),
+                    nullptr,
+                    box.wrap);
     }
 }
 

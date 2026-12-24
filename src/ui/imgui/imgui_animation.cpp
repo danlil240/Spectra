@@ -3,6 +3,9 @@
     #include "imgui_integration_internal.hpp"
 
     #include <format>
+    #include <spectra/axes.hpp>
+
+    #include "core/legend_layout.hpp"
 
     #ifndef M_PI
         #define M_PI 3.14159265358979323846
@@ -328,13 +331,14 @@ void ImGuiIntegration::draw_timeline_panel()
 
         // Time + frame readout — right-aligned
         {
-            const std::string time_buf = std::format("{:.2f} / {:.2f}s  (F {}/{})",
-                                                     timeline_editor_->playhead(),
-                                                     timeline_editor_->duration(),
-                                                     timeline_editor_->current_frame(),
-                                                     timeline_editor_->frame_count());
-            float             time_w   = ImGui::CalcTextSize(time_buf.c_str()).x;
-            float             avail_x  = ImGui::GetContentRegionAvail().x;
+            const std::string time_buf =
+                std::format("{} / {}  (F {}/{})",
+                            timeline_editor_->time_text(timeline_editor_->playhead()),
+                            timeline_editor_->time_text(timeline_editor_->duration()),
+                            timeline_editor_->current_frame(),
+                            timeline_editor_->frame_count());
+            float time_w  = ImGui::CalcTextSize(time_buf.c_str()).x;
+            float avail_x = ImGui::GetContentRegionAvail().x;
             if (avail_x > time_w + 12.0f)
                 ImGui::SameLine(0.0f, avail_x - time_w - 8.0f);
             else
@@ -382,6 +386,33 @@ void ImGuiIntegration::draw_timeline_panel()
     ImGui::PopStyleColor(2);
 }
 
+// The corner of @p axes where a w x h panel hides the least data and not the legend.
+static ImVec2 free_corner(const Axes& axes, const LegendConfig& legend, float w, float h)
+{
+    using namespace legend_layout;
+    const Rect&    plot          = axes.viewport();
+    LegendPosition legend_corner = LegendPosition::None;
+    if (legend.visible && !legend_entries(axes).empty())
+        legend_corner = legend.position == LegendPosition::Best
+                            ? choose_best_corner(axes, plot, 160.0f, 40.0f, MARGIN)
+                            : legend.position;
+    LegendPosition best       = BEST_CANDIDATES[0];
+    size_t         best_score = static_cast<size_t>(-1);
+    for (LegendPosition pos : BEST_CANDIDATES)
+    {
+        size_t score = overlap_score(axes, plot, pos, w, h, MARGIN);
+        if (pos == legend_corner)
+            score += static_cast<size_t>(FILL_OVERLAP_WEIGHT);
+        if (score < best_score)
+        {
+            best_score = score;
+            best       = pos;
+        }
+    }
+    const Rect r = legend_layout::detail::corner_rect(best, plot, w, h, MARGIN);
+    return {r.x, r.y};
+}
+
 void ImGuiIntegration::draw_knobs_panel()
 {
     if (!knob_manager_ || knob_manager_->empty())
@@ -392,7 +423,8 @@ void ImGuiIntegration::draw_knobs_panel()
     auto& theme = ui::theme();
     auto& knobs = knob_manager_->knobs();
 
-    // Initial position: top-right of canvas with padding (user can drag it anywhere).
+    // Initial position: top-right of canvas with padding (user can drag it anywhere),
+    // with one plot the corner of it that hides the least.
     float canvas_x = layout_manager_ ? layout_manager_->canvas_rect().x : 0.0f;
     float canvas_y = layout_manager_ ? layout_manager_->canvas_rect().y : 0.0f;
     float canvas_w =
@@ -403,7 +435,20 @@ void ImGuiIntegration::draw_knobs_panel()
     float pos_x   = canvas_x + canvas_w - panel_w - pad;
     float pos_y   = canvas_y + pad;
 
-    ImGui::SetNextWindowPos(ImVec2(pos_x, pos_y), ImGuiCond_FirstUseEver);
+    const Axes* only_plot = nullptr;
+    if (current_figure_ && current_figure_->axes().size() == 1
+        && current_figure_->all_axes().empty())
+        only_plot = current_figure_->axes().front().get();
+    if (!knobs_panel_placed_ && only_plot && only_plot->viewport().w > 0.0f)
+    {
+        // Title bar, and a caption with its control for each knob.
+        const float row = 2.0f * ImGui::GetFrameHeightWithSpacing();
+        const float h   = ImGui::GetFrameHeight() + row * static_cast<float>(knobs.size());
+        ImGui::SetNextWindowPos(free_corner(*only_plot, current_figure_->legend(), panel_w, h));
+        knobs_panel_placed_ = true;
+    }
+    else
+        ImGui::SetNextWindowPos(ImVec2(pos_x, pos_y), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(panel_w, 0.0f), ImGuiCond_FirstUseEver);
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize

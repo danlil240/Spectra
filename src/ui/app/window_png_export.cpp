@@ -9,7 +9,6 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <spectra/custom_series.hpp>
 #include <system_error>
 #include <utility>
@@ -21,12 +20,14 @@
 #include "io/svg_export_internal.hpp"
 #include "ui/theme/svg_style.hpp"
 #include "ui/theme/theme.hpp"
+#include "window_ui_context.hpp"
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     #include "ui/window/window_manager.hpp"
 #endif
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/app/offscreen_export.hpp"
+    #include "ui/workspace/figure_copy.hpp"
 #endif
 
 namespace spectra
@@ -198,7 +199,10 @@ void WindowPngExport::collect(VulkanBackend* vk)
         if (ImageExporter::write_png(path_, pixels.data(), out_w, out_h))
             SPECTRA_LOG_INFO("export", "Saved PNG: " + path_);
         else
+        {
             SPECTRA_LOG_ERROR("export", "Failed to write PNG: " + path_);
+            failed_saves_.push_back(path_);
+        }
     }
     reset();
 }
@@ -258,128 +262,156 @@ bool figure_has_plugin_series(const Figure& fig)
     return holds(fig.axes()) || holds(fig.all_axes());
 }
 
-bool export_figure_png_offscreen(const Figure&      fig,
-                                 ui::ThemeManager*  theme_mgr,
-                                 const std::string& path,
-                                 uint32_t           width,
-                                 uint32_t           height,
-                                 const std::string& theme,
-                                 bool               transparent,
-                                 std::string*       error)
-{
 #ifdef SPECTRA_USE_IMGUI
-    namespace fs = std::filesystem;
+namespace
+{
+
+// How to render @p req of @p fig.
+OffscreenExportJob make_offscreen_job(const Figure&              fig,
+                                      const FigureExportRequest& req,
+                                      ui::ThemeManager*          theme_mgr)
+{
     OffscreenExportJob job;
     job.format             = ui::settings::ExportFormat::Png;
     job.size.layout_width  = std::max(1u, fig.width());
     job.size.layout_height = std::max(1u, fig.height());
-    job.size.pixel_width   = width > 0 ? width : job.size.layout_width;
-    job.size.pixel_height  = height > 0 ? height : job.size.layout_height;
-    job.size.dpi           = fig.export_req_.png_dpi;   // 0: no pHYs chunk
+    job.size.pixel_width   = req.png_width > 0 ? req.png_width : job.size.layout_width;
+    job.size.pixel_height  = req.png_height > 0 ? req.png_height : job.size.layout_height;
+    job.size.dpi           = req.png_dpi;   // 0: no pHYs chunk
     if (theme_mgr)
     {
         job.app_theme   = theme_mgr->current_theme_name();
         job.app_palette = theme_mgr->current_data_palette_name();
     }
-    job.export_theme        = theme;
-    job.transparent         = transparent;
-    job.figure_file         = offscreen_temp_path("spectra");
-    const bool to_clipboard = path.empty();
-    job.out_path            = to_clipboard ? offscreen_temp_path("png") : path;
+    job.export_theme = req.png_theme;
+    job.transparent  = req.png_transparent;
+    return job;
+}
 
-    std::error_code ec;
-    bool            ok = snapshot_figure(fig, job.figure_file);
-    if (!ok && error)
-        *error = "could not copy the figure";
-    if (ok)
-        ok = run_offscreen_export(job, error);
-    fs::remove(job.figure_file, ec);
-    if (ok && to_clipboard)
+// The PNG and clipboard part of a figure's request, taken out of it.
+FigureExportRequest take_png_request(Figure& fig)
+{
+    FigureExportRequest& req = fig.export_req_;
+    FigureExportRequest  png;
+    png.png_path          = std::exchange(req.png_path, {});
+    png.png_theme         = std::exchange(req.png_theme, {});
+    png.png_width         = std::exchange(req.png_width, 0u);
+    png.png_height        = std::exchange(req.png_height, 0u);
+    png.png_dpi           = std::exchange(req.png_dpi, 0.0f);
+    png.png_transparent   = std::exchange(req.png_transparent, false);
+    png.copy_to_clipboard = std::exchange(req.copy_to_clipboard, false);
+    return png;
+}
+
+// No second render device (or the copy failed): a window screenshot is better
+// than nothing.  Asked for again with that option.
+void capture_window_instead(Figure& fig, FigureExportRequest png, const std::string& error)
+{
+    SPECTRA_LOG_WARN("export",
+                     "Offscreen figure render unavailable ({}); capturing the window instead",
+                     error);
+    png.png_window_capture   = true;
+    FigureExportRequest& req = fig.export_req_;
+    if (!req.png_path.empty() || req.copy_to_clipboard)
     {
-        std::ifstream              in(job.out_path, std::ios::binary);
-        const std::vector<uint8_t> png((std::istreambuf_iterator<char>(in)),
-                                       std::istreambuf_iterator<char>());
-        std::string                why;
-        ok = !png.empty() && platform::copy_image_to_clipboard(png.data(), png.size(), &why);
-        if (!ok && error)
-            *error = why.empty() ? "the clipboard did not accept the image" : why;
+        // A newer request is there: the file waits behind it, the clipboard
+        // gets its image.
+        req.copy_to_clipboard |= png.copy_to_clipboard;
+        if (!png.png_path.empty())
+            fig.queued_exports_.push_back(std::move(png));
+        return;
     }
-    if (to_clipboard)
-        fs::remove(job.out_path, ec);
-    return ok;
-#else
-    (void)fig;
-    (void)theme_mgr;
-    (void)path;
-    (void)width;
-    (void)height;
-    (void)theme;
-    (void)transparent;
-    if (error)
-        *error = "offscreen figure export is not built in";
-    return false;
+    req.png_path           = std::move(png.png_path);
+    req.png_theme          = std::move(png.png_theme);
+    req.png_width          = png.png_width;
+    req.png_height         = png.png_height;
+    req.png_dpi            = png.png_dpi;
+    req.png_transparent    = png.png_transparent;
+    req.copy_to_clipboard  = png.copy_to_clipboard;
+    req.png_window_capture = true;
+}
+
+}   // namespace
 #endif
+
+// True when the pending PNG / clipboard request of @p fig is one for the
+// offscreen render.
+static bool wants_offscreen_png(const Figure& fig)
+{
+    const auto& req = fig.export_req_;
+    return (!req.png_path.empty() || req.copy_to_clipboard) && !req.png_window_capture
+           && !figure_has_plugin_series(fig);
 }
 
 bool service_offscreen_png_request(Figure& fig, ui::ThemeManager* theme_mgr)
 {
-    auto& req = fig.export_req_;
-    if (req.png_path.empty() && !req.copy_to_clipboard)
+    if (!wants_offscreen_png(fig))
         return false;
-    if (req.png_window_capture || figure_has_plugin_series(fig))
-        return false;
+#ifdef SPECTRA_USE_IMGUI
+    OffscreenPngQueue::Image image;
+    image.request = take_png_request(fig);
+    image.figure  = std::make_shared<const FigureCopy>(fig);
+    render_offscreen_image(make_offscreen_job(fig, image.request, theme_mgr), image);
+    if (deliver_offscreen_image(image))
+        return true;
+    capture_window_instead(fig, std::move(image.request), image.error);
+#else
+    (void)theme_mgr;
+    SPECTRA_LOG_WARN("export", "Offscreen figure export is not built in; capturing the window");
+    fig.export_req_.png_window_capture = true;
+#endif
+    return false;
+}
 
-    bool        consumed = true;
-    std::string error;
-    if (!req.png_path.empty())
+void WindowPngExport::render_offscreen(Figure&               fig,
+                                       uint64_t              figure_id,
+                                       const VulkanBackend*  vk,
+                                       ui::ThemeManager*     theme_mgr,
+                                       std::function<void()> wake)
+{
+    if (!wants_offscreen_png(fig))
+        return;
+#ifdef SPECTRA_USE_IMGUI
+    OffscreenPngQueue::Image image;
+    image.figure_id = figure_id;
+    image.request   = take_png_request(fig);
+    // Taken now: the image shows the figure as it was when it was asked for.
+    image.figure           = std::make_shared<const FigureCopy>(fig);
+    OffscreenExportJob job = make_offscreen_job(fig, image.request, theme_mgr);
+    job.device_of          = vk;
+    offscreen_.push(
+        std::move(image),
+        [job](OffscreenPngQueue::Image& img) { render_offscreen_image(job, img); },
+        std::move(wake));
+#else
+    (void)figure_id;
+    (void)vk;
+    (void)wake;
+    service_offscreen_png_request(fig, theme_mgr);
+#endif
+}
+
+size_t WindowPngExport::collect_offscreen(FigureRegistry& registry)
+{
+    size_t delivered = 0;
+#ifdef SPECTRA_USE_IMGUI
+    for (OffscreenPngQueue::Image& image : offscreen_.take_finished())
     {
-        if (export_figure_png_offscreen(fig,
-                                        theme_mgr,
-                                        req.png_path,
-                                        req.png_width,
-                                        req.png_height,
-                                        req.png_theme,
-                                        req.png_transparent,
-                                        &error))
-            SPECTRA_LOG_INFO("export", "Saved PNG: " + req.png_path);
+        if (deliver_offscreen_image(image))
+            ++delivered;
+        else if (Figure* fig = registry.get(image.figure_id))
+            capture_window_instead(*fig, std::move(image.request), image.error);
         else
-            consumed = false;
+        {
+            SPECTRA_LOG_ERROR("export", "The image was not written: {}", image.error);
+            if (!image.request.png_path.empty())
+                failed_saves_.push_back(image.request.png_path);
+        }
     }
-    if (consumed && req.copy_to_clipboard)
-    {
-        if (export_figure_png_offscreen(fig,
-                                        theme_mgr,
-                                        {},
-                                        req.png_width,
-                                        req.png_height,
-                                        req.png_theme,
-                                        req.png_transparent,
-                                        &error))
-            SPECTRA_LOG_INFO("export", "Figure copied to clipboard");
-        else if (req.png_path.empty())
-            consumed = false;
-        else
-            SPECTRA_LOG_WARN("export", "Clipboard image copy failed: {}", error);
-    }
-    if (!consumed)
-    {
-        // No second render device (or the copy failed): fall back to a
-        // window screenshot rather than writing nothing.
-        SPECTRA_LOG_WARN("export",
-                         "Offscreen figure render unavailable ({}); capturing the window instead",
-                         error);
-        req.png_window_capture = true;
-        return false;
-    }
-    const bool wrote_file = !req.png_path.empty();
-    if (wrote_file)
-        req.png_path.clear();
-    req.png_theme.clear();
-    req.png_transparent   = false;
-    req.png_width         = 0;
-    req.png_height        = 0;
-    req.copy_to_clipboard = false;
-    return true;
+#else
+    (void)registry;
+#endif
+    return delivered;
 }
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
@@ -409,6 +441,7 @@ bool write_vector_export(Figure&            f,
                          ui::ThemeManager*  theme_mgr,
                          const std::string& theme,
                          bool               transparent,
+                         bool               vectors_only,
                          Write&&            write)
 {
     ui::ScopedExportTheme export_theme(theme_mgr, theme);
@@ -426,6 +459,7 @@ bool write_vector_export(Figure&            f,
     SvgStyle style = theme_mgr ? ui::svg_style_from_theme(theme_mgr->plot_surface_colors(f.style()))
                                : SvgStyle{};
     style.transparent_background = transparent;
+    style.vectors_only           = vectors_only;
     return write(style);
 }
 
@@ -435,12 +469,14 @@ bool write_pending_svg(Figure& f, ui::ThemeManager* theme_mgr, const SvgExportHo
 {
     if (f.export_req_.svg_path.empty())
         return true;
-    const std::string path        = std::move(f.export_req_.svg_path);
-    const std::string theme       = std::move(f.export_req_.svg_theme);
-    const bool        transparent = f.export_req_.svg_transparent;
+    const std::string path         = std::move(f.export_req_.svg_path);
+    const std::string theme        = std::move(f.export_req_.svg_theme);
+    const bool        transparent  = f.export_req_.svg_transparent;
+    const bool        vectors_only = f.export_req_.svg_vectors_only;
     f.export_req_.svg_path.clear();
     f.export_req_.svg_theme.clear();
-    f.export_req_.svg_transparent = false;
+    f.export_req_.svg_transparent  = false;
+    f.export_req_.svg_vectors_only = false;
 
     // Plugin series are drawn by their type's vector export callback when the
     // caller supplies one (in-proc App); otherwise they become XML comments.
@@ -448,6 +484,7 @@ bool write_pending_svg(Figure& f, ui::ThemeManager* theme_mgr, const SvgExportHo
                                         theme_mgr,
                                         theme,
                                         transparent,
+                                        vectors_only,
                                         [&](const SvgStyle& style)
                                         {
                                             return svg_host
@@ -463,18 +500,21 @@ bool write_pending_pdf(Figure& f, ui::ThemeManager* theme_mgr, const SvgExportHo
 {
     if (f.export_req_.pdf_path.empty())
         return true;
-    const std::string path        = std::move(f.export_req_.pdf_path);
-    const std::string theme       = std::move(f.export_req_.pdf_theme);
-    const bool        transparent = f.export_req_.pdf_transparent;
+    const std::string path         = std::move(f.export_req_.pdf_path);
+    const std::string theme        = std::move(f.export_req_.pdf_theme);
+    const bool        transparent  = f.export_req_.pdf_transparent;
+    const bool        vectors_only = f.export_req_.pdf_vectors_only;
     f.export_req_.pdf_path.clear();
     f.export_req_.pdf_theme.clear();
-    f.export_req_.pdf_transparent = false;
+    f.export_req_.pdf_transparent  = false;
+    f.export_req_.pdf_vectors_only = false;
 
     const bool ok =
         write_vector_export(f,
                             theme_mgr,
                             theme,
                             transparent,
+                            vectors_only,
                             [&](const SvgStyle& style)
                             {
                                 const PdfPage page{&f, style};
@@ -487,6 +527,31 @@ bool write_pending_pdf(Figure& f, ui::ThemeManager* theme_mgr, const SvgExportHo
     return ok;
 }
 
+// Says in the window with @p active_id (else in the first one) which files could
+// not be written.  False without a window.
+static bool show_failed_saves(const std::vector<std::string>& files,
+                              WindowManager*                  window_mgr,
+                              uint64_t                        active_id)
+{
+#if defined(SPECTRA_USE_IMGUI) && (defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3))
+    if (files.empty() || !window_mgr)
+        return false;
+    WindowContext* window = find_window_for_figure(window_mgr, active_id);
+    if (!window && !window_mgr->windows().empty())
+        window = window_mgr->windows().front();
+    if (!window || !window->ui_ctx)
+        return false;
+    for (const std::string& file : files)
+        window->ui_ctx->toasts.error("Could not save the image", file);
+    return true;
+#else
+    (void)files;
+    (void)window_mgr;
+    (void)active_id;
+    return false;
+#endif
+}
+
 bool service_window_exports(WindowPngExport&     png_export,
                             FigureRegistry&      registry,
                             uint64_t             active_id,
@@ -495,7 +560,9 @@ bool service_window_exports(WindowPngExport&     png_export,
                             ui::ThemeManager*    theme_mgr,
                             const SvgExportHost* svg_host)
 {
+    png_export.failed_saves_.clear();
     png_export.collect(vk);
+    png_export.collect_offscreen(registry);
 
     // Further save_png() / save_svg() / save_pdf() requests of a figure take
     // their turn once its previous ones were scheduled or written.
@@ -506,11 +573,21 @@ bool service_window_exports(WindowPngExport&     png_export,
     }
 
     // Figure-only PNG / clipboard images, for every figure (not just the one
-    // on screen): rendered offscreen, written before this call returns.
+    // on screen): rendered offscreen.  With windows that happens on another
+    // thread, or they would freeze; without, before this call returns.
     for (auto id : registry.all_ids())
     {
-        if (Figure* fig = registry.get(id))
-            service_offscreen_png_request(*fig, theme_mgr);
+        Figure* fig = registry.get(id);
+        if (!fig)
+            continue;
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (window_mgr)
+        {
+            png_export.render_offscreen(*fig, id, vk, theme_mgr, window_mgr->waker());
+            continue;
+        }
+#endif
+        service_offscreen_png_request(*fig, theme_mgr);
     }
 
     bool scheduled = false;
@@ -533,12 +610,15 @@ bool service_window_exports(WindowPngExport&     png_export,
         Figure* fig = registry.get(id);
         if (!fig)
             continue;
-        if (!fig->export_req_.svg_path.empty())
-            write_pending_svg(*fig, theme_mgr, svg_host);
-        if (!fig->export_req_.pdf_path.empty())
-            write_pending_pdf(*fig, theme_mgr, svg_host);
+        const std::string svg = fig->export_req_.svg_path;
+        const std::string pdf = fig->export_req_.pdf_path;
+        if (!svg.empty() && !write_pending_svg(*fig, theme_mgr, svg_host))
+            png_export.failed_saves_.push_back(svg);
+        if (!pdf.empty() && !write_pending_pdf(*fig, theme_mgr, svg_host))
+            png_export.failed_saves_.push_back(pdf);
     }
-    return scheduled;
+    const bool shown = show_failed_saves(png_export.failed_saves_, window_mgr, active_id);
+    return scheduled || shown;
 }
 
 }   // namespace spectra

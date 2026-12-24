@@ -5,6 +5,7 @@
     #include <cstdint>
     #include <functional>
     #include <memory>
+    #include <optional>
     #include <string>
     #include <vector>
     #include <spectra/figure.hpp>
@@ -17,9 +18,11 @@
     #include "crosshair.hpp"
     #include "data_marker.hpp"
     #include "marker_actions.hpp"
+    #include "measure_math.hpp"
     #include "ui/input/input.hpp"
     #include "legend_interaction.hpp"
     #include "offview_hint.hpp"
+    #include "nearest_search.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/input/region_select.hpp"
     #include "tooltip.hpp"
@@ -53,9 +56,36 @@ class DataInteraction
     // Inject ThemeManager into all overlay sub-objects.
     void set_theme_manager(ui::ThemeManager* tm);
 
+    // Let long searches for the sample under the pointer run on a worker thread;
+    // see NearestSearch::set_background().  No sample is reported meanwhile.
+    void set_background_search(std::function<void()> wake,
+                               std::size_t           effort = NearestSearch::EFFORT)
+    {
+        search_.set_background(wake, effort);
+        tool_search_.set_background(std::move(wake), effort);
+    }
+    // True while the sample under the pointer is not known yet.
+    bool search_pending() const { return search_pending_; }
+    // True when another update() would tell more: draw a frame.
+    bool wants_frame() const
+    {
+        return search_.wants_frame() || tool_search_.wants_frame() || compare_.wants_frame()
+               || offview_.wants_frame();
+    }
+
+    // measure::snap_to_data(), without a search that takes long: nothing is found
+    // while snap_pending(), unless @p now.
+    measure::SnapPoint snap_to_data(const Axes& axes,
+                                    double      x,
+                                    double      y,
+                                    double      radius_px,
+                                    bool        now);
+    bool               snap_pending() const { return snap_pending_; }
+
     // Main update: run nearest-point query and update internal state.
-    // Call once per frame after input handling.
-    void update(const CursorReadout& cursor, Figure& figure);
+    // Call once per frame after input handling.  @p pointed is the figure
+    // under the pointer when it is another pane's than the active @p figure.
+    void update(const CursorReadout& cursor, Figure& figure, Figure* pointed = nullptr);
 
     // Draw all overlays (tooltip, crosshair, markers).
     // Pass current_figure when available so overlay rendering does not depend
@@ -66,6 +96,11 @@ class DataInteraction
                        float       window_height,
                        Figure*     current_figure = nullptr,
                        ImDrawList* dl             = nullptr);
+
+    // The overlays of @p figure that stay without the pointer: hints for data
+    // out of view, data tips with their deltas, and annotations.
+    // draw_overlays() draws the active figure's; split panes draw theirs here.
+    void draw_pinned_overlays(Figure& figure, ImDrawList* dl);
 
     // Draw legend overlay for a specific figure (for split-mode panes).
     // Respects figure.legend().visible.
@@ -138,8 +173,13 @@ class DataInteraction
 
     // Tooltip control
     bool tooltip_active() const { return tooltip_.enabled(); }
-    // The hover tooltip is fading in or out: keep drawing frames (S5-12).
-    bool tooltip_animating() const { return tooltip_.animating(); }
+    // The hover tooltip, crosshair, a legend row or the region is fading in or
+    // out: keep drawing frames (S5-12).
+    bool fading() const
+    {
+        return tooltip_.animating() || crosshair_.animating() || legend_.animating()
+               || region_.animating();
+    }
     void set_tooltip(bool e) { tooltip_.set_enabled(e); }
 
     // True while something else has the pointer, such as a panel that lies over the axes or hides
@@ -186,6 +226,9 @@ class DataInteraction
     // selection; clicking the only selected tip removes it), on a sample pins
     // a new, selected tip, on empty canvas clears the selection.
     bool on_mouse_click_datatip_only(int button, double screen_x, double screen_y, int mods = 0);
+    // That click was the first of a double-click: undo the data tip it pinned
+    // or removed.  False when it did neither.
+    bool take_back_click_tip();
 
     // Data tip drag along its series (Pan tool).  begin returns false when
     // no 2D tip is under the pointer.  end with moved == false is a click.
@@ -233,6 +276,10 @@ class DataInteraction
     using RegionActionCallback =
         std::function<void(bool export_csv, const Axes* axes, double x_min, double x_max)>;
     void set_region_action_callback(RegionActionCallback cb);
+    void set_region_zoom_callback(RegionSelect::ZoomCallback cb)
+    {
+        region_.set_zoom_callback(std::move(cb));
+    }
 
     // Rectangle multi-select: select all series whose data intersects a screen-space rectangle.
     // Fires the on_rect_series_selected_ callback with all matching series.
@@ -264,7 +311,10 @@ class DataInteraction
     AxisLinkManager* axis_link_manager() const { return axis_link_mgr_; }
 
     // Set optional UndoManager so marker & annotation edits support Ctrl+Z / Ctrl+Y.
-    void set_undo_manager(class UndoManager* um) { undo_mgr_ = um; }
+    void set_undo_manager(class UndoManager* um);
+
+    // The key that fits the active axes, for hints; empty: none is bound.
+    void set_fit_key(std::function<std::string()> key) { fit_key_ = std::move(key); }
 
     // Undo steps that reach this object hold alive() and do nothing once it expired.
     std::weak_ptr<const void> alive() const { return alive_.watch(); }
@@ -290,6 +340,8 @@ class DataInteraction
     // Set snap radius for nearest-point detection (in pixels)
     void  set_snap_radius(float px);
     float snap_radius() const { return tooltip_.snap_radius(); }
+    // How far from a sample a click still selects it or pins a tip.
+    float select_radius() const;
 
     // Invalidate cached figure pointer (call when a figure is destroyed).
     // Scoped strictly to @p fig when non-null so closing one tab never wipes
@@ -370,21 +422,16 @@ class DataInteraction
     // StepFigure; Series::instance_id(), Axes::node_id()), find them in that
     // figure and do nothing when they are not there.  `hint` is the list
     // index the object had.
-    void restore_tip(const StepFigure& on,
-                     size_t            hint,
-                     const DataMarker& snap,
-                     std::uint64_t     series_id);
-    void take_tip(const StepFigure& on,
-                  size_t            hint,
-                  const DataMarker& snap,
-                  std::uint64_t     series_id);
+    void restore_tip(const StepFigure& on, size_t hint, const DataMarker& snap, SeriesKey series);
+    void take_tip(const StepFigure& on, size_t hint, const DataMarker& snap, SeriesKey series);
     void move_tip(const StepFigure& on,
                   size_t            hint,
-                  std::uint64_t     series_id,
+                  SeriesKey         series,
                   size_t            from_pt,
                   size_t            to_pt);
     // The step for pinning (pin) or removing a tip: one of the two above each way.
     UndoAction         tip_step(std::string label, bool pin, size_t idx, const DataMarker& snap);
+    void               remove_tip(size_t idx);   // with its undo step
     static const Axes* axes_by_node(const Figure& fig, std::uint64_t node);
     void               restore_annotation(const StepFigure& on,
                                           size_t            hint,
@@ -394,16 +441,35 @@ class DataInteraction
                                        size_t            hint,
                                        const Annotation& snap,
                                        std::uint64_t     axes_node);
+    // Where an annotation is, for its undo steps.
+    struct AnnotationPlace
+    {
+        StepFigure    figure;
+        std::uint64_t axes_node = 0;
+    };
+    AnnotationPlace annotation_place(const Annotation& a);
+    // One step from @p before to @p after (none: it was not there).
+    void push_annotation_step(std::string               label,
+                              const AnnotationPlace&    place,
+                              size_t                    idx,
+                              std::optional<Annotation> before,
+                              std::optional<Annotation> after);
 
     // Dispatch series/point callbacks from current nearest_ selection.
     // Returns true when dispatch succeeded.
     bool dispatch_series_selection_from_nearest();
 
     // Refresh cached cursor/axes/nearest-point state for an explicit screen position.
-    bool refresh_pointer_state(double screen_x, double screen_y);
+    // With @p search the nearest point is that of a click: always known.
+    bool refresh_pointer_state(double screen_x, double screen_y, bool search = true);
 
-    // Perform nearest-point spatial query across all visible series in the active axes.
-    NearestPointResult find_nearest(const CursorReadout& cursor, Figure& figure) const;
+    // Nearest-point query across all visible series in the axes under the cursor:
+    // sets nearest_, to nothing while a long search runs.
+    void find_nearest(const CursorReadout& cursor, Figure& figure, bool click = false);
+    // The point to report of what the search found.
+    NearestPointResult nearest_of(const NearestFound&  found,
+                                  const CursorReadout& cursor,
+                                  Figure&              figure) const;
 
     // Pin / unpin a datatip at the current nearest point (2D or 3D). Returns true if handled.
     bool try_toggle_datatip_at_nearest();
@@ -428,9 +494,16 @@ class DataInteraction
     offview::OffViewTracker offview_;
     int                     offview_hints_drawn_ = 0;
 
+    // The last plain click pinned or removed a tip, as this undo revision.
+    bool          click_changed_tip_ = false;
+    std::uint64_t click_revision_    = 0;
+
     // Tip being dragged (-1: none) and the sample it started on.
     int    drag_marker_      = -1;
     size_t drag_start_point_ = 0;
+    // Where the tip is dragged to while the sample there is searched.
+    std::optional<std::pair<double, double>> drag_pending_;
+    void drag_marker_to(double screen_x, double screen_y, bool now);
 
     // Screen <-> data mapping of the hovered 2D axes (through its axis scales).
     AxisMapping active_mapping() const
@@ -440,17 +513,23 @@ class DataInteraction
         return AxisMapping(active_viewport_, {xlim_min_, xlim_max_}, {ylim_min_, ylim_max_});
     }
 
-    NearestPointResult   nearest_;
-    Tooltip              tooltip_;
-    Crosshair            crosshair_;
-    CompareReadout       compare_;
-    bool                 compare_drawn_      = false;
-    bool                 compare_suppressed_ = false;
-    bool                 hover_suppressed_   = false;
-    bool                 spikes3d_enabled_   = true;
-    bool                 spikes3d_drawn_     = false;
-    DataMarkerManager    markers_;
-    AnnotationManager    annotations_;
+    NearestPointResult           nearest_;
+    Tooltip                      tooltip_;
+    Crosshair                    crosshair_;
+    CompareReadout               compare_;
+    bool                         compare_drawn_      = false;
+    bool                         compare_suppressed_ = false;
+    bool                         hover_suppressed_   = false;
+    bool                         spikes3d_enabled_   = true;
+    bool                         spikes3d_drawn_     = false;
+    DataMarkerManager            markers_;
+    AnnotationManager            annotations_;
+    std::function<std::string()> fit_key_;
+    AnnotationPlace              edited_place_;   // of the annotation whose text is open
+
+    std::optional<Annotation> dragged_before_;   // the annotation a drag started on
+    size_t                    dragged_index_ = 0;
+
     RegionSelect         region_;
     RegionActionCallback region_action_;
     LegendInteraction    legend_;
@@ -471,10 +550,13 @@ class DataInteraction
     RectSeriesSelectedCallback on_rect_series_selected_;
 
     // Cached state for drawing
-    CursorReadout         last_cursor_;
-    Figure*               last_figure_   = nullptr;
-    LivePtr<Axes>         active_axes_   = nullptr;
-    LivePtr<const Axes3D> active_axes3d_ = nullptr;
+    CursorReadout last_cursor_;
+    Figure*       last_figure_ = nullptr;
+    // The figure active_axes_ and nearest_ belong to; differs from
+    // last_figure_ while the pointer is over an inactive split pane.
+    Figure*               pointer_figure_ = nullptr;
+    LivePtr<Axes>         active_axes_    = nullptr;
+    LivePtr<const Axes3D> active_axes3d_  = nullptr;
     Rect                  active_viewport_;
     // Double precision for x: limits can sit at epoch scale (~1.7e9).
     double xlim_min_ = 0.0, xlim_max_ = 1.0;
@@ -482,8 +564,22 @@ class DataInteraction
 
     // Region selection: remember which axes the ROI was started in
     // so it stays in the correct subplot when the cursor moves.
-    LivePtr<Axes>  region_axes_                = nullptr;
-    mutable size_t last_query_points_examined_ = 0;
+    LivePtr<Axes> region_axes_                = nullptr;
+    size_t        last_query_points_examined_ = 0;
+
+    NearestSearch              search_;
+    std::vector<ShapeVertices> shape_vertices_;   // kept for it
+    bool                       search_pending_ = false;
+    // For the measure tool and a dragged tip.
+    NearestSearch tool_search_;
+    bool          snap_pending_ = false;
+    bool          tool_asked_   = false;   // since the last update()
+    // The last result (search_.answers() of it), before anything else set nearest_.
+    std::uint64_t      nearest_answer_ = 0;
+    NearestPointResult nearest_result_;
+    // Where nearest_ is shown for.
+    float nearest_x_ = 0.0f;
+    float nearest_y_ = 0.0f;
 };
 
 }   // namespace spectra

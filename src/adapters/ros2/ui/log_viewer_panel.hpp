@@ -36,7 +36,9 @@
 //   // In ImGui render loop:
 //   panel.draw();
 
+#include <array>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <regex>
 #include <string>
@@ -85,17 +87,18 @@ class LogViewerPanel
         return (display_interval_s_ > 0.0) ? 1.0 / display_interval_s_ : 0.0;
     }
 
-    // Maximum rows to render in the table (older ones hidden for performance).
-    // Default 2000.
-    void   set_max_display_rows(size_t n) { max_display_rows_ = (n > 0) ? n : 1; }
-    size_t max_display_rows() const { return max_display_rows_; }
-
     // -----------------------------------------------------------------------
     // State accessors (testing / inspection — no ImGui dependency)
     // -----------------------------------------------------------------------
 
     bool auto_scroll() const { return auto_scroll_; }
     int  selected_row() const { return selected_row_; }
+    // The message of the detail pane, by its row in the table; it stays selected when
+    // other messages move it to another row.  Null when none is.
+    void            select_row(int row) { selected_row_ = row; }
+    const LogEntry* selected_entry() const;
+    // Takes the messages of the viewer now; draw() does it display_hz() times a second.
+    void refresh();
 
     // -----------------------------------------------------------------------
     // This panel's view of the shared log
@@ -135,12 +138,9 @@ class LogViewerPanel
     void set_severity_visible(LogSeverity sev, bool visible);
     bool severity_visible(LogSeverity sev) const;
 
-    // Last snapshot size (entries after filter).
-    size_t visible_count() const { return visible_count_; }
-
     // Copy text of all visible rows to a string (clipboard content).
     // Public so tests can verify without ImGui.
-    std::string build_copy_text(const std::vector<LogEntry>& entries) const;
+    std::string build_copy_text(const std::deque<LogEntry>& entries) const;
 
     // Format a single row as a tab-separated line.
     static std::string format_row(const LogEntry& e);
@@ -156,9 +156,9 @@ class LogViewerPanel
 
     void draw_toolbar();
     void draw_filter_bar();
-    void draw_table(const std::vector<LogEntry>& entries);
+    void draw_table(const std::deque<LogEntry>& entries);
     void draw_detail_pane(const LogEntry& e);
-    void draw_status_bar(const std::vector<LogEntry>& entries);
+    void draw_status_bar(const std::deque<LogEntry>& entries);
 
     // Refresh display snapshot if enough time has passed.
     void maybe_refresh();
@@ -183,9 +183,13 @@ class LogViewerPanel
     double display_interval_s_{1.0 / 20.0};
     double last_refresh_time_s_{0.0};
 
-    // Cached snapshot from last refresh.
-    std::vector<LogEntry> cached_entries_;
-    size_t                visible_count_{0};
+    // The rows, with the number of each entry in the viewer's count; refresh() appends to
+    // them, or makes them again when rebuild_ is set.
+    std::deque<LogEntry>    cached_entries_;
+    std::deque<uint64_t>    cached_numbers_;
+    std::array<uint32_t, 6> severity_counts_{};   // of the rows, by pill_index()
+    uint64_t                seen_{0};             // entries of the viewer looked at so far
+    bool                    rebuild_{true};
 
     // Auto-scroll state.
     bool auto_scroll_{true};
@@ -196,9 +200,6 @@ class LogViewerPanel
 
     // Whether the detail pane is shown.
     bool show_detail_{true};
-
-    // Max rows rendered in the table.
-    size_t max_display_rows_{2000};
 
     // Filter UI state (mirrored from/to viewer filter).
     // We store local copies so we can edit them in text inputs.
@@ -215,14 +216,12 @@ class LogViewerPanel
     bool       filter_re_valid_{false};
     bool       filter_re_dirty_{true};
 
-    // Pause: the entries (and the receive count) when paused.
-    bool                  paused_{false};
-    std::vector<LogEntry> frozen_;
-    uint64_t              frozen_total_{0};
+    // Pause: the entries when paused.
+    bool     paused_{false};
+    LogRange frozen_;
 
     // Clear: the receive count when cleared; older entries are hidden.
-    bool     cleared_{false};
-    uint64_t clear_total_{0};
+    uint64_t cleared_total_{0};
 
     // Seek callback.
     SeekCallback seek_cb_;

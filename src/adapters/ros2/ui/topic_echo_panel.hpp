@@ -11,7 +11,7 @@
 //     subscription of a TopicSubscriptionHub when there is one
 //   - Expandable field tree showing every field in the message schema
 //   - Numeric fields: value displayed inline
-//   - String fields: value displayed inline (truncated at 128 chars)
+//   - String fields: value displayed inline (cut at 128 chars; Copy has all of it)
 //   - Array fields: shown as "[N items]" with expandable sub-tree
 //   - Keeps a ring buffer of the last 100 received messages
 //   - Pause / Resume / Clear controls
@@ -73,7 +73,17 @@ struct EchoFieldValue
     double      numeric{0.0};     // for Kind::Numeric / Kind::ArrayElement
     std::string text;             // for Kind::Text
     int         array_len{0};     // for Kind::ArrayHead: element count
-    bool        is_open{false};   // tree-node open state (render thread only)
+    int         array_shown{0};   // for Kind::ArrayHead: how many of them follow
+
+    // 64-bit integers, which a double does not hold exactly: their bits.
+    enum class Exact : uint8_t
+    {
+        No,
+        Signed,
+        Unsigned
+    };
+    Exact    exact{Exact::No};
+    uint64_t bits{0};
 };
 
 // ---------------------------------------------------------------------------
@@ -128,6 +138,7 @@ class TopicEchoPanel
     // the captured messages stay.  True (the default) subscribes again.  May be called
     // every frame.
     void set_wanted(bool wanted);
+    bool wanted() const { return wanted_; }
 
     // With `ask` set, images, point clouds and other large types are subscribed only after
     // allow_large() (the panel shows a button), or when the topic is subscribed anyway.
@@ -185,7 +196,7 @@ class TopicEchoPanel
     {
         echo_live_ = live;
         if (echo_live_)
-            selected_msg_idx_ = -1;
+            selected_msg_.reset();
     }
 
     void               set_title(const std::string& t) { title_ = t; }
@@ -239,6 +250,13 @@ class TopicEchoPanel
     // Returns a copy; thread-safe.
     std::unique_ptr<EchoMessage> latest_message() const;
 
+    // The message in the detail view: the one the user picked, which stays when newer ones
+    // push it out of the list, or else the latest, or the one at the bag playhead.  Null
+    // when there is none.
+    std::shared_ptr<const EchoMessage> shown_message() const;
+    // Picks a message of the list, as a click on it does.
+    void select_message(uint64_t seq);
+
     // Total messages received (including ones pruned from ring buffer).
     uint64_t total_received() const { return total_received_.load(std::memory_order_acquire); }
 
@@ -272,10 +290,14 @@ class TopicEchoPanel
     // Format a numeric value compactly.
     static std::string format_numeric(double v);
 
-    // Serialize an echo snapshot for clipboard / raw view.
-    static std::string format_message_raw(const EchoMessage& msg);
-    static std::string format_message_json(const EchoMessage& msg);
-    static std::string field_value_text(const EchoFieldValue& fv);
+    // Serialize an echo snapshot for clipboard / raw view.  Texts longer than `max_text`
+    // bytes are cut.
+    static std::string format_message_raw(const EchoMessage& msg,
+                                          size_t             max_text = std::string::npos);
+    static std::string format_message_json(const EchoMessage& msg,
+                                           size_t             max_text = std::string::npos);
+    static std::string field_value_text(const EchoFieldValue& fv,
+                                        size_t                max_text = std::string::npos);
 
    private:
     using Messages = std::vector<std::shared_ptr<const EchoMessage>>;
@@ -321,10 +343,10 @@ class TopicEchoPanel
 
     void draw_controls();
     void draw_view_mode_bar();
-    void draw_message_list(const Messages& snap, int display_idx);
-    void draw_message_content(const EchoMessage& msg);
-    void draw_message_tree(EchoMessage& msg);
-    void draw_field_node(EchoFieldValue&                    fv,
+    void draw_message_list(const Messages& snap, const EchoMessage& shown);
+    void draw_message_content(const std::shared_ptr<const EchoMessage>& msg);
+    void draw_message_tree(const EchoMessage& msg);
+    void draw_field_node(const EchoFieldValue&              fv,
                          size_t&                            idx,
                          const std::vector<EchoFieldValue>& all_fields);
 
@@ -359,8 +381,8 @@ class TopicEchoPanel
     // Pause state.
     std::atomic<bool> paused_{false};
 
-    // Selected message index for detail view (-1 = latest).
-    int selected_msg_idx_{-1};
+    // The message picked for the detail view; null: the latest.
+    std::shared_ptr<const EchoMessage> selected_msg_;
 
     // Drag-and-drop controller (optional, not owned).
     FieldDragDrop* drag_drop_{nullptr};
@@ -379,12 +401,17 @@ class TopicEchoPanel
     bool         echo_live_{true};
     char         message_filter_[96]{};
 
-    bool   bag_echo_mode_{false};
-    double bag_playhead_sec_{0.0};
-    bool   bag_playhead_follow_{true};
-    int    bag_manual_msg_idx_{-1};
+    // The Raw or JSON text of the message on screen, made once.
+    std::shared_ptr<const EchoMessage> view_text_of_;
+    bool                               view_text_json_{false};
+    std::string                        view_text_;
 
-    int find_nearest_bag_message_index(const Messages& snap) const;
+    std::atomic<bool> bag_echo_mode_{false};   // read by the callback
+    double            bag_playhead_sec_{0.0};
+    bool              bag_playhead_follow_{true};
+
+    std::shared_ptr<const EchoMessage> message_to_show(const Messages& snap) const;
+    int                                find_nearest_bag_message_index(const Messages& snap) const;
 };
 
 }   // namespace spectra::adapters::ros2

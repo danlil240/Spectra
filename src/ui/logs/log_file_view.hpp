@@ -51,6 +51,11 @@ class LogFileView
 
     // Once per frame with the figure on screen, before it is drawn.
     virtual void update_figure(Figure& /*figure*/) {}
+
+    // An undo step that plotted fields into `figure` is about to be undone: takes away what
+    // the view put on the plots by itself (a subplot goes only when it is empty).  Later
+    // update_figure() calls put it back where lines are left.
+    virtual void before_undo(Figure& /*figure*/) {}
 };
 
 // The file a factory is offered.  `reader` outlives the view.

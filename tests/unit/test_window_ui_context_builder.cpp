@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <vector>
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
+#include <spectra/series.hpp>
 
 #include "io/export_registry.hpp"
 #include "ui/app/commands/export_paths.hpp"
@@ -13,6 +15,7 @@
 #include "ui/app/window_ui_context.hpp"
 #include "ui/commands/shortcut_manager.hpp"
 #include "ui/commands/series_clipboard.hpp"
+#include "ui/data/csv_plot.hpp"
 #include "ui/dialogs/file_dialog.hpp"
 #include "ui/native_dialog_policy.hpp"
 #include "ui/overlay/overlay_registry.hpp"
@@ -341,6 +344,85 @@ TEST(AppShortcutTable, MainAppKeysRunTheCommandsThatShowThem)
     EXPECT_EQ(runs("F12"), "tools.screenshot_window");
     EXPECT_EQ(runs("F1"), "help.shortcuts");
     EXPECT_NE(app.commands().find("help.about"), nullptr);
+}
+
+// "Plot" in the CSV picker, log fields and log presets work in every window,
+// not only in the first one of an app.
+TEST_F(WindowUIContextBuilderTest, FilePlotsGoToTheFigureOfTheWindow)
+{
+    WindowUIContextBuildOptions options;
+    options.registry                 = &registry_;
+    options.theme_mgr                = &theme_mgr_;
+    options.initial_figure_id        = secondary_id_;
+    options.create_imgui_integration = true;
+    auto ui_ctx                      = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    ASSERT_NE(ui_ctx->imgui_ui, nullptr);
+
+    ASSERT_TRUE(ui_ctx->imgui_ui->csv_plot_callback()) << "Plot does nothing";
+    const auto path = std::filesystem::temp_directory_path() / "spectra_file_plots.csv";
+    {
+        std::ofstream out(path);
+        out << "t,v\n0,1\n1,2\n2,4\n";
+    }
+    CsvPlotRequest request;
+    request.path   = path.string();
+    request.data   = std::make_shared<const CsvData>(parse_csv(path.string()));
+    request.y_cols = {1};
+    ui_ctx->imgui_ui->csv_plot_callback()(request);
+    std::filesystem::remove(path);
+    const Figure& shown = *registry_.get(secondary_id_);
+    ASSERT_EQ(shown.axes()[0]->series().size(), 1u);
+    const auto* line = dynamic_cast<const LineSeries*>(shown.axes()[0]->series()[0].get());
+    ASSERT_NE(line, nullptr);
+    EXPECT_EQ(line->point_count(), 3u);
+
+    EXPECT_TRUE(ui_ctx->log_browser_panel.has_axes_provider());
+    EXPECT_TRUE(ui_ctx->log_browser_panel.has_figure_factory());
+}
+
+// A field of the Log Browser is one undo step, in a plot that is there and in the one made for
+// it when no figure is open.
+TEST_F(WindowUIContextBuilderTest, FieldFromTheLogBrowserIsOneUndoStep)
+{
+    WindowUIContextBuildOptions options;
+    options.registry                 = &registry_;
+    options.theme_mgr                = &theme_mgr_;
+    options.initial_figure_id        = secondary_id_;
+    options.create_imgui_integration = true;
+    auto ui_ctx                      = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    auto& logs = ui_ctx->log_browser_panel;
+    auto& undo = ui_ctx->undo_mgr;
+    ASSERT_TRUE(
+        logs.open_file(std::string(SPECTRA_SOURCE_DIR) + "/tests/data/ulog/px4_fixture.ulg"));
+    const uint32_t file = logs.files().front().id;
+
+    Axes& ax = *registry_.get(secondary_id_)->axes()[0];
+    ASSERT_NE(logs.plot_payload({file, 0}, &ax), nullptr);
+    EXPECT_EQ(ax.series().size(), 1u);
+    EXPECT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_TRUE(ax.series().empty());
+    ASSERT_TRUE(undo.redo());
+    EXPECT_EQ(ax.series().size(), 1u);
+
+    undo.clear();
+    for (const FigureId id : registry_.all_ids())
+        ui_ctx->fig_mgr->remove_figure(id);
+    registry_.unregister_figure(primary_id_);
+    registry_.unregister_figure(secondary_id_);
+    ASSERT_NE(logs.plot_payload({file, 0}), nullptr);
+    Figure* made = registry_.get(ui_ctx->fig_mgr->active_index());
+    ASSERT_NE(made, nullptr);
+    ASSERT_EQ(made->axes().size(), 1u);
+    EXPECT_EQ(made->axes()[0]->series().size(), 1u);
+    EXPECT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_TRUE(made->axes().empty() || made->axes()[0]->series().empty());
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(made->axes().size(), 1u);
+    EXPECT_EQ(made->axes()[0]->series().size(), 1u);
 }
 
 #endif

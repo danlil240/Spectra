@@ -7,6 +7,7 @@
 #include <chrono>
 #include <limits>
 #include <gtest/gtest.h>
+#include <thread>
 #include <memory>
 #include <vector>
 #include <spectra/axes.hpp>
@@ -487,6 +488,326 @@ TEST_F(ViewInputFixture, DragInGutterPansThatAxisOnly)
     EXPECT_EQ(history()->back_label(), "Pan Y");
 }
 
+namespace
+{
+void add_ramp(Axes& ax, int n = 101)
+{
+    std::vector<float> x, y;
+    for (int i = 0; i < n; ++i)
+    {
+        x.push_back(static_cast<float>(i));
+        y.push_back(static_cast<float>(i));
+    }
+    ax.line(x, y);
+}
+
+bool automatic(const Axes& ax)
+{
+    return !ax.explicit_xlim().has_value() && !ax.explicit_ylim().has_value();
+}
+}   // namespace
+
+// A fit ends automatic: data added later stays in view.  Back and Undo bring
+// an automatic view back as an automatic one.
+TEST_F(ViewInputFixture, AFittedPlotGoesOnScalingToNewData)
+{
+    AnimationController anim;
+    GestureRecognizer   gesture;
+    handler_.set_animation_controller(&anim);
+    handler_.set_gesture_recognizer(&gesture);
+    add_ramp(axes());
+
+    const auto double_click = [&]()
+    {
+        for (int i = 0; i < 2; ++i)
+        {
+            handler_.on_mouse_button(kLeft, kPress, 0, px(0.5), py(0.5));
+            handler_.on_mouse_button(kLeft, kRelease, 0, px(0.5), py(0.5));
+        }
+    };
+    constexpr int kKeyR = 82;
+    constexpr int kKeyA = 65;
+    for (int way = 0; way < 3; ++way)
+    {
+        SCOPED_TRACE(way);
+        axes().xlim(20.0, 40.0);
+        axes().ylim(20.0, 40.0);
+        if (way == 0)
+            double_click();
+        else
+            handler_.on_key(way == 1 ? kKeyR : kKeyA, kPress, 0);
+        handler_.update(0.1f);   // the first frame draws the start
+        EXPECT_DOUBLE_EQ(axes().x_limits().min, 20.0);
+        for (int i = 0; i < 10; ++i)
+            handler_.update(0.05f);
+        EXPECT_TRUE(automatic(axes()));
+        EXPECT_LE(axes().x_limits().min, 0.0);
+        EXPECT_GE(axes().x_limits().max, 100.0);
+    }
+
+    // Zoom, then back: automatic again, not the old numbers.
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));
+    EXPECT_FALSE(automatic(axes()));
+    ASSERT_TRUE(handler_.view_back());
+    EXPECT_TRUE(automatic(axes()));
+    ASSERT_TRUE(handler_.view_forward());
+    EXPECT_FALSE(automatic(axes()));
+    ASSERT_TRUE(undo_.undo());
+}
+
+// A pan let go while the pointer moves glides on, by the same distance at any
+// frame rate, and linked axes go with it; one that rested first stays put.
+TEST_F(ViewInputFixture, APanGlidesOnAndLinkedAxesWithIt)
+{
+    AnimationController anim;
+    handler_.set_animation_controller(&anim);
+    Axes& other = fig_->subplot(2, 1, 2);
+    fig_->compute_layout();
+    other.xlim(0.0, 10.0);
+    other.ylim(-1.0, 1.0);
+    links_.link(&axes(), &other, LinkAxis::X);
+
+    const auto drag_left = [&](bool rest)
+    {
+        axes().xlim(0.0, 10.0);
+        handler_.on_mouse_button(kLeft, kPress, 0, px(0.8), py(0.5));
+        for (int i = 1; i <= 10; ++i)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            handler_.on_mouse_move(px(0.8) - 12.0 * i, py(0.5));
+        }
+        if (rest)
+            std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        handler_.on_mouse_button(kLeft, kRelease, 0, px(0.8) - 120.0, py(0.5));
+        return axes().x_limits().min;
+    };
+
+    const double released = drag_left(false);
+    ASSERT_TRUE(handler_.has_active_animations());
+    handler_.update(0.0f);
+    handler_.update(0.1f);
+    EXPECT_GT(axes().x_limits().min, released);
+    EXPECT_DOUBLE_EQ(other.x_limits().min, axes().x_limits().min);
+    EXPECT_DOUBLE_EQ(other.y_limits().min, -1.0);
+    for (int i = 0; i < 10; ++i)
+        handler_.update(0.05f);
+    EXPECT_FALSE(handler_.has_active_animations());
+    EXPECT_DOUBLE_EQ(other.x_limits().max, axes().x_limits().max);
+    ASSERT_TRUE(handler_.view_back());   // one entry for the drag and its glide
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(other.x_limits().min, 0.0);
+
+    drag_left(true);
+    EXPECT_FALSE(handler_.has_active_animations());
+}
+
+// Linked axes move in step with an animated zoom, not ahead of it.
+TEST_F(ViewInputFixture, LinkedAxesFollowAnAnimatedZoom)
+{
+    AnimationController anim;
+    handler_.set_animation_controller(&anim);
+    Axes& other = fig_->subplot(2, 1, 2);
+    other.xlim(0.0, 10.0);
+    links_.link(&axes(), &other, LinkAxis::X);
+
+    handler_.zoom_view(&axes(), {4.0, 5.0}, {2.0, 3.0}, "Zoom to region");
+    handler_.update(0.0f);
+    EXPECT_DOUBLE_EQ(other.x_limits().min, 0.0);
+    handler_.update(0.05f);
+    EXPECT_GT(other.x_limits().min, 0.0);
+    EXPECT_LT(other.x_limits().min, 4.0);
+    EXPECT_DOUBLE_EQ(other.x_limits().min, axes().x_limits().min);
+    for (int i = 0; i < 10; ++i)
+        handler_.update(0.05f);
+    EXPECT_DOUBLE_EQ(other.x_limits().min, 4.0);
+    EXPECT_DOUBLE_EQ(other.x_limits().max, 5.0);
+
+    ASSERT_TRUE(undo_.undo());
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, 10.0);
+    EXPECT_DOUBLE_EQ(other.x_limits().max, 10.0);
+    ASSERT_TRUE(undo_.redo());
+    EXPECT_DOUBLE_EQ(axes().y_limits().max, 3.0);
+    EXPECT_DOUBLE_EQ(other.x_limits().max, 5.0);
+}
+
+// A fit treats linked axes as one: they end on the range of all their data, and
+// automatic where that is the range of their own data.
+TEST_F(ViewInputFixture, AFitTreatsLinkedAxesAsOne)
+{
+    AnimationController anim;
+    const auto          line = [](Axes& ax, float x1)
+    { ax.line(std::vector<float>{0.0f, x1}, std::vector<float>{0.0f, 1.0f}); };
+    Axes& same  = fig_->subplot(3, 1, 2);
+    Axes& wider = fig_->subplot(3, 1, 3);
+    line(axes(), 100.0f);
+    line(same, 100.0f);
+    links_.link(&axes(), &same, LinkAxis::X);
+    for (const bool animated : {false, true})
+    {
+        SCOPED_TRACE(animated);
+        handler_.set_animation_controller(animated ? &anim : nullptr);
+        axes().xlim(3.0, 4.0);
+        same.xlim(3.0, 4.0);
+        same.ylim(0.0, 0.5);
+        handler_.fit_axes_with_links(&axes(), "Fit");
+        for (int i = 0; i < 20; ++i)
+            handler_.update(0.05f);
+        EXPECT_FALSE(axes().explicit_xlim().has_value());
+        EXPECT_FALSE(same.explicit_xlim().has_value());
+        EXPECT_GE(same.x_limits().max, 100.0);
+        EXPECT_TRUE(same.explicit_ylim().has_value());   // only X is linked
+        ASSERT_TRUE(undo_.undo());
+        EXPECT_DOUBLE_EQ(same.x_limits().max, 4.0);
+        ASSERT_TRUE(undo_.redo());
+        EXPECT_FALSE(same.explicit_xlim().has_value());
+    }
+
+    line(wider, 1000.0f);
+    links_.link(&axes(), &wider, LinkAxis::X);
+    handler_.fit_axes_with_links(&axes(), "Fit");
+    for (int i = 0; i < 20; ++i)
+        handler_.update(0.05f);
+    EXPECT_GE(axes().x_limits().max, 1000.0);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, same.x_limits().max);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, wider.x_limits().max);
+    EXPECT_FALSE(wider.explicit_xlim().has_value());
+}
+
+// Esc during a pan or a right-drag zoom puts the view back; what the button
+// does afterwards changes nothing and nothing is recorded.
+TEST_F(ViewInputFixture, EscapeDropsARunningPanOrZoom)
+{
+    constexpr int kRight = 1;
+    for (int button : {kLeft, kRight, 2})
+    {
+        SCOPED_TRACE(button);
+        handler_.on_mouse_button(button, kPress, 0, px(0.5), py(0.5));
+        EXPECT_FALSE(button != 2 && handler_.has_active_gesture());
+        handler_.on_mouse_move(px(0.5) + 40.0, py(0.5));
+        handler_.on_mouse_move(px(0.5) + 80.0, py(0.5));
+        EXPECT_NE(axes().x_limits().min, 0.0);
+        ASSERT_TRUE(handler_.cancel_active_gesture());
+        EXPECT_DOUBLE_EQ(axes().x_limits().min, 0.0);
+        EXPECT_DOUBLE_EQ(axes().x_limits().max, 10.0);
+        handler_.on_mouse_move(px(0.5) + 120.0, py(0.5));
+        handler_.on_mouse_button(button, kRelease, 0, px(0.5) + 120.0, py(0.5));
+        EXPECT_DOUBLE_EQ(axes().x_limits().min, 0.0);
+        EXPECT_FALSE(handler_.can_view_back(fig_.get()));
+    }
+}
+
+// Zooming out on a log axis stops while the data can still be found.
+TEST_F(ViewInputFixture, WheelZoomOutStopsOnALogAxis)
+{
+    axes().yscale(ScaleType::Log10);
+    axes().ylim(1.0, 1000.0);
+#ifdef SPECTRA_USE_IMGUI
+    ui::ToastQueue toasts;
+    handler_.set_toast_queue(&toasts);
+#endif
+    for (int i = 0; i < 100; ++i)
+        handler_.on_scroll(0.0, -1.0, px(0.5), py(0.5), kCtrl);
+    const AxisLimits y = axes().y_limits();
+    EXPECT_GT(y.min, 0.0);
+    EXPECT_GT(std::log10(y.max / y.min), 40.0);
+    EXPECT_LE(std::log10(y.max / y.min), MAX_LOG_SPAN_DECADES);
+#ifdef SPECTRA_USE_IMGUI
+    ASSERT_EQ(toasts.size(), 1u);
+    EXPECT_EQ(toasts.toasts().front().title, "Minimum zoom");
+#endif
+}
+
+// A new gesture during a fit keeps the limits it set.
+TEST_F(ViewInputFixture, AnInterruptedFitDoesNotTakeOver)
+{
+    AnimationController anim;
+    handler_.set_animation_controller(&anim);
+    add_ramp(axes());
+    handler_.on_key(65, kPress, 0);
+    handler_.update(0.1f);
+    handler_.update(0.1f);
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));
+    const AxisLimits x = axes().x_limits();
+    for (int i = 0; i < 10; ++i)
+        handler_.update(0.1f);
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, x.min);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, x.max);
+    EXPECT_FALSE(automatic(axes()));
+}
+
+TEST_F(ViewInputFixture, FittingALivePlotKeepsItLive)
+{
+    AnimationController anim;
+    handler_.set_animation_controller(&anim);
+    add_ramp(axes());
+    axes().presented_buffer(5.0f);
+    axes().ylim(-500.0, 500.0);
+    handler_.on_key(82, kPress, 0);
+    for (int i = 0; i < 10; ++i)
+        handler_.update(0.1f);
+    EXPECT_TRUE(axes().is_presented_buffer_following());
+    EXPECT_TRUE(automatic(axes()));
+
+    // A pan pauses it; Back follows again.
+    drag(kLeft, px(0.5), py(0.5), px(0.7), py(0.5));
+    EXPECT_FALSE(axes().is_presented_buffer_following());
+    ASSERT_TRUE(handler_.view_back());
+    EXPECT_TRUE(axes().is_presented_buffer_following());
+}
+
+// The right Y axis fits its own data with the left one, and undo brings both back.
+TEST_F(ViewInputFixture, AFitKeepsTheRightAxisOnItsData)
+{
+    AnimationController anim;
+    handler_.set_animation_controller(&anim);
+    add_ramp(axes());
+    Axes& right = axes().twinx();
+    right.line(std::vector<float>{0.0f, 100.0f}, std::vector<float>{1000.0f, 2000.0f});
+    axes().xlim(20.0, 40.0);
+    axes().ylim(20.0, 40.0);
+    right.ylim(1100.0, 1200.0);
+    axes().mark_twin_y_synced();
+
+    handler_.on_key(82, kPress, 0);
+    handler_.update(0.0f);
+    handler_.update(0.05f);
+    axes().sync_twin_y();
+    // Both are on their way.
+    EXPECT_LT(axes().y_limits().min, 20.0);
+    EXPECT_GT(axes().y_limits().min, 0.0);
+    EXPECT_LT(right.y_limits().min, 1100.0);
+    EXPECT_GT(right.y_limits().min, 1000.0);
+    for (int i = 0; i < 10; ++i)
+    {
+        handler_.update(0.1f);
+        axes().sync_twin_y();
+    }
+    EXPECT_FALSE(axes().explicit_xlim().has_value());
+    EXPECT_FALSE(axes().explicit_ylim().has_value());
+    EXPECT_FALSE(right.explicit_ylim().has_value());
+    EXPECT_LE(right.y_limits().min, 1000.0);
+    EXPECT_GE(right.y_limits().min, 900.0);
+    EXPECT_GE(right.y_limits().max, 2000.0);
+    EXPECT_LE(right.y_limits().max, 2100.0);
+
+    ASSERT_TRUE(undo_.undo());
+    axes().sync_twin_y();
+    EXPECT_DOUBLE_EQ(right.y_limits().min, 1100.0);
+    EXPECT_DOUBLE_EQ(axes().y_limits().min, 20.0);
+}
+
+// Home is the view the plot started with: automatic if it was.
+TEST_F(ViewInputFixture, HomeOfAnAutomaticPlotIsAutomatic)
+{
+    add_ramp(axes());
+    ViewState after;
+    HomeView  home{{0.0, 5.0}, {1.0, 6.0}, true, false};
+    handler_.fit_axes(&axes(), after, &home);
+    EXPECT_FALSE(axes().explicit_xlim().has_value());
+    EXPECT_GE(axes().x_limits().max, 100.0);
+    EXPECT_DOUBLE_EQ(axes().y_limits().max, 6.0);
+}
+
 // QA S3-36: double-click on the tick labels fits that axis only: Y to the data
 // visible in the current X range, X to all the data.
 TEST_F(ViewInputFixture, DoubleClickOnAGutterFitsThatAxis)
@@ -890,6 +1211,178 @@ TEST_F(ViewInputFixture, CursorReadoutFollowsTheLimitsUnderAStillPointer)
     EXPECT_NEAR(handler_.cursor_readout().data_y, -5.0, 1e-6);
 }
 
+// Wheel steps ease in: the point under the pointer stays where it is in every
+// frame, and the view ends where the steps lead without easing.
+TEST_F(ViewInputFixture, WheelStepsEaseInAboutThePointer)
+{
+    constexpr float FRAME = 1.0f / 60.0f;
+    fig_->subplot(2, 1, 2);
+    Axes& peer = *fig_->axes()[1];
+    fig_->compute_layout();
+    links_.link(&axes(), &peer, LinkAxis::X);
+    axes().yscale(ScaleType::Log10);
+    const auto reset = [&]()
+    {
+        axes().xlim(0.0, 10.0);
+        axes().ylim(1.0, 1e4);
+        peer.xlim(0.0, 10.0);
+    };
+    const double x = px(0.3);
+    const double y = py(0.8);
+
+    reset();
+    for (int i = 0; i < 4; ++i)
+        handler_.on_scroll(0.0, 1.0, x, y);
+    const AxisLimits want_x = axes().x_limits();
+    const AxisLimits want_y = axes().y_limits();
+
+    reset();
+    handler_.set_smooth_wheel(true);
+    double at_x = 0.0;
+    double at_y = 0.0;
+    handler_.screen_to_data(x, y, at_x, at_y);
+    double span = 10.0;
+    for (int i = 0; i < 4; ++i)
+    {
+        handler_.on_scroll(0.0, 1.0, x, y);
+        EXPECT_DOUBLE_EQ(axes().x_limits().max - axes().x_limits().min, span);   // no jump
+        for (int f = 0; f < 2; ++f)
+        {
+            handler_.update(FRAME);
+            const double now = axes().x_limits().max - axes().x_limits().min;
+            EXPECT_LT(now, span);
+            span      = now;
+            double dx = 0.0;
+            double dy = 0.0;
+            handler_.screen_to_data(x, y, dx, dy);
+            EXPECT_NEAR(dx, at_x, 1e-9);
+            EXPECT_NEAR(dy, at_y, 1e-6 * at_y);
+        }
+    }
+    EXPECT_TRUE(handler_.has_active_animations());
+    for (int f = 0; f < 8; ++f)
+        handler_.update(FRAME);
+    EXPECT_FALSE(handler_.has_active_animations());
+    EXPECT_NEAR(axes().x_limits().min, want_x.min, 1e-9);
+    EXPECT_NEAR(axes().x_limits().max, want_x.max, 1e-9);
+    EXPECT_NEAR(axes().y_limits().min, want_y.min, 1e-9 * want_y.min);
+    EXPECT_NEAR(axes().y_limits().max, want_y.max, 1e-9 * want_y.max);
+    EXPECT_NEAR(peer.x_limits().max, want_x.max, 1e-9);
+
+    const AxisLimits rest = axes().x_limits();
+    handler_.update(FRAME);
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, rest.min);
+
+    // One burst, one step back.
+    EXPECT_TRUE(handler_.view_back());
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, 10.0);
+}
+
+TEST_F(ViewInputFixture, FineWheelStepsAndOtherChangesDoNotWait)
+{
+    handler_.set_smooth_wheel(true);
+    // Another view set meanwhile stays.
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));
+    handler_.update(1.0f / 60.0f);
+    axes().xlim(3.0, 4.0);
+    handler_.update(1.0f / 60.0f);
+    handler_.update(1.0f / 60.0f);
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 3.0);
+    EXPECT_FALSE(handler_.has_active_animations());
+
+    // A touchpad's steps apply at once, a larger one among them too.
+    handler_.on_scroll(0.0, 0.25, px(0.5), py(0.5));
+    const double span = axes().x_limits().max - axes().x_limits().min;
+    EXPECT_LT(span, 1.0);
+    handler_.on_scroll(0.0, 2.0, px(0.5), py(0.5));
+    EXPECT_LT(axes().x_limits().max - axes().x_limits().min, span);
+    EXPECT_FALSE(handler_.has_active_animations());
+}
+
+// The zoom of a right-drag follows from where the pointer is, however many
+// events took it there.
+TEST_F(ViewInputFixture, RightDragZoomDoesNotDependOnTheEventRate)
+{
+    const auto zoomed = [&](int events)
+    {
+        axes().xlim(0.0, 10.0);
+        const double x0 = px(0.4);
+        handler_.on_mouse_button(1, kPress, 0, x0, py(0.5));
+        for (int i = 1; i <= events; ++i)
+            handler_.on_mouse_move(x0 + 200.0 * i / events, py(0.5));
+        const double span = axes().x_limits().max - axes().x_limits().min;
+        // Back to the start of the zoom: the first view again.
+        handler_.on_mouse_move(x0 + 10.0, py(0.5));
+        EXPECT_NEAR(axes().x_limits().max - axes().x_limits().min, 10.0, 1e-6);
+        handler_.on_mouse_button(1, kRelease, 0, x0 + 10.0, py(0.5));
+        return span;
+    };
+    const double slow = zoomed(100);
+    EXPECT_NEAR(slow, 10.0 * std::exp(-0.005 * 190.0), 1e-6);
+    EXPECT_NEAR(zoomed(2), slow, 1e-6);
+    EXPECT_NEAR(zoomed(1), slow, 1e-6);
+}
+
+TEST_F(ViewInputFixture, ReducedMotionGoesToTheEndAtOnce)
+{
+    AnimationController anim;
+    handler_.set_animation_controller(&anim);
+    handler_.set_smooth_wheel(true);
+    handler_.set_reduced_motion(true);
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));
+    EXPECT_NEAR(axes().x_limits().max - axes().x_limits().min, 8.0, 1e-5);
+    handler_.zoom_view(&axes(), {1.0, 2.0}, {3.0, 4.0}, "Zoom");
+    handler_.update(1.0f / 60.0f);
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 1.0);
+    EXPECT_DOUBLE_EQ(axes().y_limits().max, 4.0);
+    EXPECT_FALSE(handler_.has_active_animations());
+}
+
+// What counts as a click grows with the UI scale.
+TEST_F(ViewInputFixture, ClickDistanceFollowsTheUiScale)
+{
+    const auto drag = [&](double way)
+    {
+        axes().xlim(0.0, 10.0);
+        handler_.on_mouse_button(0, kPress, 0, px(0.5), py(0.5));
+        handler_.on_mouse_move(px(0.5) + way, py(0.5));
+        const double moved = std::abs(axes().x_limits().min);
+        handler_.on_mouse_button(0, 0, 0, px(0.5) + way, py(0.5));
+        return moved > 0.0;
+    };
+    EXPECT_TRUE(drag(8.0));
+    handler_.set_ui_scale(2.0f);
+    EXPECT_TRUE(drag(12.0));
+    EXPECT_FALSE(drag(8.0));
+}
+
+TEST_F(ViewInputFixture, AFitOfA3DPlotIsAnimated)
+{
+    AnimationController anim;
+    handler_.set_animation_controller(&anim);
+    auto&                    ax3 = fig_->subplot3d(1, 1, 1);
+    const std::vector<float> v{0.0f, 1.0f, 2.0f};
+    ax3.line3d(v, v, v);
+    ax3.auto_fit();
+    const AxisLimits fit  = ax3.x_limits();
+    const float      dist = ax3.camera().distance;
+    ax3.xlim(0.5, 0.6);
+    ax3.camera().distance = dist * 3.0f;
+
+    handler_.fit_axes3d(&ax3, "Fit");
+    EXPECT_DOUBLE_EQ(ax3.x_limits().min, 0.5);
+    handler_.update(1.0f / 60.0f);
+    EXPECT_LT(ax3.camera().distance, dist * 3.0f);
+    EXPECT_GT(ax3.camera().distance, dist);
+    for (int i = 0; i < 30; ++i)
+        handler_.update(1.0f / 60.0f);
+    EXPECT_FALSE(handler_.has_active_animations());
+    EXPECT_FLOAT_EQ(ax3.camera().distance, dist);
+    EXPECT_DOUBLE_EQ(ax3.x_limits().min, fit.min);
+    EXPECT_DOUBLE_EQ(ax3.x_limits().max, fit.max);
+}
+
 TEST_F(ViewInputFixture, ClosingTheFigureDropsItsHistory)
 {
     handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));
@@ -1062,6 +1555,7 @@ TEST_F(ViewUiFixture, ResetAndAutofitAreRecorded)
 {
     ax()->xlim(3.0, 4.0);
     ASSERT_TRUE(ui_->cmd_registry.execute("view.autofit"));
+    ui_->anim_controller.update(1.0f);
     EXPECT_NE(ax()->x_limits().min, 3.0);
     ASSERT_TRUE(ui_->cmd_registry.execute("view.back"));
     EXPECT_DOUBLE_EQ(ax()->x_limits().min, 3.0);
@@ -1094,6 +1588,7 @@ TEST_F(ViewUiFixture, KeyboardViewCommandsWorkWithThePointerOffThePlot)
     ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_out"));
     ax()->line(std::vector<float>{0.0f, 100.0f}, std::vector<float>{0.0f, 50.0f});
     ASSERT_TRUE(ui_->cmd_registry.execute("view.autofit"));
+    ui_->anim_controller.update(1.0f);
     EXPECT_GT(ax()->x_limits().max, 90.0);
 
     // Never hovered: the figure's first plot.

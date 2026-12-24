@@ -42,7 +42,11 @@ layout(location = 1) flat out float v_color_value;
 void main() {
     // Instanced rendering: each instance is a point from the SSBO.
     // Each instance has 6 vertices (two triangles) via gl_VertexIndex 0..5.
+    // line_style: 0, or every how many-th point (low 16 bits) from which one
+    // (high 16 bits) is drawn.
     int point_index = gl_InstanceIndex;
+    if (line_style != 0u)
+        point_index = point_index * int(line_style & 0xFFFFu) + int(line_style >> 16);
     int tri_vert = gl_VertexIndex % 6;
     int corner_map[6] = int[6](0, 1, 2, 2, 1, 3);
     int corner = corner_map[tri_vert];

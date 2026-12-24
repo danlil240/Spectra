@@ -108,17 +108,18 @@ static std::string series_3d_table(const Series& s, int series_idx)
       << "<th scope=\"col\">Y</th>" << "<th scope=\"col\">Z</th></tr></thead>\n"
       << "  <tbody>\n";
 
-    std::span<const float> xs = line3 ? line3->x_data() : scat3->x_data();
-    std::span<const float> ys = line3 ? line3->y_data() : scat3->y_data();
-    std::span<const float> zs = line3 ? line3->z_data() : scat3->z_data();
+    const data::SampleView xs = line3 ? line3->x_samples() : scat3->x_samples();
+    const data::SampleView ys = line3 ? line3->y_samples() : scat3->y_samples();
+    const data::SampleView zs = line3 ? line3->z_samples() : scat3->z_samples();
     const size_t           n  = std::min({xs.size(), ys.size(), zs.size()});
 
     const ExportColumnFormat xf = export_format_for_column(s.x_offset(), xs);
     const ExportColumnFormat yf = export_format_for_column(s.y_offset(), ys);
+    const ExportColumnFormat zf = export_format_for_column(0.0, zs);
     for (size_t i = 0; i < n; ++i)
     {
         o << "    <tr><td>" << i << "</td><td>" << format_export_value(xs[i], xf) << "</td><td>"
-          << format_export_value(ys[i], yf) << "</td><td>" << format_export_value(zs[i], {})
+          << format_export_value(ys[i], yf) << "</td><td>" << format_export_value(zs[i], zf)
           << "</td></tr>\n";
     }
 

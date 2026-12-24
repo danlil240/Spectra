@@ -61,6 +61,17 @@ struct WindowContext
     VkSurfaceKHR         surface = VK_NULL_HANDLE;
     vk::SwapchainContext swapchain;
 
+    // Swapchains that a resize replaced while frames of them were in flight,
+    // with the semaphores their presents wait on.  Freed by the submission
+    // counter (vk::deferred_free_is_safe).
+    struct RetiredSwapchain
+    {
+        vk::SwapchainContext     swapchain;
+        std::vector<VkSemaphore> render_finished_semaphores;
+        uint64_t                 retired_at = 0;
+    };
+    std::vector<RetiredSwapchain> retired_swapchains;
+
     // Per-window command buffers (one per frame in flight, 1 for headless)
     std::vector<VkCommandBuffer> command_buffers;
     VkCommandBuffer              current_cmd              = VK_NULL_HANDLE;
@@ -77,6 +88,8 @@ struct WindowContext
     // (0 = none).  Used to learn which submissions have completed on the GPU.
     std::vector<uint64_t> fence_submit_index;
     uint32_t              current_flight_frame = 0;
+    // The next frame's image is there (VulkanBackend::acquire_frame).
+    bool image_acquired = false;
 
     // Per-window frame UBO (different viewport dimensions per window)
     BufferHandle frame_ubo_buffer;
@@ -87,6 +100,11 @@ struct WindowContext
         false;   // present returned OUT_OF_DATE — must recreate before next acquire
     bool surface_lost =
         false;   // acquire/present returned SURFACE_LOST — surface itself must be recreated
+    // Created hidden; WindowManager::show_new_window() shows it.
+    bool awaiting_first_frame = false;
+    bool positioned           = false;   // at a place we chose, not the window system
+    // Minimised at the last look (SessionRuntime::tick): updated, not drawn.
+    bool minimized    = false;
     bool should_close = false;
 
     // Window state

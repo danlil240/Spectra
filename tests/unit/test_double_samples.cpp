@@ -17,6 +17,10 @@
 #include <vector>
 
 #include "agent/window_replica.hpp"
+#include <spectra/axes3d.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/series_shapes3d.hpp>
+
 #include "core/series_columns.hpp"
 #include "daemon/figure_store.hpp"
 #include "daemon/window_feed.hpp"
@@ -337,6 +341,142 @@ TEST(DoubleSamples, OnlyAFileWithDoublesHasTheNewVersion)
     EXPECT_EQ(file_version(saved(floats)), 8u);
 }
 
+namespace
+{
+// Metres: a float holds the northing to half a metre only.
+constexpr double NORTH = 5'250'000.0;
+
+using Doubles = std::vector<double>;
+
+Doubles copy_of(const SampleChunk& c)
+{
+    Doubles out;
+    for (size_t i = 0; i < c.size(); ++i)
+        out.push_back(c[i]);
+    return out;
+}
+
+// Every number of a 3D series.
+std::vector<Doubles> numbers_of(const Series& s)
+{
+    if (auto* l = dynamic_cast<const LineSeries3D*>(&s))
+        return {copy_of(l->x_samples()), copy_of(l->y_samples()), copy_of(l->z_samples())};
+    if (auto* p = dynamic_cast<const ScatterSeries3D*>(&s))
+        return {copy_of(p->x_samples()), copy_of(p->y_samples()), copy_of(p->z_samples())};
+    if (auto* f = dynamic_cast<const SurfaceSeries*>(&s))
+        return {copy_of(f->x_grid_samples()),
+                copy_of(f->y_grid_samples()),
+                copy_of(f->z_samples())};
+    if (auto* m = dynamic_cast<const MeshSeries*>(&s))
+        return {copy_of(m->vertex_samples())};
+    std::vector<Doubles> out;
+    for (const ShapeDef3D& d : dynamic_cast<const ShapeSeries3D&>(s).shapes())
+        out.emplace_back(std::begin(d.params), std::end(d.params));
+    return out;
+}
+
+void add_all_3d(Axes3D& ax)
+{
+    const Doubles x{0.1, 0.2, 0.3};
+    const Doubles y{NORTH + 0.01, NORTH + 0.02, NORTH + 0.03};
+    const Doubles z{1.0, 2.0, 3.0};
+    ax.line3d(x, y, z);
+    ax.scatter3d(y, z, x);
+    ax.surface(x, y, Doubles{1, 2, 3, 4, 5, 6, 7, 8, 9.1});
+    ax.mesh(
+        Doubles{0, NORTH + 0.01, 0, 0, 0, 1, 1, NORTH + 0.01, 0, 0, 0, 1, 0, NORTH + 1, 0, 0, 0, 1},
+        std::vector<uint32_t>{0, 1, 2});
+    ax.shapes3d().sphere(0.0, NORTH + 0.01, 0.0, 0.1).box(0.0, 0.0, 0.0, 1.0, 2.0, 3.0);
+}
+}   // namespace
+
+TEST(DoubleSamples, FilesAndBuffersKeep3DOnes)
+{
+    Figure src;
+    add_all_3d(src.subplot3d(1, 1, 1));
+    const std::string bytes = saved(src);
+    // Older releases show the floats beside them, so they may open the file.
+    EXPECT_EQ(file_version(bytes), 8u);
+    std::istringstream in(bytes, std::ios::binary);
+    Figure             dst;
+    ASSERT_TRUE(FigureSerializer::load(in, dst));
+    const auto& from = src.all_axes()[0]->series();
+    const auto& to   = dst.all_axes()[0]->series();
+    ASSERT_EQ(to.size(), from.size());
+    for (size_t i = 0; i < from.size(); ++i)
+        EXPECT_EQ(numbers_of(*to[i]), numbers_of(*from[i])) << i;
+
+    // A save in the background writes a copy taken before.
+    LineSeries3D     line(Doubles{0.1}, Doubles{NORTH + 0.01}, Doubles{1.0});
+    const auto       before = numbers_of(line);
+    doc::SamplesCopy copy(line);
+    LineSeries3D     restored;
+    line.set_point_y(0, 0.0);
+    EXPECT_TRUE(copy.write([&](std::span<const uint8_t> bytes)
+                           { return doc::apply_samples(bytes, restored); }));
+    EXPECT_EQ(numbers_of(restored), before);
+}
+
+TEST(DoubleSamples, A3DBufferHasFloatsForOldReadersAndLoadsWithoutDoubles)
+{
+    Figure fig;
+    add_all_3d(fig.subplot3d(1, 1, 1));
+    const auto& series = fig.all_axes()[0]->series();
+    auto        line   = doc::decode<doc::fb::SeriesDataT>(doc::encode_samples(*series[0]).front());
+    auto*       l      = line->samples.AsLine3DData();
+    ASSERT_TRUE(l);
+    EXPECT_EQ(l->y[0], static_cast<float>(NORTH + 0.01));
+    EXPECT_EQ(l->y64[0], NORTH + 0.01);
+    EXPECT_TRUE(l->z64.empty());   // floats hold it
+
+    // As a release before the doubles writes it.
+    l->x64.clear();
+    l->y64.clear();
+    LineSeries3D old;
+    ASSERT_TRUE(doc::apply_samples(doc::encode(*line), old));
+    EXPECT_EQ(numbers_of(old)[1], Doubles(l->y.begin(), l->y.end()));
+
+    auto  surface = doc::decode<doc::fb::SeriesDataT>(doc::encode_samples(*series[2]).front());
+    auto* s       = surface->samples.AsSurfaceData();
+    ASSERT_TRUE(s);
+    EXPECT_FALSE(s->z64.empty());
+    s->x_grid64.clear();
+    s->y_grid64.clear();
+    s->z64.clear();
+    SurfaceSeries old_surface;
+    ASSERT_TRUE(doc::apply_samples(doc::encode(*surface), old_surface));
+    EXPECT_EQ(old_surface.z_values().back(), 9.1f);
+    EXPECT_TRUE(old_surface.z_samples().doubles().empty());
+
+    // Doubles that do not match the grid are refused.
+    s->z64 = {1.0, 2.0};
+    EXPECT_FALSE(doc::apply_samples(doc::encode(*surface), old_surface));
+}
+
+TEST(DoubleSamples, PointsOfA3DSeriesAreExact)
+{
+    const Doubles x{0.1, 0.2, 0.3};
+    const Doubles y{NORTH + 0.01, NORTH + 0.02, NORTH + 0.03};
+    LineSeries3D  s(x, y, x);
+    const auto    whole = doc::encode_samples(s).front();
+    const auto    part  = doc::encode_points(s, 1, 2);
+    EXPECT_TRUE(doc::same_points(part, doc::points_slice(whole, 1, 2)));
+    EXPECT_EQ(doc::find_points(s, part, 2), std::optional<size_t>(1));
+
+    s.set_point_y(1, NORTH + 0.5);
+    s.set_point_y(2, NORTH + 0.6);
+    EXPECT_EQ(doc::find_points(s, part, 2), std::nullopt);
+    ASSERT_TRUE(doc::apply_points(part, 1, s, false));
+    EXPECT_EQ(numbers_of(s)[1], y);
+
+    // Written into a buffer, its floats stay the same numbers.
+    LineSeries3D edited(x, y, x);
+    edited.set_point_y(0, NORTH + 7.01);
+    auto bytes = whole;
+    ASSERT_TRUE(doc::rewrite_points(bytes, 0, doc::encode_points(edited, 0, 1)));
+    EXPECT_EQ(bytes, doc::encode_samples(edited).front());
+}
+
 TEST(DoubleSamples, WindowsGetThem)
 {
     Store          b;
@@ -371,6 +511,54 @@ TEST(DoubleSamples, WindowsGetThem)
     b.expect_same("rolling");
     EXPECT_EQ(points_of(series(*b.window, 0)).x.size(), 20u);
     EXPECT_EQ(points_of(series(*b.window, 1)).x.size(), 20u);
+}
+
+TEST(DoubleSamples, WindowsGetThoseOf3DStreams)
+{
+    daemon::FigureStore store;
+    const uint64_t      id = store.create_figure("f");
+    store.add_axes(id, 0, 1, 0, 1, true);
+    daemon::WindowFeed      feed{store};
+    ipc::DocumentReceiver   receiver;
+    ipc::FigureDocument     cache;
+    std::unique_ptr<Figure> window;
+    const auto              take = [&](const std::vector<ipc::Message>& messages)
+    {
+        for (const auto& m : messages)
+            if (auto event = receiver.receive(m))
+            {
+                const bool shown = window != nullptr;
+                if (agent::take_document(cache, shown, std::move(*event), window.get(), nullptr)
+                        .rebuild
+                    || !shown)
+                    window = ipc::build_figure(cache);
+            }
+    };
+    uint32_t line = 0, dots = 0;
+    store.add_series_with_diff(id, "l", "line3d", 0, line);
+    store.add_series_with_diff(id, "s", "scatter3d", 0, dots);
+    take(ipc::document_messages(feed.documents({id})[0], 1, 1, 1));
+
+    for (int k = 0; k < 30; ++k)
+    {
+        const Doubles         point{0.1 * k, NORTH + 0.01 * k, 1.0 * k};
+        ipc::StateDiffPayload diff, rest;
+        diff.ops = {store.append_series_data(id, line, point),
+                    store.append_series_data(id, dots, point, 20)};
+        for (auto& u : feed.window_updates(diff, 1, rest, [](uint64_t) { return true; }))
+            take(u.messages);
+    }
+    ASSERT_TRUE(window);
+    const auto& own    = store.live_figure(id)->all_axes()[0]->series();
+    const auto& shown  = window->all_axes()[0]->series();
+    const auto  l      = numbers_of(*own[0]);
+    const auto  newest = numbers_of(*own[1]);
+    ASSERT_EQ(l[1].size(), 30u);
+    ASSERT_EQ(newest[1].size(), 20u);
+    EXPECT_EQ(l[1].back(), NORTH + 0.01 * 29);
+    EXPECT_EQ(newest[1].front(), NORTH + 0.01 * 10);
+    for (size_t i = 0; i < 2; ++i)
+        EXPECT_EQ(numbers_of(*shown[i]), numbers_of(*own[i])) << i;
 }
 
 // Topics publish absolute doubles, usually seconds since 1970.
@@ -532,15 +720,15 @@ SeriesTransformSpec doubled()
 {
     SeriesTransformSpec spec;
     spec.suffix = "x2";
-    spec.fn     = [](std::span<const float> x,
-                 std::span<const float> y,
-                 std::vector<float>&    rx,
-                 std::vector<float>&    ry)
+    spec.fn     = [](std::span<const double> x,
+                 std::span<const double> y,
+                 std::vector<double>&    rx,
+                 std::vector<double>&    ry)
     {
         rx.assign(x.begin(), x.end());
         ry.assign(y.begin(), y.end());
-        for (float& v : ry)
-            v *= 2.0f;
+        for (double& v : ry)
+            v *= 2.0;
     };
     return spec;
 }
@@ -560,8 +748,8 @@ TEST(DoubleSamples, ATransformKeepsTheTimesAndItsUndoTheSamples)
         const Series& out = mode == SeriesTransformMode::Copy ? *result.created.at(0) : *target;
         EXPECT_EQ(points_of(out).x, before.x);
         EXPECT_EQ(out.x_offset(), before.x_offset);
-        EXPECT_FLOAT_EQ(static_cast<float>(points_of(out).y[1]),
-                        2.0f * static_cast<float>(before.y[1] + before.y_offset));
+        EXPECT_DOUBLE_EQ(points_of(out).y[1] + points_of(out).y_offset,
+                         2.0 * (before.y[1] + before.y_offset));
         undo.undo();
         EXPECT_TRUE(points_of(series(fig, 0)) == before);
     }

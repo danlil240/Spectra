@@ -13,6 +13,8 @@
     #include <cstdio>
     #include <stdexcept>
 
+    #include "platform/sigpipe_guard.hpp"
+
 namespace spectra
 {
 
@@ -35,6 +37,7 @@ VideoExporter::VideoExporter(const Config& config) : config_(config)
 
     const std::string cmd = detail::build_ffmpeg_command(ffmpeg_config);
     pipe_                 = popen(cmd.c_str(), detail::ffmpeg_pipe_mode());
+    failed_               = pipe_ == nullptr;
 }
 
 VideoExporter::~VideoExporter()
@@ -51,17 +54,32 @@ bool VideoExporter::write_frame(const uint8_t* rgba_data)
 
     size_t frame_bytes =
         static_cast<size_t>(config_.width) * static_cast<size_t>(config_.height) * 4;
-    size_t written = std::fwrite(rgba_data, 1, frame_bytes, pipe_);
-    return written == frame_bytes;
+    size_t written = 0;
+    {
+        platform::SigpipeGuard guard;
+        written = std::fwrite(rgba_data, 1, frame_bytes, pipe_);
+    }
+    if (written == frame_bytes)
+    {
+        return true;
+    }
+    failed_ = true;
+    finish();
+    return false;
 }
 
-void VideoExporter::finish()
+bool VideoExporter::finish()
 {
     if (pipe_)
     {
-        pclose(pipe_);
+        platform::SigpipeGuard guard;   // pclose() writes what is still buffered
+        if (pclose(pipe_) != 0)
+        {
+            failed_ = true;
+        }
         pipe_ = nullptr;
     }
+    return !failed_;
 }
 
 }   // namespace spectra

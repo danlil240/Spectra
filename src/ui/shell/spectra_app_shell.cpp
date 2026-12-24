@@ -28,7 +28,6 @@
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/shell/app_menu_skeleton.hpp"
-    #include "ui/shell/dock_slot.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/logs/log_browser_panel.hpp"
     #include "ui/topics/topics_panel.hpp"
@@ -240,6 +239,10 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
     help.tooltip    = with_key(help.tooltip, "help.shortcuts");
     help.pin_bottom = true;
     out.push_back(std::move(help));
+
+    // Panels of add-ons are registered after Settings: drawn below it, they would leave
+    // the rail at the bottom while its middle is empty.
+    std::ranges::stable_partition(out, [](const NavItem& item) { return !item.pin_bottom; });
 }
 
 void SpectraNavRail::draw()
@@ -252,7 +255,7 @@ void SpectraNavRail::draw()
         return;
 
     // Wheel-scrollable (no scrollbar): on windows too short for every item
-    // even at the smallest cells, the bottom ones (Help) stay reachable.
+    // even at the smallest cells, all stay reachable.
     ImGuiWindowFlags flags =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
         | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing
@@ -331,7 +334,8 @@ void SpectraNavRail::draw()
 
         // Grouping: the tool-mode buttons (one is always active) sit on a
         // shared tray drawn behind them (channel 0); Settings and Help are
-        // pinned to the bottom of the rail, away from the panel toggles.
+        // pinned to the bottom edge of the rail.  When the others do not fit
+        // above them, those scroll there and these two stay where they are.
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->ChannelsSplit(2);
         dl->ChannelsSetCurrent(1);
@@ -339,8 +343,28 @@ void SpectraNavRail::draw()
         for (const NavItem& item : items)
             if (item.pin_bottom)
                 ++pinned_count;
+        // Cells stop shrinking at the smallest size, separators follow the scale.
+        const float btn_h = LayoutManager::NAV_RAIL_CELL_HEIGHT
+                            * std::max(scale,
+                                       LayoutManager::NAV_RAIL_CELL_HEIGHT_MIN
+                                           / LayoutManager::NAV_RAIL_CELL_HEIGHT);
+        const float pinned_h = static_cast<float>(pinned_count) * btn_h;
+        const float pin_y    = bounds.y + bounds.h - ui::tokens::SPACE_3 - pinned_h;
+        const float room_h   = pin_y - bounds.y - ui::tokens::SPACE_3;
+        const float needed_h = static_cast<float>(button_count - pinned_count) * btn_h
+                               + static_cast<float>(sep_count) * 2.0f * ui::tokens::SPACE_2 * scale;
+        // On a rail so short that hardly anything fits above them they scroll too.
+        const bool fixed_pins =
+            pinned_count > 0 && needed_h > room_h + 1.0f && room_h >= 2.0f * btn_h;
+        spectra::Rect room = bounds;   // the part that scrolls
+        if (fixed_pins)
+            room.h = pin_y - bounds.y;
+        const float room_bottom = room.y + room.h;
+        if (fixed_pins)
+            ImGui::PushClipRect(ImVec2(room.x, room.y), ImVec2(room.x + room.w, room_bottom), true);
+        ImVec2 content_end(0.0f, 0.0f);
+
         bool  pinned_placed = false;
-        float btn_h         = 0.0f;
         float tray_top      = -1.0f;
         float tray_bottom   = -1.0f;
         auto  flush_tray    = [&]()
@@ -377,11 +401,17 @@ void SpectraNavRail::draw()
             }
             if (item.pin_bottom && !pinned_placed)
             {
-                pinned_placed      = true;
-                const float bottom = bounds.y + bounds.h - ui::tokens::SPACE_3;
-                const float pin_y  = bottom - static_cast<float>(pinned_count) * btn_h;
-                const float cur_y  = ImGui::GetCursorScreenPos().y;
-                if (btn_h > 0.0f && pin_y > cur_y)
+                pinned_placed     = true;
+                const float cur_y = ImGui::GetCursorScreenPos().y;
+                if (fixed_pins)
+                {
+                    // Room below the others, so that the last one scrolls into view.
+                    flush_tray();
+                    ImGui::Dummy(ImVec2(0.0f, pinned_h));
+                    content_end = ImGui::GetCurrentWindow()->DC.CursorMaxPos;
+                    ImGui::PopClipRect();
+                }
+                if (fixed_pins || pin_y > cur_y)
                 {
                     ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, pin_y));
                     // Hairline above the pinned group.
@@ -412,7 +442,6 @@ void SpectraNavRail::draw()
                 if (item.id == "markers" && markers_popover_open_)
                     markers_popover_fresh_ = true;
             }
-            btn_h = std::max(btn_h, ImGui::GetItemRectSize().y);
             if (item.tool_mode)
             {
                 if (tray_top < 0.0f)
@@ -421,15 +450,22 @@ void SpectraNavRail::draw()
             }
             if (item.id == "markers")
             {
-                markers_btn_x_  = ImGui::GetItemRectMin().x;
-                markers_btn_y_  = ImGui::GetItemRectMin().y;
-                markers_btn_x1_ = ImGui::GetItemRectMax().x;
-                markers_btn_y1_ = ImGui::GetItemRectMax().y;
+                // The part that shows; the popover stays level with it when it is scrolled away.
+                const ImVec2 lo    = ImGui::GetItemRectMin();
+                const ImVec2 hi    = ImGui::GetItemRectMax();
+                markers_btn_x_     = lo.x;
+                markers_btn_y_     = std::max(lo.y, room.y);
+                markers_btn_x1_    = hi.x;
+                markers_btn_y1_    = std::min(hi.y, room_bottom);
+                markers_popover_y_ = std::max(std::min(lo.y, room_bottom - btn_h), room.y);
             }
         }
         flush_tray();
+        // Where the fixed buttons are must not count for the length of the scrolled part.
+        if (fixed_pins)
+            ImGui::GetCurrentWindow()->DC.CursorMaxPos = content_end;
         dl->ChannelsMerge();
-        draw_overflow_cues(bounds, scale);
+        draw_overflow_cues(room, scale);
     }
     ImGui::End();
     ImGui::PopStyleColor();
@@ -442,8 +478,7 @@ void SpectraNavRail::draw_overflow_cues(const spectra::Rect& bounds, float scale
 {
     // QA S3-34: on a window too short for every item, even at the smallest
     // cells, the rail scrolls with the wheel.  A fading band with a chevron at
-    // the edge where items are hidden says so (Settings and Help are at the
-    // bottom, so they used to vanish without a trace).
+    // the edge of the scrolled part where items are hidden says so.
     const float scroll_y   = ImGui::GetScrollY();
     const float scroll_max = ImGui::GetScrollMaxY();
     if (scroll_max < 1.0f)
@@ -519,7 +554,7 @@ void SpectraNavRail::draw_markers_popover()
     lookup.id_of   = imgui_->get_figure_id_;
     lookup.resolve = imgui_->get_figure_ptr_;
 
-    ImGui::SetNextWindowPos(ImVec2(markers_btn_x1_ + ui::tokens::SPACE_2, markers_btn_y_),
+    ImGui::SetNextWindowPos(ImVec2(markers_btn_x1_ + ui::tokens::SPACE_2, markers_popover_y_),
                             ImGuiCond_Always);
     // Fixed width (scales with the UI font) so value columns are not clipped.
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 22.0f, 0.0f), ImGuiCond_Always);
@@ -793,8 +828,9 @@ void SpectraAppShell::draw_menus_inline()
         return;
 
     menu_bar_.draw_inline(
-        [this](const char* label, const std::vector<spectra::ImGuiIntegration::MenuItem>& items)
-        { imgui_->render_menubar_menu(label, items); });
+        [this](const char* label, const spectra::ImGuiIntegration::MenuItemsFn& items)
+        { imgui_->render_menubar_menu(label, items); },
+        [this](const char* label) { return imgui_->menubar_menu_width(label); });
 }
 
 void SpectraAppShell::draw_registered_panels()
@@ -862,6 +898,7 @@ std::optional<spectra::Rect> SpectraAppShell::submit_dock_space(const spectra::R
         main_dockspace_id_ = ImGui::GetID("##SpectraDockSpace");
         // Panels paint their own background.  Dear ImGui would paint one behind
         // all of them, over a scene that is drawn under the UI.
+        canvas_room_.apply(main_dockspace_id_, ImGui::GetContentRegionAvail().x);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         ImGui::DockSpace(
             main_dockspace_id_,
@@ -1256,7 +1293,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     auto window_command = [imgui](const char* command_id)
     { return imgui->command_registry_ && imgui->command_registry_->find(command_id); };
     if (window_command("app.new_window"))
-        file.add(figure_command("New Window", "app.new_window"));
+        file.add(command("New Window", "app.new_window"));
     file.add(command("Open...", "file.open"));
     file.add(command("Open Log...", "file.open_log"));
     file.add(command("Open Layout...", "file.open_layout"));
@@ -1333,6 +1370,18 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     view.add(command("Next View", "view.forward"));
     view.add(command("Toggle Grid", "view.toggle_grid"));
     view.add(command("Toggle Legend", "view.toggle_legend"));
+    if (window_command("view.fullscreen"))
+        view.add(command("Toggle Fullscreen Canvas", "view.fullscreen"));
+    if (window_command("view.ui_scale_increase"))
+    {
+        MenuAction scale;
+        scale.label   = "UI Scale";
+        scale.cascade = true;
+        scale.submenu.push_back(command("Larger", "view.ui_scale_increase"));
+        scale.submenu.push_back(command("Smaller", "view.ui_scale_decrease"));
+        scale.submenu.push_back(command("Reset (100%)", "view.ui_scale_reset"));
+        view.add(std::move(scale));
+    }
     {
         MenuAction view3d;
         view3d.label   = "3D View";
@@ -1682,7 +1731,11 @@ void SpectraAppShell::sync_file_menu()
     if (!imgui_ || !menus_populated_)
         return;
     sync_plugin_export_menu(menu_bar_, imgui_);
-    sync_recent_layouts_menu(menu_bar_, imgui_);
+    if (const uint64_t now = imgui_->recent().revision(); now != recent_menu_revision_)
+    {
+        sync_recent_layouts_menu(menu_bar_, imgui_);
+        recent_menu_revision_ = now;
+    }
 }
 
 void SpectraAppShell::sync_recent_layouts_menu(MenuBar& bar, spectra::ImGuiIntegration* imgui)
@@ -1694,10 +1747,7 @@ void SpectraAppShell::sync_recent_layouts_menu(MenuBar& bar, spectra::ImGuiInteg
 
     // The start page's list: recent data files, then .spectra workspaces and
     // layouts (opened, saved or restored).
-    static const std::vector<std::string>         none;
-    const std::vector<spectra::WelcomeRecentItem> recent =
-        spectra::build_welcome_recent(store ? store->data().recent_files : none,
-                                      session ? session->recent().entries() : none);
+    const std::vector<spectra::WelcomeRecentItem> recent = imgui->recent().items();
 
     std::vector<MenuAction> items;
     if (recent.empty())
@@ -1744,13 +1794,9 @@ void SpectraAppShell::sync_recent_layouts_menu(MenuBar& bar, spectra::ImGuiInteg
 void SpectraAppShell::sync_recent_file_commands(spectra::CommandRegistry&  registry,
                                                 spectra::ImGuiIntegration* imgui)
 {
-    spectra::LayoutSession*               session = imgui ? imgui->layout_session() : nullptr;
-    spectra::ui::settings::SettingsStore* store   = imgui ? imgui->settings_store() : nullptr;
-    static const std::vector<std::string> none;
+    spectra::LayoutSession* session = imgui ? imgui->layout_session() : nullptr;
     const std::vector<spectra::WelcomeRecentItem> recent =
-        imgui ? spectra::build_welcome_recent(store ? store->data().recent_files : none,
-                                              session ? session->recent().entries() : none)
-              : std::vector<spectra::WelcomeRecentItem>{};
+        imgui ? imgui->recent().items() : std::vector<spectra::WelcomeRecentItem>{};
 
     size_t i = 0;
     for (; i < recent.size(); ++i)

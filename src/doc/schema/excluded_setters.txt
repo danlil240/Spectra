@@ -59,6 +59,9 @@ ChunkedLineSeries::append  adds samples, saved as SeriesData
 ChunkedLineSeries::append_batch  adds samples, saved as SeriesData
 ChunkedLineSeries::load_binary  reads samples from a file, saved as SeriesData
 ChunkedLineSeries::load_binary_columns  reads samples from a file, saved as SeriesData
+Coordinates::assign  storage inside the 3D series, saved as SeriesData
+Coordinates::append  storage inside the 3D series, saved as SeriesData
+Coordinates::erase_front  storage inside the 3D series, saved as SeriesData
 
 # ─── Shape builders: each adds a ShapeDef or edits the last one, and the
 # ─── shape list is saved (ShapesState, Shapes3DState)
@@ -123,3 +126,5 @@ Series::set_event_context  event wiring (runtime)
 Series::set_wake_fn  redraw callback (runtime)
 Series::set_thread_safe  locking mode for writers on other threads (runtime)
 SeriesDirtyFlag::store  internal redraw flag (runtime)
+SeriesDirtyFlag::set_revision  internal number of the samples, for undo (runtime)
+Series::restore_data_revision  internal number of the samples, for undo (runtime)

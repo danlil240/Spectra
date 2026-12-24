@@ -48,7 +48,10 @@ static void set_pc_color_3d(float dst[4], const ui::Color& src, const ui::PlotTh
     dst[3] = src.a;
 }
 
-void Renderer::render_axes3d_frame(Axes3D& axes, const Axes3DView& view, const FrameUBO& ubo)
+void Renderer::render_axes3d_frame(Axes3D&           axes,
+                                   const Axes3DView& view,
+                                   const Rect&       cell,
+                                   const FrameUBO&   ubo)
 {
     auto&          gpu  = axes_gpu_data_[&axes];
     const uint32_t slot = backend_.current_flight_frame() % FRAME_BUFFER_SLOTS;
@@ -78,8 +81,8 @@ void Renderer::render_axes3d_frame(Axes3D& axes, const Axes3DView& view, const F
             grid_scratch_.clear();
             for (const Line3D& l : make())
                 for (const vec3& v : {l.from, l.to})
-                    for (const double x : {v.x, v.y, v.z})
-                        grid_scratch_.push_back(static_cast<float>(x));
+                    for (int a = 0; a < 3; ++a)
+                        grid_scratch_.push_back(static_cast<float>(v[a] - view.origin[a]));
             const size_t bytes = grid_scratch_.size() * sizeof(float);
             if (bytes > 0)
             {
@@ -128,13 +131,16 @@ void Renderer::render_axes3d_frame(Axes3D& axes, const Axes3DView& view, const F
          ui::Color(grid.r * 0.8f, grid.g * 0.8f, grid.b * 0.8f, grid.a),
          1.5f,
          [&] { return tick_marks(view, axis_ticks()); });
-    render_arrows(axes, view, ubo);
+    render_arrows(axes, view, cell, ubo);
 }
 
-void Renderer::render_arrows(Axes3D& axes, const Axes3DView& view, const FrameUBO& ubo)
+void Renderer::render_arrows(Axes3D&           axes,
+                             const Axes3DView& view,
+                             const Rect&       cell,
+                             const FrameUBO&   ubo)
 {
     auto&                          gpu    = axes_gpu_data_[&axes];
-    const std::array<AxisArrow, 3> arrows = axis_arrows(view);
+    const std::array<AxisArrow, 3> arrows = axis_arrows(axes, view, cell);
 
     // In normalized space, box_half_size is the reference for arrow thickness.
     float hs = spectra::Axes3D::box_half_size();
@@ -143,7 +149,7 @@ void Renderer::render_arrows(Axes3D& axes, const Axes3DView& view, const FrameUB
     constexpr int   SEGMENTS    = 16;
     constexpr float SHAFT_FRAC  = 0.018f;   // shaft radius as fraction of box half-size
     constexpr float CONE_FRAC   = 0.048f;   // cone radius as fraction of box half-size
-    constexpr float CONE_LENGTH = 0.25f;    // cone length as fraction of arrow length
+    constexpr float CONE_LENGTH = 0.09f;    // cone length as fraction of box half-size
     constexpr float PI          = 3.14159265358979f;
 
     float shaft_r = hs * SHAFT_FRAC;
@@ -196,7 +202,8 @@ void Renderer::render_arrows(Axes3D& axes, const Axes3DView& view, const FrameUB
         vec3 v{};
         make_basis(d, u, v);
 
-        float cone_len  = total_len * CONE_LENGTH;
+        // A shortened arrow keeps the shape of its head.
+        float cone_len  = std::min(hs * CONE_LENGTH, total_len * 0.7f);
         float shaft_len = total_len - cone_len;
 
         vec3 shaft_end = {
@@ -312,8 +319,7 @@ void Renderer::render_arrows(Axes3D& axes, const Axes3DView& view, const FrameUB
     // The shafts are round in box space, not in data space with its own scale per
     // axis: build them there.
     for (const AxisArrow& a : arrows)
-        emit_arrow_3d(mat4_mul_vec4(view.model, vec4{a.line.from, 1.0}).xyz(),
-                      mat4_mul_vec4(view.model, vec4{a.line.to, 1.0}).xyz());
+        emit_arrow_3d(view.to_box(a.line.from), view.to_box(a.line.to));
 
     // Triangles per arrow: shaft body (SEGMENTS*2) + shaft cap (SEGMENTS)
     //                     + cone body (SEGMENTS) + cone cap (SEGMENTS)
@@ -416,12 +422,13 @@ void Renderer::render_series3d(Series& series, SeriesGpuData& gpu, const Series3
         series3d_draws_.front().first = part.first;
         series3d_draws_.front().count = part.count;
     }
-    draw_series3d_primitives(gpu, pc, /*overlay=*/false);
+    draw_series3d_primitives(gpu, pc, /*overlay=*/false, part.pass);
 }
 
 void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                                         const SeriesPushConstants& base,
-                                        bool                       overlay)
+                                        bool                       overlay,
+                                        Series3DPart::Pass         pass)
 {
     using Kind = Series3DPrimitive::Kind;
 
@@ -436,7 +443,9 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
             continue;
         const auto available = static_cast<uint32_t>(uploaded) - p.first;
         const auto count = p.kind == Kind::FloorLines ? available : std::min(p.count, available);
-        const bool blend = p.translucent() && !overlay;
+        // The edge pass blends too, so it uses the pipelines without depth writes.
+        const bool edge  = pass == Series3DPart::Pass::Edge;
+        const bool blend = (p.translucent() || edge) && !overlay;
 
         SeriesPushConstants pc = base;
         pc.color[0]            = p.color.r;
@@ -455,8 +464,11 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
             case Kind::Polyline:
                 if (count < 2 || !require_pipeline(line3d_pipeline_, "3D line"))
                     break;
-                pc.line_width = p.size;
-                pc._pad2[0]   = p.depth_shade;   // line3d.frag
+                pc.line_width  = p.size;
+                pc._pad2[0]    = p.depth_shade;   // line3d.frag
+                pc._pad2[1]    = static_cast<float>(pass);
+                pc.line_style  = p.first;   // line3d.vert: the points it joins
+                pc.marker_type = p.first + count - 1;
                 cmd().bind_pipeline(blend ? line3d_transparent_pipeline_ : line3d_pipeline_);
                 cmd().push_constants(pc);
                 cmd().bind_buffer(gpu.ssbo, 0);
@@ -478,6 +490,7 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                 pc._pad2[1]          = marker.edge_mix;
                 pc.point_size        = per_point && p.flat ? p.grow : p.size + p.grow;
                 pc.dash_total        = p.depth_shade;
+                pc.dash_count        = static_cast<int32_t>(pass);   // scatter3d.frag
                 cmd().bind_pipeline(blend ? scatter3d_transparent_pipeline_ : scatter3d_pipeline_);
                 cmd().push_constants(pc);
                 cmd().bind_buffer(gpu.ssbo, 0);
@@ -521,8 +534,8 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                     if (!lut)
                         break;
                     pc.dash_count      = p.colormap && !p.colormap->is_none() ? 1 : 0;
-                    pc.dash_pattern[0] = p.value_min;
-                    pc.dash_pattern[1] = p.value_max;
+                    pc.dash_pattern[0] = static_cast<float>(p.value_min - gpu.origin3d.z);
+                    pc.dash_pattern[1] = static_cast<float>(p.value_max - gpu.origin3d.z);
                     pc.dash_pattern[2] = p.value_alpha ? 1.0f : 0.0f;
                     pc.dash_pattern[3] = p.alpha_min;
                     pc.dash_pattern[4] = p.alpha_max;

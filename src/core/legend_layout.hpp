@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +17,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <spectra/axes.hpp>
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
@@ -218,10 +220,10 @@ inline GridLayout compute_static_grid(int   n,
     if (!g.scroll)   // a wider column can only reduce capacity, but be safe
         return g;
 
-    const int slots = g.cols * g.visible_rows;
+    const int cells = g.cols * g.visible_rows;
     g.rows          = g.visible_rows;
     g.scroll        = false;
-    g.shown         = std::max(0, std::min(n, slots - 1));
+    g.shown         = std::max(0, std::min(n, cells - 1));
     g.overflow      = n - g.shown;
     return g;
 }
@@ -503,24 +505,31 @@ inline float triangle_rect_overlap(const std::array<float, 6>& tri, const Rect& 
 // SEGMENT_PX_PER_POINT pixels of line segment crossing it (so a sparse line
 // that cuts through the box between two samples still counts), plus
 // FILL_OVERLAP_WEIGHT times the fraction of the legend covered by filled
-// areas (bars, histograms, boxes, violins, bands, shapes).
-inline size_t overlap_score(const Axes&    axes,
-                            const Rect&    vp,
-                            LegendPosition pos,
-                            float          w,
-                            float          h,
-                            float          margin,
-                            size_t         max_samples_per_series = 4096,
-                            float          clearance              = CLEARANCE,
-                            size_t         marker_weight          = 1)
+// areas (bars, histograms, boxes, violins, bands, shapes).  Several corners
+// are scored in one pass over the data.
+template <size_t N>
+std::array<size_t, N> overlap_scores(const Axes&                          axes,
+                                     const Rect&                          vp,
+                                     const std::array<LegendPosition, N>& corners,
+                                     float                                w,
+                                     float                                h,
+                                     float                                margin,
+                                     size_t max_samples_per_series = 4096,
+                                     float  clearance              = CLEARANCE,
+                                     size_t marker_weight          = 1)
 {
     // Score a slightly inflated box so data that merely grazes the legend's
     // edge (a whisker tip, a violin's tail) also counts as crowding it.
-    Rect r = detail::corner_rect(pos, vp, w, h, margin);
-    r.x -= clearance;
-    r.y -= clearance;
-    r.w += 2.0f * clearance;
-    r.h += 2.0f * clearance;
+    std::array<Rect, N> boxes;
+    for (size_t b = 0; b < N; ++b)
+    {
+        Rect& r = boxes[b];
+        r       = detail::corner_rect(corners[b], vp, w, h, margin);
+        r.x -= clearance;
+        r.y -= clearance;
+        r.w += 2.0f * clearance;
+        r.h += 2.0f * clearance;
+    }
 
     const AxisLimits xl = axes.x_limits();
     const AxisLimits yl = axes.y_limits();
@@ -529,11 +538,11 @@ inline size_t overlap_score(const Axes&    axes,
         || !detail::apply_scale(axes.xscale(), xl.max, x1)
         || !detail::apply_scale(axes.yscale(), yl.min, y0)
         || !detail::apply_scale(axes.yscale(), yl.max, y1))
-        return 0;
+        return {};
     const double dx = x1 - x0;
     const double dy = y1 - y0;
     if (!(std::abs(dx) > 0.0) || !(std::abs(dy) > 0.0) || vp.w <= 0.0f || vp.h <= 0.0f)
-        return 0;
+        return {};
 
     double xoff     = 0.0;
     double yoff     = 0.0;
@@ -547,33 +556,23 @@ inline size_t overlap_score(const Axes&    axes,
         py = vp.y + static_cast<float>(1.0 - (sy - y0) / dy) * vp.h;
         return true;
     };
-    float radius  = 0.0f;   // marker radius of the series being scored
-    auto  in_rect = [&](float px, float py)
+    std::array<size_t, N> count{};
+    std::array<float, N>  covered_area{};   // legend pixels covered by filled areas
+    std::array<float, N>  line_px{};        // pixels of line segments under the legend
+
+    // Counts the points inside each box grown by @p radius, @p weight each, and
+    // with @p connected the pixels of the line between them inside the box.
+    auto score_points = [&](std::span<const float> xs,
+                            std::span<const float> ys,
+                            float                  radius,
+                            size_t                 weight,
+                            bool                   connected)
     {
-        return px >= r.x - radius && px <= r.x + r.w + radius && py >= r.y - radius
-               && py <= r.y + r.h + radius;
-    };
-    auto count_points = [&](std::span<const float> xs, std::span<const float> ys)
-    {
-        size_t       c      = 0;
         const size_t n      = std::min(xs.size(), ys.size());
         const size_t stride = std::max<size_t>(1, n / std::max<size_t>(1, max_samples_per_series));
-        for (size_t i = 0; i < n; i += stride)
-        {
-            float px = 0.0f, py = 0.0f;
-            if (to_pixel(xs[i], ys[i], px, py) && in_rect(px, py))
-                ++c;
-        }
-        return c;
-    };
-    // Pixels of polyline inside the box (between consecutive sampled points).
-    auto segment_length = [&](std::span<const float> xs, std::span<const float> ys)
-    {
-        float        len    = 0.0f;
-        const size_t n      = std::min(xs.size(), ys.size());
-        const size_t stride = std::max<size_t>(1, n / std::max<size_t>(1, max_samples_per_series));
-        bool         have   = false;
-        float        lx = 0.0f, ly = 0.0f;
+        std::array<float, N> len{};
+        bool                 have = false;
+        float                lx = 0.0f, ly = 0.0f;
         for (size_t i = 0; i < n; i += stride)
         {
             float px = 0.0f, py = 0.0f;
@@ -582,31 +581,34 @@ inline size_t overlap_score(const Axes&    axes,
                 have = false;   // NaN gap or unplottable point breaks the line
                 continue;
             }
-            if (have)
-                len += detail::segment_rect_length(lx, ly, px, py, r);
+            for (size_t b = 0; b < N; ++b)
+            {
+                const Rect& r = boxes[b];
+                if (px >= r.x - radius && px <= r.x + r.w + radius && py >= r.y - radius
+                    && py <= r.y + r.h + radius)
+                    count[b] += weight;
+                // Most segments lie on one side of the box: no need to clip them.
+                if (connected && have && std::max(lx, px) >= r.x && std::min(lx, px) <= r.x + r.w
+                    && std::max(ly, py) >= r.y && std::min(ly, py) <= r.y + r.h)
+                    len[b] += detail::segment_rect_length(lx, ly, px, py, r);
+            }
             lx   = px;
             ly   = py;
             have = true;
         }
-        return len;
+        for (size_t b = 0; b < N; ++b)
+            line_px[b] += len[b];
     };
 
-    size_t count        = 0;
-    float  covered_area = 0.0f;   // legend pixels covered by filled areas
-    float  line_px      = 0.0f;   // pixels of line segments under the legend
     for (const auto& sp : axes.series())
     {
         detail::ScoredGeometry g;
         if (!sp || !sp->visible() || !detail::scored_geometry(*sp, g, max_samples_per_series))
             continue;
-        xoff   = sp->x_offset();
-        yoff   = sp->y_offset();
-        radius = g.radius;
-        count += count_points(g.xs, g.ys) * (g.connected ? 1 : marker_weight);
-        radius = 0.0f;
-        count += count_points(g.extra_xs, g.extra_ys);
-        if (g.connected)
-            line_px += segment_length(g.xs, g.ys);
+        xoff = sp->x_offset();
+        yoff = sp->y_offset();
+        score_points(g.xs, g.ys, g.radius, g.connected ? 1 : marker_weight, g.connected);
+        score_points(g.extra_xs, g.extra_ys, 0.0f, 1, false);
 
         const size_t tris = g.fill_verts.size() / 9;   // 3 vertices of {x, y, alpha}
         for (size_t t = 0; t < tris; ++t)
@@ -625,14 +627,153 @@ inline size_t overlap_score(const Axes&    axes,
             const float max_x = std::max({tri[0], tri[2], tri[4]});
             const float min_y = std::min({tri[1], tri[3], tri[5]});
             const float max_y = std::max({tri[1], tri[3], tri[5]});
-            if (max_x < r.x || min_x > r.x + r.w || max_y < r.y || min_y > r.y + r.h)
-                continue;
-            covered_area += detail::triangle_rect_overlap(tri, r);
+            for (size_t b = 0; b < N; ++b)
+            {
+                const Rect& r = boxes[b];
+                if (max_x < r.x || min_x > r.x + r.w || max_y < r.y || min_y > r.y + r.h)
+                    continue;
+                covered_area[b] += detail::triangle_rect_overlap(tri, r);
+            }
         }
     }
-    const float coverage = std::min(1.0f, covered_area / (r.w * r.h));
-    return count + static_cast<size_t>(std::lround(coverage * FILL_OVERLAP_WEIGHT))
-           + static_cast<size_t>(std::lround(line_px / SEGMENT_PX_PER_POINT));
+    std::array<size_t, N> scores{};
+    for (size_t b = 0; b < N; ++b)
+    {
+        const float coverage = std::min(1.0f, covered_area[b] / (boxes[b].w * boxes[b].h));
+        scores[b] = count[b] + static_cast<size_t>(std::lround(coverage * FILL_OVERLAP_WEIGHT))
+                    + static_cast<size_t>(std::lround(line_px[b] / SEGMENT_PX_PER_POINT));
+    }
+    return scores;
+}
+
+// overlap_scores() of one corner.
+inline size_t overlap_score(const Axes&    axes,
+                            const Rect&    vp,
+                            LegendPosition pos,
+                            float          w,
+                            float          h,
+                            float          margin,
+                            size_t         max_samples_per_series = 4096,
+                            float          clearance              = CLEARANCE,
+                            size_t         marker_weight          = 1)
+{
+    return overlap_scores<1>(axes,
+                             vp,
+                             {pos},
+                             w,
+                             h,
+                             margin,
+                             max_samples_per_series,
+                             clearance,
+                             marker_weight)[0];
+}
+
+// Fingerprint of what the Best corner is computed from: the plot rect, the
+// legend size, the view limits and each series' data / visibility (also of
+// a twinx() twin).  Selection, hover and other UI state are not part of it.
+inline std::uint64_t best_corner_inputs(const AxesBase& axes, const Rect& vp, float w, float h)
+{
+    std::uint64_t hash = 1469598103934665603ull;   // FNV-1a
+    auto          mix  = [&](std::uint64_t v)
+    {
+        hash ^= v;
+        hash *= 1099511628211ull;
+    };
+    auto mix_f = [&](double v)
+    {
+        std::uint64_t bits = 0;
+        std::memcpy(&bits, &v, sizeof(bits));
+        mix(bits);
+    };
+    for (float v : {vp.x, vp.y, vp.w, vp.h, w, h})
+        mix_f(v);
+    auto mix_axes = [&](const AxesBase& a)
+    {
+        if (const auto* a2 = dynamic_cast<const Axes*>(&a))
+        {
+            const AxisLimits xl = a2->x_limits();
+            const AxisLimits yl = a2->y_limits();
+            for (double v : {xl.min, xl.max, yl.min, yl.max})
+                mix_f(v);
+            mix(static_cast<std::uint64_t>(a2->xscale()) << 8
+                | static_cast<std::uint64_t>(a2->yscale()));
+        }
+        for (const auto& sp : a.series())
+        {
+            if (!sp)
+                continue;
+            mix(reinterpret_cast<std::uintptr_t>(sp.get()));
+            mix(sp->change_generation());
+            mix(sp->visible() ? 1u : 0u);
+        }
+    };
+    mix_axes(axes);
+    if (const auto* a2 = dynamic_cast<const Axes*>(&axes); a2 && a2->twin())
+        mix_axes(*a2->twin());
+    return hash;
+}
+
+// Weight of a marker hidden by the legend when it is asked whether the legend
+// fits inside at all.
+inline constexpr size_t CROWDED_MARKER_WEIGHT = 10;
+
+// overlap_score() of every corner of BEST_CANDIDATES, kept in the axes until
+// the view, the data or the legend changes: the layout and the drawing both ask
+// in every frame, and it reads thousands of points of each series.
+enum class ScoreUse : std::uint8_t
+{
+    ChooseCorner,
+    FitsInside,
+};
+
+inline std::array<size_t, 4> corner_scores(const Axes& axes,
+                                           const Rect& vp,
+                                           float       w,
+                                           float       h,
+                                           float       margin,
+                                           ScoreUse    use)
+{
+    const std::span<Axes::LegendScores> all = axes.legend_scores();
+    const std::span<Axes::LegendScores> kept =
+        use == ScoreUse::ChooseCorner ? all.first(1) : all.subspan(1);
+    // Odd, so that it is never the 0 of an empty cache.
+    const std::uint64_t inputs =
+        ((best_corner_inputs(axes, vp, w, h) ^ std::bit_cast<std::uint32_t>(margin))
+         * 1099511628211ull)
+        | 1u;
+    for (const Axes::LegendScores& k : kept)
+        if (k.inputs == inputs)
+            return k.corner;
+    // The oldest makes room.
+    std::shift_right(kept.begin(), kept.end(), 1);
+    Axes::LegendScores& scores = kept.front();
+    // A twinx() twin draws over the same plot area in its own y range, and its
+    // entries share this legend: its data must be avoided too.
+    const Axes* twin = use == ScoreUse::ChooseCorner ? axes.twin() : nullptr;
+    if (use == ScoreUse::ChooseCorner)
+    {
+        scores.corner = overlap_scores(axes, vp, BEST_CANDIDATES, w, h, margin);
+        if (twin)
+        {
+            const auto hidden = overlap_scores(*twin, vp, BEST_CANDIDATES, w, h, margin);
+            for (size_t i = 0; i < hidden.size(); ++i)
+                scores.corner[i] += hidden[i];
+        }
+    }
+    else
+        // The legend box itself (no clearance: grazing is fine), and each
+        // hidden marker counts more: it is a data point lost.
+        scores.corner = overlap_scores(axes,
+                                       vp,
+                                       BEST_CANDIDATES,
+                                       w,
+                                       h,
+                                       margin,
+                                       4096,
+                                       0.0f,
+                                       CROWDED_MARKER_WEIGHT);
+    scores.inputs = inputs;
+    return scores.corner;
 }
 
 // Pick the corner whose legend rectangle covers the fewest data points.
@@ -648,14 +789,11 @@ inline LegendPosition choose_best_corner(const Axes&    axes,
     LegendPosition best       = BEST_CANDIDATES[0];
     size_t         best_score = static_cast<size_t>(-1);
     size_t         cur_score  = static_cast<size_t>(-1);
-    // A twinx() twin draws over the same plot area in its own y range, and its
-    // entries share this legend: its data must be avoided too.
-    const Axes* twin = axes.twin();
-    for (LegendPosition pos : BEST_CANDIDATES)
+    const auto     scores     = corner_scores(axes, vp, w, h, margin, ScoreUse::ChooseCorner);
+    for (size_t i = 0; i < BEST_CANDIDATES.size(); ++i)
     {
-        size_t s = overlap_score(axes, vp, pos, w, h, margin);
-        if (twin)
-            s += overlap_score(*twin, vp, pos, w, h, margin);
+        const LegendPosition pos = BEST_CANDIDATES[i];
+        const size_t         s   = scores[i];
         if (pos == current)
             cur_score = s;
         if (s < best_score)
@@ -700,47 +838,44 @@ inline LegendPosition hold_best_corner(LegendPosition previous,
     return candidate;
 }
 
-// Fingerprint of what the Best corner is computed from: the plot rect, the
-// legend size, the view limits and each series' data / visibility (also of
-// a twinx() twin).  Selection, hover and other UI state are not part of it.
-inline std::uint64_t best_corner_inputs(const AxesBase& axes, const Rect& vp, float w, float h)
+// Whether a plot's data keeps changing, as it does when a program streams into
+// it or animates it.  Its legend then stays in its corner, whoever moves the
+// view.  One change, or a few of a program that builds its plot, do not count.
+struct StreamingData
 {
-    std::uint64_t hash = 1469598103934665603ull;   // FNV-1a
-    auto          mix  = [&](std::uint64_t v)
+    static constexpr double MAX_GAP_S   = 2.0;
+    static constexpr int    MIN_CHANGES = 5;
+
+    std::uint64_t data       = 0;
+    double        changed_at = 0.0;
+    int           changes    = 0;
+
+    bool update(std::uint64_t now_data, double now_s)
     {
-        hash ^= v;
-        hash *= 1099511628211ull;
-    };
-    auto mix_f = [&](double v)
-    {
-        std::uint64_t bits = 0;
-        std::memcpy(&bits, &v, sizeof(bits));
-        mix(bits);
-    };
-    for (float v : {vp.x, vp.y, vp.w, vp.h, w, h})
-        mix_f(v);
-    auto mix_axes = [&](const AxesBase& a)
-    {
-        if (const auto* a2 = dynamic_cast<const Axes*>(&a))
+        if (now_s - changed_at > MAX_GAP_S)
+            changes = 0;
+        if (now_data != data)
         {
-            const AxisLimits xl = a2->x_limits();
-            const AxisLimits yl = a2->y_limits();
-            for (double v : {xl.min, xl.max, yl.min, yl.max})
-                mix_f(v);
+            data       = now_data;
+            changed_at = now_s;
+            ++changes;
         }
-        for (const auto& sp : a.series())
-        {
-            if (!sp)
-                continue;
-            mix(reinterpret_cast<std::uintptr_t>(sp.get()));
-            mix(sp->change_generation());
-            mix(sp->visible() ? 1u : 0u);
-        }
-    };
-    mix_axes(axes);
+        return changes >= MIN_CHANGES;
+    }
+};
+
+// A number that changes with the data of @p axes and its twin.
+inline std::uint64_t data_generation(const AxesBase& axes)
+{
+    std::uint64_t sum = 0;
+    for (const auto& s : axes.series())
+        if (s)
+            sum += s->change_generation();
     if (const auto* a2 = dynamic_cast<const Axes*>(&axes); a2 && a2->twin())
-        mix_axes(*a2->twin());
-    return hash;
+        for (const auto& s : a2->twin()->series())
+            if (s)
+                sum += s->change_generation();
+    return sum;
 }
 
 // hold_best_corner(), and in addition the corner stays while nothing it is
@@ -1021,6 +1156,20 @@ inline std::string entry_label(const AxesBase& axes, const Series& s)
     return on_right_axis(axes, &s) ? s.label() + RIGHT_AXIS_SUFFIX : s.label();
 }
 
+// Two of the names start with the same LABEL_SHARED_START bytes
+// ("/fmu/out/vehicle_status.x" and ".y"): a name too long for the legend is
+// then cut in its middle, because the ends tell the series apart.
+inline constexpr size_t LABEL_SHARED_START = 8;
+inline bool             labels_start_alike(std::span<const std::string> labels)
+{
+    std::vector<std::string_view> starts;
+    for (const std::string& label : labels)
+        if (label.size() > LABEL_SHARED_START)
+            starts.push_back(std::string_view(label).substr(0, LABEL_SHARED_START));
+    std::sort(starts.begin(), starts.end());
+    return std::adjacent_find(starts.begin(), starts.end()) != starts.end();
+}
+
 // Series coloured by a colormap show its middle in the legend, not their own
 // colour, which is never drawn.  Nothing for the other series.
 inline std::optional<Color> swatch_colormap_color(const Series& s)
@@ -1075,13 +1224,26 @@ inline float layout_font_px(const LegendConfig& cfg)
     return cfg.font_size > 0.0f ? cfg.font_size : OUTSIDE_AUTO_FONT_PX;
 }
 
+// Text scale of the legend of @p axes (the UI scale on screen, 1 for exports).
+inline float text_scale(const AxesBase* axes)
+{
+    return axes ? axes->text_scale() : 1.0f;
+}
+
+// layout_font_px() as @p axes is laid out.
+inline float layout_font_px(const LegendConfig& cfg, const AxesBase* axes)
+{
+    return layout_font_px(cfg) * text_scale(axes);
+}
+
 namespace detail
 {
 // Strip width for a one-column outside legend of labels up to @p label_w wide
-// (uncapped): gap + box + clamp inset.
-inline float outside_strip_width(const LegendConfig& cfg, float label_w)
+// (uncapped): gap + box + clamp inset.  @p label_w is scaled by @p scale (the
+// text scale) already.
+inline float outside_strip_width(const LegendConfig& cfg, float label_w, float scale = 1.0f)
 {
-    const float box_w = 2.0f * (cfg.padding + 2.0f) + OUTSIDE_SWATCH_W + label_w + 2.0f;
+    const float box_w = (2.0f * (cfg.padding + 2.0f) + OUTSIDE_SWATCH_W) * scale + label_w + 2.0f;
     return OUTSIDE_GAP + box_w + CLAMP_INSET;
 }
 
@@ -1111,8 +1273,9 @@ inline float outside_reserved_width(const AxesBase& axes, const LegendConfig& cf
     const auto entries = legend_entries(axes);
     if (entries.empty())
         return 0.0f;
-    const float label_w = max_label_width(entries, layout_font_px(cfg), &axes);
-    return detail::capped_strip_width(detail::outside_strip_width(cfg, label_w), cell_w);
+    const float label_w = max_label_width(entries, layout_font_px(cfg, &axes), &axes);
+    return detail::capped_strip_width(detail::outside_strip_width(cfg, label_w, axes.text_scale()),
+                                      cell_w);
 }
 
 // ── Automatic outside placement for LegendPosition::Best ────────────────────
@@ -1129,8 +1292,7 @@ inline constexpr float AUTO_OUTSIDE_MIN_LABEL_W = 48.0f;
 // ...and likewise when even its clearest inside corner scores at least this
 // much data overlap (best_inside_overlap units: 4 px of line or a tenth of
 // a hidden marker each).
-inline constexpr size_t AUTO_OUTSIDE_CROWDED  = 20;
-inline constexpr size_t CROWDED_MARKER_WEIGHT = 10;
+inline constexpr size_t AUTO_OUTSIDE_CROWDED = 20;
 // The strip of a legend Best moved outside takes at most this share of the
 // cell, but always room for AUTO_OUTSIDE_KEEP_LABEL_W of label, so short
 // names ("Dash-Dot-Dot") are never cut in small figures.  Longer labels are
@@ -1144,9 +1306,13 @@ namespace detail
 // Widest strip Best may reserve for labels up to @p label_w wide in a cell
 // @p cell_w wide: AUTO_OUTSIDE_MAX_FRACTION of it, but never less than a
 // swatch plus AUTO_OUTSIDE_KEEP_LABEL_W of label.
-inline float auto_strip_cap(const LegendConfig& cfg, float label_w, float cell_w)
+inline float auto_strip_cap(const LegendConfig& cfg,
+                            float               label_w,
+                            float               cell_w,
+                            float               scale = 1.0f)
 {
-    const float min_strip = outside_strip_width(cfg, std::min(label_w, AUTO_OUTSIDE_KEEP_LABEL_W));
+    const float min_strip =
+        outside_strip_width(cfg, std::min(label_w, AUTO_OUTSIDE_KEEP_LABEL_W * scale), scale);
     return std::max(cell_w * AUTO_OUTSIDE_MAX_FRACTION, min_strip);
 }
 }   // namespace detail
@@ -1169,19 +1335,21 @@ inline bool inside_box_size(std::span<Series* const> entries,
     const int n = static_cast<int>(entries.size());
     if (n <= 0 || !(plot.w > 0.0f) || !(plot.h > 0.0f))
         return false;
-    const float font_px = layout_font_px(cfg);
-    const float pad_x   = cfg.padding + 2.0f;
-    const float pad_y   = cfg.padding;
-    const auto  g       = compute_static_grid(n,
-                                       OUTSIDE_SWATCH_W + max_label_width(entries, font_px, axes),
-                                       font_px + 6.0f,
-                                       font_px + 2.0f,
-                                       inter_text_width(overflow_text(n), font_px),
-                                       pad_x,
-                                       pad_y,
-                                       COL_GAP,
-                                       max_box_w(plot, LegendPosition::TopRight),
-                                       max_box_h(plot, LegendPosition::TopRight));
+    const float scale   = text_scale(axes);
+    const float font_px = layout_font_px(cfg, axes);
+    const float pad_x   = (cfg.padding + 2.0f) * scale;
+    const float pad_y   = cfg.padding * scale;
+    const auto  g =
+        compute_static_grid(n,
+                            OUTSIDE_SWATCH_W * scale + max_label_width(entries, font_px, axes),
+                            font_px + 6.0f * scale,
+                            font_px + 2.0f,
+                            inter_text_width(overflow_text(n), font_px),
+                            pad_x,
+                            pad_y,
+                            COL_GAP,
+                            max_box_w(plot, LegendPosition::TopRight),
+                            max_box_h(plot, LegendPosition::TopRight));
     if (g.rows <= 0 || !fits(plot, g.width, g.height))
         return false;
     w = g.width;
@@ -1218,12 +1386,19 @@ inline size_t best_inside_overlap(const AxesBase& axes, const LegendConfig& cfg,
     float      h       = 0.0f;
     if (!inside_box_size(entries, cfg, plot, w, h, &axes))
         return 0;
-    size_t best = static_cast<size_t>(-1);
-    for (LegendPosition pos : BEST_CANDIDATES)
-        best = std::min(
-            best,
-            overlap_score(*a2, plot, pos, w, h, MARGIN, 4096, 0.0f, CROWDED_MARKER_WEIGHT));
-    return best;
+    const auto scores = corner_scores(*a2, plot, w, h, MARGIN, ScoreUse::FitsInside);
+    return *std::min_element(scores.begin(), scores.end());
+}
+
+// Whether a Best legend that is inside stays there whatever the view covers:
+// the axes were laid out before and show a chosen view (pan, zoom).  Moving
+// the legend out would shrink the plot under the pointer.  Automatic limits
+// and a live window decide anew, so a fit looks at the data again.
+inline bool keeps_side(const AxesBase& axes)
+{
+    const auto* a2 = dynamic_cast<const Axes*>(&axes);
+    return a2 && a2->viewport().w > 0.0f && (a2->explicit_xlim() || a2->explicit_ylim())
+           && !a2->is_presented_buffer_following();
 }
 
 // True when a Best legend of @p axes in layout cell @p cell should be placed
@@ -1231,11 +1406,13 @@ inline size_t best_inside_overlap(const AxesBase& axes, const LegendConfig& cfg,
 // entries and the config (plus, for the data test, the previous layout), so
 // it does not oscillate between frames.  @p column_strip: width another
 // subplot's strip already takes from this cell (stacked plots line up), so
-// the data test scores the plot as it will be drawn.
+// the data test scores the plot as it will be drawn.  @p keep_inside skips
+// the data test: see keeps_side().
 inline bool auto_outside(const AxesBase&     axes,
                          const LegendConfig& cfg,
                          const Rect&         cell,
-                         float               column_strip = 0.0f)
+                         float               column_strip = 0.0f,
+                         bool                keep_inside  = false)
 {
     if (!cfg.visible || cfg.position != LegendPosition::Best || !(cell.w > 0.0f)
         || !(cell.h > 0.0f))
@@ -1248,16 +1425,18 @@ inline bool auto_outside(const AxesBase&     axes,
     // strip keeps it) so panning and zooming do not make the plot jump.
     Rect plot = cell;
     plot.w -= std::min(std::max(0.0f, column_strip), 0.5f * cell.w);
-    const bool large   = inside_coverage(entries, cfg, cell, &axes) > AUTO_OUTSIDE_COVERAGE;
-    const bool crowded = !large
-                         && (axes.outside_legend_area().w > 0.0f
-                             || best_inside_overlap(axes, cfg, plot) >= AUTO_OUTSIDE_CROWDED);
+    const bool large = inside_coverage(entries, cfg, cell, &axes) > AUTO_OUTSIDE_COVERAGE;
+    const bool crowded =
+        !large
+        && (axes.outside_legend_area().w > 0.0f
+            || (!keep_inside && best_inside_overlap(axes, cfg, plot) >= AUTO_OUTSIDE_CROWDED));
     if (!large && !crowded)
         return false;
-    const float label_w = max_label_width(entries, layout_font_px(cfg), &axes);
-    const float strip   = std::min(detail::outside_strip_width(cfg, label_w),
-                                 detail::auto_strip_cap(cfg, label_w, cell.w));
-    const float row_h   = layout_font_px(cfg) + 2.0f + 2.0f * cfg.padding;
+    const float scale   = axes.text_scale();
+    const float label_w = max_label_width(entries, layout_font_px(cfg, &axes), &axes);
+    const float strip   = std::min(detail::outside_strip_width(cfg, label_w, scale),
+                                 detail::auto_strip_cap(cfg, label_w, cell.w, scale));
+    const float row_h   = layout_font_px(cfg, &axes) + 2.0f + 2.0f * cfg.padding * scale;
     return cell.w - strip >= AUTO_OUTSIDE_MIN_PLOT_W && cell.h >= row_h;
 }
 
@@ -1268,17 +1447,35 @@ inline bool auto_outside(const AxesBase&     axes,
 inline float reserved_width(const AxesBase&     axes,
                             const LegendConfig& cfg,
                             const Rect&         cell,
-                            float               column_strip = 0.0f)
+                            float               column_strip = 0.0f,
+                            bool                keep_inside  = false)
 {
     if (cfg.position == LegendPosition::OutsideRight)
         return outside_reserved_width(axes, cfg, cell.w);
-    if (!auto_outside(axes, cfg, cell, column_strip))
+    if (!auto_outside(axes, cfg, cell, column_strip, keep_inside))
         return 0.0f;
     LegendConfig outside = cfg;
     outside.position     = LegendPosition::OutsideRight;
-    const float label_w  = max_label_width(legend_entries(axes), layout_font_px(cfg), &axes);
+    const float label_w  = max_label_width(legend_entries(axes), layout_font_px(cfg, &axes), &axes);
     return std::min(outside_reserved_width(axes, outside, cell.w),
-                    detail::auto_strip_cap(cfg, label_w, cell.w));
+                    detail::auto_strip_cap(cfg, label_w, cell.w, axes.text_scale()));
+}
+
+// In a plot too narrow for a strip beside it, an automatic legend that covers
+// more than this share of the plot, or has no room for its names, is shown in
+// the window only while the pointer is over the plot.  Images keep it.
+inline constexpr float SMALL_PLOT_W           = AUTO_OUTSIDE_MIN_PLOT_W + AUTO_OUTSIDE_KEEP_LABEL_W;
+inline constexpr float SMALL_PLOT_MAX_COVER   = 0.25f;
+inline constexpr float SMALL_PLOT_MIN_LABEL_W = 32.0f;
+inline bool            on_hover_only(const Rect& plot,
+                                     float       box_w,
+                                     float       box_h,
+                                     float       label_w,
+                                     float       widest_label_w)
+{
+    return plot.w < SMALL_PLOT_W
+           && (box_w * box_h > SMALL_PLOT_MAX_COVER * plot.w * plot.h
+               || label_w < std::min(SMALL_PLOT_MIN_LABEL_W, widest_label_w));
 }
 
 // Position the legend drawers (window, GPU/PNG, SVG) use: OutsideRight for a

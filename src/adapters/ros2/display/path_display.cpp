@@ -8,9 +8,11 @@
 
 #include "display/config_blob.hpp"
 #include "display/pose_shape.hpp"
+#include "display/setting_widgets.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
-#include "topic_discovery.hpp"
+
+#include <nav_msgs/msg/path.hpp>
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -27,21 +29,14 @@ PathDisplay::PathDisplay()
 void PathDisplay::on_enable(const DisplayContext& context)
 {
     update_context(context);
-#ifdef SPECTRA_USE_ROS2
-    node_ = context.node;
-#endif
-    subscribe_retry_.request();
+    subscription_.enable(context.node);
     status_      = DisplayStatus::Warn;
     status_text_ = "Waiting for path topic";
 }
 
 void PathDisplay::on_disable()
 {
-#ifdef SPECTRA_USE_ROS2
-    subscription_.reset();
-    node_.reset();
-#endif
-    subscribed_topic_.clear();
+    subscription_.disable();
     status_      = DisplayStatus::Disabled;
     status_text_ = "Disabled";
 }
@@ -49,8 +44,7 @@ void PathDisplay::on_disable()
 void PathDisplay::on_destroy()
 {
     on_disable();
-    std::lock_guard<std::mutex> lock(frame_mutex_);
-    latest_frame_.reset();
+    clear_playback();
 }
 
 void PathDisplay::on_update(float)
@@ -63,20 +57,17 @@ void PathDisplay::on_update(float)
                       fixed_frame_,
                       latest_frame_->frame_id,
                       use_message_stamp_ ? latest_frame_->stamp_ns : 0);
-    if (status_ == DisplayStatus::Disabled)
-        return;
 
-    if (!latest_frame_)
+    DisplayFacts facts;
+    subscription_.describe(facts);
+    facts.expected = "path";
+    facts.has_data = latest_frame_ != nullptr;
+    if (latest_frame_)
     {
-        status_ = DisplayStatus::Warn;
-        status_text_ =
-            subscribed_topic_.empty() ? "Waiting for path topic" : "Subscribed, no path received";
-        return;
+        facts.summary      = std::to_string(latest_frame_->pose_count) + " poses";
+        facts.pose_problem = pose_.problem();
     }
-
-    status_      = DisplayStatus::Ok;
-    status_text_ = std::to_string(latest_frame_->pose_count) + " poses";
-    apply_pose_problem(pose_.problem());
+    show_state(std::move(facts));
 }
 
 void PathDisplay::submit_renderables(SceneManager& scene)
@@ -88,7 +79,7 @@ void PathDisplay::submit_renderables(SceneManager& scene)
     spectra::Transform               transform;
     {
         std::lock_guard<std::mutex> lock(frame_mutex_);
-        if (!latest_frame_ || !pose_.valid())
+        if (!latest_frame_ || latest_frame_->points.empty() || !pose_.valid())
             return;
         frame     = latest_frame_;
         transform = pose_.transform();
@@ -181,7 +172,7 @@ void PathDisplay::draw_inspector_ui()
     edit_color("Color", color_, false);
     ImGui::SliderFloat("Alpha", &alpha_, 0.1f, 1.0f, "%.2f");
     ImGui::Checkbox("Pose Arrows", &show_pose_arrows_);
-    ImGui::Checkbox("Use Message Stamp", &use_message_stamp_);
+    checkbox("Use Message Stamp", use_message_stamp_);
 
     const auto frame = latest_frame();
     if (frame)
@@ -196,10 +187,11 @@ void PathDisplay::draw_inspector_ui()
 
 void PathDisplay::set_topic(const std::string& topic)
 {
+    if (topic == topic_)
+        return;
+    subscription_.restart();
     topic_ = topic;
-    topic_.copy(topic_input_.data(), topic_input_.size() - 1);
-    topic_input_[std::min(topic_.size(), topic_input_.size() - 1)] = '\0';
-    subscribe_retry_.request();
+    clear_playback();
 }
 
 std::string PathDisplay::serialize_config_blob() const
@@ -209,7 +201,7 @@ std::string PathDisplay::serialize_config_blob() const
     out.set("line_width", line_width_);
     out.set("alpha", alpha_);
     out.set("pose_arrows", show_pose_arrows_);
-    out.set("use_message_stamp", use_message_stamp_);
+    out.set("use_message_stamp", use_message_stamp_.load());
     out.set("color", color_);
     return out.text();
 }
@@ -223,7 +215,9 @@ void PathDisplay::deserialize_config_blob(const std::string& blob)
     in.get("line_width", line_width_, 0.5f, 100.0f);
     in.get("alpha", alpha_, 0.1f, 1.0f);
     in.get("pose_arrows", show_pose_arrows_);
-    in.get("use_message_stamp", use_message_stamp_);
+    bool use_message_stamp = use_message_stamp_;
+    if (in.get("use_message_stamp", use_message_stamp))
+        use_message_stamp_ = use_message_stamp;
     in.get("color", color_);
 }
 
@@ -242,7 +236,7 @@ void PathDisplay::ingest_path_frame(PathFrame frame)
     pose_         = std::move(pose);
 }
 
-void PathDisplay::clear_playback_frame()
+void PathDisplay::clear_playback()
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
     latest_frame_.reset();
@@ -257,47 +251,16 @@ std::shared_ptr<const PathFrame> PathDisplay::latest_frame() const
 
 void PathDisplay::ensure_subscription()
 {
-#ifdef SPECTRA_USE_ROS2
-    if (node_ && subscription_ && subscription_qos_.outdated(*node_, topic_))
-        subscribe_retry_.request();
-    if (!subscribe_retry_.due())
+    if (!subscription_.due(topic_discovery_, topic_, compatible_message_types()))
         return;
-
-    subscription_.reset();
-    subscribed_topic_.clear();
-
-    if (!node_ || !topic_discovery_ || topic_.empty())
-        return;
-
-    const TopicInfo info = topic_discovery_->topic(topic_);
-    if (info.name.empty() || info.types.empty())
-    {
-        status_      = DisplayStatus::Warn;
-        status_text_ = "Topic not discovered yet";
-        return;
-    }
-    if (info.types.front() != "nav_msgs/msg/Path")
-    {
-        status_      = DisplayStatus::Error;
-        status_text_ = "Incompatible topic type: " + info.types.front();
-        return;
-    }
-
-    subscription_ = node_->create_subscription<nav_msgs::msg::Path>(
+    subscription_.subscribe<nav_msgs::msg::Path>(
         topic_,
-        subscription_qos_.choose(*node_, topic_, 4),
-        [this](const nav_msgs::msg::Path::ConstSharedPtr msg)
+        4,
+        [this, topic = topic_](const nav_msgs::msg::Path::ConstSharedPtr& msg)
         {
-            auto frame = adapt_path_message(*msg, topic_);
-            if (frame.has_value())
+            if (auto frame = adapt_path_message(*msg, topic))
                 ingest_path_frame(std::move(*frame));
         });
-
-    subscribe_retry_.done();
-    subscribed_topic_ = topic_;
-    status_           = DisplayStatus::Ok;
-    status_text_      = "Subscribed to " + topic_;
-#endif
 }
 
 }   // namespace spectra::adapters::ros2

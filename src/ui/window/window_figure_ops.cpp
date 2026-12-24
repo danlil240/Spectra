@@ -9,6 +9,7 @@
 #include "render/vulkan/vk_backend.hpp"
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/window_ui_context.hpp"
+#include "ui/app/window_ui_context_runtime.hpp"
 #include "ui/theme/theme.hpp"
 
 #ifdef SPECTRA_USE_GLFW
@@ -106,7 +107,9 @@ WindowContext* WindowManager::detach_figure(FigureId           figure_id,
 
 #ifdef SPECTRA_USE_IMGUI
     FigureState moved_state;
+    MovedFigure moved;
     bool        have_moved_state = false;
+    Figure*     moved_figure     = registry_ ? registry_->get(figure_id) : nullptr;
 #endif
     // Release the figure from its previous window only once the new one exists.
     if (src_wctx)
@@ -114,6 +117,7 @@ WindowContext* WindowManager::detach_figure(FigureId           figure_id,
 #ifdef SPECTRA_USE_IMGUI
         if (src_wctx->ui_ctx && src_wctx->ui_ctx->fig_mgr)
         {
+            moved          = begin_figure_move(*src_wctx->ui_ctx, figure_id, moved_figure);
             auto& src_dock = src_wctx->ui_ctx->dock_system;
             if (src_dock.is_split())
             {
@@ -146,6 +150,11 @@ WindowContext* WindowManager::detach_figure(FigureId           figure_id,
         std::string correct_title = new_fm->get_title(figure_id);
         if (new_fm->tab_bar())
             new_fm->tab_bar()->set_tab_title(0, correct_title);
+        finish_figure_move(src_wctx->ui_ctx.get(),
+                           wctx->ui_ctx.get(),
+                           figure_id,
+                           moved_figure,
+                           std::move(moved));
     }
 #endif
 
@@ -219,6 +228,8 @@ bool WindowManager::move_figure(FigureId figure_id, uint32_t from_window_id, uin
     if (from_wctx->ui_ctx && from_wctx->ui_ctx->fig_mgr)
     {
         // Remove from source FigureManager (preserves FigureState, does NOT unregister)
+        Figure*     moved_figure = registry_ ? registry_->get(figure_id) : nullptr;
+        MovedFigure moved        = begin_figure_move(*from_wctx->ui_ctx, figure_id, moved_figure);
         FigureState transferred_state = from_wctx->ui_ctx->fig_mgr->remove_figure(figure_id);
 
         // Remove from source DockSystem split panes if active (preserve sibling tabs!)
@@ -258,6 +269,12 @@ bool WindowManager::move_figure(FigureId figure_id, uint32_t from_window_id, uin
                 dst_dock.set_active_figure_index(figure_id);
             }
         }
+
+        finish_figure_move(from_wctx->ui_ctx.get(),
+                           to_wctx->ui_ctx.get(),
+                           figure_id,
+                           moved_figure,
+                           std::move(moved));
 
         // Update InputHandler in target window
         if (to_wctx->ui_ctx)
@@ -391,8 +408,8 @@ int WindowManager::compute_cross_window_drop_zone(uint32_t target_wid, float loc
     // Over the pane's tab strip the tab joins that tab group (Center), as in
     // any tabbed editor; only the plot area below it has split edges.
     const bool over_tabs =
-        target_pane->figure_count() > 0 && rel_y >= 0.0f && rel_y < SplitPane::PANE_TAB_HEIGHT;
-    if (!over_tabs)
+        target_pane->figure_count() > 0 && rel_y >= 0.0f && rel_y < target_pane->tab_height();
+    if (!over_tabs && dock.can_split())
     {
         try_edge(rel_x, edge_w, 1);         // Left
         try_edge(b.w - rel_x, edge_w, 2);   // Right
@@ -471,6 +488,7 @@ void WindowManager::warmup_preview_window(uint32_t width, uint32_t height)
     glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
     glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);   // Create hidden
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_FALSE);
 
     GLFWwindow* glfw_win = glfwCreateWindow(static_cast<int>(width),
                                             static_cast<int>(height),
@@ -567,6 +585,16 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
     if (!backend_ || backend_->is_headless())
         return nullptr;
 
+#ifdef SPECTRA_USE_IMGUI
+    // As large as it looks at 100 %, on the display it is dragged out on.
+    if (const auto* from = focused_window(); from && from->ui_ctx && from->ui_ctx->imgui_ui)
+    {
+        const float scale = from->ui_ctx->imgui_ui->display_scale();
+        width             = static_cast<uint32_t>(static_cast<float>(width) * scale);
+        height            = static_cast<uint32_t>(static_cast<float>(height) * scale);
+    }
+#endif
+
 #ifdef SPECTRA_USE_GLFW
     // ── Fast path: reuse the pre-created hidden preview window ──────
     if (pooled_preview_)
@@ -590,11 +618,7 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
                          screen_y - static_cast<int>(height) / 3);
 
         // Suppress spurious mouse release from glfwShowWindow on X11
-        if (mouse_release_tracking_)
-        {
-            suppress_release_until_ =
-                std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
-        }
+        ignore_false_release();
 
         glfwShowWindow(glfw_win);
 
@@ -621,6 +645,7 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
     glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
     glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_FALSE);
 
     GLFWwindow* glfw_win = glfwCreateWindow(static_cast<int>(width),
                                             static_cast<int>(height),
@@ -679,11 +704,8 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
 
     // Suppress spurious mouse release from glfwShowWindow on X11.
     // The WM grabs the pointer when the window is mapped, sending a real
-    // ButtonRelease to the source window.  Suppress for 200ms after show.
-    if (mouse_release_tracking_)
-    {
-        suppress_release_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
-    }
+    // ButtonRelease to the source window.
+    ignore_false_release();
 
     glfwShowWindow(glfw_win);
 

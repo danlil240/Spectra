@@ -37,6 +37,8 @@
 #include <rcl_interfaces/msg/log.hpp>
 #include <rclcpp/rclcpp.hpp>
 
+#include "subscription_qos.hpp"
+
 namespace spectra::adapters::ros2
 {
 
@@ -118,6 +120,14 @@ struct LogFilter
 // Case-insensitive substring search helper (public for testing).
 bool ci_contains(const std::string& haystack, const std::string& needle);
 
+// Entries of the buffer, oldest first.  The first entry ever received has number 0.
+struct LogRange
+{
+    std::vector<LogEntry> entries;
+    uint64_t              end{0};      // number after that of the last entry
+    uint64_t              oldest{0};   // number of the oldest entry still buffered
+};
+
 // ---------------------------------------------------------------------------
 // RosLogViewer
 // ---------------------------------------------------------------------------
@@ -147,6 +157,10 @@ class RosLogViewer
     // May be called multiple times; drops and recreates the subscription.
     // topic — topic to subscribe (default "/rosout").
     void subscribe(const std::string& topic = "/rosout");
+
+    // Make the subscription again if its QoS no longer suits the publishers.  Asks the ROS
+    // graph: call it from the thread that does discovery.
+    void update_qos();
 
     // Cancel the subscription (stops receiving new messages).
     void unsubscribe();
@@ -210,6 +224,9 @@ class RosLogViewer
     // Thread-safe snapshot of ALL buffered entries (unfiltered), oldest first.
     std::vector<LogEntry> snapshot() const;
 
+    // The entries received after the first `seen` ones, as far as they are still buffered.
+    LogRange entries_after(uint64_t seen) const;
+
     // Thread-safe snapshot of entries matching the current filter, oldest first.
     std::vector<LogEntry> filtered_snapshot();
 
@@ -254,12 +271,18 @@ class RosLogViewer
     // Format stamp_ns as "sec.nsec" (9 digits).
     static std::string format_stamp(int64_t stamp_ns);
 
-    // Format wall_time_s as "HH:MM:SS.mmm".
+    // Format wall_time_s (seconds since 1970) as "HH:MM:SS.mmm", local time.
     static std::string format_wall_time(double wall_time_s);
+
+    // When an entry was logged, or received if it does not say: "HH:MM:SS.mmm", local time.
+    static std::string entry_time_text(const LogEntry& e);
 
    private:
     // Called from executor thread when a /rosout message arrives.
     void on_message(const rcl_interfaces::msg::Log& msg);
+
+    // With sub_mutex_ held.
+    void make_subscription(const TopicQos& want);
 
     // Recompile the regex if dirty (render thread only).
     void maybe_recompile_regex();
@@ -274,6 +297,7 @@ class RosLogViewer
     // Subscription (executor thread owns create/destroy, protected by sub_mutex_).
     mutable std::mutex                                        sub_mutex_;
     rclcpp::Subscription<rcl_interfaces::msg::Log>::SharedPtr subscription_;
+    TopicQos                                                  qos_;   // what it asks for
 
     // Circular ring buffer (protected by ring_mutex_).
     mutable std::mutex    ring_mutex_;

@@ -38,6 +38,7 @@
     #include "ui/input/selection_context.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/plot_kind.hpp"
+    #include "ui/commands/welcome_actions.hpp"
     #include "ui/shell/fps_badge.hpp"
 
     #ifdef SPECTRA_USE_GLFW
@@ -136,6 +137,9 @@ class ImGuiIntegration
         }
     };
 
+    // Builds the rows of a top-level menu; called only while the menu is open.
+    using MenuItemsFn = std::function<std::vector<MenuItem>()>;
+
     ImGuiIntegration();
     ~ImGuiIntegration();
 
@@ -185,7 +189,7 @@ class ImGuiIntegration
 
     // While the app shell has plugin panels that dock, submits the window's
     // dock space and keeps the canvas in its central node.
-    void update_dock_space();
+    void update_dock_space(bool home_screen = false);
     void render(VulkanBackend& backend) const;
 
     // Render a tearoff preview card into a preview window.
@@ -204,6 +208,8 @@ class ImGuiIntegration
         return *layout_manager_;
     }
     void update_layout(float window_width, float window_height, float dt = 0.0f);
+    // Panels and sections open and close at once.
+    void set_reduced_motion(bool on) { reduced_motion_ = on; }
 
     // True while inspector/nav layout, section fold, theme, or mode transitions run.
     // Used by the event-driven render loop to avoid sleeping through UI animations.
@@ -225,7 +231,9 @@ class ImGuiIntegration
 
    public:
     // A popup modal (Settings, export dialog, confirm prompt) is open.
-    bool               modal_open() const;
+    bool modal_open() const;
+    // A list or menu is open on top; the keys are for it.
+    bool               popup_open() const;
     bool               is_tab_interacting() const;
     bool               is_menu_open() const { return !open_menu_label_.empty(); }
     const std::string& open_menu_label() const { return open_menu_label_; }
@@ -354,6 +362,11 @@ class ImGuiIntegration
     // Injected ThemeManager (not owned). Must be set before init().
     void              set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
     ui::ThemeManager* theme_mgr() const { return theme_mgr_; }
+
+    // Scale of the display the window is on (1 = 96 dpi, or where the window
+    // system scales by itself).  The next frame uses it.
+    void  set_display_scale(float scale);
+    float display_scale() const { return display_scale_; }
 
     // Data interaction layer (owned externally by App).  The legend's
     // visibility changes go through series_ops::change_visibility() (one undo
@@ -490,8 +503,8 @@ class ImGuiIntegration
 
     // Told of every series the user's operations take out of an axes or put
     // into one, and their undo and redo: series_ops::Host::removed / added,
-    // the inspector's row buttons and paste, and delete_series() (a window
-    // attached to a backend sends them to it).
+    // the inspector's row buttons and paste (a window attached to a backend
+    // sends them to it).
     void set_series_structure_hooks(
         std::function<void(AxesBase&, Series&, bool moved)>               removed,
         std::function<void(AxesBase&, Series&, bool moved, size_t index)> added)
@@ -499,15 +512,6 @@ class ImGuiIntegration
         series_ops_host_.removed = removed;
         series_ops_host_.added   = added;
         inspector_.set_series_structure_hooks(std::move(removed), std::move(added));
-    }
-
-    // The user deletes a series that cannot be restored (no undo): told to
-    // the removed hook, then removed at the end of the frame.
-    void delete_series(AxesBase* owner, Series* series)
-    {
-        if (owner && series && series_ops_host_.removed)
-            series_ops_host_.removed(*owner, *series, false);
-        defer_series_removal(owner, series);
     }
 
     // The figure and axes under a screen point, among the figures on screen:
@@ -576,9 +580,15 @@ class ImGuiIntegration
     // The panel is owned externally (WindowUIContext); ImGuiIntegration only
     // calls draw() on it during the UI pass.  May be nullptr when no
     // transport is wired (e.g. in-process mode for now).
-    void                     set_topics_panel(ui::topics::TopicsPanel* p) { topics_panel_ = p; }
-    void                     set_layout_session(LayoutSession* s) { layout_session_ = s; }
-    LayoutSession*           layout_session() const { return layout_session_; }
+    void set_topics_panel(ui::topics::TopicsPanel* p) { topics_panel_ = p; }
+    void set_layout_session(LayoutSession* s)
+    {
+        layout_session_ = s;
+        recent_.recheck();
+    }
+    LayoutSession* layout_session() const { return layout_session_; }
+    // The recent files of the start page and File > Open Recent, up to date.
+    const WelcomeRecent&     recent();
     ui::topics::TopicsPanel* topics_panel() const { return topics_panel_; }
 
     // Log browser panel (ULog / MCAP files) — owned externally (WindowUIContext).
@@ -669,13 +679,12 @@ class ImGuiIntegration
 
     void set_pane_tab_duplicate_cb(PaneTabCallback cb) { pane_tab_duplicate_cb_ = std::move(cb); }
     void set_pane_tab_close_cb(PaneTabCallback cb) { pane_tab_close_cb_ = std::move(cb); }
-    void set_pane_tab_close_others_cb(PaneTabCallback cb)
+    // Closes several tabs of the pane in which the tab @p stays was clicked.
+    using PaneTabCloseSeveralCallback =
+        std::function<void(std::vector<FigureId> ids, FigureId stays)>;
+    void set_pane_tab_close_several_cb(PaneTabCloseSeveralCallback cb)
     {
-        pane_tab_close_others_cb_ = std::move(cb);
-    }
-    void set_pane_tab_close_right_cb(PaneTabCallback cb)
-    {
-        pane_tab_close_right_cb_ = std::move(cb);
+        pane_tab_close_several_cb_ = std::move(cb);
     }
     const PaneTabCallback& pane_tab_close_cb() const { return pane_tab_close_cb_; }
     void                   set_pane_tab_split_right_cb(PaneTabCallback cb)
@@ -692,7 +701,7 @@ class ImGuiIntegration
 
     // Move a tab into another pane of this window (undoable); the tab stays
     // the shown one.  Used by the tab menu and by a drop on a pane's tabs.
-    void move_tab_to_pane(FigureId figure, uint32_t pane_id);
+    void move_tab_to_pane(FigureId figure, uint32_t pane_id, size_t insert_idx = SIZE_MAX);
 
     // CSV plot callback: called when the user confirms the column picker.
     // The request names the file, the shared parsed data, the X / Y / Z
@@ -700,6 +709,7 @@ class ImGuiIntegration
     // plots it with plot_csv_selection() (ui/data/csv_plot.hpp).
     using CsvPlotCallback = std::function<void(const CsvPlotRequest& request)>;
     void set_csv_plot_callback(CsvPlotCallback cb) { csv_plot_cb_ = std::move(cb); }
+    const CsvPlotCallback& csv_plot_callback() const { return csv_plot_cb_; }
 
     // Queue a CSV file for loading (e.g. from OS drag-and-drop).
     // The file is parsed and the column picker dialog is opened on the next build_ui() call.
@@ -926,7 +936,9 @@ class ImGuiIntegration
 
     // Shared shell framework.
     void populate_status_bar(ui::shell::StatusBar& bar);
-    void render_menubar_menu(const char* label, const std::vector<MenuItem>& items);
+    void render_menubar_menu(const char* label, const MenuItemsFn& items);
+    // Width of a menu's button in the command bar.
+    float menubar_menu_width(const char* label) const;
 
     ui::shell::SpectraAppShell* app_shell() const { return app_shell_; }
     void set_app_shell(ui::shell::SpectraAppShell* shell) { app_shell_ = shell; }
@@ -1037,7 +1049,7 @@ class ImGuiIntegration
                              const char*                  tooltip,
                              bool                         is_active  = false,
                              float                        icon_scale = 1.0f);
-    void draw_menubar_menu(const char* label, const std::vector<MenuItem>& items);
+    void draw_menubar_menu(const char* label, const MenuItemsFn& items);
     void draw_fallback_menus();
 
     bool     initialized_        = false;
@@ -1114,6 +1126,7 @@ class ImGuiIntegration
     // Each window gets its own context+atlas so secondary window init
     // mid-frame doesn't touch the primary's locked shared atlas.
     ImGuiContext*                imgui_context_ = nullptr;
+    float                        display_scale_ = 1.0f;
     std::unique_ptr<ImFontAtlas> owned_font_atlas_;
 
     // Fonts at different sizes
@@ -1151,6 +1164,8 @@ class ImGuiIntegration
     double cursor_data_z_     = 0.0;
     bool   cursor_data_valid_ = false;
     bool   cursor_data_3d_    = false;
+    bool   reduced_motion_    = false;
+    int    frames_due_        = 0;   // see ui::frames_due_after_input()
     float  zoom_level_        = 1.0f;
     float  zoom_level_y_      = 1.0f;
 
@@ -1222,6 +1237,7 @@ class ImGuiIntegration
     std::string              about_tagline_;
     std::vector<std::string> plugin_scan_dirs_;
     char                     plugin_scan_dir_buf_[512] = {};
+    bool                     plugin_scan_dir_chosen_   = false;   // by the folder dialog
     std::string              plugin_panel_status_;
 
     // Topics panel — not owned.
@@ -1259,14 +1275,13 @@ class ImGuiIntegration
     void* glfw_window_ = nullptr;
 
     // Pane tab context menu callbacks
-    PaneTabCallback       pane_tab_duplicate_cb_;
-    PaneTabCallback       pane_tab_close_cb_;
-    PaneTabCallback       pane_tab_close_others_cb_;
-    PaneTabCallback       pane_tab_close_right_cb_;
-    PaneTabCallback       pane_tab_split_right_cb_;
-    PaneTabCallback       pane_tab_split_down_cb_;
-    PaneTabDetachCallback pane_tab_detach_cb_;
-    PaneTabRenameCallback pane_tab_rename_cb_;
+    PaneTabCallback             pane_tab_duplicate_cb_;
+    PaneTabCallback             pane_tab_close_cb_;
+    PaneTabCloseSeveralCallback pane_tab_close_several_cb_;
+    PaneTabCallback             pane_tab_split_right_cb_;
+    PaneTabCallback             pane_tab_split_down_cb_;
+    PaneTabDetachCallback       pane_tab_detach_cb_;
+    PaneTabRenameCallback       pane_tab_rename_cb_;
 
     // Pane tab context menu state
     FigureId pane_ctx_menu_fig_             = INVALID_FIGURE_ID;   // Figure id of right-clicked tab
@@ -1429,8 +1444,29 @@ class ImGuiIntegration
     void draw_file_model_overlays();
 
    private:
-    void             draw_toasts();
+    void draw_toasts();
+    // A question about the window's document: lose something, keep it (Enter)
+    // or cancel (Esc).
+    struct DocumentQuestion
+    {
+        std::string headline;
+        std::string body;
+        const char* lose = "";
+        const char* keep = "";
+    };
+    enum class DocumentAnswer
+    {
+        None,
+        Keep,
+        Lose,
+        Cancel,
+    };
+    // Shown while @p open; the popup is closed when it returns an answer.
+    DocumentAnswer   draw_document_modal(const char*             popup_id,
+                                         bool                    open,
+                                         const DocumentQuestion& question);
     void             draw_unsaved_changes_prompt();
+    void             draw_overwrite_prompt();
     void             draw_recovery_prompt();
     DocumentSession* document_ = nullptr;
     // Recovery is offered once per window; quietly (a notification, no modal)
@@ -1476,6 +1512,9 @@ class ImGuiIntegration
     ExtraDrawCallback                   extra_draw_cb_;
     ui::shell::SpectraAppShell*         app_shell_ = nullptr;
     std::unique_ptr<ui::shell::MenuBar> fallback_menu_bar_;
+    uint64_t                            fallback_recent_revision_ = 0;
+    WelcomeRecent                       recent_;
+    int                                 welcome_frame_ = -1;   // last frame with the start page
 
     // Scene render callbacks (see add_scene_render_callback)
     std::vector<std::pair<uint64_t, SceneRenderCallback>> scene_render_cbs_;
@@ -1552,6 +1591,7 @@ class ImGuiIntegration
     {
         float x = 0, y = 0, w = 0, h = 0;
     } knobs_panel_rect_;
+    bool knobs_panel_placed_ = false;   // it opened at the corner that hides the least
 
     // Branded textures used by the empty-state welcome screen and top-left app mark
     VulkanBackend* backend_ = nullptr;

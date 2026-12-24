@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "display/display_state.hpp"
 #include "display/frame_pose.hpp"
 
 #ifdef SPECTRA_USE_ROS2
@@ -23,14 +24,6 @@ class SceneManager;
 class TfBuffer;
 class TopicDiscovery;
 
-enum class DisplayStatus
-{
-    Disabled,
-    Ok,
-    Warn,
-    Error,
-};
-
 struct DisplayContext
 {
     std::string      fixed_frame;
@@ -44,15 +37,21 @@ struct DisplayContext
     // Open bag topics as (topic_name, message_type) so display selectors work in bag-only mode.
     std::vector<std::pair<std::string, std::string>> bag_topics;
 #ifdef SPECTRA_USE_ROS2
+    // What displays subscribe on.  Null while a bag is open: live messages would mix with
+    // the recorded ones.
     rclcpp::Node::SharedPtr node;
+    // Always the node, for what a bag may lack, like the description of the robot.
+    rclcpp::Node::SharedPtr live_node;
 #endif
 };
 
 // One entry of the Displays panel.
 //
 // Everything runs on the UI thread except the subscription callbacks of the
-// topic displays, which run on an executor thread: what they share with the
-// rest is guarded by the display's own mutex.
+// topic displays, each on a thread of its own: what they share with the
+// rest is atomic or guarded by the display's own mutex.  Displays subscribe
+// through DisplaySubscription, which ends those callbacks before the display
+// goes.
 //
 // A message display keeps its data in the message's frame together with a
 // FramePose, resolves the pose on arrival (message_frame_context()) and in
@@ -72,6 +71,8 @@ class DisplayPlugin
     {
         topic_discovery_ = context.topic_discovery;
         images_          = context.images;
+        bag_mode_        = context.bag_mode;
+        bag_time_ns_     = context.bag_lookup_time_ns;
         if (tf_buffer_ == context.tf_buffer && fixed_frame_ == context.fixed_frame
             && meshes_ == context.meshes)
             return;
@@ -90,6 +91,8 @@ class DisplayPlugin
     virtual void submit_renderables(SceneManager&) {}
     virtual void draw_inspector_ui() = 0;
     virtual void draw_auxiliary_ui() {}
+    // draw_auxiliary_ui() shows a window: it needs frames while the app is at rest.
+    virtual bool shows_window() const { return false; }
 
     virtual void                     set_topic(const std::string& topic) { topic_ = topic; }
     virtual std::string              topic() const { return topic_; }
@@ -98,9 +101,12 @@ class DisplayPlugin
     // Bag playback: the topics to read, and their messages up to the playhead in
     // order.  clear_playback() comes before playback starts over.
     virtual std::vector<std::string> playback_topics() const { return {topic()}; }
-    virtual void                     ingest_playback_message(const std::string& /*topic*/,
-                                                             const std::string& /*type*/,
-                                                             std::span<const uint8_t> /*cdr*/)
+    // How much of them before the playhead makes the picture, in nanoseconds, after a
+    // jump of the playhead.  0: the last message of each; the largest number: all.
+    virtual int64_t playback_history_ns() const { return 0; }
+    virtual void    ingest_playback_message(const std::string& /*topic*/,
+                                            const std::string& /*type*/,
+                                            std::span<const uint8_t> /*cdr*/)
     {
     }
     virtual void clear_playback() {}
@@ -120,6 +126,9 @@ class DisplayPlugin
             images_ = nullptr;
     }
 
+    // Changes while messages arrive.
+    uint64_t messages() const { return messages_; }
+
     DisplayStatus      status() const { return status_; }
     const std::string& status_text() const { return status_text_; }
 
@@ -137,13 +146,16 @@ class DisplayPlugin
         return {tf_buffer_, fixed_frame_, meshes_};
     }
 
-    // Shows a FramePose::problem() in place of an Ok status.
-    void apply_pose_problem(const std::string& problem)
+    // The status of this update; a disabled display stays disabled.
+    void show_state(DisplayFacts facts)
     {
-        if (problem.empty())
+        if (status_ == DisplayStatus::Disabled)
             return;
-        status_      = DisplayStatus::Warn;
-        status_text_ = problem;
+        messages_          = facts.messages;
+        facts.bag_mode     = bag_mode_;
+        DisplayState state = display_state(facts);
+        status_            = state.status;
+        status_text_       = std::move(state.text);
     }
 
     // Written by the UI thread only, which may read them without the lock.
@@ -152,11 +164,14 @@ class DisplayPlugin
     TopicDiscovery*  topic_discovery_{nullptr};
     SceneImageStore* images_{nullptr};
     MeshLibrary*     meshes_{nullptr};
+    bool             bag_mode_{false};
+    uint64_t         bag_time_ns_{0};   // the playhead, 0 when no bag is played
 
     bool          enabled_{true};
     DisplayStatus status_{DisplayStatus::Disabled};
     std::string   status_text_{"Disabled"};
     std::string   topic_;
+    uint64_t      messages_{0};
 
    private:
     mutable std::mutex context_mutex_;

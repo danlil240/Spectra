@@ -15,6 +15,7 @@
 //   // ...
 //   disc.stop();
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -24,11 +25,13 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
 
 #include "ros_error.hpp"
+#include "subscription_qos.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -53,9 +56,11 @@ struct TopicInfo
     int                      subscriber_count{0};
     int                      local_publisher_count{0};
     int                      local_subscriber_count{0};
-    QosInfo                  qos;                // QoS of first publisher (if any)
-    std::vector<std::string> publisher_nodes;    // fully-qualified publisher node names
-    std::vector<std::string> subscriber_nodes;   // fully-qualified subscriber node names
+    bool                     details_known{false};   // the counts above and all below were read
+    QosInfo                  qos;                    // QoS of first publisher (if any)
+    std::vector<TopicQos>    publisher_qos;          // what each publisher offers
+    std::vector<std::string> publisher_nodes;        // fully-qualified publisher node names
+    std::vector<std::string> subscriber_nodes;       // fully-qualified subscriber node names
 };
 
 struct ServiceInfo
@@ -69,6 +74,41 @@ struct NodeInfo
     std::string name;
     std::string namespace_;
     std::string full_name;   // namespace + "/" + name  (normalised)
+};
+
+// In which passes of the discovery thread the graph is read.
+//
+// rmw_fastrtps needs its participant database for itself while nodes join: graph reads
+// contend with the writer lock of its discovery thread, especially when namespaced
+// participants join (ROS 2 Humble).  A single change is no reason to wait, the user is
+// waiting for the topic of the node just started; when reads one after the other find
+// changes, the pause between them grows with each.
+class GraphReadPace
+{
+   public:
+    static constexpr int MAX_PAUSE = 5;
+
+    // At the start of a pass: false when this one leaves the graph alone.
+    bool read_now()
+    {
+        if (pause_ == 0)
+            return true;
+        --pause_;
+        return false;
+    }
+    // After a read.
+    void done(bool found_a_change)
+    {
+        if (found_a_change)
+            pause_ = std::min(changes_in_a_row_++, MAX_PAUSE);
+        else
+            changes_in_a_row_ = 0;
+    }
+    bool changing() const { return changes_in_a_row_ > 0; }
+
+   private:
+    int pause_{0};
+    int changes_in_a_row_{0};
 };
 
 // ---------------------------------------------------------------------------
@@ -103,6 +143,12 @@ class TopicDiscovery
     // started there is no thread to wake, so the pass runs on the caller.
     void refresh();
 
+    // The topics on screen: their counts and QoS are read before those of the others.
+    void set_shown_topics(std::vector<std::string> names);
+    // The same for the topics of the 3D displays, which subscribe with what the publishers
+    // offer.
+    void set_display_topics(std::vector<std::string> names);
+
     // True once the first graph query has been published to the accessors.
     bool first_refresh_done() const { return first_refresh_done_.load(std::memory_order_acquire); }
 
@@ -135,6 +181,9 @@ class TopicDiscovery
     // Returns a copy of the TopicInfo for the given topic name.
     // Returns an empty TopicInfo (name == "") if not found.
     TopicInfo topic(const std::string& name) const;
+
+    // The ROS domain the node is on.
+    std::size_t domain_id() const;
 
     // Number of known topics / services / nodes.
     std::size_t topic_count() const;
@@ -173,7 +222,9 @@ class TopicDiscovery
 
     // Lazily enrich a small batch of topics with per-topic DDS data
     // (pub/sub counts, QoS).  Called after do_refresh(), outside the mutex.
-    void enrich_batch();
+    void                     enrich_batch();
+    void                     enrich(const std::string& name);
+    std::vector<std::string> next_to_enrich(size_t count);
 
     // Enrich ALL topics at once (used by passes requested with refresh()).
     void enrich_all();
@@ -227,20 +278,13 @@ class TopicDiscovery
     std::atomic<uint64_t> generation_{0};
 
     // Rolling index for lazy per-topic enrichment (pub/sub counts, QoS).
-    size_t enrich_index_{0};
+    size_t                   enrich_index_{0};
+    size_t                   shown_index_{0};
+    std::vector<std::string> shown_topics_;     // guarded by mutex_
+    std::vector<std::string> display_topics_;   // guarded by mutex_
 
-    // Cooldown counter: when the DDS topology changes (new topics/services/
-    // nodes appear), we skip ALL DDS graph queries for a few refresh
-    // cycles to let rmw_fastrtps's internal discovery settle.  Without
-    // this cooldown, rapid DDS graph reads contend with the FastDDS
-    // discovery thread's writer lock on the participant database.
-    int enrich_cooldown_{0};
-
-    // Full-query cooldown: when > 0, skip the core graph queries
-    // (query_topics, query_services, query_nodes) in addition to
-    // enrichment.  Set on topology change to avoid hammering DDS during
-    // active discovery bursts (e.g. namespaced node join).
-    int query_cooldown_{0};
+    GraphReadPace pace_;
+    int           details_skipped_{0};   // passes without enrich_batch() because of a change
 };
 
 }   // namespace spectra::adapters::ros2

@@ -293,11 +293,21 @@ rclcpp::GenericSubscription::SharedPtr TopicSubscription::make_subscription(cons
             topic_,
             type_,
             qos,
+#if RCLCPP_VERSION_MAJOR >= 28
+            [weak](sub_compat::SerializedMessageCallbackArg message,
+                   const rclcpp::MessageInfo&               info)
+            {
+                if (const auto self = weak.lock())
+                    self->on_message(message, info.get_rmw_message_info().received_timestamp);
+            },
+#else
+            // Humble passes no message info.
             [weak](sub_compat::SerializedMessageCallbackArg message)
             {
                 if (const auto self = weak.lock())
-                    self->on_message(message);
+                    self->on_message(message, 0);
             },
+#endif
             options);
     }
     catch (const std::exception&)
@@ -360,10 +370,24 @@ bool TopicSubscription::wants_decode(const ConsumerList& consumers)
     return std::any_of(consumers.begin(), consumers.end(), [](const auto& c) { return c->decode; });
 }
 
-void TopicSubscription::on_message(sub_compat::SerializedMessageCallbackArg message)
+int64_t TopicSubscription::arrival_ns(int64_t middleware_ns) const
+{
+    const rclcpp::Clock::SharedPtr clock = node_->get_clock();
+    const int64_t                  now   = clock->now().nanoseconds();
+    // The middleware reads the system clock, which is the node clock unless time is simulated.
+    // One thread serves every topic: a message may have waited for others to be decoded.
+    constexpr int64_t kLongestWaitNs = 60'000'000'000;
+    const bool        usable         = middleware_ns > 0 && middleware_ns <= now
+                        && now - middleware_ns < kLongestWaitNs && !clock->ros_time_is_active();
+    return usable ? middleware_ns : now;
+}
+
+void TopicSubscription::on_message(sub_compat::SerializedMessageCallbackArg message,
+                                   int64_t                                  middleware_ns)
 {
     if (!message)
         return;
+    const int64_t receive_ns = arrival_ns(middleware_ns);
     received_.fetch_add(1, std::memory_order_relaxed);
 
     if (observer_)
@@ -395,7 +419,7 @@ void TopicSubscription::on_message(sub_compat::SerializedMessageCallbackArg mess
     const void* data = wants_decode(*consumers) ? decode(*message) : nullptr;
     if (kept)
         kept_data_ = data;
-    dispatch(*consumers, *message, data, /*replayed=*/false);
+    dispatch(*consumers, *message, data, receive_ns, /*replayed=*/false);
 }
 
 void TopicSubscription::deliver_replays()
@@ -416,17 +440,22 @@ void TopicSubscription::deliver_replays()
 
     if (!kept_data_ && wants_decode(late))
         kept_data_ = decode(*message);
-    dispatch(late, *message, kept_data_, /*replayed=*/true);
+    dispatch(late,
+             *message,
+             kept_data_,
+             node_->get_clock()->now().nanoseconds(),
+             /*replayed=*/true);
 }
 
 void TopicSubscription::dispatch(const ConsumerList&              consumers,
                                  const rclcpp::SerializedMessage& message,
                                  const void*                      data,
+                                 int64_t                          receive_ns,
                                  bool                             replayed)
 {
     HubMessage m;
     m.serialized = &message;
-    m.receive_ns = node_->get_clock()->now().nanoseconds();
+    m.receive_ns = receive_ns;
     m.replayed   = replayed;
     for (const auto& c : consumers)
     {
@@ -483,8 +512,7 @@ void TopicSubscriptionHub::stop()
 {
     if (!thread_.joinable())
         return;
-    // The flag is what stops the thread.  cancel() only shortens the wait in progress; it is
-    // lost if the thread is not waiting.
+    // The flag is what stops the thread.  cancel() ends the wait in progress, or the next one.
     stop_requested_.store(true, std::memory_order_release);
     executor_->cancel();
     thread_.join();
@@ -498,7 +526,8 @@ void TopicSubscriptionHub::thread_func()
             observer_->errors.guard("ROS topic thread",
                                     [&]
                                     {
-                                        executor_->spin_once(std::chrono::milliseconds(10));
+                                        // attach() and stop() end the wait.
+                                        executor_->spin_once(std::chrono::milliseconds(500));
                                         deliver_replays();
                                     });
         if (!ok)
@@ -562,6 +591,7 @@ TopicConsumer TopicSubscriptionHub::attach(const std::string&     topic,
     {
         std::lock_guard<std::mutex> lk(replay_mutex_);
         replay_queue_.push_back(subscription);
+        executor_->cancel();   // wakes the hub thread
     }
     return TopicConsumer(std::move(subscription), std::move(state));
 }

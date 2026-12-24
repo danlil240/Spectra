@@ -345,6 +345,25 @@ TEST(Shortcut, FromStringPlusAndNumPad)
     EXPECT_EQ(kp_sub.to_string(), "Ctrl+KP-");
 }
 
+TEST(ShortcutManager, UndoRepeatsAndRedoHasBothUsualKeys)
+{
+    CommandRegistry reg;
+    ShortcutManager mgr;
+    mgr.set_command_registry(&reg);
+    mgr.register_defaults();
+    int undone = 0;
+    int redone = 0;
+    reg.register_command("edit.undo", "Undo", [&]() { ++undone; });
+    reg.register_command("edit.redo", "Redo", [&]() { ++redone; });
+    mgr.on_key('Z', 1, 0x02);   // press, then held
+    mgr.on_key('Z', 2, 0x02);
+    EXPECT_EQ(undone, 2);
+    mgr.on_key('Z', 1, 0x02 | 0x01);
+    mgr.on_key('Y', 1, 0x02);
+    EXPECT_EQ(redone, 2);
+    EXPECT_EQ(mgr.command_for_shortcut({',', KeyMod::Control}), "panel.open_settings");
+}
+
 TEST(ShortcutManager, RepeatTriggersNavigationButNotToggles)
 {
     CommandRegistry reg;
@@ -427,4 +446,32 @@ TEST(ShortcutManager, ShortcutListTextShowsEveryBinding)
     EXPECT_EQ(text, menu + ", H, " + Shortcut::from_string("Ctrl+Shift+/").display_string());
     EXPECT_EQ(menu_shortcut_text(&mgr, &reg, "view.split_down"), menu);
     EXPECT_EQ(shortcut_list_text(&mgr, &reg, "view.home"), "");
+}
+
+// GLFW reports the position of a key on a US keyboard: on AZERTY the key
+// labelled Z arrives as W, and Ctrl+Z closed the figure.
+TEST(ShortcutManager, ShortcutsFollowThePrintedLetter)
+{
+    // US: nothing changes.
+    EXPECT_EQ(layout_shortcut_key('Z', "z", "a"), 'Z');
+    EXPECT_EQ(layout_shortcut_key(',', ",", "a"), ',');
+    // AZERTY ("a" prints q) and QWERTZ.
+    EXPECT_EQ(layout_shortcut_key('W', "z", "q"), 'Z');
+    EXPECT_EQ(layout_shortcut_key('Z', "w", "q"), 'W');
+    EXPECT_EQ(layout_shortcut_key(';', "m", "q"), 'M');
+    EXPECT_EQ(layout_shortcut_key('M', ",", "q"), ',');
+    EXPECT_EQ(layout_shortcut_key('Y', "z", "a"), 'Z');
+    // Digits stay on their keys, whatever they print without Shift.
+    EXPECT_EQ(layout_shortcut_key('1', "&", "q"), '1');
+    EXPECT_EQ(layout_shortcut_key('6', "-", "q"), '6');
+    // Characters without a US key, and no name at all.
+    EXPECT_EQ(layout_shortcut_key(';', "\xc3\xb6", "a"), ';');
+    EXPECT_EQ(layout_shortcut_key('Z', nullptr, nullptr), 'Z');
+    // Hebrew: the Q key prints '/', but Ctrl+Q stays there.
+    EXPECT_EQ(layout_shortcut_key('Q', "/", "\xd7\xa9"), 'Q');
+    EXPECT_EQ(layout_shortcut_key('Z', "\xd7\x96", "\xd7\xa9"), 'Z');
+    // Keys that print nothing and the keypad.
+    EXPECT_EQ(layout_shortcut_key(256, nullptr, "a"), 256);
+    EXPECT_EQ(layout_shortcut_key(332, "*", "a"), 332);
+    EXPECT_EQ(layout_shortcut_key(333, "-", "a"), 333);
 }

@@ -3,10 +3,13 @@
 #include "ipc/figure_document.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+#include <utility>
 
 #include "core/series_columns.hpp"
 #include "core/stored_samples.hpp"
@@ -182,12 +185,9 @@ bool append_points(Series& series, std::span<const uint8_t> bytes, uint32_t keep
 {
     if (!doc::append_points(bytes, series))
         return false;
-    if (keep == 0)
-        return true;
-    if (auto* line = dynamic_cast<LineSeries*>(&series))
-        return line->trim_to_max_points(keep) > 0 || line->point_count() <= keep;
-    auto* scatter = dynamic_cast<ScatterSeries*>(&series);
-    return scatter && scatter->point_count() <= keep;   // a scatter does not trim
+    if (keep > 0)
+        series.trim_to_max_points(keep);
+    return true;
 }
 
 template <class T>
@@ -228,14 +228,107 @@ std::vector<FigureSamples> appended_samples(const Series&           like,
     return {};
 }
 
+std::vector<FigureSamples> newest_samples(const Series& s,
+                                          uint32_t      index,
+                                          size_t        points,
+                                          uint32_t      keep)
+{
+    const auto newest_3d = [&](size_t count) -> std::vector<FigureSamples>
+    {
+        if (points == 0 || points > count)
+            return {};
+        auto bytes = doc::encode_points(s, count - points, points);
+        if (bytes.empty() || bytes.size() + 1024 > MAX_PAYLOAD_SIZE)
+            return {};
+        std::vector<FigureSamples> out(1);
+        out[0].series_index = index;
+        out[0].append       = true;
+        out[0].data         = std::move(bytes);
+        out[0].keep_points  = keep;
+        return out;
+    };
+    if (auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
+        return newest_3d(l3->point_count());
+    if (auto* s3 = dynamic_cast<const ScatterSeries3D*>(&s))
+        return newest_3d(s3->point_count());
+
+    data::SampleView xs, ys;
+    if (auto* line = dynamic_cast<const LineSeries*>(&s))
+    {
+        xs = x_samples(*line);
+        ys = y_samples(*line);
+    }
+    else if (auto* sc = dynamic_cast<const ScatterSeries*>(&s))
+    {
+        xs = x_samples(*sc);
+        ys = y_samples(*sc);
+    }
+    if (points == 0 || points > xs.size() || xs.size() != ys.size())
+        return {};
+    const size_t from = xs.size() - points;
+    return appended_samples(s, index, xs.subview(from, points), ys.subview(from, points), keep);
+}
+
+SentSamples::SentSamples(const Series& s) : x_offset(s.x_offset()), y_offset(s.y_offset())
+{
+    StreamPosition at;
+    size_t         points = 0;
+    if (auto* line = dynamic_cast<const LineSeries*>(&s))
+    {
+        at     = stream_position(*line);
+        points = line->point_count();
+    }
+    // The colours of points are not appended.
+    else if (auto* sc = dynamic_cast<const ScatterSeries*>(&s);
+             sc && sc->color_values_data().empty())
+    {
+        at     = stream_position(*sc);
+        points = sc->point_count();
+    }
+    edition = at.edition;
+    first   = at.first;
+    end     = at.first + points;
+}
+
+std::vector<FigureSamples> changed_samples(const Series& s, uint32_t index, SentSamples& sent)
+{
+    const SentSamples was    = std::exchange(sent, SentSamples(s));
+    const bool        stream = was.edition != 0 && was.edition == sent.edition
+                        && was.x_offset == sent.x_offset && was.y_offset == sent.y_offset
+                        && was.first <= sent.first && sent.first <= was.end;
+    const size_t points = sent.end - sent.first;
+    if (stream && was.first == sent.first && was.end == sent.end)
+        return {};
+    if (stream && sent.end > was.end && points <= std::numeric_limits<uint32_t>::max())
+    {
+        const auto keep = was.first == sent.first ? 0u : static_cast<uint32_t>(points);
+        if (auto tail = newest_samples(s, index, sent.end - was.end, keep); !tail.empty())
+            return tail;
+    }
+    return series_samples(s, index);
+}
+
 // The one way both a live figure and one built from a document take samples.
+bool take_new_data(Figure& figure)
+{
+    bool any = false;
+    for (const Series* s : figure_series(figure))
+    {
+        if (s->is_thread_safe())
+            const_cast<Series*>(s)->commit_pending();
+        any = any || s->is_dirty();
+    }
+    return any;
+}
+
 bool apply_series_samples(Series& series, const FigureSamples& s)
 {
-    // Points appended to a line or scatter series (a chunked line appends
-    // every buffer itself).
+    // Points appended to a line or scatter series, 2D or 3D (a chunked line
+    // appends every buffer itself).
     if (s.append && !dynamic_cast<ChunkedLineSeries*>(&series))
     {
-        if (dynamic_cast<LineSeries*>(&series) || dynamic_cast<ScatterSeries*>(&series))
+        if (dynamic_cast<LineSeries*>(&series) || dynamic_cast<ScatterSeries*>(&series)
+            || dynamic_cast<LineSeries3D*>(&series) || dynamic_cast<ScatterSeries3D*>(&series))
             return append_points(series, s.data, s.keep_points);
     }
     // A chunked line's buffers append: replacing starts from nothing.
@@ -292,6 +385,10 @@ void FigureDocument::store(FigureSamples s)
     auto one = folded<LineSeries>(mine);
     if (one.empty())
         one = folded<ScatterSeries>(mine);
+    if (one.empty())
+        one = folded<LineSeries3D>(mine);
+    if (one.empty())
+        one = folded<ScatterSeries3D>(mine);
     if (one.empty())
         return;   // a chunked line, or samples that do not fold
     std::erase_if(samples, [&](const FigureSamples& o) { return o.series_index == index; });

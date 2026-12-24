@@ -16,10 +16,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -285,7 +287,7 @@ class FakeReader final : public LogReader
         if (i != 0)
             return fail("bad index");
         out.time   = {1.0, 2.0, 3.0};
-        out.values = {10.f, 20.f, 30.f};
+        out.values = {10.0, 20.0, 30.0};
         return true;
     }
 
@@ -315,7 +317,7 @@ TEST(LogReaderRegistry, CustomFormatsCanBeRegisteredAndRemoved)
     LogSeries s;
     ASSERT_TRUE(reader->read_range(0, 1.5, 3.0, s));
     EXPECT_EQ(s.time, (std::vector<double>{2.0, 3.0}));
-    EXPECT_EQ(s.values, (std::vector<float>{20.f, 30.f}));
+    EXPECT_EQ(s.values, (std::vector<double>{20.0, 30.0}));
     EXPECT_FALSE(reader->read(5, s));
     EXPECT_EQ(reader->last_error(), "bad index");
 
@@ -424,6 +426,36 @@ TEST(ULogLogReader, NestedTypesPaddingAndMultiInstance)
     EXPECT_DOUBLE_EQ(s.time[0], 3.0);
 
     EXPECT_FALSE(reader.read(99, s));
+    std::filesystem::remove(path);
+}
+
+// Positions and counters have more digits than a float: 47.3977419 degrees
+// would move in steps of 0.4 m, and microseconds since 1970 in steps of minutes.
+TEST(ULogLogReader, WideNumbersKeepEveryDigit)
+{
+    ULogBuilder b;
+    b.add_format("gps:uint64_t timestamp;double lat;int32_t lon_e7;uint64_t time_utc_usec;");
+    b.add_subscription(0, 1, "gps");
+    const double   lat = 47.3977419;
+    const int32_t  lon = 85455939;
+    const uint64_t utc = 1'783'350'621'752'999ull;
+
+    std::vector<uint8_t> row(8 + 4 + 8);
+    std::memcpy(row.data(), &lat, 8);
+    std::memcpy(row.data() + 8, &lon, 4);
+    std::memcpy(row.data() + 12, &utc, 8);
+    b.add_data(1, 1'000'000, row.data(), row.size());
+    const std::string path = b.write_to_file(temp_path("wide_numbers.ulg"));
+
+    ULogLogReader reader;
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    LogSeries s;
+    ASSERT_TRUE(reader.read(field_index(reader, "gps", "lat"), s));
+    EXPECT_EQ(s.values.at(0), lat);
+    ASSERT_TRUE(reader.read(field_index(reader, "gps", "lon_e7"), s));
+    EXPECT_EQ(s.values.at(0), 85455939.0);
+    ASSERT_TRUE(reader.read(field_index(reader, "gps", "time_utc_usec"), s));
+    EXPECT_EQ(s.values.at(0), 1783350621752999.0);
     std::filesystem::remove(path);
 }
 
@@ -581,10 +613,10 @@ std::string write_mcap_fixture(const std::string& name,
     {
         const uint64_t t = T0_NS + static_cast<uint64_t>(i) * 100'000'000ull;   // 10 Hz
 
-        const std::string json = "{\"speed\": " + std::to_string(i * 1.5)
-                                 + ", \"armed\": " + (i > 2 ? "true" : "false")
-                                 + ", \"pos\": {\"x\": " + std::to_string(i)
-                                 + "}, \"cells\": [3.7, 3.8], \"mode\": \"auto\"}";
+        const std::string json =
+            "{\"speed\": " + std::to_string(i * 1.5) + ", \"armed\": " + (i > 2 ? "true" : "false")
+            + ", \"pos\": {\"x\": " + std::to_string(i)
+            + "}, \"cells\": [3.7, 3.8], \"lat\": 47.3977419, \"mode\": \"auto\"}";
         mcap::Message m;
         m.channelId   = json_ch.id;
         m.sequence    = static_cast<uint32_t>(i);
@@ -647,11 +679,13 @@ TEST_P(McapLogReaderTest, JsonAndRos2CdrChannels)
     EXPECT_NEAR(s.time[4] - s.time[0], 0.4, 1e-6);   // double keeps sub-ms precision
 
     ASSERT_TRUE(reader->read(field_index(*reader, "/telemetry", "armed"), s));
-    EXPECT_EQ(s.values, (std::vector<float>{0, 0, 0, 1, 1}));
+    EXPECT_EQ(s.values, (std::vector<double>{0, 0, 0, 1, 1}));
     ASSERT_TRUE(reader->read(field_index(*reader, "/telemetry", "pos.x"), s));
     EXPECT_FLOAT_EQ(s.values[3], 3.0f);
     ASSERT_TRUE(reader->read(field_index(*reader, "/telemetry", "cells[1]"), s));
     EXPECT_FLOAT_EQ(s.values[0], 3.8f);
+    ASSERT_TRUE(reader->read(field_index(*reader, "/telemetry", "lat"), s));
+    EXPECT_EQ(s.values[0], 47.3977419);
     EXPECT_FALSE(reader->find_field("/telemetry", "mode").has_value());
 
     // ros2msg/CDR.
@@ -746,6 +780,53 @@ TEST(McapLogReader, ReportsHowFarItIsWithoutASummary)
         EXPECT_LE(read.load(), size) << "summary " << summary;
         std::filesystem::remove(path);
     }
+}
+
+// The times are kept once per topic: a field that some messages lack, or that
+// occurs twice in one, must still get the times of its own messages.
+TEST(McapLogReader, ColumnsRememberTheirMessages)
+{
+    McapLogReader::Column every;
+    for (uint32_t m = 3; m < 6; ++m)
+        every.append(m, m * 0.5);
+    ASSERT_EQ(every.size(), 3u);
+    EXPECT_EQ(every.message(0), 3u);
+    EXPECT_EQ(every.message(2), 5u);
+    EXPECT_EQ(every.value(2), 2.5);
+
+    McapLogReader::Column some;
+    some.append(0, 1.5);
+    some.append(1, 0.1);   // no float: all values become doubles
+    some.append(4, 1783350621752999.0);
+    some.append(4, std::numeric_limits<double>::quiet_NaN());
+    some.append(5, 2.0);
+    ASSERT_EQ(some.size(), 5u);
+    const uint32_t messages[] = {0, 1, 4, 4, 5};
+    for (size_t i = 0; i < 5; ++i)
+        EXPECT_EQ(some.message(i), messages[i]) << i;
+    EXPECT_EQ(some.value(0), 1.5);
+    EXPECT_EQ(some.value(1), 0.1);
+    EXPECT_EQ(some.value(2), 1783350621752999.0);
+    EXPECT_TRUE(std::isnan(some.value(3)));
+    EXPECT_EQ(some.value(4), 2.0);
+}
+
+// Arrays too long to list were left out without a word.
+TEST(McapLogReader, NamesTheArraysItLeavesOut)
+{
+    const std::string      path = write_mcap_fixture("long_arrays.mcap", true);
+    McapLogReader::Options options;
+    options.max_array_elements = 1;
+    McapLogReader reader(options);
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    std::string all;
+    for (const auto& w : reader.warnings())
+        all += w + "\n";
+    EXPECT_NE(all.find("/telemetry: arrays with more than 1 values are not listed (cells)"),
+              std::string::npos)
+        << all;
+    EXPECT_NE(all.find("fixed"), std::string::npos) << all;
+    std::filesystem::remove(path);
 }
 
 TEST(McapLogReader, RejectsNonMcapFiles)

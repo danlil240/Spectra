@@ -19,8 +19,10 @@
 #include "io/export_registry.hpp"
 #include "io/logs/log_reader_registry.hpp"
 #include "math/data_transform.hpp"
+#include "render/msaa_setting.hpp"
 #include "render/renderer.hpp"
 #include "ui/app/render_to_file.hpp"
+#include "ui/app/figure_clock.hpp"
 #include "ui/app/run_mode.hpp"
 #include "io/svg_export_internal.hpp"
 #include "render/series_type_registry.hpp"
@@ -37,8 +39,6 @@
 #include "window_ui_context_builder.hpp"
 #include "window_ui_context.hpp"
 #include "window_png_export.hpp"
-#include "ui/data/csv_plot.hpp"
-#include "ui/figures/subplot_ops.hpp"
 #include "ui/workspace/data_binding.hpp"
 #include "ui/workspace/plugin_api.hpp"
 #include "ui/workspace/native_plugin_loader.hpp"
@@ -50,7 +50,6 @@
 #include "ui/app/launch_files.hpp"
 #include "core/config_paths.hpp"
 #include "ui/settings/settings_store.hpp"
-#include "ui/export_dialog.hpp"
 
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
@@ -106,7 +105,9 @@ namespace spectra
 {
 
 // ─── App ctor/dtor (must be here where AppRuntime is complete) ───────────────
-App::App(const AppConfig& config) : config_(config)
+App::App(const AppConfig& config) : App(config, nullptr) {}
+
+App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(config)
 {
     // Install the default console/file sinks unless the host application has
     // already configured logging (its own sinks or setup_dual_logging()).
@@ -134,7 +135,10 @@ App::App(const AppConfig& config) : config_(config)
     }
 #endif
 
-    backend_ = std::make_unique<VulkanBackend>();
+    auto vulkan = std::make_unique<VulkanBackend>();
+    if (device_of)
+        vulkan->share_device(*device_of);
+    backend_ = std::move(vulkan);
 #ifdef SPECTRA_USE_WEBGPU
     if (config_.backend == RenderBackend::WebGPU)
         backend_ = std::make_unique<WebGPUBackend>();
@@ -153,6 +157,8 @@ App::App(const AppConfig& config) : config_(config)
 #endif
         return;
     }
+    backend_->set_msaa_samples(
+        msaa_setting(config_.msaa, !config_.headless && backend_->draws_on_cpu()));
 
     // Create the App-owned ThemeManager and register it as the active instance
     // so ThemeManager::instance() returns this object instead of the fallback
@@ -160,6 +166,7 @@ App::App(const AppConfig& config) : config_(config)
     // (Thread-scoped when another App in this process already owns it, e.g.
     // the Export dialog's headless preview App on a worker thread.)
     theme_mgr_ = std::make_unique<ui::ThemeManager>();
+    theme_mgr_->set_styles_imgui(!config_.headless);
     ui::ThemeManager::claim_current(theme_mgr_.get());
     theme_mgr_->ensure_initialized();
 
@@ -556,9 +563,8 @@ static void host_plugin_ui(PluginUiRegistry& plugin_ui, WindowUIContext* ctx)
 // Called before `dying` (a window's UI context) is destroyed.  When it hosts
 // the plugin manager's command registry, shortcuts and undo stack, plugins
 // must not outlive it bound to them: they registered commands and undo
-// actions there and were handed its raw handles at init.  With another open
-// window they are reloaded against that window's context (keeping their
-// enabled state); with none left (the app is closing) they are unloaded now,
+// actions there.  With another open window they move to that window's context
+// and keep running; with none left (the app is closing) they are unloaded now,
 // while every host object is still alive.  Main thread, GPU idle.
 static void release_plugin_ui_host(PluginManager&    plugin_manager,
                                    PluginUiRegistry& plugin_ui,
@@ -579,39 +585,19 @@ static void release_plugin_ui_host(PluginManager&    plugin_manager,
         }
     }
 
-    struct Reload
-    {
-        std::string name;
-        std::string path;
-        bool        enabled = true;
-    };
-    std::vector<Reload> reload;
     if (next)
     {
-        for (const auto& p : plugin_manager.plugins())
-        {
-            if (p.loaded)
-                reload.push_back({p.name, p.path, p.enabled});
-        }
+        plugin_manager.move_to_window(&next->cmd_registry, &next->shortcut_mgr, &next->undo_mgr);
     }
-
-    plugin_manager.unload_all();
-    plugin_manager.set_command_registry(next ? &next->cmd_registry : nullptr);
-    plugin_manager.set_shortcut_manager(next ? &next->shortcut_mgr : nullptr);
-    plugin_manager.set_undo_manager(next ? &next->undo_mgr : nullptr);
+    else
+    {
+        plugin_manager.unload_all();
+        plugin_manager.set_command_registry(nullptr);
+        plugin_manager.set_shortcut_manager(nullptr);
+        plugin_manager.set_undo_manager(nullptr);
+    }
     host_plugin_ui(plugin_ui, next);
     host = next;
-
-    for (const auto& r : reload)
-    {
-        if (!plugin_manager.load_plugin(r.path))
-        {
-            SPECTRA_LOG_WARN("plugin", "Failed to reload plugin '{}' for a new window", r.name);
-            continue;
-        }
-        if (!r.enabled)
-            plugin_manager.set_plugin_enabled(r.name, false);
-    }
 }
 #endif
 
@@ -706,7 +692,9 @@ static void rewire_topics_panel_if_needed(InprocTopicServer&  server,
 // ─── init_runtime ────────────────────────────────────────────────────────────
 void App::init_runtime()
 {
-    PerfMetrics::instance().mark_startup_begin();
+    // The numbers of the process, so not those of a headless export App in it.
+    if (!config_.headless)
+        PerfMetrics::instance().mark_startup_begin();
 
     if (!initialized_ || !backend_ || !renderer_)
     {
@@ -878,14 +866,7 @@ void App::init_runtime()
                 wm_opts.log_reader_registry    = &rt.log_reader_registry;
                 wm_opts.ops_undo               = true;
                 rt.window_mgr                  = create_configured_window_manager(wm_opts);
-                rt.window_mgr->set_interactive_frame_handler(
-                    [&rt]()
-                    {
-                        rt.session.pump_interactive_frame(rt.scheduler,
-                                                          rt.animator,
-                                                          rt.window_mgr.get(),
-                                                          rt.frame_state);
-                    });
+                rt.window_mgr->set_interactive_frame_handler([this]() { interactive_frame(); });
 
                 std::vector<FigureId> first_group =
                     window_groups.empty() ? std::vector<FigureId>{} : window_groups[0];
@@ -900,7 +881,7 @@ void App::init_runtime()
                 }
 
                 // Pre-create a hidden preview window so tab tearoff is instant.
-                rt.window_mgr->warmup_preview_window();
+                rt.window_mgr->request_preview_warmup();
 
                 for (size_t gi = 1; gi < window_groups.size(); ++gi)
                 {
@@ -928,6 +909,7 @@ void App::init_runtime()
             else
             {
                 install_simple_input(rt);
+                rt.glfw->show_window();
             }
         }
     }
@@ -961,14 +943,7 @@ void App::init_runtime()
                 wm_opts.log_reader_registry    = &rt.log_reader_registry;
                 wm_opts.ops_undo               = true;
                 rt.window_mgr                  = create_configured_window_manager(wm_opts);
-                rt.window_mgr->set_interactive_frame_handler(
-                    [&rt]()
-                    {
-                        rt.session.pump_interactive_frame(rt.scheduler,
-                                                          rt.animator,
-                                                          rt.window_mgr.get(),
-                                                          rt.frame_state);
-                    });
+                rt.window_mgr->set_interactive_frame_handler([this]() { interactive_frame(); });
 
                 std::vector<FigureId> first_group =
                     window_groups.empty() ? std::vector<FigureId>{} : window_groups[0];
@@ -1166,102 +1141,7 @@ void App::init_runtime()
 
     if (!config_.headless && rt.ui_ctx_ptr && rt.ui_ctx_ptr->imgui_ui)
     {
-        auto& fig_mgr  = *rt.ui_ctx_ptr->fig_mgr;
         auto& imgui_ui = rt.ui_ctx_ptr->imgui_ui;
-        imgui_ui->set_csv_plot_callback(
-            [&fig_mgr, this](const CsvPlotRequest& request)
-            {
-                FigureId active_id = fig_mgr.active_index();
-                Figure*  fig       = registry_.get(active_id);
-                // A new figure when asked for, when there is none, and when the
-                // request does not fit the active one: 3D next to 2D axes, or
-                // a column of subplots in a multi-column grid.
-                bool fresh = !fig || request.layout == CsvPlotLayout::NewFigure;
-                if (fig && request.z_col >= 0 && !fig->axes().empty())
-                    fresh = true;
-                if (fig && request.layout == CsvPlotLayout::Subplots && fig->grid_cols() > 1)
-                    fresh = true;
-                // "New figure" on a figure that is still empty just uses it.
-                if (fig && fresh && request.layout == CsvPlotLayout::NewFigure)
-                {
-                    bool has_series = false;
-                    for (const auto& ax : fig->axes())
-                        has_series = has_series || (ax && !ax->series().empty());
-                    for (const auto& ax : fig->all_axes())
-                        has_series = has_series || (ax && !ax->series().empty());
-                    if (!has_series && (request.z_col < 0 || fig->axes().empty()))
-                        fresh = false;
-                }
-                // A histogram next to other data needs a subplot of its own:
-                // a new figure when this one has no room for it (S2-38).
-                if (fig && !fresh && request.kind == PlotKind::Histogram && request.z_col < 0
-                    && !fig->axes().empty() && fig->axes().front()
-                    && !histogram_fits_on(*fig->axes().front())
-                    && !figure_has_room_for_subplot(*fig))
-                    fresh = true;
-                if (fresh)
-                {
-                    active_id = fig_mgr.create_figure(FigureConfig{});
-                    fig       = registry_.get(active_id);
-                    if (!fig)
-                        return;
-                }
-                // Same helper as the Data sidebar: column offsets, datetime
-                // axis, labels and layout bindings are applied in one place.
-                // A file dropped on a subplot joins that subplot.
-                Axes* target = nullptr;
-                if (!fresh && request.has_drop_point && request.layout == CsvPlotLayout::SameAxes)
-                    target = csv_axes_at(*fig, request.drop_x, request.drop_y);
-                plot_csv_selection(*fig, target, request);
-            });
-
-        // Log browser: double-click / welcome-screen drops plot into the
-        // active figure's first axes, creating a figure when there is none.
-        auto& log_panel = rt.ui_ctx_ptr->log_browser_panel;
-        log_panel.set_axes_provider(
-            [&fig_mgr, this, ui_ctx = rt.ui_ctx_ptr]() -> Axes*
-            {
-                FigureId active_id = fig_mgr.active_index();
-                Figure*  fig       = registry_.get(active_id);
-                if (!fig)
-                {
-                    active_id = fig_mgr.create_figure(FigureConfig{});
-                    fig       = registry_.get(active_id);
-                    if (!fig)
-                        return nullptr;
-                }
-                if (!fig->axes().empty() && fig->axes().front())
-                    return fig->axes().front().get();
-                return &first_plot_or_new(&ui_ctx->undo_mgr, *fig);
-            });
-        // ULog presets: each in a new figure, named after the preset and the log.
-        log_panel.set_figure_factory(
-            [&fig_mgr, this](const std::string& title) -> Figure*
-            {
-                const FigureId id = fig_mgr.create_figure(FigureConfig{});
-                if (!registry_.get(id))
-                    return nullptr;
-                fig_mgr.set_title(id, title);
-                fig_mgr.switch_to(id);
-                return registry_.get(id);
-            });
-        log_panel.set_save_path_callback(
-            [ui_ctx = rt.ui_ctx_ptr](const std::string& default_name) -> std::string
-            {
-                const char* patterns[] = {"*.csv"};
-                std::string start_dir  = ui_ctx->export_start_dir();
-                auto        path       = spectra::ask_export_path("Export Log Fields as CSV",
-                                                     default_name.c_str(),
-                                                     1,
-                                                     patterns,
-                                                     "CSV file",
-                                                     start_dir);
-                if (!path)
-                    return {};
-                ui_ctx->last_export_dir = start_dir;
-                return *path;
-            });
-
         // Wire OS drag-and-drop: the window the file was dropped on opens it
         // like File > Open (WindowUIContext::open_file_fn): .spectra
         // workspaces/figures/layouts, CSV/TSV/TXT (Load from CSV), ULog/MCAP
@@ -1271,7 +1151,7 @@ void App::init_runtime()
         {
             auto* wm = rt.window_mgr.get();
             rt.window_mgr->set_file_drop_handler(
-                [imgui_ui_ptr, wm](uint32_t window_id, const std::string& path)
+                [wm](uint32_t window_id, const std::string& path)
                 {
                     WindowContext* target = wm->find_window(window_id);
                     float          drop_x = 0.0f;
@@ -1284,9 +1164,13 @@ void App::init_runtime()
                             target->ui_ctx->imgui_ui->set_csv_drop_point(path, drop_x, drop_y);
                         return;
                     }
-                    imgui_ui_ptr->open_path(path);
+                    WindowUIContext* ui =
+                        target && target->ui_ctx ? target->ui_ctx.get() : wm->first_ui_context();
+                    if (!ui || !ui->imgui_ui)
+                        return;
+                    ui->imgui_ui->open_path(path);
                     if (at)
-                        imgui_ui_ptr->set_csv_drop_point(path, drop_x, drop_y);
+                        ui->imgui_ui->set_csv_drop_point(path, drop_x, drop_y);
                 });
         }
 
@@ -1408,6 +1292,10 @@ void App::init_runtime()
     if (!config_.headless)
     {
         rt.topic_server = std::make_unique<InprocTopicServer>();
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (rt.window_mgr)
+            rt.topic_server->set_wake_fn(rt.window_mgr->waker());
+#endif
         rt.topic_server->start(&registry_);
         bool wired_via_window_mgr = false;
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
@@ -1433,7 +1321,8 @@ void App::init_runtime()
         rt.udp_bridge = start_udp_bridge_from_env(*rt.topic_server);
     }
 
-    PerfMetrics::instance().mark_startup_end();
+    if (!config_.headless)
+        PerfMetrics::instance().mark_startup_end();
     SPECTRA_LOG_INFO("app",
                      "Startup completed in "
                          + std::to_string(PerfMetrics::instance().startup_total_us() / 1000.0)
@@ -1472,11 +1361,13 @@ void App::write_pending_exports_offscreen()
             if (!req.svg_path.empty())
             {
                 ExportOptions o{0, 0, theme(req.svg_theme), req.svg_transparent};
+                o.vectors_only = req.svg_vectors_only;
                 render_figure_copy(*fig, req.svg_path, "svg", o);
             }
             if (!req.pdf_path.empty())
             {
                 ExportOptions o{0, 0, theme(req.pdf_theme), req.pdf_transparent};
+                o.vectors_only = req.pdf_vectors_only;
                 render_figure_copy(*fig, req.pdf_path, "pdf", o);
             }
             if (!req.video_path.empty())
@@ -1485,7 +1376,50 @@ void App::write_pending_exports_offscreen()
     }
 }
 
+// Deliver topic samples queued by the topic server's worker thread.  Must run on
+// the main thread before the session commits pending series data, so that the
+// samples show up in this frame.
+void App::deliver_topic_samples()
+{
+    auto& rt = *runtime_;
+    if (!rt.topic_server)
+        return;
+    // Plugin data sources publish as topics "<source>/<series label>";
+    // their samples are queued like any publisher's and drained below.
+    pump_data_sources_to_topics(rt.data_source_registry, *rt.topic_server);
+    rt.topic_server->drain_pending();
+}
+
+void App::interactive_frame()
+{
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    auto& rt = *runtime_;
+    rt.cmd_queue.drain();
+    deliver_topic_samples();
+    rt.session.pump_interactive_frame(rt.scheduler,
+                                      rt.animator,
+                                      rt.window_mgr.get(),
+                                      rt.frame_state);
+#endif
+}
+
 App::StepResult App::step()
+{
+    if (!runtime_)
+        return run_frame(0.0);
+    WindowManager* windows = nullptr;
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    windows = runtime_->window_mgr.get();
+#endif
+    // The program has the loop: it may have changed the figures since the last
+    // step, and it has other work than to wait for events.
+    runtime_->session.draw_program_changes(windows);
+    const StepResult result = run_frame(1.0 / 60.0);
+    runtime_->session.remember_shown(windows);
+    return result;
+}
+
+App::StepResult App::run_frame(double idle_wait_s)
 {
     StepResult result;
     if (!runtime_ || window_failed_)
@@ -1497,6 +1431,7 @@ App::StepResult App::step()
     auto& rt = *runtime_;
 
     auto step_start = std::chrono::steady_clock::now();
+    rt.session.set_idle_wait(idle_wait_s);
 
     // The window it pointed into may have closed since the last step.
     rt.ui_ctx_ptr = ui_context();
@@ -1509,16 +1444,7 @@ App::StepResult App::step()
         // the tick() will mark dirty when it processes them.
     }
 
-    // Deliver topic samples queued by the topic server's worker thread.  Must
-    // run on this (main) thread before tick() commits pending series data so
-    // the samples show up in this frame.
-    if (rt.topic_server)
-    {
-        // Plugin data sources publish as topics "<source>/<series label>";
-        // their samples are queued like any publisher's and drained below.
-        pump_data_sources_to_topics(rt.data_source_registry, *rt.topic_server);
-        rt.topic_server->drain_pending();
-    }
+    deliver_topic_samples();
 
     // A PNG capture with its own theme: the frame it reads back is drawn with
     // that theme (only the plot follows it; ImGui keeps its applied style),
@@ -1602,6 +1528,8 @@ App::StepResult App::step()
         {
             if (rt.video_exporter->write_frame(rt.video_frame_pixels.data()))
                 ++rt.video_frames_written;
+            else
+                rt.session.request_exit();   // finish() below reports it
         }
     }
 #endif
@@ -1635,9 +1563,8 @@ App::StepResult App::step()
             rt.session.redraw_tracker().mark_dirty("png export");
     }
 
-    // Check animation duration termination
-    if (rt.active_figure && rt.active_figure->anim_.duration > 0.0f
-        && !rt.active_figure->anim_.loop)
+    // The active figure's animation is over
+    if (rt.active_figure && animation_ends(rt.active_figure->anim_))
     {
 #ifdef SPECTRA_USE_FFMPEG
         if (rt.is_recording && rt.video_exporter)
@@ -1651,7 +1578,9 @@ App::StepResult App::step()
         }
         else
 #endif
-            if (rt.scheduler.elapsed_seconds() >= rt.active_figure->anim_.duration)
+            if (animation_end_ends_app(rt.active_figure->anim_,
+                                       config_.headless,
+                                       rt.scheduler.elapsed_seconds()))
         {
             rt.session.request_exit();
         }
@@ -1701,6 +1630,30 @@ App::StepResult App::step()
 }
 
 // ─── shutdown_runtime ────────────────────────────────────────────────────────
+size_t App::flush_exports()
+{
+    if (config_.headless || !initialized_)
+        return 0;
+    size_t written = 0;
+    // Images asked for in an earlier frame may still be rendering.
+    if (runtime_)
+        written += runtime_->png_export.finish_offscreen(registry_);
+    for (auto id : registry_.all_ids())
+    {
+        Figure* fig = registry_.get(id);
+        if (!fig)
+            continue;
+        if (!fig->export_req_.png_path.empty()
+            && service_offscreen_png_request(*fig, theme_mgr_.get()))
+            ++written;
+        if (!fig->export_req_.svg_path.empty() && write_pending_svg(*fig, theme_mgr_.get()))
+            ++written;
+        if (!fig->export_req_.pdf_path.empty() && write_pending_pdf(*fig, theme_mgr_.get()))
+            ++written;
+    }
+    return written;
+}
+
 void App::shutdown_runtime()
 {
     if (!runtime_)
@@ -1709,6 +1662,13 @@ void App::shutdown_runtime()
     auto& rt = *runtime_;
 
     SPECTRA_LOG_INFO("main_loop", "Exited main render loop");
+
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    // Images still being rendered are waited for: not with a frozen window.
+    if (rt.window_mgr)
+        rt.window_mgr->hide_all();
+#endif
+    rt.png_export.finish_offscreen(registry_);
 
     // Stop before MCP/automation: the topic worker may call UI callbacks that
     // reference TopicsPanel, which is destroyed when the user closes the window.
@@ -1755,7 +1715,11 @@ void App::shutdown_runtime()
 #ifdef SPECTRA_USE_FFMPEG
     if (rt.video_exporter)
     {
-        rt.video_exporter->finish();
+        if (!rt.video_exporter->finish())
+            SPECTRA_LOG_ERROR("app",
+                              "The video is missing or broken: ffmpeg failed or is not installed "
+                              "({} frames written)",
+                              rt.video_frames_written);
         rt.video_exporter.reset();
     }
 #endif

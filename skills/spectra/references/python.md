@@ -12,7 +12,7 @@ sp.figure("Report")
 sp.errorbar(x[::20], np.sin(x[::20]), yerr=0.1, label="measured")
 sp.plot(x, np.sin(x), "k--", label="model")
 sp.savefig("report.png", width=1920, height=1080)
-sp.savefig("report.pdf")
+sp.savefig("report.pdf")             # transparent=True: no background
 ```
 
 Call `sp.figure()` before each new chart in a script. Otherwise the next plot call draws into
@@ -155,7 +155,10 @@ sp.show()
 
 - Choose the frame from the elapsed time, not from a loop counter, so that a slow computer skips
   frames and keeps the right speed.
-- 3D series use `set_data_xyz(x, y, z)`; `set_data` and `append` are for 2D.
+- 3D series use `set_data_xyz(x, y, z)` and `append_xyz`; `set_data` and `append` are for 2D.
+- Images, heatmaps and contours take new values with `series.set_data(z)`, in the same rows and
+  columns.
+- `line.set_max_points(n)` keeps the newest `n` points of a stream, so memory stays bounded.
 - Set the limits yourself. Each `plot3` or `scatter3` call fits the 3D axes to its own data only,
   and updates do not move them.
 - Do not use `sp.live` with a 3D plot on 0.6.0 and older: it adds an empty 2D plot to the figure.

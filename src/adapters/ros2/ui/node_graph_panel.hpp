@@ -42,6 +42,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -89,7 +90,7 @@ struct GraphNode
     float vx{0.0f};
     float vy{0.0f};
 
-    // For topics: publisher_count, subscriber_count
+    // For topics: publisher_count, subscriber_count (-1: not known yet)
     int pub_count{0};
     int sub_count{0};
 
@@ -113,6 +114,38 @@ struct GraphSnapshot
 // ---------------------------------------------------------------------------
 // NodeGraphPanel
 // ---------------------------------------------------------------------------
+
+// Half the size a node is drawn with, before zoom, for a label of this width.
+struct GraphNodeBox
+{
+    float half_w{0.0f};
+    float half_h{0.0f};
+};
+GraphNodeBox graph_node_box(GraphNodeKind kind, float label_width);
+// Whether a click this far from the node's centre is on it.  Graph units; the few pixels of
+// tolerance do not grow with the zoom.
+bool graph_node_hit(const GraphNodeBox& box, float dx, float dy, float view_scale);
+
+// What the boxes of the nodes cover, in graph units.
+struct GraphBounds
+{
+    float min_x{std::numeric_limits<float>::max()};
+    float max_x{std::numeric_limits<float>::lowest()};
+    float min_y{std::numeric_limits<float>::max()};
+    float max_y{std::numeric_limits<float>::lowest()};
+
+    void add(float x, float y, const GraphNodeBox& box);
+};
+// Graph units to pixels of the canvas: x * scale + ox.
+struct GraphView
+{
+    float ox{0.0f};
+    float oy{0.0f};
+    float scale{1.0f};
+};
+inline constexpr float GRAPH_MIN_SCALE = 0.05f;
+// Shows all of `bounds` in the middle of a canvas, not larger than 1:1.
+GraphView fit_graph_view(const GraphBounds& bounds, float width, float height);
 
 class NodeGraphPanel
 {
@@ -172,6 +205,8 @@ class NodeGraphPanel
     // Layout mode (default: Hierarchical).
     void            set_layout_mode(GraphLayoutMode m);
     GraphLayoutMode layout_mode() const;
+    // Steps the animated layout has made; it stands still when this does.
+    uint64_t layout_step_count() const { return layout_steps_; }
 
     // ---------- accessors (for testing, thread-safe) ---------------------
 
@@ -192,6 +227,9 @@ class NodeGraphPanel
     bool is_animating() const;
 
     // ---------- ImGui rendering ------------------------------------------
+
+    // Whether draw() showed the graph since the last call.  A hidden graph needs no tick().
+    bool take_shown() { return shown_.exchange(false, std::memory_order_relaxed); }
 
     // Draw the panel as a dockable ImGui window.
     // p_open: if non-null, a close button is shown.
@@ -244,7 +282,10 @@ class NodeGraphPanel
     void draw_node(const GraphNode& n, float ox, float oy, float scale) const;
     void draw_edge(const GraphEdge& e, float ox, float oy, float scale) const;
     void draw_detail_popup(const GraphNode& n);
-    void draw_toolbar();
+
+    // Index of the node at a position of the layout, or npos.  Caller holds mutex_.
+    size_t node_at(float wx, float wy) const;
+    void   draw_toolbar();
 
     // Stable id → index lookup rebuilt after each graph change.
     void rebuild_index();
@@ -282,17 +323,21 @@ class NodeGraphPanel
     // Layout convergence tracking
     float             max_velocity_{0.0f};
     bool              layout_converged_{false};
+    uint64_t          layout_steps_{0};
     std::atomic<bool> built_{false};
 
     // Auto-refresh
     std::chrono::milliseconds             refresh_interval_{3000};
     std::chrono::steady_clock::time_point last_refresh_time_{};
     bool                                  first_refresh_{true};
+    uint64_t                              built_generation_{0};   // of discovery_
+    std::atomic<bool>                     shown_{false};
 
     // View state (pan + zoom, render thread only — no lock needed)
     float             view_ox_{0.0f};
     float             view_oy_{0.0f};
     float             view_scale_{1.0f};
+    bool              view_moved_{false};   // by the user; until then all nodes stay in view
     std::atomic<bool> recenter_view_pending_{false};
 
     // Callbacks (protected by mutex_)
@@ -306,7 +351,6 @@ class NodeGraphPanel
 
     static constexpr int   MAX_STEPS_PER_FRAME   = 2;
     static constexpr float CONVERGENCE_THRESHOLD = 0.5f;
-    static constexpr float MIN_SCALE             = 0.05f;
     static constexpr float MAX_SCALE             = 5.0f;
 };
 

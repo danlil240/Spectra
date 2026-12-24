@@ -12,11 +12,13 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <spectra/logger.hpp>
 
 #include "codec.hpp"
+#include "core/fine_clock.hpp"
 #include "core/utf8_path.hpp"
 
 #ifdef _WIN32
@@ -33,7 +35,6 @@
     #include <windows.h>
 // clang-format on
     #include <process.h>
-    #include <timeapi.h>
     #define getpid _getpid
 #else
     #include <csignal>
@@ -58,32 +59,6 @@ struct FileId
     bool     foreign   = false;   // Windows: made by another account
     uint64_t dev       = 0;
     uint64_t ino       = 0;
-};
-
-// Windows ends a wait at its next clock tick, 15.6 ms apart, unless the program
-// asks for a finer clock.  Idle loops, which wait longer, do not need one.
-class FineClock
-{
-   public:
-#ifdef _WIN32
-    explicit FineClock(int wait_ms) : fine_(wait_ms > 0 && wait_ms < 50)
-    {
-        if (fine_)
-            timeBeginPeriod(1);
-    }
-    ~FineClock()
-    {
-        if (fine_)
-            timeEndPeriod(1);
-    }
-    FineClock(const FineClock&)            = delete;
-    FineClock& operator=(const FineClock&) = delete;
-
-   private:
-    bool fine_;
-#else
-    explicit FineClock(int /*wait_ms*/) {}
-#endif
 };
 
 #ifdef _WIN32
@@ -161,6 +136,16 @@ void set_nonblocking(int fd, bool on)
 {
     u_long mode = on ? 1 : 0;
     ::ioctlsocket(native(fd), FIONBIO, &mode);
+}
+
+// As fd_write(), but never waits: 0 when the socket takes nothing now.
+int fd_write_now(int fd, const void* buf, size_t len)
+{
+    set_nonblocking(fd, true);
+    const int  n    = fd_write(fd, buf, len);
+    const bool full = n < 0 && ::WSAGetLastError() == WSAEWOULDBLOCK;
+    set_nonblocking(fd, false);
+    return full ? 0 : n;
 }
 
 // Opens the file itself, also when it is a socket or a link.
@@ -323,6 +308,10 @@ int native(int fd)
 
 int own_socket(int fd)
 {
+    // Not for the programs this one starts: a socket that they hold too does not
+    // end with this process.
+    if (fd >= 0)
+        ::fcntl(fd, F_SETFD, FD_CLOEXEC);
     #if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
     // No MSG_NOSIGNAL here: suppress SIGPIPE on the socket.
     if (fd >= 0)
@@ -379,6 +368,22 @@ void set_nonblocking(int fd, bool on)
     const int flags = ::fcntl(fd, F_GETFL, 0);
     if (flags >= 0)
         ::fcntl(fd, F_SETFL, on ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK));
+}
+
+// As fd_write(), but never waits: 0 when the socket takes nothing now.
+ssize_t fd_write_now(int fd, const void* buf, size_t len)
+{
+    #ifdef __APPLE__
+    // send() waits there in spite of MSG_DONTWAIT.
+    set_nonblocking(fd, true);
+    const ssize_t n     = fd_write(fd, buf, len);
+    const int     error = errno;
+    set_nonblocking(fd, false);
+    errno = error;
+    #else
+    const ssize_t n = ::send(fd, buf, len, MSG_DONTWAIT | MSG_NOSIGNAL);
+    #endif
+    return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : n;
 }
 
 // std::nullopt: could not tell.
@@ -479,10 +484,9 @@ std::unique_ptr<Connection> Connection::to_queue(std::vector<Message>& queue)
     return conn;
 }
 
-Connection::Connection(Connection&& other) noexcept : fd_(other.fd_), queue_(other.queue_)
+Connection::Connection(Connection&& other) noexcept
 {
-    other.fd_    = -1;
-    other.queue_ = nullptr;
+    *this = std::move(other);
 }
 
 Connection& Connection::operator=(Connection&& other) noexcept
@@ -490,10 +494,16 @@ Connection& Connection::operator=(Connection&& other) noexcept
     if (this != &other)
     {
         close();
-        fd_          = other.fd_;
-        queue_       = other.queue_;
-        other.fd_    = -1;
-        other.queue_ = nullptr;
+        fd_               = std::exchange(other.fd_, -1);
+        queue_            = std::exchange(other.queue_, nullptr);
+        recv_timeout_ms_  = other.recv_timeout_ms_;
+        stall_timeout_ms_ = other.stall_timeout_ms_;
+        buffered_         = other.buffered_;
+        limit_            = other.limit_;
+        taken_            = other.taken_;
+        out_              = std::exchange(other.out_, {});
+        out_at_           = std::exchange(other.out_at_, 0);
+        unsent_           = std::exchange(other.unsent_, 0);
     }
     return *this;
 }
@@ -563,12 +573,56 @@ bool Connection::send(const Message& msg)
     if (fd_ < 0)
         return false;
     auto wire = encode_message(msg);
+    if (buffered_)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (out_.empty())
+            taken_ = now;
+        if (unsent_ > limit_.bytes && now - taken_ > limit_.stuck)
+        {
+            SPECTRA_LOG_WARN("ipc", "Closing a connection that left {} bytes unread", unsent_);
+            close();
+            return false;
+        }
+        unsent_ += wire.size();
+        out_.push_back(std::move(wire));
+        return flush();
+    }
     if (!write_exact(wire.data(), wire.size()))
     {
         close();
         return false;
     }
     return true;
+}
+
+bool Connection::flush()
+{
+    constexpr size_t CHUNK = size_t{1} << 20;
+    while (!out_.empty())
+    {
+        const auto& wire = out_.front();
+        const auto  n =
+            fd_write_now(fd_, wire.data() + out_at_, std::min(CHUNK, wire.size() - out_at_));
+        if (n < 0)
+        {
+            if (interrupted())
+                continue;   // by a signal handler without SA_RESTART
+            close();
+            return false;
+        }
+        if (n == 0)
+            break;   // full: the rest waits
+        taken_ = std::chrono::steady_clock::now();
+        out_at_ += static_cast<size_t>(n);
+        unsent_ -= static_cast<size_t>(n);
+        if (out_at_ == wire.size())
+        {
+            out_.pop_front();
+            out_at_ = 0;
+        }
+    }
+    return is_open();
 }
 
 std::optional<Message> Connection::recv()
@@ -627,6 +681,9 @@ void Connection::close()
         fd_ = -1;
     }
     queue_ = nullptr;
+    out_.clear();
+    out_at_ = 0;
+    unsent_ = 0;
 }
 
 // ─── Server ──────────────────────────────────────────────────────────────────
@@ -803,7 +860,7 @@ int poll_sockets(std::span<PollSocket> sockets, int timeout_ms)
     }
 
     {
-        [[maybe_unused]] const FineClock clock(timeout_ms);
+        [[maybe_unused]] const spectra::FineClock clock(timeout_ms);
         if (fd_poll(entries.data(), entries.size(), timeout_ms) < 0)
             return interrupted() ? 0 : -1;
     }

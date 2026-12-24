@@ -2,20 +2,22 @@
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 
+#include <algorithm>
 #include <cfloat>
+#include <utility>
 
 #include "render/backend.hpp"
 #include "render/pixel_scale.hpp"
 #include "render/renderer.hpp"
 #include "render/vulkan/vk_backend.hpp"
 #include <spectra/figure_registry.hpp>
+#include "core/figure_layout.hpp"
 #include "ui/input/input.hpp"
 #include "ui/input/plot_cursor.hpp"
 #include "ui/theme/theme.hpp"
 #include "embed_detail.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
-    #include "core/figure_layout.hpp"
     #include "core/layout.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/overlay/data_interaction.hpp"
@@ -42,12 +44,102 @@ struct EmbedSurface::Impl
 
     bool initialized = false;
 
+    // ── Background ──────────────────────────────────────────────────────
+    float background_alpha() const { return std::clamp(config.background_alpha, 0.0f, 1.0f); }
+
+    // The frame was drawn onto nothing: put the background under it, as opaque
+    // as asked for, and turn premultiplied colour into straight colour.
+    void finish_translucent(uint8_t* rgba, size_t pixel_count) const
+    {
+        const ui::Color canvas =
+            ui::simulate_cvd(theme_mgr.colors().bg_canvas, theme_mgr.cvd_preview());
+        Color bg(canvas.r, canvas.g, canvas.b);
+        if (active_fig && active_fig->style().background_override)
+            bg = active_fig->style().background;
+        const float alpha = background_alpha();
+        if (alpha > 0.0f)
+        {
+            const float under[4] = {bg.r * alpha, bg.g * alpha, bg.b * alpha, alpha};
+            for (size_t i = 0; i < pixel_count; ++i)
+            {
+                uint8_t*    px     = rgba + i * 4;
+                const float shines = 255.0f - static_cast<float>(px[3]);
+                for (int c = 0; c < 4; ++c)
+                    px[c] = static_cast<uint8_t>(
+                        std::min(255.0f, static_cast<float>(px[c]) + under[c] * shines + 0.5f));
+            }
+        }
+        unpremultiply_rgba(rgba, pixel_count);
+    }
+
+    // Tell the host that its picture is out of date.  Call it last: the host
+    // may render inside the callback, and even call update(), which asks again
+    // while something moves.  Such a request is reported once the callback has
+    // returned.  A second one in a row counts only while an animation runs, which
+    // comes to an end: with a frame callback, update() asks every time.
+    bool in_redraw_cb = false;
+    bool redraw_asked = false;
+    void request_redraw()
+    {
+        redraw_asked = true;
+        if (!initialized || in_redraw_cb)
+            return;
+        struct Scope
+        {
+            bool& flag;
+            ~Scope() { flag = false; }
+        } scope{in_redraw_cb};
+        in_redraw_cb = true;
+
+        constexpr int MAX_REPEATS = 1000;   // a host that updates by 0 s
+        for (int repeat = 0; repeat <= MAX_REPEATS; ++repeat)
+        {
+            const RedrawCallback cb = redraw_cb;
+            if (!cb)
+                return;
+            const bool moving = animating();
+            redraw_asked      = false;
+            cb();
+            if (!redraw_asked || !initialized || (repeat > 0 && !moving))
+                return;
+        }
+    }
+
+    // Moving the pointer changes the picture: the UI follows it, or a drag does.
+    bool pointer_draws() const
+    {
+#ifdef SPECTRA_USE_IMGUI
+        if (imgui_ui)
+            return true;
+#endif
+        return input.is_any_drag_active() || input.has_active_gesture();
+    }
+
+    // The picture changes without input.
+    bool animating() const
+    {
+#ifdef SPECTRA_USE_IMGUI
+        if (imgui_ui && imgui_ui->has_active_chrome_animations())
+            return true;
+#endif
+        return input.has_active_animations();
+    }
+
     // Callbacks
     RedrawCallback       redraw_cb;
     CursorChangeCallback cursor_cb;
     TooltipCallback      tooltip_cb;
     FrameCallback        frame_cb;
     float                frame_time = 0.0f;
+
+    // Time the UI moves on with the next picture: what the host passed to
+    // update() since the last one, or one frame when it did not call that.
+    float updated_time = 0.0f;
+    float ui_step()
+    {
+        const float step = std::exchange(updated_time, 0.0f);
+        return step > 0.0f ? std::clamp(step, 1.0f / 240.0f, 0.1f) : 1.0f / 60.0f;
+    }
 
     // Interactive event callbacks
     PointSelectedCallback  point_selected_cb;
@@ -58,6 +150,36 @@ struct EmbedSurface::Impl
     std::size_t            last_hover_index  = 0;
     bool                   has_last_view     = false;
     double                 last_view[4]      = {0.0, 0.0, 0.0, 0.0};
+    std::string            last_tooltip;
+    float                  last_tooltip_x = 0.0f;
+    float                  last_tooltip_y = 0.0f;
+
+#ifdef SPECTRA_USE_IMGUI
+    // The hover tooltip for the host: name and rows, or "" when there is none.
+    void dispatch_tooltip()
+    {
+        if (!tooltip_cb || !data_interaction)
+            return;
+        const auto& np    = data_interaction->nearest_point();
+        const bool  shown = np.found && data_interaction->tooltip_active() && !np.is_3d
+                           && np.distance_px <= data_interaction->snap_radius();
+        std::string text;
+        if (shown)
+        {
+            text = tooltip_series_name(np);
+            for (const TooltipRow& row : tooltip_rows(np))
+                text += "\n" + row.label + ": " + row.value;
+        }
+        const float x = shown ? np.screen_x * layout_scale() : last_tooltip_x;
+        const float y = shown ? np.screen_y * layout_scale() : last_tooltip_y;
+        if (text == last_tooltip && x == last_tooltip_x && y == last_tooltip_y)
+            return;
+        last_tooltip   = text;
+        last_tooltip_x = x;
+        last_tooltip_y = y;
+        tooltip_cb(text, x, y);
+    }
+#endif
 
     // Fire hover/view-changed callbacks based on current interaction state.
     void dispatch_interaction_events(Figure* active_fig)
@@ -431,7 +553,7 @@ struct EmbedSurface::Impl
             ImGuiIntegration::HeadlessFrameInput fi{};
             fi.display_w = sw;
             fi.display_h = sh;
-            fi.dt        = 1.0f / 60.0f;
+            fi.dt        = ui_step();
             fi.mouse_x   = mouse_x;
             fi.mouse_y   = mouse_y;
             for (int i = 0; i < 5; ++i)
@@ -495,6 +617,9 @@ struct EmbedSurface::Impl
 
         // Fire hover / view-changed callbacks for the active figure.
         dispatch_interaction_events(active_fig);
+#ifdef SPECTRA_USE_IMGUI
+        dispatch_tooltip();
+#endif
 
         // Series data is uploaded by render_figure_content(), only when a
         // series is dirty or its camera-relative origin drifted (same as the
@@ -516,6 +641,7 @@ struct EmbedSurface::Impl
 
         renderer->flush_pending_deletions();
 
+        renderer->set_transparent_background(background_alpha() < 1.0f);
         renderer->begin_render_pass();
         // Canvas-only embeds have no ImGui legend: the renderer draws it.
         bool legend_overlay = false;
@@ -612,6 +738,7 @@ void EmbedSurface::set_active_figure(Figure* fig)
         impl_->active_fig_id = INVALID_FIGURE_ID;
     }
     impl_->update_input_figure();
+    impl_->request_redraw();
 }
 
 FigureRegistry& EmbedSurface::figure_registry()
@@ -653,6 +780,7 @@ bool EmbedSurface::resize(uint32_t width, uint32_t height)
 
     SPECTRA_LOG_DEBUG("embed",
                       "Resized to " + std::to_string(width) + "x" + std::to_string(height));
+    impl_->request_redraw();
     return true;
 }
 
@@ -667,9 +795,12 @@ bool EmbedSurface::render_to_buffer(uint8_t* out_rgba)
     if (!impl_->render_frame())
         return false;
 
-    return impl_->backend->readback_framebuffer(out_rgba,
-                                                impl_->config.width,
-                                                impl_->config.height);
+    if (!impl_->backend->readback_framebuffer(out_rgba, impl_->config.width, impl_->config.height))
+        return false;
+    if (impl_->background_alpha() < 1.0f)
+        impl_->finish_translucent(out_rgba,
+                                  static_cast<size_t>(impl_->config.width) * impl_->config.height);
+    return true;
 }
 
 bool EmbedSurface::render_to_image(const VulkanInteropInfo& /*target*/)
@@ -709,8 +840,11 @@ void EmbedSurface::inject_mouse_move(float x, float y)
     impl_->pointer_x     = static_cast<double>(x);
     impl_->pointer_y     = static_cast<double>(y);
     impl_->pointer_known = true;
+    const bool draws     = impl_->pointer_draws();
     impl_->input.on_mouse_move(static_cast<double>(x), static_cast<double>(y));
     impl_->dispatch_cursor();
+    if (draws || impl_->pointer_draws())
+        impl_->request_redraw();
 }
 
 void EmbedSurface::inject_mouse_button(int button, int action, int mods, float x, float y)
@@ -735,6 +869,7 @@ void EmbedSurface::inject_mouse_button(int button, int action, int mods, float x
                                  static_cast<double>(x),
                                  static_cast<double>(y));
     impl_->dispatch_cursor();
+    impl_->request_redraw();
 }
 
 void EmbedSurface::inject_scroll(float dx, float dy, float cursor_x, float cursor_y)
@@ -750,6 +885,7 @@ void EmbedSurface::inject_scroll(float dx, float dy, float cursor_x, float curso
                            static_cast<double>(dy),
                            static_cast<double>(impl_->to_layout(cursor_x)),
                            static_cast<double>(impl_->to_layout(cursor_y)));
+    impl_->request_redraw();
 }
 
 void EmbedSurface::inject_key(int key, int action, int mods)
@@ -762,6 +898,7 @@ void EmbedSurface::inject_key(int key, int action, int mods)
         impl_->imgui_ui->add_headless_key_event(key, action != 0, mods);
 #endif
     impl_->input.on_key(key, action, mods);
+    impl_->request_redraw();
 }
 
 void EmbedSurface::inject_char(unsigned int codepoint)
@@ -771,7 +908,10 @@ void EmbedSurface::inject_char(unsigned int codepoint)
 #ifdef SPECTRA_USE_IMGUI
     impl_->make_theme_current();
     if (impl_->imgui_ui)
+    {
         impl_->imgui_ui->add_headless_char(codepoint);
+        impl_->request_redraw();
+    }
 #else
     (void)codepoint;
 #endif
@@ -782,14 +922,23 @@ void EmbedSurface::update(float dt)
     if (!impl_ || !impl_->initialized)
         return;
     impl_->make_theme_current();
+    impl_->updated_time += std::max(dt, 0.0f);
+    bool redraw = impl_->animating();   // also the step that ends an animation
     impl_->input.update(dt);
+    redraw = redraw || impl_->animating();
+    // The axis margins settle a moment after a pan or zoom.
+    const Figure* shown = impl_->active_fig;
+    redraw              = redraw || (shown && layout_hold_due(*shown));
 
     // Drive the per-frame callback for live data / animation.
     if (impl_->frame_cb)
     {
         impl_->frame_time += dt;
         impl_->frame_cb(impl_->frame_time, dt);
+        redraw = true;
     }
+    if (redraw)
+        impl_->request_redraw();
 }
 
 // ── Properties ──────────────────────────────────────────────────────────────
@@ -819,6 +968,7 @@ void EmbedSurface::set_dpi_scale(float scale)
                               0.0f,
                               static_cast<float>(impl_->layout_width()),
                               static_cast<float>(impl_->layout_height()));
+    impl_->request_redraw();
 }
 
 bool EmbedSurface::cursor_data(double& data_x, double& data_y) const
@@ -843,8 +993,10 @@ float EmbedSurface::background_alpha() const
 
 void EmbedSurface::set_background_alpha(float alpha)
 {
-    if (impl_)
-        impl_->config.background_alpha = alpha;
+    if (!impl_)
+        return;
+    impl_->config.background_alpha = alpha;
+    impl_->request_redraw();
 }
 
 void EmbedSurface::set_theme(const std::string& name)
@@ -856,6 +1008,7 @@ void EmbedSurface::set_theme(const std::string& name)
     // currently registered process-wide).
     impl_->theme_mgr.ensure_initialized();
     impl_->theme_mgr.set_theme(name);
+    impl_->request_redraw();
 }
 
 std::string EmbedSurface::theme() const
@@ -871,6 +1024,7 @@ void EmbedSurface::set_show_command_bar(bool visible)
         return;
     impl_->config.show_command_bar = visible;
     impl_->apply_chrome();
+    impl_->request_redraw();
 }
 
 void EmbedSurface::set_show_status_bar(bool visible)
@@ -879,6 +1033,7 @@ void EmbedSurface::set_show_status_bar(bool visible)
         return;
     impl_->config.show_status_bar = visible;
     impl_->apply_chrome();
+    impl_->request_redraw();
 }
 
 void EmbedSurface::set_show_nav_rail(bool visible)
@@ -887,6 +1042,7 @@ void EmbedSurface::set_show_nav_rail(bool visible)
         return;
     impl_->config.show_nav_rail = visible;
     impl_->apply_chrome();
+    impl_->request_redraw();
 }
 
 void EmbedSurface::set_show_inspector(bool visible)
@@ -895,6 +1051,7 @@ void EmbedSurface::set_show_inspector(bool visible)
         return;
     impl_->config.show_inspector = visible;
     impl_->apply_chrome();
+    impl_->request_redraw();
 }
 
 void EmbedSurface::set_show_legend(bool visible)
@@ -903,6 +1060,7 @@ void EmbedSurface::set_show_legend(bool visible)
         return;
     impl_->config.show_legend = visible;
     impl_->apply_chrome();
+    impl_->request_redraw();
 }
 
 void EmbedSurface::set_show_crosshair(bool visible)
@@ -911,6 +1069,7 @@ void EmbedSurface::set_show_crosshair(bool visible)
         return;
     impl_->config.show_crosshair = visible;
     impl_->apply_chrome();
+    impl_->request_redraw();
 }
 
 bool EmbedSurface::show_command_bar() const

@@ -12,6 +12,8 @@
 namespace spectra
 {
 
+struct FigureCopy;
+
 // Binary figure serializer (.spectra format)
 // Saves and loads complete figure state: all axes, series data, colors, styles,
 // grid settings, limits, labels, legend, camera (3D), etc.
@@ -44,7 +46,11 @@ class FigureSerializer
     static bool save(std::ostream&          out,
                      const Figure&          figure,
                      const OverlaySnapshot* overlay = nullptr);
+    static bool save(std::ostream& out, const FigureCopy& figure);
     static bool load(std::istream& in, Figure& figure, OverlaySnapshot* overlay = nullptr);
+    // Gives @p figure, a new one, what the copy holds, without its overlay.  Any
+    // thread; the new figure shares nothing with the copy.
+    static bool load(const FigureCopy& copy, Figure& figure);
 
     // The bytes of the figure file at @p path once they load into a new
     // figure, nothing otherwise.  Load an existing figure from them, so a

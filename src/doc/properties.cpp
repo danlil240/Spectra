@@ -1,6 +1,7 @@
 // Setting some properties of a node by their IDs (see doc_state.hpp).
 
 #include <algorithm>
+#include <cmath>
 #include <spectra/annotation.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -55,6 +56,26 @@ void follow_setters(fb::AxesStateT& now, const std::vector<AxesProp>& props, con
     follow(AxesProp::YLimits, now.y_limits, node.y_limits());
 }
 
+// Limits that are not numbers draw nothing: Axes::xlim() ignores them, and a
+// client that sends them gets an error.
+bool finite(const fb::Limits* l)
+{
+    return !l || (std::isfinite(l->lower()) && std::isfinite(l->upper()));
+}
+template <class S>
+bool values_fit(const S&)
+{
+    return true;
+}
+bool values_fit(const fb::AxesStateT& s)
+{
+    return finite(s.x_limits.get()) && finite(s.y_limits.get());
+}
+bool values_fit(const fb::Axes3DStateT& s)
+{
+    return finite(s.x_limits.get()) && finite(s.y_limits.get()) && finite(s.z_limits.get());
+}
+
 template <class S, class Node>
 bool set_node(Node& node, std::span<const uint16_t> ids, std::span<const uint8_t> state)
 {
@@ -71,7 +92,7 @@ bool set_node(Node& node, std::span<const uint16_t> ids, std::span<const uint8_t
         props.push_back(static_cast<Prop>(id));
     }
     const auto src = decode<S>(state);
-    if (!src)
+    if (!src || !values_fit(*src))
         return false;
     S now = capture(node);
     copy_props(now, *src, props);

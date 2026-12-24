@@ -637,7 +637,7 @@ bool ThemeManager::is_palette_transitioning() const
 
 void ThemeManager::apply_to_imgui()
 {
-    if (!current_theme_ || ImGui::GetCurrentContext() == nullptr)
+    if (!styles_imgui_ || !current_theme_ || ImGui::GetCurrentContext() == nullptr)
         return;
 
     auto& style = ImGui::GetStyle();
@@ -840,9 +840,27 @@ void ThemeManager::apply_to_imgui()
 
     // App UI scale (Settings -> Appearance): paddings, roundings, spacings and
     // the font size; overlays read FontScaleMain as their ui_scale.
-    if (ui_scale_ != 1.0f)
-        style.ScaleAllSizes(ui_scale_);
-    style.FontScaleMain = ui_scale_;
+    const float scale = ui_scale();
+    if (scale != 1.0f)
+        style.ScaleAllSizes(scale);
+    style.FontScaleMain = scale;
+}
+
+float ThemeManager::ui_scale() const
+{
+    // A headless export has no window, whatever context is current.
+    if (!styles_imgui_ || ImGui::GetCurrentContext() == nullptr)
+        return ui_scale_;
+    const auto* display = static_cast<const float*>(ImGui::GetIO().UserData);
+    return display ? ui_scale_ * *display : ui_scale_;
+}
+
+void ThemeManager::set_display_scale(ImGuiContext& context, const float* scale)
+{
+    ImGuiContext* previous = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(&context);
+    ImGui::GetIO().UserData = const_cast<float*>(scale);
+    ImGui::SetCurrentContext(previous);
 }
 
 float ThemeManager::clamp_ui_scale(float scale)

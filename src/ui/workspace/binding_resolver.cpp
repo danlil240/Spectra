@@ -1,10 +1,13 @@
 #include "binding_resolver.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <spectra/series.hpp>
 #include <system_error>
 
+#include "core/data_origin.hpp"
 #include "data_binding.hpp"
 #include "math/data_transform.hpp"
 
@@ -61,11 +64,55 @@ const CsvData& FileCsvBindingProvider::load(const std::string& path)
     return it->second;
 }
 
+bool FileCsvBindingProvider::ready(const std::string& path)
+{
+    if (cache_.count(path) != 0)
+        return true;
+    if (jobs_.count(path) == 0)
+    {
+        std::error_code ec;
+        const auto      size = fs::file_size(path, ec);
+        if (ec || size < BACKGROUND_BYTES)
+            return true;
+        auto job = std::make_unique<Job>();
+        job->result =
+            std::async(std::launch::async,
+                       [path, progress = &job->progress] { return parse_csv(path, progress); });
+        jobs_.emplace(path, std::move(job));
+    }
+    return false;
+}
+
+bool FileCsvBindingProvider::poll()
+{
+    bool finished = false;
+    for (auto it = jobs_.begin(); it != jobs_.end();)
+    {
+        if (it->second->result.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        {
+            ++it;
+            continue;
+        }
+        cache_.insert_or_assign(it->first, it->second->result.get());
+        it       = jobs_.erase(it);
+        finished = true;
+    }
+    return finished;
+}
+
+std::optional<FileCsvBindingProvider::Loading> FileCsvBindingProvider::loading() const
+{
+    if (jobs_.empty())
+        return std::nullopt;
+    const auto& [path, job] = *jobs_.begin();
+    return Loading{path, job->progress.load(std::memory_order_relaxed)};
+}
+
 // ─── Transforms ─────────────────────────────────────────────────────────────
 
 void apply_transform_steps(std::span<const LayoutTransformStep> steps,
-                           std::vector<float>&                  x,
-                           std::vector<float>&                  y)
+                           std::vector<double>&                 x,
+                           std::vector<double>&                 y)
 {
     for (const auto& step : steps)
     {
@@ -91,9 +138,10 @@ void apply_transform_steps(std::span<const LayoutTransformStep> steps,
             default:
                 break;
         }
-        std::vector<float> x_out;
-        std::vector<float> y_out;
-        DataTransform(type, params).apply_y(x, y, x_out, y_out);
+        const DataTransform transform(type, params);
+        std::vector<double> x_out;
+        std::vector<double> y_out;
+        transform.apply_y(x, y, x_out, y_out);
         x = std::move(x_out);
         y = std::move(y_out);
     }
@@ -169,6 +217,8 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
             const std::string path = csv_->locate(binding->source);
             if (path.empty())
                 return unresolved("file " + binding->source + " not found");
+            if (!csv_->ready(path))
+                return {BindingStatus::Waiting, "loading " + binding->source};
             const CsvData& data = csv_->load(path);
             if (!data.error.empty())
                 return unresolved(binding->source + ": " + data.error);
@@ -184,46 +234,35 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
                     return unresolved("no column '" + binding->x_field + "' in " + binding->source);
             }
 
-            auto offset_of = [&](int c)
-            {
-                return static_cast<size_t>(c) < data.column_offsets.size()
-                           ? data.column_offsets[static_cast<size_t>(c)]
-                           : 0.0;
-            };
-            std::vector<float> y = data.columns[static_cast<size_t>(y_col)];
-            std::vector<float> x;
-            double             x_offset = 0.0;
+            std::vector<double> y = data.columns[static_cast<size_t>(y_col)];
+            std::vector<double> x;
             if (x_col >= 0)
             {
-                x        = data.columns[static_cast<size_t>(x_col)];
-                x_offset = offset_of(x_col);
+                // Dates that read both ways: as they were read when it was saved.
+                const auto xc    = static_cast<size_t>(x_col);
+                const auto order = binding->x_dates == "dmy"   ? CsvDateOrder::DayFirst
+                                   : binding->x_dates == "mdy" ? CsvDateOrder::MonthFirst
+                                                               : CsvDateOrder::None;
+                const bool other = data.ambiguous_date(xc) && order != CsvDateOrder::None
+                                   && order != data.date_order(xc);
+                x = other ? csv_with_date_order(data, xc, order).columns[xc] : data.columns[xc];
             }
             else
             {
                 x.resize(y.size());
                 for (size_t i = 0; i < x.size(); ++i)
-                    x[i] = static_cast<float>(i);
-            }
-            double y_offset = offset_of(y_col);
-            if (!steps.empty())
-            {
-                // Transforms work on values: fold the column base in first.
-                if (y_offset != 0.0)
-                {
-                    for (auto& v : y)
-                        v = static_cast<float>(y_offset + v);
-                    y_offset = 0.0;
-                }
-                apply_transform_steps(steps, x, y);
+                    x[i] = static_cast<double>(i);
             }
 
+            const std::size_t rows = y.size();
+            apply_transform_steps(steps, x, y);
+            const std::span<const double> xs(x);
+            const std::span<const double> ys(y);
             if (line)
-                line->set_x(std::span<const float>(x)).set_y(std::span<const float>(y));
+                line->set_x(xs).set_y(ys);
             else
-                scatter->set_x(std::span<const float>(x)).set_y(std::span<const float>(y));
-            series.x_offset(x_offset);
-            series.y_offset(y_offset);
-            return {BindingStatus::Bound, std::to_string(y.size()) + " points from " + path};
+                scatter->set_x(xs).set_y(ys);
+            return {BindingStatus::Bound, std::to_string(rows) + " points from " + path};
         }
 
         case BindingScheme::Ulog:

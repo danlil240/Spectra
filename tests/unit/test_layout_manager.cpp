@@ -654,3 +654,16 @@ TEST(LayoutManager, DefaultInspectorTakesAtMostAQuarterOfTheWindow)
     lm.update(1024.0f, 768.0f);
     EXPECT_FLOAT_EQ(lm.inspector_rect().w, 300.0f);
 }
+
+// The first frame after idling is long: a panel starts to move, it does not
+// jump to its end.
+TEST(LayoutManager, ALongFrameDoesNotSnapAPanel)
+{
+    const float first = LayoutManager::smooth_toward(0.0f, 200.0f, 12.0f, 0.1f);
+    EXPECT_GT(first, 0.0f);
+    EXPECT_LT(first, 100.0f);
+    float size = first;
+    for (int i = 0; i < 60; ++i)
+        size = LayoutManager::smooth_toward(size, 200.0f, 12.0f, 1.0f / 60.0f);
+    EXPECT_FLOAT_EQ(size, 200.0f);
+}

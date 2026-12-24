@@ -6,6 +6,9 @@
 #include "render/pixel_scale.hpp"
 
 using spectra::compute_surface_scale;
+using spectra::covering_pixels;
+using spectra::pixel_centre;
+using spectra::pixel_edge;
 using spectra::scale_scissor_rect;
 
 TEST(SurfaceScale, SameSizeIsUnscaled)
@@ -50,6 +53,34 @@ TEST(SurfaceScale, SmallerFramebufferIsNotDownscaled)
     EXPECT_EQ(s.layout_width, 400u);
     EXPECT_EQ(s.layout_height, 300u);
     EXPECT_FLOAT_EQ(s.pixel_scale, 1.0f);
+}
+
+TEST(ScissorRect, CoversEveryPixelOfAFractionalRect)
+{
+    // 60.7 .. 780.3 is 720 wide after truncation, which stops at 780.
+    auto r = covering_pixels(60.7f, 40.5f, 780.3f, 560.2f);
+    EXPECT_EQ(r.x, 60);
+    EXPECT_EQ(r.y, 40);
+    EXPECT_EQ(r.x + static_cast<int>(r.w), 781);
+    EXPECT_EQ(r.y + static_cast<int>(r.h), 561);
+
+    // Whole pixels stay as they are, also after rounding noise.
+    r = covering_pixels(9.9999f, 20.0f, 110.0001f, 70.0f);
+    EXPECT_EQ(r.x, 10);
+    EXPECT_EQ(r.w, 100u);
+    EXPECT_EQ(r.h, 50u);
+    EXPECT_EQ(covering_pixels(5.0f, 5.0f, 5.0f, 5.0f).w, 0u);
+}
+
+TEST(PixelGrid, CentresAndEdgesOfFramebufferPixels)
+{
+    EXPECT_FLOAT_EQ(pixel_centre(10.0f, 1.0f), 10.5f);
+    EXPECT_FLOAT_EQ(pixel_centre(10.9f, 1.0f), 10.5f);
+    EXPECT_FLOAT_EQ(pixel_centre(9.9999f, 1.0f), 10.5f) << "10, but for rounding";
+    EXPECT_FLOAT_EQ(pixel_centre(10.3f, 2.0f), 10.25f);
+    EXPECT_FLOAT_EQ(pixel_edge(10.4f, 1.0f), 10.0f);
+    EXPECT_FLOAT_EQ(pixel_edge(10.4f, 2.0f), 10.5f);
+    EXPECT_FLOAT_EQ(pixel_edge(-0.6f, 1.0f), -1.0f);
 }
 
 TEST(ScissorRect, UnscaledPassesThrough)

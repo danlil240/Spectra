@@ -374,13 +374,13 @@ std::vector<LinkGroupId> AxisLinkManager::groups_for(const Axes* ax) const
     return result;
 }
 
-std::vector<Axes*> AxisLinkManager::linked_peers(const Axes* ax) const
+std::vector<Axes*> AxisLinkManager::linked_peers(const Axes* ax, LinkAxis dims) const
 {
     std::lock_guard    lock(mutex_);
     std::vector<Axes*> result;
     for (const auto& [id, group] : groups_)
     {
-        if (!group.contains(ax))
+        if (!has_flag(group.axis, dims) || !group.contains(ax))
             continue;
         for (const auto& ref : group.members)
         {

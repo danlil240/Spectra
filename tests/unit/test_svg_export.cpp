@@ -25,6 +25,7 @@
 #include "io/svg_label_metrics.hpp"
 #include "core/text_metrics.hpp"
 #include "core/utf8_path.hpp"
+#include "io/write_file.hpp"
 #include "render/text_fit.hpp"
 #include "core/legend_layout.hpp"
 
@@ -36,6 +37,10 @@
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <stb_truetype.h>
+#ifdef __linux__
+    #include <csignal>
+    #include <sys/resource.h>
+#endif
 #if defined(__GNUC__)
     #pragma GCC diagnostic pop
 #endif
@@ -188,6 +193,31 @@ TEST(SvgExport, ContainsAxisLabels)
 
     EXPECT_NE(svg.find("X Label"), std::string::npos);
     EXPECT_NE(svg.find("Y Label"), std::string::npos);
+}
+
+TEST(SvgExport, TickLabelsOfTinyStepsAreNotZero)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y  = {0.0f, 1.0f, 2.0f};
+    ax.line(x, y);
+    ax.xlim(0.0, 5e-7);
+    ax.ylim(0.0, 5e-9);
+    fig.compute_layout();
+    const std::string svg   = SvgExporter::to_string(fig);
+    int               zeros = 0, others = 0;
+    for (size_t at = svg.find("</text>"); at != std::string::npos; at = svg.find("</text>", at + 1))
+    {
+        const size_t      from  = svg.rfind('>', at) + 1;
+        const std::string text  = svg.substr(from, at - from);
+        char*             end   = nullptr;
+        const double      value = std::strtod(text.c_str(), &end);
+        if (end != text.c_str())   // not the factor at the end of the axis
+            (value == 0.0 ? zeros : others)++;
+    }
+    EXPECT_LE(zeros, 2) << svg;   // the label at zero of each axis
+    EXPECT_GE(others, 6);
 }
 
 TEST(SvgExport, ContainsLegendEntry)
@@ -611,6 +641,53 @@ TEST(SvgExport, ThreeDAxesAreProjectedNotBlank)
     EXPECT_GE(count_of(svg, "<use xlink:href=\"#mk"), 3);
     EXPECT_NE(svg.find(">3D</text>"), std::string::npos);
     EXPECT_NE(svg.find("class=\"axis-arrow\""), std::string::npos);
+}
+
+// Doubles far from zero are drawn where the same data around zero is.
+TEST(SvgExport, ThreeDDataFarFromZeroIsNotRounded)
+{
+    // The numbers in the paths of the box, the line and the surface.
+    const auto numbers = [](double at)
+    {
+        Figure     fig({.width = 800, .height = 600});
+        auto&      ax    = fig.subplot3d(1, 1, 1);
+        const auto moved = [at](std::vector<double> v)
+        {
+            for (double& d : v)
+                d += at;
+            return v;
+        };
+        const auto x = moved({-1.0, 0.0, 1.0});
+        ax.line3d(x, moved({-1.0, 0.5, 1.0}), moved({0.0, 1.0, 0.5}));
+        ax.surface(x, x, moved({0.0, 0.25, 0.0, 0.25, 1.0, 0.25, 0.0, 0.25, 0.0}));
+        ax.xlim(at - 1.0, at + 1.0);
+        ax.ylim(at - 1.0, at + 1.0);
+        ax.zlim(at - 1.0, at + 1.0);
+        fig.compute_layout();
+        const std::string   svg = SvgExporter::to_string(fig);
+        std::vector<double> out;
+        for (size_t d = svg.find(" d=\"", svg.find("<g class=\"box\"")); d != std::string::npos;
+             d        = svg.find(" d=\"", d + 1))
+            for (size_t i = d + 4; svg[i] != '"';)
+            {
+                char*        end = nullptr;
+                const double v   = std::strtod(&svg[i], &end);
+                if (end == &svg[i])
+                    ++i;
+                else
+                {
+                    out.push_back(v);
+                    i = static_cast<size_t>(end - svg.data());
+                }
+            }
+        return out;
+    };
+    const auto near_zero = numbers(0.0);
+    const auto far_away  = numbers(5250000.0);
+    EXPECT_GT(near_zero.size(), 20u);
+    ASSERT_EQ(near_zero.size(), far_away.size());
+    for (size_t i = 0; i < near_zero.size(); ++i)
+        EXPECT_NEAR(near_zero[i], far_away[i], 0.1);
 }
 
 // Issue #105: lighting_enabled(false) exports flat base colours, like the raster path.
@@ -1902,3 +1979,164 @@ TEST(SvgExport, HugeSortedLineIsSimplified)
     const std::string curve_svg = SvgExporter::to_string(curve);
     EXPECT_GT(curve_svg.size(), 39000u * 6u);   // every point is still there
 }
+
+// ─── Large series ───────────────────────────────────────────────────────────
+
+namespace spectra
+{
+namespace
+{
+
+// A spiral of n points on which most markers sit on top of others; x is not sorted.
+std::pair<std::vector<double>, std::vector<double>> spiral(size_t n)
+{
+    std::vector<double> x(n);
+    std::vector<double> y(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        const double u = static_cast<double>(i) / static_cast<double>(n - 1);
+        x[i]           = u * std::cos(40.0 * u);
+        y[i]           = u * std::sin(40.0 * u);
+    }
+    return {x, y};
+}
+
+size_t markers_in(const std::string& svg)
+{
+    size_t count = 0;
+    for (size_t pos = 0; (pos = svg.find("<use ", pos)) != std::string::npos; ++pos)
+        ++count;
+    return count;
+}
+
+std::string export_spiral(size_t n, bool scatter, float opacity = 1.0f, SvgStyle style = {})
+{
+    const auto [x, y] = spiral(n);
+    Figure fig({.width = 800, .height = 600});
+    auto&  ax = fig.subplot(1, 1, 1);
+    if (scatter)
+        ax.scatter(std::span<const double>(x), std::span<const double>(y))
+            .marker_style(MarkerStyle::FilledCircle)
+            .opacity(opacity);
+    else
+        ax.line(std::span<const double>(x), std::span<const double>(y));
+    ax.xlim(-1.1, 1.1);
+    ax.ylim(-1.1, 1.1);
+    fig.compute_layout();
+    return SvgExporter::to_string(fig, style);
+}
+
+}   // namespace
+
+TEST(SvgExport, ASeriesWithTooManyShapesIsAPicture)
+{
+    const std::string picture = export_spiral(120000, true, 0.2f);
+    EXPECT_EQ(markers_in(picture), 0u);
+    EXPECT_NE(picture.find("class=\"series-picture\""), std::string::npos);
+    EXPECT_LT(picture.size(), 3000000u);
+    // The rest of the plot stays text and lines.
+    EXPECT_NE(picture.find("<text"), std::string::npos);
+
+    SvgStyle vectors;
+    vectors.vectors_only     = true;
+    const std::string shapes = export_spiral(120000, true, 0.2f, vectors);
+    EXPECT_EQ(markers_in(shapes), 120000u);
+    EXPECT_EQ(shapes.find("series-picture"), std::string::npos);
+}
+
+TEST(SvgExport, SymbolsAfterAPictureAreDefined)
+{
+    const auto [x, y] = spiral(120000);
+    Figure fig({.width = 800, .height = 600});
+    auto&  ax  = fig.subplot(1, 1, 1);
+    auto   dot = [&](size_t n)
+    {
+        ax.scatter(std::span<const double>(x).first(n), std::span<const double>(y).first(n))
+            .marker_style(MarkerStyle::FilledCircle)
+            .opacity(0.2f);
+    };
+    dot(120000);
+    dot(10);
+    ax.xlim(-1.1, 1.1);
+    ax.ylim(-1.1, 1.1);
+    fig.compute_layout();
+    const std::string svg = SvgExporter::to_string(fig);
+    ASSERT_EQ(markers_in(svg), 10u);
+    const size_t      use = svg.find("<use ");
+    const size_t      ref = svg.find("href=\"#", use) + 7;
+    const std::string id  = svg.substr(ref, svg.find('"', ref) - ref);
+    EXPECT_NE(svg.find("id=\"" + id + "\""), std::string::npos);
+}
+
+TEST(SvgExport, HiddenMarkersOfALargeScatterAreLeftOut)
+{
+    const size_t large = markers_in(export_spiral(300000, true));
+    EXPECT_LT(large, 30000u);
+    // The curve is about 5000 px long: it has no holes.
+    EXPECT_GT(large, 2500u);
+    // Small plots are written point by point, and so are translucent markers,
+    // which add up.
+    EXPECT_EQ(markers_in(export_spiral(5000, true)), 5000u);
+    EXPECT_EQ(markers_in(export_spiral(30000, true, 0.2f)), 30000u);
+}
+
+TEST(SvgExport, ALongPathIsAsShortAsItLooks)
+{
+    const std::string small = export_spiral(20000, false);
+    const std::string large = export_spiral(300000, false);
+    EXPECT_LT(large.size(), small.size() * 3 / 2);
+}
+
+}   // namespace spectra
+
+TEST(ExportFiles, AFailedWriteLeavesTheOldFile)
+{
+    namespace fs       = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "spectra_export_files";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const fs::path file = dir / "a.svg";
+    const auto     text = [&]
+    {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+
+    EXPECT_TRUE(spectra::io::write_file(file.string(), "first"));
+    EXPECT_EQ(text(), "first");
+    EXPECT_TRUE(spectra::io::write_file(file.string(), "second"));
+    EXPECT_EQ(text(), "second");
+    EXPECT_FALSE(fs::exists(dir / "a.svg.part"));
+    EXPECT_FALSE(spectra::io::write_file((dir / "none" / "a.svg").string(), "x"));
+
+#ifdef __linux__
+    // No room for the new picture: files of this process end at 64 KiB.
+    rlimit before{};
+    ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &before), 0);
+    const rlimit small{64 * 1024, before.rlim_max};
+    const auto   handler = std::signal(SIGXFSZ, SIG_IGN);
+    ASSERT_EQ(setrlimit(RLIMIT_FSIZE, &small), 0);
+    const bool written = spectra::io::write_file(file.string(), std::string(100 * 1024, 'x'));
+    setrlimit(RLIMIT_FSIZE, &before);
+    std::signal(SIGXFSZ, handler);
+    EXPECT_FALSE(written);
+    EXPECT_EQ(text(), "second");
+    EXPECT_FALSE(fs::exists(dir / "a.svg.part"));
+#endif
+
+    fs::remove_all(dir);
+}
+
+#ifdef __linux__
+TEST(ExportFiles, AFullDiskIsAFailure)
+{
+    if (!std::filesystem::exists("/dev/full"))
+        GTEST_SKIP();
+    spectra::Figure fig;
+    auto&           ax = fig.subplot(1, 1, 1);
+    ax.title("small enough to stay in the buffer until the file is closed");
+    EXPECT_FALSE(spectra::SvgExporter::write_svg("/dev/full", fig));
+    const std::vector<uint8_t> dot(4, 255);
+    EXPECT_FALSE(spectra::ImageExporter::write_png("/dev/full", dot.data(), 1, 1));
+}
+#endif

@@ -75,6 +75,11 @@ class InprocTopicServer final : public daemon::TopicSink, public TopicBindingPro
     // May be invoked from the server thread.
     void set_topic_changed_fn(TopicChangedFn fn);
 
+    // Called when samples wait for drain_pending() and none did before, so an
+    // idle main loop can deliver them at once.  Runs on the publishing thread;
+    // set it before start().
+    void set_wake_fn(std::function<void()> fn) { wake_fn_ = std::move(fn); }
+
     // Wire a TopicsPanel: sets list_request_callback + subscribe_request_callback.
     // Main thread only.  The panel is unwired automatically when it is
     // destroyed, and by stop().
@@ -166,6 +171,7 @@ class InprocTopicServer final : public daemon::TopicSink, public TopicBindingPro
     // Guards topic_changed_fn_ (and its invocation) and panel_.
     std::mutex               cb_mu_;
     TopicChangedFn           topic_changed_fn_;
+    std::function<void()>    wake_fn_;
     ui::topics::TopicsPanel* panel_ = nullptr;
 
     FigureRegistry* fig_registry_ = nullptr;   // main thread only

@@ -40,10 +40,16 @@ namespace spectra::adapters::ros2
 namespace
 {
 
-void inject_tf_message(const tf2_msgs::msg::TFMessage& tf_msg, bool is_static, TfBuffer& tf_buffer)
+void inject_tf_message(const tf2_msgs::msg::TFMessage& tf_msg,
+                       uint64_t                        recorded_ns,
+                       TfBuffer&                       tf_buffer)
 {
     for (const auto& transform : tf_msg.transforms)
-        tf_buffer.inject_transform(adapt_tf_transform(transform, is_static));
+    {
+        TransformStamp stamp = adapt_tf_transform(transform, false);
+        stamp.recv_ns        = recorded_ns;   // rates and ages are those of the recording
+        tf_buffer.inject_transform(stamp);
+    }
 }
 
 template <typename DisplayT>
@@ -81,14 +87,6 @@ void clear_display_buffers(std::vector<DisplayPlugin*>& displays)
         if (!display)
             continue;
         display->clear_playback();
-        if (auto* ls = dynamic_cast<LaserScanDisplay*>(display))
-            ls->clear_scan_history();
-        if (auto* path = dynamic_cast<PathDisplay*>(display))
-            path->clear_playback_frame();
-        if (auto* pose = dynamic_cast<PoseDisplay*>(display))
-            pose->clear_playback_frame();
-        if (auto* cloud = dynamic_cast<PointCloudDisplay*>(display))
-            cloud->clear_playback_frame();
     }
 }
 
@@ -96,73 +94,49 @@ void clear_display_buffers(std::vector<DisplayPlugin*>& displays)
 
 bool BagDisplaySync::open(const std::string& bag_path)
 {
-    close();
-    if (!reader_.open(bag_path))
+    BagReader reader;
+    if (!reader.open(bag_path))
+    {
+        close();
         return false;
-
-    // Metadata only: nothing is read until the first sync that needs a message.
-    bag_path_ = bag_path;
-    open_     = true;
+    }
+    open(std::move(reader), bag_path);
     return true;
+}
+
+void BagDisplaySync::open(BagReader&& reader, const std::string& bag_path)
+{
+    close();
+    feed_.open(std::move(reader));
+    bag_path_ = bag_path;
 }
 
 void BagDisplaySync::close()
 {
-    reader_.close();
-    open_ = false;
+    feed_.close();
     bag_path_.clear();
+    fed_.clear();
     static_tf_cache_.clear();
     static_loaded_ = false;
-    synced_        = false;
-    key_           = SyncKey{};
-    lookahead_.reset();
-    last_playhead_sec_ = 0.0;
+    behind_        = false;
 }
 
-void BagDisplaySync::load_static_transforms()
-{
-    if (static_loaded_)
-        return;
-    static_loaded_ = true;
-
-    if (!reader_.has_topic("/tf_static"))
-        return;
-
-    reader_.set_topic_filter({"/tf_static"});
-    if (!reader_.seek_begin())
-        return;
-
-    BagMessage msg;
-    while (reader_.has_next() && reader_.read_next(msg))
-    {
-        ++static_messages_read_;
-        tf2_msgs::msg::TFMessage tf_msg;
-        if (!deserialize_cdr(msg.serialized_data, tf_msg))
-            continue;
-        for (const auto& transform : tf_msg.transforms)
-            static_tf_cache_.push_back(adapt_tf_transform(transform, true));
-    }
-}
-
-void BagDisplaySync::reset_playback_state(TfBuffer&                    tf_buffer,
-                                          std::vector<DisplayPlugin*>& displays)
+void BagDisplaySync::clear(TfBuffer& tf_buffer, std::vector<DisplayPlugin*>& displays)
 {
     clear_display_buffers(displays);
     tf_buffer.clear();
     for (const auto& stamp : static_tf_cache_)
         tf_buffer.inject_transform(stamp);
-    synced_ = false;
-    lookahead_.reset();
 }
 
-void BagDisplaySync::restart_from_beginning(TfBuffer&                    tf_buffer,
-                                            std::vector<DisplayPlugin*>& displays)
+void BagDisplaySync::reset_playback_state(TfBuffer&                    tf_buffer,
+                                          std::vector<DisplayPlugin*>& displays)
 {
-    reset_playback_state(tf_buffer, displays);
-    reader_.set_topic_filter(key_.topics);
-    reader_.seek_begin();
-    ++resync_count_;
-    synced_ = true;
+    clear(tf_buffer, displays);
+    if (!is_open())
+        tf_buffer.set_playback_time_ns(0);
+    feed_.reset();
+    behind_ = false;
 }
 
 void BagDisplaySync::sync_to_playhead(double                      playhead_sec,
@@ -171,7 +145,7 @@ void BagDisplaySync::sync_to_playhead(double                      playhead_sec,
                                       std::vector<DisplayPlugin*> displays,
                                       bool                        tf_consumer)
 {
-    if (!open_)
+    if (!is_open())
         return;
 
     // Only enabled displays are fed.
@@ -187,90 +161,84 @@ void BagDisplaySync::sync_to_playhead(double                      playhead_sec,
     if (active.empty() && !tf_consumer)
         return;
 
-    // The reader filter: /tf plus the topics of the enabled displays that the
-    // bag has. /tf_static comes from the cache. An empty filter would mean
-    // "read everything" to the reader, so an empty set is handled below by not
-    // reading at all.
-    SyncKey key;
-    for (auto* display : active)
-        key.displays.push_back(display);
-    std::sort(key.displays.begin(), key.displays.end());
+    std::vector<const DisplayPlugin*> fed(active.begin(), active.end());
+    std::sort(fed.begin(), fed.end());
+    if (fed != fed_)
+    {
+        fed_ = std::move(fed);
+        feed_.reset();
+    }
 
-    if (reader_.has_topic("/tf"))
-        key.topics.push_back("/tf");
-    for (auto* display : active)
+    std::vector<BagFeedTopic> topics;
+    if (!static_loaded_)
+        topics.push_back({"/tf_static", BagFeedTopic::WHOLE});
+    const double tf_seconds = tf_buffer.cache_duration_s();
+    topics.push_back(
+        {"/tf", tf_seconds > 0.0 ? static_cast<int64_t>(tf_seconds * 1e9) : BagFeedTopic::ALL});
+    for (const auto* display : active)
     {
         for (const std::string& topic : display->playback_topics())
         {
-            if (!topic.empty() && topic != "/tf" && topic != "/tf_static"
-                && reader_.has_topic(topic))
-                key.topics.push_back(topic);
+            if (!topic.empty() && topic != "/tf" && topic != "/tf_static")
+                topics.push_back({topic, display->playback_history_ns()});
         }
     }
-    std::sort(key.topics.begin(), key.topics.end());
-    key.topics.erase(std::unique(key.topics.begin(), key.topics.end()), key.topics.end());
+    feed_.set_topics(std::move(topics));
 
-    const double playhead_clamped = std::max(0.0, playhead_sec);
-
-    if (!synced_ || !(key == key_))
+    const auto show_time = [&]
     {
-        load_static_transforms();
-        key_ = std::move(key);
-        restart_from_beginning(tf_buffer, displays);
-    }
-    else if (playhead_clamped < last_playhead_sec_ - 1e-6)
-    {
-        restart_from_beginning(tf_buffer, displays);
-    }
-    else if (playhead_clamped - last_playhead_sec_ < 1e-6)
-    {
-        return;
-    }
-
-    last_playhead_sec_ = playhead_clamped;
-
-    if (key_.topics.empty())
-        return;
-
-    const int64_t end_ns = bag_start_time_ns + static_cast<int64_t>(playhead_clamped * 1e9);
-
-    if (lookahead_.has_value())
-    {
-        if (lookahead_->timestamp_ns > end_ns)
-            return;
-        process_message(*lookahead_, tf_buffer, active);
-        lookahead_.reset();
-    }
-
-    BagMessage msg;
-    while (reader_.has_next())
-    {
-        if (!reader_.read_next(msg))
-            break;
-        ++sync_messages_read_;
-        if (msg.timestamp_ns > end_ns)
+        tf_buffer.set_playback_time_ns(
+            static_cast<uint64_t>(std::max<int64_t>(feed_.position_ns(), 0)));
+    };
+    const int64_t to_ns =
+        bag_start_time_ns + static_cast<int64_t>(std::max(0.0, playhead_sec) * 1e9);
+    behind_ = !feed_.move_to(
+        to_ns,
+        frame_budget_,
+        [&]
         {
-            lookahead_ = std::move(msg);
-            break;
-        }
-        process_message(msg, tf_buffer, active);
-    }
+            if (feed_.wants_whole())
+                static_tf_cache_.clear();
+            clear(tf_buffer, displays);
+            show_time();
+        },
+        [&](BagMessage&& message)
+        {
+            if (message.topic != "/tf_static")
+                ++sync_messages_read_;
+            process_message(message, tf_buffer, active);
+            return true;
+        });
+    static_loaded_ = !feed_.wants_whole();
+    show_time();
 }
 
 void BagDisplaySync::process_message(const BagMessage&            msg,
                                      TfBuffer&                    tf_buffer,
                                      std::vector<DisplayPlugin*>& displays)
 {
+    const auto stamp_ns = static_cast<uint64_t>(std::max<int64_t>(msg.timestamp_ns, 0));
     if (msg.topic == "/tf")
     {
         tf2_msgs::msg::TFMessage tf_msg;
         if (deserialize_cdr(msg.serialized_data, tf_msg))
-            inject_tf_message(tf_msg, false, tf_buffer);
+            inject_tf_message(tf_msg, stamp_ns, tf_buffer);
         return;
     }
 
     if (msg.topic == "/tf_static")
+    {
+        ++static_messages_read_;
+        tf2_msgs::msg::TFMessage tf_msg;
+        if (!deserialize_cdr(msg.serialized_data, tf_msg))
+            return;
+        for (const auto& transform : tf_msg.transforms)
+        {
+            static_tf_cache_.push_back(adapt_tf_transform(transform, true));
+            tf_buffer.inject_transform(static_tf_cache_.back());
+        }
         return;
+    }
 
     for (auto* display : displays)
     {
@@ -378,14 +346,11 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
         auto matches = find_displays<ImageDisplay>(displays, "image", msg.topic);
         if (!matches.empty())
         {
-            sensor_msgs::msg::Image image;
-            if (deserialize_cdr(msg.serialized_data, image))
+            auto image = std::make_shared<sensor_msgs::msg::Image>();
+            if (deserialize_cdr(msg.serialized_data, *image))
             {
-                if (auto frame = adapt_image_message(image, msg.topic))
-                {
-                    for (auto* display : matches)
-                        display->ingest_image_frame(*frame);
-                }
+                for (auto* display : matches)
+                    display->ingest_message(msg.topic, image);
             }
         }
         return;
@@ -396,14 +361,11 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
         auto matches = find_displays<ImageDisplay>(displays, "image", msg.topic);
         if (!matches.empty())
         {
-            sensor_msgs::msg::CompressedImage image;
-            if (deserialize_cdr(msg.serialized_data, image))
+            auto image = std::make_shared<sensor_msgs::msg::CompressedImage>();
+            if (deserialize_cdr(msg.serialized_data, *image))
             {
-                if (auto frame = adapt_compressed_image_message(image, msg.topic))
-                {
-                    for (auto* display : matches)
-                        display->ingest_image_frame(*frame);
-                }
+                for (auto* display : matches)
+                    display->ingest_message(msg.topic, image);
             }
         }
         return;
@@ -420,7 +382,7 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
                 if (auto data = adapt_marker_message(marker, msg.topic))
                 {
                     for (auto* display : matches)
-                        display->ingest_marker_data(*data);
+                        display->ingest_marker_data(*data, stamp_ns);
                 }
             }
         }
@@ -439,7 +401,7 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
                 for (auto* display : matches)
                 {
                     for (const auto& marker : markers)
-                        display->ingest_marker_data(marker);
+                        display->ingest_marker_data(marker, stamp_ns);
                 }
             }
         }
@@ -474,10 +436,10 @@ bool BagDisplaySync::open(const std::string&)
 {
     return false;
 }
+void BagDisplaySync::open(BagReader&&, const std::string&) {}
 void BagDisplaySync::close() {}
+void BagDisplaySync::clear(TfBuffer&, std::vector<DisplayPlugin*>&) {}
 void BagDisplaySync::reset_playback_state(TfBuffer&, std::vector<DisplayPlugin*>&) {}
-void BagDisplaySync::load_static_transforms() {}
-void BagDisplaySync::restart_from_beginning(TfBuffer&, std::vector<DisplayPlugin*>&) {}
 void BagDisplaySync::process_message(const BagMessage&, TfBuffer&, std::vector<DisplayPlugin*>&) {}
 void BagDisplaySync::sync_to_playhead(double, int64_t, TfBuffer&, std::vector<DisplayPlugin*>, bool)
 {

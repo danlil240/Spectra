@@ -15,6 +15,7 @@
     #include <imgui_internal.h>
     #include "ui/theme/theme_imgui.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/toolbar_wrap.hpp"
 #endif
 
 namespace spectra::adapters::ros2
@@ -31,6 +32,16 @@ void SceneViewport::set_camera(const spectra::Camera& camera)
     camera_ = camera;
     camera_.set_up_axis(spectra::Camera::UpAxis::Z);
     camera_initialized_ = true;
+}
+
+std::array<float, 4> SceneViewport::shown_background_rgba() const
+{
+#ifdef SPECTRA_USE_IMGUI
+    const spectra::ui::ThemeColors& colors = spectra::ui::theme();
+    if (background_rgba_ == DEFAULT_BACKGROUND && spectra::ui::is_light_chrome(colors))
+        return {colors.bg_primary.r, colors.bg_primary.g, colors.bg_primary.b, 1.0f};
+#endif
+    return background_rgba_;
 }
 
 spectra::Rect SceneViewport::canvas_rect() const
@@ -410,24 +421,34 @@ SceneCanvasResult draw_scene_canvas(SceneManager&               scene,
                                     const std::array<float, 4>& background_rgba,
                                     bool&                       camera_initialized,
                                     const SceneCanvasPaint&     paint,
-                                    const ImVec2&               size)
+                                    const ImVec2&               size,
+                                    size_t                      display_count,
+                                    const std::string&          fixed_frame)
 {
     SceneCanvasResult result;
     if (size.x <= 8.0f || size.y <= 8.0f)
         return result;
 
     const ImVec2 origin = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##scene_canvas", size);
-    result.clicked         = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    // Active while any button that moves the camera is down, also outside the canvas.
+    ImGui::InvisibleButton("##scene_canvas",
+                           size,
+                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight
+                               | ImGuiButtonFlags_MouseButtonMiddle);
     const bool     hovered = ImGui::IsItemHovered();
+    const bool     active  = ImGui::IsItemActive();
     const ImGuiIO& io      = ImGui::GetIO();
+    // A press that moved turned the view: it neither selects nor measures.
+    result.clicked = hovered && ImGui::IsItemDeactivated()
+                     && ImGui::IsMouseReleased(ImGuiMouseButton_Left)
+                     && is_scene_click(io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left]);
 
-    if (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+    if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, kSceneClickMaxMovePx))
     {
         camera.orbit(-io.MouseDelta.x * 0.35f, -io.MouseDelta.y * 0.35f);
         camera_initialized = true;
     }
-    if (hovered
+    if (active
         && (ImGui::IsMouseDragging(ImGuiMouseButton_Right)
             || ImGui::IsMouseDragging(ImGuiMouseButton_Middle)))
     {
@@ -463,9 +484,14 @@ SceneCanvasResult draw_scene_canvas(SceneManager&               scene,
 
     if (!bounds.valid)
     {
-        draw_list->AddText(ImVec2(origin.x + 12.0f, origin.y + 12.0f),
-                           IM_COL32(170, 170, 170, 255),
-                           "No geometry to preview yet.");
+        const std::string hint = empty_scene_hint(display_count, fixed_frame);
+        draw_list->AddText(nullptr,
+                           0.0f,
+                           ImVec2(origin.x + 12.0f, origin.y + 12.0f),
+                           spectra::ui::to_imu32(spectra::ui::theme().text_secondary),
+                           hint.c_str(),
+                           nullptr,
+                           std::max(size.x - 24.0f, 1.0f));
         draw_list->PopClipRect();
         return result;
     }
@@ -492,6 +518,16 @@ SceneCanvasResult draw_scene_canvas(SceneManager&               scene,
 }
 }   // namespace
 #endif
+
+std::string empty_scene_hint(size_t display_count, const std::string& fixed_frame)
+{
+    if (display_count == 0)
+        return "Nothing to show yet. Open the Displays panel and click Add Display.";
+    if (fixed_frame.empty())
+        return "Nothing to show yet. No fixed frame: choose one, or wait for TF.";
+    return "Nothing to show yet in the fixed frame \"" + fixed_frame
+           + "\". The Displays panel tells what each display waits for.";
+}
 
 void SceneViewport::draw(bool*              p_open,
                          const std::string& fixed_frame,
@@ -534,62 +570,50 @@ void SceneViewport::draw(bool*              p_open,
         window_draw_list->ChannelsSetCurrent(1);
     }
 
-    const ImGuiStyle& style             = ImGui::GetStyle();
-    const auto        same_line_if_fits = [&](float width)
-    {
-        const float needed = width + style.ItemSpacing.x;
-        if (ImGui::GetContentRegionAvail().x >= needed)
-        {
-            ImGui::SameLine();
-            return true;
-        }
-        return false;
-    };
-    const auto small_button_width = [&](const char* label)
-    { return ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f; };
-    const auto radio_width = [&](const char* label)
-    { return ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x; };
-    const auto checkbox_width = radio_width;
+    const ImGuiStyle& style = ImGui::GetStyle();
 
     if (ImGui::SmallButton("Reset View"))
     {
         camera_.reset();
         camera_initialized_ = fit_camera_to_scene(scene, camera_);
     }
-    same_line_if_fits(small_button_width("Top"));
+    same_line_if_fits(button_width("Top"));
     if (ImGui::SmallButton("Top"))
     {
-        camera_.align_view_to_axis(spectra::Camera::AxisView::PositiveZ);
+        camera_.set_view_preset(spectra::Camera::ViewPreset::Top);
         camera_initialized_ = true;
     }
-    same_line_if_fits(small_button_width("Front"));
+    // In ROS x is forward and y is left.
+    same_line_if_fits(button_width("Front"));
     if (ImGui::SmallButton("Front"))
-    {
-        camera_.align_view_to_axis(spectra::Camera::AxisView::PositiveY);
-        camera_initialized_ = true;
-    }
-    same_line_if_fits(small_button_width("Side"));
-    if (ImGui::SmallButton("Side"))
     {
         camera_.align_view_to_axis(spectra::Camera::AxisView::PositiveX);
         camera_initialized_ = true;
     }
-    same_line_if_fits(small_button_width("Fit View"));
+    same_line_if_fits(button_width("Side"));
+    if (ImGui::SmallButton("Side"))
+    {
+        camera_.align_view_to_axis(spectra::Camera::AxisView::PositiveY);
+        camera_initialized_ = true;
+    }
+    same_line_if_fits(button_width("Fit View"));
     if (ImGui::SmallButton("Fit View"))
         camera_initialized_ = fit_camera_to_scene(scene, camera_);
-    same_line_if_fits(radio_width("Perspective"));
+    same_line_if_fits(checkbox_width("Perspective"));
     int projection =
         camera_.projection_mode == spectra::Camera::ProjectionMode::Perspective ? 0 : 1;
     if (ImGui::RadioButton("Perspective", projection == 0))
         camera_.set_projection(spectra::Camera::ProjectionMode::Perspective);
-    same_line_if_fits(radio_width("Ortho"));
+    same_line_if_fits(checkbox_width("Ortho"));
     if (ImGui::RadioButton("Ortho", projection == 1))
         camera_.set_projection(spectra::Camera::ProjectionMode::Orthographic);
     same_line_if_fits(ImGui::GetFrameHeight() + style.ItemInnerSpacing.x
                       + ImGui::CalcTextSize("Background").x);
-    ImGui::ColorEdit4("Background",
-                      background_rgba_.data(),
-                      ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaPreviewHalf);
+    std::array<float, 4> background = shown_background_rgba();
+    if (ImGui::ColorEdit4("Background",
+                          background.data(),
+                          ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaPreviewHalf))
+        background_rgba_ = background;
     same_line_if_fits(checkbox_width("Measure"));
     bool measure = measure_tool_.active();
     if (ImGui::Checkbox("Measure", &measure))
@@ -634,10 +658,12 @@ void SceneViewport::draw(bool*              p_open,
 
     const SceneCanvasResult interaction = draw_scene_canvas(scene,
                                                             camera_,
-                                                            background_rgba_,
+                                                            background,
                                                             camera_initialized_,
                                                             paint,
-                                                            ImVec2(avail.x, canvas_height));
+                                                            ImVec2(avail.x, canvas_height),
+                                                            display_count,
+                                                            fixed_frame);
     if (interaction.clicked && measure_tool_.active())
     {
         const ImVec2       origin_screen{canvas_x_, canvas_y_};

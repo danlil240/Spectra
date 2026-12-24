@@ -2,12 +2,15 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string_view>
+#include <utility>
 
 #include "bag_player.hpp"
 #include "figure_lines.hpp"
@@ -30,12 +33,12 @@
 #include "ui/native_dialog_policy.hpp"
 #include "ui/overlay/toast_queue.hpp"
 #include "ui/workspace/native_plugin.hpp"
-#include "../../../../third_party/tinyfiledialogs.h"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
     #include <imgui_internal.h>
 
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/shell/menu_bar.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/shell/panel_registry.hpp"
@@ -222,6 +225,7 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host, const RosS
     plots_ = std::make_unique<RosLivePlots>(plugin_.core(), plugin_.origin_ns());
     plots_->set_lost_handler([&plugin](uint64_t instance, const RosPlotSpec& spec)
                              { plugin.add_lost_line(instance, spec); });
+    plots_->set_wake([&app = plugin_.host()] { app.request_redraw("ROS data"); });
     if (RosPluginBag* bag = plugin_.bag())
         bag_plots_ = std::make_unique<RosBagPlots>(plugin_.core(), *bag);
     plots_panel_ = std::make_unique<RosPlotsPanel>(
@@ -256,7 +260,7 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host, const RosS
             plugin_.core(),
             *recording,
             RosRecordPanel::Actions{[this](const RosRecordingOptions& options)
-                                    { start_recording(options); },
+                                    { return start_recording(options); },
                                     [this] { stop_recording(); },
                                     [this](const std::string& path) { request_open_bag(path); }});
     video_     = std::make_unique<RosVideoRecording>(RosVideoRecording::Actions{
@@ -325,6 +329,7 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host, const RosS
                             BagPlayer* player = plugin_.core().bag_player();
                             if (player && player->is_open())
                                 transport_->draw(*player, host_.shown_figures());
+                            draw_plot_notes();
                         });
             });
         host_.set_binding_provider(
@@ -585,8 +590,8 @@ void RosPluginWindow::register_commands_and_menu()
                 {
                     if (const RosRecording* rec = plugin_.recording(); rec && rec->active())
                         stop_recording();
-                    else
-                        start_recording({});
+                    else if (const std::string error = start_recording({}); !error.empty())
+                        host_.toasts().error("Could not start recording", error);
                 });
     add_command(kVideoCommand,
                 "Start or Stop Recording a Video of the Window",
@@ -632,7 +637,8 @@ void RosPluginWindow::register_commands_and_menu()
         menu.add(std::move(group));
     }
     MenuAction layouts;
-    layouts.label = "Panel Layout";
+    layouts.label           = "Panel Layout";
+    layouts.section_heading = true;
     for (const std::string& layout : ros_layout_names())
     {
         MenuAction item;
@@ -677,7 +683,7 @@ void RosPluginWindow::register_commands_and_menu()
     close_bag.enabled    = [this]
     {
         const RosPluginBag* bag = plugin_.bag();
-        return bag && bag->is_open();
+        return bag && (bag->is_open() || bag->is_opening());
     };
     menu.add(std::move(close_bag));
     menu.add_separator();
@@ -744,6 +750,7 @@ bool RosPluginWindow::background_tick()
         bag_generation_ = bag->generation();
         fill_waiting_from_bag();
     }
+    show_bag_opening();
     update_status_segment();
     update_bag_keys();
     if (panel_visible(kSceneId))
@@ -753,6 +760,8 @@ bool RosPluginWindow::background_tick()
     {
         if (const std::string error = recording->take_error(); !error.empty())
             host_.toasts().error("Bag recording", error);
+        if (recording->take_finished())
+            recording_finished(*recording);
     }
 
     const double now_s = steady_seconds();
@@ -769,7 +778,9 @@ bool RosPluginWindow::background_tick()
     resume_lost_lines();
     const std::vector<Figure*> shown = host_.shown_figures();
     const std::vector<Figure*> all   = all_figures();
-    bool                       fed   = plots_->tick(shown, all);
+    if (plots_->origin_ns() == 0)
+        plots_->set_origin_ns(plugin_.origin_ns());
+    bool fed = plots_->tick(shown, all);
     if (const std::string error = plots_->take_error(); !error.empty())
         set_status(error, true);
     if (bag_plots_)
@@ -786,14 +797,42 @@ bool RosPluginWindow::background_tick()
 
     const BagPlayer* player = plugin_.core().bag_player();
     if (fed || (player && player->is_open() && player->is_playing())
-        || (recording && recording->active()) || video_->active())
+        || (bag_plots_ && bag_plots_->busy()) || (plugin_.bag() && plugin_.bag()->is_opening())
+        || plugin_.core().bag_feed_behind() || (player && player->behind())
+        || (recording && (recording->active() || recording->saving())) || video_->active())
         return true;
-    for (const std::string& id : panel_ids_)
+    return panels_need_frame(now_s);
+}
+
+bool RosPluginWindow::panels_need_frame(double now_s)
+{
+    const bool shown =
+        std::ranges::any_of(panel_ids_,
+                            [this](const std::string& id)
+                            { return id != kDisplayWindowsId && panel_visible(id.c_str()); })
+        || (panel_visible(kDisplayWindowsId)
+            && std::ranges::any_of(plugin_.core().displays(),
+                                   [](const auto& display)
+                                   { return display && display->shows_window(); }));
+    const bool opened = shown && !panels_shown_;
+    panels_shown_     = shown;
+    if (!shown)
+        return false;
+
+    // At the full rate while something arrives.  Ages, rates and what a worker found also
+    // change without, and get a slower one.
+    constexpr double kActiveS = 0.5;
+    constexpr double kQuietS  = 0.2;
+    const uint64_t   activity = plugin_.core().activity() + panels_->activity();
+    if (activity != seen_activity_ || opened)
     {
-        if (id != kDisplayWindowsId && panel_visible(id.c_str()))
-            return true;
+        seen_activity_  = activity;
+        active_until_s_ = now_s + kActiveS;
     }
-    return false;
+    if (now_s >= active_until_s_ && now_s - last_panel_frame_s_ < kQuietS)
+        return false;
+    last_panel_frame_s_ = now_s;
+    return true;
 }
 
 std::vector<Figure*> RosPluginWindow::all_figures()
@@ -843,8 +882,13 @@ void RosPluginWindow::with_new_figure(std::function<void(Figure&)> fn)
                     "ROS new figure",
                     [&]
                     {
-                        if (Figure* fig = host_.figures().get_figure(id))
-                            fn(*fig);
+                        Figure* fig = host_.figures().get_figure(id);
+                        if (!fig)
+                            return;
+                        // Live data comes in on the right.
+                        if (!plugin_.bag() || !plugin_.bag()->is_open())
+                            fig->legend().position = LegendPosition::TopLeft;
+                        fn(*fig);
                     });
         });
 }
@@ -852,7 +896,11 @@ void RosPluginWindow::with_new_figure(std::function<void(Figure&)> fn)
 void RosPluginWindow::show_layout(const std::string& name)
 {
 #ifdef SPECTRA_USE_IMGUI
-    const std::vector<std::string> shown = ros_layout_panels(name);
+    std::vector<std::string> shown = ros_layout_panels(name);
+    // An open bag keeps its buttons on screen.
+    if (plugin_.bag() && plugin_.bag()->is_open()
+        && std::find(shown.begin(), shown.end(), "ros.bag_playback") == shown.end())
+        shown.push_back("ros.bag_playback");
     // Once the panels of the layout have been docked.
     raise_scene_frames_ = std::find(shown.begin(), shown.end(), kSceneId) != shown.end() ? 3 : 0;
     for (const std::string& id : panel_ids_)
@@ -873,22 +921,31 @@ void RosPluginWindow::apply_start(const RosStartArgs& start)
         host_.toasts().error("ROS start options", start.error);
 
     // First, so that the plots show the recording.
-    bool bag_open = false;
-    if (!cfg.bag.empty())
+    if (RosPluginBag* bag = plugin_.bag(); bag && !cfg.bag.empty())
     {
-        std::string   error;
-        RosPluginBag* bag = plugin_.bag();
-        bag_open          = bag && bag->open(cfg.bag, error);
-        if (!bag_open)
-            host_.toasts().error("Could not open the bag", error);
+        bag->start_open(
+            cfg.bag,
+            [this, alive = std::weak_ptr<int>(alive_)](bool ok, const std::string& error)
+            {
+                if (!ok && !alive.expired())
+                    host_.toasts().error("Could not open the bag", error);
+            });
     }
+    when_bag_opened([this, cfg] { apply_start_config(cfg); });
+}
+
+void RosPluginWindow::apply_start_config(const RosStartConfig& cfg)
+{
+    const RosPluginBag* bag      = plugin_.bag();
+    const bool          bag_open = !cfg.bag.empty() && bag && bag->path() == cfg.bag;
 
     // A list of topics is the set of plots the user wants; otherwise the last
     // session comes back.
     const bool session  = !cfg.session.empty() && open_session(cfg.session);
     const bool restored = !session && cfg.session.empty() && !cfg.no_restore && cfg.topics.empty()
                           && restore_last_session();
-    plugin_.keep_last_session();
+    // Not before the plots of the last session are back.
+    when_bag_opened([this] { plugin_.keep_last_session(); });
     if (!session && !cfg.layout.empty())
         show_layout(cfg.layout);
     else if (!session && !restored)
@@ -1010,10 +1067,15 @@ RosStatus RosPluginWindow::status() const
     const RosCore&    core   = plugin_.core();
     const Ros2Bridge* bridge = core.bridge();
     RosStatus         out;
-    out.running             = bridge && bridge->state() == BridgeState::Spinning;
-    out.node                = node_name(core);
+    out.running = bridge && bridge->state() == BridgeState::Spinning;
+    out.node    = node_name(core);
+    if (bridge && bridge->node())
+        out.domain = bridge->node()->get_node_base_interface()->get_context()->get_domain_id();
     out.sim_time            = bridge && bridge->use_sim_time();
     out.waiting             = plots_->waiting().size();
+    const auto losses       = plots_->losses();
+    out.dropped_samples     = losses.dropped;
+    out.late_samples        = losses.late;
     const BagPlayer* player = core.bag_player();
     if (player && player->is_open())
     {
@@ -1022,11 +1084,17 @@ RosStatus RosPluginWindow::status() const
         out.playhead_s  = player->playhead_sec();
         out.duration_s  = player->duration_sec();
     }
+    if (const RosPluginBag* bag = plugin_.bag(); bag && bag->is_opening())
+    {
+        out.opening   = file_name_of(bag->opening_path());
+        out.opening_s = bag->opening_seconds();
+    }
     if (const RosRecording* rec = plugin_.recording(); rec && rec->active())
     {
         out.recording         = true;
         out.recorded_s        = rec->seconds();
         out.recorded_messages = static_cast<size_t>(rec->messages());
+        out.recording_dropped = static_cast<size_t>(rec->dropped());
     }
     return out;
 }
@@ -1050,8 +1118,8 @@ void RosPluginWindow::update_frame_menu(double now_s)
         for (const std::string& frame : menu_frames_)
         {
             spectra::ui::shell::MenuAction choice;
-            choice.label    = frame.empty() ? "Automatic" : frame;
-            choice.checked  = [this, frame] { return plugin_.core().fixed_frame() == frame; };
+            choice.label   = frame.empty() ? "Automatic" : frame;
+            choice.checked = [this, frame] { return plugin_.core().chosen_fixed_frame() == frame; };
             choice.on_click = [this, frame]
             { guarded(plugin_.errors(), "ROS fixed frame", [&] { set_fixed_frame(frame); }); };
             item.submenu.push_back(std::move(choice));
@@ -1118,9 +1186,10 @@ void RosPluginWindow::export_csv(const std::string& path)
 void RosPluginWindow::update_status_segment()
 {
 #ifdef SPECTRA_USE_IMGUI
-    const RosPluginBag* bag = plugin_.bag();
-    const RosRecording* rec = plugin_.recording();
-    const bool want         = plugin_.is_app() || (bag && bag->is_open()) || (rec && rec->active());
+    const RosPluginBag* bag  = plugin_.bag();
+    const RosRecording* rec  = plugin_.recording();
+    const bool          want = plugin_.is_app() || (bag && (bag->is_open() || bag->is_opening()))
+                      || (rec && rec->active());
     if (want == (status_segment_ != 0))
         return;
     if (!want)
@@ -1142,6 +1211,14 @@ void RosPluginWindow::update_status_segment()
                              ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(c));
                              ImGui::TextUnformatted(ros_status_text(s).c_str());
                              ImGui::PopStyleColor();
+                             if (const std::string why = ros_losses_text(s);
+                                 !why.empty() && ImGui::IsItemHovered())
+                                 ImGui::SetTooltip("%s", why.c_str());
+                             if (s.opening.empty())
+                                 return;
+                             ImGui::SameLine();
+                             if (ImGui::SmallButton("Cancel##ros_open_bag"))
+                                 request_close_bag();
                          });
         });
 #endif
@@ -1273,24 +1350,42 @@ void RosPluginWindow::request_show_log_time(int64_t stamp_ns)
         set_status("No plotted data at the time of this log message", false);
 }
 
-void RosPluginWindow::start_recording(const RosRecordingOptions& options)
+std::string RosPluginWindow::start_recording(const RosRecordingOptions& options)
 {
     RosRecording* recording = plugin_.recording();
     std::string   error;
-    if (!recording || !recording->start(options, error))
-        host_.toasts().error("Could not start recording", error);
-    else
-        host_.toasts().info("Recording to " + recording->path());
+    if (!recording)
+        return "ROS is not running";
+    if (!recording->start(options, error))
+        return error.empty() ? "unknown error" : error;
+    host_.toasts().info("Recording to " + recording->path());
+    std::string skipped;
+    size_t      count = 0;
+    for (const RecordedTopic& topic : recording->topics())
+    {
+        if (!topic.skipped.empty() && ++count <= 5)
+            skipped += topic.name + ": " + topic.skipped + "\n";
+    }
+    if (count > 0)
+        host_.toasts().warning(
+            std::to_string(count) + (count == 1 ? " topic is" : " topics are") + " not recorded",
+            skipped);
+    return {};
+}
+
+void RosPluginWindow::recording_finished(const RosRecording& recording)
+{
+    host_.toasts().success("Recorded " + std::to_string(recording.messages()) + " messages",
+                           recording.path());
+    if (const std::string silent = silent_topics_text(recording.topics()); !silent.empty())
+        host_.toasts().warning("Some topics are empty in the bag", silent);
 }
 
 void RosPluginWindow::stop_recording()
 {
     RosRecording* recording = plugin_.recording();
-    if (!recording || !recording->active())
-        return;
-    recording->stop();
-    host_.toasts().success("Recorded " + std::to_string(recording->messages()) + " messages",
-                           recording->path());
+    if (recording)
+        recording->stop();   // poll() reports the finished bag
 }
 
 void RosPluginWindow::run_bag_action(RosBagTransport::Action action)
@@ -1325,7 +1420,8 @@ void RosPluginWindow::update_bag_keys()
                                                        ? RosBagTransport::action_for(command_id)
                                                        : RosBagTransport::Action::None;
             const RosPluginBag*           open   = plugin_.bag();
-            if (action == RosBagTransport::Action::None || !open || !open->is_open())
+            if (action == RosBagTransport::Action::None || !open || !open->is_open()
+                || !transport_->takes_keys(host_.figures().active_figure()))
                 return true;
             guarded(plugin_.errors(), "ROS bag key", [&] { run_bag_action(action); });
             return false;
@@ -1336,16 +1432,40 @@ bool RosPluginWindow::request_open_bag(const std::string& path)
 {
     host_.open_path(path);
     const RosPluginBag* bag = plugin_.bag();
-    return bag && bag->is_open() && bag->path() == path;
+    return bag && (bag->opening_path() == path || bag->path() == path);
 }
 
 void RosPluginWindow::request_close_bag()
 {
-    if (RosPluginBag* bag = plugin_.bag(); bag && bag->is_open())
+    RosPluginBag* bag = plugin_.bag();
+    if (bag && bag->is_opening())
+    {
+        set_status("Stopped opening " + bag->opening_path(), false);
+        bag->cancel_open();
+    }
+    else if (bag && bag->is_open())
     {
         bag->close();
         set_status("Closed the ROS bag", false);
     }
+}
+
+void RosPluginWindow::show_bag_opening()
+{
+    // Most bags open within a moment: a panel only for the others.
+    constexpr double    kSlowS = 0.5;
+    const RosPluginBag* bag    = plugin_.bag();
+    const bool          slow   = bag && bag->is_opening() && bag->opening_seconds() >= kSlowS;
+    if (slow && !std::exchange(bag_opening_shown_, true))
+        request_show_panel("ros.bag_playback");
+    if (!slow)
+        bag_opening_shown_ = false;
+    std::string text;
+    if (slow)
+        text = std::format("Opening {} ({:.0f} s)",
+                           file_name_of(bag->opening_path()),
+                           std::floor(bag->opening_seconds()));
+    panels_->bag_playback().set_opening(std::move(text), [this] { request_close_bag(); });
 }
 
 void RosPluginWindow::bag_opened(const std::string& path)
@@ -1354,31 +1474,70 @@ void RosPluginWindow::bag_opened(const std::string& path)
     set_status("Opened ROS bag " + path, false);
 }
 
+void RosPluginWindow::draw_plot_notes()
+{
+#ifdef SPECTRA_USE_IMGUI
+    for (Figure* fig : host_.shown_figures())
+    {
+        for (size_t i = 0; fig && i < fig->axes().size(); ++i)
+        {
+            const Axes* ax   = fig->axes()[i].get();
+            std::string text = ax && bag_plots_ ? bag_plots_->loading_text(*ax) : std::string();
+            if (text.empty() && ax)
+                text = plots_->note(*ax);
+            if (text.empty())
+                continue;
+            const Rect&  vp   = ax->viewport();
+            const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+            spectra::ui::canvas_overlay_draw_list()->AddText(
+                ImVec2(vp.x + (vp.w - size.x) * 0.5f, vp.y + (vp.h - size.y) * 0.5f),
+                spectra::ui::to_imu32(spectra::ui::theme().text_secondary),
+                text.c_str());
+        }
+    }
+#endif
+}
+
+void RosPluginWindow::when_bag_opened(std::function<void()> fn)
+{
+    RosPluginBag* bag = plugin_.bag();
+    if (!bag)
+    {
+        fn();
+        return;
+    }
+    bag->when_opened(
+        [this, alive = std::weak_ptr<int>(alive_), fn = std::move(fn)]
+        {
+            if (!alive.expired())
+                guarded(plugin_.errors(), "ROS bag", fn);
+        });
+}
+
 void RosPluginWindow::open_bag_dialog(bool folder)
 {
     if (!spectra::native_dialogs_enabled())
     {
-        set_status("Native file dialogs are disabled; open the bag with File > Open", true);
+        host_.toasts().error("Open ROS bag",
+                             "File dialogs are switched off here (SPECTRA_NO_NATIVE_DIALOGS). "
+                             "Start Spectra with the bag's path instead.");
         return;
     }
-    spectra::DialogEnvGuard env_guard;
-    const char*             home         = std::getenv("HOME");
-    const std::string       default_path = home ? std::string(home) + "/" : "/";
-    const char*             chosen       = nullptr;
-    if (folder)
-        chosen = tinyfd_selectFolderDialog("Open ROS 2 bag folder", default_path.c_str());
-    else
+    const char*       home  = std::getenv("HOME");
+    const std::string start = home ? home : "/";
+    auto              open  = [this, alive = std::weak_ptr<int>(alive_)](const std::string& path)
     {
-        const char* patterns[] = {"*.mcap", "*.db3"};
-        chosen                 = tinyfd_openFileDialog("Open ROS 2 bag",
-                                       default_path.c_str(),
-                                       2,
-                                       patterns,
-                                       "ROS 2 bag (*.mcap, *.db3)",
-                                       0);
-    }
-    if (chosen && *chosen)
-        request_open_bag(chosen);
+        if (!alive.expired() && !path.empty())
+            guarded(plugin_.errors(), "ROS open bag", [&] { request_open_bag(path); });
+    };
+    if (folder)
+        spectra::ask_open_folder_async("Open ROS 2 bag folder", start, std::move(open));
+    else
+        spectra::ask_open_path_async("Open ROS 2 bag",
+                                     {"*.mcap", "*.db3"},
+                                     "ROS 2 bag",
+                                     start,
+                                     std::move(open));
 }
 
 bool RosPluginWindow::is_favorite_topic(const std::string& topic) const

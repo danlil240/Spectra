@@ -14,6 +14,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -88,7 +90,12 @@ class ULogFilePanel
     void set_seek_callback(SeekCallback cb) { seek_cb_ = std::move(cb); }
     // Seconds subtracted from the times in the Log tab (the plots' time
     // origin).  The seek callback still receives the logged boot time.
-    void   set_time_offset(double seconds) { time_offset_s_ = seconds; }
+    // `time_of_day`: what is left then is a time of day.
+    void set_time_offset(double seconds, bool time_of_day)
+    {
+        time_offset_s_ = seconds;
+        time_of_day_   = time_of_day;
+    }
     double time_offset() const { return time_offset_s_; }
 
     // The Parameters table's filters (non-default / changed / differences /
@@ -161,6 +168,9 @@ class ULogFilePanel
         const Px4TopicLister* mgr{nullptr};
         uint64_t              generation{static_cast<uint64_t>(-1)};
         std::vector<TopicRow> rows;
+        // What `filter` leaves of each row.
+        std::string             filter;
+        std::vector<TopicMatch> matches;
     };
     const std::vector<TopicRow>& topic_rows(const ULogReader&     reader,
                                             const Px4TopicLister& mgr,
@@ -243,16 +253,24 @@ class ULogFilePanel
     uint64_t              param_rows_other_generation_{static_cast<uint64_t>(-1)};
     ParamFilter           param_filter_;
     ParamFilter           param_filter_applied_;
-    char                  param_text_buf_[96]{};
-    char                  param_export_path_[512]{};
-    std::string           param_export_status_;
-    std::string           param_export_dir_;
+    // Texts of the Metadata tab, for the log of this generation.
+    std::optional<uint64_t> metadata_of_;
+    std::string             release_text_;
+    std::string             airframe_text_;
+    std::string             utc_start_text_;
+    char                    param_text_buf_[96]{};
+    char                    param_export_path_[512]{};
+    std::string             param_export_status_;
+    std::string             param_export_dir_;
+    // Set by the save dialog, which may outlive this panel.
+    std::shared_ptr<std::string> param_export_chosen_ = std::make_shared<std::string>();
 
     FieldCallback field_cb_;
     bool          new_subplot_supported_{false};
     FileCallback  file_cb_;
     SeekCallback  seek_cb_;
     double        time_offset_s_{0.0};
+    bool          time_of_day_{false};
 };
 
 }   // namespace spectra::px4

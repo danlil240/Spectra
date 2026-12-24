@@ -1,7 +1,8 @@
 #pragma once
 
-// nav_request.hpp — ImGui keyboard-focus requests that still need a frame.
+// nav_request.hpp — ImGui focus requests and input that still need a frame.
 
+#include <algorithm>
 #include <imgui.h>
 #include <imgui_internal.h>
 
@@ -18,6 +19,15 @@ namespace spectra::ui
 inline bool nav_request_pending(const ImGuiContext& g)
 {
     return g.NavMoveSubmitted || g.NavMoveScoringItems || g.NavNextActivateId != 0;
+}
+
+// Frames still to draw for input that ImGui held back, asked after NewFrame():
+// a press and a release that arrived together are handled in two frames, and a
+// menu the release opens is measured in one more before it is seen.
+inline int frames_due_after_input(const ImGuiContext& g, int due)
+{
+    constexpr int FRAMES = 3;
+    return g.InputEventsQueue.Size > 0 ? FRAMES : std::max(0, due - 1);
 }
 
 }   // namespace spectra::ui

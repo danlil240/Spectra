@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "draw/series_look.hpp"
+#include "ui/input/view_history.hpp"
 #include "ui/viewmodel/alive_token.hpp"
 #include "ui/viewmodel/axes_view_model.hpp"
 #include "ui/viewmodel/series_view_model.hpp"
@@ -49,7 +50,6 @@ class FigureViewModel : public SeriesLooks
         IsModified,
         CustomTitle,
         HomeLimits,
-        ZoomCache,
         AxesSnapshots,
     };
 
@@ -108,10 +108,7 @@ class FigureViewModel : public SeriesLooks
     void               set_custom_title(const std::string& title);
 
     // Initial axes limits for Home button
-    struct InitialLimits
-    {
-        AxisLimits x, y;
-    };
+    using InitialLimits = HomeView;
     // The limits @p ax started with, or nullptr.  Keyed by instance ID, so
     // an entry of a destroyed axes can never be picked up by a new object.
     const InitialLimits* home_limits_for(const Axes* ax) const;
@@ -130,22 +127,6 @@ class FigureViewModel : public SeriesLooks
     // else the default 45 / 30 degree start view).  Target and distance stay
     // as they are (Home fits them to the data first).
     void restore_home_camera(Axes3D& ax) const;
-
-    // Zoom cache
-    float  cached_data_min() const { return cached_data_min_; }
-    float  cached_data_max() const { return cached_data_max_; }
-    size_t cached_zoom_series_count() const { return cached_zoom_series_count_; }
-    bool   zoom_cache_valid() const { return zoom_cache_valid_; }
-    void   set_zoom_cache(float data_min, float data_max, size_t series_count);
-    // Y extent for the status-bar zoom (S3-17), set together with the X one.
-    float cached_data_y_min() const { return cached_data_y_min_; }
-    float cached_data_y_max() const { return cached_data_y_max_; }
-    void  set_zoom_cache_y(float data_min, float data_max)
-    {
-        cached_data_y_min_ = data_min;
-        cached_data_y_max_ = data_max;
-    }
-    void invalidate_zoom_cache();
 
     // ── Sub-ViewModels ───────────────────────────────────────────────
     // Lazy-created per-axes and per-series view-models.  Callers use
@@ -186,14 +167,6 @@ class FigureViewModel : public SeriesLooks
     // Home limits / cameras — keyed by AxesBase::instance_id()
     std::unordered_map<std::uint64_t, InitialLimits> home_limits_;
     std::unordered_map<std::uint64_t, Camera>        home_cameras_;
-
-    // Zoom cache
-    float  cached_data_min_          = 0.0f;
-    float  cached_data_max_          = 0.0f;
-    float  cached_data_y_min_        = 0.0f;
-    float  cached_data_y_max_        = 0.0f;
-    size_t cached_zoom_series_count_ = 0;
-    bool   zoom_cache_valid_         = false;
 
     // Sub-ViewModels — keyed by instance ID (never reused): an entry of a
     // destroyed axes/series can never be picked up by a new object.

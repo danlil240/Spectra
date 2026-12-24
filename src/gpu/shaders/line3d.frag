@@ -38,11 +38,14 @@ layout(push_constant) uniform SeriesPC {
     float _pad2[2];
 };
 
-layout(location = 0) in float v_distance_to_edge;
-layout(location = 1) in float v_line_length;
-layout(location = 2) in float v_along_line;
-layout(location = 3) in float v_cumulative_dist;
-layout(location = 4) in vec3 v_model_pos;
+layout(location = 0) noperspective in vec2 v_pos;
+layout(location = 1) flat in float v_length;
+layout(location = 2) flat in float v_phase;
+layout(location = 3) in vec3 v_model_pos;
+layout(location = 4) flat in vec4 v_before;
+layout(location = 5) flat in vec4 v_seg;
+layout(location = 6) flat in vec4 v_after;
+layout(location = 7) flat in uint v_neighbours;
 
 layout(location = 0) out vec4 out_color;
 
@@ -84,42 +87,58 @@ vec3 apply_depth_cue(vec3 rgb, vec3 world_pos, float strength) {
     return mix(rgb, depth_cue_color, s * t);
 }
 
+// Opaque ones draw in two passes: the core writes depth, then the soft edge,
+// which blends with what is behind and so writes none, once every core is there.
+// 0: everything, 1: core, 2: edge.
+bool other_pass(bool core, int pass) {
+    return pass != 0 && core != (pass == 1);
+}
+
+// Distance from q to the segment a-b.  `precise` keeps the result
+// bit-identical between the draws of neighbouring segments.
+float seg_dist(vec2 q, vec2 a, vec2 b) {
+    precise vec2  ab = b - a;
+    precise vec2  aq = q - a;
+    precise float l2 = dot(ab, ab);
+    precise float t  = l2 > 0.0 ? clamp(dot(aq, ab) / l2, 0.0, 1.0) : 0.0;
+    precise float d  = length(aq - ab * t);
+    return d;
+}
+
 void main() {
     // Discard fragments outside the bounding box
     const float BOX_HS = 3.0; // must match Axes3D::box_half_size()
     if (any(greaterThan(abs(v_model_pos), vec3(BOX_HS)))) discard;
 
     float half_w = line_width * 0.5;
-    // AA feather width in pixels — 1.0px gives crisp but smooth edges
-    float aa = 1.0;
+    // The soft edge is one framebuffer pixel wide.
+    float aa = 1.0 / max(pixel_scale, 1.0);
 
-    // ── Edge anti-aliasing ──────────────────────────────────────────────
-    float dist = abs(v_distance_to_edge);
-    float edge_alpha = smoothstep(half_w + aa, half_w, dist);
-
-    // Round caps at segment endpoints
-    float cap_start = length(vec2(v_along_line, v_distance_to_edge));
-    float cap_end   = length(vec2(v_along_line - v_line_length, v_distance_to_edge));
-
-    if (v_along_line < 0.0) {
-        edge_alpha = min(edge_alpha, smoothstep(half_w + aa, half_w, cap_start));
+    // The segment is a capsule, which makes the joins and the ends round.  A pixel
+    // near a joint belongs to the nearest segment, the lower one on a tie.
+    float past = max(max(-v_pos.x, v_pos.x - v_length), 0.0);
+    float dist = length(vec2(past, v_pos.y));
+    if (v_neighbours != 0u) {
+        vec2  q = gl_FragCoord.xy / max(pixel_scale, 1.0) - viewport_origin;
+        float d = seg_dist(q, v_seg.xy, v_seg.zw);
+        if ((v_neighbours & 1u) != 0u && seg_dist(q, v_before.xy, v_before.zw) <= d) discard;
+        if ((v_neighbours & 2u) != 0u && seg_dist(q, v_after.xy, v_after.zw) < d) discard;
     }
-    if (v_along_line > v_line_length) {
-        edge_alpha = min(edge_alpha, smoothstep(half_w + aa, half_w, cap_end));
-    }
+    float edge_alpha = 1.0 - smoothstep(half_w, half_w + aa, dist);
 
     // ── Dash pattern with smooth anti-aliased transitions ───────────────
     float dash_alpha = 1.0;
     if (dash_count > 0 && dash_total > 0.0) {
         // Use round-cap dashes: treat each dash as a capsule SDF.
         // The dash_sdf gives signed distance to nearest gap boundary.
-        float d = dash_sdf(v_cumulative_dist);
-        // Smooth transition over 1.5px for crisp but not jagged edges
-        dash_alpha = smoothstep(aa * 0.5, -aa * 0.5, d);
+        float d = dash_sdf(v_phase + clamp(v_pos.x, 0.0, v_length));
+        dash_alpha = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d);
     }
 
     float alpha = edge_alpha * dash_alpha;
-    if (alpha < 0.002) discard;
+    // _pad2[1] = pass.  The core of a line thinner than a pixel is one wide.
+    bool core = dist <= max(half_w, 0.5) && dash_alpha >= 0.99;
+    if (alpha < 0.002 || other_pass(core, int(_pad2[1]))) discard;
 
     // _pad2[0] = depth shade strength (LineSeries3D::depth_shade).
     out_color = vec4(apply_depth_cue(color.rgb, v_model_pos, _pad2[0]), color.a * opacity * alpha);

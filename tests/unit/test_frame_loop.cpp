@@ -1,0 +1,447 @@
+// The frame loop of an app with open windows: when a window is drawn, at which
+// size, and with what.  Needs a display (run under xvfb-run).
+
+#include <gtest/gtest.h>
+
+#include <spectra/app.hpp>
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <functional>
+#include <utility>
+#include <filesystem>
+#include <iterator>
+#include <memory>
+#include <vector>
+
+#include "render/vulkan/vk_backend.hpp"
+#include "render/vulkan/window_context.hpp"
+#include "ui/app/session_runtime.hpp"
+#include "ui/app/window_ui_context.hpp"
+#include "ui/commands/command_registry.hpp"
+#include "ui/figures/figure_manager.hpp"
+#include "ui/imgui/imgui_integration.hpp"
+#include "ui/window/window_manager.hpp"
+#include "ui/workspace/document_session.hpp"
+
+#ifdef SPECTRA_USE_GLFW
+    #define GLFW_INCLUDE_NONE
+    #include <GLFW/glfw3.h>
+#endif
+
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+#endif
+
+using namespace spectra;
+
+#if defined(SPECTRA_USE_GLFW) && defined(SPECTRA_USE_IMGUI)
+
+namespace
+{
+
+bool has_display()
+{
+    const char* x = std::getenv("DISPLAY");
+    const char* w = std::getenv("WAYLAND_DISPLAY");
+    return (x && *x) || (w && *w);
+}
+
+class FrameLoop : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        if (!has_display())
+            GTEST_SKIP() << "No display (run under xvfb-run)";
+        app_     = std::make_unique<App>(AppConfig{.headless = false, .socket_path = ""});
+        auto& ax = app_->figure({.width = 640, .height = 480}).subplot(1, 1, 1);
+        line_ =
+            &ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 0.0f});
+        app_->init_runtime();
+        if (!app_->backend() || app_->backend()->swapchain_width() == 0 || !app_->session()
+            || !app_->window_manager())
+            GTEST_SKIP() << "No windowed Vulkan backend";
+        settle();
+    }
+
+    void TearDown() override
+    {
+        if (app_)
+            app_->shutdown_runtime();
+        app_.reset();
+    }
+
+    WindowContext& window() { return *app_->window_manager()->windows().front(); }
+
+    // Until nothing is left to draw.
+    void settle()
+    {
+        for (int i = 0; i < 200; ++i)
+        {
+            app_->step();
+            if (app_->session()->redraw_tracker().is_idle())
+                return;
+        }
+        ADD_FAILURE() << "the window never comes to rest";
+    }
+
+    std::unique_ptr<App> app_;
+    LineSeries*          line_ = nullptr;
+};
+
+}   // namespace
+
+TEST_F(FrameLoop, AnUncoveredWindowKeepsItsSwapchain)
+{
+    const auto before     = window().swapchain.swapchain;
+    window().needs_resize = true;   // what the expose event sets
+    app_->session()->redraw_tracker().mark_dirty("test");
+    app_->step();
+    EXPECT_EQ(window().swapchain.swapchain, before);
+}
+
+TEST_F(FrameLoop, AWindowThatRestsAfterAResizeHasItsLastSize)
+{
+    auto* glfw = static_cast<GLFWwindow*>(window().glfw_window);
+    for (int i = 0; i <= 20; ++i)
+    {
+        glfwSetWindowSize(glfw, 900 + 7 * i, 640 + 3 * i);
+        app_->step();
+    }
+    settle();
+    int w = 0;
+    int h = 0;
+    glfwGetFramebufferSize(glfw, &w, &h);
+    EXPECT_EQ(w, 1040);
+    EXPECT_EQ(h, 700);
+    EXPECT_EQ(window().swapchain.extent.width, static_cast<uint32_t>(w));
+    EXPECT_EQ(window().swapchain.extent.height, static_cast<uint32_t>(h));
+    EXPECT_FALSE(window().swapchain_dirty || window().swapchain_invalidated);
+}
+
+// The wait for the display comes before the input is read, not between reading it
+// and drawing, so a pan stays closer to the pointer.
+TEST_F(FrameLoop, TheNextImageIsThereBeforeTheInputIsRead)
+{
+    settle();
+    window().resize_time = std::chrono::steady_clock::now();
+    app_->session()->redraw_tracker().mark_dirty("test");
+    app_->step();
+    EXPECT_FALSE(window().image_acquired) << "the next size would replace it";
+
+    window().resize_time = {};
+    app_->session()->redraw_tracker().mark_dirty("test");
+    app_->step();
+    EXPECT_TRUE(window().image_acquired);
+
+    // An image that is not drawn into after all.
+    glfwSetWindowSize(static_cast<GLFWwindow*>(window().glfw_window), 900, 700);
+    settle();
+    EXPECT_EQ(window().swapchain.extent.width, 900u);
+    EXPECT_FALSE(window().image_acquired) << "kept while the window rests";
+}
+
+// Windows keeps the event loop to itself while a window is dragged; the frames
+// drawn meanwhile show data that arrives.
+TEST_F(FrameLoop, AFrameDuringAWindowDragShowsNewData)
+{
+    line_->set_thread_safe(true);
+    settle();
+    line_->append(3.0f, 1.0f);
+    ASSERT_EQ(line_->x_data().size(), 3u);
+    app_->window_manager()->request_interactive_frame();
+    EXPECT_EQ(line_->x_data().size(), 4u);
+}
+
+// The legend, data tips, cursor and plugin overlays are drawn where the plot is
+// in the same frame, also while a resize or a panel moves it.
+TEST_F(FrameLoop, OverlaysAreDrawnWhereThePlotIsInTheSameFrame)
+{
+    Rect overlay{};
+    app_->window_manager()->overlay_registry().register_overlay(
+        "test",
+        [&overlay](const OverlayDrawContext& c)
+        { overlay = Rect{c.viewport_x, c.viewport_y, c.viewport_w, c.viewport_h}; });
+    const auto& ax    = *app_->figure_registry().get(window().active_figure_id)->axes()[0];
+    const auto  check = [&](const char* what)
+    {
+        const Rect first = ax.viewport();
+        bool       moved = false;
+        for (int i = 0; i < 30; ++i)
+        {
+            app_->session()->redraw_tracker().mark_dirty("test");
+            app_->step();
+            const Rect vp = ax.viewport();
+            moved         = moved || vp.w != first.w;
+            ASSERT_FLOAT_EQ(overlay.x, vp.x) << what << ", frame " << i;
+            ASSERT_FLOAT_EQ(overlay.w, vp.w) << what << ", frame " << i;
+            ASSERT_FLOAT_EQ(overlay.h, vp.h) << what << ", frame " << i;
+        }
+        EXPECT_TRUE(moved) << what;
+    };
+    ASSERT_TRUE(window().ui_ctx->cmd_registry.execute("panel.toggle_inspector"));
+    check("inspector");
+    glfwSetWindowSize(static_cast<GLFWwindow*>(window().glfw_window), 1100, 800);
+    check("resize");
+    app_->window_manager()->overlay_registry().unregister_overlay("test");
+}
+
+// A program with its own loop around step().
+TEST_F(FrameLoop, WhatAProgramChangesBetweenStepsIsDrawn)
+{
+    const RedrawTracker& tracker = app_->session()->redraw_tracker();
+    line_->append(3.0f, 1.0f);
+    app_->step();
+    EXPECT_FALSE(tracker.is_idle()) << "new samples";
+    settle();
+    app_->figure_registry().get(window().active_figure_id)->axes_mut()[0]->xlim(0.0, 2.0);
+    app_->step();
+    EXPECT_FALSE(tracker.is_idle()) << "new limits";
+    settle();   // nothing more changes: it rests again
+}
+
+TEST_F(FrameLoop, AStepWithNothingToDrawTakesNoLongerThanAFrame)
+{
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 20; ++i)
+        app_->step();
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
+}
+
+TEST_F(FrameLoop, ATextFieldWithTheFocusOnlyBlinks)
+{
+    ASSERT_TRUE(window().ui_ctx->cmd_registry.execute("app.command_palette"));
+    app_->session()->redraw_tracker().mark_dirty("test");
+    auto* context = static_cast<ImGuiContext*>(window().imgui_context);
+    ImGui::SetCurrentContext(context);
+    const auto run = [&](std::chrono::milliseconds time)
+    {
+        const int  first = ImGui::GetFrameCount();
+        const auto start = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - start < time)
+            app_->step();
+        ImGui::SetCurrentContext(context);
+        return ImGui::GetFrameCount() - first;
+    };
+    run(std::chrono::milliseconds(700));   // the palette opens
+    ASSERT_TRUE(ImGui::GetIO().WantTextInput);
+    const int frames = run(std::chrono::seconds(1));
+    EXPECT_GE(frames, 3) << "the caret does not blink";
+    EXPECT_LE(frames, 12) << "drawn all the time";
+}
+
+// Two displays of different scale: each window is drawn at its own.
+TEST_F(FrameLoop, EachWindowHasTheScaleOfItsDisplay)
+{
+    auto figure = std::make_unique<Figure>(FigureConfig{.width = 900, .height = 700});
+    figure->subplot(1, 1, 1);
+    const Figure&  shown = *figure;
+    WindowManager& wm    = *app_->window_manager();
+    WindowContext* second =
+        wm.create_window_with_ui(900,
+                                 700,
+                                 "second",
+                                 app_->figure_registry().register_figure(std::move(figure)));
+    ASSERT_NE(second, nullptr);
+    settle();
+    ui::ThemeManager& theme = *window().ui_ctx->theme_mgr;
+    const auto        look  = [&](const WindowContext& w)
+    {
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(w.imgui_context));
+        return std::pair{ImGui::GetStyle().FontScaleMain, theme.ui_scale()};
+    };
+    const float margin = shown.axes()[0]->viewport().x;
+
+    second->ui_ctx->imgui_ui->set_display_scale(2.0f);
+    app_->session()->redraw_tracker().mark_dirty("test");
+    settle();
+    EXPECT_EQ(look(window()), std::pair(1.0f, 1.0f));
+    EXPECT_EQ(look(*second), std::pair(2.0f, 2.0f));
+    EXPECT_GT(shown.axes()[0]->viewport().x, margin * 1.5f) << "the plot's margins and text";
+    // A tab torn out of it gets a window that is not scaled twice.
+    EXPECT_EQ(wm.new_window_size(&shown, second), std::pair(450u, 350u));
+    EXPECT_EQ(wm.new_window_size(&shown, &window()), std::pair(900u, 700u));
+
+    // The setting goes on top of it, and is saved without it.
+    look(*second);
+    theme.set_ui_scale(1.25f);
+    app_->session()->redraw_tracker().mark_dirty("test");
+    settle();
+    EXPECT_EQ(look(window()), std::pair(1.25f, 1.25f));
+    EXPECT_EQ(look(*second), std::pair(2.5f, 2.5f));
+    EXPECT_FLOAT_EQ(theme.user_ui_scale(), 1.25f);
+    theme.set_ui_scale(1.0f);
+}
+
+// Each window is drawn for what happens in it.
+TEST_F(FrameLoop, WhatHappensInOneWindowDoesNotDrawTheOther)
+{
+    auto  figure = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+    auto& other  = figure->subplot(1, 1, 1);
+    auto& live   = other.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    live.set_thread_safe(true);
+    WindowManager& wm = *app_->window_manager();
+    WindowContext* second =
+        wm.create_window_with_ui(640,
+                                 480,
+                                 "second",
+                                 app_->figure_registry().register_figure(std::move(figure)));
+    ASSERT_NE(second, nullptr);
+    settle();
+
+    struct Frames
+    {
+        int first  = 0;
+        int second = 0;
+    };
+    const auto count = [](const WindowContext& w)
+    {
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(w.imgui_context));
+        return ImGui::GetFrameCount();
+    };
+    const auto drawn_by = [&](const std::function<void()>& change)
+    {
+        const Frames before{count(window()), count(*second)};
+        change();
+        settle();
+        return Frames{count(window()) - before.first, count(*second) - before.second};
+    };
+    drawn_by([] {});   // what is left of opening the window
+
+    Frames drawn = drawn_by(
+        [&]
+        {
+            auto*      glfw  = static_cast<GLFWwindow*>(window().glfw_window);
+            const auto moved = glfwSetCursorPosCallback(glfw, nullptr);
+            glfwSetCursorPosCallback(glfw, moved);
+            moved(glfw, 300.0, 200.0);
+        });
+    EXPECT_GT(drawn.first, 0) << "pointer over the first window";
+    EXPECT_EQ(drawn.second, 0) << "pointer over the first window";
+
+    drawn = drawn_by([&] { live.append(2.0f, 1.0f); });
+    EXPECT_EQ(drawn.first, 0) << "samples in the second window";
+    EXPECT_GT(drawn.second, 0) << "samples in the second window";
+
+    // What is done in one window and changes the other shows there too.
+    bool changed = false;
+    wm.overlay_registry().register_overlay("test",
+                                           [&](const OverlayDrawContext&)
+                                           {
+                                               if (!std::exchange(changed, true))
+                                                   other.xlim(0.0, 0.5);
+                                           });
+    drawn = drawn_by([&] { app_->session()->redraw_tracker().mark_dirty("test", window().id); });
+    wm.overlay_registry().unregister_overlay("test");
+    EXPECT_TRUE(changed);
+    EXPECT_GT(drawn.second, 0) << "changed by the first window";
+}
+
+// The pointer leaves the bar and the wheel turns before the next frame.
+TEST_F(FrameLoop, AWheelStepRightAfterLeavingAPanelZoomsThePlot)
+{
+    auto* glfw = static_cast<GLFWwindow*>(window().glfw_window);
+    glfwFocusWindow(glfw);
+    settle();
+    Axes&       ax     = *app_->figure_registry().get(window().active_figure_id)->axes_mut()[0];
+    const Rect  vp     = ax.viewport();
+    const auto  before = ax.x_limits();
+    const float cx     = vp.x + vp.w * 0.5f;
+    const float cy     = vp.y + vp.h * 0.5f;
+    glfwSetCursorPos(glfw, cx, cy);
+    settle();
+    double x = 0.0;
+    double y = 0.0;
+    glfwGetCursorPos(glfw, &x, &y);
+    if (std::abs(x - cx) > 2.0 || std::abs(y - cy) > 2.0)
+        GTEST_SKIP() << "the display does not let the pointer be moved";
+
+    const auto moved = glfwSetCursorPosCallback(glfw, nullptr);
+    glfwSetCursorPosCallback(glfw, moved);
+    const auto wheel = glfwSetScrollCallback(glfw, nullptr);
+    glfwSetScrollCallback(glfw, wheel);
+    moved(glfw, 60.0, 8.0);   // on the bar at the top
+    app_->step();
+    ASSERT_TRUE(window().ui_ctx->imgui_ui->wants_capture_mouse());
+    wheel(glfw, 0.0, 1.0);
+    settle();
+    const auto after = ax.x_limits();
+    EXPECT_LT(after.max - after.min, before.max - before.min);
+}
+
+// Images the closed window still renders are finished in the background: the
+// other windows do not stand still for them.
+TEST_F(FrameLoop, ClosingAWindowDoesNotWaitForItsImages)
+{
+    namespace fs = std::filesystem;
+    ASSERT_TRUE(window().ui_ctx->cmd_registry.execute("app.new_window"));
+    settle();
+    WindowManager& wm = *app_->window_manager();
+    ASSERT_EQ(wm.window_count(), 2u);
+    WindowContext& closing = *wm.windows().back();
+
+    const fs::path dir = fs::temp_directory_path() / "spectra_frame_loop_exports";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const auto written = [&dir]
+    { return std::distance(fs::directory_iterator(dir), fs::directory_iterator()); };
+    for (int i = 0; i < 4; ++i)
+        closing.ui_ctx->export_dialog.start_export(
+            *app_->figure_registry().get(closing.active_figure_id),
+            {},
+            (dir / (std::to_string(i) + ".png")).string());
+    wm.destroy_window(closing.id);
+    EXPECT_LT(written(), 4);
+    app_->shutdown_runtime();
+    EXPECT_EQ(written(), 4);
+    fs::remove_all(dir);
+}
+
+// Making a device can stop the drawing of every window for some frames.
+TEST_F(FrameLoop, AnImageIsRenderedOnTheDeviceOfTheWindow)
+{
+    auto&         windows = *static_cast<VulkanBackend*>(app_->backend());
+    VulkanBackend image;
+    const bool    shared = image.share_device(windows);
+    ASSERT_TRUE(image.init(true));
+    EXPECT_EQ(image.device() == windows.device(), shared);
+    EXPECT_NE(image.graphics_queue(), windows.graphics_queue());
+    ASSERT_TRUE(image.create_offscreen_framebuffer(64, 64));
+    image.shutdown();
+
+    app_->session()->redraw_tracker().mark_dirty("test");
+    settle();
+    EXPECT_FALSE(windows.is_device_lost());
+    if (!shared)
+        GTEST_SKIP() << "The device has one graphics queue: an image gets its own device";
+}
+
+TEST_F(FrameLoop, AFigureDeletedWhileItsImageIsRenderedIsStillWritten)
+{
+    const auto png = std::filesystem::temp_directory_path() / "spectra_frame_loop_deleted.png";
+    std::filesystem::remove(png);
+    WindowUIContext& ui = *window().ui_ctx;
+    app_->figure_registry().get(window().active_figure_id)->save_png(png.string());
+    app_->step();   // starts the render
+    ui.fig_mgr->queue_close_keep_window(ui.fig_mgr->active_index());
+    app_->session()->redraw_tracker().mark_dirty("test");
+    settle();
+    EXPECT_EQ(ui.fig_mgr->count(), 0u);
+    app_->shutdown_runtime();
+    EXPECT_TRUE(std::filesystem::exists(png));
+    std::filesystem::remove(png);
+}
+
+#else
+
+TEST(FrameLoop, NeedsGlfwAndImGui)
+{
+    GTEST_SKIP();
+}
+
+#endif

@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "imgui_integration_internal.hpp"
+    #include "core/bidi.hpp"
 
     #include <filesystem>
     #include <algorithm>
@@ -34,6 +35,9 @@
     // Embedded Spectra logo icon
     #include "spectra_icon_embedded.hpp"
 
+    #include "ui/imgui/nav_request.hpp"
+    #include "ui/imgui/popup_keys.hpp"
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/measure_math.hpp"
     #include "ui/overlay/submenu_placement.hpp"
     #include "ui/theme/glass_draw.hpp"
@@ -231,7 +235,7 @@ bool ImGuiIntegration::init(VulkanBackend& backend, GLFWwindow* window, bool ins
     ii.MinImageCount                = backend.min_image_count();
     ii.ImageCount                   = backend.image_count();
     ii.PipelineInfoMain.RenderPass  = backend.render_pass();
-    ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    ii.PipelineInfoMain.MSAASamples = static_cast<VkSampleCountFlagBits>(backend.msaa_samples());
 
     ImGui_ImplVulkan_Init(&ii);
 
@@ -284,7 +288,7 @@ bool ImGuiIntegration::init_sdl3(VulkanBackend& backend, SDL_Window* window)
     ii.MinImageCount                = backend.min_image_count();
     ii.ImageCount                   = backend.image_count();
     ii.PipelineInfoMain.RenderPass  = backend.render_pass();
-    ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    ii.PipelineInfoMain.MSAASamples = static_cast<VkSampleCountFlagBits>(backend.msaa_samples());
 
     ImGui_ImplVulkan_Init(&ii);
 
@@ -393,6 +397,7 @@ void ImGuiIntegration::shutdown()
     if (this_ctx)
         ImGui::SetCurrentContext(this_ctx);
 
+    FileDialogService::instance().cancel_for_context(this_ctx);
     destroy_logo_textures();
     ImGui_ImplVulkan_Shutdown();
     if (!headless_)
@@ -434,6 +439,9 @@ void ImGuiIntegration::on_swapchain_recreated(VulkanBackend& backend)
     if (!initialized_)
         return;
 
+    // A host with several canvases calls this between their frames.
+    if (imgui_context_)
+        ImGui::SetCurrentContext(imgui_context_);
     ImGui_ImplVulkan_SetMinImageCount(backend.min_image_count());
 
     // Section 3F constraint 5: If the render pass handle changed (e.g. format
@@ -456,10 +464,11 @@ void ImGuiIntegration::on_swapchain_recreated(VulkanBackend& backend)
         ii.QueueFamily    = backend.graphics_queue_family();
         ii.Queue          = backend.graphics_queue();
         use_private_imgui_descriptor_pool(ii);
-        ii.MinImageCount                = backend.min_image_count();
-        ii.ImageCount                   = backend.image_count();
-        ii.PipelineInfoMain.RenderPass  = current_rp;
-        ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+        ii.MinImageCount               = backend.min_image_count();
+        ii.ImageCount                  = backend.image_count();
+        ii.PipelineInfoMain.RenderPass = current_rp;
+        ii.PipelineInfoMain.MSAASamples =
+            static_cast<VkSampleCountFlagBits>(backend.msaa_samples());
 
         ImGui_ImplVulkan_Init(&ii);
 
@@ -474,6 +483,14 @@ void ImGuiIntegration::on_swapchain_recreated(VulkanBackend& backend)
 
         cached_render_pass_ = current_rp_bits;
     }
+}
+
+void ImGuiIntegration::set_display_scale(float scale)
+{
+    // Never smaller than at 96 dpi: the setting is there for that.
+    display_scale_ = std::isfinite(scale) ? std::clamp(scale, 1.0f, 4.0f) : 1.0f;
+    if (imgui_context_)
+        ui::ThemeManager::set_display_scale(*imgui_context_, &display_scale_);
 }
 
 void ImGuiIntegration::update_layout(float window_width, float window_height, float dt)
@@ -503,7 +520,9 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // result is picked up on a frame.
     if (csv_load_)
         return true;
-    // The same for a large log.
+    // The same for a large file of a layout, and for a large log.
+    if (layout_session_ && layout_session_->loading())
+        return true;
     if (log_browser_panel_ && log_browser_panel_->loading())
         return true;
     // Export dialog: the preview debounce and the background render are only
@@ -513,8 +532,13 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
         return true;
-    // The hover tooltip fading out: an idle app would keep it half drawn.
-    if (data_interaction_ && data_interaction_->tooltip_animating())
+    // A press and a release that came together are handled in two frames; what
+    // the second one opened (a context menu) needs frames to appear.
+    if (frames_due_ > 0)
+        return true;
+    // The hover tooltip, crosshair, legend rows or region fading: an idle app
+    // would keep them half drawn.
+    if (data_interaction_ && data_interaction_->fading())
         return true;
     // Modal scrim fading in/out (Settings): ImGui advances the
     // dim ratio per frame, so keep frames coming until it settles.
@@ -567,7 +591,11 @@ void ImGuiIntegration::new_frame()
     #endif
     restyle_if_theme_changed();
     enable_docking_for_panels();
+    ui::update_popup_navigation();
     ImGui::NewFrame();
+    frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
+    if (export_dialog_)
+        export_dialog_->poll_exports();
 
     // Update layout with current window size and delta time
     ImGuiIO& io = ImGui::GetIO();
@@ -734,7 +762,11 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     ImGui_ImplVulkan_NewFrame();
     restyle_if_theme_changed();
     enable_docking_for_panels();
+    ui::update_popup_navigation();
     ImGui::NewFrame();
+    frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
+    if (export_dialog_)
+        export_dialog_->poll_exports();
 
     // Update layout with current display size and delta time
     update_layout(input.display_w, input.display_h, io.DeltaTime);
@@ -988,7 +1020,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                                        ui::is_light_plot_background(surface),
                                        ui::effective_figure_background(figure.style(), surface));
     }
-    ui::widgets::update_section_animations(dt);
+    ui::widgets::update_section_animations(dt, reduced_motion_);
 
     update_dock_space();
 
@@ -1006,10 +1038,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     {
         float target_h = (show_timeline_ && timeline_editor_) ? timeline_height_ : 0.0f;
         float cur_h    = layout_manager_->bottom_panel_height();
-        float new_h    = cur_h + (target_h - cur_h) * std::min(1.0f, 12.0f * dt);
-        if (std::abs(new_h - target_h) < 0.5f)
-            new_h = target_h;
-        layout_manager_->set_bottom_panel_height(new_h);
+        layout_manager_->set_bottom_panel_height(
+            LayoutManager::smooth_toward(cur_h, target_h, 12.0f, reduced_motion_ ? 0.0f : dt));
     }
 
     // Opaque chrome backdrops cover the plot clear color in UI zones during
@@ -1180,6 +1210,18 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         ImGui::End();
         ImGui::PopStyleVar(2);
     }
+    // Where each figure is visible, as in the layout of the plots.
+    if (layout_manager_)
+    {
+        const SplitPane* root = dock_system_ ? dock_system_->split_view().root() : nullptr;
+        ui::set_figure_area(
+            &figure,
+            root && root->is_leaf() ? root->content_bounds() : layout_manager_->canvas_rect());
+        if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
+            for (const auto& pane : dock_system_->get_pane_infos())
+                if (const Figure* shown = get_figure_ptr_(pane.figure_index))
+                    ui::set_figure_area(shown, pane.bounds);
+    }
     if (data_interaction_)
     {
         ImGuiIO& io = ImGui::GetIO();
@@ -1200,10 +1242,11 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         const float cube_scale = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
         draw_view_cubes(figure, overlay_dl, font_heading_, cube_scale);
 
-        // In split mode, draw_overlays only draws legends for the active figure.
-        // Draw the legend of every other pane's *visible* figure as well — not
-        // of figures behind another tab in a pane, whose stale axes viewports
-        // would put ghost legends over the visible plots.
+        // In split mode, draw_overlays only draws the active figure's legend,
+        // data tips and annotations.  Draw those of every other pane's
+        // *visible* figure as well — not of figures behind another tab in a
+        // pane, whose stale axes viewports would put ghosts over the visible
+        // plots.
         if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
         {
             auto panes = dock_system_->split_view().all_panes();
@@ -1215,6 +1258,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                 if (fig && fig != &figure)
                 {
                     data_interaction_->draw_legend_for_figure(*fig);
+                    data_interaction_->draw_pinned_overlays(*fig, overlay_dl);
                     draw_view_cubes(*fig,
                                     overlay_dl,
                                     font_heading_,
@@ -1748,7 +1792,7 @@ bool ImGuiIntegration::remove_frame_update(uint64_t id)
     return std::erase_if(frame_updates_, [id](const auto& u) { return u.first == id; }) > 0;
 }
 
-void ImGuiIntegration::update_dock_space()
+void ImGuiIntegration::update_dock_space(bool home_screen)
 {
     if (!app_shell_ || !layout_manager_)
         return;
@@ -1763,7 +1807,10 @@ void ImGuiIntegration::update_dock_space()
     }
     if (dock_canvas_override_)
         layout_manager_->clear_canvas_override();   // dock over the whole workspace
-    const auto central    = app_shell_->submit_dock_space(layout_manager_->workspace_rect());
+    Rect workspace = layout_manager_->workspace_rect();
+    if (home_screen)   // without the nav rail and the sidebar
+        workspace = Rect{0.0f, workspace.y, workspace.x + workspace.w, workspace.h};
+    const auto central    = app_shell_->submit_dock_space(workspace);
     dock_canvas_override_ = central.has_value();
     if (central)
         layout_manager_->set_canvas_override(*central);
@@ -1786,7 +1833,7 @@ void ImGuiIntegration::build_empty_ui()
     if (command_bar_visible_)
         draw_command_bar();
 
-    update_dock_space();
+    update_dock_space(/*home_screen=*/true);
 
     // Draw welcome screen with centered logo.  WindowRuntime clears the window
     // to its background colour: a fill here would cover the scene of an add-on.
@@ -2147,11 +2194,8 @@ void ImGuiIntegration::process_pending_opens()
             csv_load_.reset();
             finish_csv_load(path, std::move(data));
         }
-        else
-        {
-            draw_csv_loading();
-        }
     }
+    draw_csv_loading();
     // The same for a large log.
     if (log_browser_panel_)
     {
@@ -2212,7 +2256,7 @@ std::string ImGuiIntegration::csv_dialog_title() const
     if (csv_batch_total_ > 1 && csv_batch_index_ >= 1)
         title += " (" + std::to_string(csv_batch_index_) + " of " + std::to_string(csv_batch_total_)
                  + ")";
-    return title;
+    return visual_order(title);
 }
 
 void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
@@ -2242,7 +2286,8 @@ void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
     csv_load_->path = path;
     csv_load_->result =
         std::async(std::launch::async,
-                   [path, progress = &csv_load_->progress]() { return parse_csv(path, progress); });
+                   [path, progress = &csv_load_->progress, cancel = &csv_load_->cancel]()
+                   { return parse_csv(path, progress, cancel); });
 }
 
 void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data)
@@ -2280,6 +2325,14 @@ bool ImGuiIntegration::csv_target_has_other_data() const
     return figure_has_other_data(
         *current_figure_,
         slash == std::string::npos ? csv_file_path_ : csv_file_path_.substr(slash + 1));
+}
+
+const WelcomeRecent& ImGuiIntegration::recent()
+{
+    static const std::vector<std::string> none;
+    recent_.update(settings_store_ ? settings_store_->data().recent_files : none,
+                   layout_session_ ? layout_session_->recent().entries() : none);
+    return recent_;
 }
 
 void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float display_h, float dt)
@@ -2328,12 +2381,11 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
 
     const std::vector<WelcomeAction> actions =
         build_welcome_actions(command_registry_, shortcut_manager_);
-    static const std::vector<std::string> no_entries;
-    const std::vector<std::string>&       recent_files =
-        settings_store_ ? settings_store_->data().recent_files : no_entries;
-    const std::vector<std::string>& recent_layouts =
-        layout_session_ ? layout_session_->recent().entries() : no_entries;
-    std::vector<WelcomeRecentItem> recent = build_welcome_recent(recent_files, recent_layouts);
+    // Coming back to the start page: a file may have been saved as something else.
+    if (welcome_frame_ != ImGui::GetFrameCount() - 1)
+        recent_.recheck();
+    welcome_frame_                        = ImGui::GetFrameCount();
+    std::vector<WelcomeRecentItem> recent = this->recent().items();
 
     // ── Geometry ──
     // Two columns side by side when they fit, otherwise stacked; the logo and
@@ -2404,7 +2456,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
                       subtitle_size,
                       y,
                       ui::to_imu32(colors.text_secondary, 0.86f),
-                      "GPU-accelerated scientific visualization");
+                      "GPU-accelerated plotting of data files, logs and live streams");
         y += subtitle_size + hero_gap;
     }
 
@@ -2493,7 +2545,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
                     body_size,
                     ImVec2(x, text_y),
                     ui::to_imu32(colors.text_primary),
-                    shown.c_str());
+                    visual_order(shown).c_str());
         if (!detail.empty() && shown == label)
         {
             const float label_w =
@@ -2505,7 +2557,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
                             body_size,
                             ImVec2(dx, text_y),
                             ui::to_imu32(colors.text_tertiary),
-                            d.c_str());
+                            visual_order(d).c_str());
         }
         return clicked;
     };
@@ -2561,7 +2613,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
             if (row("##recent", icon, false, item.name, item.folder, item.kind))
                 clicked_recent = static_cast<int>(i);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-                ImGui::SetTooltip("%s", item.path.c_str());
+                ImGui::SetTooltip("%s", visual_order(item.path).c_str());
             ImGui::PopID();
         }
     }
@@ -2738,6 +2790,11 @@ bool ImGuiIntegration::wants_capture_mouse_at(float x, float y) const
 bool ImGuiIntegration::modal_open() const
 {
     return initialized_ && ImGui::GetTopMostPopupModal() != nullptr;
+}
+
+bool ImGuiIntegration::popup_open() const
+{
+    return initialized_ && ui::list_or_menu_open();
 }
 
 bool ImGuiIntegration::wants_capture_keyboard() const

@@ -292,6 +292,9 @@ OBJECTS = {
         ("x", 0, 4, "Vector", 'Float', None),
         ("y", 1, 6, "Vector", 'Float', None),
         ("z", 2, 8, "Vector", 'Float', None),
+        ("x64", 3, 10, "Vector", 'Double', None),
+        ("y64", 4, 12, "Vector", 'Double', None),
+        ("z64", 5, 14, "Vector", 'Double', None),
     )),
     "Line3DState": (False, 1, 0, (
         ("width", 0, 4, "Float", None, None),
@@ -312,6 +315,7 @@ OBJECTS = {
     "MeshData": (False, 1, 0, (
         ("vertices", 0, 4, "Vector", 'Float', None),
         ("indices", 1, 6, "Vector", 'UInt', None),
+        ("vertices64", 2, 8, "Vector", 'Double', None),
     )),
     "MeshState": (False, 1, 0, (
         ("ambient", 0, 4, "Float", None, None),
@@ -349,6 +353,9 @@ OBJECTS = {
         ("z", 2, 8, "Vector", 'Float', None),
         ("color_values", 3, 10, "Vector", 'Float', None),
         ("sizes", 4, 12, "Vector", 'Float', None),
+        ("x64", 5, 14, "Vector", 'Double', None),
+        ("y64", 6, 16, "Vector", 'Double', None),
+        ("z64", 7, 18, "Vector", 'Double', None),
     )),
     "Scatter3DState": (False, 1, 0, (
         ("size", 0, 4, "Float", None, None),
@@ -428,6 +435,7 @@ OBJECTS = {
         ("segments", 3, 10, "Int", None, None),
         ("arrow_head_length_frac", 4, 12, "Float", None, None),
         ("arrow_head_radius_mult", 5, 14, "Float", None, None),
+        ("params64", 6, 16, "Vector", 'Double', None),
     )),
     "Shapes3DState": (False, 1, 0, (
         ("shapes", 0, 4, "Vector", 'Obj', 'ShapeDef3D'),
@@ -462,6 +470,9 @@ OBJECTS = {
         ("x_grid", 0, 4, "Vector", 'Float', None),
         ("y_grid", 1, 6, "Vector", 'Float', None),
         ("z", 2, 8, "Vector", 'Float', None),
+        ("x_grid64", 3, 10, "Vector", 'Double', None),
+        ("y_grid64", 4, 12, "Vector", 'Double', None),
+        ("z64", 5, 14, "Vector", 'Double', None),
     )),
     "SurfaceState": (False, 1, 0, (
         ("colormap_type", 0, 4, "UType", None, 'ColormapSource'),
@@ -823,7 +834,7 @@ PROPERTIES = {
         "data_binding": ('string', '', None, 'Where the data comes from: topic://, csv://, ...'),
     },
     "Shapes3DState": {
-        "shapes": ('list of dict of type, color, params, segments, arrow_head_length_frac, arrow_head_radius_mult or None', [], None, ''),
+        "shapes": ('list of dict of type, color, params, segments, arrow_head_length_frac, arrow_head_radius_mult, params64 or None', [], None, ''),
         "ambient": ('number', 0.0, None, ''),
         "specular": ('number', 0.0, None, ''),
         "shininess": ('number', 0.0, None, ''),

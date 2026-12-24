@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "core/axis_scale.hpp"
+#include "ui/animation/glide.hpp"
 
 namespace spectra
 {
@@ -293,16 +294,14 @@ void TransitionEngine::update(float dt)
         }
 
         a.elapsed += dt;
-        float t     = std::clamp(a.elapsed / a.duration, 0.0f, 1.0f);
-        float eased = a.easing(t);
+        float t = std::clamp(a.elapsed / a.duration, 0.0f, 1.0f);
+        // In double: at epoch scale a float is only good to 128 s.
+        const double eased = a.easing(t);
 
-        float xmin = a.start_x.min + (a.target_x.min - a.start_x.min) * eased;
-        float xmax = a.start_x.max + (a.target_x.max - a.start_x.max) * eased;
-        float ymin = a.start_y.min + (a.target_y.min - a.start_y.min) * eased;
-        float ymax = a.start_y.max + (a.target_y.max - a.start_y.max) * eased;
-
-        live->xlim(xmin, xmax);
-        live->ylim(ymin, ymax);
+        const AxisLimits x = lerp_limits(live->xscale(), a.start_x, a.target_x, eased);
+        const AxisLimits y = lerp_limits(live->yscale(), a.start_y, a.target_y, eased);
+        live->xlim(x.min, x.max);
+        live->ylim(y.min, y.max);
 
         if (t >= 1.0f)
         {
@@ -327,20 +326,16 @@ void TransitionEngine::update(float dt)
             continue;
         }
 
+        const double travel = glide_travel(a.elapsed, a.elapsed + dt, a.duration);
         a.elapsed += dt;
-        float t = std::clamp(a.elapsed / a.duration, 0.0f, 1.0f);
-
-        // Deceleration: velocity = v0 * (1 - t)^2
-        float decay = (1.0f - t) * (1.0f - t);
-        float vx    = a.vx_data * decay;
-        float vy    = a.vy_data * decay;
+        const float t = std::clamp(a.elapsed / a.duration, 0.0f, 1.0f);
 
         // Apply velocity as displacement this frame, in axis space (log
         // axes glide by decades / octaves and never cross zero).
         const AxisLimits xlim =
-            translate_limits(live->xscale(), live->x_limits(), static_cast<double>(vx) * dt);
+            translate_limits(live->xscale(), live->x_limits(), a.vx_data * travel);
         const AxisLimits ylim =
-            translate_limits(live->yscale(), live->y_limits(), static_cast<double>(vy) * dt);
+            translate_limits(live->yscale(), live->y_limits(), a.vy_data * travel);
         live->xlim(xlim.min, xlim.max);
         live->ylim(ylim.min, ylim.max);
 

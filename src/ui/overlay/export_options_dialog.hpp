@@ -13,17 +13,20 @@
     #include <cstdint>
     #include <functional>
     #include <future>
+    #include <memory>
     #include <optional>
     #include <string>
     #include <vector>
 
     #include "render/backend.hpp"
     #include "ui/app/offscreen_export.hpp"
+    #include "ui/app/offscreen_png_queue.hpp"
     #include "ui/settings/export_settings.hpp"
 
 namespace spectra
 {
 
+class VulkanBackend;
 class Figure;
 
 namespace ui
@@ -46,6 +49,8 @@ class ExportOptionsDialog
 
     void set_settings_store(ui::settings::SettingsStore* store) { store_ = store; }
     void set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
+    /// The windows' backend: images are rendered on its device.
+    void set_backend(const VulkanBackend* backend) { backend_ = backend; }
     /// Folder the save dialog starts in (asked each time it opens).
     void set_start_dir_fn(std::function<std::string()> fn) { start_dir_fn_ = std::move(fn); }
     /// File name (no extension) suggested in the save dialog, e.g. the figure
@@ -56,13 +61,20 @@ class ExportOptionsDialog
     {
         return default_name_fn_ ? default_name_fn_() : std::string();
     }
-    /// Called after every successful export (dialog or export_with()) with
-    /// the written path.
-    void set_on_exported(std::function<void(const std::string&)> fn)
+    /// The id on_exported gets for a figure.
+    void set_figure_id_fn(std::function<uint64_t(const Figure&)> fn)
+    {
+        figure_id_fn_ = std::move(fn);
+    }
+    /// Called after every successful export (dialog or start_export()) with
+    /// the written path and the id of the figure in it.
+    void set_on_exported(std::function<void(const std::string&, uint64_t)> fn)
     {
         on_exported_ = std::move(fn);
     }
-    /// Reports a failed export (title, detail); the dialog also shows it.
+    /// Called when a copied image is on the clipboard, with its size.
+    void set_on_copied(std::function<void(uint32_t, uint32_t)> fn) { on_copied_ = std::move(fn); }
+    /// Reports a failed export or copy (title, detail); the dialog also shows it.
     void set_on_error(std::function<void(const std::string&, const std::string&)> fn)
     {
         on_error_ = std::move(fn);
@@ -83,9 +95,32 @@ class ExportOptionsDialog
     void open(std::optional<ui::settings::ExportFormat> format = std::nullopt);
     void close();
     bool is_open() const { return open_; }
-    /// True while a preview is waiting to start or still rendering: the app
-    /// must keep drawing frames so the dialog can start and collect it.
-    bool wants_frames() const { return open_ && (preview_dirty_ || preview_job_.valid()); }
+    /// True while a preview is waiting to start, or a preview or an export is
+    /// still rendering: the app must keep drawing frames so they are collected.
+    bool wants_frames() const
+    {
+        return running_ > 0 || (open_ && (preview_dirty_ || preview_job_.valid()));
+    }
+
+    /// Exports, copies and the preview still being rendered.  A window that
+    /// closes hands them over, so that nothing waits for them.
+    struct Unfinished
+    {
+        std::unique_ptr<OffscreenPngQueue> exports;
+        std::shared_ptr<const FigureCopy>  preview_figure;   // outlives the preview
+        std::future<PreviewImage>          preview;
+
+        /// False once everything is rendered.
+        bool busy() const;
+        /// Waits for the rest and puts copied images on the clipboard.  Call it,
+        /// and destroy this, on the figures' thread: it holds copies of them.
+        void finish();
+    };
+    Unfinished take_unfinished();
+
+    /// Reports the exports and copies that are ready.  Once per frame, also
+    /// when the window shows no figure.
+    void poll_exports();
 
     /// Draw (once per ImGui frame) for `figure`, the window's active figure.
     void draw(Figure* figure);
@@ -95,11 +130,8 @@ class ExportOptionsDialog
     void set_settings(const ui::settings::ExportDialogSettings& s);
 
     /// Build the job that exports `figure` with the current choices (the
-    /// caller fills figure_file / out_path).
+    /// caller fills figure / out_path).
     OffscreenExportJob make_job(const Figure& figure) const;
-
-    /// Export `figure` to `path` with the current choices, synchronously.
-    bool export_to(const Figure& figure, const std::string& path, std::string* error = nullptr);
 
     /// The choices remembered in settings.json (the last export's), whether or
     /// not the dialog is open.
@@ -107,18 +139,13 @@ class ExportOptionsDialog
     /// Job for `figure` with explicit choices.
     OffscreenExportJob make_job(const Figure&                             figure,
                                 const ui::settings::ExportDialogSettings& s) const;
-    /// Export `figure` to `path` with `s` (quick export: no dialog), synchronously.
-    bool export_with(const Figure&                             figure,
-                     const ui::settings::ExportDialogSettings& s,
-                     const std::string&                        path,
-                     std::string*                              error = nullptr);
-    /// Render `figure` as a PNG with `s` (format ignored) and put it on the
-    /// clipboard.  `width` / `height` receive the image size.
-    bool copy_image(const Figure&                             figure,
-                    const ui::settings::ExportDialogSettings& s,
-                    uint32_t*                                 width  = nullptr,
-                    uint32_t*                                 height = nullptr,
-                    std::string*                              error  = nullptr);
+    /// Export `figure`, as it is now, to `path` with `s`.  Returns at once: the
+    /// file is rendered on another thread, then on_exported or on_error follows.
+    void start_export(const Figure&                             figure,
+                      const ui::settings::ExportDialogSettings& s,
+                      const std::string&                        path);
+    /// The same as a PNG for the clipboard (format ignored); on_copied follows.
+    void start_copy(const Figure& figure, const ui::settings::ExportDialogSettings& s);
     /// Suggested file name (with extension) for `format`.
     std::string default_file_name(ui::settings::ExportFormat format) const;
 
@@ -130,13 +157,17 @@ class ExportOptionsDialog
     void release_preview_texture();
     void remember_settings();
     void do_export(Figure& figure);
-    void finish_export(Figure& figure, const std::string& path);
+    void start_job(const Figure& figure, OffscreenExportJob job, const std::string& path);
+    void finish_job(OffscreenPngQueue::Image& image);
 
     ui::settings::SettingsStore*                                store_     = nullptr;
     ui::ThemeManager*                                           theme_mgr_ = nullptr;
+    const VulkanBackend*                                        backend_   = nullptr;
     std::function<std::string()>                                start_dir_fn_;
     std::function<std::string()>                                default_name_fn_;
-    std::function<void(const std::string&)>                     on_exported_;
+    std::function<uint64_t(const Figure&)>                      figure_id_fn_;
+    std::function<void(const std::string&, uint64_t)>           on_exported_;
+    std::function<void(uint32_t, uint32_t)>                     on_copied_;
     std::function<void(const std::string&, const std::string&)> on_error_;
     // Path chosen in the (non-blocking) save dialog, exported on the next draw.
     std::string      pending_export_path_;
@@ -147,22 +178,32 @@ class ExportOptionsDialog
     bool                               open_        = false;
     bool                               first_frame_ = false;
     // Height of the options + preview body last frame, and whether it scrolls.
-    float       body_content_h_ = 320.0f;
-    bool        body_scrolled_  = false;
-    bool        preview_dirty_  = true;
-    double      dirty_since_    = 0.0;
+    float body_content_h_ = 320.0f;
+    bool  body_scrolled_  = false;
+    // Centred until its automatic size has settled.
+    bool        centring_      = true;
+    float       width_         = 0.0f;   // in the last frame
+    float       height_        = 0.0f;
+    bool        preview_dirty_ = true;
+    double      dirty_since_   = 0.0;
     std::string status_;
     bool        status_error_ = false;
+    // The file the dialog is waiting for; empty: none.
+    std::string exporting_path_;
+
+    // Exports and copies being rendered, and how many were not reported yet.
+    std::unique_ptr<OffscreenPngQueue> exports_ = std::make_unique<OffscreenPngQueue>();
+    size_t                             running_ = 0;
 
     // Preview: one background render at a time; its texture is shown until
     // the next one is ready.  Released textures wait a few frames (in-flight
     // command buffers may still sample them).
-    std::future<PreviewImage> preview_job_;
-    std::string               preview_figure_file_;
-    TextureHandle             preview_texture_;
-    uint64_t                  preview_texture_id_ = 0;
-    uint32_t                  preview_w_          = 0;
-    uint32_t                  preview_h_          = 0;
+    std::shared_ptr<const FigureCopy> preview_figure_;   // what the job renders
+    std::future<PreviewImage>         preview_job_;
+    TextureHandle                     preview_texture_;
+    uint64_t                          preview_texture_id_ = 0;
+    uint32_t                          preview_w_          = 0;
+    uint32_t                          preview_h_          = 0;
     struct RetiredTexture
     {
         TextureHandle texture;

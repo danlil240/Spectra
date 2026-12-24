@@ -36,6 +36,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
@@ -113,7 +114,12 @@ bool VulkanBackend::init(bool headless)
                              + (enable_validation ? "enabled" : "disabled")
                              + " (set SPECTRA_VALIDATION=1 to enable)");
 
-        if (external_instance_ != VK_NULL_HANDLE)
+        if (shared_device_)
+        {
+            ctx_           = *shared_device_;
+            owns_instance_ = false;
+        }
+        else if (external_instance_ != VK_NULL_HANDLE)
         {
             ctx_.instance  = external_instance_;
             owns_instance_ = false;
@@ -131,9 +137,12 @@ bool VulkanBackend::init(bool headless)
         }
 
         // For headless, pick device without surface
-        ctx_.physical_device = vk::pick_physical_device(ctx_.instance, active_window_->surface);
-        ctx_.queue_families =
-            vk::find_queue_families(ctx_.physical_device, active_window_->surface);
+        if (!shared_device_)
+        {
+            ctx_.physical_device = vk::pick_physical_device(ctx_.instance, active_window_->surface);
+            ctx_.queue_families =
+                vk::find_queue_families(ctx_.physical_device, active_window_->surface);
+        }
 
         // When not headless, force swapchain extension even though surface doesn't exist yet
         // (surface is created later by GLFW adapter, but device needs the extension at creation
@@ -169,8 +178,10 @@ bool VulkanBackend::init(bool headless)
             }
             ctx_.queue_families.present = ctx_.queue_families.graphics;
         }
-        ctx_.device =
-            vk::create_logical_device(ctx_.physical_device, ctx_.queue_families, enable_validation);
+        if (!shared_device_)
+            ctx_.device = vk::create_logical_device(ctx_.physical_device,
+                                                    ctx_.queue_families,
+                                                    enable_validation);
         {
             // create_logical_device enables wideLines exactly when supported.
             VkPhysicalDeviceFeatures supported{};
@@ -178,10 +189,18 @@ bool VulkanBackend::init(bool headless)
             ctx_.wide_lines_enabled = supported.wideLines == VK_TRUE;
         }
 
-        vkGetDeviceQueue(ctx_.device,
-                         ctx_.queue_families.graphics.value(),
-                         0,
-                         &ctx_.graphics_queue);
+        if (!shared_device_)
+        {
+            vkGetDeviceQueue(ctx_.device,
+                             ctx_.queue_families.graphics.value(),
+                             0,
+                             &ctx_.graphics_queue);
+            if (vk::graphics_queue_count(ctx_.physical_device, ctx_.queue_families) > 1)
+                vkGetDeviceQueue(ctx_.device,
+                                 ctx_.queue_families.graphics.value(),
+                                 1,
+                                 &ctx_.spare_queue);
+        }
         if (ctx_.queue_families.has_present())
         {
             vkGetDeviceQueue(ctx_.device,
@@ -192,6 +211,14 @@ bool VulkanBackend::init(bool headless)
 
         vkGetPhysicalDeviceProperties(ctx_.physical_device, &ctx_.properties);
         vkGetPhysicalDeviceMemoryProperties(ctx_.physical_device, &ctx_.memory_properties);
+        if (ctx_.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+        {
+            // A quarter of its memory; the rest is for textures, windows and others.
+            for (uint32_t i = 0; i < ctx_.memory_properties.memoryHeapCount; ++i)
+                if (ctx_.memory_properties.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+                    device_copy_budget_ = std::max(device_copy_budget_,
+                                                   ctx_.memory_properties.memoryHeaps[i].size / 4);
+        }
         memory_budget_extension_enabled_ =
             has_device_extension(ctx_.physical_device, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 
@@ -272,11 +299,34 @@ bool VulkanBackend::init(bool headless)
     }
 }
 
+bool VulkanBackend::share_device(const VulkanBackend& owner)
+{
+    if (owner.ctx_.device == VK_NULL_HANDLE || owner.ctx_.spare_queue == VK_NULL_HANDLE)
+        return false;
+    vk::DeviceContext& shared = shared_device_.emplace();
+    shared.instance           = owner.ctx_.instance;
+    shared.physical_device    = owner.ctx_.physical_device;
+    shared.device             = owner.ctx_.device;
+    shared.graphics_queue     = owner.ctx_.spare_queue;
+    shared.queue_families     = vk::find_queue_families(shared.physical_device, VK_NULL_HANDLE);
+    shared.queue_families.graphics = owner.ctx_.queue_families.graphics;
+    return true;
+}
+
+VkResult VulkanBackend::wait_for_queues()
+{
+    const VkResult result = vkQueueWaitIdle(ctx_.graphics_queue);
+    if (result == VK_SUCCESS && ctx_.present_queue != VK_NULL_HANDLE
+        && ctx_.present_queue != ctx_.graphics_queue)
+        return vkQueueWaitIdle(ctx_.present_queue);
+    return result;
+}
+
 void VulkanBackend::wait_idle()
 {
     if (ctx_.device != VK_NULL_HANDLE)
     {
-        if (vkDeviceWaitIdle(ctx_.device) == VK_SUCCESS)
+        if (wait_for_queues() == VK_SUCCESS)
             note_all_submissions_completed();
     }
 }
@@ -286,7 +336,7 @@ void VulkanBackend::shutdown()
     if (ctx_.device == VK_NULL_HANDLE)
         return;
 
-    vkDeviceWaitIdle(ctx_.device);
+    wait_for_queues();
 
     // GPU is fully idle — flush all deferred buffer deletions
     flush_pending_buffer_frees(/*force_all=*/true);
@@ -355,6 +405,7 @@ void VulkanBackend::shutdown()
 
     if (active_window_)
     {
+        free_retired_swapchains(*active_window_, /*idle=*/true);
         vk::destroy_swapchain(ctx_.device, active_window_->swapchain);
         destroy_surface_for(*active_window_);
     }
@@ -365,7 +416,8 @@ void VulkanBackend::shutdown()
         vma_allocator_ = nullptr;
     }
 
-    vkDestroyDevice(ctx_.device, nullptr);
+    if (!shared_device_)
+        vkDestroyDevice(ctx_.device, nullptr);
 
     if (ctx_.debug_messenger != VK_NULL_HANDLE)
         vk::destroy_debug_messenger(ctx_.instance, ctx_.debug_messenger);
@@ -516,6 +568,8 @@ bool VulkanBackend::create_swapchain(uint32_t width, uint32_t height)
     }
     catch (const std::exception& e)
     {
+        if (give_up_msaa(e.what()))
+            return create_swapchain(width, height);
         SPECTRA_LOG_ERROR("vulkan", "Swapchain creation failed: {}", e.what());
         return false;
     }
@@ -529,9 +583,34 @@ bool VulkanBackend::recreate_swapchain(uint32_t width, uint32_t height)
 
     if (device_lost_ || !active_window_)
         return false;
+    give_up_acquired_image(*active_window_);
+
+    // A resize replaces the swapchain once per frame, so it must not wait for the
+    // frames in flight: the old one is retired and freed when they are done.
+    // Repeated resizes without a frame in between, a lost surface and presents on
+    // another queue (whose progress no fence tells) take the way that waits.
+    free_retired_swapchains(*active_window_);
+    constexpr size_t MAX_RETIRED = 3;
+    const bool       can_retire  = !active_window_->surface_lost
+                            && ctx_.graphics_queue == ctx_.present_queue
+                            && active_window_->swapchain.swapchain != VK_NULL_HANDLE
+                            && active_window_->retired_swapchains.size() < MAX_RETIRED;
+
+    auto drain = [&]() -> bool
+    {
+        if (vkQueueWaitIdle(ctx_.present_queue) == VK_ERROR_DEVICE_LOST
+            || (ctx_.graphics_queue != ctx_.present_queue
+                && vkQueueWaitIdle(ctx_.graphics_queue) == VK_ERROR_DEVICE_LOST))
+        {
+            device_lost_ = true;
+            SPECTRA_LOG_ERROR("vulkan", "recreate_swapchain: device lost while draining queues");
+            return false;
+        }
+        return true;
+    };
 
     // Wait only on in-flight fences instead of vkDeviceWaitIdle (much faster)
-    if (!active_window_->in_flight_fences.empty())
+    if (!can_retire && !active_window_->in_flight_fences.empty())
     {
         SPECTRA_LOG_DEBUG("vulkan",
                           "Waiting for " + std::to_string(active_window_->in_flight_fences.size())
@@ -578,6 +657,10 @@ bool VulkanBackend::recreate_swapchain(uint32_t width, uint32_t height)
     {
         SPECTRA_LOG_WARN("vulkan", "Surface lost — recreating surface before swapchain");
 
+        if (!drain())
+            return false;
+        free_retired_swapchains(*active_window_, /*idle=*/true);
+
         // Destroy the old swapchain first (it belongs to the dead surface).
         // Operate on the live context so no destroyed handle stays behind if
         // surface recreation fails below.
@@ -610,7 +693,8 @@ bool VulkanBackend::recreate_swapchain(uint32_t width, uint32_t height)
             old_swapchain,
             reuse_rp,
             vk_msaa,
-            req_format);
+            req_format,
+            &active_window_->swapchain);
     }
     catch (const std::exception& e)
     {
@@ -618,6 +702,8 @@ bool VulkanBackend::recreate_swapchain(uint32_t width, uint32_t height)
         // vkCreateSwapchainKHR retires oldSwapchain even when it fails, so the
         // old swapchain must not be used (or passed as oldSwapchain) again.
         // Drop it now; the window stays invalidated until a retry succeeds.
+        if (!drain())
+            return false;
         release_swapchain_keep_render_pass(*active_window_);
         active_window_->swapchain_invalidated = true;
         active_window_->swapchain_dirty       = true;
@@ -632,19 +718,48 @@ bool VulkanBackend::recreate_swapchain(uint32_t width, uint32_t height)
     // No-op if it was already released in the surface-lost path above.
     // The in-flight fences cover submitted command buffers but not queued
     // presents, which still use the old swapchain's images: drain the queues
-    // first (VUID-vkDestroySwapchainKHR-swapchain-01282).  Resizes are rare,
-    // so the wait costs nothing noticeable.
-    if (active_window_->swapchain.swapchain != VK_NULL_HANDLE)
+    // first (VUID-vkDestroySwapchainKHR-swapchain-01282).
+    const bool retire =
+        can_retire
+        && active_window_->render_finished_semaphores.size() == new_swapchain.images.size()
+        && !active_window_->in_flight_fences.empty() && !active_window_->command_buffers.empty();
+    std::vector<VkSemaphore> new_semaphores;
+    if (retire)
     {
-        if (vkQueueWaitIdle(ctx_.present_queue) == VK_ERROR_DEVICE_LOST
-            || (ctx_.graphics_queue != ctx_.present_queue
-                && vkQueueWaitIdle(ctx_.graphics_queue) == VK_ERROR_DEVICE_LOST))
+        // The new images need semaphores that no queued present still waits on.
+        VkSemaphoreCreateInfo sem_info{};
+        sem_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        for (size_t i = 0; i < new_swapchain.images.size(); ++i)
         {
-            device_lost_ = true;
-            SPECTRA_LOG_ERROR("vulkan", "recreate_swapchain: device lost while draining queues");
+            VkSemaphore sem = VK_NULL_HANDLE;
+            if (vkCreateSemaphore(ctx_.device, &sem_info, nullptr, &sem) != VK_SUCCESS)
+                break;
+            new_semaphores.push_back(sem);
+        }
+    }
+    if (retire && new_semaphores.size() == new_swapchain.images.size())
+    {
+        active_window_->swapchain.render_pass = VK_NULL_HANDLE;   // lives on in the new one
+        active_window_->retired_swapchains.push_back(
+            {std::move(active_window_->swapchain),
+             std::move(active_window_->render_finished_semaphores),
+             frame_counter_});
+        active_window_->render_finished_semaphores = std::move(new_semaphores);
+        active_window_->swapchain                  = std::move(new_swapchain);
+        active_window_->swapchain_invalidated      = false;
+        return true;
+    }
+    for (auto sem : new_semaphores)
+        vkDestroySemaphore(ctx_.device, sem, nullptr);
+    if (active_window_->swapchain.swapchain != VK_NULL_HANDLE
+        || !active_window_->retired_swapchains.empty())
+    {
+        if (!drain())
+        {
             vk::destroy_swapchain(ctx_.device, new_swapchain, /*skip_render_pass=*/true);
             return false;
         }
+        free_retired_swapchains(*active_window_, /*idle=*/true);
     }
     SPECTRA_LOG_DEBUG("vulkan", "Destroying old swapchain...");
     vk::destroy_swapchain(ctx_.device, active_window_->swapchain, /*skip_render_pass=*/true);
@@ -707,6 +822,26 @@ void VulkanBackend::set_msaa_samples(uint32_t samples)
     msaa_samples_ = count;
 }
 
+bool VulkanBackend::give_up_msaa(const char* reason)
+{
+    // Pipelines are for one number of samples: those of windows are shared with
+    // other windows, and those of plugins cannot be made again here.
+    const bool keep = std::any_of(pipelines_.begin(),
+                                  pipelines_.end(),
+                                  [&](const auto& p) {
+                                      return p.second != VK_NULL_HANDLE
+                                             && (!headless_ || !pipeline_types_.contains(p.first));
+                                  });
+    if (msaa_samples_ == 1 || keep)
+        return false;
+    SPECTRA_LOG_WARN("vulkan", "No {}x MSAA: {}", msaa_samples_, reason);
+    msaa_samples_ = 1;
+    for (auto& [id, pipeline] : pipelines_)
+        if (VkPipeline old = std::exchange(pipeline, VK_NULL_HANDLE); old != VK_NULL_HANDLE)
+            pending_pipeline_frees_.push_back({old, frame_counter_});
+    return true;
+}
+
 bool VulkanBackend::create_offscreen_framebuffer(uint32_t width, uint32_t height)
 {
     try
@@ -724,6 +859,13 @@ bool VulkanBackend::create_offscreen_framebuffer(uint32_t width, uint32_t height
     }
     catch (const std::exception& e)
     {
+        if (give_up_msaa(e.what()))
+        {
+            if (!create_offscreen_framebuffer(width, height))
+                return false;
+            ensure_pipelines();
+            return true;
+        }
         SPECTRA_LOG_ERROR("vulkan", "Offscreen framebuffer creation failed: {}", e.what());
         return false;
     }
@@ -745,6 +887,7 @@ PipelineHandle VulkanBackend::create_pipeline(PipelineType type)
 
     pipelines_[h.id]        = create_pipeline_for_type(type, rp);
     pipeline_layouts_[h.id] = layout_for_type(type);
+    pipeline_types_[h.id]   = type;
     return h;
 }
 
@@ -1252,7 +1395,8 @@ void VulkanBackend::ensure_pipelines()
 }
 
 VulkanBackend::BufferMemory VulkanBackend::create_buffer_memory(BufferUsage  usage,
-                                                                VkDeviceSize size_bytes)
+                                                                VkDeviceSize size_bytes,
+                                                                bool         on_device)
 {
     VkBufferUsageFlags    vk_usage  = 0;
     VkMemoryPropertyFlags mem_props = 0;
@@ -1260,11 +1404,11 @@ VulkanBackend::BufferMemory VulkanBackend::create_buffer_memory(BufferUsage  usa
     switch (usage)
     {
         case BufferUsage::Vertex:
-            vk_usage  = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+            vk_usage  = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
             mem_props = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
             break;
         case BufferUsage::Index:
-            vk_usage  = VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+            vk_usage  = VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
             mem_props = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
             break;
         case BufferUsage::Uniform:
@@ -1274,7 +1418,7 @@ VulkanBackend::BufferMemory VulkanBackend::create_buffer_memory(BufferUsage  usa
             size_bytes = ubo_slot_alignment_ * UBO_MAX_SLOTS;
             break;
         case BufferUsage::Storage:
-            vk_usage  = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            vk_usage  = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
             mem_props = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
             break;
         case BufferUsage::Staging:
@@ -1283,9 +1427,18 @@ VulkanBackend::BufferMemory VulkanBackend::create_buffer_memory(BufferUsage  usa
             break;
     }
 
+    if (on_device)
+    {
+        vk_usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        mem_props = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    }
+
     BufferMemory mem;
     mem.gpu_buffer =
         vk::GpuBuffer::create(ctx_.device, ctx_.physical_device, size_bytes, vk_usage, mem_props);
+    mem.on_device = on_device;
+    if (on_device)
+        device_copy_bytes_ += size_bytes;
 
     // Allocate descriptor set for UBO or SSBO buffers
     if (usage == BufferUsage::Uniform)
@@ -1311,14 +1464,24 @@ void VulkanBackend::free_buffer_memory(BufferMemory& mem)
     // Free the descriptor set first (it references the buffer)
     free_descriptor_set(mem.descriptor_pool, mem.descriptor_set);
     mem.descriptor_set = VK_NULL_HANDLE;
+    if (std::exchange(mem.on_device, false))
+        device_copy_bytes_ -= mem.gpu_buffer.size();
     mem.gpu_buffer.destroy();
 }
 
 BufferHandle VulkanBackend::create_buffer(BufferUsage usage, size_t size_bytes)
 {
     BufferEntry entry;
-    static_cast<BufferMemory&>(entry) = create_buffer_memory(usage, size_bytes);
-    entry.usage                       = usage;
+    try
+    {
+        static_cast<BufferMemory&>(entry) = create_buffer_memory(usage, size_bytes);
+    }
+    catch (const std::exception& e)
+    {
+        report_no_buffer_memory(size_bytes, e.what());
+        return {};
+    }
+    entry.usage = usage;
 
     BufferHandle h;
     h.id = next_buffer_id_++;
@@ -1333,6 +1496,18 @@ BufferHandle VulkanBackend::create_buffer(BufferUsage usage, size_t size_bytes)
 
     buffers_.emplace(h.id, std::move(entry));
     return h;
+}
+
+void VulkanBackend::report_no_buffer_memory(VkDeviceSize size_bytes, const char* reason)
+{
+    // What failed is usually tried again for every frame.
+    if (std::exchange(no_buffer_memory_logged_, true))
+        return;
+    SPECTRA_LOG_ERROR("vulkan",
+                      "No GPU memory for a buffer of {} bytes ({}). What needs it is not drawn or "
+                      "not updated. Further failures are not reported",
+                      size_bytes,
+                      reason);
 }
 
 void VulkanBackend::destroy_buffer(BufferHandle handle)
@@ -1366,6 +1541,8 @@ void VulkanBackend::flush_pending_buffer_frees(bool force_all)
                 free_buffer_memory(d.entry);
                 for (auto& spare : d.entry.spares)
                     free_buffer_memory(spare);
+                if (d.entry.device_copy)
+                    free_buffer_memory(*d.entry.device_copy);
             }
             else
             {
@@ -1433,6 +1610,8 @@ void VulkanBackend::advance_deferred_deletion()
 void VulkanBackend::prepare_buffer_write(BufferEntry& entry, VkDeviceSize offset, VkDeviceSize size)
 {
     const VkDeviceSize end = offset + size;
+    drop_device_copy(entry);
+    entry.unchanged_since = frame_counter_;
     if (entry.last_use > completed_submit_)
     {
         auto spare =
@@ -1453,9 +1632,7 @@ void VulkanBackend::prepare_buffer_write(BufferEntry& entry, VkDeviceSize offset
             }
             catch (const std::exception& e)
             {
-                SPECTRA_LOG_ERROR(
-                    "vulkan",
-                    "upload_buffer: no memory for a second copy: " + std::string(e.what()));
+                report_no_buffer_memory(entry.gpu_buffer.size(), e.what());
             }
         }
         if (spare != entry.spares.end())
@@ -1486,6 +1663,104 @@ void VulkanBackend::prepare_buffer_write(BufferEntry& entry, VkDeviceSize offset
     for (auto& spare : entry.spares)
         spare.stale.add(offset, end);
     entry.written = std::max(entry.written, end);
+}
+
+void VulkanBackend::drop_device_copy(BufferEntry& entry)
+{
+    if (!entry.device_copy)
+        return;
+    // Freed like a destroyed buffer: frames may still read it.
+    BufferEntry gone;
+    static_cast<BufferMemory&>(gone) = std::move(*entry.device_copy);
+    entry.device_copy.reset();
+    pending_buffer_frees_.push_back({std::move(gone), frame_counter_});
+}
+
+VulkanBackend::BufferMemory& VulkanBackend::memory_for_draw(BufferEntry& entry)
+{
+    entry.last_use = frame_counter_ + 1;   // the submission being recorded
+
+    // Data that arrives a few times a second is not worth copying each time.
+    constexpr uint64_t     UNCHANGED_FRAMES = 30;
+    constexpr VkDeviceSize MIN_BYTES        = 64 * 1024;
+    if (!entry.device_copy && entry.written >= MIN_BYTES
+        && frame_counter_ - entry.unchanged_since >= UNCHANGED_FRAMES
+        && device_copy_bytes_ + entry.gpu_buffer.size() <= device_copy_budget_
+        && !copy_to_device(entry))
+        entry.unchanged_since = frame_counter_;   // try again later
+    return entry.device_copy ? *entry.device_copy : entry;
+}
+
+bool VulkanBackend::copy_to_device(BufferEntry& entry)
+{
+    BufferMemory copy;
+    try
+    {
+        copy = create_buffer_memory(entry.usage, entry.gpu_buffer.size(), true);
+    }
+    catch (const std::exception&)
+    {
+        return false;   // draws go on from host memory
+    }
+    VkCommandBuffer cmd  = VK_NULL_HANDLE;
+    const auto      fail = [&]
+    {
+        if (cmd != VK_NULL_HANDLE)
+            vkFreeCommandBuffers(ctx_.device, command_pool_, 1, &cmd);
+        free_buffer_memory(copy);
+        return false;
+    };
+    if (entry.descriptor_set != VK_NULL_HANDLE && copy.descriptor_set == VK_NULL_HANDLE)
+        return fail();
+
+    VkCommandBufferAllocateInfo cmd_alloc{};
+    cmd_alloc.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    cmd_alloc.commandPool        = command_pool_;
+    cmd_alloc.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cmd_alloc.commandBufferCount = 1;
+    if (vkAllocateCommandBuffers(ctx_.device, &cmd_alloc, &cmd) != VK_SUCCESS)
+        return fail();
+
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(cmd, &begin);
+    const VkBufferCopy region{0, 0, entry.written};
+    vkCmdCopyBuffer(cmd, entry.gpu_buffer.buffer(), copy.gpu_buffer.buffer(), 1, &region);
+    VkMemoryBarrier barrier{};
+    barrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask =
+        VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+                             | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                         0,
+                         1,
+                         &barrier,
+                         0,
+                         nullptr,
+                         0,
+                         nullptr);
+    vkEndCommandBuffer(cmd);
+
+    // Submitted ahead of the frame being recorded, which reads the copy; the
+    // barrier orders the two on the queue.
+    VkSubmitInfo submit{};
+    submit.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers    = &cmd;
+    const VkResult result     = vkQueueSubmit(ctx_.graphics_queue, 1, &submit, VK_NULL_HANDLE);
+    if (result != VK_SUCCESS)
+    {
+        if (result == VK_ERROR_DEVICE_LOST)
+            device_lost_ = true;
+        return fail();
+    }
+    pending_upload_frees_.push_back({cmd, {}, frame_counter_});
+    entry.device_copy = std::move(copy);
+    return true;
 }
 
 void VulkanBackend::upload_buffer(BufferHandle handle,
@@ -1724,6 +1999,20 @@ void VulkanBackend::release_swapchain_keep_render_pass(WindowContext& wctx)
     wctx.swapchain.render_pass = rp;
 }
 
+void VulkanBackend::free_retired_swapchains(WindowContext& wctx, bool idle)
+{
+    std::erase_if(wctx.retired_swapchains,
+                  [&](WindowContext::RetiredSwapchain& old)
+                  {
+                      if (!idle && !vk::deferred_free_is_safe(old.retired_at, completed_submit_))
+                          return false;
+                      vk::destroy_swapchain(ctx_.device, old.swapchain, /*skip_render_pass=*/true);
+                      for (auto sem : old.render_finished_semaphores)
+                          vkDestroySemaphore(ctx_.device, sem, nullptr);
+                      return true;
+                  });
+}
+
 void VulkanBackend::replace_fence_signaled(WindowContext& wctx, uint32_t slot)
 {
     if (slot >= wctx.in_flight_fences.size())
@@ -1792,6 +2081,12 @@ void VulkanBackend::consume_unused_acquire(WindowContext& wctx)
             wctx.swapchain_dirty       = true;
         }
     }
+}
+
+void VulkanBackend::give_up_acquired_image(WindowContext& wctx)
+{
+    if (std::exchange(wctx.image_acquired, false) && !device_lost_)
+        consume_unused_acquire(wctx);
 }
 
 void VulkanBackend::note_fence_completed(const WindowContext& wctx, uint32_t slot)

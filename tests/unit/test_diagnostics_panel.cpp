@@ -338,6 +338,7 @@ TEST(DiagnosticsModel, PruneStaleMarksOldComponents)
     m.prune_stale(now_ns, stale_ns);
 
     EXPECT_EQ(DiagLevel::Stale, m.components.at("lidar").level);
+    EXPECT_EQ(s.message, m.components.at("lidar").message);   // what it said last
 }
 
 TEST(DiagnosticsModel, PruneStaleDoesNotMarkRecent)

@@ -10,7 +10,9 @@
 #include <gtest/gtest.h>
 #include <memory>
 #include <spectra/axes.hpp>
+#include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series_stats.hpp>
 #include <vector>
 
 #include "ui/animation/animation_controller.hpp"
@@ -297,6 +299,44 @@ TEST_F(LogOverlayImGuiTest, BoxSelectHitsPointsWhereTheyAreDrawn)
     linear_spot.x1          = 185.0;
     di.select_series_in_rect(linear_spot, t.fig);
     EXPECT_EQ(hits, 0u);
+}
+
+// The rectangle also takes log fields (chunked lines, between two samples),
+// stems and bars where they are drawn, not scatter points it passes between.
+TEST_F(LogOverlayImGuiTest, BoxSelectTakesEveryKindOfSeries)
+{
+    Figure fig({800, 600});
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ax.xlim(0.0, 10.0);
+    ax.ylim(0.0, 10.0);
+    fig.compute_layout();
+    const AxisMapping        m(ax);
+    const std::vector<float> x = {2.0f, 6.0f};
+    const std::vector<float> y = {8.0f, 8.0f};
+
+    DataInteraction di;
+    size_t          hits = 0;
+    di.set_on_rect_series_selected([&](const auto& v) { hits = v.size(); });
+    const auto select = [&](double x0, double x1, double y0, double y1)
+    {
+        BoxZoomRect r;
+        r.x0 = m.to_screen_x(x0);
+        r.x1 = m.to_screen_x(x1);
+        r.y0 = m.to_screen_y(y0);
+        r.y1 = m.to_screen_y(y1);
+        hits = 0;
+        di.select_series_in_rect(r, fig);
+        return hits;
+    };
+
+    ax.scatter(x, y);
+    EXPECT_EQ(select(3.5, 4.5, 7.0, 9.0), 0u);
+    ax.chunked_line().set_data(x, y);
+    EXPECT_EQ(select(3.5, 4.5, 7.0, 9.0), 1u);
+    ax.stem(x, y);
+    ax.bar(x, y);
+    EXPECT_EQ(select(1.5, 2.5, 2.0, 3.0), 2u);   // below the heads: stem and bar
+    EXPECT_EQ(select(8.0, 9.0, 1.0, 9.0), 0u);
 }
 
 // A tip whose series was removed from its axes (the axes own it) stays in the

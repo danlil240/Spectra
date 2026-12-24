@@ -163,7 +163,7 @@ TEST_F(GlfwFileDropTest, DroppedCsvOpensAndPlotsItsValues)
     ASSERT_EQ(data.num_cols, 3u);
     ASSERT_EQ(data.num_rows, 3u);
     EXPECT_EQ(data.headers, (std::vector<std::string>{"t", "speed", "alt"}));
-    EXPECT_EQ(data.columns[1], (std::vector<float>{1.5f, 2.5f, 4.0f}));
+    EXPECT_EQ(data.columns[1], (std::vector<double>{1.5, 2.5, 4.0}));
     EXPECT_EQ(imgui.pending_csv_load_count(), 1u) << "second dropped file waits its turn";
 
     // Plot (the picker's "Plot" button): one line per selected y column.
@@ -184,8 +184,44 @@ TEST_F(GlfwFileDropTest, DroppedCsvOpensAndPlotsItsValues)
     // The second file of the drop opens next.
     ASSERT_TRUE(imgui.csv_dialog_open());
     EXPECT_EQ(imgui.csv_file_path(), b.string());
-    EXPECT_EQ(imgui.csv_data().columns[1], (std::vector<float>{-1.0f, -2.0f}));
+    EXPECT_EQ(imgui.csv_data().columns[1], (std::vector<double>{-1.0, -2.0}));
     EXPECT_EQ(imgui.pending_csv_load_count(), 0u);
+    app.shutdown_runtime();
+}
+
+// Undo of a CSV import left its empty subplots behind.
+TEST_F(GlfwFileDropTest, UndoOfACsvImportTakesItsSubplotsAway)
+{
+    const fs::path a = write("speeds.csv", "t,speed,alt\n0,1.5,10\n1,2.5,20\n2,4,30\n");
+
+    App app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    Figure& fig = app.figure({.width = 640, .height = 480});
+    app.init_runtime();
+    auto* wm = app.window_manager();
+    auto* ui = app.ui_context();
+    if (!wm || wm->windows().empty() || !ui || !ui->imgui_ui)
+        GTEST_SKIP() << "No window";
+    auto* win = static_cast<GLFWwindow*>(wm->windows()[0]->glfw_window);
+    step(app, 2);
+    auto live_axes = [&fig]()
+    { return std::count_if(fig.axes().begin(), fig.axes().end(), [](auto& ax) { return !!ax; }); };
+    const auto before = live_axes();
+
+    ASSERT_TRUE(glfw_drop(win, {a.string()}));
+    step(app, 2);
+    ASSERT_TRUE(ui->imgui_ui->csv_dialog_open());
+    ui->imgui_ui->csv_picker().choose_layout(CsvPlotLayout::Subplots);
+    ASSERT_TRUE(ui->imgui_ui->plot_csv_selection());
+    step(app, 2);
+    ASSERT_GE(live_axes(), 2);
+    // The tab is named after the file.
+    EXPECT_EQ(ui->fig_mgr->get_title(ui->fig_mgr->active_index()), "speeds");
+
+    ASSERT_TRUE(ui->undo_mgr.undo());
+    step(app, 2);
+    EXPECT_EQ(live_axes(), before);
     app.shutdown_runtime();
 }
 

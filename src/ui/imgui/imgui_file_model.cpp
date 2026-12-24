@@ -11,9 +11,11 @@
     #include <vector>
 
     #include "imgui_integration_internal.hpp"
+    #include "core/bidi.hpp"
     #include "render/vulkan/vk_backend.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/overlay/toast_queue.hpp"
+    #include "ui/settings/settings_store.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
@@ -137,6 +139,7 @@ void ImGuiIntegration::draw_file_model_overlays()
         document_->check_recovery();
         draw_recovery_prompt();
         draw_unsaved_changes_prompt();
+        draw_overwrite_prompt();
     }
     // File dialogs: polls the native dialog process and draws the waiting
     // veil or the in-app path prompt.
@@ -147,6 +150,11 @@ void ImGuiIntegration::draw_file_model_overlays()
     {
         for (const auto& [title, detail] : FileDialogService::instance().take_reports())
             toasts_->warning(title, detail);
+        if (settings_store_)
+        {
+            if (const std::string why = settings_store_->take_save_error(); !why.empty())
+                toasts_->error("Settings could not be saved", why);
+        }
     }
     draw_toasts();
 }
@@ -316,7 +324,7 @@ void ImGuiIntegration::draw_toasts()
                         0.0f,
                         ImVec2(text_x, ty),
                         ui::to_imu32(c.text_primary, alpha),
-                        t.title.c_str(),
+                        visual_order(t.title).c_str(),
                         nullptr,
                         title_w);
 
@@ -339,7 +347,7 @@ void ImGuiIntegration::draw_toasts()
                             0.0f,
                             ImVec2(text_x, ty),
                             ui::to_imu32(c.text_secondary, alpha),
-                            t.detail.c_str(),
+                            visual_order(t.detail).c_str(),
                             nullptr,
                             text_w);
                 ty += ImGui::CalcTextSize(t.detail.c_str(), nullptr, false, text_w).y;
@@ -370,14 +378,14 @@ void ImGuiIntegration::draw_toasts()
 
 // ─── Save / Don't Save / Cancel ──────────────────────────────────────────────
 
-void ImGuiIntegration::draw_unsaved_changes_prompt()
+ImGuiIntegration::DocumentAnswer ImGuiIntegration::draw_document_modal(const char* popup_id,
+                                                                       bool        open,
+                                                                       const DocumentQuestion& q)
 {
-    static constexpr const char* k_popup_id = "Unsaved Changes##spectra_doc";
-    UnsavedChangesPrompt&        prompt     = document_->prompt();
-    if (prompt.is_open() && !ImGui::IsPopupOpen(k_popup_id))
-        ImGui::OpenPopup(k_popup_id);
-    if (!ImGui::IsPopupOpen(k_popup_id))
-        return;
+    if (open && !ImGui::IsPopupOpen(popup_id))
+        ImGui::OpenPopup(popup_id);
+    if (!ImGui::IsPopupOpen(popup_id))
+        return DocumentAnswer::None;
 
     const auto& c  = theme_colors();
     ImGuiIO&    io = ImGui::GetIO();
@@ -390,47 +398,13 @@ void ImGuiIntegration::draw_unsaved_changes_prompt()
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse
                                    | ImGuiWindowFlags_AlwaysAutoResize
                                    | ImGuiWindowFlags_NoTitleBar;
-    if (!ImGui::BeginPopupModal(k_popup_id, nullptr, flags))
-        return;
-
-    using Choice = UnsavedChangesPrompt::Choice;
-    std::optional<Choice> choice;
-    if (!prompt.is_open())
+    if (!ImGui::BeginPopupModal(popup_id, nullptr, flags))
+        return DocumentAnswer::None;
+    if (!open)
     {
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
-        return;
-    }
-
-    std::string headline;
-    std::string body;
-    switch (prompt.reason())
-    {
-        case UnsavedChangesPrompt::Reason::CloseFigure:
-        {
-            std::string what = prompt.subject();
-            if (what.empty())
-            {
-                const FigureId id =
-                    dock_system_ ? dock_system_->active_figure_index() : INVALID_FIGURE_ID;
-                what = get_figure_title_ && id != INVALID_FIGURE_ID
-                           ? "\"" + get_figure_title_(id) + "\""
-                           : std::string("this figure");
-            }
-            headline = "Close " + what + " without saving?";
-            body     = "It has changes that are not saved in " + document_->display_name()
-                   + ". Save the workspace first, or close it and lose them.";
-            break;
-        }
-        case UnsavedChangesPrompt::Reason::Open:
-            headline = "Save changes to " + document_->display_name() + "?";
-            body     = "Opening another workspace replaces this window.";
-            break;
-        case UnsavedChangesPrompt::Reason::Quit:
-        default:
-            headline = "Save changes to " + document_->display_name() + " before closing?";
-            body     = "Your changes will be lost if you don't save them.";
-            break;
+        return DocumentAnswer::None;
     }
 
     if (font_icon_)
@@ -443,19 +417,20 @@ void ImGuiIntegration::draw_unsaved_changes_prompt()
         ImGui::SameLine();
     }
     ImGui::PushFont(font_title_ ? font_title_ : ImGui::GetFont());
-    ImGui::TextUnformatted(headline.c_str());
+    ImGui::TextUnformatted(visual_order(q.headline).c_str());
     ImGui::PopFont();
     ImGui::Dummy(ImVec2(0, 2));
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary, 1.0f));
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 400.0f);
-    ImGui::TextUnformatted(body.c_str());
+    ImGui::TextUnformatted(visual_order(q.body).c_str());
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
     ImGui::Dummy(ImVec2(0, ui::tokens::SPACE_3));
 
-    const float bw = 110.0f;
-    if (modal_button(c, "Don't Save", ButtonRole::Danger, bw))
-        choice = Choice::DontSave;
+    DocumentAnswer answer = DocumentAnswer::None;
+    const float    bw     = 110.0f;
+    if (modal_button(c, q.lose, ButtonRole::Danger, bw))
+        answer = DocumentAnswer::Lose;
     ImGui::SameLine();
     const float right =
         ImGui::GetContentRegionAvail().x - (bw * 2.0f + ImGui::GetStyle().ItemSpacing.x);
@@ -465,39 +440,110 @@ void ImGuiIntegration::draw_unsaved_changes_prompt()
         ImGui::SameLine();
     }
     if (modal_button(c, "Cancel", ButtonRole::Secondary, bw))
-        choice = Choice::Cancel;
+        answer = DocumentAnswer::Cancel;
     ImGui::SameLine();
-    const char* save_label = document_->path().empty() ? "Save As..." : "Save";
-    if (modal_button(c, save_label, ButtonRole::Primary, bw))
-        choice = Choice::Save;
+    if (modal_button(c, q.keep, ButtonRole::Primary, bw))
+        answer = DocumentAnswer::Keep;
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_tertiary, 1.0f));
     ImGui::TextUnformatted("Enter: save    Esc: cancel");
     ImGui::PopStyleColor();
 
-    if (!choice && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
+    if (answer == DocumentAnswer::None
+        && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
     {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-            choice = Choice::Cancel;
+            answer = DocumentAnswer::Cancel;
         else if (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
                  || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
-            choice = Choice::Save;
+            answer = DocumentAnswer::Keep;
     }
-
-    if (choice)
-    {
-        ui::log_ui_action("dialog",
-                          *choice == Choice::Save       ? "Unsaved: Save"
-                          : *choice == Choice::DontSave ? "Unsaved: Don't Save"
-                                                        : "Unsaved: Cancel",
-                          "ok");
+    if (answer != DocumentAnswer::None)
         ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-        // After EndPopup: Save may open a native dialog and closing may tear
-        // the window down.
-        document_->resolve_prompt(*choice);
-        return;
-    }
     ImGui::EndPopup();
+    return answer;
+}
+
+void ImGuiIntegration::draw_unsaved_changes_prompt()
+{
+    const UnsavedChangesPrompt& prompt = document_->prompt();
+    DocumentQuestion            q;
+    if (prompt.is_open())
+    {
+        switch (prompt.reason())
+        {
+            case UnsavedChangesPrompt::Reason::CloseFigure:
+            {
+                std::string what = prompt.subject();
+                if (what.empty())
+                {
+                    const FigureId id =
+                        dock_system_ ? dock_system_->active_figure_index() : INVALID_FIGURE_ID;
+                    what = get_figure_title_ && id != INVALID_FIGURE_ID
+                               ? "\"" + get_figure_title_(id) + "\""
+                               : std::string("this figure");
+                }
+                q.headline = "Close " + what + " without saving?";
+                q.body     = "Changes that are not saved in " + document_->display_name()
+                         + " will be lost. Save the workspace first to keep them.";
+                break;
+            }
+            case UnsavedChangesPrompt::Reason::Open:
+                q.headline = "Save changes to " + document_->display_name() + "?";
+                q.body     = "Opening another workspace replaces this window.";
+                break;
+            case UnsavedChangesPrompt::Reason::Quit:
+            default:
+                q.headline = "Save changes to " + document_->display_name() + " before closing?";
+                q.body     = "Your changes will be lost if you don't save them.";
+                break;
+        }
+    }
+    q.lose = "Don't Save";
+    q.keep = document_->path().empty() ? "Save As..." : "Save";
+
+    const DocumentAnswer answer =
+        draw_document_modal("Unsaved Changes##spectra_doc", prompt.is_open(), q);
+    if (answer == DocumentAnswer::None)
+        return;
+    using Choice        = UnsavedChangesPrompt::Choice;
+    const Choice choice = answer == DocumentAnswer::Keep   ? Choice::Save
+                          : answer == DocumentAnswer::Lose ? Choice::DontSave
+                                                           : Choice::Cancel;
+    ui::log_ui_action("dialog",
+                      choice == Choice::Save       ? "Unsaved: Save"
+                      : choice == Choice::DontSave ? "Unsaved: Don't Save"
+                                                   : "Unsaved: Cancel",
+                      "ok");
+    // The popup is closed: Save may open a dialog and closing may tear the
+    // window down.
+    document_->resolve_prompt(choice);
+}
+
+// ─── The file changed on disk ────────────────────────────────────────────────
+
+void ImGuiIntegration::draw_overwrite_prompt()
+{
+    DocumentQuestion q;
+    q.headline = "Replace " + document_->display_name() + "?";
+    q.body     = "Another window or program changed this file after it was opened here. "
+                 "Replacing it loses those changes.";
+    q.lose     = "Replace";
+    q.keep     = "Save As...";
+
+    const DocumentAnswer answer =
+        draw_document_modal("File Changed##spectra_doc", document_->overwrite_pending(), q);
+    if (answer == DocumentAnswer::None)
+        return;
+    using Overwrite        = DocumentSession::Overwrite;
+    const Overwrite choice = answer == DocumentAnswer::Keep   ? Overwrite::SaveAs
+                             : answer == DocumentAnswer::Lose ? Overwrite::Replace
+                                                              : Overwrite::Cancel;
+    ui::log_ui_action("dialog",
+                      choice == Overwrite::SaveAs    ? "File changed: Save As"
+                      : choice == Overwrite::Replace ? "File changed: Replace"
+                                                     : "File changed: Cancel",
+                      "ok");
+    document_->resolve_overwrite(choice);
 }
 
 // ─── Crash recovery ──────────────────────────────────────────────────────────

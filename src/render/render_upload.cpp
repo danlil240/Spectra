@@ -86,21 +86,58 @@ void Renderer::simulate_lut(Lut& rgba8) const
     }
 }
 
+LineDrawRange Renderer::line_points_in_view(const LineSeries& line, const LineView& view)
+{
+    const double xoff = line.x_offset();
+    return compute_line_draw_range(x_samples(line),
+                                   line.point_count(),
+                                   true,
+                                   true,
+                                   view.x_min - xoff,
+                                   view.x_max - xoff);
+}
+
+namespace
+{
+
+// Lines whose drawn vertices may be fewer than their points.
+bool may_reduce_line(const LineSeries& line)
+{
+    return line.dense_mode() == DenseLineMode::Auto && line.x_is_sorted()
+           && !line.plot_style().has_marker()
+           && line.plot_style().line_style == LineStyle::Solid;   // dash phase follows every point
+}
+
+// Shorter lines (1 MB of vertices) are uploaded whole, which costs little.
+constexpr size_t LINE_WINDOW_MIN_POINTS = size_t{1} << 17;
+// Points uploaded on each side of the visible ones: as many as those, so that
+// panning by a view needs no upload, but at least this many.
+constexpr size_t LINE_WINDOW_MIN_MARGIN = 4096;
+
+}   // namespace
+
 bool Renderer::line_wants_m4(const LineSeries& line, const LineView& view)
 {
-    if (!view.valid || view.columns == 0 || line.dense_mode() != DenseLineMode::Auto
-        || !line.x_is_sorted() || line.plot_style().has_marker()
-        || line.plot_style().line_style != LineStyle::Solid   // dash phase follows every point
+    if (!view.valid || view.columns == 0 || !may_reduce_line(line)
         || line.point_count() <= view.columns * data::M4_MIN_POINTS_PER_COLUMN)
         return false;
-    const double xoff  = line.x_offset();
-    const auto   range = compute_line_draw_range(x_samples(line),
-                                               line.point_count(),
-                                               true,
-                                               true,
-                                               view.x_min - xoff,
-                                               view.x_max - xoff);
-    return data::should_m4_decimate(range.pt_count, view.columns);
+    return data::should_m4_decimate(line_points_in_view(line, view).pt_count, view.columns);
+}
+
+bool Renderer::line_wants_window(const LineSeries& line, const LineView& view)
+{
+    return view.valid && view.columns > 0 && line.point_count() >= LINE_WINDOW_MIN_POINTS
+           && may_reduce_line(line) && !data::is_step_style(line.draw_style())
+           && !line_wants_m4(line, view);
+}
+
+bool Renderer::line_window_covers(const LineSeries&    line,
+                                  const SeriesGpuData& gpu,
+                                  const LineView&      view)
+{
+    const LineDrawRange r = line_points_in_view(line, view);
+    return r.first_pt >= gpu.line_window_first
+           && r.first_pt + r.pt_count <= gpu.line_window_first + gpu.line_vertex_count;
 }
 
 bool Renderer::upload_line_geometry(LineSeries&    line,
@@ -113,7 +150,9 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
     const DrawStyle ds       = line.draw_style();
     const bool      steps    = data::is_step_style(ds);
     const bool      decimate = line_wants_m4(line, line_view_);
-    if (!steps && !decimate)
+    const bool      window   = line_wants_window(line, line_view_);
+    gpu.line_window          = false;
+    if (!steps && !decimate && !window)
     {
         gpu.line_transformed = false;
         gpu.line_decimated   = false;
@@ -126,33 +165,32 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
     const double xoff = line.x_offset();
     const double yoff = line.y_offset();
 
-    // 1. Points the line goes through: all of them, or the M4 selection of
-    //    the visible ones (bucketed by pixel column in axis space).
+    // 1. Points the line goes through: all of them, those near the view, or the M4
+    //    selection of the visible ones (bucketed by pixel column in axis space).
     std::vector<double>& px = line_x_scratch_;
     std::vector<double>& py = line_y_scratch_;
     px.clear();
     py.clear();
+    size_t window_first = 0;
     if (decimate)
     {
-        const auto   range = compute_line_draw_range(xs,
-                                                   n,
-                                                   true,
-                                                   true,
-                                                   line_view_.x_min - xoff,
-                                                   line_view_.x_max - xoff);
+        const auto   range = line_points_in_view(line, line_view_);
         const double ax0   = to_axis_space(xscale, line_view_.x_min);
         const double ax1   = to_axis_space(xscale, line_view_.x_max);
         const double col_w =
             (ax1 - ax0) / static_cast<double>(std::max<uint32_t>(1, line_view_.columns));
         const double inv_w = (col_w != 0.0 && std::isfinite(col_w)) ? 1.0 / col_w : 0.0;
         line_keep_scratch_.clear();
+        const StreamPosition stream = stream_position(line);
+        gpu.line_blocks.follow(stream.edition, stream.first);
         data::m4_decimate_sorted(
             ys,
             range.first_pt,
             static_cast<size_t>(range.first_pt) + range.pt_count,
             line_view_.columns,
             [&](size_t i) { return (to_axis_space(xscale, xs[i] + xoff) - ax0) * inv_w; },
-            line_keep_scratch_);
+            line_keep_scratch_,
+            &gpu.line_blocks);
         for (const uint32_t i : line_keep_scratch_)
         {
             px.push_back(xs[i]);
@@ -163,8 +201,16 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
     {
         const auto add_to = [](std::vector<double>& out)
         { return [&out](auto run, size_t) { out.insert(out.end(), run.begin(), run.end()); }; };
-        xs.for_each_run(0, n, add_to(px));
-        ys.for_each_run(0, n, add_to(py));
+        size_t end = n;
+        if (window)
+        {
+            const auto   range  = line_points_in_view(line, line_view_);
+            const size_t margin = std::max<size_t>(range.pt_count, LINE_WINDOW_MIN_MARGIN);
+            window_first        = range.first_pt - std::min<size_t>(range.first_pt, margin);
+            end = std::min(n, static_cast<size_t>(range.first_pt) + range.pt_count + margin);
+        }
+        xs.for_each_run(window_first, end, add_to(px));
+        ys.for_each_run(window_first, end, add_to(py));
     }
 
     // 2. Step corners, added in data space (as the SVG/PDF export does).
@@ -230,6 +276,8 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
     gpu.upload_yscale     = yscale;
     gpu.line_transformed  = true;
     gpu.line_decimated    = decimate;
+    gpu.line_window       = window;
+    gpu.line_window_first = static_cast<uint32_t>(window_first);
     gpu.line_draw_style   = ds;
     gpu.line_vertex_count = static_cast<uint32_t>(line_count);
     gpu.marker_base       = static_cast<uint32_t>(line_count);
@@ -256,12 +304,39 @@ TextureHandle Renderer::colormap_lut(SeriesGpuData& gpu, const Colormap& cm)
     return gpu.lut_texture;
 }
 
+namespace
+{
+
+// Centroid of the vertices referenced by one ShapeSeries3D index block.  Each
+// shape owns a contiguous vertex block, so they are all from the lowest index to
+// the highest.
+vec3 block_centroid(const Series3DGeometry& g, const ShapeSeries3D::ShapeIndexRange& block)
+{
+    if (block.index_count == 0)
+        return {};
+    const auto indices  = g.triangles.subspan(block.first_index, block.index_count);
+    const auto [lo, hi] = std::minmax_element(indices.begin(), indices.end());
+    float sum[3]        = {};
+    for (size_t v = *lo; v <= *hi; ++v)
+        for (size_t a = 0; a < 3; ++a)
+            sum[a] += g.vertices[v * 6 + a];
+    const auto n = static_cast<float>(*hi - *lo + 1);
+    return {sum[0] / n, sum[1] / n, sum[2] / n};
+}
+
+}   // namespace
+
 void Renderer::upload_series3d(Series& series, SeriesGpuData& gpu)
 {
     const Series3DModule& module = *gpu.module3d;
     if (module.prepare)
         module.prepare(series);
-    const Series3DGeometry g = module.geometry(series);
+    gpu.origin3d             = origin3d_;
+    const Series3DGeometry g = module.geometry(series, gpu.origin3d);
+    gpu.shape_centroids.clear();
+    if (const auto* shapes = dynamic_cast<const ShapeSeries3D*>(&series))
+        for (const auto& block : shapes->shape_ranges())
+            gpu.shape_centroids.push_back(gpu.origin3d + block_centroid(g, block));
 
     // Fills a buffer, replacing it by a larger one when the data outgrew it.
     auto fill = [&](BufferHandle& buffer, size_t& capacity, BufferUsage usage, const auto& data)
@@ -327,7 +402,7 @@ void Renderer::upload_series3d(Series& series, SeriesGpuData& gpu)
         fill(gpu.index_buffer, gpu.index_capacity, BufferUsage::Index, g.triangles);
         fill(gpu.aux_index_buffer, gpu.aux_index_capacity, BufferUsage::Index, g.edges);
         const std::vector<float> floor =
-            module.floor_lines ? module.floor_lines(series) : std::vector<float>{};
+            module.floor_lines ? module.floor_lines(series, gpu.origin3d) : std::vector<float>{};
         fill(gpu.aux_vertex_buffer, gpu.aux_vertex_capacity, BufferUsage::Vertex, floor);
         const bool drawn     = gpu.ssbo && !g.vertices.empty();
         gpu.uploaded_count   = g.vertices.size() / 6;
@@ -431,6 +506,7 @@ void Renderer::upload_series_data(Series&   series,
         // drawing the previous upload when the line has been emptied.
         gpu.line_transformed  = false;
         gpu.line_decimated    = false;
+        gpu.line_window       = false;
         gpu.line_vertex_count = 0;
         gpu.marker_count      = 0;
         if (line->point_count() == 0)

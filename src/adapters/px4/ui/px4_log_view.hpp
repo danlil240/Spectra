@@ -22,6 +22,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "adapters/px4/logs/px4_csv_export.hpp"
@@ -47,6 +48,7 @@ namespace spectra::px4
 {
 
 class ULogFilePanel;
+class Px4LogLease;
 
 class Px4LogView
 {
@@ -65,7 +67,7 @@ class Px4LogView
     struct FieldStyle
     {
         std::string label;   // default "topic.path"
-        float       scale{1.0f};
+        double      scale{1.0};
         // False: another log's flight modes are on the axes already.
         bool decorate{true};
     };
@@ -94,6 +96,18 @@ class Px4LogView
                               std::vector<SubplotGroup> groups,
                               Px4LogView*               comparison = nullptr,
                               const LiveSink&           live       = {});
+    // The same in steps, when the samples are read on another thread (see Px4LayoutLoader).
+    // First the empty subplots of `groups`, showing the whole log with its flight modes; then
+    // add_group() for each.
+    void                         expect(Figure&                          figure,
+                                        const std::vector<Axes*>&        axes,
+                                        const std::vector<SubplotGroup>& groups);
+    Px4PresetPlot                add_group(Axes&               ax,
+                                           const SubplotGroup& group,
+                                           Px4GroupData        data,
+                                           Px4LogView*         comparison);
+    std::shared_ptr<Px4LogLease> lease() const { return lease_; }
+
     // One group of a preset into `ax`, an empty subplot.
     Px4PresetPlot plot_group(Axes& ax, SubplotGroup group);
 
@@ -107,8 +121,14 @@ class Px4LogView
         std::string topic;
         std::string path;
         uint8_t     multi_id{0};
-        float       scale{1.0f};
+        double      scale{1.0};
         double      offset{0.0};   // the time offset it is drawn with
+        bool        decorates{false};
+        // To know the line again when undo or redo made it anew: its first log time, and its
+        // Series::node_id() in the figure it was last seen in (compared, never followed).
+        double        first_t{0.0};
+        std::uint64_t node{0};
+        const Figure* figure{nullptr};
     };
     const PlottedField* plotted_field(const Series* s) const;
     // The Spectrum, Spectrogram or Trajectory group `ax` shows, or null.
@@ -119,7 +139,8 @@ class Px4LogView
     // Plotted X = log time - `offset`, on every plot of this log; `label` is
     // the X label that says so.  Applied to each figure by update(), which
     // keeps the part of the flight in view.
-    void               set_time_offset(double offset, std::string label);
+    // `time_of_day`: X is then seconds of the day, shown as hours, minutes and seconds.
+    void               set_time_offset(double offset, std::string label, bool time_of_day = false);
     double             time_offset() const { return offset_; }
     const std::string& time_label() const { return time_label_; }
 
@@ -134,6 +155,11 @@ class Px4LogView
     // Puts this log's bands and event lines on `ax` (as the toggles say) and
     // keeps them there: update() refits and re-toggles them.
     void decorate(Axes& ax);
+    // While on, decorate() is left to the next update(): an undo step made meanwhile holds
+    // the plotted lines, not the marks, which come and go with the lines.
+    void hold_marks(bool on) { hold_marks_ = on; }
+    // Takes them off `figure`; update() puts them back on the plots that have lines then.
+    void take_marks_off(Figure& figure);
     // True when `ax` carries this log's decorations.
     bool decorates(const Axes& ax) const;
 
@@ -158,23 +184,39 @@ class Px4LogView
     // The axes of `figure` this log decorates (its time axes).
     std::vector<Axes*> time_axes(Figure& figure) const;
 
-    // Moves the time axes of `figure` so that `t` (log time, seconds) is in
-    // the middle.  False when `figure` has none.
-    bool center_on(Figure& figure, double t) const;
+    // Brings `t` (log time, seconds) into view on the time axes of `figure` and marks it
+    // with a line (one of the events, so Events off hides it).  False when `figure` has
+    // none.
+    bool center_on(Figure& figure, double t);
+
+    // Moves the time axes of `figure` just enough to show `t`: half a view on when it is not in
+    // view.
+    void follow(Figure& figure, double t);
 
     // ─── CSV ─────────────────────────────────────────────────────────────
 
-    // "topic.field" (or "topic[N].field") of each field of this log plotted in
-    // `figure`, in plot order, without repeats.
-    std::vector<std::string> csv_columns(const Figure& figure) const;
+    // A line of `figure` as a CSV column: "topic.field" (or "topic[N].field")
+    // with the unit or factor of values that are not as logged ("... [deg]",
+    // "... x100").
+    struct CsvColumn
+    {
+        std::string  header;
+        PlottedField field;
+    };
+    // The fields of this log plotted in `figure`, in plot order, without repeats.
+    // The labels of the other lines (another log, live telemetry, a spectrum)
+    // go to `skipped`.
+    std::vector<CsvColumn> csv_columns(const Figure&             figure,
+                                       std::vector<std::string>* skipped = nullptr) const;
 
-    // Writes those fields to `path` (time in seconds since boot, as plotted,
-    // one row per logged timestamp).  False with `error` set when there is
-    // nothing to write or the file cannot be written.
-    bool export_csv(const Figure&      figure,
-                    const std::string& path,
-                    std::string&       error,
-                    Px4CsvExportStats* stats = nullptr) const;
+    // Writes those fields to `path` as plotted (the time from the time origin,
+    // the values with their scale), one row per logged timestamp.  False with
+    // `error` set when there is nothing to write or the file cannot be written.
+    bool export_csv(const Figure&             figure,
+                    const std::string&        path,
+                    std::string&              error,
+                    Px4CsvExportStats*        stats   = nullptr,
+                    std::vector<std::string>* skipped = nullptr) const;
 
     // ─── UI ──────────────────────────────────────────────────────────────
 
@@ -184,10 +226,18 @@ class Px4LogView
    private:
     struct AxesDecor
     {
-        std::vector<std::uint64_t> series;   // Series::instance_id()
+        std::vector<std::uint64_t> series;         // Series::instance_id(), those not shown too
+        std::vector<std::uint64_t> event_series;   // of these, the dropouts and events
+        std::uint64_t              mark_series{0};
         bool                       modes{false};
         bool                       events{false};
+        bool                       has_modes{false};   // made, shown or not
+        bool                       has_events{false};
         double                     offset{0.0};
+        std::optional<double>      mark;
+        std::optional<std::string> xlabel;               // the time label as last set by the view
+        bool                       time_of_day{false};   // the same
+        bool                       had_lines{false};     // other series than these
     };
     struct Spectrogram
     {
@@ -195,27 +245,45 @@ class Px4LogView
         double offset{0.0};
     };
 
+    // Makes the marks of `ax` anew.
     void redecorate(Axes& ax, AxesDecor& d);
+    // Shows, hides and moves the marks that are there.  A flight has hundreds, and to make or
+    // free their GPU buffers takes longer than many frames.
+    void restyle(Axes& ax, AxesDecor& d);
+    void put_time_mark(Axes& ax, AxesDecor& d);
+    // Notes the lines of this log in `figure`, and finds those that undo or redo made anew.
+    void track_lines(Figure& figure);
+    void remember(const Series& line, PlottedField field);
     // Records what a preset drew from the log `log_id` as plots of this view.
     void take(const Px4PresetPlot& out, uint8_t log_id);
     // Moves the series of this log on `ax` to the time offset.
     bool shift_series(Axes& ax);
+    void label_image(Axes& ax);
     void apply_time_offset(Figure& figure);
+    void label_time_axes(Figure& figure);
     // The time offset the spectrogram on `ax` is drawn with.
     double image_offset(const Axes& ax) const;
 
     const logs::ULogLogReader&                      index_;
     Px4LogFields                                    fields_;
     Px4Timeline                                     timeline_;
+    std::shared_ptr<Px4LogLease>                    lease_;
     std::unordered_map<std::uint64_t, AxesDecor>    decor_;     // Axes::instance_id()
     std::unordered_map<std::uint64_t, PlottedField> plotted_;   // Series::instance_id()
     std::unordered_map<std::uint64_t, Spectrogram>  images_;    // Series::instance_id()
     std::unordered_map<std::uint64_t, SubplotGroup> derived_;   // Axes::instance_id()
-    double                                          offset_{0.0};
-    std::string                                     time_label_{"Time (s)"};
-    bool                                            show_modes_{true};
-    bool                                            show_events_{true};
-    std::unique_ptr<ULogFilePanel>                  panel_;
+    // The figure and the AxesBase::node_id() those were last seen with.
+    std::unordered_map<std::uint64_t, std::pair<const Figure*, std::uint64_t>> derived_seen_;
+    std::unordered_set<std::uint64_t> foreign_;    // seen, and not of this log
+    std::unordered_set<std::uint64_t> unmarked_;   // to decorate: Axes::instance_id()
+    bool                              hold_marks_{false};
+    std::optional<double>             mark_;   // the time asked for last
+    double                            offset_{0.0};
+    std::string                       time_label_{"Time (s)"};
+    bool                              time_of_day_{false};
+    bool                              show_modes_{true};
+    bool                              show_events_{true};
+    std::unique_ptr<ULogFilePanel>    panel_;
 };
 
 // Fills `out` for a series fed from the vehicle; false for any other series.

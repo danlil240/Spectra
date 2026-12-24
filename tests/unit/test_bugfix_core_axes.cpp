@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series_stats.hpp>
@@ -354,4 +355,83 @@ TEST(BugfixCoreAxes, AutoFitFallsBackToHiddenWhenNothingVisible)
     EXPECT_DOUBLE_EQ(ax.y_limits().min, 5.0);
     EXPECT_DOUBLE_EQ(ax.y_limits().max, 7.0);
     EXPECT_DOUBLE_EQ(ax.x_limits().max, 2.0);
+}
+
+// NaN limits (the minimum of data with a gap) gave an empty plot, and a window
+// that drew all the time.
+TEST(BugfixCoreAxes, LimitsThatAreNotNumbersAreIgnored)
+{
+    const double nan = std::nan("");
+    const double inf = HUGE_VAL;
+    Axes         ax;
+    ax.xlim(nan, 1.0);
+    EXPECT_FALSE(ax.explicit_xlim());
+    ax.xlim(2.0, 3.0);
+    ax.ylim(4.0, 5.0);
+    ax.xlim(0.0, inf);
+    ax.ylim(0.0, nan);
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 2.0);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 5.0);
+
+    Axes3D ax3;
+    ax3.zlim(2.0, 3.0);
+    ax3.zlim(nan, nan);
+    EXPECT_DOUBLE_EQ(ax3.z_limits().min, 2.0);
+}
+
+// ─── Data that is all one value ──────────────────────────────────────────────
+
+TEST(BugfixCoreAxes, OneValueGetsRoomOfItsOwnSize)
+{
+    const auto limits = [](double v, AutoscaleMode mode)
+    {
+        const std::vector<double> x = {0.0, 1.0, 2.0};
+        const std::vector<double> y = {v, v, v};
+        Axes                      ax;
+        ax.line(x, y);
+        ax.autoscale_mode(mode);
+        return ax.y_limits();
+    };
+    for (const auto mode : {AutoscaleMode::Padded, AutoscaleMode::Tight})
+    {
+        // Ordinary values: half a unit on each side, as before.
+        EXPECT_DOUBLE_EQ(limits(0.0, mode).min, -0.5);
+        EXPECT_DOUBLE_EQ(limits(20.0, mode).max, 20.5);
+
+        // A tiny value is told apart from 0.
+        const AxisLimits tiny = limits(1e-6, mode);
+        EXPECT_GT(tiny.min, 0.0);
+        EXPECT_LT(tiny.max, 1e-5);
+        const AxisLimits below = limits(-1e-6, mode);
+        EXPECT_LT(below.max, 0.0);
+        EXPECT_GT(below.min, -1e-5);
+
+        // Epoch nanoseconds are 256 apart in a double.
+        const double     ns   = 1766480523123456789.0;
+        const AxisLimits huge = limits(ns, mode);
+        EXPECT_LT(huge.min, ns);
+        EXPECT_GT(huge.max, ns);
+    }
+}
+
+// xlim(3, 3), as from constant data: the picture showed 2.5 to 3.5, and the
+// ticks were those of 2.7 to 3.3.
+TEST(BugfixCoreAxes, EqualLimitsShowTheRangeTheTicksAreFor)
+{
+    Axes ax;
+    ax.xlim(3.0, 3.0);
+    ax.ylim(0.0, 0.0);
+    EXPECT_LT(ax.x_limits().min, 3.0);
+    EXPECT_GT(ax.x_limits().max, 3.0);
+    EXPECT_DOUBLE_EQ(ax.y_limits().min, -0.5);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 0.5);
+    for (double t : ax.compute_x_ticks().positions)
+    {
+        EXPECT_GE(t, ax.x_limits().min - 1e-9);
+        EXPECT_LE(t, ax.x_limits().max + 1e-9);
+    }
+    Axes3D box;
+    box.zlim(-2.0, -2.0);
+    EXPECT_LT(box.z_limits().min, -2.0);
+    EXPECT_GT(box.z_limits().max, -2.0);
 }

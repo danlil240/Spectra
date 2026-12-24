@@ -1,19 +1,14 @@
 #pragma once
 
-#include <array>
+#include <atomic>
 #include <mutex>
 #include <memory>
 #include <string>
 
 #include "display_plugin.hpp"
-#include "subscribe_retry.hpp"
+#include "display_subscription.hpp"
 #include "messages/pointcloud_adapter.hpp"
 #include "scene/scene_manager.hpp"
-
-#ifdef SPECTRA_USE_ROS2
-    #include <rclcpp/rclcpp.hpp>
-    #include <sensor_msgs/msg/point_cloud2.hpp>
-#endif
 
 namespace spectra::adapters::ros2
 {
@@ -52,7 +47,7 @@ class PointCloudDisplay : public DisplayPlugin
     void        deserialize_config_blob(const std::string& blob) override;
 
     void                                   ingest_pointcloud_frame(PointCloudFrame frame);
-    void                                   clear_playback_frame();
+    void                                   clear_playback() override;
     std::shared_ptr<const PointCloudFrame> latest_frame() const;
     int                                    max_points() const { return max_points_; }
 
@@ -71,12 +66,9 @@ class PointCloudDisplay : public DisplayPlugin
     void               rebuild_entity(const Cloud& cloud);
     static const char* color_mode_name(ColorMode mode);
 
-    SubscribeRetry        subscribe_retry_;
-    std::string           subscribed_topic_;
-    bool                  use_message_stamp_{true};
-    float                 point_size_{3.0f};
-    int                   max_points_{500'000};
-    std::array<char, 256> topic_input_{};
+    float             point_size_{3.0f};
+    std::atomic<bool> use_message_stamp_{true};
+    std::atomic<int>  max_points_{500'000};
 
     mutable std::mutex frame_mutex_;   // the members up to the blank line
     ColorMode          color_mode_{ColorMode::Flat};
@@ -92,10 +84,7 @@ class PointCloudDisplay : public DisplayPlugin
     float                        entity_point_size_{0.0f};
     std::string                  entity_label_;
 
-#ifdef SPECTRA_USE_ROS2
-    rclcpp::Node::SharedPtr                                        node_;
-    rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr subscription_;
-#endif
+    DisplaySubscription subscription_{true};   // last: its callback uses the rest
 };
 
 }   // namespace spectra::adapters::ros2

@@ -9,12 +9,14 @@
 
 #include "ui/node_graph_panel.hpp"
 #include "ui/floating_window_placement.hpp"
+#include "ui/toolbar_wrap.hpp"
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <limits>
 
 #ifdef SPECTRA_USE_IMGUI
     #include "imgui.h"
@@ -99,6 +101,20 @@ static void hsv_to_rgb(float h, float s, float v, float& r, float& g, float& b)
     }
 }
 
+GraphNodeBox graph_node_box(GraphNodeKind kind, float label_width)
+{
+    if (kind == GraphNodeKind::RosNode)
+        return {std::max(48.0f, label_width * 0.5f + 14.0f), 15.0f};
+    return {std::max(24.0f, label_width * 0.5f + 8.0f), 10.0f};
+}
+
+bool graph_node_hit(const GraphNodeBox& box, float dx, float dy, float view_scale)
+{
+    constexpr float kTolerancePx = 4.0f;
+    const float     tolerance    = kTolerancePx / view_scale;
+    return std::abs(dx) <= box.half_w + tolerance && std::abs(dy) <= box.half_h + tolerance;
+}
+
 // ---------------------------------------------------------------------------
 // NodeGraphPanel — construction
 // ---------------------------------------------------------------------------
@@ -132,9 +148,11 @@ void NodeGraphPanel::tick(float dt)
         if ((discovery_ != nullptr)
             && (first_refresh_ || now - last_refresh_time_ >= refresh_interval_))
         {
-            first_refresh_     = false;
             last_refresh_time_ = now;
-            rebuild_from_discovery();
+            // A rebuild starts the layout again: only for a graph that changed.
+            if (first_refresh_ || discovery_->generation() != built_generation_)
+                rebuild_from_discovery();
+            first_refresh_ = false;
         }
     }
 
@@ -149,6 +167,7 @@ void NodeGraphPanel::tick(float dt)
             for (int i = 0; i < MAX_STEPS_PER_FRAME; ++i)
             {
                 layout_step_unlocked();
+                ++layout_steps_;
                 if (layout_converged_)
                     break;
             }
@@ -409,8 +428,8 @@ void NodeGraphPanel::build_graph(const std::vector<TopicInfo>& topics,
         tn.display_name = last_component(ti.name);
         tn.namespace_   = node_namespace(ti.name);
         tn.kind         = GraphNodeKind::Topic;
-        tn.pub_count    = ti.publisher_count;
-        tn.sub_count    = ti.subscriber_count;
+        tn.pub_count    = ti.details_known ? ti.publisher_count : -1;
+        tn.sub_count    = ti.details_known ? ti.subscriber_count : -1;
 
         auto it = old_pos.find(tn.id);
         if (it != old_pos.end())
@@ -444,6 +463,8 @@ void NodeGraphPanel::build_graph(const std::vector<TopicInfo>& topics,
     }
 
     rebuild_index();
+    if (const auto it = node_index_.find(selected_id_); it != node_index_.end())
+        nodes_[it->second].selected = true;
 
     // Only position nodes that don't have a preserved position yet (px==py==0).
     if (layout_mode_ == GraphLayoutMode::Hierarchical)
@@ -469,8 +490,9 @@ void NodeGraphPanel::rebuild_from_discovery()
         return;
 
     // Snapshot without holding our mutex_ (discovery has its own lock)
-    auto topics = discovery_->topics();
-    auto rnodes = discovery_->nodes();
+    built_generation_ = discovery_->generation();
+    auto topics       = discovery_->topics();
+    auto rnodes       = discovery_->nodes();
 
     build_graph(topics, rnodes);
 }
@@ -478,6 +500,28 @@ void NodeGraphPanel::rebuild_from_discovery()
 // ---------------------------------------------------------------------------
 // Internal: scatter new nodes (those still at 0,0)
 // ---------------------------------------------------------------------------
+
+void GraphBounds::add(float x, float y, const GraphNodeBox& box)
+{
+    min_x = std::min(min_x, x - box.half_w);
+    max_x = std::max(max_x, x + box.half_w);
+    min_y = std::min(min_y, y - box.half_h);
+    max_y = std::max(max_y, y + box.half_h);
+}
+
+GraphView fit_graph_view(const GraphBounds& bounds, float width, float height)
+{
+    GraphView view;
+    if (bounds.max_x < bounds.min_x)   // no node
+        return view;
+    constexpr float kMarginPx = 24.0f;
+    const float     fit_x     = (width - 2.0f * kMarginPx) / (bounds.max_x - bounds.min_x);
+    const float     fit_y     = (height - 2.0f * kMarginPx) / (bounds.max_y - bounds.min_y);
+    view.scale                = std::clamp(std::min(fit_x, fit_y), GRAPH_MIN_SCALE, 1.0f);
+    view.ox                   = 0.5f * (width - (bounds.min_x + bounds.max_x) * view.scale);
+    view.oy                   = 0.5f * (height - (bounds.min_y + bounds.max_y) * view.scale);
+    return view;
+}
 
 void NodeGraphPanel::reset_layout_unlocked()
 {
@@ -1067,6 +1111,7 @@ void NodeGraphPanel::draw(bool* p_open)
         return;
     }
 
+    shown_.store(true, std::memory_order_relaxed);
     draw_toolbar();
     draw_graph_canvas();
 
@@ -1091,7 +1136,7 @@ void NodeGraphPanel::draw_toolbar()
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
 
-    ImGui::SameLine(0.0f, 6.0f);
+    same_line_if_fits(button_width("Re-layout"), 6.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
     ImGui::PushStyleColor(ImGuiCol_Button,
                           spectra::ui::to_imvec4(spectra::ui::theme().bg_tertiary));
@@ -1103,7 +1148,7 @@ void NodeGraphPanel::draw_toolbar()
         recenter_view_pending_.store(true, std::memory_order_release);
     }
 
-    ImGui::SameLine(0.0f, 4.0f);
+    same_line_if_fits(button_width("Refresh"), 4.0f);
     if (ImGui::Button("Refresh"))
     {
         if (discovery_)
@@ -1115,7 +1160,6 @@ void NodeGraphPanel::draw_toolbar()
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar();
 
-    ImGui::SameLine(0.0f, 10.0f);
     std::size_t vis_nodes = 0;
     std::size_t vis_edges = 0;
     for (const auto& n : nodes_)
@@ -1131,18 +1175,29 @@ void NodeGraphPanel::draw_toolbar()
     }
 
     const std::string stats = std::format("{} nodes  ·  {} edges", vis_nodes, vis_edges);
+    same_line_if_fits(ImGui::CalcTextSize(stats.c_str()).x, 10.0f);
     ImGui::TextDisabled("%s", stats.c_str());
 
     if (!layout_converged_)
     {
-        ImGui::SameLine(0.0f, 8.0f);
+        same_line_if_fits(ImGui::CalcTextSize("settling…").x, 8.0f);
         ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().accent, 0.7f), "settling…");
     }
 
     // Display mode toggle — Nodes / Both / Topics
-    ImGui::SameLine(0.0f, 14.0f);
+    same_line_if_fits(button_width("Nodes") + button_width("Both") + button_width("Topics") + 4.0f,
+                      14.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2.0f, ImGui::GetStyle().ItemSpacing.y));
+    // Starts a group: after a bar when it fits on this line, else on a new line.
+    const auto next_group = [](float width)
+    {
+        const float bar = ImGui::CalcTextSize("|").x + 8.0f;
+        if (!same_line_if_fits(bar + width, 14.0f))
+            return;
+        ImGui::TextDisabled("|");
+        ImGui::SameLine(0.0f, 8.0f);
+    };
 
     auto mode_btn = [&](const char* label, GraphShowMode mode)
     {
@@ -1173,9 +1228,7 @@ void NodeGraphPanel::draw_toolbar()
     mode_btn("Topics", GraphShowMode::TopicsOnly);
 
     // Layout mode toggle — Hierarchical / Force
-    ImGui::SameLine(0.0f, 14.0f);
-    ImGui::TextDisabled("|");
-    ImGui::SameLine(0.0f, 8.0f);
+    next_group(button_width("Hierarchical") + button_width("Force") + 2.0f);
 
     auto layout_btn = [&](const char* label, GraphLayoutMode lm)
     {
@@ -1208,9 +1261,7 @@ void NodeGraphPanel::draw_toolbar()
     layout_btn("Force", GraphLayoutMode::Force);
 
     // "Hide Debug" toggle — filters rosout, parameter_events, etc.
-    ImGui::SameLine(0.0f, 14.0f);
-    ImGui::TextDisabled("|");
-    ImGui::SameLine(0.0f, 8.0f);
+    next_group(button_width("Debug Hidden"));
 
     {
         const bool active = hide_debug_;
@@ -1279,6 +1330,7 @@ void NodeGraphPanel::draw_graph_canvas()
         ImVec2 delta = ImGui::GetIO().MouseDelta;
         view_ox_ += delta.x;
         view_oy_ += delta.y;
+        view_moved_ = true;
     }
 
     // Zoom via scroll wheel
@@ -1292,9 +1344,10 @@ void NodeGraphPanel::draw_graph_canvas()
             ImVec2 mouse = ImGui::GetIO().MousePos;
             float  mx    = (mouse.x - canvas_pos.x - view_ox_) / view_scale_;
             float  my    = (mouse.y - canvas_pos.y - view_oy_) / view_scale_;
-            view_scale_  = std::clamp(view_scale_ * factor, MIN_SCALE, MAX_SCALE);
+            view_scale_  = std::clamp(view_scale_ * factor, GRAPH_MIN_SCALE, MAX_SCALE);
             view_ox_     = mouse.x - canvas_pos.x - mx * view_scale_;
             view_oy_     = mouse.y - canvas_pos.y - my * view_scale_;
+            view_moved_  = true;
         }
     }
 
@@ -1307,48 +1360,23 @@ void NodeGraphPanel::draw_graph_canvas()
         std::lock_guard<std::mutex> lock(mutex_);
 
         if (recenter_view_pending_.exchange(false, std::memory_order_acq_rel))
+            view_moved_ = false;
+        if (!view_moved_)
         {
-            float min_x       = 0.0f;
-            float max_x       = 0.0f;
-            float min_y       = 0.0f;
-            float max_y       = 0.0f;
-            bool  have_bounds = false;
+            // Everything stays in view, also when nodes come, until the user moves the view.
+            GraphBounds bounds;
             for (const auto& n : nodes_)
             {
-                if (!passes_filter(n))
-                    continue;
-                if (!have_bounds)
-                {
-                    min_x = max_x = n.px;
-                    min_y = max_y = n.py;
-                    have_bounds   = true;
-                    continue;
-                }
-                min_x = std::min(min_x, n.px);
-                max_x = std::max(max_x, n.px);
-                min_y = std::min(min_y, n.py);
-                max_y = std::max(max_y, n.py);
+                if (passes_filter(n))
+                    bounds.add(
+                        n.px,
+                        n.py,
+                        graph_node_box(n.kind, ImGui::CalcTextSize(n.display_name.c_str()).x));
             }
-
-            if (!have_bounds)
-            {
-                view_ox_    = 0.0f;
-                view_oy_    = 0.0f;
-                view_scale_ = 1.0f;
-            }
-            else
-            {
-                const float span_x = std::max(max_x - min_x, 1.0f);
-                const float span_y = std::max(max_y - min_y, 1.0f);
-                const float fit_x  = (canvas_size.x * 0.8f) / span_x;
-                const float fit_y  = (canvas_size.y * 0.8f) / span_y;
-                view_scale_        = std::clamp(std::min(fit_x, fit_y), MIN_SCALE, MAX_SCALE);
-
-                const float center_x = 0.5f * (min_x + max_x);
-                const float center_y = 0.5f * (min_y + max_y);
-                view_ox_             = 0.5f * canvas_size.x - center_x * view_scale_;
-                view_oy_             = 0.5f * canvas_size.y - center_y * view_scale_;
-            }
+            const GraphView view = fit_graph_view(bounds, canvas_size.x, canvas_size.y);
+            view_ox_             = view.ox;
+            view_oy_             = view.oy;
+            view_scale_          = view.scale;
         }
 
         // ---- Namespace group boxes (drawn behind everything) ----
@@ -1371,21 +1399,8 @@ void NodeGraphPanel::draw_graph_canvas()
                 if (!passes_filter(n))
                     continue;
 
-                // Estimate half-width/height of each node (mirrors draw_node sizes)
-                float hw = 0.0f;
-                float hh = 0.0f;
-                if (n.kind == GraphNodeKind::RosNode)
-                {
-                    float tw = ImGui::CalcTextSize(n.display_name.c_str()).x;
-                    hw       = std::max(48.0f, tw * 0.5f + 14.0f);
-                    hh       = 15.0f;
-                }
-                else
-                {
-                    float tw = ImGui::CalcTextSize(n.display_name.c_str()).x;
-                    hw       = std::max(24.0f, tw * 0.5f + 8.0f);
-                    hh       = 10.0f;
-                }
+                const auto [hw, hh] =
+                    graph_node_box(n.kind, ImGui::CalcTextSize(n.display_name.c_str()).x);
 
                 float sx  = ox_d + n.px * view_scale_;
                 float sy  = oy_d + n.py * view_scale_;
@@ -1441,7 +1456,9 @@ void NodeGraphPanel::draw_graph_canvas()
                 if (view_scale_ > 0.2f)
                 {
                     const char* label = ns.c_str();
-                    dl->AddText(ImVec2(tl.x + 6.0f * view_scale_, tl.y + 3.0f * view_scale_),
+                    dl->AddText(ImGui::GetFont(),
+                                ImGui::GetFontSize() * std::min(view_scale_, 1.0f),
+                                ImVec2(tl.x + 6.0f * view_scale_, tl.y + 3.0f * view_scale_),
                                 text_col,
                                 label);
                 }
@@ -1460,12 +1477,14 @@ void NodeGraphPanel::draw_graph_canvas()
             draw_node(n, canvas_pos.x + view_ox_, canvas_pos.y + view_oy_, view_scale_);
         }
 
-        // Detail popup for selected node
-        if (!selected_id_.empty())
+        // Details of the node under the mouse
+        if (ImGui::IsItemHovered())
         {
-            auto it = node_index_.find(selected_id_);
-            if (it != node_index_.end())
-                draw_detail_popup(nodes_[it->second]);
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            const size_t node  = node_at((mouse.x - canvas_pos.x - view_ox_) / view_scale_,
+                                        (mouse.y - canvas_pos.y - view_oy_) / view_scale_);
+            if (node < nodes_.size())
+                draw_detail_popup(nodes_[node]);
         }
     }
 
@@ -1479,21 +1498,8 @@ void NodeGraphPanel::draw_graph_canvas()
         float  wy    = (mouse.y - canvas_pos.y - view_oy_) / view_scale_;
 
         std::lock_guard<std::mutex> lock(mutex_);
-        std::string                 hit;
-        float                       best_dist2 = 50.0f * 50.0f;   // max click radius
-        for (const auto& n : nodes_)
-        {
-            if (!passes_filter(n))
-                continue;
-            float dx    = wx - n.px;
-            float dy    = wy - n.py;
-            float dist2 = dx * dx + dy * dy;
-            if (dist2 < best_dist2)
-            {
-                best_dist2 = dist2;
-                hit        = n.id;
-            }
-        }
+        const size_t                node = node_at(wx, wy);
+        const std::string           hit  = node < nodes_.size() ? nodes_[node].id : std::string{};
 
         if (hit != selected_id_)
         {
@@ -1529,6 +1535,29 @@ void NodeGraphPanel::draw_graph_canvas()
     }
 }
 
+size_t NodeGraphPanel::node_at(float wx, float wy) const
+{
+    size_t hit        = std::string::npos;
+    float  best_dist2 = std::numeric_limits<float>::max();
+    for (size_t i = 0; i < nodes_.size(); ++i)
+    {
+        const GraphNode& n = nodes_[i];
+        if (!passes_filter(n))
+            continue;
+        const float dx      = wx - n.px;
+        const float dy      = wy - n.py;
+        const float dist2   = dx * dx + dy * dy;
+        const float label_w = ImGui::CalcTextSize(n.display_name.c_str()).x;
+        if (dist2 < best_dist2
+            && graph_node_hit(graph_node_box(n.kind, label_w), dx, dy, view_scale_))
+        {
+            best_dist2 = dist2;
+            hit        = i;
+        }
+    }
+    return hit;
+}
+
 void NodeGraphPanel::draw_node(const GraphNode& n, float ox, float oy, float scale) const
 {
     if (!passes_filter(n))
@@ -1538,14 +1567,18 @@ void NodeGraphPanel::draw_node(const GraphNode& n, float ox, float oy, float sca
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float       cx = ox + n.px * scale;
     float       cy = oy + n.py * scale;
+    // Labels shrink with their nodes, so that they do not run into each other.
+    const float text_scale = std::min(scale, 1.0f);
+    const float font_px    = ImGui::GetFontSize() * text_scale;
 
     if (n.kind == GraphNodeKind::RosNode)
     {
         // Rounded rect: auto-sized to text width
-        float text_w = ImGui::CalcTextSize(n.display_name.c_str()).x;
-        float hw     = std::max(48.0f, text_w * 0.5f + 14.0f) * scale;
-        float hh     = 15.0f * scale;
-        float rr     = 5.0f * scale;
+        const GraphNodeBox box =
+            graph_node_box(n.kind, ImGui::CalcTextSize(n.display_name.c_str()).x);
+        float hw = box.half_w * scale;
+        float hh = box.half_h * scale;
+        float rr = 5.0f * scale;
 
         // Namespace-keyed accent color (desaturated, dark)
         float hue = string_to_hue(n.namespace_);
@@ -1592,20 +1625,23 @@ void NodeGraphPanel::draw_node(const GraphNode& n, float ox, float oy, float sca
         {
             const char* label = n.display_name.c_str();
             ImVec2      tsz   = ImGui::CalcTextSize(label);
-            ImU32       tcol  = n.selected ? spectra::ui::to_imu32(th.text_primary)
-                                           : spectra::ui::to_imu32(th.text_secondary);
+            tsz.x *= text_scale;
+            tsz.y *= text_scale;
+            ImU32 tcol = n.selected ? spectra::ui::to_imu32(th.text_primary)
+                                    : spectra::ui::to_imu32(th.text_secondary);
             // Clamp text inside node
             float text_x = cx - tsz.x * 0.5f + bar_w * 0.5f;
             float text_y = cy - tsz.y * 0.5f;
-            dl->AddText(ImVec2(text_x, text_y), tcol, label);
+            dl->AddText(ImGui::GetFont(), font_px, ImVec2(text_x, text_y), tcol, label);
         }
     }
     else
     {
         // Topic node — small pill shape
-        float hw =
-            std::max(24.0f, ImGui::CalcTextSize(n.display_name.c_str()).x * 0.5f + 8.0f) * scale;
-        float hh = 10.0f * scale;
+        const GraphNodeBox box =
+            graph_node_box(n.kind, ImGui::CalcTextSize(n.display_name.c_str()).x);
+        float hw = box.half_w * scale;
+        float hh = box.half_h * scale;
         float rr = hh;   // fully rounded
 
         ImU32 fill       = spectra::ui::to_imu32(th.info, n.selected ? 0.22f : 0.12f);
@@ -1629,9 +1665,15 @@ void NodeGraphPanel::draw_node(const GraphNode& n, float ox, float oy, float sca
         {
             const char* label = n.display_name.c_str();
             ImVec2      tsz   = ImGui::CalcTextSize(label);
-            ImU32       tcol  = n.selected ? spectra::ui::to_imu32(th.text_primary)
-                                           : spectra::ui::to_imu32(th.info);
-            dl->AddText(ImVec2(cx - tsz.x * 0.5f, cy - tsz.y * 0.5f), tcol, label);
+            tsz.x *= text_scale;
+            tsz.y *= text_scale;
+            ImU32 tcol = n.selected ? spectra::ui::to_imu32(th.text_primary)
+                                    : spectra::ui::to_imu32(th.info);
+            dl->AddText(ImGui::GetFont(),
+                        font_px,
+                        ImVec2(cx - tsz.x * 0.5f, cy - tsz.y * 0.5f),
+                        tcol,
+                        label);
         }
     }
 }
@@ -1758,8 +1800,10 @@ void NodeGraphPanel::draw_detail_popup(const GraphNode& n)
 
         if (n.kind == GraphNodeKind::Topic)
         {
-            ImGui::Text("Publishers:   %d", n.pub_count);
-            ImGui::Text("Subscribers:  %d", n.sub_count);
+            const auto count = [](int value)
+            { return value < 0 ? std::string("...") : std::to_string(value); };
+            ImGui::Text("Publishers:   %s", count(n.pub_count).c_str());
+            ImGui::Text("Subscribers:  %s", count(n.sub_count).c_str());
         }
         else
         {

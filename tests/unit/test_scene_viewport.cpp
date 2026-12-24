@@ -1,4 +1,9 @@
+#include <algorithm>
 #include <cmath>
+#include <deque>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -11,7 +16,10 @@
 #if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)
     #define SPECTRA_SCENE_VIEWPORT_IMGUI_TESTS 1
     #include <imgui.h>
+    #include <imgui_internal.h>
 
+    #include "adapters/ros2/display/config_blob.hpp"
+    #include "adapters/ros2/display/image_display.hpp"
     #include "ui/theme/theme.hpp"
 #endif
 
@@ -98,6 +106,28 @@ TEST(SceneViewportTest, GpuSceneRenderingFlagSelectsCanvasPaint)
 }
 
 #ifdef SPECTRA_SCENE_VIEWPORT_IMGUI_TESTS
+TEST(SceneViewportTest, TheBackgroundFollowsTheThemeUntilOneIsPicked)
+{
+    ImGui::CreateContext();
+    {
+        spectra::ui::ThemeManager themes;
+        spectra::ui::ThemeManager::set_current(&themes);
+        ros2::SceneViewport viewport;
+
+        themes.set_theme("light");
+        EXPECT_GT(viewport.shown_background_rgba()[0], 0.7f);
+        themes.set_theme("dark");
+        EXPECT_EQ(viewport.shown_background_rgba(), viewport.background_rgba());
+
+        const std::array<float, 4> picked{0.3f, 0.1f, 0.2f, 1.0f};
+        viewport.set_background_rgba(picked);
+        themes.set_theme("light");
+        EXPECT_EQ(viewport.shown_background_rgba(), picked);
+        spectra::ui::ThemeManager::set_current(nullptr);
+    }
+    ImGui::DestroyContext();
+}
+
 namespace
 {
 
@@ -214,5 +244,350 @@ TEST(SceneViewportTest, GpuSceneRenderingLeavesCanvasCenterUncovered)
     EXPECT_FALSE(probe.covered);
     // The window background is still painted around the canvas.
     EXPECT_TRUE(probe.margin_covered);
+}
+
+namespace
+{
+
+// An ImGui context of its own with the theme, for tests that need several frames.
+struct UiFixture
+{
+    UiFixture()
+    {
+        spectra::ui::ThemeManager::set_current(&theme);
+        theme.ensure_initialized();
+        ctx            = ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(1600.0f, 900.0f);
+        io.DeltaTime   = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    }
+    ~UiFixture()
+    {
+        ImGui::DestroyContext(ctx);
+        spectra::ui::ThemeManager::set_current(nullptr);
+    }
+
+    spectra::ui::ThemeManager theme;
+    ImGuiContext*             ctx{nullptr};
+};
+
+struct ViewportUi : UiFixture
+{
+    ViewportUi()
+    {
+        ros2::SceneEntity marker;
+        marker.type  = "marker";
+        marker.label = "cube";
+        scene.add_entity(marker);
+        draw();
+        draw();
+    }
+    void draw(float width = 1600.0f)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(width, 900.0f));
+        viewport.draw(nullptr, "map", 1, scene);
+        ImGui::Render();
+    }
+    void move(float dx, float dy)
+    {
+        const spectra::Rect rect = viewport.canvas_rect();
+        ImGui::GetIO().AddMousePosEvent(rect.x + 40.0f + dx, rect.y + 40.0f + dy);
+        draw();
+    }
+    void button(bool down)
+    {
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+        draw();
+    }
+
+    ros2::SceneManager  scene;
+    ros2::SceneViewport viewport;
+};
+
+}   // namespace
+
+TEST(SceneViewportTest, TurningTheViewKeepsTheSelection)
+{
+    ViewportUi ui;
+    ui.scene.set_selected_index(0);
+    ui.move(0.0f, 0.0f);
+    const float azimuth = ui.viewport.camera().azimuth;
+    ui.button(true);
+    ui.move(30.0f, 0.0f);
+    // Beyond the edge of the canvas the drag goes on.
+    ui.move(-60.0f, 0.0f);
+    const float at_edge = ui.viewport.camera().azimuth;
+    ui.move(-80.0f, 0.0f);
+    EXPECT_NE(ui.viewport.camera().azimuth, at_edge);
+    ui.move(30.0f, 0.0f);
+    ui.button(false);
+
+    EXPECT_NE(ui.viewport.camera().azimuth, azimuth);
+    EXPECT_TRUE(ui.scene.selected_index().has_value());
+}
+
+TEST(SceneViewportTest, AClickBesideEverythingClearsTheSelection)
+{
+    ViewportUi ui;
+    ui.scene.set_selected_index(0);
+    ui.move(0.0f, 0.0f);
+    ui.button(true);
+    ui.button(false);
+    EXPECT_FALSE(ui.scene.selected_index().has_value());
+}
+
+TEST(SceneViewportTest, TheToolbarWrapsInANarrowPanel)
+{
+    // Wide enough for the longest control, far too narrow for all of them on two lines.
+    ViewportUi  ui;
+    const float one_line = ui.viewport.canvas_rect().y;
+    ui.draw(500.0f);
+    ui.draw(500.0f);
+    EXPECT_GT(ui.viewport.canvas_rect().y, one_line + 2.0f * ImGui::GetTextLineHeight());
+}
+
+namespace
+{
+std::vector<const ImGuiWindow*> image_windows()
+{
+    std::vector<const ImGuiWindow*> windows;
+    for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+    {
+        if (window->Active && std::string_view(window->Name).starts_with("Image ["))
+            windows.push_back(window);
+    }
+    return windows;
+}
+}   // namespace
+
+TEST(ImageWindow, TwoDisplaysOfOneTopicHaveAWindowEach)
+{
+    UiFixture          ui;
+    ros2::ImageDisplay a;
+    ros2::ImageDisplay b;
+    a.set_topic("/camera");
+    b.set_topic("/camera");
+    ImGui::NewFrame();
+    a.draw_auxiliary_ui();
+    b.draw_auxiliary_ui();
+    ImGui::Render();
+    EXPECT_EQ(image_windows().size(), 2u);
+}
+
+TEST(ImageWindow, StaysInPlaceWhenTheTopicChanges)
+{
+    UiFixture          ui;
+    ros2::ImageDisplay display;
+    display.set_topic("/camera");
+    const auto draw = [&]
+    {
+        ImGui::NewFrame();
+        display.draw_auxiliary_ui();
+        ImGui::Render();
+    };
+    draw();
+    ASSERT_EQ(image_windows().size(), 1u);
+    ImGui::SetWindowPos(image_windows()[0]->Name, ImVec2(700.0f, 200.0f));
+    draw();
+    display.set_topic("/other_camera");
+    draw();
+    ASSERT_EQ(image_windows().size(), 1u);
+    EXPECT_FLOAT_EQ(image_windows()[0]->Pos.x, 700.0f);
+    EXPECT_FLOAT_EQ(image_windows()[0]->Pos.y, 200.0f);
+
+    // ... and after a restart.
+    ros2::ImageDisplay restored;
+    restored.deserialize_config_blob(display.serialize_config_blob());
+    ImGui::NewFrame();
+    restored.draw_auxiliary_ui();
+    ImGui::Render();
+    ASSERT_EQ(image_windows().size(), 1u);
+    EXPECT_FLOAT_EQ(image_windows()[0]->Pos.x, 700.0f);
+    EXPECT_FLOAT_EQ(image_windows()[0]->Pos.y, 200.0f);
+}
+
+namespace
+{
+// A run of the app: a dock space with a panel on the left, and image windows.
+struct DockedRun : UiFixture
+{
+    explicit DockedRun(const std::vector<std::string>& saved, bool dock_space = true)
+        : dock_space(dock_space)
+    {
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        for (const std::string& blob : saved)
+            images.emplace_back().deserialize_config_blob(blob);
+        draw(20);
+    }
+
+    void draw(int frames)
+    {
+        for (int i = 0; i < frames; ++i)
+        {
+            ImGui::NewFrame();
+            if (dock_space)
+            {
+                const ImGuiID space = ImGui::DockSpaceOverViewport();
+                if (panel_node == 0)
+                {
+                    panel_node =
+                        ImGui::DockBuilderSplitNode(ImGui::DockBuilderGetCentralNode(space)->ID,
+                                                    ImGuiDir_Left,
+                                                    0.2f,
+                                                    nullptr,
+                                                    nullptr);
+                }
+                ImGui::SetNextWindowDockID(panel_node, ImGuiCond_FirstUseEver);
+                ImGui::Begin("Topics");
+                ImGui::End();
+            }
+            for (ros2::ImageDisplay& image : images)
+                image.draw_auxiliary_ui();
+            ImGui::Render();
+        }
+    }
+
+    static ImGuiWindow* window(std::string_view name)
+    {
+        for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+        {
+            if (std::string_view(window->Name).starts_with(name))
+                return window;
+        }
+        return nullptr;
+    }
+
+    // As a user drops the window.
+    void drop(std::string_view name, std::string_view target, ImGuiDir side, float share)
+    {
+        ImGuiWindow*   onto = target.empty() ? nullptr : window(target);
+        ImGuiDockNode* node = onto ? onto->DockNode : nullptr;
+        if (!onto)
+        {
+            node = ImGui::DockBuilderGetCentralNode(
+                ImGui::DockNodeGetRootNode(window("Topics")->DockNode)->ID);
+            onto = node->HostWindow;
+        }
+        const bool first = side == ImGuiDir_Left || side == ImGuiDir_Up;
+        ImGui::DockContextQueueDock(ctx,
+                                    onto,
+                                    node,
+                                    window(name),
+                                    side,
+                                    first ? share : 1.0f - share,
+                                    false);
+        draw(3);
+    }
+
+    std::vector<std::string> save() const
+    {
+        std::vector<std::string> out;
+        for (const ros2::ImageDisplay& image : images)
+            out.push_back(image.serialize_config_blob());
+        return out;
+    }
+
+    bool                           dock_space;
+    ImGuiID                        panel_node{0};
+    std::deque<ros2::ImageDisplay> images;
+};
+
+void expect_same_place(const ImRect& before, const ImGuiWindow* window)
+{
+    ASSERT_NE(window, nullptr);
+    EXPECT_NE(window->DockNode, nullptr) << window->Name;
+    EXPECT_NEAR(window->Pos.x, before.Min.x, 5.0f) << window->Name;
+    EXPECT_NEAR(window->Pos.y, before.Min.y, 5.0f) << window->Name;
+    EXPECT_NEAR(window->Size.x, before.GetWidth(), 5.0f) << window->Name;
+    EXPECT_NEAR(window->Size.y, before.GetHeight(), 5.0f) << window->Name;
+}
+
+ImRect rect_of(std::string_view name)
+{
+    return DockedRun::window(name)->Rect();
+}
+}   // namespace
+
+TEST(ImageWindow, IsDockedWhereItWasAfterARestart)
+{
+    const std::vector<std::string> cameras{"topic=/front", "topic=/rear", "topic=/tabbed"};
+    std::vector<std::string>       saved;
+    ImRect                         front;
+    ImRect                         rear;
+    {
+        DockedRun run(cameras);
+        run.drop("Image [/front]", "", ImGuiDir_Right, 0.4f);
+        run.drop("Image [/rear]", "Image [/front]", ImGuiDir_Down, 0.3f);
+        run.drop("Image [/tabbed]", "Topics", ImGuiDir_None, 0.5f);
+        front = rect_of("Image [/front]");
+        rear  = rect_of("Image [/rear]");
+        ASSERT_GT(front.GetHeight(), rear.GetHeight());
+        saved = run.save();
+    }
+    const auto check = [&]
+    {
+        expect_same_place(front, DockedRun::window("Image [/front]"));
+        expect_same_place(rear, DockedRun::window("Image [/rear]"));
+        EXPECT_EQ(DockedRun::window("Image [/tabbed]")->DockNode,
+                  DockedRun::window("Topics")->DockNode);
+    };
+    {
+        DockedRun run(saved);
+        check();
+        EXPECT_EQ(run.save(), saved);
+    }
+    std::ranges::reverse(saved);
+    DockedRun run(saved);
+    check();
+}
+
+TEST(ImageWindow, ANewPlaceIsNoEdit)
+{
+    DockedRun         run({"topic=/front;mode=2"});
+    const std::string floating = run.save()[0];
+    run.drop("Image [/front]", "", ImGuiDir_Right, 0.4f);
+    const std::string docked = run.save()[0];
+    ASSERT_NE(floating, docked);
+    EXPECT_EQ(ros2::without_window_place(floating), ros2::without_window_place(docked));
+    EXPECT_TRUE(ros2::without_window_place(docked).starts_with("topic=/front;mode=2;"));
+}
+
+TEST(ImageWindow, AFloatingGroupComesBackTogether)
+{
+    std::vector<std::string> saved;
+    {
+        DockedRun run({"topic=/left", "topic=/right"}, false);
+        run.drop("Image [/right]", "Image [/left]", ImGuiDir_Right, 0.5f);
+        ASSERT_NE(DockedRun::window("Image [/right]")->DockNode, nullptr);
+        saved = run.save();
+    }
+    DockedRun          run(saved, false);
+    const ImGuiWindow* left  = DockedRun::window("Image [/left]");
+    const ImGuiWindow* right = DockedRun::window("Image [/right]");
+    ASSERT_NE(left->DockNode, nullptr);
+    ASSERT_NE(right->DockNode, nullptr);
+    EXPECT_EQ(left->DockNode->ParentNode, right->DockNode->ParentNode);
+    EXPECT_LT(left->Pos.x, right->Pos.x);
+}
+
+TEST(ImageWindow, FloatsWhenItsPlaceIsGoneOrWasNeverSaved)
+{
+    std::vector<std::string> saved;
+    {
+        DockedRun run({"topic=/front"});
+        run.drop("Image [/front]", "", ImGuiDir_Right, 0.4f);
+        saved = run.save();
+    }
+    {
+        DockedRun run(saved, false);
+        EXPECT_EQ(DockedRun::window("Image [/front]")->DockNode, nullptr);
+    }
+    DockedRun run({"topic=/front;window_x=700;window_y=200;window_width=400;window_height=300"});
+    EXPECT_EQ(DockedRun::window("Image [/front]")->DockNode, nullptr);
+    EXPECT_FLOAT_EQ(DockedRun::window("Image [/front]")->Pos.x, 700.0f);
 }
 #endif

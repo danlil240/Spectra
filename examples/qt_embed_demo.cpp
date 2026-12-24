@@ -116,6 +116,17 @@ class SpectraVulkanWindow : public QWindow
         timer_->start(16);   // ~60 FPS
     }
 
+    // The demo data moves by itself.  While it stands still, frames are drawn only when
+    // the runtime asks for one (QtRuntime::set_redraw_callback).
+    void setAnimating(bool on)
+    {
+        if (timer_ && on)
+            timer_->start();
+        else if (timer_)
+            timer_->stop();
+        requestUpdate();
+    }
+
    protected:
     bool event(QEvent* event) override
     {
@@ -131,6 +142,11 @@ class SpectraVulkanWindow : public QWindow
             {
                 (void)ensureAttached();
             }
+        }
+        if (event && event->type() == QEvent::UpdateRequest)
+        {
+            renderFrame();
+            return true;
         }
         return QWindow::event(event);
     }
@@ -174,6 +190,9 @@ class SpectraVulkanWindow : public QWindow
     {
         if (!input_)
             return;
+        // The legend and the menus take the window position, the plot the layout position.
+        if (runtime_)
+            runtime_->forward_mouse_move(this, event->position());
         const QPointF pos = layoutPos(event->position());
         input_->on_mouse_move(pos.x(), pos.y());
         requestUpdate();
@@ -186,6 +205,10 @@ class SpectraVulkanWindow : public QWindow
         const QPointF pos = layoutPos(event->position());
         int           btn = qtButtonToSpectra(event->button());
         int           mod = qtModsToSpectra(event->modifiers());
+        if (btn < 0)
+            return;
+        if (runtime_)
+            runtime_->forward_mouse_button(this, btn, true, event->position());
         input_->on_mouse_button(btn, spectra::embed::ACTION_PRESS, mod, pos.x(), pos.y());
         requestUpdate();
     }
@@ -197,6 +220,10 @@ class SpectraVulkanWindow : public QWindow
         const QPointF pos = layoutPos(event->position());
         int           btn = qtButtonToSpectra(event->button());
         int           mod = qtModsToSpectra(event->modifiers());
+        if (btn < 0)
+            return;
+        if (runtime_)
+            runtime_->forward_mouse_button(this, btn, false, event->position());
         input_->on_mouse_button(btn, spectra::embed::ACTION_RELEASE, mod, pos.x(), pos.y());
         requestUpdate();
     }
@@ -208,6 +235,8 @@ class SpectraVulkanWindow : public QWindow
         const QPointF pos = layoutPos(event->position());
         float         dy  = static_cast<float>(event->angleDelta().y()) / 120.0f;
         float         dx  = static_cast<float>(event->angleDelta().x()) / 120.0f;
+        if (runtime_)
+            runtime_->forward_wheel(this, dx, dy);
         input_->on_scroll(dx, dy, pos.x(), pos.y());
         requestUpdate();
     }
@@ -218,6 +247,13 @@ class SpectraVulkanWindow : public QWindow
             return;
         int key = qtKeyToSpectra(event->key());
         int mod = qtModsToSpectra(event->modifiers());
+        if (runtime_)
+        {
+            runtime_->forward_key(this, key, true, mod);
+            for (const uint c : event->text().toUcs4())
+                if (c >= 32 && c != 127)
+                    runtime_->forward_char(this, c);
+        }
         input_->on_key(key, spectra::embed::ACTION_PRESS, mod);
         requestUpdate();
     }
@@ -228,6 +264,8 @@ class SpectraVulkanWindow : public QWindow
             return;
         int key = qtKeyToSpectra(event->key());
         int mod = qtModsToSpectra(event->modifiers());
+        if (runtime_)
+            runtime_->forward_key(this, key, false, mod);
         input_->on_key(key, spectra::embed::ACTION_RELEASE, mod);
     }
 
@@ -249,6 +287,15 @@ class SpectraVulkanWindow : public QWindow
         // and wasted GPU work.
         if (!isExposed())
             return;
+
+        // The GPU went away (driver reset or update): nothing can be drawn any
+        // more, so say it once instead of keeping a frozen picture.
+        if (runtime_->device_lost())
+        {
+            timer_->stop();
+            qWarning("The graphics device was lost; restart the application.");
+            return;
+        }
 
         // Framebuffer pixels: device-independent size * devicePixelRatio.
         const uint32_t w = spectra::framebuffer_extent(width(), devicePixelRatio());
@@ -289,7 +336,7 @@ class SpectraVulkanWindow : public QWindow
             case Qt::MiddleButton:
                 return spectra::embed::MOUSE_BUTTON_MIDDLE;
             default:
-                return 0;
+                return -1;   // Back, Forward, ...: not used by Spectra
         }
     }
 
@@ -701,6 +748,14 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    runtime.set_redraw_callback([](QWindow* window) { window->requestUpdate(); });
+    runtime.set_device_lost_callback(
+        []
+        {
+            qCritical("The GPU device was lost; the demo ends.");
+            QCoreApplication::exit(1);
+        });
+
     // Native Qt chrome (status bar, splitter, window background) follows the Spectra
     // theme, including later theme switches made from the in-canvas UI.  Fusion honours
     // the application palette on every platform.
@@ -792,12 +847,14 @@ int main(int argc, char* argv[])
     QObject::connect(pause_shortcut,
                      &QShortcut::activated,
                      &main_window,
-                     [&scene_a, &scene_b, multi_canvas]()
+                     [&scene_a, &scene_b, &window_a, &window_b, multi_canvas]()
                      {
                          scene_a.paused = !scene_a.paused;
+                         window_a.setAnimating(!scene_a.paused);
                          if (multi_canvas)
                          {
                              scene_b.paused = scene_a.paused;
+                             window_b.setAnimating(!scene_b.paused);
                          }
                      });
 
@@ -841,6 +898,14 @@ int main(int argc, char* argv[])
                              auto_fit_all_axes(figure_b);
                          }
                      });
+
+    // The runtime does not see changes the host makes to its figures.
+    for (QShortcut* changed : {randomize_shortcut, grid_shortcut, autofit_shortcut})
+    {
+        QObject::connect(changed, &QShortcut::activated, &window_a, &QWindow::requestUpdate);
+        if (multi_canvas)
+            QObject::connect(changed, &QShortcut::activated, &window_b, &QWindow::requestUpdate);
+    }
 
     QString status_text = QStringLiteral(
         "Space pause/resume  |  Ctrl+R reseed scatter  |  Ctrl+G grid  |  Ctrl+Shift+A auto-fit");

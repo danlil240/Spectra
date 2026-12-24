@@ -48,7 +48,17 @@ struct AxesView
     // InputHandler's automatic-orthographic mark (a preset view that returns
     // to perspective on orbit).
     bool auto_ortho = false;
+
+    // 2D: how the limits came about.  Restoring an automatic dimension leaves
+    // it automatic (it goes on scaling to new data; x / y are what it showed),
+    // and a live plot that followed its newest data follows again.
+    bool auto_x    = false;
+    bool auto_y    = false;
+    bool following = false;
 };
+
+// The view of @p ax now.
+AxesView axes_view_of(Axes& ax);
 
 // Limits of a set of axes (no duplicates).
 using ViewState = std::vector<AxesView>;
@@ -57,7 +67,20 @@ using ViewState = std::vector<AxesView>;
 const AxesView* find_axes_view(const ViewState& state, const Axes* ax);
 const AxesView* find_axes3d_view(const ViewState& state, const Axes3D* ax);
 
-// Set (or add) @p ax's limits in @p state.
+// What Home returns a 2D axes to: the view it started with.
+struct HomeView
+{
+    AxisLimits x, y;
+    // It started automatic (x / y are what it showed), or following live data.
+    bool auto_x    = false;
+    bool auto_y    = false;
+    bool following = false;
+};
+
+// Fit @p ax to its data at once, or give it @p home back; returns its view.
+AxesView fit_view(Axes& ax, const HomeView* home = nullptr);
+
+// Set (or add) @p ax's limits in @p state, as fixed ones.
 void set_axes_view(ViewState& state, Axes* ax, AxisLimits x, AxisLimits y);
 
 // True when @p ax is one of @p fig's 2D axes or the twinx() twin (right Y
@@ -66,6 +89,13 @@ bool figure_has_2d_axes(const Figure& fig, const Axes* ax);
 
 // True when both states hold the same axes with identical limits.
 bool same_view(const ViewState& a, const ViewState& b);
+
+// Set (or add) a 2D view in @p state.
+void set_axes_view(ViewState& state, const AxesView& view);
+
+// Give the 2D axes of @p state their limits, automatic or fixed as they were.
+// The caller has checked that they are alive.
+void restore_2d_views(const ViewState& state);
 
 // Set every axes of @p state that still belongs to @p fig to its limits, and
 // every 3D axes to its camera and ranges (stale pointers of removed axes are

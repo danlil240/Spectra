@@ -191,6 +191,7 @@ set(SPECTRA_ROS_CORE_SOURCES
     ui/field_drag_drop.cpp
     ui/node_graph_panel.cpp
     display/display_registry.cpp
+    display/display_subscription.cpp
     display/frame_pose.cpp
     display/display_colors.cpp
     display/grid_display.cpp
@@ -234,12 +235,14 @@ set(SPECTRA_ROS_CORE_SOURCES
     ui/inspector_panel.cpp
     ui/scene_viewport.cpp
     ui/tf_tree_panel.cpp
+    ui/window_dock_place.cpp
     ros_core.cpp
     ros_panels.cpp
     service_caller.cpp
     service_message_codec.cpp
     ui/service_caller_panel.cpp
     ui/bag_info_panel.cpp
+    bag_feed.cpp
     bag_player.cpp
     bag_field_spec.cpp
     bag_display_sync.cpp

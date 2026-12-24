@@ -32,6 +32,7 @@ class FigureManager;
 class FileOpenHandlers;
 class Renderer;
 class ShortcutManager;
+class TimelineEditor;
 class UndoManager;
 namespace logs
 {
@@ -127,6 +128,8 @@ class WindowHost
     virtual ui::ToastQueue&  toasts()     = 0;
     virtual UndoManager&     undo()       = 0;
     virtual AxisLinkManager& axis_links() = 0;
+    // The window's Timeline (panel "core.timeline") and playback clock; null when it has none.
+    virtual TimelineEditor* timeline() { return nullptr; }
     // Resolves the ulog:// bindings of layouts opened in this window; not
     // owned, null to take it back.
     virtual void set_ulog_provider(UlogBindingProvider* provider) = 0;

@@ -32,14 +32,22 @@ def _numpy():
 
 
 def _to_float_list(data: Union[List[float], "object"]) -> List[float]:
-    """Convert data to a list of floats. Supports lists and numpy arrays."""
-    if isinstance(data, list):
-        return [float(v) for v in data]
-    np = _numpy()
-    if np is not None and isinstance(data, np.ndarray):
-        return data.astype(np.float32).tolist()
-    # Generic iterable fallback
-    return [float(v) for v in data]
+    """Convert data to a list of floats, as plot() does."""
+    from ._easy import _to_list
+
+    return _to_list(data)
+
+
+def _unmasked(np, arr):
+    """A masked array as a plain one, with NaN (NaT) for its masked values: those
+    are gaps in the data.  Any other array as it is."""
+    if not isinstance(arr, np.ma.MaskedArray):
+        return arr
+    if arr.dtype.kind in "Mm":
+        return arr.filled(np.array("NaT", dtype=arr.dtype))
+    if arr.dtype.kind in "biu":
+        arr = arr.astype(np.float64)
+    return arr.filled(np.nan)
 
 
 def _check_1d_ndarray(arr, name: str = "array"):
@@ -68,24 +76,27 @@ def _validate_1d_lengths(*named_arrays) -> None:
 
 
 def _as_float64(data):
-    """``data`` as a 1-D float64 NumPy array, or None (no numpy / not numeric)."""
+    """``data`` as a 1-D float64 NumPy array, or None (no numpy / not numeric).
+
+    Dates and durations become seconds, as in plot(): their own unit differs
+    from array to array."""
     np = _numpy()
     if np is None:
         return None
+    from ._easy import _numpy_to_array
+
     if isinstance(data, np.ndarray):
         _check_1d_ndarray(data)
-        if data.dtype == np.float64 and data.ndim == 1:
-            return data
-        return np.asarray(data, dtype=np.float64).reshape(-1)
+        return _numpy_to_array(np, data)
     try:
-        arr = np.asarray(data, dtype=np.float64)
-        _check_1d_ndarray(arr)
-        return arr.reshape(-1)
-    except ValueError as exc:
-        if "must be 1-D" in str(exc):
-            raise
+        to_numpy = getattr(data, "to_numpy", None)   # pandas, polars
+        arr = np.asarray(to_numpy() if callable(to_numpy) else data)
+    except (TypeError, ValueError):
         return None
-    except TypeError:
+    _check_1d_ndarray(arr)
+    try:
+        return _numpy_to_array(np, arr)
+    except (TypeError, ValueError):
         return None
 
 
@@ -95,7 +106,7 @@ def _as_samples(data):
     np = _numpy()
     if np is not None and isinstance(data, np.ndarray) and data.dtype == np.float32:
         _check_1d_ndarray(data)
-        return data.reshape(-1)
+        return _unmasked(np, data).reshape(-1)
     return _as_float64(data)
 
 
@@ -239,8 +250,8 @@ def _surface_samples(x, y, z) -> bytes:
         ya = np.asarray(y, dtype=np.float64)[:n]
         ci = np.minimum(np.searchsorted(ux_a, xa - 1e-6), ncols - 1)
         ri = np.minimum(np.searchsorted(uy_a, ya - 1e-6), nrows - 1)
-        z_grid = np.zeros(nrows * ncols, dtype=np.float32)
-        z_grid[ri * ncols + ci] = np.asarray(z, dtype=np.float32)[:n]
+        z_grid = np.zeros(nrows * ncols)
+        z_grid[ri * ncols + ci] = np.asarray(z, dtype=np.float64)[:n]
         return _samples.surface(ux, uy, z_grid)
     import bisect
 
@@ -367,6 +378,9 @@ class Series:
         "_xdata",
         "_ydata",
         "_easy_auto_x",
+        "_fitted_axes",
+        "_max_points",
+        "_grid",
     )
 
     def __init__(
@@ -399,6 +413,12 @@ class Series:
         self._xdata = None
         self._ydata = None
         self._easy_auto_x = 0.0
+        # The axes whose limits plot() fitted to this series' first data.
+        self._fitted_axes = None
+        self._max_points = 0
+        # Of an image or contour: (rows, cols, channels, function that replaces
+        # the values).
+        self._grid = None
 
     @property
     def index(self) -> int:
@@ -419,9 +439,10 @@ class Series:
     def set_data(
         self,
         x: Union[List[float], "object"],
-        y: Union[List[float], "object"],
+        y: Union[List[float], "object", None] = None,
     ) -> None:
-        """Set the x/y data for this series.
+        """Set the x/y data for this series, or ``set_data(z)`` the values of an
+        image, heatmap or contour plot, in as many rows and columns as before.
 
         One REQ_SET_SAMPLES carries the SeriesData buffer; arrays exceeding
         CHUNK_SIZE (~128 MiB) are split into multiple chunked messages, which
@@ -431,6 +452,16 @@ class Series:
         (e.g. epoch timestamps) are sent as offsets from an origin stored in the
         buffer.
         """
+        if self._grid is not None:
+            if y is not None:
+                raise TypeError(f"set_data(z) of a {self._type!r} series takes one 2D grid")
+            self._replace_grid(x)
+            return
+        if y is None:
+            raise TypeError(f"set_data(x, y) of a {self._type!r} series needs x and y")
+        if self._type.endswith("3d"):
+            raise TypeError(f"set_data(x, y) has no z for a {self._type!r} series; "
+                            "use set_data_xyz(x, y, z)")
         self._xdata, self._ydata = x, y
         xa, ya = _as_samples(x), _as_samples(y)
         if xa is not None and ya is not None:
@@ -446,9 +477,28 @@ class Series:
                                    color_values=colors)
         else:
             buf = _samples.line(x, y, x_offset=origin[0], y_offset=origin[1])
+        self._data_changes()
         self._set_samples(buf)
         self._origin = origin
         self._has_data = len(x) > 0
+
+    def _replace_grid(self, values) -> None:
+        from ._axes import _grid
+
+        rows, cols, channels, replace = self._grid
+        r, c, ch, flat = _grid(values, allow_rgb=channels == 4)
+        if (r, c, ch) != (rows, cols, channels):
+            kind = {1: "values", 4: "RGB(A) pixels"}
+            raise ValueError(
+                f"set_data(z) needs {rows} rows and {cols} columns of {kind[channels]}, as "
+                f"the plot has; got {r} rows and {c} columns of {kind[ch]}")
+        replace(flat)
+
+    def _data_changes(self) -> None:
+        if self._fitted_axes is not None:
+            from ._easy import _follow_data
+
+            _follow_data(self._fitted_axes)
 
     # matplotlib Line2D names: update one coordinate and keep the other.
 
@@ -536,6 +586,9 @@ class Series:
         if self._type in STATS_SERIES_TYPES:
             raise TypeError(f"append() is not supported for {self._type!r} series; "
                             "create the series again with the full data")
+        if self._type.endswith("3d"):
+            raise TypeError(f"append(x, y) has no z for a {self._type!r} series; "
+                            "use append_xyz(x, y, z)")
         self._xdata = self._ydata = None  # the cached set_data() values are stale now
         xa, ya = _as_float64(x), _as_float64(y)
         if xa is not None and ya is not None:
@@ -558,12 +611,34 @@ class Series:
         data = _try_interleave_numpy(x, y)
         if data is None:
             data = _interleave_xy(x, y)
+        self._data_changes()
+        self._append(data)
+
+    def _append(self, data) -> None:
         payload = codec.encode_req_append_data(
             figure_id=self._figure_id,
             series_index=self._index,
             data=data,
+            max_points=self._max_points,
         )
         self._session._request(P.REQ_APPEND_DATA, payload)
+
+    def append_xyz(self, x, y, z) -> None:
+        """Append x/y/z points to a 3D line or scatter series (streaming)."""
+        if self._type not in ("line3d", "scatter3d"):
+            raise TypeError(f"append_xyz() is for 3D line and scatter series, not {self._type!r}")
+        x, y, z = (_to_float_list(v) for v in (x, y, z))
+        _validate_1d_lengths(("x", x), ("y", y), ("z", z))
+        self._append([v for point in zip(x, y, z) for v in point])
+
+    def set_max_points(self, max_points: Optional[int]) -> None:
+        """Keep only the newest ``max_points`` points while :meth:`append` and
+        :meth:`append_xyz` stream into the series, so that a stream that runs
+        for hours needs no more and more memory.  ``None`` keeps all."""
+        n = 0 if max_points is None else int(max_points)
+        if max_points is not None and not 0 < n < 2 ** 32:
+            raise ValueError(f"max_points must be at least 1, or None, got {max_points!r}")
+        self._max_points = n
 
     def set_data_xyz(
         self,
@@ -578,19 +653,19 @@ class Series:
         triangles, which points do not give: it is refused."""
         if self._type == "mesh":
             raise TypeError("set_data_xyz() cannot give a 'mesh' its triangles")
+        xa, ya, za = _as_float64(x), _as_float64(y), _as_float64(z)
+        _validate_1d_lengths(*(
+            (name, value if array is None else array)
+            for name, value, array in (("x", x, xa), ("y", y, ya), ("z", z, za))))
         if self._type == "surface":
+            if xa is not None and ya is not None and za is not None:
+                x, y, z = xa, ya, za
             self._set_samples(_surface_samples(x, y, z))
             return
-        xa, ya, za = _as_float64(x), _as_float64(y), _as_float64(z)
         if xa is not None and ya is not None and za is not None:
-            n = min(xa.size, ya.size, za.size)
-            x, y, z = xa[:n], ya[:n], za[:n]
+            x, y, z = xa, ya, za
         else:
-            xf = _to_float_list(x)
-            yf = _to_float_list(y)
-            zf = _to_float_list(z)
-            n = min(len(xf), len(yf), len(zf))
-            x, y, z = xf[:n], yf[:n], zf[:n]
+            x, y, z = _to_float_list(x), _to_float_list(y), _to_float_list(z)
         writer = _samples.scatter3d if self._type == "scatter3d" else _samples.line3d
         self._set_samples(writer(x, y, z))
 
@@ -693,17 +768,14 @@ class Series:
         theme and data palette and re-resolves it when either changes.
         """
         index = int(index)
-        if index < 0:
-            raise ValueError("palette index must be >= 0, got %d" % index)
-        if index < 1000000:
-            self._set_properties({"color": ("PaletteColor", {"slot": index})})
-            return
+        if not 0 <= index < 1000000:
+            raise ValueError("palette index must be 0 to 999999, got %d" % index)
+        self._set_properties({"color": ("PaletteColor", {"slot": index})})
 
     def set_line_width(self, width: float) -> None:
-        # Lines have a width (LineState, Line3DState); other types ignore it.
         table = {"line": "LineState", "line3d": "Line3DState"}.get(self._type)
         if table is None:
-            return
+            raise TypeError(f"a {self._type!r} series has no line width")
         self._session._set_properties(
             self._figure_id, P.NODE_SERIES_KIND, self._index, table, {"width": float(width)}
         )

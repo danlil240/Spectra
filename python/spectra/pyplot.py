@@ -126,28 +126,7 @@ def _parse_fmt(fmt: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
     return color, marker, line
 
 
-def _is_fmt(v: Any) -> bool:
-    return isinstance(v, str)
-
-
-def _split_plot_args(args: Sequence[Any]) -> List[Tuple[Any, Any, str]]:
-    """plot() positional args -> [(x or None, y, fmt), ...]."""
-    groups = []
-    args = list(args)
-    while args:
-        if len(args) >= 3 and _is_fmt(args[2]):
-            groups.append((args[0], args[1], args[2]))
-            args = args[3:]
-        elif len(args) >= 2 and _is_fmt(args[1]):
-            groups.append((None, args[0], args[1]))
-            args = args[2:]
-        elif len(args) >= 2:
-            groups.append((args[0], args[1], ""))
-            args = args[2:]
-        else:
-            groups.append((None, args[0], ""))
-            args = args[1:]
-    return groups
+_split_plot_args = _sp._split_plot_args
 
 
 class _Unsupported(NotImplementedError, AttributeError):
@@ -481,11 +460,14 @@ def tight_layout(*args, **kwargs) -> None:
 def savefig(fname, dpi=None, format=None, **kwargs):
     """Save the current figure.  ``dpi`` scales a ``figsize`` figure like matplotlib.
 
-    ``width`` / ``height`` (pixels) and ``theme`` are Spectra extensions.
+    ``width`` / ``height`` (pixels), ``theme`` and ``vectors_only`` are Spectra
+    extensions.
     """
     width = int(kwargs.pop("width", 0))
     height = int(kwargs.pop("height", 0))
     theme = kwargs.pop("theme", None)   # None: light, like a matplotlib file
+    transparent = bool(kwargs.pop("transparent", False))
+    vectors_only = bool(kwargs.pop("vectors_only", False))
     kwargs.pop("bbox_inches", None)  # layout is always tight
     _ignore("savefig", kwargs)
     if dpi is not None and dpi != "figure" and not (width or height):
@@ -493,7 +475,8 @@ def savefig(fname, dpi=None, format=None, **kwargs):
         if w is not None and w.figsize is not None:
             width = int(round(w.figsize[0] * float(dpi)))
             height = int(round(w.figsize[1] * float(dpi)))
-    return _sp.savefig(fname, width=width, height=height, format=format, theme=theme)
+    return _sp.savefig(fname, width=width, height=height, format=format, theme=theme,
+                       transparent=transparent, vectors_only=vectors_only)
 
 
 # ─── Labels and limits ───────────────────────────────────────────────────────
@@ -678,6 +661,7 @@ def plot(*args, **kwargs):
         else:
             s = _sp.plot(*pos, color=color, width=width, label=style["label"], opacity=alpha,
                          linestyle=ls, marker=mk, size=size, **line_kw)
+        s._fitted_axes = None   # as in matplotlib, set_data() keeps the view: see relim()
         out.append(s)
         if names is not None:
             _sp.xticks(list(range(len(names))), names)
@@ -825,7 +809,9 @@ def scatter(x, y, s=None, c=None, marker=None, cmap=None, vmin=None, vmax=None, 
             _ignore("scatter", {"s (per-point sizes)": True})
     mk = _style_token("scatter", "marker", marker)
     _ignore("scatter", kwargs)
-    return _sp.scatter(x, y, size=size, opacity=alpha, marker=mk, **style, **extra)
+    s = _sp.scatter(x, y, size=size, opacity=alpha, marker=mk, **style, **extra)
+    s._fitted_axes = None   # as in plot()
+    return s
 
 
 def imshow(X, cmap=None, norm=None, aspect=None, interpolation=None, alpha=None, vmin=None,

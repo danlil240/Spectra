@@ -123,7 +123,7 @@ TEST(TransitionEngine, MultipleAxesAnimateIndependently)
     ax2.xlim(0, 10);
     ax2.ylim(0, 10);
 
-    ctrl.animate_axis_limits(ax1, {5, 5}, {5, 5}, 0.1f, ease::linear);
+    ctrl.animate_axis_limits(ax1, {4, 6}, {4, 6}, 0.1f, ease::linear);
     ctrl.animate_axis_limits(ax2, {-5, 15}, {-5, 15}, 0.2f, ease::linear);
     EXPECT_EQ(ctrl.active_count(), 2u);
 
@@ -131,8 +131,8 @@ TEST(TransitionEngine, MultipleAxesAnimateIndependently)
     EXPECT_EQ(ctrl.active_count(), 1u);
 
     auto x1 = ax1.x_limits();
-    EXPECT_FLOAT_EQ(x1.min, 5.0f);
-    EXPECT_FLOAT_EQ(x1.max, 5.0f);
+    EXPECT_FLOAT_EQ(x1.min, 4.0f);
+    EXPECT_FLOAT_EQ(x1.max, 6.0f);
 
     ctrl.update(0.1f);
     EXPECT_FALSE(ctrl.has_active_animations());
@@ -454,6 +454,22 @@ TEST(TransitionEngineUnified, LimitsAnimateConverges)
     EXPECT_FLOAT_EQ(xlim.max, 8.0f);
     EXPECT_FLOAT_EQ(ylim.min, 1.0f);
     EXPECT_FLOAT_EQ(ylim.max, 9.0f);
+}
+
+TEST(TransitionEngineUnified, EpochScaleLimitsMoveSmoothly)
+{
+    TransitionEngine te;
+    Axes             ax;
+    ax.xlim(1.7e9, 1.7e9 + 60.0);
+    ax.ylim(0.0, 1.0);
+
+    te.animate_limits(ax, {1.7e9 - 100.0, 1.7e9 + 160.0}, {0.0, 1.0}, 1.0f, ease::linear);
+    for (int i = 1; i < 10; ++i)
+    {
+        te.update(0.1f);
+        EXPECT_NEAR(ax.x_limits().min, 1.7e9 - 10.0 * i, 0.01);
+        EXPECT_NEAR(ax.x_limits().max, 1.7e9 + 60.0 + 10.0 * i, 0.01);
+    }
 }
 
 TEST(TransitionEngineUnified, LimitsAnimateReplacesExisting)

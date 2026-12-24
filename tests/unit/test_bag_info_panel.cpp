@@ -126,26 +126,14 @@ TEST(BagSummaryFormatTime, Negative)
     EXPECT_EQ(BagSummary::format_time(-1.0), "—");
 }
 
-TEST(BagSummaryFormatTime, Midnight)
+// Date, local time and the zone.
+TEST(BagSummaryFormatTime, LocalTimeWithDateAndZone)
 {
-    // t = 0 seconds past epoch → 00:00:00.000
-    // Actual wall-clock wrapping doesn't matter for unit tests; we just
-    // verify the format pattern.
-    const std::string r = BagSummary::format_time(1.0);
-    // Must contain colons and a dot.
-    EXPECT_NE(r.find(':'), std::string::npos);
-    EXPECT_NE(r.find('.'), std::string::npos);
-}
-
-TEST(BagSummaryFormatTime, Milliseconds)
-{
-    // Feed a value where fractional seconds give 500 ms.
-    // We can't know the absolute hour/minute (epoch-dependent), but the
-    // millisecond portion must be 500.
-    const std::string r = BagSummary::format_time(1000.5);
-    EXPECT_TRUE(r.size() >= 11);   // "HH:MM:SS.mmm" = 12 chars
-    // Last 3 chars should be "500"
-    EXPECT_EQ(r.substr(r.size() - 3), "500");
+    setenv("TZ", "XST-2", 1);   // two hours ahead of UTC
+    tzset();
+    EXPECT_EQ(BagSummary::format_time(1'700'000'000.5), "2023-11-15 00:13:20.500 XST");
+    unsetenv("TZ");
+    tzset();
 }
 
 // ============================================================================
@@ -459,13 +447,24 @@ TEST(BagInfoPanelCallbacks, NullCallbacksAreDefault)
 // Suite: BagInfoPanelRefreshSummary
 // ============================================================================
 
-TEST(BagInfoPanelRefreshSummary, RefreshWhenNotOpenGivesEmptySummary)
+TEST(BagInfoPanelRefreshSummary, ShowsABagItsOwnerHasOpened)
 {
+    BagMetadata metadata;
+    metadata.path          = "/bags/run";
+    metadata.message_count = 7;
+    metadata.topics.resize(2);
+    metadata.topics[0].name = "/b";
+    metadata.topics[1].name = "/a";
     BagInfoPanel panel;
-    panel.refresh_summary();
-    EXPECT_FALSE(panel.summary().is_open);
-    EXPECT_EQ(panel.summary().topic_count(), 0u);
-    EXPECT_EQ(panel.summary().message_count, 0u);
+    std::string  opened;
+    panel.set_bag_opened_callback([&](const std::string& path) { opened = path; });
+    panel.show_bag(metadata, "/bags/run", 1234);
+    EXPECT_TRUE(panel.is_open());
+    EXPECT_EQ(panel.summary().message_count, 7u);
+    EXPECT_EQ(panel.summary().compressed_size, 1234u);
+    ASSERT_EQ(panel.topics().size(), 2u);
+    EXPECT_EQ(panel.topics()[0].name, "/a");
+    EXPECT_EQ(opened, "/bags/run");
 }
 
 TEST(BagInfoPanelRefreshSummary, TopicsAccessorMatchesSummary)

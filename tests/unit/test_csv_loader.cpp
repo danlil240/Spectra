@@ -1,12 +1,15 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <clocale>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <future>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -48,7 +51,7 @@ class TempCsvFile
 
 }   // namespace
 
-TEST(CsvLoader, ParsesDatetimeColumnAsRelativeSeconds)
+TEST(CsvLoader, ParsesDatetimeColumnAsSeconds)
 {
     TempCsvFile file("time,value\n"
                      "2026-03-15T20:47:00Z,1\n"
@@ -65,9 +68,9 @@ TEST(CsvLoader, ParsesDatetimeColumnAsRelativeSeconds)
     EXPECT_EQ(data.headers[1], "value");
     ASSERT_EQ(data.columns[0].size(), 3u);
     ASSERT_EQ(data.columns[1].size(), 3u);
-    EXPECT_NEAR(data.columns[0][0], 0.0f, 1e-5f);
-    EXPECT_NEAR(data.columns[0][1], 1.5f, 1e-5f);
-    EXPECT_NEAR(data.columns[0][2], 3.0f, 1e-5f);
+    EXPECT_NEAR(data.columns[0][0], 1773607620.0, 1e-6);
+    EXPECT_NEAR(data.columns[0][1] - data.columns[0][0], 1.5, 1e-5f);
+    EXPECT_NEAR(data.columns[0][2] - data.columns[0][0], 3.0, 1e-5f);
     EXPECT_FLOAT_EQ(data.columns[1][0], 1.0f);
     EXPECT_FLOAT_EQ(data.columns[1][1], 2.0f);
     EXPECT_FLOAT_EQ(data.columns[1][2], 3.0f);
@@ -88,8 +91,8 @@ TEST(CsvLoader, DoesNotTreatDatetimeFirstRowAsHeader)
     EXPECT_EQ(data.headers[1], "Column 2");
     ASSERT_EQ(data.columns[0].size(), 2u);
     ASSERT_EQ(data.columns[1].size(), 2u);
-    EXPECT_NEAR(data.columns[0][0], 0.0f, 1e-5f);
-    EXPECT_NEAR(data.columns[0][1], 2.0f, 1e-5f);
+    EXPECT_NEAR(data.columns[0][0], 1773600420.0, 1e-6);
+    EXPECT_NEAR(data.columns[0][1] - data.columns[0][0], 2.0, 1e-5f);
     EXPECT_FLOAT_EQ(data.columns[1][0], 1.0f);
     EXPECT_FLOAT_EQ(data.columns[1][1], 2.0f);
 }
@@ -109,19 +112,16 @@ TEST(CsvLoader, SupportsAdditionalCommonDatetimeFormats)
     ASSERT_TRUE(data.error.empty());
     ASSERT_EQ(data.num_rows, 6u);
     ASSERT_EQ(data.columns[0].size(), 6u);
-    EXPECT_NEAR(data.columns[0][0], 0.0f, 1e-5f);
-    EXPECT_NEAR(data.columns[0][1], 1.0f, 1e-5f);
-    EXPECT_NEAR(data.columns[0][2], 2.0f, 1e-5f);
-    EXPECT_NEAR(data.columns[0][3], 3.0f, 1e-5f);
-    EXPECT_NEAR(data.columns[0][4], 4.0f, 1e-5f);
-    EXPECT_NEAR(data.columns[0][5], 4.281586f, 1e-5f);
+    EXPECT_NEAR(data.columns[0][0], 1772636995.718414, 1e-6);
+    EXPECT_NEAR(data.columns[0][1] - data.columns[0][0], 1.0, 1e-5f);
+    EXPECT_NEAR(data.columns[0][2] - data.columns[0][0], 2.0, 1e-5f);
+    EXPECT_NEAR(data.columns[0][3] - data.columns[0][0], 3.0, 1e-5f);
+    EXPECT_NEAR(data.columns[0][4] - data.columns[0][0], 4.0, 1e-5f);
+    EXPECT_NEAR(data.columns[0][5] - data.columns[0][0], 4.281586, 1e-5f);
 }
 
-TEST(CsvLoader, PreservesLargeNumericTimestampsViaColumnOffset)
+TEST(CsvLoader, EpochTimestampsKeepEveryDigit)
 {
-    // Epoch-style timestamps (~1.7e9) exceed float's ~7-digit precision.
-    // The loader stores them as small relative floats plus a double base in
-    // column_offsets, so the absolute value is fully recoverable.
     TempCsvFile file("ros_time_s,value\n"
                      "1783350621.752999,1\n"
                      "1783350621.772817,2\n"
@@ -130,40 +130,22 @@ TEST(CsvLoader, PreservesLargeNumericTimestampsViaColumnOffset)
     const spectra::CsvData data = spectra::parse_csv(file.path());
 
     ASSERT_TRUE(data.error.empty());
-    ASSERT_EQ(data.num_cols, 2u);
-    ASSERT_EQ(data.num_rows, 3u);
-    ASSERT_EQ(data.columns[0].size(), 3u);
-    ASSERT_EQ(data.column_offsets.size(), 2u);
-    // Base offset holds the first absolute value at double precision
-    EXPECT_NEAR(data.column_offsets[0], 1783350621.752999, 1e-6);
-    // Stored floats are relative: first value 0, sub-second diffs preserved
-    EXPECT_NEAR(data.columns[0][0], 0.0f, 1e-4f);
-    EXPECT_NEAR(data.columns[0][1], 0.019818f, 1e-4f);
-    EXPECT_NEAR(data.columns[0][2], 0.039636f, 1e-4f);
-    // Absolute value round-trips: offset + float ≈ original
-    EXPECT_NEAR(data.column_offsets[0] + static_cast<double>(data.columns[0][2]),
-                1783350621.792635,
-                1e-4);
-    // Y column unaffected (small values, zero offset)
-    EXPECT_EQ(data.column_offsets[1], 0.0);
-    EXPECT_FLOAT_EQ(data.columns[1][0], 1.0f);
-    EXPECT_FLOAT_EQ(data.columns[1][1], 2.0f);
-    EXPECT_FLOAT_EQ(data.columns[1][2], 3.0f);
+    EXPECT_EQ(data.columns[0],
+              (std::vector<double>{1783350621.752999, 1783350621.772817, 1783350621.792635}));
+    EXPECT_EQ(data.columns[1], (std::vector<double>{1.0, 2.0, 3.0}));
 }
 
-TEST(CsvLoader, DatetimeColumnRecordsEpochBaseInColumnOffsets)
+// 100 Hz for a day: relative to the first row floats step by 8 ms at the end,
+// so samples got uneven or equal times.
+TEST(CsvLoader, LongLogsKeepEvenTimeSteps)
 {
-    TempCsvFile file("time,value\n"
-                     "2026-03-15T20:47:00Z,1\n"
-                     "2026-03-15T20:47:01.500Z,2\n");
-
-    const spectra::CsvData data = spectra::parse_csv(file.path());
-
-    ASSERT_TRUE(data.error.empty());
-    ASSERT_EQ(data.column_offsets.size(), 2u);
-    // Base is the epoch seconds of the first datetime (non-zero)
-    EXPECT_GT(data.column_offsets[0], 1e9);
-    EXPECT_EQ(data.column_offsets[1], 0.0);
+    std::string text = "t,v\n";
+    for (int i = 0; i < 200; ++i)
+        text += std::format("{:.2f},{}\n", i < 100 ? i * 0.01 : 86300.0 + i * 0.01, i);
+    const spectra::CsvData data = spectra::parse_csv_text(text);
+    ASSERT_EQ(data.num_rows, 200u);
+    for (size_t i = 101; i < 200; ++i)
+        EXPECT_NEAR(data.columns[0][i] - data.columns[0][i - 1], 0.01, 1e-9) << "row " << i;
 }
 
 TEST(CsvLoader, DoesNotNormalizeSmallNumericValues)
@@ -178,8 +160,6 @@ TEST(CsvLoader, DoesNotNormalizeSmallNumericValues)
 
     ASSERT_TRUE(data.error.empty());
     ASSERT_EQ(data.num_rows, 3u);
-    ASSERT_EQ(data.column_offsets.size(), 2u);
-    EXPECT_EQ(data.column_offsets[0], 0.0);
     EXPECT_FLOAT_EQ(data.columns[0][0], 100.0f);
     EXPECT_FLOAT_EQ(data.columns[0][1], 200.0f);
     EXPECT_FLOAT_EQ(data.columns[0][2], 300.0f);
@@ -199,11 +179,11 @@ TEST(CsvLoader, SupportsTimezoneVariants)
     ASSERT_TRUE(data.error.empty());
     ASSERT_EQ(data.num_rows, 5u);
     ASSERT_EQ(data.columns[0].size(), 5u);
-    EXPECT_NEAR(data.columns[0][0], 0.0f, 1e-5f);
-    EXPECT_NEAR(data.columns[0][1], 1.0f, 1e-5f);
-    EXPECT_NEAR(data.columns[0][2], 2.0f, 1e-5f);
-    EXPECT_NEAR(data.columns[0][3], 3.0f, 1e-5f);
-    EXPECT_NEAR(data.columns[0][4], 4.0f, 1e-5f);
+    EXPECT_NEAR(data.columns[0][0], 1772629795.718414, 1e-6);
+    EXPECT_NEAR(data.columns[0][1] - data.columns[0][0], 1.0, 1e-5f);
+    EXPECT_NEAR(data.columns[0][2] - data.columns[0][0], 2.0, 1e-5f);
+    EXPECT_NEAR(data.columns[0][3] - data.columns[0][0], 3.0, 1e-5f);
+    EXPECT_NEAR(data.columns[0][4] - data.columns[0][0], 4.0, 1e-5f);
 }
 
 // ─── QA 2026-12: values above 1e6 ───────────────────────────────────────────
@@ -213,7 +193,7 @@ namespace
 
 double absolute(const spectra::CsvData& d, size_t col, size_t row)
 {
-    return d.column_offsets[col] + static_cast<double>(d.columns[col][row]);
+    return d.columns[col][row];
 }
 
 }   // namespace
@@ -251,7 +231,6 @@ TEST(CsvLoader, AlwaysLargePositiveColumnIsAbsoluteWithOffset)
     EXPECT_NEAR(absolute(data, 1, 0), 2700000.0, 0.5);
     EXPECT_NEAR(absolute(data, 1, 1), 4500000.0, 0.5);
     EXPECT_NEAR(absolute(data, 1, 2), 3591970.0, 0.5);
-    EXPECT_EQ(data.column_offsets[0], 0.0);
 }
 
 TEST(CsvLoader, EpochScaleColumnAfterSmallValuesIsRebased)
@@ -264,7 +243,7 @@ TEST(CsvLoader, EpochScaleColumnAfterSmallValuesIsRebased)
     const spectra::CsvData data = spectra::parse_csv(file.path());
 
     ASSERT_TRUE(data.error.empty());
-    EXPECT_NEAR(absolute(data, 0, 0), 0.0, 200.0);   // float cannot hold -1.7e9 exactly
+    EXPECT_NEAR(absolute(data, 0, 0), 0.0, 1e-9);
     EXPECT_NEAR(absolute(data, 0, 1), 1700000000.25, 1e-3);
     EXPECT_NEAR(absolute(data, 0, 2), 1700000001.50, 1e-3);
 }
@@ -296,17 +275,13 @@ TEST(CsvLoader, HighPrecisionDecimalsKeepEveryDigit)
         EXPECT_NEAR(absolute(data, 1, i), 101325.123 + 0.001 * static_cast<double>(i), 1e-6);
         EXPECT_NEAR(absolute(data, 2, i), 47.3977419 + 1e-7 * static_cast<double>(i), 1e-11);
     }
-    // Integers and decimals that float holds as written keep plain values.
-    EXPECT_EQ(data.column_offsets[0], 0.0);
-    EXPECT_EQ(data.column_offsets[3], 0.0);
-    EXPECT_EQ(data.columns[3][0], 102.9989f);
+    EXPECT_EQ(data.columns[3][0], 102.9989);
 }
 
 TEST(CsvLoader, LossyDecimalAfterExactValuesRebasesEarlierRows)
 {
     const spectra::CsvData data = spectra::parse_csv_text("v\n0.5\n12\n47.3977419\n47.3977420\n");
     ASSERT_TRUE(data.error.empty()) << data.error;
-    EXPECT_NE(data.column_offsets[0], 0.0);
     EXPECT_NEAR(absolute(data, 0, 0), 0.5, 1e-5);
     EXPECT_NEAR(absolute(data, 0, 1), 12.0, 1e-5);
     EXPECT_NEAR(absolute(data, 0, 2), 47.3977419, 1e-12);
@@ -418,7 +393,7 @@ TEST(CsvLoader, RecordsDatetimeColumns)
     EXPECT_TRUE(data.is_datetime(0));
     EXPECT_FALSE(data.is_datetime(1));
     EXPECT_EQ(data.preview[0][0], "2024-01-02T09:30:00");
-    EXPECT_NEAR(data.columns[0][1], 3600.0f, 1e-3f);
+    EXPECT_NEAR(data.columns[0][1] - data.columns[0][0], 3600.0, 1e-3f);
 }
 
 TEST(CsvLoader, ReportsProgress)
@@ -515,4 +490,191 @@ TEST(CsvLoader, AFileWithAHebrewNameOpens)
     std::filesystem::remove(file);
     ASSERT_EQ(d.headers.size(), 2u) << d.error;
     EXPECT_EQ(d.headers[1], "v");
+}
+
+// ─── Dates that do not start with the year ──────────────────────────────────
+
+namespace
+{
+
+// 2024-month-day hh:mm:ss as Unix seconds (days 1..28).
+double at_2024(int month, int day, int hour = 0, int minute = 0, double second = 0.0)
+{
+    static constexpr int BEFORE[] = {0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335};
+    const int            days     = 19723 + BEFORE[month - 1] + day - 1;   // 19723: 2024-01-01
+    return days * 86400.0 + hour * 3600.0 + minute * 60.0 + second;
+}
+
+}   // namespace
+
+TEST(CsvDates, DottedDatesAreDayFirst)
+{
+    const spectra::CsvData d = spectra::parse_csv_text("Zeit;Wert\n"
+                                                       "01.02.2024 09:30:00;1,5\n"
+                                                       "02.02.2024 9:30:15.250;2,5\n"
+                                                       "03.02.2024;3,5\n");
+    ASSERT_TRUE(d.error.empty()) << d.error;
+    ASSERT_EQ(d.num_cols, 2u);
+    EXPECT_TRUE(d.is_datetime(0));
+    EXPECT_FALSE(d.column_is_text[0]);
+    EXPECT_FALSE(d.ambiguous_date(0));
+    EXPECT_EQ(
+        d.columns[0],
+        (std::vector<double>{at_2024(2, 1, 9, 30), at_2024(2, 2, 9, 30, 15.25), at_2024(2, 3)}));
+}
+
+TEST(CsvDates, OneDateSettlesTheWholeColumn)
+{
+    // The 25th shows the order, also for the rows before it.
+    const spectra::CsvData us =
+        spectra::parse_csv_text("t,v\n3/4/2024 1:05 PM,1\n3/25/2024 12:00 AM,2\n");
+    EXPECT_EQ(us.date_order(0), spectra::CsvDateOrder::MonthFirst);
+    EXPECT_FALSE(us.ambiguous_date(0));
+    EXPECT_EQ(us.columns[0], (std::vector<double>{at_2024(3, 4, 13, 5), at_2024(3, 25)}));
+
+    const spectra::CsvData eu = spectra::parse_csv_text("t,v\n04/03/2024,1\n25/03/2024,2\n");
+    EXPECT_EQ(eu.date_order(0), spectra::CsvDateOrder::DayFirst);
+    EXPECT_FALSE(eu.ambiguous_date(0));
+    EXPECT_EQ(eu.columns[0], (std::vector<double>{at_2024(3, 4), at_2024(3, 25)}));
+}
+
+TEST(CsvDates, DatesThatReadBothWaysAreMarked)
+{
+    using spectra::CsvDateOrder;
+    spectra::CsvData d = spectra::parse_csv_text("t,v\n01/02/2024,1\n02/02/2024,2\n");
+    EXPECT_TRUE(d.ambiguous_date(0));
+    EXPECT_FALSE(d.ambiguous_date(1));
+    EXPECT_EQ(d.date_order(0), CsvDateOrder::MonthFirst);
+    EXPECT_EQ(d.columns[0], (std::vector<double>{at_2024(1, 2), at_2024(2, 2)}));
+
+    d = spectra::csv_with_date_order(std::move(d), 0, CsvDateOrder::DayFirst);
+    EXPECT_TRUE(d.ambiguous_date(0));
+    EXPECT_EQ(d.columns[0], (std::vector<double>{at_2024(2, 1), at_2024(2, 2)}));
+
+    // Read month first these would run backwards: 11 March after 10 April.
+    d = spectra::parse_csv_text("t,v\n10/03/2024,1\n11/03/2024,2\n01/04/2024,3\n");
+    EXPECT_TRUE(d.ambiguous_date(0));
+    EXPECT_EQ(d.date_order(0), CsvDateOrder::DayFirst);
+}
+
+TEST(CsvDates, ADateIsNoHeaderAndNoTwoColumns)
+{
+    const spectra::CsvData rows = spectra::parse_csv_text("13.02.2024;1\n14.02.2024;2\n");
+    EXPECT_EQ(rows.num_rows, 2u);
+    const spectra::CsvData one =
+        spectra::parse_csv_text("13.02.2024 09:30:00\n14.02.2024 09:31:00\n");
+    EXPECT_EQ(one.num_cols, 1u);
+    EXPECT_EQ(one.num_rows, 2u);
+}
+
+TEST(CsvDates, TimesAloneRunPastMidnight)
+{
+    const spectra::CsvData d =
+        spectra::parse_csv_text("t,v\n23:59:59.5,1\n00:00:00.5,2\n00:01,3\n");
+    EXPECT_TRUE(d.is_datetime(0));
+    EXPECT_EQ(d.columns[0], (std::vector<double>{86399.5, 86400.5, 86460.0}));
+}
+
+TEST(CsvLoader, ACancelledParseStopsSoonWithoutData)
+{
+    std::string text = "t,v\n";
+    for (int i = 0; i < 400'000; ++i)
+        text += std::to_string(i) + "," + std::to_string(i * 0.5) + "\n";
+    std::atomic<float> progress{0.0f};
+    std::atomic<bool>  cancel{false};
+    auto               parsing = std::async(std::launch::async,
+                              [&] { return spectra::parse_csv_text(text, &progress, &cancel); });
+    while (progress.load() == 0.0f)
+        std::this_thread::yield();
+    cancel                   = true;
+    const spectra::CsvData d = parsing.get();
+    EXPECT_EQ(d.error, "Cancelled");
+    EXPECT_EQ(d.num_rows, 0u);
+    EXPECT_TRUE(d.columns.empty());
+    EXPECT_LT(progress.load(), 1.0f);
+}
+
+TEST(CsvDates, OtherTextIsNoDate)
+{
+    for (const char* cell : {"31.02.2024", "1.2.3", "10.0.0.12", "25/25/2024", "12:75", "a:b"})
+    {
+        const auto d = spectra::parse_csv_text(std::string("k,v\n") + cell + ",1\n");
+        EXPECT_FALSE(d.plottable(0)) << cell;
+    }
+}
+
+TEST(CsvLoader, AQuotedFieldMaySpanLines)
+{
+    TempCsvFile file("time,\"Temp\n(C)\",note\n"
+                     "1,10,\"first line\nsecond, line\n\"\"third\"\"\"\n"
+                     "2,20,plain\n");
+
+    const spectra::CsvData data = spectra::parse_csv(file.path());
+
+    ASSERT_TRUE(data.error.empty()) << data.error;
+    ASSERT_EQ(data.num_cols, 3u);
+    EXPECT_EQ(data.headers[1], "Temp (C)");
+    ASSERT_EQ(data.num_rows, 2u);
+    EXPECT_EQ(data.columns[0], (std::vector<double>{1.0, 2.0}));
+    EXPECT_EQ(data.columns[1], (std::vector<double>{10.0, 20.0}));
+    EXPECT_EQ(data.preview[0][2], "first line second, line \"third\"");
+}
+
+TEST(CsvLoader, AStrayQuoteLosesNoRows)
+{
+    // Inches, a quote in a comment, quotes that are never closed, and a quoted
+    // text whose next quote belongs to a later row.
+    TempCsvFile file("t,v,note\n"
+                     "1,10,5\" pipe\n"
+                     "2,20,6\" pipe\n"
+                     "# he said \"stop\n"
+                     "3,30,\"never closed\n"
+                     "4,40,\"closed\"\n"
+                     "5,50,\"also open\n"
+                     "6,60,end\n");
+
+    const spectra::CsvData data = spectra::parse_csv(file.path());
+
+    ASSERT_TRUE(data.error.empty()) << data.error;
+    EXPECT_EQ(data.columns[0], (std::vector<double>{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}));
+    EXPECT_EQ(data.columns[1], (std::vector<double>{10.0, 20.0, 30.0, 40.0, 50.0, 60.0}));
+}
+
+TEST(CsvLoader, NumbersDoNotDependOnTheLocale)
+{
+    const std::string before = std::setlocale(LC_NUMERIC, nullptr);
+    bool              found  = false;
+    for (const char* name : {"de_DE.UTF-8", "de_DE.utf8", "de-DE", "fr_FR.UTF-8"})
+        found = found || std::setlocale(LC_NUMERIC, name) != nullptr;
+    if (!found)
+        GTEST_SKIP() << "no locale with a decimal comma installed";
+
+    TempCsvFile            file("t,v\n0.5,1.25e3\n1.5,-2.5\n");
+    const spectra::CsvData data = spectra::parse_csv(file.path());
+    std::setlocale(LC_NUMERIC, before.c_str());
+
+    ASSERT_TRUE(data.error.empty()) << data.error;
+    EXPECT_EQ(data.columns[0], (std::vector<double>{0.5, 1.5}));
+    EXPECT_EQ(data.columns[1], (std::vector<double>{1250.0, -2.5}));
+}
+
+// Cells that are no numbers become gaps: the user is told how many and where.
+TEST(CsvProblems, BadCellsAndLongRowsAreCounted)
+{
+    const auto good = spectra::parse_csv_text("t,v\n0,1\n1,\n2,NA\n3,4,\n");
+    EXPECT_EQ(good.unreadable_cells, 0u) << "empty cells and NA say themselves that they are none";
+    EXPECT_EQ(good.long_rows, 0u);
+    EXPECT_EQ(spectra::csv_problems(good), "");
+
+    // Line numbers are those of the file, comments and blank lines included.
+    const auto bad = spectra::parse_csv_text(
+        "# log\n\nt,v,name\n0,1,a\n1,oops,b\n#### broken ####,,\n3,4,d,9,9\n4,5,e\n5,x7,f\n");
+    EXPECT_EQ(bad.num_rows, 5u);
+    EXPECT_EQ(bad.unreadable_cells, 2u) << "words in a text column are not an error";
+    EXPECT_EQ(bad.first_unreadable_line, 5u);
+    EXPECT_EQ(bad.long_rows, 1u);
+    EXPECT_EQ(bad.first_long_line, 7u);
+    EXPECT_EQ(spectra::csv_problems(bad),
+              "2 cells are not a number and left as gaps (first in line 5). 1 row has more cells "
+              "than there are columns (line 7): the rest is ignored.");
 }

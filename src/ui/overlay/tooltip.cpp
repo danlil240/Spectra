@@ -14,11 +14,13 @@
     #include <spectra/series_stats.hpp>
 
     #include "axis_readout.hpp"
+    #include "core/bidi.hpp"
     #include "core/series_columns.hpp"
     #include "overlay_text_fit.hpp"
     #include "readout_format.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
 
 namespace spectra
 {
@@ -195,7 +197,7 @@ void Tooltip::draw(const NearestPointResult& nearest,
     }
 
     // Hysteresis: keep tooltip visible for 100ms after cursor leaves snap radius
-    bool in_range = nearest.found && nearest.distance_px <= snap_radius_px_;
+    bool in_range = nearest.found && nearest.distance_px <= snap_radius();
 
     if (in_range)
     {
@@ -229,14 +231,15 @@ void Tooltip::draw(const NearestPointResult& nearest,
         series_color = nearest.series->color();
 
     // Tooltip layout constants
-    constexpr float padding   = 10.0f;
-    constexpr float swatch_r  = 5.0f;    // circle radius for color dot
-    constexpr float col_gap   = 10.0f;   // gap between label and value columns
-    constexpr float min_width = 140.0f;
+    const float scale     = ui::overlay_scale();
+    const float padding   = 10.0f * scale;
+    const float swatch_r  = 5.0f * scale;    // circle radius for color dot
+    const float col_gap   = 10.0f * scale;   // gap between label and value columns
+    const float min_width = 140.0f * scale;
 
     ImFont* body_font = font_body_ ? font_body_ : ImGui::GetFont();
-    float   font_sz   = body_font->LegacySize;
-    float   row_h     = font_sz + 4.0f;
+    float   font_sz   = ui::overlay_font_size(body_font);
+    float   row_h     = font_sz + 4.0f * scale;
 
     // Fit the content to the window: values keep their full width, labels and
     // the series name (wrapped) share what is left.
@@ -362,7 +365,7 @@ void Tooltip::draw(const NearestPointResult& nearest,
                         ImVec2(ox + name_prefix_w,
                                oy + row_h * static_cast<float>(i) + (row_h - font_sz) * 0.5f),
                         name_col,
-                        line.c_str());
+                        visual_order(line).c_str());
         }
 
         // ── Divider ──
@@ -402,7 +405,7 @@ void Tooltip::draw(const NearestPointResult& nearest,
     }
 
     // Draw triangular arrow pointer toward data point
-    if (nearest.found && nearest.distance_px <= snap_radius_px_)
+    if (nearest.found && nearest.distance_px <= snap_radius())
     {
         ImDrawList*     fg         = dl ? dl : ImGui::GetForegroundDrawList();
         ImU32           arrow_col  = ImGui::ColorConvertFloat4ToU32(ImVec4(colors.tooltip_bg.r,
@@ -438,7 +441,7 @@ void Tooltip::draw(const NearestPointResult& nearest,
     }
 
     // Draw snap indicator dot at the data point and connection line
-    if (nearest.found && nearest.distance_px <= snap_radius_px_)
+    if (nearest.found && nearest.distance_px <= snap_radius())
     {
         ImDrawList* fg        = dl ? dl : ImGui::GetForegroundDrawList();
         ImU32       dot_color = ImGui::ColorConvertFloat4ToU32(
@@ -507,12 +510,17 @@ void Tooltip::draw(const NearestPointResult& nearest,
     }
 }
 
+float Tooltip::scale() const
+{
+    return theme_mgr_ ? std::max(1.0f, theme_mgr_->ui_scale()) : 1.0f;
+}
+
 void Tooltip::draw_3d(const NearestPointResult& nearest,
                       float                     window_width,
                       float                     window_height,
                       ImDrawList*               dl)
 {
-    const float snap_radius = snap_radius_3d_px_;
+    const float snap_radius = snap_radius_3d();
 
     float dt = ImGui::GetIO().DeltaTime;
     fade_out_if_no_snap(nearest, dt);
@@ -568,15 +576,16 @@ void Tooltip::draw_3d(const NearestPointResult& nearest,
             lbl_z = nearest.axes3d->zlabel().c_str();
     }
 
-    constexpr float padding   = 12.0f;
-    constexpr float accent_w  = 4.0f;
-    constexpr float swatch_r  = 5.0f;
-    constexpr float col_gap   = 12.0f;
-    constexpr float min_width = 168.0f;
+    const float scale     = ui::overlay_scale();
+    const float padding   = 12.0f * scale;
+    const float accent_w  = 4.0f * scale;
+    const float swatch_r  = 5.0f * scale;
+    const float col_gap   = 12.0f * scale;
+    const float min_width = 168.0f * scale;
 
     ImFont* body_font = font_body_ ? font_body_ : ImGui::GetFont();
-    float   font_sz   = ui::tokens::FONT_MONO;
-    float   row_h     = font_sz + 6.0f;
+    float   font_sz   = ui::tokens::FONT_MONO * scale;
+    float   row_h     = font_sz + 6.0f * scale;
 
     // Fit the content to the window (see the 2D path).  The name is drawn one
     // pixel larger than the rows, so it is measured at that size.
@@ -692,7 +701,7 @@ void Tooltip::draw_3d(const NearestPointResult& nearest,
                     ImVec2(ox + name_prefix_w,
                            oy + row_h * static_cast<float>(i) + (row_h - name_sz) * 0.5f),
                     name_col,
-                    fit.name_lines[static_cast<size_t>(i)].c_str());
+                    visual_order(fit.name_lines[static_cast<size_t>(i)]).c_str());
     }
 
     {

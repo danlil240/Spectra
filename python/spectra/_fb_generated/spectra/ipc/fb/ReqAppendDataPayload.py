@@ -92,8 +92,15 @@ class ReqAppendDataPayload(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
+    # ReqAppendDataPayload
+    def MaxPoints(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def ReqAppendDataPayloadStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def Start(builder):
     ReqAppendDataPayloadStart(builder)
@@ -133,6 +140,12 @@ def ReqAppendDataPayloadStartData64Vector(builder, numElems):
 
 def StartData64Vector(builder, numElems):
     return ReqAppendDataPayloadStartData64Vector(builder, numElems)
+
+def ReqAppendDataPayloadAddMaxPoints(builder, maxPoints):
+    builder.PrependUint32Slot(4, maxPoints, 0)
+
+def AddMaxPoints(builder, maxPoints):
+    ReqAppendDataPayloadAddMaxPoints(builder, maxPoints)
 
 def ReqAppendDataPayloadEnd(builder):
     return builder.EndObject()

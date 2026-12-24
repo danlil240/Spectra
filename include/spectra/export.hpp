@@ -57,6 +57,10 @@ struct SvgStyle
     /// Leave out the background rectangle (a transparent page).  `background`
     /// still decides the ink colours that must contrast with it.
     bool transparent_background = false;
+
+    /// Write every series as shapes.  By default one of more than about 100,000
+    /// shapes is embedded as a picture: viewers open such a file slowly or not at all.
+    bool vectors_only = false;
 };
 
 class SvgExporter
@@ -113,14 +117,18 @@ class VideoExporter
     VideoExporter(const VideoExporter&)            = delete;
     VideoExporter& operator=(const VideoExporter&) = delete;
 
+    /// False when ffmpeg did not take the frame; the exporter is closed then.
     bool write_frame(const uint8_t* rgba_data);
-    void finish();
+    /// Waits for ffmpeg to end.  False when a frame was lost or ffmpeg failed
+    /// (or is not installed): the file is then missing or broken.
+    bool finish();
 
     bool is_open() const { return pipe_ != nullptr; }
 
    private:
     Config config_;
-    FILE*  pipe_ = nullptr;
+    FILE*  pipe_   = nullptr;
+    bool   failed_ = false;
 };
 #endif   // SPECTRA_USE_FFMPEG
 

@@ -417,6 +417,46 @@ TEST_F(UiShellFixture, StartPagePaletteSuggestsOpeningDataAndRecentFiles)
     ui.imgui_ui->set_settings_store(nullptr);
 }
 
+// The submenu is made only when the recent files change: it must be there from
+// the first frame, stay, and follow the list.
+TEST_F(UiShellFixture, OpenRecentFollowsTheRecentFiles)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ui::settings::SettingsStore store;
+    const std::string           dir = std::filesystem::temp_directory_path().string();
+    store.add_recent_file(dir + "/first_recent.csv");
+    ui.imgui_ui->set_settings_store(&store);
+    const auto labels = [&]()
+    {
+        ui.app_shell->sync_before_frame();
+        std::vector<std::string> out;
+        const auto*              recent = find_item(ui.app_shell->menu_bar(),
+                                       "File",
+                                       ui::shell::SpectraAppShell::RECENT_LAYOUTS_MENU);
+        if (recent)
+            for (const auto& item : recent->submenu)
+                out.push_back(item.label);
+        return out;
+    };
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        const auto now = labels();
+        ASSERT_FALSE(now.empty());
+        EXPECT_EQ(now[0], "first_recent.csv");
+    }
+    store.add_recent_file(dir + "/second_recent.csv");
+    auto now = labels();
+    ASSERT_GE(now.size(), 2u);
+    EXPECT_EQ(now[0], "second_recent.csv");
+    EXPECT_EQ(now[1], "first_recent.csv");
+    store.clear_recent_files();
+    now = labels();
+    ASSERT_EQ(now.size(), 1u);
+    EXPECT_EQ(now[0], "No Recent Files");
+    ui.imgui_ui->set_settings_store(nullptr);
+}
+
 TEST_F(UiShellFixture, FallbackPanelItemsTrackPanelState)
 {
     auto& ui = build(true);
@@ -1132,6 +1172,48 @@ TEST(ImGuiFocusRequest, PendingUntilTheNextFrameAppliesIt)
     };
     EXPECT_FALSE(run(false)) << "the click lands in the frame that applies the focus request";
     EXPECT_TRUE(run(true));
+}
+
+// A press and a release that arrive together take two frames; the frame loop
+// draws on until the second is handled.
+TEST(ImGuiQueuedInput, AFastClickShowsWhatItOpens)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(400.0f, 300.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+    int        due   = 0;
+    bool       seen  = false;
+    const auto frame = [&]()
+    {
+        ImGui::NewFrame();
+        due = ui::frames_due_after_input(*ImGui::GetCurrentContext(), due);
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+            ImGui::OpenPopup("menu");
+        if (ImGui::BeginPopup("menu"))
+        {
+            ImGui::TextUnformatted("item");
+            const ImGuiWindow* w = ImGui::GetCurrentWindow();
+            seen                 = !w->Hidden;
+            ImGui::EndPopup();
+        }
+        ImGui::Render();
+    };
+    frame();
+    EXPECT_EQ(due, 0);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+    frame();
+    int drawn = 0;
+    for (; due > 0 && drawn < 10; ++drawn)
+        frame();
+    EXPECT_TRUE(seen);
+    EXPECT_LT(drawn, 10);   // and then it rests
+    ImGui::DestroyContext();
 }
 
 // QA S2-27: with the main window in Select, a detached or new window started

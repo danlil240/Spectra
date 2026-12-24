@@ -9,7 +9,10 @@
 // A non-owning view: the reader and the index must outlive it.
 
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -23,6 +26,8 @@ class ULogLogReader;
 
 namespace spectra::px4
 {
+
+struct EulerCache;
 
 // What a topic tree lists: the topic keys ("name", "name[N]") and the field
 // paths of one instance.  Implemented over a log (Px4LogFields).
@@ -39,11 +44,14 @@ class Px4TopicLister
                                uint8_t /*multi_id*/,
                                const std::string& /*path*/,
                                std::vector<double>& /*times*/,
-                               std::vector<float>& /*values*/) const
+                               std::vector<double>& /*values*/) const
     {
         return false;
     }
 };
+
+// The value PX4 logs in this field for "not known" or "no output", if it has one.
+std::optional<double> px4_no_value(std::string_view topic, std::string_view path);
 
 class Px4LogFields : public Px4TopicLister
 {
@@ -55,6 +63,10 @@ class Px4LogFields : public Px4TopicLister
     }
     // Over the parser the index reads (index.ulog()).
     explicit Px4LogFields(const logs::ULogLogReader& index);
+
+    // A view that computes the Euler angles of each quaternion once, for reading
+    // many derived signals in a row.  It holds them until it is destroyed.
+    Px4LogFields with_euler_cache() const;
 
     bool valid() const;
     // The parsed log; only when valid().
@@ -79,7 +91,8 @@ class Px4LogFields : public Px4TopicLister
     // The inverse: "name" for instance 0, "name[N]" for the others.
     static std::string topic_key(const std::string& topic, uint8_t multi_id);
 
-    // One field's samples (seconds as double).  A field that is not logged is
+    // One field's samples (seconds as double), NaN where PX4 logged its value for "not
+    // known" (a battery current of -1) or "no output" (65535).  A field that is not logged is
     // computed when it is a derived signal of the topic; topic kFormulaTopic
     // evaluates `field` as a formula.  False when it cannot be read.
     bool read(const std::string&   topic,
@@ -87,7 +100,7 @@ class Px4LogFields : public Px4TopicLister
               int                  array_idx,
               uint8_t              multi_id,
               std::vector<double>& times,
-              std::vector<float>&  values) const;
+              std::vector<double>& values) const;
 
     // Does the log hold this field (logged, a derived signal whose inputs are
     // logged, or a formula all of whose fields are)?
@@ -97,12 +110,14 @@ class Px4LogFields : public Px4TopicLister
     // parse, a field is missing or no sample is valid.
     bool evaluate_formula_text(const std::string&   text,
                                std::vector<double>& times,
-                               std::vector<float>&  values,
+                               std::vector<double>& values,
                                std::string&         error) const;
 
    private:
     const ULogReader*          ulog_{nullptr};
     const logs::ULogLogReader* index_{nullptr};
+
+    std::shared_ptr<EulerCache> euler_cache_;
 };
 
 }   // namespace spectra::px4

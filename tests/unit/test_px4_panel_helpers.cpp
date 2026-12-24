@@ -55,6 +55,21 @@ std::vector<ULogParameter> sample_params()
 
 }   // namespace
 
+TEST(MetadataTextTest, TimesReadAsOnThePlots)
+{
+    EXPECT_EQ(plot_time_text(12.34, false), "12.340 s");
+    EXPECT_EQ(plot_time_text(12.0 * 3600.0 + 15.123, true), "12:00:15.123");
+}
+
+TEST(MetadataTextTest, ReleaseAndUtc)
+{
+    EXPECT_EQ(px4_release_text(0x010F02FF), "1.15.2");
+    EXPECT_EQ(px4_release_text(0x01100083), "1.16.0 beta 3");
+    EXPECT_EQ(px4_release_text(0x011000C1), "1.16.0 rc 1");
+    EXPECT_EQ(px4_release_text(0), "");
+    EXPECT_EQ(utc_text(1772366415000000), "2026-03-01 12:00:15 UTC");
+}
+
 TEST(Px4PanelHelpers, NoSortKeysKeepsFileOrder)
 {
     auto params = sample_params();
@@ -180,6 +195,8 @@ TEST(Px4PanelHelpers, LiveLabelsShowRateAndUnit)
     EXPECT_NE(ch.find("50"), std::string::npos) << ch;
     EXPECT_NE(ch.find("Hz"), std::string::npos) << ch;
 
+    EXPECT_EQ(live_field_label("time_usec", 103720000.0, "us", /*whole=*/true),
+              "time_usec = 103720000 us###time_usec");
     const std::string f = live_field_label("voltage_battery", 16.2, "V");
     EXPECT_EQ(id_part(f), "voltage_battery");
     EXPECT_EQ(f.substr(0, f.find("###")), "voltage_battery = 16.2000 V");
@@ -405,10 +422,10 @@ TEST(Px4PanelHelpers, BuildParameterRowsOuterJoinsComparisonOnlyParameters)
 TEST(Px4PanelHelpers, LogFieldSummaryGivesTypeCountRateAndRange)
 {
     const std::vector<double> t{0.0, 0.5, 1.0, 1.5, 2.0};
-    const std::vector<float>  v{1.0f, -2.5f, std::nanf(""), 4.0f, 0.25f};
+    const std::vector<double> v{1.0f, -2.5f, std::nanf(""), 4.0f, 0.25f};
     EXPECT_EQ(log_field_summary("float", t, v), "float, 5 samples, 2.0 Hz\nmin -2.5, max 4");
     EXPECT_EQ(log_field_summary("", {}, {}), "derived, 0 samples");
     const std::vector<double> slow{0.0, 25.0};
-    const std::vector<float>  sv{3.0f, 3.0f};
+    const std::vector<double> sv{3.0f, 3.0f};
     EXPECT_EQ(log_field_summary("uint8_t", slow, sv), "uint8_t, 2 samples, 0.04 Hz\nmin 3, max 3");
 }

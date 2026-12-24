@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -8,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -237,6 +239,8 @@ int main(int argc, char* argv[])
                       &samples_chunks,
                               {},
                       &pacer};
+    ExportQueue           exports;
+    ctx.exports = &exports;
 
     bool had_agents = false;
 
@@ -287,7 +291,8 @@ int main(int argc, char* argv[])
         sockets.reserve(1 + clients.size());
         sockets.push_back({.fd = server.listen_fd()});
         for (auto& c : clients)
-            sockets.push_back({.fd = c.conn ? c.conn->fd() : -1});
+            sockets.push_back(
+                {.fd = c.conn ? c.conn->fd() : -1, .want_write = waits_to_send(ctx, c)});
 
         // Wake immediately on socket activity; avoid spinning at 1,000 Hz when idle.
         // Wake in time for a client change that waits for the windows.
@@ -295,11 +300,21 @@ int main(int argc, char* argv[])
         const int waiting_ms      = publish_timeout_ms(ctx);
         if (waiting_ms >= 0)
             poll_timeout_ms = std::min(poll_timeout_ms, waiting_ms);
+        // The export thread does not wake the wait.
+        if (exports.busy())
+            poll_timeout_ms = std::min(poll_timeout_ms, 5);
         if (spectra::ipc::poll_sockets(sockets, poll_timeout_ms) < 0)
         {
             std::cerr << "[spectra-backend] poll() error\n";
             break;
         }
+
+        // What waited for a socket with room (clients still match sockets here).
+        for (size_t i = 0; i < clients.size(); ++i)
+            if (sockets[1 + i].writable && clients[i].conn)
+                clients[i].conn->flush();
+
+        answer_exports(ctx);
 
         // Accept new connections
         if (sockets[0].readable)
@@ -309,7 +324,8 @@ int main(int argc, char* argv[])
             {
                 std::cerr << "[spectra-backend] New connection (fd=" << new_conn->fd() << ")\n";
                 ClientSlot slot;
-                slot.conn      = std::move(new_conn);
+                slot.conn = std::move(new_conn);
+                slot.conn->set_buffered_send({});
                 slot.client_id = next_client_id++;
                 clients.push_back(std::move(slot));
             }
@@ -355,7 +371,7 @@ int main(int argc, char* argv[])
                 // Connection closed or error
                 if (it->is_source_client)
                 {
-                    if (idle_exit)
+                    if (idle_exit && !others_use_backend(ctx, *it))
                     {
                         std::cerr << "[spectra-backend] Source app disconnected — shutting down\n";
                         proc_mgr.terminate_all();
@@ -384,8 +400,7 @@ int main(int argc, char* argv[])
             auto&        msg    = *msg_opt;
             HandleResult result = HandleResult::Continue;
 
-            // A client's change may reach the windows later; any other
-            // message first sends what waits.
+            // A client's change may reach the windows later.
             std::optional<PublishScope> publish_scope;
             publish_scope.emplace(ctx, msg.header.type);
             switch (msg.header.type)
@@ -490,6 +505,7 @@ int main(int argc, char* argv[])
         // --- Heartbeat monitor: stale agents + process reaping ---
         heartbeat.tick(ctx);
         end_apps_without_windows(ctx);
+        drop_ended_figures(ctx);
 
         // --- Shutdown rule for auto-spawned daemons: exit when no window is
         // left and no Python client or publisher is connected, after at least
@@ -522,8 +538,21 @@ int main(int argc, char* argv[])
         }
     }
 
-    // The changes that still wait, for windows that stay open.
+    // The changes that still wait, for windows that stay open; one that does
+    // not read them soon is left.
     flush_waiting(ctx);
+    const auto drain_until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (std::chrono::steady_clock::now() < drain_until)
+    {
+        std::vector<spectra::ipc::PollSocket> unsent;
+        for (auto& c : clients)
+            if (c.conn && c.conn->is_open() && c.conn->flush() && c.conn->unsent() > 0)
+                unsent.push_back({.fd = c.conn->fd(), .want_write = true});
+        if (unsent.empty() || spectra::ipc::poll_sockets(unsent, 100) < 0)
+            break;
+        // A client that still sends wakes poll_sockets() at once.
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
 
     // Cleanup
     if (udp_bridge)

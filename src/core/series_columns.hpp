@@ -63,8 +63,9 @@ class SeriesColumns
     {
         return std::min(x_.column.size(), y_.column.size());
     }
-    // x ascends and has no NaN.  Removing samples does not turn it true again.
-    [[nodiscard]] bool x_sorted() const { return x_sorted_; }
+    // x ascends and has no NaN.  A late or missing one counts for as long as it
+    // is there: once it was trimmed from the front, x is sorted again.
+    [[nodiscard]] bool x_sorted() const { return x_.column.first_index() >= x_ascends_from_; }
 
     void set_x(std::span<const float> x) { replace_x(x); }
     void set_x(std::span<const double> x) { replace_x(x); }
@@ -107,6 +108,9 @@ class SeriesColumns
     // Extent of the finite samples; see data::Bounds for the offset.
     [[nodiscard]] data::Bounds x_bounds(double offset) const { return bounds(x_, offset); }
     [[nodiscard]] data::Bounds y_bounds(double offset) const { return bounds(y_, offset); }
+    // The same of the points [lo, hi).
+    [[nodiscard]] data::Bounds x_bounds(double offset, std::size_t lo, std::size_t hi) const;
+    [[nodiscard]] data::Bounds y_bounds(double offset, std::size_t lo, std::size_t hi) const;
 
     // Changes when samples are replaced, edited or removed from the end, and no
     // two series ever have the same one.  While it stays, the points only got
@@ -159,8 +163,8 @@ class SeriesColumns
 
     Axis               x_;
     Axis               y_;
-    bool               x_sorted_ = true;
-    std::uint64_t      edition_  = new_edition();
+    std::uint64_t      x_ascends_from_ = 0;   // stream index: from there on x is sorted
+    std::uint64_t      edition_        = new_edition();
     mutable std::mutex mutex_;
 
     static std::uint64_t new_edition();

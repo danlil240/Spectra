@@ -19,6 +19,8 @@
 #include <typeinfo>
 #include <vector>
 
+#include "doc_fixture.hpp"
+#include "ui/workspace/figure_copy.hpp"
 #include "ui/workspace/figure_serializer.hpp"
 
 using namespace spectra;
@@ -408,6 +410,29 @@ std::vector<float> ramp(size_t n, float scale)
 }
 
 }   // namespace
+
+// The Export dialog and windowed PNG export load a FigureCopy without a file.
+TEST_F(FigureSerializerTest, AFigureCopyLoadsLikeItsFile)
+{
+    Figure src;
+    test::build_fixture_figure(src);
+    test::add_sample_variety(src);
+    Figure from_file;
+    ASSERT_TRUE(copy_figure(src, from_file));
+    Figure from_copy;
+    ASSERT_TRUE(FigureSerializer::load(FigureCopy(src), from_copy));
+
+    std::ostringstream a(std::ios::binary);
+    std::ostringstream b(std::ios::binary);
+    ASSERT_TRUE(FigureSerializer::save(a, from_file));
+    ASSERT_TRUE(FigureSerializer::save(b, from_copy));
+    EXPECT_TRUE(a.str() == b.str());
+
+    FigureCopy broken(src);
+    broken.samples.pop_back();
+    Figure partly;
+    EXPECT_FALSE(FigureSerializer::load(broken, partly));
+}
 
 TEST_F(FigureSerializerTest, CopyKeepsStemSeries)
 {

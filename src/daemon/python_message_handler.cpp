@@ -144,17 +144,35 @@ HandleResult handle_req_create_axes(DaemonContext& ctx, ClientSlot& slot, const 
         return HandleResult::Continue;
     }
 
-    ctx.store.set_grid(req->figure_id, req->grid_rows, req->grid_cols);
-
-    auto axes_idx = ctx.store.add_axes(req->figure_id, req->is_3d);
+    bool       created = false;
+    const auto at      = ctx.store.add_subplot(req->figure_id,
+                                          req->grid_rows,
+                                          req->grid_cols,
+                                          req->grid_index,
+                                          req->is_3d,
+                                          &created);
+    if (at < 0)
+    {
+        send_resp_err(*slot.conn,
+                      ctx.graph.session_id(),
+                      msg.header.request_id,
+                      400,
+                      "No subplot " + std::to_string(req->grid_index) + " in a grid of "
+                          + std::to_string(req->grid_rows) + " x "
+                          + std::to_string(req->grid_cols));
+        return HandleResult::Continue;
+    }
+    const auto axes_idx = static_cast<uint32_t>(at);
 
     SPECTRA_LOG_DEBUG("daemon",
-                      "Python: created axes {}{} in figure {}",
+                      "Python: {} axes {}{} in figure {}",
+                      created ? "created" : "found",
                       axes_idx,
                       req->is_3d ? " (3D)" : "",
                       req->figure_id);
 
     // Broadcast ADD_AXES diff to all agents
+    if (created)
     {
         ipc::DiffOp add_op;
         add_op.type       = ipc::DiffOp::Type::ADD_AXES;
@@ -304,11 +322,14 @@ HandleResult handle_req_set_samples(DaemonContext& ctx, ClientSlot& slot, const 
     }
     if (assembled.status == SamplesChunkAssembler::Status::Pending)
     {
+        if (ctx.pacer)
+            ctx.pacer->samples_coming(figure_id, ctx.pacer->now());
         // Chunk buffered; the model changes on the last one.
         send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
         return HandleResult::Continue;
     }
 
+    begin_change(ctx, figure_id, part_id(msg.header.type, {series_index}));
     const uint64_t base_rev = ctx.store.revision();
     std::string    why;
     int            code = 400;
@@ -369,7 +390,7 @@ HandleResult handle_req_show(DaemonContext& ctx, ClientSlot& slot, const ipc::Me
                                     req->window_id,
                                     ctx.graph.session_id(),
                                     assigned,
-                                    assigned.empty() ? req->figure_id : assigned[0]);
+                                    req->figure_id);
 
                 send_figures(*c.conn,
                              req->window_id,
@@ -392,7 +413,7 @@ HandleResult handle_req_show(DaemonContext& ctx, ClientSlot& slot, const ipc::Me
         ctx.graph.assign_figure(req->figure_id, new_wid);
         ctx.graph.heartbeat(new_wid);
 
-        pid_t pid = ctx.proc_mgr.spawn_agent();
+        pid_t pid = ctx.proc_mgr.spawn_agent_for_window(new_wid);
         if (pid > 0)
         {
             SPECTRA_LOG_INFO("daemon",
@@ -443,7 +464,21 @@ HandleResult handle_req_append_data(DaemonContext& ctx, ClientSlot& slot, const 
         return HandleResult::Continue;
     }
 
-    auto op = ctx.store.append_series_data(req->figure_id, req->series_index, req->data);
+    const bool is_3d = ctx.store.series_type(req->figure_id, req->series_index).ends_with("3d");
+    if (req->data.size() % (is_3d ? 3 : 2) != 0)
+    {
+        send_resp_err(*slot.conn,
+                      ctx.graph.session_id(),
+                      msg.header.request_id,
+                      400,
+                      is_3d ? "append_data needs x, y, z for each point of a 3D series"
+                            : "append_data needs x, y for each point");
+        return HandleResult::Continue;
+    }
+
+    begin_change(ctx, req->figure_id, part_id(msg.header.type, {req->series_index}));
+    auto op =
+        ctx.store.append_series_data(req->figure_id, req->series_index, req->data, req->max_points);
 
     ipc::StateDiffPayload diff;
     diff.base_revision = ctx.store.revision() - 1;
@@ -469,6 +504,7 @@ HandleResult handle_req_remove_series(DaemonContext& ctx, ClientSlot& slot, cons
         return HandleResult::Continue;
     }
 
+    begin_change(ctx, req->figure_id, part_id(msg.header.type, {req->series_index}));
     bool removed = false;
     auto op      = ctx.store.remove_series(req->figure_id, req->series_index, &removed);
     if (!removed)
@@ -510,6 +546,7 @@ static void close_window(DaemonContext& ctx, ipc::WindowId wid, const std::strin
     {
         if (c.window_id == wid && c.conn)
         {
+            c.closing = true;
             send_close_window(*c.conn, wid, ctx.graph.session_id(), reason);
             return;
         }
@@ -527,6 +564,14 @@ HandleResult handle_req_close_figure(DaemonContext& ctx, ClientSlot& slot, const
                       msg.header.request_id,
                       404,
                       "Figure not found");
+        return HandleResult::Continue;
+    }
+
+    // From a window: its user closed this figure there, and others are open.
+    if (slot.window_id != ipc::INVALID_WINDOW)
+    {
+        if (ctx.graph.unassign_figure(req->figure_id, slot.window_id))
+            notify_python_window_closed(ctx, req->figure_id, slot.window_id, "user_close");
         return HandleResult::Continue;
     }
 
@@ -589,6 +634,12 @@ HandleResult handle_req_set_properties(DaemonContext&      ctx,
         if ((c.node == ipc::PropertyNode::Series || c.node == ipc::PropertyNode::SeriesKind)
             && series_gone(ctx, slot, msg, c.figure_id, c.index))
             return HandleResult::Continue;
+
+    for (const auto& c : req->changes)
+        begin_change(ctx,
+                     c.figure_id,
+                     part_id(msg.header.type,
+                             {static_cast<uint64_t>(c.node), c.index, c.annotation, c.props[0]}));
 
     // Otherwise the changes apply in order up to the first one refused.
     const uint64_t        base_rev = ctx.store.revision();
@@ -975,21 +1026,11 @@ HandleResult set_live_redraw(DaemonContext&                          ctx,
         return HandleResult::Continue;
     }
 
-    ctx.store.set_live_fps(req->figure_id, enable ? req->fps : 0.0f);
-
-    ipc::StateDiffPayload diff;
-    auto                  base_rev = ctx.store.revision();
-
-    ipc::DiffOp op;
-    op.type      = ipc::DiffOp::Type::SET_LIVE_FPS;
-    op.figure_id = req->figure_id;
-    op.f1        = enable ? req->fps : 0.0;
-    op.bool_val  = enable;
-    diff.ops.push_back(std::move(op));
-
-    diff.base_revision = base_rev;
-    diff.new_revision  = ctx.store.revision();
-    broadcast_diff_to_agents(ctx, diff);
+    if (enable)
+        slot.live_figures.insert(req->figure_id);
+    else
+        slot.live_figures.erase(req->figure_id);
+    set_live_fps(ctx, req->figure_id, enable, req->fps);
 
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
     return HandleResult::Continue;
@@ -1008,6 +1049,18 @@ HandleResult handle_req_anim_stop(DaemonContext& ctx, ClientSlot& slot, const ip
     return set_live_redraw(ctx, slot, msg, ipc::decode_req_anim_start(msg.payload), false);
 }
 
+static void answer_export(DaemonContext& ctx, ipc::Connection& conn, const ExportQueue::Done& done)
+{
+    const auto& [code, message] = done.result;
+    if (done.result.ok())
+    {
+        send_resp_ok(conn, ctx.graph.session_id(), done.request_id);
+        return;
+    }
+    SPECTRA_LOG_WARN("daemon", "Export of figure {} failed: {}", done.figure_id, message);
+    send_resp_err(conn, ctx.graph.session_id(), done.request_id, code, message);
+}
+
 HandleResult handle_req_export_figure(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_export_figure(msg.payload);
@@ -1022,7 +1075,7 @@ HandleResult handle_req_export_figure(DaemonContext& ctx, ClientSlot& slot, cons
     }
     // document(), not documents(): an export must not change what the
     // windows count as sent.
-    const auto doc = ctx.store.document(req->figure_id, true);
+    auto doc = ctx.store.document(req->figure_id, true);
     if (!doc)
     {
         send_resp_err(*slot.conn,
@@ -1037,21 +1090,28 @@ HandleResult handle_req_export_figure(DaemonContext& ctx, ClientSlot& slot, cons
                       "Python: REQ_EXPORT_FIGURE figure={} path={}",
                       req->figure_id,
                       req->path);
-    // Rendering blocks this loop for the export (typically well under a
-    // second); window heartbeats tolerate that.
-    const FigureExportResult res = export_figure(*doc, *req);
-    if (!res.ok())
-    {
-        SPECTRA_LOG_WARN("daemon", "Export of figure {} failed: {}", req->figure_id, res.message);
-        send_resp_err(*slot.conn,
-                      ctx.graph.session_id(),
-                      msg.header.request_id,
-                      res.code,
-                      res.message);
-        return HandleResult::Continue;
-    }
-    send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
+    if (ctx.exports)
+        ctx.exports->add({.document   = std::move(*doc),
+                          .request    = std::move(*req),
+                          .client_id  = slot.client_id,
+                          .request_id = msg.header.request_id});
+    else
+        answer_export(ctx,
+                      *slot.conn,
+                      {.result     = export_figure(*doc, *req),
+                       .figure_id  = req->figure_id,
+                       .request_id = msg.header.request_id});
     return HandleResult::Continue;
+}
+
+void answer_exports(DaemonContext& ctx)
+{
+    if (!ctx.exports)
+        return;
+    for (const auto& done : ctx.exports->take_done())
+        for (auto& c : ctx.clients)
+            if (c.client_id == done.client_id && c.conn && c.conn->is_open())
+                answer_export(ctx, *c.conn, done);
 }
 
 std::optional<HandleResult> handle_client_request(DaemonContext&      ctx,

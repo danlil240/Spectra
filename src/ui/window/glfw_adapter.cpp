@@ -38,12 +38,12 @@ bool GlfwAdapter::init(uint32_t width, uint32_t height, const std::string& title
 
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);   // No OpenGL context
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
-    #ifdef __EMSCRIPTEN__
-    // Size the canvas backing store at devicePixelRatio x its CSS size, so the
-    // browser does not upscale (and blur) the plot on HiDPI displays.  The
-    // window size stays in CSS pixels, which is what mouse events report.
+    // In a browser: size the canvas backing store at devicePixelRatio x its CSS
+    // size, so the browser does not upscale (and blur) the plot on HiDPI displays.
+    // The window size stays in CSS pixels, which is what mouse events report.
+    // On Windows and X11: a window as large as on a display at 100 %, and again
+    // so after it is moved to a display of another scale.
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
-    #endif
     set_wayland_app_id();
 
     #ifndef __EMSCRIPTEN__
@@ -54,6 +54,7 @@ bool GlfwAdapter::init(uint32_t width, uint32_t height, const std::string& title
     {
         ScreenWorkArea wa;
         glfwGetMonitorWorkarea(mon, &wa.x, &wa.y, &wa.w, &wa.h);
+        wa = work_area_in_window_units(wa, mon);
         const auto fit =
             fit_window_to_work_area(static_cast<int>(width), static_cast<int>(height), wa);
         if (fit.first != static_cast<int>(width) || fit.second != static_cast<int>(height))
@@ -72,11 +73,17 @@ bool GlfwAdapter::init(uint32_t width, uint32_t height, const std::string& title
     }
     #endif
 
+    #ifndef __EMSCRIPTEN__
+    // Shown when its first frame is ready (WindowManager::show_new_window()).
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    #endif
     window_ = glfwCreateWindow(static_cast<int>(width),
                                static_cast<int>(height),
                                title.c_str(),
                                nullptr,
                                nullptr);
+
+    glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
 
     if (!window_)
     {
@@ -84,24 +91,6 @@ bool GlfwAdapter::init(uint32_t width, uint32_t height, const std::string& title
         glfwTerminate();
         return false;
     }
-
-    #ifndef __EMSCRIPTEN__
-    // The OS picks the first window's position.  Windows only keeps a new
-    // window on its monitor, not inside the work area, so a tall window in a
-    // late cascade slot ended under the taskbar.  Pull it into the work area,
-    // as WindowManager::create_window() does for every later window.
-    // Use the work area of the monitor the OS put it on, not the primary one.
-    if (ScreenWorkArea wa; work_area_for_window(window_, wa))
-    {
-        int x = 0, y = 0, cw = 0, ch = 0, fl = 0, ft = 0, fr = 0, fb = 0;
-        glfwGetWindowPos(window_, &x, &y);
-        glfwGetWindowSize(window_, &cw, &ch);
-        glfwGetWindowFrameSize(window_, &fl, &ft, &fr, &fb);
-        const auto pos = keep_window_in_work_area(x, y, cw, ch, fl, ft, fr, fb, wa);
-        if (pos.first != x || pos.second != y)
-            glfwSetWindowPos(window_, pos.first, pos.second);
-    }
-    #endif
 
     // NOTE: No GLFW callbacks are installed here.  WindowManager owns all
     // callbacks for every window (initial and secondary).  Installing
@@ -219,7 +208,7 @@ void GlfwAdapter::hide_window()
 void GlfwAdapter::show_window()
 {
     if (window_)
-        glfwShowWindow(window_);
+        show_window_on_screen(window_, /*positioned=*/false);
 }
 
 bool GlfwAdapter::is_mouse_button_pressed(int button) const

@@ -22,9 +22,11 @@
 #include <spectra/series_stats.hpp>
 
 #include "core/colorbar_layout.hpp"
+#include "core/label_layout.hpp"
 #include "renderer.hpp"
 #include "draw/legend.hpp"
 #include "core/legend_layout.hpp"
+#include "core/mathtext.hpp"
 #include "draw/plot_colors.hpp"
 #include "draw/plot_theme.hpp"
 
@@ -345,6 +347,8 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
     auto        measure  = [this, font_scale](const std::string& t, FontSize fs)
     { return text_renderer_.measure_text(t, fs, font_scale).width; };
 
+    const bool cut_middle = legend_layout::labels_start_alike(labels);
+
     AnnotationBuilder b{annotation_vertex_scratch_, annotation_point_scratch_};
     auto              add = [this](AnnotationDraw::Kind       k,
                       uint32_t                   first,
@@ -449,7 +453,14 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
         Color text = text_base;
         text.a *= vis_alpha;
         const FittedText label =
-            fit_text_to_width(labels[i], legend->label_width, font, font, measure, ellipsis);
+            cut_middle && !mathtext::is_math_text(labels[i])
+                ? to_fitted_text(fit_label_middle(
+                      labels[i],
+                      legend->label_width,
+                      static_cast<LabelFont>(font),
+                      [&](const std::string& t, LabelFont) { return measure(t, font); },
+                      ellipsis))
+                : fit_text_to_width(labels[i], legend->label_width, font, font, measure, ellipsis);
         text_renderer_.draw_text(label.text,
                                  x + WIDTH + GAP,
                                  cy,
@@ -631,6 +642,14 @@ void Renderer::build_colorbar(AxesBase& axes)
                                      TextAlign::Left,
                                      TextVAlign::Middle);
     }
+    if (!colorbar->shared_label.empty() && text_renderer_.is_initialized())
+        text_renderer_.draw_text(colorbar->shared_label,
+                                 bar.x,
+                                 bar.y - colorbar_layout::LABEL_GAP,
+                                 FontSize::Tick,
+                                 tick_col,
+                                 TextAlign::Left,
+                                 TextVAlign::Bottom);
     if (!axes.colorbar_label().empty() && text_renderer_.is_initialized())
     {
         float cx = 0.0f;

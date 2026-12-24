@@ -51,7 +51,7 @@ ImageSeries& ImageSeries::set_data(std::span<const float> values, size_t cols, s
 {
     if (values.size() != cols * rows)
         throw std::invalid_argument("ImageSeries::set_data: values.size() must equal cols * rows");
-    values_.assign(values.begin(), values.end());
+    values_.fresh().assign(values.begin(), values.end());
     cols_     = cols;
     rows_     = rows;
     channels_ = 1;
@@ -91,8 +91,8 @@ ImageSeries& ImageSeries::set_rgba(std::span<const float> pixels,
     }
     std::vector<float> dummy(cols * rows, 0.0f);
     set_data(dummy, cols, rows);
-    values_   = std::move(rgba);
-    channels_ = 4;
+    values_.fresh() = std::move(rgba);
+    channels_       = 4;
     return *this;
 }
 
@@ -101,7 +101,7 @@ void ImageSeries::recompute_data_range()
     float lo  = std::numeric_limits<float>::max();
     float hi  = std::numeric_limits<float>::lowest();
     bool  any = false;
-    for (float v : values_)
+    for (float v : values_.get())
     {
         if (!std::isfinite(v))
             continue;
@@ -153,7 +153,7 @@ ImageSeries& ImageSeries::colormap(const Colormap& cm)
 {
     colormap_       = cm;
     lut_generation_ = next_generation();
-    dirty_          = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -167,28 +167,28 @@ ImageSeries& ImageSeries::colormap_range(float vmin, float vmax)
     range_min_ = vmin;
     range_max_ = vmax;
     range_set_ = true;
-    dirty_     = true;
+    dirty_.restyle();
     return *this;
 }
 
 ImageSeries& ImageSeries::clear_colormap_range()
 {
     range_set_ = false;
-    dirty_     = true;
+    dirty_.restyle();
     return *this;
 }
 
 ImageSeries& ImageSeries::interpolation(ImageInterpolation mode)
 {
     interpolation_ = mode;
-    dirty_         = true;
+    dirty_.restyle();
     return *this;
 }
 
 ImageSeries& ImageSeries::origin(ImageOrigin o)
 {
     origin_ = o;
-    dirty_  = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -205,7 +205,7 @@ ImageSeries& ImageSeries::node_aligned(bool on)
         y0_            = -h;
         y1_            = static_cast<double>(rows_) - 1.0 + h;
     }
-    dirty_ = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -215,7 +215,7 @@ ImageSeries& ImageSeries::levels(std::vector<float> levels)
     if (levels_.size() < 2)
         levels_.clear();
     lut_generation_ = next_generation();
-    dirty_          = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -223,21 +223,21 @@ ImageSeries& ImageSeries::show_values(bool on, int decimals)
 {
     show_values_    = on;
     value_decimals_ = std::clamp(decimals, 0, 9);
-    dirty_          = true;
+    dirty_.restyle();
     return *this;
 }
 
 ImageSeries& ImageSeries::x_categories(std::vector<std::string> names)
 {
     x_categories_ = std::move(names);
-    dirty_        = true;
+    dirty_.restyle();
     return *this;
 }
 
 ImageSeries& ImageSeries::y_categories(std::vector<std::string> names)
 {
     y_categories_ = std::move(names);
-    dirty_        = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -298,7 +298,7 @@ std::optional<float> ImageSeries::value_at(double x, double y) const
     size_t row = 0;
     if (is_rgba() || !cell_at(x, y, col, row))
         return std::nullopt;
-    return values_[row * cols_ + col];
+    return values_.get()[row * cols_ + col];
 }
 
 Color ImageSeries::color_for_value(float v) const
@@ -328,7 +328,7 @@ ContourSeries& ContourSeries::set_data(std::span<const float> z, size_t cols, si
 {
     if (z.size() != cols * rows)
         throw std::invalid_argument("ContourSeries::set_data: z.size() must equal cols * rows");
-    z_.assign(z.begin(), z.end());
+    z_.fresh().assign(z.begin(), z.end());
     cols_ = cols;
     rows_ = rows;
     if (explicit_coords_ && (xs_.size() != cols || ys_.size() != rows))
@@ -394,7 +394,7 @@ ContourSeries& ContourSeries::levels(int n)
     level_count_ = std::max(1, n);
     explicit_levels_.clear();
     rebuild_geometry();
-    dirty_ = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -402,7 +402,7 @@ ContourSeries& ContourSeries::levels(std::vector<float> values)
 {
     explicit_levels_ = sorted_finite_unique(std::move(values));
     rebuild_geometry();
-    dirty_ = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -414,7 +414,7 @@ ContourSeries& ContourSeries::colormap(ColormapType cm)
 ContourSeries& ContourSeries::colormap(const Colormap& cm)
 {
     colormap_ = cm;
-    dirty_    = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -426,7 +426,7 @@ ContourSeries& ContourSeries::colormap_reversed(bool reversed)
 ContourSeries& ContourSeries::clear_colormap_range()
 {
     range_set_ = false;
-    dirty_     = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -436,6 +436,7 @@ ContourSeries& ContourSeries::clear_extent()
     if (!explicit_coords_)
         reset_coordinates();
     rebuild_geometry();
+    dirty_ = true;
     return *this;
 }
 
@@ -444,7 +445,7 @@ ContourSeries& ContourSeries::colormap_range(float vmin, float vmax)
     range_min_ = vmin;
     range_max_ = vmax;
     range_set_ = true;
-    dirty_     = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -469,8 +470,10 @@ Color ContourSeries::level_color(float level) const
 
 void ContourSeries::rebuild_geometry()
 {
-    line_x_.clear();
-    line_y_.clear();
+    std::vector<float>& line_x = line_x_.fresh();
+    std::vector<float>& line_y = line_y_.fresh();
+    line_x.clear();
+    line_y.clear();
     level_ranges_.clear();
     level_values_.clear();
     if (cols_ < 2 || rows_ < 2)
@@ -485,7 +488,7 @@ void ContourSeries::rebuild_geometry()
         float lo  = std::numeric_limits<float>::max();
         float hi  = std::numeric_limits<float>::lowest();
         bool  any = false;
-        for (float v : z_)
+        for (float v : z_.get())
         {
             if (!std::isfinite(v))
                 continue;
@@ -512,18 +515,18 @@ void ContourSeries::rebuild_geometry()
     {
         LevelRange range;
         range.level       = level;
-        range.first_point = line_x_.size();
-        for (const auto& pl : contour::trace(z_, cols_, rows_, level))
+        range.first_point = line_x.size();
+        for (const auto& pl : contour::trace(z_.get(), cols_, rows_, level))
         {
             for (size_t i = 0; i < pl.x.size(); ++i)
             {
-                line_x_.push_back(coord(xs_, pl.x[i]));
-                line_y_.push_back(coord(ys_, pl.y[i]));
+                line_x.push_back(coord(xs_, pl.x[i]));
+                line_y.push_back(coord(ys_, pl.y[i]));
             }
-            line_x_.push_back(NaN);
-            line_y_.push_back(NaN);
+            line_x.push_back(NaN);
+            line_y.push_back(NaN);
         }
-        range.point_count = line_x_.size() - range.first_point;
+        range.point_count = line_x.size() - range.first_point;
         if (range.point_count > 0)
             level_ranges_.push_back(range);
     }

@@ -7,6 +7,8 @@
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <future>
+#include <optional>
 #include <string>
 
 #ifdef _WIN32
@@ -227,6 +229,25 @@ inline bool roomy_socketpair(int fds[2])
     }
     const auto* value = reinterpret_cast<const char*>(&limit);
     return ::setsockopt(fds[0], SOL_SOCKET, SO_SNDTIMEO, value, sizeof(limit)) == 0;
+}
+
+// The next message for @p reader.  It may be longer than the socket holds (200 KB on
+// many systems): @p sender, a buffered one, sends the rest meanwhile, as the loop of
+// the backend does.
+inline std::optional<ipc::Message> receive(ipc::Connection& reader, ipc::Connection& sender)
+{
+    if (sender.unsent() == 0)
+        return reader.recv();
+    auto message = std::async(std::launch::async, [&] { return reader.recv(); });
+    while (message.wait_for(std::chrono::seconds(0)) != std::future_status::ready
+           && sender.unsent() > 0)
+    {
+        ipc::PollSocket socket{.fd = sender.fd(), .want_write = true};
+        ipc::poll_sockets({&socket, 1}, 1);
+        if (!sender.flush())
+            break;
+    }
+    return message.get();
 }
 
 }   // namespace spectra::test

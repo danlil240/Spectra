@@ -122,7 +122,7 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
     const std::string data_shortcut =
         welcome_command_shortcut(command_registry_, shortcut_manager_, "panel.toggle_data");
     // Every way to get data into the plot, in one sentence.
-    std::string subtitle = "Drag a field from the Data panel";
+    std::string subtitle = "Drag a field from the Data Sidebar";
     if (!data_shortcut.empty())
         subtitle += " (" + data_shortcut + ")";
     subtitle += ", drop a file, or open one";
@@ -138,7 +138,7 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
     if (ImGui::IsDragDropActive())
         flags |= ImGuiWindowFlags_NoInputs;
     const std::array<ui::widgets::EmptyStateAction, 1> actions{{
-        {.label = "Open file\xE2\x80\xA6", .id = "open_file", .primary = false},
+        {.label = "Open File\xE2\x80\xA6", .id = "open_file", .primary = false},
     }};
 
     for (size_t i = 0; i < empty_axes.size(); ++i)
@@ -314,7 +314,7 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
             // Keyboard hint
             ImGui::PushFont(font_body_);
             const char* hint =
-                "Ctrl+K  Command Palette  |  Ctrl+T  New Tab  |  Ctrl+O  Open  |  Ctrl+S  Save";
+                "Ctrl+K  Command Palette  |  Ctrl+T  New Figure  |  Ctrl+O  Open  |  Ctrl+S  Save";
             ImVec2 hint_sz = ImGui::CalcTextSize(hint);
             ImGui::SetCursorScreenPos(ImVec2(cx - hint_sz.x * 0.5f, btn_y + btn_h + 24.0f));
             ImGui::PushStyleColor(ImGuiCol_Text,
@@ -1188,8 +1188,8 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  }
              }
 
-             // Zoom: only while the view is zoomed relative to the autoscaled
-             // (fitted) view; a constant "Zoom: 100%" said nothing.  Click to fit.
+             // Zoom: only while the view is zoomed relative to the one the plot
+             // opened with; a constant "Zoom: 100%" said nothing.  Click to fit.
              // Not for live data: the fitted extent grows with every sample,
              // so the factor would only count up.
              bool zoom_fig_live = false;
@@ -1222,7 +1222,7 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  if (ImGui::IsItemHovered())
                  {
                      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                     ImGui::SetTooltip("Zoom of the first plot relative to its fitted view.\n"
+                     ImGui::SetTooltip("Zoom of the first plot relative to its first view.\n"
                                        "Click to fit the view to the data.");
                  }
              }
@@ -1519,7 +1519,10 @@ void ImGuiIntegration::draw_split_view_splitters()
     }
 
     // Handle splitter interaction
-    SplitPane* hovered_splitter = dock_system_->split_view().splitter_at_point(mouse.x, mouse.y);
+    // (not through a dialog or menu above it; a running drag goes on below)
+    SplitPane* hovered_splitter =
+        ui::canvas_has_pointer() ? dock_system_->split_view().splitter_at_point(mouse.x, mouse.y)
+                                 : nullptr;
     if (hovered_splitter)
     {
         auto dir = hovered_splitter->split_direction();

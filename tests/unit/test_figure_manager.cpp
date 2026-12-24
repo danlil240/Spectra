@@ -632,6 +632,25 @@ TEST_F(FigureManagerTest, SwitchToPrevious)
     EXPECT_EQ(mgr.active_index(), id2);   // Wraps around
 }
 
+TEST_F(FigureManagerTest, ShortcutsFollowTheDrawnTabOrder)
+{
+    FigureManager  mgr(registry_);
+    TabBar         bar;
+    int            changes = 0;
+    const FigureId b       = mgr.create_figure();
+    const FigureId c       = mgr.create_figure();
+    mgr.set_tab_bar(&bar);
+    bar.set_tab_change_callback([&](size_t) { ++changes; });
+
+    mgr.set_tab_order(std::vector<FigureId>{c, first_id_});   // b is in no strip yet
+    EXPECT_EQ(mgr.figure_ids(), (std::vector<FigureId>{c, first_id_, b}));
+    EXPECT_EQ(changes, 0);
+    EXPECT_EQ(mgr.active_index(), c);
+    EXPECT_EQ(bar.get_active_tab(), 0u);
+    mgr.switch_to_next();
+    EXPECT_EQ(mgr.active_index(), first_id_);
+}
+
 TEST_F(FigureManagerTest, SwitchNextSingleFigureNoop)
 {
     FigureManager mgr(registry_);
@@ -828,6 +847,21 @@ TEST_F(FigureManagerTest, QueueClose)
     bool changed = mgr.process_pending();
     EXPECT_TRUE(changed);
     EXPECT_EQ(mgr.count(), 1u);
+}
+
+TEST_F(FigureManagerTest, SeveralQueuedClosesAllRun)
+{
+    FigureManager  mgr(registry_);
+    const FigureId a = mgr.create_figure();
+    const FigureId b = mgr.create_figure();
+    mgr.queue_close_keep_window(a);
+    mgr.queue_close_keep_window(b);
+    EXPECT_EQ(mgr.count(), 3u);   // nothing goes while the frame is built
+    EXPECT_NE(registry_.get(b), nullptr);
+
+    mgr.process_pending();
+    EXPECT_EQ(mgr.figure_ids(), (std::vector<FigureId>{first_id_}));
+    EXPECT_EQ(mgr.active_index(), first_id_);
 }
 
 TEST_F(FigureManagerTest, QueueSwitch)
@@ -1087,6 +1121,29 @@ TEST_F(FigureManagerTest, CloseOthersCanBeReopenedNewestFirst)
     EXPECT_EQ(mgr.get_title(mgr.reopen_closed()), "C");
     EXPECT_EQ(mgr.get_title(mgr.reopen_closed()), "B");
     EXPECT_EQ(mgr.count(), 3u);
+}
+
+// Closed figures keep their samples: only as many as the memory limit allows.
+TEST_F(FigureManagerTest, ClosedFiguresWithManySamplesAreNotAllKept)
+{
+    FigureManager            mgr(registry_);
+    const std::vector<float> many(100000, 1.0f);   // x and y: 800 kB a figure
+    mgr.set_reopen_memory_limit(2'000'000);
+    for (const char* name : {"A", "B", "C", "D"})
+    {
+        const FigureId id = mgr.create_figure();
+        mgr.get_figure(id)->axes_mut()[0]->line(many, many);
+        mgr.set_title(id, name);
+        ASSERT_TRUE(mgr.close_figure(id));
+    }
+    EXPECT_EQ(mgr.reopenable_count(), 2u);
+    mgr.set_reopen_memory_limit(1);
+    const FigureId id = mgr.create_figure();
+    mgr.get_figure(id)->axes_mut()[0]->line(many, many);
+    mgr.set_title(id, "E");
+    ASSERT_TRUE(mgr.close_figure(id));
+    EXPECT_EQ(mgr.reopenable_count(), 1u);
+    EXPECT_EQ(mgr.get_title(mgr.reopen_closed()), "E");
 }
 
 }   // namespace spectra

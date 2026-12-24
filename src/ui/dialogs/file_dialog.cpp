@@ -3,10 +3,12 @@
 #include <spectra/logger.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <system_error>
 #include <thread>
 
@@ -22,6 +24,14 @@
     #include <unistd.h>
 #else
     #include "../../../third_party/tinyfiledialogs.h"
+    #ifdef _WIN32
+        #ifndef NOMINMAX
+            #define NOMINMAX
+        #endif
+        #include <windows.h>
+        // After windows.h.
+        #include <objbase.h>
+    #endif
 #endif
 
 #ifdef SPECTRA_USE_IMGUI
@@ -78,9 +88,35 @@ std::string extension_of_pattern(const std::string& pattern)
     return {};
 }
 
+// `path` with the extension of the request's file type.  With several types
+// the first one, unless the path has one of the others.
+std::string with_wanted_extension(const FileDialogRequest& req, const std::string& path)
+{
+    for (const std::string& pattern : req.patterns)
+    {
+        if (with_extension(path, extension_of_pattern(pattern)) == path)
+            return path;
+    }
+    return req.patterns.empty() ? path
+                                : with_extension(path, extension_of_pattern(req.patterns.front()));
+}
+
 }   // namespace
 
 // ─── Pure helpers ────────────────────────────────────────────────────────────
+
+std::string with_extension(const std::string& path, std::string_view ext)
+{
+    const auto same = [](char a, char b)
+    {
+        return std::tolower(static_cast<unsigned char>(a))
+               == std::tolower(static_cast<unsigned char>(b));
+    };
+    if (path.size() >= ext.size()
+        && std::equal(ext.begin(), ext.end(), path.end() - static_cast<long>(ext.size()), same))
+        return path;
+    return path + std::string(ext);
+}
 
 std::string expand_user_path(const std::string& path)
 {
@@ -111,6 +147,8 @@ std::vector<std::string> file_dialog_zenity_args(const FileDialogRequest& req)
         args.emplace_back("--save");
         args.emplace_back("--confirm-overwrite");
     }
+    if (req.kind == FileDialogRequest::Kind::Folder)
+        args.emplace_back("--directory");
     args.emplace_back("--title=" + req.title);
     args.emplace_back("--filename=" + file_dialog_default_path(req));
     if (!req.patterns.empty())
@@ -128,8 +166,9 @@ std::vector<std::string> file_dialog_zenity_args(const FileDialogRequest& req)
 std::vector<std::string> file_dialog_kdialog_args(const FileDialogRequest& req)
 {
     std::vector<std::string> args = {"kdialog", "--title", req.title};
-    args.emplace_back(req.kind == FileDialogRequest::Kind::Save ? "--getsavefilename"
-                                                                : "--getopenfilename");
+    args.emplace_back(req.kind == FileDialogRequest::Kind::Save     ? "--getsavefilename"
+                      : req.kind == FileDialogRequest::Kind::Folder ? "--getexistingdirectory"
+                                                                    : "--getopenfilename");
     args.push_back(file_dialog_default_path(req));
     if (!req.patterns.empty())
     {
@@ -208,6 +247,15 @@ PromptValidation validate_prompt_path(const FileDialogRequest& req,
     std::error_code ec;
     p = p.lexically_normal();
 
+    if (req.kind == FileDialogRequest::Kind::Folder)
+    {
+        v.ok = fs::is_directory(p, ec);
+        if (v.ok)
+            v.path = p.has_filename() ? p.string() : p.parent_path().string();
+        else
+            v.message = "Folder not found: " + p.string();
+        return v;
+    }
     if (req.kind == FileDialogRequest::Kind::Open)
     {
         if (fs::is_directory(p, ec))
@@ -230,8 +278,7 @@ PromptValidation validate_prompt_path(const FileDialogRequest& req,
         v.message = "That is a folder: add a file name";
         return v;
     }
-    if (!p.has_extension() && !req.patterns.empty())
-        p += extension_of_pattern(req.patterns.front());
+    p                     = with_wanted_extension(req, p.string());
     const fs::path parent = p.parent_path();
     if (!parent.empty() && !fs::is_directory(parent, ec))
     {
@@ -524,6 +571,63 @@ static ChildOutcome poll_child(FileDialogService::Child& c, std::string& path, s
 }
 #endif
 
+// ─── Blocking dialog on a thread (Windows, macOS) ───────────────────────────
+
+struct FileDialogService::Worker
+{
+    std::mutex  mutex;
+    bool        done = false;
+    std::string path;
+
+    bool finished()
+    {
+        std::lock_guard lock(mutex);
+        return done;
+    }
+};
+
+#ifndef SPECTRA_FILE_DIALOG_CHILD
+namespace
+{
+
+std::string tinyfd_dialog(const FileDialogRequest& req)
+{
+    #ifdef _WIN32
+    // The shell dialogs want a single-threaded apartment.
+    const HRESULT com =
+        ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    #endif
+    std::vector<const char*> filters;
+    for (const auto& p : req.patterns)
+        filters.push_back(p.c_str());
+    const std::string        start  = file_dialog_default_path(req);
+    const char*              desc   = req.description.empty() ? nullptr : req.description.c_str();
+    const int                n      = static_cast<int>(filters.size());
+    const char* const* const wanted = filters.empty() ? nullptr : filters.data();
+    const char*              result = nullptr;
+    switch (req.kind)
+    {
+        case FileDialogRequest::Kind::Save:
+            result = tinyfd_saveFileDialog(req.title.c_str(), start.c_str(), n, wanted, desc);
+            break;
+        case FileDialogRequest::Kind::Folder:
+            result = tinyfd_selectFolderDialog(req.title.c_str(), start.c_str());
+            break;
+        case FileDialogRequest::Kind::Open:
+            result = tinyfd_openFileDialog(req.title.c_str(), start.c_str(), n, wanted, desc, 0);
+            break;
+    }
+    std::string path = result ? result : "";
+    #ifdef _WIN32
+    if (SUCCEEDED(com))
+        ::CoUninitialize();
+    #endif
+    return path;
+}
+
+}   // namespace
+#endif
+
 // ─── Service ─────────────────────────────────────────────────────────────────
 
 FileDialogService& FileDialogService::instance()
@@ -542,6 +646,10 @@ FileDialogService::FileDialogService()
         backends_ = {choice};
     else
         backends_ = {"zenity", "kdialog"};
+#ifndef SPECTRA_FILE_DIALOG_CHILD
+    if (choice != "inapp" && choice != "none")
+        blocking_dialog_ = tinyfd_dialog;
+#endif
 }
 
 FileDialogService::~FileDialogService() = default;
@@ -610,7 +718,8 @@ bool FileDialogService::start_native(size_t first_backend)
 
 void FileDialogService::request(FileDialogRequest req, Callback on_accept)
 {
-    if (active())
+    // A cancelled dialog of the system may still be on the screen.
+    if (active() || (worker_ && !worker_->finished()))
     {
         report("A file dialog is already open", "Finish or cancel it first");
         return;
@@ -629,7 +738,21 @@ void FileDialogService::request(FileDialogRequest req, Callback on_accept)
         return;
     }
 
-#ifdef SPECTRA_FILE_DIALOG_CHILD
+    if (blocking_dialog_)
+    {
+        worker_ = std::make_shared<Worker>();
+        state_  = State::Native;
+        std::thread(
+            [worker = worker_, ask = blocking_dialog_, asked = request_]()
+            {
+                std::string     path = ask(asked);
+                std::lock_guard lock(worker->mutex);
+                worker->path = std::move(path);
+                worker->done = true;
+            })
+            .detach();
+        return;
+    }
     if (start_native(0))
         return;
     if (!no_backend_toasted_)
@@ -639,33 +762,17 @@ void FileDialogService::request(FileDialogRequest req, Callback on_accept)
                "Type the path instead (install zenity or kdialog for a file browser)");
     }
     open_prompt({});
-#else
-    // Windows / macOS: the OS dialog is modal; tinyfiledialogs returns when
-    // it closes.
-    std::vector<const char*> filters;
-    for (const auto& p : request_.patterns)
-        filters.push_back(p.c_str());
-    const std::string start = file_dialog_default_path(request_);
-    const char*       desc  = request_.description.empty() ? nullptr : request_.description.c_str();
-    const char*       result = request_.kind == FileDialogRequest::Kind::Save
-                                   ? tinyfd_saveFileDialog(request_.title.c_str(),
-                                                     start.c_str(),
-                                                     static_cast<int>(filters.size()),
-                                                     filters.empty() ? nullptr : filters.data(),
-                                                     desc)
-                                   : tinyfd_openFileDialog(request_.title.c_str(),
-                                                     start.c_str(),
-                                                     static_cast<int>(filters.size()),
-                                                     filters.empty() ? nullptr : filters.data(),
-                                                     desc,
-                                                     0);
-    state_                   = State::Native;
-    finish(result ? std::string(result) : std::string());
-#endif
 }
 
 void FileDialogService::poll()
 {
+    if (state_ == State::Native && worker_ && worker_->finished())
+    {
+        const std::string path = worker_->path;
+        worker_.reset();
+        accept_native(path);
+        return;
+    }
 #ifdef SPECTRA_FILE_DIALOG_CHILD
     if (state_ != State::Native || !child_)
         return;
@@ -676,7 +783,7 @@ void FileDialogService::poll()
         case ChildOutcome::Running:
             return;
         case ChildOutcome::Accepted:
-            finish(path);
+            accept_native(path);
             return;
         case ChildOutcome::Cancelled:
             SPECTRA_LOG_INFO("dialog", "File dialog cancelled");
@@ -703,6 +810,34 @@ void FileDialogService::cancel()
     SPECTRA_LOG_INFO("dialog", "File dialog cancelled");
     finish({});
 }
+
+void FileDialogService::accept_native(const std::string& path)
+{
+    if (request_.kind != FileDialogRequest::Kind::Save || path.empty()
+        || with_wanted_extension(request_, path) == path)
+    {
+        finish(path);
+        return;
+    }
+    const PromptValidation v = validate_prompt_path(request_, path, false);
+    if (v.needs_overwrite_confirm)
+    {
+        open_prompt({});
+        prompt_text_ = v.path;
+        std::string unused;
+        evaluate_prompt(unused);   // shows the question; Enter now replaces
+        return;
+    }
+    finish(v.ok ? v.path : path);
+}
+
+#ifdef SPECTRA_USE_IMGUI
+void FileDialogService::cancel_for_context(const void* imgui_context)
+{
+    if (imgui_context && owner_context_ == imgui_context)
+        cancel();
+}
+#endif
 
 std::optional<std::string> FileDialogService::run_blocking(const FileDialogRequest& req)
 {
@@ -741,26 +876,10 @@ std::optional<std::string> FileDialogService::run_blocking(const FileDialogReque
            any ? last_error : "Install zenity or kdialog to choose a file here");
     return std::nullopt;
 #else
-    std::vector<const char*> filters;
-    for (const auto& p : req.patterns)
-        filters.push_back(p.c_str());
-    const std::string start  = file_dialog_default_path(req);
-    const char*       desc   = req.description.empty() ? nullptr : req.description.c_str();
-    const char*       result = req.kind == FileDialogRequest::Kind::Save
-                                   ? tinyfd_saveFileDialog(req.title.c_str(),
-                                                     start.c_str(),
-                                                     static_cast<int>(filters.size()),
-                                                     filters.empty() ? nullptr : filters.data(),
-                                                     desc)
-                                   : tinyfd_openFileDialog(req.title.c_str(),
-                                                     start.c_str(),
-                                                     static_cast<int>(filters.size()),
-                                                     filters.empty() ? nullptr : filters.data(),
-                                                     desc,
-                                                     0);
-    if (!result)
+    std::string path = tinyfd_dialog(req);
+    if (path.empty())
         return std::nullopt;
-    return std::string(result);
+    return path;
 #endif
 }
 
@@ -918,8 +1037,10 @@ void FileDialogService::draw()
                 std::snprintf(buffer.text, sizeof(buffer.text), "%s", prompt_text_.c_str());
                 prompt_text_dirty_ = false;
             }
-            const bool  save  = request_.kind == FileDialogRequest::Kind::Save;
-            const float width = std::clamp(io.DisplaySize.x - 120.0f, 260.0f, 560.0f);
+            const char* accept_label = request_.kind == FileDialogRequest::Kind::Save     ? "Save"
+                                       : request_.kind == FileDialogRequest::Kind::Folder ? "Choose"
+                                                                                          : "Open";
+            const float width        = std::clamp(io.DisplaySize.x - 120.0f, 260.0f, 560.0f);
 
             ImGui::TextUnformatted(request_.title.c_str());
             ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary, 1.0f));
@@ -991,7 +1112,7 @@ void FileDialogService::draw()
             ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(c.accent, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(c.accent_hover, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_inverse, 1.0f));
-            if (ImGui::Button(save ? "Save" : "Open", ImVec2(bw, 0.0f)))
+            if (ImGui::Button(accept_label, ImVec2(bw, 0.0f)))
                 do_submit = true;
             ImGui::PopStyleColor(3);
         }
@@ -1051,6 +1172,17 @@ void ask_open_path_async(const std::string&                      title,
     req.patterns    = std::move(patterns);
     req.description = description;
     req.start_dir   = start_dir;
+    FileDialogService::instance().request(std::move(req), std::move(on_path));
+}
+
+void ask_open_folder_async(const std::string&                      title,
+                           const std::string&                      start_dir,
+                           std::function<void(const std::string&)> on_path)
+{
+    FileDialogRequest req;
+    req.kind      = FileDialogRequest::Kind::Folder;
+    req.title     = title;
+    req.start_dir = start_dir;
     FileDialogService::instance().request(std::move(req), std::move(on_path));
 }
 

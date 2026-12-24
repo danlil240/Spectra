@@ -11,6 +11,7 @@
     #include <vector>
 
     #include "ui/shell/app_shell.hpp"
+    #include "ui/shell/dock_slot.hpp"
     #include "ui/theme/icons.hpp"
 
 namespace spectra
@@ -107,8 +108,8 @@ class SpectraAppShell : public AppShell
                                     const PanelMenuHooks&      hooks);
     // Plugin export formats under File (rebuilt each frame; formats can change).
     static void sync_plugin_export_menu(MenuBar& bar, spectra::ImGuiIntegration* imgui);
-    // File > Open Recent submenu (rebuilt each frame from the window's
-    // LayoutSession: saved/opened .spectra workspaces, figures and layouts).
+    // File > Open Recent submenu, from ImGuiIntegration::recent(); rebuilt when
+    // that changes.
     static constexpr const char* RECENT_LAYOUTS_MENU = "Open Recent";
     // File > Export submenu (PNG, SVG, PDF, CSV, layout, plugin formats).
     static constexpr const char* EXPORT_MENU = "Export";
@@ -144,8 +145,10 @@ class SpectraAppShell : public AppShell
     bool                            menus_populated_ = false;
     // PanelRegistry::revision() the View > Panels menu was last built from.
     uint64_t                    bound_panels_revision_ = 0;
+    uint64_t                    recent_menu_revision_  = 0;
     unsigned int                main_dockspace_id_     = 0;
     std::array<unsigned int, 3> slot_nodes_{};   // Left, Right, Bottom
+    CanvasRoom                  canvas_room_;
     // Panels with a dock_share() that were put in their place.
     std::unordered_set<std::string> placed_panels_;
 };
@@ -165,8 +168,8 @@ class SpectraNavRail : public NavRail
     // "Markers" popover: lists the current figure's data tips (go to / remove)
     // with "Clear all"; removals are undoable.
     void draw_markers_popover();
-    // Chevron bands at the rail's top / bottom edge while items are scrolled
-    // out of view there (the rail scrolls with the wheel on short windows).
+    // Chevron bands at the top / bottom edge of the scrolled part of the rail
+    // while items are out of view there (it scrolls with the wheel on short windows).
     void draw_overflow_cues(const spectra::Rect& bounds, float scale);
 
     spectra::ImGuiIntegration* imgui_ = nullptr;
@@ -175,6 +178,7 @@ class SpectraNavRail : public NavRail
     bool         markers_popover_fresh_ = false;   // opened this frame
     float        markers_btn_x_ = 0.0f, markers_btn_y_ = 0.0f;
     float        markers_btn_x1_ = 0.0f, markers_btn_y1_ = 0.0f;
+    float        markers_popover_y_ = 0.0f;
 };
 
 /// Canvas host wrapping core draw_canvas (glass frame, welcome screen, scrollbar).

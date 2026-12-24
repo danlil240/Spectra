@@ -420,6 +420,9 @@ size_t Px4Bridge::channel_read_since(const std::string&             name,
     if (!ch)
         return 0;
 
+    // Before the read: a message that comes during it is read or wakes the reader.
+    ch->awaited.store(true, std::memory_order_release);
+
     const uint64_t owner = static_cast<uint64_t>(ch->uid) << CURSOR_COUNT_BITS;
     uint64_t       count = cursor & CURSOR_COUNT_MASK;
     if (cursor != 0 && (cursor & ~CURSOR_COUNT_MASK) != owner)
@@ -653,7 +656,7 @@ void Px4Bridge::reset_session(bool keep_origin)
     rate_prev_total_ = total_msg_count_.load(std::memory_order_relaxed);
     sources_.clear();
     anchors_.clear();
-    anchor_of_.clear();
+    clocks_.clear();
     packets_lost_.store(0, std::memory_order_relaxed);
     frames_received_.store(0, std::memory_order_relaxed);
     msg_rate_.store(0.0, std::memory_order_relaxed);
@@ -745,30 +748,71 @@ void Px4Bridge::tick()
     }
 }
 
+namespace
+{
+
+// Messages whose time stamp says when something happened, not when they were
+// sent: PX4 repeats HOME_POSITION with the time at which home was set.
+bool has_event_time(uint32_t msg_id)
+{
+    constexpr uint32_t kGpsGlobalOrigin = 49;
+    constexpr uint32_t kHomePosition    = 242;
+    return msg_id == kGpsGlobalOrigin || msg_id == kHomePosition;
+}
+
+// Seconds after which the time stamp `field` of a message starts again at 0
+// (71.6 minutes for 32 bits of microseconds); 0 for a 64-bit one.
+double stamp_wrap_s(uint32_t msg_id, std::string_view field, double unit_s)
+{
+    if (const MavMessageDef* def = find_mav_message(msg_id))
+        for (const MavFieldDef& f : mav_fields(*def))
+            if (field == f.name)
+                return f.type == MavFieldType::U32 ? 4294967296.0 * unit_s : 0.0;
+    return 0.0;
+}
+
+// The stamp `raw` with as many wraps added as bring it nearest to `reference`.
+double unwrap_near(double raw, double wrap_s, double reference)
+{
+    if (wrap_s <= 0.0)
+        return raw;
+    return raw + wrap_s * std::max(0.0, std::round((reference - raw) / wrap_s));
+}
+
+}   // namespace
+
 // X of a message: its own time stamp (time_boot_ms / time_usec) mapped by an
 // offset fixed at the first message of its (sysid, compid) source, so X starts
 // near 0 and does not shift when the ring wraps.  Messages without a time
-// field use receive time since the session origin.
+// field, and those that carry the time of an event, use receive time since the
+// session origin.
+//
+// The offset changes only when the vehicle's clock started again (a reboot),
+// and a channel is only compared with itself: another message may carry an
+// older stamp all the time.  One stamp older than the one before is a late
+// datagram; when the next one goes on from there, it was a reboot.
 double Px4Bridge::map_time(const TelemetryMessage& msg, double now_rel)
 {
-    int    kind = 0;   // 1 = milliseconds, 2 = microseconds
-    double src  = 0.0;
+    // A step back smaller than this is reordering.
+    constexpr double kBackS = 1.0;
+
+    if (has_event_time(msg.msg_id))
+        return now_rel;
+
+    int              kind = 0;   // 1 = milliseconds, 2 = microseconds
+    double           raw  = 0.0;
+    std::string_view name;
     for (const auto& f : msg.fields)
     {
-        if (f.name == "time_boot_ms")
+        if (f.name == "time_boot_ms" || f.name == "time_usec")
         {
-            kind = 1;
-            src  = f.value * 1e-3;
-            break;
-        }
-        if (f.name == "time_usec")
-        {
-            kind = 2;
-            src  = f.value * 1e-6;
+            kind = f.name == "time_boot_ms" ? 1 : 2;
+            name = f.name;
+            raw  = f.value * (kind == 1 ? 1e-3 : 1e-6);
             break;
         }
     }
-    if (kind == 0 || src == 0.0)   // 0: the sender left the field empty
+    if (kind == 0 || raw == 0.0)   // 0: the sender left the field empty
         return now_rel;
 
     // The two stamps can have different epochs, so each gets its own offset.
@@ -776,39 +820,81 @@ double Px4Bridge::map_time(const TelemetryMessage& msg, double now_rel)
                             | (static_cast<uint64_t>(msg.compid) << 8)
                             | static_cast<uint64_t>(kind);
     const uint64_t own = (uint64_t{1} << 63) | channel_key(msg.sysid, msg.compid, msg.msg_id);
-    auto [choice, first_of_id] = anchor_of_.try_emplace(own, shared);
+    auto [clock, first_of_id] = clocks_.try_emplace(own);
+    ChannelClock& c           = clock->second;
+    double        src         = raw;
     if (first_of_id)
     {
+        c.anchor = shared;
+        c.wrap_s = stamp_wrap_s(msg.msg_id, name, kind == 1 ? 1e-3 : 1e-6);
         // Some messages carry UTC in the field where the others have time since
         // boot.  A message that would land far from now gets an offset of its own.
-        const auto it = anchors_.find(shared);
-        if (it != anchors_.end() && std::abs(src + it->second.offset - now_rel) > 60.0)
-            choice->second = own;
+        if (const auto it = anchors_.find(shared); it != anchors_.end())
+        {
+            src = unwrap_near(raw, c.wrap_s, it->second.last_src);
+            if (std::abs(src + it->second.offset - now_rel) > 60.0)
+            {
+                c.anchor = own;
+                src      = raw;
+            }
+        }
     }
 
-    auto [it, fresh] = anchors_.try_emplace(choice->second);
+    auto [it, fresh] = anchors_.try_emplace(c.anchor);
     TimeAnchor& a    = it->second;
-    // First message, or the vehicle's clock jumped back (reboot): re-anchor.
-    if (fresh || src + 1.0 < a.last_src)
+    if (fresh)
         a.offset = now_rel - src;
-    a.last_src = src;
+    else if (!first_of_id && c.restarts != a.restarts)
+        // Another message of this source showed that the clock started again.
+        src = unwrap_near(raw, c.wrap_s, a.last_src);
+    else if (!first_of_id)
+    {
+        src = unwrap_near(raw, c.wrap_s, c.last_src);
+        // A wrap goes on where the stamps were.  Without that a small stamp after
+        // a large one is a reboot shortly before the wrap was due.
+        const bool wrapped =
+            c.wrap_s > 0.0 && std::floor(src / c.wrap_s) > std::floor(c.last_src / c.wrap_s);
+        const bool too_far =
+            wrapped && src - c.last_src > 10.0 + 1.5 * std::max(0.0, now_rel - c.last_rx);
+        if (too_far || src + kBackS < c.last_src)
+        {
+            if (!c.went_back || raw <= c.back_src)
+            {
+                c.went_back = true;
+                c.back_src  = raw;
+                return std::min(src, c.last_src) + a.offset;
+            }
+            src      = raw;
+            a.offset = now_rel - src;
+            ++a.restarts;
+        }
+    }
+    c.went_back = false;
+    c.restarts  = a.restarts;
+    c.last_src  = src;
+    c.last_rx   = now_rel;
+    a.last_src  = src;
     return src + a.offset;
 }
 
 void Px4Bridge::track_sequence(uint8_t sysid, uint8_t compid, uint8_t seq)
 {
     frames_received_.fetch_add(1, std::memory_order_relaxed);
-    SourceSeq& s = sources_[static_cast<uint16_t>((sysid << 8) | compid)];
+    SourceSeq&   s   = sources_[static_cast<uint16_t>((sysid << 8) | compid)];
+    const double now = now_s();
     if (s.seen)
     {
         const uint8_t gap = static_cast<uint8_t>(seq - static_cast<uint8_t>(s.last + 1));
         // A gap of 128 or more is a duplicate, a reordered frame or a restarted
-        // sender, not that many lost packets.
-        if (gap != 0 && gap < 128)
+        // sender, not that many lost packets.  A counter near 0 after a silence is a
+        // vehicle that has rebooted.
+        const bool rebooted = now - s.last_s > 1.0 && seq < 64;
+        if (gap != 0 && gap < 128 && !rebooted)
             packets_lost_.fetch_add(gap, std::memory_order_relaxed);
     }
-    s.seen = true;
-    s.last = seq;
+    s.seen   = true;
+    s.last   = seq;
+    s.last_s = now;
 }
 
 // ---------------------------------------------------------------------------
@@ -896,8 +982,11 @@ void Px4Bridge::handle_message(TelemetryMessage msg, double now)
     if (msg.msg_id == MSG_COMMAND_ACK)
         handle_command_ack(msg);
 
-    get_channel(msg).push(std::move(msg));
+    TelemetryChannel& ch = get_channel(msg);
+    ch.push(std::move(msg));
     total_msg_count_.fetch_add(1, std::memory_order_relaxed);
+    if (on_new_data_ && ch.awaited.exchange(false, std::memory_order_acq_rel))
+        on_new_data_();
 }
 
 TelemetryChannel& Px4Bridge::get_channel(const TelemetryMessage& msg)

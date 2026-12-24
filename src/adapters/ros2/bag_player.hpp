@@ -5,12 +5,12 @@
 // Plays back a bag with full transport control.
 //
 // Architecture overview:
-//   - BagReader handles raw bag I/O (sequential + seek)
-//   - BagPlayer wraps BagReader with a clock, rate control, and state machine
+//   - BagFeed reads the bag ahead on a thread of its own
+//   - BagPlayer adds a clock, rate control, and a state machine
 //   - Plots do not grow during playback: their whole series is loaded from the
 //     bag up front (BagSeriesLoader) and the playhead only moves over them.
-//     Playback still reads the messages in the window it advances through and
-//     hands them to the raw-message and message callbacks (topic echo, logs).
+//     Playback reads only the topics of set_topics() (Topic Echo) and hands
+//     their messages to the raw-message and message callbacks.
 //
 // State machine:
 //   Stopped ──play()──► Playing ──pause()──► Paused ──play()──► Playing
@@ -35,8 +35,10 @@
 // Gated behind SPECTRA_ROS2_BAG for the full implementation; stubs are
 // provided for the no-bag build so callers can include unconditionally.
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -44,7 +46,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "bag_reader.hpp"
+#include "bag_feed.hpp"
 #include "cdr_field_decoder.hpp"
 #include "message_introspector.hpp"
 
@@ -75,6 +77,10 @@ struct BagPlayerConfig
     // Max messages to inject per advance() call.
     // Prevents single-frame bursts from blocking the render thread.
     uint32_t max_inject_per_frame{2000};
+
+    // How long one advance() may take for messages.  The bag is read on a thread of its own;
+    // without a limit advance() waits for it, with one the messages come when they are read.
+    std::chrono::nanoseconds frame_budget{BagFeed::NO_LIMIT};
 };
 
 // ---------------------------------------------------------------------------
@@ -112,6 +118,9 @@ class BagPlayer
     // Optionally restrict playback to the given topics (empty = all).
     // Returns true on success; false sets last_error().
     bool open(const std::string& bag_path, const std::vector<std::string>& topics = {});
+    // The same with a reader that has `bag_path` open already (another thread may have
+    // opened it).
+    void open(BagReader&& reader, const std::string& bag_path);
 
     // Close the bag and reset to Stopped state.
     void close();
@@ -144,7 +153,9 @@ class BagPlayer
     // ------------------------------------------------------------------
 
     // Seek to an absolute bag time offset (seconds from bag start).
-    // Clamps to [0, duration_sec()].
+    // Clamps to [0, duration_sec()].  The next advance() gives the last message of each
+    // topic before that time, also while paused, so a drag of the playhead reads only
+    // where it is when a frame is drawn.
     // Does NOT change state (if Playing, continues from new position).
     bool seek(double offset_sec);
 
@@ -188,8 +199,17 @@ class BagPlayer
     // Counters (tests and diagnostics).
     // Times the bag file was opened since construction.
     uint64_t bag_open_count() const;
-    // Messages read by the playback reader (the one used by advance()).
+    // Messages read from the bag, also ahead of the playhead.
     uint64_t reader_messages_read() const;
+
+    // The topics whose messages the raw message callback wants; none: nothing is read.
+    // All of the bag until this is called.
+    void set_topics(const std::vector<std::string>& topics);
+
+    // advance() has messages left for the playhead where it stands (it was moved, or the
+    // topics changed): call it again, also while paused.
+    bool behind() const;
+
     // ------------------------------------------------------------------
     // Frame update (render thread)
     // ------------------------------------------------------------------
@@ -240,12 +260,15 @@ class BagPlayer
     // Internal helpers
     // ------------------------------------------------------------------
 
-    // Read and inject messages from bag_time_ns_cursor_ up to end_ns.
-    // Returns the number of messages injected.
-    uint32_t inject_until(int64_t end_ns);
+    // Inject messages up to end_ns.
+    // Returns false when more are left than one frame takes.
+    bool inject_until(int64_t end_ns);
+
+    // Move the playhead with mutex_ held.
+    void move_playhead(double offset_sec);
 
     // Hand a single BagMessage to the raw-message and decoded-field callbacks.
-    void inject_message(const BagMessage& msg);
+    void inject_message(BagMessage&& msg);
 
     struct TopicFields;
     // Count a skipped message; the first one per topic is logged.
@@ -281,7 +304,7 @@ class BagPlayer
     MessageIntrospector& intr_;
     BagPlayerConfig      config_;
 
-    BagReader   reader_;
+    BagFeed     feed_;
     BagMetadata metadata_;
     bool        open_{false};
     std::string bag_path_;
@@ -301,15 +324,19 @@ class BagPlayer
     uint64_t total_injected_{0};
     uint64_t total_decode_failures_{0};
 
-    // Lookahead: cached message read past the time window.
-    // Avoids expensive seek-back (rosbag2 reopens the DB on seek).
-    std::optional<BagMessage> lookahead_msg_;
+    // The playhead was moved, or other topics are wanted: they are not out yet.
+    bool behind_{false};
+    // Up to where messages were given out: a jump ahead starts with some of them again.
+    int64_t given_until_ns_{std::numeric_limits<int64_t>::min()};
 
     // Callbacks.
     StateCallback      on_state_change_;
     PlayheadCallback   on_playhead_;
     MessageCallback    on_message_;
     RawMessageCallback on_raw_message_;
+
+    std::optional<std::vector<std::string>> wanted_;        // set_topics()
+    uint32_t                                injected_{0};   // in this advance()
 
     // Per-topic decode state, built on the first message of each topic.  The
     // decoder owns one message object that is reused for every message.

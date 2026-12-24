@@ -100,7 +100,8 @@ class RosCore
     void set_error_handler(RosErrorFn fn);
 
     // App thread, once per main-loop pass: hands the topics that appeared or
-    // left since the last call to every topic-events listener.
+    // left since the last call to every topic-events listener, and lets the TF
+    // subscriptions follow their publishers.
     void poll();
 
     // Shutdown in three steps, so that the owner can release its own
@@ -124,6 +125,8 @@ class RosCore
     RosLogViewer*        log_viewer() const { return log_viewer_.get(); }
     BagPlayer*           bag_player() const { return bag_player_.get(); }
     BagDisplaySync*      bag_display_sync() const { return bag_display_sync_.get(); }
+    // The 3D view is still catching up with the playhead of the bag: it needs more frames.
+    bool bag_feed_behind() const { return bag_feed_behind_; }
 
     TfListener&                                  tf() { return tf_; }
     DisplayRegistry&                             display_registry() { return display_registry_; }
@@ -131,10 +134,11 @@ class RosCore
     SceneManager&                                scene() { return scene_; }
     MeshLibrary&                                 meshes() { return meshes_; }
 
-    // The frame the scene is drawn in; empty = the first TF root, picked on
-    // the next refresh_scene().
+    // The frame the scene is drawn in.
     const std::string& fixed_frame() const { return fixed_frame_; }
-    void               set_fixed_frame(std::string frame) { fixed_frame_ = std::move(frame); }
+    // The one the user chose; empty = automatic: refresh_scene() follows the root of TF.
+    const std::string& chosen_fixed_frame() const { return chosen_frame_; }
+    void               set_fixed_frame(std::string frame);
 
     // The frames to choose from, sorted, without a leading '/': those of TF,
     // of the scene and the fixed one.
@@ -180,6 +184,10 @@ class RosCore
     // Messages received since start(), counted once whoever consumes them.
     uint64_t total_messages() const { return total_messages_.load(std::memory_order_relaxed); }
 
+    // Changes when something arrived for a panel: a message of a topic, of a display or of
+    // /rosout, or a transform.
+    uint64_t activity() const;
+
     // What discovery reports (any thread); delivered by the next poll().
     void queue_topic_event(RosTopicEvent event);
 
@@ -199,14 +207,19 @@ class RosCore
     std::unique_ptr<RosLogViewer>        log_viewer_;
     std::unique_ptr<BagPlayer>           bag_player_;
     std::unique_ptr<BagDisplaySync>      bag_display_sync_;
+    bool                                 bag_feed_behind_{false};
     TfListener                           tf_;
 
     DisplayRegistry                             display_registry_;
     std::vector<std::unique_ptr<DisplayPlugin>> displays_;
     std::unordered_map<DisplayPlugin*, bool>    display_activation_state_;
+    bool                                        displays_on_bag_{false};
+    std::vector<std::string>                    display_topics_;   // as told to discovery_
     SceneManager                                scene_;
     MeshLibrary                                 meshes_;
     std::string                                 fixed_frame_;
+    std::string                                 chosen_frame_;   // empty = automatic
+    uint64_t                                    frame_tree_seen_{0};
 
     std::mutex                                      topic_events_mutex_;
     std::vector<RosTopicEvent>                      topic_events_;

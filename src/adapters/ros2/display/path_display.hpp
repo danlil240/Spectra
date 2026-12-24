@@ -1,20 +1,14 @@
 #pragma once
 
-#include <array>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
 
 #include "display_plugin.hpp"
-#include "display_qos.hpp"
-#include "subscribe_retry.hpp"
+#include "display_subscription.hpp"
 #include "messages/path_adapter.hpp"
 #include "scene/scene_manager.hpp"
-
-#ifdef SPECTRA_USE_ROS2
-    #include <nav_msgs/msg/path.hpp>
-    #include <rclcpp/rclcpp.hpp>
-#endif
 
 namespace spectra::adapters::ros2
 {
@@ -45,21 +39,18 @@ class PathDisplay : public DisplayPlugin
     void        deserialize_config_blob(const std::string& blob) override;
 
     void                             ingest_path_frame(PathFrame frame);
-    void                             clear_playback_frame();
+    void                             clear_playback() override;
     std::shared_ptr<const PathFrame> latest_frame() const;
 
    private:
     void ensure_subscription();
     void rebuild_entity(const PathFrame& frame);
 
-    SubscribeRetry        subscribe_retry_;
-    std::string           subscribed_topic_;
-    bool                  use_message_stamp_{true};
-    float                 line_width_{2.0f};
-    float                 alpha_{1.0f};
-    spectra::Color        color_{0.31f, 0.78f, 1.0f, 1.0f};   // with alpha_
-    bool                  show_pose_arrows_{false};
-    std::array<char, 256> topic_input_{};
+    std::atomic<bool> use_message_stamp_{true};
+    float             line_width_{2.0f};
+    float             alpha_{1.0f};
+    spectra::Color    color_{0.31f, 0.78f, 1.0f, 1.0f};   // with alpha_
+    bool              show_pose_arrows_{false};
 
     mutable std::mutex               frame_mutex_;   // latest_frame_, pose_
     std::shared_ptr<const PathFrame> latest_frame_;
@@ -73,11 +64,7 @@ class PathDisplay : public DisplayPlugin
     std::shared_ptr<SceneEntity>     entity_;
     std::shared_ptr<SceneEntity>     arrows_;   // one cone per pose, "Pose Arrows"
 
-#ifdef SPECTRA_USE_ROS2
-    DisplayQos                                           subscription_qos_;
-    rclcpp::Node::SharedPtr                              node_;
-    rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr subscription_;
-#endif
+    DisplaySubscription subscription_;   // last: its callback uses the rest
 };
 
 }   // namespace spectra::adapters::ros2

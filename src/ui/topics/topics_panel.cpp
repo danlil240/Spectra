@@ -9,6 +9,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include "ui/shell/floating_panel.hpp"
     #include "ui/theme/theme_imgui.hpp"
 #endif
 
@@ -161,6 +162,7 @@ bool TopicsPanel::draw()
 
     bool committed_subscribe = false;
 
+    ImGui::SetNextWindowPos(shell::floating_panel_pos(1), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(360.0f, 320.0f), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Topics", &visible_))
     {

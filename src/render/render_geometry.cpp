@@ -32,6 +32,7 @@
 #include "core/annotation_layout.hpp"
 #include "draw/plot_colors.hpp"
 #include "draw/plot_theme.hpp"
+#include "render/pixel_scale.hpp"
 
 namespace spectra
 {
@@ -201,10 +202,12 @@ void Renderer::render_plot_text(Figure& figure)
                         {[&](const std::string& t)
                          { return text_renderer_.measure_text(t, tf.preset, tf.scale).width; },
                          text_renderer_.measure_text("0", tf.preset, tf.scale).height});
+        // Placed from the pixel its tick is drawn on (see append_line).
+        const float px_scale = backend_.pixel_scale();
         for (const PlacedText& t : tick_text.texts)
             text_renderer_.draw_text(t.text,
-                                     t.x,
-                                     t.y,
+                                     pixel_centre(t.x, px_scale),
+                                     pixel_centre(t.y, px_scale),
                                      tf.preset,
                                      ax_tick_col,
                                      static_cast<TextAlign>(t.halign),
@@ -704,15 +707,32 @@ void Renderer::render_figure_background(Figure& figure)
     backend_.draw(6);
 }
 
-static void append_lines(std::vector<float>& out, const std::vector<FrameLine>& lines)
+// Each on the centre of a row or column of pixels, which is where the tick
+// labels are placed too: they all move together, a pixel at a time.
+static void append_line(std::vector<float>& out,
+                        float               x0,
+                        float               y0,
+                        float               x1,
+                        float               y1,
+                        float               scale)
+{
+    if (x0 == x1)
+        x0 = x1 = pixel_centre(x0, scale);
+    if (y0 == y1)
+        y0 = y1 = pixel_centre(y0, scale);
+    out.insert(out.end(), {x0, y0, x1, y1});
+}
+
+static void append_lines(std::vector<float>& out, const std::vector<FrameLine>& lines, float scale)
 {
     out.reserve(out.size() + lines.size() * 4);
     for (const FrameLine& l : lines)
-        out.insert(out.end(),
-                   {static_cast<float>(l.x0),
+        append_line(out,
+                    static_cast<float>(l.x0),
                     static_cast<float>(l.y0),
                     static_cast<float>(l.x1),
-                    static_cast<float>(l.y1)});
+                    static_cast<float>(l.y1),
+                    scale);
 }
 
 // 2D grid lines of every axes in screen space, scissored to each viewport.
@@ -762,10 +782,8 @@ void Renderer::render_grid_2d(Figure& figure)
         auto& gpu = axes_gpu_data_[axes2d];
 
         // Scissor to axes viewport so grid lines don't bleed outside
-        backend_.set_scissor(static_cast<int32_t>(sc_x0),
-                             static_cast<int32_t>(sc_y0),
-                             static_cast<uint32_t>(sc_x1 - sc_x0),
-                             static_cast<uint32_t>(sc_y1 - sc_y0));
+        const PixelRect clip = covering_pixels(sc_x0, sc_y0, sc_x1, sc_y1);
+        backend_.set_scissor(clip.x, clip.y, clip.w, clip.h);
         backend_.bind_pipeline(grid_pipeline_);
 
         auto draw_lines = [&](const std::vector<FrameLine>& lines,
@@ -777,7 +795,7 @@ void Renderer::render_grid_2d(Figure& figure)
             if (lines.empty())
                 return;
             grid_scratch_.clear();
-            append_lines(grid_scratch_, lines);
+            append_lines(grid_scratch_, lines, backend_.pixel_scale());
             const size_t bytes = grid_scratch_.size() * sizeof(float);
             if (!buffer || capacity < bytes)
             {
@@ -846,13 +864,14 @@ void Renderer::render_plot_geometry(Figure& figure)
 
         // Screen-space lines: a data-space border vertex buffer shared across
         // in-flight frames was misaligned during fast zoom.
-        const AxesFrame frame = axes_frame(axes, axes_data_map(axes), axes_ticks(axes));
-        const float     x0    = vp.x;
-        const float     y0    = vp.y;
-        const float     x1    = vp.x + vp.w;
-        const float     y1    = vp.y + vp.h;
-        auto            line  = [this](float ax, float ay, float bx, float by)
-        { overlay_line_scratch_.insert(overlay_line_scratch_.end(), {ax, ay, bx, by}); };
+        const AxesFrame frame    = axes_frame(axes, axes_data_map(axes), axes_ticks(axes));
+        const float     x0       = vp.x;
+        const float     y0       = vp.y;
+        const float     x1       = vp.x + vp.w;
+        const float     y1       = vp.y + vp.h;
+        const float     px_scale = backend_.pixel_scale();
+        auto            line     = [this, px_scale](float ax, float ay, float bx, float by)
+        { append_line(overlay_line_scratch_, ax, ay, bx, by, px_scale); };
         if (frame.right_edge)
             line(x1, y0, x1, y1);
         if (frame.border != BorderKind::None)
@@ -864,7 +883,7 @@ void Renderer::render_plot_geometry(Figure& figure)
             if (frame.border == BorderKind::Box)
                 line(x1, y0, x1, y1);
         }
-        append_lines(overlay_line_scratch_, frame.ticks);
+        append_lines(overlay_line_scratch_, frame.ticks, px_scale);
     }
 
     // NOTE: 3D axis arrows are now rendered by render_arrows() inside render_axes()
@@ -1148,10 +1167,8 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
     const float sc_y1 = std::min(fh, vp.y + vp.h);
     if (!(sc_x1 > sc_x0) || !(sc_y1 > sc_y0))
         return;
-    backend_.set_scissor(static_cast<int32_t>(sc_x0),
-                         static_cast<int32_t>(sc_y0),
-                         static_cast<uint32_t>(sc_x1 - sc_x0),
-                         static_cast<uint32_t>(sc_y1 - sc_y0));
+    const PixelRect clip = covering_pixels(sc_x0, sc_y0, sc_x1, sc_y1);
+    backend_.set_scissor(clip.x, clip.y, clip.w, clip.h);
 
     backend_.bind_pipeline(stat_fill_pipeline_);
     backend_.bind_buffer(gpu.annotation_buffer[slot], 0);

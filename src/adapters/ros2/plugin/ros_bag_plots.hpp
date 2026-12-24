@@ -82,6 +82,10 @@ class RosBagPlots
     // `ax` has a line of the open bag: its X is time in the recording.
     bool shows_bag(const Axes& ax) const;
 
+    // What to write over `ax` while a line of it waits for its data ("Loading 42 %");
+    // empty when none does.
+    std::string loading_text(const Axes& ax) const;
+
     // Lines waiting for their data, and whether the loader is still reading.
     size_t pending_count() const { return pending_.size(); }
     bool   busy() const;
@@ -109,6 +113,7 @@ class RosBagPlots
     RosPluginBag&                    bag_;
     std::unique_ptr<BagSeriesLoader> loader_;   // made on the first plot
     std::vector<Pending>             pending_;
+    std::vector<BagSeriesRequest>    unsent_;   // for the loader, all at once in tick()
     uint64_t                         bag_generation_ = 0;
 };
 

@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <format>
+#include <limits>
 #include <span>
 
 #include <spectra/axes.hpp>
@@ -10,6 +13,7 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 
+#include "core/data_origin.hpp"
 #include "ui/workspace/data_binding.hpp"
 
 namespace spectra
@@ -24,23 +28,12 @@ bool valid_column(const CsvData& data, int column)
            && static_cast<size_t>(column) < data.columns.size();
 }
 
-std::vector<float> row_index(size_t n)
+std::vector<double> row_index(size_t n)
 {
-    std::vector<float> index(n);
+    std::vector<double> index(n);
     for (size_t i = 0; i < n; ++i)
-        index[i] = static_cast<float>(i);
+        index[i] = static_cast<double>(i);
     return index;
-}
-
-// Absolute column values as floats (3D series carry no base offset).
-std::vector<float> absolute_values(const CsvData& data, size_t column, size_t n)
-{
-    std::vector<float> out(n);
-    const double       offset = data.offset(column);
-    const auto&        col    = data.columns[column];
-    for (size_t i = 0; i < n; ++i)
-        out[i] = static_cast<float>(static_cast<double>(col[i]) + offset);
-    return out;
 }
 
 // The y label for `columns` on one axes: the header of a single column, the
@@ -118,10 +111,19 @@ std::string csv_column_binding(const CsvData&     data,
 {
     if (!data.plottable(y_col))
         return {};
-    const bool use_index = plots_against_row(data, x_col, y_col);
-    return csv_binding_uri(file_name,
-                           use_index ? std::string() : data.header(static_cast<size_t>(x_col)),
-                           data.header(y_col));
+    DataBinding b;
+    b.scheme = BindingScheme::Csv;
+    b.source = file_name;
+    b.field  = data.header(y_col);
+    if (!plots_against_row(data, x_col, y_col))
+    {
+        const size_t x = static_cast<size_t>(x_col);
+        b.x_field      = data.header(x);
+        // The file cannot tell the next reader which one it was.
+        if (data.ambiguous_date(x))
+            b.x_dates = data.date_order(x) == CsvDateOrder::DayFirst ? "dmy" : "mdy";
+    }
+    return format_data_binding(b);
 }
 
 bool view_differs_from_fit(const Axes& ax)
@@ -157,36 +159,30 @@ bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi
 {
     if (column >= data.columns.size())
         return false;
-    float flo  = 0.0f;
-    float fhi  = 0.0f;
-    bool  have = false;
-    for (float v : data.columns[column])
+    bool have = false;
+    for (double v : data.columns[column])
     {
         if (!std::isfinite(v))
             continue;
         if (!have)
         {
-            flo = fhi = v;
-            have      = true;
+            lo = hi = v;
+            have    = true;
             continue;
         }
-        flo = std::min(flo, v);
-        fhi = std::max(fhi, v);
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
     }
-    if (!have)
-        return false;
-    lo = static_cast<double>(flo) + data.offset(column);
-    hi = static_cast<double>(fhi) + data.offset(column);
-    return true;
+    return have;
 }
 
 bool csv_column_increasing(const CsvData& data, size_t column)
 {
     if (column >= data.columns.size())
         return true;
-    bool  have = false;
-    float prev = 0.0f;
-    for (float v : data.columns[column])
+    bool   have = false;
+    double prev = 0.0;
+    for (double v : data.columns[column])
     {
         if (!std::isfinite(v))
             continue;
@@ -203,8 +199,8 @@ CsvData csv_sorted_by(const CsvData& data, size_t column)
     CsvData out = data;
     if (column >= data.columns.size())
         return out;
-    const std::vector<float>& key = data.columns[column];
-    std::vector<size_t>       order(key.size());
+    const std::vector<double>& key = data.columns[column];
+    std::vector<size_t>        order(key.size());
     for (size_t i = 0; i < order.size(); ++i)
         order[i] = i;
     std::stable_sort(order.begin(),
@@ -219,10 +215,10 @@ CsvData csv_sorted_by(const CsvData& data, size_t column)
                      });
     for (size_t c = 0; c < out.columns.size(); ++c)
     {
-        const std::vector<float>& src = data.columns[c];
-        std::vector<float>&       dst = out.columns[c];
+        const std::vector<double>& src = data.columns[c];
+        std::vector<double>&       dst = out.columns[c];
         for (size_t i = 0; i < order.size() && i < dst.size(); ++i)
-            dst[i] = order[i] < src.size() ? src[order[i]] : std::nanf("");
+            dst[i] = order[i] < src.size() ? src[order[i]] : std::nan("");
     }
     return out;
 }
@@ -284,24 +280,22 @@ LineSeries* plot_csv_column(Axes&              ax,
     if (!data.plottable(y_col))
         return fail(data.header(y_col) + " is a text column and cannot be plotted");
 
-    const std::vector<float>& y         = data.columns[y_col];
-    const bool                use_index = plots_against_row(data, x_col, y_col);
-    const size_t              x_idx     = use_index ? 0 : static_cast<size_t>(x_col);
-    std::vector<float>        index;
+    const std::vector<double>& y         = data.columns[y_col];
+    const bool                 use_index = plots_against_row(data, x_col, y_col);
+    const size_t               x_idx     = use_index ? 0 : static_cast<size_t>(x_col);
+    std::vector<double>        index;
     if (use_index)
         index = row_index(y.size());
-    const std::vector<float>& x = use_index ? index : data.columns[x_idx];
-    const size_t              n = std::min(x.size(), y.size());
+    const std::vector<double>& x = use_index ? index : data.columns[x_idx];
+    const size_t               n = std::min(x.size(), y.size());
 
     const bool first_series = ax.series().empty();
     // A view the user zoomed or panned stays: only an axes still showing its
     // fitted (auto) view is fitted again to take in the new column.
     const bool  keep_view = !first_series && view_differs_from_fit(ax);
     LineSeries& line =
-        ax.line(std::span<const float>(x.data(), n), std::span<const float>(y.data(), n));
+        ax.line(std::span<const double>(x.data(), n), std::span<const double>(y.data(), n));
     line.label(data.header(y_col));
-    // Absolute value = offset + stored float, for every row of the column.
-    line.y_offset(data.offset(y_col));
     // Saved by File > Save Layout: the file by name, so a teammate's copy
     // elsewhere still matches.  The Data sidebar finds the column's series by
     // it too, also for columns plotted against the row number.
@@ -309,7 +303,6 @@ LineSeries* plot_csv_column(Axes&              ax,
     name_by_file_on_clash(ax, line, file_name);
     if (!use_index)
     {
-        line.x_offset(data.offset(x_idx));
         if (first_series)
         {
             if (ax.xlabel().empty())
@@ -391,12 +384,8 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
     // 3D: (x, y, z) lines or points on a 3D axes.
     if (valid_column(data, request.z_col) && data.plottable(static_cast<size_t>(request.z_col)))
     {
-        const size_t             z_idx = static_cast<size_t>(request.z_col);
-        const bool               has_x = valid_column(data, request.x_col);
-        const size_t             n     = data.num_rows;
-        const std::vector<float> x =
-            has_x ? absolute_values(data, static_cast<size_t>(request.x_col), n) : row_index(n);
-        const std::vector<float> z = absolute_values(data, z_idx, n);
+        const size_t z_idx = static_cast<size_t>(request.z_col);
+        const bool   has_x = valid_column(data, request.x_col);
         // A new figure's empty 2D placeholder axes would stay under the 3D
         // one, drawing its 0..1 ticks and "No data yet" hint over it.  The
         // window hands 3D plots only to such a fresh figure or to one
@@ -407,15 +396,20 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
                         [](const std::unique_ptr<Axes>& a) { return !a || a->series().empty(); });
         if (no_2d_data)
             fig.axes_mut().clear();
-        Axes3D& ax    = fig.subplot3d(1, 1, 1);
-        size_t  added = 0;
+        Axes3D&                   ax    = fig.subplot3d(1, 1, 1);
+        size_t                    added = 0;
+        const std::vector<double> x =
+            has_x ? data.columns[static_cast<size_t>(request.x_col)] : row_index(data.num_rows);
         for (int c : y_cols)
         {
-            const std::vector<float> y = absolute_values(data, static_cast<size_t>(c), n);
-            ax.line3d(x, y, z).label(data.header(static_cast<size_t>(c)));
+            const size_t yc = static_cast<size_t>(c);
+            ax.line3d(std::span<const double>(x),
+                      std::span<const double>(data.columns[yc]),
+                      std::span<const double>(data.columns[z_idx]))
+                .label(data.header(yc));
             ++added;
         }
-        ax.xlabel(has_x ? data.header(static_cast<size_t>(request.x_col)) : "row");
+        ax.xlabel(has_x ? data.header(static_cast<size_t>(request.x_col)) : std::string("row"));
         ax.ylabel(shared_y_label(data, y_cols));
         ax.zlabel(data.header(z_idx));
         ax.auto_fit();

@@ -5,6 +5,7 @@
 #include "adapters/px4/logs/px4_timeline.hpp"
 #include "io/logs/ulog_reader.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -33,9 +34,10 @@ class TimelineLog
 
     void format(const std::string& content) { add('F', content.data(), content.size()); }
 
-    void subscribe(uint16_t msg_id, const std::string& name)
+    void subscribe(uint16_t msg_id, const std::string& name, uint8_t instance = 0)
     {
         std::string p(3, '\0');
+        p[0] = static_cast<char>(instance);
         std::memcpy(&p[1], &msg_id, 2);
         p += name;
         add('A', p.data(), p.size());
@@ -196,6 +198,9 @@ TEST(Px4TimelineTest, UnknownNavStateGetsTheFallbackName)
     EXPECT_EQ(tl.spans[1].name, "mode 7");
     EXPECT_EQ(px4_nav_state_name(2), "Position");
     EXPECT_EQ(px4_nav_state_name(-1), "mode -1");
+    EXPECT_EQ(px4_nav_state_name(23), "External 1");
+    EXPECT_EQ(px4_nav_state_name(30), "External 8");
+    EXPECT_EQ(px4_nav_state_name(31), "mode 31");
 }
 
 TEST(Px4TimelineTest, ArmingFailsafeParameterAndWarningEvents)
@@ -305,6 +310,23 @@ TEST(Px4TimelineTest, EveryOriginOnALogThatHasIt)
     EXPECT_NEAR(4.0 - *origin_offset_s(reader, tl, TimeOrigin::Utc), 18000.5, 1e-6);
 }
 
+// The first receiver never gets a fix; the second one has the time.
+TEST(Px4TimelineTest, UtcComesFromAnyGpsReceiver)
+{
+    TimelineLog log;
+    log.format("vehicle_gps_position:uint64_t timestamp;uint64_t time_utc_usec;uint8_t fix_type");
+    log.format("sensor_gps:uint64_t timestamp;uint64_t time_utc_usec;uint8_t fix_type");
+    log.subscribe(2, "sensor_gps", 0);
+    log.subscribe(3, "sensor_gps", 1);
+    log.gps(4000000, 19000ull * 86400ull * 1000000ull + 18000500000ull, 3);
+
+    ULogReader  reader;
+    Px4Timeline tl;
+    timeline_of(log.write("second_gps"), reader, tl);
+    ASSERT_TRUE(origin_offset_s(reader, tl, TimeOrigin::Utc));
+    EXPECT_NEAR(4.0 - *origin_offset_s(reader, tl, TimeOrigin::Utc), 18000.5, 1e-6);
+}
+
 TEST(Px4TimelineTest, ArmingAndUtcAreMissingOnALogWithoutThem)
 {
     TimelineLog log;
@@ -320,7 +342,7 @@ TEST(Px4TimelineTest, ArmingAndUtcAreMissingOnALogWithoutThem)
     EXPECT_TRUE(origin_offset_s(reader, tl, TimeOrigin::LogStart).has_value());
     EXPECT_FALSE(origin_offset_s(reader, tl, TimeOrigin::Arming).has_value());
     EXPECT_FALSE(origin_offset_s(reader, tl, TimeOrigin::Utc).has_value());
-    EXPECT_STREQ(time_origin_axis_label(TimeOrigin::Arming), "Time since arming [s]");
+    EXPECT_STREQ(time_origin_axis_label(TimeOrigin::Arming), "Time since arming (s)");
     EXPECT_EQ(time_origin_from_key(time_origin_key(TimeOrigin::Utc)), TimeOrigin::Utc);
 }
 
@@ -617,4 +639,72 @@ TEST(Px4TimelineTest, LogTimeSpanOfAClosedReaderIsEmpty)
 {
     ULogReader reader;
     EXPECT_FALSE(px4_log_time_span(reader).has_value());
+}
+
+namespace
+{
+
+// `n` times from `t0`, `step` apart.
+std::vector<double> steady_times(double t0, double step, int n)
+{
+    std::vector<double> t;
+    for (int i = 0; i < n; ++i)
+        t.push_back(t0 + step * i);
+    return t;
+}
+
+std::vector<double> joined(std::vector<double> a, const std::vector<double>& b)
+{
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+
+}   // namespace
+
+TEST(Px4LineBreaks, ASteadyTopicBreaksWhereItWasSilent)
+{
+    const auto t = joined(steady_times(0.0, 0.01, 100), steady_times(5.0, 0.01, 100));
+    EXPECT_EQ(px4_line_breaks(t, {}), std::vector<size_t>{100});
+    EXPECT_TRUE(px4_line_breaks(steady_times(0.0, 1.0, 100), {}).empty());
+    // A few missing samples are no gap by themselves.
+    const auto jitter = joined(steady_times(0.0, 0.01, 100), steady_times(1.2, 0.01, 100));
+    EXPECT_TRUE(px4_line_breaks(jitter, {}).empty());
+    // ... unless the log says that they were lost.
+    EXPECT_EQ(px4_line_breaks(jitter, {{0.99, 1.19}}), std::vector<size_t>{100});
+    EXPECT_TRUE(px4_line_breaks({}, {}).empty());
+}
+
+TEST(Px4LineBreaks, ATopicLoggedOnChangeBreaksAtDropoutsOnly)
+{
+    // Parameters, modes, stick positions: long silence is normal.
+    const std::vector<double> t = {0.0, 0.1, 0.2, 9.0, 9.1, 30.0, 31.0, 55.0, 55.1, 80.0, 99.0};
+    EXPECT_TRUE(px4_line_breaks(t, {}).empty());
+    EXPECT_TRUE(px4_line_breaks(t, {{12.0, 12.2}}).empty());   // short beside the silence
+    EXPECT_EQ(px4_line_breaks(t, {{12.0, 12.2}, {55.5, 79.0}}), std::vector<size_t>{9});
+}
+
+TEST(Px4LineBreaks, ANanSampleGoesIntoTheGap)
+{
+    std::vector<double> t = joined(steady_times(0.0, 0.1, 10), steady_times(4.9, 0.1, 10));
+    std::vector<double> v(t.size(), 1.0);
+    px4_break_at_gaps(t, v, {});
+    ASSERT_EQ(t.size(), 21u);
+    ASSERT_EQ(v.size(), 21u);
+    EXPECT_NEAR(t[10], 2.9, 1e-9);
+    EXPECT_TRUE(std::isnan(v[10]));
+    EXPECT_TRUE(std::is_sorted(t.begin(), t.end()));
+    EXPECT_EQ(std::count(v.begin(), v.end(), 1.0), 20);
+}
+
+TEST(Px4Dropouts, NeighboursAreMergedAndTheLongestKept)
+{
+    const std::vector<Px4Dropout> all = {{1.0, 1.02}, {1.05, 1.10}, {5.0, 5.5}, {9.0, 9.2}};
+    const auto                    d   = px4_select_dropouts(all);
+    ASSERT_EQ(d.size(), 3u);
+    EXPECT_DOUBLE_EQ(d[0].t0, 1.0);
+    EXPECT_DOUBLE_EQ(d[0].t1, 1.10);
+    const auto two = px4_select_dropouts(all, 2);
+    ASSERT_EQ(two.size(), 2u);
+    EXPECT_DOUBLE_EQ(two[0].t0, 5.0);
+    EXPECT_DOUBLE_EQ(two[1].t0, 9.0);
 }

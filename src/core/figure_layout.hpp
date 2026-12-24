@@ -89,7 +89,11 @@ struct SubplotRoom
 
 /// Same, with the room given per column / row (@p room).  Leaves the axes'
 /// text scale as it is.
-void apply_subplot_layout(Figure& fig, const std::vector<Rect>& rects, const SubplotRoom& room);
+// @p keep_legend_inside (one per slot): see legend_layout::keeps_side().
+void apply_subplot_layout(Figure&                  fig,
+                          const std::vector<Rect>& rects,
+                          const SubplotRoom&       room,
+                          const std::vector<bool>& keep_legend_inside);
 
 /// Room a 2D axes needs around its plot area for its decorations, in pixels:
 /// tick marks and labels, axis labels, offset labels and title, as the
@@ -156,5 +160,10 @@ float layout_figure(Figure&                               fig,
                     float                                 min_subplot_height,
                     float                                 text_scale,
                     std::chrono::steady_clock::time_point now);
+
+/// True when a view of @p fig has come to rest but its layout still holds the
+/// room of the motion: the next layout_figure() releases it, so draw a frame.
+bool layout_hold_due(const Figure&                         fig,
+                     std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 
 }   // namespace spectra

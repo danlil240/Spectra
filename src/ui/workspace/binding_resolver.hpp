@@ -8,13 +8,19 @@
 //             which subscribes now or queues a pending subscription that is
 //             promoted when the publisher declares the topic;
 //   csv://    through a CsvBindingProvider, which finds the file by name and
-//             parses it; the saved per-axes transform steps are applied;
+//             parses it, a large one in the background; the saved per-axes
+//             transform steps are applied;
 //   ulog://   through a UlogBindingProvider (the PX4 viewer's open log); a
 //             window without one reports the binding as unresolved.
 // The providers are interfaces so tests can use fakes.
 
+#include <atomic>
+#include <cstdint>
 #include <functional>
+#include <future>
 #include <map>
+#include <memory>
+#include <optional>
 #include <span>
 #include <spectra/fwd.hpp>
 #include <string>
@@ -64,12 +70,17 @@ class CsvBindingProvider
     // Parsed contents of @p path (CsvData::error is set on failure).  The
     // reference stays valid until the provider is destroyed or its cache cleared.
     virtual const CsvData& load(const std::string& path) = 0;
+
+    // False while load() would take long: the file is being read in the
+    // background, ask again later.
+    virtual bool ready(const std::string& /*path*/) { return true; }
 };
 
 // CsvBindingProvider over the file system.  A file name is looked up in this
 // order: a file the user picked for that name (set_file()), then each search
 // directory (typically the layout file's directory and the working
 // directory).  Absolute names are used as they are.  Parsed files are cached.
+// Main thread only.
 class FileCsvBindingProvider final : public CsvBindingProvider
 {
    public:
@@ -84,16 +95,37 @@ class FileCsvBindingProvider final : public CsvBindingProvider
 
     void clear_cache() { cache_.clear(); }
 
+    // Files from this size on are parsed on a worker thread.
+    static constexpr std::uintmax_t BACKGROUND_BYTES = 4u * 1024u * 1024u;
+
+    bool ready(const std::string& path) override;
+    // Takes in the files that are parsed by now; true when there was one.
+    bool poll();
+    struct Loading
+    {
+        std::string path;
+        float       fraction = 0.0f;
+    };
+    // A file that is still being parsed.
+    std::optional<Loading> loading() const;
+
    private:
+    struct Job
+    {
+        std::atomic<float>   progress{0.0f};
+        std::future<CsvData> result;
+    };
+
     std::vector<std::string>                     dirs_;
     std::unordered_map<std::string, std::string> picked_;
     std::unordered_map<std::string, CsvData>     cache_;
+    std::map<std::string, std::unique_ptr<Job>>  jobs_;   // by path
 };
 
 enum class BindingStatus
 {
     Bound,        // data loaded / topic subscribed
-    Waiting,      // topic subscription pending until the publisher appears
+    Waiting,      // for the publisher of a topic, or a file that is being read
     Unresolved,   // nothing to bind to: see the message
 };
 
@@ -159,7 +191,7 @@ class BindingResolver
 // Scale factor, Offset value, Clamp bound (clamps to [-|param|, |param|]) or
 // FFT sample rate.
 void apply_transform_steps(std::span<const LayoutTransformStep> steps,
-                           std::vector<float>&                  x,
-                           std::vector<float>&                  y);
+                           std::vector<double>&                 x,
+                           std::vector<double>&                 y);
 
 }   // namespace spectra

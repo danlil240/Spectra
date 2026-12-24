@@ -670,6 +670,20 @@ TEST(ChunkedLineSeries, UnsortedXIsShownWhole)
     EXPECT_FALSE(s.x_is_sorted());
 }
 
+TEST(ChunkedLineSeries, IsSortedAgainOnceTheLateSampleIsGone)
+{
+    ChunkedLineSeries s;
+    s.set_data(std::vector<float>{0.0f, 5.0f, 1.0f, 6.0f, 7.0f}, std::vector<float>(5, 0.0f));
+    EXPECT_FALSE(s.x_is_sorted());
+    s.erase_before(0.5f);   // unsorted: up to the first x that is not below
+    EXPECT_FALSE(s.x_is_sorted());
+    s.append(8.0f, 0.0f);
+    EXPECT_FALSE(s.x_is_sorted());
+    s.erase_before(5.5f);
+    EXPECT_EQ(s.point_count(), 3u);
+    EXPECT_TRUE(s.x_is_sorted());
+}
+
 // The budget is in bytes: doubles take twice as many.
 TEST(ChunkedLineSeries, ABudgetHoldsHalfAsManyDoubles)
 {

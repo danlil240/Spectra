@@ -22,7 +22,18 @@
 #include <thread>
 #include <vector>
 
+#include <rclcpp/rclcpp.hpp>
+
+#include "topic_discovery.hpp"
+#define private public
 #include "ui/node_graph_panel.hpp"
+#undef private
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+    #include <imgui_internal.h>
+
+    #include "ui/theme/theme.hpp"
+#endif
 
 using namespace spectra::adapters::ros2;
 
@@ -37,6 +48,7 @@ static TopicInfo make_topic(const std::string& name, int pubs = 1, int subs = 1)
     t.types            = {"std_msgs/msg/Float64"};
     t.publisher_count  = pubs;
     t.subscriber_count = subs;
+    t.details_known    = true;
     return t;
 }
 
@@ -443,6 +455,80 @@ TEST(NodeGraphPanel, SnapshotThreadSafe)
 }
 
 // ---------------------------------------------------------------------------
+// Suite: Details of a node
+// ---------------------------------------------------------------------------
+
+TEST(NodeGraphPanel, CountsAreUnknownUntilRead)
+{
+    NodeGraphPanel p;
+    TopicInfo      topic = make_topic("/t", 0, 0);
+    topic.details_known  = false;
+    p.build_graph({topic}, {});
+    const auto snap = p.snapshot();
+    ASSERT_EQ(snap.nodes.size(), 1u);
+    EXPECT_EQ(snap.nodes[0].pub_count, -1);
+    EXPECT_EQ(snap.nodes[0].sub_count, -1);
+}
+
+#ifdef SPECTRA_USE_IMGUI
+// The details follow the mouse, so they are there only while it is on a node.
+TEST(NodeGraphPanel, DetailsAreShownOnlyOnANode)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1000.0f, 800.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.IniFilename = nullptr;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            w = 0, h = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+    {
+        NodeGraphPanel p;
+        p.set_title("graph");
+        p.build_graph({}, {make_node("/", "talker")});
+        const auto tooltip_at = [&](ImVec2 pos)
+        {
+            io.AddMousePosEvent(pos.x, pos.y);
+            for (int i = 0; i < 4; ++i)
+            {
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(0, 0));
+                ImGui::SetNextWindowSizeConstraints(ImVec2(800, 600), ImVec2(800, 600));
+                p.draw(nullptr);
+                ImGui::Render();
+            }
+            const ImGuiWindow* tooltip = ImGui::FindWindowByName("##Tooltip_00");
+            return tooltip && tooltip->Active;
+        };
+        tooltip_at(ImVec2(900, 700));
+        // Where the node is drawn: look for it on the canvas.
+        ImVec2 node(-1, -1);
+        for (float y = 100; y < 580 && node.x < 0; y += 10)
+        {
+            for (float x = 20; x < 780 && node.x < 0; x += 20)
+            {
+                if (tooltip_at(ImVec2(x, y)))
+                    node = ImVec2(x, y);
+            }
+        }
+        ASSERT_GT(node.x, 0.0f);
+
+        io.AddMouseButtonEvent(0, true);
+        EXPECT_TRUE(tooltip_at(node));
+        io.AddMouseButtonEvent(0, false);
+        EXPECT_TRUE(tooltip_at(node));
+        EXPECT_EQ(p.selected_id(), p.snapshot().nodes.at(0).id);
+        EXPECT_FALSE(tooltip_at(ImVec2(900, 700)));   // outside the panel
+    }
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+}
+#endif
+
+// ---------------------------------------------------------------------------
 // Suite: DrawNoOp (without ImGui context — draw must not crash)
 // ---------------------------------------------------------------------------
 
@@ -527,4 +613,71 @@ TEST(NodeGraphPanel, NodeCountAfterReset)
     p.reset_layout();
     EXPECT_EQ(p.node_count(), 3u);   // nodes still there after reset
     EXPECT_TRUE(p.is_animating());
+}
+
+TEST(NodeGraphPanel, ARebuildKeepsTheHighlight)
+{
+    NodeGraphPanel p;
+    p.selected_id_ = "/chatter";
+    for (int i = 0; i < 2; ++i)
+    {
+        p.build_graph({make_topic("/chatter")}, {make_node("/", "talker")});
+        for (const GraphNode& node : p.snapshot().nodes)
+            EXPECT_EQ(node.selected, node.id == "/chatter") << node.id;
+    }
+}
+
+TEST(NodeGraphPanel, AnUnchangedGraphIsNotRebuilt)
+{
+    if (!rclcpp::ok())
+        rclcpp::init(0, nullptr);
+    {
+        auto           node = std::make_shared<rclcpp::Node>("graph_rebuild_test");
+        TopicDiscovery discovery(node);
+        discovery.refresh();
+
+        NodeGraphPanel p;
+        p.set_topic_discovery(&discovery);
+        p.set_refresh_interval(std::chrono::milliseconds(0));
+        p.tick(0.016f);
+        ASSERT_TRUE(p.is_built());
+        // A rebuild would forget it.
+        p.nodes_.push_back({});
+        const size_t nodes = p.node_count();
+        p.tick(0.016f);
+        EXPECT_EQ(p.node_count(), nodes);
+    }
+    rclcpp::shutdown();
+}
+
+// The whole graph is in view at the start, labels included.
+TEST(NodeGraphPanel, TheViewFitsTheGraph)
+{
+    GraphBounds        bounds;
+    const GraphNodeBox box = graph_node_box(GraphNodeKind::RosNode, 200.0f);
+    bounds.add(-700.0f, -300.0f, box);
+    bounds.add(700.0f, 300.0f, box);
+    const GraphView view = fit_graph_view(bounds, 600.0f, 500.0f);
+    EXPECT_LT(view.scale, 1.0f);
+    EXPECT_GE((-700.0f - box.half_w) * view.scale + view.ox, 0.0f);
+    EXPECT_LE((700.0f + box.half_w) * view.scale + view.ox, 600.0f);
+    EXPECT_GE((-300.0f - box.half_h) * view.scale + view.oy, 0.0f);
+    EXPECT_LE((300.0f + box.half_h) * view.scale + view.oy, 500.0f);
+
+    GraphBounds one;
+    one.add(50.0f, 20.0f, box);
+    const GraphView single = fit_graph_view(one, 600.0f, 500.0f);
+    EXPECT_FLOAT_EQ(single.scale, 1.0f);
+    EXPECT_FLOAT_EQ(50.0f + single.ox, 300.0f);
+    EXPECT_FLOAT_EQ(fit_graph_view(GraphBounds{}, 600.0f, 500.0f).scale, 1.0f);
+}
+
+// A click selects the box under the mouse, not one that is 50 units away.
+TEST(NodeGraphPanel, AClickHitsTheBoxOnly)
+{
+    const GraphNodeBox topic = graph_node_box(GraphNodeKind::Topic, 60.0f);
+    EXPECT_TRUE(graph_node_hit(topic, 30.0f, 5.0f, 1.0f));
+    EXPECT_FALSE(graph_node_hit(topic, 0.0f, 30.0f, 1.0f));
+    // Zoomed out, a small box still takes a click a few pixels off.
+    EXPECT_TRUE(graph_node_hit(topic, 0.0f, 30.0f, 0.1f));
 }

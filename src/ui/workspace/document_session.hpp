@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -19,6 +20,7 @@
 
 #include "document_tracker.hpp"
 #include "workspace_autosave.hpp"
+#include "workspace_document.hpp"
 
 namespace spectra
 {
@@ -79,9 +81,13 @@ class DocumentSession
 {
    public:
     using SnapshotFn = std::function<DocumentTracker::Snapshot()>;
-    // Encodes the window as a workspace document (WorkspaceDocument bytes), or
-    // nothing when part of it cannot be encoded (the reason is logged): the
-    // save then fails and the file, the saved state and the autosave are kept.
+    // Takes the window as it is now and returns what writes it as a workspace
+    // document, on another thread with set_background_saves().  Nothing when it
+    // cannot be saved (the reason is logged): the save then fails and the file,
+    // the saved state and the autosave are kept.  The writer is destroyed on
+    // the UI thread.
+    using CaptureFn = std::function<std::optional<WorkspaceDocument::Writer>()>;
+    // The same as the bytes of the file.
     using EncodeFn = std::function<std::optional<std::string>()>;
     // Native save dialog: returns the chosen path or nullopt (cancelled).
     using AskSavePathFn = std::function<std::optional<std::string>(const std::string& suggested)>;
@@ -90,8 +96,9 @@ class DocumentSession
     // AskSavePathFn, so the UI thread never waits on a dialog.
     using AskSavePathAsyncFn = std::function<void(const std::string&                      suggested,
                                                   std::function<void(const std::string&)> done)>;
-    // Opens a document file into the window (used by recovery).
-    using OpenFn = std::function<bool(const std::string& path)>;
+    // Opens a document file into the window (used by recovery).  @p damaged is
+    // the number of its figures that could not be read and were left out.
+    using OpenFn = std::function<bool(const std::string& path, size_t& damaged)>;
 
     DocumentSession();
     ~DocumentSession();
@@ -101,7 +108,19 @@ class DocumentSession
 
     // ─── Wiring ──────────────────────────────────────────────────────────
     void set_snapshot_fn(SnapshotFn fn) { snapshot_fn_ = std::move(fn); }
+    void set_capture_fn(CaptureFn fn) { capture_fn_ = std::move(fn); }
     void set_encode_fn(EncodeFn fn);
+    // Writes saves and autosaves on another thread, so the window does not stop
+    // for large data.  @p wake, called from that thread, makes the event loop
+    // run tick_autosave(), which finishes the save.  One save runs at a time;
+    // the next one waits for it and then takes the newest state.  Until the
+    // file is written the document counts as modified.
+    void set_background_saves(std::function<void()> wake) { wake_ = std::move(wake); }
+    // A File > Save is being written, or waits for its turn.
+    bool saving() const;
+    // Waits until none is: before the window closes, or gets or gives away
+    // figures or its file.
+    void finish_saves();
     void set_ask_save_path_fn(AskSavePathFn fn) { ask_save_path_fn_ = std::move(fn); }
     void set_ask_save_path_async_fn(AskSavePathAsyncFn fn)
     {
@@ -115,7 +134,6 @@ class DocumentSession
 
     // ─── File ────────────────────────────────────────────────────────────
     const std::string& path() const { return path_; }
-    void               set_path(std::string path) { path_ = std::move(path); }
     // File name of path(), or "Untitled".
     std::string display_name() const;
     // Suggested file name for Save As.
@@ -123,14 +141,29 @@ class DocumentSession
 
     // File > Save: writes to path() or asks for one (Save As).  Returns true
     // when the file was written before returning; with a non-blocking save
-    // dialog it returns false and @p done (optional) reports the outcome
-    // later (only when a path was chosen).
+    // dialog or background saves it returns false and @p done (optional)
+    // reports the outcome later (only when a path was chosen).  When something
+    // else wrote the file since it was opened or saved here, it asks first
+    // (overwrite_pending()).
     bool save(std::function<void(bool saved)> done = {});
     // File > Save As...: always asks.
     bool save_as(std::function<void(bool saved)> done = {});
     // Writes the document to @p path; on success it becomes path() and the
-    // document is clean.  Shows a toast either way.
-    bool save_to(const std::string& path);
+    // document is clean.  Shows a toast either way.  A window without figures
+    // is never written: the result could not be opened again.  Returns and
+    // calls @p done as save() does.
+    bool save_to(const std::string& path, std::function<void(bool saved)> done = {});
+
+    // Save found the file changed on disk: replace it, save under another
+    // name, or leave both as they are.
+    enum class Overwrite
+    {
+        Replace,
+        SaveAs,
+        Cancel,
+    };
+    bool overwrite_pending() const { return overwrite_pending_; }
+    void resolve_overwrite(Overwrite choice);
 
     // The window was just filled from @p path (File > Open into an empty
     // window): it becomes path() and the document is clean.
@@ -143,6 +176,33 @@ class DocumentSession
     bool is_modified() const { return tracker_.is_modified(); }
     bool is_figure_modified(FigureId id) const { return tracker_.is_figure_modified(id); }
     DocumentTracker& tracker() { return tracker_; }
+
+    // ─── A figure moves to another window (tab torn off or dropped there) ─
+    // Its unsaved state goes with it, and so does the file when no other
+    // figure of the file stays behind.  Order: hand_over_figure() on the old
+    // window while it still has the figure, hand_over_done() once it is gone,
+    // adopt_figure() on the new window once it shows the figure.
+    struct HandedFigure
+    {
+        DocumentTracker::Entry   state;
+        std::string              path;                     // the file, when it goes along
+        std::string              disk_stamp;               // that file as last read or written
+        bool                     others_in_file = false;   // it held more than this figure
+        bool                     left_file      = false;   // the file stays behind
+        bool                     forced         = false;   // whole document was modified
+        std::vector<std::string> restored_files;
+        WorkspaceAutosave::Clock::time_point restored_at{};
+    };
+    HandedFigure hand_over_figure(FigureId id);
+    void         hand_over_done();
+    void         adopt_figure(FigureId id, HandedFigure figure);
+    // The figures that came to this new window are all of file @p path (opened
+    // into a window with another file first).  @p stamp: file_stamp() of it at
+    // that time.
+    void adopt_file(const std::string& path, std::string stamp);
+    // "size mtime" of @p document: tells whether it was written again.  Empty
+    // when it cannot be read.
+    static std::string file_stamp(const std::string& document);
 
     // ─── Closing ─────────────────────────────────────────────────────────
     UnsavedChangesPrompt& prompt() { return prompt_; }
@@ -219,7 +279,9 @@ class DocumentSession
     // document is modified, so Ctrl+S writes back to that file.  The files
     // stay on disk until this window's own autosave holds the restored work
     // (or it is saved or discarded), so a second crash right after Restore
-    // offers them again.
+    // offers them again.  A file that does not open, or only in part, is moved
+    // to "<dir>/damaged" and named: what was read of it is a new document, so
+    // Save never replaces the original with less than it had.
     size_t restore_recovery();
     void   discard_recovery();
 
@@ -229,6 +291,7 @@ class DocumentSession
         std::string original_path;    // "" = never saved (untitled)
         size_t      figures    = 0;   // 0 = unknown
         int64_t     saved_unix = 0;   // autosave time, seconds since the epoch (0 = unknown)
+        std::string disk_stamp;       // original_path as last read or written ("" = unknown)
     };
     const std::vector<RecoveryInfo>& recovery_infos() const { return recovery_infos_; }
     // The question the recovery prompt asks, e.g. "Restore unsaved changes to
@@ -240,30 +303,67 @@ class DocumentSession
     static RecoveryInfo read_recovery_info(const std::string& autosave_file);
 
    private:
+    using Done = std::function<void(bool saved)>;
+    // One save or autosave, from taking the state to the written file.
+    struct SaveJob;
+    struct WaitingSave
+    {
+        std::string       path;
+        std::vector<Done> done;
+    };
+    // Starts it (or does it at once without background saves): true when the
+    // file is written.
+    bool start_save(const std::string& path, std::vector<Done> done);
+    void start_autosave();
+    bool run(std::unique_ptr<SaveJob> job);
+    bool finish(SaveJob& job);
+    // Takes in the running job if it is done, or waits for it, and starts the
+    // next one.
+    void finish_job(bool wait);
+    // The file the last save that is not finished goes to, or path().
+    const std::string& target_path() const;
+
     DocumentTracker::Snapshot snapshot() const;
     void                      toast_error(const std::string& title, const std::string& detail);
+    // True (and says so) when the window has no figure to save.
+    bool refuse_empty_save();
+    // Forgets path() once every figure of that file is closed: what is left
+    // in the window is another document and must not be saved over it.
+    void drop_path_of_closed_file(const DocumentTracker::Snapshot& now);
+    // One of the figures is in the file that @p saved describes.
+    static bool shows_figure_of(const DocumentTracker& saved, const DocumentTracker::Snapshot& now);
+    void        remove_autosave_file();
     // A viewer's window without a file: nothing of the user's to lose.
     bool viewer_document() const { return !ask_untitled_ && path_.empty(); }
 
-    DocumentTracker           tracker_;
-    UnsavedChangesPrompt      prompt_;
-    WorkspaceAutosave         autosave_;
-    std::string               path_;
-    std::string               autosave_dir_;
-    bool                      autosave_enabled_        = false;
-    bool                      close_confirmed_         = false;
-    uint64_t                  close_confirmed_attempt_ = 0;   // the attempt it was given for
-    bool                      ask_untitled_            = true;
-    bool                      recovery_checked_        = false;
-    std::vector<std::string>  recovery_files_;
-    std::vector<RecoveryInfo> recovery_infos_;
+    DocumentTracker tracker_;
+    // While a save runs: the state once the file is written.
+    std::optional<DocumentTracker> saved_tracker_;
+    std::unique_ptr<SaveJob>       job_;   // on its thread
+    std::vector<WaitingSave>       waiting_;
+    std::function<void()>          wake_;
+    UnsavedChangesPrompt           prompt_;
+    WorkspaceAutosave              autosave_;
+    std::string                    path_;
+    std::string                    disk_stamp_;   // path_ as last read or written ("" = unknown)
+    bool                           overwrite_pending_ = false;
+    std::function<void(bool)>      overwrite_done_;   // of the save that waits for the answer
+    std::string                    autosave_dir_;
+    std::string                    autosave_error_told_;
+    bool                           autosave_enabled_        = false;
+    bool                           close_confirmed_         = false;
+    uint64_t                       close_confirmed_attempt_ = 0;   // the attempt it was given for
+    bool                           ask_untitled_            = true;
+    bool                           recovery_checked_        = false;
+    std::vector<std::string>       recovery_files_;
+    std::vector<RecoveryInfo>      recovery_infos_;
     // Restored recovery files, removed once the autosave has caught up.
     std::vector<std::string>             restored_files_;
     WorkspaceAutosave::Clock::time_point restored_at_{};
     void                                 remove_restored_files();
 
     SnapshotFn                              snapshot_fn_;
-    EncodeFn                                encode_fn_;
+    CaptureFn                               capture_fn_;
     AskSavePathFn                           ask_save_path_fn_;
     AskSavePathAsyncFn                      ask_save_path_async_fn_;
     OpenFn                                  open_fn_;
@@ -272,6 +372,7 @@ class DocumentSession
 
     void                                  tick_view_state();
     void                                  view_state_saved();
+    void                                  view_state_saved(uint64_t hash);
     ViewHashFn                            view_hash_fn_;
     ViewCaptureFn                         view_capture_fn_;
     std::string                           view_dir_;

@@ -7,12 +7,19 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "ui/native_dialog_policy.hpp"
+
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+#endif
 
 using namespace spectra;
 namespace fs = std::filesystem;
@@ -148,6 +155,25 @@ TEST_F(FileDialogTest, PromptValidationForOpen)
     EXPECT_FALSE(validate_prompt_path(req, "data", false).ok);
 }
 
+TEST_F(FileDialogTest, FolderDialog)
+{
+    FileDialogRequest req = save_request();
+    req.kind              = FileDialogRequest::Kind::Folder;
+    req.patterns.clear();
+    EXPECT_TRUE(has_arg(file_dialog_zenity_args(req), "--directory"));
+    EXPECT_FALSE(has_arg(file_dialog_zenity_args(req), "--save"));
+    EXPECT_TRUE(has_arg(file_dialog_kdialog_args(req), "--getexistingdirectory"));
+
+    for (const char* typed : {"data", "data/"})
+    {
+        const auto v = validate_prompt_path(req, typed, false);
+        EXPECT_TRUE(v.ok) << typed;
+        EXPECT_EQ(v.path, (dir_ / "data").string());
+    }
+    EXPECT_FALSE(validate_prompt_path(req, "data/sensors.csv", false).ok);
+    EXPECT_FALSE(validate_prompt_path(req, "none", false).ok);
+}
+
 // With native dialogs off (automation) a request opens the in-app prompt, so
 // saving still works; Enter on an existing file needs a second Enter.
 TEST_F(FileDialogTest, AutomationUsesTheInAppPrompt)
@@ -187,3 +213,168 @@ TEST_F(FileDialogTest, AutomationUsesTheInAppPrompt)
     EXPECT_TRUE(chosen.empty());
     set_native_dialogs_enabled(was_enabled);
 }
+
+// The native dialog asks about the name as typed.  Without an extension that
+// is not the file that gets written: "plot" replaced plot.png unasked.
+TEST_F(FileDialogTest, ANameWithoutExtensionAsksBeforeReplacing)
+{
+    const bool was_enabled = native_dialogs_enabled();
+    set_native_dialogs_enabled(false);
+    FileDialogService service;
+    std::string       chosen;
+    const auto        accept = [&](const std::string& p) { chosen = p; };
+
+    service.request(save_request(), accept);
+    service.accept_native((dir_ / "plot").string());
+    EXPECT_EQ(chosen, "");
+    ASSERT_TRUE(service.prompt_open());
+    EXPECT_EQ(service.prompt_text(), (dir_ / "plot.png").string());
+    EXPECT_NE(service.prompt_message().find("already exists"), std::string::npos);
+    EXPECT_TRUE(service.submit_prompt());
+    EXPECT_EQ(chosen, (dir_ / "plot.png").string());
+
+    // A new name is completed without a question.
+    service.request(save_request(), accept);
+    service.accept_native((dir_ / "fresh").string());
+    EXPECT_FALSE(service.active());
+    EXPECT_EQ(chosen, (dir_ / "fresh.png").string());
+
+    // With its extension the dialog has asked already.
+    service.request(save_request(), accept);
+    service.accept_native((dir_ / "plot.png").string());
+    EXPECT_FALSE(service.active());
+    EXPECT_EQ(chosen, (dir_ / "plot.png").string());
+
+    // Opening takes the file as it is.
+    FileDialogRequest open = save_request();
+    open.kind              = FileDialogRequest::Kind::Open;
+    service.request(open, accept);
+    service.accept_native((dir_ / "plot").string());
+    EXPECT_FALSE(service.active());
+    EXPECT_EQ(chosen, (dir_ / "plot").string());
+    set_native_dialogs_enabled(was_enabled);
+}
+
+// "run_v1.2" was saved as such: without ".png" the Open dialog hides it.
+TEST_F(FileDialogTest, ADotInTheNameIsNotAnExtension)
+{
+    EXPECT_EQ(with_extension("run_v1.2", ".png"), "run_v1.2.png");
+    EXPECT_EQ(with_extension("run.PNG", ".png"), "run.PNG");
+    EXPECT_EQ(with_extension("a", ".png"), "a.png");
+
+    const auto v = validate_prompt_path(save_request(), "run_v1.2", false);
+    EXPECT_TRUE(v.ok) << v.message;
+    EXPECT_EQ(fs::path(v.path).filename().string(), "run_v1.2.png");
+
+    // The file that would be replaced is the one with the extension.
+    std::ofstream(dir_ / "run_v1.2.png") << "old";
+    const bool was_enabled = native_dialogs_enabled();
+    set_native_dialogs_enabled(false);
+    FileDialogService service;
+    std::string       chosen;
+    service.request(save_request(), [&](const std::string& p) { chosen = p; });
+    service.accept_native((dir_ / "run_v1.2").string());
+    EXPECT_EQ(chosen, "");
+    EXPECT_TRUE(service.prompt_open());
+    service.cancel();
+    set_native_dialogs_enabled(was_enabled);
+}
+
+TEST_F(FileDialogTest, AFolderCanBeChosen)
+{
+    FileDialogRequest req;
+    req.kind      = FileDialogRequest::Kind::Folder;
+    req.start_dir = dir_.string();
+    EXPECT_TRUE(has_arg(file_dialog_zenity_args(req), "--directory"));
+    EXPECT_TRUE(has_arg(file_dialog_kdialog_args(req), "--getexistingdirectory"));
+    const auto v = validate_prompt_path(req, "data", false);
+    EXPECT_TRUE(v.ok) << v.message;
+    EXPECT_EQ(fs::path(v.path), dir_ / "data");
+    EXPECT_FALSE(validate_prompt_path(req, "nope", false).ok);
+}
+
+// Windows and macOS: the dialog of the system returns only when it closes,
+// and every window stood still until then.
+TEST_F(FileDialogTest, ABlockingDialogDoesNotBlockTheCaller)
+{
+    const bool was_enabled = native_dialogs_enabled();
+    set_native_dialogs_enabled(true);
+    FileDialogService               service;
+    std::promise<std::string>       answer;
+    std::shared_future<std::string> answered = answer.get_future().share();
+    service.set_blocking_dialog([answered](const FileDialogRequest&) { return answered.get(); });
+    service.set_error_sink([](const std::string&, const std::string&) {});
+
+    std::string chosen;
+    service.request(save_request(), [&](const std::string& p) { chosen = p; });
+    EXPECT_TRUE(service.waiting_for_native());
+    service.poll();
+    EXPECT_TRUE(service.waiting_for_native());
+
+    // Its window closes: the dialog stays on the screen, and no second one opens.
+    service.cancel();
+    EXPECT_FALSE(service.active());
+    service.request(save_request(), [&](const std::string& p) { chosen = p; });
+    EXPECT_FALSE(service.active());
+
+    answer.set_value((dir_ / "late.png").string());
+    const auto until = [&](auto done)
+    {
+        for (int i = 0; i < 500 && !done(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return done();
+    };
+    // The late answer belongs to the cancelled request; asking works again.
+    EXPECT_TRUE(until(
+        [&]()
+        {
+            if (!service.active())
+                service.request(save_request(), [&](const std::string& p) { chosen = p; });
+            return service.active();
+        }));
+    EXPECT_EQ(chosen, "");
+    EXPECT_TRUE(until(
+        [&]()
+        {
+            service.poll();
+            return !service.active();
+        }));
+    EXPECT_EQ(chosen, (dir_ / "late.png").string());
+    set_native_dialogs_enabled(was_enabled);
+}
+
+#ifdef SPECTRA_USE_IMGUI
+// The callback of a request belongs to the window that made it: it must not
+// run after the window closed, nor keep other windows from asking.
+TEST_F(FileDialogTest, AClosingWindowTakesItsRequestAlong)
+{
+    const bool was_enabled = native_dialogs_enabled();
+    set_native_dialogs_enabled(false);
+    ImGuiContext* before = ImGui::GetCurrentContext();
+    ImGuiContext* a      = ImGui::CreateContext();
+    ImGuiContext* b      = ImGui::CreateContext();
+
+    FileDialogService service;
+    std::string       chosen;
+    ImGui::SetCurrentContext(a);
+    service.request(save_request(), [&](const std::string& p) { chosen = "a:" + p; });
+
+    service.cancel_for_context(b);   // another window closes
+    EXPECT_TRUE(service.active());
+    service.cancel_for_context(a);
+    EXPECT_FALSE(service.active());
+    EXPECT_EQ(chosen, "");
+
+    ImGui::SetCurrentContext(b);
+    service.request(save_request(), [&](const std::string& p) { chosen = "b:" + p; });
+    EXPECT_TRUE(service.take_reports().empty());
+    service.set_prompt_text((dir_ / "new.png").string());
+    EXPECT_TRUE(service.submit_prompt());
+    EXPECT_EQ(chosen, "b:" + (dir_ / "new.png").string());
+
+    ImGui::DestroyContext(a);
+    ImGui::DestroyContext(b);
+    ImGui::SetCurrentContext(before);
+    set_native_dialogs_enabled(was_enabled);
+}
+#endif

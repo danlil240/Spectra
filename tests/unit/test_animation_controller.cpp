@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
 
@@ -70,6 +71,25 @@ TEST(AnimationController, AnimationInterpolatesMidway)
     EXPECT_NEAR(xlim.max, 15.0f, 0.01f);
 }
 
+// Epoch seconds: a float steps by 128 s there, so the view jumped or collapsed
+// to an empty range between the first and the last frame.
+TEST(AnimationController, EpochScaleLimitsMoveSmoothly)
+{
+    AnimationController ctrl;
+    Axes                ax;
+    ax.xlim(1.7e9, 1.7e9 + 60.0);
+    ax.ylim(0.0, 1.0);
+
+    ctrl.animate_axis_limits(ax, {1.7e9 - 100.0, 1.7e9 + 160.0}, {0.0, 1.0}, 1.0f, ease::linear);
+    for (int i = 1; i < 10; ++i)
+    {
+        ctrl.update(0.1f);
+        const auto x = ax.x_limits();
+        EXPECT_NEAR(x.min, 1.7e9 - 10.0 * i, 0.01);
+        EXPECT_NEAR(x.max, 1.7e9 + 60.0 + 10.0 * i, 0.01);
+    }
+}
+
 // ─── Cancellation ───────────────────────────────────────────────────────────
 
 TEST(AnimationController, CancelById)
@@ -131,7 +151,38 @@ TEST(AnimationController, NewLimitAnimCancelsPrevious)
     EXPECT_EQ(ctrl.active_count(), 1u);
 }
 
+// Half way through, a log axis is half way on screen, not at half the values.
+TEST(AnimationController, LogLimitsMoveEvenlyOnScreen)
+{
+    AnimationController ctrl;
+    Axes                ax;
+    ax.xscale(ScaleType::Log10);
+    ax.xlim(1.0, 10.0);
+    ax.ylim(0.0, 1.0);
+    ctrl.animate_axis_limits(ax, {1.0, 1e6}, {0.0, 3.0}, 1.0f, ease::linear);
+    ctrl.update(0.5f);
+    EXPECT_NEAR(std::log10(ax.x_limits().max), 3.5, 1e-9);
+    EXPECT_NEAR(ax.y_limits().max, 2.0, 1e-9);
+}
+
 // ─── Inertial pan ───────────────────────────────────────────────────────────
+
+TEST(AnimationController, AGlideCoversTheSameDistanceAtAnyFrameRate)
+{
+    const auto glide = [](int frames)
+    {
+        AnimationController ctrl;
+        Axes                ax;
+        ax.xlim(0.0, 10.0);
+        ax.ylim(0.0, 10.0);
+        ctrl.animate_inertial_pan(ax, 6.0f, 0.0f, 0.3f);
+        for (int i = 0; i < frames; ++i)
+            ctrl.update(0.31f / static_cast<float>(frames));
+        return ax.x_limits().min;
+    };
+    EXPECT_NEAR(glide(2), 0.6, 1e-5);
+    EXPECT_NEAR(glide(60), 0.6, 1e-5);
+}
 
 TEST(AnimationController, InertialPanMovesLimits)
 {

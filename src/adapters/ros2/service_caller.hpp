@@ -164,6 +164,9 @@ class ServiceCaller
 
     // ---------- service discovery ------------------------------------------
 
+    // Where the list of services comes from; may be null.
+    const TopicDiscovery* discovery() const { return discovery_; }
+
     // Refresh the known service list from TopicDiscovery (if wired) or by
     // querying the node directly.  Thread-safe.
     void refresh_services();

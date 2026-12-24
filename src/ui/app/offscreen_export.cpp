@@ -8,8 +8,12 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <mutex>
 #include <system_error>
 
+#include "platform/clipboard_image.hpp"
 #include "stb_image.h"
 #include "ui/app/window_png_export.hpp"
 #include "ui/workspace/figure_serializer.hpp"
@@ -27,11 +31,6 @@ namespace spectra
 
 namespace fs = std::filesystem;
 
-bool snapshot_figure(const Figure& figure, const std::string& path)
-{
-    return FigureSerializer::save(path, figure);
-}
-
 std::string offscreen_temp_path(const std::string& extension)
 {
     static std::atomic<uint64_t> counter{0};
@@ -47,8 +46,55 @@ std::string offscreen_temp_path(const std::string& extension)
     return (dir / name).string();
 }
 
+void render_offscreen_image(OffscreenExportJob job, OffscreenPngQueue::Image& image)
+{
+    job.figure           = image.figure.get();
+    const bool temporary = image.request.png_path.empty();
+    job.out_path         = temporary ? offscreen_temp_path("png") : image.request.png_path;
+    image.ok             = run_offscreen_export(job, &image.error);
+    if (image.ok && image.request.copy_to_clipboard)
+    {
+        std::ifstream in(job.out_path, std::ios::binary);
+        image.clipboard_png.assign(std::istreambuf_iterator<char>(in),
+                                   std::istreambuf_iterator<char>());
+    }
+    std::error_code ec;
+    if (temporary)
+        fs::remove(job.out_path, ec);
+}
+
+bool deliver_offscreen_image(OffscreenPngQueue::Image& image)
+{
+    const FigureExportRequest& req = image.request;
+    if (!image.ok)
+        return false;
+    if (!req.png_path.empty())
+        SPECTRA_LOG_INFO("export", "Saved: " + req.png_path);
+    if (!req.copy_to_clipboard)
+        return true;
+    std::string why;
+    if (!image.clipboard_png.empty()
+        && platform::copy_image_to_clipboard(image.clipboard_png.data(),
+                                             image.clipboard_png.size(),
+                                             &why))
+    {
+        SPECTRA_LOG_INFO("export", "Figure copied to clipboard");
+        return true;
+    }
+    image.error = why.empty() ? "the clipboard did not accept the image" : why;
+    if (req.png_path.empty())
+        return false;
+    SPECTRA_LOG_WARN("export", "Clipboard image copy failed: {}", image.error);
+    return true;
+}
+
 bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
 {
+    // The Export dialogs, their previews and the window exports each have a
+    // thread: one App at a time, from its first Vulkan call to its last.
+    static std::mutex one_at_a_time;
+    std::lock_guard   lock(one_at_a_time);
+
     auto fail = [&](const std::string& msg)
     {
         if (error)
@@ -63,12 +109,12 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
     cfg.headless     = true;
     cfg.theme        = job.app_theme;
     cfg.data_palette = job.app_palette;
-    App app(cfg);
+    App app(cfg, job.device_of);
     if (!app.ok())
         return fail("Export: no render backend available (Vulkan failed to initialize)");
 
     auto fig = std::make_unique<Figure>();
-    if (!FigureSerializer::load(job.figure_file, *fig))
+    if (!job.figure || !FigureSerializer::load(*job.figure, *fig))
         return fail("Export: could not copy the figure");
     if (!job.style.empty() && !fig->apply_style(job.style))
         return fail("Export: unknown plot style '" + job.style + "'");
@@ -77,9 +123,10 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
     fig->anim_ = FigureAnimState{};
 
     ExportOptions opts;
-    opts.theme       = job.export_theme;
-    opts.transparent = job.transparent;
-    bool queued      = false;
+    opts.theme        = job.export_theme;
+    opts.transparent  = job.transparent;
+    opts.vectors_only = job.vectors_only;
+    bool queued       = false;
     switch (job.format)
     {
         case ui::settings::ExportFormat::Svg:
@@ -99,7 +146,13 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
     if (!queued)
         return fail("Export: cannot write to '" + job.out_path + "'");
     app.figure_registry().register_figure(std::move(fig));
-    app.run();
+    // Not run(): that handles Ctrl+C for the whole process, and stops before the
+    // first frame when the program that waits for this image is told to exit.
+    app.init_runtime();
+    while (!app.step().should_exit)
+    {
+    }
+    app.shutdown_runtime();
 
     std::error_code ec;
     if (!fs::exists(job.out_path, ec) || fs::file_size(job.out_path, ec) == 0 || ec)

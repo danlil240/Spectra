@@ -6,7 +6,9 @@
     #include <format>
     #include <unordered_set>
 
+    #include "core/bidi.hpp"
     #include "ui/figures/tab_title_fit.hpp"
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/live_status.hpp"
     #include "ui/theme/theme_imgui.hpp"
     #include <spectra/window_defaults.hpp>
@@ -33,13 +35,17 @@ void ImGuiIntegration::draw_pane_tab_headers()
     auto&  theme = ui::theme();
     float  dt    = ImGui::GetIO().DeltaTime;
     ImVec2 mouse = ImGui::GetMousePos();
+    // Where the strip is hovered and clicked: nowhere while a menu, popup or
+    // dialog covers it.
+    const ImVec2 hit = ui::canvas_has_pointer() ? mouse : ImVec2(-FLT_MAX, -FLT_MAX);
 
-    constexpr float TAB_H          = SplitPane::PANE_TAB_HEIGHT;
-    constexpr float TAB_PAD        = 8.0f;
-    constexpr float TAB_MIN_W      = 60.0f;
-    constexpr float TAB_MAX_W      = 150.0f;
-    constexpr float CLOSE_SZ       = 12.0f;
-    constexpr float ADD_BTN_W      = 22.0f;
+    const float     scale          = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
+    const float     TAB_H          = SplitPane::PANE_TAB_HEIGHT * scale;
+    const float     TAB_PAD        = 8.0f * scale;
+    const float     TAB_MIN_W      = 60.0f * scale;
+    const float     TAB_MAX_W      = 150.0f * scale;
+    const float     CLOSE_SZ       = 12.0f * scale;
+    const float     ADD_BTN_W      = 22.0f * scale;
     constexpr float ANIM_SPEED     = 14.0f;
     constexpr float DRAG_THRESHOLD = 5.0f;
 
@@ -62,9 +68,9 @@ void ImGuiIntegration::draw_pane_tab_headers()
     // and when they would get narrower than TAB_FIT_MIN_W only a run of tabs
     // around the active one is shown (width 0 = hidden, reachable from the
     // list).
-    constexpr float TAB_FIT_MIN_W  = 80.0f;
-    constexpr float OVERFLOW_BTN_W = 22.0f;
-    auto            tab_widths     = [&](const auto& figs, float header_w, size_t active_li)
+    const float TAB_FIT_MIN_W  = 80.0f * scale;
+    const float OVERFLOW_BTN_W = 22.0f * scale;
+    auto        tab_widths     = [&](const auto& figs, float header_w, size_t active_li)
     {
         std::vector<float> natural(figs.size());
         for (size_t i = 0; i < figs.size(); ++i)
@@ -133,8 +139,9 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 continue;
             Rect b = pane->bounds();
             Rect hr{b.x, b.y, b.w, TAB_H};
-            if (mouse.x >= hr.x && mouse.x < hr.x + hr.w && mouse.y >= hr.y - 10
-                && mouse.y < hr.y + hr.h + 10)
+            if (mouse.x >= hr.x && mouse.x < hr.x + hr.w
+                && mouse.y >= hr.y - DockSystem::TAB_STRIP_MARGIN
+                && mouse.y < hr.y + hr.h + DockSystem::TAB_STRIP_MARGIN)
             {
                 // Mouse is over this pane's header — compute insertion index
                 if (pane->id() != pane_tab_drag_.source_pane_id || pane->figure_count() > 1)
@@ -256,9 +263,9 @@ void ImGuiIntegration::draw_pane_tab_headers()
             float draw_x = anim.current_x;
 
             bool is_active_local = (li == pane->active_local_index());
-            bool hovered         = (mouse.x >= draw_x && mouse.x < draw_x + tw && mouse.y >= hr.y
-                            && mouse.y < hr.y + TAB_H);
-            anim.target_opacity  = hovered ? 1.0f : (is_active_local ? 0.72f : 0.0f);
+            bool hovered =
+                (hit.x >= draw_x && hit.x < draw_x + tw && hit.y >= hr.y && hit.y < hr.y + TAB_H);
+            anim.target_opacity = hovered ? 1.0f : (is_active_local ? 0.72f : 0.0f);
             anim.opacity += (anim.target_opacity - anim.opacity) * lerp_t;
 
             TabRect tr{};
@@ -473,14 +480,14 @@ void ImGuiIntegration::draw_pane_tab_headers()
             ImVec2 text_pos(tr.x + TAB_PAD, tr.y + (tr.h - text_sz.y) * 0.5f);
 
             if (tr.is_hovered && title != full_title)
-                ImGui::SetTooltip("%s", full_title.c_str());
+                ImGui::SetTooltip("%s", visual_order(full_title).c_str());
             draw_list->PushClipRect(ImVec2(tr.x, tr.y),
                                     ImVec2(tr.x + tr.w - CLOSE_SZ - 2, tr.y + tr.h),
                                     true);
             draw_list->AddText(
                 text_pos,
                 is_active_styled ? to_col(theme.text_primary) : to_col(theme.text_secondary),
-                title.c_str());
+                visual_order(title).c_str());
             draw_list->PopClipRect();
 
             // Unsaved changes: a dot where the close button sits until hovered.
@@ -495,7 +502,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
             }
 
             // Hide close X on narrow inactive tabs (<72 px) to prevent accidental closes
-            const bool allow_close_btn = tr.is_active || tr.w >= 72.0f;
+            const bool allow_close_btn = tr.is_active || tr.w >= 72.0f * scale;
             float      close_vis =
                 allow_close_btn
                          ? (tr.is_hovered ? 1.0f : (tr.is_active && !tab_modified ? 0.24f : 0.0f))
@@ -504,10 +511,10 @@ void ImGuiIntegration::draw_pane_tab_headers()
             {
                 float cx = tr.x + tr.w - CLOSE_SZ * 0.5f - 4.0f;
                 float cy = tr.y + tr.h * 0.5f - lift * 0.2f;
-                float sz = 3.5f;
+                float sz = 3.5f * scale;
 
-                bool close_hovered = (std::abs(mouse.x - cx) < CLOSE_SZ * 0.5f
-                                      && std::abs(mouse.y - cy) < CLOSE_SZ * 0.5f);
+                bool close_hovered = (std::abs(hit.x - cx) < CLOSE_SZ * 0.5f
+                                      && std::abs(hit.y - cy) < CLOSE_SZ * 0.5f);
                 if (close_hovered)
                 {
                     draw_list->AddCircleFilled(ImVec2(cx, cy),
@@ -578,14 +585,18 @@ void ImGuiIntegration::draw_pane_tab_headers()
                                                             mouse.y);
                         tab_drag_controller_->set_ghost_title(fig_title(tr.figure_index));
                     }
+                    // After a very fast click the button is up already and no drag
+                    // starts; the next press on the plot must not start one either.
+                    const bool pressed = !tab_drag_controller_ || tab_drag_controller_->is_active();
                     // Sync to legacy state for rendering compatibility
-                    pane_tab_drag_.dragging             = false;
-                    pane_tab_drag_.source_pane_id       = ph.pane->id();
-                    pane_tab_drag_.dragged_figure_index = tr.figure_index;
-                    pane_tab_drag_.drag_start_x         = mouse.x;
-                    pane_tab_drag_.drag_start_y         = mouse.y;
-                    pane_tab_drag_.cross_pane           = false;
-                    pane_tab_drag_.dock_dragging        = false;
+                    pane_tab_drag_.dragging       = false;
+                    pane_tab_drag_.source_pane_id = ph.pane->id();
+                    pane_tab_drag_.dragged_figure_index =
+                        pressed ? tr.figure_index : INVALID_FIGURE_ID;
+                    pane_tab_drag_.drag_start_x  = mouse.x;
+                    pane_tab_drag_.drag_start_y  = mouse.y;
+                    pane_tab_drag_.cross_pane    = false;
+                    pane_tab_drag_.dock_dragging = false;
                     // Capture source tab rect for preview animation origin
                     pane_tab_drag_.source_tab_x    = tr.x;
                     pane_tab_drag_.source_tab_y    = tr.y;
@@ -609,8 +620,8 @@ void ImGuiIntegration::draw_pane_tab_headers()
         if (ph.show_add_button)
         {
             const Rect& add_rect    = ph.add_button_rect;
-            bool        add_hovered = (mouse.x >= add_rect.x && mouse.x < add_rect.x + add_rect.w
-                                && mouse.y >= add_rect.y && mouse.y < add_rect.y + add_rect.h);
+            bool        add_hovered = (hit.x >= add_rect.x && hit.x < add_rect.x + add_rect.w
+                                && hit.y >= add_rect.y && hit.y < add_rect.y + add_rect.h);
 
             if (add_hovered)
                 pane_tab_hovered_ = true;
@@ -630,7 +641,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
 
             ImVec2 center(add_rect.x + add_rect.w * 0.5f, add_rect.y + add_rect.h * 0.5f);
             ImU32  add_col = add_hovered ? to_col(theme.accent) : to_col(theme.text_tertiary);
-            float  add_sz  = 4.5f;
+            float  add_sz  = 4.5f * scale;
             draw_list->AddLine(ImVec2(center.x - add_sz, center.y),
                                ImVec2(center.x + add_sz, center.y),
                                add_col,
@@ -656,7 +667,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
         {
             const Rect& r = ph.overflow_rect;
             const bool  hovered =
-                mouse.x >= r.x && mouse.x < r.x + r.w && mouse.y >= r.y && mouse.y < r.y + r.h;
+                hit.x >= r.x && hit.x < r.x + r.w && hit.y >= r.y && hit.y < r.y + r.h;
             if (hovered)
                 pane_tab_hovered_ = true;
             draw_list->AddRectFilled(
@@ -743,14 +754,15 @@ void ImGuiIntegration::draw_pane_tab_headers()
             for (auto& ph : headers)
             {
                 const Rect hr = ph.header_rect;
-                if (mouse.x < hr.x || mouse.x >= hr.x + hr.w || mouse.y < hr.y - 10
-                    || mouse.y >= hr.y + hr.h + 10)
+                if (mouse.x < hr.x || mouse.x >= hr.x + hr.w
+                    || mouse.y < hr.y - DockSystem::TAB_STRIP_MARGIN
+                    || mouse.y >= hr.y + hr.h + DockSystem::TAB_STRIP_MARGIN)
                     continue;
                 if (dragged != INVALID_FIGURE_ID && !ph.pane->has_figure(dragged))
                 {
                     const auto target = ph.pane->id();
                     tab_drag_controller_->cancel();
-                    move_tab_to_pane(dragged, target);
+                    move_tab_to_pane(dragged, target, pane_tab_drag_.hover_insert_idx);
                     moved_to_pane = true;
                 }
                 break;
@@ -767,11 +779,11 @@ void ImGuiIntegration::draw_pane_tab_headers()
             pane_tab_drag_.dock_dragging = tab_drag_controller_->is_dock_dragging();
         }
 
-        // If controller returned to Idle, commit horizontal tab reorder / cross-pane
-        // header drop when not handled by dock_dragging_, then reset legacy state.
+        // If controller returned to Idle, commit a tab dropped on a strip (the
+        // dock system takes no drop there), then reset legacy state.
         if (!tab_drag_controller_->is_active())
         {
-            if (pane_tab_drag_.dragging && !pane_tab_drag_.dock_dragging
+            if (!moved_to_pane && pane_tab_drag_.dragging
                 && pane_tab_drag_.dragged_figure_index != INVALID_FIGURE_ID
                 && pane_tab_drag_.hover_pane_id != 0 && pane_tab_drag_.hover_insert_idx != SIZE_MAX)
             {
@@ -892,7 +904,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
                                0,
                                1.5f);
             ImVec2 gtext_pos(ghost_x + TAB_PAD, ghost_y + (ghost_h - text_sz.y) * 0.5f);
-            draw_list->AddText(gtext_pos, to_col(theme.text_primary), title.c_str());
+            draw_list->AddText(gtext_pos, to_col(theme.text_primary), visual_order(title).c_str());
         }
         // else: preview is rendered in a separate OS window by WindowManager
 
@@ -1087,7 +1099,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
                     pane_tab_rename_buf_[sizeof(pane_tab_rename_buf_) - 1] = '\0';
                 }
 
-                if (command_registry_ && menu_item("New Tab"))
+                if (command_registry_ && menu_item("New Figure"))
                 {
                     command_registry_->execute("figure.new");
                 }
@@ -1191,14 +1203,17 @@ void ImGuiIntegration::draw_pane_tab_headers()
                     if (pane_tab_close_cb_)
                         pane_tab_close_cb_(pane_ctx_menu_fig_);
                 }
-                if (total_window_tabs > 1 && pane_tab_close_others_cb_ && menu_item("Close Others"))
+                // The tabs of this pane, in the order they are drawn.
+                const SplitPane* menu_pane =
+                    dock_system_->split_view().pane_for_figure(pane_ctx_menu_fig_);
+                if (menu_pane && pane_tab_close_several_cb_)
                 {
-                    pane_tab_close_others_cb_(pane_ctx_menu_fig_);
-                }
-                if (total_window_tabs > 1 && pane_tab_close_right_cb_
-                    && menu_item("Close to the Right"))
-                {
-                    pane_tab_close_right_cb_(pane_ctx_menu_fig_);
+                    auto others = menu_pane->tabs_besides(pane_ctx_menu_fig_);
+                    if (!others.empty() && menu_item("Close Others"))
+                        pane_tab_close_several_cb_(std::move(others), pane_ctx_menu_fig_);
+                    auto right = menu_pane->tabs_right_of(pane_ctx_menu_fig_);
+                    if (!right.empty() && menu_item("Close to the Right"))
+                        pane_tab_close_several_cb_(std::move(right), pane_ctx_menu_fig_);
                 }
                 if (command_registry_ && command_registry_->find("figure.reopen_closed")
                     && menu_item("Reopen Closed Figure"))
@@ -1277,7 +1292,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 for (size_t li = 0; li < figs.size(); ++li)
                 {
                     const std::string label =
-                        std::format("{}##ovf{}", fig_title(figs[li]), figs[li]);
+                        std::format("{}##ovf{}", visual_order(fig_title(figs[li])), figs[li]);
                     if (ImGui::MenuItem(label.c_str(), nullptr, li == pane->active_local_index()))
                         dock_system_->activate_local_tab(pane->id(), li);
                 }
@@ -1347,13 +1362,13 @@ void ImGuiIntegration::draw_pane_tab_headers()
     }   // Phase 5 scope
 }
 
-void ImGuiIntegration::move_tab_to_pane(FigureId figure, uint32_t pane_id)
+void ImGuiIntegration::move_tab_to_pane(FigureId figure, uint32_t pane_id, size_t insert_idx)
 {
     if (!dock_system_)
         return;
-    auto move = [this, figure, pane_id]()
+    auto move = [this, figure, pane_id, insert_idx]()
     {
-        if (dock_system_->move_figure_to_pane(figure, pane_id))
+        if (dock_system_->move_figure_to_pane_at(figure, pane_id, insert_idx))
             dock_system_->set_active_figure_index(figure);
     };
     if (dock_step_)
@@ -1527,16 +1542,14 @@ void ImGuiIntegration::draw_plot_overlays(Figure& figure)
         const float overlay_ui_scale =
             ImGui::GetStyle().FontScaleMain * ImGui::GetStyle().FontScaleDpi;
 
-        const auto& all_axes = figure.all_axes();
-        for (int ai = 0; ai < static_cast<int>(all_axes.size()); ++ai)
+        const auto draw_for = [&](const AxesBase* ax, size_t index)
         {
-            const auto& ax = all_axes[static_cast<size_t>(ai)];
             if (!ax)
-                continue;
+                return;
 
             Rect vp = ax->viewport();
             if (vp.w <= 0.0f || vp.h <= 0.0f)
-                continue;
+                return;
 
             bool is_hovered = (io.MousePos.x >= vp.x && io.MousePos.x <= vp.x + vp.w
                                && io.MousePos.y >= vp.y && io.MousePos.y <= vp.y + vp.h);
@@ -1551,7 +1564,7 @@ void ImGuiIntegration::draw_plot_overlays(Figure& figure)
             ctx.is_hovered = is_hovered;
             ctx.figure_id =
                 static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&figure) & 0xFFFFFFFF);
-            ctx.axes_index   = ai;
+            ctx.axes_index   = static_cast<int>(index);
             ctx.series_count = static_cast<int>(ax->series().size());
             ctx.draw_list    = static_cast<void*>(overlay_dl);
             ctx.theme        = theme_mgr_ ? &theme_mgr_->colors() : nullptr;
@@ -1559,7 +1572,11 @@ void ImGuiIntegration::draw_plot_overlays(Figure& figure)
             ctx.font_size    = ImGui::GetFontSize();
 
             overlay_registry_->draw_all(ctx);
-        }
+        };
+        for (size_t i = 0; i < figure.axes().size(); ++i)
+            draw_for(figure.axes()[i].get(), i);
+        for (size_t i = 0; i < figure.all_axes().size(); ++i)
+            draw_for(figure.all_axes()[i].get(), i);
     }
 }
 

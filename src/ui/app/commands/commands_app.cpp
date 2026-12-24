@@ -212,8 +212,10 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                             // Duplicate in the tab menu.
                             const FigureId source_id = active_figure_id;
                             const Figure*  source    = registry.get(source_id);
-                            const uint32_t w = source && source->width() ? source->width() : 800;
-                            const uint32_t h = source && source->height() ? source->height() : 600;
+                            const auto     size =
+                                window_mgr->new_window_size(source, window_mgr->focused_window());
+                            const uint32_t w      = size.first;
+                            const uint32_t h      = size.second;
                             FigureId       new_id = fig_mgr.create_figure();
                             if (new_id == INVALID_FIGURE_ID)
                                 return;
@@ -251,72 +253,63 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                                 window_mgr->request_close(wctx->id);
                         }});
 
-        cmds.push_back(
-            {"figure.move_to_window",
-             "Move Figure to Window",
-             "Ctrl+Shift+M",
-             "App",
-             static_cast<uint16_t>(ui::Icon::Plus),
-             [&, window_mgr]()
-             {
-                 if (fig_mgr.count() <= 1)
-                 {
-                     ui_ctx.toasts.info_replacing("figure.move_to_window",
-                                                  "Nothing to move",
-                                                  "This is the window's only figure; a window "
-                                                  "keeps at least one");
-                     return;
-                 }
-                 if (!window_mgr || window_mgr->windows().empty())
-                     return;
-                 auto* src_wctx = window_mgr->focused_window();
-                 if (!src_wctx)
-                     src_wctx = window_mgr->windows()[0];
+        cmds.push_back({"figure.move_to_window",
+                        "Move Figure to Window",
+                        "Ctrl+Shift+M",
+                        "App",
+                        static_cast<uint16_t>(ui::Icon::Plus),
+                        [&, window_mgr]()
+                        {
+                            if (fig_mgr.count() <= 1)
+                            {
+                                ui_ctx.toasts.info_replacing(
+                                    "figure.move_to_window",
+                                    "Nothing to move",
+                                    "This is the window's only figure; a window "
+                                    "keeps at least one");
+                                return;
+                            }
+                            if (!window_mgr || window_mgr->windows().empty())
+                                return;
+                            auto* src_wctx = window_mgr->focused_window();
+                            if (!src_wctx)
+                                src_wctx = window_mgr->windows()[0];
 
-                 FigureId fig_id = active_figure_id;
-                 if (fig_id == INVALID_FIGURE_ID)
-                     return;
+                            FigureId fig_id = active_figure_id;
+                            if (fig_id == INVALID_FIGURE_ID)
+                                return;
 
-                 WindowContext* target = nullptr;
-                 for (auto* wctx : window_mgr->windows())
-                 {
-                     if (wctx != src_wctx && !wctx->is_preview && !wctx->is_panel && wctx->ui_ctx
-                         && wctx->ui_ctx->fig_mgr)
-                     {
-                         target = wctx;
-                         break;
-                     }
-                 }
+                            WindowContext* target = nullptr;
+                            for (auto* wctx : window_mgr->windows())
+                            {
+                                if (wctx != src_wctx && !wctx->is_preview && !wctx->is_panel
+                                    && wctx->ui_ctx && wctx->ui_ctx->fig_mgr)
+                                {
+                                    target = wctx;
+                                    break;
+                                }
+                            }
 
-                 if (target)
-                 {
-                     window_mgr->move_figure(fig_id, src_wctx->id, target->id);
-                 }
-                 else
-                 {
-                     Figure*     fig   = registry.get(fig_id);
-                     uint32_t    w     = fig ? fig->width() : 800;
-                     uint32_t    h     = fig ? fig->height() : 600;
-                     std::string title = fig_mgr.get_title(fig_id);
+                            if (target)
+                            {
+                                window_mgr->move_figure(fig_id, src_wctx->id, target->id);
+                            }
+                            else
+                            {
+                                const Figure* fig   = registry.get(fig_id);
+                                const auto    size  = window_mgr->new_window_size(fig, src_wctx);
+                                uint32_t      w     = size.first;
+                                uint32_t      h     = size.second;
+                                std::string   title = fig_mgr.get_title(fig_id);
 
-                     FigureState state = fig_mgr.remove_figure(fig_id);
-
-                     auto& pf = src_wctx->assigned_figures;
-                     pf.erase(std::remove(pf.begin(), pf.end(), fig_id), pf.end());
-                     if (src_wctx->active_figure_id == fig_id)
-                         src_wctx->active_figure_id = pf.empty() ? INVALID_FIGURE_ID : pf.front();
-
-                     auto* new_wctx = window_mgr->create_window_with_ui(w, h, title, fig_id);
-                     if (new_wctx && new_wctx->ui_ctx && new_wctx->ui_ctx->fig_mgr)
-                     {
-                         auto* new_fm              = new_wctx->ui_ctx->fig_mgr;
-                         new_fm->state(fig_id)     = std::move(state);
-                         std::string correct_title = new_fm->get_title(fig_id);
-                         if (new_fm->tab_bar())
-                             new_fm->tab_bar()->set_tab_title(0, correct_title);
-                     }
-                 }
-             }});
+                                window_mgr->detach_figure(fig_id,
+                                                          w,
+                                                          h,
+                                                          title,
+                                                          WindowManager::WINDOW_POS_AUTO,
+                                                          WindowManager::WINDOW_POS_AUTO);
+                            }
+                        }});
     }
     #endif   // SPECTRA_USE_GLFW
 

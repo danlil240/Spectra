@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -76,7 +77,7 @@ void add_mode_spans(const logs::LogSeries& nav, double log_end, Px4Timeline& tl)
 {
     for (size_t i = 0; i < nav.time.size(); ++i)
     {
-        const int state = static_cast<int>(std::lround(static_cast<double>(nav.values[i])));
+        const int state = static_cast<int>(std::lround(nav.values[i]));
         if (!tl.spans.empty() && tl.spans.back().nav_state == state)
             continue;   // same mode: the open span just goes on
         if (!tl.spans.empty())
@@ -93,7 +94,7 @@ void add_mode_spans(const logs::LogSeries& nav, double log_end, Px4Timeline& tl)
 }
 
 void add_edge_events(const logs::LogSeries& s,
-                     bool (*is_on)(float),
+                     bool (*is_on)(double),
                      Px4EventKind on_kind,
                      Px4EventKind off_kind,
                      const char*  on_text,
@@ -121,14 +122,14 @@ void add_edge_events(const logs::LogSeries& s,
     }
 }
 
-bool is_armed(float v)
+bool is_armed(double v)
 {
-    return std::lround(static_cast<double>(v)) == kArmingStateArmed;
+    return std::lround(v) == kArmingStateArmed;
 }
 
-bool is_set(float v)
+bool is_set(double v)
 {
-    return v != 0.0f;
+    return v != 0.0;
 }
 
 }   // namespace
@@ -173,6 +174,15 @@ std::string px4_nav_state_name(int nav_state)
             return "Orbit";
         case 22:
             return "VTOL Takeoff";
+        case 23:
+        case 24:
+        case 25:
+        case 26:
+        case 27:
+        case 28:
+        case 29:
+        case 30:   // modes of an external component, numbered from 1
+            return "External " + std::to_string(nav_state - 22);
         default:
             return "mode " + std::to_string(nav_state);
     }
@@ -283,6 +293,122 @@ std::vector<Px4Event> px4_select_message_events(const std::vector<Px4Event>& mes
                          [](const Px4Event& a, const Px4Event& b) { return a.t < b.t; });
     }
     return merged;
+}
+
+std::vector<Px4Dropout> px4_dropouts(const ULogReader& reader)
+{
+    std::vector<Px4Dropout> out;
+    for (const auto& d : reader.dropouts())
+    {
+        if (d.duration_ms == 0)
+            continue;
+        const double t0 = static_cast<double>(d.timestamp_us) * 1e-6;
+        out.push_back({t0, t0 + static_cast<double>(d.duration_ms) * 1e-3});
+    }
+    std::stable_sort(out.begin(),
+                     out.end(),
+                     [](const Px4Dropout& a, const Px4Dropout& b) { return a.t0 < b.t0; });
+    return out;
+}
+
+std::vector<Px4Dropout> px4_select_dropouts(const std::vector<Px4Dropout>& all, size_t max_count)
+{
+    std::vector<Px4Dropout> out;
+    for (const Px4Dropout& d : all)
+    {
+        if (!out.empty() && d.t0 - out.back().t1 < 0.1)
+            out.back().t1 = std::max(out.back().t1, d.t1);
+        else
+            out.push_back(d);
+    }
+    if (out.size() > max_count)
+    {
+        std::stable_sort(out.begin(),
+                         out.end(),
+                         [](const Px4Dropout& a, const Px4Dropout& b)
+                         { return a.t1 - a.t0 > b.t1 - b.t0; });
+        out.resize(max_count);
+        std::sort(out.begin(),
+                  out.end(),
+                  [](const Px4Dropout& a, const Px4Dropout& b) { return a.t0 < b.t0; });
+    }
+    return out;
+}
+
+std::vector<size_t> px4_line_breaks(std::span<const double>        t,
+                                    const std::vector<Px4Dropout>& dropouts)
+{
+    constexpr double kGapFactor = 5.0;
+    constexpr double kMinGapS   = 0.5;
+    constexpr size_t kMinSteps  = 8;   // fewer say nothing about the rate
+
+    std::vector<double> steps;
+    steps.reserve(t.size());
+    for (size_t i = 1; i < t.size(); ++i)
+        if (t[i] > t[i - 1])
+            steps.push_back(t[i] - t[i - 1]);
+    std::vector<size_t> out;
+    if (steps.empty())
+        return out;
+    const auto mid = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
+    std::nth_element(steps.begin(), mid, steps.end());
+    const double usual = *mid;
+    const auto   uneven =
+        std::count_if(steps.begin(), steps.end(), [&](double s) { return s > 2.0 * usual; });
+    const bool steady =
+        steps.size() >= kMinSteps && static_cast<size_t>(uneven) * 10 <= steps.size();
+
+    size_t next = 0;   // the first dropout that ends after the sample before
+    for (size_t i = 1; i < t.size(); ++i)
+    {
+        const double from = t[i - 1];
+        const double step = t[i] - from;
+        if (!(step > 2.0 * usual))
+            continue;
+        if (steady && step > std::max(kMinGapS, kGapFactor * usual))
+        {
+            out.push_back(i);
+            continue;
+        }
+        while (next < dropouts.size() && dropouts[next].t1 <= from)
+            ++next;
+        double lost = 0.0;
+        for (size_t d = next; d < dropouts.size() && dropouts[d].t0 < t[i]; ++d)
+            lost += std::max(0.0, std::min(dropouts[d].t1, t[i]) - std::max(dropouts[d].t0, from));
+        if (lost >= 0.5 * step)
+            out.push_back(i);
+    }
+    return out;
+}
+
+void px4_break_at_gaps(std::vector<double>&           t,
+                       std::vector<double>&           v,
+                       const std::vector<Px4Dropout>& dropouts)
+{
+    if (t.size() != v.size())
+        return;
+    const std::vector<size_t> breaks = px4_line_breaks(t, dropouts);
+    if (breaks.empty())
+        return;
+    std::vector<double> bt;
+    std::vector<double> bv;
+    bt.reserve(t.size() + breaks.size());
+    bv.reserve(t.size() + breaks.size());
+    size_t from = 0;
+    for (const size_t i : breaks)
+    {
+        const auto a = static_cast<std::ptrdiff_t>(from);
+        const auto b = static_cast<std::ptrdiff_t>(i);
+        bt.insert(bt.end(), t.begin() + a, t.begin() + b);
+        bv.insert(bv.end(), v.begin() + a, v.begin() + b);
+        bt.push_back(0.5 * (t[i - 1] + t[i]));
+        bv.push_back(std::numeric_limits<double>::quiet_NaN());
+        from = i;
+    }
+    bt.insert(bt.end(), t.begin() + static_cast<std::ptrdiff_t>(from), t.end());
+    bv.insert(bv.end(), v.begin() + static_cast<std::ptrdiff_t>(from), v.end());
+    t = std::move(bt);
+    v = std::move(bv);
 }
 
 Px4BandExtent px4_band_extent(double y_lo, double y_hi)
@@ -430,6 +556,7 @@ Px4Timeline build_px4_timeline(const ULogReader& reader)
 
     add_parameter_events(reader, tl);
     add_message_events(reader, tl);
+    tl.dropouts = px4_select_dropouts(px4_dropouts(reader));
 
     std::stable_sort(tl.events.begin(),
                      tl.events.end(),
@@ -440,7 +567,7 @@ Px4Timeline build_px4_timeline(const ULogReader& reader)
 namespace
 {
 
-constexpr uint64_t kUsPerDay = 86400ull * 1000000ull;
+constexpr int64_t kUsPerDay = 86400ll * 1000000ll;
 
 const ULogField* find_scalar_field(const ULogMessageFormat& fmt, const char* name)
 {
@@ -450,11 +577,18 @@ const ULogField* find_scalar_field(const ULogMessageFormat& fmt, const char* nam
     return nullptr;
 }
 
-// Offset (boot seconds minus UTC seconds of day) from the first sample of
-// `topic` that carries a UTC time.
-std::optional<double> utc_offset_from(const ULogReader& reader, const char* topic)
+struct UtcSample
 {
-    const ULogTimeSeries* ts = reader.data_for(topic);
+    int64_t boot_us;
+    int64_t utc_us;
+};
+
+// The first sample of `topic` that carries a UTC time.
+std::optional<UtcSample> utc_sample_of(const ULogReader& reader,
+                                       const char*       topic,
+                                       uint8_t           instance)
+{
+    const ULogTimeSeries* ts = reader.data_for(topic, instance);
     if (!ts || !ts->format)
         return std::nullopt;
     const ULogField* utc = find_scalar_field(*ts->format, "time_utc_usec");
@@ -470,11 +604,32 @@ std::optional<double> utc_offset_from(const ULogReader& reader, const char* topi
             continue;
         if (fix && fix->base_type == ULogFieldType::UInt8 && row.field_at<uint8_t>(fix->offset) < 2)
             continue;
-        const int64_t boot_us = static_cast<int64_t>(row.timestamp_us);
-        const int64_t tod_us  = static_cast<int64_t>(utc_us % kUsPerDay);
-        return static_cast<double>(boot_us - tod_us) * 1e-6;
+        return UtcSample{static_cast<int64_t>(row.timestamp_us), static_cast<int64_t>(utc_us)};
     }
     return std::nullopt;
+}
+
+// The same from the first instance that has one: the fix can come from the second receiver.
+std::optional<UtcSample> utc_sample_of(const ULogReader& reader, const char* topic)
+{
+    std::vector<uint8_t> instances;
+    for (const auto& [key, series] : reader.all_data())
+        if (series.message_name == topic)
+            instances.push_back(series.multi_id);
+    std::sort(instances.begin(), instances.end());
+    for (const uint8_t instance : instances)
+        if (const auto sample = utc_sample_of(reader, topic, instance))
+            return sample;
+    return std::nullopt;
+}
+
+std::optional<UtcSample> utc_sample(const ULogReader& reader)
+{
+    if (!reader.is_open())
+        return std::nullopt;
+    if (const auto sample = utc_sample_of(reader, "vehicle_gps_position"))
+        return sample;
+    return utc_sample_of(reader, "sensor_gps");
 }
 
 }   // namespace
@@ -497,13 +652,20 @@ std::optional<double> origin_offset_s(const ULogReader&  reader,
                     return ev.t;
             return std::nullopt;
         case TimeOrigin::Utc:
-            if (!reader.is_open())
-                return std::nullopt;
-            if (auto off = utc_offset_from(reader, "vehicle_gps_position"))
-                return off;
-            return utc_offset_from(reader, "sensor_gps");
+            // Boot seconds minus UTC seconds of day.
+            if (const auto s = utc_sample(reader))
+                return static_cast<double>(s->boot_us - s->utc_us % kUsPerDay) * 1e-6;
+            return std::nullopt;
     }
     return std::nullopt;
+}
+
+std::optional<int64_t> utc_at_us(const ULogReader& reader, double boot_s)
+{
+    const auto s = utc_sample(reader);
+    if (!s)
+        return std::nullopt;
+    return s->utc_us + (static_cast<int64_t>(std::llround(boot_s * 1e6)) - s->boot_us);
 }
 
 const char* time_origin_name(TimeOrigin origin)
@@ -527,15 +689,15 @@ const char* time_origin_axis_label(TimeOrigin origin)
     switch (origin)
     {
         case TimeOrigin::Boot:
-            return "Time since boot [s]";
+            return "Time since boot (s)";
         case TimeOrigin::LogStart:
-            return "Time since log start [s]";
+            return "Time since log start (s)";
         case TimeOrigin::Arming:
-            return "Time since arming [s]";
+            return "Time since arming (s)";
         case TimeOrigin::Utc:
-            return "UTC time of day [s]";
+            return "UTC time of day";
     }
-    return "Time since boot [s]";
+    return "Time since boot (s)";
 }
 
 const char* time_origin_key(TimeOrigin origin)

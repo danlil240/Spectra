@@ -2,6 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#ifndef _WIN32
+    #include <fcntl.h>
+#endif
+
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -394,3 +398,176 @@ TEST(BugfixIpcTransport, PublisherDoesNotHangOnSilentPeer)
     EXPECT_LT(dt, std::chrono::seconds(10));
     silent.close();
 }
+
+// ─── A peer that does not read does not hold the sender up ──────────────────
+
+namespace
+{
+Message numbered(uint64_t id, size_t bytes)
+{
+    Message m;
+    m.header.type       = MessageType::STATE_DIFF;
+    m.header.request_id = id;
+    m.payload.assign(bytes, static_cast<uint8_t>(id));
+    return m;
+}
+}   // namespace
+
+TEST(BufferedSend, DoesNotWaitAndKeepsTheOrder)
+{
+    int fds[2] = {-1, -1};
+    ASSERT_TRUE(roomy_socketpair(fds));
+    Connection backend(fds[0]);
+    Connection peer(fds[1]);
+    backend.set_buffered_send({});
+
+    constexpr size_t BYTES = 300'000;
+    const auto       start = std::chrono::steady_clock::now();
+    for (uint64_t i = 0; i < 40; ++i)   // 12 MB: far more than the socket takes
+        ASSERT_TRUE(backend.send(numbered(i, BYTES)));
+    // A send that waits gives up after 10 s (see roomy_socketpair()).
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+    EXPECT_GT(backend.unsent(), 1'000'000u);
+
+    std::thread reader(
+        [&]
+        {
+            for (uint64_t i = 0; i < 40; ++i)
+            {
+                const auto m = peer.recv();
+                ASSERT_TRUE(m) << i;
+                EXPECT_EQ(m->header.request_id, i);
+                EXPECT_EQ(m->payload, numbered(i, BYTES).payload) << i;
+            }
+        });
+    while (backend.unsent() > 0)
+    {
+        PollSocket s{.fd = backend.fd(), .want_write = true};
+        ASSERT_GE(poll_sockets({&s, 1}, 10'000), 1);
+        ASSERT_TRUE(backend.flush());
+    }
+    reader.join();
+}
+
+TEST(BufferedSend, ClosesAPeerOnlyWhenItIsStuckAndTooMuchWaits)
+{
+    int fds[2] = {-1, -1};
+    ASSERT_TRUE(roomy_socketpair(fds));
+    Connection backend(fds[0]);
+    Connection peer(fds[1]);
+
+    // Much waits, but the peer took something a moment ago.
+    backend.set_buffered_send({.bytes = 1000, .stuck = std::chrono::hours(1)});
+    for (uint64_t i = 0; i < 40; ++i)
+        ASSERT_TRUE(backend.send(numbered(i, 300'000)));
+
+    // The peer took nothing for long, but little waits.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    backend.set_buffered_send({.bytes = size_t{1} << 30, .stuck = std::chrono::milliseconds(1)});
+    EXPECT_TRUE(backend.send(numbered(40, 10)));
+
+    backend.set_buffered_send({.bytes = 1000, .stuck = std::chrono::milliseconds(1)});
+    EXPECT_FALSE(backend.send(numbered(41, 10)));
+    EXPECT_FALSE(backend.is_open());
+}
+
+// A daemon that was busy for longer than the publisher waits got the samples
+// twice, over a second connection.
+TEST(PublisherLateAnswer, SamplesAreSentOnce)
+{
+    const std::string path = unique_sock("late");
+    Server            broker;
+    ASSERT_TRUE(broker.listen(path));
+    std::atomic<int>  batches{0};
+    std::atomic<bool> answer{false};
+    std::atomic<bool> stop{false};
+    std::thread       daemon(
+        [&]
+        {
+            std::vector<std::unique_ptr<Connection>>      conns;
+            std::vector<std::pair<Connection*, uint64_t>> late;
+            const auto                                    ok = [](Connection& c, uint64_t id)
+            {
+                Message m;
+                m.header.type       = MessageType::RESP_OK;
+                m.header.request_id = id;
+                m.payload           = encode_resp_ok({id});
+                c.send(m);
+            };
+            while (!stop)
+            {
+                if (auto c = broker.try_accept())
+                    conns.push_back(std::move(c));
+                for (auto& c : conns)
+                {
+                    PollSocket socket{.fd = c->fd()};
+                    if (!c->is_open() || poll_sockets({&socket, 1}, 5) <= 0)
+                        continue;
+                    const auto m = c->recv();
+                    if (!m)
+                        continue;
+                    if (m->header.type == MessageType::HELLO)
+                    {
+                        Message welcome;
+                        welcome.header.type = MessageType::WELCOME;
+                        welcome.payload = encode_welcome({42, INVALID_WINDOW, 1, 5000, ""});
+                        c->send(welcome);
+                    }
+                    else if (m->header.type == MessageType::REQ_DECLARE_TOPIC)
+                        ok(*c, m->header.request_id);
+                    else if (m->header.type == MessageType::REQ_PUBLISH_TOPIC_SAMPLES)
+                    {
+                        ++batches;
+                        if (answer)
+                            ok(*c, m->header.request_id);
+                        else
+                            late.emplace_back(c.get(), m->header.request_id);
+                    }
+                }
+                if (answer)
+                    for (; !late.empty(); late.pop_back())
+                        ok(*late.back().first, late.back().second);
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        });
+
+    spectra::Publisher::Options opts;
+    opts.socket_path = path;
+    auto pub         = spectra::Publisher::create("late", opts);
+    ASSERT_TRUE(pub && pub->is_connected());
+    EXPECT_TRUE(pub->publish(1.0, 2.0));   // waits as long as it does
+    EXPECT_EQ(batches, 1);
+    EXPECT_EQ(pub->dropped(), 0u);
+
+    // The loop goes on while the daemon is busy...
+    const auto t0 = std::chrono::steady_clock::now();
+    EXPECT_TRUE(pub->publish(2.0, 2.0));
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(1));
+    EXPECT_EQ(pub->dropped(), 1u);
+    // ...and publishes again once it answers.
+    answer = true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_TRUE(pub->publish(3.0, 2.0));
+    EXPECT_EQ(batches, 2);
+    EXPECT_EQ(pub->dropped(), 1u);
+
+    stop = true;
+    daemon.join();
+    broker.close();
+}
+
+#ifndef _WIN32
+// The windows that a backend starts held its sockets too: after a crash of the
+// backend, clients connected to nobody, and nobody saw a connection end.
+TEST(BugfixIpcTransport, SocketsAreNotPassedToStartedPrograms)
+{
+    const std::string path = unique_sock("cloexec");
+    Server            server;
+    ASSERT_TRUE(server.listen(path));
+    const auto client   = Client::connect(path);
+    const auto accepted = server.accept();
+    ASSERT_TRUE(client && accepted);
+    for (const int fd : {server.listen_fd(), client->fd(), accepted->fd()})
+        EXPECT_TRUE(::fcntl(fd, F_GETFD) & FD_CLOEXEC);
+}
+#endif

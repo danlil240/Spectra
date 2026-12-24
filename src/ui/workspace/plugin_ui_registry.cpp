@@ -3,11 +3,14 @@
 #include "ui/workspace/plugin_ui_registry.hpp"
 
 #include <algorithm>
+#include <optional>
 
+#include "core/plugin_guard.hpp"
 #include "ui/commands/command_registry.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include <imgui_internal.h>
 
     #include "ui/shell/menu_bar.hpp"
     #include "ui/shell/panel.hpp"
@@ -28,6 +31,28 @@ struct PluginUiRegistry::PanelState
     bool               enabled   = true;
 };
 
+#ifdef SPECTRA_USE_IMGUI
+// Draws a plugin's panel.  When the plugin throws or crashes, ImGui's stacks
+// are put back as they were, and the panel stays empty until the plugin is
+// disabled and enabled again.
+void PluginUiRegistry::draw_guarded(PanelState& state)
+{
+    ImGuiErrorRecoveryState before;
+    ImGui::ErrorRecoveryStoreState(&before);
+    const auto result =
+        plugin_guard_invoke(state.title.c_str(),
+                            [&]() { state.draw(state.user_data, ImGui::GetCurrentContext()); });
+    if (result == PluginCallResult::Success)
+        return;
+    state.enabled                      = false;
+    ImGuiIO&   io                      = ImGui::GetIO();
+    const bool assert_was              = io.ConfigErrorRecoveryEnableAssert;
+    io.ConfigErrorRecoveryEnableAssert = false;
+    ImGui::ErrorRecoveryTryToRecoverState(&before);
+    io.ConfigErrorRecoveryEnableAssert = assert_was;
+}
+#endif
+
 // Plain data only until sync(): on Windows add_panel() runs in the plugin's
 // own copy of this code, and anything polymorphic it created (a shared_ptr
 // control block) would be released after the plugin is unloaded.  sync() runs
@@ -46,6 +71,7 @@ struct PluginUiRegistry::PanelRecord
     const void*                 owner           = nullptr;
     std::shared_ptr<PanelState> state;   // created by sync()
     ui::shell::PanelRegistry*   installed_in = nullptr;
+    std::optional<bool>         shown;   // in the window it was in before
 };
 
 struct PluginUiRegistry::ItemRecord
@@ -71,7 +97,17 @@ void PluginUiRegistry::set_host(ui::shell::PanelRegistry* panels,
         // The previous host is going away: forget what was installed there
         // (a new registry may even reuse its address).
         for (auto& rec : panel_records_)
+        {
+#ifdef SPECTRA_USE_IMGUI
+            if (rec.installed_in && rec.installed_in == panels_)
+                if (const ui::shell::Panel* panel = panels_->find(rec.id))
+                    rec.shown = panel->visible();
+#endif
             rec.installed_in = nullptr;
+            if (rec.state)
+                rec.state->alive = false;
+            rec.state.reset();   // sync() makes a new one for the new host
+        }
         for (auto& rec : item_records_)
             rec.installed_in = nullptr;
         created_menus_.clear();
@@ -316,13 +352,16 @@ bool PluginUiRegistry::sync()
                         return;
                     ImGui::SetNextWindowSize(ImVec2(380.0f, 300.0f), ImGuiCond_FirstUseEver);
                     if (ImGui::Begin(state->title.c_str(), p_open))
-                        state->draw(state->user_data, ImGui::GetCurrentContext());
+                        draw_guarded(*state);
                     ImGui::End();
                 });
             if (!panels_->add(std::move(panel)))
                 continue;
             rec.installed_in = panels_;
             changed          = true;
+            if (rec.shown)
+                panels_->set_visible(rec.id, *rec.shown);
+            rec.shown.reset();
         }
         if (!rec.enabled)
         {

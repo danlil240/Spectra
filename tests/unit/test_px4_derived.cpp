@@ -227,7 +227,7 @@ TEST(Px4DerivedMath, WrapDegKeepsAnglesInHalfOpenRange)
 TEST(Px4DerivedMath, ResampleHoldHoldsTheLatestSample)
 {
     const std::vector<double> t{1.0, 2.0, 4.0};
-    const std::vector<float>  v{10.0f, 20.0f, 40.0f};
+    const std::vector<double> v{10.0f, 20.0f, 40.0f};
     const std::vector<double> dst{0.5, 1.0, 1.9, 2.0, 3.0, 4.0, 9.0};
     const auto                out = resample_hold({t, v}, dst);
     ASSERT_EQ(out.size(), dst.size());
@@ -243,7 +243,7 @@ TEST(Px4DerivedMath, ResampleHoldHoldsTheLatestSample)
 TEST(Px4DerivedMath, ResampleLinearInterpolatesAndDoesNotExtrapolate)
 {
     const std::vector<double> t{1.0, 2.0, 4.0};
-    const std::vector<float>  v{10.0f, 20.0f, 40.0f};
+    const std::vector<double> v{10.0f, 20.0f, 40.0f};
     const std::vector<double> dst{0.5, 1.0, 1.5, 3.0, 4.0, 4.5};
     const auto                out = resample_linear({t, v}, dst);
     ASSERT_EQ(out.size(), dst.size());
@@ -263,7 +263,7 @@ TEST(Px4DerivedMath, ResamplingKeepsLargeTimestampsInDouble)
     // Boot seconds beyond float resolution: 0.001 s steps at 100000 s.
     const double              base = 100000.0;
     const std::vector<double> t{base, base + 0.001, base + 0.002};
-    const std::vector<float>  v{0.0f, 1.0f, 2.0f};
+    const std::vector<double> v{0.0f, 1.0f, 2.0f};
     const std::vector<double> dst{base + 0.0005, base + 0.0015};
     const auto                out = resample_linear({t, v}, dst);
     EXPECT_NEAR(out[0], 0.5f, 1e-4f);
@@ -273,9 +273,9 @@ TEST(Px4DerivedMath, ResamplingKeepsLargeTimestampsInDouble)
 TEST(Px4DerivedMath, AlignToFirstUsesTheFirstOperandsTimes)
 {
     const std::vector<double> ta{0.0, 1.0, 2.0};
-    const std::vector<float>  va{1.0f, 2.0f, 3.0f};
+    const std::vector<double> va{1.0f, 2.0f, 3.0f};
     const std::vector<double> tb{0.5, 1.5, 2.5};
-    const std::vector<float>  vb{10.0f, 20.0f, 30.0f};
+    const std::vector<double> vb{10.0f, 20.0f, 30.0f};
     const SignalView          ops[] = {{ta, va}, {tb, vb}};
     const auto                cols  = align_to_first(ops);
     ASSERT_EQ(cols.size(), 2u);
@@ -289,11 +289,11 @@ TEST(Px4DerivedMath, AlignToFirstUsesTheFirstOperandsTimes)
 TEST(Px4DerivedMath, VectorNormOfTwoAndThreeComponents)
 {
     const std::vector<double> t{0.0, 1.0};
-    const std::vector<float>  x{3.0f, 0.0f};
-    const std::vector<float>  y{4.0f, 0.0f};
-    const std::vector<float>  z{12.0f, 2.0f};
+    const std::vector<double> x{3.0f, 0.0f};
+    const std::vector<double> y{4.0f, 0.0f};
+    const std::vector<double> z{12.0f, 2.0f};
     std::vector<double>       out_t;
-    std::vector<float>        out_v;
+    std::vector<double>       out_v;
 
     const SignalView xy[] = {{t, x}, {t, y}};
     vector_norm(xy, out_t, out_v);
@@ -312,11 +312,11 @@ TEST(Px4DerivedMath, VectorNormOfTwoAndThreeComponents)
 TEST(Px4DerivedMath, TrackingErrorHoldsTheSetpointOnTheEstimatesTimes)
 {
     const std::vector<double> te{0.0, 1.0, 2.0, 3.0};
-    const std::vector<float>  ve{1.0f, 1.0f, 2.0f, 2.0f};
+    const std::vector<double> ve{1.0f, 1.0f, 2.0f, 2.0f};
     const std::vector<double> ts{0.5, 2.5};
-    const std::vector<float>  vs{10.0f, 20.0f};
+    const std::vector<double> vs{10.0f, 20.0f};
     std::vector<double>       t;
-    std::vector<float>        v;
+    std::vector<double>       v;
     tracking_error({te, ve}, {ts, vs}, false, t, v);
 
     // t = 0 has no setpoint yet and is dropped; the setpoint is held, not
@@ -331,23 +331,82 @@ TEST(Px4DerivedMath, TrackingErrorHoldsTheSetpointOnTheEstimatesTimes)
 TEST(Px4DerivedMath, AngleTrackingErrorTakesTheShortWay)
 {
     const std::vector<double> t{0.0, 1.0};
-    const std::vector<float>  est{-179.0f, 170.0f};
-    const std::vector<float>  sp{179.0f, -170.0f};
+    const std::vector<double> est{-179.0f, 170.0f};
+    const std::vector<double> sp{179.0f, -170.0f};
     std::vector<double>       out_t;
-    std::vector<float>        out_v;
+    std::vector<double>       out_v;
     tracking_error({t, est}, {t, sp}, true, out_t, out_v);
     ASSERT_EQ(out_v.size(), 2u);
     EXPECT_NEAR(out_v[0], -2.0f, 1e-4f);
     EXPECT_NEAR(out_v[1], 20.0f, 1e-4f);
 }
 
+// PX4 writes NaN when a setpoint is not in use: the error ends there and starts again
+// with the next setpoint.
+TEST(Px4DerivedMath, TrackingErrorStopsWhileTheSetpointIsNotInUse)
+{
+    const std::vector<double> et{0.0, 1.0, 2.0, 3.0, 4.0, 5.0};
+    const std::vector<double> ev(6, 1.0);
+    const std::vector<double> st{0.0, 2.0, 5.0};
+    const std::vector<double> sv{3.0, std::nan(""), 4.0};
+    std::vector<double>       t;
+    std::vector<double>       v;
+    tracking_error({et, ev}, {st, sv}, false, t, v);
+    ASSERT_EQ(t, (std::vector<double>{0.0, 1.0, 2.0, 5.0}));
+    EXPECT_DOUBLE_EQ(v[1], 2.0);
+    EXPECT_TRUE(std::isnan(v[2]));
+    EXPECT_DOUBLE_EQ(v[3], 3.0);
+}
+
+// The setpoint topic falls silent when PX4 leaves the mode that publishes it.
+TEST(Px4DerivedMath, TrackingErrorEndsWithASteadySetpointTopic)
+{
+    std::vector<double> et, ev, st, sv;
+    for (int i = 0; i < 100; ++i)
+    {
+        et.push_back(0.1 * i);
+        ev.push_back(1.0);
+        if (i < 20 || i >= 80)
+        {
+            st.push_back(0.1 * i);
+            sv.push_back(2.0);
+        }
+    }
+    std::vector<double> t;
+    std::vector<double> v;
+    tracking_error({et, ev}, {st, sv}, false, t, v);
+    const auto gap = std::find_if(v.begin(), v.end(), [](double x) { return std::isnan(x); });
+    ASSERT_NE(gap, v.end());
+    EXPECT_NEAR(t[static_cast<size_t>(gap - v.begin())], 2.5, 0.11);
+    EXPECT_NEAR(t[static_cast<size_t>(gap - v.begin()) + 1], 8.0, 1e-9);
+    EXPECT_NEAR(t.back(), 9.9, 1e-9);
+}
+
+TEST(Px4DerivedMath, AnAngleIsBrokenWhereItWraps)
+{
+    std::vector<double> t{0.0, 1.0, 2.0, 3.0};
+    std::vector<double> v{170.0, 179.0, -179.0, -170.0};
+    std::vector<double> same_t = t;
+    std::vector<double> same_v = v;
+    break_at_angle_wraps(same_t, same_v, 0.0);   // not an angle
+    EXPECT_EQ(same_v, v);
+    break_at_angle_wraps(t, v, 360.0);
+    ASSERT_EQ(t, (std::vector<double>{0.0, 1.0, 1.5, 2.0, 3.0}));
+    EXPECT_TRUE(std::isnan(v[2]));
+
+    EXPECT_DOUBLE_EQ(angle_full_turn("vehicle_attitude", "yaw_deg"), 360.0);
+    EXPECT_DOUBLE_EQ(angle_full_turn("vehicle_attitude", "pitch_deg"), 0.0);
+    EXPECT_NEAR(angle_full_turn("vehicle_local_position", "heading"), 2.0 * kPi, 1e-12);
+    EXPECT_DOUBLE_EQ(angle_full_turn("vehicle_local_position", "x"), 0.0);
+}
+
 TEST(Px4DerivedMath, DropNonFiniteKeepsTimesAndValuesAligned)
 {
     std::vector<double> t{0.0, 1.0, 2.0, 3.0};
-    std::vector<float>  v{1.0f, std::nanf(""), 3.0f, INFINITY};
+    std::vector<double> v{1.0f, std::nanf(""), 3.0f, INFINITY};
     drop_non_finite(t, v);
     EXPECT_EQ(t, (std::vector<double>{0.0, 2.0}));
-    EXPECT_EQ(v, (std::vector<float>{1.0f, 3.0f}));
+    EXPECT_EQ(v, (std::vector<double>{1.0f, 3.0f}));
 }
 
 TEST(Px4DerivedMath, EulerSeriesFollowsTheFirstComponentsTimes)
@@ -355,10 +414,10 @@ TEST(Px4DerivedMath, EulerSeriesFollowsTheFirstComponentsTimes)
     // Components with their own time vectors: the result is on w's times.
     const std::vector<double> tw{0.0, 1.0, 2.0};
     const std::vector<double> tx{0.0, 1.0, 2.0};
-    std::vector<float>        w;
-    std::vector<float>        x;
-    std::vector<float>        y;
-    std::vector<float>        z;
+    std::vector<double>       w;
+    std::vector<double>       x;
+    std::vector<double>       y;
+    std::vector<double>       z;
     for (int i = 0; i < 3; ++i)
     {
         const auto q = quat_f(10.0 * (i + 1), 0.0, 0.0);
@@ -369,9 +428,9 @@ TEST(Px4DerivedMath, EulerSeriesFollowsTheFirstComponentsTimes)
     }
     const SignalView    comps[] = {{tw, w}, {tx, x}, {tx, y}, {tx, z}};
     std::vector<double> t;
-    std::vector<float>  roll;
-    std::vector<float>  pitch;
-    std::vector<float>  yaw;
+    std::vector<double> roll;
+    std::vector<double> pitch;
+    std::vector<double> yaw;
     euler_from_quaternion_series(comps, t, roll, pitch, yaw);
     ASSERT_EQ(roll.size(), 3u);
     EXPECT_NEAR(roll[0], 10.0f, 1e-3f);
@@ -446,7 +505,7 @@ TEST(Px4DerivedTable, OnlySignalsWhoseInputsExistAreAvailable)
 
 TEST(Px4DerivedTable, ComputesEulerErrorAndNormsFromAReader)
 {
-    std::map<std::string, std::pair<std::vector<double>, std::vector<float>>> data;
+    std::map<std::string, std::pair<std::vector<double>, std::vector<double>>> data;
     const auto put_quat = [&](const std::string&         topic,
                               const std::string&         base,
                               const std::vector<double>& t,
@@ -456,7 +515,7 @@ TEST(Px4DerivedTable, ComputesEulerErrorAndNormsFromAReader)
         for (size_t k = 0; k < 4; ++k)
             data[topic + "/" + base + "[" + std::to_string(k) + "]"] = {
                 t,
-                std::vector<float>(t.size(), q[k])};
+                std::vector<double>(t.size(), q[k])};
     };
     put_quat("vehicle_attitude", "q", {1.0, 2.0}, 10.0);
     put_quat("vehicle_attitude_setpoint", "q_d", {0.5, 1.5}, 25.0);
@@ -467,7 +526,7 @@ TEST(Px4DerivedTable, ComputesEulerErrorAndNormsFromAReader)
                                  uint8_t,
                                  const std::string&   path,
                                  std::vector<double>& t,
-                                 std::vector<float>&  v)
+                                 std::vector<double>& v)
     {
         const auto it = data.find(topic + "/" + path);
         if (it == data.end())
@@ -478,7 +537,32 @@ TEST(Px4DerivedTable, ComputesEulerErrorAndNormsFromAReader)
     };
 
     std::vector<double> t;
-    std::vector<float>  v;
+    std::vector<double> v;
+
+    // One read of the quaternions serves all angles, with the same result.
+    size_t            reads    = 0;
+    const FieldReader counting = [&](const std::string&   topic,
+                                     uint8_t              multi_id,
+                                     const std::string&   path,
+                                     std::vector<double>& ts,
+                                     std::vector<double>& vs)
+    {
+        ++reads;
+        return read(topic, multi_id, path, ts, vs);
+    };
+    EulerCache cache;
+    for (const char* name : {"roll_deg", "pitch_deg", "yaw_deg", "roll_error_deg"})
+    {
+        const DerivedSignalDef& def = *find_derived_signal("vehicle_attitude", name);
+        ASSERT_TRUE(compute_derived_signal(def, 0, counting, t, v, &cache)) << name;
+        std::vector<double> t1;
+        std::vector<double> v1;
+        ASSERT_TRUE(compute_derived_signal(def, 0, read, t1, v1)) << name;
+        EXPECT_EQ(t, t1) << name;
+        EXPECT_EQ(v, v1) << name;
+    }
+    EXPECT_EQ(reads, 8u);
+
     ASSERT_TRUE(compute_derived_signal(*find_derived_signal("vehicle_attitude", "roll_error_deg"),
                                        0,
                                        read,
@@ -594,7 +678,7 @@ TEST(Px4DerivedFormula, EvaluatesOnTheFirstOperandsTimeBase)
                                 uint8_t,
                                 const std::string&   path,
                                 std::vector<double>& t,
-                                std::vector<float>&  v)
+                                std::vector<double>& v)
     {
         if (topic == "a" && path == "x")
         {
@@ -611,7 +695,7 @@ TEST(Px4DerivedFormula, EvaluatesOnTheFirstOperandsTimeBase)
         return false;
     };
     std::vector<double> t;
-    std::vector<float>  v;
+    std::vector<double> v;
     ASSERT_TRUE(evaluate_formula(f, read, {}, t, v, err)) << err;
     EXPECT_EQ(t, (std::vector<double>{1.0, 2.0, 3.0}));
     EXPECT_FLOAT_EQ(v[0], 2.0f + 10.0f);
@@ -619,7 +703,7 @@ TEST(Px4DerivedFormula, EvaluatesOnTheFirstOperandsTimeBase)
     EXPECT_FLOAT_EQ(v[2], 6.0f + 30.0f);
 }
 
-TEST(Px4DerivedFormula, DropsNonFiniteSamplesAndSupportsFunctionsAndTime)
+TEST(Px4DerivedFormula, NonFiniteSamplesBreakTheLineAndSupportsFunctionsAndTime)
 {
     std::string err;
 
@@ -629,7 +713,7 @@ TEST(Px4DerivedFormula, DropsNonFiniteSamplesAndSupportsFunctionsAndTime)
                                 uint8_t,
                                 const std::string&   path,
                                 std::vector<double>& t,
-                                std::vector<float>&  v)
+                                std::vector<double>& v)
     {
         if (path != "x")
             return false;
@@ -638,11 +722,12 @@ TEST(Px4DerivedFormula, DropsNonFiniteSamplesAndSupportsFunctionsAndTime)
         return true;
     };
     std::vector<double> t;
-    std::vector<float>  v;
+    std::vector<double> v;
     ASSERT_TRUE(evaluate_formula(f, read, {}, t, v, err)) << err;
-    EXPECT_EQ(t, (std::vector<double>{10.0, 12.0}));   // 1/0 is dropped
+    EXPECT_EQ(t, (std::vector<double>{10.0, 11.0, 12.0}));
     EXPECT_FLOAT_EQ(v[0], 0.5f);
-    EXPECT_FLOAT_EQ(v[1], 0.25f);
+    EXPECT_TRUE(std::isnan(v[1]));   // 1/0 breaks the line
+    EXPECT_FLOAT_EQ(v[2], 0.25f);
 
     ASSERT_TRUE(parse_formula("max(a.x, 1) + t", f, err)) << err;
     ASSERT_TRUE(evaluate_formula(f, read, {}, t, v, err)) << err;
@@ -662,7 +747,7 @@ TEST(Px4DerivedFormula, StatefulFunctionsUseTheSampleTimes)
                                 uint8_t,
                                 const std::string&   path,
                                 std::vector<double>& t,
-                                std::vector<float>&  v)
+                                std::vector<double>& v)
     {
         if (path != "x")
             return false;
@@ -671,7 +756,7 @@ TEST(Px4DerivedFormula, StatefulFunctionsUseTheSampleTimes)
         return true;
     };
     std::vector<double> t;
-    std::vector<float>  v;
+    std::vector<double> v;
     ASSERT_TRUE(evaluate_formula(f, read, {}, t, v, err)) << err;
     // The first sample has no derivative and is dropped.
     EXPECT_EQ(t, (std::vector<double>{100.5, 101.5}));
@@ -693,7 +778,7 @@ TEST(Px4DerivedFormula, MissingFieldIsReported)
                                 uint8_t,
                                 const std::string&,
                                 std::vector<double>& t,
-                                std::vector<float>&  v)
+                                std::vector<double>& v)
     {
         if (topic != "a")
             return false;
@@ -702,7 +787,7 @@ TEST(Px4DerivedFormula, MissingFieldIsReported)
         return true;
     };
     std::vector<double> t;
-    std::vector<float>  v;
+    std::vector<double> v;
     EXPECT_FALSE(evaluate_formula(f, read, {}, t, v, err));
     EXPECT_NE(err.find("b.y"), std::string::npos);
 }
@@ -717,7 +802,7 @@ TEST(Px4DerivedFormula, UnqualifiedOperandsReadTheBestInstance)
                                  uint8_t multi,
                                  const std::string&,
                                  std::vector<double>& t,
-                                 std::vector<float>&  v)
+                                 std::vector<double>& v)
     {
         asked.push_back(multi);
         t = {0.0};
@@ -725,7 +810,7 @@ TEST(Px4DerivedFormula, UnqualifiedOperandsReadTheBestInstance)
         return true;
     };
     std::vector<double> t;
-    std::vector<float>  v;
+    std::vector<double> v;
     ASSERT_TRUE(evaluate_formula(
         f,
         read,
@@ -761,7 +846,7 @@ TEST(Px4DerivedFields, DerivedSignalsAreListedAndExtracted)
     EXPECT_FALSE(log.has_field("vehicle_attitude", 0, "speed_h"));
 
     std::vector<double> t;
-    std::vector<float>  v;
+    std::vector<double> v;
     ASSERT_TRUE(log.read("vehicle_attitude", "roll_deg", -1, 0, t, v));
     ASSERT_EQ(v.size(), 3u);
     EXPECT_NEAR(v[0], 10.0f, 1e-3f);
@@ -769,7 +854,7 @@ TEST(Px4DerivedFields, DerivedSignalsAreListedAndExtracted)
 
     // The time axis is exactly the log's, in double.
     std::vector<double> qt;
-    std::vector<float>  qv;
+    std::vector<double> qv;
     ASSERT_TRUE(log.read("vehicle_attitude", "q", 0, 0, qt, qv));
     EXPECT_EQ(t, qt);
 
@@ -799,6 +884,56 @@ TEST(Px4DerivedFields, DerivedSignalsAreListedAndExtracted)
     EXPECT_NEAR(v[0], 0.5f, 1e-6f);
 }
 
+// Yaw through south, and an attitude setpoint that is NaN for a while: no line over the
+// full height and none across the part without a setpoint.
+TEST(Px4DerivedFields, YawAndAMissingSetpointBreakThePlottedLine)
+{
+    TempDir     dir("breaks");
+    ULogBuilder b;
+    b.add_format("vehicle_attitude:uint64_t timestamp;float[4] q");
+    b.add_format("vehicle_attitude_setpoint:uint64_t timestamp;float[4] q_d");
+    b.add_subscription(0, 1, "vehicle_attitude");
+    b.add_subscription(0, 2, "vehicle_attitude_setpoint");
+    const float nan = std::nanf("");
+    for (int i = 0; i < 20; ++i)
+    {
+        const double t = 1.0 + 0.1 * i;
+        add_row(b, 1, t, quat_f(0.0, 0.0, wrap_deg(171.0 + 1.0 * i)));
+        if (i >= 5 && i < 10)
+            add_row(b, 2, t, std::array<float, 4>{nan, nan, nan, nan});
+        else
+            add_row(b, 2, t, quat_f(3.0, 0.0, 0.0));
+    }
+    const std::string            path = b.write_to_file(dir.path("breaks.ulg"));
+    spectra::logs::ULogLogReader index;
+    ASSERT_TRUE(index.open(path));
+    const Px4LogFields log(index);
+
+    const auto plotted = [&](const char* topic, const char* field)
+    {
+        spectra::Figure      fig;
+        std::string          error;
+        spectra::LineSeries* line =
+            plot_px4_field(fig.subplot(1, 1, 1), log, topic, field, 0, error);
+        EXPECT_NE(line, nullptr) << error;
+        std::vector<float> y;
+        if (line)
+            y.assign(line->y_data().begin(), line->y_data().end());
+        return y;
+    };
+    const auto breaks = [](const std::vector<float>& y)
+    { return std::count_if(y.begin(), y.end(), [](float v) { return std::isnan(v); }); };
+
+    EXPECT_EQ(breaks(plotted("vehicle_attitude", "yaw_deg")), 1);
+    EXPECT_EQ(breaks(plotted("vehicle_attitude_setpoint", "roll_deg")), 1);
+    EXPECT_EQ(breaks(plotted("vehicle_attitude", "roll_error_deg")), 1);
+    // What is read (and exported) has no extra sample at the wrap.
+    std::vector<double> t;
+    std::vector<double> v;
+    ASSERT_TRUE(log.read("vehicle_attitude", "yaw_deg", -1, 0, t, v));
+    EXPECT_EQ(v.size(), 20u);
+}
+
 TEST(Px4DerivedFields, SignalsWithoutTheirInputsAreAbsent)
 {
     TempDir                      dir("manager_missing");
@@ -810,7 +945,7 @@ TEST(Px4DerivedFields, SignalsWithoutTheirInputsAreAbsent)
     EXPECT_TRUE(contains(att, "roll_deg"));
     EXPECT_FALSE(contains(att, "roll_error_deg"));   // no setpoint in this log
     std::vector<double> t;
-    std::vector<float>  v;
+    std::vector<double> v;
     EXPECT_FALSE(log.read("vehicle_attitude", "roll_error_deg", -1, 0, t, v));
     EXPECT_FALSE(log.read("vehicle_attitude_setpoint", "roll_deg", -1, 0, t, v));
 }
@@ -829,7 +964,7 @@ TEST(Px4DerivedFields, ARealFieldOfTheSameNameWins)
 
     EXPECT_EQ(log.topic_fields("vehicle_attitude"), (std::vector<std::string>{"roll_deg"}));
     std::vector<double> t;
-    std::vector<float>  v;
+    std::vector<double> v;
     ASSERT_TRUE(log.read("vehicle_attitude", "roll_deg", -1, 0, t, v));
     EXPECT_FLOAT_EQ(v[0], 7.0f);
 }
@@ -842,7 +977,7 @@ TEST(Px4DerivedFields, FormulaOverALog)
     const Px4LogFields log(reader);
 
     std::vector<double> t;
-    std::vector<float>  v;
+    std::vector<double> v;
     std::string         err;
     // Operands on different time bases: the setpoint x (2, 3, 4 at 0.5, 1.5, 2.5 s) is
     // linearly interpolated onto x's times (1, 2, 3 s); t = 3 s is past the last

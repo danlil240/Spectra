@@ -32,7 +32,8 @@ struct SectionAnimState
 
 // Global section animation registry (keyed by section label pointer or ID).
 // Call update_section_animations() once per frame to advance all animations.
-void              update_section_animations(float dt);
+// @p at_once: they open and close without one.
+void              update_section_animations(float dt, bool at_once = false);
 bool              any_section_animations_active();
 SectionAnimState& get_section_anim(const char* id);
 

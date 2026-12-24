@@ -17,6 +17,8 @@
 //     the executor thread only copies each message into the queue.  When the
 //     queue is full (message count or bytes) the message is dropped and counted
 //     (dropped_message_count()); stop() drains the queue before it closes the bag.
+//   - Each topic is subscribed with a QoS that fits its publishers, looked at again
+//     while recording.  A topic that cannot be recorded is skipped: topic_status().
 //
 // Gated behind SPECTRA_ROS2_BAG — if that define is absent the entire header
 // compiles to empty stubs so callers can #include it unconditionally.
@@ -32,9 +34,9 @@
 //   recorder.stop();
 //
 // Thread-safety:
-//   All public methods lock an internal mutex.  start() and stop() are safe
-//   to call from any thread.  Callbacks are invoked from the writer thread with
-//   the mutex held — keep them short.
+//   All public methods may be called from any thread.  The state and the statistics
+//   never wait for the disk.  Callbacks are invoked from the writer thread with an
+//   internal mutex held — keep them short.
 //
 // Error handling:
 //   start() returns false and sets last_error() on failure.
@@ -60,7 +62,10 @@
     #include <rosbag2_cpp/writer.hpp>
     #include <rosbag2_storage/storage_options.hpp>
 
+    #include "callback_gate.hpp"
     #include "generic_subscription_compat.hpp"
+    #include "recorded_topics.hpp"
+    #include "subscription_qos.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -73,7 +78,7 @@ enum class RecordingState
 {
     Idle,        // not recording
     Recording,   // actively writing messages
-    Stopping,    // stop() called, finishing current file
+    Stopping,    // stop() or request_stop() called, writing what is queued
 };
 
 // ---------------------------------------------------------------------------
@@ -125,7 +130,8 @@ class BagRecorder
     void               set_storage_id(const std::string& id);
     const std::string& storage_id() const noexcept;
 
-    // QoS reliability for subscriptions: true = reliable (default), false = best-effort.
+    // true (default) = reliable delivery where every publisher of the topic offers it;
+    // false = best effort always.
     void set_reliable_qos(bool reliable) noexcept;
     bool reliable_qos() const noexcept;
 
@@ -154,14 +160,18 @@ class BagRecorder
     //   .mcap → "mcap"
     //   other → "sqlite3" (default)
     //
-    // Returns true on success; false on failure (see last_error()).
-    // Calling start() while already recording returns false immediately.
+    // A topic that cannot be recorded (gone, unknown message type) is skipped, see
+    // topic_status().  Returns false when nothing can be recorded (see last_error()),
+    // and immediately while already recording or still writing the last recording.
     bool start(const std::string& bag_path, const std::vector<std::string>& topics);
 
     // Stop recording and flush the writer.
     // Blocks until all pending writes complete and the file is finalized.
     // No-op if not recording.
     void stop();
+
+    // As stop(), without waiting: the state is Stopping until the bag is complete.
+    void request_stop();
 
     // ------------------------------------------------------------------
     // State / Statistics
@@ -191,8 +201,11 @@ class BagRecorder
     // Topics currently being recorded (empty if not recording).
     std::vector<std::string> recorded_topics() const;
 
-    // Messages dropped since start() because the queue was full or the bag could
-    // no longer be written.
+    // Every topic that start() was asked for; kept until the next start().
+    std::vector<RecordedTopic> topic_status() const;
+
+    // Messages dropped since start() because the queue was full, and those that were
+    // waiting when the bag could no longer be written.
     uint64_t dropped_message_count() const noexcept;
 
     // Messages waiting for the writer thread right now.
@@ -218,7 +231,7 @@ class BagRecorder
     using SplitCallback = std::function<void(const RecordingSplitInfo&)>;
     void set_split_callback(SplitCallback cb);
 
-    // Called on each message write error.
+    // Called when the bag can no longer be written, which ends the recording.
     using ErrorCallback = std::function<void(const std::string& error)>;
     void set_error_callback(ErrorCallback cb);
 
@@ -226,17 +239,48 @@ class BagRecorder
     // Error handling
     // ------------------------------------------------------------------
 
-    const std::string& last_error() const noexcept;
-    void               clear_error() noexcept;
+    std::string last_error() const;
+    void        clear_error() noexcept;
 
    private:
-    // Create subscriptions for each topic in topics_.
-    bool subscribe_topics();
+    void set_error(std::string text);
+
+    // A subscription and its gate: an executor may still be in the callback when the
+    // recorder lets go of the subscription.
+    struct Feed
+    {
+        rclcpp::GenericSubscription::SharedPtr subscription;
+        std::shared_ptr<CallbackGate>          gate;
+
+        // The callback does not run after this returns.
+        void close();
+    };
+
+    // One topic of the recording.
+    struct Topic
+    {
+        RecordedTopic status;
+        std::string   type;
+        TopicQos      qos;
+        Feed          feed;
+    };
+
+    // Register and subscribe each of `topics`; false when none can be recorded.
+    bool subscribe_topics(const std::vector<std::string>& topics);
+
+    TopicQos choose_qos(const std::vector<TopicQos>& offered) const;
+    // Throws when the message type cannot be loaded.
+    Feed subscribe(const std::string& topic, const std::string& type, const TopicQos& qos);
+
+    // Subscribe again where the publishers changed and the QoS no longer fits them
+    // (writer thread).
+    void update_subscriptions();
+
+    // No message enters the queue after this returns.
+    void cancel_subscriptions();
 
     // Message callback for all subscriptions (executor thread): copies into the queue.
-    void on_message(const std::string&                       topic_name,
-                    const std::string&                       message_type,
-                    sub_compat::SerializedMessageCallbackArg msg);
+    void on_message(const std::string& topic_name, sub_compat::SerializedMessageCallbackArg msg);
 
     // One queued message.
     struct QueuedMessage
@@ -248,6 +292,10 @@ class BagRecorder
 
     // Writer thread body: pops the queue and writes until stopped and drained.
     void writer_loop();
+
+    // The bag cannot be written any more: ends the recording and reports `why`.
+    // Caller must hold mutex_ (writer thread).
+    void fail(const std::string& why);
 
     // Write one message to the bag (takes mutex_).
     void write_message(const QueuedMessage& m);
@@ -287,40 +335,39 @@ class BagRecorder
     std::mutex              lifecycle_mutex_;   // serializes start() / stop()
 
     // Configuration (immutable after start())
-    uint64_t    max_size_bytes_{0};
-    double      max_duration_seconds_{0.0};
-    std::string storage_id_override_;
-    bool        reliable_qos_{true};
+    uint64_t          max_size_bytes_{0};
+    double            max_duration_seconds_{0.0};
+    std::string       storage_id_override_;
+    std::atomic<bool> reliable_qos_{true};
 
-    // Runtime state
-    RecordingState state_{RecordingState::Idle};
-    std::string    base_path_;      // path as passed to start()
-    std::string    current_path_;   // path of the currently-open file
-    uint32_t       split_index_{0};
-    uint64_t       message_count_{0};       // total messages since start()
-    uint64_t       bytes_total_{0};         // total bytes since start()
-    uint64_t       bytes_since_split_{0};   // bytes in the current file
+    // Runtime state.  Atomic what the UI reads: mutex_ is held during disk writes.
+    std::atomic<RecordingState> state_{RecordingState::Idle};
+    std::string                 base_path_;      // path as passed to start()
+    std::string                 current_path_;   // path of the currently-open file
+    std::atomic<uint32_t>       split_index_{0};
+    std::atomic<uint64_t>       message_count_{0};       // total messages since start()
+    std::atomic<uint64_t>       bytes_total_{0};         // total bytes since start()
+    uint64_t                    bytes_since_split_{0};   // bytes in the current file
 
-    std::chrono::steady_clock::time_point start_time_;
-    std::chrono::steady_clock::time_point split_start_time_;
-
-    std::vector<std::string> topics_;
+    std::atomic<std::chrono::steady_clock::time_point> start_time_{};
+    std::chrono::steady_clock::time_point              split_start_time_;
 
     // rosbag2 writer
     std::unique_ptr<rosbag2_cpp::Writer> writer_;
 
-    // Registered topic types (topic_name → message_type)
-    std::unordered_map<std::string, std::string> topic_type_map_;
-
-    // Active subscriptions
-    std::vector<rclcpp::GenericSubscription::SharedPtr> subscriptions_;
+    // The list changes in start() only; topics_mutex_ guards what is in it.  Never held
+    // during a disk write, a subscribe or a graph query.
+    mutable std::mutex                      topics_mutex_;
+    std::vector<Topic>                      topics_;
+    std::unordered_map<std::string, size_t> topic_index_;
 
     // Callbacks
     SplitCallback split_cb_;
     ErrorCallback error_cb_;
 
     // Last error string
-    std::string last_error_;
+    mutable std::mutex error_mutex_;
+    std::string        last_error_;
 
     // Writer thread and its bounded queue.
     std::thread               writer_thread_;
@@ -345,6 +392,8 @@ class BagRecorder
     #include <functional>
     #include <string>
     #include <vector>
+
+    #include "recorded_topics.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -382,6 +431,7 @@ class BagRecorder
 
     bool start(const std::string&, const std::vector<std::string>&) { return false; }
     void stop() {}
+    void request_stop() {}
 
     RecordingState           state() const noexcept { return RecordingState::Idle; }
     bool                     is_recording() const noexcept { return false; }
@@ -392,6 +442,8 @@ class BagRecorder
     double                   elapsed_seconds() const noexcept { return 0.0; }
     uint32_t                 split_index() const noexcept { return 0; }
     std::vector<std::string> recorded_topics() const { return {}; }
+
+    std::vector<RecordedTopic> topic_status() const { return {}; }
 
     void        set_max_queue_messages(std::size_t) noexcept {}
     std::size_t max_queue_messages() const noexcept { return 0; }

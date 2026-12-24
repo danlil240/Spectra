@@ -1,13 +1,30 @@
 #include "workspace_document.hpp"
 
 #include <cctype>
+#include <condition_variable>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
+#include <set>
 #include <system_error>
+#include <utility>
 
+#include "figure_copy.hpp"
 #include "figure_serializer.hpp"
+
+#ifdef _WIN32
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <windows.h>
+#else
+    #include <cerrno>
+    #include <fcntl.h>
+    #include <unistd.h>
+#endif
 
 namespace spectra
 {
@@ -43,6 +60,34 @@ bool get_blob(std::string_view bytes, size_t& pos, std::string& out)
     return true;
 }
 
+// Waits until the closed file @p path is on the disk.  False on a write error;
+// a file system that cannot flush is not one.
+bool flush_to_disk(const std::filesystem::path& path)
+{
+#ifdef _WIN32
+    const HANDLE file = CreateFileW(path.c_str(),
+                                    GENERIC_WRITE,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    nullptr,
+                                    OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL,
+                                    nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return true;
+    const bool  ok    = FlushFileBuffers(file) != 0;
+    const DWORD error = ok ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(file);
+    return ok || (error != ERROR_DISK_FULL && error != ERROR_HANDLE_DISK_FULL);
+#else
+    const int file = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
+    if (file < 0)
+        return true;
+    const int error = ::fsync(file) == 0 ? 0 : errno;
+    ::close(file);
+    return error != EIO && error != ENOSPC && error != EDQUOT;
+#endif
+}
+
 }   // namespace
 
 std::string WorkspaceDocument::encode(const WorkspaceDocumentContents& contents)
@@ -64,6 +109,47 @@ std::string WorkspaceDocument::encode(const WorkspaceDocumentContents& contents)
         out += b;
     }
     return out;
+}
+
+bool WorkspaceDocument::write(std::ostream&                  out,
+                              const std::string&             workspace_json,
+                              const std::vector<FigureCopy>& figures,
+                              std::string*                   error)
+{
+    std::string head(MAGIC, 4);
+    put_u32(head, VERSION);
+    put_u32(head, static_cast<uint32_t>(workspace_json.size()));
+    head += workspace_json;
+    put_u32(head, static_cast<uint32_t>(figures.size()));
+    out.write(head.data(), static_cast<std::streamsize>(head.size()));
+    for (const FigureCopy& figure : figures)
+    {
+        const std::streampos length_at = out.tellp();
+        std::string          length;
+        put_u32(length, 0);
+        out.write(length.data(), 4);
+        // A figure that cannot be saved fails the whole save.
+        if (!FigureSerializer::save(out, figure))
+        {
+            if (error && out.good())
+                *error = "a figure could not be saved (see the log)";
+            return false;
+        }
+        const std::streampos end   = out.tellp();
+        const auto           bytes = static_cast<uint64_t>(end - length_at) - 4;
+        if (!fits(bytes))
+        {
+            if (error)
+                *error = "a figure of 4 GiB or more cannot be saved";
+            return false;
+        }
+        length.clear();
+        put_u32(length, static_cast<uint32_t>(bytes));
+        out.seekp(length_at);
+        out.write(length.data(), 4);
+        out.seekp(end);
+    }
+    return out.good();
 }
 
 bool WorkspaceDocument::decode(std::string_view bytes, WorkspaceDocumentContents& out)
@@ -96,7 +182,57 @@ bool WorkspaceDocument::decode(std::string_view bytes, WorkspaceDocumentContents
 
 bool WorkspaceDocument::write_file(const std::string& path,
                                    std::string_view   bytes,
-                                   std::string*       error)
+                                   std::string*       error,
+                                   bool               durable)
+{
+    return write_file(
+        path,
+        [bytes](std::ostream& out, std::string&)
+        {
+            out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            return out.good();
+        },
+        error,
+        durable);
+}
+
+namespace
+{
+
+// Windows save on threads of their own: two that write the same file take turns.
+class FileTurn
+{
+   public:
+    explicit FileTurn(std::string file) : file_(std::move(file))
+    {
+        std::unique_lock lock(mutex_);
+        done_.wait(lock, [this] { return !busy_.contains(file_); });
+        busy_.insert(file_);
+    }
+    ~FileTurn()
+    {
+        {
+            const std::lock_guard lock(mutex_);
+            busy_.erase(file_);
+        }
+        done_.notify_all();
+    }
+    FileTurn(const FileTurn&)            = delete;
+    FileTurn& operator=(const FileTurn&) = delete;
+
+   private:
+    static inline std::mutex              mutex_;
+    static inline std::condition_variable done_;
+    static inline std::set<std::string>   busy_;
+    std::string                           file_;
+};
+
+}   // namespace
+
+bool WorkspaceDocument::write_file(const std::string& path,
+                                   const Writer&      write,
+                                   std::string*       error,
+                                   bool               durable)
 {
     namespace fs = std::filesystem;
     auto fail    = [error](std::string why)
@@ -109,23 +245,45 @@ bool WorkspaceDocument::write_file(const std::string& path,
         return fail("no file name");
 
     std::error_code ec;
-    const fs::path  target(path);
+    fs::path        target(path);
+    // A link stays a link: the file it points to is replaced.
+    if (fs::is_symlink(target, ec))
+    {
+        const fs::path real = fs::weakly_canonical(target, ec);
+        if (!ec && !real.empty())
+            target = real;
+    }
     if (target.has_parent_path() && !fs::exists(target.parent_path(), ec))
         return fail("folder " + target.parent_path().string() + " does not exist");
 
-    const std::string tmp = path + ".tmp";
+    const std::string tmp = target.string() + ".tmp";
+    const FileTurn    turn(tmp);
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f.is_open())
             return fail("cannot write to " + path + " (permission denied?)");
-        f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        std::string why;
+        bool        written = false;
+        try
+        {
+            written = write(f, why);
+        }
+        catch (const std::exception& e)
+        {
+            why = e.what();   // out of memory
+        }
         f.flush();
-        if (!f.good())
+        if (!written || !f.good())
         {
             f.close();
             fs::remove(tmp, ec);
-            return fail("write error (disk full?)");
+            return fail(why.empty() ? "write error (disk full?)" : why);
         }
+    }
+    if (durable && !flush_to_disk(tmp))
+    {
+        fs::remove(tmp, ec);
+        return fail("write error (disk full?)");
     }
     fs::rename(tmp, target, ec);
     if (ec)

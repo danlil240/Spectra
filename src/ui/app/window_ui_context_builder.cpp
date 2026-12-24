@@ -1,5 +1,6 @@
 #include "window_ui_context_builder.hpp"
 
+#include <algorithm>
 #include <spectra/figure_registry.hpp>
 
 #include <utility>
@@ -21,10 +22,14 @@
         #include <SDL3/SDL.h>
     #endif
 
+    #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/series_ops.hpp"
+    #include "ui/data/csv_plot.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/figures/figure_manager.hpp"
+    #include "ui/figures/subplot_ops.hpp"
     #include "ui/figures/tab_bar.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
@@ -73,6 +78,161 @@ void rename_figure_undoable(FigureManager&     fig_mgr,
                           [apply, before]() { apply(before); },
                           [apply, title]() { apply(title); },
                           &UI_STATE_OWNER});
+}
+
+// Where the CSV picker and the log browser of a window put what they plot:
+// the figure this window shows, or a new one in it.
+void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
+{
+    auto& fig_mgr = *ui.fig_mgr;
+    ui.imgui_ui->set_csv_plot_callback(
+        [&fig_mgr, &registry](const CsvPlotRequest& request)
+        {
+            FigureId active_id = fig_mgr.active_index();
+            Figure*  fig       = registry.get(active_id);
+            // A new figure when asked for, when there is none, and when the
+            // request does not fit the active one: 3D next to 2D axes, or
+            // a column of subplots in a multi-column grid.
+            bool fresh = !fig || request.layout == CsvPlotLayout::NewFigure;
+            if (fig && request.z_col >= 0 && !fig->axes().empty())
+                fresh = true;
+            if (fig && request.layout == CsvPlotLayout::Subplots && fig->grid_cols() > 1)
+                fresh = true;
+            // "New figure" on a figure that is still empty just uses it.
+            if (fig && fresh && request.layout == CsvPlotLayout::NewFigure)
+            {
+                bool has_series = false;
+                for (const auto& ax : fig->axes())
+                    has_series = has_series || (ax && !ax->series().empty());
+                for (const auto& ax : fig->all_axes())
+                    has_series = has_series || (ax && !ax->series().empty());
+                if (!has_series && (request.z_col < 0 || fig->axes().empty()))
+                    fresh = false;
+            }
+            // A histogram next to other data needs a subplot of its own:
+            // a new figure when this one has no room for it.
+            if (fig && !fresh && request.kind == PlotKind::Histogram && request.z_col < 0
+                && !fig->axes().empty() && fig->axes().front()
+                && !histogram_fits_on(*fig->axes().front()) && !figure_has_room_for_subplot(*fig))
+                fresh = true;
+            if (fresh)
+            {
+                active_id = fig_mgr.create_figure(FigureConfig{});
+                fig       = registry.get(active_id);
+                if (!fig)
+                    return;
+            }
+            // Same helper as the Data sidebar: column offsets, datetime
+            // axis, labels and layout bindings are applied in one place.
+            // A file dropped on a subplot joins that subplot.
+            Axes* target = nullptr;
+            if (!fresh && request.has_drop_point && request.layout == CsvPlotLayout::SameAxes)
+                target = csv_axes_at(*fig, request.drop_x, request.drop_y);
+            const bool was_empty = !fig_mgr.has_data(active_id);
+            plot_csv_selection(*fig, target, request);
+            if (was_empty)
+                fig_mgr.name_after_file(active_id, request.path);
+        });
+
+    // Log browser: double-click / welcome-screen drops plot into the
+    // active figure's first axes, creating a figure when there is none.
+    auto& log_panel = ui.log_browser_panel;
+    log_panel.set_axes_provider(
+        [&fig_mgr, &registry, undo = &ui.undo_mgr]() -> Axes*
+        {
+            FigureId active_id = fig_mgr.active_index();
+            Figure*  fig       = registry.get(active_id);
+            if (!fig)
+            {
+                active_id = fig_mgr.create_figure(FigureConfig{});
+                fig       = registry.get(active_id);
+                if (!fig)
+                    return nullptr;
+            }
+            if (!fig->axes().empty() && fig->axes().front())
+                return fig->axes().front().get();
+            return &first_plot_or_new(undo, *fig);
+        });
+    // ULog presets: each in a new figure, named after the preset and the log.
+    log_panel.set_figure_factory(
+        [&fig_mgr, &registry](const std::string& title) -> Figure*
+        {
+            const FigureId id = fig_mgr.create_figure(FigureConfig{});
+            if (!registry.get(id))
+                return nullptr;
+            fig_mgr.set_title(id, title);
+            fig_mgr.switch_to(id);
+            return registry.get(id);
+        });
+    log_panel.set_figure_access(
+        [&registry]
+        {
+            std::vector<Figure*> all;
+            for (const FigureId id : registry.all_ids())
+                if (Figure* figure = registry.get(id))
+                    all.push_back(figure);
+            return all;
+        },
+        [&fig_mgr, &registry](const Figure& figure)
+        {
+            for (const FigureId id : fig_mgr.figure_ids())
+                if (registry.get(id) == &figure)
+                {
+                    fig_mgr.queue_switch(id);
+                    return true;
+                }
+            return false;
+        });
+    // One undo step, which also reaches the program that owns the figure, if any.
+    log_panel.set_edit_recorder(
+        [&fig_mgr, &registry, undo = &ui.undo_mgr, panel = &log_panel, imgui = ui.imgui_ui.get()](
+            const Figure*                figure,
+            const Axes*                  target,
+            const std::string&           label,
+            const std::function<void()>& change)
+        {
+            FigureId edited = INVALID_FIGURE_ID;
+            if (figure || target)
+                for (const FigureId id : registry.all_ids())
+                    if (Figure* f = registry.get(id))
+                        if (f == figure || (!figure && series_ops::figure_owns_axes(*f, target)))
+                            edited = id;
+            if (edited == INVALID_FIGURE_ID)
+                edited = fig_mgr.active_index();
+            const auto find = [&registry, edited] { return registry.get(edited); };
+            if (Figure* f = find())
+            {
+                ui::logs::edit_plots(*undo, *panel, *f, find, label, change);
+                return;
+            }
+            // There is no figure yet: `change` makes one.
+            const series_ops::Host& host   = imgui->series_ops_host();
+            const auto              before = series_ops::count_series(host);
+            undo->begin_group(label);
+            change();
+            if (series_ops::record_added_since(host, before, label) > 0)
+                ui::logs::push_before_undo(*undo,
+                                           *panel,
+                                           [&registry, made = fig_mgr.active_index()]
+                                           { return registry.get(made); });
+            undo->end_group();
+        });
+    log_panel.set_save_path_callback(
+        [ui_ctx = &ui](const std::string&                      default_name,
+                       std::function<void(const std::string&)> on_path)
+        {
+            ask_save_path_async("Export Log Fields as CSV",
+                                default_name,
+                                {"*.csv"},
+                                "CSV file",
+                                ui_ctx->export_start_dir(),
+                                [ui_ctx, on_path = std::move(on_path)](const std::string& path)
+                                {
+                                    ui_ctx->last_export_dir =
+                                        std::filesystem::path(path).parent_path().string();
+                                    on_path(path);
+                                });
+        });
 }
 #endif
 
@@ -170,13 +330,18 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
 
     if (options.ops_undo)
     {
-        // This window's figures, looked up in the registry: a step still
-        // reaches its figure after the figure moved to another window.
+        // This window's figures only: the steps of a figure that moves to
+        // another window go with it (finish_figure_move()), and what is left
+        // here must not change a plot out of sight.
         ui->ops_undo = OpsUndo::install(
             ui->undo_mgr,
             OpsUndo::Figures{
                 [fm = ui->fig_mgr] { return fm->figure_ids(); },
-                [registry = options.registry](FigureId id) { return registry->get(id); },
+                [fm = ui->fig_mgr, registry = options.registry](FigureId id) -> Figure*
+                {
+                    const auto& ids = fm->figure_ids();
+                    return std::ranges::find(ids, id) != ids.end() ? registry->get(id) : nullptr;
+                },
                 // Undo took series or axes away: no
                 // window's UI may keep them.
                 [ctx = ui.get(), registry = options.registry, wm = options.window_manager](
@@ -230,8 +395,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     }
                     else
                     {
-                        // Multiple figures in this pane — just remove the tab
+                        // Multiple figures in this pane — just remove the tab.
+                        // The tab that takes its place becomes active: the
+                        // focus stays in this pane.
                         pane->remove_figure(id);
+                        if (ui_raw->fig_mgr && ui_raw->fig_mgr->active_index() == id)
+                            ui_raw->fig_mgr->switch_to(pane->figure_index());
                     }
                 }
             }
@@ -419,7 +588,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             // goes below the last one of the active figure and is taken away
             // again by the plot's undo step.
             ui->data_sidebar.model().set_placer(
-                [fm = ui->fig_mgr, imgui = ui->imgui_ui.get(), undo = &ui->undo_mgr](
+                [fm    = ui->fig_mgr,
+                 imgui = ui->imgui_ui.get(),
+                 undo  = &ui->undo_mgr,
+                 logs  = &ui->log_browser_panel](
                     ui::data_sidebar::DataSidebarModel::PlotPlace     place,
                     const ui::data_sidebar::DataSidebarModel::PlotFn& plot)
                 {
@@ -450,6 +622,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     ui::data_sidebar::PlotResult result{
                         false,
                         "A 3D figure has no subplot grid to add to"};
+                    undo->begin_group("Plot in New Subplot");
                     series_ops::fill_new_subplot(imgui->series_ops_host(),
                                                  cur.figure_id,
                                                  last,
@@ -463,6 +636,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                                                      // Only when the series is in it.
                                                      return result.ok && !made.series().empty();
                                                  });
+                    if (result.ok)
+                        ui::logs::push_before_undo(*undo,
+                                                   *logs,
+                                                   [reg = &fm->registry(), id = cur.figure_id]
+                                                   { return reg->get(id); });
+                    undo->end_group();
                     return result;
                 });
             // Plotted fields carry their series colour; activating one again
@@ -510,7 +689,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     }
                     return {nullptr, nullptr};
                 });
-            // Field menu "Plot as" (S2-38): the plotted CSV line becomes a
+            // Field menu "Plot as": the plotted CSV line becomes a
             // scatter / bar in its place, or a histogram (on axes of its own).
             // Counts before a Data panel plot (the plot observer below).
             auto counts = std::make_shared<series_ops::SeriesCounts>();
@@ -597,6 +776,16 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->data_interaction->set_theme_manager(options.theme_mgr);
     ui->data_interaction->set_axis_link_manager(&ui->axis_link_mgr);
     ui->data_interaction->set_undo_manager(&ui->undo_mgr);
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    if (options.window_manager && !options.headless)
+        ui->data_interaction->set_background_search(options.window_manager->waker());
+    #endif
+    ui->data_interaction->set_fit_key(
+        [keys = &ui->shortcut_mgr]()
+        {
+            const Shortcut fit = keys->shortcut_for_command("view.autofit");
+            return fit.valid() ? fit.display_string() : std::string();
+        });
     if (fig_mgr_ptr)
     {
         // Tip and annotation undo steps find their own figure by its ID,
@@ -623,6 +812,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_box_zoom_overlay(&ui->box_zoom_overlay);
 
     ui->input_handler.set_animation_controller(&ui->anim_controller);
+    ui->input_handler.set_smooth_wheel(true);
     ui->input_handler.set_gesture_recognizer(&ui->gesture);
     ui->input_handler.set_shortcut_manager(&ui->shortcut_mgr);
     ui->input_handler.set_undo_manager(&ui->undo_mgr);
@@ -655,6 +845,9 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 imgui_raw->select_series_in_rect(entries);
         });
 
+    if (ui->imgui_ui && ui->fig_mgr && options.registry)
+        wire_file_plots(*ui, *options.registry);
+
     if (ui->imgui_ui)
     {
         ui->imgui_ui->set_pane_tab_duplicate_cb([fig_mgr_ptr](FigureId index)
@@ -668,12 +861,13 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             { return wm->close_window_with_last_figure(ui_raw); };
     #endif
         ui->imgui_ui->set_pane_tab_close_cb(
-            [fig_mgr_ptr, doc_ptr = &ui->document, close_window](FigureId index)
-            { request_close_figure(*fig_mgr_ptr, *doc_ptr, index, close_window); });
-        ui->imgui_ui->set_pane_tab_close_others_cb([fig_mgr_ptr](FigureId keep_id)
-                                                   { fig_mgr_ptr->close_all_except(keep_id); });
-        ui->imgui_ui->set_pane_tab_close_right_cb([fig_mgr_ptr](FigureId from_id)
-                                                  { fig_mgr_ptr->close_to_right(from_id); });
+            [fig_mgr_ptr, doc_ptr = &ui->document, toasts = &ui->toasts, close_window](
+                FigureId index)
+            { request_close_figure(*fig_mgr_ptr, *doc_ptr, *toasts, index, close_window); });
+        // "Close Others" / "Close to the Right".
+        ui->imgui_ui->set_pane_tab_close_several_cb(
+            [fig_mgr_ptr, doc_ptr = &ui->document](std::vector<FigureId> ids, FigureId stays)
+            { request_close_figures(*fig_mgr_ptr, *doc_ptr, std::move(ids), stays); });
         ui->imgui_ui->set_pane_tab_split_right_cb(
             [dock_ptr, fig_mgr_ptr](FigureId index)
             {
@@ -821,6 +1015,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     {
         ui->document.enable_autosave(DocumentSession::default_autosave_dir());
         ui->document.enable_view_state(DocumentSession::default_view_state_dir());
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (options.window_manager)
+            ui->document.set_background_saves(options.window_manager->waker());
+    #endif
     }
 
     if (options.export_format_registry)
@@ -843,6 +1041,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->settings_panel.set_shortcut_config(&ui->settings_cfg);
     ui->export_dialog.set_settings_store(ui->settings_store);
     ui->export_dialog.set_theme_manager(options.theme_mgr);
+    ui->export_dialog.set_backend(options.backend);
     ui->export_dialog.set_start_dir_fn([ui_raw = ui.get()]()
                                        { return ui_raw->export_start_dir(); });
     if (ui->imgui_ui)

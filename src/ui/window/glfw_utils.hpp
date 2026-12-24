@@ -117,6 +117,31 @@ inline std::vector<unsigned char> downscale_icon(const unsigned char* src,
     return dst;
 }
 
+// The work area in the units that glfwCreateWindow() takes with
+// GLFW_SCALE_TO_MONITOR: on Windows and X11 it makes the window larger by the
+// scale of the monitor.
+inline ScreenWorkArea work_area_in_window_units(ScreenWorkArea area, GLFWmonitor* monitor)
+{
+    #ifndef __APPLE__
+        #if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+    if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND)
+        return area;
+        #endif
+    float x = 1.0f;
+    float y = 1.0f;
+    if (monitor)
+        glfwGetMonitorContentScale(monitor, &x, &y);
+    if (x > 0.0f && y > 0.0f)
+    {
+        area.w = static_cast<int>(static_cast<float>(area.w) / x);
+        area.h = static_cast<int>(static_cast<float>(area.h) / y);
+    }
+    #else
+    (void)monitor;
+    #endif
+    return area;
+}
+
 // Set the Wayland app_id hint before window creation.
 // On GNOME/Wayland, the title bar icon comes from the .desktop file
 // matching this app_id, not from glfwSetWindowIcon().
@@ -235,6 +260,45 @@ inline bool work_area_for_window(GLFWwindow* win, ScreenWorkArea& out)
         return false;
     glfwGetMonitorWorkarea(primary, &out.x, &out.y, &out.w, &out.h);
     return out.w > 0 && out.h > 0;
+}
+
+// Moves @p win fully into the work area of the monitor it is on (not the
+// primary one: that would move it off a secondary display).  Windows only keeps
+// a new window on its monitor, so a tall one in a late cascade slot ended under
+// the taskbar.
+inline void pull_window_into_work_area(GLFWwindow* win)
+{
+    ScreenWorkArea wa;
+    if (!work_area_for_window(win, wa))
+        return;
+    int x = 0, y = 0, w = 0, h = 0, fl = 0, ft = 0, fr = 0, fb = 0;
+    glfwGetWindowPos(win, &x, &y);
+    glfwGetWindowSize(win, &w, &h);
+    glfwGetWindowFrameSize(win, &fl, &ft, &fr, &fb);
+    const auto pos = keep_window_in_work_area(x, y, w, h, fl, ft, fr, fb, wa);
+    if (pos.first != x || pos.second != y)
+        glfwSetWindowPos(win, pos.first, pos.second);
+}
+
+// Shows a window created hidden.  Unless it is @p positioned already, the
+// window system picks its place, which is then corrected.
+inline void show_window_on_screen(GLFWwindow* win, bool positioned)
+{
+    #if defined(_WIN32) || defined(__APPLE__)
+    // The place is known while the window is hidden.
+    if (!positioned)
+        pull_window_into_work_area(win);
+    glfwShowWindow(win);
+    #elif defined(__EMSCRIPTEN__)
+    (void)positioned;
+    glfwShowWindow(win);
+    #else
+    // An X11 window manager picks it when the window appears; a position set
+    // before that would count as ours.
+    glfwShowWindow(win);
+    if (!positioned)
+        pull_window_into_work_area(win);
+    #endif
 }
 
 }   // namespace spectra

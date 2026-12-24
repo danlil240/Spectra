@@ -1,11 +1,13 @@
 #include "service_caller_panel.hpp"
 
 #include "ui/floating_window_placement.hpp"
+#include "ui/toolbar_wrap.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <format>
 #include <iomanip>
 #include <ranges>
 #include <sstream>
@@ -189,10 +191,15 @@ void ServiceCallerPanel::draw(bool* p_open)
     (void)p_open;
     return;
 #else
-    if (refresh_requested_ && caller_)
+    // The list follows discovery, also for services that start later.
+    const TopicDiscovery* discovery  = caller_ ? caller_->discovery() : nullptr;
+    const uint64_t        generation = discovery ? discovery->generation() : 0;
+    if (caller_ && (refresh_requested_ || generation != seen_generation_))
     {
+        seen_generation_ = generation;
         caller_->refresh_services();
-        services_snap_     = caller_->services();
+        services_snap_ = caller_->services();
+        std::ranges::sort(services_snap_, {}, &ServiceEntry::name);
         refresh_requested_ = false;
     }
 
@@ -219,22 +226,21 @@ void ServiceCallerPanel::draw(bool* p_open)
                                  filter_buf_,
                                  sizeof(filter_buf_)))
         filter_str_ = filter_buf_;
-    ImGui::SameLine();
     const size_t own_hidden =
         show_own_services_
             ? 0
             : static_cast<size_t>(std::ranges::count_if(
                   services_snap_,
                   [this](const ServiceEntry& e) { return is_node_service(e.name, own_node_); }));
-    if (own_hidden > 0)
-        ImGui::TextDisabled("(%zu services, %zu own hidden)",
-                            services_snap_.size() - own_hidden,
-                            own_hidden);
-    else
-        ImGui::TextDisabled("(%zu services)", services_snap_.size());
+    const std::string count = own_hidden > 0 ? std::format("({} services, {} own hidden)",
+                                                           services_snap_.size() - own_hidden,
+                                                           own_hidden)
+                                             : std::format("({} services)", services_snap_.size());
+    same_line_if_fits(ImGui::CalcTextSize(count.c_str()).x);
+    ImGui::TextDisabled("%s", count.c_str());
     if (!own_node_.empty())
     {
-        ImGui::SameLine();
+        same_line_if_fits(checkbox_width("Own"));
         ImGui::Checkbox("Own##svc_own", &show_own_services_);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Also list the services of Spectra's own node (%s)",
@@ -315,16 +321,14 @@ void ServiceCallerPanel::draw_service_list(float /*pane_width*/)
             select_service(entry.name);
         }
 
-        // Tooltip: full type string.
-        if (ImGui::IsItemHovered() && !entry.type.empty())
-            ImGui::SetTooltip("%s", entry.type.c_str());
+        // The pane is often narrower than the name.
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s\n%s", entry.name.c_str(), entry.type.c_str());
         ++shown;
     }
     if (shown == 0)
-        ImGui::TextWrapped(filter_lower.empty()
-                               ? "No other node offers a service. While a bag is reviewed no "
-                                 "node runs; start the nodes, then press Refresh."
-                               : "No service matches the filter.");
+        ImGui::TextWrapped(filter_lower.empty() ? "No other node offers a service."
+                                                : "No service matches the filter.");
 #endif
 }
 

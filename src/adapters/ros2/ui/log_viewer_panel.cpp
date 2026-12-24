@@ -1,9 +1,13 @@
 #include "ui/log_viewer_panel.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstring>
+#include <ctime>
 #include <format>
+
+#include "local_time.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -96,11 +100,11 @@ double LogViewerPanel::wall_time_now()
 
 std::string LogViewerPanel::format_row(const LogEntry& e)
 {
-    return RosLogViewer::format_wall_time(e.wall_time_s) + "\t" + severity_name(e.severity) + "\t"
-           + e.node + "\t" + e.message;
+    return RosLogViewer::entry_time_text(e) + "\t" + severity_name(e.severity) + "\t" + e.node
+           + "\t" + e.message;
 }
 
-std::string LogViewerPanel::build_copy_text(const std::vector<LogEntry>& entries) const
+std::string LogViewerPanel::build_copy_text(const std::deque<LogEntry>& entries) const
 {
     if (entries.empty())
         return {};
@@ -128,23 +132,79 @@ void LogViewerPanel::set_clipboard(const std::string& text)
 void LogViewerPanel::maybe_refresh()
 {
     const double now = wall_time_now();
-    if (now - last_refresh_time_s_ < display_interval_s_)
+    if (!rebuild_ && now - last_refresh_time_s_ < display_interval_s_)
         return;
     last_refresh_time_s_ = now;
+    refresh();
+}
 
-    cached_entries_ = shown_entries();
-    visible_count_  = cached_entries_.size();
+const LogEntry* LogViewerPanel::selected_entry() const
+{
+    const bool any = selected_row_ >= 0 && selected_row_ < static_cast<int>(cached_entries_.size());
+    return any ? &cached_entries_[static_cast<size_t>(selected_row_)] : nullptr;
+}
 
-    // Clamp to max_display_rows_ (show newest).
-    if (cached_entries_.size() > max_display_rows_)
-        cached_entries_.erase(
-            cached_entries_.begin(),
-            cached_entries_.begin()
-                + static_cast<ptrdiff_t>(cached_entries_.size() - max_display_rows_));
+void LogViewerPanel::refresh()
+{
+    if (paused_ && !rebuild_)
+        return;
 
-    // Clamp selected row.
-    if (selected_row_ >= static_cast<int>(cached_entries_.size()))
-        selected_row_ = -1;
+    const LogEntry* selected = selected_entry();
+    const uint64_t  seq      = selected ? selected->seq : 0;
+    const bool      any      = selected != nullptr;
+
+    if (filter_re_dirty_)
+    {
+        filter_re_valid_ = filter_.compile_regex(filter_re_);
+        filter_re_dirty_ = false;
+    }
+    if (rebuild_)
+    {
+        cached_entries_.clear();
+        cached_numbers_.clear();
+        seen_ = cleared_total_;
+    }
+
+    // Only what came since the last time is copied and filtered.
+    LogRange          live;
+    const bool        frozen = paused_;
+    const LogRange&   range  = frozen ? frozen_ : live;
+    const std::regex* re =
+        filter_re_valid_ && !filter_.message_regex_str.empty() ? &filter_re_ : nullptr;
+    if (!frozen)
+        live = viewer_.entries_after(seen_);
+    uint64_t number  = range.end - range.entries.size();
+    bool     changed = rebuild_;
+    for (const LogEntry& e : range.entries)
+    {
+        if (number >= seen_ && severity_visible(e.severity) && filter_.passes_compiled(e, re))
+        {
+            cached_entries_.push_back(e);
+            cached_numbers_.push_back(number);
+            changed = true;
+        }
+        ++number;
+    }
+    seen_    = std::max(seen_, range.end);
+    rebuild_ = false;
+
+    while (!cached_numbers_.empty() && cached_numbers_.front() < range.oldest)
+    {
+        cached_entries_.pop_front();
+        cached_numbers_.pop_front();
+        changed = true;
+    }
+    if (!changed)
+        return;
+
+    severity_counts_.fill(0);
+    for (const LogEntry& e : cached_entries_)
+        ++severity_counts_[static_cast<size_t>(pill_index(e.severity))];
+
+    // The selection stays on its message, not on its row.
+    const auto it = std::ranges::find(cached_entries_, seq, &LogEntry::seq);
+    selected_row_ =
+        any && it != cached_entries_.end() ? static_cast<int>(it - cached_entries_.begin()) : -1;
 }
 
 // ---------------------------------------------------------------------------
@@ -161,80 +221,32 @@ void LogViewerPanel::set_paused(bool paused)
 {
     if (paused == paused_)
         return;
-    paused_ = paused;
-    if (paused)
-    {
-        // The count first: an entry that arrives in between is kept, not
-        // taken for one received before a clear.
-        frozen_total_ = viewer_.total_received();
-        frozen_       = viewer_.snapshot();
-    }
-    else
-    {
-        frozen_.clear();
-    }
-    last_refresh_time_s_ = 0.0;
+    paused_  = paused;
+    frozen_  = paused ? viewer_.entries_after(cleared_total_) : LogRange{};
+    rebuild_ = true;
 }
 
 void LogViewerPanel::clear_view()
 {
-    cleared_      = true;
-    clear_total_  = viewer_.total_received();
-    frozen_total_ = clear_total_;
-    frozen_.clear();
+    cleared_total_ = viewer_.total_received();
+    frozen_        = LogRange{};
     cached_entries_.clear();
-    visible_count_       = 0;
-    selected_row_        = -1;
-    last_refresh_time_s_ = 0.0;
+    cached_numbers_.clear();
+    selected_row_ = -1;
+    rebuild_      = true;
 }
 
 void LogViewerPanel::set_filter(const LogFilter& f)
 {
-    filter_              = f;
-    filter_re_dirty_     = true;
-    last_refresh_time_s_ = 0.0;
+    filter_          = f;
+    filter_re_dirty_ = true;
+    rebuild_         = true;
 }
 
 std::vector<LogEntry> LogViewerPanel::shown_entries()
 {
-    std::vector<LogEntry> source;
-    uint64_t              total = 0;
-    if (paused_)
-    {
-        source = frozen_;
-        total  = frozen_total_;
-    }
-    else
-    {
-        total  = viewer_.total_received();
-        source = viewer_.snapshot();
-    }
-
-    // The newest (total - clear_total_) entries were received after the clear.
-    if (cleared_)
-    {
-        const uint64_t after = total > clear_total_ ? total - clear_total_ : 0;
-        if (source.size() > after)
-            source.erase(source.begin(),
-                         source.begin() + static_cast<ptrdiff_t>(source.size() - after));
-    }
-
-    if (filter_re_dirty_)
-    {
-        filter_re_valid_ = filter_.compile_regex(filter_re_);
-        filter_re_dirty_ = false;
-    }
-    const std::regex* re =
-        filter_re_valid_ && !filter_.message_regex_str.empty() ? &filter_re_ : nullptr;
-
-    std::vector<LogEntry> out;
-    out.reserve(source.size());
-    for (LogEntry& e : source)
-    {
-        if (severity_visible(e.severity) && filter_.passes_compiled(e, re))
-            out.push_back(std::move(e));
-    }
-    return out;
+    refresh();
+    return {cached_entries_.begin(), cached_entries_.end()};
 }
 
 // ---------------------------------------------------------------------------
@@ -351,16 +363,14 @@ void LogViewerPanel::draw_toolbar()
     // Severity badge counts: what this panel shows. Right-align when there is room,
     // otherwise wrap onto a second line so they never paint over the toolbar buttons.
     // indices: Debug=1, Info=2, Warn=3, Error=4, Fatal=5
-    std::array<uint32_t, 6> counts{};
-    for (const LogEntry& e : cached_entries_)
-        ++counts[static_cast<size_t>(pill_index(e.severity))];
-    const std::string c_d = std::format("D:{}", counts[1]);
-    const std::string c_i = std::format("I:{}", counts[2]);
-    const std::string c_w = std::format("W:{}", counts[3]);
-    const std::string c_e = std::format("E:{}", counts[4]);
-    const std::string c_f = std::format("F:{}", counts[5]);
-    const float       gap = ImGui::GetStyle().ItemSpacing.x;
-    const float counts_w  = ImGui::CalcTextSize(c_d.c_str()).x + ImGui::CalcTextSize(c_i.c_str()).x
+    const std::array<uint32_t, 6>& counts = severity_counts_;
+    const std::string              c_d    = std::format("D:{}", counts[1]);
+    const std::string              c_i    = std::format("I:{}", counts[2]);
+    const std::string              c_w    = std::format("W:{}", counts[3]);
+    const std::string              c_e    = std::format("E:{}", counts[4]);
+    const std::string              c_f    = std::format("F:{}", counts[5]);
+    const float                    gap    = ImGui::GetStyle().ItemSpacing.x;
+    const float counts_w = ImGui::CalcTextSize(c_d.c_str()).x + ImGui::CalcTextSize(c_i.c_str()).x
                            + ImGui::CalcTextSize(c_w.c_str()).x + ImGui::CalcTextSize(c_e.c_str()).x
                            + ImGui::CalcTextSize(c_f.c_str()).x + gap * 4.0f + 8.0f;
     const float right_edge = ImGui::GetWindowContentRegionMax().x;
@@ -511,9 +521,7 @@ void LogViewerPanel::draw_filter_bar()
 
     if (filter_changed)
     {
-        // Force immediate refresh after filter change.
-        last_refresh_time_s_ = 0.0;
-        scroll_to_bottom_    = true;
+        scroll_to_bottom_ = true;
     }
 #endif
 }
@@ -533,7 +541,7 @@ static ImVec4 severity_row_colour(LogSeverity s)
 // draw_table
 // ---------------------------------------------------------------------------
 
-void LogViewerPanel::draw_table(const std::vector<LogEntry>& entries)
+void LogViewerPanel::draw_table(const std::deque<LogEntry>& entries)
 {
 #ifdef SPECTRA_USE_IMGUI
     const float detail_height = show_detail_ && selected_row_ >= 0 ? 110.0f : 0.0f;
@@ -550,7 +558,11 @@ void LogViewerPanel::draw_table(const std::vector<LogEntry>& entries)
         return;
 
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 88.0f);
+    // The zone in the header; the part behind ### is the identity of the column.
+    const std::string time_header =
+        std::format("Time ({})###Time",
+                    local_time_text(std::time(nullptr) * 1'000'000'000LL, "%Z"));
+    ImGui::TableSetupColumn(time_header.c_str(), ImGuiTableColumnFlags_WidthFixed, 88.0f);
     ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthFixed, 56.0f);
     ImGui::TableSetupColumn("Node", ImGuiTableColumnFlags_WidthFixed, 150.0f);
     ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch, 0.0f);
@@ -566,11 +578,11 @@ void LogViewerPanel::draw_table(const std::vector<LogEntry>& entries)
         ImGui::TextDisabled("%s", empty_state_text(viewer_.total_received()).c_str());
         ImGui::PopTextWrapPos();
     }
-    for (int i = 0; i < n; ++i)
+    const auto draw_row = [&](int i)
     {
-        const LogEntry& e = entries[i];
+        const LogEntry& e = entries[static_cast<size_t>(i)];
 
-        ImGui::PushID(i);
+        ImGui::PushID(static_cast<int>(e.seq));   // an open menu stays with its message
         ImGui::TableNextRow();
 
         const bool   is_selected = (selected_row_ == i);
@@ -578,7 +590,7 @@ void LogViewerPanel::draw_table(const std::vector<LogEntry>& entries)
 
         ImGui::TableSetColumnIndex(0);
         ImGui::PushStyleColor(ImGuiCol_Text, col);
-        ImGui::TextUnformatted(RosLogViewer::format_wall_time(e.wall_time_s).c_str());
+        ImGui::TextUnformatted(RosLogViewer::entry_time_text(e).c_str());
         ImGui::PopStyleColor();
 
         ImGui::TableSetColumnIndex(1);
@@ -620,6 +632,15 @@ void LogViewerPanel::draw_table(const std::vector<LogEntry>& entries)
             ImGui::EndPopup();
         }
         ImGui::PopID();
+    };
+    ImGuiListClipper clipper;
+    clipper.Begin(n);
+    if (selected_row_ >= 0 && selected_row_ < n)
+        clipper.IncludeItemByIndex(selected_row_);   // its menu may be open
+    while (clipper.Step())
+    {
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+            draw_row(i);
     }
 
     // Auto-scroll: scroll to bottom if following and new entries arrived.
@@ -687,18 +708,16 @@ void LogViewerPanel::draw_detail_pane(const LogEntry& e)
 // draw_status_bar
 // ---------------------------------------------------------------------------
 
-void LogViewerPanel::draw_status_bar(const std::vector<LogEntry>& entries)
+void LogViewerPanel::draw_status_bar(const std::deque<LogEntry>& entries)
 {
 #ifdef SPECTRA_USE_IMGUI
     ImGui::PushStyleColor(ImGuiCol_Text,
                           spectra::ui::to_imvec4(spectra::ui::theme().text_tertiary));
-    const std::string status =
-        std::format("Showing {} / {}  |  Total received: {}  |  Buffer: {} / {}",
-                    entries.size(),
-                    visible_count_,
-                    viewer_.total_received(),
-                    viewer_.entry_count(),
-                    viewer_.capacity());
+    const std::string status = std::format("Showing {}  |  Total received: {}  |  Buffer: {} / {}",
+                                           entries.size(),
+                                           viewer_.total_received(),
+                                           viewer_.entry_count(),
+                                           viewer_.capacity());
     ImGui::TextUnformatted(status.c_str());
     ImGui::PopStyleColor();
 #else
@@ -721,7 +740,7 @@ std::string LogViewerPanel::empty_state_text(uint64_t total_received)
 void LogViewerPanel::set_severity_visible(LogSeverity sev, bool visible)
 {
     severity_pill_visible_[pill_index(sev)] = visible;
-    last_refresh_time_s_                    = 0.0;
+    rebuild_                                = true;
 }
 
 bool LogViewerPanel::severity_visible(LogSeverity sev) const

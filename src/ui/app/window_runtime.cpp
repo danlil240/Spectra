@@ -9,6 +9,7 @@
 #include "core/figure_layout.hpp"
 #include "core/layout.hpp"
 #include "core/series_columns.hpp"
+#include "figure_clock.hpp"
 #include "render/renderer.hpp"
 #include "series_removal_wiring.hpp"
 #include "render/vulkan/vk_backend.hpp"
@@ -20,7 +21,6 @@
 #include "ui/commands/ops_undo.hpp"
 #include "ui/input/view_history.hpp"
 
-#include <limits>
 #include <vector>
 
 #ifdef SPECTRA_USE_GLFW
@@ -47,6 +47,7 @@
 #include <algorithm>
 #include <span>
 #include <string>
+#include <utility>
 
 namespace spectra
 {
@@ -60,10 +61,12 @@ void apply_window_size_limits(WindowUIContext& ui_ctx, ImGuiIntegration& imgui_u
     if (!ui_ctx.glfw_window)
         return;
 
-    const float min_w = LayoutManager::min_window_width(imgui_ui.is_nav_rail_visible());
+    const float scale = imgui_ui.display_scale();
+    const float min_w = LayoutManager::min_window_width(imgui_ui.is_nav_rail_visible()) * scale;
     const float min_h = LayoutManager::min_window_height(imgui_ui.is_nav_rail_visible(),
                                                          imgui_ui.is_command_bar_visible(),
-                                                         imgui_ui.is_status_bar_visible());
+                                                         imgui_ui.is_status_bar_visible())
+                        * scale;
 
     if (min_w == ui_ctx.applied_min_window_w_ && min_h == ui_ctx.applied_min_window_h_)
         return;
@@ -134,6 +137,8 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     auto* active_figure    = fs.active_figure;
     auto& active_figure_id = fs.active_figure_id;
     auto& has_animation    = fs.has_animation;
+    // With the time in which the window waited for its display.
+    const float frame_dt = scheduler.dt() + std::exchange(ui_ctx.waited_dt, 0.0f);
 
 #ifdef SPECTRA_USE_IMGUI
     auto& imgui_ui         = ui_ctx.imgui_ui;
@@ -142,7 +147,6 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     auto& timeline_editor  = ui_ctx.timeline_editor;
     auto& mode_transition  = ui_ctx.mode_transition;
     auto& fig_mgr          = *ui_ctx.fig_mgr;
-    auto& anim_controller  = ui_ctx.anim_controller;
 
     // Unsaved-changes tracking: edits made since the last frame (input
     // callbacks, the previous build_ui) count as the user's...
@@ -151,10 +155,16 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     // The timeline is advanced further down, once the active figure is synced
     // with the figure manager (see "Timeline clock").
 
+    #ifdef SPECTRA_USE_IMGUI
+    const bool reduced_motion = ui_ctx.settings_store && ui_ctx.settings_store->reduces_motion();
+    #else
+    constexpr bool reduced_motion = false;
+    #endif
+
     // Update mode transition animation — only animate camera, never axis limits
     if (active_figure && mode_transition.is_active())
     {
-        mode_transition.update(scheduler.dt());
+        mode_transition.update(reduced_motion ? mode_transition.duration() : frame_dt);
 
         Axes3D* ax3d = nullptr;
         for (auto& ax_base : active_figure->all_axes())
@@ -187,7 +197,10 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     // Update interaction animations (animated zoom, inertial pan, auto-fit)
     auto& input_handler = ui_ctx.input_handler;
-    input_handler.update(scheduler.dt());
+    #ifdef SPECTRA_USE_IMGUI
+    input_handler.set_reduced_motion(reduced_motion);
+    #endif
+    input_handler.update(frame_dt);
 #endif
 
 #ifdef SPECTRA_USE_IMGUI
@@ -303,7 +316,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             const bool playing =
                 tl_state == PlaybackState::Playing || tl_state == PlaybackState::Recording;
             if (playing)
-                fig->anim_.time += frame.dt;
+                advance_figure_clock(fig->anim_, frame.dt);
             else
                 frame.dt = 0.0f;
             frame.elapsed_sec = fig->anim_.time;
@@ -311,7 +324,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             fig->anim_.on_frame(frame);
         }
 #else
-        fig->anim_.time += frame.dt;
+        advance_figure_clock(fig->anim_, frame.dt);
         frame.elapsed_sec = fig->anim_.time;
         fig->anim_.on_frame(frame);
 #endif
@@ -363,6 +376,9 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             // from its own clock instead of jumping it to a stale playhead.
             ui_ctx.timeline_figure_id = active_figure_id;
             const float t             = active_figure->anim_.time;
+            // Its own end: playing stops there.
+            if (active_figure->anim_.duration > 0.0f)
+                timeline_editor.set_duration(active_figure->anim_.duration);
             if (t > timeline_editor.duration())
                 timeline_editor.set_duration(t + 30.0f);
             timeline_editor.set_playhead(t);
@@ -371,7 +387,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         // An animated figure advances only on animation ticks (vsync gate);
         // any other timeline advances with wall time.
         const float tl_dt =
-            figure_animated ? (allow_animation_tick ? animation_dt : 0.0f) : scheduler.dt();
+            figure_animated ? (allow_animation_tick ? animation_dt : 0.0f) : frame_dt;
 
         // Open-ended animation (no duration set, no looping): grow the
         // timeline ahead of the playhead instead of stopping at its end.
@@ -451,8 +467,11 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
                 live_fb_w > 0 && live_fb_h > 0
                 && (live_fb_w != vk->swapchain_width() || live_fb_h != vk->swapchain_height());
 
+            // A resize or expose event alone is no reason: the event may be older
+            // than the swapchain (render() made it again at the live size), and
+            // an uncovered window sends one without a new size.
             const bool want_recreate =
-                resize_active || needs_resize || aw->swapchain_dirty || aw->swapchain_invalidated;
+                resize_active || aw->swapchain_dirty || aw->swapchain_invalidated;
             if (want_recreate && live_fb_w > 0 && live_fb_h > 0)
             {
                 const uint32_t target_w = live_fb_w;
@@ -460,7 +479,6 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
                 SPECTRA_LOG_DEBUG("resize",
                                   "Recreating swapchain: " + std::to_string(target_w) + "x"
                                       + std::to_string(target_h));
-                needs_resize              = false;
                 aw->swapchain_invalidated = false;
                 vk->clear_swapchain_dirty();
                 backend_.recreate_swapchain(target_w, target_h);
@@ -479,10 +497,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
                 }
     #endif
             }
-            else if (needs_resize)
-            {
-                needs_resize = false;
-            }
+            needs_resize = false;
         }
     }
 #endif
@@ -529,6 +544,135 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     }
 #endif
 
+#ifdef SPECTRA_USE_IMGUI
+    // Lays out the panes and the axes of the shown figures on the canvas.
+    const auto place_figures = [&]()
+    {
+        const Rect canvas = imgui_ui->get_layout_manager().canvas_rect();
+
+        // Update dock system layout with current canvas bounds
+        dock_system.split_view().set_ui_scale(
+            imgui_ui->theme_mgr() ? imgui_ui->theme_mgr()->ui_scale() : 1.0f);
+        dock_system.update_layout(canvas);
+
+        // The UI scale setting also scales the plot text, tick marks and
+        // margins on screen (exports lay out at scale 1).
+        const float plot_scale = imgui_ui->theme_mgr() ? imgui_ui->theme_mgr()->ui_scale() : 1.0f;
+
+        if (dock_system.is_split())
+        {
+            // Per-pane layout: each pane renders its own figure
+            auto pane_infos = dock_system.get_pane_infos();
+            for (const auto& pinfo : pane_infos)
+            {
+                {
+                    auto* fig = registry_.get(pinfo.figure_index);
+                    if (!fig)
+                        continue;
+                    // Use figure's style margins, clamped to fit pane bounds
+                    const auto& fs_style = fig->style();
+                    Margins     pane_margins;
+                    pane_margins.left =
+                        std::min(fs_style.margin_left * plot_scale, pinfo.bounds.w * 0.3f);
+                    pane_margins.right =
+                        std::min(fs_style.margin_right * plot_scale, pinfo.bounds.w * 0.2f);
+                    pane_margins.bottom =
+                        std::min(fs_style.margin_bottom * plot_scale, pinfo.bounds.h * 0.3f);
+                    pane_margins.top =
+                        std::min(fs_style.margin_top * plot_scale, pinfo.bounds.h * 0.2f);
+
+                    // A pane is a fraction of the window: let a subplot
+                    // grid shrink to fit it instead of keeping the
+                    // full-window minimum row height and cutting off the
+                    // bottom rows.
+                    const float rows = static_cast<float>(std::max(1, fig->grid_rows()));
+                    const float min_sub_h =
+                        std::min(fs_style.min_subplot_height,
+                                 std::max(60.0f * plot_scale, pinfo.bounds.h / rows * 0.5f));
+                    const float origin_y  = pinfo.bounds.y - fig->scroll_offset_y();
+                    const float content_h = layout_figure(
+                        *fig,
+                        Rect{pinfo.bounds.x, origin_y, pinfo.bounds.w, pinfo.bounds.h},
+                        pane_margins,
+                        min_sub_h,
+                        plot_scale);
+                    fig->set_content_height(content_h);
+
+                    // Clamp scroll offset to valid range
+                    float max_scroll = std::max(0.0f, content_h - pinfo.bounds.h);
+                    if (fig->scroll_offset_y() > max_scroll)
+                        fig->set_scroll_offset_y(max_scroll);
+                    if (fig->scroll_offset_y() < 0.0f)
+                        fig->set_scroll_offset_y(0.0f);
+                }
+            }
+        }
+        else if (active_figure)
+        {
+            SplitPane* root = dock_system.split_view().root();
+            Rect       cb   = (root && root->is_leaf()) ? root->content_bounds() : canvas;
+            // Use figure's style margins for layout
+            const auto& af_style = active_figure->style();
+            Margins     fig_margins;
+            fig_margins.left = af_style.margin_left * plot_scale;
+            // Keep the plot clear of the inspector tab on the canvas' right edge.
+            fig_margins.right =
+                LayoutManager::plot_margin_right(af_style.margin_right * plot_scale);
+            fig_margins.top    = af_style.margin_top * plot_scale;
+            fig_margins.bottom = af_style.margin_bottom * plot_scale;
+
+            const float min_sub_h = af_style.min_subplot_height;
+            const float origin_y  = cb.y - active_figure->scroll_offset_y();
+            const float content_h = layout_figure(*active_figure,
+                                                  Rect{cb.x, origin_y, cb.w, cb.h},
+                                                  fig_margins,
+                                                  min_sub_h,
+                                                  plot_scale);
+            active_figure->set_content_height(content_h);
+
+            // Clamp scroll offset to valid range
+            float max_scroll = std::max(0.0f, content_h - cb.h);
+            if (active_figure->scroll_offset_y() > max_scroll)
+                active_figure->set_scroll_offset_y(max_scroll);
+            if (active_figure->scroll_offset_y() < 0.0f)
+                active_figure->set_scroll_offset_y(0.0f);
+        }
+    };
+    // The figures on the canvas with their axes, to see whether all have a place.
+    const auto shown_grid = [&]()
+    {
+        std::vector<uintptr_t> grid;
+        for (const Figure* fig : shown_figures(ui_ctx, active_figure))
+        {
+            grid.push_back(reinterpret_cast<uintptr_t>(fig));
+            grid.push_back(static_cast<uintptr_t>(fig->grid_rows()));
+            grid.push_back(static_cast<uintptr_t>(fig->grid_cols()));
+            for (const auto& ax : fig->axes())
+                grid.push_back(reinterpret_cast<uintptr_t>(ax.get()));
+            for (const auto& ax : fig->all_axes())
+                grid.push_back(reinterpret_cast<uintptr_t>(ax.get()));
+        }
+        return grid;
+    };
+    std::vector<uintptr_t> placed_grid;
+    if (imgui_ui)
+    {
+        // Before build_ui(): the legend, data tips and other overlays it draws
+        // use the axes' places of this frame, the ones the plot is drawn at.
+        ImGuiIO& io     = ImGui::GetIO();
+        auto&    layout = imgui_ui->get_layout_manager();
+        layout.set_tab_bar_visible(false);
+        layout.set_nav_rail_visible(imgui_ui->is_nav_rail_visible());
+        imgui_ui->set_reduced_motion(reduced_motion);
+        // No time step: panels go to their size at once.
+        imgui_ui->update_layout(io.DisplaySize.x,
+                                io.DisplaySize.y,
+                                reduced_motion ? 0.0f : io.DeltaTime);
+        place_figures();
+        placed_grid = shown_grid();
+    }
+#endif
+
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     // Update input handler with current active axes viewport
     if (active_figure && !active_figure->axes().empty() && active_figure->axes()[0])
@@ -568,43 +712,14 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         // Handle interaction state from UI — Home restores original view
         if (active_figure && imgui_ui->should_reset_view())
         {
-            auto&     active_vm = fig_mgr.active_state();
-            ViewState home_before;
-            ViewState home_after;
+            auto&     active_vm   = fig_mgr.active_state();
+            ViewState home_before = InputHandler::capture_figure_view(*active_figure);
+            ViewState home_after  = home_before;
             for (auto& ax : active_figure->axes_mut())
-            {
                 if (ax)
-                {
-                    home_before.push_back({ax.get(), ax->x_limits(), ax->y_limits()});
-                    if (const auto* home = active_vm.home_limits_for(ax.get()))
-                    {
-                        // Animate back to the user's original limits
-                        anim_controller.animate_axis_limits(*ax,
-                                                            home->x,
-                                                            home->y,
-                                                            0.25f,
-                                                            ease::ease_out);
-                        home_after.push_back({ax.get(), home->x, home->y});
-                    }
-                    else
-                    {
-                        // Fallback: auto-fit if we don't have saved limits
-                        auto old_xlim = ax->x_limits();
-                        auto old_ylim = ax->y_limits();
-                        ax->auto_fit();
-                        AxisLimits target_x = ax->x_limits();
-                        AxisLimits target_y = ax->y_limits();
-                        ax->xlim(old_xlim.min, old_xlim.max);
-                        ax->ylim(old_ylim.min, old_ylim.max);
-                        anim_controller.animate_axis_limits(*ax,
-                                                            target_x,
-                                                            target_y,
-                                                            0.25f,
-                                                            ease::ease_out);
-                        home_after.push_back({ax.get(), target_x, target_y});
-                    }
-                }
-            }
+                    ui_ctx.input_handler.fit_axes(ax.get(),
+                                                  home_after,
+                                                  active_vm.home_limits_for(ax.get()));
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
             // One Back / Forward entry and undo step, one group with the 3D
             // reset below.
@@ -620,6 +735,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             for (const auto& ax_base : active_figure->all_axes())
                 if (ax_base && dynamic_cast<const Axes3D*>(ax_base.get()))
                     has_3d = true;
+            const ViewState before3d = input_handler.capture_figure_view_3d(*active_figure);
             if (has_3d)
                 edit(&ui_ctx.undo_mgr,
                      *active_figure,
@@ -638,6 +754,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
             ui_ctx.undo_mgr.end_group();
     #endif
+            input_handler.ease_3d_views_from(before3d);
             imgui_ui->clear_reset_view();
         }
 
@@ -679,7 +796,15 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         // Update data interaction layer (nearest-point query, tooltip state)
         if (active_figure && data_interaction)
         {
-            data_interaction->update(readout, *active_figure);
+            // Hover works in every visible pane; a drag stays with its own.
+            Figure* pointed = active_figure;
+            if (!input_handler.is_any_drag_active())
+                pointed = imgui_ui
+                              ->canvas_spot_at(*active_figure,
+                                               static_cast<float>(readout.screen_x),
+                                               static_cast<float>(readout.screen_y))
+                              .figure;
+            data_interaction->update(readout, *active_figure, pointed);
             // Over a 3D axes the status bar shows the picked point's X/Y/Z.
             if (readout.over_3d)
             {
@@ -689,82 +814,25 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             }
         }
 
-        // Feed zoom level (approximate: based on data bounds vs view)
-        // Cache data_range to avoid O(n) minmax_element scan every frame.
-        // Zoom cache is per-figure (stored in ViewModel) so switching tabs
-        // doesn't share stale cache between different figures.
+        // Zoom level of the first plot against the view it opened with, or its
+        // fitted view when it opened automatic.  An automatic axis is not zoomed.
         if (active_figure && !active_figure->axes().empty() && active_figure->axes()[0])
         {
-            auto& ax           = active_figure->axes()[0];
-            auto  xlim         = ax->x_limits();
-            auto  ylim         = ax->y_limits();
-            float view_range   = xlim.max - xlim.min;
-            float view_range_y = ylim.max - ylim.min;
-
-            auto& zoom_vm = fig_mgr.active_state();
-
-            // Invalidate cache when series count changes or any series is dirty
-            size_t series_count = ax->series().size();
-            bool   needs_recompute =
-                !zoom_vm.zoom_cache_valid() || series_count != zoom_vm.cached_zoom_series_count();
-            if (!needs_recompute)
-            {
-                for (auto& s : ax->series())
-                {
-                    if (s && s->is_dirty())
-                    {
-                        needs_recompute = true;
-                        break;
-                    }
-                }
-            }
-
-            if (needs_recompute)
-            {
-                float data_min   = std::numeric_limits<float>::infinity();
-                float data_max   = -std::numeric_limits<float>::infinity();
-                float data_y_min = std::numeric_limits<float>::infinity();
-                float data_y_max = -std::numeric_limits<float>::infinity();
-                for (auto& s : ax->series())
-                {
-                    // Reference lines (axhline/axvline) span +-1e12: not data.
-                    if (!s || s->is_reference_line())
-                        continue;
-                    // Also drops sentinel endpoints of reference lines that
-                    // arrived as plain series (Python hline over IPC).
-                    const auto accumulate = [&](const auto& points)
-                    {
-                        const detail::SeriesColumns& c = points.columns();
-                        accumulate_zoom_extent(c.x(),
-                                               c.x_bounds(points.x_offset()),
-                                               data_min,
-                                               data_max);
-                        accumulate_zoom_extent(c.y(),
-                                               c.y_bounds(points.y_offset()),
-                                               data_y_min,
-                                               data_y_max);
-                    };
-                    if (auto* ls = dynamic_cast<LineSeries*>(s.get()))
-                        accumulate(*ls);
-                    else if (auto* sc = dynamic_cast<ScatterSeries*>(s.get()))
-                        accumulate(*sc);
-                }
-                zoom_vm.set_zoom_cache(data_min, data_max, series_count);
-                zoom_vm.set_zoom_cache_y(data_y_min, data_y_max);
-            }
-
-            float data_range   = zoom_vm.cached_data_max() - zoom_vm.cached_data_min();
-            float data_range_y = zoom_vm.cached_data_y_max() - zoom_vm.cached_data_y_min();
-            // 100% = the autoscaled view (which includes padding), not the raw
-            // extent.  No finite data extent (e.g. only reference lines):
-            // nothing to compare the view with, so the level is 1.  Y counts
-            // too: a Y-only zoom showed no chip at all (S3-17).
-            const double pad =
-                ax->autoscale_mode() == AutoscaleMode::Tight ? 0.0 : AUTOSCALE_PAD_FRACTION;
-            imgui_ui->set_zoom_level(
-                static_cast<float>(zoom_level_for_ranges(data_range, view_range, pad)));
-            imgui_ui->set_zoom_level_y(
-                static_cast<float>(zoom_level_for_ranges(data_range_y, view_range_y, pad)));
+            const Axes&     ax   = *active_figure->axes()[0];
+            const HomeView* home = fig_mgr.active_state().home_limits_for(&ax);
+            AxisLimits      fit_x;
+            AxisLimits      fit_y;
+            ax.fitted_limits(fit_x, fit_y);
+            if (home && !home->auto_x)
+                fit_x = home->x;
+            if (home && !home->auto_y)
+                fit_y = home->y;
+            const double zoom_x =
+                ax.explicit_xlim() ? view_zoom_level(ax.xscale(), ax.x_limits(), fit_x) : 1.0;
+            const double zoom_y =
+                ax.explicit_ylim() ? view_zoom_level(ax.yscale(), ax.y_limits(), fit_y) : 1.0;
+            imgui_ui->set_zoom_level(static_cast<float>(zoom_x));
+            imgui_ui->set_zoom_level_y(static_cast<float>(zoom_y));
         }
 
         // Always hide old tab bar — unified pane tab headers handle all tabs
@@ -806,32 +874,8 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         if (root && root->is_leaf())
         {
             // Ensure root has exactly the right figures
-            const auto& current         = root->figure_indices();
-            const auto& mgr_ids         = fig_mgr.figure_ids();
-            bool        needs_sync_dock = (current.size() != mgr_ids.size());
-            if (!needs_sync_dock)
-            {
-                for (auto id : mgr_ids)
-                {
-                    if (!root->has_figure(id))
-                    {
-                        needs_sync_dock = true;
-                        break;
-                    }
-                }
-            }
-            if (needs_sync_dock)
-            {
-                // Rebuild figure_indices_ to match actual figures
-                while (root->figure_count() > 0)
-                {
-                    root->remove_figure(root->figure_indices().back());
-                }
-                for (auto id : mgr_ids)
-                {
-                    root->add_figure(id);
-                }
-            }
+            const auto& mgr_ids = fig_mgr.figure_ids();
+            root->sync_figures(mgr_ids);
             // Sync active tab
             size_t active = fig_mgr.active_index();
 
@@ -892,108 +936,29 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             }
         }
     }
+
+    // The strips own the tab order (the user drags tabs there).
+    {
+        std::vector<FigureId> tab_order;
+        for (const auto* pane : dock_system.split_view().all_panes())
+            tab_order.insert(tab_order.end(),
+                             pane->figure_indices().begin(),
+                             pane->figure_indices().end());
+        fig_mgr.set_tab_order(tab_order);
+    }
 #endif
 
-    // Compute subplot layout AFTER build_ui() so that nav rail / inspector
-    // toggles from the current frame are immediately reflected.
+    // A pane, figure or subplot that is new since build_ui() has no place yet.
+    // Everything else the UI changed (a panel opened, a splitter dragged) moves
+    // the plot and its overlays together in the next frame.
     {
         if (profiler)
             profiler->begin_stage("scene_update");
 #ifdef SPECTRA_USE_IMGUI
         if (imgui_ui)
         {
-            ImGuiIO& io = ImGui::GetIO();
-            imgui_ui->get_layout_manager().set_nav_rail_visible(imgui_ui->is_nav_rail_visible());
-            imgui_ui->update_layout(io.DisplaySize.x, io.DisplaySize.y, io.DeltaTime);
-
-            const Rect canvas = imgui_ui->get_layout_manager().canvas_rect();
-
-            // Update dock system layout with current canvas bounds
-            dock_system.update_layout(canvas);
-
-            // The UI scale setting also scales the plot text, tick marks and
-            // margins on screen (exports lay out at scale 1).
-            const float plot_scale =
-                imgui_ui->theme_mgr() ? imgui_ui->theme_mgr()->ui_scale() : 1.0f;
-
-            if (dock_system.is_split())
-            {
-                // Per-pane layout: each pane renders its own figure
-                auto pane_infos = dock_system.get_pane_infos();
-                for (const auto& pinfo : pane_infos)
-                {
-                    {
-                        auto* fig = registry_.get(pinfo.figure_index);
-                        if (!fig)
-                            continue;
-                        // Use figure's style margins, clamped to fit pane bounds
-                        const auto& fs_style = fig->style();
-                        Margins     pane_margins;
-                        pane_margins.left =
-                            std::min(fs_style.margin_left * plot_scale, pinfo.bounds.w * 0.3f);
-                        pane_margins.right =
-                            std::min(fs_style.margin_right * plot_scale, pinfo.bounds.w * 0.2f);
-                        pane_margins.bottom =
-                            std::min(fs_style.margin_bottom * plot_scale, pinfo.bounds.h * 0.3f);
-                        pane_margins.top =
-                            std::min(fs_style.margin_top * plot_scale, pinfo.bounds.h * 0.2f);
-
-                        // A pane is a fraction of the window: let a subplot
-                        // grid shrink to fit it instead of keeping the
-                        // full-window minimum row height and cutting off the
-                        // bottom rows.
-                        const float rows = static_cast<float>(std::max(1, fig->grid_rows()));
-                        const float min_sub_h =
-                            std::min(fs_style.min_subplot_height,
-                                     std::max(60.0f * plot_scale, pinfo.bounds.h / rows * 0.5f));
-                        const float origin_y  = pinfo.bounds.y - fig->scroll_offset_y();
-                        const float content_h = layout_figure(
-                            *fig,
-                            Rect{pinfo.bounds.x, origin_y, pinfo.bounds.w, pinfo.bounds.h},
-                            pane_margins,
-                            min_sub_h,
-                            plot_scale);
-                        fig->set_content_height(content_h);
-
-                        // Clamp scroll offset to valid range
-                        float max_scroll = std::max(0.0f, content_h - pinfo.bounds.h);
-                        if (fig->scroll_offset_y() > max_scroll)
-                            fig->set_scroll_offset_y(max_scroll);
-                        if (fig->scroll_offset_y() < 0.0f)
-                            fig->set_scroll_offset_y(0.0f);
-                    }
-                }
-            }
-            else if (active_figure)
-            {
-                SplitPane* root = dock_system.split_view().root();
-                Rect       cb   = (root && root->is_leaf()) ? root->content_bounds() : canvas;
-                // Use figure's style margins for layout
-                const auto& af_style = active_figure->style();
-                Margins     fig_margins;
-                fig_margins.left = af_style.margin_left * plot_scale;
-                // Keep the plot clear of the inspector tab on the canvas' right edge.
-                fig_margins.right =
-                    LayoutManager::plot_margin_right(af_style.margin_right * plot_scale);
-                fig_margins.top    = af_style.margin_top * plot_scale;
-                fig_margins.bottom = af_style.margin_bottom * plot_scale;
-
-                const float min_sub_h = af_style.min_subplot_height;
-                const float origin_y  = cb.y - active_figure->scroll_offset_y();
-                const float content_h = layout_figure(*active_figure,
-                                                      Rect{cb.x, origin_y, cb.w, cb.h},
-                                                      fig_margins,
-                                                      min_sub_h,
-                                                      plot_scale);
-                active_figure->set_content_height(content_h);
-
-                // Clamp scroll offset to valid range
-                float max_scroll = std::max(0.0f, content_h - cb.h);
-                if (active_figure->scroll_offset_y() > max_scroll)
-                    active_figure->set_scroll_offset_y(max_scroll);
-                if (active_figure->scroll_offset_y() < 0.0f)
-                    active_figure->set_scroll_offset_y(0.0f);
-            }
+            if (shown_grid() != placed_grid)
+                place_figures();
         }
         else if (active_figure)
         {
@@ -1056,17 +1021,32 @@ std::vector<Figure*> WindowRuntime::shown_figures(WindowUIContext& ui_ctx, Figur
 
 bool WindowRuntime::background_tick(WindowUIContext& ui_ctx, Figure* active_figure)
 {
-    bool redraw = false;
+    // The axis margins settle a moment after a pan or zoom, without input.
+    bool redraw = active_figure && layout_hold_due(*active_figure);
 #ifdef SPECTRA_USE_IMGUI
     // The idle loop skips update() but still wakes at least every 100 ms, so
     // the autosave debounce fires after the last edit.
+    const bool was_saving = ui_ctx.document.saving();
     ui_ctx.document.tick_autosave();
-    (void)active_figure;
-#else
-    (void)active_figure;
+    // The title and the toast say that the file is written.
+    redraw = redraw || (was_saving && !ui_ctx.document.saving());
+    // The sample under the pointer is found.
+    redraw =
+        redraw
+        || (active_figure && ui_ctx.data_interaction && ui_ctx.data_interaction->wants_frame());
+#endif
+    if (!ui_ctx.has_background_ticks())
+        return redraw;
+#ifdef SPECTRA_USE_IMGUI
+    // What a plugin's tick changes (live samples) is not the user's edit;
+    // edits made before it are.
+    ui_ctx.document.detect_changes();
 #endif
     if (ui_ctx.run_background_ticks())
         redraw = true;
+#ifdef SPECTRA_USE_IMGUI
+    ui_ctx.document.absorb_external_changes();
+#endif
     return redraw;
 }
 

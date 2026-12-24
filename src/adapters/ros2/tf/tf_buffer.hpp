@@ -29,7 +29,7 @@ struct TransformStamp
     double qw{1.0};
 
     uint64_t stamp_ns{0};   // message header time; used for lookups and interpolation
-    uint64_t recv_ns{0};    // steady-clock receive time; 0 = set on injection
+    uint64_t recv_ns{0};    // receive time, see set_playback_time_ns(); 0 = set on injection
     bool     is_static{false};
 };
 
@@ -60,9 +60,10 @@ struct TfTreeSnapshot
     std::unordered_map<std::string, std::vector<std::string>> children;
     uint64_t                                                  snapshot_ns{0};
     uint32_t                                                  total_frames{0};
-    uint32_t                                                  static_frames{0};
-    uint32_t                                                  dynamic_frames{0};
-    uint32_t                                                  stale_frames{0};
+    // Of the frames that have a parent; a root has no transform of its own.
+    uint32_t static_frames{0};
+    uint32_t dynamic_frames{0};
+    uint32_t stale_frames{0};
 };
 
 struct TransformResult
@@ -98,10 +99,21 @@ struct NearestTransform
 class TfBuffer
 {
    public:
+    // A sample this much older than the newest one of its frame is not late: time went
+    // back (a looped bag, a restarted simulation).
+    static constexpr uint64_t kTimeJumpNs = 2'000'000'000;
+
     TfBuffer() = default;
 
+    // When time goes back, the frame's history starts over with this sample.
     void inject_transform(const TransformStamp& ts);
     void clear();
+    // Clear, but keep what /tf_static gave.
+    void clear_dynamic();
+
+    // What "now" is for the rates and ages of the frames while a bag is played: the time of
+    // the playhead.  0, the default: the steady clock.
+    void set_playback_time_ns(uint64_t now_ns);
 
     void     set_stale_threshold_ms(uint64_t ms);
     uint64_t stale_threshold_ms() const;
@@ -116,7 +128,12 @@ class TfBuffer
     // Stored receive timestamps for one frame (bounded by the Hz window).
     size_t   recv_timestamp_count(const std::string& frame_id) const;
     uint64_t tree_rebuild_count() const;
-    bool     has_frame(const std::string& frame_id) const;
+    // Grows with every transform received.
+    uint64_t update_count() const;
+    // The root with the most frames below it, the first by name of several; empty
+    // without frames.
+    std::string main_root() const;
+    bool        has_frame(const std::string& frame_id) const;
 
     TfTreeSnapshot  snapshot() const;
     TransformResult lookup_transform(const std::string& source_frame,
@@ -140,6 +157,7 @@ class TfBuffer
         bool               is_static{false};
     };
 
+    uint64_t                 now_unlocked() const;
     void                     rebuild_tree_unlocked();
     void                     prune_history_unlocked(const std::string& child_frame);
     std::vector<std::string> chain_to_root_unlocked(const std::string& frame) const;
@@ -175,8 +193,10 @@ class TfBuffer
     std::unordered_map<std::string, std::deque<TimedTransform>> history_by_child_;
     uint64_t                                                    stale_threshold_ms_{500};
     uint64_t                                                    hz_window_ms_{1000};
+    uint64_t                                                    playback_ns_{0};
     uint64_t cache_duration_ns_{10'000'000'000ULL};
     uint64_t tree_rebuild_count_{0};
+    uint64_t update_count_{0};
 };
 
 }   // namespace spectra::adapters::ros2

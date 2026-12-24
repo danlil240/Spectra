@@ -1,5 +1,9 @@
 #include "draw/axes3d_frame.hpp"
 
+#include <algorithm>
+
+#include "core/axis_text_style.hpp"
+
 namespace spectra
 {
 
@@ -99,13 +103,26 @@ std::vector<Line3D> tick_marks(const Axes3DView& view, const Axes3DTicks& ticks)
     return out;
 }
 
-std::array<AxisArrow, 3> axis_arrows(const Axes3DView& view)
+std::array<AxisArrow, 3> axis_arrows(const Axes3D& axes, const Axes3DView& view, const Rect& cell)
 {
     constexpr double LENGTH    = 0.18;   // of the range of the axis
+    constexpr double SHORTEST  = 0.2;    // of LENGTH
     constexpr Color  COLORS[3] = {
         {0.902f, 0.275f, 0.275f, 0.88f},   // red
         {0.275f, 0.784f, 0.275f, 0.88f},   // green
         {0.314f, 0.510f, 1.000f, 0.88f},   // blue
+    };
+    const float room = std::min(axis_text_metrics(axes).px(20.0f), 0.1f * std::min(cell.w, cell.h));
+    Rect        space{cell.x + room, cell.y + room, cell.w - 2.0f * room, cell.h - 2.0f * room};
+    if (!axes.get_title().empty() && space.y < view.viewport.y)   // it is above the plot area
+    {
+        space.h -= view.viewport.y - space.y;
+        space.y = view.viewport.y;
+    }
+    const auto inside = [&](const vec3& p, const Rect& r)
+    {
+        const auto s = view.project(p);
+        return s && s->x >= r.x && s->x <= r.x + r.w && s->y >= r.y && s->y <= r.y + r.h;
     };
     std::array<AxisArrow, 3> out;
     for (int a = 0; a < 3; ++a)
@@ -113,8 +130,23 @@ std::array<AxisArrow, 3> axis_arrows(const Axes3DView& view)
         double p[3]     = {view.lo[0], view.lo[1], view.lo[2]};
         p[a]            = view.hi[a];
         const vec3 from = to_vec3(p);
-        p[a] += (view.hi[a] - view.lo[a]) * LENGTH;
-        out[static_cast<size_t>(a)] = {{from, to_vec3(p)}, COLORS[a]};
+        const auto tip  = [&](double length)
+        {
+            p[a] = view.hi[a] + (view.hi[a] - view.lo[a]) * LENGTH * length;
+            return to_vec3(p);
+        };
+        double length = 1.0;
+        if (inside(from, cell) && !inside(tip(1.0), space))
+        {
+            double fits = 0.0;
+            for (int i = 0; i < 12; ++i)
+            {
+                const double middle                          = (fits + length) * 0.5;
+                (inside(tip(middle), space) ? fits : length) = middle;
+            }
+            length = std::max(fits, SHORTEST);
+        }
+        out[static_cast<size_t>(a)] = {{from, tip(length)}, COLORS[a]};
     }
     return out;
 }

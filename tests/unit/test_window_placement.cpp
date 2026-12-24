@@ -1,13 +1,7 @@
-// Window title / cascade placement rules and the status-bar zoom extent that
-// ignores infinite reference lines.
+// Window title and cascade placement rules.
 
 #include <gtest/gtest.h>
 
-#include <cmath>
-#include <limits>
-#include <vector>
-
-#include "ui/app/zoom_level.hpp"
 #include "ui/window/window_placement.hpp"
 
 using namespace spectra;
@@ -63,47 +57,6 @@ TEST(WindowPlacement, CascadeWithoutWorkAreaJustOffsets)
 {
     EXPECT_EQ(cascade_window_position(10, 20, 3, 800, 600, ScreenWorkArea{}),
               std::make_pair(10 + 3 * WINDOW_CASCADE_STEP, 20 + 3 * WINDOW_CASCADE_STEP));
-}
-
-TEST(ZoomExtent, IgnoresReferenceLineSentinels)
-{
-    float lo = std::numeric_limits<float>::infinity();
-    float hi = -std::numeric_limits<float>::infinity();
-    accumulate_zoom_extent(std::vector<float>{0.0f, 2.5f, 10.0f}, lo, hi);
-    accumulate_zoom_extent(std::vector<float>{-1e12f, 1e12f}, lo, hi);   // hline x data
-    accumulate_zoom_extent(
-        std::vector<float>{std::nanf(""), std::numeric_limits<float>::infinity()},
-        lo,
-        hi);
-    EXPECT_FLOAT_EQ(lo, 0.0f);
-    EXPECT_FLOAT_EQ(hi, 10.0f);
-    // With an hline present the default 5%-padded view now reads 100%, not 1.4e13%.
-    EXPECT_DOUBLE_EQ(zoom_level_for_ranges(hi - lo, 11.0), 1.0);
-}
-
-TEST(ZoomExtent, KnownBoundsGiveTheSameExtent)
-{
-    const auto extent = [](const std::vector<float>& values)
-    {
-        data::Bounds bounds;
-        for (const float v : values)
-            if (std::isfinite(v))
-                bounds.add(static_cast<double>(v), 0.0);
-        float lo = std::numeric_limits<float>::infinity();
-        float hi = -std::numeric_limits<float>::infinity();
-        accumulate_zoom_extent(values, bounds, lo, hi);
-        return std::pair(lo, hi);
-    };
-    EXPECT_EQ(extent({3.0f, std::nanf(""), -2.0f}), std::pair(-2.0f, 3.0f));
-    EXPECT_EQ(extent({-1e12f, 3.0f, 4.0f, 1e12f}), std::pair(3.0f, 4.0f));
-}
-
-TEST(ZoomExtent, OnlySentinelsLeavesExtentEmpty)
-{
-    float lo = std::numeric_limits<float>::infinity();
-    float hi = -std::numeric_limits<float>::infinity();
-    accumulate_zoom_extent(std::vector<float>{-1e12f, 1e12f}, lo, hi);
-    EXPECT_FALSE(hi - lo > 0.0f);
 }
 
 // ─── fit_window_to_work_area ────────────────────────────────────────────────

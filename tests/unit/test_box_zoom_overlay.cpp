@@ -490,6 +490,9 @@ TEST_F(BoxZoomTest, UpdateDrivesBothEngines)
     EXPECT_TRUE(anim_ctrl.has_active_animations());
     EXPECT_TRUE(trans_engine.has_active_animations());
 
+    handler_.update(0.5f);   // the first frame draws the start
+    EXPECT_TRUE(anim_ctrl.has_active_animations());
+    EXPECT_TRUE(trans_engine.has_active_animations());
     handler_.update(0.5f);
 
     EXPECT_FALSE(anim_ctrl.has_active_animations());

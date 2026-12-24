@@ -186,9 +186,6 @@ struct WindowUIContext
     // commands always reference the correct figure in secondary windows.
     Figure*  per_window_active_figure    = nullptr;
     FigureId per_window_active_figure_id = INVALID_FIGURE_ID;
-
-    // NOTE: cached_data_min/max, cached_zoom_series_count, zoom_cache_valid
-    // have been migrated to FigureViewModel (per-figure state).
 #endif
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
@@ -212,6 +209,14 @@ struct WindowUIContext
     // Title bar darkness last requested from the OS (-1: not yet).
     int applied_dark_title_bar_ = -1;
 #endif
+
+    // Time that passed while the window waited for its display and others were
+    // drawn: its next frame makes up for it.
+    float waited_dt           = 0.0f;
+    float waited_animation_dt = 0.0f;
+
+    // What the window showed when it was drawn last (SessionRuntime::tick).
+    uint64_t drawn_content = 0;
 
     // Runtime copy of last export directory. Synced to WorkspaceData on save/load.
     // Empty until something is exported from this window (or a workspace
@@ -334,6 +339,7 @@ struct WindowUIContext
     {
         return std::erase_if(background_ticks_, [id](const auto& e) { return e.first == id; }) > 0;
     }
+    bool has_background_ticks() const { return !background_ticks_.empty(); }
     // Runs every tick; true when any asked for a redraw.
     bool run_background_ticks()
     {

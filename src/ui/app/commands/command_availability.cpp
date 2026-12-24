@@ -1,0 +1,159 @@
+#include "command_availability.hpp"
+
+#include <spectra/axes3d.hpp>
+#include <spectra/figure.hpp>
+
+#include <initializer_list>
+#include <string>
+
+#include "command_context.hpp"
+#include "ui/app/window_ui_context.hpp"
+#include "ui/camera/view_presets.hpp"
+#include "ui/commands/command_registry.hpp"
+#include "ui/figures/figure_manager.hpp"
+#include "ui/overlay/data_interaction.hpp"
+
+#ifdef SPECTRA_USE_IMGUI
+    #include "ui/commands/series_clipboard.hpp"
+    #include "ui/commands/series_ops.hpp"
+    #include "ui/imgui/imgui_integration.hpp"
+#endif
+
+namespace spectra
+{
+
+void bind_command_availability(CommandRegistry& registry, const CommandContext& ctx)
+{
+#ifdef SPECTRA_USE_IMGUI
+    WindowUIContext* ui     = &ctx.ui_ctx;
+    Figure**         active = ctx.active_figure;
+
+    const auto figure = [ui, active]() -> Figure*
+    {
+        if (*active)
+            return *active;
+        return ui->fig_mgr ? ui->fig_mgr->active_figure() : nullptr;
+    };
+    using Reason   = std::string;
+    const auto set = [&registry](std::initializer_list<const char*> ids, const auto& check)
+    {
+        for (const char* id : ids)
+            registry.set_unavailable(id, check);
+    };
+
+    set({"view.reset",
+         "view.autofit",
+         "view.home",
+         "view.zoom_in",
+         "view.zoom_out",
+         "view.back",
+         "view.forward",
+         "view.toggle_grid",
+         "view.toggle_legend",
+         "view.toggle_border",
+         "view.follow_live",
+         "view.add_data_tip",
+         "view.split_right",
+         "view.split_down",
+         "file.save",
+         "file.save_as",
+         "file.save_figure",
+         "file.export_dialog",
+         "file.export_again",
+         "file.export_png",
+         "file.export_svg",
+         "file.export_pdf",
+         "file.export_csv",
+         "file.copy_to_clipboard",
+         "tools.screenshot_window",
+         "figure.close",
+         "figure.move_to_window",
+         "axes.edit_properties",
+         "axes.toggle_x_datetime",
+         "axes.toggle_x_log",
+         "axes.toggle_y_log",
+         "axes.link_x",
+         "axes.link_y",
+         "axes.link_z",
+         "axes.link_all",
+         "axes.unlink_all",
+         "plot.hline",
+         "plot.hline_zero",
+         "plot.vline",
+         "plot.vline_zero",
+         "series.edit_style",
+         "series.cycle_selection",
+         "data.copy_to_clipboard",
+         "data.export_html_table",
+         "accessibility.copy_summary",
+         "accessibility.sonify_series"},
+        [figure]() { return figure() ? Reason() : Reason("No figure is open"); });
+
+    set({"file.save_layout"},
+        [figure]() { return figure() ? Reason() : Reason("Nothing to export"); });
+
+    const auto needs_3d = [ui, figure]() -> Reason
+    {
+        if (dynamic_cast<const Axes3D*>(ui->input_handler.active_axes_base()))
+            return {};
+        const Figure* fig = figure();
+        if (!fig)
+            return "No figure is open";
+        for (const auto& ax : fig->all_axes())
+            if (dynamic_cast<const Axes3D*>(ax.get()))
+                return {};
+        return "The figure has no 3D plot";
+    };
+    for (const ViewPresetInfo& info : VIEW_PRESETS)
+        registry.set_unavailable(info.command_id, needs_3d);
+    set({"view.3d_toggle_projection", "view.3d_equal_aspect"}, needs_3d);
+
+    set({"series.copy", "series.cut", "series.delete"},
+        [ui]() -> Reason
+        {
+            if (ui->imgui_ui
+                && !series_ops::live_selection(ui->imgui_ui->series_ops_host(),
+                                               ui->imgui_ui->selection_context())
+                        .empty())
+                return {};
+            return "No series is selected";
+        });
+    set({"series.paste"},
+        [ui, figure]() -> Reason
+        {
+            if (!figure())
+                return "No figure is open";
+            const auto* clip = ui->imgui_ui ? ui->imgui_ui->series_clipboard() : nullptr;
+            return clip && clip->has_data() ? Reason() : Reason("No series was copied");
+        });
+
+    set({"edit.undo"},
+        [ui]() { return ui->undo_mgr.can_undo() ? Reason() : Reason("Nothing to undo"); });
+    set({"edit.redo"},
+        [ui]() { return ui->undo_mgr.can_redo() ? Reason() : Reason("Nothing to redo"); });
+
+    set({"view.close_split",
+         "view.reset_splits",
+         "view.equalize_splits",
+         "view.focus_next_pane",
+         "view.focus_prev_pane"},
+        [ui]()
+        { return ui->dock_system.is_split() ? Reason() : Reason("The canvas is not split"); });
+    set({"view.tip_prev_extremum", "view.tip_next_extremum"},
+        [ui]()
+        {
+            return ui->data_interaction && ui->data_interaction->selected_marker_count() > 0
+                       ? Reason()
+                       : Reason("No data tip is selected");
+        });
+
+    // One toast, whatever is pressed how often.
+    registry.set_on_unavailable([ui](const Command&, const std::string& reason)
+                                { ui->toasts.info_replacing("command_unavailable", reason); });
+#else
+    (void)registry;
+    (void)ctx;
+#endif
+}
+
+}   // namespace spectra

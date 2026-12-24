@@ -330,6 +330,33 @@ TEST(ParamValueDisplay, Double)
     std::string s = v.to_display_string();
     EXPECT_FALSE(s.empty());
     EXPECT_NE(s.find("3.14"), std::string::npos);
+    v.double_val = 1.0;
+    EXPECT_EQ(v.to_display_string(), "1.0");
+    v.double_val = 1e30;
+    EXPECT_EQ(v.to_display_string(), "1e+30");
+}
+
+TEST(ParamArrayText, GoesBothWays)
+{
+    ParamValue v;
+    ASSERT_TRUE(ParamEditorPanel::parse_array("[1, 2.5]", ParamType::DoubleArray, v));
+    EXPECT_EQ(v.double_array, (std::vector<double>{1.0, 2.5}));
+    EXPECT_EQ(ParamEditorPanel::array_text(v), "[1.0, 2.5]");
+    ASSERT_TRUE(ParamEditorPanel::parse_array(" 3, 4 ", ParamType::IntegerArray, v));
+    EXPECT_EQ(v.int_array, (std::vector<int64_t>{3, 4}));
+    ASSERT_TRUE(ParamEditorPanel::parse_array("[]", ParamType::BoolArray, v));
+    EXPECT_TRUE(v.bool_array.empty());
+    ASSERT_TRUE(ParamEditorPanel::parse_array("[a, \"b, c\", 7]", ParamType::StringArray, v));
+    EXPECT_EQ(v.string_array, (std::vector<std::string>{"a", "b, c", "7"}));
+    ParamValue again;
+    ASSERT_TRUE(ParamEditorPanel::parse_array(ParamEditorPanel::array_text(v),
+                                              ParamType::StringArray,
+                                              again));
+    EXPECT_EQ(again.string_array, v.string_array);
+
+    EXPECT_FALSE(ParamEditorPanel::parse_array("[1, x]", ParamType::IntegerArray, v));
+    EXPECT_FALSE(ParamEditorPanel::parse_array("[1.5]", ParamType::IntegerArray, v));
+    EXPECT_FALSE(ParamEditorPanel::parse_array("[1, 2", ParamType::IntegerArray, v));
 }
 
 TEST(ParamValueDisplay, String)
@@ -1131,4 +1158,127 @@ TEST(ParamValueRoundTrip, KeepsDoubleAndInt64Precision)
     i.type    = ParamType::Integer;
     i.int_val = 5'000'000'000LL;
     EXPECT_EQ(ParamValue::from_msg(i.to_msg()).int_val, 5'000'000'000LL);
+}
+
+// ===========================================================================
+// Presets keep types and texts
+// ===========================================================================
+
+namespace
+{
+
+ParamValue string_value(const std::string& text)
+{
+    ParamValue v;
+    v.type       = ParamType::String;
+    v.string_val = text;
+    return v;
+}
+
+ParamValue double_value(double d)
+{
+    ParamValue v;
+    v.type       = ParamType::Double;
+    v.double_val = d;
+    return v;
+}
+
+}   // namespace
+
+TEST(YamlRoundTrip, KeepsTypesAndTexts)
+{
+    std::unordered_map<std::string, ParamValue> orig;
+    orig["one"]       = double_value(1.0);
+    orig["huge"]      = double_value(1e30);
+    orig["third"]     = double_value(1.0 / 3.0);
+    orig["empty"]     = string_value("");
+    orig["hash"]      = string_value("a #b");
+    orig["word_true"] = string_value("true");
+    orig["digits"]    = string_value("123");
+    orig["quotes"]    = string_value("say \"hi\", it's C:\\x");
+    orig["lines"]     = string_value("<robot name=\"r\">\n\t<link/>\n</robot>\n");
+    orig["colon"]     = string_value("a: b");
+    ParamValue list;
+    list.type         = ParamType::StringArray;
+    list.string_array = {"", "a, b", "x \"y\"", "7"};
+    orig["texts"]     = list;
+    ParamValue numbers;
+    numbers.type         = ParamType::DoubleArray;
+    numbers.double_array = {1.0, 2.0};
+    orig["numbers"]      = numbers;
+
+    const std::string yaml = ParamEditorPanel::serialize_yaml("/ns/robot", orig);
+    std::unordered_map<std::string, ParamValue> parsed;
+    std::string                                 err;
+    ASSERT_TRUE(ParamEditorPanel::parse_yaml(yaml, "/ns/robot", parsed, err)) << err;
+    EXPECT_EQ(parsed.size(), orig.size());
+    for (const auto& [name, value] : orig)
+    {
+        ASSERT_TRUE(parsed.count(name)) << name;
+        EXPECT_TRUE(parsed[name] == value)
+            << name << " is " << parsed[name].to_display_string() << " in\n"
+            << yaml;
+    }
+}
+
+TEST(YamlParse, ReadsWhatRos2ParamDumpWrites)
+{
+    const std::string                           yaml = R"(
+/other:
+  ros__parameters:
+    gain: 9.0
+/ns/robot:
+  ros__parameters:
+    limits:
+      max: 2.5
+      min: 1
+    names:
+    - left
+    - 'right'
+    use_sim_time: false
+    text: a long text that goes
+      on in the next line
+    after: 3
+)";
+    std::unordered_map<std::string, ParamValue> out;
+    std::string                                 err, source;
+    std::vector<std::string>                    skipped;
+    ASSERT_TRUE(ParamEditorPanel::parse_yaml(yaml, "/ns/robot", out, err, &skipped, &source))
+        << err;
+    EXPECT_EQ(source, "/ns/robot");
+    EXPECT_EQ(out.size(), 5u);
+    EXPECT_DOUBLE_EQ(out["limits.max"].double_val, 2.5);
+    EXPECT_EQ(out["limits.min"].int_val, 1);
+    EXPECT_EQ(out["names"].string_array, (std::vector<std::string>{"left", "right"}));
+    EXPECT_EQ(out["after"].int_val, 3);
+    EXPECT_FALSE(out.count("gain")) << "a parameter of another node";
+    // A cut text must not reach the node.
+    EXPECT_FALSE(out.count("text"));
+    ASSERT_EQ(skipped.size(), 1u);
+    EXPECT_EQ(skipped[0].substr(0, 5), "text:");
+}
+
+TEST(YamlParse, ConvertsToTheTypeOfTheNode)
+{
+    const std::string                           yaml = R"(
+node:
+  ros__parameters:
+    gain: 1
+    name: 007
+    nothing:
+    whole: 1.5
+    list: [1, 2]
+)";
+    std::unordered_map<std::string, ParamValue> out;
+    std::string                                 err;
+    ASSERT_TRUE(ParamEditorPanel::parse_yaml(yaml, "node", out, err)) << err;
+    EXPECT_TRUE(ParamEditorPanel::convert_value(out["gain"], ParamType::Double));
+    EXPECT_DOUBLE_EQ(out["gain"].double_val, 1.0);
+    EXPECT_TRUE(ParamEditorPanel::convert_value(out["name"], ParamType::String));
+    EXPECT_EQ(out["name"].string_val, "007");
+    EXPECT_TRUE(ParamEditorPanel::convert_value(out["nothing"], ParamType::String));
+    EXPECT_EQ(out["nothing"].string_val, "");
+    EXPECT_FALSE(ParamEditorPanel::convert_value(out["whole"], ParamType::Integer));
+    EXPECT_TRUE(ParamEditorPanel::convert_value(out["list"], ParamType::DoubleArray));
+    EXPECT_EQ(out["list"].double_array, (std::vector<double>{1.0, 2.0}));
 }

@@ -14,6 +14,7 @@
 #include "ros_session.hpp"
 #include "ui/app/file_open_handlers.hpp"
 #include "spectra/build_id.hpp"
+#include "ui/overlay/toast_queue.hpp"
 #include "ui/workspace/plugin_api.hpp"
 
 namespace spectra::adapters::ros2
@@ -167,21 +168,35 @@ bool RosPlugin::open_from_app(uint32_t window_id, const std::string& path)
     if (storage.empty())
         return false;   // a folder that is not a bag
 
-    std::string error;
-    if (!bag_->open(path, error))
-    {
-        // Not a ROS 2 bag (an MCAP file of another kind, say): the app opens
-        // it as it would without the plugin.
+    // The app opens a file as well, as it would without the plugin; it may be no ROS 2 bag
+    // (an MCAP file of another kind, say).  Of a folder it opens the storage file.
+    bag_->start_open(path,
+                     [this, window_id, path, folder, storage](bool ok, const std::string& error)
+                     { bag_opened(window_id, path, folder ? storage : std::string(), ok, error); });
+    return folder;
+}
+
+void RosPlugin::bag_opened(uint32_t           window_id,
+                           const std::string& path,
+                           const std::string& storage,
+                           bool               ok,
+                           const std::string& error)
+{
+    const auto it = windows_.find(window_id);
+    if (it == windows_.end() || !it->second)
+        return;
+    RosPluginWindow& window = *it->second;
+    if (ok)
+        window.bag_opened(path);
+    else if (storage.empty())
         SPECTRA_LOG_DEBUG("ros", "Not opened as a ROS 2 bag: {}", error);
-        return false;
-    }
-    window->bag_opened(path);
-    if (!folder)
-        return false;
+    else
+        window.host().toasts().error("Could not open the bag", error);
+    if (!ok || storage.empty())
+        return;
     reoffering_ = true;
-    guarded(errors_, "ROS open bag", [&] { window->host().open_path(storage); });
+    guarded(errors_, "ROS open bag", [&] { window.host().open_path(storage); });
     reoffering_ = false;
-    return true;
 }
 
 void RosPlugin::add_lost_line(uint64_t instance, const RosPlotSpec& spec)
@@ -241,8 +256,9 @@ void RosPlugin::detach_window(WindowHost& window)
             "ROS last session",
             [&]
             {
-                RosPluginWindow& w    = *it->second;
-                LeftWindow       left = {.session = w.capture_session()};
+                RosPluginWindow& w = *it->second;
+                LeftWindow       left;
+                left.session = w.capture_session();
                 if (keeps_last_session_)
                 {
                     left.figures     = w.capture_figures();
@@ -371,6 +387,9 @@ void RosPlugin::process_tick()
     last_tick_ = now;
 
     guarded(errors_, "ROS last session", [&] { autosave(now); });
+    // With simulated time there is none until /clock is published.
+    if (origin_ns_ == 0)
+        origin_ns_ = core_->bridge()->node()->now().nanoseconds();
     guarded(errors_, "ROS topic events", [&] { core_->poll(); });
     if (bag_)
         guarded(errors_, "ROS bag playback", [&] { bag_->advance(dt); });

@@ -25,6 +25,9 @@ class OdometryDisplay : public MessageDisplay<nav_msgs::msg::Odometry, adapt_odo
 
     const std::vector<spectra::vec3>& trail() const { return trail_; }
 
+    // Two minutes of trail.
+    int64_t playback_history_ns() const override { return show_trail_ ? 120'000'000'000 : 0; }
+
    protected:
     void        on_frame(const MessageFrame& frame) override;
     void        on_clear() override;

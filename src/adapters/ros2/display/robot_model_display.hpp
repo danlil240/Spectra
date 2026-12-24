@@ -66,6 +66,8 @@ class RobotModelDisplay : public DisplayPlugin
                                                      const std::string&       type,
                                                      std::span<const uint8_t> cdr) override;
     void                     clear_playback() override;
+    // Several nodes may send the joints, each its own.
+    int64_t playback_history_ns() const override { return 5'000'000'000; }
 
     std::string serialize_config_blob() const override;
     void        deserialize_config_blob(const std::string& blob) override;
@@ -156,11 +158,14 @@ class RobotModelDisplay : public DisplayPlugin
     SubscribeRetry description_retry_;
     SubscribeRetry joint_retry_;
     std::string    source_status_;   // why there is no description yet
+    // Of the open bag: its description is used, not a live one.
+    std::vector<std::pair<std::string, std::string>> bag_topics_;
 
 #ifdef SPECTRA_USE_ROS2
     DisplayQos                                                           description_qos_;
     DisplayQos                                                           joint_qos_;
     rclcpp::Node::SharedPtr                                              node_;
+    rclcpp::Node::SharedPtr                                              joint_node_;
     rclcpp::Subscription<std_msgs::msg::String>::SharedPtr               description_sub_;
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr        joint_sub_;
     rclcpp::Subscription<rcl_interfaces::msg::ParameterEvent>::SharedPtr parameter_events_;

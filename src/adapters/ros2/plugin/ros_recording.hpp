@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include "recorded_topics.hpp"
+
 namespace spectra::adapters::ros2
 {
 
@@ -32,6 +34,8 @@ struct RosRecordingOptions
 // "<folder>/rosbag2_2026_12_31-23_59_59", as `ros2 bag record` names a bag, in
 // the home folder (the working directory without one).
 std::string default_recording_path();
+// `path`, or the first of path_2, path_3, ... that does not exist yet.
+std::string next_free_path(const std::string& path);
 // What `ros2 bag record` of this ROS distro writes: "mcap" or "sqlite3".
 std::string default_storage();
 
@@ -45,9 +49,12 @@ class RosRecording
     RosRecording& operator=(const RosRecording&) = delete;
 
     bool start(const RosRecordingOptions& options, std::string& error);
-    // Writes what is queued and closes the bag.
+    // The bag is complete when saving() is false: the rest is written in the background.
     void stop();
     bool active() const;
+    bool saving() const;
+    // True once after a stop(), when the bag is complete.
+    bool take_finished();
 
     // The bag being recorded, or the last one; empty before the first.
     const std::string& path() const { return path_; }
@@ -55,7 +62,10 @@ class RosRecording
     uint64_t           messages() const;
     uint64_t           bytes() const;
     uint64_t           dropped() const;
+    uint64_t           queued() const;
     size_t             topic_count() const { return topic_count_; }
+    // Every topic asked for, of the current or the last recording.
+    std::vector<RecordedTopic> topics() const;
     // A write error since the last call; empty when there was none.
     std::string take_error();
 
@@ -64,6 +74,7 @@ class RosRecording
     std::unique_ptr<BagRecorder> recorder_;   // made on the first start()
     std::string                  path_;
     size_t                       topic_count_{0};
+    bool                         finishing_{false};
     std::mutex                   error_mutex_;
     std::string                  error_;
 };
@@ -74,9 +85,10 @@ class RosRecordPanel
    public:
     struct Actions
     {
-        std::function<void(const RosRecordingOptions&)> start;
-        std::function<void()>                           stop;
-        std::function<void(const std::string& path)>    open;   // the finished bag
+        // Returns why it did not start; empty when it did.
+        std::function<std::string(const RosRecordingOptions&)> start;
+        std::function<void()>                                  stop;
+        std::function<void(const std::string& path)>           open;   // the finished bag
     };
     RosRecordPanel(RosCore& core, RosRecording& recording, Actions actions);
 
@@ -85,6 +97,7 @@ class RosRecordPanel
 
    private:
     void draw_running();
+    void draw_topics();
     void draw_setup();
 
     RosCore&              core_;
@@ -96,6 +109,10 @@ class RosRecordPanel
     double                split_mb_{0.0};
     double                split_s_{0.0};
     char                  path_[1024]{};
+    std::string           start_error_;
+
+    std::vector<RecordedTopic> shown_topics_;   // looked at twice a second
+    double                     topics_time_{-1.0};
 };
 
 }   // namespace spectra::adapters::ros2

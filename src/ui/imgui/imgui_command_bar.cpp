@@ -6,17 +6,18 @@
     #include <cstring>
     #include <format>
 
-    #include "../../../third_party/tinyfiledialogs.h"
-    #include "../dialog_env_guard.hpp"
     #include "../native_dialog_policy.hpp"
     #include "../logs/log_browser_panel.hpp"
     #include "../topics/topics_panel.hpp"
+    #include "core/bidi.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/series_combine.hpp"
     #include "ui/commands/series_transform.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
+    #include "ui/shell/floating_panel.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #include "io/export_registry.hpp"
     #include "ui/theme/glass_draw.hpp"
@@ -222,7 +223,7 @@ bool ImGuiIntegration::icon_label_button_rail(const char* icon_codepoint,
                              tooltip);
 }
 
-void ImGuiIntegration::render_menubar_menu(const char* label, const std::vector<MenuItem>& items)
+void ImGuiIntegration::render_menubar_menu(const char* label, const MenuItemsFn& items)
 {
     draw_menubar_menu(label, items);
 }
@@ -276,9 +277,22 @@ void ImGuiIntegration::draw_fallback_menus()
 {
     ui::shell::MenuBar& bar = fallback_menu_bar();
     ui::shell::SpectraAppShell::sync_plugin_export_menu(bar, this);
-    ui::shell::SpectraAppShell::sync_recent_layouts_menu(bar, this);
-    bar.draw_inline([this](const char* label, const std::vector<MenuItem>& items)
-                    { draw_menubar_menu(label, items); });
+    if (const uint64_t now = recent().revision(); now != fallback_recent_revision_)
+    {
+        ui::shell::SpectraAppShell::sync_recent_layouts_menu(bar, this);
+        fallback_recent_revision_ = now;
+    }
+    bar.draw_inline([this](const char* label, const MenuItemsFn& items)
+                    { draw_menubar_menu(label, items); },
+                    [this](const char* label) { return menubar_menu_width(label); });
+}
+
+float ImGuiIntegration::menubar_menu_width(const char* label) const
+{
+    ImGui::PushFont(font_menubar_);
+    const float text = ImGui::CalcTextSize(label).x;
+    ImGui::PopFont();
+    return text + 2.0f * ui::tokens::SPACE_3;
 }
 
 // ─── Legacy Methods (removed — use SpectraAppShell / draw_command_bar) ────────
@@ -289,7 +303,7 @@ void ImGuiIntegration::draw_fallback_menus()
 //   • auto-close on mouse leave
 //   • hover-switch between adjacent menus
 //   • popup anchored to button's bottom-left corner
-void ImGuiIntegration::draw_menubar_menu(const char* label, const std::vector<MenuItem>& items)
+void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& items)
 {
     const auto& colors       = theme_colors();
     bool        menu_is_open = open_menu_label_ == label;
@@ -408,7 +422,7 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const std::vector<Me
                 ui::tokens::RADIUS_LG + soff * 0.5f);
         }
 
-        draw_menu_rows(items, 0);
+        draw_menu_rows(items(), 0);
 
         ImGui::EndPopup();
     }
@@ -593,10 +607,7 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
                         icon_col_u32,
                         glyph);
         }
-        dl->AddText(ImVec2(rmin.x + label_x, text_y),
-                    text_col,
-                    row.label.data(),
-                    row.label.data() + row.label.size());
+        dl->AddText(ImVec2(rmin.x + label_x, text_y), text_col, visual_order(row.label).c_str());
         if (is_submenu && font_icon_)
         {
             const char* glyph = ui::icon_str(ui::Icon::ChevronRight);
@@ -759,11 +770,12 @@ bool ImGuiIntegration::begin_command_bar()
                              | ImGuiWindowFlags_NoBringToFrontOnFocus
                              | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBackground;
 
+    const float ui_s = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_5, ui::tokens::SPACE_2));
+                        ImVec2(ui::tokens::SPACE_5 * ui_s, ui::tokens::SPACE_2 * ui_s));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
-                        ImVec2(ui::tokens::COMMAND_BAR_ITEM_SPACING, 0.0f));
+                        ImVec2(ui::tokens::COMMAND_BAR_ITEM_SPACING * ui_s, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Border,
                           ImVec4(theme_colors().border_subtle.r,
@@ -898,6 +910,7 @@ void ImGuiIntegration::draw_command_bar()
     }
 
     {
+        const float ui_s = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
         // ── App title/brand on the left — round S icon + clean wordmark ──
         {
             const auto& c      = theme_colors();
@@ -909,10 +922,10 @@ void ImGuiIntegration::draw_command_bar()
             float cy = ImGui::GetWindowPos().y + bar_h * 0.5f;
 
             // Round Spectra icon, vertically centered in the bar.
-            float logo_sz = 26.0f;
+            float logo_sz = 26.0f * ui_s;
             float lx      = std::floor(cursor.x);
             float ly      = std::floor(cy - logo_sz * 0.5f);
-            float text_x  = lx + logo_sz + ui::tokens::SPACE_3;
+            float text_x  = lx + logo_sz + ui::tokens::SPACE_3 * ui_s;
 
             if (corner_logo_texture_id_)
             {
@@ -923,9 +936,9 @@ void ImGuiIntegration::draw_command_bar()
 
             ImGui::PushFont(font_title_);
             const char* letters = "SPECTRA";
-            float       font_sz = font_title_->LegacySize * 0.88f;
+            float       font_sz = font_title_->LegacySize * 0.88f * ui_s;
             float       text_y  = cy - font_sz * 0.5f;
-            float       spacing = 1.5f;
+            float       spacing = 1.5f * ui_s;
 
             float total_w = 0.0f;
             for (const char* p = letters; *p; ++p)
@@ -959,7 +972,7 @@ void ImGuiIntegration::draw_command_bar()
 
             // Advance ImGui cursor past the entire brand block (icon + wordmark).
             float brand_w =
-                (text_x - cursor.x) + total_w + ui::tokens::COMMAND_BAR_BRAND_TO_HOME_GAP;
+                (text_x - cursor.x) + total_w + ui::tokens::COMMAND_BAR_BRAND_TO_HOME_GAP * ui_s;
             ImGui::Dummy(ImVec2(brand_w, font_sz));
             ImGui::PopFont();
         }
@@ -971,7 +984,7 @@ void ImGuiIntegration::draw_command_bar()
             const auto& header_colors = theme_colors();
             const float glow          = theme_mgr_ ? theme_mgr_->effective_glow_intensity() : 0.0f;
 
-            constexpr float kHomeBtn = 28.0f;
+            const float home_btn = 28.0f * ui_s;
             ImGui::PushFont(font_icon_);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD);
@@ -979,7 +992,7 @@ void ImGuiIntegration::draw_command_bar()
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
 
-            if (ImGui::Button("##home_btn", ImVec2(kHomeBtn, kHomeBtn)))
+            if (ImGui::Button("##home_btn", ImVec2(home_btn, home_btn)))
             {
                 SPECTRA_LOG_DEBUG("ui_button", "Home button clicked - setting reset_view flag");
                 reset_view_ = true;
@@ -1007,7 +1020,7 @@ void ImGuiIntegration::draw_command_bar()
             }
 
             const char* home_icon = ui::icon_str(ui::Icon::Home);
-            const float icon_sz   = font_icon_->LegacySize * 0.70f;
+            const float icon_sz   = font_icon_->LegacySize * 0.70f * ui_s;
             ImVec2      isz       = font_icon_->CalcTextSizeA(icon_sz, FLT_MAX, 0.0f, home_icon);
             ImVec2      ipos(ctr.x - isz.x * 0.5f, ctr.y - isz.y * 0.5f);
 
@@ -1043,7 +1056,7 @@ void ImGuiIntegration::draw_command_bar()
             ImGui::PopFont();
         }
 
-        ImGui::SameLine(0.0f, ui::tokens::COMMAND_BAR_HOME_TO_MENU_GAP);
+        ImGui::SameLine(0.0f, ui::tokens::COMMAND_BAR_HOME_TO_MENU_GAP * ui_s);
 
         if (app_shell_)
         {
@@ -1083,6 +1096,8 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
     if (command_registry_ && command_registry_->find("axes.toggle_x_datetime"))
     {
         axes_items.emplace_back("X Axis as Date/Time", run("axes.toggle_x_datetime"));
+        axes_items.emplace_back("Toggle Log Scale (X Axis)", run("axes.toggle_x_log"));
+        axes_items.emplace_back("Toggle Log Scale (Y Axis)", run("axes.toggle_y_log"));
         axes_items.emplace_back("Add Subplot Below", run("figure.add_subplot_below"));
         axes_items.emplace_back("Add Subplot Right", run("figure.add_subplot_right"));
         axes_items.emplace_back("", nullptr);
@@ -1326,6 +1341,7 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
 
 void ImGuiIntegration::set_settings_store(ui::settings::SettingsStore* store)
 {
+    recent_.recheck();
     settings_store_ = store;
     if (!settings_store_)
         return;
@@ -1462,6 +1478,7 @@ void ImGuiIntegration::draw_plugins_panel()
     if (!show_plugins_panel_)
         return;
 
+    ImGui::SetNextWindowPos(ui::shell::floating_panel_pos(2), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(760.0f, 520.0f), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Plugins", &show_plugins_panel_))
     {
@@ -1481,46 +1498,33 @@ void ImGuiIntegration::draw_plugins_panel()
 
     if (ImGui::Button("Load Plugin...") && native_dialogs_enabled())
     {
-        DialogEnvGuard env_guard;
     #ifdef _WIN32
-        static const char* filters[1] = {"*.dll"};
-        const char*        path       = tinyfd_openFileDialog("Load Plugin",
-                                                 PluginManager::default_plugin_dir().c_str(),
-                                                 1,
-                                                 filters,
-                                                 "Plugins",
-                                                 0);
+        const char* pattern = "*.dll";
     #elif defined(__APPLE__)
-        static const char* filters[1] = {"*.dylib"};
-        const char*        path       = tinyfd_openFileDialog("Load Plugin",
-                                                 PluginManager::default_plugin_dir().c_str(),
-                                                 1,
-                                                 filters,
-                                                 "Plugins",
-                                                 0);
+        const char* pattern = "*.dylib";
     #else
-        static const char* filters[1] = {"*.so"};
-        const char*        path       = tinyfd_openFileDialog("Load Plugin",
-                                                 PluginManager::default_plugin_dir().c_str(),
-                                                 1,
-                                                 filters,
-                                                 "Plugins",
-                                                 0);
+        const char* pattern = "*.so";
     #endif
-        if (path && path[0] != '\0')
-        {
-            if (plugin_manager_->load_plugin(path))
-                plugin_panel_status_ = std::string("Loaded: ") + path;
-            else
-                plugin_panel_status_ = std::string("Failed to load: ") + path;
-        }
+        ask_open_path_async("Load Plugin",
+                            {pattern},
+                            "Plugins",
+                            PluginManager::default_plugin_dir(),
+                            [this](const std::string& path)
+                            {
+                                std::string why;
+                                plugin_panel_status_ =
+                                    plugin_manager_ && plugin_manager_->load_plugin(path, &why)
+                                        ? "Loaded: " + path
+                                        : "Failed to load: " + path + "\n" + why;
+                            });
     }
 
     ImGui::SameLine();
     if (ImGui::Button("Scan Plugin Dirs"))
     {
-        int loaded = 0;
-        int failed = 0;
+        int         loaded = 0;
+        int         failed = 0;
+        std::string reasons;
 
         std::vector<std::string> dirs;
         dirs.push_back(PluginManager::default_plugin_dir());
@@ -1535,31 +1539,40 @@ void ImGuiIntegration::draw_plugins_panel()
             auto discovered = plugin_manager_->discover(dir);
             for (const auto& path : discovered)
             {
-                if (plugin_manager_->load_plugin(path))
+                std::string why;
+                if (plugin_manager_->load_plugin(path, &why))
                     ++loaded;
                 else
+                {
                     ++failed;
+                    reasons += "\n" + path + ": " + why;
+                }
             }
         }
         plugin_panel_status_ = "Scan complete: loaded " + std::to_string(loaded)
-                               + ", failed/skipped " + std::to_string(failed);
+                               + ", failed/skipped " + std::to_string(failed) + reasons;
     }
 
     ImGui::SameLine();
     if (ImGui::Button("Rescan Default"))
     {
-        int  loaded     = 0;
-        int  failed     = 0;
-        auto discovered = plugin_manager_->discover(PluginManager::default_plugin_dir());
+        int         loaded = 0;
+        int         failed = 0;
+        std::string reasons;
+        auto        discovered = plugin_manager_->discover(PluginManager::default_plugin_dir());
         for (const auto& path : discovered)
         {
-            if (plugin_manager_->load_plugin(path))
+            std::string why;
+            if (plugin_manager_->load_plugin(path, &why))
                 ++loaded;
             else
+            {
                 ++failed;
+                reasons += "\n" + path + ": " + why;
+            }
         }
         plugin_panel_status_ = "Default scan: loaded " + std::to_string(loaded)
-                               + ", failed/skipped " + std::to_string(failed);
+                               + ", failed/skipped " + std::to_string(failed) + reasons;
     }
 
     // Where "Rescan Default" looks (S5-30): plugins are found only there and
@@ -1572,18 +1585,18 @@ void ImGuiIntegration::draw_plugins_panel()
     ImGui::InputText("##plugin_scan_dir", plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_));
     ImGui::PopItemWidth();
     ImGui::SameLine();
-    bool add_dir = false;
+    const bool add_dir = std::exchange(plugin_scan_dir_chosen_, false);
     if (ImGui::Button("Browse...") && native_dialogs_enabled())
-    {
-        DialogEnvGuard env_guard;
-        const char*    chosen = tinyfd_selectFolderDialog("Plugin folder to scan",
-                                                       PluginManager::default_plugin_dir().c_str());
-        if (chosen && chosen[0] != '\0')
-        {
-            std::snprintf(plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_), "%s", chosen);
-            add_dir = true;
-        }
-    }
+        ask_open_folder_async("Plugin folder to scan",
+                              PluginManager::default_plugin_dir(),
+                              [this](const std::string& path)
+                              {
+                                  std::snprintf(plugin_scan_dir_buf_,
+                                                sizeof(plugin_scan_dir_buf_),
+                                                "%s",
+                                                path.c_str());
+                                  plugin_scan_dir_chosen_ = true;
+                              });
     ImGui::SameLine();
     if (ImGui::Button("Add Dir") || add_dir)
     {

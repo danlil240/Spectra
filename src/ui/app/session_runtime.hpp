@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <spectra/fwd.hpp>
 #include <string>
 #include <vector>
@@ -24,10 +25,10 @@ class CommandQueue;
 class EventSystem;
 struct WindowContext;
 struct WindowUIContext;
+class WindowManager;
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
 class GlfwAdapter;
-class WindowManager;
 #endif
 
 // Deferred tab-detach request (queued during ImGui frame, processed after).
@@ -39,6 +40,11 @@ struct PendingDetach
     std::string title;
     int         screen_x = 0;
     int         screen_y = 0;
+    // More figures for the same new window, and the file all of them are from
+    // (with its DocumentSession::file_stamp()); both may be empty.
+    std::vector<FigureId> more       = {};
+    std::string           file       = {};
+    std::string           file_stamp = {};
 };
 
 // Deferred cross-window move request.
@@ -72,6 +78,15 @@ class SessionRuntime
 
     // Access the redraw tracker (for event-driven rendering).
     RedrawTracker& redraw_tracker() { return redraw_tracker_; }
+
+    // The longest tick() waits for an event when nothing has to be drawn.
+    static constexpr double IDLE_WAIT_S = 0.1;
+    void                    set_idle_wait(double seconds) { idle_wait_s_ = seconds; }
+
+    // For a program that calls App::step() in its own loop: draw what it
+    // changed in the shown figures since remember_shown().
+    void draw_program_changes(WindowManager* window_mgr);
+    void remember_shown(WindowManager* window_mgr);
 
     // Set the event system for deferred event draining.
     void set_event_system(EventSystem* es) { event_system_ = es; }
@@ -113,6 +128,7 @@ class SessionRuntime
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     // Win32: render synchronously while the OS size/move modal loop blocks tick().
+    // The caller delivers what it feeds the figures with (topics, IPC) first.
     void pump_interactive_frame(FrameScheduler& scheduler,
                                 Animator&       animator,
                                 WindowManager*  window_mgr,
@@ -120,8 +136,11 @@ class SessionRuntime
 #endif
 
    private:
-    // Commit pending thread-safe series data at frame boundary.
-    void commit_thread_safe_series();
+    // Commit pending thread-safe series data at frame boundary.  @p windows:
+    // their documents do not count it as an edit.  @p window_mgr: later data
+    // wakes its frame loop.
+    void commit_thread_safe_series(const std::vector<WindowUIContext*>& windows,
+                                   WindowManager*                       window_mgr);
 
     Backend&        backend_;
     Renderer&       renderer_;
@@ -142,6 +161,18 @@ class SessionRuntime
 
     // Event-driven rendering: only redraw when something changes.
     RedrawTracker redraw_tracker_;
+    double        idle_wait_s_ = IDLE_WAIT_S;
+
+    // What the windows showed when the last step() left them at rest.
+    std::optional<uint64_t> shown_at_rest_;
+
+    // Waits until the display of a window that is drawn next has an image free.
+    void wait_for_display(WindowManager& windows);
+
+    // A text field has the focus: its caret blinks (0.8 s on, 0.4 s off).
+    static constexpr std::chrono::milliseconds CARET_FRAME{200};
+    bool                                       caret_window_ = false;
+    std::chrono::steady_clock::time_point      next_caret_frame_{};
 
     // In VSync mode, animation-only redraws sleep until the next animation deadline
     // instead of redrawing every monitor refresh.

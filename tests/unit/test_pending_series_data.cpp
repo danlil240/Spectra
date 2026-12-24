@@ -1,11 +1,15 @@
 // test_pending_series_data.cpp — Unit tests for SpinLock and PendingSeriesData.
 
 #include <gtest/gtest.h>
+#include <spectra/series.hpp>
 
 #include "core/pending_series_data.hpp"
 #include "core/spinlock.hpp"
 #include "pending_commit.hpp"
 
+#include <atomic>
+#include <chrono>
+#include <future>
 #include <thread>
 #include <vector>
 
@@ -245,6 +249,32 @@ TEST(PendingSeriesData, WakeFnCalledOnce)
     EXPECT_EQ(wake_count, 2);
 }
 
+// The callback makes a system call: the frame loop must not wait for it.
+TEST(PendingSeriesData, WakeFnRunsWithoutTheLock)
+{
+    PendingSeriesData pending;
+    std::atomic<bool> in_callback{false}, release{false};
+    pending.set_wake_fn(
+        [&]()
+        {
+            in_callback = true;
+            while (!release)
+                std::this_thread::yield();
+        });
+    std::thread producer([&]() { pending.append(1.0f, 2.0f); });
+    while (!in_callback)
+        std::this_thread::yield();
+
+    std::vector<float> x, y;
+    auto committed = std::async(std::launch::async, [&]() { return commit(pending, x, y); });
+    EXPECT_EQ(committed.wait_for(std::chrono::seconds(5)), std::future_status::ready)
+        << "commit() waits for the producer's wake callback";
+    release = true;
+    producer.join();
+    EXPECT_TRUE(committed.get());
+    EXPECT_EQ(x.size(), 1u);
+}
+
 TEST(PendingSeriesData, ConcurrentAppendAndCommit)
 {
     PendingSeriesData  pending;
@@ -298,4 +328,96 @@ TEST(PendingSeriesData, TrimToMaxPoints)
 
     EXPECT_EQ(x.size(), 3u);
     EXPECT_FLOAT_EQ(x[0], 3.0f);
+}
+
+// ─── A thread-safe series ends up like one that is changed directly ──────────
+
+namespace
+{
+// Runs @p change on a plain and on a thread-safe series and compares them.
+template <typename F>
+void expect_same_as_direct(F&& change)
+{
+    const std::vector<float> start = {1.0f, 2.0f, 3.0f};
+    LineSeries               direct(start, start);
+    LineSeries               queued(start, start);
+    queued.set_thread_safe(true);
+    change(direct);
+    change(queued);
+    queued.commit_pending();
+
+    ASSERT_EQ(queued.point_count(), direct.point_count());
+    EXPECT_EQ(queued.x_offset(), direct.x_offset());
+    EXPECT_EQ(queued.y_offset(), direct.y_offset());
+    for (size_t i = 0; i < direct.point_count(); ++i)
+    {
+        EXPECT_EQ(queued.x_at(i), direct.x_at(i)) << i;
+        EXPECT_EQ(queued.y_at(i), direct.y_at(i)) << i;
+    }
+}
+}   // namespace
+
+TEST(PendingSeriesData, ChangesApplyInTheirOrder)
+{
+    const std::vector<float>  five  = {5.0f, 6.0f};
+    const std::vector<double> times = {1766480523.0, 1766480523.5, 1766480524.0};
+
+    // A point appended before a replace does not outlive it.
+    expect_same_as_direct(
+        [&](LineSeries& s)
+        {
+            s.append(4.0f, 4.0f);
+            s.set_x(five).set_y(five);
+            s.append(7.0f, 7.0f);
+        });
+    // An erase takes points that were appended before it.
+    expect_same_as_direct(
+        [&](LineSeries& s)
+        {
+            s.append(4.0f, 4.0f);
+            s.append(5.0f, 5.0f);
+            s.erase_after(3.5f);
+            s.append(3.6f, 6.0f);
+        });
+    // Each erase counts, not only the last one.
+    expect_same_as_direct(
+        [&](LineSeries& s)
+        {
+            s.erase_before(2.5f);
+            s.append(4.0f, 4.0f);
+            s.erase_before(1.0f);
+        });
+    // One axis alone keeps what was appended to the other.
+    expect_same_as_direct(
+        [&](LineSeries& s)
+        {
+            s.append(4.0f, 4.0f);
+            s.set_x(std::vector<float>{10.0f, 20.0f, 30.0f, 40.0f});
+        });
+    // Offsets that come with doubles.
+    expect_same_as_direct(
+        [&](LineSeries& s)
+        {
+            s.set_x(times).set_y(times);
+            s.append(1766480525.0, 1.0);
+            s.erase_before(1766480523.25);
+            s.set_y(five);
+            s.set_x(five);
+        });
+}
+
+TEST(PendingSeriesData, ReplacingAgainAndAgainQueuesOnce)
+{
+    LineSeries s;
+    s.set_thread_safe(true);
+    for (int i = 0; i < 3; ++i)
+    {
+        const std::vector<float> v(static_cast<size_t>(i) + 1, static_cast<float>(i));
+        s.append(9.0f, 9.0f);
+        s.set_x(v);
+        s.set_y(v);
+    }
+    s.commit_pending();
+    ASSERT_EQ(s.point_count(), 3u);
+    EXPECT_EQ(s.x_at(2), 2.0);
 }

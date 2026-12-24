@@ -56,19 +56,19 @@ void series_xy_data(const Series&     s,
     }
     else if (const auto* line3d = dynamic_cast<const LineSeries3D*>(&s))
     {
-        x_data = line3d->x_data();
-        y_data = line3d->y_data();
+        x_data = line3d->x_samples();
+        y_data = line3d->y_samples();
         count  = line3d->point_count();
     }
     else if (const auto* scatter3d = dynamic_cast<const ScatterSeries3D*>(&s))
     {
-        x_data = scatter3d->x_data();
-        y_data = scatter3d->y_data();
+        x_data = scatter3d->x_samples();
+        y_data = scatter3d->y_samples();
         count  = scatter3d->point_count();
     }
     else if (const auto* surface = dynamic_cast<const SurfaceSeries*>(&s))
     {
-        y_data = surface->z_values();
+        y_data = surface->z_samples();
         count  = y_data.size();
     }
     else if (const auto* img = dynamic_cast<const ImageSeries*>(&s))

@@ -3,6 +3,7 @@
     #include "legend_interaction.hpp"
     #include "legend_swatch.hpp"
     #include "visibility_refit.hpp"
+    #include "core/bidi.hpp"
     #include "ui/commands/series_ops.hpp"
 
     #include <algorithm>
@@ -20,6 +21,7 @@
     #include <spectra/series_stats.hpp>
     #include <string>
 
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/glass_draw.hpp"
     #include "ui/theme/icons.hpp"
@@ -193,48 +195,49 @@ void draw_marker_sample(ImDrawList* dl, ImVec2 c, float r, MarkerStyle m, ImU32 
 namespace
 {
 
-// The swatch of one legend row, in the SWATCH_SIZE wide column starting at
-// (@p x, row centre @p cy).
-void draw_series_swatch(ImDrawList* dl, const Series& s, float x, float cy, ImU32 col)
+// The swatch of one legend row, in the SWATCH_SIZE * @p scale wide column
+// starting at (@p x, row centre @p cy).
+void draw_series_swatch(ImDrawList* dl, const Series& s, float x, float cy, ImU32 col, float scale)
 {
     const LegendSwatch swatch = legend_swatch(s);
-    const float        cx     = x + SWATCH_SIZE * 0.5f;
+    const float        cx     = x + SWATCH_SIZE * scale * 0.5f;
     switch (swatch.kind)
     {
         case SwatchKind::Line:
             draw_line_sample(dl,
                              x,
-                             x + SWATCH_SIZE,
+                             x + SWATCH_SIZE * scale,
                              cy,
                              swatch.line_style,
-                             std::clamp(swatch.line_width, 1.5f, 4.0f),
+                             std::clamp(swatch.line_width, 1.5f, 4.0f) * scale,
                              col);
             if (swatch.marker != MarkerStyle::None)
                 draw_marker_sample(dl,
                                    ImVec2(cx, cy),
-                                   std::clamp(swatch.marker_size, 5.0f, 9.0f) * 0.5f,
+                                   std::clamp(swatch.marker_size, 5.0f, 9.0f) * 0.5f * scale,
                                    swatch.marker,
                                    col);
             break;
         case SwatchKind::Marker:
-            draw_marker_sample(dl, ImVec2(cx, cy), 4.0f, swatch.marker, col);
+            draw_marker_sample(dl, ImVec2(cx, cy), 4.0f * scale, swatch.marker, col);
             break;
         case SwatchKind::Stem:
-            dl->AddLine(ImVec2(cx, cy + legend_swatch_size::STEM_BELOW),
-                        ImVec2(cx, cy - legend_swatch_size::STEM_ABOVE),
+            dl->AddLine(ImVec2(cx, cy + legend_swatch_size::STEM_BELOW * scale),
+                        ImVec2(cx, cy - legend_swatch_size::STEM_ABOVE * scale),
                         col,
-                        legend_swatch_size::STEM_WIDTH);
+                        legend_swatch_size::STEM_WIDTH * scale);
             if (swatch.marker != MarkerStyle::None)
-                dl->AddCircleFilled(ImVec2(cx, cy - legend_swatch_size::STEM_ABOVE),
-                                    legend_swatch_size::STEM_HEAD * 0.5f,
+                dl->AddCircleFilled(ImVec2(cx, cy - legend_swatch_size::STEM_ABOVE * scale),
+                                    legend_swatch_size::STEM_HEAD * 0.5f * scale,
                                     col,
                                     12);
             break;
         case SwatchKind::Fill:
         {
-            const float sx = x + (SWATCH_SIZE - FILL_SWATCH) * 0.5f;
-            dl->AddRectFilled(ImVec2(sx, cy - FILL_SWATCH * 0.5f),
-                              ImVec2(sx + FILL_SWATCH, cy + FILL_SWATCH * 0.5f),
+            const float fill = FILL_SWATCH * scale;
+            const float sx   = cx - fill * 0.5f;
+            dl->AddRectFilled(ImVec2(sx, cy - fill * 0.5f),
+                              ImVec2(sx + fill, cy + fill * 0.5f),
                               col,
                               legend_swatch_size::FILL_RADIUS);
             break;
@@ -336,6 +339,7 @@ void LegendInteraction::forget_figure(uintptr_t figure_id)
             best_corner_.erase(key);
             best_corner_moved_at_.erase(key);
             best_corner_inputs_.erase(key);
+            streaming_.erase(key);
             overflow_cells_.erase(key);
             scroll_offsets_.erase(key);
             it = window_slots_.erase(it);
@@ -407,6 +411,7 @@ void LegendInteraction::update(float dt, Figure& figure)
     hovered_this_frame_id_ = 0;
 
     // Animate opacity for all tracked series
+    rows_fading_ = false;
     for (auto& [series_id, state] : series_states_)
     {
         float speed = (toggle_duration_ > 0.0f) ? (1.0f / toggle_duration_) : 100.0f;
@@ -418,6 +423,7 @@ void LegendInteraction::update(float dt, Figure& figure)
             {
                 state.opacity = state.target_opacity;
             }
+            rows_fading_ = rows_fading_ || state.opacity != state.target_opacity;
         }
     }
 
@@ -503,15 +509,16 @@ bool LegendInteraction::draw(AxesBase&           axes,
     ImFont* font = font_body_ ? font_body_ : ImGui::GetFont();
 
     // Font size from LegendConfig; automatic is the body font size, which
-    // follows the UI scale like the tick labels and the rest of the window.
-    float font_size =
-        (config.font_size > 0.0f) ? config.font_size : font->LegacySize * theme_mgr_->ui_scale();
+    // follows the text scale of the plot (the UI scale in a window) like the
+    // tick labels.
+    ui_scale_       = axes.text_scale();
+    float font_size = (config.font_size > 0.0f ? config.font_size : font->LegacySize) * ui_scale_;
 
     // Use padding from LegendConfig
-    float pad        = config.padding;
-    float pad_x      = pad + 2.0f;   // slight extra horizontal padding
+    float pad        = config.padding * ui_scale_;
+    float pad_x      = pad + 2.0f * ui_scale_;   // slight extra horizontal padding
     float pad_y      = pad;
-    float row_height = font_size + 6.0f;
+    float row_height = font_size + 6.0f * ui_scale_;
 
     // Measure legend size.  Labels are measured at full width but limited
     // to MAX_LABEL_BUDGET; longer ones are ellipsized when drawn and show
@@ -523,16 +530,23 @@ bool LegendInteraction::draw(AxesBase&           axes,
         float w = 0.0f;
         for (const Series* s : entries)
             w = std::max(w,
-                         std::min(text_w(legend_layout::entry_label(axes, *s)), MAX_LABEL_BUDGET));
+                         std::min(text_w(legend_layout::entry_label(axes, *s)),
+                                  MAX_LABEL_BUDGET * ui_scale_));
         return w;
     };
     float max_label_w = widest_label();
+    {
+        std::vector<std::string> names;
+        for (const Series* s : entries)
+            names.push_back(legend_layout::entry_label(axes, *s));
+        elide_middle_ = legend_layout::labels_start_alike(names);
+    }
 
     // The strip of an outside legend is reserved by the figure layout at the
-    // unscaled Label size (layout_font_px, 14 px), smaller than the body font
+    // Label size (layout_font_px, 14 px), smaller than the body font
     // (16 px) the window draws with.  An automatic font that does not fit the
     // strip shrinks back towards that size instead of ellipsizing labels.
-    const float layout_px = legend_layout::layout_font_px(config);
+    const float layout_px = legend_layout::layout_font_px(config, &axes);
     if (config.font_size <= 0.0f && requested == LegendPosition::OutsideRight
         && font_size > layout_px)
     {
@@ -551,7 +565,7 @@ bool LegendInteraction::draw(AxesBase&           axes,
                 font_size   = std::max(layout_px, font_size - 1.0f);
                 max_label_w = widest_label();
             }
-            row_height = font_size + 6.0f;
+            row_height = font_size + 6.0f * ui_scale_;
         }
     }
 
@@ -596,6 +610,19 @@ bool LegendInteraction::draw(AxesBase&           axes,
     float       legend_h   = grid.height;
     if (scrollable)
         legend_w += 8.0f;   // room for scrollbar
+    // Not one the user dragged somewhere.
+    float dragged_x = 0.0f;
+    float dragged_y = 0.0f;
+    if (requested == LegendPosition::Best
+        && !drag_offset(figure_id, axes_index, dragged_x, dragged_y)
+        && legend_layout::on_hover_only(viewport, legend_w, legend_h, label_w, max_label_w)
+        && !ImGui::IsMouseHoveringRect(ImVec2(viewport.x, viewport.y),
+                                       ImVec2(viewport.x + viewport.w, viewport.y + viewport.h),
+                                       false))
+    {
+        overflow_cells_.erase(key);
+        return false;
+    }
 
     // Resolve LegendPosition::Best to the corner with the least data overlap.
     auto                 it       = best_corner_.find(key);
@@ -608,6 +635,8 @@ bool LegendInteraction::draw(AxesBase&           axes,
         const auto* axes2d = dynamic_cast<const Axes*>(&axes);
         const bool  following =
             axes2d && axes2d->has_presented_buffer() && axes2d->is_presented_buffer_following();
+        const bool streaming =
+            streaming_[key].update(legend_layout::data_generation(axes), ImGui::GetTime());
         const bool mouse_held = ImGui::IsMouseDown(ImGuiMouseButton_Left)
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Right)
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Middle);
@@ -621,7 +650,7 @@ bool LegendInteraction::draw(AxesBase&           axes,
                                                        requested,
                                                        prev);
             },
-            following || mouse_held,
+            following || streaming || mouse_held,
             ImGui::GetTime(),
             best_corner_moved_at_[key],
             legend_layout::best_corner_inputs(axes, viewport, legend_w, legend_h),
@@ -636,6 +665,14 @@ bool LegendInteraction::draw(AxesBase&           axes,
     const float ly = box.y;
     legend_w       = box.w;   // place() keeps the box inside the viewport
     legend_h       = box.h;
+
+    // A plot scrolled out of its pane has no legend, and one that is partly visible
+    // shows the part of the legend inside the pane.
+    const Rect area = ui::figure_area(reinterpret_cast<const void*>(figure_id));
+    const Rect seen = ui::intersect(box, area);
+    const Rect plot = ui::intersect(viewport, area);
+    if (!(plot.w > 0.0f && plot.h > 0.0f && seen.w > 0.0f && seen.h > 0.0f))
+        return false;
 
     // Draw legend window — one pooled window name per (figure, axes) so legends
     // of figures shown side by side never share ImGui state (scroll).
@@ -701,6 +738,13 @@ bool LegendInteraction::draw(AxesBase&           axes,
     {
         flags |= ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     }
+
+    // The mouse over the hidden part belongs to what is there instead.
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    if (!dragging_
+        && !(mouse.x >= area.x && mouse.x < area.x + area.w && mouse.y >= area.y
+             && mouse.y < area.y + area.h))
+        flags |= ImGuiWindowFlags_NoInputs;
 
     // Allow moving if draggable
     if (!draggable_)
@@ -768,13 +812,29 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     dragging_ = true;
                 if (dragging_)
                 {
-                    offset.dx = drag_start_ox_ + dmx;
-                    offset.dy = drag_start_oy_ + dmy;
+                    // An entry on its way to another plot leaves the card
+                    // where it was; inside its own plot the card follows.
+                    const ImGuiPayload* payload = ImGui::GetDragDropPayload();
+                    const ImVec2        mouse   = ImGui::GetIO().MousePos;
+                    const bool          entry_leaves =
+                        payload && payload->IsDataType(series_ops::SERIES_DRAG_TYPE)
+                        && (mouse.x < viewport.x || mouse.x > viewport.x + viewport.w
+                            || mouse.y < viewport.y || mouse.y > viewport.y + viewport.h);
+                    offset.dx = drag_start_ox_ + (entry_leaves ? 0.0f : dmx);
+                    offset.dy = drag_start_oy_ + (entry_leaves ? 0.0f : dmy);
                     consumed  = true;
                 }
             }
             else if (drag_armed_ && drag_figure_ == figure_id && drag_axes_index_ == axes_index)
             {
+                // Keep the offset the card stopped at, not how far past the
+                // edge the pointer went: the next drag moves it at once.
+                if (dragging_)
+                {
+                    const Rect rest = legend_layout::place(region, position, legend_w, legend_h);
+                    offset.dx       = box.x - rest.x;
+                    offset.dy       = box.y - rest.y;
+                }
                 dragging_   = false;
                 drag_armed_ = false;
             }
@@ -872,6 +932,7 @@ bool LegendInteraction::draw(AxesBase&           axes,
         ImGui::Dummy(ImVec2(std::max(1.0f, legend_w - 2.0f * pad_x),
                             static_cast<float>(grid.rows) * row_height));
     }
+    ui::clip_current_window(area);
     ImGui::End();
 
     ImGui::PopStyleColor(2);
@@ -884,8 +945,9 @@ bool LegendInteraction::draw(AxesBase&           axes,
 
 float LegendInteraction::row_reserved_width() const
 {
-    return SWATCH_SIZE + SWATCH_GAP
-           + (toggleable_ ? EYE_WIDTH + legend_layout::WINDOW_EYE_GAP : 0.0f);
+    return (SWATCH_SIZE + SWATCH_GAP
+            + (toggleable_ ? EYE_WIDTH + legend_layout::WINDOW_EYE_GAP : 0.0f))
+           * ui_scale_;
 }
 
 void LegendInteraction::toggle_series(Series& s)
@@ -957,12 +1019,12 @@ bool LegendInteraction::draw_entry_row(Series&         s,
     // Color swatch
     const Color sc = theme_mgr_->cvd_view_color(
         ui::adapt_series_color_to_theme(legend_layout::swatch_color(s), tc));
-    draw_series_swatch(dl, s, row_x, row_y + row_h * 0.5f, to_u32(sc, vis_alpha));
+    draw_series_swatch(dl, s, row_x, row_y + row_h * 0.5f, to_u32(sc, vis_alpha), ui_scale_);
 
     // Series label — spec §4.3: use text_secondary for legend labels
     // (on a custom legend background: a contrasting ink, see label_ink).
     const ImU32 text_col = to_u32(Color{style.ink.r, style.ink.g, style.ink.b, 1.0f}, vis_alpha);
-    const float label_x  = row_x + SWATCH_SIZE + SWATCH_GAP;
+    const float label_x  = row_x + (SWATCH_SIZE + SWATCH_GAP) * ui_scale_;
     const float label_y  = row_y + (row_h - style.font_size) * 0.5f;
     const std::string full =
         drawing_axes_ ? legend_layout::entry_label(*drawing_axes_, s) : s.label();
@@ -986,11 +1048,11 @@ bool LegendInteraction::draw_entry_row(Series&         s,
                 style.font_size,
                 ImVec2(label_x, label_y),
                 text_col,
-                label.text.c_str());
+                visual_order(label.text).c_str());
     if (label.truncated
         && ImGui::IsMouseHoveringRect(ImVec2(row_x, row_y), ImVec2(row_x + width, row_y + row_h))
         && ImGui::IsWindowHovered())
-        ImGui::SetTooltip("%s", full.c_str());
+        ImGui::SetTooltip("%s", visual_order(full).c_str());
 
     // Click-to-toggle: invisible button over the whole row, including the
     // visibility icon slot at its right end.
@@ -1072,8 +1134,8 @@ bool LegendInteraction::draw_entry_row(Series&         s,
         {
             const char* icon_s =
                 ui::icon_str(state.user_visible ? ui::Icon::Eye : ui::Icon::EyeOff);
-            const float icon_sz = ui::tokens::ICON_XS;
-            const float eye_x   = row_x + width - EYE_WIDTH;
+            const float icon_sz = ui::tokens::ICON_XS * ui_scale_;
+            const float eye_x   = row_x + width - EYE_WIDTH * ui_scale_;
             const float eye_y   = row_y + (row_h - icon_sz) * 0.5f;
             dl->AddText(icon_f,
                         icon_sz,
@@ -1142,7 +1204,7 @@ bool LegendInteraction::draw_overflow_cell(std::span<Series* const> entries,
                 style.font_size,
                 ImVec2(pos.x, pos.y + (row_h - style.font_size) * 0.5f),
                 ink,
-                text.c_str());
+                visual_order(text).c_str());
 
     if (clicked)
     {
@@ -1180,9 +1242,14 @@ bool LegendInteraction::draw_overflow_cell(std::span<Series* const> entries,
             const float  a  = s.visible() ? 1.0f : HIDDEN_OPACITY;
             const ImVec2 p  = ImGui::GetCursorScreenPos();
             const float  lh = ImGui::GetTextLineHeight();
-            draw_series_swatch(ImGui::GetWindowDrawList(), s, p.x, p.y + lh * 0.5f, to_u32(sc, a));
-            ImGui::Dummy(ImVec2(SWATCH_SIZE, lh));
-            ImGui::SameLine(0.0f, SWATCH_GAP);
+            draw_series_swatch(ImGui::GetWindowDrawList(),
+                               s,
+                               p.x,
+                               p.y + lh * 0.5f,
+                               to_u32(sc, a),
+                               ui_scale_);
+            ImGui::Dummy(ImVec2(SWATCH_SIZE * ui_scale_, lh));
+            ImGui::SameLine(0.0f, SWATCH_GAP * ui_scale_);
             ImGui::PushStyleColor(ImGuiCol_Text,
                                   ImGui::ColorConvertU32ToFloat4(to_u32(tc.text_primary, a)));
             ImGui::TextUnformatted(lines[k].c_str());
@@ -1205,7 +1272,8 @@ bool LegendInteraction::draw_overflow_cell(std::span<Series* const> entries,
     { return style.font->CalcTextSizeA(style.font_size, FLT_MAX, 0.0f, t.c_str()).x; };
     float full_label_w = 0.0f;
     for (const Series* s : entries)
-        full_label_w = std::max(full_label_w, std::min(text_w(s->label()), MAX_POPUP_LABEL));
+        full_label_w =
+            std::max(full_label_w, std::min(text_w(s->label()), MAX_POPUP_LABEL * ui_scale_));
     const float  row_w   = row_reserved_width() + full_label_w;
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     const float  max_list =

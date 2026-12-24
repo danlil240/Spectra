@@ -1,5 +1,7 @@
 #include "figure_serializer.hpp"
 
+#include "figure_copy.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -484,7 +486,7 @@ static bool read_shape3d(BinaryReader& r, ShapeDef3D& d, std::streampos end)
     const std::streampos rec_end = r.tell() + static_cast<std::streamoff>(len);
     const uint8_t        type    = r.read_u8();
     d.shape_color                = r.read_color();
-    for (float& p : d.params)
+    for (double& p : d.params)
         p = r.read_f32();
     d.segments               = std::clamp(r.read_i32(), SHAPE_MIN_SEGMENTS, SHAPE_MAX_SEGMENTS);
     d.arrow_head_length_frac = r.read_f32();
@@ -612,45 +614,61 @@ bool FigureSerializer::save(const std::string&     path,
     return true;
 }
 
+FigureCopy::FigureCopy(const Figure& figure, const OverlaySnapshot* overlay_state)
+    : document(doc::encode(doc::capture_document(figure)))
+{
+    for (const Series* s : doc::document_series(figure))
+    {
+        samples.emplace_back(*s);
+        labels.push_back(s->label());
+    }
+    if (overlay_state)
+        overlay = *overlay_state;
+}
+
 bool FigureSerializer::save(std::ostream& f, const Figure& figure, const OverlaySnapshot* overlay)
+{
+    return save(f, FigureCopy(figure, overlay));
+}
+
+bool FigureSerializer::save(std::ostream& f, const FigureCopy& figure)
 {
     BinaryWriter w(f);
 
     // Header
     w.write_u32(MAGIC);
-    const std::vector<const Series*> series = doc::document_series(figure);
-    w.write_u32(std::any_of(series.begin(),
-                            series.end(),
-                            [](const Series* s) { return doc::samples_need_doubles(*s); })
+    w.write_u32(std::ranges::any_of(figure.samples, &doc::SamplesCopy::needs_doubles)
                     ? VERSION
                     : VERSION_NO_DOUBLES);
 
     // The document (every property of the figure, its axes and series), then
     // the samples of each series, by its position in the document.
     {
-        const std::vector<uint8_t> bytes = doc::encode(doc::capture_document(figure));
+        const std::vector<uint8_t>& bytes = figure.document;
         if (bytes.size() > MAX_CHUNK_BYTES)
             return false;
         auto pos = w.begin_chunk(TAG_DOCUMENT);
         w.write_bytes(bytes.data(), bytes.size());
         w.end_chunk(pos);
     }
-    for (size_t i = 0; i < series.size(); ++i)
+    for (size_t i = 0; i < figure.samples.size(); ++i)
     {
         // One buffer at a time: a chunked line is never copied whole.
-        const bool written = doc::write_samples(*series[i],
-                                                [&w, i](std::span<const uint8_t> bytes)
-                                                {
-                                                    auto pos = w.begin_chunk(TAG_SERIES_SAMPLES);
-                                                    w.write_u32(static_cast<uint32_t>(i));
-                                                    w.write_bytes(bytes.data(), bytes.size());
-                                                    w.end_chunk(pos);
-                                                    return true;
-                                                });
+        const bool written = figure.samples[i].write(
+            [&w, i](std::span<const uint8_t> bytes)
+            {
+                auto pos = w.begin_chunk(TAG_SERIES_SAMPLES);
+                w.write_u32(static_cast<uint32_t>(i));
+                w.write_bytes(bytes.data(), bytes.size());
+                w.end_chunk(pos);
+                return w.good();
+            });
+        if (!w.good())
+            return false;   // the disk is full
         if (!written)
         {
             SPECTRA_LOG_ERROR("io",
-                              "Not saved: the samples of series '" + series[i]->label()
+                              "Not saved: the samples of series '" + figure.labels[i]
                                   + "' do not fit a .spectra file (over 2 GB, or an unknown "
                                     "series type)");
             return false;
@@ -658,7 +676,7 @@ bool FigureSerializer::save(std::ostream& f, const Figure& figure, const Overlay
     }
 
     // Write overlay state (if provided)
-    if (overlay)
+    if (const auto& overlay = figure.overlay)
     {
         // Overlay config (crosshair, tooltip)
         {
@@ -688,7 +706,7 @@ bool FigureSerializer::save(std::ostream& f, const Figure& figure, const Overlay
             auto mpos = w.begin_chunk(TAG_MARKER_EXT);
             w.write_f64(m.data_x);
             w.write_f64(m.data_y);
-            w.write_f32(m.data_z);
+            w.write_f32(static_cast<float>(m.data_z));
             w.write_u8(m.is_3d ? 1 : 0);
             w.write_string(m.series_label);
             w.write_u32(static_cast<uint32_t>(m.point_index));
@@ -730,6 +748,21 @@ bool FigureSerializer::load(const std::string& path, Figure& figure, OverlaySnap
     if (!f.is_open())
         return false;
     return load(f, figure, overlay);
+}
+
+bool FigureSerializer::load(const FigureCopy& copy, Figure& figure)
+{
+    const auto document = doc::decode<doc::fb::FigureDocT>(copy.document);
+    return document
+           && doc::apply_document(*document,
+                                  figure,
+                                  [&copy](size_t index, Series& series)
+                                  {
+                                      return index < copy.samples.size()
+                                             && copy.samples[index].write(
+                                                 [&series](std::span<const uint8_t> bytes)
+                                                 { return doc::apply_samples(bytes, series); });
+                                  });
 }
 
 bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* overlay)

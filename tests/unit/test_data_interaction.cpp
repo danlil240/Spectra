@@ -20,8 +20,12 @@
     #include <imgui.h>
 
     #include "doc/doc_state.hpp"
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/commands/undo_manager.hpp"
+    #include "ui/data/axis_link.hpp"
+    #include "ui/input/gesture_recognizer.hpp"
+    #include "ui/input/input.hpp"
     #include "ui/theme/theme.hpp"
 #endif
 
@@ -1467,6 +1471,8 @@ TEST(DataInteractionUndo, AnnotationAddUndoesAndRedoes)
 
     ASSERT_TRUE(di.on_mouse_click_annotate(0, 450.0, 300.0));
     ASSERT_EQ(di.annotations().count(), 1u);
+    EXPECT_FALSE(undo.can_undo());   // nothing to keep before it has a text
+    di.annotations().commit_edit("note");
     const Annotation a0 = di.annotations().annotations()[0];
     ASSERT_TRUE(undo.undo());
     EXPECT_EQ(di.annotations().count(), 0u);
@@ -1476,8 +1482,30 @@ TEST(DataInteractionUndo, AnnotationAddUndoesAndRedoes)
     EXPECT_DOUBLE_EQ(a1.data_x, a0.data_x);
     EXPECT_DOUBLE_EQ(a1.data_y, a0.data_y);
     EXPECT_EQ(a1.axes, a0.axes);
+    EXPECT_EQ(a1.text, "note");
+    EXPECT_FALSE(a1.editing);
     ASSERT_EQ(owners.size(), 1u);
     EXPECT_EQ(owners[0], static_cast<const void*>(&UI_STATE_OWNER));
+
+    // Another text, then a drag: a step each.
+    di.annotations().begin_edit(0);
+    di.annotations().commit_edit("other");
+    di.begin_annotation_drag(450.0, 300.0);
+    ASSERT_TRUE(di.is_annotation_dragging());
+    di.update_annotation_drag(500.0, 340.0);
+    di.end_annotation_drag();
+    const float moved = di.annotations().annotations()[0].offset_x;
+    EXPECT_FLOAT_EQ(moved, a0.offset_x + 50.0f);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_FLOAT_EQ(di.annotations().annotations()[0].offset_x, a0.offset_x);
+    EXPECT_EQ(di.annotations().annotations()[0].text, "other");
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(di.annotations().count(), 1u);
+    EXPECT_EQ(di.annotations().annotations()[0].text, "note");
+    ASSERT_TRUE(undo.redo());
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(di.annotations().count(), 1u);
+    EXPECT_FLOAT_EQ(di.annotations().annotations()[0].offset_x, moved);
     ui::ThemeManager::set_current(nullptr);
     ImGui::EndFrame();
     ImGui::DestroyContext();
@@ -1518,6 +1546,7 @@ TEST(DataInteractionUndo, AnnotationRedoAfterItsAxesIsGoneDoesNothing)
 
     ASSERT_TRUE(di.on_mouse_click_annotate(0, 450.0, 300.0));
     ASSERT_EQ(di.annotations().count(), 1u);
+    di.annotations().commit_edit("note");
     ASSERT_TRUE(undo.undo());
     ASSERT_EQ(di.annotations().count(), 0u);
 
@@ -1640,6 +1669,7 @@ TEST(DataInteractionUndo, AnnotationUndoAfterATabSwitchReachesItsFigure)
     t.install_lookup();
     t.di.update(t.cur, t.a);
     ASSERT_TRUE(t.di.on_mouse_click_annotate(0, 450.0, 300.0));   // add
+    t.di.annotations().commit_edit("note");
     ASSERT_TRUE(t.di.on_mouse_click_annotate(1, 450.0, 300.0));   // remove
     ASSERT_EQ(t.di.annotations().count(), 0u);
 
@@ -1662,6 +1692,7 @@ TEST(DataInteractionUndo, AnnotationStepsWithoutALookupNeverTouchAnotherFigure)
     ASSERT_EQ(t.ax_a.node_id(), t.ax_b.node_id());
     t.di.update(t.cur, t.a);
     ASSERT_TRUE(t.di.on_mouse_click_annotate(0, 450.0, 300.0));   // add
+    t.di.annotations().commit_edit("note");
     ASSERT_TRUE(t.di.on_mouse_click_annotate(1, 450.0, 300.0));   // remove
     t.di.update(t.cur, t.b);
     ASSERT_TRUE(t.undo.undo());   // the remove: not put on b's axes
@@ -1671,6 +1702,23 @@ TEST(DataInteractionUndo, AnnotationStepsWithoutALookupNeverTouchAnotherFigure)
     EXPECT_EQ(t.di.annotations().count(), 0u);
     ASSERT_TRUE(t.undo.redo());   // the remove
     EXPECT_EQ(t.di.annotations().count(), 0u);
+}
+
+// A right-click on a tip removes it, and undo brings it back.
+TEST(DataInteractionUndo, RightClickRemovalOfATipUndoes)
+{
+    TwoFigures t;
+    t.di.update(t.cur, t.a);
+    ASSERT_TRUE(t.di.add_tip_near_x(t.ax_a, &t.s_a, 2.0));
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    const AxisMapping m(t.ax_a);
+    const double      x = m.to_screen_x(t.di.markers()[0].data_x);
+    const double      y = m.to_screen_y(t.di.markers()[0].data_y);
+    ASSERT_TRUE(t.di.on_mouse_click_datatip_only(1, x, y));
+    EXPECT_TRUE(t.di.markers().empty());
+    ASSERT_TRUE(t.undo.undo());
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    EXPECT_EQ(t.di.markers()[0].series.get(), &t.s_a);
 }
 
 // A tip pinned in one figure is unpinned by undo after a tab switch, and
@@ -1689,6 +1737,257 @@ TEST(DataInteractionUndo, TipUndoAfterATabSwitchReachesItsFigure)
     ASSERT_EQ(t.di.markers().size(), 1u);
     EXPECT_EQ(t.di.markers()[0].series.get(), &t.s_a);
     EXPECT_EQ(t.di.markers()[0].axes.get(), &t.ax_a);
+}
+
+// The first click of a double-click pins a tip under the pointer: the second
+// one takes it back and fits, instead of grabbing the tip.  Two clicks on a
+// tip that was there before still select and remove it.
+TEST(DataInteractionHover, DoubleClickOnACurveFitsAndLeavesNoTip)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(900.0f, 600.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            fw = 0, fh = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &fw, &fh);
+    ImGui::NewFrame();   // hit_test reads ImGui::GetFont()
+    {
+        Figure fig({.width = 900, .height = 600});
+        Axes&  ax = fig.subplot(1, 1, 1);
+        ax.line(std::vector<float>{0.0f, 5.0f, 10.0f, 100.0f},
+                std::vector<float>{0.0f, 5.0f, 10.0f, 100.0f});
+        ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+        ax.xlim(0.0, 10.0);
+        ax.ylim(0.0, 10.0);
+
+        UndoManager       undo;
+        DataInteraction   di;
+        GestureRecognizer gesture;
+        InputHandler      in;
+        di.set_undo_manager(&undo);
+        in.set_figure(&fig);
+        in.set_undo_manager(&undo);
+        in.set_data_interaction(&di);
+        in.set_gesture_recognizer(&gesture);
+        const auto click = [&](double x, double y)
+        {
+            in.on_mouse_move(x, y);
+            di.update(in.cursor_readout(), fig);
+            in.on_mouse_button(0, 1, 0, x, y);
+            in.on_mouse_button(0, 0, 0, x, y);
+        };
+
+        click(450.0, 300.0);
+        ASSERT_EQ(di.markers().size(), 1u);
+        EXPECT_DOUBLE_EQ(ax.x_limits().max, 10.0);
+        click(450.0, 300.0);
+        EXPECT_TRUE(di.markers().empty());
+        EXPECT_GE(ax.x_limits().max, 100.0);
+
+        ax.xlim(0.0, 10.0);
+        ax.ylim(0.0, 10.0);
+        gesture.cancel_click();
+        click(450.0, 300.0);
+        ASSERT_EQ(di.markers().size(), 1u);
+        gesture.cancel_click();
+        click(450.0, 300.0);
+        EXPECT_TRUE(di.markers().empty());
+        EXPECT_DOUBLE_EQ(ax.x_limits().max, 10.0);
+    }
+    ImGui::EndFrame();
+    ImGui::DestroyContext();
+}
+
+// With two panes side by side, the inactive one shows its tips and notes, and
+// hovering or clicking it works before it becomes the active one.
+TEST(DataInteractionHover, InactivePaneShowsItsOverlaysAndTakesThePointer)
+{
+    TwoFigures t;
+    t.ax_a.set_viewport(Rect{0.0f, 0.0f, 440.0f, 600.0f});
+    t.ax_b.set_viewport(Rect{460.0f, 0.0f, 440.0f, 600.0f});
+    t.di.set_theme_manager(&t.theme);
+    const Series* in_b = t.ax_b.series()[0].get();
+    // The second sample of b: x = 1 of 0..3, y = 1 of 0..10.
+    t.cur.screen_x = 460.0 + 440.0 / 3.0;
+    t.cur.screen_y = 540.0;
+    t.di.update(t.cur, t.a, &t.b);
+    ASSERT_TRUE(t.di.nearest_point().found);
+    EXPECT_EQ(t.di.nearest_point().series, in_b);
+
+    t.di.on_mouse_click(0, t.cur.screen_x, t.cur.screen_y);
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    EXPECT_EQ(t.di.markers()[0].series.get(), in_b);
+
+    ImDrawList dl(ImGui::GetDrawListSharedData());
+    dl._ResetForNewFrame();
+    dl.PushClipRectFullScreen();
+    dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
+    t.di.draw_pinned_overlays(t.a, &dl);
+    EXPECT_EQ(dl.VtxBuffer.Size, 0);
+    t.di.draw_pinned_overlays(t.b, &dl);
+    EXPECT_GT(dl.VtxBuffer.Size, 0);
+
+    t.di.clear_figure_cache(&t.b);
+    EXPECT_FALSE(t.di.nearest_point().found);
+}
+
+// A page of plots that scrolls: a data tip and the crosshair do not reach over the
+// panel below the pane.
+TEST(DataInteractionHover, TipsAndCrosshairStayInsideThePaneOfTheirFigure)
+{
+    TwoFigures t;
+    t.ax_a.set_viewport(Rect{0.0f, 0.0f, 440.0f, 600.0f});
+    t.ax_b.set_viewport(Rect{460.0f, 0.0f, 440.0f, 600.0f});
+    t.di.set_theme_manager(&t.theme);
+    t.di.set_crosshair(true);
+    t.cur.screen_x = 460.0 + 440.0 / 3.0;
+    t.cur.screen_y = 540.0;
+    t.di.update(t.cur, t.a, &t.b);
+    t.di.on_mouse_click(0, t.cur.screen_x, t.cur.screen_y);
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    t.di.set_tooltip(false);
+    t.di.set_compare_suppressed(true);
+
+    ui::set_figure_area(&t.a, Rect{0.0f, 40.0f, 440.0f, 360.0f});
+    ui::set_figure_area(&t.b, Rect{460.0f, 40.0f, 440.0f, 360.0f});
+    const auto lowest = [](const ImDrawList& dl)
+    {
+        float y = 0.0f;
+        for (const ImDrawCmd& cmd : dl.CmdBuffer)
+            if (cmd.ElemCount > 0)
+                y = std::max(y, cmd.ClipRect.w);
+        return y;
+    };
+    ImDrawList tips(ImGui::GetDrawListSharedData());
+    tips._ResetForNewFrame();
+    tips.PushClipRectFullScreen();
+    tips.PushTexture(ImGui::GetIO().Fonts->TexRef);
+    t.di.draw_pinned_overlays(t.b, &tips);
+    EXPECT_GT(tips.VtxBuffer.Size, 0);
+    EXPECT_LE(lowest(tips), 400.0f);
+
+    // With every overlay of the hovered figure, the crosshair too.
+    ImDrawList all(ImGui::GetDrawListSharedData());
+    all._ResetForNewFrame();
+    all.PushClipRectFullScreen();
+    all.PushTexture(ImGui::GetIO().Fonts->TexRef);
+    t.di.draw_overlays(900.0f, 600.0f, &t.a, &all);
+    EXPECT_GT(all.VtxBuffer.Size, 0);
+    EXPECT_LE(lowest(all), 400.0f);
+}
+
+// The crosshair in one pane shows its place on the linked axes of another.
+TEST(DataInteractionHover, LinkedPaneShowsThePlaceOfTheCrosshair)
+{
+    TwoFigures t;
+    t.ax_a.set_viewport(Rect{0.0f, 0.0f, 440.0f, 600.0f});
+    t.ax_b.set_viewport(Rect{460.0f, 0.0f, 440.0f, 600.0f});
+    t.ax_a.xlim(0.0, 10.0);
+    t.ax_b.xlim(0.0, 10.0);
+    AxisLinkManager links;
+    t.di.set_axis_link_manager(&links);
+    t.di.set_theme_manager(&t.theme);
+    t.di.set_crosshair(true);
+    t.cur.screen_x = 110.0;   // x = 2.5
+    t.cur.screen_y = 300.0;
+
+    ImDrawList dl(ImGui::GetDrawListSharedData());
+    dl._ResetForNewFrame();
+    dl.PushClipRectFullScreen();
+    dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
+    t.di.update(t.cur, t.a);
+    for (int i = 0; i < 100; ++i)   // fade in
+        t.di.draw_overlays(900.0f, 600.0f, &t.a, &dl);
+
+    const auto on_b = [&]()
+    {
+        t.di.update(t.cur, t.a);
+        ImDrawList list(ImGui::GetDrawListSharedData());
+        list._ResetForNewFrame();
+        list.PushClipRectFullScreen();
+        list.PushTexture(ImGui::GetIO().Fonts->TexRef);
+        t.di.draw_pinned_overlays(t.b, &list);
+        float lo = 1e9f, hi = -1e9f;
+        for (const ImDrawVert& v : list.VtxBuffer)
+        {
+            lo = std::min(lo, v.pos.x);
+            hi = std::max(hi, v.pos.x);
+        }
+        return std::make_pair(lo, hi);
+    };
+    EXPECT_GT(on_b().first, on_b().second);   // nothing drawn
+    links.link(&t.ax_a, &t.ax_b, LinkAxis::X);
+    const auto [lo, hi] = on_b();   // one vertical line
+    EXPECT_NEAR(lo, 460.0f + 110.0f, 3.0f);
+    EXPECT_NEAR(hi, 460.0f + 110.0f, 3.0f);
+}
+
+// The boxes of data tips and notes grow with the UI scale, and so does the
+// area that takes a click.
+TEST(DataInteractionHover, TipsAndNotesFollowTheUiScale)
+{
+    TwoFigures        t;
+    DataMarkerManager tips;
+    tips.set_theme_manager(&t.theme);
+    tips.add(1.0, 5.0, &t.s_a, 1, &t.ax_a);
+    AnnotationManager notes;
+    notes.set_theme_manager(&t.theme);
+    notes.annotations_mut()[notes.add(1.0, 5.0, &t.ax_a)].text = "a note";
+    const AxisMapping map(t.ax_a);
+    const auto        drawn_height = [&](auto& manager)
+    {
+        ImDrawList dl(ImGui::GetDrawListSharedData());
+        dl._ResetForNewFrame();
+        dl.PushClipRectFullScreen();
+        dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
+        manager.draw(map, 1.0f, &t.ax_a, &dl);
+        float lo = 1e9f, hi = -1e9f;
+        for (const ImDrawVert& v : dl.VtxBuffer)
+        {
+            lo = std::min(lo, v.pos.y);
+            hi = std::max(hi, v.pos.y);
+        }
+        return hi - lo;
+    };
+    const float tip_h = drawn_height(tips);
+    EXPECT_EQ(tips.hit_test(300.0f, 240.0f, map, 10.0f), -1);
+    ImGui::GetStyle().FontScaleMain = 2.0f;
+    EXPECT_GT(drawn_height(tips), 1.8f * tip_h);
+    EXPECT_EQ(tips.hit_test(300.0f, 240.0f, map, 10.0f), 0);
+    // The note's box stays centred on its offset: twice as tall there.
+    EXPECT_EQ(notes.hit_test(300.0f, 243.0f, map, 10.0f), 0);
+    ImGui::GetStyle().FontScaleMain = 1.0f;
+    EXPECT_EQ(notes.hit_test(300.0f, 243.0f, map, 10.0f), -1);
+}
+
+// A tip or note panned out of the plot is not drawn, so the plot's edge does
+// not catch clicks for it.
+TEST(DataInteractionHover, TipsAndNotesOutOfViewDoNotCatchClicks)
+{
+    TwoFigures t;
+    t.ax_a.xlim(0.0, 3.0);
+    t.ax_a.ylim(0.0, 10.0);
+    DataMarkerManager tips;
+    tips.set_theme_manager(&t.theme);
+    tips.add(1.0, 5.0, &t.s_a, 1, &t.ax_a);
+    ASSERT_EQ(tips.count(), 1u);
+    AnnotationManager notes;
+    notes.set_theme_manager(&t.theme);
+    notes.add(1.0, 5.0, &t.ax_a);
+
+    // Where the label box is: just above the point, held inside the plot.
+    const auto tip_at = [&](float x)
+    { return tips.hit_test(x, 275.0f, AxisMapping(t.ax_a), 10.0f, &t.ax_a); };
+    const auto note_at = [&](float x)
+    { return notes.hit_test(x, 300.0f, AxisMapping(t.ax_a), 10.0f, &t.ax_a); };
+
+    EXPECT_EQ(tip_at(300.0f), 0);
+    EXPECT_EQ(note_at(300.0f), 0);
+    t.ax_a.xlim(1.01, 4.01);   // the point is 3 px left of the plot
+    EXPECT_EQ(tip_at(10.0f), -1);
+    EXPECT_EQ(note_at(3.0f), -1);
 }
 
 #endif

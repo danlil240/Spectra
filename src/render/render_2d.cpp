@@ -69,9 +69,9 @@ LineDrawRange compute_line_draw_range(const data::SampleView& x,
     return r;
 }
 
-size_t line_draw_point_limit(size_t point_count, size_t uploaded_count, bool decimated)
+size_t line_draw_point_limit(size_t point_count, size_t uploaded_count, bool partial)
 {
-    return decimated ? point_count : std::min(point_count, uploaded_count);
+    return partial ? point_count : std::min(point_count, uploaded_count);
 }
 
 namespace
@@ -91,7 +91,8 @@ void set_line_dash(SeriesPushConstants& pc, LineStyle style, float width)
 }   // namespace
 
 // Segment range of a line's ssbo to draw for the visible point range:
-// the plain points, the step vertices between the visible data points, or
+// the plain points (or the window of them that is uploaded), the step vertices
+// between the visible data points, or
 // every vertex of an M4-decimated line (built for the visible range only).
 LineDrawRange Renderer::line_segments_to_draw(const SeriesGpuData& gpu, const LineDrawRange& range)
 {
@@ -109,6 +110,16 @@ LineDrawRange Renderer::line_segments_to_draw(const SeriesGpuData& gpu, const Li
     {
         r.first_seg = 0;
         r.seg_count = gpu.line_vertex_count > 1 ? gpu.line_vertex_count - 1 : 0;
+        return r;
+    }
+    if (gpu.line_window)
+    {
+        const uint32_t begin = gpu.line_window_first;
+        const uint32_t end   = begin + gpu.line_vertex_count;
+        const uint32_t from  = std::max(range.first_pt, begin);
+        const uint32_t to    = std::min(range.first_pt + range.pt_count, end);
+        r.first_seg          = from - begin;
+        r.seg_count          = to > from ? to - from - 1 : 0;
         return r;
     }
     const auto first =
@@ -157,7 +168,8 @@ bool Renderer::draw_series_primitives(const Series&                    series,
         range.pt_count = std::min(p.count, (available + p.stride - 1) / p.stride);
         if (p.samples)
         {
-            const size_t n    = line_draw_point_limit(p.count, uploaded, gpu.line_decimated);
+            const size_t n =
+                line_draw_point_limit(p.count, uploaded, gpu.line_decimated || gpu.line_window);
             const double xoff = series.x_offset();
             range.pt_count    = static_cast<uint32_t>(n);
             if (!p.sorted_x.empty())
@@ -222,7 +234,18 @@ bool Renderer::draw_series_primitives(const Series&                    series,
             case Kind::Markers:
             {
                 uint32_t first = range.first_pt;
-                if (p.samples && gpu.line_transformed)
+                if (p.samples && gpu.line_window)
+                {
+                    const uint32_t begin = gpu.line_window_first;
+                    const uint32_t end =
+                        std::min(first + range.pt_count, begin + gpu.line_vertex_count);
+                    first = std::max(first, begin);
+                    if (first >= end)
+                        break;
+                    range.pt_count = end - first;
+                    first -= begin;
+                }
+                else if (p.samples && gpu.line_transformed)
                 {
                     // Step corners replaced the points; those for markers follow
                     // the line's vertices.
@@ -286,6 +309,9 @@ void Renderer::draw_series_markers(SeriesGpuData&         gpu,
     pc.marker_type = marker.marker_type;
     pc._pad2[1]    = marker.edge_mix;
     pc.point_size  = p.size;
+    // Points apart in the buffer: scatter.vert reads every stride-th one.
+    const uint32_t stride = with_values ? 1 : p.stride;
+    pc.line_style         = stride == 1 ? 0 : (first % stride) << 16 | stride;
 
     cmd().bind_pipeline(with_values ? scatter_colormap_pipeline_ : scatter_pipeline_);
     if (with_values)
@@ -294,11 +320,7 @@ void Renderer::draw_series_markers(SeriesGpuData&         gpu,
     cmd().bind_buffer(points, 0);
     // The first point is the first *instance*: scatter.vert reads
     // points[gl_InstanceIndex] and uses gl_VertexIndex % 6 as the corner.
-    if (p.stride == 1)
-        cmd().draw_instanced(6, count, 0, first);
-    else
-        for (uint32_t i = 0; i < count; ++i)
-            cmd().draw_instanced(6, 1, 0, first + i * p.stride);
+    cmd().draw_instanced(6, count, 0, first / stride);
 }
 
 void Renderer::draw_series_image(const ImageSeries& image,
@@ -481,7 +503,7 @@ void Renderer::draw_polyline(SeriesPushConstants pc,
     if (seg_count == 0 || !gpu.ssbo)
         return;
     const BufferHandle phase =
-        pc.dash_count > 0 ? prepare_dash_phase_buffer(gpu, pc.dash_total) : BufferHandle{};
+        pc.dash_count > 0 ? prepare_dash_phase_buffer(gpu, pc) : BufferHandle{};
     set_line_polyline(pc, first_seg, first_seg + seg_count, static_cast<bool>(phase));
     cmd().bind_pipeline(line_pipeline_);
     cmd().push_constants(pc);

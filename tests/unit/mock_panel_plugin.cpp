@@ -3,6 +3,8 @@
 
 #include <imgui.h>
 
+#include <stdexcept>
+
 #include "mock_panel_counters.hpp"
 #include "ui/workspace/plugin_api.hpp"
 
@@ -12,20 +14,41 @@ namespace
 {
 MockPanelCounters* g_counters = nullptr;
 MockPanelCounters  g_init_rcs;   // return codes from init, copied on bind
+// The handles of init, which a plugin may use for as long as it is loaded.
+SpectraCommandRegistry g_commands = nullptr;
+SpectraUndoManager     g_undo     = nullptr;
 
 void draw_hello(void* user_data, void* imgui_context)
 {
     if (!g_counters)
         return;
+    // On Windows the plugin has its own copy of Dear ImGui.
+    ImGui::SetCurrentContext(static_cast<ImGuiContext*>(imgui_context));
     ++g_counters->draw_calls;
     g_counters->last_context   = imgui_context;
     g_counters->last_user_data = user_data;
+    if (g_counters->fail)
+    {
+        ImGui::PushID("left open");
+        ImGui::BeginChild("left open");
+        throw std::runtime_error("panel failed");
+    }
 }
 
 void run_hello(void* /*user_data*/)
 {
-    if (g_counters)
-        ++g_counters->command_calls;
+    if (!g_counters)
+        return;
+    ++g_counters->command_calls;
+    if (g_counters->fail)
+        throw std::runtime_error("command failed");
+    SpectraCommandDesc late{};
+    late.id       = "mock.hello.late";
+    late.label    = "Registered later";
+    late.callback = [](void*) {};
+    spectra_register_command(g_commands, &late);
+    if (g_undo)
+        spectra_push_undo(g_undo, "Hello", late.callback, nullptr, late.callback, nullptr);
 }
 }   // namespace
 
@@ -63,7 +86,11 @@ extern "C"
         cmd.label    = "Say hello";
         cmd.category = "Mock";
         cmd.callback = run_hello;
-        spectra_register_command(ctx->command_registry, &cmd);
+        g_commands   = ctx->command_registry;
+        g_undo       = ctx->undo_manager;
+        spectra_register_command(g_commands, &cmd);
+        if (ctx->shortcut_manager)
+            spectra_bind_shortcut(ctx->shortcut_manager, "Ctrl+F9", cmd.id);
 
         SpectraPanelDesc panel{};
         panel.id                = "mock.hello";

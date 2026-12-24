@@ -150,10 +150,14 @@ jobs:
           # (needed by <format>) is embedded in the binaries. This keeps the
           # resulting .deb installable on stock distros without a newer
           # libstdc++6 dependency.
+          # -march: the runner's GCC on Ubuntu 26.04 builds for newer CPUs only
+          # (x86-64-v3) unless it is told otherwise.
           cmake -B build \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
             -DCMAKE_C_COMPILER=${{ matrix.cc }} \
             -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
+            -DCMAKE_C_FLAGS="-march=x86-64 -mtune=generic" \
+            -DCMAKE_CXX_FLAGS="-march=x86-64 -mtune=generic" \
             -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
             -DCMAKE_SHARED_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
             -DCMAKE_MODULE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \

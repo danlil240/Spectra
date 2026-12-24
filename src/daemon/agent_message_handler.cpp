@@ -56,10 +56,9 @@ HandleResult handle_hello(DaemonContext& ctx, ClientSlot& slot, const ipc::Messa
     ipc::WindowId wid = ipc::INVALID_WINDOW;
     if (ctype == ClientType::AGENT)
     {
-        // Try to claim a pre-registered agent slot (created by
-        // STATE_SNAPSHOT or REQ_DETACH_FIGURE handlers).
-        // If none available, register as a brand-new agent.
-        wid = ctx.graph.claim_pending_agent(slot.conn->fd());
+        // The window it was spawned for (it names it), or any that waits for
+        // its process.  If none does, register as a brand-new agent.
+        wid = ctx.graph.claim_pending_agent(slot.conn->fd(), msg.header.window_id);
         if (wid == ipc::INVALID_WINDOW)
             wid = ctx.graph.add_agent(0, slot.conn->fd());
     }
@@ -87,6 +86,7 @@ HandleResult handle_hello(DaemonContext& ctx, ClientSlot& slot, const ipc::Messa
     // A window that was closed before its agent connected: close it now.
     if (ctype == ClientType::AGENT && ctx.closing_windows.erase(wid) > 0)
     {
+        slot.closing = true;
         send_close_window(*slot.conn, wid, ctx.graph.session_id(), "closed before start");
         return HandleResult::Continue;
     }
@@ -110,6 +110,7 @@ HandleResult handle_hello(DaemonContext& ctx, ClientSlot& slot, const ipc::Messa
 
 HandleResult handle_heartbeat(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& /*msg*/)
 {
+    slot.opened = true;
     if (slot.window_id != ipc::INVALID_WINDOW)
         ctx.graph.heartbeat(slot.window_id);
     return HandleResult::Continue;
@@ -119,7 +120,8 @@ HandleResult handle_req_create_window(DaemonContext& ctx, ClientSlot& slot, cons
 {
     std::cerr << "[spectra-backend] REQ_CREATE_WINDOW from window=" << slot.window_id << "\n";
 
-    pid_t pid = ctx.proc_mgr.spawn_agent();
+    const auto new_wid = ctx.graph.add_agent(0, -1);
+    pid_t      pid     = ctx.proc_mgr.spawn_agent_for_window(new_wid);
     if (pid > 0)
     {
         std::cerr << "[spectra-backend] Spawned new agent pid=" << pid << "\n";
@@ -128,6 +130,7 @@ HandleResult handle_req_create_window(DaemonContext& ctx, ClientSlot& slot, cons
     else
     {
         std::cerr << "[spectra-backend] Failed to spawn agent\n";
+        ctx.graph.remove_agent(new_wid);
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
                       msg.header.request_id,
@@ -147,42 +150,9 @@ HandleResult handle_req_close_window(DaemonContext& ctx, ClientSlot& slot, const
     std::cerr << "[spectra-backend] REQ_CLOSE_WINDOW window=" << target_wid
               << " reason=" << (close_req ? close_req->reason : "unknown") << "\n";
 
-    // Remove agent from graph, get orphaned figures
-    auto orphaned = ctx.graph.remove_agent(target_wid);
-
-    // Redistribute orphaned figures to first remaining agent
-    if (!orphaned.empty())
-    {
-        auto remaining = ctx.graph.all_window_ids();
-        if (!remaining.empty())
-        {
-            auto target = remaining[0];
-            for (auto fid : orphaned)
-                ctx.graph.assign_figure(fid, target);
-
-            std::cerr << "[spectra-backend] Redistributed " << orphaned.size()
-                      << " figures to window=" << target << "\n";
-
-            auto figs = ctx.graph.figures_for_window(target);
-            for (auto& c : ctx.clients)
-            {
-                if (c.window_id == target && c.conn)
-                {
-                    send_assign_figures(*c.conn,
-                                        target,
-                                        ctx.graph.session_id(),
-                                        figs,
-                                        figs.empty() ? 0 : figs[0]);
-                    break;
-                }
-            }
-        }
-        else
-        {
-            std::cerr << "[spectra-backend] No remaining agents for " << orphaned.size()
-                      << " orphaned figures\n";
-        }
-    }
+    // Its figures close with it.
+    for (auto fid : ctx.graph.remove_agent(target_wid))
+        notify_python_window_closed(ctx, fid, target_wid, "user_close");
 
     // Send CMD_CLOSE_WINDOW to the target agent
     if (target_wid == slot.window_id)
@@ -277,9 +247,6 @@ HandleResult handle_evt_window(DaemonContext& ctx, ClientSlot& slot, const ipc::
         // Notify Python clients about closed figures
         for (auto fid : orphaned)
             notify_python_window_closed(ctx, fid, slot.window_id, "user_close");
-
-        // Redistribute orphaned figures
-        redistribute_orphaned_figures(ctx, orphaned);
     }
     slot.conn->close();
     return HandleResult::EraseAndContinue;
@@ -378,11 +345,13 @@ HandleResult handle_state_snapshot(DaemonContext& ctx, ClientSlot& slot, const i
     auto new_ids = ctx.store.load_snapshot(*incoming);
 
     // Figures the app sent as documents (protocol 2) come as stubs here.
-    for (uint64_t id : new_ids)
+    for (size_t i = 0; i < new_ids.size(); ++i)
     {
-        auto doc = slot.unclaimed_documents.find(id);
+        const uint64_t app_id = incoming->figures[i].figure_id;
+        slot.app_ids[app_id]  = new_ids[i];
+        auto doc              = slot.unclaimed_documents.find(app_id);
         if (doc != slot.unclaimed_documents.end())
-            ctx.store.attach_document(id, std::move(doc->second));
+            ctx.store.attach_document(new_ids[i], std::move(doc->second));
     }
     slot.unclaimed_documents.clear();
 
@@ -416,7 +385,7 @@ HandleResult handle_state_snapshot(DaemonContext& ctx, ClientSlot& slot, const i
             ctx.graph.assign_figure(new_ids[fi], pre_wid);
         ctx.graph.heartbeat(pre_wid);
 
-        pid_t pid = ctx.proc_mgr.spawn_agent();
+        pid_t pid = ctx.proc_mgr.spawn_agent_for_window(pre_wid);
         if (pid <= 0)
         {
             std::cerr << "[spectra-backend] Failed to spawn agent for group " << wg << "\n";
@@ -436,7 +405,7 @@ HandleResult handle_state_snapshot(DaemonContext& ctx, ClientSlot& slot, const i
         ctx.graph.assign_figure(new_ids[fi], pre_wid);
         ctx.graph.heartbeat(pre_wid);
 
-        pid_t pid = ctx.proc_mgr.spawn_agent();
+        pid_t pid = ctx.proc_mgr.spawn_agent_for_window(pre_wid);
         if (pid <= 0)
         {
             std::cerr << "[spectra-backend] Failed to spawn agent for figure " << new_ids[fi]
@@ -457,6 +426,10 @@ HandleResult handle_state_diff(DaemonContext& ctx, ClientSlot& slot, const ipc::
     auto incoming_diff = ipc::decode_state_diff(msg.payload);
     if (!incoming_diff || incoming_diff->ops.empty())
         return HandleResult::Continue;
+    if (slot.is_source_client)
+        for (auto& op : incoming_diff->ops)
+            if (const auto id = slot.app_ids.find(op.figure_id); id != slot.app_ids.end())
+                op.figure_id = id->second;
 
     auto base_rev = ctx.store.revision();
     for (const auto& op : incoming_diff->ops)
@@ -476,8 +449,28 @@ HandleResult handle_state_diff(DaemonContext& ctx, ClientSlot& slot, const ipc::
     }
     publish_to_windows(ctx, fwd_diff, slot.window_id);
     for (auto& c : ctx.clients)
-        if (c.conn && c.handshake_done && c.is_source_client)
-            send_state_diff(*c.conn, c.window_id, ctx.graph.session_id(), fwd_diff);
+    {
+        if (!c.conn || !c.handshake_done || !c.is_source_client)
+            continue;
+        // An app gets the knobs, and what concerns its own figures, by its ids.
+        ipc::StateDiffPayload own = fwd_diff;
+        std::erase_if(own.ops,
+                      [&](ipc::DiffOp& op)
+                      {
+                          if (op.type == ipc::DiffOp::Type::SET_KNOB_VALUE)
+                              return false;
+                          for (const auto& [app_id, id] : c.app_ids)
+                          {
+                              if (id != op.figure_id)
+                                  continue;
+                              op.figure_id = app_id;
+                              return false;
+                          }
+                          return true;
+                      });
+        if (!own.ops.empty())
+            send_state_diff(*c.conn, c.window_id, ctx.graph.session_id(), own);
+    }
     return HandleResult::Continue;
 }
 
@@ -489,9 +482,16 @@ HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const
     if (!event)
         return HandleResult::Continue;
 
-    using Kind         = ipc::DocumentReceiver::Event::Kind;
-    const uint64_t id  = event->document.figure_id;
-    const auto     sid = ctx.graph.session_id();
+    using Kind          = ipc::DocumentReceiver::Event::Kind;
+    const auto     sid  = ctx.graph.session_id();
+    const uint64_t from = event->document.figure_id;   // the app's id
+    const auto     own  = slot.app_ids.find(from);
+    // Until the app's STATE_SNAPSHOT lists the figure.
+    const bool     unclaimed  = own == slot.app_ids.end();
+    const uint64_t id         = unclaimed ? from : own->second;
+    event->document.figure_id = id;
+    if (unclaimed && event->kind != Kind::Full)
+        return HandleResult::Continue;
 
     // The windows that show figure id get what the model accepted.
     auto forward = [&](auto&& send_to)
@@ -506,6 +506,16 @@ HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const
         }
     };
 
+    // A window that does not read gets the figure's state when it does, not
+    // every message until then.
+    auto hold = [&]() -> HeldAppChange*
+    {
+        const auto it = ctx.held_app_changes.find(id);
+        if (it != ctx.held_app_changes.end())
+            return &it->second;
+        return windows_ready(ctx, id) ? nullptr : &ctx.held_app_changes[id];
+    };
+
     switch (event->kind)
     {
         case Kind::Full:
@@ -516,13 +526,18 @@ HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const
                 SPECTRA_LOG_WARN("daemon", "an app sent a kept-samples document; ignored");
                 break;
             }
-            if (!ctx.store.is_document_figure(id))
+            if (unclaimed)
             {
-                slot.unclaimed_documents[id] = std::move(event->document);
+                slot.unclaimed_documents[from] = std::move(event->document);
                 break;
             }
             // A structure change of a figure the windows have.
             ctx.store.attach_document(id, event->document);
+            if (HeldAppChange* held = hold())
+            {
+                held->whole = true;
+                break;
+            }
             forward(
                 [&](ClientSlot& c)
                 {
@@ -534,20 +549,31 @@ HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const
                 });
             break;
         case Kind::Properties:
-            if (ctx.store.set_document_properties(id, event->document.doc))
-                forward(
-                    [&](ClientSlot& c)
-                    {
-                        c.conn->send(ipc::properties_message(event->document,
-                                                             sid,
-                                                             c.window_id,
-                                                             ctx.store.revision()));
-                    });
+            if (!ctx.store.set_document_properties(id, event->document.doc))
+                break;
+            if (HeldAppChange* held = hold())
+            {
+                held->properties = true;
+                break;
+            }
+            forward(
+                [&](ClientSlot& c)
+                {
+                    c.conn->send(ipc::properties_message(event->document,
+                                                         sid,
+                                                         c.window_id,
+                                                         ctx.store.revision()));
+                });
             break;
         case Kind::Samples:
-            if (ctx.store.store_document_samples(id, event->samples))
-                forward(
-                    [&](ClientSlot& c)
+            if (!ctx.store.store_document_samples(id, event->samples))
+                break;
+            if (HeldAppChange* held = hold())
+            {
+                held->series.insert(event->samples.series_index);
+                break;
+            }
+            forward([&](ClientSlot& c)
                     { c.conn->send(ipc::samples_message(id, event->samples, sid, c.window_id)); });
             break;
     }
@@ -573,6 +599,8 @@ HandleResult handle_req_apply_ops(DaemonContext& ctx, ClientSlot& slot, const ip
                       why);
         return HandleResult::Continue;
     }
+    // What waits goes first, so the windows get both in the model's order.
+    flush_waiting(ctx, req->figure_id);
     ctx.store.follow_points(req->figure_id, req->ops);
     if (!ctx.store.apply_ops(req->figure_id, req->ops, &why))
     {

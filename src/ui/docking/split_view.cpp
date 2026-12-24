@@ -61,6 +61,33 @@ void SplitPane::insert_figure_at(FigureId fig_id, size_t insert_idx)
     set_active_local_index(pos);
 }
 
+std::vector<FigureId> SplitPane::tabs_besides(FigureId fig_id) const
+{
+    if (!has_figure(fig_id))
+        return {};
+    std::vector<FigureId> out = figure_indices_;
+    std::erase(out, fig_id);
+    return out;
+}
+
+std::vector<FigureId> SplitPane::tabs_right_of(FigureId fig_id) const
+{
+    const auto it = std::find(figure_indices_.begin(), figure_indices_.end(), fig_id);
+    if (it == figure_indices_.end())
+        return {};
+    return {it + 1, figure_indices_.end()};
+}
+
+void SplitPane::sync_figures(std::span<const FigureId> ids)
+{
+    const std::vector<FigureId> current = figure_indices_;
+    for (FigureId id : current)
+        if (std::find(ids.begin(), ids.end(), id) == ids.end())
+            remove_figure(id);
+    for (FigureId id : ids)
+        add_figure(id);
+}
+
 bool SplitPane::reorder_figure(FigureId fig_id, size_t target_idx)
 {
     if (!is_leaf() || figure_indices_.size() < 2)
@@ -117,6 +144,15 @@ void SplitPane::swap_contents(SplitPane& other)
     std::swap(active_local_, other.active_local_);
 }
 
+void SplitPane::set_ui_scale(float scale)
+{
+    ui_scale_ = scale;
+    if (first_)
+        first_->set_ui_scale(scale);
+    if (second_)
+        second_->set_ui_scale(scale);
+}
+
 Rect SplitPane::content_bounds() const
 {
     if (!is_leaf())
@@ -125,9 +161,9 @@ Rect SplitPane::content_bounds() const
     if (!figure_indices_.empty())
     {
         return Rect{bounds_.x,
-                    bounds_.y + PANE_TAB_HEIGHT,
+                    bounds_.y + tab_height(),
                     bounds_.w,
-                    std::max(0.0f, bounds_.h - PANE_TAB_HEIGHT)};
+                    std::max(0.0f, bounds_.h - tab_height())};
     }
     return bounds_;
 }
@@ -231,6 +267,19 @@ void SplitPane::set_split_ratio(float ratio)
     split_ratio_ = std::clamp(ratio, MIN_RATIO, MAX_RATIO);
 }
 
+float SplitPane::split_position() const
+{
+    const bool  horizontal = split_direction_ == SplitDirection::Horizontal;
+    const float start      = horizontal ? bounds_.x : bounds_.y;
+    const float extent     = horizontal ? bounds_.w : bounds_.h;
+    const float pos        = start + extent * split_ratio_;
+    // Both panes keep their smallest size while there is room for it.
+    if (extent < 2.0f * MIN_PANE_SIZE + SPLITTER_WIDTH)
+        return pos;
+    const float margin = MIN_PANE_SIZE + SPLITTER_WIDTH * 0.5f;
+    return std::clamp(pos, start + margin, start + extent - margin);
+}
+
 void SplitPane::compute_layout(const Rect& bounds)
 {
     bounds_ = bounds;
@@ -245,16 +294,10 @@ void SplitPane::compute_layout(const Rect& bounds)
     if (split_direction_ == SplitDirection::Horizontal)
     {
         // Left | Right
-        float split_x = bounds_.x + bounds_.w * split_ratio_;
-        if (bounds_.w >= 2.0f * MIN_PANE_SIZE + SPLITTER_WIDTH)
-        {
-            const float min_x = bounds_.x + MIN_PANE_SIZE + half_splitter;
-            const float max_x = bounds_.x + bounds_.w - MIN_PANE_SIZE - half_splitter;
-            split_x           = std::clamp(split_x, min_x, max_x);
-        }
-        float first_w  = split_x - bounds_.x - half_splitter;
-        float second_x = split_x + half_splitter;
-        float second_w = bounds_.x + bounds_.w - second_x;
+        const float split_x  = split_position();
+        float       first_w  = split_x - bounds_.x - half_splitter;
+        float       second_x = split_x + half_splitter;
+        float       second_w = bounds_.x + bounds_.w - second_x;
 
         first_w  = std::max(first_w, 0.0f);
         second_w = std::max(second_w, 0.0f);
@@ -271,16 +314,10 @@ void SplitPane::compute_layout(const Rect& bounds)
     else
     {
         // Top / Bottom
-        float split_y = bounds_.y + bounds_.h * split_ratio_;
-        if (bounds_.h >= 2.0f * MIN_PANE_SIZE + SPLITTER_WIDTH)
-        {
-            const float min_y = bounds_.y + MIN_PANE_SIZE + half_splitter;
-            const float max_y = bounds_.y + bounds_.h - MIN_PANE_SIZE - half_splitter;
-            split_y           = std::clamp(split_y, min_y, max_y);
-        }
-        float first_h  = split_y - bounds_.y - half_splitter;
-        float second_y = split_y + half_splitter;
-        float second_h = bounds_.y + bounds_.h - second_y;
+        const float split_y  = split_position();
+        float       first_h  = split_y - bounds_.y - half_splitter;
+        float       second_y = split_y + half_splitter;
+        float       second_h = bounds_.y + bounds_.h - second_y;
 
         first_h  = std::max(first_h, 0.0f);
         second_h = std::max(second_h, 0.0f);
@@ -307,11 +344,11 @@ Rect SplitPane::splitter_rect() const
 
     if (split_direction_ == SplitDirection::Horizontal)
     {
-        float split_x = bounds_.x + bounds_.w * split_ratio_;
+        const float split_x = split_position();
         return Rect{split_x - half_splitter, bounds_.y, SPLITTER_WIDTH, bounds_.h};
     }
 
-    float split_y = bounds_.y + bounds_.h * split_ratio_;
+    const float split_y = split_position();
     return Rect{bounds_.x, split_y - half_splitter, bounds_.w, SPLITTER_WIDTH};
 }
 
@@ -826,6 +863,7 @@ void SplitViewManager::update_layout(const Rect& canvas_bounds)
     canvas_bounds_ = canvas_bounds;
     if (root_)
     {
+        root_->set_ui_scale(ui_scale_);
         root_->compute_layout(canvas_bounds);
     }
 }
@@ -1042,6 +1080,7 @@ void SplitViewManager::recompute_layout()
 {
     if (root_ && canvas_bounds_.w > 0.0f && canvas_bounds_.h > 0.0f)
     {
+        root_->set_ui_scale(ui_scale_);
         root_->compute_layout(canvas_bounds_);
     }
 }

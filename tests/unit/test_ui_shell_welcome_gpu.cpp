@@ -257,6 +257,135 @@ TEST(UiShellWelcomeGpu, PanelDockedInTheFirstFrameKeepsRunning)
     backend.shutdown();
 }
 
+// With more panels than room the rail scrolls, but Settings and Help stay at its
+// bottom edge.  They were below the end of the window then.
+TEST(UiShellWelcomeGpu, SettingsAndHelpStayInViewWhenTheRailScrolls)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        Figure           fig(FigureConfig{.width = 800, .height = 600});
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ui::shell::SpectraAppShell shell(&ui);
+        ui.set_app_shell(&shell);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        float      height = 600.0f;
+        const auto frame  = [&](float y, bool down = false, float wheel = 0.0f)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w     = 800.0f;
+            fi.display_h     = height;
+            fi.mouse_x       = 30.0f;
+            fi.mouse_y       = y;
+            fi.mouse_down[0] = down;
+            fi.mouse_wheel   = wheel;
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            ImGui::EndFrame();
+        };
+        const auto rail = [] { return ImGui::FindWindowByName("##navrail"); };
+        // Where the rail reacts as this button: top and bottom, or 0 and 0 if nowhere.
+        const auto button = [&](const char* label)
+        {
+            const ImGuiID id = ImHashStr("##btn", 0, ImHashStr(label, 0, rail()->ID));
+            ImVec2        range(0.0f, 0.0f);
+            for (float y = rail()->Pos.y; y < height; y += 4.0f)
+            {
+                frame(y);
+                frame(y);
+                if (ImGui::GetCurrentContext()->HoveredIdPreviousFrame != id)
+                    continue;
+                range = ImVec2(range.y > 0.0f ? range.x : y, y);
+            }
+            return range;
+        };
+        const auto rail_bottom = [&] { return rail()->Pos.y + rail()->Size.y; };
+
+        // The plain app fits: nothing scrolls, Help is the last item.
+        height = 1000.0f;
+        for (int i = 0; i < 3; ++i)
+            frame(-1.0f);
+        ASSERT_NE(rail(), nullptr);
+        EXPECT_EQ(rail()->ScrollMax.y, 0.0f);
+        EXPECT_GT(button("Help").x, button("Settings").y);
+        EXPECT_LT(button("Help").y, rail_bottom());
+
+        for (int i = 0; i < 20; ++i)
+        {
+            ui::shell::PanelInfo info;
+            info.id    = "ext.panel" + std::to_string(i);
+            info.title = "Ext " + std::to_string(i);
+            info.slot  = ui::shell::DockSlot::Left;
+            shell.panels().add(std::make_unique<ui::shell::CallbackPanel>(info, [](bool*) {}));
+        }
+        for (const float h : {900.0f, 600.0f, 300.0f})
+        {
+            SCOPED_TRACE(h);
+            height = h;
+            for (int i = 0; i < 3; ++i)
+                frame(-1.0f);
+            for (int i = 0; i < 60; ++i)
+                frame(rail()->Pos.y + 20.0f, false, 5.0f);
+            EXPECT_GT(rail()->ScrollMax.y, 0.0f);
+            EXPECT_EQ(rail()->Scroll.y, 0.0f);
+
+            const ImVec2 settings = button("Settings");
+            const ImVec2 help     = button("Help");
+            EXPECT_GE(settings.y - settings.x, 24.0f);
+            EXPECT_GE(help.y - help.x, 24.0f);
+            EXPECT_GT(help.x, settings.y);
+            EXPECT_LT(help.y, rail_bottom());
+            EXPECT_GT(button("Select").y, 0.0f);
+            EXPECT_EQ(button("Ext 19").y, 0.0f);
+            // The arrow is the last thing the rail draws: it ends above Settings.
+            EXPECT_LE(rail()->DrawList->VtxBuffer.back().pos.y, settings.x);
+
+            // The last add-on panel comes into view above Settings, which does not move.
+            for (int i = 0; i < 60; ++i)
+                frame(rail()->Pos.y + 20.0f, false, -5.0f);
+            const ImVec2 last = button("Ext 19");
+            EXPECT_GE(last.y - last.x, 24.0f);
+            EXPECT_LT(last.y, settings.x);
+            EXPECT_EQ(button("Settings").x, settings.x);
+            EXPECT_EQ(button("Help").y, help.y);
+            const ui::shell::Panel* panel = shell.panels().find("ext.panel19");
+            const bool              shown = panel->visible();
+            frame((last.x + last.y) * 0.5f, true);
+            frame((last.x + last.y) * 0.5f, false);
+            EXPECT_NE(panel->visible(), shown);
+        }
+
+        // A taller window needs less of the scrolling, and gives it back.
+        height = 1600.0f;
+        for (int i = 0; i < 4; ++i)
+            frame(-1.0f);
+        EXPECT_EQ(rail()->ScrollMax.y, 0.0f);
+        EXPECT_EQ(rail()->Scroll.y, 0.0f);
+
+        // Next to nothing fits above them: then they scroll with the others.
+        height = 170.0f;
+        for (int i = 0; i < 3; ++i)
+            frame(-1.0f);
+        ASSERT_GT(rail()->Size.y, 40.0f);
+        for (int i = 0; i < 60; ++i)
+            frame(rail()->Pos.y + 20.0f, false, 5.0f);
+        EXPECT_GT(button("Select").y, 0.0f);
+        for (int i = 0; i < 60; ++i)
+            frame(rail()->Pos.y + 20.0f, false, -5.0f);
+        EXPECT_GT(button("Help").y, 0.0f);
+        ui.set_app_shell(nullptr);
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
 // A panel that asks for half of the window (the ROS 2 scene) gets it too when
 // another panel is on that side already: one registered before it and shown in
 // the same frame, or one of an earlier layout.

@@ -482,10 +482,13 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                     ImGuiViewport* pvp = ImGui::GetMainViewport();
 
                     // ── Custom title bar ──
-                    constexpr float kTitleBarH = 32.0f;
-                    constexpr float kBtnSize   = 28.0f;
-                    constexpr float kCornerR   = 8.0f;
-                    constexpr float kBorderW   = 1.0f;
+                    const float scale      = wctx->ui_ctx->imgui_ui->theme_mgr()
+                                                 ? wctx->ui_ctx->imgui_ui->theme_mgr()->ui_scale()
+                                                 : 1.0f;
+                    const float kTitleBarH = 32.0f * scale;
+                    const float kBtnSize   = 28.0f * scale;
+                    const float kCornerR   = 8.0f * scale;
+                    const float kBorderW   = scale;
 
                     // Theme-aware chrome so panel windows match the active theme.
                     const ui::ThemeColors& th              = ui::theme();
@@ -526,13 +529,13 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                     {
                         const char* title_str = wctx->title.c_str();
                         ImVec2      text_size = ImGui::CalcTextSize(title_str);
-                        float       text_x    = wp.x + 12.0f;
+                        float       text_x    = wp.x + 12.0f * scale;
                         float       text_y    = wp.y + (kTitleBarH - text_size.y) * 0.5f;
                         bg_dl->AddText(ImVec2(text_x, text_y), col_title_text, title_str);
                     }
 
                     // ── Close button ──
-                    float  close_x   = wp.x + ws.x - kBtnSize - 4.0f;
+                    float  close_x   = wp.x + ws.x - kBtnSize - 4.0f * scale;
                     float  close_y   = wp.y + (kTitleBarH - kBtnSize) * 0.5f;
                     ImVec2 close_min = ImVec2(close_x, close_y);
                     ImVec2 close_max = ImVec2(close_x + kBtnSize, close_y + kBtnSize);
@@ -544,24 +547,24 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 
                     if (close_hovered)
                     {
-                        bg_dl->AddRectFilled(close_min, close_max, col_close_hover, 6.0f);
+                        bg_dl->AddRectFilled(close_min, close_max, col_close_hover, 6.0f * scale);
                     }
 
                     // Draw X icon
                     {
                         float cx   = close_x + kBtnSize * 0.5f;
                         float cy   = close_y + kBtnSize * 0.5f;
-                        float half = 5.0f;
+                        float half = 5.0f * scale;
                         ImU32 x_col =
                             close_hovered ? ui::to_imu32(th.text_inverse) : col_close_icon;
                         bg_dl->AddLine(ImVec2(cx - half, cy - half),
                                        ImVec2(cx + half, cy + half),
                                        x_col,
-                                       1.5f);
+                                       1.5f * scale);
                         bg_dl->AddLine(ImVec2(cx + half, cy - half),
                                        ImVec2(cx - half, cy + half),
                                        x_col,
-                                       1.5f);
+                                       1.5f * scale);
                     }
 
                     // Handle close click — route through WindowManager::request_close
@@ -636,7 +639,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                     ImGui::SetNextWindowSize(content_size);
                     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
                     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-                    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+                    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                                        ImVec2(8.0f * scale, 8.0f * scale));
 
                     ImGuiWindowFlags panel_flags =
                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse

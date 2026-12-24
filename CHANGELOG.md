@@ -28,6 +28,9 @@ summarise the main changes rather than listing every commit.
   processor with AVX2.
 - Closing a window no longer asks to save an empty figure, or a saved figure, workspace or layout that was
   only opened. A file added to the window of another file still asks, because Save writes both.
+- On a scaled display under X11, XWayland and Windows, the small texts, icons and logo of the start page,
+  the title bar of detached panels, and the lines, markers and arrowheads of plots are as large, compared
+  to the rest, as at 100 %. Lines in exported images and files keep their width.
 
 ## [0.8.1] - 2026-12-24
 

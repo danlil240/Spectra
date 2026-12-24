@@ -212,6 +212,10 @@ class ShapeSeries : public Series
     // keep a fixed on-screen size and shape. Returns true when the geometry must be rebuilt.
     bool set_pixel_scale(float data_per_px_x, float data_per_px_y);
 
+    // Screen pixels per pixel of arrowhead size: the display scale in a window that is drawn
+    // enlarged, 1 in exported files. Returns true when the geometry must be rebuilt.
+    bool set_arrow_head_scale(float scale);
+
     // Rebuild geometry from shape definitions.
     void rebuild_geometry();
 
@@ -258,6 +262,10 @@ class ShapeSeries : public Series
     // Data units per pixel (0 = unknown; arrowheads then fall back to data-unit sizing)
     float data_per_px_x_ = 0.0f;
     float data_per_px_y_ = 0.0f;
+    float head_scale_    = 1.0f;
+
+    // Pixel-sized arrowheads changed size: rebuild if there are any (returned).
+    bool resize_arrow_heads();
 
     // Geometry generation helpers
     void generate_rect(const ShapeDef& def);

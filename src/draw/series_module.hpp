@@ -96,8 +96,12 @@ struct SeriesModule
     std::unique_ptr<Series> (*rebuilt_copy)(const Series&) = nullptr;
     // Accent highlight drawn under the selected series; view.color is the accent.
     void (*halo)(const SeriesView&, SeriesDraws&) = nullptr;
-    // Data units per pixel, for parts sized in pixels.  True: rebuild.
-    bool (*set_pixel_scale)(Series&, float data_per_px_x, float data_per_px_y) = nullptr;
+    // Data units per pixel, and pixels per pixel of size (Renderer::stroke_scale),
+    // for parts sized in pixels.  True: rebuild.
+    bool (*set_pixel_scale)(Series&,
+                            float data_per_px_x,
+                            float data_per_px_y,
+                            float stroke_scale) = nullptr;
 };
 
 // The points of `series` to draw in a view from x_min to x_max.

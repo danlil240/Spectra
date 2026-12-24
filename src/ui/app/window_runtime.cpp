@@ -1136,6 +1136,7 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
 
         bool pass_begun = false;
 #ifdef SPECTRA_USE_IMGUI
+        renderer_.set_stroke_scale(ui_ctx.imgui_ui ? ui_ctx.imgui_ui->display_scale() : 1.0f);
         // The start page (no figure) has the colour of the app, not of a plot.
         if (!active_figure && ui_ctx.imgui_ui && ui_ctx.imgui_ui->theme_mgr())
         {

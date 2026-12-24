@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -570,4 +571,156 @@ TEST(FigureDecoration, ScreenShapeTextFollowsItsSeries)
     const std::string shown = text(0.0, 5.0f, true);
     EXPECT_EQ(text(3.0, 2.0f, true), shown);
     EXPECT_LT(text(0.0, 5.0f, false).size(), shown.size());
+}
+
+// ── Displays scaled where a window unit is a pixel (X11, Windows) ───────────
+
+namespace
+{
+
+// Margins and gaps of a window at this display scale, whatever the labels are.
+void space(Figure& fig, float scale)
+{
+    auto& style              = fig.style();
+    style.constrained_layout = false;
+    for (float* px : {&style.margin_top,
+                      &style.margin_bottom,
+                      &style.margin_left,
+                      &style.margin_right,
+                      &style.subplot_hgap,
+                      &style.subplot_vgap})
+        *px *= scale;
+}
+
+void strokes(Figure& fig)
+{
+    auto& flat = fig.subplot(1, 2, 1);
+    flat.line(kX, kY);
+    flat.scatter(kX, kY);
+    flat.shapes().arrow(1.0f, 1.0f, 4.0f, 3.0f);
+    flat.axis_style().grid_width = 2.0f;
+    fig.subplot3d(1, 2, 2).line3d(kX, kY, kY);
+}
+
+}   // namespace
+
+// The figure in a window at 200 % is the one at 100 % with twice the pixels:
+// the shaders see the same viewport with two pixels to its unit, as on Wayland.
+TEST(FigureDecoration, StrokesHaveTheScaleOfTheDisplay)
+{
+    Figure small({.width = 800, .height = 400});
+    Figure large({.width = 1600, .height = 800});
+    strokes(small);
+    strokes(large);
+    const auto draws = [](Figure& fig, float scale)
+    {
+        space(fig, scale);
+        GpuFrame frame(fig, scale);
+        frame.renderer.set_stroke_scale(scale);
+        frame.renderer.begin_render_pass();
+        frame.draw(fig, scale);
+        return frame.backend.draws;
+    };
+    const auto of = [](const std::vector<LoggedDraw>& all, PipelineType type)
+    {
+        std::vector<LoggedDraw> out;
+        std::copy_if(all.begin(),
+                     all.end(),
+                     std::back_inserter(out),
+                     [&](const auto& d) { return d.pipeline == type; });
+        return out;
+    };
+    const auto at_1 = draws(small, 1.0f);
+    const auto at_2 = draws(large, 2.0f);
+
+    for (const PipelineType type :
+         {PipelineType::Line, PipelineType::Scatter, PipelineType::Line3D})
+    {
+        SCOPED_TRACE(static_cast<int>(type));
+        const auto one = of(at_1, type);
+        const auto two = of(at_2, type);
+        ASSERT_FALSE(one.empty());
+        ASSERT_EQ(one.size(), two.size());
+        for (size_t i = 0; i < one.size(); ++i)
+        {
+            EXPECT_EQ(one[i].pc.line_width, two[i].pc.line_width);
+            EXPECT_EQ(one[i].pc.point_size, two[i].pc.point_size);
+            EXPECT_EQ(one[i].pixel_scale, 1.0f);
+            EXPECT_EQ(two[i].pixel_scale, 2.0f);
+            for (int v = 0; v < 4; ++v)
+                EXPECT_NEAR(one[i].viewport[v], two[i].viewport[v], 1.0f) << "viewport " << v;
+        }
+    }
+    // Grid, frame and ticks are lines of the GPU.
+    for (const PipelineType type : {PipelineType::Grid, PipelineType::Grid3D})
+    {
+        SCOPED_TRACE(static_cast<int>(type));
+        const auto widest = [&](const std::vector<LoggedDraw>& all)
+        {
+            float w = 0.0f;
+            for (const auto& d : of(all, type))
+                w = std::max(w, d.line_width);
+            return w;
+        };
+        const auto thinnest = [&](const std::vector<LoggedDraw>& all)
+        {
+            float w = 1000.0f;
+            for (const auto& d : of(all, type))
+                w = std::min(w, d.line_width);
+            return w;
+        };
+        EXPECT_FLOAT_EQ(widest(at_2), 2.0f * widest(at_1));
+        EXPECT_FLOAT_EQ(thinnest(at_2), 2.0f * thinnest(at_1));
+    }
+}
+
+// An arrowhead is as large, compared to the window, as at 100 %.
+TEST(FigureDecoration, ArrowheadsHaveTheScaleOfTheDisplay)
+{
+    // Length of the head along a level arrow, in data units.
+    const auto head = [](uint32_t size, float scale)
+    {
+        Figure fig({.width = size, .height = size});
+        auto&  ax     = fig.subplot(1, 1, 1);
+        auto&  shapes = ax.shapes();
+        shapes.arrow(0.0f, 0.5f, 1.0f, 0.5f);
+        ax.xlim(0.0, 1.0);
+        ax.ylim(0.0, 1.0);
+        space(fig, scale);
+        GpuFrame frame(fig, scale);
+        frame.renderer.set_stroke_scale(scale);
+        frame.draw(fig, scale);
+        const auto   fill  = shapes.fill_verts();
+        const size_t first = shapes.solid_fill_first_vertex() * 3;
+        return fill[first] - fill[first + 3];   // the tip to a corner of the base
+    };
+    const float at_1 = head(500, 1.0f);
+    EXPECT_GT(at_1, 0.01f);
+    EXPECT_NEAR(head(1000, 2.0f), at_1, 0.03f * at_1);
+}
+
+// Files do not depend on the display that the figure's window is on.
+TEST(FigureDecoration, ExportsDoNotHaveTheScaleOfTheDisplay)
+{
+    Figure fig({.width = 800, .height = 400});
+    strokes(fig);
+    GpuFrame          frame(fig);
+    const std::string svg = SvgExporter::to_string(fig);
+    const std::string pdf = PdfExporter::to_string(fig);
+    frame.backend.draws.clear();
+    frame.renderer.render_figure(fig);
+    const std::string image = frame.backend.full_log();
+    ASSERT_FALSE(image.empty());
+
+    frame.renderer.set_stroke_scale(2.0f);
+    frame.draw(fig);   // the window
+    EXPECT_NE(frame.backend.full_log(), image);
+    EXPECT_EQ(SvgExporter::to_string(fig), svg);
+    EXPECT_EQ(PdfExporter::to_string(fig), pdf);
+    frame.backend.draws.clear();
+    frame.renderer.render_figure(fig);
+    EXPECT_EQ(frame.backend.full_log(), image);
+    for (const auto& d : frame.backend.draws)
+        EXPECT_EQ(d.pixel_scale, 1.0f);
+    EXPECT_EQ(frame.renderer.stroke_scale(), 2.0f) << "the window's next frame";
 }

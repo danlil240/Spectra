@@ -34,6 +34,7 @@
     #include "io/logs/log_reader_registry.hpp"
     #include "render/backend.hpp"
     #include "render/renderer.hpp"
+    #include "ui/data/axis_link_state.hpp"
     #include "ui/app/session_runtime.hpp"
     #include "ui/app/window_runtime.hpp"
     #include "ui/app/window_ui_context.hpp"
@@ -2488,6 +2489,20 @@ TEST_F(FileModelFixture, Links3DAreSavedWithTheFile)
     axes3d_of(*fig, 0).xlim(0.0, 9.0);
     ui2.axis_link_mgr.propagate_from_3d(&axes3d_of(*fig, 0));
     EXPECT_EQ(axes3d_of(*fig, 1).x_limits().max, 1.0) << "only Z was linked";
+
+    // A layout file brings them back too.
+    WorkspaceData layout   = Workspace::capture({fig}, 0, "", true, 0.0f, false);
+    layout.axis_link_state = capture_axis_links(ui2.axis_link_mgr, {fig});
+    Workspace::make_layout(layout);
+    const std::string layout_path = (dir / "links_layout.spectra").string();
+    ASSERT_TRUE(Workspace::save(layout_path, layout));
+    ui_ctx_.reset();
+    auto& ui3 = build(INVALID_FIGURE_ID);
+    ASSERT_TRUE(ui3.open_file_fn(layout_path));
+    ASSERT_EQ(ui3.fig_mgr->count(), 1u);
+    Figure* laid = registry_.get(ui3.fig_mgr->figure_ids()[0]);
+    ASSERT_TRUE(laid && laid->all_axes().size() == 2u);
+    EXPECT_TRUE(z_follows(ui3.axis_link_mgr, *laid, 8.0));
     fs::remove_all(dir);
 }
 

@@ -40,9 +40,21 @@ namespace
 {
 
 // The cursor holds the card by the middle of its title strip, as a window.
-void place_tear_off_card(GLFWwindow* card, int width, int screen_x, int screen_y)
+int tear_off_card_hold_y(const WindowContext& card)
 {
-    glfwSetWindowPos(card, screen_x - width / 2, screen_y - TEAR_OFF_CARD_TITLE_H / 2);
+    float scale = 1.0f;
+    #ifdef SPECTRA_USE_IMGUI
+    if (card.ui_ctx && card.ui_ctx->imgui_ui)
+        scale = card.ui_ctx->imgui_ui->display_scale();
+    #endif
+    return static_cast<int>(static_cast<float>(TEAR_OFF_CARD_TITLE_H) * scale) / 2;
+}
+
+void place_tear_off_card(const WindowContext& card, int width, int screen_x, int screen_y)
+{
+    glfwSetWindowPos(static_cast<GLFWwindow*>(card.glfw_window),
+                     screen_x - width / 2,
+                     screen_y - tear_off_card_hold_y(card));
 }
 
 }   // namespace
@@ -644,12 +656,12 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
             pooled_preview_->swapchain_dirty = true;
             wayland_drag_->show_card(glfw_win,
                                      static_cast<int>(width) / 2,
-                                     TEAR_OFF_CARD_TITLE_H / 2);
+                                     tear_off_card_hold_y(*pooled_preview_));
         }
         else
         {
             platform::x11_prepare_drag_window(glfw_win);
-            place_tear_off_card(glfw_win, static_cast<int>(width), screen_x, screen_y);
+            place_tear_off_card(*pooled_preview_, static_cast<int>(width), screen_x, screen_y);
             glfwShowWindow(glfw_win);
         }
 
@@ -698,13 +710,6 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
         return nullptr;
     }
 
-    // Position the window at the cursor before showing
-    if (!wayland_drag_)
-    {
-        platform::x11_prepare_drag_window(glfw_win);
-        place_tear_off_card(glfw_win, static_cast<int>(width), screen_x, screen_y);
-    }
-
     auto wctx                    = std::make_unique<WindowContext>();
     wctx->id                     = next_window_id_++;
     wctx->native_window          = glfw_win;
@@ -737,9 +742,16 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
     }
 
     if (wayland_drag_)
-        wayland_drag_->show_card(glfw_win, static_cast<int>(width) / 2, TEAR_OFF_CARD_TITLE_H / 2);
+        wayland_drag_->show_card(glfw_win,
+                                 static_cast<int>(width) / 2,
+                                 tear_off_card_hold_y(*wctx));
     else
+    {
+        // At the cursor before it is seen
+        platform::x11_prepare_drag_window(glfw_win);
+        place_tear_off_card(*wctx, static_cast<int>(width), screen_x, screen_y);
         glfwShowWindow(glfw_win);
+    }
 
     preview_window_id_ = wctx->id;
 
@@ -772,7 +784,7 @@ void WindowManager::move_preview_window(int screen_x, int screen_y) const
     int   w        = 0;
     int   h        = 0;
     glfwGetWindowSize(glfw_win, &w, &h);
-    place_tear_off_card(glfw_win, w, screen_x, screen_y);
+    place_tear_off_card(*wctx, w, screen_x, screen_y);
 #else
     (void)screen_x;
     (void)screen_y;

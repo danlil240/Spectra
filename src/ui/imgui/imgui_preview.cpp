@@ -15,9 +15,10 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
     float w = disp.x;
     float h = disp.y;
 
-    constexpr float RADIUS = 10.0f;
-    constexpr float TB_H   = TEAR_OFF_CARD_TITLE_H;
-    constexpr float PAD    = 8.0f;
+    const float scale  = display_scale_;
+    const float RADIUS = 10.0f * scale;
+    const float TB_H   = TEAR_OFF_CARD_TITLE_H * scale;
+    const float PAD    = 8.0f * scale;
 
     // Card background (fills entire window)
     dl->AddRectFilled(ImVec2(0, 0),
@@ -37,11 +38,11 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
                          180),
                 RADIUS,
                 0,
-                2.0f);
+                2.0f * scale);
 
     // Title bar
-    dl->AddRectFilled(ImVec2(1, 1),
-                      ImVec2(w - 1, TB_H),
+    dl->AddRectFilled(ImVec2(scale, scale),
+                      ImVec2(w - scale, TB_H),
                       IM_COL32(static_cast<uint8_t>(theme.bg_tertiary.r * 255),
                                static_cast<uint8_t>(theme.bg_tertiary.g * 255),
                                static_cast<uint8_t>(theme.bg_tertiary.b * 255),
@@ -59,13 +60,13 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
                 title.c_str());
 
     // Separator line below title bar
-    dl->AddLine(ImVec2(1, TB_H),
-                ImVec2(w - 1, TB_H),
+    dl->AddLine(ImVec2(scale, TB_H),
+                ImVec2(w - scale, TB_H),
                 IM_COL32(static_cast<uint8_t>(theme.border_subtle.r * 255),
                          static_cast<uint8_t>(theme.border_subtle.g * 255),
                          static_cast<uint8_t>(theme.border_subtle.b * 255),
                          200),
-                1.0f);
+                scale);
 
     // Plot area
     float px = PAD;
@@ -83,19 +84,19 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
                                static_cast<uint8_t>(theme.bg_secondary.g * 255),
                                static_cast<uint8_t>(theme.bg_secondary.b * 255),
                                200),
-                      4.0f);
+                      4.0f * scale);
 
     // Grid lines
     uint8_t ga = 30;
     for (int gi = 1; gi < 4; ++gi)
     {
         float gy = py + ph * (static_cast<float>(gi) / 4.0f);
-        dl->AddLine(ImVec2(px, gy), ImVec2(px + pw, gy), IM_COL32(128, 128, 128, ga), 1.0f);
+        dl->AddLine(ImVec2(px, gy), ImVec2(px + pw, gy), IM_COL32(128, 128, 128, ga), scale);
     }
     for (int gi = 1; gi < 5; ++gi)
     {
         float gx = px + pw * (static_cast<float>(gi) / 5.0f);
-        dl->AddLine(ImVec2(gx, py), ImVec2(gx, py + ph), IM_COL32(128, 128, 128, ga), 1.0f);
+        dl->AddLine(ImVec2(gx, py), ImVec2(gx, py + ph), IM_COL32(128, 128, 128, ga), scale);
     }
 
     // Render actual figure data if available
@@ -146,7 +147,7 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
                     float  sy0 = py + ph - ((yd[i] - yl.min) / y_range) * ph;
                     float  sx1 = px + ((xd[j] - xl.min) / x_range) * pw;
                     float  sy1 = py + ph - ((yd[j] - yl.min) / y_range) * ph;
-                    dl->AddLine(ImVec2(sx0, sy0), ImVec2(sx1, sy1), col, 1.5f);
+                    dl->AddLine(ImVec2(sx0, sy0), ImVec2(sx1, sy1), col, 1.5f * scale);
                 }
                 continue;
             }
@@ -162,7 +163,7 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
 
                 // Downsample for preview
                 size_t step = std::max<size_t>(1, n / 150);
-                float  r    = std::max(1.5f, std::min(3.0f, pw / 100.0f));
+                float  r    = std::clamp(pw / 100.0f, 1.5f * scale, 3.0f * scale);
 
                 for (size_t i = 0; i < n; i += step)
                 {
@@ -190,7 +191,7 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
             float t1 = static_cast<float>(si + 1) / SEGMENTS;
             float y0 = py + ph * 0.5f - std::sin(t0 * 6.28f) * ph * 0.3f;
             float y1 = py + ph * 0.5f - std::sin(t1 * 6.28f) * ph * 0.3f;
-            dl->AddLine(ImVec2(px + t0 * pw, y0), ImVec2(px + t1 * pw, y1), wave_col, 2.0f);
+            dl->AddLine(ImVec2(px + t0 * pw, y0), ImVec2(px + t1 * pw, y1), wave_col, 2.0f * scale);
         }
     }
 }

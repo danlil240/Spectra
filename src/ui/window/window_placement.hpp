@@ -98,7 +98,7 @@ inline std::pair<int, int> tear_off_card_size(int win_w, int win_h)
     return {std::max(w, 160), std::max(h, 120)};
 }
 
-// Height of the title strip of that card.
+// Height of the title strip of that card, at 100 %.
 inline constexpr int TEAR_OFF_CARD_TITLE_H = 28;
 
 // Index of the work area that overlaps the window rectangle (screen

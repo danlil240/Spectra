@@ -987,6 +987,9 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_tab_tear_off.cpp AND SPECTRA_USE
    AND DEFINED _spectra_glfw_link)
     add_spectra_test(unit test_tab_tear_off)
     target_link_libraries(unit_test_tab_tear_off PRIVATE ${_spectra_glfw_link})
+    if(DEFINED imgui_SOURCE_DIR)
+        target_include_directories(unit_test_tab_tear_off SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    endif()
     if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
         find_package(X11 QUIET)
         if(X11_FOUND AND X11_Xrandr_FOUND)   # glfw3native.h includes Xrandr.h

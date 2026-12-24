@@ -12,17 +12,23 @@
     #include <spectra/figure.hpp>
 
     #include <chrono>
+    #include <cmath>
     #include <cstdlib>
     #include <memory>
     #include <optional>
     #include <thread>
     #include <vector>
 
+    #include <imgui.h>
+
     #include "platform/wayland_tab_drag.hpp"
     #include "render/vulkan/window_context.hpp"
     #include "ui/app/session_runtime.hpp"
+    #include "ui/app/window_ui_context.hpp"
     #include "ui/figures/tab_drag_controller.hpp"
+    #include "ui/imgui/imgui_integration.hpp"
     #include "ui/window/window_manager.hpp"
+    #include "ui/window/window_placement.hpp"
 
     #define GLFW_INCLUDE_NONE
     #include <GLFW/glfw3.h>
@@ -71,6 +77,21 @@ class TabTearOff : public ::testing::Test
         callback(win, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
     }
 
+    std::pair<int, int> step_until_drawn_at_its_size(WindowContext& wctx)
+    {
+        int fb_w = 0, fb_h = 0;
+        for (int i = 0; i < 50; ++i)
+        {
+            app_->session()->redraw_tracker().mark_dirty("tear-off test");
+            app_->step();
+            glfwGetFramebufferSize(static_cast<GLFWwindow*>(wctx.glfw_window), &fb_w, &fb_h);
+            if (i > 1 && wctx.swapchain.extent.width == static_cast<uint32_t>(fb_w)
+                && wctx.swapchain.extent.height == static_cast<uint32_t>(fb_h))
+                break;
+        }
+        return {fb_w, fb_h};
+    }
+
     std::unique_ptr<App> app_;
     WindowManager*       wm_ = nullptr;
 };
@@ -93,9 +114,10 @@ class FakeWaylandDrag : public platform::WaylandTabDrag
         y = cursor_y;
         return window && window == pressed;
     }
-    bool show_card(GLFWwindow* window, int, int) override
+    bool show_card(GLFWwindow* window, int, int y) override
     {
-        card = window;
+        card   = window;
+        hold_y = y;
         return true;
     }
     void hide_card() override { card = nullptr; }
@@ -111,6 +133,7 @@ class FakeWaylandDrag : public platform::WaylandTabDrag
     GLFWwindow* forgotten = nullptr;
     double      cursor_x  = 0.0;
     double      cursor_y  = 0.0;
+    int         hold_y    = 0;
 };
 
 }   // namespace
@@ -133,6 +156,54 @@ TEST_F(TabTearOff, AReleaseWithTheButtonStillDownDoesNotEndTheDrag)
     wm_->end_mouse_release_tracking();
 }
 
+// Through XWayland at 200 % the title did not fit in its strip.
+TEST_F(TabTearOff, TheTitleStripGrowsWithTheDisplayScale)
+{
+    auto  owned = std::make_unique<FakeWaylandDrag>();
+    auto* drag  = owned.get();
+    wm_->set_wayland_drag(std::move(owned));
+    for (const float scale : {1.0f, 2.0f})
+    {
+        for (WindowContext* wctx : wm_->windows())
+            wctx->ui_ctx->imgui_ui->set_display_scale(scale);
+        wm_->request_preview_window(280, 200, 900, 300, "Figure 1");
+        wm_->process_deferred_preview();
+        WindowContext* preview = wm_->preview_window();
+        ASSERT_NE(preview, nullptr);
+        // Its new size first: with that the scale is read from the display again.
+        step_until_drawn_at_its_size(*preview);
+        preview->ui_ctx->imgui_ui->set_display_scale(scale);
+        app_->session()->redraw_tracker().mark_dirty("tear-off test");
+        app_->step();
+
+        // The line below the title reaches the right edge of the card.
+        ImGuiContext* current = ImGui::GetCurrentContext();
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(preview->imgui_context));
+        const ImDrawData* drawn = ImGui::GetDrawData();
+        ASSERT_NE(drawn, nullptr);
+        const auto line_at = [&](float y)
+        {
+            for (const ImDrawList* list : drawn->CmdLists)
+                for (const ImDrawVert& v : list->VtxBuffer)
+                    if (std::abs(v.pos.y - y) < 1.5f && v.pos.x > drawn->DisplaySize.x - 4.0f)
+                        return true;
+            return false;
+        };
+        const float strip = static_cast<float>(TEAR_OFF_CARD_TITLE_H) * scale;
+        EXPECT_TRUE(line_at(strip)) << "at " << scale;
+        EXPECT_EQ(line_at(28.0f), scale == 1.0f);
+        ImGui::SetCurrentContext(current);
+
+        wm_->request_destroy_preview();
+        wm_->process_deferred_preview();
+        wm_->request_preview_window(280, 200, 900, 300, "Figure 1");
+        wm_->process_deferred_preview();
+        EXPECT_EQ(drag->hold_y, static_cast<int>(strip) / 2) << "held elsewhere than by its title";
+        wm_->request_destroy_preview();
+        wm_->process_deferred_preview();
+    }
+}
+
 // Another shape than the last card: its picture was cut off or smeared.
 TEST_F(TabTearOff, TheCardIsDrawnAtTheSizeOfItsWindow)
 {
@@ -142,17 +213,7 @@ TEST_F(TabTearOff, TheCardIsDrawnAtTheSizeOfItsWindow)
         wm_->process_deferred_preview();
         WindowContext* preview = wm_->preview_window();
         ASSERT_NE(preview, nullptr);
-        int fb_w = 0, fb_h = 0;
-        for (int i = 0; i < 50; ++i)
-        {
-            app_->session()->redraw_tracker().mark_dirty("tear-off test");
-            app_->step();
-            glfwGetFramebufferSize(static_cast<GLFWwindow*>(preview->glfw_window), &fb_w, &fb_h);
-            if (preview->swapchain.extent.width == static_cast<uint32_t>(fb_w)
-                && preview->swapchain.extent.height == static_cast<uint32_t>(fb_h)
-                && fb_w >= static_cast<int>(w))
-                break;
-        }
+        const auto [fb_w, fb_h] = step_until_drawn_at_its_size(*preview);
         EXPECT_GE(fb_w, static_cast<int>(w));
         EXPECT_EQ(preview->swapchain.extent.width, static_cast<uint32_t>(fb_w));
         EXPECT_EQ(preview->swapchain.extent.height, static_cast<uint32_t>(fb_h));

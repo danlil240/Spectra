@@ -4,6 +4,8 @@
 #include <spectra/logger.hpp>
 #include <thread>
 
+#include "core/fine_clock.hpp"
+
 namespace spectra
 {
 
@@ -108,6 +110,10 @@ void FrameScheduler::end_frame()
             const auto     coarse_wakeup        = target_frame_end - k_final_yield_window;
             if (coarse_wakeup > last_frame_end_)
             {
+                // Rounded up, so that a wait below 1 ms has the fine clock too.
+                const auto wait =
+                    std::chrono::ceil<std::chrono::milliseconds>(coarse_wakeup - last_frame_end_);
+                [[maybe_unused]] const FineClock clock(static_cast<int>(wait.count()));
                 std::this_thread::sleep_until(coarse_wakeup);
             }
 

@@ -87,7 +87,7 @@ void BandSeries::rebuild_geometry()
 
 // ─── Helper: percentile via linear interpolation ────────────────────────────
 
-static float percentile(std::vector<float>& sorted, float p)
+static float percentile(const std::vector<float>& sorted, float p)
 {
     if (sorted.empty())
         return 0.0f;
@@ -515,6 +515,63 @@ ViolinSeries& ViolinSeries::add_violin(float x_position, std::span<const float> 
     return *this;
 }
 
+void ViolinSeries::compute_density(const ViolinData& violin, int resolution, Density& out)
+{
+    out.resolution = resolution;
+
+    std::vector<float>& sorted = out.sorted;
+    sorted                     = violin.values;
+    std::sort(sorted.begin(), sorted.end());
+
+    // Range math in double: data_max - data_min can exceed FLT_MAX for finite inputs.
+    double data_min = sorted.front();
+    double range    = static_cast<double>(sorted.back()) - data_min;
+    // Constant data: center a window on the value, scaled to its magnitude so that
+    // y samples stay distinct even for large |v| (float spacing grows with magnitude).
+    double const_pad = 0.0;
+    if (range == 0.0)
+    {
+        const_pad = std::max(1.0, std::abs(data_min) * 1e-3);
+        data_min -= const_pad;
+        range = 2.0 * const_pad;
+    }
+
+    // Silverman's rule of thumb for bandwidth
+    auto   n_d     = static_cast<double>(sorted.size());
+    double mean    = 0.0;
+    double std_dev = 0.0;
+    for (float v : sorted)
+        mean += v;
+    mean /= n_d;
+    for (float v : sorted)
+        std_dev += (v - mean) * (v - mean);
+    std_dev = std::sqrt(std_dev / n_d);
+    if (!(std_dev > 0.0) || !std::isfinite(std_dev))
+        std_dev = const_pad > 0.0 ? const_pad : std::max(1.0, range * 0.25);
+    auto bandwidth = static_cast<float>(1.06 * std_dev * std::pow(n_d, -0.2));
+
+    // Evaluate KDE at resolution points
+    out.y.resize(static_cast<size_t>(resolution));
+    out.width.resize(static_cast<size_t>(resolution));
+    float max_kde = 0.0f;
+
+    for (int i = 0; i < resolution; ++i)
+    {
+        double t     = static_cast<double>(i) / static_cast<double>(resolution - 1);
+        auto   y     = static_cast<float>(data_min + t * range);
+        out.y[i]     = y;
+        out.width[i] = gaussian_kde(y, sorted, bandwidth);
+        max_kde      = std::max(max_kde, out.width[i]);
+    }
+
+    // Normalize KDE to fit within violin_width
+    if (max_kde > 0.0f)
+    {
+        for (int i = 0; i < resolution; ++i)
+            out.width[i] /= max_kde;
+    }
+}
+
 void ViolinSeries::rebuild_geometry()
 {
     line_x_.clear();
@@ -523,61 +580,19 @@ void ViolinSeries::rebuild_geometry()
 
     float hw = violin_width_ * 0.5f;
 
-    for (const auto& vd : violins_)
+    densities_.resize(violins_.size());
+    for (size_t v = 0; v < violins_.size(); ++v)
     {
+        const ViolinData& vd = violins_[v];
         if (vd.values.empty())
             continue;
 
-        std::vector<float> sorted = vd.values;
-        std::sort(sorted.begin(), sorted.end());
-
-        // Range math in double: data_max - data_min can exceed FLT_MAX for finite inputs.
-        double data_min = sorted.front();
-        double range    = static_cast<double>(sorted.back()) - data_min;
-        // Constant data: center a window on the value, scaled to its magnitude so that
-        // y samples stay distinct even for large |v| (float spacing grows with magnitude).
-        double const_pad = 0.0;
-        if (range == 0.0)
-        {
-            const_pad = std::max(1.0, std::abs(data_min) * 1e-3);
-            data_min -= const_pad;
-            range = 2.0 * const_pad;
-        }
-
-        // Silverman's rule of thumb for bandwidth
-        auto   n_d     = static_cast<double>(sorted.size());
-        double mean    = 0.0;
-        double std_dev = 0.0;
-        for (float v : sorted)
-            mean += v;
-        mean /= n_d;
-        for (float v : sorted)
-            std_dev += (v - mean) * (v - mean);
-        std_dev = std::sqrt(std_dev / n_d);
-        if (!(std_dev > 0.0) || !std::isfinite(std_dev))
-            std_dev = const_pad > 0.0 ? const_pad : std::max(1.0, range * 0.25);
-        auto bandwidth = static_cast<float>(1.06 * std_dev * std::pow(n_d, -0.2));
-
-        // Evaluate KDE at resolution_ points
-        std::vector<float> y_vals(resolution_);
-        std::vector<float> kde_vals(resolution_);
-        float              max_kde = 0.0f;
-
-        for (int i = 0; i < resolution_; ++i)
-        {
-            double t    = static_cast<double>(i) / static_cast<double>(resolution_ - 1);
-            auto   y    = static_cast<float>(data_min + t * range);
-            y_vals[i]   = y;
-            kde_vals[i] = gaussian_kde(y, sorted, bandwidth);
-            max_kde     = std::max(max_kde, kde_vals[i]);
-        }
-
-        // Normalize KDE to fit within violin_width
-        if (max_kde > 0.0f)
-        {
-            for (int i = 0; i < resolution_; ++i)
-                kde_vals[i] /= max_kde;
-        }
+        Density& density = densities_[v];
+        if (density.resolution != resolution_)
+            compute_density(vd, resolution_, density);
+        const std::vector<float>& sorted   = density.sorted;
+        const std::vector<float>& y_vals   = density.y;
+        const std::vector<float>& kde_vals = density.width;
 
         // ── Fill: triangulated violin shape (horizontal slices) ──
         for (int i = 0; i < resolution_ - 1; ++i)
@@ -858,7 +873,7 @@ bool BarSeries::set_layout(float                offset,
     layout_bases_   = std::move(bases);
     layout_stacked_ = stacked;
     layout_origin_  = origin;
-    dirty_          = true;
+    dirty_.restyle();
     rebuild_geometry();
     return true;
 }

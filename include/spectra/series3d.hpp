@@ -23,55 +23,93 @@ enum class BlendMode
     Premultiplied,   // Premultiplied alpha (one, 1-src_alpha)
 };
 
+namespace detail
+{
+// One coordinate of a 3D series: floats and, where a float would round one of
+// them, the doubles as well.
+class Coordinates
+{
+   public:
+    void assign(std::span<const float> values);
+    void assign(std::span<const double> values);
+    void append(double value);
+    bool set(size_t index, double value);   // false: no such point
+    void erase_front(size_t count);
+
+    size_t                 size() const { return floats_.size(); }
+    std::span<const float> floats() const { return floats_; }
+    SampleChunk            samples() const
+    {
+        return doubles_.empty() ? SampleChunk{floats_, {}} : SampleChunk{{}, doubles_};
+    }
+
+   private:
+    std::vector<float>  floats_;
+    std::vector<double> doubles_;   // empty: the floats are exact
+};
+}   // namespace detail
+
 class LineSeries3D : public Series
 {
    public:
     LineSeries3D() = default;
     LineSeries3D(std::span<const float> x, std::span<const float> y, std::span<const float> z);
+    /// From doubles: positions far from zero keep their small differences.
+    template <typename = void>
+    LineSeries3D(std::span<const double> x, std::span<const double> y, std::span<const double> z)
+    {
+        set_x(x);
+        set_y(y);
+        set_z(z);
+    }
 
-    LineSeries3D& set_x(std::span<const float> x);
-    LineSeries3D& set_y(std::span<const float> y);
-    LineSeries3D& set_z(std::span<const float> z);
+    LineSeries3D& set_x(std::span<const float> x) { return set_coordinate(x_, x); }
+    LineSeries3D& set_y(std::span<const float> y) { return set_coordinate(y_, y); }
+    LineSeries3D& set_z(std::span<const float> z) { return set_coordinate(z_, z); }
+    // (Templates only so that an existing call such as set_x({}) still picks the
+    // float overload.)
+    template <typename = void>
+    LineSeries3D& set_x(std::span<const double> x)
+    {
+        return set_coordinate(x_, x);
+    }
+    template <typename = void>
+    LineSeries3D& set_y(std::span<const double> y)
+    {
+        return set_coordinate(y_, y);
+    }
+    template <typename = void>
+    LineSeries3D& set_z(std::span<const double> z)
+    {
+        return set_coordinate(z_, z);
+    }
     using Series::append;   // Bring base 2-arg append into scope (avoid -Woverloaded-virtual)
-    void append(float x, float y, float z);
+    void append(double x, double y, double z);
+
+    /// Drop the oldest points until at most max_points remain.
+    size_t trim_to_max_points(size_t max_points) override;
 
     LineSeries3D& width(float w)
     {
         line_width_ = w;
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
     float width() const { return line_width_; }
 
-    std::span<const float> x_data() const { return x_; }
-    std::span<const float> y_data() const { return y_; }
-    std::span<const float> z_data() const { return z_; }
+    /// The coordinates as they are stored: x_samples()[i] is exact.
+    SampleChunk x_samples() const { return x_.samples(); }
+    SampleChunk y_samples() const { return y_.samples(); }
+    SampleChunk z_samples() const { return z_.samples(); }
+    /// The coordinates rounded to float.
+    std::span<const float> x_data() const { return x_.floats(); }
+    std::span<const float> y_data() const { return y_.floats(); }
+    std::span<const float> z_data() const { return z_.floats(); }
     size_t point_count() const { return std::min({x_.size(), y_.size(), z_.size()}); }
 
-    bool set_point_x(size_t idx, float value)
-    {
-        if (idx >= x_.size())
-            return false;
-        x_[idx] = value;
-        mark_dirty();
-        return true;
-    }
-    bool set_point_y(size_t idx, float value)
-    {
-        if (idx >= y_.size())
-            return false;
-        y_[idx] = value;
-        mark_dirty();
-        return true;
-    }
-    bool set_point_z(size_t idx, float value)
-    {
-        if (idx >= z_.size())
-            return false;
-        z_[idx] = value;
-        mark_dirty();
-        return true;
-    }
+    bool set_point_x(size_t idx, double value) { return set_point(x_, idx, value); }
+    bool set_point_y(size_t idx, double value) { return set_point(y_, idx, value); }
+    bool set_point_z(size_t idx, double value) { return set_point(z_, idx, value); }
 
     vec3 compute_centroid() const;
     void get_bounds(vec3& min_out, vec3& max_out) const;
@@ -135,12 +173,27 @@ class LineSeries3D : public Series
     bool depth_shade() const { return depth_shade_; }
 
    private:
-    std::vector<float> x_;
-    std::vector<float> y_;
-    std::vector<float> z_;
-    float              line_width_  = 2.0f;
-    BlendMode          blend_mode_  = BlendMode::Alpha;
-    bool               depth_shade_ = false;
+    template <typename T>
+    LineSeries3D& set_coordinate(detail::Coordinates& c, std::span<const T> values)
+    {
+        c.assign(values);
+        mark_dirty();
+        return *this;
+    }
+    bool set_point(detail::Coordinates& c, size_t idx, double value)
+    {
+        const bool found = c.set(idx, value);
+        if (found)
+            mark_dirty();
+        return found;
+    }
+
+    detail::Coordinates x_;
+    detail::Coordinates y_;
+    detail::Coordinates z_;
+    float               line_width_  = 2.0f;
+    BlendMode           blend_mode_  = BlendMode::Alpha;
+    bool                depth_shade_ = false;
 };
 
 class ScatterSeries3D : public Series
@@ -148,50 +201,63 @@ class ScatterSeries3D : public Series
    public:
     ScatterSeries3D() = default;
     ScatterSeries3D(std::span<const float> x, std::span<const float> y, std::span<const float> z);
+    /// From doubles: positions far from zero keep their small differences.
+    template <typename = void>
+    ScatterSeries3D(std::span<const double> x, std::span<const double> y, std::span<const double> z)
+    {
+        set_x(x);
+        set_y(y);
+        set_z(z);
+    }
 
-    ScatterSeries3D& set_x(std::span<const float> x);
-    ScatterSeries3D& set_y(std::span<const float> y);
-    ScatterSeries3D& set_z(std::span<const float> z);
+    ScatterSeries3D& set_x(std::span<const float> x) { return set_coordinate(x_, x); }
+    ScatterSeries3D& set_y(std::span<const float> y) { return set_coordinate(y_, y); }
+    ScatterSeries3D& set_z(std::span<const float> z) { return set_coordinate(z_, z); }
+    // (Templates only so that an existing call such as set_x({}) still picks the
+    // float overload.)
+    template <typename = void>
+    ScatterSeries3D& set_x(std::span<const double> x)
+    {
+        return set_coordinate(x_, x);
+    }
+    template <typename = void>
+    ScatterSeries3D& set_y(std::span<const double> y)
+    {
+        return set_coordinate(y_, y);
+    }
+    template <typename = void>
+    ScatterSeries3D& set_z(std::span<const double> z)
+    {
+        return set_coordinate(z_, z);
+    }
     using Series::append;   // Bring base 2-arg append into scope (avoid -Woverloaded-virtual)
-    void append(float x, float y, float z);
+    void append(double x, double y, double z);
+
+    /// Drop the oldest points (with their colour values and sizes) until at
+    /// most max_points remain.
+    size_t trim_to_max_points(size_t max_points) override;
 
     ScatterSeries3D& size(float s)
     {
         point_size_ = s;
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
     float size() const { return point_size_; }
 
-    std::span<const float> x_data() const { return x_; }
-    std::span<const float> y_data() const { return y_; }
-    std::span<const float> z_data() const { return z_; }
+    /// The coordinates as they are stored: x_samples()[i] is exact.
+    SampleChunk x_samples() const { return x_.samples(); }
+    SampleChunk y_samples() const { return y_.samples(); }
+    SampleChunk z_samples() const { return z_.samples(); }
+    /// The coordinates rounded to float.
+    std::span<const float> x_data() const { return x_.floats(); }
+    std::span<const float> y_data() const { return y_.floats(); }
+    std::span<const float> z_data() const { return z_.floats(); }
     size_t point_count() const { return std::min({x_.size(), y_.size(), z_.size()}); }
 
-    bool set_point_x(size_t idx, float value)
-    {
-        if (idx >= x_.size())
-            return false;
-        x_[idx] = value;
-        mark_dirty();
-        return true;
-    }
-    bool set_point_y(size_t idx, float value)
-    {
-        if (idx >= y_.size())
-            return false;
-        y_[idx] = value;
-        mark_dirty();
-        return true;
-    }
-    bool set_point_z(size_t idx, float value)
-    {
-        if (idx >= z_.size())
-            return false;
-        z_[idx] = value;
-        mark_dirty();
-        return true;
-    }
+    bool set_point_x(size_t idx, double value) { return set_point(x_, idx, value); }
+    bool set_point_y(size_t idx, double value) { return set_point(y_, idx, value); }
+    bool set_point_z(size_t idx, double value) { return set_point(z_, idx, value); }
 
     vec3 compute_centroid() const;
     void get_bounds(vec3& min_out, vec3& max_out) const;
@@ -253,14 +319,14 @@ class ScatterSeries3D : public Series
     ScatterSeries3D& colormap(ColormapType cm)
     {
         colormap_ = Colormap(cm, colormap_.is_reversed());
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     // Built-in, reversed or user colormap (Colormap::from_colors).
     ScatterSeries3D& colormap(const Colormap& cm)
     {
         colormap_ = cm;
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     // Colormap by matplotlib name ("viridis", "RdBu_r"); unknown names give None.
@@ -274,7 +340,7 @@ class ScatterSeries3D : public Series
     ScatterSeries3D& colormap_reversed(bool reversed)
     {
         colormap_ = colormap_.reversed(reversed);
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     bool colormap_reversed() const { return colormap_.is_reversed(); }
@@ -286,7 +352,7 @@ class ScatterSeries3D : public Series
         colormap_min_ = min_val;
         colormap_max_ = max_val;
         colormap_set_ = true;
-        dirty_        = true;
+        dirty_.restyle();
         return *this;
     }
     ScatterSeries3D& clear_colormap_range();
@@ -331,11 +397,26 @@ class ScatterSeries3D : public Series
    private:
     void recompute_colormap_range();
 
-    std::vector<float> x_;
-    std::vector<float> y_;
-    std::vector<float> z_;
-    float              point_size_ = 6.0f;   // default marker diameter in pixels
-    BlendMode          blend_mode_ = BlendMode::Alpha;
+    template <typename T>
+    ScatterSeries3D& set_coordinate(detail::Coordinates& c, std::span<const T> values)
+    {
+        c.assign(values);
+        mark_dirty();
+        return *this;
+    }
+    bool set_point(detail::Coordinates& c, size_t idx, double value)
+    {
+        const bool found = c.set(idx, value);
+        if (found)
+            mark_dirty();
+        return found;
+    }
+
+    detail::Coordinates x_;
+    detail::Coordinates y_;
+    detail::Coordinates z_;
+    float               point_size_ = 6.0f;   // default marker diameter in pixels
+    BlendMode           blend_mode_ = BlendMode::Alpha;
     // Per-point attributes
     std::vector<float> color_values_;
     std::vector<float> sizes_;
@@ -361,17 +442,37 @@ class SurfaceSeries : public Series
     SurfaceSeries(std::span<const float> x_grid,
                   std::span<const float> y_grid,
                   std::span<const float> z_values);
+    /// From doubles: positions far from zero keep their small differences.
+    template <typename = void>
+    SurfaceSeries(std::span<const double> x_grid,
+                  std::span<const double> y_grid,
+                  std::span<const double> z_values)
+    {
+        set_data_f64(x_grid, y_grid, z_values);
+    }
 
     void set_data(std::span<const float> x_grid,
                   std::span<const float> y_grid,
                   std::span<const float> z_values);
+    template <typename = void>
+    void set_data(std::span<const double> x_grid,
+                  std::span<const double> y_grid,
+                  std::span<const double> z_values)
+    {
+        set_data_f64(x_grid, y_grid, z_values);
+    }
 
     int rows() const { return rows_; }
     int cols() const { return cols_; }
 
-    std::span<const float> x_grid() const { return x_grid_; }
-    std::span<const float> y_grid() const { return y_grid_; }
-    std::span<const float> z_values() const { return z_values_; }
+    /// The grid as it is stored: x_grid_samples()[j] is exact.
+    SampleChunk x_grid_samples() const { return x_grid_.samples(); }
+    SampleChunk y_grid_samples() const { return y_grid_.samples(); }
+    SampleChunk z_samples() const { return z_values_.samples(); }
+    /// The grid rounded to float.
+    std::span<const float> x_grid() const { return x_grid_.floats(); }
+    std::span<const float> y_grid() const { return y_grid_.floats(); }
+    std::span<const float> z_values() const { return z_values_.floats(); }
 
     const SurfaceMesh& mesh() const { return mesh_; }
     const SurfaceMesh& wireframe_mesh() const { return wireframe_mesh_; }
@@ -388,14 +489,14 @@ class SurfaceSeries : public Series
     SurfaceSeries& colormap(ColormapType cm)
     {
         colormap_ = Colormap(cm, colormap_.is_reversed());
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     // Built-in, reversed or user colormap (Colormap::from_colors).
     SurfaceSeries& colormap(const Colormap& cm)
     {
         colormap_ = cm;
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     // matplotlib name ("viridis", "RdBu_r"); unknown names give None.
@@ -407,7 +508,7 @@ class SurfaceSeries : public Series
     SurfaceSeries& colormap_reversed(bool reversed)
     {
         colormap_ = colormap_.reversed(reversed);
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     bool colormap_reversed() const { return colormap_.is_reversed(); }
@@ -431,8 +532,11 @@ class SurfaceSeries : public Series
     bool colormap_range_set() const { return cmap_range_set_; }
     // Effective range: the explicit one when set, else the data z range
     // (0..1 for a surface without finite z values).
-    float colormap_min() const { return cmap_range_set_ ? cmap_min_ : z_min_; }
-    float colormap_max() const { return cmap_range_set_ ? cmap_max_ : z_max_; }
+    float colormap_min() const { return static_cast<float>(color_value_min()); }
+    float colormap_max() const { return static_cast<float>(color_value_max()); }
+    // The same, not rounded to float.
+    double color_value_min() const { return cmap_range_set_ ? cmap_min_ : z_min_; }
+    double color_value_max() const { return cmap_range_set_ ? cmap_max_ : z_max_; }
 
     // Deprecated alias
     void set_colormap_range(float min_val, float max_val) { colormap_range(min_val, max_val); }
@@ -497,7 +601,7 @@ class SurfaceSeries : public Series
     SurfaceSeries& wireframe(bool w)
     {
         wireframe_ = w;
-        dirty_     = true;
+        dirty_.restyle();
         return *this;
     }
     bool wireframe() const { return wireframe_; }
@@ -508,7 +612,7 @@ class SurfaceSeries : public Series
     SurfaceSeries& colormap_alpha(bool enabled)
     {
         colormap_alpha_ = enabled;
-        dirty_          = true;
+        dirty_.restyle();
         return *this;
     }
     bool colormap_alpha() const { return colormap_alpha_; }
@@ -542,7 +646,7 @@ class SurfaceSeries : public Series
     SurfaceSeries& show_edges(bool enabled)
     {
         show_edges_ = enabled;
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
     bool           show_edges() const { return show_edges_; }
@@ -560,14 +664,14 @@ class SurfaceSeries : public Series
     SurfaceSeries& contour_projection(bool enabled)
     {
         contour_projection_ = enabled;
-        dirty_              = true;
+        dirty_.restyle();
         return *this;
     }
     bool           contour_projection() const { return contour_projection_; }
     SurfaceSeries& contour_levels(int n)
     {
         contour_levels_ = std::max(n, 1);
-        dirty_          = true;
+        dirty_.restyle();
         return *this;
     }
     int contour_levels() const { return contour_levels_; }
@@ -576,14 +680,20 @@ class SurfaceSeries : public Series
     // vertices per segment, each {x, y, level, 0, 0, 0} (the surface vertex
     // layout; the level is the data value the colormap maps).  Empty when
     // the grid is too small or flat.
-    std::vector<float> contour_segments() const;
+    // They are relative to `origin`, which keeps positions far from zero exact.
+    std::vector<float> contour_segments(const vec3& origin = {}) const;
 
    private:
-    std::vector<float> x_grid_;
-    std::vector<float> y_grid_;
-    std::vector<float> z_values_;
-    int                rows_ = 0;
-    int                cols_ = 0;
+    void set_data_f64(std::span<const double> x_grid,
+                      std::span<const double> y_grid,
+                      std::span<const double> z_values);
+    void data_changed();
+
+    detail::Coordinates x_grid_;
+    detail::Coordinates y_grid_;
+    detail::Coordinates z_values_;
+    int                 rows_ = 0;
+    int                 cols_ = 0;
 
     SurfaceMesh mesh_;
     SurfaceMesh wireframe_mesh_;
@@ -594,8 +704,8 @@ class SurfaceSeries : public Series
     float    cmap_min_       = 0.0f;
     float    cmap_max_       = 1.0f;
     bool     cmap_range_set_ = false;
-    float    z_min_          = 0.0f;   // finite data z range (set_data)
-    float    z_max_          = 1.0f;
+    double   z_min_          = 0.0;   // finite data z range (set_data)
+    double   z_max_          = 1.0;
 
     float ambient_   = 0.0f;   // 0 = shader default (0.15)
     float specular_  = 0.0f;   // 0 = shader default (0.3)
@@ -619,10 +729,28 @@ class MeshSeries : public Series
    public:
     MeshSeries() = default;
     MeshSeries(std::span<const float> vertices, std::span<const uint32_t> indices);
+    /// From doubles: positions far from zero keep their small differences.
+    template <typename = void>
+    MeshSeries(std::span<const double> vertices, std::span<const uint32_t> indices)
+    {
+        set_vertices_f64(vertices);
+        set_indices(indices);
+    }
 
     void set_vertices(std::span<const float> vertices);
+    template <typename = void>
+    void set_vertices(std::span<const double> vertices)
+    {
+        set_vertices_f64(vertices);
+    }
     void set_indices(std::span<const uint32_t> indices);
 
+    /// The vertices as they are stored, laid out like vertices(): exact.
+    SampleChunk vertex_samples() const
+    {
+        return vertices64_.empty() ? SampleChunk{vertices_, {}} : SampleChunk{{}, vertices64_};
+    }
+    /// The vertices rounded to float.
     std::span<const float>    vertices() const { return vertices_; }
     std::span<const uint32_t> indices() const { return indices_; }
 
@@ -706,7 +834,10 @@ class MeshSeries : public Series
     bool is_transparent() const { return (color_.a * style_.opacity) < 0.99f; }
 
    private:
+    void set_vertices_f64(std::span<const double> vertices);
+
     std::vector<float>    vertices_;       // Flat: {x,y,z, nx,ny,nz, ...} per vertex
+    std::vector<double>   vertices64_;     // the same where floats round positions, or empty
     std::vector<uint32_t> indices_;        // Triangle indices
     std::vector<uint32_t> edge_indices_;   // Wireframe edges (line list)
 

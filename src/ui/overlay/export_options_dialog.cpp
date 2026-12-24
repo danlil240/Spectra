@@ -18,6 +18,7 @@
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/settings/settings_store.hpp"
+    #include "ui/shell/floating_panel.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
 
@@ -135,6 +136,7 @@ OffscreenExportJob ExportOptionsDialog::make_job(const Figure&               fig
     job.export_theme = ui::settings::export_theme_name(s);
     job.style        = s.style;
     job.transparent  = s.transparent;
+    job.vectors_only = s.vectors_only;
     return job;
 }
 
@@ -356,17 +358,21 @@ void ExportOptionsDialog::draw(Figure* figure)
     const float max_body_h = std::max(160.0f, display.y - 2.0f * 16.0f - chrome_h);
     const float body_h     = std::min(body_content_h_, max_body_h);
     const bool  scrolls    = body_content_h_ > max_body_h + 0.5f;
+    if (first_frame_)
+        ImGui::SetNextWindowFocus();
+    // Centred when it opens and again when its height class changes.  The
+    // automatic size is known only some frames later.
     if (first_frame_ || scrolls != body_scrolled_)
     {
-        // Centred when it opens and again when its height class changes.
+        centring_ = true;
+        width_ = height_ = 0.0f;
+    }
+    first_frame_   = false;
+    body_scrolled_ = scrolls;
+    if (centring_)
         ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f),
                                 ImGuiCond_Always,
                                 ImVec2(0.5f, 0.5f));
-        if (first_frame_)
-            ImGui::SetNextWindowFocus();
-        first_frame_   = false;
-        body_scrolled_ = scrolls;
-    }
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(c.bg_elevated));
     ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_default));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
@@ -377,6 +383,18 @@ void ExportOptionsDialog::draw(Figure* figure)
                          | ImGuiWindowFlags_NoSavedSettings))
     {
         const ExportDialogSettings before = settings_;
+
+        const ImVec2 size = ImGui::GetWindowSize();
+        centring_         = centring_ && (size.x != width_ || size.y != height_);
+        width_            = size.x;
+        height_           = size.y;
+        if (!centring_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        {
+            const ImVec2 at  = ImGui::GetWindowPos();
+            const ImVec2 fit = ui::shell::keep_on_screen(at, size, display);
+            if (fit.x != at.x || fit.y != at.y)
+                ImGui::SetWindowPos(fit);
+        }
 
         const float scrollbar_w = scrolls ? ImGui::GetStyle().ScrollbarSize : 0.0f;
         ImGui::BeginChild("##export_body",
@@ -527,6 +545,11 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
     }
 
     ui::widgets::checkbox_field("Transparent background", s.transparent);
+    ImGui::BeginDisabled(raster);
+    ui::widgets::checkbox_field("Large series as shapes", s.vectors_only);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Off: a series with more than 100,000 shapes is embedded as a picture");
+    ImGui::EndDisabled();
 
     s = ui::settings::sanitized(s);
 

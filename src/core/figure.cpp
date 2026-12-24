@@ -350,9 +350,10 @@ bool Figure::save_svg(const std::string& path, const ExportOptions& options)
     FigureExportRequest* req = &export_req_;
     if (!export_req_.svg_path.empty() && export_req_.svg_path != path)
         req = &queued_exports_.emplace_back();
-    req->svg_path        = path;
-    req->svg_theme       = options.theme;
-    req->svg_transparent = options.transparent;
+    req->svg_path         = path;
+    req->svg_theme        = options.theme;
+    req->svg_transparent  = options.transparent;
+    req->svg_vectors_only = options.vectors_only;
     compute_layout();
     return true;
 }
@@ -369,9 +370,10 @@ bool Figure::save_pdf(const std::string& path, const ExportOptions& options)
     FigureExportRequest* req = &export_req_;
     if (!export_req_.pdf_path.empty() && export_req_.pdf_path != path)
         req = &queued_exports_.emplace_back();
-    req->pdf_path        = path;
-    req->pdf_theme       = options.theme;
-    req->pdf_transparent = options.transparent;
+    req->pdf_path         = path;
+    req->pdf_theme        = options.theme;
+    req->pdf_transparent  = options.transparent;
+    req->pdf_vectors_only = options.vectors_only;
     compute_layout();
     return true;
 }

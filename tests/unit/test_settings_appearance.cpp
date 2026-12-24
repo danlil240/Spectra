@@ -1,6 +1,6 @@
 // Settings -> Appearance contract (audit S16): the panel shows the ACTIVE
 // theme / data palette, a panel selection also saves the startup default, and
-// theme commands + undo/redo change only the active choice.
+// theme commands make the same choice.
 
 #include <algorithm>
 #include <gtest/gtest.h>
@@ -33,7 +33,8 @@ class SettingsAppearance : public ::testing::Test
         ASSERT_TRUE(select_theme(tm_, store_, "night"));
         saves_ = 0;
 
-        ui_.theme_mgr = &tm_;
+        ui_.theme_mgr      = &tm_;
+        ui_.settings_store = &store_;
         CommandContext ctx{ui_, registry_, &active_fig_, &active_id_};
         commands_ = make_theme_commands(ctx);
     }
@@ -63,16 +64,19 @@ class SettingsAppearance : public ::testing::Test
 
 }   // namespace
 
-TEST_F(SettingsAppearance, CommandSwitchReportsActiveThemeAndKeepsStartupDefault)
+TEST_F(SettingsAppearance, CommandAndPanelMakeTheSameChoice)
 {
     run("theme.light");
-
-    const AppearanceState s = state();
+    AppearanceState s = state();
     EXPECT_EQ(s.active_theme, "light");
-    EXPECT_EQ(s.startup_theme, "night");
-    EXPECT_FALSE(s.theme_matches_startup());   // panel shows the "Startup default" hint
-    EXPECT_EQ(store_.data().default_theme, "night");
-    EXPECT_EQ(saves_, 0);
+    EXPECT_EQ(s.startup_theme, "light");
+    EXPECT_EQ(saves_, 1);
+
+    ASSERT_TRUE(select_theme(tm_, store_, "dark"));
+    s = state();
+    EXPECT_EQ(s.active_theme, "dark");
+    EXPECT_EQ(s.startup_theme, "dark");
+    EXPECT_EQ(saves_, 2);
 }
 
 TEST_F(SettingsAppearance, ToggleCommandReportsActiveTheme)
@@ -82,35 +86,6 @@ TEST_F(SettingsAppearance, ToggleCommandReportsActiveTheme)
     run("theme.toggle");   // light -> last dark theme (night)
     EXPECT_EQ(state().active_theme, "night");
     EXPECT_EQ(state().startup_theme, "night");
-}
-
-TEST_F(SettingsAppearance, UndoRedoKeepsPanelTruthful)
-{
-    run("theme.light");
-    ASSERT_TRUE(ui_.undo_mgr.undo());
-    EXPECT_EQ(state().active_theme, "night");
-    EXPECT_TRUE(state().theme_matches_startup());
-
-    ASSERT_TRUE(ui_.undo_mgr.redo());
-    EXPECT_EQ(state().active_theme, "light");
-    EXPECT_FALSE(state().theme_matches_startup());
-    EXPECT_EQ(store_.data().default_theme, "night");
-}
-
-TEST_F(SettingsAppearance, PanelThemeSelectionPersistsStartupDefault)
-{
-    run("theme.dark");
-    ASSERT_TRUE(select_theme(tm_, store_, "light"));
-
-    EXPECT_EQ(tm_.current_theme_name(), "light");
-    EXPECT_EQ(store_.data().default_theme, "light");
-    EXPECT_TRUE(state().theme_matches_startup());
-    EXPECT_EQ(saves_, 1);
-
-    // Undoing the earlier command changes the active theme only.
-    ASSERT_TRUE(ui_.undo_mgr.undo());
-    EXPECT_EQ(state().active_theme, "night");
-    EXPECT_EQ(state().startup_theme, "light");
 }
 
 TEST_F(SettingsAppearance, UnknownThemeSelectionChangesNothing)
@@ -123,7 +98,7 @@ TEST_F(SettingsAppearance, UnknownThemeSelectionChangesNothing)
 
 TEST_F(SettingsAppearance, MakeDefaultSavesActiveTheme)
 {
-    run("theme.light");
+    tm_.set_theme("light");   // e.g. a startup override
     make_active_theme_default(tm_, store_);
     EXPECT_EQ(store_.data().default_theme, "light");
     EXPECT_TRUE(state().theme_matches_startup());

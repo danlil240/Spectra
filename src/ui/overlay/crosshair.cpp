@@ -145,6 +145,8 @@ void Crosshair::draw(const CursorReadout& cursor,
     // Animate opacity
     float target = (enabled_ && cursor.valid) ? 1.0f : 0.0f;
     float dt     = ImGui::GetIO().DeltaTime;
+    target_      = target;
+    drawn_       = ImGui::GetFrameCount();
     opacity_ += (target - opacity_) * std::min(1.0f, 14.0f * dt);
     if (std::abs(opacity_ - target) < 0.01f)
         opacity_ = target;
@@ -306,6 +308,39 @@ void Crosshair::draw(const CursorReadout& cursor,
         draw_right_y_label(fg, font, *axes, sy, label_bg, label_text);
 }
 
+void Crosshair::draw_linked(const Axes& ax, double data_x, double data_y, ImDrawList* dl)
+{
+    if (opacity_ < 0.01f || !theme_mgr_)
+        return;
+    const auto& c   = theme_mgr_->colors().crosshair;
+    const ImU32 col = ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, c.a * opacity_));
+    const Rect& vp  = ax.viewport();
+    ImDrawList* fg  = dl ? dl : ImGui::GetForegroundDrawList();
+    const auto  sx  = static_cast<float>(crosshair_mapping::data_to_screen_x(ax, data_x));
+    const auto  sy  = static_cast<float>(crosshair_mapping::data_to_screen_y(ax, data_y));
+    if (sx >= vp.x && sx <= vp.x + vp.w)   // false for NaN
+        draw_dashed_line(fg,
+                         ImVec2(sx, vp.y),
+                         ImVec2(sx, vp.y + vp.h),
+                         col,
+                         dash_length_,
+                         gap_length_,
+                         1.0f);
+    if (sy >= vp.y && sy <= vp.y + vp.h)
+        draw_dashed_line(fg,
+                         ImVec2(vp.x, sy),
+                         ImVec2(vp.x + vp.w, sy),
+                         col,
+                         dash_length_,
+                         gap_length_,
+                         1.0f);
+}
+
+bool Crosshair::animating() const
+{
+    return opacity_ != target_ && drawn_ == ImGui::GetFrameCount();
+}
+
 void Crosshair::draw_all_axes(const CursorReadout& cursor,
                               Figure&              figure,
                               AxisLinkManager*     link_mgr,
@@ -314,6 +349,8 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
     // Animate opacity (shared across all axes)
     float target = (enabled_ && cursor.valid) ? 1.0f : 0.0f;
     float dt     = ImGui::GetIO().DeltaTime;
+    target_      = target;
+    drawn_       = ImGui::GetFrameCount();
     opacity_ += (target - opacity_) * std::min(1.0f, 14.0f * dt);
     if (std::abs(opacity_ - target) < 0.01f)
         opacity_ = target;
@@ -364,6 +401,24 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
     const double data_y =
         cursor.snapped ? cursor.data_y : crosshair_mapping::screen_to_data_y(*hovered_axes, cy);
 
+    // A value of X means the same only on axes that are linked, share X or show
+    // the same range: a spectrum under a time plot gets no line.
+    std::vector<Axes*> same_x = hovered_axes->shared_x_axes();
+    if (link_mgr)
+    {
+        const auto linked = link_mgr->linked_peers(hovered_axes, LinkAxis::X);
+        same_x.insert(same_x.end(), linked.begin(), linked.end());
+    }
+    const auto shows_same_x = [&](const Axes* a)
+    {
+        if (a == hovered_axes || std::find(same_x.begin(), same_x.end(), a) != same_x.end())
+            return true;
+        const AxisLimits hx  = hovered_axes->x_limits();
+        const AxisLimits tx  = a->x_limits();
+        const double     tol = 1e-9 * std::abs(hx.max - hx.min);
+        return std::abs(hx.min - tx.min) <= tol && std::abs(hx.max - tx.max) <= tol;
+    };
+
     // Draw on ALL axes
     for (auto& axes_ptr : figure.axes())
     {
@@ -379,7 +434,7 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
         // Vertical line at the same data-X on every axes
         auto sx = static_cast<float>(crosshair_mapping::data_to_screen_x(*axes_ptr, data_x));
 
-        if (sx >= vx0 && sx <= vx1)
+        if (sx >= vx0 && sx <= vx1 && shows_same_x(axes_ptr.get()))
         {
             draw_dashed_line(fg,
                              ImVec2(sx, vy0),

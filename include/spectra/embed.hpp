@@ -411,8 +411,9 @@ class EmbedSurface
     // and from update() while something animates or a frame callback runs.
     // Use this for on-demand rendering instead of constant polling: schedule a
     // paint in your event loop, and call update() with every paint.  Requests
-    // made inside the callback are dropped.  Not called for data, axes or
-    // figures that the host changes itself.
+    // made inside the callback are reported by calling it again when it returns,
+    // never inside it; a frame callback's only once.  Not called for data, axes
+    // or figures that the host changes itself.
     void set_redraw_callback(RedrawCallback cb);
 
     // Called when the cursor shape should change (e.g. crosshair during hover).

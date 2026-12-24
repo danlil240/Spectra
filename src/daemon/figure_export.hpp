@@ -7,8 +7,13 @@
 // window would, and drawn by a headless App (offscreen Vulkan; no window or
 // display needed).
 
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "../ipc/figure_document.hpp"
 #include "../ipc/message.hpp"
@@ -42,5 +47,47 @@ FigureExportResult validate_export_request(const ipc::ReqExportFigurePayload& re
 // existing file untouched.  Blocks until done.
 FigureExportResult export_figure(const ipc::FigureDocument&         document,
                                  const ipc::ReqExportFigurePayload& req);
+
+// Exports one figure after the other on a thread of its own, so that the
+// backend goes on serving its clients meanwhile.
+class ExportQueue
+{
+   public:
+    struct Job
+    {
+        ipc::FigureDocument         document;
+        ipc::ReqExportFigurePayload request;
+        uint64_t                    client_id  = 0;
+        ipc::RequestId              request_id = 0;
+    };
+    struct Done
+    {
+        FigureExportResult result;
+        uint64_t           figure_id  = 0;
+        uint64_t           client_id  = 0;
+        ipc::RequestId     request_id = 0;
+    };
+
+    ExportQueue() = default;
+    ~ExportQueue();   // waits for the export that runs; those behind it are dropped
+    ExportQueue(const ExportQueue&)            = delete;
+    ExportQueue& operator=(const ExportQueue&) = delete;
+
+    void add(Job job);
+    // Whether an answer is still to come from take_done().
+    bool              busy() const;
+    std::vector<Done> take_done();
+
+   private:
+    void run();
+
+    mutable std::mutex      mu_;
+    std::condition_variable wake_;
+    std::deque<Job>         jobs_;
+    std::vector<Done>       done_;
+    bool                    running_ = false;   // a job is being exported
+    bool                    stop_    = false;
+    std::thread             worker_;   // started by the first job
+};
 
 }   // namespace spectra::daemon

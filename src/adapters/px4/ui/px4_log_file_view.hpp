@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -172,7 +173,9 @@ class Px4LogFileView final : public ui::logs::LogFileView
     char                     formula_buf_[512] = {};
     char                     label_buf_[128]   = {};
     std::string              popup_error_;
-    Figure*                  draw_figure_ = nullptr;   // draw()'s figure, only while it runs
+    // Set by the save dialog, which may outlive this view; draw() writes the file.
+    std::shared_ptr<std::string> csv_path_    = std::make_shared<std::string>();
+    Figure*                      draw_figure_ = nullptr;   // draw()'s figure, only while it runs
 };
 
 // Makes a Px4LogFileView for each PX4 ULog the Log Browser opens.  An empty

@@ -92,3 +92,29 @@ def test_a_window_that_did_not_open_is_reported(monkeypatch):
         closed("user_close")
     with pytest.warns(RuntimeWarning, match="did not open .exit code 1."):
         closed("failed to start: exit code 1")
+
+
+def test_is_visible_reads_what_has_arrived():
+    """A script that sleeps with time.sleep() reads no messages in between."""
+    from spectra import _codec_fb  # noqa: F401
+    from spectra import _protocol as P
+    from spectra._codec import PayloadEncoder
+    from spectra._figure import Figure
+
+    enc = PayloadEncoder()
+    enc.put_u64(P.TAG_FIGURE_ID, 4)
+    enc.put_string(P.TAG_REASON, "user_close")
+    waiting = [{"header": {"type": P.EVT_WINDOW_CLOSED}, "payload": enc.take()}]
+    session = object.__new__(Session)
+    session._closed = True
+    session._lock = threading.Lock()
+    session._transport = types.SimpleNamespace(
+        wait_readable=lambda timeout: bool(waiting), recv=lambda: waiting.pop(0))
+    closed, other = Figure(session, 4), Figure(session, 5)
+    session._figures = [closed, other]
+    closed._visible = other._visible = True
+    assert not closed.is_visible
+    assert other.is_visible
+
+    waiting.append(None)   # the connection is gone
+    assert not other.is_visible

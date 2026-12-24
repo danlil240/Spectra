@@ -496,6 +496,19 @@ TEST(TickFormatting, FormatterRoundTripsAndNeverPrintsNegativeZero)
     EXPECT_EQ(format_tick_offset(choose_tick_format(mid, 2.0, 999.0, 1005.0)), "");
 }
 
+TEST(TickFormatting, TheOffsetShowsEveryDigit)
+{
+    // A linear axis in epoch microseconds, zoomed in to about 100 us.
+    const double              t   = 1766480523456700.0;
+    const std::vector<double> pos = {t, t + 20.0, t + 40.0};
+    const TickFormat          f   = choose_tick_format(pos, 20.0, t - 5.0, t + 45.0);
+    ASSERT_NE(f.offset, 0.0);
+
+    const std::string text     = format_tick_offset(f);   // "+1.7664805234567×10¹⁵"
+    const double      mantissa = std::stod(text.substr(1, text.find("×") - 1));
+    EXPECT_DOUBLE_EQ(mantissa * 1e15, f.offset) << text;
+}
+
 TEST(TickFormatting, LabelsMatchPositionsWithoutOffset)
 {
     Axes ax;

@@ -4,6 +4,7 @@
 #include "qt_theme.hpp"
 #include "resize_throttle.hpp"
 
+#include "render/msaa_setting.hpp"
 #include "render/renderer.hpp"
 #include "render/vulkan/vk_backend.hpp"
 #include "render/vulkan/window_context.hpp"
@@ -182,6 +183,7 @@ bool QtRuntime::init()
         SPECTRA_LOG_ERROR("qt_runtime", "Failed to initialize Vulkan backend");
         return false;
     }
+    backend_->set_msaa_samples(msaa_setting(0, backend_->draws_on_cpu()));
 
     // Adopt the VkInstance into a QVulkanInstance so Qt can use it
     if (!vulkan_instance_)
@@ -550,6 +552,11 @@ void QtRuntime::mark_swapchain_dirty(QWindow* window)
 void QtRuntime::mark_swapchain_dirty()
 {
     mark_swapchain_dirty(primary_window_);
+}
+
+bool QtRuntime::device_lost() const
+{
+    return backend_ && backend_->is_device_lost();
 }
 
 bool QtRuntime::begin_frame(QWindow* window)

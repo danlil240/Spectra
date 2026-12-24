@@ -638,7 +638,7 @@ TEST(CsvPlot, EveryValueReachesTheSeriesAsWritten)
 }
 
 // Floats step by 0.4 m at that latitude and by half a metre at that northing.
-TEST(CsvPlot, A3dPlotOfLargeCoordinatesStartsAtANamedOrigin)
+TEST(CsvPlot, A3dPlotKeepsLargeCoordinates)
 {
     std::string text = "lat,north,h\n";
     for (int i = 0; i < 100; ++i)
@@ -652,22 +652,17 @@ TEST(CsvPlot, A3dPlotOfLargeCoordinatesStartsAtANamedOrigin)
     Figure fig;
     ASSERT_EQ(plot_csv_selection(fig, nullptr, req), 1u);
     auto& ax = fig.subplot3d(1, 1, 1);
-    EXPECT_EQ(ax.xlabel(), "lat \xE2\x88\x92 47.3977");
-    EXPECT_EQ(ax.ylabel(), "north \xE2\x88\x92 5250000");
-    EXPECT_EQ(ax.zlabel(), "h");   // floats hold it as it is
-    const auto check = [&](size_t index)
+    EXPECT_EQ(ax.xlabel(), "lat");
+    EXPECT_EQ(ax.ylabel(), "north");
+    const auto* s = dynamic_cast<const LineSeries3D*>(ax.series()[0].get());
+    ASSERT_NE(s, nullptr);
+    for (size_t i = 0; i < 100; ++i)
     {
-        const auto* s = dynamic_cast<const LineSeries3D*>(ax.series()[index].get());
-        ASSERT_NE(s, nullptr);
-        EXPECT_NEAR(s->x_data()[99], 0.000099, 1e-9);
-        EXPECT_NEAR(s->y_data()[99], 0.99, 1e-6);
-        EXPECT_EQ(s->z_data()[99], 99.0f);
-    };
-    check(0);
-    // A second file joins at the same origin.
-    ASSERT_EQ(plot_csv_selection(fig, nullptr, req), 1u);
-    ASSERT_EQ(ax.series().size(), 2u);
-    check(1);
+        EXPECT_EQ(s->x_samples()[i], req.data->columns[0][i]);
+        EXPECT_EQ(s->y_samples()[i], req.data->columns[1][i]);
+        EXPECT_EQ(s->z_samples()[i], req.data->columns[2][i]);
+    }
+    EXPECT_LT(ax.y_limits().max - ax.y_limits().min, 1.5);
 }
 
 TEST(CsvPicker, TheUserSeesAndChangesAnAmbiguousDateOrder)

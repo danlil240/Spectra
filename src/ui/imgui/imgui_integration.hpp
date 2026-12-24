@@ -208,6 +208,8 @@ class ImGuiIntegration
         return *layout_manager_;
     }
     void update_layout(float window_width, float window_height, float dt = 0.0f);
+    // Panels and sections open and close at once.
+    void set_reduced_motion(bool on) { reduced_motion_ = on; }
 
     // True while inspector/nav layout, section fold, theme, or mode transitions run.
     // Used by the event-driven render loop to avoid sleeping through UI animations.
@@ -694,7 +696,7 @@ class ImGuiIntegration
 
     // Move a tab into another pane of this window (undoable); the tab stays
     // the shown one.  Used by the tab menu and by a drop on a pane's tabs.
-    void move_tab_to_pane(FigureId figure, uint32_t pane_id);
+    void move_tab_to_pane(FigureId figure, uint32_t pane_id, size_t insert_idx = SIZE_MAX);
 
     // CSV plot callback: called when the user confirms the column picker.
     // The request names the file, the shared parsed data, the X / Y / Z
@@ -930,6 +932,8 @@ class ImGuiIntegration
     // Shared shell framework.
     void populate_status_bar(ui::shell::StatusBar& bar);
     void render_menubar_menu(const char* label, const MenuItemsFn& items);
+    // Width of a menu's button in the command bar.
+    float menubar_menu_width(const char* label) const;
 
     ui::shell::SpectraAppShell* app_shell() const { return app_shell_; }
     void set_app_shell(ui::shell::SpectraAppShell* shell) { app_shell_ = shell; }
@@ -1154,6 +1158,8 @@ class ImGuiIntegration
     double cursor_data_z_     = 0.0;
     bool   cursor_data_valid_ = false;
     bool   cursor_data_3d_    = false;
+    bool   reduced_motion_    = false;
+    int    frames_due_        = 0;   // see ui::frames_due_after_input()
     float  zoom_level_        = 1.0f;
     float  zoom_level_y_      = 1.0f;
 
@@ -1225,6 +1231,7 @@ class ImGuiIntegration
     std::string              about_tagline_;
     std::vector<std::string> plugin_scan_dirs_;
     char                     plugin_scan_dir_buf_[512] = {};
+    bool                     plugin_scan_dir_chosen_   = false;   // by the folder dialog
     std::string              plugin_panel_status_;
 
     // Topics panel — not owned.
@@ -1431,8 +1438,29 @@ class ImGuiIntegration
     void draw_file_model_overlays();
 
    private:
-    void             draw_toasts();
+    void draw_toasts();
+    // A question about the window's document: lose something, keep it (Enter)
+    // or cancel (Esc).
+    struct DocumentQuestion
+    {
+        std::string headline;
+        std::string body;
+        const char* lose = "";
+        const char* keep = "";
+    };
+    enum class DocumentAnswer
+    {
+        None,
+        Keep,
+        Lose,
+        Cancel,
+    };
+    // Shown while @p open; the popup is closed when it returns an answer.
+    DocumentAnswer   draw_document_modal(const char*             popup_id,
+                                         bool                    open,
+                                         const DocumentQuestion& question);
     void             draw_unsaved_changes_prompt();
+    void             draw_overwrite_prompt();
     void             draw_recovery_prompt();
     DocumentSession* document_ = nullptr;
     // Recovery is offered once per window; quietly (a notification, no modal)
@@ -1557,6 +1585,7 @@ class ImGuiIntegration
     {
         float x = 0, y = 0, w = 0, h = 0;
     } knobs_panel_rect_;
+    bool knobs_panel_placed_ = false;   // it opened at the corner that hides the least
 
     // Branded textures used by the empty-state welcome screen and top-left app mark
     VulkanBackend* backend_ = nullptr;

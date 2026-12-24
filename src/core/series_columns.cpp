@@ -21,11 +21,11 @@ SeriesColumns& SeriesColumns::operator=(const SeriesColumns& other)
 {
     if (this == &other)
         return *this;
-    x_.column = other.x_.column;
-    y_.column = other.y_.column;
-    x_.picked = other.x_.picked;
-    y_.picked = other.y_.picked;
-    x_sorted_ = other.x_sorted_;
+    x_.column       = other.x_.column;
+    y_.column       = other.y_.column;
+    x_.picked       = other.x_.picked;
+    y_.picked       = other.y_.picked;
+    x_ascends_from_ = other.x_ascends_from_;
     changed(x_);
     changed(y_);
     return *this;
@@ -60,7 +60,14 @@ void SeriesColumns::replace_x(std::span<const T> x)
     // x and y stay in step, chunk by chunk.
     y_.column.align_front();
 
-    x_sorted_ = x_sorted_without_nan(x.begin(), x.end());
+    x_ascends_from_ = 0;
+    for (std::size_t i = x.size(); i > 0 && x_ascends_from_ == 0; --i)
+    {
+        if (std::isnan(x[i - 1]))
+            x_ascends_from_ = i;
+        else if (i > 1 && x[i - 1] < x[i - 2])
+            x_ascends_from_ = i - 1;
+    }
 }
 
 template <typename T>
@@ -76,9 +83,11 @@ void SeriesColumns::replace_y(std::span<const T> y)
 template <typename T>
 void SeriesColumns::push(T x, T y)
 {
-    if (std::isnan(x)
-        || (!x_.column.empty() && static_cast<double>(x) < x_.column[x_.column.size() - 1]))
-        x_sorted_ = false;
+    const std::uint64_t index = x_.column.first_index() + x_.column.size();
+    if (std::isnan(x))
+        x_ascends_from_ = index + 1;
+    else if (!x_.column.empty() && static_cast<double>(x) < x_.column[x_.column.size() - 1])
+        x_ascends_from_ = index;
     x_.column.push_back(x);
     y_.column.push_back(y);
 }
@@ -109,9 +118,11 @@ bool SeriesColumns::set_x_at(std::size_t index, double value)
         return false;
     x.set(index, value);
     changed(x_);
-    if (std::isnan(value) || (index > 0 && x[index - 1] > value)
-        || (index + 1 < x.size() && value > x[index + 1]))
-        x_sorted_ = false;
+    const std::uint64_t at = x.first_index() + index;
+    if (std::isnan(value) || (index + 1 < x.size() && value > x[index + 1]))
+        x_ascends_from_ = std::max(x_ascends_from_, at + 1);
+    else if (index > 0 && x[index - 1] > value)
+        x_ascends_from_ = std::max(x_ascends_from_, at);
     return true;
 }
 
@@ -210,6 +221,12 @@ data::Bounds SeriesColumns::bounds(const Axis& axis, double offset) const
 {
     const std::lock_guard lock(mutex_);
     return axis.bounds.update(axis.column, offset);
+}
+
+data::Bounds SeriesColumns::y_bounds(double offset, std::size_t lo, std::size_t hi) const
+{
+    const std::lock_guard lock(mutex_);
+    return y_.bounds.range(y_.column, offset, lo, hi);
 }
 
 std::size_t SeriesColumns::memory_bytes() const

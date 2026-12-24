@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <spectra/fwd.hpp>
 #include <spectra/series.hpp>   // For Rect
 #include <string>
@@ -79,7 +80,10 @@ class SplitPane
     // (nothing when it has no such tab).
     std::vector<FigureId> tabs_besides(FigureId fig_id) const;
     std::vector<FigureId> tabs_right_of(FigureId fig_id) const;
-    void                  swap_contents(SplitPane& other);
+    // Make the tabs exactly @p ids without losing the order the user gave
+    // them: the ones not in @p ids go, new ones are added at the end.
+    void sync_figures(std::span<const FigureId> ids);
+    void swap_contents(SplitPane& other);
     // Split node: the two sides change places (the ratio stays).
     void swap_children() { std::swap(first_, second_); }
 
@@ -106,6 +110,10 @@ class SplitPane
     // Compute bounds for this pane and all descendants
     void compute_layout(const Rect& bounds);
     Rect bounds() const { return bounds_; }
+
+    // Middle of the gap between the two children along the split direction,
+    // in pixels (internal nodes).
+    float split_position() const;
 
     // Get the splitter handle rect (only valid for internal nodes)
     Rect splitter_rect() const;

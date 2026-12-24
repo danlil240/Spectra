@@ -1,5 +1,5 @@
 // Theme commands: "Toggle Dark/Light Theme" switches between the last-used dark
-// and light themes (high contrast is separate) and remembers the pair in
+// and light themes (high contrast is separate); every choice is remembered in
 // settings; theme.<id> / palette.<id> commands are generated from the registry.
 
 #include <algorithm>
@@ -104,24 +104,45 @@ TEST_F(ThemeToggleCommands, HighContrastIsNotRememberedAsDark)
     EXPECT_EQ(tm_.current_theme_name(), "night");
 }
 
-TEST_F(ThemeToggleCommands, ToggleIsUndoable)
+// The look is no part of a figure: choosing it is no undo step, and what was
+// undone can still be redone.
+TEST_F(ThemeToggleCommands, TheLookKeepsUndoAndRedo)
 {
-    run("theme.toggle");
+    int value = 1;
+    ui_.undo_mgr.push(UndoAction{"Edit", [&value] { value = 0; }, [&value] { value = 1; }});
     ASSERT_TRUE(ui_.undo_mgr.undo());
-    EXPECT_EQ(tm_.current_theme_name(), "night");
+    run("theme.toggle");
+    run("theme.dark");
+    run("palette.viridis");
+    EXPECT_FALSE(ui_.undo_mgr.can_undo());
     ASSERT_TRUE(ui_.undo_mgr.redo());
-    EXPECT_EQ(tm_.current_theme_name(), "light");
+    EXPECT_EQ(value, 1);
 }
 
-TEST_F(ThemeToggleCommands, TogglePersistsPairButNotStartupDefault)
+// The same choice in Settings is remembered, so this one is too.
+TEST_F(ThemeToggleCommands, ChosenThemeAndPaletteAreRemembered)
 {
     run("theme.dark");
-    EXPECT_EQ(saves_, 0);   // plain theme commands do not save settings
+    EXPECT_EQ(store_.data().default_theme, "dark");
+    EXPECT_EQ(saves_, 1);
     run("theme.toggle");
     EXPECT_EQ(store_.data().last_dark_theme, "dark");
     EXPECT_EQ(store_.data().last_light_theme, "light");
-    EXPECT_EQ(store_.data().default_theme, "night");   // startup default untouched (S16)
-    EXPECT_EQ(saves_, 1);
+    EXPECT_EQ(store_.data().default_theme, "light");
+    EXPECT_EQ(saves_, 2);
+    run("palette.viridis");
+    EXPECT_EQ(store_.data().default_data_palette, "viridis");
+    EXPECT_EQ(saves_, 3);
+}
+
+// Shells without a settings file switch for the session.
+TEST_F(ThemeToggleCommands, WorksWithoutASettingsStore)
+{
+    ui_.settings_store = nullptr;
+    run("theme.dark");
+    run("palette.viridis");
+    EXPECT_EQ(tm_.current_theme_name(), "dark");
+    EXPECT_EQ(tm_.current_data_palette_name(), "viridis");
 }
 
 TEST_F(ThemeToggleCommands, PairRoundTripsThroughSettingsFile)
@@ -172,26 +193,4 @@ TEST_F(ThemeToggleCommands, EveryThemeAndPaletteHasACommand)
     ASSERT_GE(themes.size(), 4u);
     EXPECT_EQ(themes[0], "night");
     EXPECT_EQ(themes[3], "high_contrast");
-}
-
-TEST_F(ThemeToggleCommands, PaletteCommandSwitchesAndUndoes)
-{
-    run("palette.viridis");
-    EXPECT_EQ(tm_.current_data_palette_name(), "viridis");
-    EXPECT_EQ(saves_, 0);
-    ASSERT_TRUE(ui_.undo_mgr.undo());
-    EXPECT_EQ(tm_.current_data_palette_name(), "default");
-}
-
-// The theme and the data palette are the app's, in no figure's document:
-// their steps are UI state, so a window keeps their callbacks.
-TEST_F(ThemeToggleCommands, ThemeAndPaletteStepsAreUiState)
-{
-    std::vector<const void*> owners;
-    ui_.undo_mgr.set_push_hook([&owners](UndoAction& a) { owners.push_back(a.owner); });
-    run("theme.toggle");
-    run("palette.viridis");
-    ASSERT_EQ(owners.size(), 2u);
-    EXPECT_EQ(owners[0], &UI_STATE_OWNER);
-    EXPECT_EQ(owners[1], &UI_STATE_OWNER);
 }

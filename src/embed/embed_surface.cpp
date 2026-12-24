@@ -4,19 +4,20 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <utility>
 
 #include "render/backend.hpp"
 #include "render/pixel_scale.hpp"
 #include "render/renderer.hpp"
 #include "render/vulkan/vk_backend.hpp"
 #include <spectra/figure_registry.hpp>
+#include "core/figure_layout.hpp"
 #include "ui/input/input.hpp"
 #include "ui/input/plot_cursor.hpp"
 #include "ui/theme/theme.hpp"
 #include "embed_detail.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
-    #include "core/figure_layout.hpp"
     #include "core/layout.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/overlay/data_interaction.hpp"
@@ -73,21 +74,34 @@ struct EmbedSurface::Impl
 
     // Tell the host that its picture is out of date.  Call it last: the host
     // may render inside the callback, and even call update(), which asks again
-    // while something moves; that request is dropped, or it would never return.
+    // while something moves.  Such a request is reported once the callback has
+    // returned.  A second one in a row counts only while an animation runs, which
+    // comes to an end: with a frame callback, update() asks every time.
     bool in_redraw_cb = false;
+    bool redraw_asked = false;
     void request_redraw()
     {
+        redraw_asked = true;
         if (!initialized || in_redraw_cb)
             return;
-        if (const RedrawCallback cb = redraw_cb)
+        struct Scope
         {
-            struct Scope
-            {
-                bool& flag;
-                ~Scope() { flag = false; }
-            } scope{in_redraw_cb};
-            in_redraw_cb = true;
+            bool& flag;
+            ~Scope() { flag = false; }
+        } scope{in_redraw_cb};
+        in_redraw_cb = true;
+
+        constexpr int MAX_REPEATS = 1000;   // a host that updates by 0 s
+        for (int repeat = 0; repeat <= MAX_REPEATS; ++repeat)
+        {
+            const RedrawCallback cb = redraw_cb;
+            if (!cb)
+                return;
+            const bool moving = animating();
+            redraw_asked      = false;
             cb();
+            if (!redraw_asked || !initialized || (repeat > 0 && !moving))
+                return;
         }
     }
 
@@ -117,6 +131,15 @@ struct EmbedSurface::Impl
     TooltipCallback      tooltip_cb;
     FrameCallback        frame_cb;
     float                frame_time = 0.0f;
+
+    // Time the UI moves on with the next picture: what the host passed to
+    // update() since the last one, or one frame when it did not call that.
+    float updated_time = 0.0f;
+    float ui_step()
+    {
+        const float step = std::exchange(updated_time, 0.0f);
+        return step > 0.0f ? std::clamp(step, 1.0f / 240.0f, 0.1f) : 1.0f / 60.0f;
+    }
 
     // Interactive event callbacks
     PointSelectedCallback  point_selected_cb;
@@ -530,7 +553,7 @@ struct EmbedSurface::Impl
             ImGuiIntegration::HeadlessFrameInput fi{};
             fi.display_w = sw;
             fi.display_h = sh;
-            fi.dt        = 1.0f / 60.0f;
+            fi.dt        = ui_step();
             fi.mouse_x   = mouse_x;
             fi.mouse_y   = mouse_y;
             for (int i = 0; i < 5; ++i)
@@ -899,9 +922,13 @@ void EmbedSurface::update(float dt)
     if (!impl_ || !impl_->initialized)
         return;
     impl_->make_theme_current();
+    impl_->updated_time += std::max(dt, 0.0f);
     bool redraw = impl_->animating();   // also the step that ends an animation
     impl_->input.update(dt);
     redraw = redraw || impl_->animating();
+    // The axis margins settle a moment after a pan or zoom.
+    const Figure* shown = impl_->active_fig;
+    redraw              = redraw || (shown && layout_hold_due(*shown));
 
     // Drive the per-frame callback for live data / animation.
     if (impl_->frame_cb)

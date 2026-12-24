@@ -14,7 +14,7 @@ use crate::generated::fb::PropertyNode;
 use crate::props::*;
 use crate::protocol as p;
 use crate::samples;
-use crate::series::{Series, SeriesKind, SeriesState};
+use crate::series::{Grid, Series, SeriesKind, SeriesState};
 use crate::session::{lock, Session};
 use crate::style::{BarMode, DrawStyle, Format, LightMode, Scale, Share};
 
@@ -38,6 +38,8 @@ struct BarRec {
 struct Fit {
     /// Automatic limits on for x, y, z (turned off by an explicit `set_*lim`).
     auto: [bool; 3],
+    /// The window fits this axis itself ([`Axes::follow_data`]).
+    follows: [bool; 3],
     /// Accumulated data bounds per axis.
     bounds: [Option<(f64, f64)>; 3],
     /// Smallest positive value per axis (for log scales).
@@ -54,6 +56,7 @@ impl Default for Fit {
     fn default() -> Self {
         Fit {
             auto: [true; 3],
+            follows: [false; 3],
             bounds: [None; 3],
             pos: [None; 2],
             sticky: [None; 2],
@@ -184,8 +187,8 @@ macro_rules! axes_prop {
 }
 
 /// The x (`axis` 0), y (1) or, on a 3D axes, z (2) limits of an axes.
-fn limits(is_3d: bool, axis: usize, lim: (f64, f64)) -> AnyAxesProp {
-    let lim = Some(lim);
+fn limits(is_3d: bool, axis: usize, lim: impl Into<Option<(f64, f64)>>) -> AnyAxesProp {
+    let lim = lim.into();
     match (is_3d, axis) {
         (false, 0) => AxesProp::XLimits(lim).into(),
         (false, _) => AxesProp::YLimits(lim).into(),
@@ -197,7 +200,7 @@ fn limits(is_3d: bool, axis: usize, lim: (f64, f64)) -> AnyAxesProp {
 
 /// [`limits`] as a change.  For the automatic ones, which [`Axes::set`] would
 /// take for limits of the caller's.
-fn limits_change(is_3d: bool, axis: usize, lim: (f64, f64)) -> NodeChange {
+fn limits_change(is_3d: bool, axis: usize, lim: impl Into<Option<(f64, f64)>>) -> NodeChange {
     change_fields(PropertyNode::AXES, [limits(is_3d, axis, lim).field()])
 }
 
@@ -1023,14 +1026,7 @@ impl Axes {
         if channels != 3 && channels != 4 {
             return Err(Error::invalid("channels must be 3 (RGB) or 4 (RGBA)"));
         }
-        let px = grid_values(&pixels.as_f64(), cols, rows, channels)?;
-        let mut rgba = Vec::with_capacity(cols * rows * 4);
-        for cell in px.chunks(channels) {
-            rgba.extend(cell.iter().map(|v| v.clamp(0.0, 1.0)));
-            if channels == 3 {
-                rgba.push(1.0);
-            }
-        }
+        let rgba = rgba_values(&pixels.as_f64(), cols, rows, channels)?;
         self.image_impl(rgba, cols, rows, 4, opts, None, &[], &[], None)
     }
 
@@ -1149,6 +1145,13 @@ impl Axes {
             0.0,
         );
         let s = self.stats_series(SeriesKind::Contour, &opts.label, props, data)?;
+        *lock(&s.state.grid) = Some(Grid {
+            cols,
+            rows,
+            channels: 1,
+            coords: coord_f32,
+            level_count: None,
+        });
         let (x0, x1, y0, y1) = match &coords {
             Some((xs, ys)) => {
                 let bx = data::finite_bounds(xs).unwrap_or((0.0, 0.0, None));
@@ -1253,6 +1256,10 @@ impl Axes {
         ];
         props.extend(decimals.map(|d| ImageProp::ValueDecimals(d as i32)));
         props.extend(opts.extent.map(|e| ImageProp::Extent(Some(e))));
+        let level_count = match levels {
+            Some([count]) => Some(*count),
+            _ => None,
+        };
         let levels = image_levels(levels, channels, &values);
         if !levels.is_empty() {
             props.push(ImageProp::Levels(levels));
@@ -1269,6 +1276,13 @@ impl Axes {
             props,
             samples::image(cols as u32, rows as u32, channels as u8, &values, 0.0, 0.0),
         )?;
+        *lock(&s.state.grid) = Some(Grid {
+            cols,
+            rows,
+            channels,
+            coords: None,
+            level_count,
+        });
         let [x0, x1, y0, y1] = match opts.extent {
             Some(e) => e,
             None if node_aligned => [0.0, (cols - 1) as f64, 0.0, (rows - 1) as f64],
@@ -2221,7 +2235,7 @@ impl Axes {
                 fit.bounds[axis] = Some((lo, hi));
                 let pad = if hi != lo { (hi - lo) * 0.05 } else { 0.5 };
                 let lim = (lo - pad, hi + pad);
-                if fit.auto[axis] && fit.sent[axis] != Some(lim) {
+                if fit.auto[axis] && !fit.follows[axis] && fit.sent[axis] != Some(lim) {
                     fit.sent[axis] = Some(lim);
                     let change = limits_change(true, axis, lim);
                     changes.push((figure_id, index, change));
@@ -2229,6 +2243,29 @@ impl Axes {
             }
             changes
         };
+        self.send_limits(&changes)
+    }
+
+    /// Leave the automatic limits to the window, which fits them to the data
+    /// it has: for data of which old points go.
+    pub(crate) fn follow_data(&self) -> Result<()> {
+        let mut changes = Vec::new();
+        for axis in 0..if self.is_3d() { 3 } else { 2 } {
+            let targets = match axis {
+                2 => vec![self.state.clone()],
+                _ => self.state.group(axis),
+            };
+            for t in &targets {
+                let mut fit = lock(&t.fit);
+                if fit.auto[axis] && !std::mem::replace(&mut fit.follows[axis], true) {
+                    let change = limits_change(t.is_3d, axis, None);
+                    changes.push((t.figure_id, t.index, change));
+                }
+            }
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
         self.send_limits(&changes)
     }
 
@@ -2270,7 +2307,7 @@ impl Axes {
             let rng = stick(rng, lo, hi, sticky, scale);
             for t in &targets {
                 let mut f = lock(&t.fit);
-                if f.auto[axis] && f.sent[axis] != Some(rng) {
+                if f.auto[axis] && !f.follows[axis] && f.sent[axis] != Some(rng) {
                     f.sent[axis] = Some(rng);
                     let change = limits_change(t.is_3d, axis, rng);
                     changes.push((t.figure_id, t.index, change));
@@ -2392,7 +2429,25 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 /// The image series' contour levels. A single value with one channel is a
 /// level count: expand it to that many automatic levels over the finite
 /// values. Two or more values are sent only when finite and ascending.
-fn image_levels(levels: Option<&[f32]>, channels: usize, values: &[f32]) -> Vec<f32> {
+/// The RGBA values of pixels with 3 or 4 `channels`.
+pub(crate) fn rgba_values(
+    v: &[f64],
+    cols: usize,
+    rows: usize,
+    channels: usize,
+) -> Result<Vec<f32>> {
+    let px = grid_values(v, cols, rows, channels)?;
+    let mut rgba = Vec::with_capacity(cols * rows * 4);
+    for cell in px.chunks(channels) {
+        rgba.extend(cell.iter().map(|v| v.clamp(0.0, 1.0)));
+        if channels == 3 {
+            rgba.push(1.0);
+        }
+    }
+    Ok(rgba)
+}
+
+pub(crate) fn image_levels(levels: Option<&[f32]>, channels: usize, values: &[f32]) -> Vec<f32> {
     match levels {
         Some([count]) if channels == 1 => {
             let fin: Vec<f32> = values.iter().copied().filter(|v| v.is_finite()).collect();
@@ -2489,7 +2544,12 @@ fn histogram_counts(
 }
 
 /// Grid values as f32, checking there are `cols * rows * per_cell` of them.
-fn grid_values(v: &[f64], cols: usize, rows: usize, per_cell: usize) -> Result<Vec<f32>> {
+pub(crate) fn grid_values(
+    v: &[f64],
+    cols: usize,
+    rows: usize,
+    per_cell: usize,
+) -> Result<Vec<f32>> {
     if cols == 0 || rows == 0 {
         return Err(Error::invalid(
             "a grid needs at least one column and one row",

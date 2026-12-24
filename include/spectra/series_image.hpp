@@ -263,7 +263,7 @@ class ContourSeries : public Series
     ContourSeries& width(float w)
     {
         line_width_ = w;
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
 

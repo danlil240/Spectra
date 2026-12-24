@@ -532,15 +532,15 @@ SeriesTransformSpec doubled()
 {
     SeriesTransformSpec spec;
     spec.suffix = "x2";
-    spec.fn     = [](std::span<const float> x,
-                 std::span<const float> y,
-                 std::vector<float>&    rx,
-                 std::vector<float>&    ry)
+    spec.fn     = [](std::span<const double> x,
+                 std::span<const double> y,
+                 std::vector<double>&    rx,
+                 std::vector<double>&    ry)
     {
         rx.assign(x.begin(), x.end());
         ry.assign(y.begin(), y.end());
-        for (float& v : ry)
-            v *= 2.0f;
+        for (double& v : ry)
+            v *= 2.0;
     };
     return spec;
 }
@@ -560,8 +560,8 @@ TEST(DoubleSamples, ATransformKeepsTheTimesAndItsUndoTheSamples)
         const Series& out = mode == SeriesTransformMode::Copy ? *result.created.at(0) : *target;
         EXPECT_EQ(points_of(out).x, before.x);
         EXPECT_EQ(out.x_offset(), before.x_offset);
-        EXPECT_FLOAT_EQ(static_cast<float>(points_of(out).y[1]),
-                        2.0f * static_cast<float>(before.y[1] + before.y_offset));
+        EXPECT_DOUBLE_EQ(points_of(out).y[1] + points_of(out).y_offset,
+                         2.0 * (before.y[1] + before.y_offset));
         undo.undo();
         EXPECT_TRUE(points_of(series(fig, 0)) == before);
     }

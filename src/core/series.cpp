@@ -125,7 +125,7 @@ void Series::set_auto_color_index(int index)
     auto_color_index_ = index;
     color_letter_     = '\0';
     color_ = palette::default_cycle[static_cast<size_t>(index) % palette::default_cycle_size];
-    dirty_ = true;
+    dirty_.restyle();
 }
 
 bool Series::resolve_auto_color(const Color& c)
@@ -150,7 +150,7 @@ void Series::set_color_letter(char letter)
     color_            = format_colors::shade(letter);
     color_letter_     = letter;
     auto_color_index_ = -1;
-    dirty_            = true;
+    dirty_.restyle();
 }
 
 bool Series::resolve_letter_color(const Color& c)
@@ -191,7 +191,7 @@ Series& Series::plot_style(const PlotStyle& ps)
         auto_color_index_ = -1;
         color_letter_     = letter_of(ps);
     }
-    dirty_ = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -206,7 +206,7 @@ Series& Series::apply_format_string(std::string_view fmt)
         auto_color_index_ = -1;
         color_letter_     = letter_of(ps);
     }
-    dirty_ = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -580,6 +580,28 @@ bool ScatterSeries::set_point_y(size_t idx, float value)
     return true;
 }
 
+size_t ScatterSeries::trim_to_max_points(size_t max_points)
+{
+    if (thread_safe_ && pending_)
+    {
+        pending_->trim_to_max_points(max_points);
+        return 0;
+    }
+    const size_t had     = point_count();
+    const size_t removed = columns_->trim(max_points);
+    if (removed == 0)
+        return 0;
+    if (color_values_.size() == had)
+    {
+        color_values_.erase(color_values_.begin(),
+                            color_values_.begin() + static_cast<std::ptrdiff_t>(removed));
+        if (!colormap_set_)
+            recompute_colormap_range();
+    }
+    dirty_ = true;
+    return removed;
+}
+
 ScatterSeries& ScatterSeries::format(std::string_view fmt)
 {
     Series::apply_format_string(fmt);
@@ -614,7 +636,7 @@ void ScatterSeries::clear_colormap_range()
 {
     colormap_set_ = false;
     recompute_colormap_range();
-    dirty_ = true;
+    dirty_.restyle();
 }
 
 void ScatterSeries::recompute_colormap_range()

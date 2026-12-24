@@ -402,6 +402,15 @@ fn export_png_and_svg() {
     )
     .unwrap();
     assert_png(&path);
+    let path = out_dir().join("transparent.svg");
+    let opts = ExportOptions {
+        theme: String::new(),
+        transparent: true,
+        ..Default::default()
+    };
+    fig.savefig_with(&path, &opts).unwrap();
+    let transparent = std::fs::read_to_string(&path).unwrap();
+    assert!(transparent.len() < svg.len()); // no background rectangle
 }
 
 #[test]
@@ -693,4 +702,54 @@ fn grid_series_render_and_check_their_shapes() {
     assert!(a
         .imshow_rgba(&[0.0; 4], 2, 1, 2, &ImageOptions::default())
         .is_err());
+}
+
+#[test]
+fn a_stream_keeps_its_newest_points() {
+    let Some((s, _g)) = session() else { return };
+    let picture = |rolling: bool| {
+        let fig = s.figure("rolling").unwrap();
+        let ax = fig.subplot(1, 1, 1).unwrap();
+        let line = ax.line(&[0.0f64; 0], &[0.0f64; 0]).unwrap();
+        if rolling {
+            line.set_max_points(20).unwrap();
+        }
+        for i in if rolling { 0..100 } else { 80..100 } {
+            line.append(&[i as f64], &[(i % 7) as f64]).unwrap();
+        }
+        // The same limits for both: only the points are compared.
+        ax.set_xlim(0.0, 100.0).unwrap().set_ylim(0.0, 7.0).unwrap();
+        fig.to_png(400, 300).unwrap()
+    };
+    assert_eq!(picture(true), picture(false));
+
+    let ax = s.figure("track").unwrap().subplot3d(1, 1, 1).unwrap();
+    let track = ax.line3d(&[0.0], &[0.0], &[0.0]).unwrap();
+    track.set_max_points(2).unwrap();
+    track
+        .append_xyz(&[1.0, 2.0], &[1.0, 2.0], &[1.0, 2.0])
+        .unwrap();
+    track.set_max_points(None).unwrap();
+    assert!(track.set_max_points(0).is_err());
+}
+
+#[test]
+fn a_grid_series_takes_new_values_in_place() {
+    let Some((s, _g)) = session() else { return };
+    let fig = s.figure("new values").unwrap();
+    let ax = fig.subplot(1, 1, 1).unwrap();
+    let image = ax.imshow(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 3, 2).unwrap();
+    let before = fig.to_png(300, 200).unwrap();
+    image.set_grid(&[6.0, 5.0, 4.0, 3.0, 2.0, 1.0]).unwrap();
+    assert_ne!(before, fig.to_png(300, 200).unwrap());
+    image.set_grid(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+    assert_eq!(before, fig.to_png(300, 200).unwrap());
+    assert!(image.set_grid(&[1.0, 2.0]).is_err());
+
+    let lines = ax.contour(&[1.0, 2.0, 3.0, 4.0], 2, 2, 5).unwrap();
+    lines.set_grid(&[4.0, 3.0, 2.0, 1.0]).unwrap();
+    let filled = ax.contourf(&[1.0, 2.0, 3.0, 4.0], 2, 2, 5).unwrap();
+    filled.set_grid(&[40.0, 30.0, 20.0, 10.0]).unwrap();
+    let line = ax.line(&[1.0, 2.0], &[1.0, 2.0]).unwrap();
+    assert!(line.set_grid(&[1.0]).is_err());
 }

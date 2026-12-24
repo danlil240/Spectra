@@ -485,6 +485,19 @@ TEST(ContourSeries, AutoLevelsExtentAndCoordinates)
     EXPECT_THROW(ct.set_coordinates(bad, ys), std::invalid_argument);
 }
 
+TEST(ContourSeries, ClearingTheExtentAsksForARedraw)
+{
+    const size_t  n = 11;
+    const auto    z = radial_grid(n);
+    ContourSeries ct(z, n, n);
+    ct.extent(-1.0, 1.0, 0.0, 10.0);
+    ct.clear_dirty();
+
+    ct.clear_extent();
+
+    EXPECT_TRUE(ct.is_dirty());
+}
+
 // ─── Axes integration ───────────────────────────────────────────────────────
 
 TEST(ImageAxes, ImshowFitsTightlyToTheExtent)

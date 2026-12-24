@@ -1,6 +1,7 @@
 #include "undo_manager.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <ranges>
 #include <span>
 #include <spectra/logger.hpp>
@@ -307,6 +308,8 @@ void UndoManager::end_group()
         for (const void* token : a.owners)
             add_owner(token);
     }
+    for (const auto& a : actions)
+        combined.op_steps.insert(combined.op_steps.end(), a.op_steps.begin(), a.op_steps.end());
     if (std::ranges::any_of(actions, [](const UndoAction& a) { return bool(a.bytes); }))
         combined.bytes = [actions] { return bytes_of(actions); };
     combined.undo_fn = [actions]()
@@ -365,6 +368,43 @@ size_t UndoManager::remove_if(const std::function<bool(const UndoAction&)>& pred
     if (removed)
         ++revision_;
     return removed;
+}
+
+UndoManager::Taken UndoManager::take_if(const std::function<bool(const UndoAction&)>& pred)
+{
+    Taken taken;
+    if (!pred)
+        return taken;
+    std::lock_guard lock(mutex_);
+    const auto      take = [&pred](std::vector<UndoAction>& from, std::vector<UndoAction>& to)
+    {
+        std::vector<UndoAction> kept;
+        for (auto& action : from)
+            (pred(action) ? to : kept).push_back(std::move(action));
+        from = std::move(kept);
+    };
+    take(undo_stack_, taken.undo);
+    take(redo_stack_, taken.redo);
+    if (!taken.undo.empty() || !taken.redo.empty())
+        ++revision_;
+    return taken;
+}
+
+void UndoManager::put(Taken taken)
+{
+    if (taken.undo.empty() && taken.redo.empty())
+        return;
+    std::lock_guard lock(mutex_);
+    const auto      add = [](std::vector<UndoAction>& to, std::vector<UndoAction>& from)
+    {
+        std::ranges::move(from, std::back_inserter(to));
+        if (to.size() > MAX_STACK_SIZE)
+            to.erase(to.begin(), to.end() - static_cast<std::ptrdiff_t>(MAX_STACK_SIZE));
+    };
+    add(undo_stack_, taken.undo);
+    add(redo_stack_, taken.redo);
+    ++revision_;
+    trim_locked();
 }
 
 bool UndoManager::in_group() const

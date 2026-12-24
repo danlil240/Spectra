@@ -16,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "daemon/agent_message_handler.hpp"
 #include "daemon/daemon_server.hpp"
 #include "daemon/figure_store.hpp"
 #include "daemon/process_manager.hpp"
@@ -540,11 +541,22 @@ TEST(PublishPacer, AWindowsChangeSendsWhatWaitsFirst)
         daemon::PublishScope scope(b.ctx, ipc::MessageType::EVT_HEARTBEAT);
     }
     EXPECT_FALSE(b.pacer.waiting().empty());
+    const auto apply_ops = [&](uint64_t figure)
     {
-        daemon::PublishScope scope(b.ctx, ipc::MessageType::REQ_APPLY_OPS);
-    }
+        ipc::ReqApplyOpsPayload p;
+        p.figure_id = figure;
+        ipc::Message m;
+        m.header.type = ipc::MessageType::REQ_APPLY_OPS;
+        m.payload     = ipc::encode_req_apply_ops(p);
+        daemon::PublishScope scope(b.ctx, m.header.type);
+        daemon::handle_req_apply_ops(b.ctx, b.clients[1], m);
+    };
+    // Another figure's does not: it is streamed at its own pace.
+    apply_ops(b.model.create_figure("other"));
+    EXPECT_FALSE(b.pacer.waiting().empty());
+    apply_ops(b.figure);
     EXPECT_TRUE(b.pacer.waiting().empty());
-    EXPECT_EQ(b.read_window(), 1);
+    EXPECT_GE(b.read_window(), 1);
     EXPECT_EQ(b.window_title(), "b");
 
     // Without a pacer (as before) every change goes at once.
@@ -613,4 +625,66 @@ TEST(PublishPacer, ABusyWindowGetsTheNewestStateNotEveryChange)
     b.read_window();
     EXPECT_EQ(b.copy.samples, 2);
     b.expect_level();
+}
+
+// A 3D trajectory, and a scatter with a rolling window, sent every point again
+// for each point that was added.
+TEST(PublishPacer, OnlyTheNewPointsAreSent)
+{
+    PacedBackend   b;
+    const uint32_t box  = b.model.add_axes(b.figure, 0.0, 1.0, 0.0, 1.0, true);
+    const auto     last = [](const Figure& f)
+    { return doc::encode_samples(*ipc::figure_series(f).back()); };
+    uint32_t   index  = 0;
+    const auto append = [&](size_t dims, size_t points, uint32_t max_points)
+    {
+        ipc::ReqAppendDataPayload p;
+        p.figure_id    = b.figure;
+        p.series_index = index;
+        p.max_points   = max_points;
+        for (size_t i = 0; i < points * dims; ++i)
+            p.data.push_back(double(i % 97));
+        ASSERT_TRUE(b.request(ipc::MessageType::REQ_APPEND_DATA,
+                              ipc::encode_req_append_data(p),
+                              daemon::handle_req_append_data));
+    };
+    for (const std::string type : {"line", "scatter", "line3d", "scatter3d"})
+    {
+        SCOPED_TRACE(type);
+        const size_t dims = type.ends_with("3d") ? 3 : 2;
+        b.model.add_series_with_diff(b.figure, "s", type, dims == 3 ? box : 0, index);
+        append(dims, 20'000, 20'000);
+        b.pass(1s);
+        b.read_window();
+        EXPECT_EQ(last(*b.copy.figure), last(*b.model.live_figure(b.figure)));
+
+        size_t bytes = 0;
+        for (int i = 0; i < 5; ++i)
+        {
+            append(dims, 1, 20'000);
+            b.pass(1s);
+            while (readable(b.window->fd()))
+            {
+                auto m = b.window->recv();
+                ASSERT_TRUE(m);
+                bytes += m->payload.size();
+                b.copy.feed(*m);
+            }
+        }
+        EXPECT_GT(bytes, 0u);
+        EXPECT_LT(bytes, 5'000u);
+        EXPECT_EQ(last(*b.copy.figure), last(*b.model.live_figure(b.figure)));
+
+        // The window's copy to build the figure from is the same, and as short.
+        const auto again = ipc::build_figure(b.copy.cache);
+        ASSERT_TRUE(again);
+        EXPECT_EQ(last(*again), last(*b.model.live_figure(b.figure)));
+
+        // Fewer, then all again, before the window hears of either.
+        append(dims, 1, 10);
+        append(dims, 5, 0);
+        b.pass(1s);
+        b.read_window();
+        EXPECT_EQ(last(*b.copy.figure), last(*b.model.live_figure(b.figure)));
+    }
 }

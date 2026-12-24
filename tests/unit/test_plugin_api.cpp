@@ -165,6 +165,11 @@ TEST(PluginManagerTest, LoadNonexistent)
 {
     PluginManager mgr;
     EXPECT_FALSE(mgr.load_plugin("/nonexistent/plugin.so"));
+
+    // The caller hears why.
+    std::string why;
+    EXPECT_FALSE(mgr.load_plugin("/nonexistent/plugin.so", &why));
+    EXPECT_FALSE(why.empty());
 }
 
 TEST(PluginManagerTest, UnloadNonexistent)

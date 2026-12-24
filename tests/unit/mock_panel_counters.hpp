@@ -10,6 +10,7 @@ struct MockPanelCounters
 {
     int32_t draw_calls     = 0;
     int32_t command_calls  = 0;
+    int32_t fail           = 0;         // 1: the draw function and the command throw
     void*   last_context   = nullptr;   // imgui_context passed to the draw function
     void*   last_user_data = nullptr;
     // Return codes of the registrations made in spectra_plugin_init.

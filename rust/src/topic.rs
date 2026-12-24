@@ -97,6 +97,9 @@ pub struct Publisher {
     socket_path: String,
     next_reconnect_at: Instant,
     closed: bool,
+    dropped: u64,
+    /// Id of a request that the broker did not answer in time.
+    unanswered: Option<u64>,
 }
 
 impl std::fmt::Debug for Publisher {
@@ -130,6 +133,8 @@ impl Publisher {
             socket_path: String::new(),
             next_reconnect_at: Instant::now(),
             closed: false,
+            dropped: 0,
+            unanswered: None,
         };
         pubr.connect_and_declare()?;
         Ok(pubr)
@@ -153,6 +158,11 @@ impl Publisher {
     /// Whether the broker connection is up.
     pub fn is_connected(&mut self) -> bool {
         self.transport.as_mut().is_some_and(|t| t.is_alive())
+    }
+
+    /// Samples that were lost: no broker could be reached, or it did not answer.
+    pub fn dropped(&self) -> u64 {
+        self.dropped
     }
 
     /// Publish one `(x, y)` sample to a 2D topic.
@@ -187,21 +197,43 @@ impl Publisher {
         if !self.is_connected() {
             self.drop_transport();
         }
-        if self.transport.is_some() && self.request(p::REQ_PUBLISH_TOPIC_SAMPLES, &payload).is_ok()
-        {
+        if !self.caught_up() {
+            self.dropped += (samples.len() / stride) as u64;
             return Ok(());
         }
         // The broker went away: retry (rate-limited), otherwise drop the samples.
-        if !self.maybe_reconnect() {
-            return Ok(());
-        }
-        if self
-            .request(p::REQ_PUBLISH_TOPIC_SAMPLES, &payload)
-            .is_err()
-        {
+        let sent = (self.transport.is_some() && self.send_samples(&payload))
+            || (self.maybe_reconnect() && self.send_samples(&payload));
+        if !sent {
+            self.dropped += (samples.len() / stride) as u64;
             self.drop_transport();
         }
         Ok(())
+    }
+
+    /// False when the broker did not get the samples. One that only does not
+    /// answer in time has them: sent again, they would be on the topic twice.
+    fn send_samples(&mut self, payload: &[u8]) -> bool {
+        matches!(
+            self.request(p::REQ_PUBLISH_TOPIC_SAMPLES, payload),
+            Ok(()) | Err(Error::Timeout(_))
+        )
+    }
+
+    /// False while the broker has not answered a late request: it is busy, and
+    /// a publish loop does not wait for it again.
+    fn caught_up(&mut self) -> bool {
+        while let (Some(id), Some(t)) = (self.unanswered, self.transport.as_mut()) {
+            if !t.readable() {
+                return false;
+            }
+            match t.poll(Duration::ZERO) {
+                Ok(Polled::Message(m)) if m.header.request_id == id => self.unanswered = None,
+                Ok(Polled::Message(_) | Polled::Nothing) => {}
+                Ok(Polled::Closed) | Err(_) => self.drop_transport(),
+            }
+        }
+        true
     }
 
     /// Publish parallel `x` / `y` slices.
@@ -249,6 +281,7 @@ impl Publisher {
     fn drop_transport(&mut self) {
         self.transport = None;
         self.session_id = 0;
+        self.unanswered = None;
     }
 
     fn maybe_reconnect(&mut self) -> bool {
@@ -320,6 +353,7 @@ impl Publisher {
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
+                self.unanswered = Some(req_id);
                 return Err(Error::Timeout(format!(
                     "broker did not answer {}",
                     p::message_name(msg_type)

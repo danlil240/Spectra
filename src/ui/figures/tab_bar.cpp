@@ -2,6 +2,7 @@
 
 #include <spectra/logger.hpp>
 
+#include "core/bidi.hpp"
 #include "ui/theme/design_tokens.hpp"
 #include "ui/theme/theme.hpp"
 
@@ -80,6 +81,14 @@ void TabBar::clear_tabs()
     hovered_tab_   = SIZE_MAX;
     hovered_close_ = SIZE_MAX;
     is_dragging_   = false;
+}
+
+void TabBar::set_tabs(const std::vector<std::string>& titles, size_t active)
+{
+    clear_tabs();
+    for (const std::string& title : titles)
+        tabs_.emplace_back(title, true);
+    active_tab_ = active < tabs_.size() ? active : 0;
 }
 
 void TabBar::set_tab_title(size_t index, const std::string& title)
@@ -359,7 +368,9 @@ void TabBar::draw_tabs(const Rect& bounds, bool menus_open)
         draw_list->PushClipRect(ImVec2(title_x - 2, tl.y),
                                 ImVec2(title_x + title_w + 2, br.y),
                                 true);
-        draw_list->AddText(text_pos, to_imcol(text_col, text_alpha), tab.title.c_str());
+        draw_list->AddText(text_pos,
+                           to_imcol(text_col, text_alpha),
+                           visual_order(tab.title).c_str());
         draw_list->PopClipRect();
 
         // Close button (always show for closeable tabs)
@@ -825,7 +836,7 @@ void TabBar::draw_context_menu()
                 rename_buffer_[sizeof(rename_buffer_) - 1] = '\0';
             }
 
-            if (menu_item("New Tab"))
+            if (menu_item("New Figure"))
             {
                 if (on_tab_add_)
                     on_tab_add_();

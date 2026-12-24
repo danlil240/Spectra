@@ -169,37 +169,35 @@ class Figure:
 
     def subplot(self, rows: int, cols: int, index: int) -> Axes:
         """Create or get a subplot axes. Uses 1-based MATLAB-style indexing."""
-        from ._axes import Axes
-
-        payload = codec.encode_req_create_axes(
-            figure_id=self._id,
-            rows=rows,
-            cols=cols,
-            index=index,
-        )
-        resp = self._session._request(P.REQ_CREATE_AXES, payload)
-        _, axes_index = codec.decode_resp_axes_created(resp["payload"])
-
-        ax = Axes(self._session, self._id, axes_index)
-        ax._figure_axes = self._axes_list
-        self._axes_list.append(ax)
-        return ax
+        return self._subplot(rows, cols, index, is_3d=False)
 
     def subplot3d(self, rows: int = 1, cols: int = 1, index: int = 1) -> Axes:
         """Create or get a 3D subplot axes. Uses 1-based MATLAB-style indexing."""
+        return self._subplot(rows, cols, index, is_3d=True)
+
+    def _subplot(self, rows: int, cols: int, index: int, is_3d: bool) -> Axes:
         from ._axes import Axes
 
+        if rows < 1 or cols < 1:
+            raise ValueError(f"subplot: a grid of {rows} x {cols} has no cells")
+        if not 1 <= index <= rows * cols:
+            raise ValueError(
+                f"subplot: index must be 1..{rows * cols} in a {rows} x {cols} grid, got {index}")
         payload = codec.encode_req_create_axes(
             figure_id=self._id,
             rows=rows,
             cols=cols,
             index=index,
-            is_3d=True,
+            is_3d=is_3d,
         )
         resp = self._session._request(P.REQ_CREATE_AXES, payload)
         _, axes_index = codec.decode_resp_axes_created(resp["payload"])
 
-        ax = Axes(self._session, self._id, axes_index, is_3d=True)
+        for ax in self._axes_list:
+            if ax.index == axes_index:
+                return ax
+        ax = Axes(self._session, self._id, axes_index, is_3d=is_3d)
+        ax._cell = (int(rows), int(cols), int(index))
         ax._figure_axes = self._axes_list
         self._axes_list.append(ax)
         return ax
@@ -211,6 +209,8 @@ class Figure:
     @property
     def is_visible(self) -> bool:
         """Whether this figure's window is currently open."""
+        if self._visible and self._session is not None:
+            self._session._read_waiting_events()
         return self._visible
 
     @property
@@ -248,6 +248,8 @@ class Figure:
         format: Optional[str] = None,
         theme: Optional[str] = None,
         dpi=None,
+        transparent: bool = False,
+        vectors_only: bool = False,
     ) -> str:
         """Write this figure to a PNG, SVG or PDF file and return its absolute path.
 
@@ -265,6 +267,9 @@ class Figure:
         (:meth:`apply_style`), which then decides.
         ``dpi`` scales the raster PNG size relative to 96 DPI when ``width``
         and ``height`` are not specified explicitly.
+        ``transparent`` leaves the figure background out.  An SVG or PDF holds
+        a very large series as a picture, so that the file stays small;
+        ``vectors_only`` writes it as shapes too.
 
         Raises :class:`~spectra.BackendError` when the backend cannot write
         the file (bad directory, no GPU/Vulkan driver, ...).
@@ -281,7 +286,8 @@ class Figure:
                 raise ValueError(f"unsupported format {format!r}; use 'png', 'svg' or 'pdf'")
             with tempfile.TemporaryDirectory(prefix="spectra-savefig-") as tmp:
                 tmp_path = os.path.join(tmp, "figure." + fmt)
-                self.savefig(tmp_path, width=width, height=height, format=fmt, theme=theme, dpi=dpi)
+                self.savefig(tmp_path, width=width, height=height, format=fmt, theme=theme, dpi=dpi,
+                             transparent=transparent, vectors_only=vectors_only)
                 with open(tmp_path, "rb") as f:
                     path.write(f.read())
             return ""
@@ -322,6 +328,8 @@ class Figure:
             width=w,
             height=h,
             theme=str(theme),
+            transparent=bool(transparent),
+            vectors_only=bool(vectors_only),
         )
         self._session._request(P.REQ_EXPORT_FIGURE, payload)
         return target

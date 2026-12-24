@@ -17,7 +17,7 @@ namespace spectra::adapters::ros2
 void GridDisplay::on_enable(const DisplayContext&)
 {
     status_      = DisplayStatus::Ok;
-    status_text_ = "OK";
+    status_text_ = "Ready";
 }
 
 void GridDisplay::on_disable()

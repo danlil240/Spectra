@@ -75,19 +75,19 @@ std::vector<WelcomeAction> build_welcome_actions(const CommandRegistry* registry
                         registry,
                         shortcuts,
                         "figure.new",
-                        "New figure",
+                        "New Figure",
                         ui::Icon::Plus,
                         true);
     if (!add_registry_action(actions,
                              registry,
                              shortcuts,
                              "file.open",
-                             "Open file\xE2\x80\xA6",
+                             "Open File\xE2\x80\xA6",
                              ui::Icon::FolderOpen,
                              false))
     {
         actions.push_back({std::string(WELCOME_OPEN_FILE_ID),
-                           "Open file\xE2\x80\xA6",
+                           "Open File\xE2\x80\xA6",
                            "",
                            false,
                            icon_id(ui::Icon::FolderOpen)});
@@ -96,7 +96,7 @@ std::vector<WelcomeAction> build_welcome_actions(const CommandRegistry* registry
                         registry,
                         shortcuts,
                         "file.open_layout",
-                        "Open layout\xE2\x80\xA6",
+                        "Open Layout\xE2\x80\xA6",
                         ui::Icon::Layout,
                         false);
     actions.push_back({std::string(WELCOME_TOPICS_ID),

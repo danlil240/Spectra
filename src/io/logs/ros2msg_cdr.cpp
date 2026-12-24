@@ -382,6 +382,8 @@ class Decoder
             return fail("truncated sequence length");
 
         const bool emit_items = emit && count <= opt_.max_array_elements;
+        if (emit && !emit_items && f.type != Primitive::String && opt_.on_skipped_array)
+            opt_.on_skipped_array(path_, count);
         // Fast path: skipped arrays of fixed-size primitives.
         if (!emit_items && primitive_size(f.type) > 0)
         {

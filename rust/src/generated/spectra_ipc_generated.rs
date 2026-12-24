@@ -5264,6 +5264,8 @@ impl<'a> ReqExportFigurePayload<'a> {
   pub const VT_WIDTH: flatbuffers::VOffsetT = 10;
   pub const VT_HEIGHT: flatbuffers::VOffsetT = 12;
   pub const VT_THEME: flatbuffers::VOffsetT = 14;
+  pub const VT_TRANSPARENT: flatbuffers::VOffsetT = 16;
+  pub const VT_VECTORS_ONLY: flatbuffers::VOffsetT = 18;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -5281,6 +5283,8 @@ impl<'a> ReqExportFigurePayload<'a> {
     builder.add_width(args.width);
     if let Some(x) = args.format { builder.add_format(x); }
     if let Some(x) = args.path { builder.add_path(x); }
+    builder.add_vectors_only(args.vectors_only);
+    builder.add_transparent(args.transparent);
     builder.finish()
   }
 
@@ -5327,6 +5331,20 @@ impl<'a> ReqExportFigurePayload<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(ReqExportFigurePayload::VT_THEME, None)}
   }
+  #[inline]
+  pub fn transparent(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(ReqExportFigurePayload::VT_TRANSPARENT, Some(false)).unwrap()}
+  }
+  #[inline]
+  pub fn vectors_only(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(ReqExportFigurePayload::VT_VECTORS_ONLY, Some(false)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for ReqExportFigurePayload<'_> {
@@ -5342,6 +5360,8 @@ impl flatbuffers::Verifiable for ReqExportFigurePayload<'_> {
      .visit_field::<u32>("width", Self::VT_WIDTH, false)?
      .visit_field::<u32>("height", Self::VT_HEIGHT, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("theme", Self::VT_THEME, false)?
+     .visit_field::<bool>("transparent", Self::VT_TRANSPARENT, false)?
+     .visit_field::<bool>("vectors_only", Self::VT_VECTORS_ONLY, false)?
      .finish();
     Ok(())
   }
@@ -5353,6 +5373,8 @@ pub struct ReqExportFigurePayloadArgs<'a> {
     pub width: u32,
     pub height: u32,
     pub theme: Option<flatbuffers::WIPOffset<&'a str>>,
+    pub transparent: bool,
+    pub vectors_only: bool,
 }
 impl<'a> Default for ReqExportFigurePayloadArgs<'a> {
   #[inline]
@@ -5364,6 +5386,8 @@ impl<'a> Default for ReqExportFigurePayloadArgs<'a> {
       width: 0,
       height: 0,
       theme: None,
+      transparent: false,
+      vectors_only: false,
     }
   }
 }
@@ -5398,6 +5422,14 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqExportFigurePayloadBuilder<'
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqExportFigurePayload::VT_THEME, theme);
   }
   #[inline]
+  pub fn add_transparent(&mut self, transparent: bool) {
+    self.fbb_.push_slot::<bool>(ReqExportFigurePayload::VT_TRANSPARENT, transparent, false);
+  }
+  #[inline]
+  pub fn add_vectors_only(&mut self, vectors_only: bool) {
+    self.fbb_.push_slot::<bool>(ReqExportFigurePayload::VT_VECTORS_ONLY, vectors_only, false);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqExportFigurePayloadBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     ReqExportFigurePayloadBuilder {
@@ -5421,6 +5453,8 @@ impl core::fmt::Debug for ReqExportFigurePayload<'_> {
       ds.field("width", &self.width());
       ds.field("height", &self.height());
       ds.field("theme", &self.theme());
+      ds.field("transparent", &self.transparent());
+      ds.field("vectors_only", &self.vectors_only());
       ds.finish()
   }
 }
@@ -5444,6 +5478,7 @@ impl<'a> ReqAppendDataPayload<'a> {
   pub const VT_SERIES_INDEX: flatbuffers::VOffsetT = 6;
   pub const VT_DATA: flatbuffers::VOffsetT = 8;
   pub const VT_DATA64: flatbuffers::VOffsetT = 10;
+  pub const VT_MAX_POINTS: flatbuffers::VOffsetT = 12;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -5456,6 +5491,7 @@ impl<'a> ReqAppendDataPayload<'a> {
   ) -> flatbuffers::WIPOffset<ReqAppendDataPayload<'bldr>> {
     let mut builder = ReqAppendDataPayloadBuilder::new(_fbb);
     builder.add_figure_id(args.figure_id);
+    builder.add_max_points(args.max_points);
     if let Some(x) = args.data64 { builder.add_data64(x); }
     if let Some(x) = args.data { builder.add_data(x); }
     builder.add_series_index(args.series_index);
@@ -5491,6 +5527,13 @@ impl<'a> ReqAppendDataPayload<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ReqAppendDataPayload::VT_DATA64, None)}
   }
+  #[inline]
+  pub fn max_points(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(ReqAppendDataPayload::VT_MAX_POINTS, Some(0)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for ReqAppendDataPayload<'_> {
@@ -5504,6 +5547,7 @@ impl flatbuffers::Verifiable for ReqAppendDataPayload<'_> {
      .visit_field::<u32>("series_index", Self::VT_SERIES_INDEX, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("data", Self::VT_DATA, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("data64", Self::VT_DATA64, false)?
+     .visit_field::<u32>("max_points", Self::VT_MAX_POINTS, false)?
      .finish();
     Ok(())
   }
@@ -5513,6 +5557,7 @@ pub struct ReqAppendDataPayloadArgs<'a> {
     pub series_index: u32,
     pub data: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
     pub data64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
+    pub max_points: u32,
 }
 impl<'a> Default for ReqAppendDataPayloadArgs<'a> {
   #[inline]
@@ -5522,6 +5567,7 @@ impl<'a> Default for ReqAppendDataPayloadArgs<'a> {
       series_index: 0,
       data: None,
       data64: None,
+      max_points: 0,
     }
   }
 }
@@ -5548,6 +5594,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqAppendDataPayloadBuilder<'a,
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqAppendDataPayload::VT_DATA64, data64);
   }
   #[inline]
+  pub fn add_max_points(&mut self, max_points: u32) {
+    self.fbb_.push_slot::<u32>(ReqAppendDataPayload::VT_MAX_POINTS, max_points, 0);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqAppendDataPayloadBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     ReqAppendDataPayloadBuilder {
@@ -5569,6 +5619,7 @@ impl core::fmt::Debug for ReqAppendDataPayload<'_> {
       ds.field("series_index", &self.series_index());
       ds.field("data", &self.data());
       ds.field("data64", &self.data64());
+      ds.field("max_points", &self.max_points());
       ds.finish()
   }
 }

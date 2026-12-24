@@ -22,6 +22,7 @@
     #include "doc/doc_state.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/commands/undo_manager.hpp"
+    #include "ui/data/axis_link.hpp"
     #include "ui/input/gesture_recognizer.hpp"
     #include "ui/input/input.hpp"
     #include "ui/theme/theme.hpp"
@@ -1469,6 +1470,8 @@ TEST(DataInteractionUndo, AnnotationAddUndoesAndRedoes)
 
     ASSERT_TRUE(di.on_mouse_click_annotate(0, 450.0, 300.0));
     ASSERT_EQ(di.annotations().count(), 1u);
+    EXPECT_FALSE(undo.can_undo());   // nothing to keep before it has a text
+    di.annotations().commit_edit("note");
     const Annotation a0 = di.annotations().annotations()[0];
     ASSERT_TRUE(undo.undo());
     EXPECT_EQ(di.annotations().count(), 0u);
@@ -1478,8 +1481,30 @@ TEST(DataInteractionUndo, AnnotationAddUndoesAndRedoes)
     EXPECT_DOUBLE_EQ(a1.data_x, a0.data_x);
     EXPECT_DOUBLE_EQ(a1.data_y, a0.data_y);
     EXPECT_EQ(a1.axes, a0.axes);
+    EXPECT_EQ(a1.text, "note");
+    EXPECT_FALSE(a1.editing);
     ASSERT_EQ(owners.size(), 1u);
     EXPECT_EQ(owners[0], static_cast<const void*>(&UI_STATE_OWNER));
+
+    // Another text, then a drag: a step each.
+    di.annotations().begin_edit(0);
+    di.annotations().commit_edit("other");
+    di.begin_annotation_drag(450.0, 300.0);
+    ASSERT_TRUE(di.is_annotation_dragging());
+    di.update_annotation_drag(500.0, 340.0);
+    di.end_annotation_drag();
+    const float moved = di.annotations().annotations()[0].offset_x;
+    EXPECT_FLOAT_EQ(moved, a0.offset_x + 50.0f);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_FLOAT_EQ(di.annotations().annotations()[0].offset_x, a0.offset_x);
+    EXPECT_EQ(di.annotations().annotations()[0].text, "other");
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(di.annotations().count(), 1u);
+    EXPECT_EQ(di.annotations().annotations()[0].text, "note");
+    ASSERT_TRUE(undo.redo());
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(di.annotations().count(), 1u);
+    EXPECT_FLOAT_EQ(di.annotations().annotations()[0].offset_x, moved);
     ui::ThemeManager::set_current(nullptr);
     ImGui::EndFrame();
     ImGui::DestroyContext();
@@ -1520,6 +1545,7 @@ TEST(DataInteractionUndo, AnnotationRedoAfterItsAxesIsGoneDoesNothing)
 
     ASSERT_TRUE(di.on_mouse_click_annotate(0, 450.0, 300.0));
     ASSERT_EQ(di.annotations().count(), 1u);
+    di.annotations().commit_edit("note");
     ASSERT_TRUE(undo.undo());
     ASSERT_EQ(di.annotations().count(), 0u);
 
@@ -1642,6 +1668,7 @@ TEST(DataInteractionUndo, AnnotationUndoAfterATabSwitchReachesItsFigure)
     t.install_lookup();
     t.di.update(t.cur, t.a);
     ASSERT_TRUE(t.di.on_mouse_click_annotate(0, 450.0, 300.0));   // add
+    t.di.annotations().commit_edit("note");
     ASSERT_TRUE(t.di.on_mouse_click_annotate(1, 450.0, 300.0));   // remove
     ASSERT_EQ(t.di.annotations().count(), 0u);
 
@@ -1664,6 +1691,7 @@ TEST(DataInteractionUndo, AnnotationStepsWithoutALookupNeverTouchAnotherFigure)
     ASSERT_EQ(t.ax_a.node_id(), t.ax_b.node_id());
     t.di.update(t.cur, t.a);
     ASSERT_TRUE(t.di.on_mouse_click_annotate(0, 450.0, 300.0));   // add
+    t.di.annotations().commit_edit("note");
     ASSERT_TRUE(t.di.on_mouse_click_annotate(1, 450.0, 300.0));   // remove
     t.di.update(t.cur, t.b);
     ASSERT_TRUE(t.undo.undo());   // the remove: not put on b's axes
@@ -1673,6 +1701,23 @@ TEST(DataInteractionUndo, AnnotationStepsWithoutALookupNeverTouchAnotherFigure)
     EXPECT_EQ(t.di.annotations().count(), 0u);
     ASSERT_TRUE(t.undo.redo());   // the remove
     EXPECT_EQ(t.di.annotations().count(), 0u);
+}
+
+// A right-click on a tip removes it, and undo brings it back.
+TEST(DataInteractionUndo, RightClickRemovalOfATipUndoes)
+{
+    TwoFigures t;
+    t.di.update(t.cur, t.a);
+    ASSERT_TRUE(t.di.add_tip_near_x(t.ax_a, &t.s_a, 2.0));
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    const AxisMapping m(t.ax_a);
+    const double      x = m.to_screen_x(t.di.markers()[0].data_x);
+    const double      y = m.to_screen_y(t.di.markers()[0].data_y);
+    ASSERT_TRUE(t.di.on_mouse_click_datatip_only(1, x, y));
+    EXPECT_TRUE(t.di.markers().empty());
+    ASSERT_TRUE(t.undo.undo());
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    EXPECT_EQ(t.di.markers()[0].series.get(), &t.s_a);
 }
 
 // A tip pinned in one figure is unpinned by undo after a tab switch, and
@@ -1785,6 +1830,52 @@ TEST(DataInteractionHover, InactivePaneShowsItsOverlaysAndTakesThePointer)
 
     t.di.clear_figure_cache(&t.b);
     EXPECT_FALSE(t.di.nearest_point().found);
+}
+
+// The crosshair in one pane shows its place on the linked axes of another.
+TEST(DataInteractionHover, LinkedPaneShowsThePlaceOfTheCrosshair)
+{
+    TwoFigures t;
+    t.ax_a.set_viewport(Rect{0.0f, 0.0f, 440.0f, 600.0f});
+    t.ax_b.set_viewport(Rect{460.0f, 0.0f, 440.0f, 600.0f});
+    t.ax_a.xlim(0.0, 10.0);
+    t.ax_b.xlim(0.0, 10.0);
+    AxisLinkManager links;
+    t.di.set_axis_link_manager(&links);
+    t.di.set_theme_manager(&t.theme);
+    t.di.set_crosshair(true);
+    t.cur.screen_x = 110.0;   // x = 2.5
+    t.cur.screen_y = 300.0;
+
+    ImDrawList dl(ImGui::GetDrawListSharedData());
+    dl._ResetForNewFrame();
+    dl.PushClipRectFullScreen();
+    dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
+    t.di.update(t.cur, t.a);
+    for (int i = 0; i < 100; ++i)   // fade in
+        t.di.draw_overlays(900.0f, 600.0f, &t.a, &dl);
+
+    const auto on_b = [&]()
+    {
+        t.di.update(t.cur, t.a);
+        ImDrawList list(ImGui::GetDrawListSharedData());
+        list._ResetForNewFrame();
+        list.PushClipRectFullScreen();
+        list.PushTexture(ImGui::GetIO().Fonts->TexRef);
+        t.di.draw_pinned_overlays(t.b, &list);
+        float lo = 1e9f, hi = -1e9f;
+        for (const ImDrawVert& v : list.VtxBuffer)
+        {
+            lo = std::min(lo, v.pos.x);
+            hi = std::max(hi, v.pos.x);
+        }
+        return std::make_pair(lo, hi);
+    };
+    EXPECT_GT(on_b().first, on_b().second);   // nothing drawn
+    links.link(&t.ax_a, &t.ax_b, LinkAxis::X);
+    const auto [lo, hi] = on_b();   // one vertical line
+    EXPECT_NEAR(lo, 460.0f + 110.0f, 3.0f);
+    EXPECT_NEAR(hi, 460.0f + 110.0f, 3.0f);
 }
 
 // The boxes of data tips and notes grow with the UI scale, and so does the

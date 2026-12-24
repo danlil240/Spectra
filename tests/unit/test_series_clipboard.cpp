@@ -428,6 +428,38 @@ TEST(SeriesClipboard, Paste2DInto3DAddsZero)
     EXPECT_FLOAT_EQ(line3d->z_data()[1], 0.0f);
 }
 
+// Map coordinates in metres: a float holds the northing to half a metre only.
+TEST(SeriesClipboard, ThreeDimensionalSamplesStayExact)
+{
+    const std::vector<double> x{0.1, 0.2};
+    const std::vector<double> y{5250000.01, 5250000.02};
+    const std::vector<double> z{0.3, 5250000.04};
+    SeriesClipboard           clipboard;
+    LineSeries3D              ls3(x, y, z);
+    clipboard.copy(ls3);
+
+    Figure      fig;
+    auto&       ax3 = fig.subplot3d(1, 2, 1);
+    const auto* in3 = dynamic_cast<LineSeries3D*>(clipboard.paste(ax3));
+    auto&       ax2 = fig.subplot(1, 2, 2);
+    const auto* in2 = dynamic_cast<LineSeries*>(clipboard.paste(ax2));
+    ASSERT_TRUE(in3 && in2);
+    for (size_t i = 0; i < 2; ++i)
+    {
+        EXPECT_EQ(in3->x_samples()[i], x[i]);
+        EXPECT_EQ(in3->y_samples()[i], y[i]);
+        EXPECT_EQ(in3->z_samples()[i], z[i]);
+        EXPECT_NEAR(in2->y_offset() + in2->y_at(i), y[i], 1e-9);
+    }
+
+    // And a 2D line keeps its own in 3D axes.
+    clipboard.copy(*in2);
+    const auto* back = dynamic_cast<LineSeries3D*>(clipboard.paste(ax3));
+    ASSERT_NE(back, nullptr);
+    EXPECT_NEAR(back->y_samples()[1], y[1], 1e-9);
+    EXPECT_EQ(back->z_samples()[1], 0.0);
+}
+
 TEST(SeriesClipboard, Paste3DScatterInto2D)
 {
     SeriesClipboard clipboard;

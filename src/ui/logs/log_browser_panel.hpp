@@ -23,6 +23,7 @@
 #include <optional>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "io/logs/log_reader.hpp"
@@ -59,9 +60,10 @@ class LogBrowserPanel
     using OpenDialogFn = std::function<void()>;
     // A new, empty figure titled `title`, made current; nullptr if none.
     using FigureFactory = std::function<Figure*(const std::string& title)>;
-    // Asks the user where to save a file (`default_name` suggested); empty when
-    // cancelled or when dialogs are off.
-    using SavePathFn = std::function<std::string(const std::string& default_name)>;
+    // Asks the user where to save a file (`default_name` suggested) and returns
+    // at once; `on_path` runs on a later frame, and not when cancelled.
+    using SavePathFn = std::function<void(const std::string&                      default_name,
+                                          std::function<void(const std::string&)> on_path)>;
 
     struct OpenFile
     {
@@ -72,6 +74,10 @@ class LogBrowserPanel
         spectra::logs::LogFieldNode               tree;
         std::unique_ptr<LogFileView>              view;               // a plugin's, or null
         uint64_t                                  view_factory = 0;   // its add_file_view() id
+        // Nodes with a field that matches the search text `matches_for`:
+        // worked out when the text changes, not on every frame.
+        std::string                                            matches_for;
+        std::unordered_set<const spectra::logs::LogFieldNode*> matches;
     };
 
     LogBrowserPanel();
@@ -88,6 +94,10 @@ class LogBrowserPanel
 
     void set_axes_provider(AxesProvider p) { axes_provider_ = std::move(p); }
     bool has_axes_provider() const { return static_cast<bool>(axes_provider_); }
+    // Runs around plotting a field from this panel, so that the host can make
+    // it one undo step.  Not around plot_field(): its callers record their own.
+    using PlotStepFn = std::function<void(const std::function<void()>& plot)>;
+    void set_plot_step(PlotStepFn fn) { plot_step_ = std::move(fn); }
     void set_open_dialog_callback(OpenDialogFn fn) { open_dialog_cb_ = std::move(fn); }
     void set_figure_factory(FigureFactory fn) { figure_factory_ = std::move(fn); }
     bool has_figure_factory() const { return static_cast<bool>(figure_factory_); }
@@ -132,7 +142,8 @@ class LogBrowserPanel
     void cancel_loading();
     // Once per frame, on the UI thread: takes in a file that has been read.
     void poll_loading();
-    // Files smaller than this are read at once.
+    // Files smaller than this are read at once.  Small: a compressed log holds
+    // ten to twenty times its size.
     void set_background_bytes(uint64_t bytes) { background_bytes_ = bytes; }
 
     const std::vector<OpenFile>& files() const { return files_; }
@@ -145,10 +156,7 @@ class LogBrowserPanel
     // AxesProvider's axes when null).  Returns the new series, or nullptr
     // (with status() set) on failure.
     LineSeries* plot_field(uint32_t file_id, size_t field_index, Axes* target = nullptr);
-    LineSeries* plot_payload(const LogFieldDragPayload& payload, Axes* target = nullptr)
-    {
-        return plot_field(payload.file_id, payload.field_index, target);
-    }
+    LineSeries* plot_payload(const LogFieldDragPayload& payload, Axes* target = nullptr);
 
     // ─── File views (plugins) ────────────────────────────────────────────
 
@@ -166,9 +174,10 @@ class LogBrowserPanel
     Axes* axes_for(Axes* target = nullptr) const;
     // A new figure from the FigureFactory, or null.
     Figure* new_figure(const std::string& title) const;
-    // Asks where to save a file; empty when cancelled or no dialog is wired.
-    bool        can_ask_save_path() const { return static_cast<bool>(save_path_cb_); }
-    std::string ask_save_path(const std::string& default_name) const;
+    // Asks where to save a file (see SavePathFn).
+    bool can_ask_save_path() const { return static_cast<bool>(save_path_cb_); }
+    void ask_save_path(const std::string&                      default_name,
+                       std::function<void(const std::string&)> on_path) const;
 
     // Once per frame with the figure on screen: lets the file views keep their
     // overlays on it current.
@@ -211,7 +220,8 @@ class LogBrowserPanel
     void draw_file(OpenFile& file, bool filtering);
     // Returns true if any leaf under `node` passes the filter.
     bool draw_node(const OpenFile& file, const spectra::logs::LogFieldNode& node, bool filtering);
-    bool subtree_matches(const OpenFile& file, const spectra::logs::LogFieldNode& node) const;
+    // Fills file.matches for the nodes under `node`; true if any matched.
+    bool collect_matches(OpenFile& file, const spectra::logs::LogFieldNode& node) const;
 
     const spectra::logs::LogReaderRegistry*                   registry_ = nullptr;
     mutable std::unique_ptr<spectra::logs::LogReaderRegistry> own_registry_;
@@ -220,9 +230,10 @@ class LogBrowserPanel
     uint32_t              next_file_id_ = 1;
 
     std::deque<std::unique_ptr<LoadJob>> loads_;   // the first one is being read
-    uint64_t                             background_bytes_ = 8u * 1024u * 1024u;
+    uint64_t                             background_bytes_ = 1024u * 1024u;
 
     AxesProvider             axes_provider_;
+    PlotStepFn               plot_step_;
     OpenDialogFn             open_dialog_cb_;
     FigureFactory            figure_factory_;
     SavePathFn               save_path_cb_;

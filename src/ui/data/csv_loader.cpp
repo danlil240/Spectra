@@ -6,6 +6,7 @@
 #include <cctype>
 #include <atomic>
 #include <chrono>
+#include <clocale>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -40,7 +41,7 @@ bool try_parse_double(std::string_view s, double& out)
         return false;
     char        stack[64];
     std::string heap;
-    const char* text = nullptr;
+    char*       text = nullptr;
     if (s.size() < sizeof(stack))
     {
         std::memcpy(stack, s.data(), s.size());
@@ -50,10 +51,21 @@ bool try_parse_double(std::string_view s, double& out)
     else
     {
         heap.assign(s);
-        text = heap.c_str();
+        text = heap.data();
     }
-    char*        end = nullptr;
-    const double val = std::strtod(text, &end);
+    char*  end = nullptr;
+    double val = std::strtod(text, &end);
+    // The host program may have set a locale with another decimal point.
+    // (No std::from_chars: Apple's libc++ lacks it for floating point.)
+    if (*end == '.')
+    {
+        const std::lconv* locale = std::localeconv();
+        if (locale->decimal_point[0] != '.' && locale->decimal_point[1] == '\0')
+        {
+            *end = locale->decimal_point[0];
+            val  = std::strtod(text, &end);
+        }
+    }
     if (end == text || *end != '\0')
         return false;
     out = val;
@@ -607,23 +619,74 @@ void unroll_midnights(std::vector<double>& values)
         values = std::move(unrolled);
 }
 
-// Next line of `text` from `pos` (which moves past it), without its line end.
-std::string_view next_line(std::string_view text, size_t& pos)
-{
-    const size_t     nl   = text.find('\n', pos);
-    const size_t     end  = nl == std::string_view::npos ? text.size() : nl;
-    std::string_view line = text.substr(pos, end - pos);
-    pos                   = nl == std::string_view::npos ? text.size() : nl + 1;
-    if (!line.empty() && line.back() == '\r')
-        line.remove_suffix(1);
-    return line;
-}
-
 // Blank lines and '#' / '//' comment lines carry no data.
 bool is_skippable_line(std::string_view line)
 {
     const std::string_view t = trim_view(line);
     return t.empty() || t.front() == '#' || (t.size() >= 2 && t[0] == '/' && t[1] == '/');
+}
+
+// Where the row that starts `text` ends: at the first line end outside a quoted
+// field, so a field may span lines.  Only a quote where a field starts opens
+// one, and only a quote where a field ends closes it.  Anything else (5" pipe,
+// a quote that is never closed) is no such field: the row then ends with its
+// first line, and no later row is lost.
+size_t find_row_end(std::string_view text)
+{
+    static constexpr size_t           MAX_QUOTED_FIELD = 64 * 1024;
+    static constexpr std::string_view AROUND_FIELDS    = ",;|\t \r\n";
+
+    auto is_sep = [](char c) { return AROUND_FIELDS.find(c) != std::string_view::npos; };
+
+    const size_t           first_nl = std::min(text.find('\n'), text.size());
+    const std::string_view first    = text.substr(0, first_nl);
+    if (first.find('"') == std::string_view::npos || is_skippable_line(first))
+        return first_nl;
+
+    size_t i = 0;
+    while (i < text.size() && text[i] != '\n')
+    {
+        if (text[i] != '"' || (i > 0 && !is_sep(text[i - 1])))
+        {
+            ++i;
+            continue;
+        }
+        const size_t limit = std::min(text.size(), i + MAX_QUOTED_FIELD);
+        size_t       close = i + 1;
+        while (close < limit)
+        {
+            if (text[close] != '"')
+                ++close;
+            else if (close + 1 < limit && text[close + 1] == '"')
+                close += 2;   // "" is a quote inside the field
+            else
+                break;
+        }
+        if (close >= limit || (close + 1 < text.size() && !is_sep(text[close + 1])))
+            return first_nl;
+        i = close + 1;
+    }
+    return i;
+}
+
+// Next row of `text` from `pos` (which moves past it), without its line end.
+std::string_view next_line(std::string_view text, size_t& pos)
+{
+    const size_t     end  = pos + find_row_end(text.substr(pos));
+    std::string_view line = text.substr(pos, end - pos);
+    pos                   = std::min(end + 1, text.size());
+    if (!line.empty() && line.back() == '\r')
+        line.remove_suffix(1);
+    return line;
+}
+
+// The text of a cell on one line, for names and the preview.
+std::string single_line(std::string_view cell)
+{
+    std::string out(cell);
+    std::erase(out, '\r');
+    std::replace(out.begin(), out.end(), '\n', ' ');
+    return out;
 }
 
 // Number of `delim` separators in `line` outside double quotes.
@@ -782,6 +845,20 @@ void split_line(std::string_view               line,
     }
 }
 
+// Words that mean "no value here".
+bool says_no_value(std::string_view field)
+{
+    std::string word(field);
+    std::transform(word.begin(),
+                   word.end(),
+                   word.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const char* none : {"na", "n/a", "nan", "null", "none", "nil", "-", "--", "?"})
+        if (word == none)
+            return true;
+    return false;
+}
+
 }   // namespace
 
 bool CsvData::plottable(size_t column) const
@@ -933,7 +1010,7 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     if (has_header)
     {
         for (std::string_view f : fields)
-            result.headers.emplace_back(f);
+            result.headers.push_back(single_line(f));
         disambiguate_headers(result.headers);
     }
     else
@@ -972,7 +1049,10 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     std::vector<size_t>     numeric_cells(ncols, 0);
     std::vector<size_t>     datetime_cells(ncols, 0);
     std::vector<size_t>     text_cells(ncols, 0);
-    const double            nan = std::numeric_limits<double>::quiet_NaN();
+    std::vector<size_t>     unreadable_cells(ncols, 0);
+    std::vector<size_t>     first_unreadable(ncols, 0);   // position in the text
+    size_t                  first_long_row = 0;
+    const double            nan            = std::numeric_limits<double>::quiet_NaN();
 
     // A date that ends with the year, or a time alone.
     auto parse_other_date = [&](DateColumn& col, std::string_view field, double& value)
@@ -999,15 +1079,23 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     size_t                  rows         = 0;
     while (pos < text.size())
     {
-        const std::string_view line = next_line(text, pos);
+        const size_t           line_start = pos;
+        const std::string_view line       = next_line(text, pos);
         if (is_skippable_line(line))
             continue;
         split_line(line, delim, fields, scratch);
+        // A delimiter at the end of a row makes one empty cell more.
+        if (fields.size() > ncols
+            && std::any_of(fields.begin() + static_cast<std::ptrdiff_t>(ncols),
+                           fields.end(),
+                           [](const auto& f) { return !f.empty(); })
+            && result.long_rows++ == 0)
+            first_long_row = line_start;
         if (rows < PREVIEW_ROWS)
         {
             auto& row = result.preview.emplace_back(ncols);
             for (size_t c = 0; c < ncols && c < fields.size(); ++c)
-                row[c].assign(fields[c]);
+                row[c] = single_line(fields[c]);
         }
         for (size_t c = 0; c < ncols; ++c)
         {
@@ -1040,6 +1128,8 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
             else
             {
                 ++text_cells[c];
+                if (!says_no_value(field) && unreadable_cells[c]++ == 0)
+                    first_unreadable[c] = line_start;
                 result.columns[c].push_back(nan);
             }
         }
@@ -1054,13 +1144,20 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     result.column_date_ambiguous.resize(ncols, 0);
     result.column_is_text.resize(ncols, 0);
     result.column_is_datetime.resize(ncols, 0);
-    size_t total_numeric = 0;
+    size_t total_numeric       = 0;
+    size_t first_unreadable_at = 0;
     for (size_t c = 0; c < ncols; ++c)
     {
         total_numeric += numeric_cells[c];
         // Mostly words (or nothing at all): a text column, not plottable.
         result.column_is_text[c]     = (numeric_cells[c] == 0 || text_cells[c] > numeric_cells[c]);
         result.column_is_datetime[c] = (datetime_cells[c] * 2 > numeric_cells[c]);
+        if (result.column_is_text[c] == 0 && unreadable_cells[c] > 0)
+        {
+            if (result.unreadable_cells == 0 || first_unreadable[c] < first_unreadable_at)
+                first_unreadable_at = first_unreadable[c];
+            result.unreadable_cells += unreadable_cells[c];
+        }
         if (result.column_is_datetime[c] == 0)
             continue;
         if (dates[c].form == DateColumn::Form::Short)
@@ -1077,6 +1174,17 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     if (progress)
         progress->store(1.0f, std::memory_order_relaxed);
 
+    const auto line_number = [text](size_t at)
+    {
+        return static_cast<size_t>(
+                   std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(at), '\n'))
+               + 1;
+    };
+    if (result.unreadable_cells > 0)
+        result.first_unreadable_line = line_number(first_unreadable_at);
+    if (result.long_rows > 0)
+        result.first_long_line = line_number(first_long_row);
+
     if (rows == 0)
         result.error = has_header ? "No data rows below the header" : "File is empty";
     else if (total_numeric == 0 && ncols == 1)
@@ -1085,6 +1193,20 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     else if (total_numeric == 0)
         result.error = "No numeric values found";
     return result;
+}
+
+std::string csv_problems(const CsvData& data)
+{
+    std::string out;
+    if (const size_t n = data.unreadable_cells; n > 0)
+        out = std::to_string(n) + (n == 1 ? " cell is" : " cells are")
+              + " not a number and left as " + (n == 1 ? "a gap (line " : "gaps (first in line ")
+              + std::to_string(data.first_unreadable_line) + ").";
+    if (const size_t n = data.long_rows; n > 0)
+        out += (out.empty() ? "" : " ") + std::to_string(n) + (n == 1 ? " row has" : " rows have")
+               + " more cells than there are columns (" + (n == 1 ? "line " : "first in line ")
+               + std::to_string(data.first_long_line) + "): the rest is ignored.";
+    return out;
 }
 
 CsvData csv_with_date_order(CsvData data, size_t column, CsvDateOrder order)

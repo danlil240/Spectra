@@ -49,8 +49,11 @@ class LayoutSession
     // Open @p path at the next poll() (startup --layout, menu clicks).
     void request_open(std::string path) { pending_opens_.push_back(std::move(path)); }
     bool has_pending_open() const { return !pending_opens_.empty(); }
-    // Runs requested opens once an open handler is wired.  Called every frame.
+    // Runs requested opens once an open handler is wired, and fills the series
+    // whose file has been read by now.  Called every frame.
     void poll();
+    // A large file of an open layout that is being read in the background.
+    std::optional<FileCsvBindingProvider::Loading> loading() const { return csv_.loading(); }
 
     RecentLayouts& recent() { return recent_; }
 
@@ -86,6 +89,8 @@ class LayoutSession
 
    private:
     void pick_csv_for_selected();
+    // The series have their data now: drop the parsed copies of the files.
+    void release_files();
 
     FigureRegistry*                registry_ = nullptr;
     TopicBindingProvider*          topics_   = nullptr;

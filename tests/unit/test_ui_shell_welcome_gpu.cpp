@@ -451,7 +451,7 @@ TEST(UiShellWelcomeGpu, EscPutsTheRestorePromptOffAndKeepsTheAutosave)
         ui::ToastQueue  toasts;
         DocumentSession doc;
         doc.set_toasts(&toasts);
-        doc.set_open_fn([](const std::string&) { return true; });
+        doc.set_open_fn([](const std::string&, size_t&) { return true; });
         doc.enable_autosave(dir.string());
 
         ImGuiIntegration ui;

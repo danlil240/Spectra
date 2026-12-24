@@ -62,6 +62,47 @@ TEST(LineDashPhase, WrapsModuloPeriod)
     EXPECT_FLOAT_EQ(p[3], 9.0f);   // 21 mod 12
 }
 
+// Zooming in around a place far from the first point: the dash there stays, and
+// the ones around it move only as far as the zoom moves the line under them.
+TEST(LineDashPhase, ZoomKeepsTheDashAtTheViewCentre)
+{
+    std::vector<float> xy;
+    for (int i = 0; i <= 1000; ++i)
+    {
+        xy.push_back(static_cast<float>(i));
+        xy.push_back(0.0f);
+    }
+    constexpr double kPeriod   = 24.0;
+    constexpr double kCentre   = 800.25;   // between two points
+    const auto       at_centre = [&](double scale, double start)
+    {
+        std::vector<float> out;
+        build_line_dash_phase(xy, scale, 1.0, kPeriod, out, start);
+        return std::fmod(phases(out)[800] + 0.25 * scale, kPeriod);
+    };
+
+    double       scale  = 10.0;
+    double       start  = 0.0;
+    const double before = at_centre(scale, start);
+    for (int step = 0; step < 20; ++step)
+    {
+        const double next = scale * 1.013;
+        start += dash_phase_shift(xy, {scale, 1.0}, {next, 1.0}, kCentre, 0.5);
+        scale            = next;
+        const double off = std::abs(at_centre(scale, start) - before);
+        EXPECT_LT(std::min(off, kPeriod - off), 0.01) << "step " << step;
+    }
+}
+
+TEST(LineDashPhase, ShiftIsFromTheNearestRun)
+{
+    const float              nan = std::numeric_limits<float>::quiet_NaN();
+    const std::vector<float> xy  = {0, 0, 10, 0, nan, nan, 20, 0, 30, 0};
+    // 5 units into the second run: 50 px became 100 px.
+    EXPECT_DOUBLE_EQ(dash_phase_shift(xy, {10.0, 1.0}, {20.0, 1.0}, 25.0, 0.0), -50.0);
+    EXPECT_DOUBLE_EQ(dash_phase_shift({}, {10.0, 1.0}, {20.0, 1.0}, 25.0, 0.0), 0.0);
+}
+
 TEST(LineDashPhase, NanStartsANewRunAtZero)
 {
     const float              nan = std::numeric_limits<float>::quiet_NaN();

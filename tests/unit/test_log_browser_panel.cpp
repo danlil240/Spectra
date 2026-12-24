@@ -475,6 +475,13 @@ TEST(LogBrowserPanel, DrawsWithImGui)
         ImGui::Render();
     }
     EXPECT_STREQ(panel.filter(), "no-such-field");
+    // The search runs when its text changes, not on every frame.
+    panel.set_filter("gyro");
+    ImGui::NewFrame();
+    panel.draw();
+    ImGui::Render();
+    EXPECT_EQ(panel.files()[0].matches_for, "gyro");
+    EXPECT_FALSE(panel.files()[0].matches.empty());
     ImGui::DestroyContext();
     spectra::ui::ThemeManager::set_current(nullptr);
     EXPECT_EQ(panel.files().size(), 1u);

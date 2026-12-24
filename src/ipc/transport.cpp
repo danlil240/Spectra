@@ -373,10 +373,15 @@ void set_nonblocking(int fd, bool on)
 // As fd_write(), but never waits: 0 when the socket takes nothing now.
 ssize_t fd_write_now(int fd, const void* buf, size_t len)
 {
-    #ifdef MSG_NOSIGNAL
-    const ssize_t n = ::send(fd, buf, len, MSG_DONTWAIT | MSG_NOSIGNAL);
+    #ifdef __APPLE__
+    // send() waits there in spite of MSG_DONTWAIT.
+    set_nonblocking(fd, true);
+    const ssize_t n     = fd_write(fd, buf, len);
+    const int     error = errno;
+    set_nonblocking(fd, false);
+    errno = error;
     #else
-    const ssize_t n = ::send(fd, buf, len, MSG_DONTWAIT);
+    const ssize_t n = ::send(fd, buf, len, MSG_DONTWAIT | MSG_NOSIGNAL);
     #endif
     return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : n;
 }

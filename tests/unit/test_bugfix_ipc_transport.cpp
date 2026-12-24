@@ -422,8 +422,11 @@ TEST(BufferedSend, DoesNotWaitAndKeepsTheOrder)
     backend.set_buffered_send({});
 
     constexpr size_t BYTES = 300'000;
+    const auto       start = std::chrono::steady_clock::now();
     for (uint64_t i = 0; i < 40; ++i)   // 12 MB: far more than the socket takes
         ASSERT_TRUE(backend.send(numbered(i, BYTES)));
+    // A send that waits gives up after 10 s (see roomy_socketpair()).
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
     EXPECT_GT(backend.unsent(), 1'000'000u);
 
     std::thread reader(

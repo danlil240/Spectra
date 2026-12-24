@@ -11,6 +11,198 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+This release is about smoothness: nothing that takes long holds a window any more, and several hundred
+small faults in plots, windows, files and the add-ons are gone. Saved files of 0.8.0 open as before.
+Programs that use the C++ library must be compiled again.
+
+### Added
+
+- Settings, Appearance, Motion: follow the system, full or reduced motion.
+- SVG and PDF: a series of more than 100 000 shapes is embedded as a picture, so that viewers can open
+  the file. A box in the export dialog, `ExportOptions::vectors_only`, and `vectors_only` in Python and
+  Rust keep the shapes.
+- Python `set_data(z)` and Rust `set_grid` give an image, heatmap or contour new values in place.
+- `set_max_points(n)` keeps only the newest points of a stream (Python, Rust, C++); Python `append_xyz`
+  adds points to a 3D series.
+- `savefig` without a background (`transparent`) from Python and Rust.
+- Publishers count the samples that they dropped (`dropped`).
+- C++: `line3d`, `scatter3d`, `surface` and `mesh` take doubles. C API: calls with doubles for 2D and 3D
+  series (`..._f64`), and a message for wrong arguments.
+- `AppConfig::msaa` and `SPECTRA_MSAA` set the edge smoothing: 4 samples, or 1 in the windows of a
+  computer without a GPU. `SPECTRA_MSAA=1` helps slow graphics hardware.
+- Qt: a host can be told when a canvas needs a repaint, and that the graphics device was lost.
+
+### Changed
+
+- **A window stays open when a figure's animation with a duration ends.** Before, the app closed.
+  Without a window it still ends.
+- **With windows open, the file of `Figure::save_png()` is written in the background:** it may not exist
+  yet when the next frame starts. `App::flush_exports()` and closing the app wait for it.
+- **Python: unknown keywords of `plot`, `step`, `scatter`, `fplot` and `ifplot` raise `TypeError`,** and
+  `linewidth`, `markersize`, `alpha` and their short forms work. A line width on a series without one, a
+  wrong palette index, x, y and z of different lengths, and limits that are NaN or infinite are errors
+  too. C++ ignores such limits.
+- **Closing a window closes its figure.** It no longer goes to another window unseen.
+- **ROS: a click in a bag plot no longer moves the playhead,** because it also placed a data tip. Drag the
+  playhead or click on the time axis. The plot shows the values at the playhead.
+- Pans glide on briefly; wheel zoom, right-drag zoom and every way to fit a view move smoothly, in 3D as
+  well.
+- Plot text is sharper and a little thinner. Surfaces, meshes, 3D boxes and filled shapes have smooth
+  outlines, in windows and in exported images. 3D plots use the whole plot area.
+- Panning and zooming large plots is much faster (10 million points: from 145 to 7 ms of CPU time per
+  frame), and so are long 3D lines, large surfaces and point clouds, stem plots, live images, histograms,
+  and the layout of many plots with shared axes.
+- Saving and autosaving happen in the background, also for large images, surfaces and 3D plots.
+- Resizing a window no longer waits for the GPU at each step.
+- In a split view every pane keeps its data tips and notes; the tooltip and crosshair work in the pane
+  under the mouse, and the crosshair shows its place on linked plots.
+- Commands that cannot work say what is missing, and the palette lists the best match first.
+- Tabs are named after the opened file, a file added to another one can move to a window of its own, and
+  a closed or replaced figure can be reopened from the message. Figures kept for this use at most 256 MB.
+- `Ctrl+Shift+Z` redoes and `Ctrl+,` opens Settings. A theme or palette chosen by command is remembered
+  and is no undo step.
+- When the dates of a CSV read both ways (03/04/2024), the column picker offers day first or month first,
+  and a saved layout keeps the choice. The dialog says how many cells it could not read.
+- MCAP logs take about a quarter of the memory, and a ULog opens faster and with less memory.
+- `VideoExporter::finish()` returns false when the file is missing or broken.
+- `sp.tab()` opens in front.
+- PX4: the plots of a long log, flight modes and events are read in the background. UTC plots show the
+  time of day, the Timeline runs over the open log and the plots follow it, and a MAVLink link that
+  receives nothing says what to try.
+- ROS: Add Display starts on a topic of the right type that exists, and displays name the problem (wrong
+  type, missing topic or transform, no data for N seconds). Front looks at the robot from +X, Side from
+  +Y, and Top is a true top view.
+- ROS: parameter presets show the changes and ask before writing, and the rest of a recording is written
+  in the background when it is stopped.
+
+### Fixed
+
+**Plots**
+
+- Lines stay on their data when you zoom in far between two samples, and dashes no longer slide along
+  them. Curves, bars and heatmaps reach the right and bottom border.
+- 3D plots far from zero (map coordinates, epoch time) keep their shape in every window, export, saved
+  file and client.
+- 3D markers and lines have no dark outline in front of others, the same width near and far, and no
+  notches at bends. Translucent meshes of any size are drawn in the right order.
+- Heatmaps and images with more cells than pixels no longer flicker or hide narrow peaks.
+- Tick labels show their digits at steps of 1e-6 and below and at tiny or huge values, are exact to the
+  millisecond on time axes, and move together with ticks and grid lines. Colour bars with large or small
+  values show different numbers on different ticks.
+- A live plot with a right axis, or with shared x axes, scrolls as one, and the plot area no longer jumps
+  after a pan or zoom.
+- Legends keep their corner while data streams in, stay in the plot while you zoom, no longer cover small
+  plots, and long names with the same start keep their ends.
+- Running out of GPU memory no longer closes the app: what does not fit is not drawn, and the log says so.
+- WebGPU: figures with very many series no longer draw some of them with the settings of others.
+
+**Mouse, tabs and windows**
+
+- "Close Others" and "Close to the Right" no longer crash, close the tabs you see in the pane, and ask
+  once before closing unsaved figures.
+- A plain click no longer switches off autoscale or live follow, and neither does fitting the view.
+- A double-click on a curve fits the view and no longer leaves a data tip. Fits, box zooms and Home move
+  smoothly from the first frame, also on time and log axes and on linked plots.
+- Changing the tool during a drag, a fast click on a tab or a busy window no longer leaves the plot or a
+  tab sticking to the mouse.
+- Clicks in dialogs, menus and panels no longer reach the plots, tabs or splitters under them. Arrow
+  keys, Enter and Escape work in open lists and menus and no longer move the plot behind them.
+- Moving the pointer over a large unsorted series no longer slows the window down.
+- Undo brings back a deleted heatmap or contour plot with its colour bar, covers data tips, notes, Zoom to
+  ROI and CSV imports, and follows a figure to another window.
+- Region statistics and box selection count chunked, stem, bar and histogram series.
+- The status bar shows the right coordinates over every subplot.
+- Dragged tabs keep their order. A tab moved to another window keeps its unsaved changes and its file, and
+  a tab flicked quickly out of a window becomes a window (X11).
+- New windows appear with their content instead of empty, and a minimised window is no longer drawn.
+- New data shows at once in a window at rest.
+- Copy as Image and Export no longer stop the window until the image is written.
+- The tab strip, data tips, tooltips, crosshair labels and notes follow the UI scale. Docked panels leave
+  room for the plot in small windows, the export dialog fits them, and the tool rail keeps Settings and
+  Help in view.
+- Shortcuts follow the printed letter on French (AZERTY) and German (QWERTZ) keyboards, and a changed
+  shortcut works in every window at once.
+- Hebrew and Arabic text reads from right to left.
+
+**Files**
+
+- Saving after closing the tabs of an opened file no longer replaces the file with an empty document.
+- Save asks when another window or program changed the file, or when a name without extension would
+  replace one (Linux). A full disk no longer costs the last autosave, and an autosave that cannot be
+  restored in full is kept.
+- A change of any saved setting counts as an unsaved change, and live data does not. Autosave also runs
+  while data streams.
+- File dialogs no longer stop the windows and live data, and closing a window while its dialog is open no
+  longer risks a crash.
+- Settings are kept when two Spectra programs run.
+- CSV: values keep every digit, so long logs at a high rate have even times. Dates such as
+  `31.12.2025 10:00`, `2/13/2024 1:05 PM` and times alone are read as time, a quoted field may hold line
+  breaks, and numbers do not depend on the locale.
+- ULog and MCAP values (GPS positions, 64-bit counters) are plotted exactly. Transforms, formulas and the
+  FFT compute with doubles, and the FFT is right for signals with gaps.
+- SVG and PDF files of large scatter plots are much smaller. A failed export leaves the old file and says
+  so. Lines are as sharp in exports larger than the figure as on screen.
+- Video export: a missing or failing ffmpeg no longer ends the program or records forever, and odd figure
+  sizes work.
+
+**Python, Rust, C++ and embedding**
+
+- A window that hangs no longer stops the other programs on the same backend, and is no longer closed
+  after 15 seconds. A C++ app that joins a shared backend no longer removes the figures of other programs.
+- Closing the first of several windows of a program no longer uses freed memory, and a window left open
+  after its script ended no longer uses a full core.
+- `sp.live()` moves the curve and the axes together and gives the time of the clock, a loop of `clear()`
+  and `imshow()` no longer flickers, and saving a figure does not stop the live plots of other programs.
+- `append()` and `set_data()` from a thread work while `show()` waits, and `show()` says at once when a
+  window cannot open, and why.
+- `sp.plot(x, y1, x, y2)` draws every curve, masked values are gaps, and dates have the same unit in every
+  call. `append(x, y)` on a 3D series is an error instead of wrong points.
+- The view follows data streamed into a line of `sp.plot()`. `is_visible` is false after the user closes a
+  tab, and a new tab no longer empties windows that were torn off.
+- `subplot` uses the cell that was asked for, and a failed `surf()` or `plot()` leaves nothing behind.
+- Ctrl+C during a call does not break the session, and programs with more than 1024 open files work.
+- Curves bound to a slider follow it at 60 Hz.
+- Thread-safe series apply changes in the order they were made.
+- Embedding: `background_alpha`, the redraw callback and the tooltip callback work.
+- Qt: deleting a window without `detach_window()` is safe, a canvas keeps drawing while it is resized, and
+  several canvases no longer share hover and keyboard state.
+- Plugins stay loaded when their window closes, a plugin that fails to load says why, and an error in a
+  plugin's command or panel no longer ends the app.
+
+**PX4**
+
+- GPS positions, clocks and large counters keep every digit in plots and CSV files, and "Export CSV"
+  writes the times and values of the plot.
+- Live plots no longer run ahead or lose their history when a time stamp repeats or after 71.6 minutes of
+  vehicle uptime. Pausing keeps up to one hour of what is shown.
+- Lines break at data gaps, where an angle wraps and where there is no setpoint; logging dropouts are
+  marked, and "not known" values are not drawn.
+- The trajectory plot is to scale, Flight Overview shows the commands of all motors, and the estimator
+  shown first is the one the vehicle used.
+- Plotting a field, a formula or the trajectory can be undone.
+- Legends and flight mode names no longer reach over the timeline or the tab strip.
+- `spectra-px4` reports arguments that it cannot use.
+
+**ROS 2**
+
+- Removing a 3D display, opening a session or quitting while messages arrive no longer risks a crash.
+- Opening a bag, jumping, scrubbing and playback no longer hold the window. Opening can be cancelled, and
+  the 3D view shows the right state after a step back.
+- A large point cloud or camera picture no longer holds up TF, the log and the other displays.
+- Latched topics appear in displays added later, `/tf` from a best effort publisher is received, and the
+  log shows messages from before the start.
+- Frames move again after a looped bag or a restarted simulation sets the clock back, and live messages no
+  longer mix into the 3D view while a bag is open.
+- Recordings contain best effort and latched topics, name topics without messages, and end with a message
+  at the first write that fails.
+- The parameter editor and the service caller no longer block the window. A parameter is written once per
+  edit and never to another node, and long texts are kept.
+- Topic Monitor stays fluent with hundreds of topics, finds new ones sooner, and shows the recorded rates
+  of a bag. 64-bit numbers are exact in Topic Echo.
+- Each image display has its own window that keeps its place, and depth images no longer flicker when
+  something moves.
+- The app uses much less CPU while nothing happens.
+
 ## [0.8.0] - 2026-12-23
 
 The PX4 and ROS 2 parts are now add-ons to one app, and Python, C++ and Rust programs open live plot

@@ -69,7 +69,8 @@ class DataInteraction
     // True when another update() would tell more: draw a frame.
     bool wants_frame() const
     {
-        return search_.wants_frame() || tool_search_.wants_frame() || compare_.wants_frame();
+        return search_.wants_frame() || tool_search_.wants_frame() || compare_.wants_frame()
+               || offview_.wants_frame();
     }
 
     // measure::snap_to_data(), without a search that takes long: nothing is found

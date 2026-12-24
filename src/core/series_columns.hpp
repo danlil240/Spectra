@@ -109,6 +109,7 @@ class SeriesColumns
     [[nodiscard]] data::Bounds x_bounds(double offset) const { return bounds(x_, offset); }
     [[nodiscard]] data::Bounds y_bounds(double offset) const { return bounds(y_, offset); }
     // The same of the points [lo, hi).
+    [[nodiscard]] data::Bounds x_bounds(double offset, std::size_t lo, std::size_t hi) const;
     [[nodiscard]] data::Bounds y_bounds(double offset, std::size_t lo, std::size_t hi) const;
 
     // Changes when samples are replaced, edited or removed from the end, and no

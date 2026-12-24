@@ -223,6 +223,12 @@ data::Bounds SeriesColumns::bounds(const Axis& axis, double offset) const
     return axis.bounds.update(axis.column, offset);
 }
 
+data::Bounds SeriesColumns::x_bounds(double offset, std::size_t lo, std::size_t hi) const
+{
+    const std::lock_guard lock(mutex_);
+    return x_.bounds.range(x_.column, offset, lo, hi);
+}
+
 data::Bounds SeriesColumns::y_bounds(double offset, std::size_t lo, std::size_t hi) const
 {
     const std::lock_guard lock(mutex_);

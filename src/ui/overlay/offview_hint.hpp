@@ -6,15 +6,16 @@
 // of any visible line / scatter series, the overlay draws an arrow at the
 // plot border per series, pointing toward the nearest part of that series,
 // and a one-line hint to press A.  The search runs only when the view or the
-// data changes (OffViewTracker caches it): on sorted X it binary-searches the
-// visible X range and stops at the first sample inside the view; on unsorted
-// X it compares the series' data bounds with the view.
+// data changes (OffViewTracker caches it).  It reads only the blocks of
+// samples whose extents, which the series keeps, leave the answer open; when
+// these are many, it goes on in the next frames.
 
+#include <cstddef>
 #include <cstdint>
-#include <vector>
-
+#include <limits>
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
+#include <vector>
 
 #include "core/live_objects.hpp"
 
@@ -32,13 +33,16 @@ struct Target
 {
     LivePtr<const Series> series = nullptr;   // Weak: null once the series is gone
     Color                 color{};
-    double                fx = 0.0;
-    double                fy = 0.0;
+    double                fx   = 0.0;
+    double                fy   = 0.0;
+    double                x    = 0.0;   // The same place in data coordinates
+    double                y    = 0.0;
+    bool                  twin = false;   // of the twin's axes
 };
 
 struct Result
 {
-    bool                any_series  = false;   // a visible line / scatter series with data
+    bool                any_series  = false;   // a visible line / scatter with data
     bool                any_in_view = false;   // some sample or line piece is drawn in the view
     std::vector<Target> targets;               // filled only when nothing is in view
 
@@ -55,21 +59,30 @@ Result find(const Axes& axes, std::uint64_t* samples_examined = nullptr);
 class OffViewTracker
 {
    public:
+    // How many samples the searches of one frame look at: about 1 ms.
+    static constexpr std::size_t FRAME_SAMPLES = 160 * 1024;
+
+    OffViewTracker();
+    ~OffViewTracker();
+
+    // Limits the work until the next call.  Without it get() has no limit.
+    void begin_frame();
+    // As long as the search is not at its end: the targets found so far when it
+    // is certain that nothing is in view, else the last known ones.
     const Result& get(const Axes& axes);
-    // How many times find() ran (for tests: a repeated frame costs nothing).
+    // True when get() would get further in another frame.
+    bool wants_frame() const { return unfinished_; }
+
+    // How many searches began (for tests: a repeated frame costs nothing).
     std::uint64_t recomputes() const { return recomputes_; }
     std::uint64_t last_samples_examined() const { return last_samples_; }
-    void          clear() { entries_.clear(); }
+    void          clear();
 
    private:
-    struct Entry
-    {
-        std::uint64_t              axes_id = 0;   // Instance ID (0: none); never reused
-        std::vector<std::uint64_t> key;
-        Result                     result;
-        std::uint64_t              last_used = 0;
-    };
+    struct Entry;
     std::vector<Entry> entries_;
+    std::size_t        left_         = std::numeric_limits<std::size_t>::max();
+    bool               unfinished_   = false;
     std::uint64_t      recomputes_   = 0;
     std::uint64_t      last_samples_ = 0;
     std::uint64_t      use_counter_  = 0;

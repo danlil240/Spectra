@@ -3,14 +3,14 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
-#include <limits>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 #include "core/data_origin.hpp"
+#include "core/stored_samples.hpp"
 #include "data/block_bounds.hpp"
 #include "data/column.hpp"
-#include "core/stored_samples.hpp"
 #include "data/line_breaks.hpp"
 #include "data/mapped_file.hpp"
 #include "data/minmax_levels.hpp"
@@ -390,6 +390,13 @@ data::SampleView detail::StoredSamples::x(const ChunkedLineSeries& s)
 data::SampleView detail::StoredSamples::y(const ChunkedLineSeries& s)
 {
     return s.impl_->y;
+}
+
+data::Bounds detail::StoredSamples::x_bounds(const ChunkedLineSeries& s,
+                                             std::size_t              lo,
+                                             std::size_t              hi)
+{
+    return s.impl_->x_bounds.range(s.impl_->x, s.x_offset_, lo, hi);
 }
 
 data::Bounds detail::StoredSamples::y_bounds(const ChunkedLineSeries& s,

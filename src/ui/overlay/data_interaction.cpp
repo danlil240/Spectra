@@ -463,6 +463,7 @@ void DataInteraction::draw_overlays(float       window_width,
 
     // Draw legend interaction for each axes (gated on figure legend visibility)
     offview_hints_drawn_ = 0;
+    offview_.begin_frame();
     if (overlay_figure)
     {
         draw_legend_for_figure(*overlay_figure);

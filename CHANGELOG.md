@@ -11,6 +11,11 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Removed
+
+- C++: `App::render_secondary_window`, which nothing used. Every window has the full interface.
+- The packages no longer install the SpectraIcons font files, which the app did not use.
+
 ### Fixed
 
 - Links between 3D subplots are saved with workspaces and layouts, and linking them marks the file as
@@ -19,14 +24,6 @@ summarise the main changes rather than listing every commit.
   when one figure of a workspace is damaged.
 - **Link X/Y/Z Axes** in a figure with only 3D subplots shows a check mark while they are linked, and
   choosing it again unlinks them.
-
-### Removed
-
-- C++: `App::render_secondary_window`, which nothing used. Every window has the full interface.
-- The packages no longer install the SpectraIcons font files, which the app did not use.
-
-### Fixed
-
 - The packages for Ubuntu 26.04 are built with the standard libraries of Ubuntu, so they do not need a
   processor with AVX2.
 

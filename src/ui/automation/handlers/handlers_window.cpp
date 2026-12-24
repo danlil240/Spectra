@@ -7,6 +7,7 @@
 #include <spectra/app.hpp>
 
 #include "render/backend.hpp"
+#include "render/pixel_scale.hpp"
 #include "ui/app/window_ui_context.hpp"
 
 #ifdef SPECTRA_USE_GLFW
@@ -56,15 +57,16 @@ std::vector<AutomationHandlerEntry> make_window_handlers()
 
     entries.push_back(automation_handler(
         "get_window_size",
-        "Get the current window/swapchain size.",
+        "Get the current size of the window, in the unit of resize_window and the mouse.",
         Ctx::UiContext | Ctx::Windowing | Ctx::Backend,
         {},
         [](AutomationRequest& req, App* app, WindowUIContext* /*ui_ctx*/)
         {
-            Backend* backend  = app->backend();
-            uint32_t w        = backend->swapchain_width();
-            uint32_t h        = backend->swapchain_height();
-            req.response_json = json_ok(
+            Backend*    backend = app->backend();
+            const float scale   = backend->pixel_scale();
+            uint32_t    w       = logical_extent(backend->swapchain_width(), scale);
+            uint32_t    h       = logical_extent(backend->swapchain_height(), scale);
+            req.response_json   = json_ok(
                 req.id,
                 "{\"width\":" + std::to_string(w) + ",\"height\":" + std::to_string(h) + "}");
         }));

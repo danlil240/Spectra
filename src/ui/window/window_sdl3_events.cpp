@@ -138,6 +138,7 @@ void WindowManager::process_sdl3_events()
                             wctx->pending_width  = static_cast<uint32_t>(pw);
                             wctx->pending_height = static_cast<uint32_t>(ph);
                             wctx->resize_time    = std::chrono::steady_clock::now();
+                            update_display_scale(*wctx);
                         }
                         request_redraw("sdl_resize");
                         SPECTRA_LOG_DEBUG("window_manager",

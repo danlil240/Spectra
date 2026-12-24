@@ -32,6 +32,9 @@ summarise the main changes rather than listing every commit.
   processor with AVX2.
 - Closing a window no longer asks to save an empty figure, or a saved figure, workspace or layout that was
   only opened. A file added to the window of another file still asks, because Save writes both.
+- Native Wayland (`SPECTRA_WAYLAND_NATIVE=1`) on a display with a scale, such as 150 or 200 %: the
+  interface has its normal size, plots fill the canvas and follow the mouse, and a tab torn out gets a
+  window of the right size.
 
 ## [0.8.1] - 2026-12-24
 

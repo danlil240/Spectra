@@ -8,6 +8,7 @@
 #include <spectra/math3d.hpp>
 #include <spectra/series.hpp>
 
+#include "render/pixel_scale.hpp"
 #include "render/renderer.hpp"
 #include "render/text_renderer.hpp"
 #include "scene/mesh_primitives.hpp"
@@ -456,8 +457,9 @@ void SceneRenderer::render(Renderer&                   renderer,
     // The window flushes plot text only while a plot canvas is visible, so the
     // labels are flushed here, clipped to the 3D view.
     Backend&    backend = renderer.backend();
-    const float width   = static_cast<float>(backend.swapchain_width());
-    const float height  = static_cast<float>(backend.swapchain_height());
+    const float scale   = backend.pixel_scale();
+    const float width   = static_cast<float>(logical_extent(backend.swapchain_width(), scale));
+    const float height  = static_cast<float>(logical_extent(backend.swapchain_height(), scale));
     set_region(backend, viewport);
     backend.set_viewport(0.0f, 0.0f, width, height);
     text_renderer.flush_depth(backend, width, height);

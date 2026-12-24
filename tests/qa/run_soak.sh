@@ -37,6 +37,7 @@ mkdir -p "$out"
 
 export HOME="$tmp/home"
 export XDG_CONFIG_HOME="$tmp/home/.config"
+export SPECTRA_CONFIG_DIR="$XDG_CONFIG_HOME/spectra"   # wins over the two above when set
 export XDG_RUNTIME_DIR="$tmp/xdg"
 
 if [ -z "${VK_ICD_FILENAMES:-}" ] && [ -z "${VK_DRIVER_FILES:-}" ]; then

@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <spectra/axes.hpp>
@@ -165,6 +166,18 @@ std::optional<size_t> histogram_bin_at(const HistogramSeries& hist, double x, do
 
 /// Histogram bin whose x range contains @p x (ignoring y).
 std::optional<size_t> histogram_bin_at_x(const HistogramSeries& hist, double x);
+
+/// Call @p fn(index, x, y) for the samples of @p s around x in [@p lo, @p hi],
+/// in absolute coordinates, until it returns false: the samples of lines and
+/// scatter plots, the heads of stems, the value of each bar and of each
+/// histogram bin (at its centre).  Sorted x is searched, not scanned; the
+/// neighbours just outside come too, and values may be NaN (a gap).
+using SampleFn = std::function<bool(size_t, double, double)>;
+void visit_samples(const Series& s, double lo, double hi, const SampleFn& fn);
+
+/// Whether a stem, bar or histogram bin of @p s (from its base to its value)
+/// reaches into the box, in absolute coordinates.
+bool area_in_box(const Series& s, double x_lo, double x_hi, double y_lo, double y_hi);
 
 /// Contour level of the geometry point @p point_index (x_data()/y_data()).
 std::optional<float> contour_level_for_point(const ContourSeries& contour, size_t point_index);

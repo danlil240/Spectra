@@ -32,6 +32,13 @@ TEST(LineSeries, ConstructWithData)
     EXPECT_FLOAT_EQ(yd[1], 5.0f);
 }
 
+template <typename S>
+class TrimmedStream : public testing::Test
+{
+};
+using TrimmedStreams = testing::Types<LineSeries, ScatterSeries>;
+TYPED_TEST_SUITE(TrimmedStream, TrimmedStreams);
+
 TEST(LineSeries, TracksMonotonicXForIndexedInteraction)
 {
     std::vector<float> sorted_x = {1.0f, 2.0f, 3.0f};
@@ -47,6 +54,35 @@ TEST(LineSeries, TracksMonotonicXForIndexedInteraction)
     std::vector<float> replacement = {-2.0f, -1.0f, 0.0f};
     series.set_x(replacement);
     EXPECT_TRUE(series.x_is_sorted());
+}
+
+// A late sample or a missing time counts only while it is there: a live stream
+// gets its fast paths back once it was trimmed away.
+TYPED_TEST(TrimmedStream, IsSortedAgainWithoutTheLateSample)
+{
+    TypeParam s;
+    for (const float x : {0.0f, 1.0f, 0.5f, 2.0f, 3.0f})
+        s.append(x, 0.0f);
+    EXPECT_FALSE(s.x_is_sorted());
+    s.trim_to_max_points(4);   // 1, 0.5, 2, 3
+    EXPECT_FALSE(s.x_is_sorted());
+    s.trim_to_max_points(3);   // 0.5, 2, 3
+    EXPECT_TRUE(s.x_is_sorted());
+
+    s.append(std::numeric_limits<float>::quiet_NaN(), 0.0f);
+    s.append(4.0f, 0.0f);
+    s.trim_to_max_points(2);
+    EXPECT_FALSE(s.x_is_sorted());
+    s.trim_to_max_points(1);
+    EXPECT_TRUE(s.x_is_sorted());
+
+    // Replaced as a whole, the last fault decides.
+    const std::vector<float> x = {3.0f, 1.0f, 2.0f, 0.0f, 5.0f, 6.0f};
+    s.set_x(x).set_y(x);
+    s.trim_to_max_points(4);
+    EXPECT_FALSE(s.x_is_sorted());
+    s.trim_to_max_points(3);
+    EXPECT_TRUE(s.x_is_sorted());
 }
 
 TEST(LineSeries, TracksMonotonicXAcrossThreadSafeCommits)
@@ -269,4 +305,25 @@ TEST(LineSeries, TrimToMaxPoints)
     EXPECT_EQ(s.point_count(), 3u);
     EXPECT_FLOAT_EQ(s.x_data()[0], 3.0f);
     EXPECT_FLOAT_EQ(s.y_data()[0], 30.0f);
+}
+
+TEST(SeriesData, AScatterKeepsItsNewestPoints)
+{
+    const double              t0 = 1766480523.0;
+    const std::vector<double> x  = {t0, t0 + 0.25, t0 + 0.5, t0 + 0.75};
+    const std::vector<double> y  = {1.0, 2.0, 3.0, 4.0};
+    ScatterSeries             s(x, y);
+    s.color_values(std::vector<float>{10.0f, 20.0f, 30.0f, 40.0f});
+    s.clear_dirty();
+
+    EXPECT_EQ(s.trim_to_max_points(4), 0u);
+    EXPECT_FALSE(s.is_dirty());
+    EXPECT_EQ(s.trim_to_max_points(2), 2u);
+
+    ASSERT_EQ(s.point_count(), 2u);
+    EXPECT_TRUE(s.is_dirty());
+    EXPECT_EQ(s.x_offset() + s.x_at(0), t0 + 0.5);
+    EXPECT_EQ(s.y_offset() + s.y_at(1), 4.0);
+    ASSERT_EQ(s.color_values_data().size(), 2u);
+    EXPECT_EQ(s.color_values_data()[0], 30.0f);
 }

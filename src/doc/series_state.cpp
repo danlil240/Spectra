@@ -316,13 +316,13 @@ fb::Shapes3DStateT capture(const ShapeSeries3D& series)
         auto o                    = std::make_unique<fb::ShapeDef3DT>();
         o->type                   = static_cast<fb::Shape3DType>(d.type);
         o->color                  = color_state(d.shape_color);
-        o->params                 = fb::Params7(d.params[0],
-                                d.params[1],
-                                d.params[2],
-                                d.params[3],
-                                d.params[4],
-                                d.params[5],
-                                d.params[6]);
+        o->params                 = fb::Params7(static_cast<float>(d.params[0]),
+                                static_cast<float>(d.params[1]),
+                                static_cast<float>(d.params[2]),
+                                static_cast<float>(d.params[3]),
+                                static_cast<float>(d.params[4]),
+                                static_cast<float>(d.params[5]),
+                                static_cast<float>(d.params[6]));
         o->segments               = d.segments;
         o->arrow_head_length_frac = d.arrow_head_length_frac;
         o->arrow_head_radius_mult = d.arrow_head_radius_mult;

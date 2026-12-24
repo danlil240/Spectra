@@ -181,13 +181,16 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
             (ax1 - ax0) / static_cast<double>(std::max<uint32_t>(1, line_view_.columns));
         const double inv_w = (col_w != 0.0 && std::isfinite(col_w)) ? 1.0 / col_w : 0.0;
         line_keep_scratch_.clear();
+        const StreamPosition stream = stream_position(line);
+        gpu.line_blocks.follow(stream.edition, stream.first);
         data::m4_decimate_sorted(
             ys,
             range.first_pt,
             static_cast<size_t>(range.first_pt) + range.pt_count,
             line_view_.columns,
             [&](size_t i) { return (to_axis_space(xscale, xs[i] + xoff) - ax0) * inv_w; },
-            line_keep_scratch_);
+            line_keep_scratch_,
+            &gpu.line_blocks);
         for (const uint32_t i : line_keep_scratch_)
         {
             px.push_back(xs[i]);
@@ -301,12 +304,39 @@ TextureHandle Renderer::colormap_lut(SeriesGpuData& gpu, const Colormap& cm)
     return gpu.lut_texture;
 }
 
+namespace
+{
+
+// Centroid of the vertices referenced by one ShapeSeries3D index block.  Each
+// shape owns a contiguous vertex block, so they are all from the lowest index to
+// the highest.
+vec3 block_centroid(const Series3DGeometry& g, const ShapeSeries3D::ShapeIndexRange& block)
+{
+    if (block.index_count == 0)
+        return {};
+    const auto indices  = g.triangles.subspan(block.first_index, block.index_count);
+    const auto [lo, hi] = std::minmax_element(indices.begin(), indices.end());
+    float sum[3]        = {};
+    for (size_t v = *lo; v <= *hi; ++v)
+        for (size_t a = 0; a < 3; ++a)
+            sum[a] += g.vertices[v * 6 + a];
+    const auto n = static_cast<float>(*hi - *lo + 1);
+    return {sum[0] / n, sum[1] / n, sum[2] / n};
+}
+
+}   // namespace
+
 void Renderer::upload_series3d(Series& series, SeriesGpuData& gpu)
 {
     const Series3DModule& module = *gpu.module3d;
     if (module.prepare)
         module.prepare(series);
-    const Series3DGeometry g = module.geometry(series);
+    gpu.origin3d             = origin3d_;
+    const Series3DGeometry g = module.geometry(series, gpu.origin3d);
+    gpu.shape_centroids.clear();
+    if (const auto* shapes = dynamic_cast<const ShapeSeries3D*>(&series))
+        for (const auto& block : shapes->shape_ranges())
+            gpu.shape_centroids.push_back(gpu.origin3d + block_centroid(g, block));
 
     // Fills a buffer, replacing it by a larger one when the data outgrew it.
     auto fill = [&](BufferHandle& buffer, size_t& capacity, BufferUsage usage, const auto& data)
@@ -372,7 +402,7 @@ void Renderer::upload_series3d(Series& series, SeriesGpuData& gpu)
         fill(gpu.index_buffer, gpu.index_capacity, BufferUsage::Index, g.triangles);
         fill(gpu.aux_index_buffer, gpu.aux_index_capacity, BufferUsage::Index, g.edges);
         const std::vector<float> floor =
-            module.floor_lines ? module.floor_lines(series) : std::vector<float>{};
+            module.floor_lines ? module.floor_lines(series, gpu.origin3d) : std::vector<float>{};
         fill(gpu.aux_vertex_buffer, gpu.aux_vertex_capacity, BufferUsage::Vertex, floor);
         const bool drawn     = gpu.ssbo && !g.vertices.empty();
         gpu.uploaded_count   = g.vertices.size() / 6;

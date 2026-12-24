@@ -37,7 +37,7 @@ std::unique_ptr<Series> prepared_copy(const Series& series)
     return copy;
 }
 
-Series3DGeometry geometry(const Series& series)
+Series3DGeometry geometry(const Series& series, const vec3& origin)
 {
     const auto&      s = static_cast<const SurfaceSeries&>(series);
     Series3DGeometry g;
@@ -45,6 +45,22 @@ Series3DGeometry geometry(const Series& series)
         return g;
     // Both meshes have the grid's vertices, in the same order.
     g.vertices = s.wireframe() ? s.wireframe_mesh().vertices : s.mesh().vertices;
+    if (origin != vec3{})
+    {
+        const SampleChunk x    = s.x_grid_samples();
+        const SampleChunk y    = s.y_grid_samples();
+        const SampleChunk z    = s.z_samples();
+        const auto        cols = static_cast<size_t>(s.cols());
+        g.own[0].assign(g.vertices.begin(), g.vertices.end());
+        for (size_t i = 0; i < g.own[0].size() / 6; ++i)
+        {
+            float* v = &g.own[0][i * 6];
+            v[0]     = static_cast<float>(x[i % cols] - origin.x);
+            v[1]     = static_cast<float>(y[i / cols] - origin.y);
+            v[2]     = static_cast<float>(z[i] - origin.z);
+        }
+        g.vertices = g.own[0];
+    }
     if (!s.wireframe())
         g.triangles = s.mesh().indices;
     if (needs_lines(s))
@@ -52,10 +68,10 @@ Series3DGeometry geometry(const Series& series)
     return g;
 }
 
-std::vector<float> floor_lines(const Series& series)
+std::vector<float> floor_lines(const Series& series, const vec3& origin)
 {
     const auto& s = static_cast<const SurfaceSeries&>(series);
-    return s.contour_projection() ? s.contour_segments() : std::vector<float>{};
+    return s.contour_projection() ? s.contour_segments(origin) : std::vector<float>{};
 }
 
 void build(const SeriesView& view, std::vector<Series3DPrimitive>& out)
@@ -66,8 +82,8 @@ void build(const SeriesView& view, std::vector<Series3DPrimitive>& out)
     auto by_value = [&](Series3DPrimitive& p)
     {
         p.colormap  = &s.cmap();
-        p.value_min = s.colormap_min();
-        p.value_max = s.colormap_max();
+        p.value_min = s.color_value_min();
+        p.value_max = s.color_value_max();
     };
 
     auto& p = s.wireframe() ? series_module::add(out,

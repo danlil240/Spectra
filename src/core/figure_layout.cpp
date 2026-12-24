@@ -105,6 +105,18 @@ float suptitle_line_height(float s)
 
 }   // namespace
 
+bool layout_hold_due(const Figure& fig, std::chrono::steady_clock::time_point now)
+{
+    const std::vector<Axes*> list = axes_with_twins(fig);
+    return std::any_of(list.begin(),
+                       list.end(),
+                       [now](const Axes* axes)
+                       {
+                           const Axes::LayoutHold& h = axes->layout_hold();
+                           return h.moving && now - h.last_change >= HOLD_SETTLE;
+                       });
+}
+
 std::vector<Axes*> axes_with_twins(const Figure& fig)
 {
     std::vector<Axes*> out;

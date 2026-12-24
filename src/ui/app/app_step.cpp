@@ -19,6 +19,7 @@
 #include "io/export_registry.hpp"
 #include "io/logs/log_reader_registry.hpp"
 #include "math/data_transform.hpp"
+#include "render/msaa_setting.hpp"
 #include "render/renderer.hpp"
 #include "ui/app/render_to_file.hpp"
 #include "ui/app/figure_clock.hpp"
@@ -156,6 +157,8 @@ App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(conf
 #endif
         return;
     }
+    backend_->set_msaa_samples(
+        msaa_setting(config_.msaa, !config_.headless && backend_->draws_on_cpu()));
 
     // Create the App-owned ThemeManager and register it as the active instance
     // so ThemeManager::instance() returns this object instead of the fallback
@@ -1379,11 +1382,13 @@ void App::write_pending_exports_offscreen()
             if (!req.svg_path.empty())
             {
                 ExportOptions o{0, 0, theme(req.svg_theme), req.svg_transparent};
+                o.vectors_only = req.svg_vectors_only;
                 render_figure_copy(*fig, req.svg_path, "svg", o);
             }
             if (!req.pdf_path.empty())
             {
                 ExportOptions o{0, 0, theme(req.pdf_theme), req.pdf_transparent};
+                o.vectors_only = req.pdf_vectors_only;
                 render_figure_copy(*fig, req.pdf_path, "pdf", o);
             }
             if (!req.video_path.empty())

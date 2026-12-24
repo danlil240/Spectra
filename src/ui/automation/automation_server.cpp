@@ -119,6 +119,7 @@ bool AutomationServer::start(const std::string& socket_path)
 {
 #ifdef _WIN32
     (void)socket_path;
+    SPECTRA_LOG_WARN("automation", "Automation is not supported on Windows");
     return false;
 #else
     if (running_.load())
@@ -203,13 +204,11 @@ void AutomationServer::stop()
     }
 
     {
-        std::lock_guard lock(clients_mutex_);
+        // Wake the client threads and wait for them; they close their own fds.
+        std::unique_lock lock(clients_mutex_);
         for (int fd : client_fds_)
-        {
             ::shutdown(fd, SHUT_RDWR);
-            ::close(fd);
-        }
-        client_fds_.clear();
+        clients_cv_.wait(lock, [this] { return active_clients_ == 0; });
     }
 
     if (!socket_path_.empty())
@@ -339,6 +338,7 @@ void AutomationServer::listener_thread_fn()
         {
             std::lock_guard lock(clients_mutex_);
             client_fds_.push_back(cfd);
+            ++active_clients_;
         }
         SPECTRA_LOG_DEBUG("automation", "Client connected fd=" + std::to_string(cfd));
         std::thread(&AutomationServer::handle_client, this, cfd).detach();
@@ -410,11 +410,13 @@ void AutomationServer::handle_client(int client_fd)
         }
     }
 
-    ::close(client_fd);
     {
         std::lock_guard lock(clients_mutex_);
         client_fds_.erase(std::remove(client_fds_.begin(), client_fds_.end(), client_fd),
                           client_fds_.end());
+        ::close(client_fd);
+        --active_clients_;
+        clients_cv_.notify_all();   // under the lock: stop() may destroy us next
     }
 #else
     (void)client_fd;
@@ -436,7 +438,12 @@ void AutomationServer::send_response(int fd, const std::string& json)
     size_t      total = 0;
     while (total < msg.size())
     {
+    // A client that is gone must not end the app with SIGPIPE.
+    #ifdef MSG_NOSIGNAL
+        ssize_t w = ::send(fd, msg.data() + total, msg.size() - total, MSG_NOSIGNAL);
+    #else
         ssize_t w = ::write(fd, msg.data() + total, msg.size() - total);
+    #endif
         if (w <= 0)
             break;
         total += static_cast<size_t>(w);

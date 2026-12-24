@@ -851,6 +851,28 @@ inline ScatterSeries3D& scatter3(std::span<const float> x,
     return ref;
 }
 
+/// The same from doubles: positions far from zero, such as map coordinates in
+/// metres, keep their small differences.
+inline LineSeries3D& plot3(std::span<const double> x,
+                           std::span<const double> y,
+                           std::span<const double> z)
+{
+    auto& ax  = detail::easy_state().ensure_axes3d();
+    auto& ref = ax.line3d(x, y, z);
+    ax.auto_fit();
+    return ref;
+}
+
+inline ScatterSeries3D& scatter3(std::span<const double> x,
+                                 std::span<const double> y,
+                                 std::span<const double> z)
+{
+    auto& ax  = detail::easy_state().ensure_axes3d();
+    auto& ref = ax.scatter3d(x, y, z);
+    ax.auto_fit();
+    return ref;
+}
+
 /// Braced-list convenience overloads for 3D line / scatter plots.
 inline LineSeries3D& plot3(std::initializer_list<float> x,
                            std::initializer_list<float> y,
@@ -881,8 +903,26 @@ inline SurfaceSeries& surf(std::span<const float> x_grid,
     return ref;
 }
 
+inline SurfaceSeries& surf(std::span<const double> x_grid,
+                           std::span<const double> y_grid,
+                           std::span<const double> z_values)
+{
+    auto& ax  = detail::easy_state().ensure_axes3d();
+    auto& ref = ax.surface(x_grid, y_grid, z_values);
+    ax.auto_fit();
+    return ref;
+}
+
 /// Mesh plot.
 inline MeshSeries& mesh(std::span<const float> vertices, std::span<const uint32_t> indices)
+{
+    auto& ax  = detail::easy_state().ensure_axes3d();
+    auto& ref = ax.mesh(vertices, indices);
+    ax.auto_fit();
+    return ref;
+}
+
+inline MeshSeries& mesh(std::span<const double> vertices, std::span<const uint32_t> indices)
 {
     auto& ax  = detail::easy_state().ensure_axes3d();
     auto& ref = ax.mesh(vertices, indices);

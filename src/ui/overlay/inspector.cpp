@@ -6,6 +6,7 @@
     #include <cmath>
     #include <format>
     #include <imgui.h>
+    #include "core/bidi.hpp"
     #include "core/legend_layout.hpp"
     #include <iterator>
     #include <limits>
@@ -1208,7 +1209,7 @@ void Inspector::draw_series_browser(Figure& fig)
                             ImGui::GetFontSize(),
                             ImVec2(x_name, cy - text_h * 0.5f),
                             ImGui::ColorConvertFloat4ToU32(text_col),
-                            name);
+                            visual_order(name).c_str());
                 dl->PopClipRect();
             }
 

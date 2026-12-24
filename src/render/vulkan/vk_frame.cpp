@@ -429,15 +429,15 @@ void VulkanBackend::bind_buffer(BufferHandle handle, uint32_t binding)
         return;
     }
 
-    auto& entry    = it->second;
-    entry.last_use = frame_counter_ + 1;   // the submission being recorded
+    auto& entry = it->second;
+    auto& mem   = memory_for_draw(entry);
     if (entry.usage != BufferUsage::Uniform)
         geometry_missing_ =
-            entry.usage == BufferUsage::Storage && entry.descriptor_set == VK_NULL_HANDLE;
+            entry.usage == BufferUsage::Storage && mem.descriptor_set == VK_NULL_HANDLE;
 
     VkPipelineLayout layout =
         current_pipeline_layout_ ? current_pipeline_layout_ : pipeline_layout_;
-    if (entry.usage == BufferUsage::Uniform && entry.descriptor_set != VK_NULL_HANDLE)
+    if (entry.usage == BufferUsage::Uniform && mem.descriptor_set != VK_NULL_HANDLE)
     {
         uint32_t dynamic_offset = ubo_bound_offset_;
         vkCmdBindDescriptorSets(active_window_->current_cmd,
@@ -445,25 +445,25 @@ void VulkanBackend::bind_buffer(BufferHandle handle, uint32_t binding)
                                 layout,
                                 0,
                                 1,
-                                &entry.descriptor_set,
+                                &mem.descriptor_set,
                                 1,
                                 &dynamic_offset);
     }
-    else if (entry.usage == BufferUsage::Storage && entry.descriptor_set != VK_NULL_HANDLE)
+    else if (entry.usage == BufferUsage::Storage && mem.descriptor_set != VK_NULL_HANDLE)
     {
         vkCmdBindDescriptorSets(active_window_->current_cmd,
                                 VK_PIPELINE_BIND_POINT_GRAPHICS,
                                 layout,
                                 1,
                                 1,
-                                &entry.descriptor_set,
+                                &mem.descriptor_set,
                                 0,
                                 nullptr);
     }
     else if (entry.usage == BufferUsage::Vertex)
     {
         // Only actual vertex buffers may be bound as vertex buffers.
-        VkBuffer     bufs[]    = {entry.gpu_buffer.buffer()};
+        VkBuffer     bufs[]    = {mem.gpu_buffer.buffer()};
         VkDeviceSize offsets[] = {0};
         vkCmdBindVertexBuffers(active_window_->current_cmd, binding, 1, bufs, offsets);
     }
@@ -477,10 +477,8 @@ void VulkanBackend::bind_index_buffer(BufferHandle handle)
     if (indices_missing_)
         return;
 
-    auto& entry    = it->second;
-    entry.last_use = frame_counter_ + 1;
     vkCmdBindIndexBuffer(active_window_->current_cmd,
-                         entry.gpu_buffer.buffer(),
+                         memory_for_draw(it->second).gpu_buffer.buffer(),
                          0,
                          VK_INDEX_TYPE_UINT32);
 }

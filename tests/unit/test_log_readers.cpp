@@ -16,10 +16,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -778,6 +780,53 @@ TEST(McapLogReader, ReportsHowFarItIsWithoutASummary)
         EXPECT_LE(read.load(), size) << "summary " << summary;
         std::filesystem::remove(path);
     }
+}
+
+// The times are kept once per topic: a field that some messages lack, or that
+// occurs twice in one, must still get the times of its own messages.
+TEST(McapLogReader, ColumnsRememberTheirMessages)
+{
+    McapLogReader::Column every;
+    for (uint32_t m = 3; m < 6; ++m)
+        every.append(m, m * 0.5);
+    ASSERT_EQ(every.size(), 3u);
+    EXPECT_EQ(every.message(0), 3u);
+    EXPECT_EQ(every.message(2), 5u);
+    EXPECT_EQ(every.value(2), 2.5);
+
+    McapLogReader::Column some;
+    some.append(0, 1.5);
+    some.append(1, 0.1);   // no float: all values become doubles
+    some.append(4, 1783350621752999.0);
+    some.append(4, std::numeric_limits<double>::quiet_NaN());
+    some.append(5, 2.0);
+    ASSERT_EQ(some.size(), 5u);
+    const uint32_t messages[] = {0, 1, 4, 4, 5};
+    for (size_t i = 0; i < 5; ++i)
+        EXPECT_EQ(some.message(i), messages[i]) << i;
+    EXPECT_EQ(some.value(0), 1.5);
+    EXPECT_EQ(some.value(1), 0.1);
+    EXPECT_EQ(some.value(2), 1783350621752999.0);
+    EXPECT_TRUE(std::isnan(some.value(3)));
+    EXPECT_EQ(some.value(4), 2.0);
+}
+
+// Arrays too long to list were left out without a word.
+TEST(McapLogReader, NamesTheArraysItLeavesOut)
+{
+    const std::string      path = write_mcap_fixture("long_arrays.mcap", true);
+    McapLogReader::Options options;
+    options.max_array_elements = 1;
+    McapLogReader reader(options);
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    std::string all;
+    for (const auto& w : reader.warnings())
+        all += w + "\n";
+    EXPECT_NE(all.find("/telemetry: arrays with more than 1 values are not listed (cells)"),
+              std::string::npos)
+        << all;
+    EXPECT_NE(all.find("fixed"), std::string::npos) << all;
+    std::filesystem::remove(path);
 }
 
 TEST(McapLogReader, RejectsNonMcapFiles)

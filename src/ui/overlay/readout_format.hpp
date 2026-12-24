@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <format>
 #include <string>
 
@@ -28,6 +29,32 @@ inline std::string format_readout_value(double v, int sig_digits)
         return out;
     }
     return std::format("{:.{}g}", v, sig_digits);
+}
+
+// Shortest text that reads back as the sample it shows: @p stored + @p offset,
+// @p stored kept as a float when @p single.  0.3f reads 0.3, not 0.30000001.
+inline std::string format_sample(double stored, double offset = 0.0, bool single = false)
+{
+    const double v = stored + offset;
+    if (!std::isfinite(v))
+        return format_readout_value(v, 8);
+    const double av        = std::abs(v);
+    const bool   fixed     = av == 0.0 || (av >= 1e-4 && av < 1e15);
+    const auto   same_text = [&](const std::string& text)
+    {
+        const double read = std::strtod(text.c_str(), nullptr);
+        if (single)
+            return static_cast<float>(read - offset) == static_cast<float>(stored);
+        return read == v;
+    };
+    for (int digits = 0; digits <= 17; ++digits)
+    {
+        std::string text =
+            fixed ? std::format("{:.{}f}", v, digits) : std::format("{:.{}e}", v, digits);
+        if (same_text(text))
+            return text;
+    }
+    return std::format("{:.17g}", v);
 }
 
 // Compact data coordinate for crosshair axis labels, which sit in a small box

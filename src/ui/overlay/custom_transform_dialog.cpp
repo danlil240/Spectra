@@ -85,7 +85,7 @@ size_t run_formula(ExpressionEngine&                 engine,
                    data::SampleView                  x_in,
                    data::SampleView                  y_in,
                    std::vector<double>&              x_out,
-                   std::vector<float>&               y_out,
+                   std::vector<double>&              y_out,
                    size_t                            limit = std::numeric_limits<size_t>::max())
 {
     // A new binding per series: deriv / integ / lowpass start over.
@@ -115,7 +115,7 @@ size_t run_formula(ExpressionEngine&                 engine,
     {
         const double result = points.evaluate(x_in[i], y_in[i], i, n);
         x_out[i]            = to_x ? result : x_in[i];
-        y_out[i]            = static_cast<float>(to_x ? y_in[i] : result);
+        y_out[i]            = to_x ? y_in[i] : result;
     }
     return n;
 }
@@ -192,7 +192,7 @@ bool register_formula_preset(const std::string& name,
                                              const data::SampleView& x_in,
                                              const data::SampleView& y_in,
                                              std::vector<double>&    x_out,
-                                             std::vector<float>&     y_out)
+                                             std::vector<double>&    y_out)
     {
         ExpressionEngine engine;
         if (!compile_formula(engine, formula).ok)
@@ -212,8 +212,10 @@ bool register_formula_preset(const std::string& name,
                    std::vector<float>&    y_out)
         {
             std::vector<double> x;
-            evaluate(std::nullopt, x_in, y_in, x, y_out);
+            std::vector<double> y;
+            evaluate(std::nullopt, x_in, y_in, x, y);
             x_out.assign(x.begin(), x.end());
+            y_out.assign(y.begin(), y.end());
         },
         "Custom: " + formula);
     set_origin_transform(
@@ -222,7 +224,7 @@ bool register_formula_preset(const std::string& name,
                    const data::SampleView& x_in,
                    const data::SampleView& y_in,
                    std::vector<double>&    x_out,
-                   std::vector<float>&     y_out) { evaluate(x_origin, x_in, y_in, x_out, y_out); },
+                   std::vector<double>&    y_out) { evaluate(x_origin, x_in, y_in, x_out, y_out); },
         one_result);
     return true;
 }
@@ -1083,7 +1085,7 @@ FormulaPreview CustomTransformDialog::preview() const
     bool any = false;
     for (size_t i = 0; i < out.y.size(); ++i)
     {
-        const double v = apply_to_x_ ? out.x[i] : static_cast<double>(out.y[i]);
+        const double v = apply_to_x_ ? out.x[i] : out.y[i];
         if (!std::isfinite(v))
         {
             ++out.gaps;
@@ -1188,7 +1190,7 @@ void CustomTransformDialog::draw_preview()
     dl->PushClipRect(min, max, true);
     for (size_t i = 0; i < n; ++i)
     {
-        const double v = apply_to_x_ ? p.x[i] : static_cast<double>(p.y[i]);
+        const double v = apply_to_x_ ? p.x[i] : p.y[i];
         if (!std::isfinite(v) || (by_time && !std::isfinite(p.x[i])))
         {
             end_column();
@@ -1428,7 +1430,7 @@ bool CustomTransformDialog::apply()
                                         const data::SampleView& x_data,
                                         const data::SampleView& y_data,
                                         std::vector<double>&    result_x,
-                                        std::vector<float>&     result_y)
+                                        std::vector<double>&    result_y)
     { run_formula(*engine, series->refs, to_x, x_origin, x_data, y_data, result_x, result_y); };
 
     std::string formula = formula_buf_;

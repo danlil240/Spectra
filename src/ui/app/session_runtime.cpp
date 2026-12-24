@@ -947,6 +947,19 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                                pd.figure_id,
                                moved_figure,
                                std::move(moved));
+            if (new_wctx)
+            {
+                for (const FigureId id : pd.more)
+                    window_mgr->move_figure(id, src_wctx->id, new_wctx->id);
+                if (new_wctx->ui_ctx && !pd.file.empty())
+                {
+                    if (!pd.more.empty() && new_wctx->ui_ctx->fig_mgr)
+                        new_wctx->ui_ctx->fig_mgr->switch_to(pd.figure_id);
+                    new_wctx->ui_ctx->document.adopt_file(pd.file, pd.file_stamp);
+                }
+                if (src_wctx->assigned_figures.empty() && !src_wctx->should_close)
+                    window_mgr->retire_window(*src_wctx);
+            }
 
             frame_state.active_figure_id = src_fm->active_index();
             frame_state.active_figure    = registry_.get(frame_state.active_figure_id);

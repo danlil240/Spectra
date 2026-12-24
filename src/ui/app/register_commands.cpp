@@ -6,6 +6,7 @@
 
 #include <spectra/logger.hpp>
 
+#include "commands/command_availability.hpp"
 #include "commands/command_context.hpp"
 #include "commands/command_descriptor.hpp"
 #include "commands/command_groups.hpp"
@@ -52,6 +53,7 @@ void register_standard_commands(const CommandBindings& b)
     register_descriptors(reg, mgr, make_style_commands(ctx));
     register_descriptors(reg, mgr, make_axes_style_commands(ctx));
     register_descriptors(reg, mgr, make_axes_commands(ctx));
+    bind_command_availability(reg, ctx);
 
     ui_ctx.shortcut_mgr.register_defaults();
 

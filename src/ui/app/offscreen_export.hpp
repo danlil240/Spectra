@@ -34,7 +34,8 @@ struct OffscreenExportJob
     std::string app_palette;    ///< data palette it starts with
     std::string export_theme;   ///< ExportOptions::theme ("" = app_theme)
     std::string style;          ///< plot style to apply first ("" = keep)
-    bool        transparent = false;
+    bool        transparent  = false;
+    bool        vectors_only = false;   ///< ExportOptions::vectors_only
     /// The backend of the windows: rendering on its device does not stop them,
     /// starting another one can.  It must outlive the job.  Null: a new device.
     const VulkanBackend* device_of = nullptr;

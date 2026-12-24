@@ -161,4 +161,9 @@ float layout_figure(Figure&                               fig,
                     float                                 text_scale,
                     std::chrono::steady_clock::time_point now);
 
+/// True when a view of @p fig has come to rest but its layout still holds the
+/// room of the motion: the next layout_figure() releases it, so draw a frame.
+bool layout_hold_due(const Figure&                         fig,
+                     std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+
 }   // namespace spectra

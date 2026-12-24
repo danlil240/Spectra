@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -64,6 +65,11 @@ class VulkanBackend : public Backend
 
     // The most samples the device has for color and depth, up to @p samples.
     void set_msaa_samples(uint32_t samples) override;
+    // Buffers that stay the same are drawn from copies in the graphics card's own
+    // memory: how much of it they may take (init() sets it, 0 where that memory is
+    // no faster) and what they take now.
+    void         set_device_copy_budget(VkDeviceSize bytes) { device_copy_budget_ = bytes; }
+    VkDeviceSize device_copy_bytes() const { return device_copy_bytes_; }
 
     PipelineHandle create_pipeline(PipelineType type) override;
     PipelineHandle create_custom_pipeline(const CustomPipelineDesc& desc) override;
@@ -237,6 +243,10 @@ class VulkanBackend : public Backend
 
     // Returns true if the Vulkan device has been lost (unrecoverable)
     bool is_device_lost() const override { return device_lost_; }
+    bool draws_on_cpu() const override
+    {
+        return ctx_.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+    }
 
     struct GpuMemoryStats
     {
@@ -304,9 +314,13 @@ class VulkanBackend : public Backend
    private:
     vk::DeviceContext    ctx_;
     vk::OffscreenContext offscreen_;
-    bool                 headless_    = false;
-    bool                 device_lost_ = false;   // set on VK_ERROR_DEVICE_LOST — unrecoverable
-    float                pixel_scale_ = 1.0f;    // framebuffer px per logical px (HiDPI export)
+    // After render targets could not be made: true when it is worth trying again
+    // without MSAA, whose images need most of the memory.
+    bool give_up_msaa(const char* reason);
+
+    bool  headless_    = false;
+    bool  device_lost_ = false;   // set on VK_ERROR_DEVICE_LOST — unrecoverable
+    float pixel_scale_ = 1.0f;    // framebuffer px per logical px (HiDPI export)
     const platform::SurfaceHost* surface_host_                    = nullptr;
     VmaAllocator                 vma_allocator_                   = nullptr;
     bool                         memory_budget_extension_enabled_ = false;
@@ -349,6 +363,7 @@ class VulkanBackend : public Backend
         uint64_t last_use = 0;
         // The bytes that may differ from the buffer's current memory.
         vk::StaleRange stale;
+        bool           on_device = false;   // counted in device_copy_bytes_
     };
     // The memory a buffer handle currently refers to, plus copies that earlier
     // draws may still read.  Static buffers have none; one that is rewritten
@@ -358,14 +373,28 @@ class VulkanBackend : public Backend
         BufferUsage               usage   = BufferUsage::Vertex;
         VkDeviceSize              written = 0;   // end of the bytes written so far
         std::vector<BufferMemory> spares;
+        // A copy in the graphics card's own memory, for draws, once the contents
+        // have stayed the same for a while.  Gone with the next write.
+        std::optional<BufferMemory> device_copy;
+        uint64_t                    unchanged_since = 0;   // frame_counter_ of the last write
     };
     // Creates the buffer and its descriptor set.  Throws when out of memory.
-    BufferMemory create_buffer_memory(BufferUsage usage, VkDeviceSize size_bytes);
+    BufferMemory create_buffer_memory(BufferUsage  usage,
+                                      VkDeviceSize size_bytes,
+                                      bool         on_device = false);
     void         free_buffer_memory(BufferMemory& mem);
     // Make `entry`'s current memory safe to write: when a recorded or in-flight
     // command buffer may still read it, continue in a spare with the same
     // contents outside [offset, offset + size).
     void prepare_buffer_write(BufferEntry& entry, VkDeviceSize offset, VkDeviceSize size);
+    // The memory a draw reads `entry` from.  Host memory is fine for data that
+    // changes, but a discrete GPU reads all of it over the bus in every frame, so
+    // this makes and returns the device copy when that is worth it.
+    BufferMemory&                                  memory_for_draw(BufferEntry& entry);
+    bool                                           copy_to_device(BufferEntry& entry);
+    void                                           drop_device_copy(BufferEntry& entry);
+    VkDeviceSize                                   device_copy_budget_ = 0;
+    VkDeviceSize                                   device_copy_bytes_  = 0;
     std::unordered_map<uint64_t, BufferEntry>      buffers_;
     std::unordered_map<uint64_t, VkPipeline>       pipelines_;
     std::unordered_map<uint64_t, PipelineType>     pipeline_types_;
@@ -489,6 +518,10 @@ class VulkanBackend : public Backend
     };
     PendingCapture pending_capture_;
     bool           do_capture_before_present();
+    // Begins a command buffer for a copy to the CPU; null (and logged) on failure.
+    VkCommandBuffer begin_capture_commands();
+    // Submits it, waits and frees it.  False when the copy did not run.
+    bool finish_capture_commands(VkCommandBuffer cmd);
 
     // Current frame state
     VkPipelineLayout current_pipeline_layout_ = VK_NULL_HANDLE;

@@ -2,12 +2,15 @@
 // remove one / clear all with undo, and pan the view to a tip.
 
 #include <gtest/gtest.h>
+#include <imgui.h>
 #include <map>
 #include <memory>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/figure_registry.hpp>
 #include <vector>
 
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/ops_undo.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/overlay/data_interaction.hpp"
@@ -275,6 +278,49 @@ TEST_F(MarkerActions, FindSeriesByIdAndRebindTip)
     EXPECT_EQ(reb->series, s1_);
     EXPECT_EQ(reb->axes, ax1_);
     EXPECT_FALSE(rebind_tip(di_.markers()[1], os_->instance_id(), fig_).has_value());
+}
+
+// Redo of a plot makes its series again, with the node ID it had: the tip that
+// was pinned on it comes back with its own redo.
+TEST_F(MarkerActions, RedoOfAPlotAndItsTipBringsTheTipBack)
+{
+    FigureRegistry registry;
+    const FigureId id  = registry.register_figure(std::make_unique<Figure>());
+    Figure&        fig = *registry.get(id);
+    Axes&          ax  = fig.subplot(1, 1, 1);
+    UndoManager    undo;
+    OpsUndo::install(undo,
+                     OpsUndo::Figures{[id] { return std::vector<FigureId>{id}; },
+                                      [&](FigureId f) { return registry.get(f); }});
+    DataInteraction di;
+    di.set_undo_manager(&undo);
+    di.set_figure_lookup({[&](const Figure* f) { return registry.find_id(f); },
+                          [&](FigureId f) { return registry.get(f); }});
+
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    di.update(CursorReadout{}, fig);   // the figure on show
+    ImGui::DestroyContext();
+
+    ASSERT_TRUE(edit_structure(&undo, fig, "Plot", [&](StructureChange&) { ax.line(x_, y_); }));
+    const std::uint64_t first = ax.series()[0]->instance_id();
+    ASSERT_TRUE(di.add_tip_near_x(ax, nullptr, 1.0));
+
+    ASSERT_TRUE(undo.undo());
+    EXPECT_TRUE(di.markers().empty());
+    ASSERT_TRUE(undo.undo());
+    ASSERT_TRUE(ax.series().empty());
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(ax.series().size(), 1u);
+    ASSERT_NE(ax.series()[0]->instance_id(), first);
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(di.markers().size(), 1u);
+    EXPECT_EQ(di.markers()[0].series, ax.series()[0].get());
+
+    // Removed from the popover and brought back, it is that tip again.
+    ASSERT_TRUE(remove_marker_undoable(di, 0, &undo, [&] { return &fig; }));
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(di.markers().size(), 1u);
 }
 
 // A sparse subplot grid has empty slots, and a twinx() series is in neither

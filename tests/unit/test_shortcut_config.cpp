@@ -1,4 +1,5 @@
 #include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
 
 #include "ui/commands/command_registry.hpp"
@@ -394,4 +395,44 @@ TEST(ShortcutConfigApply, OverrideOfARemovedCommandLeavesTheOthersAlone)
     EXPECT_FALSE(mgr.on_key('C', 1, 0x0002 | 0x0004));
     EXPECT_TRUE(mgr.on_key('T', 1, 0));
     EXPECT_EQ(timeline_toggles, 1);
+}
+
+// Two windows (or two running Spectras): each holds its own list.
+TEST(ShortcutConfigFile, AChangeKeepsWhatAnotherWindowSaved)
+{
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "spectra_keys_two_windows.json").string();
+    std::filesystem::remove(path);
+    ShortcutManager keys_a;
+    ShortcutManager keys_b;
+    ShortcutConfig  a;
+    ShortcutConfig  b;
+    a.set_shortcut_manager(&keys_a);
+    b.set_shortcut_manager(&keys_b);
+
+    ASSERT_TRUE(
+        a.edit_file(path, [](ShortcutConfig& c) { c.set_override("view.reset", "Ctrl+1"); }));
+    ASSERT_TRUE(
+        b.edit_file(path, [](ShortcutConfig& c) { c.set_override("view.grid", "Ctrl+2"); }));
+
+    ShortcutConfig disk;
+    ASSERT_TRUE(disk.load(path));
+    EXPECT_TRUE(disk.has_override("view.reset"));
+    EXPECT_TRUE(disk.has_override("view.grid"));
+    std::filesystem::remove(path);
+}
+
+TEST(ShortcutConfigFile, AFileOfANewerVersionIsKept)
+{
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "spectra_keys_newer.json").string();
+    const std::string newer = R"({"version": 9, "bindings": []})";
+    std::ofstream(path) << newer;
+    ShortcutConfig c;
+    ASSERT_TRUE(c.edit_file(path, [](ShortcutConfig& s) { s.set_override("a.b", "Ctrl+1"); }));
+    std::string text;
+    std::getline(std::ifstream(path + ".bak"), text);
+    EXPECT_EQ(text, newer);
+    std::filesystem::remove(path);
+    std::filesystem::remove(path + ".bak");
 }

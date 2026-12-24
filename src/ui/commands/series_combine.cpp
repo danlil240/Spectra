@@ -213,7 +213,7 @@ bool make_combine_spec(const std::vector<SeriesTransformTarget>& targets,
                               const data::SampleView& x_in,
                               const data::SampleView&,
                               std::vector<double>& x_out,
-                              std::vector<float>&  y_out)
+                              std::vector<double>& y_out)
     {
         std::vector<ExpressionSeriesData> sampled;
         sampled.reserve(sources.size());
@@ -243,7 +243,7 @@ bool make_combine_spec(const std::vector<SeriesTransformTarget>& targets,
         {
             for (size_t k = 0; k < columns.size(); ++k)
                 row[k] = columns[k][i];
-            y_out[i] = static_cast<float>(combine(row, op));
+            y_out[i] = combine(row, op);
         }
     };
     return true;

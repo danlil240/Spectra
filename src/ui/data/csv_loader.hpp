@@ -48,7 +48,14 @@ struct CsvData
     size_t                                num_rows  = 0;
     size_t                                num_cols  = 0;
     char                                  delimiter = ',';
-    std::string                           error;   // Non-empty on parse failure
+    // Cells of number and date columns that are neither (drawn as gaps; empty
+    // ones and "NA" are not counted), and rows with more cells than columns
+    // (the rest is ignored).  The first of each by line of the file, from 1.
+    size_t      unreadable_cells      = 0;
+    size_t      first_unreadable_line = 0;
+    size_t      long_rows             = 0;
+    size_t      first_long_line       = 0;
+    std::string error;   // Non-empty on parse failure
 
     // False for text columns and out-of-range indices.
     bool plottable(size_t column) const;
@@ -79,6 +86,9 @@ CsvData parse_csv(const std::string&       path,
 CsvData parse_csv_text(std::string_view         text,
                        std::atomic<float>*      progress = nullptr,
                        const std::atomic<bool>* cancel   = nullptr);
+
+// What of the file did not make it into the data, for the user; "" when all did.
+std::string csv_problems(const CsvData& data);
 
 // The same data with the dates of an ambiguous column read in `order`.  Other
 // columns, and orders the column already has, are left as they are.

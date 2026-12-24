@@ -4,6 +4,7 @@
 #include <spectra/fwd.hpp>
 
 #ifdef SPECTRA_USE_IMGUI
+    #include "ui/commands/ops_undo.hpp"
     #include "ui/workspace/document_session.hpp"
     #include "ui/workspace/overlay_snapshot.hpp"
 #endif
@@ -55,11 +56,12 @@ std::function<void(float)> make_series_anim_callback(const FigureRegistry&      
 
 #ifdef SPECTRA_USE_IMGUI
 // What a figure takes along to another window besides its FigureState: its
-// unsaved state (and file), data tips, notes and dragged legends.
+// unsaved state (and file), undo steps, data tips, notes and dragged legends.
 struct MovedFigure
 {
     DocumentSession::HandedFigure document;
     OverlaySnapshot               overlays;
+    OpsUndo::FigureSteps          undo;
 };
 // Call before the figure leaves @p from ...
 MovedFigure begin_figure_move(WindowUIContext& from, FigureId id, const Figure* figure);

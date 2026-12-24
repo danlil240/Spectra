@@ -21,8 +21,8 @@ layout(push_constant) uniform SeriesPC {
     float point_size;
     float data_offset_x;
     float data_offset_y;
-    uint  line_style;
-    uint  marker_type;
+    uint  first_point;   // line_style: range of points of this polyline
+    uint  last_point;    // marker_type
     float marker_size;
     float opacity;
     float dash_pattern[8];
@@ -36,11 +36,61 @@ layout(std430, set = 1, binding = 0) readonly buffer VertexData {
     vec4 points[];
 };
 
-layout(location = 0) out float v_distance_to_edge;
-layout(location = 1) out float v_line_length;
-layout(location = 2) out float v_along_line;
-layout(location = 3) out float v_cumulative_dist;
-layout(location = 4) out vec3 v_model_pos;
+// Logical px from the start of the segment, along and across it.  Linear on the
+// screen, whatever the depth of its ends.
+layout(location = 0) noperspective out vec2 v_pos;
+layout(location = 1) flat out float v_length;
+layout(location = 2) flat out float v_phase;     // dash phase at its start
+layout(location = 3) out vec3 v_model_pos;
+// For a translucent line, whose joints must not blend twice (as in line.vert):
+// start (xy) and end (zw) of the segments before, this one and after, and which
+// of the outer two exist (bits 0 and 1).
+layout(location = 4) flat out vec4 v_before;
+layout(location = 5) flat out vec4 v_seg;
+layout(location = 6) flat out vec4 v_after;
+layout(location = 7) flat out uint v_neighbours;
+
+// The core and the edge pass of an opaque line must get the same depth.
+invariant gl_Position;
+
+vec4 to_clip(vec4 world) {
+    precise vec4 clip = projection * view * world;
+    return clip;
+}
+
+vec2 to_screen(vec4 clip) {
+    precise vec2 s = (clip.xy / clip.w * 0.5 + 0.5) * viewport_size;
+    return s;
+}
+
+vec4 load_point(int i) {
+    return model * vec4(points[i].xyz + vec3(data_offset_x, data_offset_y, 0.0), 1.0);
+}
+
+// The segment between two points on the screen, cut at the near plane: behind
+// the camera a point has no screen position.  Must give the same bits in every
+// invocation.  False when no part of it is in front.
+bool project_segment(inout vec4 w0, inout vec4 w1, out vec4 clip0, out vec4 clip1, out vec4 seg) {
+    clip0 = to_clip(w0);
+    clip1 = to_clip(w1);
+    seg   = vec4(0.0);
+    if (!(clip0.z >= 0.0) && !(clip1.z >= 0.0))
+        return false;
+    if (clip0.z < 0.0) {
+        precise float t = clip0.z / (clip0.z - clip1.z);
+        clip0 = mix(clip0, clip1, t);
+        w0    = mix(w0, w1, t);
+    } else if (clip1.z < 0.0) {
+        precise float t = clip1.z / (clip1.z - clip0.z);
+        clip1 = mix(clip1, clip0, t);
+        w1    = mix(w1, w0, t);
+    }
+    // Also false for a NaN gap.
+    if (!(clip0.w > 0.0) || !(clip1.w > 0.0))
+        return false;
+    seg = vec4(to_screen(clip0), to_screen(clip1));
+    return !(any(isnan(seg)) || any(isinf(seg)));
+}
 
 void main() {
     // Each line segment produces 6 vertices (2 triangles = 1 quad, triangle list).
@@ -51,26 +101,25 @@ void main() {
     int corner_map[6] = int[6](0, 1, 2, 2, 1, 3);
     int corner = corner_map[tri_vert];
 
-    vec3 data_offset = vec3(data_offset_x, data_offset_y, 0.0);
+    vec4 mp0 = load_point(segment_index);
+    vec4 mp1 = load_point(segment_index + 1);
 
-    // Fetch the two endpoints of this segment (3D points)
-    vec3 p0 = points[segment_index].xyz     + data_offset;
-    vec3 p1 = points[segment_index + 1].xyz + data_offset;
+    v_before     = vec4(0.0);
+    v_seg        = vec4(0.0);
+    v_after      = vec4(0.0);
+    v_neighbours = 0u;
+    v_pos        = vec2(0.0);
+    v_length     = 0.0;
+    v_phase      = 0.0;
+    v_model_pos  = vec3(0.0);
 
-    // Transform to model space
-    vec4 mp0 = model * vec4(p0, 1.0);
-    vec4 mp1 = model * vec4(p1, 1.0);
-
-    // Project to clip space, then to screen space for width extrusion
-    mat4 vp = projection * view;
-    vec4 clip0 = vp * mp0;
-    vec4 clip1 = vp * mp1;
-
-    vec2 ndc0 = clip0.xy / clip0.w;
-    vec2 ndc1 = clip1.xy / clip1.w;
-
-    vec2 screen0 = (ndc0 * 0.5 + 0.5) * viewport_size;
-    vec2 screen1 = (ndc1 * 0.5 + 0.5) * viewport_size;
+    vec4 clip0, clip1;
+    if (!project_segment(mp0, mp1, clip0, clip1, v_seg)) {
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);   // beyond the far plane
+        return;
+    }
+    vec2 screen0 = v_seg.xy;
+    vec2 screen1 = v_seg.zw;
 
     // Direction along the segment in screen space
     vec2 dir = screen1 - screen0;
@@ -80,7 +129,8 @@ void main() {
     // Perpendicular direction (screen space)
     vec2 perp = vec2(-dir.y, dir.x);
 
-    // Extrusion: half line width + 1px AA margin
+    // Extrusion: half line width + 1px AA margin, sideways and past both ends,
+    // where the fragment shader rounds the joins and caps.
     // Cap max extrusion to avoid artifacts at extreme perspective
     float half_width = min(line_width * 0.5 + 1.0, 50.0);
 
@@ -89,21 +139,39 @@ void main() {
     float side  = ((corner & 1) == 0) ? -1.0 : 1.0;
 
     vec2 screen_pos = mix(screen0, screen1, along);
-    screen_pos += perp * side * half_width;
+    screen_pos += perp * side * half_width + dir * (along * 2.0 - 1.0) * half_width;
 
     // Convert back from screen space to NDC
     vec2 ndc = (screen_pos / viewport_size) * 2.0 - 1.0;
 
-    // Interpolate depth properly between the two endpoints
-    float depth = mix(clip0.z, clip1.z, along);
+    // Past an end the line gets no nearer than that end: a marker there is hidden
+    // by the segments in front of it only, not by their round ends.
+    float d0 = clip0.z / clip0.w;
+    float d1 = clip1.z / clip1.w;
+    float beyond = (d0 - d1) * min(half_width / max(seg_length, 0.0001), 1.0);
+    float depth = corner < 2 ? max(d0, min(d0 + beyond, 1.0)) : max(d1, min(d1 - beyond, 1.0));
     float w = mix(clip0.w, clip1.w, along);
 
-    gl_Position = vec4(ndc * w, depth, w);
+    gl_Position = vec4(ndc * w, depth * w, w);
 
-    // Pass distance to edge for AA in fragment shader
-    v_distance_to_edge = side * half_width;
-    v_line_length = seg_length;
-    v_along_line = along * seg_length;
+    v_pos    = vec2(along * seg_length + (along * 2.0 - 1.0) * half_width, side * half_width);
+    v_length = seg_length;
+
+    if (_pad2[1] == 0.0) {   // drawn in one pass: translucent
+        vec4 a, b, ca, cb;
+        if (segment_index > int(first_point)) {
+            a = load_point(segment_index - 1);
+            b = load_point(segment_index);
+            if (project_segment(a, b, ca, cb, v_before))
+                v_neighbours |= 1u;
+        }
+        if (segment_index + 1 < int(last_point)) {
+            a = load_point(segment_index + 1);
+            b = load_point(segment_index + 2);
+            if (project_segment(a, b, ca, cb, v_after))
+                v_neighbours |= 2u;
+        }
+    }
 
     // Distance along the polyline up to this segment, for dash patterns only:
     // it walks backwards through the SSBO to sum the screen-space segment
@@ -112,15 +180,13 @@ void main() {
     if (dash_count > 0) {
         int walk_limit = min(segment_index, 512);
         for (int i = segment_index - 1; i >= segment_index - walk_limit; --i) {
-            vec3 a = points[i].xyz     + data_offset;
-            vec3 b = points[i + 1].xyz + data_offset;
-            vec4 ca = vp * (model * vec4(a, 1.0));
-            vec4 cb = vp * (model * vec4(b, 1.0));
+            vec4 ca = to_clip(load_point(i));
+            vec4 cb = to_clip(load_point(i + 1));
             vec2 sa = (ca.xy / ca.w * 0.5 + 0.5) * viewport_size;
             vec2 sb = (cb.xy / cb.w * 0.5 + 0.5) * viewport_size;
             cumul += length(sb - sa);
         }
     }
-    v_cumulative_dist = cumul + along * seg_length;
+    v_phase = cumul;
     v_model_pos = mix(mp0.xyz, mp1.xyz, along);
 }

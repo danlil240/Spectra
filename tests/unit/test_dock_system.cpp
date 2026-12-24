@@ -390,7 +390,7 @@ TEST(DockSystemDropZones, TopEdge)
     ds.update_layout(Rect{0, 0, 1000, 600});
 
     ds.begin_drag(0, 500.0f, 300.0f);
-    auto target = ds.update_drag(500.0f, 10.0f);
+    auto target = ds.update_drag(500.0f, 50.0f);
     EXPECT_EQ(target.zone, DropZone::Top);
     ds.cancel_drag();
 }
@@ -556,14 +556,47 @@ TEST(DockSystemTabs, MoveFigureToPaneAtReordersAndTransfers)
     EXPECT_FALSE(right->parent()->first()->has_figure(1));
 }
 
+TEST(DockSystemDropZones, TabStripTakesTheTabItself)
+{
+    DockSystem ds;
+    ds.update_layout(Rect{0, 0, 1000, 600});
+    auto* root = ds.split_view().root();
+    root->add_figure(1);
+
+    // Pulled down onto the plot and back up: no split on the strip.
+    ds.begin_drag(1, 500.0f, 5.0f);
+    EXPECT_NE(ds.update_drag(500.0f, 80.0f).zone, DropZone::None);
+    EXPECT_EQ(ds.update_drag(500.0f, 13.0f).zone, DropZone::None);
+    EXPECT_FALSE(ds.end_drag(500.0f, 13.0f));
+    EXPECT_FALSE(ds.is_split());
+}
+
+TEST(DockSystemDropZones, NoSplitOfferedWhenAllPanesAreUsed)
+{
+    DockSystem ds;
+    ds.update_layout(Rect{0, 0, 1600, 1000});
+    FigureId next = 1;
+    while (ds.can_split())
+    {
+        const auto panes = ds.split_view().all_panes();
+        const auto id    = panes[next % panes.size()]->figure_index();
+        ASSERT_NE(ds.split_view().split_pane(id, SplitDirection::Horizontal, next++), nullptr);
+    }
+    ds.update_layout(Rect{0, 0, 1600, 1000});
+    const Rect b = ds.split_view().all_panes().back()->bounds();
+    ds.begin_drag(0, 0.0f, 0.0f);
+    EXPECT_EQ(ds.update_drag(b.x + b.w * 0.5f, b.y + b.h - 2.0f).zone, DropZone::Center);
+    ds.cancel_drag();
+}
+
 TEST(DockSystemDropZones, CornerPicksNearestEdge)
 {
     DockSystem ds;
     ds.update_layout(Rect{0, 0, 1000, 600});
 
-    // Near top-left corner, but much closer to top (y=12 -> 0.02) than left (x=150 -> 0.15)
+    // Near top-left corner, but closer to top (y=40 -> 0.07) than left (x=150 -> 0.15)
     ds.begin_drag(0, 500.0f, 300.0f);
-    auto target = ds.update_drag(150.0f, 12.0f);
+    auto target = ds.update_drag(150.0f, 40.0f);
     EXPECT_EQ(target.zone, DropZone::Top);
 
     // Near bottom-right corner, much closer to bottom (y=588 -> 0.02) than right (x=850 -> 0.15)

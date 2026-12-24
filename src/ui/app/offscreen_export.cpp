@@ -138,9 +138,10 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
     fig->anim_ = FigureAnimState{};
 
     ExportOptions opts;
-    opts.theme       = job.export_theme;
-    opts.transparent = job.transparent;
-    bool queued      = false;
+    opts.theme        = job.export_theme;
+    opts.transparent  = job.transparent;
+    opts.vectors_only = job.vectors_only;
+    bool queued       = false;
     switch (job.format)
     {
         case ui::settings::ExportFormat::Svg:

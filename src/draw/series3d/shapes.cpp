@@ -8,12 +8,17 @@ namespace
 
 using Kind = Series3DPrimitive::Kind;
 
-Series3DGeometry geometry(const Series& s)
+Series3DGeometry geometry(const Series& s, const vec3& origin)
 {
     const auto&      shapes = static_cast<const ShapeSeries3D&>(s);
     Series3DGeometry g;
     g.vertices  = shapes.vertices();
     g.triangles = shapes.indices();
+    if (origin != vec3{})
+    {
+        g.own[0]   = shapes.vertices_relative_to(origin);
+        g.vertices = g.own[0];
+    }
     return g;
 }
 

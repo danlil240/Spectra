@@ -12,6 +12,7 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <vector>
 
@@ -375,6 +376,53 @@ TEST_F(WindowQuit, TornOffFigureKeepsItsUnsavedChanges)
     ASSERT_EQ(wm->window_count(), 2u);
     EXPECT_TRUE(torn->ui_ctx->document.prompt().is_open());
     torn->ui_ctx->document.resolve_prompt(UnsavedChangesPrompt::Choice::Cancel);
+}
+
+// A second file is added to the file of the window; its toast can still give it
+// a window of its own, where saving writes only that file.
+TEST_F(WindowQuit, AnAddedFileMovesToAWindowOfItsOwn)
+{
+    namespace fs       = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "spectra_added_file_test";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    WindowManager*   wm       = app_->window_manager();
+    WindowContext*   main_win = wm->windows().front();
+    WindowUIContext& ui       = *main_win->ui_ctx;
+    const FigureId   first    = ui.fig_mgr->active_index();
+    // Written on another thread: a later frame takes it in.
+    bool saved = false;
+    ui.document.save_to((dir / "a.spectra").string(), [&saved](bool ok) { saved = ok; });
+    EXPECT_TRUE(ui.document.saving());
+    for (int i = 0; i < 500 && !saved; ++i)
+        steps(1);
+    ASSERT_TRUE(saved);
+    fs::copy_file(dir / "a.spectra", dir / "b.spectra");
+    ui.open_file_fn((dir / "b.spectra").string());
+    steps(3);
+    ASSERT_EQ(ui.fig_mgr->count(), 2u);
+    ASSERT_FALSE(ui.toasts.toasts().empty());
+    const auto toast = ui.toasts.toasts().back();
+    ASSERT_EQ(toast.action_label, "Open in New Window") << toast.title;
+    toast.action();
+    steps(4);
+
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowContext* second = wm->windows().back();
+    ASSERT_TRUE(second != main_win && second->ui_ctx);
+    EXPECT_EQ(ui.fig_mgr->figure_ids(), std::vector<FigureId>{first});
+    EXPECT_EQ(fs::path(ui.document.path()).filename(), "a.spectra");
+    EXPECT_FALSE(ui.document.is_modified());
+    EXPECT_EQ(fs::path(second->ui_ctx->document.path()).filename(), "b.spectra");
+    EXPECT_FALSE(second->ui_ctx->document.is_modified());
+
+    // Only the file of its own window knows about an edit.
+    const FigureId moved = second->ui_ctx->fig_mgr->figure_ids().front();
+    second->ui_ctx->fig_mgr->get_figure(moved)->axes_mut()[0]->title("edited");
+    steps(2);
+    EXPECT_TRUE(second->ui_ctx->document.is_modified());
+    EXPECT_FALSE(ui.document.is_modified());
+    fs::remove_all(dir);
 }
 
 // The last tab of a window dropped on another window: the empty window goes

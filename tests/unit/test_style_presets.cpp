@@ -451,6 +451,10 @@ TEST(StylePresetsSvg, ExportOptionsCarryTransparency)
     EXPECT_TRUE(fig.export_req_.svg_transparent);
     ASSERT_TRUE(fig.save_pdf(temp_file("t.pdf"), ExportOptions{}));
     EXPECT_FALSE(fig.export_req_.pdf_transparent);
+    EXPECT_FALSE(fig.export_req_.pdf_vectors_only);
+    o.vectors_only = true;
+    ASSERT_TRUE(fig.save_pdf(temp_file("t.pdf"), o));
+    EXPECT_TRUE(fig.export_req_.pdf_vectors_only);
 }
 
 // ─── Transparent PNG pixels ─────────────────────────────────────────────────

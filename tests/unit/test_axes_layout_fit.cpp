@@ -596,3 +596,35 @@ TEST(LegendBest, LinesAndScattersOfDoublesScoreLikeFloats)
         EXPECT_EQ(bytes(), memory);
     }
 }
+
+// Names with the same start differ at the end: too long for the legend, they
+// lose their middle.  Other names keep their start.
+TEST(LegendNames, LongNamesWithTheSameStartKeepTheirEnds)
+{
+    const auto cut_names = [](const std::vector<std::string>& names)
+    {
+        Figure                   fig({.width = 420, .height = 300});
+        auto&                    ax = fig.subplot(1, 1, 1);
+        const std::vector<float> v{0.0f, 1.0f};
+        for (const auto& name : names)
+            ax.line(v, v).label(name);
+        fig.legend().position = LegendPosition::TopLeft;
+        fig.compute_layout();
+        const std::string        svg = SvgExporter::to_string(fig);
+        const std::regex         text(">([^<]*\xE2\x80\xA6[^<]*)</text>");
+        std::vector<std::string> cut;
+        for (std::sregex_iterator it(svg.begin(), svg.end(), text), end; it != end; ++it)
+            cut.push_back((*it)[1]);
+        return cut;
+    };
+    const std::string body = "/vehicle/estimator/local_position/and/a/rather/long/topic/name";
+    const auto        same = cut_names({body + "/x", body + "/y"});
+    ASSERT_EQ(same.size(), 2u);
+    EXPECT_TRUE(same[0].ends_with("/x")) << same[0];
+    EXPECT_TRUE(same[1].ends_with("/y")) << same[1];
+
+    const auto other = cut_names({"first " + body, "second " + body});
+    ASSERT_EQ(other.size(), 2u);
+    EXPECT_TRUE(other[0].starts_with("first /vehicle")) << other[0];
+    EXPECT_TRUE(other[0].ends_with("\xE2\x80\xA6")) << other[0];
+}

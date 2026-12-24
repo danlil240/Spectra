@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -22,6 +23,12 @@ inline bool fits_float(double v)
 /// A chunk holds floats until it gets a value that a float cannot hold exactly;
 /// then that chunk and the ones after it hold doubles.  Float data costs 4 bytes
 /// per sample, and doubles keep their precision.
+///
+/// A copy shares the chunks, so it costs next to nothing; the first change to a
+/// shared chunk copies that chunk.  Another thread may read a copy while the
+/// column changes.  Destroy the copy on the column's thread, once that thread is
+/// done with it (joined, or told so): the column only looks whether a chunk is
+/// shared, it does not lock.
 class Column
 {
    public:
@@ -48,7 +55,7 @@ class Column
     [[nodiscard]] double operator[](std::size_t index) const
     {
         const std::size_t p     = index + front_offset_;
-        const Chunk&      chunk = chunks_[shift_ >= 0 ? p >> shift_ : p / chunk_size_];
+        const Chunk&      chunk = *chunks_[shift_ >= 0 ? p >> shift_ : p / chunk_size_];
         const std::size_t k     = shift_ >= 0 ? p & (chunk_size_ - 1) : p % chunk_size_;
         return chunk.is_double ? chunk.doubles[k] : static_cast<double>(chunk.floats[k]);
     }
@@ -74,7 +81,7 @@ class Column
             const std::size_t p = begin + front_offset_;
             const std::size_t k = p % chunk_size_;
             const std::size_t n = std::min(chunk_size_ - k, end - begin);
-            const Chunk&      c = chunks_[p / chunk_size_];
+            const Chunk&      c = *chunks_[p / chunk_size_];
             if (c.is_double)
                 f(std::span<const double>(c.doubles).subspan(k, n), begin);
             else
@@ -112,18 +119,20 @@ class Column
         bool                is_double = false;
     };
 
+    // The chunk at @p index, not shared with a copy any more.
+    Chunk& own(std::size_t index);
     Chunk& chunk_for_push(bool doubles);
     template <typename T>
     void        grow(std::vector<T>& values, std::size_t count) const;
     static void to_doubles(Chunk& chunk);
     void        rebuild(std::size_t chunk_size);
 
-    std::vector<Chunk> chunks_;
-    std::size_t        chunk_size_;
-    int                shift_;   // log2(chunk_size_), or -1 if it is no power of two
-    std::size_t        size_         = 0;
-    std::size_t        front_offset_ = 0;   // first sample's position in chunks_[0]
-    std::uint64_t      first_index_  = 0;
+    std::vector<std::shared_ptr<Chunk>> chunks_;
+    std::size_t                         chunk_size_;
+    int           shift_;   // log2(chunk_size_), or -1 if it is no power of two
+    std::size_t   size_         = 0;
+    std::size_t   front_offset_ = 0;   // first sample's position in chunks_[0]
+    std::uint64_t first_index_  = 0;
 };
 
 }   // namespace spectra::data

@@ -156,7 +156,8 @@ class TextRenderer
     // Reset flush slot cursors for the current in-flight frame. Call once per
     // render pass before any flush() (e.g. from Renderer::begin_render_pass).
     // flight_index: backend.current_flight_frame().
-    void begin_frame_recording(uint32_t flight_index);
+    // pixel_scale: backend.pixel_scale(), for text that starts on a whole pixel.
+    void begin_frame_recording(uint32_t flight_index, float pixel_scale = 1.0f);
 
     // Returns true if init() succeeded
     bool is_initialized() const { return initialized_; }
@@ -283,6 +284,7 @@ class TextRenderer
     size_t                    vertex_buffer_capacity_[TEXT_BUFFER_SLOTS] = {};
     BufferHandle              depth_vertex_buffer_[TEXT_BUFFER_SLOTS];
     size_t                    depth_vertex_buffer_capacity_[TEXT_BUFFER_SLOTS] = {};
+    float                     pixel_scale_                                     = 1.0f;
     uint32_t                  flush_slot_base_ = 0;   // flight_index * MAX_TEXT_FLUSHES_PER_FRAME
     uint32_t                  flush_cursor_    = 0;   // per-frame flush count (2D text)
     uint32_t                  depth_flush_cursor_ = 0;   // per-frame flush count (3D text)
@@ -310,6 +312,16 @@ class TextRenderer
                       float                    sin_a   = 0.0f,
                       float                    pivot_x = 0.0f,
                       float                    pivot_y = 0.0f);
+
+    // Moves text that is level or upright so that its first glyph's origin (x, y),
+    // turned about the pivot, is on a whole pixel: a label then looks the same
+    // wherever it is.
+    void start_on_pixel(float& pivot_x,
+                        float& pivot_y,
+                        float& x,
+                        float& y,
+                        float  cos_a,
+                        float  sin_a) const;
 
     // Internal: flush a vertex batch with a given pipeline
     void flush_batch(Backend&                 backend,

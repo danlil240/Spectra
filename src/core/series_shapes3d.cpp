@@ -3,6 +3,8 @@
 
 #include <spectra/series_shapes3d.hpp>
 
+#include "core/data_origin.hpp"
+
 namespace spectra
 {
 
@@ -10,7 +12,7 @@ static constexpr float PI = 3.14159265358979f;
 
 // ── Shape creation ──────────────────────────────────────────────────────────
 
-ShapeSeries3D& ShapeSeries3D::box(float cx, float cy, float cz, float sx, float sy, float sz)
+ShapeSeries3D& ShapeSeries3D::box(double cx, double cy, double cz, double sx, double sy, double sz)
 {
     ShapeDef3D def;
     def.type      = ShapeDef3D::Type::Box;
@@ -26,7 +28,7 @@ ShapeSeries3D& ShapeSeries3D::box(float cx, float cy, float cz, float sx, float 
     return *this;
 }
 
-ShapeSeries3D& ShapeSeries3D::sphere(float cx, float cy, float cz, float r)
+ShapeSeries3D& ShapeSeries3D::sphere(double cx, double cy, double cz, double r)
 {
     ShapeDef3D def;
     def.type      = ShapeDef3D::Type::Sphere;
@@ -40,8 +42,13 @@ ShapeSeries3D& ShapeSeries3D::sphere(float cx, float cy, float cz, float r)
     return *this;
 }
 
-ShapeSeries3D&
-ShapeSeries3D::cylinder(float x1, float y1, float z1, float x2, float y2, float z2, float radius)
+ShapeSeries3D& ShapeSeries3D::cylinder(double x1,
+                                       double y1,
+                                       double z1,
+                                       double x2,
+                                       double y2,
+                                       double z2,
+                                       double radius)
 {
     ShapeDef3D def;
     def.type      = ShapeDef3D::Type::Cylinder;
@@ -59,7 +66,7 @@ ShapeSeries3D::cylinder(float x1, float y1, float z1, float x2, float y2, float 
 }
 
 ShapeSeries3D&
-ShapeSeries3D::cone(float x1, float y1, float z1, float x2, float y2, float z2, float radius)
+ShapeSeries3D::cone(double x1, double y1, double z1, double x2, double y2, double z2, double radius)
 {
     ShapeDef3D def;
     def.type      = ShapeDef3D::Type::Cone;
@@ -76,13 +83,13 @@ ShapeSeries3D::cone(float x1, float y1, float z1, float x2, float y2, float z2, 
     return *this;
 }
 
-ShapeSeries3D& ShapeSeries3D::arrow3d(float x1,
-                                      float y1,
-                                      float z1,
-                                      float x2,
-                                      float y2,
-                                      float z2,
-                                      float shaft_radius)
+ShapeSeries3D& ShapeSeries3D::arrow3d(double x1,
+                                      double y1,
+                                      double z1,
+                                      double x2,
+                                      double y2,
+                                      double z2,
+                                      double shaft_radius)
 {
     ShapeDef3D def;
     def.type      = ShapeDef3D::Type::Arrow3D;
@@ -99,8 +106,13 @@ ShapeSeries3D& ShapeSeries3D::arrow3d(float x1,
     return *this;
 }
 
-ShapeSeries3D&
-ShapeSeries3D::plane(float cx, float cy, float cz, float nx, float ny, float nz, float half_size)
+ShapeSeries3D& ShapeSeries3D::plane(double cx,
+                                    double cy,
+                                    double cz,
+                                    double nx,
+                                    double ny,
+                                    double nz,
+                                    double half_size)
 {
     ShapeDef3D def;
     def.type      = ShapeDef3D::Type::Plane;
@@ -203,12 +215,12 @@ void ShapeSeries3D::push_tri(uint32_t a, uint32_t b, uint32_t c)
 
 void ShapeSeries3D::generate_box(const ShapeDef3D& def)
 {
-    float cx = def.params[0];
-    float cy = def.params[1];
-    float cz = def.params[2];
-    float sx = def.params[3];
-    float sy = def.params[4];
-    float sz = def.params[5];
+    float cx = static_cast<float>(def.params[0]);
+    float cy = static_cast<float>(def.params[1]);
+    float cz = static_cast<float>(def.params[2]);
+    float sx = static_cast<float>(def.params[3]);
+    float sy = static_cast<float>(def.params[4]);
+    float sz = static_cast<float>(def.params[5]);
 
     // 8 corners
     float x0 = cx - sx;
@@ -258,10 +270,10 @@ void ShapeSeries3D::generate_box(const ShapeDef3D& def)
 
 void ShapeSeries3D::generate_sphere(const ShapeDef3D& def)
 {
-    float cx    = def.params[0];
-    float cy    = def.params[1];
-    float cz    = def.params[2];
-    float r     = def.params[3];
+    float cx    = static_cast<float>(def.params[0]);
+    float cy    = static_cast<float>(def.params[1]);
+    float cz    = static_cast<float>(def.params[2]);
+    float r     = static_cast<float>(def.params[3]);
     int   segs  = def.segments;
     int   rings = segs / 2;
 
@@ -461,14 +473,14 @@ void ShapeSeries3D::generate_tube(float x1,
 
 void ShapeSeries3D::generate_cylinder(const ShapeDef3D& def)
 {
-    generate_tube(def.params[0],
-                  def.params[1],
-                  def.params[2],
-                  def.params[3],
-                  def.params[4],
-                  def.params[5],
-                  def.params[6],
-                  def.params[6],
+    generate_tube(static_cast<float>(def.params[0]),
+                  static_cast<float>(def.params[1]),
+                  static_cast<float>(def.params[2]),
+                  static_cast<float>(def.params[3]),
+                  static_cast<float>(def.params[4]),
+                  static_cast<float>(def.params[5]),
+                  static_cast<float>(def.params[6]),
+                  static_cast<float>(def.params[6]),
                   def.segments,
                   true,
                   true);
@@ -476,13 +488,13 @@ void ShapeSeries3D::generate_cylinder(const ShapeDef3D& def)
 
 void ShapeSeries3D::generate_cone(const ShapeDef3D& def)
 {
-    generate_tube(def.params[0],
-                  def.params[1],
-                  def.params[2],
-                  def.params[3],
-                  def.params[4],
-                  def.params[5],
-                  def.params[6],
+    generate_tube(static_cast<float>(def.params[0]),
+                  static_cast<float>(def.params[1]),
+                  static_cast<float>(def.params[2]),
+                  static_cast<float>(def.params[3]),
+                  static_cast<float>(def.params[4]),
+                  static_cast<float>(def.params[5]),
+                  static_cast<float>(def.params[6]),
                   0.0f,
                   def.segments,
                   true,
@@ -491,13 +503,13 @@ void ShapeSeries3D::generate_cone(const ShapeDef3D& def)
 
 void ShapeSeries3D::generate_arrow3d(const ShapeDef3D& def)
 {
-    float x1      = def.params[0];
-    float y1      = def.params[1];
-    float z1      = def.params[2];
-    float x2      = def.params[3];
-    float y2      = def.params[4];
-    float z2      = def.params[5];
-    float shaft_r = def.params[6];
+    float x1      = static_cast<float>(def.params[0]);
+    float y1      = static_cast<float>(def.params[1]);
+    float z1      = static_cast<float>(def.params[2]);
+    float x2      = static_cast<float>(def.params[3]);
+    float y2      = static_cast<float>(def.params[4]);
+    float z2      = static_cast<float>(def.params[5]);
+    float shaft_r = static_cast<float>(def.params[6]);
 
     float dx  = x2 - x1;
     float dy  = y2 - y1;
@@ -524,13 +536,13 @@ void ShapeSeries3D::generate_arrow3d(const ShapeDef3D& def)
 
 void ShapeSeries3D::generate_plane(const ShapeDef3D& def)
 {
-    float cx = def.params[0];
-    float cy = def.params[1];
-    float cz = def.params[2];
-    float nx = def.params[3];
-    float ny = def.params[4];
-    float nz = def.params[5];
-    float hs = def.params[6];
+    float cx = static_cast<float>(def.params[0]);
+    float cy = static_cast<float>(def.params[1]);
+    float cz = static_cast<float>(def.params[2]);
+    float nx = static_cast<float>(def.params[3]);
+    float ny = static_cast<float>(def.params[4]);
+    float nz = static_cast<float>(def.params[5]);
+    float hs = static_cast<float>(def.params[6]);
 
     // Normalize normal
     float n_len = std::sqrt(nx * nx + ny * ny + nz * nz);
@@ -636,13 +648,41 @@ void ShapeSeries3D::ensure_geometry() const
 void ShapeSeries3D::rebuild_geometry()
 {
     geometry_stale_ = false;
+    // Far from zero, floats would lose the size of a shape in its position.
+    vec3 origin;
+    if (!shapes_.empty())
+        for (int a = 0; a < 3; ++a)
+            origin[a] = detail::choose_stream_origin(shapes_.front().params[a]);
+    generate(origin);
+    measure(origin);
+    if (origin != vec3{})
+        for (size_t i = 0; i < vertices_.size(); i += 6)
+            for (int a = 0; a < 3; ++a)
+                vertices_[i + a] = static_cast<float>(origin[a] + vertices_[i + a]);
+}
+
+std::vector<float> ShapeSeries3D::vertices_relative_to(const vec3& origin) const
+{
+    ShapeSeries3D moved;
+    moved.shapes_ = shapes_;
+    moved.generate(origin);
+    return std::move(moved.vertices_);
+}
+
+void ShapeSeries3D::generate(const vec3& origin)
+{
     vertices_.clear();
     indices_.clear();
     draw_ranges_.clear();
     shape_ranges_.clear();
 
-    for (const auto& def : shapes_)
+    for (ShapeDef3D def : shapes_)
     {
+        const bool two_ends = def.type == ShapeDef3D::Type::Cylinder
+                              || def.type == ShapeDef3D::Type::Cone
+                              || def.type == ShapeDef3D::Type::Arrow3D;
+        for (int k = 0; k < (two_ends ? 6 : 3); ++k)
+            def.params[k] -= origin[k % 3];
         const auto first_index = static_cast<uint32_t>(indices_.size());
         switch (def.type)
         {
@@ -698,59 +738,42 @@ bool ShapeSeries3D::has_transparent_shape() const
 vec3 ShapeSeries3D::compute_centroid() const
 {
     ensure_geometry();
-    if (vertices_.empty())
-        return {0, 0, 0};
-
-    float  sx = 0.0f;
-    float  sy = 0.0f;
-    float  sz = 0.0f;
-    size_t n  = vertices_.size() / 6;
-    for (size_t i = 0; i < n; ++i)
-    {
-        sx += vertices_[i * 6 + 0];
-        sy += vertices_[i * 6 + 1];
-        sz += vertices_[i * 6 + 2];
-    }
-    auto fn = static_cast<float>(n);
-    return {sx / fn, sy / fn, sz / fn};
+    return centroid_;
 }
 
 void ShapeSeries3D::get_bounds(vec3& min_out, vec3& max_out) const
 {
     ensure_geometry();
-    if (vertices_.empty())
-    {
-        min_out = {0, 0, 0};
-        max_out = {0, 0, 0};
+    min_out = bounds_min_;
+    max_out = bounds_max_;
+}
+
+void ShapeSeries3D::measure(const vec3& origin)
+{
+    centroid_ = bounds_min_ = bounds_max_ = {};
+    const size_t n                        = vertices_.size() / 6;
+    if (n == 0)
         return;
-    }
-    min_out  = {1e30f, 1e30f, 1e30f};
-    max_out  = {-1e30f, -1e30f, -1e30f};
-    size_t n = vertices_.size() / 6;
+    vec3  lo{1e30f, 1e30f, 1e30f};
+    vec3  hi{-1e30f, -1e30f, -1e30f};
+    float sum[3] = {};
     for (size_t i = 0; i < n; ++i)
-    {
-        float x = vertices_[i * 6 + 0];
-        float y = vertices_[i * 6 + 1];
-        float z = vertices_[i * 6 + 2];
-        if (x < min_out.x)
-            min_out.x = x;
-        if (y < min_out.y)
-            min_out.y = y;
-        if (z < min_out.z)
-            min_out.z = z;
-        if (x > max_out.x)
-            max_out.x = x;
-        if (y > max_out.y)
-            max_out.y = y;
-        if (z > max_out.z)
-            max_out.z = z;
-    }
+        for (int a = 0; a < 3; ++a)
+        {
+            const float v = vertices_[i * 6 + a];
+            sum[a] += v;
+            if (v < lo[a])
+                lo[a] = v;
+            if (v > hi[a])
+                hi[a] = v;
+        }
+    const auto count = static_cast<float>(n);
+    centroid_        = origin + vec3{sum[0] / count, sum[1] / count, sum[2] / count};
     // No finite vertex seen: report empty bounds instead of inverted sentinels.
-    if (min_out.x > max_out.x || min_out.y > max_out.y || min_out.z > max_out.z)
-    {
-        min_out = {0, 0, 0};
-        max_out = {0, 0, 0};
-    }
+    if (lo.x > hi.x || lo.y > hi.y || lo.z > hi.z)
+        return;
+    bounds_min_ = origin + lo;
+    bounds_max_ = origin + hi;
 }
 
 }   // namespace spectra

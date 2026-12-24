@@ -92,10 +92,24 @@ class WindowPngExport
         return collect_offscreen(registry);
     }
 
+    // Files that could not be written since the last service_window_exports()
+    // call began.
+    const std::vector<std::string>& failed_saves() const { return failed_saves_; }
+
    private:
+    friend bool service_window_exports(WindowPngExport&,
+                                       FigureRegistry&,
+                                       uint64_t,
+                                       VulkanBackend*,
+                                       WindowManager*,
+                                       ui::ThemeManager*,
+                                       const SvgExportHost*);
+
     void reset();
 
     OffscreenPngQueue offscreen_;
+
+    std::vector<std::string> failed_saves_;
 
     std::string path_;
     std::string theme_;
@@ -140,9 +154,11 @@ bool write_pending_pdf(Figure&              fig,
 //    call delivers it), else before returning; a request that asks for (or
 //    needs) a window screenshot is scheduled as a capture of the active
 //    figure's window,
-//  - writes every figure's pending SVG / PDF request right away.
+//  - writes every figure's pending SVG / PDF request right away,
+//  - says in the window (a toast) which file could not be written.
 // @p active_id may be INVALID / unknown (no PNG scheduled).  Returns true when
-// a PNG capture was scheduled: the caller must make the next frame render.
+// a PNG capture was scheduled or a failure is shown: the caller must make the
+// next frame render.
 bool service_window_exports(WindowPngExport&     png_export,
                             FigureRegistry&      registry,
                             uint64_t             active_id,

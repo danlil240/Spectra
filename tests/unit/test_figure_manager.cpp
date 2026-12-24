@@ -632,6 +632,25 @@ TEST_F(FigureManagerTest, SwitchToPrevious)
     EXPECT_EQ(mgr.active_index(), id2);   // Wraps around
 }
 
+TEST_F(FigureManagerTest, ShortcutsFollowTheDrawnTabOrder)
+{
+    FigureManager  mgr(registry_);
+    TabBar         bar;
+    int            changes = 0;
+    const FigureId b       = mgr.create_figure();
+    const FigureId c       = mgr.create_figure();
+    mgr.set_tab_bar(&bar);
+    bar.set_tab_change_callback([&](size_t) { ++changes; });
+
+    mgr.set_tab_order(std::vector<FigureId>{c, first_id_});   // b is in no strip yet
+    EXPECT_EQ(mgr.figure_ids(), (std::vector<FigureId>{c, first_id_, b}));
+    EXPECT_EQ(changes, 0);
+    EXPECT_EQ(mgr.active_index(), c);
+    EXPECT_EQ(bar.get_active_tab(), 0u);
+    mgr.switch_to_next();
+    EXPECT_EQ(mgr.active_index(), first_id_);
+}
+
 TEST_F(FigureManagerTest, SwitchNextSingleFigureNoop)
 {
     FigureManager mgr(registry_);

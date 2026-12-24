@@ -345,6 +345,25 @@ TEST(Shortcut, FromStringPlusAndNumPad)
     EXPECT_EQ(kp_sub.to_string(), "Ctrl+KP-");
 }
 
+TEST(ShortcutManager, UndoRepeatsAndRedoHasBothUsualKeys)
+{
+    CommandRegistry reg;
+    ShortcutManager mgr;
+    mgr.set_command_registry(&reg);
+    mgr.register_defaults();
+    int undone = 0;
+    int redone = 0;
+    reg.register_command("edit.undo", "Undo", [&]() { ++undone; });
+    reg.register_command("edit.redo", "Redo", [&]() { ++redone; });
+    mgr.on_key('Z', 1, 0x02);   // press, then held
+    mgr.on_key('Z', 2, 0x02);
+    EXPECT_EQ(undone, 2);
+    mgr.on_key('Z', 1, 0x02 | 0x01);
+    mgr.on_key('Y', 1, 0x02);
+    EXPECT_EQ(redone, 2);
+    EXPECT_EQ(mgr.command_for_shortcut({',', KeyMod::Control}), "panel.open_settings");
+}
+
 TEST(ShortcutManager, RepeatTriggersNavigationButNotToggles)
 {
     CommandRegistry reg;

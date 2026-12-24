@@ -500,6 +500,7 @@ pub(crate) fn encode_subscribe_topic(
             figure_id,
             axes_index,
             series_index,
+            live_window: 0.0, // fit all the data
         },
     );
     finish(fbb, root)

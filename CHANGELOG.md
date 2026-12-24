@@ -11,6 +11,8 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-24
+
 This release is about smoothness: nothing that takes long holds a window any more, and several hundred
 small faults in plots, windows, files and the add-ons are gone. Saved files of 0.8.0 open as before.
 Programs that use the C++ library must be compiled again.
@@ -223,8 +225,8 @@ Programs that use the C++ library must be compiled again.
 
 **Packages**
 
-- The packages for Ubuntu 26.04 run on every x86-64 processor: they were built for ones with AVX2 only,
-  and a fault of that compiler gave PX4 tracks a wrong scale. Builds from source with GCC 15 avoid it too.
+- PX4 tracks have the right scale in the packages for Ubuntu 26.04 and in builds with GCC 15 for
+  processors with AVX2, where the compiler made wrong code.
 
 ## [0.8.0] - 2026-12-23
 
@@ -1237,7 +1239,8 @@ First tagged release.
 - Packaging: `.deb`, `.rpm`, AppImage, macOS and Windows installers, man page and shell
   completions.
 
-[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/danlil240/Spectra/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/danlil240/Spectra/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/danlil240/Spectra/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/danlil240/Spectra/compare/v0.5.3...v0.6.0

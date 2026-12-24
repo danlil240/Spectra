@@ -635,7 +635,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
 
             ImVec2 center(add_rect.x + add_rect.w * 0.5f, add_rect.y + add_rect.h * 0.5f);
             ImU32  add_col = add_hovered ? to_col(theme.accent) : to_col(theme.text_tertiary);
-            float  add_sz  = 4.5f;
+            float  add_sz  = 4.5f * scale;
             draw_list->AddLine(ImVec2(center.x - add_sz, center.y),
                                ImVec2(center.x + add_sz, center.y),
                                add_col,

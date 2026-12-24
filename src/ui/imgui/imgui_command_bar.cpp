@@ -772,11 +772,12 @@ bool ImGuiIntegration::begin_command_bar()
                              | ImGuiWindowFlags_NoBringToFrontOnFocus
                              | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBackground;
 
+    const float ui_s = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_5, ui::tokens::SPACE_2));
+                        ImVec2(ui::tokens::SPACE_5 * ui_s, ui::tokens::SPACE_2 * ui_s));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
-                        ImVec2(ui::tokens::COMMAND_BAR_ITEM_SPACING, 0.0f));
+                        ImVec2(ui::tokens::COMMAND_BAR_ITEM_SPACING * ui_s, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Border,
                           ImVec4(theme_colors().border_subtle.r,
@@ -911,6 +912,7 @@ void ImGuiIntegration::draw_command_bar()
     }
 
     {
+        const float ui_s = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
         // ── App title/brand on the left — round S icon + clean wordmark ──
         {
             const auto& c      = theme_colors();
@@ -922,10 +924,10 @@ void ImGuiIntegration::draw_command_bar()
             float cy = ImGui::GetWindowPos().y + bar_h * 0.5f;
 
             // Round Spectra icon, vertically centered in the bar.
-            float logo_sz = 26.0f;
+            float logo_sz = 26.0f * ui_s;
             float lx      = std::floor(cursor.x);
             float ly      = std::floor(cy - logo_sz * 0.5f);
-            float text_x  = lx + logo_sz + ui::tokens::SPACE_3;
+            float text_x  = lx + logo_sz + ui::tokens::SPACE_3 * ui_s;
 
             if (corner_logo_texture_id_)
             {
@@ -936,9 +938,9 @@ void ImGuiIntegration::draw_command_bar()
 
             ImGui::PushFont(font_title_);
             const char* letters = "SPECTRA";
-            float       font_sz = font_title_->LegacySize * 0.88f;
+            float       font_sz = font_title_->LegacySize * 0.88f * ui_s;
             float       text_y  = cy - font_sz * 0.5f;
-            float       spacing = 1.5f;
+            float       spacing = 1.5f * ui_s;
 
             float total_w = 0.0f;
             for (const char* p = letters; *p; ++p)
@@ -972,7 +974,7 @@ void ImGuiIntegration::draw_command_bar()
 
             // Advance ImGui cursor past the entire brand block (icon + wordmark).
             float brand_w =
-                (text_x - cursor.x) + total_w + ui::tokens::COMMAND_BAR_BRAND_TO_HOME_GAP;
+                (text_x - cursor.x) + total_w + ui::tokens::COMMAND_BAR_BRAND_TO_HOME_GAP * ui_s;
             ImGui::Dummy(ImVec2(brand_w, font_sz));
             ImGui::PopFont();
         }
@@ -984,7 +986,7 @@ void ImGuiIntegration::draw_command_bar()
             const auto& header_colors = theme_colors();
             const float glow          = theme_mgr_ ? theme_mgr_->effective_glow_intensity() : 0.0f;
 
-            constexpr float kHomeBtn = 28.0f;
+            const float home_btn = 28.0f * ui_s;
             ImGui::PushFont(font_icon_);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD);
@@ -992,7 +994,7 @@ void ImGuiIntegration::draw_command_bar()
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
 
-            if (ImGui::Button("##home_btn", ImVec2(kHomeBtn, kHomeBtn)))
+            if (ImGui::Button("##home_btn", ImVec2(home_btn, home_btn)))
             {
                 SPECTRA_LOG_DEBUG("ui_button", "Home button clicked - setting reset_view flag");
                 reset_view_ = true;
@@ -1020,7 +1022,7 @@ void ImGuiIntegration::draw_command_bar()
             }
 
             const char* home_icon = ui::icon_str(ui::Icon::Home);
-            const float icon_sz   = font_icon_->LegacySize * 0.70f;
+            const float icon_sz   = font_icon_->LegacySize * 0.70f * ui_s;
             ImVec2      isz       = font_icon_->CalcTextSizeA(icon_sz, FLT_MAX, 0.0f, home_icon);
             ImVec2      ipos(ctr.x - isz.x * 0.5f, ctr.y - isz.y * 0.5f);
 
@@ -1056,7 +1058,7 @@ void ImGuiIntegration::draw_command_bar()
             ImGui::PopFont();
         }
 
-        ImGui::SameLine(0.0f, ui::tokens::COMMAND_BAR_HOME_TO_MENU_GAP);
+        ImGui::SameLine(0.0f, ui::tokens::COMMAND_BAR_HOME_TO_MENU_GAP * ui_s);
 
         if (app_shell_)
         {

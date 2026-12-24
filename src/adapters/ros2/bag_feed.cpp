@@ -36,6 +36,7 @@ void BagFeed::close()
     queue_.clear();
     queued_bytes_   = 0;
     arrived_queued_ = false;
+    full_           = false;
     at_end_         = false;
     at_ns_          = 0;
     started_        = false;
@@ -93,6 +94,7 @@ void BagFeed::jump_to(int64_t to_ns)
         queue_.clear();
         queued_bytes_   = 0;
         arrived_queued_ = false;
+        full_           = false;
         at_end_         = false;
         request_        = {topics_, to_ns};
         ++wanted_generation_;
@@ -139,7 +141,7 @@ bool BagFeed::move_to(int64_t                  to_ns,
             const auto ready = [&]
             {
                 if (loading_ && !handing_)
-                    return arrived_queued_ || queued_bytes_ >= queue_limit_;
+                    return arrived_queued_ || full_;
                 return !queue_.empty() || at_end_;
             };
             if (wait)
@@ -210,11 +212,16 @@ bool BagFeed::push(Item&& item, uint64_t generation)
     const size_t bytes = item.message.serialized_data.size();
     {
         std::unique_lock<std::mutex> lk(mutex_);
-        changed_.wait(lk,
-                      [&] {
-                          return outdated(generation) || queue_.empty()
-                                 || queued_bytes_ + bytes <= queue_limit_;
-                      });
+        const auto                   may_go_on = [&]
+        { return outdated(generation) || queue_.empty() || queued_bytes_ + bytes <= queue_limit_; };
+        if (!may_go_on())
+        {
+            // The consumer of a jump may wait for all of it: it has to begin now.
+            full_ = true;
+            changed_.notify_all();
+            changed_.wait(lk, may_go_on);
+            full_ = false;
+        }
         if (outdated(generation))
             return false;
         queued_bytes_ += bytes;

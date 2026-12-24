@@ -33,6 +33,7 @@
 #include <tf2_msgs/msg/tf_message.hpp>
 
 #include "bag_display_sync.hpp"
+#include "bag_feed.hpp"
 #include "bag_message_compat.hpp"
 #include "bag_player.hpp"
 #include "display/odometry_display.hpp"
@@ -427,6 +428,39 @@ TEST_F(BagDisplaySyncTest, TheFrameDoesNotWaitForTheReader)
     EXPECT_TRUE(player.is_stopped());
     EXPECT_EQ(times.size(), player.metadata().message_count);
     EXPECT_TRUE(std::is_sorted(times.begin(), times.end()));
+}
+
+// The next message does not fit, but the queue is not filled to its last byte either: the
+// reader waited for room and the jump for the rest of it.
+TEST_F(BagDisplaySyncTest, AJumpLongerThanTheQueueArrives)
+{
+    BagReader reader;
+    ASSERT_TRUE(reader.open(bag_dir_));
+    BagFeed feed;
+    feed.open(std::move(reader));
+    feed.set_queue_bytes(100);   // eight messages of 12 bytes
+    feed.set_topics({{"/other", BagFeedTopic::ALL}});
+
+    int        restarts = 0;
+    int        messages = 0;
+    bool       done     = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!done && std::chrono::steady_clock::now() < deadline)
+    {
+        done = feed.move_to(
+            kStartNs + 5 * 1000000000LL,
+            std::chrono::milliseconds(5),
+            [&] { ++restarts; },
+            [&](BagMessage&&)
+            {
+                ++messages;
+                return true;
+            });
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
+    EXPECT_TRUE(done);
+    EXPECT_EQ(restarts, 1);
+    EXPECT_EQ(messages, 51);
 }
 
 TEST_F(BagDisplaySyncTest, ForwardAfterBackwardKeepsReading)

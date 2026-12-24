@@ -154,6 +154,7 @@ class BagFeed
     size_t                  queued_bytes_{0};
     size_t                  queue_limit_{64u * 1024 * 1024};
     bool                    arrived_queued_{false};
+    bool                    full_{false};     // the reader waits for room for its next message
     bool                    at_end_{false};   // nothing more comes for this request
     bool                    stop_{false};
     Request                 request_;

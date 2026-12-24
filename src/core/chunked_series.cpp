@@ -39,9 +39,11 @@ struct ChunkedLineSeries::Impl
 
     std::uint64_t ascends_from = 0;   // stream index: from there to sorted_to x is sorted
     std::size_t   sorted_to    = 0;
+    std::uint64_t edition      = 0;   // of the samples; they are only replaced by clear()
 
     void clear()
     {
+        ++edition;
         x.clear();
         y.clear();
         levels.clear();
@@ -358,6 +360,11 @@ void detail::StoredSamples::append(ChunkedLineSeries& s, const Values& x, const 
 detail::StoredSamples::Columns detail::StoredSamples::columns(const ChunkedLineSeries& s)
 {
     return {s.impl_->x, s.impl_->y};
+}
+
+StreamPosition detail::StoredSamples::position(const ChunkedLineSeries& s)
+{
+    return {s.impl_->edition, s.impl_->x.first_index()};
 }
 
 data::SampleView detail::StoredSamples::x(const ChunkedLineSeries& s)

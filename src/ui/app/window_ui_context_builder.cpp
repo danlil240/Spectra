@@ -720,6 +720,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->data_interaction->set_theme_manager(options.theme_mgr);
     ui->data_interaction->set_axis_link_manager(&ui->axis_link_mgr);
     ui->data_interaction->set_undo_manager(&ui->undo_mgr);
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    if (options.window_manager && !options.headless)
+        ui->data_interaction->set_background_search(options.window_manager->waker());
+    #endif
     ui->data_interaction->set_fit_key(
         [keys = &ui->shortcut_mgr]()
         {

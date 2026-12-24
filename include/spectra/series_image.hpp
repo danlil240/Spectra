@@ -310,8 +310,8 @@ class ContourSeries : public Series
     Color level_color(float level) const;
 
     /// Generated geometry: polylines with NaN breaks, grouped by level.
-    std::span<const float>         x_data() const { return line_x_; }
-    std::span<const float>         y_data() const { return line_y_; }
+    std::span<const float>         x_data() const { return line_x_.get(); }
+    std::span<const float>         y_data() const { return line_y_.get(); }
     size_t                         point_count() const { return line_x_.size(); }
     const std::vector<LevelRange>& level_ranges() const { return level_ranges_; }
 
@@ -326,25 +326,26 @@ class ContourSeries : public Series
    private:
     void reset_coordinates();
 
-    std::vector<float>      z_;
-    size_t                  cols_ = 0;
-    size_t                  rows_ = 0;
-    std::vector<float>      xs_;
-    std::vector<float>      ys_;
-    bool                    explicit_coords_ = false;
-    double                  ex0_ = 0.0, ex1_ = 0.0, ey0_ = 0.0, ey1_ = 0.0;
-    bool                    extent_set_  = false;
-    int                     level_count_ = 8;
-    std::vector<float>      explicit_levels_;
-    std::vector<float>      level_values_;
-    Colormap                colormap_   = ColormapType::Viridis;
-    float                   range_min_  = 0.0f;
-    float                   range_max_  = 1.0f;
-    bool                    range_set_  = false;
-    float                   line_width_ = 1.5f;
-    std::vector<float>      line_x_;
-    std::vector<float>      line_y_;
-    std::vector<LevelRange> level_ranges_;
+    std::vector<float> z_;
+    size_t             cols_ = 0;
+    size_t             rows_ = 0;
+    std::vector<float> xs_;
+    std::vector<float> ys_;
+    bool               explicit_coords_ = false;
+    double             ex0_ = 0.0, ex1_ = 0.0, ey0_ = 0.0, ey1_ = 0.0;
+    bool               extent_set_  = false;
+    int                level_count_ = 8;
+    std::vector<float> explicit_levels_;
+    std::vector<float> level_values_;
+    Colormap           colormap_   = ColormapType::Viridis;
+    float              range_min_  = 0.0f;
+    float              range_max_  = 1.0f;
+    bool               range_set_  = false;
+    float              line_width_ = 1.5f;
+    friend struct detail::StoredSamples;
+    detail::SharedArray<float> line_x_;
+    detail::SharedArray<float> line_y_;
+    std::vector<LevelRange>    level_ranges_;
 };
 
 }   // namespace spectra

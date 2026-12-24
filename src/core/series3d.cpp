@@ -92,32 +92,35 @@ void points_bounds(const S& s, vec3& min_out, vec3& max_out)
 
 void detail::Coordinates::assign(std::span<const float> values)
 {
-    floats_.assign(values.begin(), values.end());
+    floats_.assign(values);
     doubles_.clear();
+    changed();
 }
 
 void detail::Coordinates::assign(std::span<const double> values)
 {
-    floats_.resize(values.size());
+    std::vector<float> rounded(values.size());
     std::transform(values.begin(),
                    values.end(),
-                   floats_.begin(),
+                   rounded.begin(),
                    [](double v) { return static_cast<float>(v); });
+    floats_ = std::move(rounded);
     if (std::all_of(values.begin(), values.end(), float_exact))
         doubles_.clear();
     else
-        doubles_.assign(values.begin(), values.end());
+        doubles_.assign(values);
+    changed();
 }
 
 void detail::Coordinates::append(double value)
 {
     if (doubles_.empty() && !float_exact(value))
-        doubles_.assign(floats_.begin(), floats_.end());
+        doubles_.assign(floats());
     // With no point yet there are no doubles to tell from exact floats.
     const bool exact = !doubles_.empty() || !float_exact(value);
-    floats_.push_back(static_cast<float>(value));
+    floats_.edit().push_back(static_cast<float>(value));
     if (exact)
-        doubles_.push_back(value);
+        doubles_.edit().push_back(value);
 }
 
 bool detail::Coordinates::set(size_t index, double value)
@@ -125,19 +128,30 @@ bool detail::Coordinates::set(size_t index, double value)
     if (index >= floats_.size())
         return false;
     if (doubles_.empty() && !float_exact(value))
-        doubles_.assign(floats_.begin(), floats_.end());
-    floats_[index] = static_cast<float>(value);
+        doubles_.assign(floats());
+    floats_.edit()[index] = static_cast<float>(value);
     if (!doubles_.empty())
-        doubles_[index] = value;
+        doubles_.edit()[index] = value;
+    changed();
     return true;
 }
 
 void detail::Coordinates::erase_front(size_t count)
 {
-    const auto n = static_cast<std::ptrdiff_t>(std::min(count, floats_.size()));
-    floats_.erase(floats_.begin(), floats_.begin() + n);
+    count              = std::min(count, floats_.size());
+    const auto n       = static_cast<std::ptrdiff_t>(count);
+    const auto erase_n = [n](auto& values) { values.erase(values.begin(), values.begin() + n); };
+    erase_n(floats_.edit());
     if (!doubles_.empty())
-        doubles_.erase(doubles_.begin(), doubles_.begin() + n);
+        erase_n(doubles_.edit());
+    first_ += count;
+}
+
+void detail::Coordinates::changed()
+{
+    static std::atomic<std::uint64_t> last{0};
+    edition_ = ++last;
+    first_   = 0;
 }
 
 // ─── LineSeries3D ────────────────────────────────────────────────────────────
@@ -631,7 +645,7 @@ void MeshSeries::set_vertices(std::span<const float> vertices)
     // i < vertex_count() without running past the end.  Indices that referenced
     // only complete vertices stay valid because no complete vertex is removed.
     const size_t usable = vertices.size() - vertices.size() % 6;
-    vertices_.assign(vertices.begin(), vertices.begin() + static_cast<ptrdiff_t>(usable));
+    vertices_.assign(vertices.first(usable));
     vertices64_.clear();
     rebuild_edges();
     dirty_ = true;
@@ -649,15 +663,14 @@ void MeshSeries::set_vertices_f64(std::span<const double> vertices)
     for (size_t i = 0; i < vertices_.size(); ++i)
         if (i % 6 < 3 && !float_exact(vertices[i]))
         {
-            vertices64_.assign(vertices.begin(),
-                               vertices.begin() + static_cast<ptrdiff_t>(vertices_.size()));
+            vertices64_.assign(vertices.first(vertices_.size()));
             break;
         }
 }
 
 void MeshSeries::set_indices(std::span<const uint32_t> indices)
 {
-    indices_.assign(indices.begin(), indices.end());
+    indices_.assign(indices);
     rebuild_edges();
     dirty_ = true;
 }
@@ -673,7 +686,7 @@ MeshSeries& MeshSeries::wireframe(bool w)
 void MeshSeries::rebuild_edges()
 {
     if (wireframe_)
-        edge_indices_ = unique_edges(indices_, vertex_count());
+        edge_indices_ = unique_edges(indices(), vertex_count());
     else
         edge_indices_.clear();
 }

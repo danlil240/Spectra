@@ -37,15 +37,25 @@ class Coordinates
     void erase_front(size_t count);
 
     size_t                 size() const { return floats_.size(); }
-    std::span<const float> floats() const { return floats_; }
+    std::span<const float> floats() const { return floats_.get(); }
     SampleChunk            samples() const
     {
-        return doubles_.empty() ? SampleChunk{floats_, {}} : SampleChunk{{}, doubles_};
+        return doubles_.empty() ? SampleChunk{floats_.get(), {}} : SampleChunk{{}, doubles_.get()};
     }
 
+    // Changes when values are replaced: while it stays, the value at first() +
+    // position is the same.
+    std::uint64_t edition() const { return edition_; }
+    // How many values erase_front() removed since.
+    std::uint64_t first() const { return first_; }
+
    private:
-    std::vector<float>  floats_;
-    std::vector<double> doubles_;   // empty: the floats are exact
+    void changed();
+
+    SharedArray<float>  floats_;
+    SharedArray<double> doubles_;   // empty: the floats are exact
+    std::uint64_t       edition_ = 0;
+    std::uint64_t       first_   = 0;
 };
 }   // namespace detail
 
@@ -188,6 +198,7 @@ class LineSeries3D : public Series
         return found;
     }
 
+    friend struct detail::StoredSamples;
     detail::Coordinates x_;
     detail::Coordinates y_;
     detail::Coordinates z_;
@@ -412,6 +423,7 @@ class ScatterSeries3D : public Series
         return found;
     }
 
+    friend struct detail::StoredSamples;
     detail::Coordinates x_;
     detail::Coordinates y_;
     detail::Coordinates z_;
@@ -689,6 +701,7 @@ class SurfaceSeries : public Series
                       std::span<const double> z_values);
     void data_changed();
 
+    friend struct detail::StoredSamples;
     detail::Coordinates x_grid_;
     detail::Coordinates y_grid_;
     detail::Coordinates z_values_;
@@ -748,11 +761,12 @@ class MeshSeries : public Series
     /// The vertices as they are stored, laid out like vertices(): exact.
     SampleChunk vertex_samples() const
     {
-        return vertices64_.empty() ? SampleChunk{vertices_, {}} : SampleChunk{{}, vertices64_};
+        return vertices64_.empty() ? SampleChunk{vertices_.get(), {}}
+                                   : SampleChunk{{}, vertices64_.get()};
     }
     /// The vertices rounded to float.
-    std::span<const float>    vertices() const { return vertices_; }
-    std::span<const uint32_t> indices() const { return indices_; }
+    std::span<const float>    vertices() const { return vertices_.get(); }
+    std::span<const uint32_t> indices() const { return indices_.get(); }
 
     size_t vertex_count() const { return vertices_.size() / 6; }
     size_t triangle_count() const { return indices_.size() / 3; }
@@ -822,7 +836,7 @@ class MeshSeries : public Series
 
     // Line-list indices (two per edge) of the unique triangle edges, extracted
     // while wireframe() is on; empty otherwise.
-    std::span<const uint32_t> edge_indices() const { return edge_indices_; }
+    std::span<const uint32_t> edge_indices() const { return edge_indices_.get(); }
 
     // Unique undirected edges of a triangle list as line-list index pairs
     // (lower index first, sorted).  Triangles referencing a vertex >=
@@ -836,10 +850,11 @@ class MeshSeries : public Series
    private:
     void set_vertices_f64(std::span<const double> vertices);
 
-    std::vector<float>    vertices_;       // Flat: {x,y,z, nx,ny,nz, ...} per vertex
-    std::vector<double>   vertices64_;     // the same where floats round positions, or empty
-    std::vector<uint32_t> indices_;        // Triangle indices
-    std::vector<uint32_t> edge_indices_;   // Wireframe edges (line list)
+    friend struct detail::StoredSamples;
+    detail::SharedArray<float>    vertices_;     // Flat: {x,y,z, nx,ny,nz, ...} per vertex
+    detail::SharedArray<double>   vertices64_;   // the same where floats round positions, or empty
+    detail::SharedArray<uint32_t> indices_;      // Triangle indices
+    detail::SharedArray<uint32_t> edge_indices_;   // Wireframe edges (line list)
 
     void rebuild_edges();
 

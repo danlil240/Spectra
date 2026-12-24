@@ -1414,6 +1414,10 @@ void InputHandler::update(float dt)
         anim_ctrl_->update(step);
     }
     advance_glide(dt);
+    // The sample at the end point of a measurement may be known by now.
+    if ((measure_dragging_ || measure_click_state_ == 1) && data_interaction_
+        && data_interaction_->snap_pending())
+        handle_mouse_move_measure(measure_screen_x_, measure_screen_y_);
     animating_ = has_active_animations();
     for (const Lead& lead : leads)
     {

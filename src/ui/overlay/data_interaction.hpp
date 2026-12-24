@@ -18,10 +18,11 @@
     #include "crosshair.hpp"
     #include "data_marker.hpp"
     #include "marker_actions.hpp"
+    #include "measure_math.hpp"
     #include "ui/input/input.hpp"
     #include "legend_interaction.hpp"
     #include "offview_hint.hpp"
-    #include "sample_blocks.hpp"
+    #include "nearest_search.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/input/region_select.hpp"
     #include "tooltip.hpp"
@@ -54,6 +55,31 @@ class DataInteraction
 
     // Inject ThemeManager into all overlay sub-objects.
     void set_theme_manager(ui::ThemeManager* tm);
+
+    // Let long searches for the sample under the pointer run on a worker thread;
+    // see NearestSearch::set_background().  No sample is reported meanwhile.
+    void set_background_search(std::function<void()> wake,
+                               std::size_t           effort = NearestSearch::EFFORT)
+    {
+        search_.set_background(wake, effort);
+        tool_search_.set_background(std::move(wake), effort);
+    }
+    // True while the sample under the pointer is not known yet.
+    bool search_pending() const { return search_pending_; }
+    // True when another update() would tell more: draw a frame.
+    bool wants_frame() const
+    {
+        return search_.wants_frame() || tool_search_.wants_frame() || compare_.wants_frame();
+    }
+
+    // measure::snap_to_data(), without a search that takes long: nothing is found
+    // while snap_pending(), unless @p now.
+    measure::SnapPoint snap_to_data(const Axes& axes,
+                                    double      x,
+                                    double      y,
+                                    double      radius_px,
+                                    bool        now);
+    bool               snap_pending() const { return snap_pending_; }
 
     // Main update: run nearest-point query and update internal state.
     // Call once per frame after input handling.  @p pointed is the figure
@@ -433,10 +459,16 @@ class DataInteraction
     bool dispatch_series_selection_from_nearest();
 
     // Refresh cached cursor/axes/nearest-point state for an explicit screen position.
-    bool refresh_pointer_state(double screen_x, double screen_y);
+    // With @p search the nearest point is that of a click: always known.
+    bool refresh_pointer_state(double screen_x, double screen_y, bool search = true);
 
-    // Perform nearest-point spatial query across all visible series in the active axes.
-    NearestPointResult find_nearest(const CursorReadout& cursor, Figure& figure) const;
+    // Nearest-point query across all visible series in the axes under the cursor:
+    // sets nearest_, to nothing while a long search runs.
+    void find_nearest(const CursorReadout& cursor, Figure& figure, bool click = false);
+    // The point to report of what the search found.
+    NearestPointResult nearest_of(const NearestFound&  found,
+                                  const CursorReadout& cursor,
+                                  Figure&              figure) const;
 
     // Pin / unpin a datatip at the current nearest point (2D or 3D). Returns true if handled.
     bool try_toggle_datatip_at_nearest();
@@ -468,6 +500,9 @@ class DataInteraction
     // Tip being dragged (-1: none) and the sample it started on.
     int    drag_marker_      = -1;
     size_t drag_start_point_ = 0;
+    // Where the tip is dragged to while the sample there is searched.
+    std::optional<std::pair<double, double>> drag_pending_;
+    void drag_marker_to(double screen_x, double screen_y, bool now);
 
     // Screen <-> data mapping of the hovered 2D axes (through its axis scales).
     AxisMapping active_mapping() const
@@ -528,22 +563,22 @@ class DataInteraction
 
     // Region selection: remember which axes the ROI was started in
     // so it stays in the correct subplot when the cursor moves.
-    LivePtr<Axes>  region_axes_                = nullptr;
-    mutable size_t last_query_points_examined_ = 0;
-    // What the result of the search depends on, and its last result: an animation
-    // under a resting pointer does not repeat a long search.  Empty with 3D axes.
-    void nearest_key(const CursorReadout& cursor, Figure& figure, std::vector<double>& key) const;
-    NearestPointResult          search_nearest(const CursorReadout& cursor, Figure& figure) const;
-    mutable std::vector<double> nearest_key_, nearest_key_scratch_;
-    mutable NearestPointResult  nearest_result_;
+    LivePtr<Axes> region_axes_                = nullptr;
+    size_t        last_query_points_examined_ = 0;
 
-    // For the search for the nearest sample, of series in unsorted order.
-    const SampleBlocks&               sample_blocks(const Series&           series,
-                                                    const data::SampleView& x,
-                                                    const data::SampleView& y,
-                                                    size_t                  count) const;
-    mutable std::vector<SampleBlocks> sample_blocks_;
-    mutable std::vector<double>       block_distance_;   // reused by each search
+    NearestSearch              search_;
+    std::vector<ShapeVertices> shape_vertices_;   // kept for it
+    bool                       search_pending_ = false;
+    // For the measure tool and a dragged tip.
+    NearestSearch tool_search_;
+    bool          snap_pending_ = false;
+    bool          tool_asked_   = false;   // since the last update()
+    // The last result (search_.answers() of it), before anything else set nearest_.
+    std::uint64_t      nearest_answer_ = 0;
+    NearestPointResult nearest_result_;
+    // Where nearest_ is shown for.
+    float nearest_x_ = 0.0f;
+    float nearest_y_ = 0.0f;
 };
 
 }   // namespace spectra

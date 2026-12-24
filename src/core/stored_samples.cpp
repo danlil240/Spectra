@@ -1,6 +1,10 @@
 #include "core/stored_samples.hpp"
 
 #include <algorithm>
+#include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
+#include <spectra/series_stats.hpp>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -10,6 +14,49 @@
 
 namespace spectra::detail
 {
+
+std::shared_ptr<const void> StoredSamples::share(const Series& s)
+{
+    const auto keep = [](const auto&... arrays) -> std::shared_ptr<const void>
+    { return std::make_shared<std::tuple<std::decay_t<decltype(arrays)>...>>(arrays...); };
+    if (const auto* line = dynamic_cast<const LineSeries3D*>(&s))
+        return keep(line->x_, line->y_, line->z_);
+    if (const auto* cloud = dynamic_cast<const ScatterSeries3D*>(&s))
+        return keep(cloud->x_, cloud->y_, cloud->z_);
+    if (const auto* surface = dynamic_cast<const SurfaceSeries*>(&s))
+        return keep(surface->x_grid_, surface->y_grid_, surface->z_values_);
+    if (const auto* mesh = dynamic_cast<const MeshSeries*>(&s))
+        return keep(mesh->vertices_, mesh->vertices64_, mesh->indices_, mesh->edge_indices_);
+    if (const auto* stem = dynamic_cast<const StemSeries*>(&s))
+        return keep(stem->x_, stem->y_);
+    if (const auto* contour = dynamic_cast<const ContourSeries*>(&s))
+        return keep(contour->line_x_, contour->line_y_);
+    return nullptr;
+}
+
+StreamPosition StoredSamples::position(const Series& s)
+{
+    const auto of_3d = [](const auto& p) -> StreamPosition
+    {
+        if (p.x_.first() != p.y_.first() || p.x_.first() != p.z_.first())
+            return {};
+        // Editions count up: the largest one changes with each of them.
+        return {std::max({p.x_.edition(), p.y_.edition(), p.z_.edition()}) + 1, p.x_.first()};
+    };
+    StreamPosition at;
+    if (const auto* line = dynamic_cast<const LineSeries*>(&s))
+        at = stream_position(*line);
+    else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
+        at = stream_position(*scatter);
+    else if (const auto* line3d = dynamic_cast<const LineSeries3D*>(&s))
+        at = of_3d(*line3d);
+    else if (const auto* cloud = dynamic_cast<const ScatterSeries3D*>(&s))
+        at = of_3d(*cloud);
+    else if (const auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&s))
+        return position(*chunked);
+    // The top bit keeps the two counters apart.
+    return at.edition != 0 ? at : StreamPosition{s.change_generation() | (1ULL << 63), 0};
+}
 
 template <typename S>
 void StoredSamples::set_columns(S& s, const Values& x, const Values& y)

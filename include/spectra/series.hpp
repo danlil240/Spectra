@@ -70,6 +70,47 @@ class SeriesColumnsPtr
    private:
     std::unique_ptr<SeriesColumns> columns_;   // never null
 };
+
+// An array that its copies share; the first change of a shared one copies it.
+// Another thread may read a copy while this one changes.  Destroy the copy on
+// the thread of the original, once the other thread is done with it.
+template <typename T>
+class SharedArray
+{
+   public:
+    const std::vector<T>& get() const
+    {
+        static const std::vector<T> none;
+        return values_ ? *values_ : none;
+    }
+    operator const std::vector<T>&() const { return get(); }
+    size_t   size() const { return get().size(); }
+    bool     empty() const { return get().empty(); }
+    const T& operator[](size_t i) const { return (*values_)[i]; }
+
+    void operator=(std::vector<T> values)
+    {
+        values_ = std::make_shared<std::vector<T>>(std::move(values));
+    }
+    template <typename U>
+    void assign(std::span<const U> values)
+    {
+        if (values_.use_count() == 1)
+            values_->assign(values.begin(), values.end());
+        else
+            values_ = std::make_shared<std::vector<T>>(values.begin(), values.end());
+    }
+    std::vector<T>& edit()
+    {
+        if (values_.use_count() != 1)
+            values_ = std::make_shared<std::vector<T>>(get());
+        return *values_;
+    }
+    void clear() { values_.reset(); }
+
+   private:
+    std::shared_ptr<std::vector<T>> values_;   // null: empty
+};
 }   // namespace detail
 
 /// @brief A run of samples as they are stored: floats, or doubles where a float

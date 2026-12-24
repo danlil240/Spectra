@@ -43,6 +43,11 @@ class CompareReadout
     // Most rows listed before the readout ends with "+N more".
     static constexpr size_t MAX_ROWS = 12;
 
+    // Before a frame, also one without a readout.
+    void begin_frame() { index_.begin_frame(); }
+    // True when the readout still lacks a series that takes long to look through.
+    bool wants_frame() const { return index_.incomplete(); }
+
     // Draw the readout for @p hovered (cursor inside its viewport) and its
     // X-linked peers in @p figure.  Returns true when anything was drawn.
     bool draw(const CursorReadout& cursor,
@@ -71,6 +76,7 @@ class CompareReadout
     bool               enabled_   = true;
     probe::ProbeMode   mode_      = probe::ProbeMode::Interpolate;
     probe::CompareSort sort_      = probe::CompareSort::ValueDescending;
+    probe::XIndex      index_;
 };
 
 }   // namespace spectra

@@ -992,6 +992,8 @@ bool WindowRuntime::background_tick(WindowUIContext& ui_ctx, Figure* active_figu
     ui_ctx.document.tick_autosave();
     // The title and the toast say that the file is written.
     redraw = redraw || (was_saving && !ui_ctx.document.saving());
+    // The sample under the pointer is found.
+    redraw = redraw || (ui_ctx.data_interaction && ui_ctx.data_interaction->wants_frame());
 #endif
     if (!ui_ctx.has_background_ticks())
         return redraw;

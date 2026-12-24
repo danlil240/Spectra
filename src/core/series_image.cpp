@@ -470,6 +470,8 @@ Color ContourSeries::level_color(float level) const
 
 void ContourSeries::rebuild_geometry()
 {
+    std::vector<float> line_x;
+    std::vector<float> line_y;
     line_x_.clear();
     line_y_.clear();
     level_ranges_.clear();
@@ -513,21 +515,23 @@ void ContourSeries::rebuild_geometry()
     {
         LevelRange range;
         range.level       = level;
-        range.first_point = line_x_.size();
+        range.first_point = line_x.size();
         for (const auto& pl : contour::trace(z_, cols_, rows_, level))
         {
             for (size_t i = 0; i < pl.x.size(); ++i)
             {
-                line_x_.push_back(coord(xs_, pl.x[i]));
-                line_y_.push_back(coord(ys_, pl.y[i]));
+                line_x.push_back(coord(xs_, pl.x[i]));
+                line_y.push_back(coord(ys_, pl.y[i]));
             }
-            line_x_.push_back(NaN);
-            line_y_.push_back(NaN);
+            line_x.push_back(NaN);
+            line_y.push_back(NaN);
         }
-        range.point_count = line_x_.size() - range.first_point;
+        range.point_count = line_x.size() - range.first_point;
         if (range.point_count > 0)
             level_ranges_.push_back(range);
     }
+    line_x_ = std::move(line_x);
+    line_y_ = std::move(line_y);
 }
 
 }   // namespace spectra

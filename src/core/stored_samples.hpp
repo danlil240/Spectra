@@ -1,11 +1,13 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <spectra/chunked_series.hpp>
 #include <spectra/series.hpp>
 #include <utility>
 #include <vector>
 
+#include "core/series_columns.hpp"
 #include "data/block_bounds.hpp"
 #include "data/column.hpp"
 #include "data/sample_view.hpp"
@@ -42,6 +44,16 @@ struct StoredSamples
     static Columns columns(const LineSeries& s);
     static Columns columns(const ScatterSeries& s);
     static Columns columns(const ChunkedLineSeries& s);
+
+    // What keeps the arrays of a 3D series, stems or contour lines as they are
+    // now, for another thread to read.  Destroy it on the series' thread, once
+    // that thread is done.  Null for another type.
+    static std::shared_ptr<const void> share(const Series& s);
+
+    // Where the samples are in the stream of appends (StreamPosition).  Types
+    // that are only set as a whole get a new edition with every change.
+    static StreamPosition position(const Series& s);
+    static StreamPosition position(const ChunkedLineSeries& s);
 
     static data::SampleView x(const ChunkedLineSeries& s);
     static data::SampleView y(const ChunkedLineSeries& s);

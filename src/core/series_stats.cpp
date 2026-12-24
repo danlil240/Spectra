@@ -939,8 +939,8 @@ void BarSeries::rebuild_geometry()
 
 StemSeries& StemSeries::set_data(std::span<const float> x, std::span<const float> y)
 {
-    x_.assign(x.begin(), x.end());
-    y_.assign(y.begin(), y.end());
+    x_.assign(x);
+    y_.assign(y);
     dirty_ = true;
     rebuild_geometry();
     return *this;

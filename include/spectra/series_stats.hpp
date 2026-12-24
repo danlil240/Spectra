@@ -859,11 +859,12 @@ class StemSeries : public Series
     void rebuild_geometry();
 
    private:
-    std::vector<float> x_;
-    std::vector<float> y_;
-    float              baseline_   = 0.0f;
-    float              stem_width_ = 1.5f;
-    bool               show_heads_ = true;
+    friend struct detail::StoredSamples;
+    detail::SharedArray<float> x_;
+    detail::SharedArray<float> y_;
+    float                      baseline_   = 0.0f;
+    float                      stem_width_ = 1.5f;
+    bool                       show_heads_ = true;
 
     // Generated geometry (vertical line segments with NaN breaks)
     std::vector<float> line_x_;

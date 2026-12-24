@@ -4,6 +4,7 @@
 
 #include "input.hpp"
 #include "ui/overlay/axis_mapping.hpp"
+#include "ui/overlay/data_interaction.hpp"
 #include "ui/overlay/measure_math.hpp"
 
 namespace spectra
@@ -18,7 +19,11 @@ constexpr int MOD_ALT        = 0x0004;   // GLFW_MOD_ALT
 
 // ─── Measure point: cursor -> data, snapped to the nearest sample ───────────
 
-bool InputHandler::measure_point_at(double x, double y, double& data_x, double& data_y) const
+bool InputHandler::measure_point_at(double  x,
+                                    double  y,
+                                    double& data_x,
+                                    double& data_y,
+                                    bool    now) const
 {
     Axes* ax = measure_axes_ ? measure_axes_ : active_axes_;
     if (!ax)
@@ -27,8 +32,10 @@ bool InputHandler::measure_point_at(double x, double y, double& data_x, double& 
     // Alt places a free point; otherwise snap to a sample within reach.
     if (!(mods_ & MOD_ALT))
     {
-        const measure::SnapPoint snap =
-            measure::snap_to_data(*ax, map, x, y, MEASURE_SNAP_PX * std::max(1.0f, ui_scale_));
+        const double             reach = MEASURE_SNAP_PX * std::max(1.0f, ui_scale_);
+        const measure::SnapPoint snap  = data_interaction_
+                                             ? data_interaction_->snap_to_data(*ax, x, y, reach, now)
+                                             : measure::snap_to_data(*ax, map, x, y, reach);
         if (snap.found)
         {
             data_x = snap.x;
@@ -54,7 +61,7 @@ void InputHandler::handle_mouse_button_measure(int action, double x, double y)
             SPECTRA_LOG_DEBUG("input", "Measure: second click placed");
             if (measure_axes_)
                 measure_end_snapped_ =
-                    measure_point_at(x, y, measure_end_data_x_, measure_end_data_y_);
+                    measure_point_at(x, y, measure_end_data_x_, measure_end_data_y_, true);
             measure_click_state_ = 2;
             return;
         }
@@ -67,7 +74,7 @@ void InputHandler::handle_mouse_button_measure(int action, double x, double y)
         measure_start_screen_x_ = x;
         measure_start_screen_y_ = y;
         measure_start_snapped_ =
-            measure_point_at(x, y, measure_start_data_x_, measure_start_data_y_);
+            measure_point_at(x, y, measure_start_data_x_, measure_start_data_y_, true);
         measure_end_data_x_  = measure_start_data_x_;
         measure_end_data_y_  = measure_start_data_y_;
         measure_end_snapped_ = measure_start_snapped_;
@@ -76,7 +83,8 @@ void InputHandler::handle_mouse_button_measure(int action, double x, double y)
     else if (action == ACTION_RELEASE && measure_dragging_)
     {
         if (measure_axes_)
-            measure_end_snapped_ = measure_point_at(x, y, measure_end_data_x_, measure_end_data_y_);
+            measure_end_snapped_ =
+                measure_point_at(x, y, measure_end_data_x_, measure_end_data_y_, true);
         measure_dragging_ = false;
         mode_             = InteractionMode::Idle;
 
@@ -105,6 +113,8 @@ void InputHandler::handle_mouse_move_measure(double x, double y)
 {
     if (!measure_axes_)
         return;
+    measure_screen_x_    = x;
+    measure_screen_y_    = y;
     measure_end_snapped_ = measure_point_at(x, y, measure_end_data_x_, measure_end_data_y_);
 }
 

@@ -20,6 +20,7 @@
     #include "core/axis_scale.hpp"
     #include "core/figure_layout.hpp"
     #include "core/series_columns.hpp"
+    #include "nearest_search.hpp"
     #include "axes3d_pick.hpp"
     #include "crosshair_mapping.hpp"
     #include "doc/doc_state.hpp"
@@ -251,14 +252,26 @@ void DataInteraction::update(const CursorReadout& pointer, Figure& figure, Figur
         axis_link_mgr_->clear_shared_cursor();
     }
 
+    if (!std::exchange(tool_asked_, false) && !drag_pending_)
+    {
+        // The tool that wanted a sample is not used any more.
+        tool_search_.cancel();
+        snap_pending_ = false;
+    }
+    if (drag_pending_)
+        drag_marker_to(drag_pending_->first, drag_pending_->second, false);
+
     // Run nearest-point query (skip when pointer is outside the plot/window)
-    if (!cursor.valid)
-        nearest_ = {};
+    if (cursor.valid)
+        find_nearest(cursor, hovered);
     else
-        nearest_ = find_nearest(cursor, hovered);
+    {
+        nearest_ = {};
+        search_.cancel();
+    }
 }
 
-bool DataInteraction::refresh_pointer_state(double screen_x, double screen_y)
+bool DataInteraction::refresh_pointer_state(double screen_x, double screen_y, bool search)
 {
     // A click acts on the pane it is in, also before that one is active.
     if (pointer_figure_)
@@ -325,7 +338,8 @@ bool DataInteraction::refresh_pointer_state(double screen_x, double screen_y)
     }
 
     last_cursor_ = cursor;
-    nearest_     = find_nearest(cursor, *last_figure_);
+    if (search)
+        find_nearest(cursor, *last_figure_, true);
     return cursor.valid;
 }
 
@@ -461,6 +475,7 @@ void DataInteraction::draw_overlays(float       window_width,
     // Compare-at-X readout with the crosshair: one tooltip listing every
     // series at the cursor X.  Hidden (like the tooltip) under an open popup.
     compare_drawn_ = false;
+    compare_.begin_frame();
     if (crosshair_.enabled() && compare_.enabled() && !compare_suppressed_ && active_axes_
         && last_cursor_.valid && hovered
         && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
@@ -736,6 +751,9 @@ bool DataInteraction::dispatch_series_selection_from_nearest()
 
 void DataInteraction::clear_figure_cache(Figure* fig)
 {
+    // They hold copies of samples, of a figure that may go now.
+    search_.cancel();
+    tool_search_.cancel();
     if (!fig)
     {
         last_figure_    = nullptr;
@@ -1136,7 +1154,7 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
                                                   int    mods)
 {
     drop_dead_targets();
-    refresh_pointer_state(screen_x, screen_y);
+    refresh_pointer_state(screen_x, screen_y, button == 0);
     click_changed_tip_ = false;
 
     if ((!active_axes_ && !active_axes3d_) || !last_figure_)
@@ -1360,7 +1378,7 @@ void DataInteraction::click_marker(size_t idx, int mods)
 bool DataInteraction::begin_marker_drag(double screen_x, double screen_y)
 {
     drop_dead_targets();
-    refresh_pointer_state(screen_x, screen_y);
+    refresh_pointer_state(screen_x, screen_y, false);
     if (!active_axes_ || active_axes3d_)
         return false;
     const int hit = markers_.hit_test(static_cast<float>(screen_x),
@@ -1381,12 +1399,34 @@ bool DataInteraction::begin_marker_drag(double screen_x, double screen_y)
 void DataInteraction::update_marker_drag(double screen_x, double screen_y)
 {
     drop_dead_targets();
+    drag_marker_to(screen_x, screen_y, false);
+}
+
+void DataInteraction::drag_marker_to(double screen_x, double screen_y, bool now)
+{
+    tool_asked_ = true;
+    drag_pending_.reset();
     DataMarker* m =
         drag_marker_ >= 0 ? markers_.marker(static_cast<size_t>(drag_marker_)) : nullptr;
     if (!m || !m->series || !m->axes)
         return;
-    const auto idx =
-        measure::drag_index(*m->series.get(), AxisMapping(*m->axes.get()), screen_x, screen_y);
+    std::optional<size_t> idx;
+    if (measure::slides_along_x(*m->series.get()))
+        idx =
+            measure::drag_index(*m->series.get(), AxisMapping(*m->axes.get()), screen_x, screen_y);
+    else if (const NearestFound* found =
+                 tool_search_.find(make_nearest_query(*m->axes.get(),
+                                                      static_cast<float>(screen_x),
+                                                      static_cast<float>(screen_y),
+                                                      0.0f,
+                                                      m->series.get()),
+                                   now))
+    {
+        if (found->vertex.found)
+            idx = found->vertex.point_index;
+    }
+    else
+        drag_pending_ = {screen_x, screen_y};
     if (idx && *idx != m->point_index)
         markers_.move_to_point(static_cast<size_t>(drag_marker_), *idx);
 }
@@ -1394,8 +1434,8 @@ void DataInteraction::update_marker_drag(double screen_x, double screen_y)
 void DataInteraction::end_marker_drag(double screen_x, double screen_y, bool moved, int mods)
 {
     drop_dead_targets();
-    (void)screen_x;
-    (void)screen_y;
+    if (moved && drag_pending_)
+        drag_marker_to(screen_x, screen_y, true);
     const int idx = drag_marker_;
     drag_marker_  = -1;
     if (idx < 0)
@@ -1443,6 +1483,33 @@ void DataInteraction::cancel_marker_drag()
     if (drag_marker_ >= 0)
         markers_.move_to_point(static_cast<size_t>(drag_marker_), drag_start_point_);
     drag_marker_ = -1;
+    drag_pending_.reset();
+}
+
+measure::SnapPoint DataInteraction::snap_to_data(const Axes& axes,
+                                                 double      x,
+                                                 double      y,
+                                                 double      radius_px,
+                                                 bool        now)
+{
+    tool_asked_               = true;
+    const NearestFound* found = tool_search_.find(make_nearest_query(axes,
+                                                                     static_cast<float>(x),
+                                                                     static_cast<float>(y),
+                                                                     static_cast<float>(radius_px)),
+                                                  now);
+    snap_pending_             = found == nullptr;
+    measure::SnapPoint snap;
+    if (!found || !found->vertex.found)
+        return snap;
+    const NearestHit& hit = found->vertex;
+    snap.distance_px      = std::sqrt(hit.distance2);
+    snap.found            = snap.distance_px <= radius_px;
+    snap.x                = hit.data_x;
+    snap.y                = hit.data_y;
+    snap.series           = axes.series()[static_cast<size_t>(hit.series_index)].get();
+    snap.index            = hit.point_index;
+    return snap;
 }
 
 bool DataInteraction::add_tip_near_x(Axes& axes, const Series* series, double x)
@@ -2023,374 +2090,126 @@ void DataInteraction::end_annotation_drag()
     annotations_.end_drag();
 }
 
-const SampleBlocks& DataInteraction::sample_blocks(const Series&           series,
-                                                   const data::SampleView& x,
-                                                   const data::SampleView& y,
-                                                   size_t                  count) const
+void DataInteraction::find_nearest(const CursorReadout& cursor, Figure& figure, bool click)
 {
-    auto it = std::find_if(sample_blocks_.begin(),
-                           sample_blocks_.end(),
-                           [&](const SampleBlocks& b) { return b.series == series.instance_id(); });
-    if (it == sample_blocks_.end())
+    const auto   cx = static_cast<float>(cursor.screen_x);
+    const auto   cy = static_cast<float>(cursor.screen_y);
+    NearestQuery query =
+        make_nearest_query(figure, cx, cy, tooltip_.snap_radius(), &shape_vertices_);
+    const NearestFound* found = nullptr;
+    if (click && nearest_.found && !search_pending_)
     {
-        it         = sample_blocks_.emplace(sample_blocks_.end());
-        it->series = series.instance_id();
-    }
-    if (it->count != count || it->generation != series.change_generation())
-    {
-        it->generation = series.change_generation();
-        it->build(x, y, count);
-    }
-    it->used = true;
-    return *it;
-}
-
-void DataInteraction::nearest_key(const CursorReadout& cursor,
-                                  Figure&              figure,
-                                  std::vector<double>& key) const
-{
-    key.clear();
-    for (const auto& ax : figure.all_axes())
-        if (dynamic_cast<const Axes3D*>(ax.get()))
+        // The click means the sample that is shown, also when the pointer moved a
+        // little since and the new place takes a long search.
+        found = search_.find(query);
+        if (!found && std::hypot(cx - nearest_x_, cy - nearest_y_) <= 4.0f)
             return;
-    // IDs and generations are counters, exact as doubles.
-    const auto add = [&](auto... v) { (key.push_back(static_cast<double>(v)), ...); };
-    add(figure.instance_id(),
-        cursor.valid,
-        cursor.screen_x,
-        cursor.screen_y,
-        tooltip_.snap_radius());
-    for (const Axes* ax : axes_with_twins(figure))
-    {
-        const Rect&      vp = ax->viewport();
-        const AxisLimits x  = ax->x_limits();
-        const AxisLimits y  = ax->y_limits();
-        add(ax->instance_id(), vp.x, vp.y, vp.w, vp.h, x.min, x.max, y.min, y.max);
-        add(static_cast<int>(ax->xscale()), static_cast<int>(ax->yscale()), ax->series().size());
-        for (const auto& s : ax->series())
-            if (s)
-                add(s->instance_id(), s->change_generation(), s->visible());
     }
-}
-
-NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Figure& figure) const
-{
-    nearest_key(cursor, figure, nearest_key_scratch_);
-    if (!nearest_key_scratch_.empty() && nearest_key_scratch_ == nearest_key_)
-    {
-        last_query_points_examined_ = 0;
-        return nearest_result_;
-    }
-    nearest_result_ = search_nearest(cursor, figure);
-    std::swap(nearest_key_, nearest_key_scratch_);
-    return nearest_result_;
-}
-
-NearestPointResult DataInteraction::search_nearest(const CursorReadout& cursor,
-                                                   Figure&              figure) const
-{
+    if (!found)
+        found = search_.find(std::move(query), click);
+    search_pending_             = found == nullptr;
     last_query_points_examined_ = 0;
-    for (SampleBlocks& b : sample_blocks_)
-        b.used = false;
-    NearestPointResult best;
-    best.found       = false;
-    best.distance_px = std::numeric_limits<float>::max();
-    float best_dist2 = std::numeric_limits<float>::max();
-
-    auto cx = static_cast<float>(cursor.screen_x);
-    auto cy = static_cast<float>(cursor.screen_y);
-
-    // Pure-3D figures never set cursor.valid via 2D hit-test; still allow 3D pick
-    // when the pointer is inside a 3D subplot viewport.
-    bool over_plot = cursor.valid;
-    if (!over_plot)
+    if (!found)
     {
-        for (auto& axes_ptr : figure.all_axes())
-        {
-            if (!axes_ptr)
-                continue;
-            const auto& vp = axes_ptr->viewport();
-            if (cx >= vp.x && cx <= vp.x + vp.w && cy >= vp.y && cy <= vp.y + vp.h)
-            {
-                over_plot = true;
-                break;
-            }
-        }
+        nearest_ = {};
+        return;
     }
-    if (!over_plot)
-        return best;
+    if (nearest_answer_ != search_.answers())
+    {
+        nearest_answer_             = search_.answers();
+        nearest_result_             = nearest_of(*found, cursor, figure);
+        last_query_points_examined_ = found->samples_examined;
+    }
+    nearest_   = nearest_result_;
+    nearest_x_ = cx;
+    nearest_y_ = cy;
+}
+
+NearestPointResult DataInteraction::nearest_of(const NearestFound&  found,
+                                               const CursorReadout& cursor,
+                                               Figure&              figure) const
+{
+    const auto cx = static_cast<float>(cursor.screen_x);
+    const auto cy = static_cast<float>(cursor.screen_y);
 
     // 2D candidates.  Samples (vertices) win when within the snap radius;
     // otherwise a point on a line / contour segment within the radius; only
     // then an area under the cursor (bar, histogram bin, image cell).  The
     // closest vertex is still reported beyond the radius (tooltip fades out).
-    const float        snap_px    = tooltip_.snap_radius();
-    const float        snap2      = snap_px * snap_px;
-    float              seg_dist2  = std::numeric_limits<float>::max();
-    bool               area_found = false;
-    NearestPointResult seg_best;
-    NearestPointResult area_best;
-    // A NaN / inf sample of a line within the radius horizontally: the gap
-    // the cursor is in (S3-22), used when nothing else is under the cursor.
-    NearestPointResult gap_best;
-    float              gap_dx = std::numeric_limits<float>::max();
+    const float              snap_px = tooltip_.snap_radius();
+    const float              snap2   = snap_px * snap_px;
+    const std::vector<Axes*> all     = axes_with_twins(figure);
 
-    // A twinx() twin (right Y axis) shares its host's plot area: its series
-    // are searched on its own y scale.
-    for (Axes* axes_ptr : axes_with_twins(figure))
+    // Fill the shared fields of a 2D candidate.
+    const auto make_hit = [](const Axes* axes, const Series* s, int idx, HoverHitKind kind)
     {
-        const auto& vp = axes_ptr->viewport();
+        NearestPointResult r;
+        r.found        = true;
+        r.series       = s;
+        r.series_index = idx;
+        r.axes         = axes;
+        r.kind         = kind;
+        return r;
+    };
+    const auto of_hit = [&](const NearestHit& hit, HoverHitKind kind)
+    {
+        if (!hit.found)
+            return NearestPointResult{};
+        const Axes*        axes   = all[hit.axes];
+        const Series*      series = axes->series()[static_cast<size_t>(hit.series_index)].get();
+        NearestPointResult r      = make_hit(axes, series, hit.series_index, kind);
+        r.point_index             = hit.point_index;
+        r.data_x                  = hit.data_x;
+        r.data_y                  = hit.data_y;
+        r.screen_x                = hit.screen_x;
+        r.screen_y                = hit.screen_y;
+        r.dy_dx                   = hit.dy_dx;
+        r.dy_dx_valid             = hit.dy_dx_valid;
+        return r;
+    };
+    NearestPointResult best       = of_hit(found.vertex, HoverHitKind::Vertex);
+    float              best_dist2 = found.vertex.distance2;
 
-        // Only search axes the cursor is inside
+    // The area under the cursor, of the series on top.
+    NearestPointResult area_best;
+    for (const Axes* axes : all)
+    {
+        const Rect& vp = axes->viewport();
         if (cx < vp.x || cx > vp.x + vp.w || cy < vp.y || cy > vp.y + vp.h)
             continue;
-
-        // Project in axis space (log10/log2 for log axes) exactly like the
-        // renderer, so the picked point is the one drawn under the cursor.
-        const AxisMapping map(*axes_ptr);
-        const ScaleType   xscale  = axes_ptr->xscale();
-        const AxisLimits  xlim    = axis_space_limits(xscale, axes_ptr->x_limits());
-        const double      x_range = axis_mapping::axis_span(xlim);
-        const double      cur_dx  = map.to_data_x(cx);
-        const double      cur_dy  = map.to_data_y(cy);
-
-        // Snap window [lo, hi] in absolute data x around the cursor (the
-        // inverse mapping is not symmetric about the cursor on a log axis).
-        double win_lo = -std::numeric_limits<double>::infinity();
-        double win_hi = std::numeric_limits<double>::infinity();
-        if (vp.w > 0.0f)
-        {
-            const double cursor_ax_x = xlim.min + (static_cast<double>(cx - vp.x) / vp.w) * x_range;
-            const double radius_ax   = std::abs(x_range) * static_cast<double>(snap_px) / vp.w;
-            win_lo                   = from_axis_space(xscale, cursor_ax_x - radius_ax);
-            win_hi                   = from_axis_space(xscale, cursor_ax_x + radius_ax);
-            if (std::isnan(win_lo))
-                win_lo = -std::numeric_limits<double>::infinity();
-        }
-
-        // Fill the shared fields of a 2D candidate.
-        auto make_hit = [&](Series* s, int idx, HoverHitKind kind) -> NearestPointResult
-        {
-            NearestPointResult r;
-            r.found        = true;
-            r.series       = s;
-            r.series_index = idx;
-            r.axes         = axes_ptr;
-            r.kind         = kind;
-            return r;
-        };
-
-        // Screen position of an absolute data point (nullopt: not drawable).
-        auto to_screen = [&](double ax_x, double ax_y) -> std::optional<ImVec2>
-        {
-            if (!std::isfinite(ax_x) || !std::isfinite(ax_y) || !map.x_drawable(ax_x)
-                || !map.y_drawable(ax_y))
-                return std::nullopt;
-            return ImVec2(static_cast<float>(map.to_screen_x(ax_x)),
-                          static_cast<float>(map.to_screen_y(ax_y)));
-        };
-
-        // Only what is drawn inside the plot area can be read: a sample just
-        // past the edge (above or below the Y range, say) is not on screen,
-        // so the tooltip must not report it.
-        auto in_view = [&](float px, float py)
-        {
-            constexpr float tol = 0.5f;
-            return px >= vp.x - tol && px <= vp.x + vp.w + tol && py >= vp.y - tol
-                   && py <= vp.y + vp.h + tol;
-        };
-
-        // Vertex + segment pass over samples [b, e) of a polyline given by
-        // accessors; `segments` enables the between-samples hit.
-        auto scan_polyline = [&](Series*      s,
-                                 int          idx,
-                                 size_t       b,
-                                 size_t       e,
-                                 auto&&       get_x,
-                                 auto&&       get_y,
-                                 bool         vertices,
-                                 bool         segments,
-                                 HoverHitKind seg_kind)
-        {
-            const double xoff = s->x_offset();
-            const double yoff = s->y_offset();
-            last_query_points_examined_ += e - b;
-            std::optional<ImVec2> prev;
-            double                prev_x = 0.0, prev_y = 0.0;
-            for (size_t i = b; i < e; ++i)
-            {
-                const double abs_x = static_cast<double>(get_x(i)) + xoff;
-                const double abs_y = static_cast<double>(get_y(i)) + yoff;
-                const auto   p     = to_screen(abs_x, abs_y);
-                if (!p && vertices && segments && !std::isfinite(abs_y) && std::isfinite(abs_x)
-                    && map.x_drawable(abs_x))
-                {
-                    const auto gx = static_cast<float>(map.to_screen_x(abs_x));
-                    if (std::abs(gx - cx) <= snap_px && std::abs(gx - cx) < gap_dx)
-                    {
-                        gap_best             = make_hit(s, idx, HoverHitKind::Gap);
-                        gap_best.point_index = i;
-                        gap_best.data_x      = abs_x;
-                        gap_best.data_y      = abs_y;
-                        gap_best.screen_x    = gx;
-                        gap_best.screen_y    = cy;
-                        gap_dx               = std::abs(gx - cx);
-                    }
-                }
-                if (p && vertices && in_view(p->x, p->y))
-                {
-                    const float dx    = cx - p->x;
-                    const float dy    = cy - p->y;
-                    const float dist2 = dx * dx + dy * dy;
-                    if (dist2 < best_dist2)
-                    {
-                        best             = make_hit(s, idx, HoverHitKind::Vertex);
-                        best.point_index = i;
-                        best.data_x      = abs_x;
-                        best.data_y      = abs_y;
-                        best.screen_x    = p->x;
-                        best.screen_y    = p->y;
-                        best_dist2       = dist2;
-                    }
-                }
-                if (p && prev && segments)
-                {
-                    const auto c  = probe::closest_on_segment(prev->x, prev->y, p->x, p->y, cx, cy);
-                    const auto sx = static_cast<float>(prev->x + c.t * (p->x - prev->x));
-                    const auto sy = static_cast<float>(prev->y + c.t * (p->y - prev->y));
-                    if (c.dist2 < seg_dist2 && c.dist2 <= snap2 && in_view(sx, sy))
-                    {
-                        seg_best             = make_hit(s, idx, seg_kind);
-                        seg_best.point_index = c.t < 0.5 ? i - 1 : i;
-                        // Interpolate in axis space (what the renderer draws).
-                        seg_best.data_x = map.to_data_x(sx);
-                        seg_best.data_y = map.to_data_y(sy);
-                        if (c.t <= 0.0 || c.t >= 1.0)
-                        {
-                            seg_best.data_x = c.t <= 0.0 ? prev_x : abs_x;
-                            seg_best.data_y = c.t <= 0.0 ? prev_y : abs_y;
-                        }
-                        seg_best.screen_x = sx;
-                        seg_best.screen_y = sy;
-                        if (abs_x != prev_x)
-                        {
-                            seg_best.dy_dx =
-                                static_cast<float>((abs_y - prev_y) / (abs_x - prev_x));
-                            seg_best.dy_dx_valid = seg_kind == HoverHitKind::Segment;
-                        }
-                        seg_dist2 = static_cast<float>(c.dist2);
-                    }
-                }
-                prev   = p;
-                prev_x = abs_x;
-                prev_y = abs_y;
-            }
-        };
-
-        // Very dense windows (zoomed far out): scan the samples closest to the
-        // cursor (sorted sample @p mid) only, the rest are sub-pixel.
-        const auto keep_closest = [](size_t& b, size_t& e, size_t mid)
-        {
-            constexpr size_t MAX_SCAN = size_t(1) << 18;
-            if (e - b <= MAX_SCAN)
-                return;
-            mid = std::clamp(mid, b, e);
-            b   = mid > b + MAX_SCAN / 2 ? mid - MAX_SCAN / 2 : b;
-            e   = std::min(e, b + MAX_SCAN);
-        };
-
-        int series_counter = -1;
-        for (auto& series_ptr : axes_ptr->series())
+        const AxisMapping map(*axes);
+        const double      cur_dx         = map.to_data_x(cx);
+        const double      cur_dy         = map.to_data_y(cy);
+        int               series_counter = -1;
+        for (const auto& series_ptr : axes->series())
         {
             ++series_counter;
             if (!series_ptr || !series_ptr->visible())
                 continue;
-            Series* s = series_ptr.get();
-
-            data::SampleView x_data;
-            data::SampleView y_data;
-            size_t           count    = 0;
-            bool             x_sorted = false;
-            bool             has_line = false;
-
-            if (auto* ls = dynamic_cast<LineSeries*>(s))
+            const Series* s    = series_ptr.get();
+            const double  xoff = s->x_offset();
+            const double  yoff = s->y_offset();
+            if (auto* bs = dynamic_cast<const BarSeries*>(s))
             {
-                x_data   = x_samples(*ls);
-                y_data   = y_samples(*ls);
-                count    = ls->point_count();
-                x_sorted = ls->x_is_sorted();
-                has_line = ls->line_style() != LineStyle::None;
-            }
-            else if (auto* sc = dynamic_cast<ScatterSeries*>(s))
-            {
-                x_data   = x_samples(*sc);
-                y_data   = y_samples(*sc);
-                count    = sc->point_count();
-                x_sorted = sc->x_is_sorted();
-            }
-            else if (auto* cs = dynamic_cast<ChunkedLineSeries*>(s))
-            {
-                // Chunked storage: binary search the snap window in the
-                // sorted samples, then scan just that window.
-                const size_t total = cs->point_count();
-                if (total == 0)
-                    continue;
-                auto         get_x = [&](size_t i) { return cs->x_at(i); };
-                auto         get_y = [&](size_t i) { return cs->y_at(i); };
-                const double xoff  = s->x_offset();
-                auto         lower = [&](double v) { return cs->lower_index(v); };
-                size_t       b     = lower(win_lo - xoff);
-                size_t       e     = lower(win_hi - xoff);
-                if (b > 0)
-                    --b;
-                if (e < total)
-                    ++e;
-                keep_closest(b, e, lower(cur_dx - xoff));
-                scan_polyline(s,
-                              series_counter,
-                              b,
-                              e,
-                              get_x,
-                              get_y,
-                              true,
-                              cs->line_style() != LineStyle::None,
-                              HoverHitKind::Segment);
-                continue;
-            }
-            else if (auto* st = dynamic_cast<StemSeries*>(s))
-            {
-                // Stem heads are the samples.
-                x_data = st->stem_x();
-                y_data = st->stem_y();
-                count  = std::min(st->stem_x().size(), st->stem_y().size());
-            }
-            else if (auto* bs = dynamic_cast<BarSeries*>(s))
-            {
-                const double xoff = s->x_offset();
-                const double yoff = s->y_offset();
                 if (const auto bar = probe::bar_at(*bs, cur_dx - xoff, cur_dy - yoff))
                 {
                     const double pos      = bs->bar_positions()[*bar];
                     const double h        = bs->bar_heights()[*bar];
                     const bool   vert     = bs->orientation() == BarOrientation::Vertical;
-                    area_best             = make_hit(s, series_counter, HoverHitKind::Bar);
+                    area_best             = make_hit(axes, s, series_counter, HoverHitKind::Bar);
                     area_best.point_index = *bar;
                     area_best.data_x      = (vert ? pos : h) + xoff;
                     area_best.data_y      = (vert ? h : pos) + yoff;
                     area_best.value       = h;
                     area_best.has_value   = true;
-                    area_found            = true;
                 }
-                continue;
             }
-            else if (auto* hs = dynamic_cast<HistogramSeries*>(s))
+            else if (auto* hs = dynamic_cast<const HistogramSeries*>(s))
             {
-                const double xoff = s->x_offset();
-                const double yoff = s->y_offset();
                 if (const auto bin = probe::histogram_bin_at(*hs, cur_dx - xoff, cur_dy - yoff))
                 {
                     const auto& e         = hs->bin_edges();
-                    area_best             = make_hit(s, series_counter, HoverHitKind::Bin);
+                    area_best             = make_hit(axes, s, series_counter, HoverHitKind::Bin);
                     area_best.point_index = *bin;
                     area_best.range_lo    = e[*bin] + xoff;
                     area_best.range_hi    = e[*bin + 1] + xoff;
@@ -2398,16 +2217,14 @@ NearestPointResult DataInteraction::search_nearest(const CursorReadout& cursor,
                     area_best.value       = hs->bin_counts()[*bin];
                     area_best.data_y      = area_best.value + yoff;
                     area_best.has_value   = true;
-                    area_found            = true;
                 }
-                continue;
             }
-            else if (auto* img = dynamic_cast<ImageSeries*>(s))
+            else if (auto* img = dynamic_cast<const ImageSeries*>(s))
             {
                 size_t col = 0, row = 0;
                 if (!img->empty() && img->cell_at(cur_dx, cur_dy, col, row))
                 {
-                    area_best             = make_hit(s, series_counter, HoverHitKind::Pixel);
+                    area_best             = make_hit(axes, s, series_counter, HoverHitKind::Pixel);
                     area_best.point_index = row * img->cols() + col;
                     area_best.cell_col    = col;
                     area_best.cell_row    = row;
@@ -2417,139 +2234,53 @@ NearestPointResult DataInteraction::search_nearest(const CursorReadout& cursor,
                         area_best.value     = *v;
                         area_best.has_value = std::isfinite(*v);
                     }
-                    area_found = true;
                 }
-                continue;
             }
-            else if (auto* ct = dynamic_cast<ContourSeries*>(s))
-            {
-                const auto xs = ct->x_data();
-                const auto ys = ct->y_data();
-                scan_polyline(
-                    s,
-                    series_counter,
-                    0,
-                    std::min(xs.size(), ys.size()),
-                    [&](size_t i) { return xs[i]; },
-                    [&](size_t i) { return ys[i]; },
-                    false,
-                    true,
-                    HoverHitKind::Contour);
-                continue;
-            }
-
-            if (!x_data || !y_data || count == 0)
-                continue;
-
-            // x/y data are relative to the series offsets; limits are absolute.
-            const double xoff = s->x_offset();
-
-            size_t query_begin = 0;
-            size_t query_end   = count;
-
-            // For monotonic X data, only points (and segments) around the
-            // snap window can be interactable.  Binary search that range,
-            // keeping one neighbour on either side so segments crossing the
-            // window and nearest-point reporting just outside it still work.
-            // Unsorted data retains the full scan.
-            if (x_sorted && count > 64 && vp.w > 0.0f)
-            {
-                const auto q =
-                    probe::sorted_window(x_data.first(count), win_lo - xoff, win_hi - xoff);
-                query_begin     = q.begin;
-                query_end       = q.end;
-                const double at = cur_dx - xoff;
-                keep_closest(query_begin,
-                             query_end,
-                             probe::sorted_window(x_data.first(count), at, at).begin);
-            }
-
-            const auto scan = [&](size_t b, size_t e)
-            {
-                scan_polyline(
-                    s,
-                    series_counter,
-                    b,
-                    e,
-                    [&](size_t i) { return x_data[i]; },
-                    [&](size_t i) { return y_data[i]; },
-                    true,
-                    has_line,
-                    HoverHitKind::Segment);
-            };
-            if (x_sorted || count < 16 * SampleBlocks::BLOCK)
-            {
-                scan(query_begin, query_end);
-                continue;
-            }
-
-            // Unsorted: only the blocks near the pointer, the nearest one first.
-            const SampleBlocks& blocks = sample_blocks(*s, x_data, y_data, count);
-            block_distance_.clear();
-            for (const SampleBlocks::Box& box : blocks.boxes)
-                block_distance_.push_back(
-                    distance2_to_box(map, box, s->x_offset(), s->y_offset(), cx, cy));
-            const auto scan_block = [&](size_t b)
-            { scan(b * SampleBlocks::BLOCK, std::min(count, (b + 1) * SampleBlocks::BLOCK + 1)); };
-            const auto first =
-                static_cast<size_t>(std::min_element(block_distance_.begin(), block_distance_.end())
-                                    - block_distance_.begin());
-            if (std::isfinite(block_distance_[first]))
-                scan_block(first);
-            for (size_t b = 0; b < block_distance_.size(); ++b)
-                if (b != first && (block_distance_[b] < best_dist2 || block_distance_[b] <= snap2))
-                    scan_block(b);
         }
     }
-    std::erase_if(sample_blocks_, [](const SampleBlocks& b) { return !b.used; });
 
     // Pick between the vertex, segment and area candidates.
-    if (seg_best.found && seg_dist2 <= snap2)
+    if (found.segment.found)
     {
         const float vd = best.found ? std::sqrt(best_dist2) : std::numeric_limits<float>::max();
-        const float sd = std::sqrt(seg_dist2);
+        const float sd = std::sqrt(found.segment.distance2);
         // Inside the radius the sample wins when it is a peak / trough or
         // when samples are far enough apart to tell them from the line, so a
         // peak reads its true value instead of a point on the slope next to it.
         bool sample_wins = false;
         if (best.found && best_dist2 <= snap2)
         {
-            bool  extremum = false;
-            float gap_px   = 0.0f;
-            if (best.series && best.axes && best.kind == HoverHitKind::Vertex)
+            const Series*     bs       = best.series;   // Resolve once: the loop below re-reads it
+            const bool        extremum = measure::is_local_extremum(*bs, best.point_index);
+            const AxisMapping vmap(*best.axes);
+            float             gap_px = std::numeric_limits<float>::max();
+            for (int d : {-1, 1})
             {
-                const Series* bs  = best.series;   // Resolve once: the loop below re-reads it
-                const Axes*   bax = best.axes;
-                extremum          = measure::is_local_extremum(*bs, best.point_index);
-                const AxisMapping vmap(*bax);
-                gap_px = std::numeric_limits<float>::max();
-                for (int d : {-1, 1})
-                {
-                    if (d < 0 && best.point_index == 0)
-                        continue;
-                    double nx = 0.0, ny = 0.0;
-                    if (!measure::point_at(*bs,
-                                           d < 0 ? best.point_index - 1 : best.point_index + 1,
-                                           nx,
-                                           ny))
-                        continue;
-                    const auto dx = static_cast<float>(vmap.to_screen_x(nx)) - best.screen_x;
-                    const auto dy = static_cast<float>(vmap.to_screen_y(ny)) - best.screen_y;
-                    if (std::isfinite(dx) && std::isfinite(dy))
-                        gap_px = std::min(gap_px, std::sqrt(dx * dx + dy * dy));
-                }
-                if (gap_px == std::numeric_limits<float>::max())
-                    gap_px = 0.0f;
+                if (d < 0 && best.point_index == 0)
+                    continue;
+                double nx = 0.0, ny = 0.0;
+                if (!measure::point_at(*bs,
+                                       d < 0 ? best.point_index - 1 : best.point_index + 1,
+                                       nx,
+                                       ny))
+                    continue;
+                const auto dx = static_cast<float>(vmap.to_screen_x(nx)) - best.screen_x;
+                const auto dy = static_cast<float>(vmap.to_screen_y(ny)) - best.screen_y;
+                if (std::isfinite(dx) && std::isfinite(dy))
+                    gap_px = std::min(gap_px, std::sqrt(dx * dx + dy * dy));
             }
+            if (gap_px == std::numeric_limits<float>::max())
+                gap_px = 0.0f;
             sample_wins = measure::hover_prefers_sample(extremum, gap_px, vd, sd);
         }
         if (!sample_wins)
         {
-            best       = seg_best;
-            best_dist2 = seg_dist2;
+            best       = of_hit(found.segment,
+                          found.segment.contour ? HoverHitKind::Contour : HoverHitKind::Segment);
+            best_dist2 = found.segment.distance2;
         }
     }
-    if (area_found && !(best.found && best_dist2 <= snap2))
+    if (area_best.found && !(best.found && best_dist2 <= snap2))
     {
         // The cursor is inside the area: anchor the tooltip at the cursor-side
         // representative point (bar top / bin top / cell centre).
@@ -2567,57 +2298,48 @@ NearestPointResult DataInteraction::search_nearest(const CursorReadout& cursor,
         best_dist2 = 0.0f;
     }
 
-    if (gap_best.found && !area_found && !(best.found && best_dist2 <= snap2))
+    // In a gap of a line, when nothing else is under the cursor.
+    if (found.gap.found && !area_best.found && !(best.found && best_dist2 <= snap2))
     {
-        best       = gap_best;
-        best_dist2 = gap_dx * gap_dx;
+        best       = of_hit(found.gap, HoverHitKind::Gap);
+        best_dist2 = found.gap.distance2;
     }
 
-    if (best.found)
-        best.distance_px = std::sqrt(best_dist2);
+    best.distance_px = best.found ? std::sqrt(best_dist2) : std::numeric_limits<float>::max();
 
-    // Search 3D axes (stored in all_axes_, not axes_)
-    for (auto& axes_ptr : figure.all_axes())
+    // 3D axes: in the order in which the search met them.
+    size_t pick_index = 0;
+    for (const auto& axes_ptr : figure.all_axes())
     {
-        if (!axes_ptr)
+        const auto* axes3d = dynamic_cast<const Axes3D*>(axes_ptr.get());
+        if (!axes3d || !Pick3DView(*axes3d, cx, cy).inside || pick_index >= found.picks.size())
             continue;
-        auto* axes3d = dynamic_cast<Axes3D*>(axes_ptr.get());
-        if (!axes3d)
+        const Nearest3DPickCandidate& pick = found.picks[pick_index++];
+        if (!pick.found || (best.found && !(pick.distance_px < best.distance_px)))
             continue;
-
-        const Nearest3DPickCandidate pick = find_nearest_3d_in_axes(*axes3d, cx, cy);
-        if (!pick.found)
+        const auto& all3d = axes3d->series();
+        const auto  at =
+            std::ranges::find_if(all3d, [&](const auto& s) { return s.get() == pick.series; });
+        if (at == all3d.end())
             continue;
-
-        if (!best.found || pick.distance_px < best.distance_px)
-        {
-            best.found        = true;
-            best.series       = pick.series;
-            best.series_index = -1;
-            for (size_t si = 0; si < axes3d->series().size(); ++si)
-            {
-                if (axes3d->series()[si].get() == pick.series)
-                {
-                    best.series_index = static_cast<int>(si);
-                    break;
-                }
-            }
-            best.point_index = pick.point_index;
-            best.data_x      = pick.data_x;
-            best.data_y      = pick.data_y;
-            best.data_z      = pick.data_z;
-            best.screen_x    = pick.screen_x;
-            best.screen_y    = pick.screen_y;
-            best.distance_px = pick.distance_px;
-            best.ndc_depth   = pick.ndc_depth;
-            best.is_3d       = true;
-            best.axes3d      = axes3d;
-            best.axes        = nullptr;
-            best.kind        = HoverHitKind::Vertex;
-            best.has_value   = false;
-            best.dy_dx_valid = false;
-            best.dy_dx       = 0.0f;
-        }
+        best.found        = true;
+        best.series       = at->get();
+        best.series_index = static_cast<int>(at - all3d.begin());
+        best.point_index  = pick.point_index;
+        best.data_x       = pick.data_x;
+        best.data_y       = pick.data_y;
+        best.data_z       = pick.data_z;
+        best.screen_x     = pick.screen_x;
+        best.screen_y     = pick.screen_y;
+        best.distance_px  = pick.distance_px;
+        best.ndc_depth    = pick.ndc_depth;
+        best.is_3d        = true;
+        best.axes3d       = axes3d;
+        best.axes         = nullptr;
+        best.kind         = HoverHitKind::Vertex;
+        best.has_value    = false;
+        best.dy_dx_valid  = false;
+        best.dy_dx        = 0.0f;
     }
 
     // Contour hit: report the level of the line under the cursor.
@@ -2634,7 +2356,7 @@ NearestPointResult DataInteraction::search_nearest(const CursorReadout& cursor,
     }
 
     // dy/dx at the nearest point (2D line samples with monotonic x only).
-    // Over the samples within a few pixels, so noise does not swamp it (S3-16).
+    // Over the samples within a few pixels, so noise does not swamp it.
     if (best.found && !best.is_3d && best.series && best.kind == HoverHitKind::Vertex)
     {
         const Series* bs = best.series;   // Resolve once: two reads below

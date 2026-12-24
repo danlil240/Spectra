@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "ui/data/axis_link.hpp"
+#include "ui/data/axis_link_state.hpp"
 #include "ui/input/input.hpp"
 
 using namespace spectra;
@@ -659,6 +660,63 @@ TEST(AxisLinkSerialization, DeserializeEmpty)
 
     mgr.deserialize("{}", [](int) -> Axes* { return nullptr; });
     EXPECT_EQ(mgr.group_count(), 0u);
+}
+
+// A state written by 0.8 has no axes counts: it loads when every figure is
+// there, and links nothing when one is missing (positions would be off).
+TEST(AxisLinkSerialization, StateWithoutAxesCounts)
+{
+    auto              a     = make_figure(2);
+    auto              b     = make_figure(2);
+    const std::string state = R"({"groups":[{"id":1,"name":"X Link","axis":1,"members":[2,3]}]})";
+
+    AxisLinkManager mgr;
+    restore_axis_links(mgr, state, {a.get(), b.get()}, false);
+    EXPECT_FALSE(mgr.is_linked(&ax(*a, 0)));
+    EXPECT_TRUE(mgr.is_linked(&ax(*b, 0)));
+
+    AxisLinkManager partial;
+    restore_axis_links(partial, state, {nullptr, b.get()}, false);
+    EXPECT_EQ(partial.group_count(), 0u);
+}
+
+// 2D and 3D links of a mixed figure keep their axes and dimensions.
+TEST(AxisLinkSerialization, MixedFigureRoundTrip)
+{
+    Figure fig;
+    Axes&  a = fig.subplot(2, 2, 1);
+    Axes&  b = fig.subplot(2, 2, 2);
+    auto&  c = fig.subplot3d(2, 2, 3);
+    auto&  d = fig.subplot3d(2, 2, 4);
+
+    AxisLinkManager mgr;
+    mgr.link(&a, &b, LinkAxis::Y);
+    mgr.link_3d(&c, &d, LinkAxis::Z);
+    const std::string state = capture_axis_links(mgr, {&fig});
+
+    AxisLinkManager back;
+    restore_axis_links(back, state, {&fig}, false);
+    EXPECT_TRUE(axes_all_linked(back, {&a, &b}, LinkAxis::Y));
+    EXPECT_FALSE(axes_all_linked(back, {&a, &b}, LinkAxis::X));
+    EXPECT_TRUE(axes3d_all_linked(back, {&c, &d}, LinkAxis::Z));
+    EXPECT_FALSE(axes3d_all_linked(back, {&c, &d}, LinkAxis::X));
+    EXPECT_EQ(axis_links_fingerprint(back, {{1, &fig}}), axis_links_fingerprint(mgr, {{1, &fig}}));
+
+    back.remove_from_all_3d(&c);
+    EXPECT_NE(axis_links_fingerprint(back, {{1, &fig}}), axis_links_fingerprint(mgr, {{1, &fig}}));
+}
+
+TEST(AxisLinkActions, Unlink3DOneDimensionKeepsTheOthers)
+{
+    Figure          fig;
+    auto&           a = fig.subplot3d(1, 2, 1);
+    auto&           b = fig.subplot3d(1, 2, 2);
+    AxisLinkManager mgr;
+    link_axes3d_synced(mgr, {&a, &b}, LinkAxis::All);
+    EXPECT_EQ(unlink_axes3d(mgr, {&a, &b}, LinkAxis::Z), 2u);
+    EXPECT_FALSE(axes3d_all_linked(mgr, {&a, &b}, LinkAxis::Z));
+    EXPECT_TRUE(axes3d_all_linked(mgr, {&a, &b}, LinkAxis::X));
+    EXPECT_TRUE(axes3d_all_linked(mgr, {&a, &b}, LinkAxis::Y));
 }
 
 TEST(AxisLinkSerialization, DeserializePreservesAxisType)

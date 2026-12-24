@@ -1,7 +1,9 @@
 #include "axis_link.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <sstream>
+#include <type_traits>
 
 #include "core/axis_scale.hpp"
 #include "core/json_key.hpp"
@@ -20,6 +22,22 @@ void prune_dead_members(std::vector<AxesRef<T>>& members)
                                  members.end(),
                                  [](const AxesRef<T>& r) { return r.get() == nullptr; }),
                   members.end());
+}
+
+// Colour of a group by its ID, for visual distinction.
+Color group_color(LinkGroupId id)
+{
+    static constexpr Color colors[] = {
+        {0.34f, 0.65f, 0.96f},   // blue
+        {0.96f, 0.49f, 0.31f},   // orange
+        {0.30f, 0.78f, 0.47f},   // green
+        {0.89f, 0.35f, 0.40f},   // red
+        {0.58f, 0.40f, 0.74f},   // purple
+        {0.09f, 0.75f, 0.81f},   // cyan
+        {0.89f, 0.47f, 0.76f},   // pink
+        {0.74f, 0.74f, 0.13f},   // olive
+    };
+    return colors[(id - 1) % 8];
 }
 
 }   // namespace
@@ -53,21 +71,10 @@ LinkGroupId AxisLinkManager::create_group(const std::string& name, LinkAxis axis
     std::lock_guard lock(mutex_);
     LinkGroupId     id = next_id_++;
     LinkGroup       group;
-    group.id   = id;
-    group.axis = axis;
-    group.name = name;
-    // Assign a color based on group ID for visual distinction
-    static constexpr Color group_colors[] = {
-        {0.34f, 0.65f, 0.96f},   // blue
-        {0.96f, 0.49f, 0.31f},   // orange
-        {0.30f, 0.78f, 0.47f},   // green
-        {0.89f, 0.35f, 0.40f},   // red
-        {0.58f, 0.40f, 0.74f},   // purple
-        {0.09f, 0.75f, 0.81f},   // cyan
-        {0.89f, 0.47f, 0.76f},   // pink
-        {0.74f, 0.74f, 0.13f},   // olive
-    };
-    group.color = group_colors[(id - 1) % 8];
+    group.id    = id;
+    group.axis  = axis;
+    group.name  = name;
+    group.color = group_color(id);
     groups_[id] = std::move(group);
     return id;
 }
@@ -179,20 +186,10 @@ LinkGroupId AxisLinkManager::link(Axes* a, Axes* b, LinkAxis axis)
     // Create a new group
     LinkGroupId id = next_id_++;
     LinkGroup   group;
-    group.id                              = id;
-    group.axis                            = axis;
-    group.name                            = "Link " + std::to_string(id);
-    static constexpr Color group_colors[] = {
-        {0.34f, 0.65f, 0.96f},
-        {0.96f, 0.49f, 0.31f},
-        {0.30f, 0.78f, 0.47f},
-        {0.89f, 0.35f, 0.40f},
-        {0.58f, 0.40f, 0.74f},
-        {0.09f, 0.75f, 0.81f},
-        {0.89f, 0.47f, 0.76f},
-        {0.74f, 0.74f, 0.13f},
-    };
-    group.color = group_colors[(id - 1) % 8];
+    group.id    = id;
+    group.axis  = axis;
+    group.name  = "Link " + std::to_string(id);
+    group.color = group_color(id);
     group.members.push_back(a);
     group.members.push_back(b);
     groups_[id] = std::move(group);
@@ -444,21 +441,21 @@ size_t AxisLinkManager::group_count() const
 
 // ─── Serialization ───────────────────────────────────────────────────────────
 
-std::string AxisLinkManager::serialize(const AxesToIndex& mapper) const
+namespace
 {
-    std::lock_guard lock(mutex_);
-    if (groups_.empty())
-        return "{}";
 
-    std::ostringstream ss;
-    ss << "{\"groups\":[";
+// The groups with two or more axes that have a position, as a JSON array.
+template <class Groups, class ToIndex>
+void write_groups(std::ostringstream& ss, const Groups& groups, const ToIndex& mapper)
+{
+    ss << "[";
     bool first = true;
-    for (const auto& [id, group] : groups_)
+    for (const auto& [id, group] : groups)
     {
         std::vector<int> members;
         for (const auto& ref : group.members)
         {
-            const Axes* ax  = ref.get();   // null: destroyed
+            const auto* ax  = ref.get();   // null: destroyed
             const int   idx = ax ? mapper(ax) : -1;
             if (idx >= 0)
                 members.push_back(idx);
@@ -474,158 +471,168 @@ std::string AxisLinkManager::serialize(const AxesToIndex& mapper) const
             ss << (i ? "," : "") << members[i];
         ss << "]}";
     }
-    ss << "]}";
+    ss << "]";
+}
+
+struct SavedGroup
+{
+    int              id   = 0;
+    int              axis = 0;
+    std::string      name;
+    std::vector<int> members;
+};
+
+// Minimal JSON parser for the array write_groups() wrote under @p key.
+std::vector<SavedGroup> read_groups(const std::string& json, const std::string& key)
+{
+    std::vector<SavedGroup> out;
+
+    size_t start = json_find_key(json, key);
+    if (start != std::string::npos)
+        start = json.find('[', start);
+    if (start == std::string::npos)
+        return out;
+    // The offset after the bracket that closes the one at @p open.
+    const auto after_close = [](const std::string& text, size_t open, char up, char down)
+    {
+        int    depth = 1;
+        size_t end   = open + 1;
+        while (end < text.size() && depth > 0)
+        {
+            if (text[end] == up)
+                depth++;
+            else if (text[end] == down)
+                depth--;
+            end++;
+        }
+        return end;
+    };
+    const size_t groups_end = after_close(json, start, '[', ']') - 1;
+
+    const auto extract_int = [](const std::string& obj, const std::string& name) -> int
+    {
+        auto pos = json_find_key(obj, name);
+        if (pos == std::string::npos)
+            return -1;
+        pos = obj.find(':', pos);
+        return pos == std::string::npos ? -1 : std::atoi(obj.c_str() + pos + 1);
+    };
+    const auto extract_string = [](const std::string& obj, const std::string& name) -> std::string
+    {
+        auto pos = json_find_key(obj, name);
+        if (pos == std::string::npos)
+            return "";
+        pos = obj.find(':', pos);
+        if (pos == std::string::npos)
+            return "";
+        const auto qstart = obj.find('"', pos + 1);
+        if (qstart == std::string::npos)
+            return "";
+        const auto qend = obj.find('"', qstart + 1);
+        return qend == std::string::npos ? "" : obj.substr(qstart + 1, qend - qstart - 1);
+    };
+
+    size_t pos = start + 1;
+    while (pos < groups_end)
+    {
+        const auto obj_start = json.find('{', pos);
+        if (obj_start == std::string::npos || obj_start >= groups_end)
+            break;
+        const size_t      obj_end = after_close(json, obj_start, '{', '}');
+        const std::string obj     = json.substr(obj_start, obj_end - obj_start);
+        pos                       = obj_end;
+
+        SavedGroup group;
+        group.id   = extract_int(obj, "id");
+        group.name = extract_string(obj, "name");
+        group.axis = extract_int(obj, "axis");
+        if (group.id <= 0)
+            continue;
+        const auto mem_pos = json_find_key(obj, "members");
+        if (mem_pos != std::string::npos)
+        {
+            const auto arr_start = obj.find('[', mem_pos);
+            const auto arr_end   = obj.find(']', mem_pos);
+            if (arr_start != std::string::npos && arr_end != std::string::npos
+                && arr_start < arr_end)
+            {
+                std::istringstream iss(obj.substr(arr_start + 1, arr_end - arr_start - 1));
+                std::string        token;
+                while (std::getline(iss, token, ','))
+                    group.members.push_back(std::atoi(token.c_str()));
+            }
+        }
+        out.push_back(std::move(group));
+    }
+    return out;
+}
+
+}   // namespace
+
+std::string AxisLinkManager::serialize(const AxesToIndex&   mapper,
+                                       const Axes3DToIndex& mapper3d) const
+{
+    std::lock_guard lock(mutex_);
+    const bool      with_3d = mapper3d && !groups_3d_.empty();
+    if (groups_.empty() && !with_3d)
+        return "{}";
+
+    std::ostringstream ss;
+    ss << "{\"groups\":";
+    write_groups(ss, groups_, mapper);
+    if (with_3d)
+    {
+        ss << ",\"groups_3d\":";
+        write_groups(ss, groups_3d_, mapper3d);
+    }
+    ss << "}";
     return ss.str();
 }
 
-void AxisLinkManager::deserialize(const std::string& json, const IndexToAxes& mapper)
+void AxisLinkManager::deserialize(const std::string&   json,
+                                  const IndexToAxes&   mapper,
+                                  const IndexToAxes3D& mapper3d,
+                                  bool                 keep_existing)
 {
     std::lock_guard lock(mutex_);
-    groups_.clear();
-    next_id_ = 1;
+    if (!keep_existing)
+    {
+        groups_.clear();
+        groups_3d_.clear();
+        next_id_ = 1;
+    }
 
     if (json.empty() || json == "{}")
         return;
 
-    // Minimal JSON parser — find groups array
-    auto find_array = [&](const std::string& key) -> std::pair<size_t, size_t>
+    // Saved IDs come after those in use.
+    const LinkGroupId base    = next_id_ - 1;
+    const auto        restore = [&](const char* key, LinkAxis all, auto& groups, const auto& map)
     {
-        auto pos = json_find_key(json, key);
-        if (pos == std::string::npos)
-            return {std::string::npos, std::string::npos};
-        pos = json.find('[', pos);
-        if (pos == std::string::npos)
-            return {std::string::npos, std::string::npos};
-        // Find matching ]
-        int    depth = 1;
-        size_t end   = pos + 1;
-        while (end < json.size() && depth > 0)
+        for (const SavedGroup& saved : read_groups(json, key))
         {
-            if (json[end] == '[')
-                depth++;
-            else if (json[end] == ']')
-                depth--;
-            end++;
-        }
-        return {pos + 1, end - 1};
-    };
-
-    auto [groups_start, groups_end] = find_array("groups");
-    if (groups_start == std::string::npos)
-        return;
-
-    // Parse each group object
-    size_t pos = groups_start;
-    while (pos < groups_end)
-    {
-        auto obj_start = json.find('{', pos);
-        if (obj_start == std::string::npos || obj_start >= groups_end)
-            break;
-
-        // Find matching }
-        int    depth   = 1;
-        size_t obj_end = obj_start + 1;
-        while (obj_end < json.size() && depth > 0)
-        {
-            if (json[obj_end] == '{')
-                depth++;
-            else if (json[obj_end] == '}')
-                depth--;
-            obj_end++;
-        }
-
-        std::string obj = json.substr(obj_start, obj_end - obj_start);
-
-        // Extract fields
-        auto extract_int = [&](const std::string& obj_str, const std::string& key) -> int
-        {
-            auto kpos = json_find_key(obj_str, key);
-            if (kpos == std::string::npos)
-                return -1;
-            kpos = obj_str.find(':', kpos);
-            if (kpos == std::string::npos)
-                return -1;
-            kpos++;
-            while (kpos < obj_str.size() && obj_str[kpos] == ' ')
-                kpos++;
-            return std::atoi(obj_str.c_str() + kpos);
-        };
-
-        auto extract_string = [&](const std::string& obj_str, const std::string& key) -> std::string
-        {
-            auto kpos = json_find_key(obj_str, key);
-            if (kpos == std::string::npos)
-                return "";
-            kpos = obj_str.find(':', kpos);
-            if (kpos == std::string::npos)
-                return "";
-            auto qstart = obj_str.find('"', kpos + 1);
-            if (qstart == std::string::npos)
-                return "";
-            auto qend = obj_str.find('"', qstart + 1);
-            if (qend == std::string::npos)
-                return "";
-            return obj_str.substr(qstart + 1, qend - qstart - 1);
-        };
-
-        int         gid   = extract_int(obj, "id");
-        std::string gname = extract_string(obj, "name");
-        int         gaxis = extract_int(obj, "axis");
-
-        if (gid <= 0 || gaxis < 1 || gaxis > 3)
-        {
-            pos = obj_end;
-            continue;
-        }
-
-        LinkGroup group;
-        group.id   = static_cast<LinkGroupId>(gid);
-        group.name = gname;
-        group.axis = static_cast<LinkAxis>(gaxis);
-
-        // Parse members array
-        auto mem_pos = obj.find("\"members\"");
-        if (mem_pos != std::string::npos)
-        {
-            auto arr_start = obj.find('[', mem_pos);
-            auto arr_end   = obj.find(']', arr_start);
-            if (arr_start != std::string::npos && arr_end != std::string::npos)
+            if (saved.axis < 1 || saved.axis > static_cast<int>(all))
+                continue;
+            typename std::decay_t<decltype(groups)>::mapped_type group;
+            for (const int index : saved.members)
             {
-                std::string        arr = obj.substr(arr_start + 1, arr_end - arr_start - 1);
-                std::istringstream iss(arr);
-                std::string        token;
-                while (std::getline(iss, token, ','))
-                {
-                    int   idx = std::atoi(token.c_str());
-                    Axes* ax  = mapper(idx);
-                    if (ax)
-                    {
-                        group.members.push_back(ax);
-                    }
-                }
+                if (auto* ax = map(index); ax && !group.contains(ax))
+                    group.members.push_back(ax);
             }
+            if (group.members.size() < 2)
+                continue;
+            group.id   = base + static_cast<LinkGroupId>(saved.id);
+            group.name = saved.name;
+            group.axis = static_cast<LinkAxis>(saved.axis);
+
+            group.color      = group_color(group.id);
+            next_id_         = std::max(next_id_, group.id + 1);
+            groups[group.id] = std::move(group);
         }
-
-        static constexpr Color group_colors[] = {
-            {0.34f, 0.65f, 0.96f},
-            {0.96f, 0.49f, 0.31f},
-            {0.30f, 0.78f, 0.47f},
-            {0.89f, 0.35f, 0.40f},
-            {0.58f, 0.40f, 0.74f},
-            {0.09f, 0.75f, 0.81f},
-            {0.89f, 0.47f, 0.76f},
-            {0.74f, 0.74f, 0.13f},
-        };
-        group.color = group_colors[(group.id - 1) % 8];
-
-        groups_[group.id] = std::move(group);
-        if (static_cast<LinkGroupId>(gid) >= next_id_)
-        {
-            next_id_ = static_cast<LinkGroupId>(gid) + 1;
-        }
-
-        pos = obj_end;
-    }
+    };
+    restore("groups", LinkAxis::Both, groups_, mapper);
+    if (mapper3d)
+        restore("groups_3d", LinkAxis::All, groups_3d_, mapper3d);
 }
 
 // ─── 3D axis linking ─────────────────────────────────────────────────────────
@@ -666,17 +673,7 @@ LinkGroupId AxisLinkManager::link_3d(Axes3D* a, Axes3D* b, LinkAxis axis)
                            : (axis == LinkAxis::All)                                   ? "XYZ"
                                                                                        : "3D";
     group.name           = axis_str + " Link " + std::to_string(id);
-    static constexpr Color group_colors[] = {
-        {0.34f, 0.65f, 0.96f},
-        {0.96f, 0.49f, 0.31f},
-        {0.30f, 0.78f, 0.47f},
-        {0.89f, 0.35f, 0.40f},
-        {0.58f, 0.40f, 0.74f},
-        {0.09f, 0.75f, 0.81f},
-        {0.89f, 0.47f, 0.76f},
-        {0.74f, 0.74f, 0.13f},
-    };
-    group.color = group_colors[(id - 1) % 8];
+    group.color          = group_color(id);
     group.members.push_back(a);
     group.members.push_back(b);
     groups_3d_[id] = std::move(group);
@@ -721,6 +718,21 @@ void AxisLinkManager::remove_from_all_3d(Axes3D* ax)
         groups_3d_.erase(gid);
     if (changed)
         notify();
+}
+
+void AxisLinkManager::remove_from_group_3d(LinkGroupId id, const std::vector<Axes3D*>& axes)
+{
+    std::lock_guard lock(mutex_);
+    auto            it = groups_3d_.find(id);
+    if (it == groups_3d_.end())
+        return;
+    for (const Axes3D* ax : axes)
+        it->second.remove(ax);
+    prune_dead_members(it->second.members);
+    // A group left with a single member links nothing.
+    if (it->second.members.size() < 2)
+        groups_3d_.erase(it);
+    notify();
 }
 
 void AxisLinkManager::propagate_from_3d(Axes3D* source)
@@ -925,6 +937,60 @@ size_t link_axes3d_synced(AxisLinkManager& mgr, const std::vector<Axes3D*>& axes
         mgr.link_3d(list[0], list[i], axis);
     mgr.propagate_from_3d(list[0]);
     return list.size();
+}
+
+bool axes3d_all_linked(const AxisLinkManager& mgr, const std::vector<Axes3D*>& axes, LinkAxis axis)
+{
+    if (axes.size() < 2)
+        return false;
+    for (const auto& [id, group] : mgr.groups_3d())
+    {
+        if ((group.axis & axis) == axis
+            && std::all_of(axes.begin(),
+                           axes.end(),
+                           [&g = group](const Axes3D* a) { return g.contains(a); }))
+            return true;
+    }
+    return false;
+}
+
+size_t unlink_axes3d(AxisLinkManager& mgr, const std::vector<Axes3D*>& axes, LinkAxis axis)
+{
+    size_t     removed = 0;
+    const auto groups  = mgr.groups_3d();   // copy: groups are edited below
+    for (const auto& [id, group] : groups)
+    {
+        if (!has_flag(group.axis, axis))
+            continue;
+        std::vector<Axes3D*> hit;
+        for (Axes3D* a : axes)
+            if (a && group.contains(a))
+                hit.push_back(a);
+        if (hit.empty())
+            continue;
+        mgr.remove_from_group_3d(id, hit);
+        removed = std::max(removed, hit.size());
+
+        // Keep the dimensions that were not asked to be unlinked.
+        const auto rest =
+            static_cast<LinkAxis>(static_cast<uint8_t>(group.axis) & ~static_cast<uint8_t>(axis));
+        if (static_cast<uint8_t>(rest) != 0)
+            for (size_t i = 1; i < hit.size(); ++i)
+                mgr.link_3d(hit[0], hit[i], rest);
+    }
+    return removed;
+}
+
+bool subplots_all_linked(const AxisLinkManager&      mgr,
+                         const std::vector<Axes*>&   axes2d,
+                         const std::vector<Axes3D*>& axes3d,
+                         LinkAxis                    axis)
+{
+    const LinkAxis axis2d  = axis & LinkAxis::Both;
+    const bool     want_2d = axes2d.size() >= 2 && static_cast<uint8_t>(axis2d) != 0;
+    const bool     want_3d = axes3d.size() >= 2;
+    return (want_2d || want_3d) && (!want_2d || axes_all_linked(mgr, axes2d, axis2d))
+           && (!want_3d || axes3d_all_linked(mgr, axes3d, axis));
 }
 
 }   // namespace spectra

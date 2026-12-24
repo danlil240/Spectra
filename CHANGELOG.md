@@ -11,6 +11,15 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Fixed
+
+- Links between 3D subplots are saved with workspaces and layouts, and linking them marks the file as
+  changed. Before, they were gone after opening the file again.
+- A workspace or layout opened next to other figures brings its axis links along. Links also come back
+  when one figure of a workspace is damaged.
+- **Link X/Y/Z Axes** in a figure with only 3D subplots shows a check mark while they are linked, and
+  choosing it again unlinks them.
+
 ### Removed
 
 - C++: `App::render_secondary_window`, which nothing used. Every window has the full interface.

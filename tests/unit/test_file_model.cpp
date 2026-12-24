@@ -2432,6 +2432,154 @@ TEST_F(FileModelFixture, AxisLinksAreSavedWithTheFile)
     fs::remove_all(dir);
 }
 
+namespace
+{
+// Two 3D subplots side by side.
+std::unique_ptr<Figure> figure_with_two_3d()
+{
+    auto fig = std::make_unique<Figure>();
+    for (int i = 1; i <= 2; ++i)
+    {
+        auto& ax = fig->subplot3d(1, 2, i);
+        ax.xlim(0.0, 1.0);
+        ax.ylim(0.0, 1.0);
+        ax.zlim(0.0, 1.0);
+    }
+    return fig;
+}
+
+Axes3D& axes3d_of(Figure& fig, size_t i)
+{
+    return dynamic_cast<Axes3D&>(*fig.all_axes_mut()[i]);
+}
+
+// Does a Z range set on the first 3D subplot reach the second?  X must not.
+bool z_follows(AxisLinkManager& links, Figure& fig, double max)
+{
+    axes3d_of(fig, 0).zlim(0.0, max);
+    links.propagate_from_3d(&axes3d_of(fig, 0));
+    return axes3d_of(fig, 1).z_limits().max == max;
+}
+}   // namespace
+
+// 3D links are saved with the file, and linking counts as an edit.
+TEST_F(FileModelFixture, Links3DAreSavedWithTheFile)
+{
+    const fs::path dir  = fresh_dir("links3d");
+    const auto     path = (dir / "links.spectra").string();
+    auto&          ui   = build(registry_.register_figure(figure_with_two_3d()));
+    ui.document.adopt_opened(path);
+    ASSERT_TRUE(ui.cmd_registry.execute("file.save"));
+    ui.document.detect_changes();
+    ASSERT_FALSE(ui.document.is_modified());
+
+    ASSERT_TRUE(ui.cmd_registry.execute("axes.link_z"));
+    ui.document.detect_changes();
+    EXPECT_TRUE(ui.document.is_modified()) << "linking changes what Save writes";
+    ASSERT_TRUE(ui.cmd_registry.execute("file.save"));
+
+    ui_ctx_.reset();
+    auto& ui2 = build(INVALID_FIGURE_ID);
+    ASSERT_TRUE(ui2.open_file_fn(path));
+    ASSERT_EQ(ui2.fig_mgr->count(), 1u);
+    Figure* fig = registry_.get(ui2.fig_mgr->figure_ids()[0]);
+    ASSERT_TRUE(fig && fig->all_axes().size() == 2u);
+    EXPECT_TRUE(z_follows(ui2.axis_link_mgr, *fig, 7.0));
+    axes3d_of(*fig, 0).xlim(0.0, 9.0);
+    ui2.axis_link_mgr.propagate_from_3d(&axes3d_of(*fig, 0));
+    EXPECT_EQ(axes3d_of(*fig, 1).x_limits().max, 1.0) << "only Z was linked";
+    fs::remove_all(dir);
+}
+
+// Choosing Link Z again unlinks a figure that has only 3D subplots.
+TEST_F(FileModelFixture, LinkZTwiceUnlinks3DSubplots)
+{
+    const FigureId id = registry_.register_figure(figure_with_two_3d());
+    auto&          ui = build(id);
+    ASSERT_TRUE(ui.cmd_registry.execute("axes.link_z"));
+    EXPECT_TRUE(z_follows(ui.axis_link_mgr, *registry_.get(id), 5.0));
+    ASSERT_TRUE(ui.cmd_registry.execute("axes.link_z"));
+    EXPECT_FALSE(z_follows(ui.axis_link_mgr, *registry_.get(id), 6.0));
+}
+
+// A file opened next to other figures brings its links along and leaves the
+// links that are there alone.
+TEST_F(FileModelFixture, LinksComeBackNextToOpenFigures)
+{
+    const fs::path dir     = fresh_dir("links_append");
+    const auto     path    = (dir / "links.spectra").string();
+    const auto     subplot = []()
+    {
+        auto fig = std::make_unique<Figure>();
+        for (int i = 1; i <= 2; ++i)
+            fig->subplot(2, 1, i).line(std::vector<float>{0.0f, 1.0f},
+                                       std::vector<float>{0.0f, 1.0f});
+        return fig;
+    };
+    {
+        auto& ui = build(registry_.register_figure(subplot()));
+        ASSERT_TRUE(ui.cmd_registry.execute("axes.link_y"));
+        ASSERT_TRUE(ui.document.save_to(path));
+    }
+    ui_ctx_.reset();
+    const FigureId open = registry_.register_figure(subplot());
+    auto&          ui   = build(open);
+    ASSERT_TRUE(ui.cmd_registry.execute("axes.link_x"));
+    ASSERT_TRUE(ui.open_file_fn(path));
+    ASSERT_EQ(ui.fig_mgr->count(), 2u);
+    Figure* old    = registry_.get(open);
+    Figure* loaded = registry_.get(ui.fig_mgr->figure_ids()[1]);
+    ASSERT_TRUE(old && loaded && loaded != old);
+    EXPECT_EQ(ui.axis_link_mgr.linked_peers(old->axes()[0].get(), LinkAxis::X),
+              std::vector<Axes*>{old->axes_mut()[1].get()});
+    EXPECT_EQ(ui.axis_link_mgr.linked_peers(loaded->axes()[0].get(), LinkAxis::Y),
+              std::vector<Axes*>{loaded->axes_mut()[1].get()});
+    fs::remove_all(dir);
+}
+
+// A damaged figure does not cost the others their links.
+TEST_F(FileModelFixture, LinksSurviveADamagedFigure)
+{
+    const fs::path dir     = fresh_dir("links_damaged");
+    const auto     path    = (dir / "links.spectra").string();
+    const auto     subplot = []()
+    {
+        auto fig = std::make_unique<Figure>();
+        for (int i = 1; i <= 2; ++i)
+            fig->subplot(2, 1, i).line(std::vector<float>{0.0f, 1.0f},
+                                       std::vector<float>{0.0f, 1.0f});
+        return fig;
+    };
+    {
+        const FigureId first  = registry_.register_figure(subplot());
+        const FigureId second = registry_.register_figure(subplot());
+        auto&          ui     = build(first);
+        if (ui.fig_mgr->count() < 2u)
+            ui.fig_mgr->add_figure(second, FigureState{});
+        ASSERT_EQ(ui.fig_mgr->figure_ids(), (std::vector<FigureId>{first, second}));
+        ui.fig_mgr->switch_to(second);
+        ASSERT_TRUE(ui.cmd_registry.execute("axes.link_x"));
+        ASSERT_TRUE(ui.document.save_to(path));
+    }
+    ui_ctx_.reset();
+    std::string               bytes;
+    WorkspaceDocumentContents c;
+    ASSERT_TRUE(WorkspaceDocument::read_file(path, bytes));
+    ASSERT_TRUE(WorkspaceDocument::decode(bytes, c));
+    ASSERT_EQ(c.figure_blobs.size(), 2u);
+    c.figure_blobs[0].resize(c.figure_blobs[0].size() / 2);
+    ASSERT_TRUE(WorkspaceDocument::write_file(path, WorkspaceDocument::encode(c)));
+
+    auto& ui = build(INVALID_FIGURE_ID);
+    ASSERT_TRUE(ui.open_file_fn(path));
+    ASSERT_EQ(ui.fig_mgr->count(), 1u);
+    Figure* fig = registry_.get(ui.fig_mgr->figure_ids()[0]);
+    ASSERT_TRUE(fig && fig->axes().size() == 2u);
+    EXPECT_EQ(ui.axis_link_mgr.linked_peers(fig->axes()[0].get()),
+              std::vector<Axes*>{fig->axes_mut()[1].get()});
+    fs::remove_all(dir);
+}
+
 // Add-on settings come back with the file, before anything else needs them,
 // and stay in it when the add-on is not there.
 TEST_F(FileModelFixture, AddonSettingsAreSavedWithTheFile)

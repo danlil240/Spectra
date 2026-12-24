@@ -321,10 +321,57 @@ ProbeSample sample_unsorted_at_x(const data::SampleView& x,
     return out;
 }
 
+namespace
+{
+// What XIndex looks at in one frame.
+constexpr size_t FRAME_SAMPLES = 1 << 18;
+
+// sample_unsorted_at_x() of evenly spaced samples and of the ones around the
+// nearest of them: what can be said of many samples at once.
+ProbeSample sample_some_at_x(const data::SampleView& xs,
+                             const data::SampleView& ys,
+                             double                  lx,
+                             ProbeMode               mode,
+                             const ProbeScale&       scale)
+{
+    constexpr size_t COUNT = 16'384;
+
+    const size_t        n    = std::min(xs.size(), ys.size());
+    const size_t        step = std::max<size_t>(1, n / COUNT);
+    std::vector<double> x;
+    std::vector<double> y;
+    x.reserve(n / step + 2);
+    y.reserve(n / step + 2);
+    const auto add = [&](size_t i)
+    {
+        x.push_back(xs[i]);
+        y.push_back(ys[i]);
+    };
+    for (size_t i = 0; i < n; i += step)
+        add(i);
+    add(n - 1);
+    const data::SampleView some_x = SampleChunk({}, x);
+    ProbeSample out = sample_unsorted_at_x(some_x, SampleChunk({}, y), lx, ProbeMode::Nearest);
+    if (!out.valid)
+        return out;
+    out.index = std::min(out.index * step, n - 1);
+
+    // Only where x runs one way there is a value between two samples.
+    const bool   between = mode == ProbeMode::Interpolate && finite_x_monotonic(some_x);
+    const size_t begin   = out.index - std::min(out.index, step);
+    const size_t end     = std::min(n, out.index + step + 1);
+    ProbeSample  around  = sample_unsorted_at_x(xs.subview(begin, end - begin),
+                                              ys.subview(begin, end - begin),
+                                              lx,
+                                              between ? mode : ProbeMode::Nearest,
+                                              scale);
+    around.index += begin;
+    return around.valid || between ? around : out;
+}
+}   // namespace
+
 void XIndex::begin_frame()
 {
-    constexpr size_t FRAME_SAMPLES = 1 << 18;
-
     left_       = FRAME_SAMPLES;
     incomplete_ = false;
     blocks_.drop_unused();
@@ -342,12 +389,19 @@ ProbeSample XIndex::at(const Series&           series,
     constexpr size_t BLOCK = 1024;
     constexpr double INF   = std::numeric_limits<double>::infinity();
 
-    const size_t           n     = std::min(xs.size(), ys.size());
-    const StreamPosition   place = detail::StoredSamples::position(series);
-    const size_t           skip  = place.first % BLOCK;   // samples of block 0 that are gone
-    const size_t           count = (skip + n + BLOCK - 1) / BLOCK;
-    const std::span<Block> blocks =
-        blocks_.of(series.instance_id(), place.edition).blocks(place.first / BLOCK, count);
+    const size_t           n      = std::min(xs.size(), ys.size());
+    const StreamPosition   place  = detail::StoredSamples::position(series);
+    const size_t           skip   = place.first % BLOCK;   // samples of block 0 that are gone
+    const size_t           count  = (skip + n + BLOCK - 1) / BLOCK;
+    StreamBlocks<Block>&   known  = blocks_.of(series.instance_id(), place.edition);
+    const std::span<Block> blocks = known.blocks(place.first / BLOCK, count);
+    // Samples that are replaced in every frame would never be all looked at:
+    // begin when they stay.
+    if (known.fresh && n > FRAME_SAMPLES)
+    {
+        incomplete_ = true;
+        return sample_some_at_x(xs, ys, lx, mode, scale);
+    }
     const auto begin_of = [&](size_t b) { return std::max(b * BLOCK, skip) - skip; };
     const auto end_of   = [&](size_t b) { return std::min(n, (b + 1) * BLOCK + 1 - skip); };
 
@@ -365,7 +419,7 @@ ProbeSample XIndex::at(const Series&           series,
             if (left_ < BLOCK)
             {
                 incomplete_ = true;
-                return {};
+                return sample_some_at_x(xs, ys, lx, mode, scale);
             }
             left_ -= BLOCK;
             b       = {.lo = INF, .hi = -INF, .end = end};

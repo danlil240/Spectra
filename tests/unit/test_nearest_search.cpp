@@ -485,7 +485,6 @@ probe::ProbeSample at_x(probe::XIndex&   index,
                                                                tolerance);
         if (!index.incomplete())
             return r;
-        EXPECT_FALSE(r.valid);
     }
     ADD_FAILURE();
     return {};
@@ -523,6 +522,64 @@ TEST(XIndex, ReadsWhatALookAtEverySampleReads)
                     ASSERT_EQ(got.interpolated, expected.interpolated);
                 }
         }
+}
+
+// All of it is never known, but there is a row in every frame.
+TEST(XIndex, ReadsASeriesThatIsReplacedInEveryFrame)
+{
+    constexpr size_t N    = 600'000;
+    Data             down = noisy_curve(N);
+    std::ranges::reverse(down.x);
+    const Data points = cloud(N);
+    for (const bool one_way : {true, false})
+    {
+        const Data&   d = one_way ? down : points;
+        LineSeries    line(d.x, d.y);
+        LineSeries    other(down.x, down.y);
+        probe::XIndex index;
+        const auto    read = [&](const Series& s, double x)
+        {
+            return probe::sample_series_at_x(s,
+                                             x,
+                                             probe::ProbeMode::Interpolate,
+                                             ScaleType::Linear,
+                                             ScaleType::Linear,
+                                             &index);
+        };
+        for (int frame = 0; frame < 20; ++frame)
+        {
+            line.set_x(d.x);
+            index.begin_frame();
+            const double             x = 0.05 + 0.04 * frame;
+            const probe::ProbeSample r = read(line, x);
+            EXPECT_TRUE(index.incomplete());
+            ASSERT_TRUE(r.valid) << x;
+            EXPECT_NEAR(r.x, x, 1e-3);
+            ASSERT_LT(r.index, N);
+            EXPECT_NEAR(d.x[r.index], x, 1e-3);
+            if (one_way)   // the segment is found, so its value is the exact one
+                EXPECT_EQ(r.y, probe::sample_series_at_x(line, x, probe::ProbeMode::Interpolate).y);
+            else
+                EXPECT_EQ(r.y, d.y[r.index]);
+            EXPECT_FALSE(read(line, 1.5).valid);
+            // It leaves the time to look at the series that stays.
+            read(other, x);
+        }
+        index.begin_frame();
+        read(other, 0.5);
+        EXPECT_FALSE(index.incomplete());
+
+        // At rest it is looked at, too: of the points one that is near enough
+        // out of all.
+        const probe::ProbeSample want =
+            probe::sample_series_at_x(line, 0.4567, probe::ProbeMode::Interpolate);
+        const probe::ProbeSample got = at_x(index, line, 0.4567, probe::ProbeMode::Interpolate);
+        EXPECT_NEAR(got.x, want.x, 1e-5);
+        if (one_way)
+        {
+            EXPECT_EQ(got.y, want.y);
+        }
+    }
 }
 
 TEST(XIndex, FollowsAppendsAndTrims)
@@ -653,6 +710,26 @@ TEST(BackgroundHover, TheTipComesWhenItsSampleIsFound)
     h.point(200.0, 100.0);
     h.rest(200.0, 100.0);
     EXPECT_FALSE(h.di.nearest_point().found);
+}
+
+// Points above and below the view: each is looked at before it is certain that
+// none is in it.
+TEST(BackgroundHover, TheArrowToTheDataAsksForFramesUntilItIsThere)
+{
+    Data d = cloud(400'000);
+    for (float& y : d.y)
+        y = y < 0.5f ? 0.0f : 1.0f;
+    Hover h;
+    h.plot.axes.scatter(d.x, d.y);
+    h.plot.axes.ylim(0.3, 0.6);
+    h.di.draw_overlays(900.0f, 600.0f, &h.plot.figure, nullptr);
+    EXPECT_EQ(h.di.offview_hints_drawn(), 0);
+    int frames = 1;
+    for (; h.di.wants_frame() && frames < 100; ++frames)
+        h.di.draw_overlays(900.0f, 600.0f, &h.plot.figure, nullptr);
+    EXPECT_GT(frames, 1);
+    EXPECT_LT(frames, 10);
+    EXPECT_EQ(h.di.offview_hints_drawn(), 1);
 }
 
 TEST(BackgroundHover, ASmallPlotAnswersAtOnce)

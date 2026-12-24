@@ -258,7 +258,7 @@ TEST(DataBindingUri, UlogIsReserved)
     EXPECT_EQ(b->field, "q[0]");
     EXPECT_EQ(format_data_binding(*b), "ulog://vehicle_attitude.q[0]");
 
-    DataBinding dotted{BindingScheme::Ulog, "a.b", "c.d", ""};
+    DataBinding dotted{BindingScheme::Ulog, "a.b", "c.d", "", ""};
     auto        rt = parse_data_binding(format_data_binding(dotted));
     ASSERT_TRUE(rt);
     EXPECT_EQ(*rt, dotted);

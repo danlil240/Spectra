@@ -246,7 +246,7 @@ void RosPanels::wire_callbacks()
 TopicRateState RosPanels::topic_rate_state(const std::string& topic, const std::string& type) const
 {
     if (bag_topic_names_.contains(topic))
-        return TopicRateState::Measured;   // counted from bag playback
+        return TopicRateState::Measured;   // as recorded
     const Ros2Bridge*           bridge = core_.bridge();
     const TopicSubscriptionHub* hub    = bridge ? bridge->hub() : nullptr;
     return monitor_policy_.state(topic, type, hub && hub->has_subscription(topic));
@@ -281,7 +281,7 @@ void RosPanels::update_topic_monitors(double now_s)
         return;
 
     std::vector<MonitoredTopic> shown = topic_list_->take_shown_topics();
-    // Bag topics are counted from playback, not from a live subscription.
+    // Bag topics show the rate they were recorded with.
     std::erase_if(shown,
                   [this](const MonitoredTopic& t) { return bag_topic_names_.contains(t.topic); });
     if (topic_stats_->take_shown())
@@ -330,7 +330,8 @@ void RosPanels::show_topic(const std::string& topic, const std::string& type)
 void RosPanels::set_bag_mode(bool on)
 {
     // The Topic Monitor lists the open bag's topics beside the live ones.
-    std::vector<TopicInfo> bag_topics;
+    std::vector<TopicInfo>                  bag_topics;
+    std::unordered_map<std::string, double> rates;
     bag_topic_names_.clear();
     const BagPlayer* player = core_.bag_player();
     if (on && player && player->is_open())
@@ -342,9 +343,12 @@ void RosPanels::set_bag_mode(bool on)
             topic.types = {info.type};
             bag_topics.push_back(std::move(topic));
             bag_topic_names_.insert(info.name);
+            const double seconds = player->metadata().duration_sec();
+            rates[info.name] =
+                seconds > 0.0 ? static_cast<double>(info.message_count) / seconds : 0.0;
         }
     }
-    topic_list_->set_bag_topics(bag_topics);
+    topic_list_->set_bag_topics(bag_topics, std::move(rates));
     raise_playback_ = on ? 3 : 0;
 
     if (!topic_echo_)
@@ -363,10 +367,15 @@ void RosPanels::set_bag_playhead(double sec)
 #ifdef SPECTRA_ROS2_BAG
 void RosPanels::ingest_bag_message(const BagMessage& msg, int64_t bag_start_ns)
 {
-    if (bag_topic_names_.contains(msg.topic))
-        topic_list_->notify_message(msg.topic, msg.serialized_data.size());
     if (topic_echo_ && core_.introspector())
         topic_echo_->ingest_bag_message(msg, *core_.introspector(), bag_start_ns);
+}
+
+std::string RosPanels::bag_topic_wanted() const
+{
+    return topic_echo_ && topic_echo_->bag_echo_mode() && topic_echo_->wanted()
+               ? topic_echo_->topic_name()
+               : std::string();
 }
 #endif
 

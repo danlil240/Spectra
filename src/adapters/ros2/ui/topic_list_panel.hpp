@@ -311,8 +311,10 @@ class TopicListPanel
     std::vector<TopicInfo> topics() const;
 
     // Topics of the open bag, listed after the live ones (a name in both is
-    // listed once).  Empty when no bag is open.
-    void set_bag_topics(const std::vector<TopicInfo>& topics);
+    // listed once).  Empty when no bag is open.  `hz`: the mean rates of the
+    // recording by topic name, which the list shows for them.
+    void set_bag_topics(const std::vector<TopicInfo>&           topics,
+                        std::unordered_map<std::string, double> hz = {});
 
     // Return a snapshot of all stats maps (for testing).
     struct StatsSnapshot
@@ -492,10 +494,11 @@ class TopicListPanel
     mutable std::mutex                          stats_mutex_;
     std::unordered_map<std::string, TopicStats> stats_map_;   // topic → stats
 
-    mutable std::mutex     topics_mutex_;
-    std::vector<TopicInfo> topics_;        // live_topics_ followed by bag_topics_
-    std::vector<TopicInfo> live_topics_;   // snapshot from last discovery refresh
-    std::vector<TopicInfo> bag_topics_;    // topics of the open bag
+    mutable std::mutex                      topics_mutex_;
+    std::vector<TopicInfo>                  topics_;        // live_topics_ followed by bag_topics_
+    std::vector<TopicInfo>                  live_topics_;   // snapshot from last discovery refresh
+    std::vector<TopicInfo>                  bag_topics_;    // topics of the open bag
+    std::unordered_map<std::string, double> bag_hz_;        // and their recorded rates
 
     // Beside topics_, entry by entry (render-thread only).
     std::vector<SearchKey>                  search_keys_;

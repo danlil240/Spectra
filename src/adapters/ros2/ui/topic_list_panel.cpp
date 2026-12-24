@@ -322,10 +322,12 @@ std::vector<TopicInfo> TopicListPanel::topics() const
     return topics_;
 }
 
-void TopicListPanel::set_bag_topics(const std::vector<TopicInfo>& topics)
+void TopicListPanel::set_bag_topics(const std::vector<TopicInfo>&           topics,
+                                    std::unordered_map<std::string, double> hz)
 {
     std::lock_guard<std::mutex> lk(topics_mutex_);
     bag_topics_ = topics;
+    bag_hz_     = std::move(hz);
     for (TopicInfo& info : bag_topics_)
         info.details_known = true;   // nobody publishes them
     topics_ = merge_bag_topics(live_topics_, bag_topics_);
@@ -438,6 +440,12 @@ void TopicListPanel::update_rates(bool compute)
     {
         const bool measured = rate_state(topics_[i]) == TopicRateState::Measured;
         RowStats&  row      = row_stats_[i];
+        if (const auto recorded = bag_hz_.find(topics_[i].name); recorded != bag_hz_.end())
+        {
+            row.displayed_hz = recorded->second;
+            row.active       = recorded->second > 0.0;
+        }
+        else
         {
             // Per topic: the thread that receives the messages waits for this.
             std::lock_guard<std::mutex> lk(stats_mutex_);

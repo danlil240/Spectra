@@ -30,6 +30,7 @@ namespace spectra::adapters::ros2
 // How long a frame may read a bag for the 3D view and TF.  A jump of the playhead over
 // much of the bag takes several frames, and the window stays usable.
 static constexpr std::chrono::milliseconds kBagSyncBudget{15};
+static constexpr std::chrono::milliseconds kBagPlayBudget{5};
 
 RosCore::RosCore(RosCoreConfig cfg) : cfg_(std::move(cfg)) {}
 
@@ -98,8 +99,10 @@ bool RosCore::init(int argc, char** argv)
 
     tf_.start();
 
-    bag_player_       = std::make_unique<BagPlayer>(*intr_);
-    bag_display_sync_ = std::make_unique<BagDisplaySync>();
+    BagPlayerConfig playback;
+    playback.frame_budget = kBagPlayBudget;
+    bag_player_           = std::make_unique<BagPlayer>(*intr_, playback);
+    bag_display_sync_     = std::make_unique<BagDisplaySync>();
     bag_display_sync_->set_frame_budget(kBagSyncBudget);
 
     register_builtin_displays();
@@ -451,6 +454,9 @@ void RosCore::refresh_scene(float dt, const RosSceneFrame& frame)
                                                 display_ptrs,
                                                 frame.tf_tree_visible);
         bag_feed_behind_ = shown && bag_display_sync_->behind();
+        // The transforms of what is on screen, which may still be that of the last playhead.
+        if (shown)
+            context.bag_lookup_time_ns = bag_display_sync_->shown_time_ns();
     }
 
     std::unordered_map<DisplayPlugin*, bool> next_activation_state;

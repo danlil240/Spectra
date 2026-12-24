@@ -138,6 +138,7 @@ class TopicEchoPanel
     // the captured messages stay.  True (the default) subscribes again.  May be called
     // every frame.
     void set_wanted(bool wanted);
+    bool wanted() const { return wanted_; }
 
     // With `ask` set, images, point clouds and other large types are subscribed only after
     // allow_large() (the panel shows a button), or when the topic is subscribed anyway.

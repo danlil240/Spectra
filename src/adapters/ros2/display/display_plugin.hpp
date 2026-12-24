@@ -101,9 +101,12 @@ class DisplayPlugin
     // Bag playback: the topics to read, and their messages up to the playhead in
     // order.  clear_playback() comes before playback starts over.
     virtual std::vector<std::string> playback_topics() const { return {topic()}; }
-    virtual void                     ingest_playback_message(const std::string& /*topic*/,
-                                                             const std::string& /*type*/,
-                                                             std::span<const uint8_t> /*cdr*/)
+    // How much of them before the playhead makes the picture, in nanoseconds, after a
+    // jump of the playhead.  0: the last message of each; the largest number: all.
+    virtual int64_t playback_history_ns() const { return 0; }
+    virtual void    ingest_playback_message(const std::string& /*topic*/,
+                                            const std::string& /*type*/,
+                                            std::span<const uint8_t> /*cdr*/)
     {
     }
     virtual void clear_playback() {}

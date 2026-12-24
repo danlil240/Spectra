@@ -53,8 +53,13 @@ class LaserScanDisplay : public DisplayPlugin
     std::string serialize_config_blob() const override;
     void        deserialize_config_blob(const std::string& blob) override;
 
-    void   ingest_scan_frame(LaserScanFrame frame);
-    void   clear_playback() override;
+    void ingest_scan_frame(LaserScanFrame frame);
+    void clear_playback() override;
+    // The scans of the trail.
+    int64_t playback_history_ns() const override
+    {
+        return trail_size_.load() > 1 ? 10'000'000'000 : 0;
+    }
     size_t scan_count() const;
     float  min_range_filter() const { return min_range_filter_; }
     float  max_range_filter() const { return max_range_filter_; }

@@ -123,6 +123,8 @@ class RosPanels
     void set_bag_playhead(double sec);
 #ifdef SPECTRA_ROS2_BAG
     void ingest_bag_message(const BagMessage& msg, int64_t bag_start_ns);
+    // The topic whose messages ingest_bag_message() shows now; empty when none.
+    std::string bag_topic_wanted() const;
 #endif
 
     // How the Topic Monitor measures `topic` in this window.

@@ -981,6 +981,21 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_window_file_drop_glfw.cpp AND SP
         RESOURCE_LOCK gpu)
 endif()
 
+# A tab dragged out of its window: the card on the cursor and the drop.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_tab_tear_off.cpp AND SPECTRA_USE_GLFW
+   AND DEFINED _spectra_glfw_link)
+    add_spectra_test(unit test_tab_tear_off)
+    target_link_libraries(unit_test_tab_tear_off PRIVATE ${_spectra_glfw_link})
+    if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+        find_package(X11 QUIET)
+        if(X11_FOUND AND X11_Xrandr_FOUND)   # glfw3native.h includes Xrandr.h
+            target_link_libraries(unit_test_tab_tear_off PRIVATE X11::X11)
+            target_compile_definitions(unit_test_tab_tear_off PRIVATE SPECTRA_TEST_HAS_X11)
+        endif()
+    endif()
+    set_tests_properties(unit_test_tab_tear_off PROPERTIES RESOURCE_LOCK gpu TIMEOUT 120)
+endif()
+
 # Large text on the X11 clipboard (INCR), read back the way Tk does.  Needs an
 # X display: xvfb-run when available; skips otherwise.
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_x11_clipboard.cpp AND SPECTRA_USE_GLFW

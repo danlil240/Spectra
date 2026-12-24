@@ -35,6 +35,10 @@ class LogReaderRegistry;
 }
 class PluginManager;
 class SessionRuntime;
+namespace platform
+{
+class WaylandTabDrag;
+}
 
 namespace ui::settings
 {
@@ -61,7 +65,7 @@ class SettingsStore;
 class WindowManager
 {
    public:
-    WindowManager() = default;
+    WindowManager();
     ~WindowManager();
 
     WindowManager(const WindowManager&)            = delete;
@@ -316,6 +320,10 @@ class WindowManager
     // Get the current preview window (nullptr if none).
     WindowContext* preview_window() const;
 
+    // True while the preview may be drawn.  On native Wayland it is not always on
+    // the screen, and then a frame for it can block.
+    bool preview_on_screen() const;
+
     // Check if a mouse button is pressed on ANY GLFW window.
     // On X11, creating a new window during an active drag can transfer
     // the implicit pointer grab, so we check all windows.
@@ -328,9 +336,18 @@ class WindowManager
     void begin_mouse_release_tracking();
     void end_mouse_release_tracking();
 
-    // A new window was just shown during a tab drag.  On X11 the source window
-    // then gets a release the user did not make.
-    void ignore_false_release();
+    // How a drag learns whether the left button is still down when it is told
+    // of a release (GLFW reports one too when the window loses the focus);
+    // empty = cannot tell.  Default: the Wayland mouse or the X server.
+    using LeftButtonQuery = std::function<std::optional<bool>()>;
+    void set_left_button_query(LeftButtonQuery query) { left_button_down_ = std::move(query); }
+
+    // What keeps the preview at the cursor on native Wayland; for tests.
+    void set_wayland_drag(std::unique_ptr<platform::WaylandTabDrag> drag);
+
+    // The cursor in @p wctx's own coordinates during a drag.  False where that
+    // is not known because the cursor is elsewhere (native Wayland).
+    bool drag_cursor_in(const WindowContext& wctx, double& x, double& y) const;
 
     // Get the global screen-space cursor position by querying GLFW. Pass a
     // window id to keep the reference frame stable while another window (such
@@ -577,10 +594,14 @@ class WindowManager
     uint64_t next_z_order_ = 1;
 
     // Callback-based mouse release tracking (tab drag)
-    bool                                  mouse_release_tracking_ = false;
-    bool                                  mouse_release_seen_     = false;
-    std::chrono::steady_clock::time_point suppress_release_until_{};
-    void                                  on_drag_button_released();
+    bool            mouse_release_tracking_ = false;
+    bool            mouse_release_seen_     = false;
+    LeftButtonQuery left_button_down_;
+    void            on_drag_button_released();
+
+    // Native Wayland, null elsewhere: keeps the preview at the cursor.
+    std::unique_ptr<platform::WaylandTabDrag> wayland_drag_;
+    void                                      connect_wayland_drag();   // once a window is open
 
     EventSystem* event_system_ = nullptr;
 
@@ -597,6 +618,7 @@ class WindowManager
     bool                                pending_preview_destroy_ = false;
 
     // Internal: actually create/destroy the preview window.
+    void           destroy_pooled_preview();
     WindowContext* create_preview_window_impl(uint32_t           width,
                                               uint32_t           height,
                                               int                screen_x,

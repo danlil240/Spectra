@@ -575,6 +575,8 @@ void ImGuiIntegration::new_frame()
     if (!initialized_)
         return;
     ImGui_ImplVulkan_NewFrame();
+    if (mouse_passthrough_)   // the backend sets it from this, on every frame
+        ImGui::GetMainViewport()->Flags |= ImGuiViewportFlags_NoInputs;
     #ifdef SPECTRA_USE_GLFW
     apply_os_cursor_before_backend();
     ImGui_ImplGlfw_NewFrame();

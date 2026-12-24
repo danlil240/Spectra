@@ -6,11 +6,14 @@
 #include <spectra/event_bus.hpp>
 #include <spectra/logger.hpp>
 
+#include "platform/wayland_tab_drag.hpp"
+#include "platform/x11_pointer.hpp"
 #include "render/vulkan/vk_backend.hpp"
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/app/window_ui_context_runtime.hpp"
 #include "ui/theme/theme.hpp"
+#include "ui/window/window_placement.hpp"
 
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
@@ -31,6 +34,19 @@
 
 namespace spectra
 {
+
+#ifdef SPECTRA_USE_GLFW
+namespace
+{
+
+// The cursor holds the card by the middle of its title strip, as a window.
+void place_tear_off_card(GLFWwindow* card, int width, int screen_x, int screen_y)
+{
+    glfwSetWindowPos(card, screen_x - width / 2, screen_y - TEAR_OFF_CARD_TITLE_H / 2);
+}
+
+}   // namespace
+#endif
 
 // ── Figure detach ───────────────────────────────────────────────────────────
 
@@ -510,11 +526,12 @@ void WindowManager::warmup_preview_window(uint32_t width, uint32_t height)
         return;
     }
 
-    auto wctx           = std::make_unique<WindowContext>();
-    wctx->id            = next_window_id_++;
-    wctx->native_window = glfw_win;
-    wctx->glfw_window   = glfw_win;
-    wctx->is_preview    = true;
+    auto wctx                    = std::make_unique<WindowContext>();
+    wctx->id                     = next_window_id_++;
+    wctx->native_window          = glfw_win;
+    wctx->glfw_window            = glfw_win;
+    wctx->is_preview             = true;
+    wctx->never_wait_for_display = wayland_drag_ != nullptr;
 
     if (!backend_->init_window_context(*wctx, width, height))
     {
@@ -596,6 +613,14 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
 #endif
 
 #ifdef SPECTRA_USE_GLFW
+    if (wayland_drag_ && pooled_preview_
+        && !wayland_drag_->can_show(static_cast<GLFWwindow*>(pooled_preview_->glfw_window)))
+    {
+        backend_->wait_idle();
+        destroy_pooled_preview();
+        warmup_preview_window(width, height);
+    }
+
     // ── Fast path: reuse the pre-created hidden preview window ──────
     if (pooled_preview_)
     {
@@ -613,14 +638,20 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
             pooled_preview_->swapchain_dirty = true;
         }
 
-        glfwSetWindowPos(glfw_win,
-                         screen_x - static_cast<int>(width) / 2,
-                         screen_y - static_cast<int>(height) / 3);
-
-        // Suppress spurious mouse release from glfwShowWindow on X11
-        ignore_false_release();
-
-        glfwShowWindow(glfw_win);
+        if (wayland_drag_)
+        {
+            // Its last frame may have been for a card that was gone already.
+            pooled_preview_->swapchain_dirty = true;
+            wayland_drag_->show_card(glfw_win,
+                                     static_cast<int>(width) / 2,
+                                     TEAR_OFF_CARD_TITLE_H / 2);
+        }
+        else
+        {
+            platform::x11_prepare_drag_window(glfw_win);
+            place_tear_off_card(glfw_win, static_cast<int>(width), screen_x, screen_y);
+            glfwShowWindow(glfw_win);
+        }
 
         pooled_preview_->title        = figure_title;
         pooled_preview_->should_close = false;
@@ -668,16 +699,19 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
     }
 
     // Position the window at the cursor before showing
-    glfwSetWindowPos(glfw_win,
-                     screen_x - static_cast<int>(width) / 2,
-                     screen_y - static_cast<int>(height) / 3);
+    if (!wayland_drag_)
+    {
+        platform::x11_prepare_drag_window(glfw_win);
+        place_tear_off_card(glfw_win, static_cast<int>(width), screen_x, screen_y);
+    }
 
-    auto wctx           = std::make_unique<WindowContext>();
-    wctx->id            = next_window_id_++;
-    wctx->native_window = glfw_win;
-    wctx->glfw_window   = glfw_win;
-    wctx->is_preview    = true;
-    wctx->title         = figure_title;
+    auto wctx                    = std::make_unique<WindowContext>();
+    wctx->id                     = next_window_id_++;
+    wctx->native_window          = glfw_win;
+    wctx->glfw_window            = glfw_win;
+    wctx->is_preview             = true;
+    wctx->never_wait_for_display = wayland_drag_ != nullptr;
+    wctx->title                  = figure_title;
 
     // Initialize Vulkan resources
     if (!backend_->init_window_context(*wctx, width, height))
@@ -702,12 +736,10 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
         return nullptr;
     }
 
-    // Suppress spurious mouse release from glfwShowWindow on X11.
-    // The WM grabs the pointer when the window is mapped, sending a real
-    // ButtonRelease to the source window.
-    ignore_false_release();
-
-    glfwShowWindow(glfw_win);
+    if (wayland_drag_)
+        wayland_drag_->show_card(glfw_win, static_cast<int>(width) / 2, TEAR_OFF_CARD_TITLE_H / 2);
+    else
+        glfwShowWindow(glfw_win);
 
     preview_window_id_ = wctx->id;
 
@@ -733,14 +765,14 @@ void WindowManager::move_preview_window(int screen_x, int screen_y) const
 {
 #ifdef SPECTRA_USE_GLFW
     auto* wctx = preview_window();
-    if (!wctx || !wctx->glfw_window)
+    if (!wctx || !wctx->glfw_window || wayland_drag_)   // it moves with the mouse
         return;
 
     auto* glfw_win = static_cast<GLFWwindow*>(wctx->glfw_window);
     int   w        = 0;
     int   h        = 0;
     glfwGetWindowSize(glfw_win, &w, &h);
-    glfwSetWindowPos(glfw_win, screen_x - w / 2, screen_y - h / 3);
+    place_tear_off_card(glfw_win, w, screen_x, screen_y);
 #else
     (void)screen_x;
     (void)screen_y;
@@ -754,6 +786,8 @@ void WindowManager::destroy_preview_window_impl()
 
     uint32_t id        = preview_window_id_;
     preview_window_id_ = 0;
+    if (wayland_drag_)
+        wayland_drag_->hide_card();
 
 #ifdef SPECTRA_USE_GLFW
     // Recycle the preview window back into the pool instead of destroying it.
@@ -778,6 +812,11 @@ void WindowManager::destroy_preview_window_impl()
 
     // Fallback: destroy if we couldn't recycle
     destroy_window(id);
+}
+
+bool WindowManager::preview_on_screen() const
+{
+    return !wayland_drag_ || wayland_drag_->card_shown();
 }
 
 WindowContext* WindowManager::preview_window() const

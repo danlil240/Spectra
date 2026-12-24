@@ -7,6 +7,7 @@
 #include <spectra/event_bus.hpp>
 #include <spectra/logger.hpp>
 
+#include "platform/wayland_tab_drag.hpp"
 #include "render/renderer.hpp"
 #include "render/vulkan/vk_backend.hpp"
 #include "render/vulkan/window_context.hpp"
@@ -60,6 +61,8 @@ struct WindowManager::UnfinishedExports
     ExportOptionsDialog::Unfinished rest;
 #endif
 };
+
+WindowManager::WindowManager() = default;
 
 WindowManager::~WindowManager()
 {
@@ -495,6 +498,8 @@ void WindowManager::destroy_window(uint32_t window_id)
     {
     #ifdef SPECTRA_USE_GLFW
         remove_win32_interactive_hook(static_cast<GLFWwindow*>(wctx.glfw_window));
+        if (wayland_drag_)
+            wayland_drag_->forget(static_cast<GLFWwindow*>(wctx.glfw_window));
         glfwDestroyWindow(static_cast<GLFWwindow*>(wctx.glfw_window));
     #elif defined(SPECTRA_USE_SDL3)
         SDL_DestroyWindow(static_cast<SDL_Window*>(wctx.glfw_window));
@@ -552,12 +557,50 @@ void WindowManager::process_pending_closes()
     }
 }
 
+void WindowManager::destroy_pooled_preview()
+{
+    if (!pooled_preview_)
+        return;
+    if (pooled_preview_->ui_ctx)
+    {
+#ifdef SPECTRA_USE_IMGUI
+        if (pooled_preview_->ui_ctx->imgui_ui)
+        {
+            auto* prev_active = backend_->active_window();
+            backend_->set_active_window(pooled_preview_.get());
+            pooled_preview_->ui_ctx->imgui_ui->shutdown();
+            backend_->set_active_window(prev_active);
+        }
+        pooled_preview_->imgui_context = nullptr;
+#endif
+        pooled_preview_->ui_ctx.reset();
+    }
+    backend_->destroy_window_context(*pooled_preview_);
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    if (pooled_preview_->glfw_window)
+    {
+    #ifdef SPECTRA_USE_GLFW
+        remove_win32_interactive_hook(static_cast<GLFWwindow*>(pooled_preview_->glfw_window));
+        if (wayland_drag_)
+            wayland_drag_->forget(static_cast<GLFWwindow*>(pooled_preview_->glfw_window));
+        glfwDestroyWindow(static_cast<GLFWwindow*>(pooled_preview_->glfw_window));
+    #elif defined(SPECTRA_USE_SDL3)
+        SDL_DestroyWindow(static_cast<SDL_Window*>(pooled_preview_->glfw_window));
+    #endif
+        pooled_preview_->native_window = nullptr;
+        pooled_preview_->glfw_window   = nullptr;
+    }
+#endif
+    pooled_preview_.reset();
+}
+
 void WindowManager::shutdown()
 {
     {
         std::lock_guard lock(wake_gate_->mutex);
         wake_gate_->open = false;
     }
+    wayland_drag_.reset();   // while GLFW's connection is there
 
     collect_unfinished_exports(true);
 
@@ -615,39 +658,7 @@ void WindowManager::shutdown()
     active_ptrs_.clear();
     pending_close_ids_.clear();
 
-    // Destroy pooled preview window if it exists
-    if (pooled_preview_)
-    {
-        if (pooled_preview_->ui_ctx)
-        {
-#ifdef SPECTRA_USE_IMGUI
-            if (pooled_preview_->ui_ctx->imgui_ui)
-            {
-                auto* prev_active = backend_->active_window();
-                backend_->set_active_window(pooled_preview_.get());
-                pooled_preview_->ui_ctx->imgui_ui->shutdown();
-                backend_->set_active_window(prev_active);
-            }
-            pooled_preview_->imgui_context = nullptr;
-#endif
-            pooled_preview_->ui_ctx.reset();
-        }
-        backend_->destroy_window_context(*pooled_preview_);
-#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-        if (pooled_preview_->glfw_window)
-        {
-    #ifdef SPECTRA_USE_GLFW
-            remove_win32_interactive_hook(static_cast<GLFWwindow*>(pooled_preview_->glfw_window));
-            glfwDestroyWindow(static_cast<GLFWwindow*>(pooled_preview_->glfw_window));
-    #elif defined(SPECTRA_USE_SDL3)
-            SDL_DestroyWindow(static_cast<SDL_Window*>(pooled_preview_->glfw_window));
-    #endif
-            pooled_preview_->native_window = nullptr;
-            pooled_preview_->glfw_window   = nullptr;
-        }
-#endif
-        pooled_preview_.reset();
-    }
+    destroy_pooled_preview();
 
     // Null active_window_ before backend_->shutdown() runs (via destructor or
     // explicit call). All WindowContext objects owned by windows_ are now
@@ -753,6 +764,9 @@ bool WindowManager::init_minimal_window_imgui(WindowContext& wctx)
     if (!init_window_imgui_integration(*backend_, wctx, *ui->imgui_ui, false))
         return false;
 
+    // Native Wayland asks what is under the cursor when the button goes up, and
+    // the card is.
+    ui->imgui_ui->set_mouse_passthrough(wctx.is_preview && wayland_drag_);
     wctx.ui_ctx = std::move(ui);
     update_display_scale(wctx);
     return true;

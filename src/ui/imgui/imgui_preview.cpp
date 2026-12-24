@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "imgui_integration_internal.hpp"
+    #include "ui/window/window_placement.hpp"
 
 namespace spectra
 {
@@ -15,7 +16,7 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
     float h = disp.y;
 
     constexpr float RADIUS = 10.0f;
-    constexpr float TB_H   = 28.0f;
+    constexpr float TB_H   = TEAR_OFF_CARD_TITLE_H;
     constexpr float PAD    = 8.0f;
 
     // Card background (fills entire window)

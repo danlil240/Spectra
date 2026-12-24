@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "event_wait.hpp"
+#include "platform/wayland_tab_drag.hpp"
 #include "platform/x11_pointer.hpp"
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/window_ui_context.hpp"
@@ -364,33 +365,98 @@ void WindowManager::begin_mouse_release_tracking()
 {
     mouse_release_tracking_ = true;
     mouse_release_seen_     = false;
+    if (wayland_drag_)
+        wayland_drag_->set_dragging(true);
 }
 
 void WindowManager::end_mouse_release_tracking()
 {
     mouse_release_tracking_ = false;
     mouse_release_seen_     = false;
-    suppress_release_until_ = {};
-}
-
-void WindowManager::ignore_false_release()
-{
-    if (mouse_release_tracking_)
-        suppress_release_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+    if (wayland_drag_)
+        wayland_drag_->set_dragging(false);
 }
 
 void WindowManager::on_drag_button_released()
 {
     if (!mouse_release_tracking_)
         return;
-    if (std::chrono::steady_clock::now() < suppress_release_until_)
-    {
-        // The false release or a quick real one: the server knows.  Where
-        // there is none to ask, no window system sends false ones.
-        if (platform::x11_left_button_down().value_or(false))
-            return;
-    }
+    // GLFW reports a release of every held button when a window loses the
+    // focus, whenever that is: another window opens, a notification takes it.
+    // The window system knows whether the user let go.
+    std::optional<bool> down;
+    if (left_button_down_)
+        down = left_button_down_();
+    else if (wayland_drag_)
+        down = wayland_drag_->left_button_down();
+    else
+        down = platform::x11_left_button_down();
+    if (down.value_or(false))
+        return;
     mouse_release_seen_ = true;
+}
+
+// ── Tab drags on native Wayland ─────────────────────────────────────────────
+
+void WindowManager::connect_wayland_drag()
+{
+    if (!wayland_drag_)
+        set_wayland_drag(platform::WaylandTabDrag::connect());
+}
+
+void WindowManager::set_wayland_drag(std::unique_ptr<platform::WaylandTabDrag> drag)
+{
+    wayland_drag_ = std::move(drag);
+    if (!wayland_drag_)
+        return;
+    // GLFW is told of the release too, before or after: the drag counts this one.
+    wayland_drag_->on_released = [this]
+    {
+        on_drag_button_released();
+        request_redraw("tab_drag");
+    };
+}
+
+bool WindowManager::drag_cursor_in(const WindowContext& wctx, double& x, double& y) const
+{
+#ifdef SPECTRA_USE_GLFW
+    auto* window = static_cast<GLFWwindow*>(wctx.glfw_window);
+    // GLFW has the last place the mouse had in each window, which on Wayland is
+    // old for all but one.
+    if (wayland_drag_)
+    {
+        if (wayland_drag_->cursor_in(window, x, y))
+            return true;
+        // Over none of our windows: how far from the one the drag began in.
+        const bool in_another = std::any_of(
+            windows_.begin(),
+            windows_.end(),
+            [&](const auto& w)
+            {
+                double wx = 0.0;
+                double wy = 0.0;
+                return wayland_drag_->cursor_in(static_cast<GLFWwindow*>(w->glfw_window), wx, wy);
+            });
+        return !in_another && wayland_drag_->cursor_from_pressed(window, x, y);
+    }
+    glfwGetCursorPos(window, &x, &y);
+    return true;
+#elif defined(SPECTRA_USE_SDL3)
+    auto* window = static_cast<SDL_Window*>(wctx.glfw_window);
+    float gx     = 0.0f;
+    float gy     = 0.0f;
+    SDL_GetGlobalMouseState(&gx, &gy);
+    int wx = 0;
+    int wy = 0;
+    SDL_GetWindowPosition(window, &wx, &wy);
+    x = static_cast<double>(gx - static_cast<float>(wx));
+    y = static_cast<double>(gy - static_cast<float>(wy));
+    return true;
+#else
+    (void)wctx;
+    x = y = 0.0;
+    return true;
+#endif
 }
 
 // ── Window title / cascade placement ────────────────────────────────────────

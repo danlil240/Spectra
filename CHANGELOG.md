@@ -16,6 +16,19 @@ summarise the main changes rather than listing every commit.
 - C++: `App::render_secondary_window`, which nothing used. Every window has the full interface.
 - The packages no longer install the SpectraIcons font files, which the app did not use.
 
+### Changed
+
+- A tab dragged out of its window opens with the tab under the cursor. The card on the cursor has the
+  shape of the window, is held by its title, and shows over other Spectra windows too.
+
+### Fixed
+
+- Linux: dragging a tab out of its window works on a busy GNOME desktop. The drag ended as soon as the
+  tab left the window: no preview, and the new window opened at the window's edge.
+- The same in native Wayland (`SPECTRA_WAYLAND_NATIVE=1`, or a system without XWayland). There the
+  desktop chooses where the new window opens.
+- The card on the cursor is drawn at the right size on displays scaled above 100 %.
+
 ## [0.8.1] - 2026-12-24
 
 This release is about smoothness: nothing that takes long holds a window any more, and several hundred

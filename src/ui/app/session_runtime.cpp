@@ -431,7 +431,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             // Preview windows: render the preview card with actual figure data
             if (wctx->is_preview)
             {
-                if (not should_render_tick || waits_for_display(*wctx))
+                if (not should_render_tick || !window_mgr->preview_on_screen()
+                    || waits_for_display(*wctx))
                     continue;
 
                 if (wctx->ui_ctx && wctx->ui_ctx->imgui_ui)
@@ -448,6 +449,18 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                             dragged_fig = registry_.get(tdc->dragged_figure());
                             break;
                         }
+                    }
+
+                    // The card has the shape of the window it stands for: another
+                    // size than for the last drag.
+                    if (wctx->ui_ctx->needs_resize || wctx->swapchain_dirty
+                        || wctx->swapchain_invalidated)
+                    {
+                        wctx->swapchain_invalidated = false;
+                        vk->clear_swapchain_dirty();
+                        vk->recreate_swapchain(fb_w, fb_h);
+                        wctx->ui_ctx->imgui_ui->on_swapchain_recreated(*vk);
+                        wctx->ui_ctx->needs_resize = false;
                     }
 
                     wctx->ui_ctx->imgui_ui->new_frame();

@@ -17,6 +17,7 @@
     #include "render/vulkan/window_context.hpp"
     #include "ui/docking/dock_system.hpp"
     #include "ui/window/window_manager.hpp"
+    #include "ui/window/window_placement.hpp"
 
 namespace spectra
 {
@@ -28,24 +29,16 @@ namespace spectra
 namespace
 {
 
-/// Returns cursor position relative to the top-left of `native_win`.
-/// `native_win` is the raw window handle (GLFWwindow* or SDL_Window*).
-inline void window_cursor_pos(void* native_win, double& out_cx, double& out_cy)
+/// Returns the cursor position relative to the top-left of the window, or a place
+/// far outside of it when the cursor is known to be elsewhere.
+inline void window_cursor_pos(const WindowManager& manager,
+                              const WindowContext& wctx,
+                              double&              out_cx,
+                              double&              out_cy)
 {
-    #ifdef SPECTRA_USE_GLFW
-    glfwGetCursorPos(static_cast<GLFWwindow*>(native_win), &out_cx, &out_cy);
-    #elif defined(SPECTRA_USE_SDL3)
-    auto* sdl_win = static_cast<SDL_Window*>(native_win);
-    float gx = 0, gy = 0;
-    SDL_GetGlobalMouseState(&gx, &gy);
-    int wx = 0, wy = 0;
-    SDL_GetWindowPosition(sdl_win, &wx, &wy);
-    out_cx = static_cast<double>(gx - wx);
-    out_cy = static_cast<double>(gy - wy);
-    #else
-    (void)native_win;
-    out_cx = out_cy = 0;
-    #endif
+    constexpr double ELSEWHERE = -1.0e6;
+    if (!manager.drag_cursor_in(wctx, out_cx, out_cy))
+        out_cx = out_cy = ELSEWHERE;
 }
 
 /// Returns logical window size in pixels.
@@ -148,7 +141,7 @@ void TabDragController::update(float mouse_x,
                         continue;
                     double cx = NAN;
                     double cy = NAN;
-                    window_cursor_pos(wctx->glfw_window, cx, cy);
+                    window_cursor_pos(*window_manager_, *wctx, cx, cy);
                     int ww = 0;
                     int wh = 0;
                     window_size(wctx->glfw_window, ww, wh);
@@ -179,7 +172,7 @@ void TabDragController::update(float mouse_x,
                     {
                         double lcx = NAN;
                         double lcy = NAN;
-                        window_cursor_pos(target_wctx->glfw_window, lcx, lcy);
+                        window_cursor_pos(*window_manager_, *target_wctx, lcx, lcy);
                         window_manager_->compute_cross_window_drop_zone(last_hovered_window_id_,
                                                                         static_cast<float>(lcx),
                                                                         static_cast<float>(lcy));
@@ -255,16 +248,22 @@ void TabDragController::update(float mouse_x,
                 }
             }
 
-            // Only create an OS tear-off preview window once the cursor actually
-            // leaves all open figure windows (avoiding premature 25 px flashes and
-            // 200 ms mouse-release suppression during intra-window drag-to-split).
+            // Only create an OS tear-off preview window once the cursor leaves
+            // the source window, for the desktop or for another window (avoiding
+            // premature 25 px flashes during intra-window drag-to-split).  Until
+            // then the source window draws the tab at the cursor.
             if (!preview_created_ && window_manager_
-                && is_outside_all_windows(screen_mouse_x, screen_mouse_y))
+                && (last_hovered_window_id_ != 0
+                    || is_outside_all_windows(screen_mouse_x, screen_mouse_y)))
             {
-                constexpr uint32_t PREVIEW_W = 280;
-                constexpr uint32_t PREVIEW_H = 200;
-                window_manager_->request_preview_window(PREVIEW_W,
-                                                        PREVIEW_H,
+                int win_w = 0;
+                int win_h = 0;
+                if (const auto* source = window_manager_->find_window(source_window_id_);
+                    source && source->glfw_window)
+                    window_size(source->glfw_window, win_w, win_h);
+                const auto [card_w, card_h] = tear_off_card_size(win_w, win_h);
+                window_manager_->request_preview_window(static_cast<uint32_t>(card_w),
+                                                        static_cast<uint32_t>(card_h),
                                                         static_cast<int>(screen_mouse_x),
                                                         static_cast<int>(screen_mouse_y),
                                                         ghost_title_);
@@ -337,6 +336,8 @@ void TabDragController::transition_to_idle()
     preview_grace_frames_     = 0;
     preview_created_recently_ = 0;
     last_hovered_window_id_   = 0;
+    drop_anchor_x_            = 0.0f;
+    drop_anchor_y_            = 0.0f;
     ghost_title_.clear();
 
     if (window_manager_)
@@ -376,7 +377,7 @@ void TabDragController::execute_drop_outside(float screen_x, float screen_y)
 
     if (on_drop_outside_)
     {
-        on_drop_outside_(figure_id_, screen_x, screen_y);
+        on_drop_outside_(figure_id_, screen_x - drop_anchor_x_, screen_y - drop_anchor_y_);
     }
 
     transition_to_idle();
@@ -424,7 +425,7 @@ bool TabDragController::is_outside_all_windows(float /*screen_x*/, float /*scree
 
         double cx = NAN;
         double cy = NAN;
-        window_cursor_pos(wctx->glfw_window, cx, cy);
+        window_cursor_pos(*window_manager_, *wctx, cx, cy);
         int ww = 0;
         int wh = 0;
         window_size(wctx->glfw_window, ww, wh);
@@ -462,7 +463,7 @@ uint32_t TabDragController::find_window_at(float /*screen_x*/, float /*screen_y*
 
         double cx = NAN;
         double cy = NAN;
-        window_cursor_pos(wctx->glfw_window, cx, cy);
+        window_cursor_pos(*window_manager_, *wctx, cx, cy);
         int ww = 0;
         int wh = 0;
         window_size(wctx->glfw_window, ww, wh);

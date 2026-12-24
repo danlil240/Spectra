@@ -194,6 +194,8 @@ class ImGuiIntegration
     // Render a tearoff preview card into a preview window.
     // If figure is provided, renders actual series data; otherwise a placeholder.
     void build_preview_ui(const std::string& title, Figure* figure = nullptr);
+    // The mouse goes through this window, to what is behind it.
+    void set_mouse_passthrough(bool through) { mouse_passthrough_ = through; }
 
     void on_swapchain_recreated(VulkanBackend& backend);
 
@@ -1038,6 +1040,7 @@ class ImGuiIntegration
     bool     initialized_        = false;
     bool     headless_           = false;   // True when initialized via init_headless()
     uint64_t cached_render_pass_ = 0;       // Opaque VkRenderPass handle for change detection
+    bool     mouse_passthrough_  = false;
     std::unique_ptr<LayoutManager> layout_manager_;
 
     // Inspector system

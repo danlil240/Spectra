@@ -87,6 +87,20 @@ inline std::pair<int, int> fit_window_to_work_area(int            win_w,
             std::max(1, static_cast<int>(win_h * scale))};
 }
 
+// Size of the card on the cursor while the tab of a new @p win_w x @p win_h
+// window is dragged out: the shape of the window, in a 320x240 box, and never
+// too small to see.
+inline std::pair<int, int> tear_off_card_size(int win_w, int win_h)
+{
+    if (win_w <= 0 || win_h <= 0)
+        return {320, 200};
+    const auto [w, h] = fit_window_to_work_area(win_w, win_h, {0, 0, 320, 240}, 1.0);
+    return {std::max(w, 160), std::max(h, 120)};
+}
+
+// Height of the title strip of that card.
+inline constexpr int TEAR_OFF_CARD_TITLE_H = 28;
+
 // Index of the work area that overlaps the window rectangle (screen
 // coordinates, decorations included) the most, or -1 if it overlaps none.
 // Used to clamp a window against the monitor it is on rather than the

@@ -76,7 +76,10 @@ bool VulkanBackend::init_window_context(WindowContext& wctx, uint32_t width, uin
             ctx_.queue_families.present.value_or(ctx_.queue_families.graphics.value()),
             VK_NULL_HANDLE,
             VK_NULL_HANDLE,
-            vk_msaa);
+            vk_msaa,
+            VK_FORMAT_UNDEFINED,
+            nullptr,
+            wctx.never_wait_for_display);
 
         // Allocate command buffers and sync objects for this window
         create_command_buffers_for(wctx);

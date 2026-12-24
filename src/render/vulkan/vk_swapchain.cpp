@@ -124,7 +124,7 @@ VkSurfaceFormatKHR choose_surface_format(const std::vector<VkSurfaceFormatKHR>& 
     return formats[0];
 }
 
-VkPresentModeKHR choose_present_mode(const std::vector<VkPresentModeKHR>& modes)
+VkPresentModeKHR choose_present_mode(const std::vector<VkPresentModeKHR>& modes, bool never_wait)
 {
     auto has_mode = [&](VkPresentModeKHR m)
     { return std::find(modes.begin(), modes.end(), m) != modes.end(); };
@@ -158,6 +158,9 @@ VkPresentModeKHR choose_present_mode(const std::vector<VkPresentModeKHR>& modes)
 #else
     VkPresentModeKHR preferred = VK_PRESENT_MODE_FIFO_KHR;
 #endif
+
+    if (never_wait && has_mode(VK_PRESENT_MODE_MAILBOX_KHR))
+        preferred = VK_PRESENT_MODE_MAILBOX_KHR;
 
     if (has_mode(preferred))
     {
@@ -369,7 +372,8 @@ SwapchainContext create_swapchain(VkDevice              device,
                                   VkRenderPass          reuse_render_pass,
                                   VkSampleCountFlagBits msaa_samples,
                                   VkFormat              required_format,
-                                  SwapchainContext*     resized)
+                                  SwapchainContext*     resized,
+                                  bool                  never_wait)
 {
     auto support = query_swapchain_support(physical_device, surface);
     if (support.formats.empty() || support.present_modes.empty())
@@ -402,7 +406,7 @@ SwapchainContext create_swapchain(VkDevice              device,
     {
         format = choose_surface_format(support.formats);
     }
-    auto mode   = choose_present_mode(support.present_modes);
+    auto mode   = choose_present_mode(support.present_modes, never_wait);
     auto extent = choose_extent(support.capabilities, width, height);
 
     uint32_t image_count = support.capabilities.minImageCount + 1;

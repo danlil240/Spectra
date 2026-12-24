@@ -174,6 +174,7 @@ void WindowManager::install_glfw_lifecycle_callbacks(GLFWwindow* glfw_win)
 {
     if (!glfw_win)
         return;
+    connect_wayland_drag();
     glfwSetFramebufferSizeCallback(glfw_win, glfw_framebuffer_size_callback);
     glfwSetWindowCloseCallback(glfw_win, glfw_window_close_callback);
     glfwSetWindowFocusCallback(glfw_win, glfw_window_focus_callback);
@@ -297,9 +298,7 @@ void WindowManager::glfw_mouse_button_callback(GLFWwindow* window, int button, i
 
     // Track mouse release for tab drag (callback-based).
     // This runs before the ui_ctx check so it catches events on preview windows too.
-    // Shortly after a new window was shown the release may be a false one: the
-    // X11 window manager grabs the pointer when a window is mapped, which sends
-    // a ButtonRelease to the source window.
+    // It may be a false one (see on_drag_button_released()).
     if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE)
         mgr->on_drag_button_released();
 

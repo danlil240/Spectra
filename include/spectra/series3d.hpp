@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <span>
 #include <spectra/color.hpp>
 #include <spectra/colormap.hpp>
@@ -50,7 +51,15 @@ class Coordinates
     };
     Shared share() const { return {floats_.share(), doubles_.share()}; }
 
+    // Changes when values are replaced: while it stays, the value at first() +
+    // position is the same.
+    std::uint64_t edition() const { return edition_; }
+    // How many values erase_front() removed since.
+    std::uint64_t first() const { return first_; }
+
    private:
+    void changed();
+
     static SampleChunk samples(const std::vector<float>& floats, const std::vector<double>& doubles)
     {
         return doubles.empty() ? SampleChunk{floats, {}} : SampleChunk{{}, doubles};
@@ -58,6 +67,8 @@ class Coordinates
 
     SharedValues<float>  floats_;
     SharedValues<double> doubles_;   // empty: the floats are exact
+    std::uint64_t        edition_ = 0;
+    std::uint64_t        first_   = 0;
 };
 }   // namespace detail
 
@@ -837,7 +848,7 @@ class MeshSeries : public Series
 
     // Line-list indices (two per edge) of the unique triangle edges, extracted
     // while wireframe() is on; empty otherwise.
-    std::span<const uint32_t> edge_indices() const { return edge_indices_; }
+    std::span<const uint32_t> edge_indices() const { return edge_indices_.span(); }
 
     // Unique undirected edges of a triangle list as line-list index pairs
     // (lower index first, sorted).  Triangles referencing a vertex >=
@@ -855,7 +866,7 @@ class MeshSeries : public Series
 
     detail::Coordinates            vertices_;       // Flat: {x,y,z, nx,ny,nz, ...} per vertex
     detail::SharedValues<uint32_t> indices_;        // Triangle indices
-    std::vector<uint32_t>          edge_indices_;   // Wireframe edges (line list)
+    detail::SharedValues<uint32_t> edge_indices_;   // Wireframe edges (line list)
 
     void rebuild_edges();
 

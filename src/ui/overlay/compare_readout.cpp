@@ -133,7 +133,7 @@ bool CompareReadout::draw_for_axes(const Axes& axes,
                                    ImDrawList* dl)
 {
     const std::vector<probe::CompareRow> rows =
-        probe::compare_at_x_both_axes(axes, data_x, mode_, sort_);
+        probe::compare_at_x_both_axes(axes, data_x, mode_, sort_, &index_);
     if (rows.empty())
         return false;
 

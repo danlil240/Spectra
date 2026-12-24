@@ -273,7 +273,13 @@ class InputHandler
     // Data point under screen (x, y) in the measure axes (or the active one):
     // the nearest sample within MEASURE_SNAP_PX (times the UI scale) unless Alt is held, else the
     // free position.  Returns true when it snapped.
-    bool   measure_point_at(double x, double y, double& data_x, double& data_y) const;
+    // @p now: also when finding the sample takes long (a click); without it the
+    // point is free until DataInteraction::snap_pending() is over.
+    bool   measure_point_at(double  x,
+                            double  y,
+                            double& data_x,
+                            double& data_y,
+                            bool    now = false) const;
     double measure_start_data_x() const { return measure_start_data_x_; }
     double measure_start_data_y() const { return measure_start_data_y_; }
     double measure_end_data_x() const { return measure_end_data_x_; }
@@ -668,6 +674,8 @@ class InputHandler
     double        measure_start_data_y_   = 0.0;
     double        measure_end_data_x_     = 0.0;
     double        measure_end_data_y_     = 0.0;
+    double        measure_screen_x_       = 0.0;   // the pointer at the end point
+    double        measure_screen_y_       = 0.0;
     bool crosshair_was_active_  = false;   // to restore crosshair state when leaving Measure
     bool measure_start_snapped_ = false;   // endpoints snapped to a data sample
     bool measure_end_snapped_   = false;

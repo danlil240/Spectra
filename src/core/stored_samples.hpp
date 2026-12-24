@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/series_columns.hpp"
 #include "data/block_bounds.hpp"
 #include "data/column.hpp"
 #include "data/sample_view.hpp"
@@ -60,6 +61,16 @@ struct StoredSamples
     static Lent3D              points(const SurfaceSeries& s);
     static Coordinates::Shared vertices(const MeshSeries& s);
     static Lent<std::uint32_t> indices(const MeshSeries& s);
+
+    // All of a series that is not kept in columns (3D series, stems, the lines of
+    // a contour) as it is now: its spans stay valid while this lives.  The rules
+    // of SharedValues.  Null for another type.
+    static std::shared_ptr<const void> share(const Series& s);
+
+    // Where the samples are in the stream of appends (StreamPosition).  Types
+    // that are only set as a whole get a new edition with every change.
+    static StreamPosition position(const Series& s);
+    static StreamPosition position(const ChunkedLineSeries& s);
 
     static data::SampleView x(const ChunkedLineSeries& s);
     static data::SampleView y(const ChunkedLineSeries& s);

@@ -833,8 +833,8 @@ class StemSeries : public Series
     size_t                 point_count() const { return line_x_.size(); }
 
     // Access raw data
-    [[nodiscard]] const std::vector<float>& stem_x() const { return x_; }
-    [[nodiscard]] const std::vector<float>& stem_y() const { return y_; }
+    [[nodiscard]] const std::vector<float>& stem_x() const { return x_.get(); }
+    [[nodiscard]] const std::vector<float>& stem_y() const { return y_.get(); }
 
     // Fluent setters
     using Series::color;
@@ -859,11 +859,12 @@ class StemSeries : public Series
     void rebuild_geometry();
 
    private:
-    std::vector<float> x_;
-    std::vector<float> y_;
-    float              baseline_   = 0.0f;
-    float              stem_width_ = 1.5f;
-    bool               show_heads_ = true;
+    friend struct detail::StoredSamples;
+    detail::SharedValues<float> x_;
+    detail::SharedValues<float> y_;
+    float                       baseline_   = 0.0f;
+    float                       stem_width_ = 1.5f;
+    bool                        show_heads_ = true;
 
     // Generated geometry (vertical line segments with NaN breaks)
     std::vector<float> line_x_;

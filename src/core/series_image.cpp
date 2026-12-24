@@ -470,8 +470,10 @@ Color ContourSeries::level_color(float level) const
 
 void ContourSeries::rebuild_geometry()
 {
-    line_x_.clear();
-    line_y_.clear();
+    std::vector<float>& line_x = line_x_.fresh();
+    std::vector<float>& line_y = line_y_.fresh();
+    line_x.clear();
+    line_y.clear();
     level_ranges_.clear();
     level_values_.clear();
     if (cols_ < 2 || rows_ < 2)
@@ -513,18 +515,18 @@ void ContourSeries::rebuild_geometry()
     {
         LevelRange range;
         range.level       = level;
-        range.first_point = line_x_.size();
+        range.first_point = line_x.size();
         for (const auto& pl : contour::trace(z_.get(), cols_, rows_, level))
         {
             for (size_t i = 0; i < pl.x.size(); ++i)
             {
-                line_x_.push_back(coord(xs_, pl.x[i]));
-                line_y_.push_back(coord(ys_, pl.y[i]));
+                line_x.push_back(coord(xs_, pl.x[i]));
+                line_y.push_back(coord(ys_, pl.y[i]));
             }
-            line_x_.push_back(NaN);
-            line_y_.push_back(NaN);
+            line_x.push_back(NaN);
+            line_y.push_back(NaN);
         }
-        range.point_count = line_x_.size() - range.first_point;
+        range.point_count = line_x.size() - range.first_point;
         if (range.point_count > 0)
             level_ranges_.push_back(range);
     }

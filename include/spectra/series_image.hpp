@@ -312,9 +312,9 @@ class ContourSeries : public Series
     Color level_color(float level) const;
 
     /// Generated geometry: polylines with NaN breaks, grouped by level.
-    std::span<const float>         x_data() const { return line_x_; }
-    std::span<const float>         y_data() const { return line_y_; }
-    size_t                         point_count() const { return line_x_.size(); }
+    std::span<const float>         x_data() const { return line_x_.span(); }
+    std::span<const float>         y_data() const { return line_y_.span(); }
+    size_t                         point_count() const { return x_data().size(); }
     const std::vector<LevelRange>& level_ranges() const { return level_ranges_; }
 
     /// Recompute levels and iso-lines (called by every setter).
@@ -322,7 +322,7 @@ class ContourSeries : public Series
 
     size_t memory_bytes() const override
     {
-        return (z_.get().size() + line_x_.size() + line_y_.size()) * sizeof(float);
+        return (z_.get().size() + x_data().size() + y_data().size()) * sizeof(float);
     }
 
    private:
@@ -346,8 +346,8 @@ class ContourSeries : public Series
     float                       range_max_  = 1.0f;
     bool                        range_set_  = false;
     float                       line_width_ = 1.5f;
-    std::vector<float>          line_x_;
-    std::vector<float>          line_y_;
+    detail::SharedValues<float> line_x_;
+    detail::SharedValues<float> line_y_;
     std::vector<LevelRange>     level_ranges_;
 };
 

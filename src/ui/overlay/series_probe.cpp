@@ -2,6 +2,8 @@
 
 #include "core/axis_scale.hpp"
 #include "core/series_columns.hpp"
+#include "core/stored_samples.hpp"
+#include "measure_math.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -319,6 +321,135 @@ ProbeSample sample_unsorted_at_x(const data::SampleView& x,
     return out;
 }
 
+void XIndex::begin_frame()
+{
+    constexpr size_t FRAME_SAMPLES = 1 << 18;
+
+    left_       = FRAME_SAMPLES;
+    incomplete_ = false;
+    blocks_.drop_unused();
+    blocks_.begin_search();
+}
+
+ProbeSample XIndex::at(const Series&           series,
+                       const data::SampleView& xs,
+                       const data::SampleView& ys,
+                       double                  lx,
+                       ProbeMode               mode,
+                       const ProbeScale&       scale,
+                       double                  tolerance)
+{
+    constexpr size_t BLOCK = 1024;
+    constexpr double INF   = std::numeric_limits<double>::infinity();
+
+    const size_t           n     = std::min(xs.size(), ys.size());
+    const StreamPosition   place = detail::StoredSamples::position(series);
+    const size_t           skip  = place.first % BLOCK;   // samples of block 0 that are gone
+    const size_t           count = (skip + n + BLOCK - 1) / BLOCK;
+    const std::span<Block> blocks =
+        blocks_.of(series.instance_id(), place.edition).blocks(place.first / BLOCK, count);
+    const auto begin_of = [&](size_t b) { return std::max(b * BLOCK, skip) - skip; };
+    const auto end_of   = [&](size_t b) { return std::min(n, (b + 1) * BLOCK + 1 - skip); };
+
+    double lo   = INF;
+    double hi   = -INF;
+    bool   up   = false;
+    bool   down = false;
+    double last = std::numeric_limits<double>::quiet_NaN();
+    for (size_t k = 0; k < count; ++k)
+    {
+        Block&       b   = blocks[k];
+        const size_t end = end_of(k) + skip - k * BLOCK;
+        if (b.end != end)
+        {
+            if (left_ < BLOCK)
+            {
+                incomplete_ = true;
+                return {};
+            }
+            left_ -= BLOCK;
+            b       = {.lo = INF, .hi = -INF, .end = end};
+            b.first = std::numeric_limits<double>::quiet_NaN();
+            b.last  = b.first;
+            for (size_t i = begin_of(k); i < end_of(k); ++i)
+            {
+                const double x = xs[i];
+                if (!std::isfinite(x))
+                    continue;
+                b.up |= x > b.last;
+                b.down |= x < b.last;
+                b.first = std::isnan(b.first) ? x : b.first;
+                b.last  = x;
+                if (std::isfinite(ys[i]))
+                {
+                    b.lo = std::min(b.lo, x);
+                    b.hi = std::max(b.hi, x);
+                }
+            }
+        }
+        lo = std::min(lo, b.lo);
+        hi = std::max(hi, b.hi);
+        up |= b.up || b.first > last;
+        down |= b.down || b.first < last;
+        last = std::isnan(b.last) ? last : b.last;
+    }
+
+    ProbeSample out;
+    if (!(lx >= lo && lx <= hi))
+        return out;
+    const auto read = [&](size_t k, ProbeMode how)
+    {
+        const size_t begin = begin_of(k);
+        ProbeSample  r     = sample_unsorted_at_x(xs.subview(begin, end_of(k) - begin),
+                                             ys.subview(begin, end_of(k) - begin),
+                                             lx,
+                                             how,
+                                             scale);
+        r.index += begin;
+        return r;
+    };
+    const auto distance = [&](size_t k)
+    {
+        return blocks[k].lo > blocks[k].hi ? INF
+                                           : std::max({blocks[k].lo - lx, lx - blocks[k].hi, 0.0});
+    };
+    // x runs one way: the first segment that spans lx (see
+    // sample_unsorted_at_x()).
+    if (mode == ProbeMode::Interpolate && !(up && down))
+    {
+        for (size_t k = 0; k < count && !out.valid; ++k)
+            if (distance(k) == 0.0)
+                out = read(k, mode);
+        return out;
+    }
+    // The nearest sample.
+    double     best = INF;
+    const auto look = [&](size_t k)
+    {
+        for (size_t i = begin_of(k); i < end_of(k); ++i)
+            if (const double d = std::abs(xs[i] - lx); d < best && finite_xy(xs[i], ys[i]))
+            {
+                best = d;
+                out  = {.valid = true, .x = xs[i], .y = ys[i], .index = i};
+            }
+    };
+    size_t nearest = 0;
+    for (size_t k = 1; k < count; ++k)
+        nearest = distance(k) < distance(nearest) ? k : nearest;
+    look(nearest);
+    size_t looked = BLOCK;
+    for (size_t k = 0; k < count && best > tolerance; ++k)
+    {
+        if (!(distance(k) < best))
+            continue;
+        if (looked >= 200 * BLOCK)
+            break;
+        look(k);
+        looked += BLOCK;
+    }
+    return out;
+}
+
 ProbeSample sample_chunked_at_x(const ChunkedLineSeries& s,
                                 double                   lx,
                                 ProbeMode                mode,
@@ -331,12 +462,24 @@ ProbeSample sample_series_at_x(const Series& s,
                                double        abs_x,
                                ProbeMode     mode,
                                ScaleType     xscale,
-                               ScaleType     yscale)
+                               ScaleType     yscale,
+                               XIndex*       index,
+                               double        tolerance)
 {
     const double     xoff = s.x_offset();
     const double     yoff = s.y_offset();
     const double     lx   = abs_x - xoff;
     const ProbeScale sc{xscale, yscale, xoff, yoff};
+
+    const auto unsorted = [&](const data::SampleView& x,
+                              const data::SampleView& y,
+                              ProbeMode               how,
+                              const ProbeScale&       in)
+    {
+        return index && std::min(x.size(), y.size()) >= XIndex::MIN_SAMPLES
+                   ? index->at(s, x, y, lx, how, in, tolerance)
+                   : sample_unsorted_at_x(x, y, lx, how, in);
+    };
 
     if (const auto* ls = dynamic_cast<const LineSeries*>(&s))
     {
@@ -344,7 +487,7 @@ ProbeSample sample_series_at_x(const Series& s,
         const ProbeMode m = ls->line_style() == LineStyle::None ? ProbeMode::Nearest : mode;
         const auto      r = ls->x_is_sorted()
                                 ? sample_sorted_at_x(x_samples(*ls), y_samples(*ls), lx, m, sc)
-                                : sample_unsorted_at_x(x_samples(*ls), y_samples(*ls), lx, m, sc);
+                                : unsorted(x_samples(*ls), y_samples(*ls), m, sc);
         return to_absolute(r, xoff, yoff);
     }
     if (const auto* sc = dynamic_cast<const ScatterSeries*>(&s))
@@ -360,7 +503,7 @@ ProbeSample sample_series_at_x(const Series& s,
     }
     if (const auto* st = dynamic_cast<const StemSeries*>(&s))
     {
-        const auto r = sample_unsorted_at_x(st->stem_x(), st->stem_y(), lx, ProbeMode::Nearest);
+        const auto r = unsorted(st->stem_x(), st->stem_y(), ProbeMode::Nearest, {});
         return to_absolute(r, xoff, yoff);
     }
     if (const auto* cs = dynamic_cast<const ChunkedLineSeries*>(&s))
@@ -430,8 +573,12 @@ void sort_compare_rows(std::vector<CompareRow>& rows, CompareSort sort)
 std::vector<CompareRow> compare_at_x(const Axes& axes,
                                      double      abs_x,
                                      ProbeMode   mode,
-                                     CompareSort sort)
+                                     CompareSort sort,
+                                     XIndex*     index)
 {
+    // A quarter of a pixel.
+    const double tolerance =
+        0.25 * measure::pixel_resolution(axes.xscale(), axes.x_limits(), axes.viewport().w, abs_x);
     std::vector<CompareRow> rows;
     int                     idx = -1;
     for (const auto& sp : axes.series())
@@ -439,7 +586,8 @@ std::vector<CompareRow> compare_at_x(const Axes& axes,
         ++idx;
         if (!sp || !sp->visible() || sp->is_reference_line())
             continue;
-        const ProbeSample smp = sample_series_at_x(*sp, abs_x, mode, axes.xscale(), axes.yscale());
+        const ProbeSample smp =
+            sample_series_at_x(*sp, abs_x, mode, axes.xscale(), axes.yscale(), index, tolerance);
         if (!smp.valid)
             continue;
         rows.push_back({sp.get(), idx, smp});
@@ -451,12 +599,13 @@ std::vector<CompareRow> compare_at_x(const Axes& axes,
 std::vector<CompareRow> compare_at_x_both_axes(const Axes& axes,
                                                double      abs_x,
                                                ProbeMode   mode,
-                                               CompareSort sort)
+                                               CompareSort sort,
+                                               XIndex*     index)
 {
-    std::vector<CompareRow> rows = compare_at_x(axes, abs_x, mode, sort);
+    std::vector<CompareRow> rows = compare_at_x(axes, abs_x, mode, sort, index);
     if (const Axes* tw = axes.twin())
     {
-        for (CompareRow& r : compare_at_x(*tw, abs_x, mode, sort))
+        for (CompareRow& r : compare_at_x(*tw, abs_x, mode, sort, index))
         {
             r.right_axis = true;
             rows.push_back(r);

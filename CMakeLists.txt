@@ -436,6 +436,8 @@ foreach(_ui_src
     src/ui/plot/plot_annotations.cpp
     src/ui/overlay/overlay_registry.cpp
     src/ui/overlay/series_probe.cpp
+    src/ui/overlay/axes3d_pick.cpp
+    src/ui/overlay/nearest_search.cpp
     src/ui/overlay/measure_math.cpp
     src/ui/overlay/offview_hint.cpp
     src/adapters/data_source_registry.cpp

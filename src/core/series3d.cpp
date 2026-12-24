@@ -94,6 +94,7 @@ void detail::Coordinates::assign(std::span<const float> values)
 {
     floats_.fresh().assign(values.begin(), values.end());
     doubles_.fresh().clear();
+    changed();
 }
 
 void detail::Coordinates::assign(std::span<const double> values)
@@ -108,6 +109,7 @@ void detail::Coordinates::assign(std::span<const double> values)
         doubles_.fresh().clear();
     else
         doubles_.fresh().assign(values.begin(), values.end());
+    changed();
 }
 
 void detail::Coordinates::append(double value)
@@ -137,6 +139,7 @@ bool detail::Coordinates::set(size_t index, double value)
         doubles[index] = value;
     }
     floats[index] = static_cast<float>(value);
+    changed();
     return true;
 }
 
@@ -152,6 +155,14 @@ void detail::Coordinates::erase_front(size_t count)
         std::vector<double>& doubles = doubles_.own();
         doubles.erase(doubles.begin(), doubles.begin() + n);
     }
+    first_ += static_cast<std::uint64_t>(n);
+}
+
+void detail::Coordinates::changed()
+{
+    static std::atomic<std::uint64_t> last{0};
+    edition_ = ++last;
+    first_   = 0;
 }
 
 // ─── LineSeries3D ────────────────────────────────────────────────────────────
@@ -684,9 +695,9 @@ MeshSeries& MeshSeries::wireframe(bool w)
 void MeshSeries::rebuild_edges()
 {
     if (wireframe_)
-        edge_indices_ = unique_edges(indices(), vertex_count());
+        edge_indices_.fresh() = unique_edges(indices(), vertex_count());
     else
-        edge_indices_.clear();
+        edge_indices_.fresh().clear();
 }
 
 std::vector<uint32_t> MeshSeries::unique_edges(std::span<const uint32_t> tri_indices,

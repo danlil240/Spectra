@@ -190,6 +190,8 @@ std::optional<size_t> step_index(const Series& series, size_t index, int delta);
 // Sample a data tip dragged to screen position (sx, sy) snaps to: on x-sorted
 // data the sample nearest in x (a tip slides along the curve as the mouse
 // moves sideways), otherwise the sample nearest on screen.
+// True when a tip on @p series slides sideways (x-sorted data).
+bool                  slides_along_x(const Series& series);
 std::optional<size_t> drag_index(const Series&      series,
                                  const AxisMapping& map,
                                  double             sx,

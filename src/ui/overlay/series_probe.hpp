@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "data/sample_view.hpp"
+#include "ui/overlay/sample_blocks.hpp"
 
 namespace spectra
 {
@@ -96,17 +97,63 @@ ProbeSample sample_chunked_at_x(const ChunkedLineSeries& s,
                                 ProbeMode                mode,
                                 const ProbeScale&        scale = {});
 
+/// What a long series in unsorted order has at which x, kept between frames: the
+/// range of x of each block of samples.  Each frame makes a part of it.
+class XIndex
+{
+   public:
+    /// Shorter series need none.
+    static constexpr size_t MIN_SAMPLES = 32'768;
+
+    struct Block
+    {
+        // Of the samples with a finite x and y; with the first one of the next
+        // block, as the segment to it belongs to this one.
+        double lo    = 0.0;
+        double hi    = 0.0;
+        double first = 0.0;   // finite x
+        double last  = 0.0;
+        bool   up    = false;   // x goes up (down) somewhere
+        bool   down  = false;
+        size_t end   = 0;   // made of the block up to here, 0 = not made yet
+    };
+
+    /// Makes room for the work of one frame.
+    void begin_frame();
+    /// True when a series was left out in this frame.
+    bool incomplete() const { return incomplete_; }
+
+    /// As sample_unsorted_at_x() of the samples of @p series.  Invalid while the
+    /// index is not made.  Of rows in random order a sample within @p tolerance
+    /// of @p lx is near enough, and one out of many when none is that near.
+    ProbeSample at(const Series&           series,
+                   const data::SampleView& x,
+                   const data::SampleView& y,
+                   double                  lx,
+                   ProbeMode               mode,
+                   const ProbeScale&       scale,
+                   double                  tolerance);
+
+   private:
+    BlockCache<Block> blocks_;
+    size_t            left_       = 0;   // samples this frame may still look at
+    bool              incomplete_ = false;
+};
+
 /// Value of a 2D series at absolute @p abs_x for the compare readout:
 /// lines (interpolated or nearest), scatter sorted by x and stems (nearest
 /// sample; an unsorted scatter cloud has no value at X), chunked
 /// lines, vertical bars (the bar under X) and histograms (the bin under X).
 /// Other series types return an invalid sample.  @p xscale / @p yscale are the
-/// axes' scales (interpolation happens in axis space).
+/// axes' scales (interpolation happens in axis space).  With an @p index, long
+/// series in unsorted order are read through it (XIndex::at()).
 ProbeSample sample_series_at_x(const Series& s,
                                double        abs_x,
                                ProbeMode     mode,
-                               ScaleType     xscale = ScaleType::Linear,
-                               ScaleType     yscale = ScaleType::Linear);
+                               ScaleType     xscale    = ScaleType::Linear,
+                               ScaleType     yscale    = ScaleType::Linear,
+                               XIndex*       index     = nullptr,
+                               double        tolerance = 0.0);
 
 /// One row of the compare-at-X readout.
 struct CompareRow
@@ -122,7 +169,8 @@ struct CompareRow
 std::vector<CompareRow> compare_at_x(const Axes& axes,
                                      double      abs_x,
                                      ProbeMode   mode,
-                                     CompareSort sort);
+                                     CompareSort sort,
+                                     XIndex*     index = nullptr);
 
 /// compare_at_x() of @p axes followed by that of its twinx() twin (the right
 /// Y axis, rows marked right_axis), each side in the requested order: values
@@ -130,7 +178,8 @@ std::vector<CompareRow> compare_at_x(const Axes& axes,
 std::vector<CompareRow> compare_at_x_both_axes(const Axes& axes,
                                                double      abs_x,
                                                ProbeMode   mode,
-                                               CompareSort sort);
+                                               CompareSort sort,
+                                               XIndex*     index = nullptr);
 
 /// Order @p rows in place (exposed for tests).
 void sort_compare_rows(std::vector<CompareRow>& rows, CompareSort sort);

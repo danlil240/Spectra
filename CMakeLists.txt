@@ -1535,8 +1535,6 @@ if(SPECTRA_INSTALL)
 # Data assets (fonts, icons)
 install(FILES
     third_party/Inter-Regular.ttf
-    third_party/SpectraIcons.ttf
-    third_party/SpectraIcons.otf
     DESTINATION ${CMAKE_INSTALL_DATADIR}/spectra/fonts
 )
 if(SPECTRA_HICOLOR_ICONS_GENERATED)

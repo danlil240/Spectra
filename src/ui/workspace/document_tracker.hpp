@@ -29,6 +29,15 @@ uint64_t figure_fingerprint(const Figure& figure);
 // The properties of one series, without its data revision.
 uint64_t series_properties_fingerprint(const Series& series);
 
+// Nothing is plotted or written in it: no series, title, axis label or note.
+// Its settings alone (grid, subplots, ...) are not worth a question.
+bool is_blank_figure(const Figure& figure);
+
+// The fingerprint of every blank figure in a Snapshot, whose `structure` leaves
+// them out: making, setting up or closing one is no change to save.  Data in it
+// is, and so is emptying a figure that had some.
+inline constexpr uint64_t k_blank_figure = 0;
+
 class DocumentTracker
 {
    public:
@@ -36,6 +45,9 @@ class DocumentTracker
     {
         std::vector<std::pair<FigureId, uint64_t>> figures;         // tab order
         uint64_t                                   structure = 0;   // tab set, order, titles
+
+        // All figures are blank (or there is none).
+        bool blank() const;
     };
 
     // Compares @p now with the baseline; parts that differ from their saved
@@ -68,6 +80,8 @@ class DocumentTracker
         bool     modified = false;
         bool     added    = false;   // the user made it since the last save
         bool     unfiled  = false;   // moved here; no file of this window holds it
+
+        bool unsaved() const { return modified || (unfiled && baseline != k_blank_figure); }
     };
     // Stops tracking a figure and returns its state (all clear if unknown).
     Entry take_figure(FigureId id);

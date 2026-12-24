@@ -172,6 +172,10 @@ class DocumentSession
     // ─── Change tracking (called by the frame loop) ──────────────────────
     void detect_changes();
     void absorb_external_changes();
+    // Figures were just opened from a file of their own, after detect_changes():
+    // they are on disk, so this window has nothing new to save.  In a window
+    // with a file they are a change of it, because Save writes them too.
+    void figures_opened();
     void mark_modified();
     bool is_modified() const { return tracker_.is_modified(); }
     bool is_figure_modified(FigureId id) const { return tracker_.is_figure_modified(id); }

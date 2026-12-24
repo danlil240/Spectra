@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/point_stamped.hpp>
@@ -445,6 +446,26 @@ TEST_F(RosTopicProviderTest, AMissingTypeSaysSo)
     EXPECT_EQ(src->detail, "no_such_msgs/msg/Thing (not installed here)");
 }
 
+// The same field twice gave two lines with one name, one on the other.
+TEST_F(RosTopicProviderTest, AFieldIsOnAPlotOnce)
+{
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Axes&        ax    = fig.subplot(2, 1, 1);
+    Axes&        other = fig.subplot(2, 1, 2);
+    std::string  error;
+    LineSeries*  line = plots.plot_when_ready("/twice", "data", ax, error);
+    ASSERT_NE(line, nullptr) << error;
+    line->visible(false);
+    EXPECT_EQ(plots.plot_when_ready("/twice", "data", ax, error), line);
+    EXPECT_TRUE(line->visible());
+    EXPECT_EQ(ax.series().size(), 1u);
+    EXPECT_NE(plots.plot_when_ready("/twice", "data", other, error), nullptr);
+    EXPECT_NE(plots.plot_when_ready({.topic = "/twice", .field = "data", .scale = 2.0}, ax, error),
+              line);
+    EXPECT_EQ(ax.series().size(), 2u);
+}
+
 TEST_F(RosTopicProviderTest, WaitingPlotWithAWrongFieldSaysSo)
 {
     RosLivePlots plots(*core_, origin_ns_);
@@ -826,6 +847,26 @@ TEST_F(RosTopicProviderTest, BagKeysPlayAndStep)
     EXPECT_FALSE(transport.takes_keys(&own));
     EXPECT_TRUE(transport.takes_keys(&unused));
     EXPECT_TRUE(transport.takes_keys(nullptr));
+
+    // The values at the playhead: the last sample up to it, none in a gap.
+    Figure      values;
+    Axes&       plot = values.subplot(1, 1, 1);
+    const float gap  = std::numeric_limits<float>::quiet_NaN();
+    plot.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{5.0f, 6.0f, gap}).label("a");
+    LineSeries& far = plot.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{7.0f, 8.0f});
+    far.x_offset(1.0);
+    far.y_offset(100.0);
+    plot.line(std::vector<float>{0.0f}, std::vector<float>{1.0f}).visible(false);
+    auto at = RosBagTransport::values_at(plot, 1.5);
+    ASSERT_EQ(at.size(), 2u);
+    EXPECT_EQ(at[0].label, "a");
+    EXPECT_TRUE(at[0].known);
+    EXPECT_DOUBLE_EQ(at[0].value, 6.0);
+    EXPECT_DOUBLE_EQ(at[1].value, 107.0);
+    at = RosBagTransport::values_at(plot, 2.0);
+    EXPECT_FALSE(at[0].known);
+    EXPECT_DOUBLE_EQ(at[1].value, 108.0);
+    EXPECT_FALSE(RosBagTransport::values_at(plot, 0.5)[1].known);
 
     transport.run(Action::PlayPause, player, figures);
     EXPECT_TRUE(player.is_playing());

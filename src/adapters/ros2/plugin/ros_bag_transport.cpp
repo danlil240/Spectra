@@ -2,7 +2,10 @@
 
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <utility>
 
@@ -12,6 +15,7 @@
     #include <imgui.h>
 
     #include "ui/overlay/canvas_overlay_layer.hpp"
+    #include "ui/overlay/readout_format.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
 #endif
@@ -64,6 +68,109 @@ PlotXAxis RosBagTransport::x_axis(const Axes& ax)
             static_cast<double>(xl.min),
             static_cast<double>(xl.max)};
 }
+
+std::vector<RosBagTransport::Value> RosBagTransport::values_at(const Axes& ax, double sec)
+{
+    std::vector<Value> values;
+    for (const auto& series : ax.series())
+    {
+        const auto* line = dynamic_cast<const LineSeries*>(series.get());
+        if (!line || !line->visible())
+            continue;
+        const double x     = sec - line->x_offset();
+        size_t       first = 0;
+        size_t       last  = line->point_count();   // the first sample after `x`
+        while (first < last)
+        {
+            const size_t middle = first + (last - first) / 2;
+            if (line->x_at(middle) <= x)
+                first = middle + 1;
+            else
+                last = middle;
+        }
+        Value value{line->label(), line->color()};
+        if (last > 0)
+        {
+            value.value = line->y_at(last - 1) + line->y_offset();
+            value.known = std::isfinite(value.value);
+        }
+        values.push_back(std::move(value));
+    }
+    return values;
+}
+
+#ifdef SPECTRA_USE_IMGUI
+namespace
+{
+
+// The values at the playhead, in a box beside its line at the bottom of the plot (the
+// legend is at the top).
+void draw_values(const std::vector<RosBagTransport::Value>& values, const Rect& plot, float line_x)
+{
+    constexpr size_t MAX_ROWS = 12;
+    const auto&      theme    = spectra::ui::theme();
+    ImDrawList*      dl       = spectra::ui::canvas_overlay_draw_list();
+    const float      row_h    = ImGui::GetTextLineHeight();
+    const float      pad      = row_h * 0.4f;
+    const float      mark     = row_h * 0.5f;
+
+    struct Row
+    {
+        std::string label, value;
+        ImU32       color;
+    };
+    std::vector<Row> rows;
+    float            label_w = 0.0f, value_w = 0.0f;
+    for (const RosBagTransport::Value& v : values)
+    {
+        if (rows.size() == MAX_ROWS)
+            break;
+        Row row{values.size() > 1 ? v.label : std::string(),
+                v.known ? spectra::ui::format_readout_value(v.value, 6) : std::string("-"),
+                ImGui::ColorConvertFloat4ToU32(ImVec4(v.color.r, v.color.g, v.color.b, 1.0f))};
+        label_w = std::max(label_w, ImGui::CalcTextSize(row.label.c_str()).x);
+        value_w = std::max(value_w, ImGui::CalcTextSize(row.value.c_str()).x);
+        rows.push_back(std::move(row));
+    }
+    if (rows.empty())
+        return;
+    const float gap    = label_w > 0.0f ? pad * 2.0f : 0.0f;
+    const float width  = pad + mark + pad + label_w + gap + value_w + pad;
+    const float height = pad * 2.0f + row_h * static_cast<float>(rows.size());
+    if (width > plot.w || height > plot.h)
+        return;
+    float x = line_x + pad;
+    if (x + width > plot.x + plot.w)
+        x = std::max(plot.x, line_x - pad - width);
+    const float y = plot.y + plot.h - pad - height;
+    dl->AddRectFilled(ImVec2(x, y),
+                      ImVec2(x + width, y + height),
+                      spectra::ui::to_imu32(theme.bg_elevated, 0.92f),
+                      4.0f);
+    dl->AddRect(ImVec2(x, y),
+                ImVec2(x + width, y + height),
+                spectra::ui::to_imu32(theme.border_default),
+                4.0f);
+    float row_y = y + pad;
+    for (const Row& row : rows)
+    {
+        const float mark_y = row_y + (row_h - mark) * 0.5f;
+        dl->AddRectFilled(ImVec2(x + pad, mark_y),
+                          ImVec2(x + pad + mark, mark_y + mark),
+                          row.color);
+        const float text_x = x + pad + mark + pad;
+        dl->AddText(ImVec2(text_x, row_y),
+                    spectra::ui::to_imu32(theme.text_secondary),
+                    row.label.c_str());
+        dl->AddText(ImVec2(x + width - pad - ImGui::CalcTextSize(row.value.c_str()).x, row_y),
+                    spectra::ui::to_imu32(theme.text_primary),
+                    row.value.c_str());
+        row_y += row_h;
+    }
+}
+
+}   // namespace
+#endif
 
 void RosBagTransport::run(Action action, BagPlayer& player, std::span<Figure* const> figures) const
 {
@@ -186,6 +293,7 @@ void RosBagTransport::draw(BagPlayer& player, std::span<Figure* const> figures)
                 ImVec2(x, vp.y + vp.h),
                 spectra::ui::to_imu32(spectra::ui::theme().accent),
                 active ? 2.5f : 1.5f);
+            draw_values(values_at(*ax, playhead), vp, x);
         }
     }
 #else

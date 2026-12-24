@@ -2,12 +2,15 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string_view>
+#include <utility>
 
 #include "bag_player.hpp"
 #include "figure_lines.hpp"
@@ -634,7 +637,8 @@ void RosPluginWindow::register_commands_and_menu()
         menu.add(std::move(group));
     }
     MenuAction layouts;
-    layouts.label = "Panel Layout";
+    layouts.label           = "Panel Layout";
+    layouts.section_heading = true;
     for (const std::string& layout : ros_layout_names())
     {
         MenuAction item;
@@ -746,6 +750,7 @@ bool RosPluginWindow::background_tick()
         bag_generation_ = bag->generation();
         fill_waiting_from_bag();
     }
+    show_bag_opening();
     update_status_segment();
     update_bag_keys();
     if (panel_visible(kSceneId))
@@ -793,7 +798,7 @@ bool RosPluginWindow::background_tick()
     const BagPlayer* player = plugin_.core().bag_player();
     if (fed || (player && player->is_open() && player->is_playing())
         || (bag_plots_ && bag_plots_->busy()) || (plugin_.bag() && plugin_.bag()->is_opening())
-        || plugin_.core().bag_feed_behind()
+        || plugin_.core().bag_feed_behind() || (player && player->behind())
         || (recording && (recording->active() || recording->saving())) || video_->active())
         return true;
     return panels_need_frame(now_s);
@@ -877,8 +882,13 @@ void RosPluginWindow::with_new_figure(std::function<void(Figure&)> fn)
                     "ROS new figure",
                     [&]
                     {
-                        if (Figure* fig = host_.figures().get_figure(id))
-                            fn(*fig);
+                        Figure* fig = host_.figures().get_figure(id);
+                        if (!fig)
+                            return;
+                        // Live data comes in on the right.
+                        if (!plugin_.bag() || !plugin_.bag()->is_open())
+                            fig->legend().position = LegendPosition::TopLeft;
+                        fn(*fig);
                     });
         });
 }
@@ -886,7 +896,11 @@ void RosPluginWindow::with_new_figure(std::function<void(Figure&)> fn)
 void RosPluginWindow::show_layout(const std::string& name)
 {
 #ifdef SPECTRA_USE_IMGUI
-    const std::vector<std::string> shown = ros_layout_panels(name);
+    std::vector<std::string> shown = ros_layout_panels(name);
+    // An open bag keeps its buttons on screen.
+    if (plugin_.bag() && plugin_.bag()->is_open()
+        && std::find(shown.begin(), shown.end(), "ros.bag_playback") == shown.end())
+        shown.push_back("ros.bag_playback");
     // Once the panels of the layout have been docked.
     raise_scene_frames_ = std::find(shown.begin(), shown.end(), kSceneId) != shown.end() ? 3 : 0;
     for (const std::string& id : panel_ids_)
@@ -1436,6 +1450,24 @@ void RosPluginWindow::request_close_bag()
     }
 }
 
+void RosPluginWindow::show_bag_opening()
+{
+    // Most bags open within a moment: a panel only for the others.
+    constexpr double    kSlowS = 0.5;
+    const RosPluginBag* bag    = plugin_.bag();
+    const bool          slow   = bag && bag->is_opening() && bag->opening_seconds() >= kSlowS;
+    if (slow && !std::exchange(bag_opening_shown_, true))
+        request_show_panel("ros.bag_playback");
+    if (!slow)
+        bag_opening_shown_ = false;
+    std::string text;
+    if (slow)
+        text = std::format("Opening {} ({:.0f} s)",
+                           file_name_of(bag->opening_path()),
+                           std::floor(bag->opening_seconds()));
+    panels_->bag_playback().set_opening(std::move(text), [this] { request_close_bag(); });
+}
+
 void RosPluginWindow::bag_opened(const std::string& path)
 {
     request_show_panel("ros.bag_playback");
@@ -1486,7 +1518,9 @@ void RosPluginWindow::open_bag_dialog(bool folder)
 {
     if (!spectra::native_dialogs_enabled())
     {
-        set_status("Native file dialogs are disabled; open the bag with File > Open", true);
+        host_.toasts().error("Open ROS bag",
+                             "File dialogs are switched off here (SPECTRA_NO_NATIVE_DIALOGS). "
+                             "Start Spectra with the bag's path instead.");
         return;
     }
     const char*       home  = std::getenv("HOME");

@@ -391,6 +391,8 @@ LineSeries* RosLivePlots::plot_when_ready(const RosPlotSpec& spec, Axes& ax, std
     const bool first = ax.series().empty();
     if (!make_feed(spec, ax, feed, error))
         return nullptr;
+    if (LineSeries* shown = same_line(ax, feed.spec, [this](LineSeries& l) { return spec_of(l); }))
+        return shown;
     LineSeries& line = ax.line();
     line.label(plot_label(feed.spec));
     if (first && !spec.is_xy())

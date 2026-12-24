@@ -135,6 +135,8 @@ bool RosBagPlots::has(const RosPlotSpec& spec) const
 
 LineSeries* RosBagPlots::plot(const RosPlotSpec& spec, Axes& ax, std::string& error)
 {
+    if (LineSeries* shown = same_line(ax, spec, [this](LineSeries& l) { return spec_of(l); }))
+        return shown;
     LineSeries& line = ax.line();
     if (fill(line, ax, spec, error))
         return &line;

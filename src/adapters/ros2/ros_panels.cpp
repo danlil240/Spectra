@@ -578,7 +578,7 @@ void RosPanels::render_scene(Renderer& renderer, bool scene_panel_visible)
                             core_.scene(),
                             scene_viewport_->camera(),
                             rect,
-                            scene_viewport_->background_rgba(),
+                            scene_viewport_->shown_background_rgba(),
                             scene_images_);
 }
 

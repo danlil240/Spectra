@@ -199,6 +199,7 @@ class RosPluginWindow final : public RosPanelActions
     // The status bar's ROS segment: always in a window of the ROS application,
     // otherwise while a bag is open.
     void        update_status_segment();
+    void        show_bag_opening();
     RosStatus   status() const;
     std::string document_name() const;
 
@@ -233,6 +234,7 @@ class RosPluginWindow final : public RosPanelActions
     std::vector<std::string>    menu_frames_;   // in the Fixed Frame menu
     double                      last_frame_menu_s_{0.0};
     uint64_t                    bag_generation_{0};
+    bool                        bag_opening_shown_{false};
     // Expires with the window: callbacks the app runs later check it.
     std::shared_ptr<int> alive_{std::make_shared<int>(0)};
 

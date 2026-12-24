@@ -87,6 +87,15 @@ void BagPlaybackPanel::draw(bool* p_open)
 
 void BagPlaybackPanel::draw_inline()
 {
+    if (!opening_.empty())
+    {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(opening_.c_str());
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel") && cancel_opening_)
+            cancel_opening_();
+        ImGui::Separator();
+    }
     draw_toolbar();
 
     if (!player_ || !player_->is_open())

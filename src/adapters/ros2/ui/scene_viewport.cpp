@@ -34,6 +34,16 @@ void SceneViewport::set_camera(const spectra::Camera& camera)
     camera_initialized_ = true;
 }
 
+std::array<float, 4> SceneViewport::shown_background_rgba() const
+{
+#ifdef SPECTRA_USE_IMGUI
+    const spectra::ui::ThemeColors& colors = spectra::ui::theme();
+    if (background_rgba_ == DEFAULT_BACKGROUND && spectra::ui::is_light_chrome(colors))
+        return {colors.bg_primary.r, colors.bg_primary.g, colors.bg_primary.b, 1.0f};
+#endif
+    return background_rgba_;
+}
+
 spectra::Rect SceneViewport::canvas_rect() const
 {
     return {canvas_x_, canvas_y_, canvas_w_, canvas_h_};
@@ -599,9 +609,11 @@ void SceneViewport::draw(bool*              p_open,
         camera_.set_projection(spectra::Camera::ProjectionMode::Orthographic);
     same_line_if_fits(ImGui::GetFrameHeight() + style.ItemInnerSpacing.x
                       + ImGui::CalcTextSize("Background").x);
-    ImGui::ColorEdit4("Background",
-                      background_rgba_.data(),
-                      ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaPreviewHalf);
+    std::array<float, 4> background = shown_background_rgba();
+    if (ImGui::ColorEdit4("Background",
+                          background.data(),
+                          ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaPreviewHalf))
+        background_rgba_ = background;
     same_line_if_fits(checkbox_width("Measure"));
     bool measure = measure_tool_.active();
     if (ImGui::Checkbox("Measure", &measure))
@@ -646,7 +658,7 @@ void SceneViewport::draw(bool*              p_open,
 
     const SceneCanvasResult interaction = draw_scene_canvas(scene,
                                                             camera_,
-                                                            background_rgba_,
+                                                            background,
                                                             camera_initialized_,
                                                             paint,
                                                             ImVec2(avail.x, canvas_height),

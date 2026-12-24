@@ -60,6 +60,8 @@ class SceneViewport
     void                   set_camera(const spectra::Camera& camera);
 
     const std::array<float, 4>& background_rgba() const { return background_rgba_; }
+    // What is drawn: until the user picks a colour, a light theme gets a light view.
+    std::array<float, 4> shown_background_rgba() const;
     void set_background_rgba(const std::array<float, 4>& rgba) { background_rgba_ = rgba; }
 
     // Returns the screen-space canvas rect recorded during the last draw().
@@ -82,11 +84,12 @@ class SceneViewport
     const MeasureTool& measure_tool() const { return measure_tool_; }
 
    private:
-    std::string          title_{"Scene Viewport"};
-    spectra::Camera      camera_{};
-    std::array<float, 4> background_rgba_{{0.08f, 0.09f, 0.12f, 1.0f}};
-    bool                 camera_initialized_{false};
-    bool                 gpu_scene_rendering_{false};
+    std::string                           title_{"Scene Viewport"};
+    spectra::Camera                       camera_{};
+    static constexpr std::array<float, 4> DEFAULT_BACKGROUND{{0.08f, 0.09f, 0.12f, 1.0f}};
+    std::array<float, 4>                  background_rgba_ = DEFAULT_BACKGROUND;
+    bool                                  camera_initialized_{false};
+    bool                                  gpu_scene_rendering_{false};
 
     // Screen-space canvas rect from last ImGui draw (x, y, w, h).
     float canvas_x_{0.0f};

@@ -3,13 +3,17 @@
 // RosBagTransport — the open bag's playhead on the plots of one window, and
 // its keys.
 //
-// Plots with lines read from the open bag show a line at the playhead: drag
-// it to scrub, or click the plot to jump there.  While a bag is open the keys
-// that play, follow and pan plots drive it instead (see action_for()).
+// Plots with lines read from the open bag show a line at the playhead with the
+// values there: drag it to scrub, or click the time axis to jump there.  While a bag is open the
+// keys that play, follow and pan plots drive it instead (see action_for()).
 
 #include <functional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
+
+#include <spectra/color.hpp>
 
 #include "bag_playhead.hpp"
 
@@ -56,6 +60,17 @@ class RosBagTransport
     void draw(BagPlayer& player, std::span<Figure* const> figures);
 
     static PlotXAxis x_axis(const Axes& ax);
+
+    // What the visible lines of a plot show at bag time `sec`: their last sample up to then.
+    // A line that has none, or a gap there, has no value.
+    struct Value
+    {
+        std::string label;
+        Color       color;
+        bool        known = false;
+        double      value = 0.0;
+    };
+    static std::vector<Value> values_at(const Axes& ax, double sec);
 
    private:
     std::function<bool(const Axes&)> shows_bag_;

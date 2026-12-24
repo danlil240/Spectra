@@ -3,8 +3,10 @@
 // large arrays are copied once each way.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <spectra/chunked_series.hpp>
 #include <spectra/custom_series.hpp>
@@ -201,10 +203,11 @@ std::vector<uint8_t> finish(Builder& b, const Offsets& s, fb::SeriesSamples type
 }
 
 // One buffer of the samples of a series with offsets @p s, written by @p write(builder) -> Off<T>.
+// @p bytes: about how long its arrays are together.
 template <class T, class Write>
-std::vector<uint8_t> one(const Offsets& s, Write&& write)
+std::vector<uint8_t> one(const Offsets& s, Write&& write, size_t bytes = 0)
 {
-    Builder b;
+    Builder b(bytes + 1024);
     b.ForceDefaults(true);
     const Off<T> off = write(b);
     return finish(b, s, fb::SeriesSamplesTraits<T>::enum_value, off.Union());
@@ -296,35 +299,41 @@ std::vector<uint8_t> encode_xy(const ScatterSeries& s,
                                 });
 }
 
-Axis part_3d(Builder& b, const data::SampleView& v, size_t first, size_t count)
+// x, y and z of the points of a 3D series.
+using Points3D = std::array<data::SampleView, 3>;
+
+template <class S>
+Points3D points_3d(const S& s, size_t first, size_t count)
 {
-    return axis_3d(b, v.subview(first, std::min(count, v.size() - first)));
+    const auto part = [=](const data::SampleView& v) { return v.subview(first, count); };
+    return {part(s.x_samples()), part(s.y_samples()), part(s.z_samples())};
 }
 
-constexpr size_t ALL_POINTS = std::numeric_limits<size_t>::max();
-
-// Points [first, first + count) of a 3D line or scatter.
-Off<fb::Line3DData> points_3d(Builder& b, const LineSeries3D& s, size_t first, size_t count)
+Points3D points_3d(const Stored::Lent3D& p)
 {
-    const Axis x = part_3d(b, s.x_samples(), first, count);
-    const Axis y = part_3d(b, s.y_samples(), first, count);
-    const Axis z = part_3d(b, s.z_samples(), first, count);
+    return {p[0].samples(), p[1].samples(), p[2].samples()};
+}
+
+Off<fb::Line3DData> line_3d(Builder& b, const Points3D& p)
+{
+    const Axis x = axis_3d(b, p[0]);
+    const Axis y = axis_3d(b, p[1]);
+    const Axis z = axis_3d(b, p[2]);
     return fb::CreateLine3DData(b, x.f32, y.f32, z.f32, x.f64, y.f64, z.f64);
 }
 
-Off<fb::Scatter3DData> points_3d(Builder&               b,
-                                 const ScatterSeries3D& s,
-                                 size_t                 first,
-                                 size_t                 count,
-                                 bool                   with_values = false)
+// Colour values and sizes that are not given keep the reader's.
+Off<fb::Scatter3DData> scatter_3d(Builder&                  b,
+                                  const Points3D&           p,
+                                  const std::vector<float>* color_values = nullptr,
+                                  const std::vector<float>* sizes        = nullptr)
 {
-    const Axis x = part_3d(b, s.x_samples(), first, count);
-    const Axis y = part_3d(b, s.y_samples(), first, count);
-    const Axis z = part_3d(b, s.z_samples(), first, count);
-    // Absent colour values and sizes keep the reader's.
-    const auto c     = with_values ? floats(b, s.color_values_data()) : Off<Vec<float>>();
-    const auto sizes = with_values ? floats(b, s.sizes_data()) : Off<Vec<float>>();
-    return fb::CreateScatter3DData(b, x.f32, y.f32, z.f32, c, sizes, x.f64, y.f64, z.f64);
+    const Axis x = axis_3d(b, p[0]);
+    const Axis y = axis_3d(b, p[1]);
+    const Axis z = axis_3d(b, p[2]);
+    const auto c = color_values ? floats(b, *color_values) : Off<Vec<float>>();
+    const auto r = sizes ? floats(b, *sizes) : Off<Vec<float>>();
+    return fb::CreateScatter3DData(b, x.f32, y.f32, z.f32, c, r, x.f64, y.f64, z.f64);
 }
 
 // Bytes of the arrays one buffer of @p s holds (a chunked line: none, it is
@@ -381,6 +390,107 @@ size_t array_bytes(const Series& s)
     return n;
 }
 
+using Encoder = std::function<std::vector<uint8_t>()>;
+
+// Makes the one buffer of a series that lends its samples (SharedValues), also
+// after the series changed; nothing for any other series.  @p bytes: array_bytes().
+Encoder lent_encoder(const Series& s, size_t bytes)
+{
+    const Offsets offsets = s;
+    if (const auto* im = dynamic_cast<const ImageSeries*>(&s))
+        return [offsets,
+                bytes,
+                values   = Stored::values(*im),
+                cols     = static_cast<uint32_t>(im->cols()),
+                rows     = static_cast<uint32_t>(im->rows()),
+                channels = static_cast<uint8_t>(im->channels())]
+        {
+            return one<fb::ImageData>(
+                offsets,
+                [&](Builder& b)
+                { return fb::CreateImageData(b, cols, rows, channels, floats(b, *values)); },
+                bytes);
+        };
+    if (const auto* ct = dynamic_cast<const ContourSeries*>(&s))
+    {
+        const bool given = ct->explicit_coordinates();
+        const auto copy  = [](std::span<const float> v)
+        { return std::vector<float>(v.begin(), v.end()); };
+        return [offsets,
+                bytes,
+                given,
+                values = Stored::values(*ct),
+                x      = copy(ct->x_coords()),
+                y      = copy(ct->y_coords()),
+                cols   = static_cast<uint32_t>(ct->cols()),
+                rows   = static_cast<uint32_t>(ct->rows())]
+        {
+            return one<fb::ContourData>(
+                offsets,
+                [&](Builder& b)
+                {
+                    const auto z  = floats(b, *values);
+                    const auto xs = given ? floats(b, x) : Off<Vec<float>>();
+                    const auto ys = given ? floats(b, y) : Off<Vec<float>>();
+                    return fb::CreateContourData(b, cols, rows, z, xs, ys);
+                },
+                bytes);
+        };
+    }
+    if (const auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
+        return [offsets, bytes, points = Stored::points(*l3)]
+        {
+            return one<fb::Line3DData>(
+                offsets,
+                [&](Builder& b) { return line_3d(b, points_3d(points)); },
+                bytes);
+        };
+    if (const auto* s3 = dynamic_cast<const ScatterSeries3D*>(&s))
+    {
+        const auto c = s3->color_values_data();
+        const auto r = s3->sizes_data();
+        return [offsets,
+                bytes,
+                points = Stored::points(*s3),
+                colors = std::vector<float>(c.begin(), c.end()),
+                sizes  = std::vector<float>(r.begin(), r.end())]
+        {
+            return one<fb::Scatter3DData>(
+                offsets,
+                [&](Builder& b) { return scatter_3d(b, points_3d(points), &colors, &sizes); },
+                bytes);
+        };
+    }
+    if (const auto* sf = dynamic_cast<const SurfaceSeries*>(&s))
+        return [offsets, bytes, points = Stored::points(*sf)]
+        {
+            return one<fb::SurfaceData>(
+                offsets,
+                [&](Builder& b)
+                {
+                    const Axis x = axis_3d(b, points[0].samples());
+                    const Axis y = axis_3d(b, points[1].samples());
+                    const Axis z = axis_3d(b, points[2].samples());
+                    return fb::CreateSurfaceData(b, x.f32, y.f32, z.f32, x.f64, y.f64, z.f64);
+                },
+                bytes);
+        };
+    if (const auto* m = dynamic_cast<const MeshSeries*>(&s))
+        return [offsets, bytes, vertices = Stored::vertices(*m), indices = Stored::indices(*m)]
+        {
+            return one<fb::MeshData>(
+                offsets,
+                [&](Builder& b)
+                {
+                    const Axis v = axis_3d(b, vertices.samples());
+                    const auto i = b.CreateVector(indices->data(), indices->size());
+                    return fb::CreateMeshData(b, v.f32, i, v.f64);
+                },
+                bytes);
+        };
+    return {};
+}
+
 }   // namespace
 
 std::vector<std::vector<uint8_t>> encode_samples(const Series& series, size_t block_points)
@@ -403,44 +513,19 @@ std::vector<std::vector<uint8_t>> encode_samples(const Series& series, size_t bl
                       });
         return out;
     }
-    if (array_bytes(s) > MAX_SAMPLE_BYTES)
+    const size_t bytes = array_bytes(s);
+    if (bytes > MAX_SAMPLE_BYTES)
         return {};
     if (const auto* l = dynamic_cast<const LineSeries*>(&s))
         return {line_buffer(s, x_samples(*l), y_samples(*l))};
     if (const auto* sc = dynamic_cast<const ScatterSeries*>(&s))
         return {scatter_buffer(s, x_samples(*sc), y_samples(*sc), sc->color_values_data())};
-    if (const auto* im = dynamic_cast<const ImageSeries*>(&s))
-        return {one<fb::ImageData>(s,
-                                   [&](Builder& b)
-                                   {
-                                       auto v = floats(b, im->data());
-                                       return fb::CreateImageData(
-                                           b,
-                                           static_cast<uint32_t>(im->cols()),
-                                           static_cast<uint32_t>(im->rows()),
-                                           static_cast<uint8_t>(im->channels()),
-                                           v);
-                                   })};
-    if (const auto* ct = dynamic_cast<const ContourSeries*>(&s))
-        return {one<fb::ContourData>(s,
-                                     [&](Builder& b)
-                                     {
-                                         auto z  = floats(b, ct->z_data());
-                                         auto xs = Off<Vec<float>>();
-                                         auto ys = Off<Vec<float>>();
-                                         if (ct->explicit_coordinates())
-                                         {
-                                             xs = floats(b, ct->x_coords());
-                                             ys = floats(b, ct->y_coords());
-                                         }
-                                         return fb::CreateContourData(
-                                             b,
-                                             static_cast<uint32_t>(ct->cols()),
-                                             static_cast<uint32_t>(ct->rows()),
-                                             z,
-                                             xs,
-                                             ys);
-                                     })};
+    if (const Encoder encode = lent_encoder(s, bytes))
+    {
+        std::vector<std::vector<uint8_t>> out;
+        out.push_back(encode());
+        return out;
+    }
     if (const auto* bd = dynamic_cast<const BandSeries*>(&s))
         return {one<fb::BandData>(s,
                                   [&](Builder& b)
@@ -520,32 +605,6 @@ std::vector<std::vector<uint8_t>> encode_samples(const Series& series, size_t bl
                                                            cs->data_byte_size());
                                         return fb::CreateCustomData(b, cs->element_count(), bytes);
                                     })};
-    if (const auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
-        return {
-            one<fb::Line3DData>(s, [&](Builder& b) { return points_3d(b, *l3, 0, ALL_POINTS); })};
-    if (const auto* s3 = dynamic_cast<const ScatterSeries3D*>(&s))
-        return {one<fb::Scatter3DData>(s,
-                                       [&](Builder& b)
-                                       { return points_3d(b, *s3, 0, ALL_POINTS, true); })};
-    if (const auto* sf = dynamic_cast<const SurfaceSeries*>(&s))
-        return {one<fb::SurfaceData>(
-            s,
-            [&](Builder& b)
-            {
-                const Axis x = axis_3d(b, sf->x_grid_samples());
-                const Axis y = axis_3d(b, sf->y_grid_samples());
-                const Axis z = axis_3d(b, sf->z_samples());
-                return fb::CreateSurfaceData(b, x.f32, y.f32, z.f32, x.f64, y.f64, z.f64);
-            })};
-    if (const auto* m = dynamic_cast<const MeshSeries*>(&s))
-        return {one<fb::MeshData>(s,
-                                  [&](Builder& b)
-                                  {
-                                      const Axis v = axis_3d(b, m->vertex_samples());
-                                      const auto i =
-                                          b.CreateVector(m->indices().data(), m->indices().size());
-                                      return fb::CreateMeshData(b, v.f32, i, v.f64);
-                                  })};
 
     // Shape series: their shapes are a property; only the offsets.
     if (dynamic_cast<const ShapeSeries*>(&s) || dynamic_cast<const ShapeSeries3D*>(&s))
@@ -602,8 +661,12 @@ SamplesCopy::SamplesCopy(const Series& series)
         points_           = std::make_shared<Points>(
             Points{Type::Scatter, series, Stored::columns(*sc), {colors.begin(), colors.end()}});
     }
-    else
-        encoded_ = encode_samples(series);
+    else if (const size_t bytes = array_bytes(series); bytes <= MAX_SAMPLE_BYTES)
+    {
+        encode_ = lent_encoder(series, bytes);
+        if (!encode_)
+            encoded_ = encode_samples(series);
+    }
 }
 
 bool SamplesCopy::needs_doubles() const
@@ -616,6 +679,8 @@ bool SamplesCopy::needs_doubles() const
 bool SamplesCopy::write(const std::function<bool(std::span<const uint8_t>)>& write,
                         size_t                                               block_points) const
 {
+    if (encode_)
+        return write(encode_());
     if (!points_)
         return !encoded_.empty() && std::ranges::all_of(encoded_, write);
     const data::SampleView x(points_->columns.first);
@@ -1072,14 +1137,16 @@ std::vector<uint8_t> encode_points(const Series& series, size_t first, size_t co
         if (!fits(l3->point_count()))
             return {};
         return one<fb::Line3DData>(series,
-                                   [&](Builder& b) { return points_3d(b, *l3, first, count); });
+                                   [&](Builder& b)
+                                   { return line_3d(b, points_3d(*l3, first, count)); });
     }
     if (const auto* s3 = dynamic_cast<const ScatterSeries3D*>(&series))
     {
         if (!fits(s3->point_count()))
             return {};
         return one<fb::Scatter3DData>(series,
-                                      [&](Builder& b) { return points_3d(b, *s3, first, count); });
+                                      [&](Builder& b)
+                                      { return scatter_3d(b, points_3d(*s3, first, count)); });
     }
     return {};
 }

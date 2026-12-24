@@ -353,9 +353,10 @@ bool write_samples(const Series&                                        series,
                    size_t block_points = size_t{1} << 20);
 
 // The samples of a series as they are now, for another thread to write while
-// the series goes on changing.  Lines and scatters, the types that get long,
-// share their samples with the series until it changes them (data::Column); any
-// other type is encoded here.  Destroy it on the thread of the series, once the
+// the series goes on changing.  The types that get large (lines, scatters,
+// images, contours and 3D series) share their samples with the series until it
+// changes them (data::Column, detail::SharedValues); any other type is encoded
+// here.  Destroy it on the thread of the series, once the
 // other one is done with it.
 class SamplesCopy
 {
@@ -369,8 +370,9 @@ class SamplesCopy
 
    private:
     struct Points;
-    std::shared_ptr<const Points>     points_;    // of a line or scatter
-    std::vector<std::vector<uint8_t>> encoded_;   // otherwise
+    std::shared_ptr<const Points>         points_;    // of a line or scatter
+    std::function<std::vector<uint8_t>()> encode_;    // makes the buffer of an image or 3D series
+    std::vector<std::vector<uint8_t>>     encoded_;   // otherwise
 };
 
 }   // namespace spectra::doc

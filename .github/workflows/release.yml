@@ -89,19 +89,38 @@ jobs:
             cc: gcc-13
             cxx: g++-13
           # Ubuntu 26.04 no longer carries gcc-13; build with its default GCC.
+          # In a plain container: the libraries and the GCC of the runner are
+          # those for x86-64-v3, so what they build needs a CPU with AVX2.
           - os: ubuntu-26.04
             label: ubuntu26.04
             docker_tag: "26.04"
             codename: resolute
             cc: gcc
             cxx: g++
+            container: ubuntu:26.04
     runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The steps below run what they build with through $IN: on the runner
+      # when it is empty.
+      - name: Start the build container
+        if: matrix.container
+        run: |
+          docker run -d --name build -v "$PWD:$PWD" -w "$PWD" ${{ matrix.container }} sleep infinity
+          docker exec build bash -ec '
+            echo "Acquire::Retries \"5\";" > /etc/apt/apt.conf.d/80-retries
+            apt-get update
+            apt-get install -y sudo git cmake make pkg-config file curl ca-certificates
+            # The commit is part of the build id; git refuses to name it in a
+            # checkout that another user owns.
+            git config --global --add safe.directory "$PWD"'
+          echo "IN=docker exec build" >> "$GITHUB_ENV"
+
       - name: Install dependencies
         run: |
+          $IN bash -eo pipefail -c "$(cat <<'EOF'
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/azure-cli.list
           # Spectra uses C++20 <format>, which requires GCC 13+. Ubuntu 22.04
           # ships GCC 11 by default, so pull GCC 13 from the toolchain PPA there.
@@ -143,21 +162,20 @@ jobs:
             echo "apt-get install failed (attempt $attempt), retrying in $((attempt * 60))s"
             sleep $((attempt * 60))
           done
+          EOF
+          )"
 
       - name: Configure + Build
         run: |
+          $IN bash -eo pipefail -c "$(cat <<'EOF'
           # Statically link libstdc++/libgcc so the newer GCC 13 C++ runtime
           # (needed by <format>) is embedded in the binaries. This keeps the
           # resulting .deb installable on stock distros without a newer
           # libstdc++6 dependency.
-          # -march: the runner's GCC on Ubuntu 26.04 builds for newer CPUs only
-          # (x86-64-v3) unless it is told otherwise.
           cmake -B build \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
             -DCMAKE_C_COMPILER=${{ matrix.cc }} \
             -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
-            -DCMAKE_C_FLAGS="-march=x86-64 -mtune=generic" \
-            -DCMAKE_CXX_FLAGS="-march=x86-64 -mtune=generic" \
             -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
             -DCMAKE_SHARED_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
             -DCMAKE_MODULE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
@@ -165,9 +183,12 @@ jobs:
             -DSPECTRA_BUILD_EXAMPLES=OFF \
             -DSPECTRA_PKG_DISTRO_CODENAME=${{ matrix.codename }}
           cmake --build build --config ${{ env.BUILD_TYPE }} -j"$(nproc)"
+          EOF
+          )"
 
       - name: Package
         run: |
+          $IN bash -eo pipefail -c "$(cat <<'EOF'
           cd build
           cpack -G TGZ
           cpack -G DEB
@@ -180,6 +201,8 @@ jobs:
           if dpkg-deb -c spectra_*.deb | grep -E "spectra[-_](px4|ros)"; then
             echo "::error::spectra .deb contains add-on files"; exit 1
           fi
+          EOF
+          )"
 
       - name: Inspect DEB metadata
         run: |
@@ -203,6 +226,10 @@ jobs:
           RUN ! ldd "$(command -v spectra)" | grep -q "not found"
           RUN ! ldd "$(command -v spectra-backend)" | grep -q "not found"
           RUN ! ldd "$(command -v spectra-px4)" | grep -q "not found"
+          # Every x86-64 CPU must do, also one without AVX.
+          RUN apt-get update && apt-get install -y --no-install-recommends qemu-user
+          RUN for app in spectra spectra-backend spectra-px4; do \
+                qemu-x86_64 -cpu Nehalem "$(command -v "$app")" --version || exit 1; done
           DOCKEOF
           docker build -f /tmp/Dockerfile.deb-test -t spectra-deb-smoke build/
           docker run --rm -v "$PWD:/w:ro" "ubuntu:${{ matrix.docker_tag }}" \
@@ -214,7 +241,7 @@ jobs:
             "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
           chmod +x linuxdeploy-x86_64.AppImage
           test -f "${GITHUB_WORKSPACE}/packaging/AppImage/build-appimage.sh"
-          bash "${GITHUB_WORKSPACE}/packaging/AppImage/build-appimage.sh" build
+          $IN bash "${GITHUB_WORKSPACE}/packaging/AppImage/build-appimage.sh" build
 
       - name: Normalize Linux artifact names
         run: |

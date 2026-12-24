@@ -11,6 +11,11 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Fixed
+
+- The packages for Ubuntu 26.04 are built with the standard libraries of Ubuntu, so they do not need a
+  processor with AVX2.
+
 ## [0.8.1] - 2026-12-24
 
 This release is about smoothness: nothing that takes long holds a window any more, and several hundred

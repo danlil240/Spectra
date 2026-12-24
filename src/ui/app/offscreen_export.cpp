@@ -31,11 +31,6 @@ namespace spectra
 
 namespace fs = std::filesystem;
 
-bool snapshot_figure(const Figure& figure, const std::string& path)
-{
-    return FigureSerializer::save(path, figure);
-}
-
 std::string offscreen_temp_path(const std::string& extension)
 {
     static std::atomic<uint64_t> counter{0};
@@ -51,18 +46,9 @@ std::string offscreen_temp_path(const std::string& extension)
     return (dir / name).string();
 }
 
-bool snapshot_offscreen_job(const Figure& figure, OffscreenExportJob& job)
-{
-    job.figure_file = offscreen_temp_path("spectra");
-    if (snapshot_figure(figure, job.figure_file))
-        return true;
-    std::error_code ec;
-    fs::remove(job.figure_file, ec);
-    return false;
-}
-
 void render_offscreen_image(OffscreenExportJob job, OffscreenPngQueue::Image& image)
 {
+    job.figure           = image.figure.get();
     const bool temporary = image.request.png_path.empty();
     job.out_path         = temporary ? offscreen_temp_path("png") : image.request.png_path;
     image.ok             = run_offscreen_export(job, &image.error);
@@ -73,7 +59,6 @@ void render_offscreen_image(OffscreenExportJob job, OffscreenPngQueue::Image& im
                                    std::istreambuf_iterator<char>());
     }
     std::error_code ec;
-    fs::remove(job.figure_file, ec);
     if (temporary)
         fs::remove(job.out_path, ec);
 }
@@ -129,7 +114,7 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
         return fail("Export: no render backend available (Vulkan failed to initialize)");
 
     auto fig = std::make_unique<Figure>();
-    if (!FigureSerializer::load(job.figure_file, *fig))
+    if (!job.figure || !FigureSerializer::load(*job.figure, *fig))
         return fail("Export: could not copy the figure");
     if (!job.style.empty() && !fig->apply_style(job.style))
         return fail("Export: unknown plot style '" + job.style + "'");

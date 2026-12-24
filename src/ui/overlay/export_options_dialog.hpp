@@ -107,11 +107,13 @@ class ExportOptionsDialog
     struct Unfinished
     {
         std::unique_ptr<OffscreenPngQueue> exports;
+        std::shared_ptr<const FigureCopy>  preview_figure;   // outlives the preview
         std::future<PreviewImage>          preview;
 
         /// False once everything is rendered.
         bool busy() const;
-        /// Waits for the rest and puts copied images on the clipboard.
+        /// Waits for the rest and puts copied images on the clipboard.  Call it,
+        /// and destroy this, on the figures' thread: it holds copies of them.
         void finish();
     };
     Unfinished take_unfinished();
@@ -128,7 +130,7 @@ class ExportOptionsDialog
     void set_settings(const ui::settings::ExportDialogSettings& s);
 
     /// Build the job that exports `figure` with the current choices (the
-    /// caller fills figure_file / out_path).
+    /// caller fills figure / out_path).
     OffscreenExportJob make_job(const Figure& figure) const;
 
     /// The choices remembered in settings.json (the last export's), whether or
@@ -196,11 +198,12 @@ class ExportOptionsDialog
     // Preview: one background render at a time; its texture is shown until
     // the next one is ready.  Released textures wait a few frames (in-flight
     // command buffers may still sample them).
-    std::future<PreviewImage> preview_job_;
-    TextureHandle             preview_texture_;
-    uint64_t                  preview_texture_id_ = 0;
-    uint32_t                  preview_w_          = 0;
-    uint32_t                  preview_h_          = 0;
+    std::shared_ptr<const FigureCopy> preview_figure_;   // what the job renders
+    std::future<PreviewImage>         preview_job_;
+    TextureHandle                     preview_texture_;
+    uint64_t                          preview_texture_id_ = 0;
+    uint32_t                          preview_w_          = 0;
+    uint32_t                          preview_h_          = 0;
     struct RetiredTexture
     {
         TextureHandle texture;

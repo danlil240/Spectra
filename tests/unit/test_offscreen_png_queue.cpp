@@ -6,10 +6,13 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "ui/app/offscreen_png_queue.hpp"
+#include "ui/workspace/figure_copy.hpp"
 
 using namespace spectra;
 
@@ -48,6 +51,40 @@ TEST(OffscreenPngQueue, TheCallerDoesNotWaitForTheRender)
     EXPECT_TRUE(done[0].ok);
     EXPECT_NE(renderer, std::this_thread::get_id());
     EXPECT_TRUE(queue.take_finished().empty());
+}
+
+// The copy of a figure shares its samples, and the figure does not lock: the copy
+// goes on the figure's thread, also when nobody takes the images any more.
+TEST(OffscreenPngQueue, TheFigureCopyIsLetGoOnTheThreadOfTheFigure)
+{
+    const Figure                 figure;
+    std::vector<std::thread::id> let_go;   // only one thread at a time
+    const auto                   push = [&](OffscreenPngQueue& queue)
+    {
+        OffscreenPngQueue::Image image;
+        image.figure = {new FigureCopy(figure),
+                        [&let_go](const FigureCopy* copy)
+                        {
+                            let_go.push_back(std::this_thread::get_id());
+                            delete copy;
+                        }};
+        queue.push(std::move(image),
+                   [](OffscreenPngQueue::Image& img) { img.ok = img.figure != nullptr; },
+                   {});
+    };
+    {
+        OffscreenPngQueue queue;
+        push(queue);
+        push(queue);
+        queue.finish();
+        EXPECT_TRUE(let_go.empty());
+        for (const auto& image : queue.take_finished())
+            EXPECT_TRUE(image.ok);
+        EXPECT_EQ(let_go.size(), 2u);
+        push(queue);
+        push(queue);
+    }
+    EXPECT_EQ(let_go, std::vector<std::thread::id>(4, std::this_thread::get_id()));
 }
 
 TEST(OffscreenPngQueue, FinishRendersEverythingInOrder)

@@ -293,7 +293,8 @@ float ImGuiIntegration::menubar_menu_width(const char* label) const
     ImGui::PushFont(font_menubar_);
     const float text = ImGui::CalcTextSize(label).x;
     ImGui::PopFont();
-    return text + 2.0f * ui::tokens::SPACE_3;
+    // The padding of the button in draw_menubar_menu().
+    return text + 2.0f * ui::tokens::SPACE_3 * ui::overlay_scale();
 }
 
 // ─── Legacy Methods (removed — use SpectraAppShell / draw_command_bar) ────────

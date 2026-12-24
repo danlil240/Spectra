@@ -256,6 +256,54 @@ TEST(UiShellWelcomeGpu, BarsMenusAndHintsHaveTheScaleOfTheDisplay)
     backend.shutdown();
 }
 
+// Menus without room go into "More": whatever the width of the window, the last
+// button of the menu bar ends inside it, also where the buttons are larger.
+TEST(UiShellWelcomeGpu, TheMenuBarFitsANarrowWindowAtAnyScale)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(1600, 1200));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        Figure fig(FigureConfig{.width = 800, .height = 600});
+        fig.subplot(1, 1, 1);
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 1600, 1200));
+
+        for (const float scale : {1.0f, 2.0f})
+        {
+            SCOPED_TRACE(scale);
+            ui.set_display_scale(scale);
+            int shortened = 0;
+            for (float width = 420.0f; width <= 900.0f; width += 20.0f)
+            {
+                SCOPED_TRACE(width);
+                ImGuiIntegration::HeadlessFrameInput fi{};
+                fi.display_w = width * scale;
+                fi.display_h = 600.0f * scale;
+                for (int i = 0; i < 2; ++i)
+                {
+                    ui.new_frame_headless(fi);
+                    ui.build_ui(fig);
+                    ImGui::EndFrame();
+                }
+                Rect       last;
+                const bool more = ui.menu_button_rect("More", last);
+                shortened += more ? 1 : 0;
+                ASSERT_TRUE(more || ui.menu_button_rect("Help", last));
+                EXPECT_LE(last.x + last.w, fi.display_w);
+            }
+            EXPECT_GT(shortened, 0) << "no width was too narrow for all menus";
+        }
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
 // The rows of a menu are worked out only while it is open: the Plot menu alone
 // asks about every series of the plot.
 TEST(UiShellWelcomeGpu, AClosedMenuBuildsNoItems)

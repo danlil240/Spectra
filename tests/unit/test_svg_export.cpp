@@ -725,6 +725,30 @@ TEST(SvgExport, UnicodeTextIsKeptAndControlCharsDropped)
     EXPECT_EQ(svg.find('\x01'), std::string::npos);
 }
 
+// Labels of C++ programs and of ROS messages can hold any bytes.
+TEST(SvgExport, BytesThatAreNotUtf8DoNotBreakTheFile)
+{
+    Figure             fig({.width = 640, .height = 480});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x = {0.0f, 1.0f}, y = {0.0f, 1.0f};
+    ax.line(x, y).label("Temp \xB0"
+                        "C");   // Latin-1
+    ax.title("a\xEF\xBF\xBF"
+             "b\xEF\xBF\xBE"
+             "c\xED\xA0\x80"
+             "d");   // U+FFFF, U+FFFE, U+D800
+    ax.xlabel("\xE9t\xE9");
+    ax.ylabel("cut \xE6\xB8");
+    fig.compute_layout();
+    const std::string svg = SvgExporter::to_string(fig);
+    EXPECT_NE(svg.find(">Temp \xC2\xB0"
+                       "C</text>"),
+              std::string::npos);
+    EXPECT_NE(svg.find(">abcd</text>"), std::string::npos);
+    EXPECT_NE(svg.find(">\xC3\xA9t\xC3\xA9</text>"), std::string::npos);
+    EXPECT_NE(svg.find(">cut \xC3\xA6\xC2\xB8</text>"), std::string::npos);
+}
+
 TEST(SvgExport, LegendWidthFitsLongestLabel)
 {
     Figure             fig({.width = 1000, .height = 600});

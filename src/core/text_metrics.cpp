@@ -98,14 +98,17 @@ uint32_t next_codepoint(std::string_view s, size_t& i)
         len = 3;
     else if (c0 >= 0xC0)
         len = 2;
-    if (len > 1 && i + len <= s.size())
+    bool whole = len > 1 && c0 < 0xF8 && i + len <= s.size();
+    for (size_t k = 1; whole && k < len; ++k)
+        whole = (static_cast<unsigned char>(s[i + k]) & 0xC0u) == 0x80u;
+    if (whole)
     {
         cp = c0 & (0xFFu >> (len + 1));
         for (size_t k = 1; k < len; ++k)
             cp = (cp << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3Fu);
     }
     else
-        len = 1;
+        len = 1;   // not UTF-8: the byte as Latin-1
     i += len;
     return cp;
 }

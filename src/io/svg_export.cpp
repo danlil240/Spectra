@@ -64,17 +64,17 @@ std::string opacity_attr(const char* name, float a)
     return std::string(" ") + name + "=\"" + num(std::round(a * 1000.0f) / 1000.0f) + "\"";
 }
 
-// XML-escape text for element content or attribute values.  UTF-8 bytes are
-// kept as-is (the document is declared UTF-8); control characters that XML
-// 1.0 forbids are dropped so the file stays well-formed.
+// XML-escape text for element content or attribute values.  The document is
+// declared UTF-8: a byte that is not is taken as Latin-1.  Characters that XML
+// 1.0 forbids are dropped.  Either would make the whole file unreadable.
 std::string xml_escape(std::string_view s)
 {
     std::string out;
     out.reserve(s.size());
-    for (char ch : s)
+    const auto put = [&out](uint32_t byte) { out += static_cast<char>(byte); };
+    for (const uint32_t cp : utf8_codepoints(s))
     {
-        const auto u = static_cast<unsigned char>(ch);
-        switch (ch)
+        switch (cp)
         {
             case '&':
                 out += "&amp;";
@@ -92,9 +92,30 @@ std::string xml_escape(std::string_view s)
                 out += "&apos;";
                 break;
             default:
-                if (u < 0x20 && ch != '\t' && ch != '\n' && ch != '\r')
+                if ((cp < 0x20 && cp != '\t' && cp != '\n' && cp != '\r')
+                    || (cp >= 0xD800 && cp < 0xE000) || cp == 0xFFFE || cp == 0xFFFF
+                    || cp > 0x10FFFF)
                     break;
-                out += ch;
+                if (cp < 0x80)
+                    put(cp);
+                else if (cp < 0x800)
+                {
+                    put(0xC0 | (cp >> 6));
+                    put(0x80 | (cp & 0x3F));
+                }
+                else if (cp < 0x10000)
+                {
+                    put(0xE0 | (cp >> 12));
+                    put(0x80 | ((cp >> 6) & 0x3F));
+                    put(0x80 | (cp & 0x3F));
+                }
+                else
+                {
+                    put(0xF0 | (cp >> 18));
+                    put(0x80 | ((cp >> 12) & 0x3F));
+                    put(0x80 | ((cp >> 6) & 0x3F));
+                    put(0x80 | (cp & 0x3F));
+                }
                 break;
         }
     }

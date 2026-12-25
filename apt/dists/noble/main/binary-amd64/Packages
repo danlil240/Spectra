@@ -3,45 +3,45 @@ Architecture: amd64
 Depends: libvulkan1 (>= 1.3.204.0), libc6 (>= 2.38), liblz4-1 (>= 1.8.0), libvulkan1 (>= 1.3.204.0), libzstd1 (>= 1.5.5)
 Priority: optional
 Section: science
-Filename: pool/main/s/spectra/spectra_0.8.1-1~noble_amd64.deb
-Size: 60886494
-SHA256: db6f9bbc2cceb2fd214fa4cc1c0bc4d8e93b5ecffcebd3e28c02f394db92b569
-SHA1: 92622af2b3c342465f312c777b2c81f75c610191
-MD5sum: 980d381ba888508e7fc3134645929a6a
+Filename: pool/main/s/spectra/spectra_0.9.0-1~noble_amd64.deb
+Size: 44892914
+SHA256: 22eb7c16f0f61d6b266e56af4d367127cece5074ed48e79e2922da69c40021e6
+SHA1: 402ee5cd554091813b4407f2b97b34f09bf6066b
+MD5sum: 37395cbee1b3d2556c49fe0866dc4fa4
 Description: GPU-accelerated scientific plotting library
 Maintainer: danlil240
 Recommends: libzstd-dev, liblz4-dev
 Suggests: libvulkan-dev, pkg-config, cmake
-Version: 0.8.1-1~noble
-Installed-Size: 124587
+Version: 0.9.0-1~noble
+Installed-Size: 114610
 
 Package: spectra-px4
 Architecture: amd64
-Depends: libvulkan1 (>= 1.3.204.0), spectra (= 0.8.1-1~noble), libc6 (>= 2.38)
+Depends: libvulkan1 (>= 1.3.204.0), spectra (= 0.9.0-1~noble), libc6 (>= 2.38)
 Priority: optional
 Section: science
-Filename: pool/main/s/spectra-px4/spectra-px4_0.8.1-1~noble_amd64.deb
-Size: 4047892
-SHA256: 43e26dc94f3dc69f056946946cf76a28dbf997aa50f708951416b3b7ef1ad51d
-SHA1: 9236d735a23e4d7c906efee9c892f90ac68e60a7
-MD5sum: 0be04b61b1daa1a8a96139ddad691de2
+Filename: pool/main/s/spectra-px4/spectra-px4_0.9.0-1~noble_amd64.deb
+Size: 4122598
+SHA256: 71a05b3a03918fd2b356449cea65320c77cad003015efda0d866f395ec41eed4
+SHA1: 2aef371b717f662ad487798000d534073bb208d9
+MD5sum: c2d588ea46e4782ae2e785289288f45e
 Description: Spectra PX4 add-on: PX4 ULog flight log viewer and live MAVLink plotter
 Maintainer: danlil240
-Version: 0.8.1-1~noble
-Installed-Size: 8306
+Version: 0.9.0-1~noble
+Installed-Size: 8537
 
 Package: spectra-ros
 Architecture: amd64
-Depends: libvulkan1 (>= 1.3.204.0), spectra (= 0.8.1-1~noble), ros-jazzy-ament-index-cpp, ros-jazzy-diagnostic-msgs, ros-jazzy-geometry-msgs, ros-jazzy-nav-msgs, ros-jazzy-rcl-interfaces, ros-jazzy-rclcpp, ros-jazzy-ros-environment, ros-jazzy-rosbag2-cpp, ros-jazzy-rosbag2-storage, ros-jazzy-rosbag2-storage-default-plugins, ros-jazzy-rosidl-typesupport-introspection-cpp, ros-jazzy-sensor-msgs, ros-jazzy-std-msgs, ros-jazzy-tf2-msgs, ros-jazzy-visualization-msgs, libc6 (>= 2.38), libgcc-s1 (>= 4.3), libstdc++6 (>= 13.1), libtinyxml2-10 (>= 10.0.0)
+Depends: libvulkan1 (>= 1.3.204.0), spectra (= 0.9.0-1~noble), ros-jazzy-ament-index-cpp, ros-jazzy-diagnostic-msgs, ros-jazzy-geometry-msgs, ros-jazzy-nav-msgs, ros-jazzy-rcl-interfaces, ros-jazzy-rclcpp, ros-jazzy-ros-environment, ros-jazzy-rosbag2-compression, ros-jazzy-rosbag2-compression-zstd, ros-jazzy-rosbag2-cpp, ros-jazzy-rosbag2-storage, ros-jazzy-rosbag2-storage-default-plugins, ros-jazzy-rosidl-typesupport-introspection-cpp, ros-jazzy-sensor-msgs, ros-jazzy-std-msgs, ros-jazzy-tf2-msgs, ros-jazzy-visualization-msgs, libc6 (>= 2.38), libgcc-s1 (>= 4.3), libstdc++6 (>= 13.1), libtinyxml2-10 (>= 10.0.0)
 Priority: optional
 Section: science
-Filename: pool/main/s/spectra-ros/spectra-ros_0.8.1-1~noble_amd64.deb
-Size: 5942426
-SHA256: 44b57631de05b09df83f96ae1481c536f5a5ef569798b3e46aeb398eeb6217d7
-SHA1: fccec1fc514f8b42f174c6e67f44e65ef835b09f
-MD5sum: d72f14bc3039f360a696ec9d3892da35
+Filename: pool/main/s/spectra-ros/spectra-ros_0.9.0-1~noble_amd64.deb
+Size: 6070228
+SHA256: 476f49d12a513959b152ed790de980d1183034b8437bdf0407beffcb353b9e28
+SHA1: 57b2e7190762c43826a3236007aac4aa8ff3ed33
+MD5sum: 5368745a2b9712974c3692b1f34c2038
 Description: Spectra ROS 2 add-on: spectra-ros and the ROS 2 plugin for the spectra app
 Maintainer: danlil240
-Version: 0.8.1-1~noble
-Installed-Size: 19165
+Version: 0.9.0-1~noble
+Installed-Size: 19447
 

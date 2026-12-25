@@ -29,7 +29,7 @@ ROOT_XML = "development.xml"
 URL = "https://raw.githubusercontent.com/mavlink/mavlink/{commit}/message_definitions/v1.0/{name}"
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-OUTPUT = REPO / "src" / "io" / "mavlink" / "mavlink_message_table.hpp"
+OUTPUT = REPO / "src" / "adapters" / "px4" / "mavlink" / "mavlink_message_table.hpp"
 
 TYPES = {
     "uint8_t": ("U8", 1),

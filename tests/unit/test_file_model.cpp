@@ -638,6 +638,25 @@ TEST(DocumentSession, ClosingTheFiguresOfAFileForgetsTheFile)
     EXPECT_EQ(asked, 1);
 }
 
+// The view of a figure has its 2D plots too when one of its plots is 3D.
+TEST(DocumentSession, TheViewOfA2DPlotNextToA3DPlotIsKept)
+{
+    const auto make = []
+    {
+        auto fig = std::make_unique<Figure>();
+        fig->subplot3d(1, 2, 1);
+        fig->subplot(1, 2, 2).xlim(0.0, 1.0);
+        return fig;
+    };
+    const auto     fig    = make();
+    const uint64_t before = view_fingerprint({fig.get()});
+    fig->axes()[1]->xlim(3.0, 4.0);
+    EXPECT_NE(view_fingerprint({fig.get()}), before);
+    const auto reopened = make();
+    ASSERT_TRUE(apply_view_state(capture_view_state({fig.get()}), {reopened.get()}));
+    EXPECT_DOUBLE_EQ(reopened->axes()[1]->x_limits().min, 3.0);
+}
+
 // Pan / zoom is not an edit: no modified flag, no prompt.  The view of a
 // saved document is kept beside it and comes back when the file is reopened.
 TEST(DocumentSession, ViewChangeIsKeptWithoutModifyingTheDocument)

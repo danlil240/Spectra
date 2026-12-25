@@ -23,6 +23,7 @@
 #include "ipc/axes_format_state.hpp"
 #include "series_color_source.hpp"
 #include "ui/data/csv_plot.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "workspace_document.hpp"
 
 namespace spectra
@@ -1252,9 +1253,7 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
             fs.suptitle           = fig->suptitle();
         }
 
-        // Capture axes: use all_axes() if populated (mixed/3D figures),
-        // otherwise fall back to axes() (2D-only figures).
-        const bool has_all_axes = !fig->all_axes().empty();
+        const std::vector<AxesBase*> cells = axes_by_cell(*fig);
 
         // Helper lambda to capture a single AxesBase
         auto capture_axes_base = [&](const AxesBase* ax_base, size_t axes_idx)
@@ -1355,24 +1354,8 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
             fs.axes.push_back(std::move(as));
         };
 
-        if (has_all_axes)
-        {
-            size_t axes_idx = 0;
-            for (const auto& ax_base : fig->all_axes())
-            {
-                capture_axes_base(ax_base.get(), axes_idx);
-                ++axes_idx;
-            }
-        }
-        else
-        {
-            size_t axes_idx = 0;
-            for (const auto& ax : fig->axes())
-            {
-                capture_axes_base(ax.get(), axes_idx);
-                ++axes_idx;
-            }
-        }
+        for (size_t ai = 0; ai < cells.size(); ++ai)
+            capture_axes_base(cells[ai], ai);
 
         // Capture series: iterate the same axes list used above
         auto capture_series_from = [&](const AxesBase* ax_base, size_t axes_idx)
@@ -1466,16 +1449,8 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
             }
         };
 
-        if (has_all_axes)
-        {
-            for (size_t ai = 0; ai < fig->all_axes().size(); ++ai)
-                capture_series_from(fig->all_axes()[ai].get(), ai);
-        }
-        else
-        {
-            for (size_t ai = 0; ai < fig->axes().size(); ++ai)
-                capture_series_from(fig->axes()[ai].get(), ai);
-        }
+        for (size_t ai = 0; ai < cells.size(); ++ai)
+            capture_series_from(cells[ai], ai);
 
         data.figures.push_back(std::move(fs));
     }
@@ -1738,8 +1713,7 @@ bool Workspace::apply(const WorkspaceData& data, std::vector<Figure*>& figures)
         fig->share_x(ShareAxes::None);
         fig->share_y(ShareAxes::None);
 
-        // Apply axes: use all_axes() if populated, else axes()
-        const bool has_all_axes = !fig->all_axes().empty();
+        const std::vector<AxesBase*> cells = axes_by_cell(*fig);
 
         auto apply_to_axes_base = [&](AxesBase* ax_base, size_t ai)
         {
@@ -1828,16 +1802,8 @@ bool Workspace::apply(const WorkspaceData& data, std::vector<Figure*>& figures)
             }
         };
 
-        if (has_all_axes)
-        {
-            for (size_t ai = 0; ai < fs.axes.size() && ai < fig->all_axes().size(); ++ai)
-                apply_to_axes_base(fig->all_axes()[ai].get(), ai);
-        }
-        else
-        {
-            for (size_t ai = 0; ai < fs.axes.size() && ai < fig->axes().size(); ++ai)
-                apply_to_axes_base(fig->axes()[ai].get(), ai);
-        }
+        for (size_t ai = 0; ai < cells.size(); ++ai)
+            apply_to_axes_base(cells[ai], ai);
 
         // Shared axes, once the axes and their limits are in place.
         fig->share_x(target_share_x);
@@ -1879,16 +1845,8 @@ bool Workspace::apply(const WorkspaceData& data, std::vector<Figure*>& figures)
             }
         };
 
-        if (has_all_axes)
-        {
-            for (const auto& ax_base : fig->all_axes())
-                apply_series_vis(ax_base.get());
-        }
-        else
-        {
-            for (const auto& ax : fig->axes())
-                apply_series_vis(ax.get());
-        }
+        for (AxesBase* ax : cells)
+            apply_series_vis(ax);
     }
     return true;
 }

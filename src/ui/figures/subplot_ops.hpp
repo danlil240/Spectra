@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <vector>
 
 namespace spectra
 {
@@ -16,6 +17,10 @@ class UndoManager;
 // The figure's first 2D axes; null when it has none.  Figure::axes() has a
 // null entry for a cell with a 3D plot, so its first entry can be null.
 Axes* first_plot(const Figure& fig);
+
+// The axes in each cell of the figure's grid: its 3D plot, else its 2D plot,
+// null where there is none.
+std::vector<AxesBase*> axes_by_cell(const Figure& fig);
 
 // The figure's first axes in grid order, 2D or 3D; null when it has none.
 AxesBase* first_axes(const Figure& fig);

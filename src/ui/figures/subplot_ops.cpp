@@ -20,16 +20,24 @@ Axes* first_plot(const Figure& fig)
     return nullptr;
 }
 
-AxesBase* first_axes(const Figure& fig)
+std::vector<AxesBase*> axes_by_cell(const Figure& fig)
 {
-    const size_t cells = std::max(fig.axes().size(), fig.all_axes().size());
-    for (size_t i = 0; i < cells; ++i)
+    std::vector<AxesBase*> cells(std::max(fig.axes().size(), fig.all_axes().size()));
+    for (size_t i = 0; i < cells.size(); ++i)
     {
         if (i < fig.all_axes().size() && fig.all_axes()[i])
-            return fig.all_axes()[i].get();
-        if (i < fig.axes().size() && fig.axes()[i])
-            return fig.axes()[i].get();
+            cells[i] = fig.all_axes()[i].get();
+        else if (i < fig.axes().size())
+            cells[i] = fig.axes()[i].get();
     }
+    return cells;
+}
+
+AxesBase* first_axes(const Figure& fig)
+{
+    for (AxesBase* ax : axes_by_cell(fig))
+        if (ax)
+            return ax;
     return nullptr;
 }
 

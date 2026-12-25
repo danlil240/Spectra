@@ -215,10 +215,12 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         };
                         // An owner that is no figure: a window keeps the callbacks
                         // instead of turning the step into ops.
-                        undo_mgr.push(UndoAction{on ? "X axis as date/time" : "X axis as seconds",
-                                                 [run, on]() { run(!on); },
-                                                 [run, on]() { run(on); },
-                                                 &DATETIME_STEP_OWNER});
+                        UndoAction step{on ? "X axis as date/time" : "X axis as seconds",
+                                        [run, on]() { run(!on); },
+                                        [run, on]() { run(on); },
+                                        &DATETIME_STEP_OWNER};
+                        step.figures = {fig_id};
+                        undo_mgr.push(std::move(step));
                     },
                     [command_axes]()
                     {

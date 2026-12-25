@@ -10,6 +10,7 @@
 static void spectra_get_window_pos(GLFWwindow* window, int* x, int* y);
 static void spectra_set_window_pos(GLFWwindow* window, int x, int y);
 static void spectra_get_monitor_pos(GLFWmonitor* monitor, int* x, int* y);
+static void spectra_set_cursor(GLFWwindow* window, GLFWcursor* cursor);
 #ifndef __EMSCRIPTEN__
 static void spectra_get_monitor_workarea(GLFWmonitor* monitor, int* x, int* y, int* w, int* h);
 static GLFWwindow* spectra_create_window(int          w,
@@ -22,6 +23,7 @@ static GLFWwindow* spectra_create_window(int          w,
 #define glfwGetWindowPos  spectra_get_window_pos
 #define glfwSetWindowPos  spectra_set_window_pos
 #define glfwGetMonitorPos spectra_get_monitor_pos
+#define glfwSetCursor     spectra_set_cursor
 #ifndef __EMSCRIPTEN__
     #define glfwGetMonitorWorkarea spectra_get_monitor_workarea
     #define glfwCreateWindow       spectra_create_window
@@ -30,6 +32,7 @@ static GLFWwindow* spectra_create_window(int          w,
 #undef glfwGetWindowPos
 #undef glfwSetWindowPos
 #undef glfwGetMonitorPos
+#undef glfwSetCursor
 #ifndef __EMSCRIPTEN__
     #undef glfwGetMonitorWorkarea
     #undef glfwCreateWindow
@@ -79,6 +82,16 @@ static void spectra_get_monitor_pos(GLFWmonitor* monitor, int* x, int* y)
     *y -= oy;
 }
 
+// The backend remembers one cursor for all windows, and sets a new one only on
+// the first of them: a panel never got the arrows of its edges.
+static void spectra_set_cursor(GLFWwindow* window, GLFWcursor* cursor)
+{
+    glfwSetCursor(window, cursor);
+    for (ImGuiViewport* viewport : ImGui::GetPlatformIO().Viewports)
+        if (viewport->PlatformHandle && viewport->PlatformHandle != window)
+            glfwSetCursor(static_cast<GLFWwindow*>(viewport->PlatformHandle), cursor);
+}
+
 #ifndef __EMSCRIPTEN__
 static void spectra_get_monitor_workarea(GLFWmonitor* monitor, int* x, int* y, int* w, int* h)
 {
@@ -102,6 +115,8 @@ static GLFWwindow* spectra_create_window(int          w,
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_FALSE);
     GLFWwindow* window = glfwCreateWindow(w, h, title, monitor, share);
+    if (const ImGui_ImplGlfw_Data* bd = ImGui_ImplGlfw_GetBackendData(); window && bd)
+        glfwSetCursor(window, bd->LastMouseCursor);
     glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
     glfwWindowHint(GLFW_FOCUSED, GLFW_TRUE);
     glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_TRUE);

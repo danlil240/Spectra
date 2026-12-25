@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -96,10 +97,21 @@ inline std::string fit_tab_title(std::string_view                              t
 // they do not fit; the active tab keeps its natural width while it can.  When
 // they would get narrower than `min_w`, only a run of tabs around the active
 // one is shown: the others get width 0 and are reached from the list.
+//
+// With `scroll` the run stays where it is, and moves only to show a tab that
+// became active (or that a narrower strip would hide).
 struct TabStripLayout
 {
     std::vector<float> widths;             // 0 = hidden
     bool               overflow = false;   // show the "all tabs" button
+    size_t             hidden   = 0;
+};
+
+struct TabStripScroll
+{
+    size_t first  = 0;   // the first tab of the run
+    size_t active = SIZE_MAX;
+    size_t fit    = 0;
 };
 
 inline TabStripLayout layout_tab_strip(std::vector<float> natural,
@@ -107,7 +119,8 @@ inline TabStripLayout layout_tab_strip(std::vector<float> natural,
                                        float              avail,
                                        float              avail_overflow,
                                        float              min_w,
-                                       float              gap = 1.0f)
+                                       float              gap    = 1.0f,
+                                       TabStripScroll*    scroll = nullptr)
 {
     TabStripLayout out;
     out.widths         = std::move(natural);
@@ -132,6 +145,16 @@ inline TabStripLayout layout_tab_strip(std::vector<float> natural,
     {
         count = fit;
         first = active >= fit ? active - fit + 1 : 0;
+        if (scroll)
+        {
+            if (scroll->active == active && scroll->fit == fit)
+                first = scroll->first;
+            else
+                first = std::min(std::max(scroll->first, first), active);
+            first   = std::min(first, n - fit);
+            *scroll = {first, active, fit};
+        }
+        out.hidden = n - fit;
         for (size_t i = 0; i < n; ++i)
             if (i < first || i >= first + count)
                 w[i] = 0.0f;
@@ -139,17 +162,64 @@ inline TabStripLayout layout_tab_strip(std::vector<float> natural,
 
     if (count == 1)
     {
-        w[active] = std::min(w[active], avail - gap);
+        w[first] = std::min(w[first], avail - gap);
         return out;
     }
-    const float floor_w = std::min(min_w, avail / static_cast<float>(count) - gap);
-    const float room    = avail - static_cast<float>(count - 1) * (floor_w + gap) - gap;
-    w[active]           = std::max(floor_w, std::min(w[active], room));
-    const float others  = avail - (w[active] + gap);
-    const float cap     = std::max(floor_w, others / static_cast<float>(count - 1) - gap);
+    // The active tab may be scrolled out of the run.
+    const bool  active_shown = active >= first && active < first + count;
+    const float floor_w      = std::min(min_w, avail / static_cast<float>(count) - gap);
+    const float room         = avail - static_cast<float>(count - 1) * (floor_w + gap) - gap;
+    if (active_shown)
+        w[active] = std::max(floor_w, std::min(w[active], room));
+    const float others = active_shown ? avail - (w[active] + gap) : avail;
+    const float cap =
+        std::max(floor_w, others / static_cast<float>(active_shown ? count - 1 : count) - gap);
     for (size_t i = first; i < first + count; ++i)
         if (i != active)
             w[i] = std::min(w[i], cap);
+    return out;
+}
+
+// Where a tab that is dragged to `x` lands in a strip.  `widths` are those of
+// layout_tab_strip() for the strip, whose first shown tab starts at `left`;
+// `dragged` is the index of the tab in it (SIZE_MAX: it comes from another
+// strip).
+struct TabDrop
+{
+    size_t slot   = 0;       // its new index, hidden tabs counted
+    size_t before = 0;       // the shown tab it goes in front of (their number: behind the last)
+    bool   moves  = false;   // not where it is already
+};
+
+inline TabDrop tab_drop_at(const std::vector<float>& widths,
+                           float                     left,
+                           float                     x,
+                           size_t                    dragged,
+                           float                     gap = 1.0f)
+{
+    const size_t n          = widths.size();
+    const auto   shown_from = [&](size_t i)
+    {
+        while (i < n && (widths[i] <= 0.0f || i == dragged))
+            ++i;
+        return i;
+    };
+    TabDrop out;
+    out.before = shown_from(0);
+    size_t at  = out.before;   // the index in front of which it goes
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (widths[i] <= 0.0f)
+            continue;
+        if (i != dragged && x > left + widths[i] * 0.5f)
+        {
+            at         = i + 1;
+            out.before = shown_from(i + 1);
+        }
+        left += widths[i] + gap;
+    }
+    out.slot  = dragged < at ? at - 1 : at;
+    out.moves = out.slot != dragged;
     return out;
 }
 

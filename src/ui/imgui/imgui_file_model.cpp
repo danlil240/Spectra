@@ -608,8 +608,8 @@ void ImGuiIntegration::draw_recovery_prompt()
             subject.erase(0, k_prefix.size());
         if (!subject.empty() && subject.back() == '?')
             subject.pop_back();
-        if (!subject.empty())
-            subject[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(subject[0])));
+        if (subject.starts_with("an "))   // not a file name
+            subject[0] = 'A';
         const auto id = toasts_->push(
             ui::ToastKind::Info,
             "Restore unsaved changes?",
@@ -677,8 +677,11 @@ void ImGuiIntegration::draw_recovery_prompt()
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary, 1.0f));
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f * s);
     // True after a crash, a kill and a SIGTERM alike.
-    ImGui::TextUnformatted("Spectra was closed with unsaved changes. The autosaved copy can "
-                           "be restored into this window.");
+    ImGui::TextUnformatted(document_->recovery_files().size() > 1
+                               ? "Spectra was closed with unsaved changes. The autosaved copies "
+                                 "can be restored, each in a window of its own."
+                               : "Spectra was closed with unsaved changes. The autosaved copy can "
+                                 "be restored into this window.");
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
     ImGui::Dummy(ImVec2(0, ui::tokens::SPACE_3 * s));

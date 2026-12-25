@@ -107,11 +107,17 @@ class OpsUndo : public std::enable_shared_from_this<OpsUndo>
     };
     // Takes the steps that change only figure @p id out of @p mgr, whose edit
     // hook this is.  Steps that only this window can run (its view history:
-    // @p key, the figure, owns them) are dropped; one that changes other
-    // figures too stays here for those.
-    FigureSteps take_figure(UndoManager& mgr, FigureId id, const Figure* key);
-    // Puts them on top of @p mgr, whose edit hook this is.
-    void adopt_figure(UndoManager& mgr, FigureSteps steps);
+    // @p key, the figure, owns them; data tips, the tab's title) are dropped;
+    // one that changes other figures too stays here for those.
+    // @p comes_back: the figure is closed and may be opened again in this
+    // window, so steps that are partly the window's are taken too.
+    FigureSteps take_figure(UndoManager&  mgr,
+                            FigureId      id,
+                            const Figure* key,
+                            bool          comes_back = false);
+    // Puts them on top of @p mgr, whose edit hook this is.  @p id is the
+    // figure's ID now, when that is another one.
+    void adopt_figure(UndoManager& mgr, FigureSteps steps, FigureId id = INVALID_FIGURE_ID);
 
    private:
     using Step = OpsStep;

@@ -24,6 +24,7 @@
 #include <spectra/app.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series_shapes.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -51,13 +52,19 @@
 #include "imgui_internal.h"
 #include "ui/app/perf_metrics.hpp"
 #include "ui/app/session_runtime.hpp"
+#include "ui/commands/doc_edit.hpp"
+#include "ui/commands/plot_kind.hpp"
+#include "ui/commands/series_clipboard.hpp"
+#include "ui/docking/dock_arrange.hpp"
 #include "ui/automation/automation_handler.hpp"
 #include "ui/automation/automation_server.hpp"
 #include "ui/imgui/imgui_integration.hpp"
 #include "ui/input/input.hpp"
 #include "ui/layout/layout_manager.hpp"
+#include "ui/theme/theme.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/window/window_manager.hpp"
+#include "render/vulkan/vk_backend.hpp"
 #include "render/vulkan/window_context.hpp"
 
 using namespace spectra;
@@ -460,3 +467,536 @@ TEST_F(WindowedAutomationClient, AScreenshotIsThereWhenTheAnswerComes)
     EXPECT_EQ(answer.find("Timeout"), std::string::npos) << answer;
 }
 #endif
+
+// Split view: the rows that do not fit a pane were painted over the figure in
+// the other pane, and neither the wheel nor a scrollbar reached them.
+TEST(WindowedSplit, AFigureIsDrawnAndScrolledInItsOwnPane)
+{
+    if (!std::getenv("DISPLAY"))
+        GTEST_SKIP() << "No X display";
+    App app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    auto& rows = app.figure({.width = 900, .height = 700});
+    for (int i = 1; i <= 5; ++i)
+    {
+        auto& ax = rows.subplot(5, 1, i);
+        ax.shapes().color(rgb(1.0f, 0.0f, 0.0f)).rect(0.0, 0.0, 1.0, 1.0);
+        ax.xlim(0.0, 1.0);
+        ax.ylim(0.0, 1.0);
+    }
+    app.init_runtime();
+    auto* ui = app.ui_context();
+    auto* vk = dynamic_cast<VulkanBackend*>(app.backend());
+    if (!ui || !ui->imgui_ui || !vk)
+        GTEST_SKIP() << "No window UI";
+    step(app, 3);
+
+    const FigureId first  = app.figure_registry().all_ids().front();
+    const FigureId second = ui->fig_mgr->create_figure({.width = 900, .height = 700});
+    ASSERT_NE(ui->dock_system.split_figure_down(first, second), nullptr);
+    ui->fig_mgr->queue_switch(second);
+    step(app, 5);
+    const auto pane = [&](FigureId id)
+    {
+        for (const auto& info : ui->dock_system.get_pane_infos())
+            if (info.figure_index == id)
+                return info.bounds;
+        return Rect{};
+    };
+    const Rect upper = pane(first);
+    ASSERT_GT(rows.content_height(), upper.h + 50.0f) << "the rows should not fit the pane";
+
+    // Red pixels in the window, and those of them outside the pane.
+    const auto count = [&]()
+    {
+        const uint32_t       w = vk->swapchain_width();
+        const uint32_t       h = vk->swapchain_height();
+        std::vector<uint8_t> px(size_t{w} * h * 4);
+        vk->request_framebuffer_capture(px.data(), w, h, vk->active_window());
+        step(app, 2);
+        size_t inside  = 0;
+        size_t outside = 0;
+        for (uint32_t y = 0; y < h; ++y)
+            for (uint32_t x = 0; x < w; ++x)
+            {
+                const uint8_t* p = &px[(size_t{y} * w + x) * 4];
+                if (p[0] < 200 || p[1] > 60 || p[2] > 60)
+                    continue;
+                const float fy = static_cast<float>(y);
+                (fy >= upper.y && fy < upper.y + upper.h ? inside : outside)++;
+            }
+        return std::pair{inside, outside};
+    };
+    auto [inside, outside] = count();
+    EXPECT_GT(inside, 1000u);
+    EXPECT_EQ(outside, 0u);
+
+    // The wheel over the pane's left margin scrolls its page to the end.
+    ui->fig_mgr->queue_switch(first);
+    step(app, 2);
+    for (int i = 0; i < 60; ++i)
+    {
+        step(app, 1);
+        run_input(app,
+                  "scroll",
+                  "{\"x\":" + std::to_string(upper.x + 4.0f)
+                      + ",\"y\":" + std::to_string(upper.y + 4.0f) + ",\"dy\":-1}");
+    }
+    step(app, 2);
+    EXPECT_NEAR(rows.scroll_offset_y(), rows.content_height() - upper.h, 0.5f);
+    std::tie(inside, outside) = count();
+    EXPECT_GT(inside, 1000u);
+    EXPECT_EQ(outside, 0u);
+
+    // Its scrollbar is in its pane.
+    ImGuiContext* prev = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(ui->imgui_ui->imgui_context());
+    int bars = 0;
+    for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+        if (std::string(w->Name).starts_with("##page_scrollbar") && w->Active)
+        {
+            ++bars;
+            EXPECT_GE(w->Pos.y, upper.y);
+            EXPECT_LE(w->Pos.y + w->Size.y, upper.y + upper.h);
+        }
+    ImGui::SetCurrentContext(prev);
+    EXPECT_EQ(bars, 1);
+    app.shutdown_runtime();
+}
+
+// The Timeline slid half way open and stopped until the next input: nothing
+// asked for frames.  At a larger UI scale it opened at its height for 100 %,
+// without the ruler.
+TEST(WindowedTimeline, SlidesFullyOpenAndClosedInProportionToTheScale)
+{
+    if (!std::getenv("DISPLAY"))
+        GTEST_SKIP() << "No X display";
+    App app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    add_line(app.figure({.width = 1200, .height = 900}));
+    app.init_runtime();
+    auto* ui = app.ui_context();
+    if (!ui || !ui->imgui_ui)
+        GTEST_SKIP() << "No window UI";
+    step(app, 60);
+    const auto& layout = ui->imgui_ui->get_layout_manager();
+    // Frames as the idle loop draws them: a few after the input, then only
+    // while something moves.
+    const auto show = [&](bool visible)
+    {
+        ui->imgui_ui->set_timeline_visible(visible);
+        step(app, 3);
+        for (int i = 0; i < 300 && ui->imgui_ui->has_active_chrome_animations(); ++i)
+            step(app, 1);
+        EXPECT_FALSE(ui->imgui_ui->has_active_chrome_animations());
+        return layout.bottom_panel_height();
+    };
+    const float at_100 = show(true);
+    EXPECT_GE(at_100, 150.0f);
+    EXPECT_EQ(show(false), 0.0f);
+
+    auto&       theme = ui::ThemeManager::instance();
+    const float scale = theme.ui_scale();
+    theme.set_ui_scale(scale * 1.5f);
+    EXPECT_NEAR(show(true), at_100 * 1.5f, 1.0f);
+    theme.set_ui_scale(scale);
+    app.shutdown_runtime();
+}
+
+// ─── Tab strip ───────────────────────────────────────────────────────────────
+
+namespace
+{
+
+// A window with `n` figures; the mouse goes through ImGui as in the window.
+struct TabStrip
+{
+    App              app{{.headless = false, .socket_path = ""}};
+    WindowUIContext* ui = nullptr;
+    Rect             strip{};
+
+    bool open(int n)
+    {
+        if (!std::getenv("DISPLAY") || !app.ok())
+            return false;
+        add_line(app.figure({.width = 900, .height = 600}));
+        app.init_runtime();
+        // Those created at runtime open as tabs of the window.
+        for (int i = 1; i < n; ++i)
+            add_line(app.figure({.width = 900, .height = 600}));
+        ui = app.ui_context();
+        if (!ui || !ui->imgui_ui)
+            return false;
+        step(app, 5);
+        strip   = ui->dock_system.split_view().root()->bounds();
+        strip.h = SplitPane::PANE_TAB_HEIGHT;
+        return true;
+    }
+    ~TabStrip() { app.shutdown_runtime(); }
+
+    template <typename Fn>
+    void io(Fn&& fn)
+    {
+        ImGuiContext* prev = ImGui::GetCurrentContext();
+        ImGui::SetCurrentContext(ui->imgui_ui->imgui_context());
+        fn(ImGui::GetIO());
+        ImGui::SetCurrentContext(prev);
+    }
+    // Left button over the strip.  The position goes along with the button: the
+    // window reports where the real pointer is on each frame.
+    void left(float x, bool down)
+    {
+        io(
+            [&](ImGuiIO& io)
+            {
+                io.AddMousePosEvent(strip.x + x, strip.y + strip.h * 0.5f);
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+            });
+        step(app, 6);   // ImGui spreads fast input over several frames
+    }
+    void wheel(float x, float steps)
+    {
+        io(
+            [&](ImGuiIO& io)
+            {
+                io.AddMousePosEvent(strip.x + x, strip.y + strip.h * 0.5f);
+                io.AddMouseWheelEvent(0.0f, steps);
+            });
+        step(app, 6);
+    }
+    // The x at the right end of tab `i`, when all have the same width.
+    float close_x(size_t i, float tab_w) const
+    {
+        return 2.0f + static_cast<float>(i + 1) * (tab_w + 1.0f) - 1.0f - 10.0f;
+    }
+};
+
+}   // namespace
+
+// The figure that is active after a tab left for another window is one that can
+// be seen: it was a neighbour in the window's list, behind another tab.
+TEST(WindowedSplit, TheFocusStaysInThePaneATabLeaves)
+{
+    TabStrip t;
+    if (!t.open(4))
+        GTEST_SKIP() << "No window UI";
+    auto&      dock  = t.ui->dock_system;
+    auto&      figs  = *t.ui->fig_mgr;
+    auto*      wm    = t.app.window_manager();
+    const auto ids   = figs.figure_ids();
+    const auto panes = [&](std::vector<FigureId> left, std::vector<FigureId> right, FigureId active)
+    {
+        const auto leaf = [](std::vector<FigureId> figures)
+        {
+            auto n     = std::make_shared<dock_arrange::Node>();
+            n->figures = figures;
+            n->active  = figures.back();
+            return n;
+        };
+        auto root    = std::make_shared<dock_arrange::Node>();
+        root->leaf   = false;
+        root->first  = leaf(std::move(left));
+        root->second = leaf(std::move(right));
+        dock_arrange::restore(dock, {root, active}, figs.figure_ids());
+        figs.switch_to(active);
+        step(t.app, 3);
+        ASSERT_EQ(figs.active_index(), active);
+        ASSERT_EQ(dock.get_pane_infos().size(), 2u);
+    };
+    // The tab that takes the place of the torn-out one.
+    panes({ids[0], ids[1]}, {ids[2], ids[3]}, ids[1]);
+    t.app.session()->queue_detach({ids[1], 400, 300, "B", 60, 60});
+    step(t.app, 3);
+    ASSERT_EQ(wm->windows().size(), 2u);
+    EXPECT_EQ(figs.active_index(), ids[0]);
+    EXPECT_EQ(dock.active_figure_index(), ids[0]);
+
+    // The last tab of a pane: the pane that takes its room.
+    panes({ids[0]}, {ids[2], ids[3]}, ids[0]);
+    ASSERT_NE(wm->detach_figure(ids[0], 400, 300, "A", 60, 60), nullptr);
+    step(t.app, 3);
+    EXPECT_EQ(figs.active_index(), ids[3]);
+    EXPECT_EQ(dock.active_figure_index(), ids[3]);
+    EXPECT_FALSE(dock.is_split());
+}
+
+// Figures added to a split window, as the ones of an opened file, were in the
+// window without a tab, except the active one.
+TEST(WindowedSplit, EveryNewFigureGetsATabInTheActivePane)
+{
+    TabStrip t;
+    if (!t.open(2))
+        GTEST_SKIP() << "No window UI";
+    auto&      dock = t.ui->dock_system;
+    auto&      figs = *t.ui->fig_mgr;
+    const auto ids  = figs.figure_ids();
+    dock_arrange::arrange(dock, ids, dock_arrange::Mode::SideBySide, ids[1]);
+    figs.switch_to(ids[1]);
+    step(t.app, 3);
+
+    std::vector<FigureId> added;
+    for (int i = 0; i < 3; ++i)
+    {
+        added.push_back(t.app.figure_registry().register_figure(std::make_unique<Figure>()));
+        figs.add_figure(added.back(), FigureState{});
+    }
+    figs.queue_switch(added[1]);
+    step(t.app, 3);
+    const SplitPane* pane = dock.split_view().pane_for_figure(ids[1]);
+    ASSERT_NE(pane, nullptr);
+    EXPECT_EQ(pane->figure_indices(),
+              (std::vector<FigureId>{ids[1], added[0], added[1], added[2]}));
+    EXPECT_EQ(pane->figure_index(), added[1]);
+    EXPECT_EQ(dock.active_figure_index(), added[1]);
+}
+
+namespace
+{
+
+void retitle(WindowUIContext& ui, FigureId id, const char* title)
+{
+    Figure& fig = *ui.fig_mgr->get_figure(id);
+    edit(&ui.undo_mgr, fig, "Edit title", [&] { fig.axes_mut()[0]->title(title); });
+}
+
+std::string title_of(const WindowUIContext& ui, FigureId id)
+{
+    return ui.fig_mgr->get_figure(id)->axes()[0]->title();
+}
+
+}   // namespace
+
+// One undo stack for all tabs: Ctrl+Z changed a figure behind another tab.
+TEST(WindowedUndo, TheFigureThatChangesIsShownAndNamed)
+{
+    TabStrip t;
+    if (!t.open(2))
+        GTEST_SKIP() << "No window UI";
+    auto&      ui  = *t.ui;
+    const auto ids = ui.fig_mgr->figure_ids();
+    const auto run = [&](const char* command)
+    {
+        ASSERT_TRUE(ui.cmd_registry.execute(command));
+        step(t.app, 2);
+    };
+    const auto show = [&](FigureId id)
+    {
+        ui.fig_mgr->queue_switch(id);
+        step(t.app, 2);
+    };
+    show(ids[1]);
+    retitle(ui, ids[1], "mine");
+    run("edit.undo");
+    EXPECT_EQ(ui.toasts.toasts().back().title, "Undid: Edit title");
+    run("edit.redo");
+    show(ids[0]);
+    run("edit.undo");
+    EXPECT_EQ(title_of(ui, ids[1]), "");
+    EXPECT_EQ(ui.fig_mgr->active_index(), ids[1]);
+    EXPECT_EQ(ui.toasts.toasts().back().title,
+              "Undid: Edit title in " + ui.fig_mgr->get_title(ids[1]));
+    show(ids[0]);
+    run("edit.redo");
+    EXPECT_EQ(title_of(ui, ids[1]), "mine");
+    EXPECT_EQ(ui.fig_mgr->active_index(), ids[1]);
+
+    // Next to it in a split view it can be seen already.
+    dock_arrange::arrange(ui.dock_system, ids, dock_arrange::Mode::SideBySide, ids[0]);
+    show(ids[0]);
+    run("edit.undo");
+    EXPECT_EQ(title_of(ui, ids[1]), "");
+    EXPECT_EQ(ui.fig_mgr->active_index(), ids[0]);
+}
+
+// The steps of a closed figure did nothing but say "Undid", and after Reopen
+// they still named the closed one.
+TEST(WindowedUndo, StepsOfAClosedFigureComeBackWithIt)
+{
+    TabStrip t;
+    if (!t.open(2))
+        GTEST_SKIP() << "No window UI";
+    auto&      ui  = *t.ui;
+    const auto ids = ui.fig_mgr->figure_ids();
+    retitle(ui, ids[0], "a");
+    retitle(ui, ids[1], "b1");
+    retitle(ui, ids[1], "b2");
+    int renamed = 0;   // the tab, by the window's own callbacks
+    ui.undo_mgr.push(about_figure(ids[1], {"Rename", [&] { --renamed; }, [&] { ++renamed; }}));
+    ASSERT_TRUE(ui.undo_mgr.undo());
+    ASSERT_TRUE(ui.undo_mgr.undo());   // b2
+    ASSERT_TRUE(ui.fig_mgr->close_figure(ids[1]));
+    step(t.app, 2);
+    EXPECT_FALSE(ui.undo_mgr.can_redo());
+    EXPECT_EQ(ui.undo_mgr.undo_count(), 1u);
+    ASSERT_TRUE(ui.undo_mgr.undo());
+    EXPECT_EQ(title_of(ui, ids[0]), "");
+
+    const FigureId back = ui.fig_mgr->reopen_closed();
+    step(t.app, 2);
+    ASSERT_NE(back, INVALID_FIGURE_ID);
+    EXPECT_EQ(title_of(ui, back), "b1");
+    ASSERT_TRUE(ui.undo_mgr.redo());
+    EXPECT_EQ(title_of(ui, back), "b2");
+    ASSERT_TRUE(ui.undo_mgr.undo());
+    ASSERT_TRUE(ui.undo_mgr.undo());
+    EXPECT_EQ(title_of(ui, back), "");
+    EXPECT_FALSE(ui.undo_mgr.can_undo());
+    EXPECT_EQ(renamed, -1) << "nothing of the closed tab is renamed later";
+}
+
+// Undo of a plot closes the tab it opened, which is not the user closing it.
+TEST(WindowedUndo, APlotThatOpenedATabCanBeRedone)
+{
+    TabStrip t;
+    if (!t.open(1))
+        GTEST_SKIP() << "No window UI";
+    auto&          ui   = *t.ui;
+    const FigureId id   = ui.fig_mgr->figure_ids()[0];
+    const Series&  line = *ui.fig_mgr->get_figure(id)->axes()[0]->series()[0];
+    const auto     plot = [&]
+    {
+        plot_as_one_step(
+            ui.imgui_ui->series_ops_host(),
+            [&](std::function<void(FigureId)> made) { ui.fig_mgr->queue_create(std::move(made)); },
+            [&](FigureId made) { ui.fig_mgr->queue_close_keep_window(made); },
+            "Plot",
+            [&]
+            {
+                SeriesClipboard::paste_to(
+                    ui.fig_mgr->get_figure(ui.fig_mgr->create_figure())->subplot(1, 1, 1),
+                    SeriesClipboard::snapshot(line));
+            });
+        step(t.app, 2);
+    };
+    plot();
+    ASSERT_EQ(ui.fig_mgr->count(), 2u);
+    ASSERT_TRUE(ui.undo_mgr.undo());
+    step(t.app, 2);
+    ASSERT_EQ(ui.fig_mgr->count(), 1u);
+    ASSERT_TRUE(ui.undo_mgr.redo());
+    step(t.app, 2);
+    ASSERT_EQ(ui.fig_mgr->count(), 2u);
+    const Figure* again = ui.fig_mgr->get_figure(ui.fig_mgr->figure_ids()[1]);
+    ASSERT_EQ(again->axes().size(), 1u);
+    EXPECT_EQ(again->axes()[0]->series().size(), 1u);
+
+    // One that the user closes takes the step along.
+    ui.undo_mgr.clear();
+    plot();
+    ASSERT_EQ(ui.fig_mgr->count(), 3u);
+    ASSERT_TRUE(ui.undo_mgr.can_undo());
+    ASSERT_TRUE(ui.fig_mgr->close_figure(ui.fig_mgr->figure_ids()[2]));
+    step(t.app, 2);
+    EXPECT_FALSE(ui.undo_mgr.can_undo());
+}
+
+// Notes and data tips are the window's, not in the figure.
+TEST(WindowedTabs, DuplicateAndReopenKeepNotesAndDataTips)
+{
+    TabStrip t;
+    if (!t.open(2))
+        GTEST_SKIP() << "No window UI";
+    auto&           ui = *t.ui;
+    const FigureId  id = ui.fig_mgr->figure_ids()[1];
+    OverlaySnapshot made;
+    auto&           note = made.annotations.emplace_back();
+    note.data_x          = 3.0;
+    note.data_y          = 4.0;
+    note.text            = "my note";
+    auto& tip            = made.markers.emplace_back();
+    tip.data_x = tip.data_y = 5.0;
+    tip.point_index         = 5;
+    tip.series_index        = 0;
+    ui.data_interaction->append_overlay_snapshot(made, *ui.fig_mgr->get_figure(id));
+    step(t.app, 2);
+    const auto check = [&](FigureId figure, const char* what)
+    {
+        step(t.app, 2);
+        const auto has =
+            ui.data_interaction->capture_overlay_snapshot(*ui.fig_mgr->get_figure(figure));
+        ASSERT_EQ(has.annotations.size(), 1u) << what;
+        EXPECT_EQ(has.annotations[0].text, "my note") << what;
+        ASSERT_EQ(has.markers.size(), 1u) << what;
+        EXPECT_EQ(has.markers[0].point_index, 5u) << what;
+    };
+    check(id, "original");
+    check(ui.fig_mgr->duplicate_figure(id), "copy");
+    check(id, "original after the copy");
+    ASSERT_TRUE(ui.fig_mgr->close_figure(id));
+    step(t.app, 2);
+    check(ui.fig_mgr->reopen_closed(), "reopened");
+}
+
+// A click is a press and a release on the x: a press can be taken back.
+TEST(WindowedTabs, TheCloseButtonClosesOnRelease)
+{
+    TabStrip t;
+    if (!t.open(3))
+        GTEST_SKIP() << "No window UI";
+    const auto ids   = t.ui->fig_mgr->figure_ids();
+    const auto tab_w = [&]
+    {
+        float w = 0.0f;
+        t.io([&](ImGuiIO&) { w = ImGui::CalcTextSize("Figure 1").x + 28.0f; });
+        return w;
+    }();
+    ASSERT_EQ(ids.size(), 3u);
+
+    const float x = t.close_x(1, tab_w);
+    t.left(x, true);
+    EXPECT_EQ(t.ui->fig_mgr->count(), 3u) << "closed on the press";
+    t.left(x - 40.0f, false);
+    EXPECT_EQ(t.ui->fig_mgr->count(), 3u);
+    EXPECT_NE(t.ui->fig_mgr->active_index(), ids[1]) << "the press on the x chose the tab";
+
+    t.left(x, true);
+    t.left(x, false);
+    ASSERT_EQ(t.ui->fig_mgr->count(), 2u);
+    EXPECT_EQ(t.ui->fig_mgr->figure_ids(), (std::vector<FigureId>{ids[0], ids[2]}));
+}
+
+// Tabs that do not fit are reached with the wheel, not only from the list.
+TEST(WindowedTabs, TheWheelMovesTheShownTabs)
+{
+    TabStrip t;
+    if (!t.open(20))
+        GTEST_SKIP() << "No window UI";
+    const auto ids         = t.ui->fig_mgr->figure_ids();
+    float      x           = 15.0f;
+    const auto first_shown = [&]
+    {
+        x = 60.0f - x;   // not twice in one place: a double-click renames
+        t.left(x, true);
+        t.left(x, false);
+        const auto it = std::find(ids.begin(), ids.end(), t.ui->fig_mgr->active_index());
+        return it - ids.begin();
+    };
+    t.ui->fig_mgr->queue_switch(ids.back());
+    step(t.app, 3);
+    const auto first = first_shown();
+    ASSERT_GT(first, 5);
+    t.wheel(200.0f, 3.0f);
+    EXPECT_EQ(first_shown(), first - 3);
+    t.wheel(200.0f, 100.0f);
+    EXPECT_EQ(first_shown(), 0);
+    t.wheel(200.0f, -2.0f);
+    EXPECT_EQ(first_shown(), 2);
+}
+
+// The strip is drawn until the tab that was active before has its normal look.
+TEST(WindowedTabs, FramesAreDrawnUntilTheTabsAreAtRest)
+{
+    TabStrip t;
+    if (!t.open(3))
+        GTEST_SKIP() << "No window UI";
+    const auto ids = t.ui->fig_mgr->figure_ids();
+    step(t.app, 60);
+    ASSERT_FALSE(t.ui->imgui_ui->has_active_chrome_animations());
+    t.ui->fig_mgr->queue_switch(ids[t.ui->fig_mgr->active_index() == ids[0] ? 1 : 0]);
+    step(t.app, 2);
+    EXPECT_TRUE(t.ui->imgui_ui->has_active_chrome_animations());
+    step(t.app, 120);
+    EXPECT_FALSE(t.ui->imgui_ui->has_active_chrome_animations());
+}

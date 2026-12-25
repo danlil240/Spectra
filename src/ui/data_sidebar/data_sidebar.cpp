@@ -33,6 +33,8 @@ std::vector<RowMenuItem> row_menu_items(const RowMenuState& s)
     std::vector<RowMenuItem> items;
     if (s.source_row && s.state == DataSource::State::Stopped)
         items.push_back(RowMenuItem::Start);
+    if (s.source_row && s.state == DataSource::State::NotLoaded)
+        items.push_back(RowMenuItem::Load);
     if (s.source_row && s.state == DataSource::State::Running)
         items.push_back(RowMenuItem::Stop);
     if (s.can_expand)
@@ -50,6 +52,22 @@ std::vector<RowMenuItem> row_menu_items(const RowMenuState& s)
     return items;
 }
 
+std::vector<std::string> DataSidebar::files() const
+{
+    std::vector<std::string> out;
+    for (size_t i = 0; i < model_.provider_count(); ++i)
+        model_.provider(i)->list_files(out);
+    return out;
+}
+
+void DataSidebar::add_unloaded_files(const std::vector<std::string>& paths)
+{
+    for (const std::string& path : paths)
+        for (size_t i = 0; i < model_.provider_count(); ++i)
+            if (model_.provider(i)->add_unloaded(path))
+                break;
+}
+
 bool DataSidebar::close_source_row(size_t row)
 {
     const auto& rows = model_.rows();
@@ -62,12 +80,13 @@ bool DataSidebar::close_source_row(size_t row)
     const DataSource& src  = model_.sources(r.provider)[r.source];
     const uint64_t    key  = src.key;
     const std::string name = src.name;
+    const bool        read = src.state != DataSource::State::NotLoaded;
     if (!prov->close_source(key))
         return false;
     model_.refresh();
     // A CSV file can be brought back (Ctrl+Z); the series plotted from it
     // were never touched.
-    if (undo_ && csv_ && prov == csv_)
+    if (read && undo_ && csv_ && prov == csv_)
     {
         CsvProvider* csv = csv_;
         UndoAction   action;
@@ -454,7 +473,9 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             r.kind != RowKind::Provider ? &model_.sources(r.provider)[r.source] : nullptr;
         const DataField* field = r.kind == RowKind::Field && src ? &src->fields[r.field] : nullptr;
         const bool       disabled = field && field->disabled;
-        const Series*    plotted  = field ? model_.plotted_series(static_cast<size_t>(i)) : nullptr;
+        const bool       unloaded =
+            r.kind == RowKind::Source && src && src->state == DataSource::State::NotLoaded;
+        const Series* plotted = field ? model_.plotted_series(static_cast<size_t>(i)) : nullptr;
 
         const bool selected = sel == i;
         if (ImGui::Selectable("##row",
@@ -503,6 +524,8 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             ImGui::EndDragDropSource();
         }
 
+        if (unloaded && hovered)
+            ImGui::SetItemTooltip("%s\nNot loaded. Click to load it", src->name.c_str());
         if (r.kind == RowKind::Field && hovered && src)
         {
             const DataField& f = src->fields[r.field];
@@ -600,7 +623,8 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             ms.source_row = r.kind == RowKind::Source && src;
             ms.state      = src ? src->state : DataSource::State::Static;
             ms.can_close  = prov && prov->supports_close();
-            ms.can_expand = is_container(r.kind) && !model_.filtering();
+            ms.can_expand = is_container(r.kind) && !model_.filtering()
+                            && ms.state != DataSource::State::NotLoaded;
             ms.provider_actions =
                 prov && (r.kind == RowKind::Provider || r.kind == RowKind::Source);
             const std::string open_label    = ms.provider_actions ? prov->open_label() : "";
@@ -613,6 +637,10 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                 {
                     case RowMenuItem::Start:
                         if (ImGui::MenuItem("Start"))
+                            pick(Pending::StartSource);
+                        break;
+                    case RowMenuItem::Load:
+                        if (ImGui::MenuItem("Load"))
                             pick(Pending::StartSource);
                         break;
                     case RowMenuItem::Stop:
@@ -650,7 +678,7 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
         if (is_container(r.kind))
         {
             draw_icon(dl,
-                      r.expanded ? Icon::ChevronDown : Icon::ChevronRight,
+                      r.expanded && !unloaded ? Icon::ChevronDown : Icon::ChevronRight,
                       ui::tokens::ICON_XS * s * 0.8f,
                       ImVec2(x, p.y),
                       row_h,
@@ -697,7 +725,9 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
 
         // Right-aligned detail / count.
         std::string right;
-        if (is_container(r.kind))
+        if (unloaded)
+            right = src->detail;
+        else if (is_container(r.kind))
             right = std::to_string(r.count);
         else
             right = r.detail;
@@ -764,9 +794,16 @@ void DataSidebar::run_pending_actions()
     DataProvider* prov = model_.provider(r.provider);
     if (!prov)
         return;
-    const uint64_t src_key = r.kind != RowKind::Provider && r.kind != RowKind::Empty
-                                 ? model_.sources(r.provider)[r.source].key
-                                 : 0;
+    const bool     in_source = r.kind != RowKind::Provider && r.kind != RowKind::Empty;
+    const uint64_t src_key   = in_source ? model_.sources(r.provider)[r.source].key : 0;
+    // A file that is not loaded has nothing to unfold yet.
+    if (r.kind == RowKind::Source && (what == Pending::PlotRow || what == Pending::ToggleRow)
+        && model_.sources(r.provider)[r.source].state == DataSource::State::NotLoaded)
+    {
+        prov->set_source_running(src_key, true);
+        last_refresh_time_ = -1.0;
+        return;
+    }
 
     switch (what)
     {

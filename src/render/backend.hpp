@@ -2,8 +2,11 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
+
+#include "pixel_scale.hpp"
 
 namespace spectra
 {
@@ -362,6 +365,11 @@ class Backend : public GpuCommandSink
     virtual void  set_pixel_scale(float /*scale*/) {}
     virtual float pixel_scale() const { return 1.0f; }
 
+    // Keeps what is drawn next inside this part of the surface (logical pixels):
+    // every set_scissor() is cut to it until clear_clip().  Panes of a split view.
+    void set_clip(const Rect& area) { clip_ = area; }
+    void clear_clip() { clip_.reset(); }
+
     // Queries
     virtual uint32_t swapchain_width() const  = 0;
     virtual uint32_t swapchain_height() const = 0;
@@ -379,7 +387,19 @@ class Backend : public GpuCommandSink
     virtual uint32_t max_frames_in_flight() const { return 1; }
 
    protected:
-    uint32_t msaa_samples_ = 1;   // 1 = no MSAA, 4 = MSAA 4x
+    // The part of a scissor rectangle inside the clip.
+    PixelRect clip_scissor(int32_t x, int32_t y, uint32_t width, uint32_t height) const
+    {
+        PixelRect r{x, y, width, height};
+        if (clip_)
+            r = intersect(
+                r,
+                covering_pixels(clip_->x, clip_->y, clip_->x + clip_->w, clip_->y + clip_->h));
+        return r;
+    }
+
+    uint32_t            msaa_samples_ = 1;   // 1 = no MSAA, 4 = MSAA 4x
+    std::optional<Rect> clip_;
 };
 
 }   // namespace spectra

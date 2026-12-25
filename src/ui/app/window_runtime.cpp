@@ -631,10 +631,14 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             // Keep the plot clear of the inspector tab on the canvas' right edge.
             fig_margins.right =
                 LayoutManager::plot_margin_right(af_style.margin_right * plot_scale, plot_scale);
+            // The tab is beside the scrollbar of a page that scrolls.
+            if (active_figure->needs_scroll(cb.h))
+                fig_margins.right +=
+                    LayoutManager::PAGE_SCROLLBAR_WIDTH + LayoutManager::PAGE_SCROLLBAR_PAD;
             fig_margins.top    = af_style.margin_top * plot_scale;
             fig_margins.bottom = af_style.margin_bottom * plot_scale;
 
-            const float min_sub_h = af_style.min_subplot_height;
+            const float min_sub_h = min_row_height(af_style, plot_scale);
             const float origin_y  = cb.y - active_figure->scroll_offset_y();
             const float content_h = layout_figure(*active_figure,
                                                   Rect{cb.x, origin_y, cb.w, cb.h},
@@ -860,8 +864,6 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     if (ui_ctx.ops_undo && ui_ctx.ops_undo->apply_deferred())
         ui_ctx.undo_mgr.trim();
 
-    FigureId prev_dock_active = dock_system.active_figure_index();
-
     // Process queued figure operations (create, close, switch)
     fig_mgr.process_pending();
 
@@ -913,30 +915,21 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     }
     else
     {
-        FigureId active = fig_mgr.active_index();
-        if (active != INVALID_FIGURE_ID && !dock_system.split_view().is_figure_visible(active))
+        // A figure without a pane has no tab: new ones (all those of an opened
+        // file) go into the active pane.
+        auto&          split  = dock_system.split_view();
+        const FigureId active = fig_mgr.active_index();
+        for (const FigureId id : fig_mgr.figure_ids())
         {
-            SplitPane* target_pane = dock_system.split_view().pane_for_figure(prev_dock_active);
-            if (!target_pane)
-            {
-                auto panes = dock_system.split_view().all_panes();
-                if (!panes.empty())
-                    target_pane = panes.front();
-            }
-
-            if (target_pane)
-            {
-                target_pane->add_figure(active);
-                for (size_t li = 0; li < target_pane->figure_indices().size(); ++li)
-                {
-                    if (target_pane->figure_indices()[li] == active)
-                    {
-                        target_pane->set_active_local_index(li);
-                        break;
-                    }
-                }
-                dock_system.set_active_figure_index(active);
-            }
+            SplitPane* pane = split.is_figure_visible(id) ? nullptr : split.pane_for_new_figure();
+            if (!pane)
+                continue;
+            const size_t shown = pane->active_local_index();
+            pane->add_figure(id);
+            if (id == active)
+                dock_system.set_active_figure_index(id);
+            else
+                pane->set_active_local_index(shown);
         }
     }
 
@@ -980,12 +973,17 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             if (imgui_ui)
             {
                 const Rect canvas = imgui_ui->get_layout_manager().canvas_rect();
-                ui_ctx.input_handler.set_visible_height(canvas.h);
-
-                SplitPane* root = dock_system.split_view().root();
+                SplitPane* root   = dock_system.split_view().root();
                 const Rect interaction =
                     (root && root->is_leaf()) ? root->content_bounds() : canvas;
                 ui_ctx.input_handler.set_interaction_rect(interaction);
+
+                float visible_h = interaction.h;
+                if (dock_system.is_split())
+                    for (const auto& pane : dock_system.get_pane_infos())
+                        if (registry_.get(pane.figure_index) == ui_ctx.input_handler.figure())
+                            visible_h = pane.bounds.h;
+                ui_ctx.input_handler.set_visible_height(visible_h);
             }
     #endif
         }
@@ -1228,6 +1226,7 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
                     FigureViewModel* pane_vm = nullptr;
                     if (ui_ctx.fig_mgr)
                         pane_vm = &ui_ctx.fig_mgr->state(pinfo.figure_index);
+                    backend_.set_clip(pinfo.bounds);
                     renderer_.render_figure_content(*pfig, pane_vm);
                     // Flush text per-figure so that each pane's title, tick
                     // labels, and axis labels are drawn immediately after its
@@ -1238,6 +1237,7 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
                     // combined text draw.
                     renderer_.render_text(static_cast<float>(pfig->width()),
                                           static_cast<float>(pfig->height()));
+                    backend_.clear_clip();
                 }
             }
         }

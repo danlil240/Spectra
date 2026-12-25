@@ -201,6 +201,9 @@ int main(int argc, char* argv[])
     std::signal(SIGTERM, signal_handler);
 #ifndef _WIN32
     std::signal(SIGPIPE, SIG_IGN);
+    // The terminal closed; nohup ignores it.
+    if (std::signal(SIGHUP, signal_handler) == SIG_IGN)
+        std::signal(SIGHUP, SIG_IGN);
 #endif
 
     std::cerr << "[spectra-backend] Starting daemon, socket: " << socket_path << "\n";

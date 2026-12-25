@@ -2297,7 +2297,9 @@ void ImGuiIntegration::draw_axis_link_indicators(Figure& figure)
     if (!axis_link_mgr_ || axis_link_mgr_->group_count() == 0)
         return;
 
-    ImDrawList* dl = ui::canvas_overlay_draw_list();
+    ImDrawList* dl   = ui::canvas_overlay_draw_list();
+    const Rect  area = ui::figure_area(&figure);
+    dl->PushClipRect(ImVec2(area.x, area.y), ImVec2(area.x + area.w, area.y + area.h));
 
     for (auto& axes_ptr : figure.axes())
     {
@@ -2346,6 +2348,7 @@ void ImGuiIntegration::draw_axis_link_indicators(Figure& figure)
             dl->AddText(ImVec2(cx - sz.x * 0.5f, cy + 10), col, axis_str.c_str());
         }
     }
+    dl->PopClipRect();
 }
 
 // ── Tearoff preview card rendering (for borderless preview window) ───────────

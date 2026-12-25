@@ -455,7 +455,10 @@ void WindowManager::glfw_scroll_callback(GLFWwindow* window, double x_offset, do
                 {
                     Figure* pfig = mgr->registry_->get(fi);
                     if (pfig)
+                    {
                         input_handler.set_figure(pfig);
+                        input_handler.set_visible_height(pane->content_bounds().h);
+                    }
                 }
             }
         }
@@ -528,8 +531,8 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
     }
 
     // Never hijack text-editing keys (Delete, Ctrl+C/X/V/Z, etc.) while an
-    // ImGui text input has focus. Allow Escape through so dialogs/modes cancel,
-    // and allow non-text modifier shortcuts when panels (not text boxes) have focus.
+    // ImGui text input has focus: only the shortcuts that no text field uses, and
+    // for that of the command palette only Escape.
     const bool    want_text_input  = ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput;
     constexpr int GLFW_PRESS_VAL_  = 1;
     constexpr int GLFW_MOD_CTRL_   = 0x0002;
@@ -555,7 +558,9 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
     if (action == GLFW_PRESS_VAL_)
     {
         if (want_text_input)
-            is_app_shortcut = (key == GLFW_KEY_ESC_);
+            is_app_shortcut =
+                key == GLFW_KEY_ESC_
+                || (!ui.cmd_palette.is_open() && is_shortcut_in_text_field(layout_key, mods));
         else
             is_app_shortcut =
                 ((mods & GLFW_MOD_CTRL_) != 0 || key == GLFW_KEY_DELETE_ || key == GLFW_KEY_ESC_);

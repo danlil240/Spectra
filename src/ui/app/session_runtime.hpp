@@ -45,6 +45,10 @@ struct PendingDetach
     std::vector<FigureId> more       = {};
     std::string           file       = {};
     std::string           file_stamp = {};
+    // Restored after a crash: unsaved changes to `file`, kept in `autosave`
+    // until the new window has its own ("" = nothing to keep).
+    bool        restored = false;
+    std::string autosave = {};
 };
 
 // Deferred cross-window move request.

@@ -47,6 +47,14 @@ namespace
 {
 using spectra::ui::Icon;
 
+// What a panel beside the canvas needs at least to be of use, at UI scale 1.
+constexpr float SIDE_PANEL_WIDTH = 240.0f;
+
+    #ifdef IMGUI_HAS_DOCK
+constexpr ImGuiDockNodeFlags DOCK_SPACE_FLAGS =
+    ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode;
+    #endif
+
 // command_id (optional) names the registry command the item stands for, so
 // the menu shows its shortcut.
 MenuAction make_toggle_action(const char*           label,
@@ -855,6 +863,72 @@ void SpectraAppShell::follow_shown_panels()
     for (const Panel* panel : panels_.all())
         count += panel->visible() && may_dock(*panel) ? 1 : 0;
     docking_.panels_shown(count);
+    make_room_for_new_panels();
+    #ifdef IMGUI_HAS_DOCK
+    // Hidden panels keep their places: Dear ImGui takes a panel out of a dock
+    // space that is gone.
+    if (count == 0 && main_dockspace_id_ != 0)
+    {
+        const ImGuiWindowClass panels = PanelDocking::window_class();
+        ImGui::DockSpace(main_dockspace_id_,
+                         ImVec2(0.0f, 0.0f),
+                         DOCK_SPACE_FLAGS | ImGuiDockNodeFlags_KeepAliveOnly,
+                         &panels);
+    }
+    #endif
+}
+
+// The Data sidebar, the Inspector and the docked sides; panels at the same side
+// are tabs of one column.  0 when no panel is docked: the layout of the window
+// makes room for the other two.
+int SpectraAppShell::columns_beside_canvas() const
+{
+    bool left    = false;
+    bool right   = false;
+    int  columns = 0;
+    for (const std::string& id : side_panels_)
+    {
+        const Panel& panel = *panels_.find(id);
+        if (!may_dock(panel))
+        {
+            ++columns;
+            continue;
+        }
+        // One that ImGui does not know yet goes to its usual side.
+        const auto slot = ImGui::FindWindowByName(panel.title().c_str())
+                              ? docking_.side_of(panel.title())
+                              : std::optional(panel.default_slot());
+        left            = left || slot == DockSlot::Left;
+        right           = right || slot == DockSlot::Right;
+    }
+    return left || right ? columns + (left ? 1 : 0) + (right ? 1 : 0) : 0;
+}
+
+void SpectraAppShell::make_room_for_new_panels()
+{
+    std::erase_if(side_panels_, [this](const std::string& id) { return !panel_visible(id); });
+    bool opened = false;
+    for (const Panel* panel : panels_.all())
+    {
+        if (!panel->visible() || std::ranges::find(side_panels_, panel->id()) != side_panels_.end())
+            continue;
+        if (!may_dock(*panel) && panel->id() != "core.data" && panel->id() != "core.inspector")
+            continue;
+        side_panels_.push_back(panel->id());
+        opened = true;
+    }
+    if (!opened || !imgui_)
+        return;
+    const float scale = ImGui::GetStyle().FontScaleMain * ImGui::GetStyle().FontScaleDpi;
+    const float room  = ImGui::GetMainViewport()->Size.x
+                       - imgui_->get_layout_manager().nav_rail_width() - CanvasRoom::MIN_CANVAS;
+    while (side_panels_.size() > 1
+           && static_cast<float>(columns_beside_canvas()) * SIDE_PANEL_WIDTH * scale > room)
+    {
+        const std::string oldest = side_panels_.front();
+        side_panels_.erase(side_panels_.begin());
+        set_panel_visible(oldest, false);
+    }
 }
 
 bool SpectraAppShell::wants_dock_space() const
@@ -895,12 +969,9 @@ std::optional<spectra::Rect> SpectraAppShell::submit_dock_space(const spectra::R
         canvas_room_.apply(main_dockspace_id_, ImGui::GetContentRegionAvail().x);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         const ImGuiWindowClass panels = PanelDocking::window_class();
-        ImGui::DockSpace(
-            main_dockspace_id_,
-            ImVec2(0.0f, 0.0f),
-            ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode,
-            &panels);
+        ImGui::DockSpace(main_dockspace_id_, ImVec2(0.0f, 0.0f), DOCK_SPACE_FLAGS, &panels);
         ImGui::PopStyleColor();
+        canvas_room_.after_dock_space();
         docking_.after_dock_space();
         if (const ImGuiDockNode* central = canvas_node(main_dockspace_id_);
             central && central->Size.x > 0.0f && central->Size.y > 0.0f)

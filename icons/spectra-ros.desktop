@@ -8,3 +8,4 @@ Exec=spectra-ros
 Terminal=false
 Categories=Science;DataVisualization;Engineering;
 Keywords=ROS;ROS2;robotics;rosbag;topic;telemetry;
+StartupWMClass=spectra-ros

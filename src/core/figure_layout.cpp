@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <spectra/figure.hpp>
 
 #include "core/axis_scale.hpp"
 #include "core/axis_text_style.hpp"
+#include "core/colorbar_layout.hpp"
 #include "core/text_metrics.hpp"
 #include "core/legend_layout.hpp"
 
@@ -26,6 +28,8 @@ constexpr float XLABEL_ROW_GAP = 4.0f;
 constexpr float OFFSET_ROW_GAP = 4.0f;
 constexpr float TITLE_PADDING  = 5.0f;
 constexpr float VERTICAL_OUTER = 6.0f;
+// Free space between two rows of plots when the upper one shows no x labels.
+constexpr float CLOSE_ROW_GAP = 10.0f;
 // Space above the suptitle.
 constexpr float SUPTITLE_PAD = 8.0f;
 // Clearance kept past an outermost x tick label that overhangs the plot edge:
@@ -97,6 +101,25 @@ void update_layout_hold(const Axes&                           axes,
     }
 }
 
+// True when no plot of grid row `row` shows text below it.
+bool row_hides_x_labels(const Figure& fig, int row)
+{
+    const size_t cols  = static_cast<size_t>(std::max(1, fig.grid_cols()));
+    bool         plots = false;
+    for (size_t i = static_cast<size_t>(row) * cols; i < (static_cast<size_t>(row) + 1) * cols; ++i)
+    {
+        if (i < fig.all_axes().size() && fig.all_axes()[i])
+            return false;
+        if (i >= fig.axes().size() || !fig.axes()[i])
+            continue;
+        const Axes& a = *fig.axes()[i];
+        if (a.x_tick_labels_visible() || !a.xlabel().empty())
+            return false;
+        plots = true;
+    }
+    return plots;
+}
+
 // Suptitle line height at text scale `s`.
 float suptitle_line_height(float s)
 {
@@ -115,6 +138,56 @@ bool layout_hold_due(const Figure& fig, std::chrono::steady_clock::time_point no
                            const Axes::LayoutHold& h = axes->layout_hold();
                            return h.moving && now - h.last_change >= HOLD_SETTLE;
                        });
+}
+
+GridDividers grid_dividers(const Figure& fig)
+{
+    const size_t rows = static_cast<size_t>(std::max(1, fig.grid_rows()));
+    const size_t cols = static_cast<size_t>(std::max(1, fig.grid_cols()));
+    // What each row and column covers with its labels.
+    struct Span
+    {
+        float lo = std::numeric_limits<float>::max();
+        float hi = std::numeric_limits<float>::lowest();
+    };
+    std::vector<Span> row_span(rows);
+    std::vector<Span> col_span(cols);
+    const auto        cover = [&](size_t slot, const AxesBase& axes, AxesDecorations d)
+    {
+        const Rect& vp = axes.viewport();
+        // A right y axis, colorbar or legend beside the plot.
+        if (const auto* a2 = dynamic_cast<const Axes*>(&axes); a2 && a2->twin())
+            d.right += left_label_extent(*a2->twin());
+        if (colorbar_layout::wants_colorbar(axes))
+            d.right += colorbar_layout::reserved_width(vp.w,
+                                                       !axes.colorbar_label().empty(),
+                                                       axes.text_scale());
+        if (const Rect& legend = axes.outside_legend_area(); legend.w > 0.0f)
+            d.right = std::max(d.right, legend.x + legend.w - vp.x - vp.w);
+        Span& row = row_span[slot / cols];
+        Span& col = col_span[slot % cols];
+        row.lo    = std::min(row.lo, vp.y - d.top);
+        row.hi    = std::max(row.hi, vp.y + vp.h + d.bottom);
+        col.lo    = std::min(col.lo, vp.x - d.left);
+        col.hi    = std::max(col.hi, vp.x + vp.w + d.right);
+    };
+    for (size_t i = 0; i < rows * cols; ++i)
+    {
+        if (i < fig.axes().size() && fig.axes()[i])
+            cover(i, *fig.axes()[i], measure_decorations(*fig.axes()[i]));
+        if (i < fig.all_axes().size() && fig.all_axes()[i])
+            cover(i, *fig.all_axes()[i], {});
+    }
+    const auto middles = [](const std::vector<Span>& spans)
+    {
+        std::vector<float> out;
+        for (size_t i = 0; i + 1 < spans.size(); ++i)
+            if (spans[i].hi >= spans[i].lo && spans[i + 1].hi >= spans[i + 1].lo
+                && spans[i].hi <= spans[i + 1].lo)
+                out.push_back((spans[i].hi + spans[i + 1].lo) * 0.5f);
+        return out;
+    };
+    return {middles(row_span), middles(col_span)};
 }
 
 std::vector<Axes*> axes_with_twins(const Figure& fig)
@@ -262,6 +335,13 @@ float suptitle_band_height(const Figure& fig, float text_scale)
     return SUPTITLE_PAD * text_scale + suptitle_line_height(text_scale);
 }
 
+float min_row_height(const FigureStyle& style, float text_scale)
+{
+    return style.min_subplot_height == FigureStyle{}.min_subplot_height
+               ? std::min(style.min_subplot_height, 90.0f * text_scale)
+               : style.min_subplot_height;
+}
+
 float figure_text_scale(const Figure& fig)
 {
     for (const auto& a : fig.all_axes())
@@ -295,6 +375,15 @@ GridSpacing compute_figure_spacing(const Figure&                       fig,
     if (!style.constrained_layout)
         return sp;
 
+    // The default gap has room for x tick labels: rows that show none (inner
+    // rows of a shared x axis) stand closer together.
+    const float        default_gap = style.subplot_vgap * gap_scale;
+    std::vector<float> close(sp.row_gaps.size(), 0.0f);
+    if (style.subplot_vgap == FigureStyle{}.subplot_vgap)
+        for (int r = 0; r + 1 < rows; ++r)
+            if (row_hides_x_labels(fig, r))
+                sp.row_gaps[r] = close[r] = CLOSE_ROW_GAP * gap_scale;
+
     // What each column / row needs on each side: the most any of its axes needs.
     std::vector<float> L(static_cast<size_t>(cols), 0.0f);
     std::vector<float> R(static_cast<size_t>(cols), 0.0f);
@@ -314,7 +403,10 @@ GridSpacing compute_figure_spacing(const Figure&                       fig,
     for (int c = 0; c + 1 < cols; ++c)
         grown.col_gaps[c] = std::max(sp.col_gaps[c], R[c] + L[c + 1]);
     for (int r = 0; r + 1 < rows; ++r)
-        grown.row_gaps[r] = std::max(sp.row_gaps[r], B[r] + T[r + 1]);
+        grown.row_gaps[r] =
+            std::max({sp.row_gaps[r],
+                      B[r] + T[r + 1],
+                      close[r] > 0.0f ? std::min(default_gap, B[r] + T[r + 1] + close[r]) : 0.0f});
     grown.outer.left   = std::max(outer.left, L.front());
     grown.outer.right  = std::max(outer.right, R.back());
     grown.outer.top    = std::max(outer.top, T.front());

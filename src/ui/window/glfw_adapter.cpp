@@ -44,7 +44,7 @@ bool GlfwAdapter::init(uint32_t width, uint32_t height, const std::string& title
     // On Windows and X11: a window as large as on a display at 100 %, and again
     // so after it is moved to a display of another scale.
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
-    set_wayland_app_id();
+    set_app_id_hints();
 
     #ifndef __EMSCRIPTEN__
     // Never open larger than the screen: a 1500x900 default overflows a small

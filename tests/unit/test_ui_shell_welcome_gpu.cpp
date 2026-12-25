@@ -955,7 +955,7 @@ TEST(UiShellWelcomeGpu, NothingIsPaintedOverASceneInADockedPanel)
     VulkanBackend backend;
     if (!backend.init(true))
         GTEST_SKIP() << "No Vulkan device";
-    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(1280, 600));
     ui::ThemeManager tm;
     ui::ThemeManager::set_current(&tm);
     tm.ensure_initialized();
@@ -986,11 +986,11 @@ TEST(UiShellWelcomeGpu, NothingIsPaintedOverASceneInADockedPanel)
         };
         add("Scene", ui::shell::DockSlot::Right, 0.0f);
         add("Usual", ui::shell::DockSlot::Left, 1.0f);
-        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        ASSERT_TRUE(ui.init_headless(backend, 1280, 600));
         for (int frame = 0; frame < 4; ++frame)
         {
             ImGuiIntegration::HeadlessFrameInput fi{};
-            fi.display_w = 800.0f;
+            fi.display_w = 1280.0f;   // room for a panel on each side
             fi.display_h = 600.0f;
             ui.new_frame_headless(fi);
             ui.build_empty_ui();

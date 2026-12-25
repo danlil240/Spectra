@@ -259,7 +259,8 @@ bool LayoutManager::is_animating() const
 {
     const float inspector_target_t = inspector_visible_ ? 1.0f : 0.0f;
     return std::abs(inspector_anim_t_ - inspector_target_t) > 0.001f
-           || std::abs(nav_rail_anim_width_ - nav_rail_fit_target_) > 0.5f;
+           || std::abs(nav_rail_anim_width_ - nav_rail_fit_target_) > 0.5f
+           || bottom_panel_height_ != bottom_panel_target_;
 }
 
 float LayoutManager::inspector_open_amount() const

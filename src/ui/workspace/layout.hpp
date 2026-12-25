@@ -110,6 +110,9 @@ class RecentLayouts
     bool                            empty() const { return entries_.empty(); }
 
    private:
+    // Another window or another Spectra may have changed the list since.
+    void reload();
+
     std::string              path_;
     size_t                   max_entries_;
     std::vector<std::string> entries_;

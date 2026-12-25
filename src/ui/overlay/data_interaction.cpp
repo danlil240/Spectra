@@ -409,7 +409,8 @@ void DataInteraction::legend_moved(Figure& figure, const LegendInteraction::Move
              [&] { figure.legend().position = LegendPosition::TopLeft; });
     if (!undo_mgr_)
         return;
-    const auto put = [this, alive = alive_.watch(), on = step_figure(&figure), move](bool moved)
+    const StepFigure on  = step_figure(&figure);
+    const auto       put = [this, alive = alive_.watch(), on, move](bool moved)
     {
         if (alive.expired())
             return;
@@ -419,8 +420,9 @@ void DataInteraction::legend_moved(Figure& figure, const LegendInteraction::Move
                                     moved ? move.to_dx : move.from_dx,
                                     moved ? move.to_dy : move.from_dy);
     };
-    undo_mgr_->push(
-        UndoAction{"Move legend", [put] { put(false); }, [put] { put(true); }, &UI_STATE_OWNER});
+    undo_mgr_->push(about_figure(
+        on.id,
+        UndoAction{"Move legend", [put] { put(false); }, [put] { put(true); }, &UI_STATE_OWNER}));
     undo_mgr_->end_group();
 }
 
@@ -1008,8 +1010,8 @@ UndoAction DataInteraction::tip_step(std::string       label,
             restore_tip(on, idx, snap, sid);
     };
     if (pin)
-        return UndoAction{std::move(label), take, restore, &UI_STATE_OWNER};
-    return UndoAction{std::move(label), restore, take, &UI_STATE_OWNER};
+        return about_figure(on.id, UndoAction{std::move(label), take, restore, &UI_STATE_OWNER});
+    return about_figure(on.id, UndoAction{std::move(label), restore, take, &UI_STATE_OWNER});
 }
 
 void DataInteraction::remove_tip(size_t idx)
@@ -1113,10 +1115,11 @@ void DataInteraction::push_annotation_step(std::string               label,
         if (to)
             restore_annotation(place.figure, idx, *to, place.axes_node);
     };
-    undo_mgr_->push(UndoAction{std::move(label),
-                               [change, before, after]() { change(after, before); },
-                               [change, before, after]() { change(before, after); },
-                               &UI_STATE_OWNER});
+    undo_mgr_->push(about_figure(place.figure.id,
+                                 UndoAction{std::move(label),
+                                            [change, before, after]() { change(after, before); },
+                                            [change, before, after]() { change(before, after); },
+                                            &UI_STATE_OWNER}));
 }
 
 void DataInteraction::set_undo_manager(UndoManager* um)
@@ -1545,20 +1548,21 @@ void DataInteraction::end_marker_drag(double screen_x, double screen_y, bool mov
             const SeriesKey  sid(*m);
             const StepFigure on    = step_figure(last_figure_);
             const auto       alive = alive_.watch();
-            undo_mgr_->push(UndoAction{"Move data tip",
-                                       [this, alive, on, uidx, sid, from, to]()
-                                       {
-                                           if (alive.expired())
-                                               return;
-                                           move_tip(on, uidx, sid, to, from);
-                                       },
-                                       [this, alive, on, uidx, sid, from, to]()
-                                       {
-                                           if (alive.expired())
-                                               return;
-                                           move_tip(on, uidx, sid, from, to);
-                                       },
-                                       &UI_STATE_OWNER});
+            undo_mgr_->push(about_figure(on.id,
+                                         UndoAction{"Move data tip",
+                                                    [this, alive, on, uidx, sid, from, to]()
+                                                    {
+                                                        if (alive.expired())
+                                                            return;
+                                                        move_tip(on, uidx, sid, to, from);
+                                                    },
+                                                    [this, alive, on, uidx, sid, from, to]()
+                                                    {
+                                                        if (alive.expired())
+                                                            return;
+                                                        move_tip(on, uidx, sid, from, to);
+                                                    },
+                                                    &UI_STATE_OWNER}));
         }
     }
     // A dragged tip becomes the selection (arrow keys fine-tune it).
@@ -1747,22 +1751,24 @@ bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
     {
         const auto       alive = alive_.watch();
         const StepFigure on    = step_figure(last_figure_);
-        undo_mgr_->push(UndoAction{"Step data tip",
-                                   [this, alive, on, moves]()
-                                   {
-                                       if (alive.expired())
-                                           return;
-                                       for (auto it = moves.rbegin(); it != moves.rend(); ++it)
-                                           move_tip(on, it->idx, it->sid, it->to, it->from);
-                                   },
-                                   [this, alive, on, moves]()
-                                   {
-                                       if (alive.expired())
-                                           return;
-                                       for (const auto& mv : moves)
-                                           move_tip(on, mv.idx, mv.sid, mv.from, mv.to);
-                                   },
-                                   &UI_STATE_OWNER});
+        undo_mgr_->push(
+            about_figure(on.id,
+                         UndoAction{"Step data tip",
+                                    [this, alive, on, moves]()
+                                    {
+                                        if (alive.expired())
+                                            return;
+                                        for (auto it = moves.rbegin(); it != moves.rend(); ++it)
+                                            move_tip(on, it->idx, it->sid, it->to, it->from);
+                                    },
+                                    [this, alive, on, moves]()
+                                    {
+                                        if (alive.expired())
+                                            return;
+                                        for (const auto& mv : moves)
+                                            move_tip(on, mv.idx, mv.sid, mv.from, mv.to);
+                                    },
+                                    &UI_STATE_OWNER}));
     }
     return any;
 }

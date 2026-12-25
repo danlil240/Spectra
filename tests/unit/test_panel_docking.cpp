@@ -9,6 +9,7 @@
     #include <memory>
 
     #include "ui/imgui/platform_windows.hpp"
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/shell/dock_slot.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/shell/panel_docking.hpp"
@@ -45,6 +46,7 @@ void poison_free(void* at, void*)
 }
 
 int  fake_window    = 0;
+int  windows_shown  = 0;
 bool window_focused = true;
 
 // A platform and renderer backend that only pretend to open windows.
@@ -57,7 +59,7 @@ void fake_platform()
     platform.Platform_CreateWindow = [](ImGuiViewport* v)
     { v->PlatformUserData = v->PlatformHandle = &fake_window; };
     platform.Platform_DestroyWindow  = [](ImGuiViewport*) {};
-    platform.Platform_ShowWindow     = [](ImGuiViewport*) {};
+    platform.Platform_ShowWindow     = [](ImGuiViewport*) { ++windows_shown; };
     platform.Platform_SetWindowPos   = [](ImGuiViewport*, ImVec2) {};
     platform.Platform_SetWindowSize  = [](ImGuiViewport*, ImVec2) {};
     platform.Platform_SetWindowTitle = [](ImGuiViewport*, const char*) {};
@@ -113,6 +115,7 @@ class PanelDockingTest : public ::testing::Test
             docking_.before_dock_space(space, WORKSPACE);
             room_.apply(space, WORKSPACE.w);
             ImGui::DockSpace(space, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_PassthruCentralNode, &c);
+            room_.after_dock_space();
             docking_.after_dock_space();
             ImGui::End();
             ImGui::PopStyleVar();
@@ -122,6 +125,21 @@ class PanelDockingTest : public ::testing::Test
             if (docking_.after_panel(*panel_))
                 panel_->set_visible(false);
             ImGui::Render();
+        }
+    }
+
+    // Presses the left button at `from` and moves to `to`; the button stays down.
+    void drag(ImVec2 from, ImVec2 to)
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(from.x, from.y);
+        frames(2);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frames(2);
+        for (const float t : {0.2f, 0.5f, 1.0f})
+        {
+            io.AddMousePosEvent(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+            frames(2);
         }
     }
 
@@ -208,8 +226,9 @@ TEST_F(PanelDockingTest, DocksAtItsSideAndLeavesItAgain)
     docking_.undock("Test");
     frames(6);
     EXPECT_FALSE(docking_.is_docked("Test"));
-    // Not the height of the side it was docked at.
+    // Not the height of the side it was docked at, but not much less.
     EXPECT_LT(window->Size.y, WORKSPACE.h - 50.0f);
+    EXPECT_GT(window->Size.y, WORKSPACE.h * 0.8f);
     EXPECT_GT(window->Size.x, 200.0f);
 }
 
@@ -308,6 +327,95 @@ TEST_F(PanelDockingTest, APanelThatMustStayDockedCannotBeTakenOut)
     io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
     frames(6);
     EXPECT_TRUE(docking_.is_docked("Test")) << "after Open in Own Window";
+}
+
+// Only the label of the tab took a docked panel out, though the whole header
+// looks and, once it floats, works the same.
+TEST_F(PanelDockingTest, ADockedPanelIsTakenOutByTheFreePartOfItsHeader)
+{
+    docking_.dock("Test", DockSlot::Left, 0.3f);
+    frames(6);
+    ASSERT_TRUE(docking_.is_docked("Test"));
+    const ImGuiWindow* window = ImGui::FindWindowByName("Test");
+    const ImRect       tab    = window->DC.DockTabItemRect;
+    const ImVec2       press(tab.Max.x + 60.0f, tab.GetCenter().y);
+    drag(press, ImVec2(600.0f, 300.0f));
+    EXPECT_FALSE(docking_.is_docked("Test"));
+    ImGui::GetIO().AddMousePosEvent(620.0f, 310.0f);
+    frames(2);
+    // It hangs on the pointer by the place where it was taken.
+    EXPECT_TRUE(window->DockNode->HostWindow->Rect().Contains(ImVec2(620.0f, 310.0f)));
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    frames(4);
+    EXPECT_FALSE(docking_.is_docked("Test"));
+}
+
+TEST_F(PanelDockingTest, EscapeDuringADragPutsThePanelBack)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    for (const DockSlot slot : {DockSlot::Left, DockSlot::Right, DockSlot::Bottom})
+    {
+        docking_.dock("Test", slot, 0.4f);
+        frames(6);
+        ASSERT_TRUE(docking_.is_docked("Test"));
+        const ImGuiWindow* window = ImGui::FindWindowByName("Test");
+        const ImRect       before = window->Rect();
+        drag(window->DC.DockTabItemRect.GetCenter(), ImVec2(600.0f, 200.0f));
+        ASSERT_FALSE(docking_.is_docked("Test"));
+        io.AddKeyEvent(ImGuiKey_Escape, true);
+        frames(1);
+        io.AddKeyEvent(ImGuiKey_Escape, false);
+        frames(6);
+        EXPECT_TRUE(docking_.is_docked("Test"));
+        EXPECT_NEAR(window->Pos.x, before.Min.x, 3.0f);
+        EXPECT_NEAR(window->Pos.y, before.Min.y, 3.0f);
+        EXPECT_NEAR(window->Size.x, before.GetWidth(), 3.0f);
+        EXPECT_NEAR(window->Size.y, before.GetHeight(), 3.0f);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        frames(4);
+        EXPECT_TRUE(docking_.is_docked("Test"));
+        docking_.undock("Test");
+        frames(6);
+    }
+}
+
+// With another panel at the left, the highlight spanned the whole window but
+// the panel got the part beside that one.
+TEST_F(PanelDockingTest, ThePanelTakesTheHighlightedPlaceBesideOthers)
+{
+    PanelInfo info;
+    info.id              = "test.two";
+    info.title           = "Test";
+    info.default_visible = true;
+    panel_               = std::make_unique<CallbackPanel>(info,
+                                             [](bool* open)
+                                             {
+                                                 const ImGuiWindowClass c =
+                                                     PanelDocking::window_class();
+                                                 ImGui::Begin("Test", open);
+                                                 ImGui::End();
+                                                 ImGui::SetNextWindowClass(&c);
+                                                 ImGui::Begin("Another");
+                                                 ImGui::End();
+                                             });
+    docking_.dock("Another", DockSlot::Left, 0.3f);
+    docking_.dock("Test", DockSlot::Right, 0.3f);
+    frames(6);
+    const ImGuiWindow* window = ImGui::FindWindowByName("Test");
+    drag(window->DC.DockTabItemRect.GetCenter(), ImVec2(700.0f, 400.0f));
+    ImGui::GetIO().AddMousePosEvent(700.0f, 645.0f);
+    frames(20);
+    ImRect mark(ImVec2(FLT_MAX, FLT_MAX), ImVec2(-FLT_MAX, -FLT_MAX));
+    for (const ImDrawVert& v : ui::canvas_overlay_draw_list()->VtxBuffer)
+        mark.Add(v.pos);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    frames(8);
+    ASSERT_TRUE(docking_.is_docked("Test"));
+    EXPECT_NEAR(mark.Min.x, window->Pos.x, 10.0f);
+    EXPECT_NEAR(mark.Max.x, window->Pos.x + window->Size.x, 10.0f);
+    EXPECT_NEAR(mark.Min.y, window->DockNode->Pos.y, 10.0f);
+    EXPECT_NEAR(mark.Max.y, window->DockNode->Pos.y + window->DockNode->Size.y, 10.0f);
 }
 
 // Native Wayland: a panel dropped past the edge was as good as lost.
@@ -482,6 +590,140 @@ TEST_F(PanelDockingTest, WhatIsDrawnBehindAndOverAllWindowsIsInTheSpectraWindow)
     ui::shutdown_platform_windows();
     main->PlatformHandle = main->PlatformUserData = nullptr;
 }
+
+// A panel that floats is an OS window above the Spectra window.  A dialog, menu
+// or the command palette is a part of the Spectra window, so the panel hid it.
+TEST_F(PanelDockingTest, APanelIsUnderTheDialogsAndMenusItOverlaps)
+{
+    fake_platform();
+    ui::init_platform_windows();
+    ImGuiViewport* main        = ImGui::GetMainViewport();
+    bool           dialog      = false;
+    bool           palette     = false;
+    ImVec2         panel_pos   = ImVec2(400.0f, 200.0f);
+    int            panel_verts = 0;   // of the panel in the Spectra window
+    const auto     frame       = [&](int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            ui::finish_undrawn_frame();
+            ui::platform_windows_new_frame();
+            ImGui::NewFrame();
+            ui::keep_windows_in_main();
+            {
+                const ui::PlatformWindowScope outside;
+                ImGui::SetNextWindowPos(panel_pos);
+                ImGui::SetNextWindowSize(ImVec2(300.0f, 300.0f));
+                ImGui::Begin("panel", nullptr, ImGuiWindowFlags_NoFocusOnAppearing);
+                ImGui::TextUnformatted("text");
+                ImGui::End();
+            }
+            if (dialog && !ImGui::IsPopupOpen("dialog"))
+                ImGui::OpenPopup("dialog");
+            ImGui::SetNextWindowPos(ImVec2(500.0f, 300.0f));
+            ImGui::SetNextWindowSize(ImVec2(300.0f, 200.0f));
+            if (ImGui::BeginPopupModal("dialog"))
+            {
+                if (!dialog)
+                    ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+            if (palette)
+            {
+                ImGui::SetNextWindowPos(ImVec2(500.0f, 300.0f));
+                ImGui::SetNextWindowSize(ImVec2(300.0f, 200.0f));
+                ImGui::SetNextWindowFocus();
+                ImGui::Begin("palette");
+                ImGui::End();
+            }
+            ui::platform_windows_end_frame();
+            ImGui::Render();
+            panel_verts = 0;
+            for (const ImDrawList* list : ImGui::GetDrawData()->CmdLists)
+                if (list == ImGui::FindWindowByName("panel")->DrawList)
+                    panel_verts += list->VtxBuffer.Size;
+            ui::present_platform_windows();
+            ui::release_platform_windows();
+        }
+    };
+    const auto in_main = [&]() { return ImGui::FindWindowByName("panel")->Viewport == main; };
+
+    windows_shown = 0;
+    frame(4);
+    EXPECT_FALSE(in_main());
+    EXPECT_EQ(windows_shown, 1);
+
+    dialog = true;
+    frame(4);
+    EXPECT_TRUE(in_main());
+    EXPECT_GT(panel_verts, 0);
+    dialog = false;
+    frame(4);
+    EXPECT_FALSE(in_main());
+    EXPECT_EQ(panel_verts, 0);
+    EXPECT_EQ(windows_shown, 2);   // the same window, shown again
+    EXPECT_FALSE(ui::platform_windows_need_frame());
+
+    palette = true;
+    frame(4);
+    EXPECT_TRUE(in_main());
+    // Beside it the panel keeps its window.
+    panel_pos = ImVec2(1500.0f, 200.0f);
+    frame(4);
+    EXPECT_FALSE(in_main());
+
+    ui::finish_undrawn_frame();
+    ui::shutdown_platform_windows();
+    main->PlatformHandle = main->PlatformUserData = nullptr;
+}
+
+// The x in the title bar of the panel's window: the panel was closed, but its
+// empty window stayed until the mouse moved.
+TEST_F(PanelDockingTest, FramesAreDrawnUntilTheWindowOfAClosedPanelIsGone)
+{
+    fake_platform();
+    ui::init_platform_windows();
+    ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+    ImGuiViewport*   main     = ImGui::GetMainViewport();
+    const auto       draw     = [&]()
+    {
+        ui::finish_undrawn_frame();
+        ui::platform_windows_new_frame();
+        ImGui::NewFrame();
+        ui::keep_windows_in_main();
+        if (panel_->visible())
+        {
+            const ui::PlatformWindowScope outside;
+            ImGui::SetNextWindowPos(ImVec2(1500.0f, 200.0f), ImGuiCond_FirstUseEver);
+            docking_.before_panel();
+            panel_->draw();
+            (void)docking_.after_panel(*panel_);
+        }
+        ui::platform_windows_end_frame();
+        ImGui::Render();
+        ui::present_platform_windows();
+        ui::release_platform_windows();
+    };
+    for (int i = 0; i < 6; ++i)
+        draw();
+    ASSERT_EQ(platform.Viewports.Size, 2);
+    ASSERT_TRUE(panel_->visible());
+    EXPECT_FALSE(ui::platform_windows_need_frame());
+
+    platform.Viewports[1]->PlatformRequestClose = true;
+    for (int i = 0; i < 2; ++i)   // the panel's last frame, and one without it
+        draw();
+    // Then as the app does: only while something asks for a frame.
+    for (int i = 0; i < 20 && ui::platform_windows_need_frame(); ++i)
+        draw();
+    EXPECT_FALSE(panel_->visible());
+    EXPECT_EQ(platform.Viewports.Size, 1);
+
+    ui::finish_undrawn_frame();
+    ui::shutdown_platform_windows();
+    main->PlatformHandle = main->PlatformUserData = nullptr;
+}
+
 #else
 TEST(PanelDocking, SkippedWithoutImGui)
 {

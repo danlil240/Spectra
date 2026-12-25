@@ -7,6 +7,7 @@
     #include "ui/shell/dock_slot.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
+    #include "ui/theme/theme.hpp"
 
 using namespace spectra;
 using namespace spectra::ui::shell;
@@ -65,6 +66,7 @@ TEST(ShellDockSlot, ASmallWindowKeepsACanvas)
             space = ImGui::GetID("space");
             room.apply(space, ImGui::GetContentRegionAvail().x);
             ImGui::DockSpace(space);
+            room.after_dock_space();
             ImGui::End();
             ImGui::PopStyleVar();
             if (left == 0)
@@ -90,6 +92,28 @@ TEST(ShellDockSlot, ASmallWindowKeepsACanvas)
     EXPECT_GT(before, 500.0f);
     EXPECT_GE(canvas(820.0f), CanvasRoom::MIN_CANVAS - 10.0f);   // the splitters
     EXPECT_NEAR(canvas(1600.0f), before, 2.0f);
+
+    // The user drags the splitter of the left panel far to the right.
+    const ImGuiDockNode* side = ImGui::DockBuilderGetNode(left);
+    io.AddMousePosEvent(side->Pos.x + side->Size.x + 1.0f, 300.0f);
+    canvas(1600.0f);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    canvas(1600.0f);
+    io.AddMousePosEvent(1500.0f, 300.0f);
+    EXPECT_NEAR(canvas(1600.0f), CanvasRoom::MIN_CANVAS, 10.0f);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    EXPECT_NEAR(canvas(1600.0f), CanvasRoom::MIN_CANVAS, 10.0f);
+    const float wide = side->Size.x;
+    // A double-click on it gives the usual width.
+    io.AddMousePosEvent(side->Pos.x + side->Size.x + 1.0f, 300.0f);
+    canvas(1600.0f);
+    for (const bool down : {true, false, true, false})
+    {
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+        canvas(1600.0f);
+    }
+    EXPECT_LT(side->Size.x, wide * 0.5f);
+    EXPECT_NEAR(side->Size.x, 1600.0f * dock_ratio_for(DockSlot::Left), 4.0f);
     ImGui::DestroyContext();
 }
 
@@ -134,6 +158,114 @@ TEST(ShellDockSlot, DockSpaceOnlyForVisiblePanelsThatDock)
 
     shell.panels().set_visible("ext.right", true);
     EXPECT_TRUE(shell.wants_dock_space());
+}
+
+// The only docked panel, closed and opened again, floated over its old place.
+TEST(ShellDockSlot, APanelComesBackDockedAfterNoneWasShown)
+{
+    ui::ThemeManager themes;
+    ui::ThemeManager::set_current(&themes);
+    themes.ensure_initialized();
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(1200.0f, 700.0f);
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    unsigned char* pixels = nullptr;
+    int            w = 0, h = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+    {
+        ImGuiIntegration imgui;
+        SpectraAppShell  shell(&imgui);
+        PanelInfo        info;
+        info.id = info.title = "ext.left";
+        info.slot            = DockSlot::Left;
+        info.default_visible = true;
+        shell.panels().add(std::make_unique<CallbackPanel>(info,
+                                                           [](bool* open)
+                                                           {
+                                                               ImGui::Begin("ext.left", open);
+                                                               ImGui::End();
+                                                           }));
+        bool       shown  = true;
+        const auto frames = [&](int count)
+        {
+            for (int i = 0; i < count; ++i)
+            {
+                ImGui::NewFrame();
+                shell.follow_shown_panels();
+                if (shell.wants_dock_space())
+                    shell.submit_dock_space({0.0f, 0.0f, 1200.0f, 700.0f});
+                shell.panels().set_visible("ext.left", shown);   // as the nav rail does
+                shell.draw_movable_panels();
+                ImGui::Render();
+            }
+        };
+        const auto docked = []
+        {
+            const ImGuiWindow* window = ImGui::FindWindowByName("ext.left");
+            return window && window->DockIsActive
+                   && ImGui::DockNodeGetRootNode(window->DockNode)->IsDockSpace();
+        };
+        frames(8);
+        ASSERT_TRUE(docked());
+        const float width = ImGui::FindWindowByName("ext.left")->Size.x;
+        shown             = false;
+        frames(8);
+        shown = true;
+        frames(8);
+        EXPECT_TRUE(docked());
+        EXPECT_NEAR(ImGui::FindWindowByName("ext.left")->Size.x, width, 1.0f);
+    }
+    ImGui::DestroyContext();
+    ui::ThemeManager::set_current(nullptr);
+}
+
+// At 1024x768 Data, Inspector and Topics together left the plot less than 100 px.
+TEST(ShellDockSlot, ANewSidePanelTakesTheRoomOfTheOldestOneInASmallWindow)
+{
+    ui::ThemeManager themes;
+    ui::ThemeManager::set_current(&themes);
+    themes.ensure_initialized();
+    for (const float width : {921.0f, 1900.0f})
+    {
+        ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(width, 552.0f);
+        io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        unsigned char* pixels = nullptr;
+        int            w = 0, h = 0;
+        io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+        ImGuiIntegration imgui;
+        SpectraAppShell  shell(&imgui);
+        shell.panels().add(panel("core.data", DockSlot::Left, false));
+        shell.panels().add(panel("core.inspector", DockSlot::Right, false));
+        shell.panels().add(panel("ext.topics", DockSlot::Left, false));
+        imgui.get_layout_manager().set_inspector_visible(false);
+        const auto open = [&](const char* id)
+        {
+            shell.set_panel_visible(id, true);
+            ImGui::NewFrame();
+            shell.follow_shown_panels();
+            ImGui::Render();
+        };
+        open("core.data");
+        open("core.inspector");
+        // These two make room for each other in LayoutManager.
+        EXPECT_TRUE(shell.panel_visible("core.data"));
+        open("ext.topics");
+        EXPECT_TRUE(shell.panel_visible("ext.topics"));
+        EXPECT_TRUE(shell.panel_visible("core.inspector"));
+        EXPECT_EQ(shell.panel_visible("core.data"), width > 1000.0f);
+        EXPECT_EQ(imgui.get_layout_manager().is_left_panel_visible(), width > 1000.0f);
+        open("core.data");
+        EXPECT_TRUE(shell.panel_visible("core.data"));
+        EXPECT_TRUE(shell.panel_visible("ext.topics"));
+        EXPECT_EQ(shell.panel_visible("core.inspector"), width > 1000.0f);
+        ImGui::DestroyContext();
+    }
+    ui::ThemeManager::set_current(nullptr);
 }
 #else
     #include <gtest/gtest.h>

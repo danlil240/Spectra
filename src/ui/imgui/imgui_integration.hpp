@@ -25,6 +25,7 @@
 
     #include "ui/docking/dock_system.hpp"
     #include "ui/figures/spectrum_figure.hpp"
+    #include "ui/figures/tab_title_fit.hpp"
     #include "ui/input/input.hpp"
     #include "ui/input/plot_cursor.hpp"
     #include "ui/commands/series_combine.hpp"
@@ -1010,7 +1011,7 @@ class ImGuiIntegration
     void draw_nav_rail();
     void draw_canvas(Figure& figure);
     void draw_inspector(Figure& figure);
-    void draw_inspector_toggle();
+    void draw_inspector_toggle(const Figure& figure);
     void draw_status_bar();
     void draw_split_view_splitters();
     void draw_splitter_menu();
@@ -1019,10 +1020,13 @@ class ImGuiIntegration
     void draw_series_rename_popup(Figure& figure);
     void draw_axis_link_indicators(Figure& figure);
     void draw_timeline_panel();
-    void draw_plugins_panel();
-    void draw_knobs_panel();
-    void draw_csv_dialog();
-    void draw_custom_transform_dialog();
+    // Height of the Timeline panel, set by the user at a UI scale of 100 %, in
+    // this window, with room for the rows that its controls need.
+    float timeline_panel_height(float unscaled) const;
+    void  draw_plugins_panel();
+    void  draw_knobs_panel();
+    void  draw_csv_dialog();
+    void  draw_custom_transform_dialog();
     // apply_series_transform() with the output choice, and what the user is
     // told about it (gaps, no subplot).  `name`: see transform_gaps_message().
     void run_transform(const std::vector<SeriesTransformTarget>& targets,
@@ -1395,15 +1399,21 @@ class ImGuiIntegration
         }
     };
     std::unordered_map<PaneTabAnimKey, PaneTabAnim, PaneTabAnimKeyHash> pane_tab_anims_;
+    bool pane_tabs_moving_ = false;   // a tab, its look or the insertion gap is on its way
+
+    // The run of tabs each pane shows when they do not all fit, by pane id.
+    std::unordered_map<uint32_t, ui::TabStripScroll> pane_tab_scroll_;
+    float                                            pane_tab_wheel_ = 0.0f;   // part of a step
+    // The tab whose close button the mouse was pressed on.
+    FigureId pane_tab_close_pressed_ = INVALID_FIGURE_ID;
 
     // Tab insertion gap animation state (for drag-between-tabs)
     struct InsertionGap
     {
-        uint32_t target_pane_id = 0;   // Pane where the gap is shown
-        size_t   insert_after_idx =
-            SIZE_MAX;               // Insert after this tab index (SIZE_MAX = before first)
-        float current_gap = 0.0f;   // Animated gap width
-        float target_gap  = 0.0f;   // Target gap width
+        uint32_t target_pane_id    = 0;          // Pane where the gap is shown
+        size_t   insert_before_idx = SIZE_MAX;   // Tab behind the gap (number of tabs: at the end)
+        float    current_gap       = 0.0f;       // Animated gap width
+        float    target_gap        = 0.0f;       // Target gap width
     };
     InsertionGap insertion_gap_;
 
@@ -1621,13 +1631,15 @@ class ImGuiIntegration
     void destroy_logo_textures();
     // Over the width @p display_w from @p left: the part of the window that no
     // docked panel covers.
-    void draw_welcome_screen(float left, float display_w, float display_h, float dt);
+    // In the part of the window that no panel takes.
+    void draw_welcome_screen(const spectra::Rect& area);
     // Runs a welcome-screen action (registry command or WELCOME_*_ID pseudo id).
     void run_welcome_action(const std::string& id);
     // Shows the Topics panel (start page "Topics / connect...").
     void show_topics_panel();
     // In-canvas "drop a file" hint over each empty axes of @p figure.
     void draw_empty_axes_hints(Figure& figure);
+    void draw_page_scrollbar(Figure& figure);
     // Opens the deferred CSV dialog request and queued CSV files (drops,
     // command line).  Called from build_ui() and build_empty_ui().
     void process_pending_opens();

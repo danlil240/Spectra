@@ -1057,6 +1057,27 @@ TEST(LayoutRecent, KeepsMostRecentFirstAndCaps)
     EXPECT_TRUE(r.empty());
 }
 
+// Two windows, or two Spectras: each read the list at its start.
+TEST(LayoutRecent, AChangeKeepsWhatAnotherWindowSaved)
+{
+    auto       norm = [](const char* p) { return fs::absolute(p).lexically_normal().string(); };
+    const auto file = fs::temp_directory_path() / "spectra_recent_layouts_two.txt";
+    fs::remove(file);
+    RecentLayouts a(file.string());
+    RecentLayouts b(file.string());
+    a.load();
+    b.load();
+    a.push("/a");
+    b.push("/b");
+    a.push("/c");
+    EXPECT_EQ(a.entries(), (std::vector<std::string>{norm("/c"), norm("/b"), norm("/a")}));
+    b.remove("/a");
+    RecentLayouts disk(file.string());
+    ASSERT_TRUE(disk.load());
+    EXPECT_EQ(disk.entries(), (std::vector<std::string>{norm("/c"), norm("/b")}));
+    fs::remove(file);
+}
+
 TEST(LayoutDock, FigureIdsAreRemapped)
 {
     const std::string dock =

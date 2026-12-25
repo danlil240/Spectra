@@ -13,7 +13,10 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include "doc_fixture.hpp"
@@ -26,6 +29,7 @@
 #include "ui/window/window_manager.hpp"
 #include "ui/workspace/document_session.hpp"
 #include "ui/workspace/figure_serializer.hpp"
+#include "ui/workspace/workspace_document.hpp"
 
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
@@ -53,9 +57,8 @@ class WindowQuit : public ::testing::Test
     {
         if (!has_display())
             GTEST_SKIP() << "No display (run under xvfb-run)";
-        app_     = std::make_unique<App>(AppConfig{.headless = false, .socket_path = ""});
-        auto& ax = app_->figure({.width = 640, .height = 480}).subplot(1, 1, 1);
-        ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 0.0f});
+        app_ = std::make_unique<App>(AppConfig{.headless = false, .socket_path = ""});
+        before_start();
         app_->init_runtime();
         if (!app_->backend() || app_->backend()->swapchain_width() == 0 || !app_->session()
             || !app_->window_manager())
@@ -68,6 +71,12 @@ class WindowQuit : public ::testing::Test
         if (app_)
             app_->shutdown_runtime();
         app_.reset();
+    }
+
+    virtual void before_start()
+    {
+        auto& ax = app_->figure({.width = 640, .height = 480}).subplot(1, 1, 1);
+        ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 0.0f});
     }
 
     void steps(int n)
@@ -134,6 +143,58 @@ TEST_F(WindowQuit, CancelledExitKeepsEveryWindowAndTheShownFigure)
     ui.document.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
     app_->step();
     EXPECT_EQ(wm->window_count(), 0u);
+}
+
+// Don't Save in the first window deleted its autosave at once; with Cancel in
+// the second one both stay open, and a crash after that lost the first one.
+TEST_F(WindowQuit, CancelledExitKeepsTheAutosaves)
+{
+    namespace fs         = std::filesystem;
+    WindowManager*   wm  = app_->window_manager();
+    WindowUIContext& one = *wm->windows().front()->ui_ctx;
+    ASSERT_TRUE(one.cmd_registry.execute("app.new_window"));
+    steps(3);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowUIContext* two = nullptr;
+    for (WindowContext* w : wm->windows())
+        if (w->ui_ctx.get() != &one)
+            two = w->ui_ctx.get();
+    ASSERT_NE(two, nullptr);
+    Figure* fig = two->fig_mgr->get_figure(two->fig_mgr->active_index());
+    ASSERT_NE(fig, nullptr);
+    test::build_fixture_figure(*fig);
+    std::vector<std::string> files;
+    for (WindowUIContext* ui : {&one, two})
+    {
+        ui->document.mark_modified();
+        files.push_back(ui->document.autosave().autosave_path());
+    }
+    wm->flush_autosaves();
+    for (const std::string& file : files)
+        ASSERT_TRUE(fs::exists(file)) << file;
+
+    ASSERT_TRUE(one.cmd_registry.execute("app.quit"));
+    steps(1);
+    ASSERT_TRUE(one.document.prompt().is_open());
+    one.document.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
+    steps(1);
+    ASSERT_TRUE(two->document.prompt().is_open());
+    two->document.resolve_prompt(UnsavedChangesPrompt::Choice::Cancel);
+    steps(2);
+    EXPECT_EQ(wm->window_count(), 2u);
+    for (const std::string& file : files)
+        EXPECT_TRUE(fs::exists(file)) << file;
+
+    // Both answered: nothing is offered at the next start.
+    ASSERT_TRUE(one.cmd_registry.execute("app.quit"));
+    steps(1);
+    one.document.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
+    ASSERT_TRUE(two->document.prompt().is_open());
+    two->document.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
+    app_->step();
+    EXPECT_EQ(wm->window_count(), 0u);
+    for (const std::string& file : files)
+        EXPECT_FALSE(fs::exists(file)) << file;
 }
 
 // Exit with an empty new figure asked to save it.
@@ -641,6 +702,101 @@ TEST_F(WindowQuit, NothingOfAMinimisedWindowIsVisible)
     EXPECT_TRUE(WindowManager::nothing_visible(true, 640, 480));
     EXPECT_TRUE(WindowManager::nothing_visible(false, 0, 0)) << "minimised on Windows";
     EXPECT_FALSE(app_->window_manager()->is_minimized(*app_->window_manager()->windows().front()));
+}
+
+// Two windows with unsaved changes when the app was killed.
+class WindowRecovery : public WindowQuit
+{
+   protected:
+    void before_start() override
+    {
+        namespace fs = std::filesystem;
+        fs::create_directories(DocumentSession::default_autosave_dir());
+        Figure fig;
+        test::build_fixture_figure(fig);
+        const auto now = fs::file_time_type::clock::now();
+        for (int i = 0; i < 2; ++i)
+        {
+            std::ostringstream blob(std::ios::binary);
+            FigureSerializer::save(blob, fig);
+            const std::string file = DocumentSession::default_autosave_dir() + "/autosave-999997-"
+                                     + (i == 0 ? "aa" : "bb") + ".spectra";
+            std::ofstream(file, std::ios::binary)
+                << WorkspaceDocument::encode({"{}", {blob.str()}});
+            fs::last_write_time(file, now - std::chrono::minutes(i));
+            DocumentSession::RecoveryInfo info;
+            info.original_path = paths_[i];
+            info.figures       = 1;
+            DocumentSession::write_recovery_info(file, info);
+        }
+    }
+    const std::string paths_[2] = {"/nowhere/first.spectra", "/nowhere/second.spectra"};
+};
+
+// Both came back as tabs of one untitled window.
+TEST_F(WindowRecovery, EachWorkspaceGetsItsWindowAndItsFile)
+{
+    if (DocumentSession::process_alive(999997))
+        GTEST_SKIP() << "test pid is in use";
+    namespace fs         = std::filesystem;
+    WindowManager*   wm  = app_->window_manager();
+    WindowUIContext& one = *wm->windows().front()->ui_ctx;
+    ASSERT_EQ(one.document.recovery_files().size(), 2u);
+    const std::string              second_file = one.document.recovery_files()[1];
+    const std::vector<std::string> data{fs::absolute("imu.csv").lexically_normal().string()};
+    one.data_sidebar.add_unloaded_files(data);
+    ASSERT_EQ(one.document.restore_recovery(), 2u);
+    steps(4);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowUIContext* two = nullptr;
+    for (WindowContext* w : wm->windows())
+        if (w->ui_ctx.get() != &one)
+            two = w->ui_ctx.get();
+    ASSERT_NE(two, nullptr);
+    size_t i = 0;
+    for (WindowUIContext* ui : {&one, two})
+    {
+        EXPECT_EQ(ui->document.path(), paths_[i++]);
+        EXPECT_TRUE(ui->document.is_modified());
+        EXPECT_EQ(ui->fig_mgr->count(), 1u);
+        EXPECT_NE(ui->fig_mgr->get_figure(ui->fig_mgr->active_index()), nullptr);
+        EXPECT_EQ(ui->data_sidebar.files(), data);
+    }
+    // The copy belongs to the new window now, until its autosave has the work.
+    const auto left = []
+    {
+        size_t n = 0;
+        for (const auto& e : fs::directory_iterator(DocumentSession::default_autosave_dir()))
+            n += e.path().filename().string().starts_with("recovering-")
+                         && e.path().extension() == ".spectra"
+                     ? 1
+                     : 0;
+        return n;
+    };
+    EXPECT_FALSE(fs::exists(second_file));
+    EXPECT_EQ(left(), 2u);
+    wm->flush_autosaves();
+    EXPECT_EQ(left(), 0u);
+    for (WindowUIContext* ui : {&one, two})
+    {
+        EXPECT_TRUE(fs::exists(ui->document.autosave().autosave_path()));
+        ui->document.closing();
+    }
+}
+
+// Log-out, shutdown, kill.  The last test: the request stays for the process.
+TEST_F(WindowQuit, ExitBySignalKeepsTheLastEdits)
+{
+    namespace fs        = std::filesystem;
+    WindowUIContext& ui = *app_->window_manager()->windows().front()->ui_ctx;
+    ui.fig_mgr->get_figure(ui.fig_mgr->active_index())->axes()[0]->title("just now");
+    const std::string file = ui.document.autosave().autosave_path();
+    EXPECT_FALSE(fs::exists(file));
+    App::request_exit();
+    app_->shutdown_runtime();
+    EXPECT_TRUE(fs::exists(file));
+    fs::remove(file);
+    fs::remove(DocumentSession::recovery_info_path(file));
 }
 
 #endif   // SPECTRA_USE_GLFW && SPECTRA_USE_IMGUI

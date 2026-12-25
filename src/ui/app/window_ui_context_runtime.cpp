@@ -18,6 +18,35 @@
 namespace spectra
 {
 
+namespace
+{
+
+// Takes a figure out of its pane.  The focus stays in that pane, or goes to the
+// one that takes its room: the next active figure is one that can be seen.
+void leave_pane(WindowUIContext& ui, FigureId id)
+{
+    DockSystem& dock = ui.dock_system;
+    SplitPane*  pane = dock.is_split() ? dock.split_view().pane_for_figure(id) : nullptr;
+    if (!pane)
+        return;
+    const bool active = ui.fig_mgr && ui.fig_mgr->active_index() == id;
+    FigureId   next   = INVALID_FIGURE_ID;
+    if (pane->figure_count() > 1)
+    {
+        pane->remove_figure(id);
+        next = pane->figure_index();
+    }
+    else
+    {
+        dock.close_split(id);
+        next = dock.active_figure_index();
+    }
+    if (active && next != id)
+        ui.fig_mgr->switch_to(next);
+}
+
+}   // namespace
+
 MovedFigure begin_figure_move(WindowUIContext& from, FigureId id, const Figure* figure)
 {
     MovedFigure moved;
@@ -26,6 +55,7 @@ MovedFigure begin_figure_move(WindowUIContext& from, FigureId id, const Figure* 
         moved.overlays = from.data_interaction->capture_overlay_snapshot(*figure);
     if (from.ops_undo)
         moved.undo = from.ops_undo->take_figure(from.undo_mgr, id, figure);
+    leave_pane(from, id);
     return moved;
 }
 

@@ -46,6 +46,7 @@
 #include "ui/workspace/host_build_id.hpp"
 #include "ui/app/file_open_handlers.hpp"
 #include "ui/app/window_host.hpp"
+#include "ui/window/app_identity.hpp"
 #include "ui/app/app_native_plugin_host.hpp"
 #include "ui/app/launch_files.hpp"
 #include "core/config_paths.hpp"
@@ -129,6 +130,8 @@ App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(conf
     // creation and requires the SDL video subsystem to be running.
     if (!config_.headless)
     {
+        // Desktops list the windows of an app under this name.
+        SDL_SetHint(SDL_HINT_APP_ID, window_class(this_desktop_app_id()).c_str());
         if (!SDL_Init(SDL_INIT_VIDEO))
         {
             SPECTRA_LOG_ERROR("app",
@@ -1746,9 +1749,14 @@ void App::shutdown_runtime()
     SPECTRA_LOG_INFO("main_loop", "Exited main render loop");
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-    // Images still being rendered are waited for: not with a frozen window.
     if (rt.window_mgr)
+    {
+        // Ended by a signal: nobody was asked whether to save.
+        if (s_exit_requested_.load(std::memory_order_relaxed))
+            rt.window_mgr->flush_autosaves();
+        // Images still being rendered are waited for: not with a frozen window.
         rt.window_mgr->hide_all();
+    }
 #endif
     rt.png_export.finish_offscreen(registry_);
 

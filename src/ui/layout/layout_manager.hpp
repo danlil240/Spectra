@@ -76,7 +76,15 @@ class LayoutManager
     bool has_canvas_override() const { return canvas_override_set_; }
 
     // Bottom panel (timeline)
-    void  set_bottom_panel_height(float h) { bottom_panel_height_ = h; }
+    void set_bottom_panel_height(float h) { bottom_panel_height_ = bottom_panel_target_ = h; }
+    // Where the bottom panel slides to with the next frames (0 closes it).
+    void set_bottom_panel_target(float h) { bottom_panel_target_ = h; }
+    // Slides the bottom panel towards @p target by one frame.
+    void slide_bottom_panel(float target, float dt)
+    {
+        bottom_panel_target_ = target;
+        bottom_panel_height_ = smooth_toward(bottom_panel_height_, target, ANIM_SPEED, dt);
+    }
     float bottom_panel_height() const { return bottom_panel_height_; }
 
     // State queries
@@ -167,6 +175,9 @@ class LayoutManager
     static constexpr float INSPECTOR_TAB_HEIGHT = 52.0f;
     // Smallest right figure margin that keeps plots clear of the inspector tab.
     static constexpr float INSPECTOR_TAB_CLEARANCE = INSPECTOR_TAB_WIDTH + 10.0f;
+    // Scrollbar of a page of subplots and its distance from the right edge.
+    static constexpr float PAGE_SCROLLBAR_WIDTH = 12.0f;
+    static constexpr float PAGE_SCROLLBAR_PAD   = 2.0f;
 
     // Right margin to use for subplot layout in a canvas that shows the inspector tab:
     // the figure's own margin (at ui_scale), widened so the tab never sits on the plot area.
@@ -206,6 +217,7 @@ class LayoutManager
     float nav_rail_collapsed_width_ = NAV_RAIL_COLLAPSED_WIDTH;
     float nav_rail_expanded_width_  = NAV_RAIL_EXPANDED_WIDTH;
     float bottom_panel_height_      = 0.0f;   // Timeline panel height (0 when hidden)
+    float bottom_panel_target_      = 0.0f;   // where its height is going
     bool  left_panel_visible_       = false;
     float left_panel_width_         = LEFT_PANEL_DEFAULT_WIDTH;
     float left_fit_width_           = 0.0f;   // drawn width (0 when hidden / no room)

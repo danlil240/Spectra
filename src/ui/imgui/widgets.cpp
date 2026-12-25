@@ -1554,6 +1554,30 @@ bool icon_button(const char* cmdId, ui::Icon icon, const char* tooltip, bool act
 
 // ─── Tooltip above an item ───────────────────────────────────────────────────
 
+void tooltip(const char* text)
+{
+    const ImGuiContext& g        = *ImGui::GetCurrentContext();
+    ImVec2              padding  = g.Style.WindowPadding;
+    float               rounding = g.Style.WindowRounding;
+    float               border   = g.Style.WindowBorderSize;
+    // What the first push of a value replaced is the theme's.
+    for (auto it = g.StyleVarStack.end(); it != g.StyleVarStack.begin();)
+    {
+        --it;
+        if (it->VarIdx == ImGuiStyleVar_WindowPadding)
+            padding = ImVec2(it->BackupFloat[0], it->BackupFloat[1]);
+        else if (it->VarIdx == ImGuiStyleVar_WindowRounding)
+            rounding = it->BackupFloat[0];
+        else if (it->VarIdx == ImGuiStyleVar_WindowBorderSize)
+            border = it->BackupFloat[0];
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, rounding);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, border);
+    ImGui::SetTooltip("%s", text);
+    ImGui::PopStyleVar(3);
+}
+
 void item_tooltip_above(const char* text)
 {
     const ImVec2         lo  = ImGui::GetItemRectMin();
@@ -1760,15 +1784,32 @@ int empty_state(ui::Icon                          icon,
     if (subtitle && subtitle[0] != '\0')
     {
         ImGui::Dummy(ImVec2(0.0f, tokens::SPACE_1 * s));
-        // PushTextWrapPos takes a window-local x, like start_x.
-        ImGui::PushTextWrapPos(start_x + max_w);
         ImGui::PushStyleColor(
             ImGuiCol_Text,
             ImVec4(c.text_tertiary.r, c.text_tertiary.g, c.text_tertiary.b, c.text_tertiary.a));
-        ImGui::SetCursorPosX(start_x);
-        ImGui::TextWrapped("%s", subtitle);
+        // Wrapped by hand: every line is centred, like the title.
+        ImGui::BeginGroup();
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+        const char* const end = subtitle + std::strlen(subtitle);
+        for (const char* line = subtitle; line < end;)
+        {
+            const char* stop =
+                static_cast<const char*>(std::memchr(line, '\n', static_cast<size_t>(end - line)));
+            stop = ImGui::GetFont()->CalcWordWrapPosition(ImGui::GetFontSize(),
+                                                          line,
+                                                          stop ? stop : end,
+                                                          max_w);
+            if (stop == line)
+                ++stop;
+            ImGui::SetCursorPosX(start_x + (max_w - ImGui::CalcTextSize(line, stop).x) * 0.5f);
+            ImGui::TextUnformatted(line, stop);
+            line = stop;
+            while (line < end && (*line == ' ' || *line == '\n'))
+                ++line;
+        }
+        ImGui::PopStyleVar();
+        ImGui::EndGroup();
         ImGui::PopStyleColor();
-        ImGui::PopTextWrapPos();
     }
 
     int clicked = -1;

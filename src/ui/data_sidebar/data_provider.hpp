@@ -54,6 +54,7 @@ struct DataSource
         Stopped,   // a live source that can be started
         Running,
         Faulted,
+        NotLoaded,   // a file of the opened workspace, read once it is clicked
     };
 
     std::string            name;
@@ -132,6 +133,12 @@ class DataProvider
 
     // Start / stop a live source.  Returns false if unsupported.
     virtual bool set_source_running(uint64_t /*source_key*/, bool /*run*/) { return false; }
+
+    // Files behind the sources, NotLoaded ones too: a workspace keeps them.
+    virtual void list_files(std::vector<std::string>& /*out*/) const {}
+    // List @p path as NotLoaded; set_source_running(key, true) opens it.
+    // False when it is not a file of this provider.
+    virtual bool add_unloaded(const std::string& /*path*/) { return false; }
 
     // Close / forget a source (e.g. a log file).  Returns false if unsupported.
     virtual bool supports_close() const { return false; }

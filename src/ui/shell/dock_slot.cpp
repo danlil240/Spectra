@@ -6,6 +6,7 @@
 
     #include "imgui.h"
     #include "imgui_internal.h"
+    #include "ui/shell/panel_docking.hpp"
 
 namespace spectra::ui::shell
 {
@@ -18,6 +19,19 @@ ImGuiDockNode* canvas_below(ImGuiDockNode* node)
         return node && node->IsCentralNode() ? node : nullptr;
     ImGuiDockNode* found = canvas_below(node->ChildNodes[0]);
     return found ? found : canvas_below(node->ChildNodes[1]);
+}
+
+bool on_splitter(const ImGuiDockNode& side, bool left)
+{
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    if (!side.HostWindow || !g.HoveredWindow
+        || g.HoveredWindow->RootWindowDockTree != side.HostWindow->RootWindowDockTree)
+        return false;
+    const float  edge  = left ? side.Pos.x + side.Size.x : side.Pos.x;
+    const float  reach = g.WindowsBorderHoverPadding + g.Style.DockingSeparatorSize;
+    const ImVec2 mouse = g.IO.MousePos;
+    return std::abs(mouse.x - edge) <= reach && mouse.y >= side.Pos.y
+           && mouse.y < side.Pos.y + side.Size.y;
 }
     #endif
 }   // namespace
@@ -108,10 +122,46 @@ void CanvasRoom::apply(unsigned int dockspace_id, float width)
         const float now = found[i] ? found[i]->SizeRef.x : 0.0f;
         const auto  id  = found[i] ? found[i]->ID : 0;
         if (sides_[i].node != id)
+        {
+            sides_[i] = {id, now, now};
+            fit       = true;
+        }
+        else if (found[i] && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)
+                 && on_splitter(*found[i], i == 0))
+        {
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const DockSlot    slot  = i == 0 ? DockSlot::Left : DockSlot::Right;
+            sides_[i].wanted =
+                std::floor(width
+                           * comfortable_share(slot,
+                                               dock_ratio_for(slot),
+                                               {0.0f, 0.0f, width, 0.0f},
+                                               style.FontScaleMain * style.FontScaleDpi));
             fit = true;
-        else if (std::abs(now - sides_[i].given) <= 1.0f)
-            continue;
-        sides_[i] = {id, now, now};   // new, or dragged by the user
+        }
+        else if (std::abs(now - sides_[i].given) > 1.0f)
+        {
+            sides_[i] = {id, now, now};   // dragged by the user
+        }
+    }
+    // Dear ImGui lets the splitter follow the pointer to the other side of the
+    // window: it sees the pointer no further than the canvas can give way.
+    ImVec2& mouse = ImGui::GetIO().MousePos;
+    mouse_x_      = mouse.x;
+    for (int i = 0; i < 2; ++i)
+    {
+        if (found[i] && ImGui::IsMouseClicked(ImGuiMouseButton_Left)
+            && on_splitter(*found[i], i == 0))
+            dragged_ = i;
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        dragged_ = -1;
+    if (dragged_ >= 0 && found[dragged_])
+    {
+        const ImGuiDockNode& side = *found[dragged_];
+        const float most = std::max(width - sides_[1 - dragged_].given - MIN_CANVAS, MIN_SIDE);
+        mouse.x          = dragged_ == 0 ? std::min(mouse.x, side.Pos.x + most)
+                                         : std::max(mouse.x, side.Pos.x + side.Size.x - most);
     }
     if (!fit)
         return;
@@ -126,6 +176,13 @@ void CanvasRoom::apply(unsigned int dockspace_id, float width)
     #else
     (void)dockspace_id;
     (void)width;
+    #endif
+}
+
+void CanvasRoom::after_dock_space()
+{
+    #ifdef IMGUI_HAS_DOCK
+    ImGui::GetIO().MousePos.x = mouse_x_;
     #endif
 }
 }   // namespace spectra::ui::shell

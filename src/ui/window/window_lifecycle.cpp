@@ -194,7 +194,7 @@ WindowContext* WindowManager::create_window(uint32_t           width,
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
-    set_wayland_app_id();
+    set_app_id_hints();
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     GLFWwindow* glfw_win = glfwCreateWindow(static_cast<int>(width),
                                             static_cast<int>(height),
@@ -303,14 +303,35 @@ void WindowManager::request_close(uint32_t window_id)
 
 void WindowManager::close_step(uint32_t window_id, uint64_t attempt)
 {
-    if (WindowContext* wctx = find_window(window_id);
-        wctx
+    WindowContext* wctx = find_window(window_id);
+    if (wctx
         && !confirm_close(
             *wctx,
             [this, window_id, attempt]() { close_step(window_id, attempt); },
             attempt))
         return;
-    pending_close_ids_.push_back(window_id);
+    if (wctx)
+        close_confirmed(*wctx);
+    else
+        pending_close_ids_.push_back(window_id);
+}
+
+void WindowManager::close_confirmed(WindowContext& wctx)
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (wctx.ui_ctx)
+        wctx.ui_ctx->document.closing();
+#endif
+    pending_close_ids_.push_back(wctx.id);
+}
+
+void WindowManager::flush_autosaves()
+{
+#ifdef SPECTRA_USE_IMGUI
+    for (WindowContext* wctx : active_ptrs_)
+        if (wctx && wctx->ui_ctx)
+            wctx->ui_ctx->document.flush_autosave();
+#endif
 }
 
 void WindowManager::show_new_window(WindowContext& wctx)
@@ -377,7 +398,7 @@ void WindowManager::quit_step(uint64_t attempt)
     for (WindowContext* wctx : windows)
     {
         if (wctx)
-            pending_close_ids_.push_back(wctx->id);
+            close_confirmed(*wctx);
     }
 }
 
@@ -948,6 +969,78 @@ WindowContext* WindowManager::create_first_window_with_ui(void*                 
 
 // ── Secondary window with UI ────────────────────────────────────────────────
 
+void WindowManager::place_window(WindowContext& wctx, int screen_x, int screen_y)
+{
+    if (!wctx.glfw_window)
+        return;
+    int                         clamped_x = screen_x;
+    int                         clamped_y = screen_y;
+    std::vector<ScreenWorkArea> areas;
+    int                         win_w = 0;
+    int                         win_h = 0;
+    // A maximized window cannot be moved.
+#ifdef SPECTRA_USE_GLFW
+    auto* glfw_win = static_cast<GLFWwindow*>(wctx.glfw_window);
+    if (glfwGetWindowAttrib(glfw_win, GLFW_MAXIMIZED))
+        glfwRestoreWindow(glfw_win);
+    int           mon_count = 0;
+    GLFWmonitor** mons      = glfwGetMonitors(&mon_count);
+    for (int i = 0; mons && i < mon_count; ++i)
+    {
+        ScreenWorkArea a;
+        glfwGetMonitorWorkarea(mons[i], &a.x, &a.y, &a.w, &a.h);
+        areas.push_back(a);
+    }
+    glfwGetWindowSize(glfw_win, &win_w, &win_h);
+#elif defined(SPECTRA_USE_SDL3)
+    auto* sdl_win = static_cast<SDL_Window*>(wctx.glfw_window);
+    if (SDL_GetWindowFlags(sdl_win) & SDL_WINDOW_MAXIMIZED)
+        SDL_RestoreWindow(sdl_win);
+    int            display_count = 0;
+    SDL_DisplayID* displays      = SDL_GetDisplays(&display_count);
+    for (int i = 0; displays && i < display_count; ++i)
+    {
+        SDL_Rect r{};
+        if (SDL_GetDisplayUsableBounds(displays[i], &r))
+            areas.push_back({r.x, r.y, r.w, r.h});
+    }
+    SDL_free(displays);
+    SDL_GetWindowSize(sdl_win, &win_w, &win_h);
+#endif
+    if (!areas.empty())
+    {
+        int idx = work_area_with_most_overlap(screen_x, screen_y, win_w, win_h, areas);
+        if (idx < 0)
+        {
+            // Point may be near a monitor border: match by point containment
+            for (size_t i = 0; i < areas.size(); ++i)
+            {
+                if (screen_x >= areas[i].x && screen_x < areas[i].x + areas[i].w
+                    && screen_y >= areas[i].y && screen_y < areas[i].y + areas[i].h)
+                {
+                    idx = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+        if (idx >= 0)
+        {
+            auto [kx, ky] = keep_window_in_work_area(screen_x,
+                                                     screen_y,
+                                                     win_w,
+                                                     win_h,
+                                                     0,
+                                                     32,
+                                                     0,
+                                                     0,
+                                                     areas[static_cast<size_t>(idx)]);
+            clamped_x     = kx;
+            clamped_y     = ky;
+        }
+    }
+    set_window_position(wctx, clamped_x, clamped_y);
+}
+
 WindowContext* WindowManager::create_window_with_ui(uint32_t           width,
                                                     uint32_t           height,
                                                     const std::string& title,
@@ -979,72 +1072,8 @@ WindowContext* WindowManager::create_window_with_ui(uint32_t           width,
         return nullptr;
     wctx->positioned = explicit_pos;
 
-    // Set window position (clamped inside the target monitor's work area so
-    // tear-offs near screen edges never spawn mostly off-screen).
     if (explicit_pos)
-    {
-        int                         clamped_x = screen_x;
-        int                         clamped_y = screen_y;
-        std::vector<ScreenWorkArea> areas;
-        int                         win_w = static_cast<int>(width);
-        int                         win_h = static_cast<int>(height);
-#ifdef SPECTRA_USE_GLFW
-        int           mon_count = 0;
-        GLFWmonitor** mons      = glfwGetMonitors(&mon_count);
-        for (int i = 0; mons && i < mon_count; ++i)
-        {
-            ScreenWorkArea a;
-            glfwGetMonitorWorkarea(mons[i], &a.x, &a.y, &a.w, &a.h);
-            areas.push_back(a);
-        }
-        if (wctx->glfw_window)
-            glfwGetWindowSize(static_cast<GLFWwindow*>(wctx->glfw_window), &win_w, &win_h);
-#elif defined(SPECTRA_USE_SDL3)
-        int            display_count = 0;
-        SDL_DisplayID* displays      = SDL_GetDisplays(&display_count);
-        for (int i = 0; displays && i < display_count; ++i)
-        {
-            SDL_Rect r{};
-            if (SDL_GetDisplayUsableBounds(displays[i], &r))
-                areas.push_back({r.x, r.y, r.w, r.h});
-        }
-        SDL_free(displays);
-        if (wctx->glfw_window)
-            SDL_GetWindowSize(static_cast<SDL_Window*>(wctx->glfw_window), &win_w, &win_h);
-#endif
-        if (!areas.empty())
-        {
-            int idx = work_area_with_most_overlap(screen_x, screen_y, win_w, win_h, areas);
-            if (idx < 0)
-            {
-                // Point may be near a monitor border: match by point containment
-                for (size_t i = 0; i < areas.size(); ++i)
-                {
-                    if (screen_x >= areas[i].x && screen_x < areas[i].x + areas[i].w
-                        && screen_y >= areas[i].y && screen_y < areas[i].y + areas[i].h)
-                    {
-                        idx = static_cast<int>(i);
-                        break;
-                    }
-                }
-            }
-            if (idx >= 0)
-            {
-                auto [kx, ky] = keep_window_in_work_area(screen_x,
-                                                         screen_y,
-                                                         win_w,
-                                                         win_h,
-                                                         0,
-                                                         32,
-                                                         0,
-                                                         0,
-                                                         areas[static_cast<size_t>(idx)]);
-                clamped_x     = kx;
-                clamped_y     = ky;
-            }
-        }
-        set_window_position(*wctx, clamped_x, clamped_y);
-    }
+        place_window(*wctx, screen_x, screen_y);
 
     // Set figure assignment
     wctx->assigned_figure_index = initial_figure_id;

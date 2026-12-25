@@ -13,6 +13,7 @@
 #include <functional>
 #include <span>
 
+#include "ui/app/launch_files.hpp"
 #include "ui/data_sidebar/data_sidebar_model.hpp"
 #include "ui/figures/figure_manager.hpp"
 #include "ui/figures/subplot_ops.hpp"
@@ -44,6 +45,68 @@ DragPayload make_payload(const char* type, const T& value)
 
 }   // namespace
 
+// ─── UnloadedFiles ───────────────────────────────────────────────────────────
+
+namespace
+{
+std::string absolute_path(const std::string& path)
+{
+    std::error_code   ec;
+    const std::string abs = std::filesystem::absolute(path, ec).lexically_normal().string();
+    return ec ? path : abs;
+}
+
+// Not one of the small numbers that loaded files have.
+uint64_t unloaded_key(const std::string& path)
+{
+    return static_cast<uint64_t>(std::hash<std::string>{}(path)) | (uint64_t{1} << 63);
+}
+}   // namespace
+
+void UnloadedFiles::add(const std::string& path)
+{
+    const std::string abs = absolute_path(path);
+    if (std::find(paths_.begin(), paths_.end(), abs) == paths_.end())
+        paths_.push_back(abs);
+}
+
+void UnloadedFiles::remove(const std::string& path)
+{
+    if (!paths_.empty())
+        std::erase(paths_, absolute_path(path));
+}
+
+bool UnloadedFiles::open(uint64_t key) const
+{
+    for (const std::string& path : paths_)
+        if (unloaded_key(path) == key)
+        {
+            if (open_)
+                open_(std::string(path));   // a copy: opening it may take it off the list
+            return true;
+        }
+    return false;
+}
+
+bool UnloadedFiles::close(uint64_t key)
+{
+    return std::erase_if(paths_, [key](const std::string& p) { return unloaded_key(p) == key; })
+           > 0;
+}
+
+void UnloadedFiles::list_sources(std::vector<DataSource>& out) const
+{
+    for (const std::string& path : paths_)
+    {
+        DataSource src;
+        src.name   = std::filesystem::path(path).filename().string();
+        src.detail = "not loaded";
+        src.key    = unloaded_key(path);
+        src.state  = DataSource::State::NotLoaded;
+        out.push_back(std::move(src));
+    }
+}
+
 // ─── LogFileProvider ─────────────────────────────────────────────────────────
 
 void LogFileProvider::list_sources(std::vector<DataSource>& out)
@@ -54,6 +117,7 @@ void LogFileProvider::list_sources(std::vector<DataSource>& out)
     {
         if (!file.reader)
             continue;
+        unloaded_.remove(file.path);
         const auto& fields = file.reader->fields();
         DataSource  src;
         src.name   = file.name;
@@ -81,6 +145,28 @@ void LogFileProvider::list_sources(std::vector<DataSource>& out)
         }
         out.push_back(std::move(src));
     }
+    unloaded_.list_sources(out);
+}
+
+void LogFileProvider::list_files(std::vector<std::string>& out) const
+{
+    if (panel_)
+        for (const auto& file : panel_->files())
+            out.push_back(absolute_path(file.path));
+    out.insert(out.end(), unloaded_.paths().begin(), unloaded_.paths().end());
+}
+
+bool LogFileProvider::add_unloaded(const std::string& path)
+{
+    if (!panel_ || !panel_->can_open(path))
+        return false;
+    unloaded_.add(path);
+    return true;
+}
+
+bool LogFileProvider::set_source_running(uint64_t source_key, bool run)
+{
+    return run && unloaded_.open(source_key);
 }
 
 PlotResult LogFileProvider::plot_field(uint64_t source_key, uint64_t field_key, const PlotTarget& t)
@@ -103,6 +189,8 @@ DragPayload LogFileProvider::drag_payload(uint64_t source_key, uint64_t field_ke
 
 bool LogFileProvider::close_source(uint64_t source_key)
 {
+    if (unloaded_.close(source_key))
+        return true;
     if (!panel_ || !panel_->find_file(static_cast<uint32_t>(source_key)))
         return false;
     panel_->close_file(static_cast<uint32_t>(source_key));
@@ -336,10 +424,31 @@ uint64_t CsvProvider::open_file(const std::string& path)
     return add_file(path, parse_csv(path));
 }
 
+void CsvProvider::list_files(std::vector<std::string>& out) const
+{
+    for (const File& file : files_)
+        out.push_back(absolute_path(file.path));
+    out.insert(out.end(), unloaded_.paths().begin(), unloaded_.paths().end());
+}
+
+bool CsvProvider::add_unloaded(const std::string& path)
+{
+    if (classify_open_file(path) != OpenFileKind::Csv)
+        return false;
+    unloaded_.add(path);
+    return true;
+}
+
+bool CsvProvider::set_source_running(uint64_t source_key, bool run)
+{
+    return run && unloaded_.open(source_key);
+}
+
 void CsvProvider::list_sources(std::vector<DataSource>& out)
 {
     for (const auto& file : files_)
     {
+        unloaded_.remove(file.path);
         const CsvData& d = *file.data;
         DataSource     src;
         src.name     = file.name;
@@ -371,6 +480,7 @@ void CsvProvider::list_sources(std::vector<DataSource>& out)
         }
         out.push_back(std::move(src));
     }
+    unloaded_.list_sources(out);
 }
 
 PlotResult CsvProvider::plot_field(uint64_t source_key, uint64_t field_key, const PlotTarget& t)
@@ -408,6 +518,8 @@ std::string CsvProvider::field_binding(uint64_t source_key, uint64_t field_key) 
 
 bool CsvProvider::close_source(uint64_t source_key)
 {
+    if (unloaded_.close(source_key))
+        return true;
     const auto it = std::find_if(files_.begin(),
                                  files_.end(),
                                  [&](const File& f) { return f.id == source_key; });
@@ -454,10 +566,11 @@ std::string CsvProvider::empty_hint() const
 CsvProvider* install_builtin_providers(DataSidebarModel& model, const BuiltinProviderHooks& hooks)
 {
     if (hooks.log_panel)
-        model.add_provider(
-            std::make_unique<LogFileProvider>(hooks.log_panel, hooks.open_log_dialog));
+        model.add_provider(std::make_unique<LogFileProvider>(hooks.log_panel,
+                                                             hooks.open_log_dialog,
+                                                             hooks.open_file));
     auto* csv = static_cast<CsvProvider*>(
-        model.add_provider(std::make_unique<CsvProvider>(hooks.open_csv_dialog)));
+        model.add_provider(std::make_unique<CsvProvider>(hooks.open_csv_dialog, hooks.open_file)));
     if (hooks.topics_panel)
         model.add_provider(std::make_unique<TopicProvider>(hooks.topics_panel));
     return csv;

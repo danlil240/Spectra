@@ -1064,6 +1064,20 @@ TEST_F(FigureManagerTest, AddFigureDuplicateIsNoop)
     EXPECT_EQ(mgr.count(), 1u);
 }
 
+TEST_F(FigureManagerTest, FileNameComesFromAChosenTitle)
+{
+    FigureManager  mgr(registry_);
+    const FigureId id = mgr.active_index();
+    EXPECT_EQ(mgr.file_name_for(id), "");
+    mgr.set_title(id, "live");
+    EXPECT_EQ(mgr.file_name_for(id), "live");
+    mgr.set_title(id, "rate [m/s]: \"a\".");
+    EXPECT_EQ(mgr.file_name_for(id), "rate [m_s]_ _a_");
+    mgr.set_title(id, "/");
+    EXPECT_EQ(mgr.file_name_for(id), "");
+    EXPECT_EQ(mgr.file_name_for(INVALID_FIGURE_ID), "");
+}
+
 TEST_F(FigureManagerTest, RemoveLastFigureSetsInvalidActive)
 {
     FigureManager mgr(registry_);

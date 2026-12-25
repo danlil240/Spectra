@@ -589,7 +589,7 @@ void ImGuiIntegration::draw_layout_session()
 float ImGuiIntegration::timeline_target_height() const
 {
     return show_timeline_ && timeline_editor_ && layout_manager_
-               ? timeline_height_ * layout_manager_->ui_scale() + timeline_rows_h_
+               ? timeline_panel_height(timeline_height_)
                : 0.0f;
 }
 
@@ -597,10 +597,9 @@ bool ImGuiIntegration::has_active_chrome_animations() const
 {
     if (layout_manager_ && layout_manager_->is_animating())
         return true;
-    // The timeline sliding open or closed.
-    if (layout_manager_ && layout_manager_->bottom_panel_height() != timeline_target_height())
-        return true;
     if (app_shell_ && app_shell_->panels_settling())
+        return true;
+    if (pane_tabs_moving_)
         return true;
     if (ui::widgets::any_section_animations_active())
         return true;
@@ -679,6 +678,7 @@ void ImGuiIntegration::new_frame()
 {
     if (!initialized_)
         return;
+    pane_tabs_moving_ = false;   // set when the strips are drawn
     ui::finish_undrawn_frame();
     ImGui_ImplVulkan_NewFrame();
     if (mouse_passthrough_)   // the backend sets it from this, on every frame
@@ -1141,14 +1141,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
 
     // Update bottom panel height so canvas shrinks when timeline is open
     if (layout_manager_)
-    {
-        float cur_h = layout_manager_->bottom_panel_height();
-        layout_manager_->set_bottom_panel_height(
-            LayoutManager::smooth_toward(cur_h,
-                                         timeline_target_height(),
-                                         12.0f,
-                                         reduced_motion_ ? 0.0f : dt));
-    }
+        layout_manager_->slide_bottom_panel(timeline_target_height(), reduced_motion_ ? 0.0f : dt);
 
     // Opaque chrome backdrops cover the plot clear color in UI zones during
     // live resize when layout briefly lags the swapchain extent.
@@ -1171,6 +1164,18 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
             if (fn)
                 fn(figure);
     }
+    // Where each figure is visible, as in the layout of the plots.
+    if (layout_manager_)
+    {
+        const SplitPane* root = dock_system_ ? dock_system_->split_view().root() : nullptr;
+        ui::set_figure_area(
+            &figure,
+            root && root->is_leaf() ? root->content_bounds() : layout_manager_->canvas_rect());
+        if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
+            for (const auto& pane : dock_system_->get_pane_infos())
+                if (const Figure* shown = get_figure_ptr_(pane.figure_index))
+                    ui::set_figure_area(shown, pane.bounds);
+    }
     draw_canvas(figure);
     draw_plot_overlays(figure);
     draw_axis_link_indicators(figure);
@@ -1185,7 +1190,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         app_shell_->draw_registered_panels();
     else if (layout_manager_->inspector_animated_width() >= 1.0f)
         draw_inspector(figure);
-    draw_inspector_toggle();
+    draw_inspector_toggle(figure);
     // An edit made in the inspector is recorded when the inspector draws
     // after its widget was released; hidden (or showing the data editor) it
     // does not draw, so record it here.
@@ -1318,18 +1323,6 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         ImGui::End();
         ImGui::PopStyleVar(2);
     }
-    // Where each figure is visible, as in the layout of the plots.
-    if (layout_manager_)
-    {
-        const SplitPane* root = dock_system_ ? dock_system_->split_view().root() : nullptr;
-        ui::set_figure_area(
-            &figure,
-            root && root->is_leaf() ? root->content_bounds() : layout_manager_->canvas_rect());
-        if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
-            for (const auto& pane : dock_system_->get_pane_infos())
-                if (const Figure* shown = get_figure_ptr_(pane.figure_index))
-                    ui::set_figure_area(shown, pane.bounds);
-    }
     if (data_interaction_)
     {
         ImGuiIO& io = ImGui::GetIO();
@@ -1373,6 +1366,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                                     theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f);
                     // An empty figure keeps its "No data yet" hint in any pane.
                     draw_empty_axes_hints(*fig);
+                    draw_page_scrollbar(*fig);
                 }
             }
         }
@@ -1969,6 +1963,8 @@ void ImGuiIntegration::build_empty_ui()
 
     current_figure_ = nullptr;
     plot_cursor_    = PlotCursor::Default;   // no plot: hand the cursor back
+    if (layout_manager_)
+        layout_manager_->set_bottom_panel_height(0.0f);   // the Timeline needs a figure
 
     float dt = ImGui::GetIO().DeltaTime;
     if (theme_mgr_)
@@ -1984,10 +1980,12 @@ void ImGuiIntegration::build_empty_ui()
     // Draw welcome screen with centered logo.  WindowRuntime clears the window
     // to its background colour: a fill here would cover the scene of an add-on.
     const ImGuiIO& io = ImGui::GetIO();
-    spectra::Rect  free_area{0.0f, 0.0f, io.DisplaySize.x, io.DisplaySize.y};
+    const float    menu_h =
+        ImGui::GetFrameHeight() + 2.0f * (theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f);
+    spectra::Rect free_area{0.0f, menu_h, io.DisplaySize.x, io.DisplaySize.y - menu_h};
     if (dock_canvas_override_)
         free_area = layout_manager_->canvas_rect();
-    draw_welcome_screen(free_area.x, free_area.w, io.DisplaySize.y, dt);
+    draw_welcome_screen(free_area);
 
     // CSV files dropped or passed on the command line before any figure exists.
     process_pending_opens();
@@ -2473,9 +2471,8 @@ const WelcomeRecent& ImGuiIntegration::recent()
     return recent_;
 }
 
-void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float display_h, float dt)
+void ImGuiIntegration::draw_welcome_screen(const spectra::Rect& area)
 {
-    (void)dt;
     namespace tokens   = ui::tokens;
     const auto& colors = theme_colors();
     ImDrawList* bg     = ImGui::GetBackgroundDrawList();
@@ -2483,10 +2480,8 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     // Sizes below are for 100 %.
     const float scale = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
 
-    // Menu bar height offset
-    const float menu_h    = ImGui::GetFrameHeight() + 2.0f * scale;
-    const float content_h = std::max(0.0f, display_h - menu_h);
-    const float cx        = std::floor(left + display_w * 0.5f);
+    const float content_h = std::max(0.0f, area.h);
+    const float cx        = std::floor(area.x + area.w * 0.5f);
 
     ImFont*     body_font    = ImGui::GetFont();
     const float body_size    = ImGui::GetFontSize();
@@ -2536,10 +2531,10 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     const float side     = tokens::SPACE_6 * scale;
     const float col_gap  = tokens::SPACE_12 * scale;
     const float wide_col = 300.0f * scale;
-    const bool  two_cols = display_w >= 2.0f * wide_col + col_gap + 2.0f * side;
+    const bool  two_cols = area.w >= 2.0f * wide_col + col_gap + 2.0f * side;
     const float col_w =
         two_cols ? wide_col
-                 : std::max(160.0f * scale, std::min(360.0f * scale, display_w - 2.0f * side));
+                 : std::max(160.0f * scale, std::min(360.0f * scale, area.w - 2.0f * side));
     const float footer_h      = 64.0f * scale;
     const float avail_h       = std::max(0.0f, content_h - footer_h - tokens::SPACE_4 * scale);
     const float start_h       = header_h + row_h * static_cast<float>(actions.size());
@@ -2576,7 +2571,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     recent.resize(std::min(recent.size(), recent_rows));
 
     const float total_h = hero_height() + cols_height(recent_rows);
-    float       y       = menu_h + std::max(tokens::SPACE_4 * scale, (avail_h - total_h) * 0.45f);
+    float       y       = area.y + std::max(tokens::SPACE_4 * scale, (avail_h - total_h) * 0.45f);
 
     // ── Logo, title, subtitle ──
     if (show_hero)
@@ -2757,7 +2752,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
             if (row("##recent", icon, false, item.name, item.folder, item.kind))
                 clicked_recent = static_cast<int>(i);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-                ImGui::SetTooltip("%s", visual_order(item.path).c_str());
+                ui::widgets::tooltip(visual_order(item.path).c_str());
             ImGui::PopID();
         }
     }
@@ -2793,12 +2788,11 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
         welcome_command_shortcut(command_registry_, shortcut_manager_, "app.command_palette");
     if (!palette.empty())
         hint += "  \xC2\xB7  " + palette + "  Command palette";
-    if (body_font->CalcTextSizeA(small_size, FLT_MAX, 0.0f, hint.c_str()).x
-        > display_w - 2.0f * side)
+    if (body_font->CalcTextSizeA(small_size, FLT_MAX, 0.0f, hint.c_str()).x > area.w - 2.0f * side)
         hint = "Drop CSV, ULog or MCAP files anywhere";
     centered_text(body_font,
                   small_size,
-                  display_h - 52.0f * scale,
+                  area.y + area.h - 52.0f * scale,
                   ui::to_imu32(colors.text_secondary, 0.9f),
                   hint.c_str());
     {
@@ -2809,7 +2803,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     #endif
         centered_text(body_font,
                       11.0f * scale,
-                      display_h - 28.0f * scale,
+                      area.y + area.h - 28.0f * scale,
                       ui::to_imu32(colors.text_tertiary, 0.86f),
                       ver);
     }

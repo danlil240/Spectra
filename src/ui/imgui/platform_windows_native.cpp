@@ -175,5 +175,14 @@ void reveal(void* window, float alpha)
     SDL_SetWindowOpacity(sdl_window(window), alpha);
     #endif
 }
+
+void hide(void* window)
+{
+    #ifdef SPECTRA_USE_GLFW
+    glfwHideWindow(static_cast<GLFWwindow*>(window));
+    #elif defined(SPECTRA_USE_SDL3)
+    SDL_HideWindow(sdl_window(window));
+    #endif
+}
 }   // namespace spectra::ui::native
 #endif   // SPECTRA_USE_IMGUI

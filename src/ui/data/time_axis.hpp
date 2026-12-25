@@ -24,6 +24,11 @@ inline constexpr double EPOCH_SECONDS_MIN = 1.0e9;
 // loggers write milli-, micro- or nanoseconds.  1 for seconds and anything smaller.
 double epoch_unit(double t);
 
+// Absolute x values read from a file, on the time base of `ax`: Unix times in
+// milli-, micro- or nanoseconds become seconds, less the axes' origin when it
+// counts from one.  Other axes, and values that are no Unix times, stay.
+void to_axis_time(const Axes& ax, std::vector<double>& x);
+
 // Switch `ax` to date/time ticks (`on`) or to seconds from start.  Epoch-scale
 // data is shifted so the readout stays meaningful either way, and turned into
 // seconds if it is in a smaller unit; data that is already small (boot time,

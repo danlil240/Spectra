@@ -59,6 +59,7 @@ std::string with_csv_file(const std::string& uri, const std::string& file)
 // @p file: read a csv:// binding from it ("" = from the file that it names).
 void resolve_slot(LayoutBindingSlot&     slot,
                   Series&                series,
+                  const FigureRegistry&  registry,
                   const BindingResolver& resolver,
                   const std::string&     file = {})
 {
@@ -68,11 +69,15 @@ void resolve_slot(LayoutBindingSlot&     slot,
     }
     else
     {
+        const Figure* fig  = registry.get(slot.figure_id);
+        const bool    in   = fig && slot.axes_index < fig->axes().size();
+        const Axes*   axes = in ? fig->axes()[slot.axes_index].get() : nullptr;
         slot.result = resolver.resolve(file.empty() ? slot.uri : with_csv_file(slot.uri, file),
                                        series,
                                        slot.figure_id,
                                        slot.axes_index,
-                                       slot.steps);
+                                       slot.steps,
+                                       axes);
     }
     // The series names the very file, like one plotted from it.
     series.set_data_binding(slot.result.file.empty() ? slot.uri
@@ -172,7 +177,7 @@ LayoutOpenResult instantiate_layout(const WorkspaceData&   data,
                 slot.label      = s->label();
                 slot.steps      = steps;
                 slot.fit_view   = ai < saved.size() && saved[ai].auto_fit;
-                resolve_slot(slot, *s, resolver);
+                resolve_slot(slot, *s, registry, resolver);
                 out.slots.push_back(std::move(slot));
             }
         }
@@ -191,7 +196,7 @@ bool rebind_slot(LayoutBindingSlot&     slot,
     if (!series)
         return false;
     slot.uri = uri;
-    resolve_slot(slot, *series, resolver);
+    resolve_slot(slot, *series, registry, resolver);
     return true;
 }
 
@@ -210,7 +215,7 @@ bool refill_slot(LayoutBindingSlot& slot, FigureRegistry& registry, const Bindin
     Series* series = find_series(registry, slot.figure_id, slot.series);
     if (!series)
         return false;
-    resolve_slot(slot, *series, resolver, std::string(slot.result.file));
+    resolve_slot(slot, *series, registry, resolver, std::string(slot.result.file));
     return true;
 }
 

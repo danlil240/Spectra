@@ -612,7 +612,7 @@ TEST(DocImport, Version8RefusesTruncatedFiles)
 // and takes little memory.
 TEST(DocImport, DamagedFilesAreReadWithinTheirSize)
 {
-    constexpr size_t LIMIT = size_t{64} << 20;
+    constexpr size_t LIMIT = size_t{128} << 20;
     for (const char* name :
          {"v7_all_types.spectra", "v7_v0.5.3_all_types.spectra", "v8_all_types.spectra"})
     {

@@ -454,8 +454,12 @@ TEST(TimeAxis, UnixTimesInSmallerUnitsBecomeTheSameDates)
         ASSERT_NE(later, nullptr);
         EXPECT_NEAR(abs_x(*later, 2), 1704326762.0, 1e-5) << zeros;
 
+        // Also once the axes counts from the first sample.
         set_x_axis_datetime(ax, false);
         EXPECT_NEAR(abs_x(*line, 2), 2.0, 1e-5) << zeros;
+        const LineSeries* last = plot_csv_column(ax, *data, "f.csv", 0, 1);
+        ASSERT_NE(last, nullptr);
+        EXPECT_NEAR(abs_x(*last, 2), 2.0, 1e-5) << zeros;
     }
 }
 

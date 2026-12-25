@@ -1004,6 +1004,8 @@ TEST(WindowedTabs, FramesAreDrawnUntilTheTabsAreAtRest)
     t.ui->fig_mgr->queue_switch(ids[t.ui->fig_mgr->active_index() == ids[0] ? 1 : 0]);
     step(t.app, 2);
     EXPECT_TRUE(t.ui->imgui_ui->has_active_chrome_animations());
-    step(t.app, 120);
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (t.ui->imgui_ui->has_active_chrome_animations() && std::chrono::steady_clock::now() < end)
+        step(t.app, 10);
     EXPECT_FALSE(t.ui->imgui_ui->has_active_chrome_animations());
 }

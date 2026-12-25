@@ -30,6 +30,7 @@
 #include "ui/commands/transform_steps.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_plot.hpp"
+#include "ui/data/time_axis.hpp"
 #include "ui/workspace/binding_resolver.hpp"
 #include "core/data_binding.hpp"
 #include "ui/workspace/layout.hpp"
@@ -1811,6 +1812,42 @@ TEST(LayoutSession, ALargeCsvIsReadInTheBackground)
     while (!session.csv_provider().poll())
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     fs::remove_all(dir);
+}
+
+// On a date axis the milliseconds of a file are seconds: as plotted, also when
+// the file is read again and in a layout.
+TEST(ReloadCsv, MillisecondsStaySecondsOnADateAxis)
+{
+    const fs::path root = temp_path("reload_ms");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path file = root / "live.csv";
+    write_text(file, "t,u\n1704326760000,1\n1704326761000,2\n");
+    OpenedLayout plotted;
+    plotted.plot(file);
+    Axes&      ax   = *plotted.figure->axes()[0];
+    const auto x_of = [&](size_t i)
+    { return plotted.line(0).x_offset() + plotted.line(0).x_at(i); };
+    Figure* const figures[] = {plotted.figure};
+    const auto    data      = std::make_shared<const CsvData>(parse_csv(file.string()));
+
+    set_x_axis_datetime(ax, true);
+    ASSERT_NEAR(x_of(1), 1704326761.0, 1e-5);
+    ASSERT_EQ(reload_csv(nullptr, figures, file.string(), data).series, 1u);
+    EXPECT_NEAR(x_of(1), 1704326761.0, 1e-5);
+
+    FileCsvBindingProvider csv;
+    csv.add_search_dir(root.string());
+    const BindingResolver resolver(nullptr, &csv);
+    LineSeries            read;
+    ASSERT_EQ(resolver.resolve("csv://live.csv?x=t#u", read, 1, 0, {}, &ax).status,
+              BindingStatus::Bound);
+    EXPECT_NEAR(read.x_offset() + read.x_at(1), 1704326761.0, 1e-5);
+
+    set_x_axis_datetime(ax, false);
+    ASSERT_EQ(reload_csv(nullptr, figures, file.string(), data).series, 1u);
+    EXPECT_NEAR(x_of(1), 1.0, 1e-5);
+    fs::remove_all(root);
 }
 
 // The file is written again while its columns are plotted.

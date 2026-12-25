@@ -17,6 +17,7 @@
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/transform_steps.hpp"
 #include "ui/data/csv_plot.hpp"
+#include "ui/data/time_axis.hpp"
 
 namespace spectra
 {
@@ -222,7 +223,8 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
                                        Series&                              series,
                                        FigureId                             figure_id,
                                        uint32_t                             axes_index,
-                                       std::span<const LayoutTransformStep> steps) const
+                                       std::span<const LayoutTransformStep> steps,
+                                       const Axes*                          axes) const
 {
     if (addons_)
     {
@@ -295,6 +297,8 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
                 const bool other = data.ambiguous_date(xc) && order != CsvDateOrder::None
                                    && order != data.date_order(xc);
                 x = other ? csv_with_date_order(data, xc, order).columns[xc] : data.columns[xc];
+                if (axes)
+                    to_axis_time(*axes, x);
             }
             else
             {
@@ -424,29 +428,30 @@ CsvReload reload_csv(UndoManager*                   undo,
 
     OneCsvFile            file(path, std::move(data));
     const BindingResolver resolver(nullptr, &file);
-    edit_structure(undo,
-                   changed,
-                   "Reload " + fs::path(path).filename().string(),
-                   [&](StructureChange& told)
-                   {
-                       for (const CsvSeries& s : found)
-                       {
-                           keep_samples(*s.series);
-                           const BindingResult read =
-                               resolver.resolve(s.series->data_binding(), *s.series, 0, 0, {});
-                           if (read.status == BindingStatus::Bound)
-                           {
-                               told.resampled.push_back(s.series);
-                               ++result.series;
-                           }
-                           else if (result.failed.empty())
-                           {
-                               result.failed = s.series->label() + ": " + read.message;
-                           }
-                       }
-                       for (Axes* axes : fitted)
-                           axes->auto_fit();
-                   });
+    edit_structure(
+        undo,
+        changed,
+        "Reload " + fs::path(path).filename().string(),
+        [&](StructureChange& told)
+        {
+            for (const CsvSeries& s : found)
+            {
+                keep_samples(*s.series);
+                const BindingResult read =
+                    resolver.resolve(s.series->data_binding(), *s.series, 0, 0, {}, s.axes);
+                if (read.status == BindingStatus::Bound)
+                {
+                    told.resampled.push_back(s.series);
+                    ++result.series;
+                }
+                else if (result.failed.empty())
+                {
+                    result.failed = s.series->label() + ": " + read.message;
+                }
+            }
+            for (Axes* axes : fitted)
+                axes->auto_fit();
+        });
     return result;
 }
 

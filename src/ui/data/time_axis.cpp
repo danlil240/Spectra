@@ -92,6 +92,21 @@ double epoch_unit(double t)
     return t >= 1e11 ? 1e-3 : 1.0;
 }
 
+void to_axis_time(const Axes& ax, std::vector<double>& x)
+{
+    const Axes&  plot   = ax.is_twin() ? *ax.twin_host() : ax;
+    const bool   dates  = plot.xaxis_datetime();
+    const double origin = dates ? 0.0 : plot.xaxis_time_origin();
+    const auto   first  = std::ranges::find_if(x, [](double v) { return std::isfinite(v); });
+    if (first == x.end() || (!dates && origin == 0.0))
+        return;
+    const double unit = epoch_unit(*first);
+    if ((unit == 1.0 && origin == 0.0) || *first * unit < EPOCH_SECONDS_MIN)
+        return;
+    for (double& v : x)
+        v = v * unit - origin;
+}
+
 void set_x_axis_datetime(const std::vector<Axes*>& axes, bool on)
 {
     // Limits are read before anything moves: axes that share their x axis

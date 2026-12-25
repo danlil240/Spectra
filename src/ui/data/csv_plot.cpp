@@ -316,6 +316,17 @@ bool csv_ranges_differ(const CsvData& data, const std::vector<int>& columns)
     return (union_hi - union_lo) > 10.0 * min_span;
 }
 
+// Whether the x samples of `line` are `x`, on the time base of another axes maybe.
+static bool has_same_x(const LineSeries& line, std::span<const double> x)
+{
+    const auto first = std::ranges::find_if(x, [](double v) { return std::isfinite(v); });
+    if (line.point_count() != x.size() || first == x.end())
+        return false;
+    const double there =
+        detail::stored_x(line)[static_cast<size_t>(first - x.begin())] + line.x_offset();
+    return std::abs(there - *first) <= 1e-9 * std::abs(*first);
+}
+
 LineSeries* plot_csv_column(Axes&              ax,
                             const CsvData&     data,
                             const std::string& path,
@@ -345,17 +356,12 @@ LineSeries* plot_csv_column(Axes&              ax,
         index = row_index(y.size());
     std::span<const double> x = use_index ? index : data.columns[x_idx];
     const size_t            n = std::min(x.size(), y.size());
-    // On a date axis x is in seconds: see set_x_axis_datetime().
-    const auto   first = std::ranges::find_if(x, [](double v) { return std::isfinite(v); });
-    const double unit =
-        ax.xaxis_datetime() && !use_index && first != x.end() ? epoch_unit(*first) : 1.0;
-    std::vector<double> seconds;
-    if (unit != 1.0)
+    std::vector<double>     on_axis;
+    if (!use_index && (ax.xaxis_datetime() || ax.xaxis_time_origin() != 0.0 || ax.is_twin()))
     {
-        seconds.assign(x.begin(), x.end());
-        for (double& v : seconds)
-            v *= unit;
-        x = seconds;
+        on_axis.assign(x.begin(), x.end());
+        to_axis_time(ax, on_axis);
+        x = on_axis;
     }
 
     const bool first_series = ax.series().empty();
@@ -363,7 +369,7 @@ LineSeries* plot_csv_column(Axes&              ax,
     // fitted (auto) view is fitted again to take in the new column.
     const bool  keep_view = !first_series && view_differs_from_fit(ax);
     LineSeries& line      = ax.line();
-    if (same_x && same_x->point_count() == n)
+    if (same_x && has_same_x(*same_x, x.first(n)))
         detail::StoredSamples::share_x(line, *same_x);
     else
         line.set_x(std::span<const double>(x.data(), n));

@@ -192,12 +192,14 @@ class BindingResolver
 
     // Resolve @p uri into @p series (on axes @p axes_index of figure
     // @p figure_id).  @p steps is the axes' saved transform pipeline, applied
-    // to file data (not yet to live topics).
+    // to file data (not yet to live topics).  @p axes, when given, says on which
+    // time base the x values of a CSV file go.
     BindingResult resolve(const std::string&                   uri,
                           Series&                              series,
                           FigureId                             figure_id,
                           uint32_t                             axes_index,
-                          std::span<const LayoutTransformStep> steps = {}) const;
+                          std::span<const LayoutTransformStep> steps = {},
+                          const Axes*                          axes  = nullptr) const;
 
    private:
     TopicBindingProvider* topics_ = nullptr;

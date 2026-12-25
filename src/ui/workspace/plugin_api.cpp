@@ -1500,7 +1500,40 @@ std::vector<std::string> PluginManager::discover(const std::string& directory) c
     {
         // Ignore filesystem errors
     }
+    std::sort(paths.begin(), paths.end());
     return paths;
+}
+
+PluginManager::ScanResult PluginManager::load_from(const std::vector<std::string>& dirs,
+                                                   const std::vector<std::string>& skip)
+{
+    // A folder can be given twice, or reached through a link.
+    const auto same_file = [](const std::string& a, const std::string& b)
+    {
+        std::error_code ec;
+        return a == b || std::filesystem::equivalent(a, b, ec);
+    };
+    ScanResult result;
+    for (const auto& dir : dirs)
+    {
+        for (const auto& path : discover(dir))
+        {
+            const auto is_path = [&](const std::string& other) { return same_file(path, other); };
+            if (std::any_of(skip.begin(), skip.end(), is_path))
+                continue;
+            const auto loaded = plugins();
+            if (std::any_of(loaded.begin(),
+                            loaded.end(),
+                            [&](const PluginEntry& p) { return is_path(p.path); }))
+                continue;
+            std::string why;
+            if (load_plugin(path, &why))
+                ++result.loaded;
+            else
+                result.failures.push_back(path + ": " + why);
+        }
+    }
+    return result;
 }
 
 std::string PluginManager::default_plugin_dir()

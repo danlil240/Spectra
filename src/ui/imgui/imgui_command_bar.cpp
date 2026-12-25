@@ -1317,6 +1317,17 @@ void ImGuiIntegration::save_plugin_scan_dirs()
     settings_store_->notify_change();
 }
 
+void ImGuiIntegration::save_plugin_switch(const std::string& path, bool enabled)
+{
+    if (!settings_store_)
+        return;
+    auto& off = settings_store_->data_mut().disabled_plugins;
+    std::erase(off, path);
+    if (!enabled)
+        off.push_back(path);
+    settings_store_->notify_change();
+}
+
 void ImGuiIntegration::set_transform_output(SeriesTransformMode mode)
 {
     transform_output_ = mode;
@@ -1486,64 +1497,31 @@ void ImGuiIntegration::draw_plugins_panel()
                             });
     }
 
+    const auto scan = [this](const char* what, const std::vector<std::string>& dirs)
+    {
+        const auto result =
+            plugin_manager_->load_from(dirs,
+                                       settings_store_ ? settings_store_->data().disabled_plugins
+                                                       : std::vector<std::string>{});
+        plugin_panel_status_ = std::string(what) + ": loaded " + std::to_string(result.loaded)
+                               + ", failed " + std::to_string(result.failures.size());
+        for (const std::string& failure : result.failures)
+            plugin_panel_status_ += "\n" + failure;
+    };
     same_line_if_fits("Scan Plugin Dirs");
     if (ImGui::Button("Scan Plugin Dirs"))
     {
-        int         loaded = 0;
-        int         failed = 0;
-        std::string reasons;
-
-        std::vector<std::string> dirs;
-        dirs.push_back(PluginManager::default_plugin_dir());
-        for (const auto& d : plugin_scan_dirs_)
-        {
-            if (!d.empty())
-                dirs.push_back(d);
-        }
-
-        for (const auto& dir : dirs)
-        {
-            auto discovered = plugin_manager_->discover(dir);
-            for (const auto& path : discovered)
-            {
-                std::string why;
-                if (plugin_manager_->load_plugin(path, &why))
-                    ++loaded;
-                else
-                {
-                    ++failed;
-                    reasons += "\n" + path + ": " + why;
-                }
-            }
-        }
-        plugin_panel_status_ = "Scan complete: loaded " + std::to_string(loaded)
-                               + ", failed/skipped " + std::to_string(failed) + reasons;
+        std::vector<std::string> dirs = {PluginManager::default_plugin_dir()};
+        dirs.insert(dirs.end(), plugin_scan_dirs_.begin(), plugin_scan_dirs_.end());
+        scan("Scan complete", dirs);
     }
 
     same_line_if_fits("Rescan Default");
     if (ImGui::Button("Rescan Default"))
-    {
-        int         loaded = 0;
-        int         failed = 0;
-        std::string reasons;
-        auto        discovered = plugin_manager_->discover(PluginManager::default_plugin_dir());
-        for (const auto& path : discovered)
-        {
-            std::string why;
-            if (plugin_manager_->load_plugin(path, &why))
-                ++loaded;
-            else
-            {
-                ++failed;
-                reasons += "\n" + path + ": " + why;
-            }
-        }
-        plugin_panel_status_ = "Default scan: loaded " + std::to_string(loaded)
-                               + ", failed/skipped " + std::to_string(failed) + reasons;
-    }
+        scan("Default scan", {PluginManager::default_plugin_dir()});
 
     // Where "Rescan Default" looks (S5-30): plugins are found only there and
-    // in the folders added below.
+    // in the folders added below, at start too.
     ImGui::TextWrapped("Default folder: %s", PluginManager::default_plugin_dir().c_str());
 
     ImGui::Spacing();
@@ -1650,6 +1628,37 @@ void ImGuiIntegration::draw_plugins_panel()
     }
 
     auto plugins = plugin_manager_->plugins();
+
+    // Files that a scan leaves out, with the box that brings them back.
+    const std::vector<std::string> switched_off =
+        settings_store_ ? settings_store_->data().disabled_plugins : std::vector<std::string>{};
+    bool any_off = false;
+    for (const std::string& path : switched_off)
+    {
+        std::error_code ec;
+        if (std::any_of(plugins.begin(),
+                        plugins.end(),
+                        [&path](const PluginEntry& p) { return p.path == path; })
+            || !std::filesystem::exists(path, ec))
+            continue;
+        if (!std::exchange(any_off, true))
+            ImGui::SeparatorText("Switched off");
+        ImGui::PushID(path.c_str());
+        bool enabled = false;
+        if (ImGui::Checkbox("##plugin_enabled", &enabled))
+        {
+            save_plugin_switch(path, true);
+            std::string why;
+            plugin_panel_status_ = plugin_manager_->load_plugin(path, &why)
+                                       ? "Loaded: " + path
+                                       : "Failed to load: " + path + "\n" + why;
+        }
+        ImGui::SetItemTooltip("Disabled: check to load this plugin");
+        ImGui::SameLine();
+        ImGui::TextWrapped("%s", path.c_str());
+        ImGui::PopID();
+    }
+
     if (plugins.empty())
     {
         ImGui::TextUnformatted("No plugins loaded.");
@@ -1694,7 +1703,10 @@ void ImGuiIntegration::draw_plugins_panel()
 
         bool enabled = plugin.enabled;
         if (ImGui::Checkbox("Enabled", &enabled))
+        {
             plugin_manager_->set_plugin_enabled(plugin.name, enabled);
+            save_plugin_switch(plugin.path, enabled);
+        }
 
         ImGui::SameLine();
         if (ImGui::Button("Unload"))

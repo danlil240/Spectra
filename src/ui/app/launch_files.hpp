@@ -88,12 +88,13 @@ struct LaunchArgs
     std::string              error;      // non-empty: print it and exit with code 2
     bool                     show_help    = false;
     bool                     show_version = false;
+    bool                     no_plugins   = false;   // --no-plugins
 };
 
 // Parses `spectra [OPTIONS] [FILE...]`.  Recognized options: --layout FILE
-// (also --layout=FILE), --version/-v, --help/-h and --no-native-dialogs (read
-// by init_native_dialog_policy(), accepted here) and --addon NAME, which takes
-// the rest of the line.  Everything after "--" is a
+// (also --layout=FILE), --no-plugins, --version/-v, --help/-h and
+// --no-native-dialogs (read by init_native_dialog_policy(), accepted here) and
+// --addon NAME, which takes the rest of the line.  Everything after "--" is a
 // file.  Unknown options produce a warning and are otherwise ignored.
 // Positional paths are kept as given; the caller checks they exist and routes
 // them with classify_open_file().

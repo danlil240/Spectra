@@ -1146,6 +1146,28 @@ void App::init_runtime()
         wire_window_ui_runtime(wire_opts);
     }
 
+    // After the window's own commands and shortcuts, which a plugin must not take.
+    if (config_.load_plugins && !config_.headless && rt.ui_ctx_ptr && rt.settings_store)
+    {
+        const auto&              settings = rt.settings_store->data();
+        std::vector<std::string> dirs     = {PluginManager::default_plugin_dir()};
+        dirs.insert(dirs.end(), settings.plugin_scan_dirs.begin(), settings.plugin_scan_dirs.end());
+        const auto scan = rt.plugin_manager.load_from(dirs, settings.disabled_plugins);
+        rt.ui_ctx_ptr->settings_cfg.apply_overrides();   // the user's keys for their commands
+        if (!scan.failures.empty())
+        {
+            std::string reasons;
+            for (const std::string& failure : scan.failures)
+                reasons += (reasons.empty() ? "" : "\n") + failure;
+            rt.ui_ctx_ptr->toasts.error(scan.failures.size() == 1 ? "A plugin could not be loaded"
+                                                                  : "Plugins could not be loaded",
+                                        reasons);
+            if (rt.ui_ctx_ptr->imgui_ui)
+                rt.ui_ctx_ptr->imgui_ui->set_plugins_panel_status("Not loaded at start:\n"
+                                                                  + reasons);
+        }
+    }
+
     // `spectra --layout file.spectra`: opened on the first frame, once the
     // topic server is up so topic bindings can subscribe.
     if (!config_.open_layout.empty() && rt.ui_ctx_ptr)

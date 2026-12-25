@@ -218,6 +218,11 @@ LaunchArgs parse_launch_args(int argc, const char* const* argv)
             out.show_help = true;
             continue;
         }
+        if (std::strcmp(arg, "--no-plugins") == 0)
+        {
+            out.no_plugins = true;
+            continue;
+        }
         if (std::strcmp(arg, "--no-native-dialogs") == 0)
             continue;
         out.error = std::string("unknown option '") + arg + "' (see spectra --help)";
@@ -267,6 +272,8 @@ std::string launch_usage()
            "  --addon NAME [ARG...]\n"
            "                   Start for an installed add-on, e.g. PX4; everything\n"
            "                   after its name is the add-on's own command line.\n"
+           "  --no-plugins     Start without the plugins of the plugins folders\n"
+           "                   (the View > Plugins panel still loads them).\n"
            "  --no-native-dialogs\n"
            "                   Suppress native OS file dialogs (automation / fuzz).\n"
            "  --version, -v    Print version and exit\n"

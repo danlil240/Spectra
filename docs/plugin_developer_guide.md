@@ -151,10 +151,14 @@ Without an installed Spectra (a wheel from pip has no headers), use the `include
 ### Plugin discovery
 
 Place the built `.so` in one of:
-- `<config dir>/plugins/` — scanned automatically on startup (`~/.config/spectra/plugins/` by
+- `<config dir>/plugins/` — loaded automatically on startup (`~/.config/spectra/plugins/` by
   default; `$SPECTRA_CONFIG_DIR/plugins/` or `$XDG_CONFIG_HOME/spectra/plugins/` when set)
-- Any directory passed to `PluginManager::discover()`
+- A folder added under **View → Plugins → Custom scan directories** — loaded on startup too
 - Loaded manually via **View → Plugins → Load Plugin...**
+
+A plugin whose **Enabled** box is unticked is left out at the next start. `spectra --no-plugins`
+starts without all of them, for a plugin that causes trouble. The windows that a Python script or a
+running backend opens (`spectra-window`) load no plugins.
 
 ### Plugin manifests (`plugin.json`)
 

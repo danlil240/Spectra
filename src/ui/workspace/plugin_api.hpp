@@ -134,6 +134,16 @@ class PluginManager
     // Discover plugins in a directory (scans for .so/.dll/.dylib files).
     std::vector<std::string> discover(const std::string& directory) const;
 
+    // Loads the plugins in @p dirs by file name, except those that are loaded
+    // already and the files in @p skip.
+    struct ScanResult
+    {
+        size_t                   loaded = 0;
+        std::vector<std::string> failures;   // "path: why", a line each
+    };
+    ScanResult load_from(const std::vector<std::string>& dirs,
+                         const std::vector<std::string>& skip = {});
+
     // Default plugin directory (<config dir>/plugins/, see core/config_paths.hpp).
     static std::string default_plugin_dir();
 

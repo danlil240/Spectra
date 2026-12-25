@@ -298,6 +298,8 @@ class ImGuiIntegration
     void                set_transform_output(SeriesTransformMode mode);
     // Keeps the Plugins panel's custom scan folders in the settings.
     void save_plugin_scan_dirs();
+    // Remembers whether a scan, also at the next start, leaves out the plugin file @p path.
+    void save_plugin_switch(const std::string& path, bool enabled);
     // Applies a TransformRegistry transform to the current targets (selected
     // series, else the only series of the current plot) as one undoable step.
     void apply_menu_transform(const std::string& name);
@@ -549,7 +551,9 @@ class ImGuiIntegration
     ExportFormatRegistry* export_format_registry() const { return export_format_registry_; }
 
     // Plugin manager (shared, not owned — owned by AppRuntime)
-    void           set_plugin_manager(PluginManager* mgr) { plugin_manager_ = mgr; }
+    void set_plugin_manager(PluginManager* mgr) { plugin_manager_ = mgr; }
+    // The last result shown in the Plugins panel.
+    void set_plugins_panel_status(std::string text) { plugin_panel_status_ = std::move(text); }
     PluginManager* plugin_manager() const { return plugin_manager_; }
     // Native plugins found at start-up (loaded or why not), for the Plugins panel.
     void set_native_plugin_status_provider(std::function<std::vector<NativePluginStatus>()> fn)

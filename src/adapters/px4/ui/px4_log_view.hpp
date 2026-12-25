@@ -111,6 +111,10 @@ class Px4LogView
     // One group of a preset into `ax`, an empty subplot.
     Px4PresetPlot plot_group(Axes& ax, SubplotGroup group);
 
+    // Computes the spectra or the trajectory on `ax` again, with those of `comparison` beside
+    // them, or without any when it is null.
+    void compare_group(Axes& ax, Px4LogView* comparison);
+
     // A series of this log plotted elsewhere (the data sidebar reads fields
     // through the generic reader): decorates `ax` and counts `s` as a field.
     void adopt(Axes& ax, const Series& s, std::string topic, std::string path, uint8_t multi_id);

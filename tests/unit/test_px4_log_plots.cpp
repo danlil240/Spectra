@@ -382,6 +382,94 @@ TEST_F(Px4LogPlotsTest, PresetFigureDrawsSpectrumAndSpectrogramGroups)
     EXPECT_NE(dynamic_cast<const ImageSeries*>(sg.series().front().get()), nullptr);
 }
 
+// Two logs: every kind of plot shows both, not only those over time.
+TEST_F(Px4LogPlotsTest, ASpectrumAndATrajectoryShowTheComparedLogToo)
+{
+    ULogBuilder builder;
+    builder.add_format("sensor_test:uint64_t timestamp;float a;float b;float c");
+    builder.add_subscription(0, 1, "sensor_test");
+    for (uint64_t k = 0; k < 400; ++k)
+    {
+        const double t = 1.0 + static_cast<double>(k) / 100.0;
+        // 20 Hz, where the first log has 10 Hz.
+        const float v[3] = {static_cast<float>(std::sin(2.0 * std::numbers::pi * 20.0 * t)),
+                            static_cast<float>(k),
+                            1.0f};
+        builder.add_data(1,
+                         static_cast<uint64_t>(std::llround(t * 1e6)),
+                         reinterpret_cast<const uint8_t*>(v),
+                         sizeof(v));
+    }
+    const std::string   other_path = builder.write_to_file(path_ + ".other.ulg");
+    logs::ULogLogReader other_reader;
+    ASSERT_TRUE(other_reader.open(other_path));
+    const Px4LogFields log(reader_);
+    const Px4LogFields other(other_reader);
+
+    Px4Session          s = parse(R"({"version":1,"groups":[
+        {"title":"PSD","kind":"spectrum","fields":[{"topic":"sensor_test","field":"a"}]},
+        {"title":"Path","kind":"trajectory","fields":[
+            {"topic":"sensor_test","field":"a","label":"x"},
+            {"topic":"sensor_test","field":"a","label":"way"}]},
+        {"title":"Over time","kind":"spectrogram","fields":[
+            {"topic":"sensor_test","field":"a"}]}]})");
+    Figure              fig;
+    const Px4PresetPlot out = plot_px4_layout(fig, s.groups, {&log, &other, {}});
+    ASSERT_EQ(out.groups, 3u);
+    const auto peak_hz = [](const Series& series)
+    {
+        const auto& line = dynamic_cast<const LineSeries&>(series);
+        const auto  db   = line.y_data();
+        size_t      peak = 0;
+        for (size_t i = 1; i < db.size(); ++i)
+            if (db[i] > db[peak])
+                peak = i;
+        return line.x_offset() + static_cast<double>(line.x_data()[peak]);
+    };
+    const Axes& psd = *fig.axes()[0];
+    ASSERT_EQ(psd.series().size(), 2u);
+    EXPECT_NEAR(peak_hz(*psd.series()[0]), 10.0, 1.0);
+    EXPECT_NEAR(peak_hz(*psd.series()[1]), 20.0, 1.0);
+    EXPECT_EQ(psd.series()[1]->label().rfind(kComparisonPrefix, 0), 0u) << psd.series()[1]->label();
+    ASSERT_EQ(fig.axes()[1]->series().size(), 2u);
+    EXPECT_EQ(fig.axes()[1]->series()[1]->label(), "B: way");
+    EXPECT_EQ(fig.axes()[2]->series().size(), 1u);   // one image
+
+    std::error_code ec;
+    std::filesystem::remove(other_path, ec);
+}
+
+// A track needs both of its fields in the other log.
+TEST_F(Px4LogPlotsTest, ATrajectoryTheComparedLogLacksIsDrawnOnce)
+{
+    const auto* first = "battery_status:uint64_t timestamp;float voltage_v";   // no current_a
+    ULogBuilder builder;
+    builder.add_format(first);
+    builder.add_subscription(0, 1, "battery_status");
+    const float volts = 12.0f;
+    builder.add_data(1, 1000000, reinterpret_cast<const uint8_t*>(&volts), sizeof(volts));
+    const std::string   other_path = builder.write_to_file(path_ + ".other.ulg");
+    logs::ULogLogReader other_reader;
+    ASSERT_TRUE(other_reader.open(other_path));
+    const Px4LogFields log(reader_);
+    const Px4LogFields other(other_reader);
+    for (const char* order : {R"({"topic":"battery_status","field":"voltage_v"},
+                                 {"topic":"battery_status","field":"current_a"})",
+                              R"({"topic":"battery_status","field":"current_a"},
+                                 {"topic":"battery_status","field":"voltage_v"})"})
+    {
+        Px4Session               s = parse(std::string(R"({"version":1,"groups":[
+            {"title":"Path","kind":"trajectory","fields":[)")
+                             + order + "]}]}");
+        std::vector<std::string> missing;
+        const auto               plan = px4_plan_layout(s.groups, {&log, &other, {}}, missing);
+        ASSERT_EQ(plan.size(), 1u);
+        EXPECT_EQ(plan[0].fields.size(), 2u) << order;
+    }
+    std::error_code ec;
+    std::filesystem::remove(other_path, ec);
+}
+
 TEST_F(Px4LogPlotsTest, PresetTimeSubplotsShareTheirXAxis)
 {
     const Px4LogFields log(reader_);

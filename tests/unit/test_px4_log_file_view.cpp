@@ -1024,6 +1024,52 @@ TEST_F(Px4LogFileViewTest, AFormulaThatCannotBeReadSaysWhy)
     EXPECT_TRUE(figure.axes().empty());   // nothing was added for it
 }
 
+// A second log that is chosen while a trajectory is on screen joins it, and leaves with the
+// comparison.
+TEST(Px4LogFileView, ATrajectoryThatIsThereShowsTheComparedLog)
+{
+    const auto write = [](const char* name, float north)
+    {
+        ULogBuilder builder;
+        builder.add_format("vehicle_local_position:uint64_t timestamp;float x;float y");
+        builder.add_subscription(0, 1, "vehicle_local_position");
+        for (uint64_t i = 1; i <= 5; ++i)
+        {
+            const float p[2] = {north, static_cast<float>(i)};
+            builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(p), sizeof(p));
+        }
+        return builder.write_to_file(temp_path(name));
+    };
+    const std::string first  = write("way_a.ulg", 1.0f);
+    const std::string second = write("way_b.ulg", 7.0f);
+    LogBrowserPanel   panel;
+    panel.add_file_view(spectra::px4::make_ulog_file_view_factory());
+    ASSERT_TRUE(panel.open_file(first) && panel.open_file(second)) << panel.status();
+    Px4LogFileView* view = find_px4_file_view(panel, panel.files().front().id);
+    ASSERT_NE(view, nullptr);
+
+    Figure figure{spectra::FigureConfig{}};
+    ASSERT_TRUE(view->add_trajectory(&figure)) << panel.status();
+    Axes& ax = *figure.axes_mut().front();
+    ASSERT_EQ(fields_of(ax).size(), 1u);
+    const std::string own = fields_of(ax)[0]->label();
+
+    ASSERT_TRUE(view->set_comparison(panel.files().back().id, &figure));
+    auto lines = fields_of(ax);
+    ASSERT_EQ(lines.size(), 2u);
+    EXPECT_EQ(lines[0]->label(), own);
+    EXPECT_EQ(lines[1]->label(), "B: " + own);
+    EXPECT_FLOAT_EQ(lines[1]->y_data()[0] + static_cast<float>(lines[1]->y_offset()), 7.0f);
+
+    ASSERT_TRUE(view->set_comparison(0, &figure));
+    lines = fields_of(ax);
+    ASSERT_EQ(lines.size(), 1u);
+    EXPECT_EQ(lines[0]->label(), own);
+    std::error_code ec;
+    std::filesystem::remove(first, ec);
+    std::filesystem::remove(second, ec);
+}
+
 TEST(Px4LogFileView, TheTrajectoryIsPlottedOncePerFigure)
 {
     ULogBuilder builder;

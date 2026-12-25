@@ -719,6 +719,10 @@ bool Px4LogFileView::set_comparison(uint32_t file_id, Figure* figure)
         }
     compare_id_           = file_id;
     Px4LogFileView* other = comparison();
+    if (figure)
+        for (auto& ax : figure->axes_mut())
+            if (ax)
+                view_.compare_group(*ax, other ? &other->view_ : nullptr);
     if (!other)
     {
         compare_id_ = 0;

@@ -250,6 +250,29 @@ Px4PresetPlot Px4LogView::plot_group(Axes& ax, SubplotGroup group)
     return out;
 }
 
+void Px4LogView::compare_group(Axes& ax, Px4LogView* comparison)
+{
+    const SubplotGroup* shown = derived_group(ax);
+    if (!shown || shown->kind == SubplotKind::Spectrogram)
+        return;
+    SubplotGroup own = *shown;
+    std::erase_if(own.fields, [](const AutoPlotField& f) { return f.log_id != 0; });
+    const Px4PlotSources      src{&fields_, comparison ? &comparison->fields_ : nullptr, {}};
+    std::vector<std::string>  missing;
+    std::vector<SubplotGroup> groups = px4_plan_layout({std::move(own)}, src, missing);
+    if (groups.empty() || groups.front().fields.size() == shown->fields.size())
+        return;
+    Px4GroupData data = read_px4_group(groups.front(), src);
+    if (!data.any)
+        return;
+    std::vector<Series*> old;
+    for (const auto& s : ax.series())
+        old.push_back(s.get());
+    remove_series_from(ax, old);
+    add_group(ax, groups.front(), std::move(data), comparison);
+    ax.auto_fit();
+}
+
 void Px4LogView::adopt(Axes&         ax,
                        const Series& s,
                        std::string   topic,

@@ -295,7 +295,8 @@ void resolve_groups(std::vector<SubplotGroup>& groups,
                           &missing);
 }
 
-// Each time field once more, from the comparison log.
+// Each field once more, from the comparison log.  A spectrogram is one image, and the range of a
+// spectrum is in the time of the first log.
 void add_comparison_fields(std::vector<SubplotGroup>& groups, const Px4LogFields& comparison)
 {
     for (const auto& g : groups)
@@ -304,18 +305,27 @@ void add_comparison_fields(std::vector<SubplotGroup>& groups, const Px4LogFields
                 return;   // the layout says where the comparison log goes
     for (auto& g : groups)
     {
-        if (g.kind != SubplotKind::Time)
+        const bool pairs = g.kind == SubplotKind::Trajectory;   // X, then Y
+        if (g.kind == SubplotKind::Spectrogram || g.has_range()
+            || (pairs && g.fields.size() % 2 == 1))
             continue;
         std::vector<AutoPlotField> copies;
-        for (const auto& f : g.fields)
+        for (size_t i = 0; i < g.fields.size(); ++i)
         {
+            const AutoPlotField& f = g.fields[i];
             if (f.live)
                 continue;
             AutoPlotField b = f;
             b.log_id        = 1;
             b.multi_id      = comparison.best_instance(f.topic);
             if (!comparison.has_field(b.topic, b.multi_id, b.key().path()))
+            {
+                if (pairs && i % 2 == 0)
+                    ++i;
+                else if (pairs)
+                    copies.pop_back();
                 continue;
+            }
             b.label = kComparisonPrefix + f.label;
             copies.push_back(std::move(b));
         }

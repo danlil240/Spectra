@@ -10,6 +10,7 @@ import socket
 import sys
 import threading
 import time
+import weakref
 from collections import deque
 from typing import Deque, Optional
 
@@ -58,6 +59,23 @@ def sleep(seconds: float) -> None:
         time.sleep(seconds)
 
 
+# Every session and publisher, for _after_fork().
+connected: "weakref.WeakSet" = weakref.WeakSet()
+
+
+def _after_fork() -> None:
+    """In a forked child: the connections are the parent's.  Closes the child's copies
+    without a word to the backend; whoever goes on in the child connects anew."""
+    for owner in list(connected):
+        owner._lock = threading.Lock()   # another thread may have held it
+        if owner._transport is not None:
+            owner._transport.abandon()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork)
+
+
 def readable(sock, timeout: float) -> bool:
     """Whether *sock* (a socket or its number) has something to read within *timeout* s.
 
@@ -104,6 +122,11 @@ class Transport:
             except OSError:
                 pass
             self._sock = None
+
+    def abandon(self) -> None:
+        """Close it in a process that got it from its parent."""
+        self.broken = "This session belongs to the process that made it; create a new one"
+        self.close()
 
     @property
     def is_open(self) -> bool:
@@ -329,6 +352,11 @@ class LocalTransport:
             if self._client:
                 self._lib.spectra_client_destroy(self._client)
             self._client = None
+
+    def abandon(self) -> None:
+        """Forget it in a process that got it from its parent, where its GPU objects are."""
+        self._lock = threading.Lock()
+        self._client = None
 
     @property
     def is_open(self) -> bool:

@@ -12,10 +12,11 @@ Lets common matplotlib scripts run on Spectra by changing one import::
     plt.savefig("out.png")
     plt.show()
 
-Covered: figure (with numbers and names), plot, scatter, bar, barh, bar_label, hist, hist2d, errorbar,
-fill_between, fill, stackplot, stem, step, stairs, boxplot, violinplot, imshow, pcolormesh (regular grids),
-contour, contourf, hlines/vlines, axhline/axvline, axhspan/axvspan,
-semilogx/semilogy/loglog, figure, subplot, subplots, xlabel/ylabel/title,
+Covered: plot, scatter, bar, barh, bar_label, hist, hist2d, errorbar,
+fill_between, fill, stackplot, stem, step, stairs, boxplot, violinplot,
+imshow, pcolormesh (regular grids), contour, contourf, hlines/vlines,
+axhline/axvline, axhspan/axvspan, semilogx/semilogy/loglog, figure (with
+numbers and names), subplot, subplots, xlabel/ylabel/title,
 legend, xlim/ylim, axis, xscale/yscale, grid, text, annotate, cla/clf,
 ion/ioff/draw/pause, colorbar, xticks/yticks, savefig, show, close, gcf/gca
 and the matching ``Axes`` methods (``ax.set(...)``, ``ax.get_xlim()``,

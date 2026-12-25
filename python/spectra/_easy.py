@@ -57,6 +57,7 @@ import atexit
 import datetime
 import math
 import numbers
+import os
 import sys
 import threading
 import time
@@ -72,6 +73,7 @@ from typing import (
 )
 
 from . import _colors
+from . import _transport  # noqa: F401  (registers its fork hook first)
 from ._protocol import DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH
 from ._series import (
     _refuse_loose_points, _surface_grid, _surface_mesh, _unmasked, _validate_1d_lengths)
@@ -422,16 +424,25 @@ class _EasyState:
         self._knob_values: dict = {}
 
     def _ensure_session(self):
-        """Lazily create the backend session."""
+        """Lazily create the backend session, again when its backend has ended."""
+        from ._session import Session
+
+        if isinstance(self._session, Session) and self._session._is_lost():
+            closed = self._session._closed
+            self.shutdown()
+            if not closed:
+                import warnings
+
+                warnings.warn("the Spectra backend ended; its figures are gone, and a new "
+                              "session starts", RuntimeWarning, stacklevel=4)
         if self._session is None:
-            from ._session import Session
             self._session = Session()
         return self._session
 
     def _ensure_figure(self):
         """Lazily create a figure (show is deferred until data is ready)."""
+        s = self._ensure_session()
         if self._current_fig is None:
-            s = self._ensure_session()
             self._current_fig = s.figure()
             self._current_axes = None
             self._current_axes_key = (1, 1, 1)
@@ -501,6 +512,7 @@ class _EasyState:
 
     def _ensure_axes(self):
         """Lazily create axes on the current figure."""
+        self._ensure_session()
         if self._current_axes is None:
             fig = self._ensure_figure()
             r, c, i = self._current_axes_key
@@ -510,6 +522,7 @@ class _EasyState:
 
     def _ensure_axes3d(self):
         """Lazily create a 3D axes on the current figure."""
+        self._ensure_session()
         if self._current_axes3d is None:
             fig = self._ensure_figure()
             self._current_axes3d = fig.subplot3d(1, 1, 1)
@@ -537,7 +550,8 @@ class _EasyState:
         for evt in self._live_stop_events:
             evt.set()
         for t in self._live_threads:
-            t.join(timeout=2.0)
+            if t is not threading.current_thread():
+                t.join(timeout=2.0)
         self._live_threads.clear()
         self._live_stop_events.clear()
         self._pending_knobs.clear()
@@ -607,6 +621,9 @@ def _close_saved() -> None:
 
 atexit.register(_state.shutdown)
 atexit.register(_close_saved)   # runs before the shutdown
+if hasattr(os, "register_at_fork"):
+    # After _transport's: the session of the parent is no longer connected here.
+    os.register_at_fork(after_in_child=_state.shutdown)
 
 
 def _no_windows() -> str:
@@ -667,9 +684,9 @@ def figure(title: str = "", width: int = DEFAULT_WINDOW_WIDTH, height: int = DEF
 
     Returns the Figure object for advanced use.
     """
+    s = _state._ensure_session()
     # Show any pending previous figure before creating a new one
     _state._show_if_pending()
-    s = _state._ensure_session()
     fig = s.figure(title=title, width=width, height=height)
     _state._current_fig = fig
     _state._current_axes = None
@@ -697,11 +714,11 @@ def tab(title: str = ""):
 
     Returns the new Figure object.
     """
+    s = _state._ensure_session()
     # Need at least one figure shown to have a window to add tabs to
     prev_fig = _state._current_fig
     _state._show_if_pending()
 
-    s = _state._ensure_session()
     fig = s.figure(title=title)
 
     from . import _inline

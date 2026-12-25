@@ -26,7 +26,7 @@ from . import _protocol as P
 from ._errors import BackendError, ConnectionError, ProtocolError, TimeoutError
 from ._launcher import ensure_backend, resolve_socket_candidates, resolve_socket_path
 from ._log import log
-from ._transport import Transport
+from ._transport import Transport, connected
 
 
 KIND_SCALAR_2D = P.TOPIC_KIND_SCALAR_2D
@@ -101,6 +101,7 @@ class Publisher:
         self._dropped = 0
         self._unanswered = 0   # id of a request that was not answered in time
         self._transport: Optional[Transport] = None
+        connected.add(self)
 
         # Initial connection must succeed — otherwise the user's program can't
         # tell whether the publisher is usable. Subsequent broker losses are

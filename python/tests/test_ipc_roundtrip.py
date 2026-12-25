@@ -82,6 +82,99 @@ def backend_session():
         log.close()
 
 
+_FORKS = """
+import multiprocessing, os, sys, warnings
+import spectra as sp
+
+def draw(i):
+    sp.figure()
+    sp.plot([1, 2, i])
+    return sp.gcf()._session.session_id
+
+if __name__ == "__main__":
+    warnings.simplefilter("ignore", DeprecationWarning)   # threads and fork()
+    sp.use_inline()
+    line = sp.plot([1, 2, 3])
+    own = sp.Session().figure("own").subplot(1, 1, 1).line([0], [1])
+    pub = sp.Publisher("fork/topic")
+    pub.publish(0.0, 1.0)
+    child = os.fork()
+    if child == 0:
+        try:
+            own.append([4.0], [5.0])
+        except sp.ConnectionError as e:
+            assert "belongs to the process that made it" in str(e)
+            sys.exit(7)   # with the atexit functions
+        sys.exit(1)
+    assert os.waitpid(child, 0)[1] == 7 << 8
+    line.append([3.0], [4.0])
+    with multiprocessing.get_context("fork").Pool(3) as pool:
+        ids = pool.map(draw, range(6))
+    assert sp.gcf()._session.session_id and len(ids) == 6
+    line.append([5.0], [6.0])
+    own.append([5.0], [6.0])
+    pub.publish(1.0, 2.0)
+    assert pub.is_connected and pub.dropped == 0
+    print("done")
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork") or sys.platform == "darwin", reason="needs fork()")
+def test_a_forked_process_gets_a_session_of_its_own(backend_session, tmp_path):
+    script = tmp_path / "forks.py"
+    script.write_text(_FORKS, encoding="utf-8")
+    env = {**os.environ, "SPECTRA_SOCKET": backend_session._socket_path,
+           "PYTHONPATH": os.path.join(_REPO, "python")}
+    env.pop("SPECTRA_TRANSPORT", None)
+    r = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True,
+                       timeout=60)
+    assert r.stdout == "done\n" and r.returncode == 0, r.stderr
+
+
+def test_the_easy_api_goes_on_when_the_backend_has_ended(monkeypatch):
+    if _backend_binary() is None:
+        pytest.skip("spectra-backend not built")
+    import spectra as sp
+    from spectra import _easy
+
+    base = tempfile.mkdtemp(prefix="spx")
+    state = _easy._EasyState()
+    monkeypatch.setattr(_easy, "_state", state)
+    monkeypatch.setattr(state, "_show_figure", lambda fig, explicit: None)
+    backends = []
+
+    def start():
+        sock = os.path.join(base, f"{len(backends)}.sock")
+        backends.append(subprocess.Popen([_backend_binary(), "--socket", sock],
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        deadline = time.monotonic() + 10.0
+        while not os.path.lexists(sock) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        monkeypatch.setenv("SPECTRA_SOCKET", sock)
+
+    def end():
+        backends[-1].kill()
+        backends[-1].wait()
+
+    try:
+        start()
+        sp.plot([1, 2, 3])
+        old = sp.gcf()
+        for again in (lambda: sp.plot([1, 2, 3]), sp.figure, lambda: sp.subplot(2, 1, 1),
+                      lambda: sp.xlabel("t"), sp.tab):
+            end()
+            start()
+            with pytest.warns(RuntimeWarning, match="backend ended"):
+                again()
+            sp.plot([1, 2, 3])   # no second warning
+            assert sp.gcf()._session.list_figures() == [f.id for f in state._figures]
+        with pytest.raises(sp.ConnectionError, match="new Session"):
+            old.subplot(1, 1, 1)
+    finally:
+        state.shutdown()
+        end()
+
+
 def test_a_session_starts_a_backend_and_the_next_one_finds_it(monkeypatch):
     """Session() without a socket: the runtime directory is all both sides know."""
     if _backend_binary() is None:

@@ -39,7 +39,7 @@ def _next_blob_name() -> str:
 class BlobRef:
     """Reference to a shared memory blob."""
 
-    __slots__ = ("name", "size", "created_at", "_shm", "_released")
+    __slots__ = ("name", "size", "created_at", "_shm", "_released", "_pid")
 
     def __init__(self, name: str, size: int) -> None:
         self.name = name
@@ -47,10 +47,11 @@ class BlobRef:
         self.created_at = time.monotonic()
         self._shm = None
         self._released = False
+        self._pid = os.getpid()
 
     def release(self) -> None:
         """Unlink the shared memory segment."""
-        if self._released:
+        if self._released or self._pid != os.getpid():   # a forked child has a copy only
             return
         self._released = True
         if self._shm is not None:

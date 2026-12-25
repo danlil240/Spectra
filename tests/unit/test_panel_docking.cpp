@@ -675,6 +675,54 @@ TEST_F(PanelDockingTest, APanelIsUnderTheDialogsAndMenusItOverlaps)
     ui::shutdown_platform_windows();
     main->PlatformHandle = main->PlatformUserData = nullptr;
 }
+
+// The x in the title bar of the panel's window: the panel was closed, but its
+// empty window stayed until the mouse moved.
+TEST_F(PanelDockingTest, FramesAreDrawnUntilTheWindowOfAClosedPanelIsGone)
+{
+    fake_platform();
+    ui::init_platform_windows();
+    ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+    ImGuiViewport*   main     = ImGui::GetMainViewport();
+    const auto       draw     = [&]()
+    {
+        ui::finish_undrawn_frame();
+        ui::platform_windows_new_frame();
+        ImGui::NewFrame();
+        ui::keep_windows_in_main();
+        if (panel_->visible())
+        {
+            const ui::PlatformWindowScope outside;
+            ImGui::SetNextWindowPos(ImVec2(1500.0f, 200.0f), ImGuiCond_FirstUseEver);
+            docking_.before_panel();
+            panel_->draw();
+            (void)docking_.after_panel(*panel_);
+        }
+        ui::platform_windows_end_frame();
+        ImGui::Render();
+        ui::present_platform_windows();
+        ui::release_platform_windows();
+    };
+    for (int i = 0; i < 6; ++i)
+        draw();
+    ASSERT_EQ(platform.Viewports.Size, 2);
+    ASSERT_TRUE(panel_->visible());
+    EXPECT_FALSE(ui::platform_windows_need_frame());
+
+    platform.Viewports[1]->PlatformRequestClose = true;
+    for (int i = 0; i < 2; ++i)   // the panel's last frame, and one without it
+        draw();
+    // Then as the app does: only while something asks for a frame.
+    for (int i = 0; i < 20 && ui::platform_windows_need_frame(); ++i)
+        draw();
+    EXPECT_FALSE(panel_->visible());
+    EXPECT_EQ(platform.Viewports.Size, 1);
+
+    ui::finish_undrawn_frame();
+    ui::shutdown_platform_windows();
+    main->PlatformHandle = main->PlatformUserData = nullptr;
+}
+
 #else
 TEST(PanelDocking, SkippedWithoutImGui)
 {

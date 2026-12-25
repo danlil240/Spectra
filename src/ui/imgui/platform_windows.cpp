@@ -319,6 +319,19 @@ bool platform_windows_enabled()
     return state() != nullptr;
 }
 
+// The frame of a floating panel is still drawn, empty, in the frames after the
+// panel was closed.
+static bool lost_its_panels(const ImGuiViewportP& viewport)
+{
+    const ImGuiDockNode* host = viewport.Window ? viewport.Window->DockNodeAsHost : nullptr;
+    return host
+           && std::ranges::none_of(ImGui::GetCurrentContext()->Windows,
+                                   [host](const ImGuiWindow* w) {
+                                       return w->Active && w->DockNode
+                                              && ImGui::DockNodeGetRootNode(w->DockNode) == host;
+                                   });
+}
+
 bool platform_windows_need_frame()
 {
     const State* s = state();
@@ -328,8 +341,11 @@ bool platform_windows_need_frame()
         return true;
     const ImGuiContext& g = *ImGui::GetCurrentContext();
     for (int i = 1; i < g.Viewports.Size; ++i)
-        if (g.Viewports[i]->PlatformWindowCreated && g.Viewports[i]->LastFrameActive < g.FrameCount)
+    {
+        const ImGuiViewportP& v = *g.Viewports[i];
+        if (v.PlatformWindowCreated && (v.LastFrameActive < g.FrameCount || lost_its_panels(v)))
             return true;
+    }
     return false;
 }
 

@@ -20,6 +20,8 @@ https://github.com/danlil240/Spectra/blob/main/CHANGELOG.md for renamed calls.
 | To port existing matplotlib code | `import spectra.pyplot as plt`, then run it and fix what it reports |
 | Plots inside a C++ program | `#include <spectra/easy.hpp>` |
 | Plots from Rust | the `spectra-plot` crate |
+| A plot inside their own GUI, code that runs on hover or click, plain C, or a plot in a web page | [references/embedding.md](references/embedding.md) |
+| A 3D plot turned, lit or see-through | the 3D view section for [Python](references/python.md#3d-view-light-and-transparency), [C++](references/cpp.md#3d-view-light-and-transparency) or [Rust](references/rust.md#3d-view-light-and-transparency) |
 | To look at a CSV, MCAP or ULog file by hand | `spectra path/to/file` (opens the app) |
 | An animation of data you already have | the Animate section for [Python](references/python.md#animate), [C++](references/cpp.md#animate) or [Rust](references/rust.md#animate) |
 | Live data from a running process | `sp.live`, `append`, topics, or the UDP bridge (see Live data) |
@@ -110,7 +112,7 @@ sp.show()
   `series.set_data(...)` leave the limits at 0..1, so call `ax.set_xlim` / `ax.set_ylim` after
   them.
 
-All plot calls, restyling, embedding, Jupyter and Qt are in [references/python.md](references/python.md).
+All plot calls, 3D views, restyling, errors and logging, Jupyter and Qt are in [references/python.md](references/python.md).
 
 ## C++
 
@@ -140,8 +142,8 @@ target_link_libraries(myplot PRIVATE spectra::spectra)
 
 The Easy API also has `scatter`, `step`, `hist`, `bar`, `boxplot`, `violin`, `imshow`,
 `heatmap`, `contour`, `contourf`, `plot3`, `scatter3`, `surf`, `subplot`, `tab`, `figure`,
-`xlim`/`ylim`, `grid`, `legend` and `twinx`. For the full call list, sliders, the
-`App`/`Figure`/`Axes` objects, video and pixels in memory, see
+`xlim`/`ylim`, `grid`, `legend` and `twinx`. For the full call list, 3D views, sliders, very large
+data, the `App`/`Figure`/`Axes` objects, video and pixels in memory, see
 [references/cpp.md](references/cpp.md).
 
 ## Rust
@@ -309,6 +311,9 @@ dialogs.
 | A topic plot stays empty | The topic name must match exactly; list topics in the app's Topics panel. Python's `subscribe_topic` needs the publisher to have declared the topic first. |
 | `import spectra` works but `sp.plot` is missing | Broken install: Python found an empty `spectra` folder. Check `spectra.__file__` (it must not be `None`), then `pip install --force-reinstall spectra-plot`. |
 | A few spikes flatten the rest of the plot | Set `ylim` from the data that matters and tell the user what is cut off. |
+| "Restore unsaved changes …?" covers the app | Earlier unsaved work, maybe the user's. Press Escape and tell them; see [app-control.md](references/app-control.md#quitting-and-work-that-was-not-saved). |
+| `show_axes` or `axes_visible` is unknown | It is newer than 0.8.1. |
+| An empty 2D plot appears on a 3D figure | Python 0.8.1 and older: `sp.gca()` made it. Use the axes from `sp.subplot3d()`. |
 | Session plot shows only 0..1 | `ax.line` / `set_data` do not fit limits; use `ax.plot` or set limits. |
 
 Report bugs at https://github.com/danlil240/Spectra/issues with `spectra --version`, the OS

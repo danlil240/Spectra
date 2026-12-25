@@ -60,6 +60,47 @@ int main() {
 }
 ```
 
+## 3D view, light and transparency
+
+```cpp
+#include <spectra/easy.hpp>
+#include <cmath>
+#include <vector>
+
+int main() {
+    spectra::use_headless();
+    const size_t n = 60;
+    std::vector<float> axis(n), z(n * n);
+    for (size_t i = 0; i < n; ++i) axis[i] = -2.0f + 4.0f * i / (n - 1);
+    for (size_t r = 0; r < n; ++r)
+        for (size_t c = 0; c < n; ++c)
+            z[r * n + c] = std::exp(-axis[r] * axis[r] - axis[c] * axis[c]);
+    auto& ax = spectra::subplot3d(1, 1, 1);
+    auto& hill = spectra::surf(axis, axis, z);
+    hill.colormap(spectra::ColormapType::Viridis).opacity(0.6f);
+    ax.camera().set_azimuth(120.0f).set_elevation(25.0f);     // degrees; the start is 45 and 30
+    ax.light_mode(spectra::LightMode::Headlight);             // light from the camera
+    ax.fog(0.3f);                                             // 0 to 1, fades with distance
+    return spectra::savefig("view.png") ? 0 : 1;
+}
+```
+
+- Ready views: `ax.camera().set_view_preset(spectra::Camera::ViewPreset::Top)`, also `Front`, `Back`,
+  `Left`, `Right`, `Bottom` and `Isometric`. `ax.reset_camera()` goes back to the start.
+- `set_distance(13.2f)` is the normal distance; below about 10 the picture cuts the box off. For a view
+  without perspective use
+  `set_projection(spectra::Camera::ProjectionMode::Orthographic).set_ortho_size(6.0f)`; 3 fills the picture
+  for a view from the top or a side.
+- `light_angles(azimuth, elevation)` turns the fixed light, `lighting_enabled(false)` shows the plain
+  colours, `equal_aspect(true)` gives all three axes the same scale.
+- Surfaces also have `colormap_alpha(true)` (low values become transparent), `wireframe(true)` and
+  `specular(...)`.
+
+## Hide the axes
+
+`ax.show_axes(false)` leaves the data, title and legend of a 2D or 3D plot: no frame, grid, ticks or labels.
+It is newer than 0.8.1, so with that release the code does not compile.
+
 ## Animate
 
 Create each series once, then change its data in `on_update`, which runs on every frame with the
@@ -148,6 +189,48 @@ int main() {
 `.enable_automation = true` to let an agent drive the window (see
 [app-control.md](app-control.md)).
 
+## Very large data
+
+A normal `line` or `plot` draws 10 million points without trouble. Use `chunked_line()` when the data
+comes from a binary file, or when a stream runs for hours or weeks and its memory needs a limit:
+
+```cpp
+#include <spectra/chunked_series.hpp>
+#include <spectra/spectra.hpp>
+#include <cmath>
+#include <fstream>
+#include <vector>
+
+int main() {
+    std::vector<float> xy;                             // x0, y0, x1, y1, ... as 32-bit floats
+    for (int i = 0; i < 1000000; ++i) {
+        xy.push_back(i * 0.001f);
+        xy.push_back(std::sin(i * 0.0001f));
+    }
+    std::ofstream("samples.bin", std::ios::binary)
+        .write(reinterpret_cast<const char*>(xy.data()), xy.size() * sizeof(float));
+
+    spectra::App app({.headless = true});              // without this a window opens
+    auto& fig = app.figure({.width = 1200, .height = 500});
+    auto& ax = fig.subplot(1, 1, 1);
+    auto& line = ax.chunked_line();
+    line.load_binary("samples.bin").label("samples");
+    line.set_memory_budget(64 * 1024 * 1024);          // bytes, set after loading; the oldest points go
+    line.append(1000.0, 0.5);                          // and it still takes live points
+    fig.save_png("samples.png");
+    app.run();
+    return line.point_count() == 1000001 ? 0 : 1;
+}
+```
+
+- `load_binary(path, offset_bytes, count)` skips a file header and reads `count` points (8 bytes each). For
+  a file larger than the memory, load only its end. For all x values followed by all y values
+  use `load_binary_columns(path, x_offset_bytes, y_offset_bytes, count)`.
+- The limit counts the points of this line only: 8 bytes each, 16 with `double`. An index for fast drawing
+  adds about a quarter, and the program itself needs memory too. Dropped points are gone from the plot.
+- The data is read into memory. x must rise from point to point.
+- Pass `double` to `append` for epoch times: a `float` cannot hold them exactly.
+
 ## Record a video
 
 Needs the `ffmpeg` program on `PATH`.
@@ -205,11 +288,12 @@ int main() {
 
 Samples published while no Spectra app or backend is running are dropped.
 
-## Eigen and Qt
+## Eigen, Qt and other programs
 
 - Eigen: include `<spectra/eigen_easy.hpp>` instead of `easy.hpp` and pass `Eigen::VectorXf`
   to the plot calls. This needs Eigen on the include path.
 - Qt6 widgets need Spectra built from source with Qt enabled:
   https://danlil240.github.io/Spectra/qt-embed.html
+- Any other GUI, hover and click callbacks, plain C and the browser: [embedding.md](embedding.md).
 
 More programs: https://github.com/danlil240/Spectra/tree/main/examples

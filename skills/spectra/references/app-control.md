@@ -119,6 +119,25 @@ A call with a wrong argument changes nothing and says why. `tools/list` names th
    coordinates that the mouse tools use.
 5. `edit.undo` reverts a mistake.
 
+## Quitting, and work that was not saved
+
+The app keeps a copy of unsaved changes, about 5 seconds after the last one.
+
+- **"Restore unsaved changes …?"** at the start means that Spectra was killed, crashed or was stopped with
+  unsaved changes. The box covers the window; when a file is opened at the same time it is a small notice
+  instead. This may be the user's work: do not choose **Restore** or **Discard** for them. Press Escape
+  (`key_press` 256): the box becomes a notice, the copy is kept, and you can go on. Tell the user about it.
+- **Your own test plots** should not cause that question for the user. Give the app its own settings
+  folder, which also starts it with default settings and no old question. Leave this out when the user will
+  go on working in that window, because their own theme and recent files are missing there:
+
+  ```bash
+  SPECTRA_CONFIG_DIR="$(mktemp -d)" SPECTRA_AUTOMATION=1 spectra &
+  ```
+
+- **To quit** with changes to keep, run `file.save` first (next section), then `app.quit`. With unsaved
+  changes `app.quit` asks "Save changes to … before closing?" and the app stays open until that is answered.
+
 ## Files and dialogs
 
 Under automation the system file dialogs are replaced by a path box inside the window, which

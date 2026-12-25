@@ -183,6 +183,8 @@ summarise the main changes rather than listing every commit.
 - The card on the cursor is drawn at the right size on displays scaled above 100 %.
 - The skill for AI agents finds the running app on any port and never shows its access token to the
   agent or saves it in Claude Code's settings. It installs with pip first, and asks before `sudo`.
+- The same skill explains 3D views, light and transparency, hidden axes, very large data, plots inside other
+  programs and web pages, Python errors, and what to do about the question to restore unsaved changes.
 - Links between 3D subplots are saved with workspaces and layouts, and linking them marks the file as
   changed. Before, they were gone after opening the file again.
 - A workspace or layout opened next to other figures brings its axis links along. Links also come back

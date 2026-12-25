@@ -720,6 +720,41 @@ TEST(LegendBoundsImGui, SelectedSeriesRowIsHighlighted)
     ImGui::DestroyContext();
 }
 
+// The row of a series that was hidden before the legend saw it (a workspace just
+// opened) shows its pale name and line, like one hidden in the legend.
+TEST(LegendBoundsImGui, ASeriesHiddenFromTheStartShowsItsName)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(800.0f, 600.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    ui::ThemeManager   theme;
+    Axes               ax;
+    std::vector<float> x = {0.0f, 1.0f};
+    ax.line(x, x).label("alpha");
+    LegendConfig cfg;
+    cfg.position        = LegendPosition::TopLeft;
+    const auto vertices = [&](LegendInteraction& legend)
+    {
+        legend.set_theme_manager(&theme);
+        ImGui::NewFrame();
+        legend.draw(ax, Rect{20.0f, 30.0f, 500.0f, 400.0f}, 0, cfg, 1);
+        ImGui::Render();
+        return ImGui::FindWindowByName(legend.window_name(1, 0).c_str())->DrawList->VtxBuffer.Size;
+    };
+    LegendInteraction saw_it_shown;
+    vertices(saw_it_shown);
+    ax.series_mut()[0]->visible(false);
+    LegendInteraction never_saw_it;
+    EXPECT_EQ(vertices(never_saw_it), vertices(saw_it_shown));
+    ImGui::DestroyContext();
+}
+
 // A summarised interactive legend: the "+N more" cell lists the hidden
 // entries on hover, and clicking it opens the full (scrollable) legend whose
 // rows toggle series visibility like the legend's own rows.

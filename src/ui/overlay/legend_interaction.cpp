@@ -262,7 +262,7 @@ LegendSeriesState& LegendInteraction::get_state(const Series* s)
         return it->second;
     LegendSeriesState state;
     state.user_visible   = s ? s->visible() : true;
-    state.opacity        = state.user_visible ? 1.0f : 0.0f;
+    state.opacity        = state.user_visible ? 1.0f : HIDDEN_OPACITY;
     state.target_opacity = state.opacity;
     return series_states_.emplace(id, state).first->second;
 }

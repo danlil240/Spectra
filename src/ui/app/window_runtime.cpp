@@ -638,7 +638,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             fig_margins.top    = af_style.margin_top * plot_scale;
             fig_margins.bottom = af_style.margin_bottom * plot_scale;
 
-            const float min_sub_h = af_style.min_subplot_height;
+            const float min_sub_h = min_row_height(af_style, plot_scale);
             const float origin_y  = cb.y - active_figure->scroll_offset_y();
             const float content_h = layout_figure(*active_figure,
                                                   Rect{cb.x, origin_y, cb.w, cb.h},

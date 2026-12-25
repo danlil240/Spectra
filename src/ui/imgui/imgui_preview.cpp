@@ -1,7 +1,8 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "imgui_integration_internal.hpp"
-    #include "ui/figures/subplot_ops.hpp"
+    #include "core/axis_scale.hpp"
+    #include "ui/theme/theme_imgui.hpp"
     #include "ui/window/window_placement.hpp"
 
 namespace spectra
@@ -41,6 +42,33 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
                 0,
                 2.0f * scale);
 
+    // The first plot with points that this card can draw.
+    const auto points_of = [](const Series& s) -> size_t
+    {
+        if (!s.visible())
+            return 0;
+        if (const auto* line = dynamic_cast<const LineSeries*>(&s))
+            return line->point_count() >= 2 ? line->point_count() : 0;
+        const auto* scatter = dynamic_cast<const ScatterSeries*>(&s);
+        return scatter ? scatter->point_count() : 0;
+    };
+    const Axes* shown = nullptr;
+    if (figure)
+        for (const auto& ax : figure->axes())
+            if (!shown && ax
+                && std::ranges::any_of(ax->series(),
+                                       [&](const auto& s) { return s && points_of(*s) > 0; }))
+                shown = ax.get();
+
+    const ImVec2 tsz       = ImGui::CalcTextSize(title.c_str());
+    const ImU32  title_col = ui::to_imu32(theme.text_primary);
+    if (!shown)
+    {
+        // 3D, a heatmap, an empty figure: only the name.
+        dl->AddText(ImVec2((w - tsz.x) * 0.5f, (h - tsz.y) * 0.5f), title_col, title.c_str());
+        return;
+    }
+
     // Title bar
     dl->AddRectFilled(ImVec2(scale, scale),
                       ImVec2(w - scale, TB_H),
@@ -52,13 +80,7 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
                       ImDrawFlags_RoundCornersTop);
 
     // Title text centered
-    ImVec2 tsz = ImGui::CalcTextSize(title.c_str());
-    dl->AddText(ImVec2((w - tsz.x) * 0.5f, (TB_H - tsz.y) * 0.5f),
-                IM_COL32(static_cast<uint8_t>(theme.text_primary.r * 255),
-                         static_cast<uint8_t>(theme.text_primary.g * 255),
-                         static_cast<uint8_t>(theme.text_primary.b * 255),
-                         255),
-                title.c_str());
+    dl->AddText(ImVec2((w - tsz.x) * 0.5f, (TB_H - tsz.y) * 0.5f), title_col, title.c_str());
 
     // Separator line below title bar
     dl->AddLine(ImVec2(scale, TB_H),
@@ -100,101 +122,60 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
         dl->AddLine(ImVec2(gx, py), ImVec2(gx, py + ph), IM_COL32(128, 128, 128, ga), scale);
     }
 
-    // Render actual figure data if available
-    bool        drew_real_data = false;
-    const Axes* first          = figure ? first_plot(*figure) : nullptr;
-    if (first)
+    const Axes&      ax = *shown;
+    const AxisLimits xl = axis_space_limits(ax.xscale(), ax.x_limits());
+    const AxisLimits yl = axis_space_limits(ax.yscale(), ax.y_limits());
+    // Negative on a reversed axis.
+    const double x_range = xl.max != xl.min ? xl.max - xl.min : 1.0;
+    const double y_range = yl.max != yl.min ? yl.max - yl.min : 1.0;
+
+    // Clip to plot area
+    dl->PushClipRect(ImVec2(px, py), ImVec2(px + pw, py + ph), true);
+
+    for (const auto& s : ax.series())
     {
-        const auto& ax      = *first;
-        AxisLimits  xl      = ax.x_limits();
-        AxisLimits  yl      = ax.y_limits();
-        double      x_range = xl.max - xl.min;
-        double      y_range = yl.max - yl.min;
-        if (x_range <= 0.0)
-            x_range = 1.0;
-        if (y_range <= 0.0)
-            y_range = 1.0;
+        const size_t n = s ? points_of(*s) : 0;
+        if (n == 0)
+            continue;
 
-        // Clip to plot area
-        dl->PushClipRect(ImVec2(px, py), ImVec2(px + pw, py + ph), true);
+        const Color& sc  = s->color();
+        const ImU32  col = IM_COL32(static_cast<uint8_t>(sc.r * 255),
+                                   static_cast<uint8_t>(sc.g * 255),
+                                   static_cast<uint8_t>(sc.b * 255),
+                                   static_cast<uint8_t>(sc.a * s->opacity() * 220));
 
-        for (const auto& s : ax.series())
+        const auto* line = dynamic_cast<const LineSeries*>(s.get());
+        const auto  xd   = line ? line->x_data() : dynamic_cast<const ScatterSeries&>(*s).x_data();
+        const auto  yd   = line ? line->y_data() : dynamic_cast<const ScatterSeries&>(*s).y_data();
+        const auto  at   = [&](size_t i)
         {
-            if (!s || !s->visible())
-                continue;
+            const double x = to_axis_space(ax.xscale(), s->x_offset() + xd[i]);
+            const double y = to_axis_space(ax.yscale(), s->y_offset() + yd[i]);
+            return ImVec2(px + static_cast<float>((x - xl.min) / x_range) * pw,
+                          py + ph - static_cast<float>((y - yl.min) / y_range) * ph);
+        };
+        const auto drawable = [](ImVec2 p) { return std::isfinite(p.x) && std::isfinite(p.y); };
 
-            const Color& sc  = s->color();
-            ImU32        col = IM_COL32(static_cast<uint8_t>(sc.r * 255),
-                                 static_cast<uint8_t>(sc.g * 255),
-                                 static_cast<uint8_t>(sc.b * 255),
-                                 static_cast<uint8_t>(sc.a * s->opacity() * 220));
-
-            // Try LineSeries
-            auto* ls = dynamic_cast<const LineSeries*>(s.get());
-            if (ls && ls->point_count() >= 2)
+        // Downsample to fit the preview width
+        const size_t step = std::max<size_t>(1, n / (line ? 200 : 150));
+        if (line)
+        {
+            for (size_t i = 0; i + step < n; i += step)
             {
-                drew_real_data = true;
-                auto   xd      = ls->x_data();
-                auto   yd      = ls->y_data();
-                size_t n       = ls->point_count();
-
-                // Downsample to fit preview width (max ~200 segments)
-                size_t step = std::max<size_t>(1, n / 200);
-
-                for (size_t i = 0; i + step < n; i += step)
-                {
-                    size_t j   = std::min(i + step, n - 1);
-                    float  sx0 = px + ((xd[i] - xl.min) / x_range) * pw;
-                    float  sy0 = py + ph - ((yd[i] - yl.min) / y_range) * ph;
-                    float  sx1 = px + ((xd[j] - xl.min) / x_range) * pw;
-                    float  sy1 = py + ph - ((yd[j] - yl.min) / y_range) * ph;
-                    dl->AddLine(ImVec2(sx0, sy0), ImVec2(sx1, sy1), col, 1.5f * scale);
-                }
-                continue;
+                const ImVec2 a = at(i);
+                const ImVec2 b = at(std::min(i + step, n - 1));
+                if (drawable(a) && drawable(b))
+                    dl->AddLine(a, b, col, 1.5f * scale);
             }
-
-            // Try ScatterSeries
-            auto* ss = dynamic_cast<const ScatterSeries*>(s.get());
-            if (ss && ss->point_count() >= 1)
-            {
-                drew_real_data = true;
-                auto   xd      = ss->x_data();
-                auto   yd      = ss->y_data();
-                size_t n       = ss->point_count();
-
-                // Downsample for preview
-                size_t step = std::max<size_t>(1, n / 150);
-                float  r    = std::clamp(pw / 100.0f, 1.5f * scale, 3.0f * scale);
-
-                for (size_t i = 0; i < n; i += step)
-                {
-                    float sx = px + ((xd[i] - xl.min) / x_range) * pw;
-                    float sy = py + ph - ((yd[i] - yl.min) / y_range) * ph;
-                    dl->AddCircleFilled(ImVec2(sx, sy), r, col);
-                }
-            }
+            continue;
         }
-
-        dl->PopClipRect();
+        const float r = std::clamp(pw / 100.0f, 1.5f * scale, 3.0f * scale);
+        for (size_t i = 0; i < n; i += step)
+            if (const ImVec2 p = at(i); drawable(p))
+                dl->AddCircleFilled(p, r, col);
     }
 
-    // Fallback: generic sine wave if no real data
-    if (!drew_real_data)
-    {
-        auto          ar       = static_cast<uint8_t>(theme.accent.r * 255);
-        auto          ag       = static_cast<uint8_t>(theme.accent.g * 255);
-        auto          ab       = static_cast<uint8_t>(theme.accent.b * 255);
-        ImU32         wave_col = IM_COL32(ar, ag, ab, 200);
-        constexpr int SEGMENTS = 40;
-        for (int si = 0; si < SEGMENTS; ++si)
-        {
-            float t0 = static_cast<float>(si) / SEGMENTS;
-            float t1 = static_cast<float>(si + 1) / SEGMENTS;
-            float y0 = py + ph * 0.5f - std::sin(t0 * 6.28f) * ph * 0.3f;
-            float y1 = py + ph * 0.5f - std::sin(t1 * 6.28f) * ph * 0.3f;
-            dl->AddLine(ImVec2(px + t0 * pw, y0), ImVec2(px + t1 * pw, y1), wave_col, 2.0f * scale);
-        }
-    }
+    dl->PopClipRect();
 }
 
 // ─── Knobs Panel ────────────────────────────────────────────────────────────

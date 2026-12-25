@@ -22,17 +22,6 @@ namespace spectra::adapters::ros2
 
 namespace
 {
-// rosbag2 loads its storage plugin (sqlite3, mcap) through class_loader when a
-// reader opens and unloads it when the reader goes away.  The UI, the series
-// loader and the player's scan thread each open bags, and two of those at
-// once failed with "Unable to load plugin 'sqlite3'".  Every create, open and
-// destroy of a rosbag2 reader takes this lock.
-std::mutex& rosbag2_plugin_mutex()
-{
-    static std::mutex m;
-    return m;
-}
-
 std::unique_ptr<rosbag2_cpp::Reader> make_rosbag2_reader()
 {
     std::lock_guard lock(rosbag2_plugin_mutex());
@@ -72,33 +61,41 @@ bool BagReader::open(const std::string& bag_path)
         return false;
     }
 
-    // Detect storage format from path.
-    const std::string storage_id = detect_storage_id(bag_path);
-
-    rosbag2_storage::StorageOptions opts;
-    opts.uri        = bag_path;
-    opts.storage_id = storage_id;
-
     try
     {
-        std::lock_guard lock(rosbag2_plugin_mutex());
-        reader_->open(opts);
+        unpacked_ = UnpackedBag::of(bag_path);
+
+        rosbag2_storage::StorageOptions opts;
+        opts.uri        = unpacked_ ? unpacked_->path() : bag_path;
+        opts.storage_id = detect_storage_id(opts.uri);
+
+        {
+            std::lock_guard lock(rosbag2_plugin_mutex());
+            reader_->open(opts);
+        }
+        const std::string format = message_compression(reader_->get_metadata(), opts.uri);
+        if (!format.empty())
+            unpacker_ = std::make_unique<BagUnpacker>(format);
     }
     catch (const std::exception& ex)
     {
         last_error_ = std::string("BagReader::open failed: ") + ex.what();
         reset_rosbag2_reader(reader_);   // reset to clean state
+        unpacked_.reset();
         return false;
     }
     catch (...)
     {
         last_error_ = "BagReader::open failed: unknown exception";
         reset_rosbag2_reader(reader_);
+        unpacked_.reset();
         return false;
     }
 
     open_ = true;
     build_metadata();
+    if (unpacked_)
+        metadata_.path = bag_path;
 
     // Apply any filter set before open (filter_applied_ resets on close).
     if (!topic_filter_.empty())
@@ -122,6 +119,8 @@ void BagReader::close()
         {
             // Best-effort close — swallow exceptions.
         }
+        unpacked_.reset();
+        unpacker_.reset();
         open_           = false;
         filter_applied_ = false;
         current_ts_ns_  = 0;
@@ -212,6 +211,8 @@ bool BagReader::read_next(BagMessage& msg)
         }
 
         auto bag_msg = reader_->read_next();
+        if (unpacker_)
+            unpacker_->unpack(*bag_msg);
 
         msg.topic        = bag_msg->topic_name;
         msg.timestamp_ns = bag_compat::bag_message_timestamp_ns(*bag_msg);

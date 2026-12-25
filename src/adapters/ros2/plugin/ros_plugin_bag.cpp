@@ -279,8 +279,7 @@ std::string bag_storage_file(const std::string& folder)
     std::vector<std::string> found;
     for (const auto& entry : fs::directory_iterator(folder, ec))
     {
-        const std::string ext = entry.path().extension().string();
-        if (entry.is_regular_file(ec) && (ext == ".db3" || ext == ".mcap"))
+        if (entry.is_regular_file(ec) && is_bag_storage_file(entry.path()))
             found.push_back(entry.path().string());
     }
     std::sort(found.begin(), found.end());

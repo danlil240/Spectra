@@ -100,6 +100,8 @@ TEST(RosStartConfig, BagFolderIsABag)
     EXPECT_EQ(parse({d.string()}).config.bag, d.string());
     fs::remove_all(d);
     EXPECT_TRUE(looks_like_ros_bag("/x/RUN.MCAP"));
+    EXPECT_TRUE(looks_like_ros_bag("/x/run.db3.zstd"));
+    EXPECT_FALSE(looks_like_ros_bag("/x/run.tar.zstd"));
     EXPECT_FALSE(looks_like_ros_bag("/x/run.csv"));
     EXPECT_FALSE(looks_like_ros_bag(""));
 }

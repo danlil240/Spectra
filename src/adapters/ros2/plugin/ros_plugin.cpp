@@ -9,6 +9,7 @@
 #include <system_error>
 #include <utility>
 
+#include "bag_disk_size.hpp"
 #include "ros_bag_log_reader.hpp"
 #include "ros_plugin_window.hpp"
 #include "ros_session.hpp"
@@ -133,7 +134,7 @@ bool RosPlugin::start()
             register_ros_bag_log_reader(host_.log_readers());
             log_reader_registered_ = true;
             file_handler_          = host_.file_open_handlers().add(
-                {"db3", "mcap", kSessionExtension},
+                {"db3", "mcap", "zstd", kSessionExtension},
                 true,
                 [this](uint32_t window_id, const std::string& path)
                 {
@@ -165,15 +166,17 @@ bool RosPlugin::open_from_app(uint32_t window_id, const std::string& path)
     std::error_code   ec;
     const bool        folder  = std::filesystem::is_directory(path, ec);
     const std::string storage = folder ? bag_storage_file(path) : path;
-    if (storage.empty())
-        return false;   // a folder that is not a bag
+    if (!is_bag_storage_file(storage))
+        return false;   // a folder that is not a bag, or some other .zstd file
 
     // The app opens a file as well, as it would without the plugin; it may be no ROS 2 bag
-    // (an MCAP file of another kind, say).  Of a folder it opens the storage file.
+    // (an MCAP file of another kind, say).  Of a folder it opens the storage file, and it
+    // cannot read a compressed one.
+    const bool ours = folder || is_compressed_bag_file(storage);
     bag_->start_open(path,
-                     [this, window_id, path, folder, storage](bool ok, const std::string& error)
-                     { bag_opened(window_id, path, folder ? storage : std::string(), ok, error); });
-    return folder;
+                     [this, window_id, path, ours, storage](bool ok, const std::string& error)
+                     { bag_opened(window_id, path, ours ? storage : std::string(), ok, error); });
+    return ours;
 }
 
 void RosPlugin::bag_opened(uint32_t           window_id,
@@ -192,7 +195,7 @@ void RosPlugin::bag_opened(uint32_t           window_id,
         SPECTRA_LOG_DEBUG("ros", "Not opened as a ROS 2 bag: {}", error);
     else
         window.host().toasts().error("Could not open the bag", error);
-    if (!ok || storage.empty())
+    if (!ok || storage.empty() || is_compressed_bag_file(storage))
         return;
     reoffering_ = true;
     guarded(errors_, "ROS open bag", [&] { window.host().open_path(storage); });

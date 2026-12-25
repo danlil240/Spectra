@@ -51,6 +51,8 @@
     #include <rosbag2_storage/storage_options.hpp>
     #include <rosbag2_storage/topic_metadata.hpp>
 
+    #include "bag_files.hpp"
+
 namespace spectra::adapters::ros2
 {
 
@@ -125,7 +127,8 @@ class BagReader
     // ------------------------------------------------------------------
 
     // Open a bag at `bag_path`.  The path may point to a .db3 file, an .mcap
-    // file, or a bag directory containing metadata.yaml.
+    // file, or a bag directory containing metadata.yaml.  A bag with compressed files is
+    // unpacked into the temp directory first, which takes a while for a large one.
     // Returns true on success; on failure sets last_error() and returns false.
     // Re-opening is allowed — closes the previous bag first.
     bool open(const std::string& bag_path);
@@ -240,6 +243,8 @@ class BagReader
     static std::string detect_storage_id(const std::string& path);
 
     std::unique_ptr<rosbag2_cpp::Reader> reader_;
+    std::shared_ptr<UnpackedBag>         unpacked_;   // of a bag with compressed files
+    std::unique_ptr<BagUnpacker>         unpacker_;   // for compressed messages
     BagMetadata                          metadata_;
     std::vector<std::string>             topic_filter_;
     int64_t                              current_ts_ns_{0};

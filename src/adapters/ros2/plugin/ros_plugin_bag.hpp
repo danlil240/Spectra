@@ -116,7 +116,8 @@ class RosPluginBag
     std::set<uint64_t>              unread_;
 };
 
-// The storage file of a bag folder (its first .db3 or .mcap); empty when none.
+// The storage file of a bag folder (its first .db3 or .mcap, or one of them as .zstd); empty when
+// none.
 std::string bag_storage_file(const std::string& folder);
 
 }   // namespace spectra::adapters::ros2

@@ -9,13 +9,11 @@
     #include "bag_recorder.hpp"
 
     #include <algorithm>
-    #include <array>
     #include <cassert>
     #include <cmath>
     #include <cstring>
     #include <format>
     #include <filesystem>
-    #include <fstream>
     #include <sstream>
     #include <stdexcept>
     #include <utility>
@@ -27,6 +25,7 @@
     #include <rosbag2_storage/storage_options.hpp>
 
     #include "bag_disk_size.hpp"
+    #include "bag_files.hpp"
     #include "bag_message_compat.hpp"
     #include "publisher_qos.hpp"
 
@@ -876,16 +875,7 @@ static std::string unfinished_file(const std::string& bag_path)
         return metadata.string() + " could not be written";
     for (fs::directory_iterator it(bag_path, ec), end; !ec && it != end; it.increment(ec))
     {
-        if (it->path().extension() != ".mcap")
-            continue;
-        // An MCAP file ends as it begins.
-        std::ifstream       file(it->path(), std::ios::binary);
-        std::array<char, 8> head{};
-        std::array<char, 8> tail{};
-        file.read(head.data(), head.size());
-        file.seekg(-static_cast<std::streamoff>(tail.size()), std::ios::end);
-        file.read(tail.data(), tail.size());
-        if (!file || head != tail)
+        if (is_cut_off(it->path()))
             return it->path().string() + " is cut off";
     }
     return {};

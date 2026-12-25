@@ -1545,7 +1545,7 @@ void RosPluginWindow::open_bag_dialog(bool folder)
         spectra::ask_open_folder_async("Open ROS 2 bag folder", start, std::move(open));
     else
         spectra::ask_open_path_async("Open ROS 2 bag",
-                                     {"*.mcap", "*.db3"},
+                                     {"*.mcap", "*.db3", "*.mcap.zstd", "*.db3.zstd"},
                                      "ROS 2 bag",
                                      start,
                                      std::move(open));

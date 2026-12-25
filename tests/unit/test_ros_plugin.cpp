@@ -27,6 +27,11 @@
 #include <string_view>
 #include <thread>
 
+#ifdef SPECTRA_ROSBAG2_COMPRESSION
+    #include <rosbag2_compression/base_compressor_interface.hpp>
+    #include <rosbag2_compression/compression_factory.hpp>
+#endif
+
 #include "adapters/data_source_registry.hpp"
 #include "io/logs/log_reader_registry.hpp"
 #include "render/backend.hpp"
@@ -1401,6 +1406,32 @@ TEST_F(RosPluginTest, OpeningABagFeedsThePlayerAndTheLogBrowser)
     EXPECT_FALSE(host_.files_.open(1, empty));
     EXPECT_EQ(loader.status()[0].problem, "");
 }
+
+    #ifdef SPECTRA_ROSBAG2_COMPRESSION
+// The app cannot read a compressed file of a bag: it is not offered one.
+TEST_F(RosPluginTest, ACompressedBagFileIsOpenedByThePluginAlone)
+{
+    const auto bag = float64_test_bag::write("plugin_packed", "/b/x", {1, 2});
+    ASSERT_FALSE(bag.storage.empty());
+    const std::string packed =
+        rosbag2_compression::CompressionFactory().create_compressor("zstd")->compress_uri(
+            bag.storage);
+    ASSERT_EQ(packed, bag.storage + ".zstd");
+    load().attach_window(window(0));
+    std::vector<std::string> offered;
+    ui_[0]->open_file_fn = [&](const std::string& path)
+    {
+        offered.push_back(path);
+        return true;
+    };
+    EXPECT_TRUE(host_.files_.open(1, packed));
+    ASSERT_TRUE(opens(0, packed));
+    EXPECT_TRUE(offered.empty());
+
+    // Not every .zstd file is a bag.
+    EXPECT_FALSE(host_.files_.open(1, bag.folder + ".tar.zstd"));
+}
+    #endif
 
 // Every .mcap goes to the plugin first; one that is not a ROS 2 bag leaves the
 // open bag alone and goes on to the app.

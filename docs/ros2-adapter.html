@@ -718,7 +718,10 @@
           <p class="section-intro">
             Rosbag2 features are gated behind <code>-DSPECTRA_ROS2_BAG=ON</code>.
             Both <code>.db3</code> (SQLite) and <code>.mcap</code> formats are
-            supported.
+            supported, also compressed by <code>ros2 bag record</code>
+            (<code>--compression-mode</code>). Compressed files are unpacked
+            into the temp directory while the bag is open; <code>TMPDIR</code>
+            chooses another disk for a large one.
           </p>
 
           <div class="panel-grid">

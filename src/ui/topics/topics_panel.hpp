@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -61,6 +62,15 @@ struct DataSourceRow
     bool        faulted = false;
 };
 
+// The UDP bridge, listed first in the "Data sources" section.
+struct BridgeRow
+{
+    std::string address;      // "udp://127.0.0.1:9870 -> udp/*"
+    std::string status;       // what arrived
+    std::string last_error;   // of the last datagram that could not be read
+    bool        problem = false;
+};
+
 class TopicsPanel
 {
    public:
@@ -69,6 +79,7 @@ class TopicsPanel
     using DestroyFn          = std::function<void()>;
     using DataSourceListFn   = std::function<std::vector<DataSourceRow>()>;
     using DataSourceToggleFn = std::function<void(const std::string& name, bool start)>;
+    using BridgeFn           = std::function<std::optional<BridgeRow>()>;
 
     TopicsPanel() = default;
     ~TopicsPanel();
@@ -89,6 +100,9 @@ class TopicsPanel
         data_source_toggle_cb_ = std::move(toggle);
     }
     bool has_data_source_callbacks() const { return static_cast<bool>(data_source_list_cb_); }
+
+    // The app's UDP bridge; nothing when it does not run.  Called while drawing.
+    void set_bridge_callback(BridgeFn cb) { bridge_cb_ = std::move(cb); }
 
     // Start / stop a data source as the Start/Stop button does.  Returns
     // false if no toggle callback is wired.
@@ -113,6 +127,10 @@ class TopicsPanel
     // `force`), as the open panel does.  Lets other views (the Data sidebar)
     // keep the list current while this panel is hidden.  UI thread.
     void request_list(bool force = false);
+
+    // True once a second while the panel is open: it lists what arrives, also in
+    // a window that has nothing else to draw.  UI thread.
+    bool take_redraw();
 
     // Rows of the "Data sources" section (empty if not wired).  UI thread.
     std::vector<DataSourceRow> data_sources() const
@@ -166,6 +184,7 @@ class TopicsPanel
     bool                             visible_          = false;
     uint64_t                         target_figure_id_ = 0;
     uint64_t                         last_list_req_ms_ = 0;
+    uint64_t                         last_redraw_ms_   = 0;
     char                             filter_buf_[64]   = {};
     float                            window_           = DEFAULT_WINDOW_SECONDS;
 
@@ -174,6 +193,7 @@ class TopicsPanel
     DestroyFn          destroy_cb_;
     DataSourceListFn   data_source_list_cb_;
     DataSourceToggleFn data_source_toggle_cb_;
+    BridgeFn           bridge_cb_;
 
     void draw_data_sources();
     void draw_time_window(Figure* figure);

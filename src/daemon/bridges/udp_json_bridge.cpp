@@ -120,6 +120,20 @@ void close_socket(int fd)
 
 #endif
 
+// How often datagrams that cannot be read are reported.
+constexpr std::chrono::seconds LOG_INTERVAL{10};
+
+// The start of a datagram, safe to print.
+std::string excerpt(std::string_view data)
+{
+    constexpr size_t LENGTH = 40;
+    std::string      out(data.substr(0, LENGTH));
+    for (char& c : out)
+        if (c < 0x20 || c > 0x7e)
+            c = '.';
+    return data.size() > LENGTH ? out + "..." : out;
+}
+
 // Dotted-quad IPv4 literal ("127.0.0.1").
 bool is_ipv4_literal(std::string_view s)
 {
@@ -212,6 +226,20 @@ TopicBridgeStats UdpJsonBridge::stats() const
     return stats_;
 }
 
+std::string UdpJsonBridge::status() const
+{
+    const TopicBridgeStats s = stats();
+    if (s.messages_received == 0)
+        return "no datagrams yet";
+    std::string text = std::to_string(s.messages_received)
+                       + (s.messages_received == 1 ? " datagram" : " datagrams");
+    if (s.parse_errors > 0)
+        text += ", " + std::to_string(s.parse_errors) + " not readable";
+    if (s.topic_limit)
+        text += ", topic limit " + std::to_string(config_.max_topics) + " reached";
+    return text;
+}
+
 bool UdpJsonBridge::start(TopicSink& sink, uint64_t owner_id, std::string* error)
 {
     auto set_error = [error](const std::string& msg)
@@ -270,6 +298,8 @@ bool UdpJsonBridge::start(TopicSink& sink, uint64_t owner_id, std::string* error
         std::lock_guard<std::mutex> lk(stats_mutex_);
         stats_ = {};
     }
+    logged_errors_ = 0;
+    logged_limit_  = false;
     running_.store(true, std::memory_order_release);
     thread_ = std::thread([this]() { run(); });
     return true;
@@ -315,7 +345,8 @@ void UdpJsonBridge::handle_datagram(std::string_view data, uint64_t receive_ns)
         return;
 
     std::vector<std::vector<FlatField>> messages;
-    const size_t                        errors = decode_text_datagram(data, messages);
+    std::string                         error;
+    const size_t                        errors = decode_text_datagram(data, messages, &error);
 
     const double receive_s = std::chrono::duration<double>(std::chrono::steady_clock::time_point(
                                                                std::chrono::nanoseconds(receive_ns))
@@ -323,6 +354,7 @@ void UdpJsonBridge::handle_datagram(std::string_view data, uint64_t receive_ns)
                                  .count();
 
     uint64_t parsed = 0, published = 0, dropped = 0;
+    bool     limit = false;
     for (const auto& fields : messages)
     {
         TopicIngestBatch batch;
@@ -342,6 +374,7 @@ void UdpJsonBridge::handle_datagram(std::string_view data, uint64_t receive_ns)
                           if (topics_.size() >= config_.max_topics)
                           {
                               ++dropped;
+                              limit = true;
                               return true;
                           }
                           topics_.insert(s.name);
@@ -358,13 +391,45 @@ void UdpJsonBridge::handle_datagram(std::string_view data, uint64_t receive_ns)
             dropped += n;
     }
 
-    std::lock_guard<std::mutex> lk(stats_mutex_);
+    std::unique_lock<std::mutex> lk(stats_mutex_);
     stats_.messages_received += 1;
     stats_.messages_parsed += parsed;
     stats_.parse_errors += errors;
     stats_.samples_published += published;
     stats_.samples_dropped += dropped;
     stats_.topics_seen = static_cast<uint32_t>(topics_.size());
+    stats_.topic_limit = stats_.topic_limit || limit;
+    if (errors > 0)
+        stats_.last_error = error + ": '" + excerpt(data) + "'";
+    const TopicBridgeStats now = stats_;
+    lk.unlock();
+    log_problems(now);
+}
+
+void UdpJsonBridge::log_problems(const TopicBridgeStats& now)
+{
+    if (now.topic_limit && !logged_limit_)
+    {
+        logged_limit_ = true;
+        SPECTRA_LOG_WARN("bridge",
+                         "UDP port {}: the limit of {} topics is reached, fields with new names "
+                         "are ignored",
+                         bound_port_.load(),
+                         config_.max_topics);
+    }
+    if (now.parse_errors == logged_errors_)
+        return;
+    const auto time = std::chrono::steady_clock::now();
+    if (logged_errors_ != 0 && time - logged_at_ < LOG_INTERVAL)
+        return;
+    SPECTRA_LOG_WARN(
+        "bridge",
+        "UDP port {}: {} not readable (last: {})",
+        bound_port_.load(),
+        now.parse_errors == 1 ? "1 message" : std::to_string(now.parse_errors) + " messages",
+        now.last_error);
+    logged_errors_ = now.parse_errors;
+    logged_at_     = time;
 }
 
 }   // namespace spectra::daemon

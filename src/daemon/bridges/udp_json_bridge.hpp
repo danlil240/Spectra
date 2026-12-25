@@ -61,12 +61,17 @@ class UdpJsonBridge final : public TopicBridge
     uint16_t               bound_port() const { return bound_port_.load(); }
     const UdpBridgeConfig& config() const { return config_; }
 
+    // What arrived, for the user: "903 datagrams, 9 not readable".
+    std::string status() const;
+
     // Decode one datagram and push the result to the sink.  Called by the
     // bridge thread; public so tests can drive the decoder without a socket.
     void handle_datagram(std::string_view data, uint64_t receive_ns);
 
    private:
     void run();
+    // Reports what goes wrong: the first time, then at most every 10 s.
+    void log_problems(const TopicBridgeStats& now);
 
     UdpBridgeConfig       config_;
     int                   fd_ = -1;
@@ -81,6 +86,11 @@ class UdpJsonBridge final : public TopicBridge
 
     mutable std::mutex stats_mutex_;
     TopicBridgeStats   stats_;
+
+    // Bridge thread only: the errors reported, when, and whether the limit was.
+    uint64_t                              logged_errors_ = 0;
+    std::chrono::steady_clock::time_point logged_at_{};
+    bool                                  logged_limit_ = false;
 };
 
 }   // namespace spectra::daemon

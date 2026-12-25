@@ -735,6 +735,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             // Runs whether or not this window renders this tick.
             if (wctx->ui_ctx && WindowRuntime::background_tick(*wctx->ui_ctx, win_fs.active_figure))
                 redraw_tracker_.mark_dirty("live data", wctx->id);
+            if (wctx->ui_ctx && wctx->ui_ctx->topics_panel.take_redraw())
+                redraw_tracker_.mark_dirty("topics panel", wctx->id);
 
     #ifdef SPECTRA_USE_IMGUI
             if (wctx->ui_ctx && wctx->ui_ctx->imgui_ui

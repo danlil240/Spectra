@@ -483,6 +483,17 @@ TEST(TopicsPanel, TopicsAreSortedByName)
               (std::vector<std::string>{"imu/accel_x", "imu/accel_y", "motor/speed"}));
 }
 
+// The open panel is drawn once a second also in a window at rest.
+TEST(TopicsPanel, AsksForARedrawWhileItIsOpen)
+{
+    ui::topics::TopicsPanel panel;
+    panel.set_list_request_callback([] {});
+    EXPECT_FALSE(panel.take_redraw()) << "closed";
+    panel.set_visible(true);
+    EXPECT_TRUE(panel.take_redraw());
+    EXPECT_FALSE(panel.take_redraw()) << "not every frame";
+}
+
 TEST_F(InprocTopicServerTest, StopUnwiresLivePanel)
 {
     server_.stop();

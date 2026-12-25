@@ -595,6 +595,34 @@ TEST(UdpJsonBridge, TopicCapLimitsNewNames)
     EXPECT_NE(find_topic(infos, "udp/b"), nullptr);
     EXPECT_EQ(find_topic(infos, "udp/a")->total_samples, 2u);
     EXPECT_EQ(bridge.stats().samples_dropped, 2u);
+    EXPECT_TRUE(bridge.stats().topic_limit);
+    EXPECT_EQ(bridge.status(), "2 datagrams, topic limit 2 reached");
+}
+
+// What arrives and cannot be read is told, with the reason: an empty list looks
+// the same as a sender that sends nothing.
+TEST(UdpJsonBridge, TellsWhatCouldNotBeRead)
+{
+    TopicIngestQueue queue;
+    UdpJsonBridge    bridge(loopback_config());
+    ASSERT_TRUE(bridge.start(queue, OWNER, nullptr));
+    EXPECT_EQ(bridge.status(), "no datagrams yet");
+    ASSERT_TRUE(send_udp(bridge.bound_port(), "x=1"));
+    ASSERT_TRUE(wait_for_messages(bridge, 1));
+    EXPECT_EQ(bridge.status(), "1 datagram");
+    EXPECT_TRUE(bridge.stats().last_error.empty());
+
+    ASSERT_TRUE(send_udp(bridge.bound_port(), "{\"a\":\x01\n" + std::string(200, 'b')));
+    ASSERT_TRUE(wait_for_messages(bridge, 2));
+    EXPECT_EQ(bridge.status(), "2 datagrams, 1 not readable");
+    const std::string error = bridge.stats().last_error;
+    EXPECT_NE(error.find("at offset 5"), std::string::npos) << error;
+    EXPECT_NE(error.find("{\"a\":..b"), std::string::npos) << error;
+    EXPECT_LT(error.size(), 120u);
+
+    ASSERT_TRUE(send_udp(bridge.bound_port(), "a=b"));
+    ASSERT_TRUE(wait_for_messages(bridge, 3));
+    EXPECT_EQ(bridge.stats().last_error, "no number: 'a=b'");
 }
 
 TEST(UdpJsonBridge, PortInUseFailsCleanly)

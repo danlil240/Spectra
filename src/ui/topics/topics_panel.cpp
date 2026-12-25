@@ -142,6 +142,15 @@ void TopicsPanel::request_list(bool force)
     last_list_req_ms_ = now;
 }
 
+bool TopicsPanel::take_redraw()
+{
+    const uint64_t now = now_ms();
+    if (!visible_ || !list_cb_ || now - last_redraw_ms_ <= 1000)
+        return false;
+    last_redraw_ms_ = now;
+    return true;
+}
+
 bool TopicsPanel::submit_data_source_toggle(const std::string& name, bool start)
 {
     if (!data_source_toggle_cb_ || name.empty())
@@ -153,15 +162,27 @@ bool TopicsPanel::submit_data_source_toggle(const std::string& name, bool start)
 void TopicsPanel::draw_data_sources()
 {
 #ifdef SPECTRA_USE_IMGUI
-    if (!data_source_list_cb_)
-        return;
-    const std::vector<DataSourceRow> sources = data_source_list_cb_();
-    if (sources.empty())
+    const std::vector<DataSourceRow> sources = data_sources();
+    const std::optional<BridgeRow>   bridge  = bridge_cb_ ? bridge_cb_() : std::nullopt;
+    if (sources.empty() && !bridge)
         return;
 
     if (!ImGui::CollapsingHeader("Data sources", ImGuiTreeNodeFlags_DefaultOpen))
         return;
 
+    if (bridge)
+    {
+        ImGui::BeginGroup();
+        ImGui::TextUnformatted(bridge->address.c_str());
+        ImGui::PushStyleColor(
+            ImGuiCol_Text,
+            to_imvec4(bridge->problem ? theme().warning : theme().text_secondary));
+        ImGui::TextWrapped("%s", bridge->status.c_str());
+        ImGui::PopStyleColor();
+        ImGui::EndGroup();
+        if (!bridge->last_error.empty() && ImGui::IsItemHovered())
+            ImGui::SetTooltip("Last datagram not readable: %s", bridge->last_error.c_str());
+    }
     for (const auto& src : sources)
     {
         ImGui::PushID(src.name.c_str());

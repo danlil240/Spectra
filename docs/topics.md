@@ -184,6 +184,14 @@ echo '{"temp": 21.5, "rpm": 1200}' | nc -u -w0 127.0.0.1 9870
 echo 'temp=21.6,rpm=1210'          | nc -u -w0 127.0.0.1 9870
 ```
 
+### When nothing arrives
+
+In an in-process app the Topics panel shows the bridge under **Data sources**:
+its address, the number of datagrams, how many could not be read (the tooltip
+has the last one and the reason) and whether the topic limit is reached. The
+log of the app or of `spectra-backend` has the same: the first datagram that
+could not be read, then a count at most every 10 s.
+
 ### Security
 
 The bridge has no authentication: anyone who can send a datagram to the port
@@ -345,8 +353,7 @@ Publisher reconnects, declares again
 - 2D / 3D scalar topics only. No vector, string, or compound message types
   (bridges flatten compound messages into one scalar topic per field).
 - Network ingest is UDP only (the UDP JSON / CSV bridge). WebSocket, MQTT,
-  ZeroMQ and serial bridges are planned. The bridge's start / stop state is
-  not shown in the Topics panel yet.
+  ZeroMQ and serial bridges are planned.
 - In-process runtime mode (`SPECTRA_RUNTIME_MODE=inproc`) does not yet
   expose `Publisher`; multi-process mode required.
 - Workspace v3 does not yet persist subscriptions across save/load

@@ -601,11 +601,24 @@ static void release_plugin_ui_host(PluginManager&    plugin_manager,
 }
 #endif
 
-// Let the Topics panel list plugin data sources and start / stop them.  The
-// registry lives on AppRuntime, which outlives every window's panel.
-static void wire_data_source_controls(ui::topics::TopicsPanel& panel,
-                                      DataSourceRegistry&      data_sources)
+// Let the Topics panel list the UDP bridge and the plugin data sources, and
+// start / stop the latter.  Both live on AppRuntime, which outlives every
+// window's panel.
+static void wire_data_source_controls(ui::topics::TopicsPanel&                      panel,
+                                      DataSourceRegistry&                           data_sources,
+                                      const std::unique_ptr<daemon::UdpJsonBridge>& udp_bridge)
 {
+    panel.set_bridge_callback(
+        [&udp_bridge]() -> std::optional<ui::topics::BridgeRow>
+        {
+            if (!udp_bridge)
+                return std::nullopt;
+            const daemon::TopicBridgeStats st = udp_bridge->stats();
+            return ui::topics::BridgeRow{udp_bridge->describe(),
+                                         udp_bridge->status(),
+                                         st.last_error,
+                                         st.parse_errors > 0 || st.topic_limit};
+        });
     panel.set_data_source_callbacks(
         [&data_sources]()
         {
@@ -653,8 +666,9 @@ static void rewire_topics_panel_if_needed(InprocTopicServer&  server,
                                           WindowManager&      window_mgr,
                                           FigureRegistry&     registry,
                                           DataSourceRegistry& data_sources,
-                                          bool&               wired,
-                                          uint32_t&           wired_window_id)
+                                          const std::unique_ptr<daemon::UdpJsonBridge>& udp_bridge,
+                                          bool&                                         wired,
+                                          uint32_t& wired_window_id)
 {
     #ifdef SPECTRA_USE_IMGUI
     // Every window resolves layout topic bindings through the server (cheap
@@ -683,7 +697,7 @@ static void rewire_topics_panel_if_needed(InprocTopicServer&  server,
         return;
 
     server.wire_topics_panel(candidate->ui_ctx->topics_panel, &registry);
-    wire_data_source_controls(candidate->ui_ctx->topics_panel, data_sources);
+    wire_data_source_controls(candidate->ui_ctx->topics_panel, data_sources, udp_bridge);
     wired           = true;
     wired_window_id = candidate->id;
 }
@@ -1303,6 +1317,7 @@ void App::init_runtime()
                                           *rt.window_mgr,
                                           registry_,
                                           rt.data_source_registry,
+                                          rt.udp_bridge,
                                           rt.topics_panel_wired,
                                           rt.topics_panel_window_id);
             wired_via_window_mgr = true;
@@ -1314,7 +1329,9 @@ void App::init_runtime()
 #ifdef SPECTRA_USE_IMGUI
             rt.ui_ctx_ptr->layout_session.set_topic_provider(rt.topic_server.get());
 #endif
-            wire_data_source_controls(rt.ui_ctx_ptr->topics_panel, rt.data_source_registry);
+            wire_data_source_controls(rt.ui_ctx_ptr->topics_panel,
+                                      rt.data_source_registry,
+                                      rt.udp_bridge);
         }
         rt.udp_bridge = start_udp_bridge_from_env(*rt.topic_server);
     }
@@ -1506,6 +1523,7 @@ App::StepResult App::run_frame(double idle_wait_s)
                                       *rt.window_mgr,
                                       registry_,
                                       rt.data_source_registry,
+                                      rt.udp_bridge,
                                       rt.topics_panel_wired,
                                       rt.topics_panel_window_id);
 #endif

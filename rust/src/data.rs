@@ -201,7 +201,10 @@ pub(crate) fn choose_data_origin(values: &[f64]) -> f64 {
 /// Positions as `f32` offsets from an origin, so that time stamps keep their seconds.
 pub(crate) fn offsets_f32(values: &[f64]) -> (Vec<f32>, f64) {
     let origin = choose_data_origin(values);
-    (values.iter().map(|&v| (v - origin) as f32).collect(), origin)
+    (
+        values.iter().map(|&v| (v - origin) as f32).collect(),
+        origin,
+    )
 }
 
 /// `v` where `f32` rounds it, else 0: what goes beside an `f32` property.

@@ -956,6 +956,19 @@ TEST_F(ViewInputFixture, ThinBoxZoomZoomsOneAxis)
     EXPECT_EQ(history()->back_label(), "Zoom Y");
 }
 
+// The box is drawn from any corner; an axis from high to low keeps its direction.
+TEST_F(ViewInputFixture, BoxZoomKeepsAReversedAxis)
+{
+    add_ramp(axes());
+    axes().xlim(0.0, 10.0);
+    axes().ylim(100.0, 0.0);
+    handler_.set_tool_mode(ToolMode::BoxZoom);
+    drag(kLeft, px(0.2), py(0.2), px(0.6), py(0.7));
+    EXPECT_LT(axes().x_limits().min, axes().x_limits().max);
+    EXPECT_GT(axes().y_limits().min, axes().y_limits().max);
+    EXPECT_NEAR(axes().y_limits().min - axes().y_limits().max, 50.0, 1.0);
+}
+
 TEST_F(ViewInputFixture, ThinBoxZoomOnLogAxisStaysPositive)
 {
     axes().yscale(ScaleType::Log10);

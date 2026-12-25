@@ -1082,10 +1082,9 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     // Update bottom panel height so canvas shrinks when timeline is open
     if (layout_manager_)
     {
-        float target_h = (show_timeline_ && timeline_editor_) ? timeline_height_ : 0.0f;
-        float cur_h    = layout_manager_->bottom_panel_height();
-        layout_manager_->set_bottom_panel_height(
-            LayoutManager::smooth_toward(cur_h, target_h, 12.0f, reduced_motion_ ? 0.0f : dt));
+        const float target_h =
+            show_timeline_ && timeline_editor_ ? timeline_panel_height(timeline_height_) : 0.0f;
+        layout_manager_->slide_bottom_panel(target_h, reduced_motion_ ? 0.0f : dt);
     }
 
     // Opaque chrome backdrops cover the plot clear color in UI zones during
@@ -1871,6 +1870,8 @@ void ImGuiIntegration::build_empty_ui()
 
     current_figure_ = nullptr;
     plot_cursor_    = PlotCursor::Default;   // no plot: hand the cursor back
+    if (layout_manager_)
+        layout_manager_->set_bottom_panel_height(0.0f);   // the Timeline needs a figure
 
     float dt = ImGui::GetIO().DeltaTime;
     if (theme_mgr_)

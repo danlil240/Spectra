@@ -989,10 +989,13 @@ class ImGuiIntegration
     void draw_series_rename_popup(Figure& figure);
     void draw_axis_link_indicators(Figure& figure);
     void draw_timeline_panel();
-    void draw_plugins_panel();
-    void draw_knobs_panel();
-    void draw_csv_dialog();
-    void draw_custom_transform_dialog();
+    // Height of the Timeline panel, set by the user at a UI scale of 100 %, in
+    // this window.
+    float timeline_panel_height(float unscaled) const;
+    void  draw_plugins_panel();
+    void  draw_knobs_panel();
+    void  draw_csv_dialog();
+    void  draw_custom_transform_dialog();
     // apply_series_transform() with the output choice, and what the user is
     // told about it (gaps, no subplot).  `name`: see transform_gaps_message().
     void run_transform(const std::vector<SeriesTransformTarget>& targets,
@@ -1195,7 +1198,7 @@ class ImGuiIntegration
     // Timeline & animation (not owned)
     TimelineEditor* timeline_editor_   = nullptr;
     bool            show_timeline_     = false;
-    float           timeline_height_   = 175.0f;
+    float           timeline_height_   = 175.0f;   // at a UI scale of 100 %
     bool            timeline_resizing_ = false;
 
     // Series clipboard (not owned)

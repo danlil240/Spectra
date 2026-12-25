@@ -76,7 +76,13 @@ class LayoutManager
     bool has_canvas_override() const { return canvas_override_set_; }
 
     // Bottom panel (timeline)
-    void  set_bottom_panel_height(float h) { bottom_panel_height_ = h; }
+    void set_bottom_panel_height(float h) { bottom_panel_height_ = bottom_panel_target_ = h; }
+    // Slides the bottom panel towards @p target (0 closes it) by one frame.
+    void slide_bottom_panel(float target, float dt)
+    {
+        bottom_panel_target_ = target;
+        bottom_panel_height_ = smooth_toward(bottom_panel_height_, target, ANIM_SPEED, dt);
+    }
     float bottom_panel_height() const { return bottom_panel_height_; }
 
     // State queries
@@ -207,6 +213,7 @@ class LayoutManager
     float nav_rail_collapsed_width_ = NAV_RAIL_COLLAPSED_WIDTH;
     float nav_rail_expanded_width_  = NAV_RAIL_EXPANDED_WIDTH;
     float bottom_panel_height_      = 0.0f;   // Timeline panel height (0 when hidden)
+    float bottom_panel_target_      = 0.0f;   // where its height is going
     bool  left_panel_visible_       = false;
     float left_panel_width_         = LEFT_PANEL_DEFAULT_WIDTH;
     float left_fit_width_           = 0.0f;   // drawn width (0 when hidden / no room)

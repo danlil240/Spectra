@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "imgui_integration_internal.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
 
     #include <format>
     #include <spectra/axes.hpp>
@@ -77,11 +78,20 @@ static bool transport_button(const char*            icon_label,
     return clicked;
 }
 
+float ImGuiIntegration::timeline_panel_height(float unscaled) const
+{
+    const float scale = ui::overlay_scale();
+    // At least the controls and the ruler below them.
+    const float max_h = std::max(180.0f * scale, ImGui::GetIO().DisplaySize.y * 0.55f);
+    return std::clamp(unscaled * scale, 150.0f * scale, max_h);
+}
+
 void ImGuiIntegration::draw_timeline_panel()
 {
     if (!timeline_editor_)
         return;
 
+    const float scale  = ui::overlay_scale();
     const auto& colors = ui::theme();
     ImGuiIO&    io     = ImGui::GetIO();
 
@@ -111,13 +121,11 @@ void ImGuiIntegration::draw_timeline_panel()
         {
             if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
             {
-                const float max_h = std::max(180.0f, io.DisplaySize.y * 0.55f);
-                // At least the controls and the ruler below them.
-                const float new_h =
-                    std::clamp(io.DisplaySize.y - status_bar_h - mouse.y, 150.0f, max_h);
-                timeline_height_ = new_h;
-                panel_height     = new_h;
-                panel_y          = io.DisplaySize.y - status_bar_h - panel_height;
+                timeline_height_  = (io.DisplaySize.y - status_bar_h - mouse.y) / scale;
+                const float new_h = timeline_panel_height(timeline_height_);
+                timeline_height_  = new_h / scale;
+                panel_height      = new_h;
+                panel_y           = io.DisplaySize.y - status_bar_h - panel_height;
                 if (layout_manager_)
                     layout_manager_->set_bottom_panel_height(new_h);
             }
@@ -158,8 +166,8 @@ void ImGuiIntegration::draw_timeline_panel()
 
     if (ImGui::Begin("##timeline_panel", nullptr, flags))
     {
-        float btn_sz  = 32.0f;
-        float btn_gap = 6.0f;
+        float btn_sz  = 32.0f * scale;
+        float btn_gap = 6.0f * scale;
 
         // ── Panel eyebrow ──
         ImGui::PushFont(font_heading_);
@@ -169,7 +177,7 @@ void ImGuiIntegration::draw_timeline_panel()
         ImGui::TextUnformatted("TIMELINE");
         ImGui::PopStyleColor();
         ImGui::PopFont();
-        ImGui::Dummy(ImVec2(0, 4.0f));
+        ImGui::Dummy(ImVec2(0, 4.0f * scale));
 
         // ── Header row: transport controls (left) + time display (right) ──
         auto pb_state   = timeline_editor_->playback_state();
@@ -179,7 +187,7 @@ void ImGuiIntegration::draw_timeline_panel()
         // Recessed container pill behind the transport cluster (4 buttons).
         {
             constexpr int cluster_btns = 4;
-            float         pad          = 5.0f;
+            float         pad          = 5.0f * scale;
             float         cluster_w =
                 static_cast<float>(cluster_btns) * btn_sz + (cluster_btns - 1) * btn_gap;
             ImVec2      cp  = ImGui::GetCursorScreenPos();
@@ -256,12 +264,23 @@ void ImGuiIntegration::draw_timeline_panel()
         }
 
         // Loop / Snap / Speed / FPS / Duration controls
-        ImGui::SameLine(0, 14.0f);
+        ImGui::SameLine(0, 14.0f * scale);
         {
+            // All as high as the text with some room, in the middle of the row.
+            const ImVec2 chip_pad(ImGui::GetStyle().FramePadding.x, 3.0f * scale);
+            const float  chip_y =
+                ImGui::GetCursorPosY()
+                + std::max(0.0f, (btn_sz - ImGui::GetFontSize()) * 0.5f - chip_pad.y);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, chip_pad);
+            auto chip = [&](const char* label)
+            {
+                ImGui::SetCursorPosY(chip_y);
+                return ImGui::Button(label);
+            };
             const LoopMode lm = timeline_editor_->loop_mode();
             const char*    loop_lbl =
                 (lm == LoopMode::Loop) ? "Loop" : (lm == LoopMode::PingPong ? "Ping-Pong" : "Once");
-            if (ImGui::SmallButton(loop_lbl))
+            if (chip(loop_lbl))
             {
                 const LoopMode next =
                     (lm == LoopMode::None)
@@ -272,12 +291,12 @@ void ImGuiIntegration::draw_timeline_panel()
             if (ImGui::IsItemHovered())
                 ui::widgets::tooltip("Loop mode (click to cycle Once / Loop / Ping-Pong)");
 
-            ImGui::SameLine(0, 6.0f);
+            ImGui::SameLine(0, 6.0f * scale);
             const SnapMode sm       = timeline_editor_->snap_mode();
             const char*    snap_lbl = (sm == SnapMode::Frame)
                                           ? "Snap:Frame"
                                           : (sm == SnapMode::Beat ? "Snap:Beat" : "Snap:Off");
-            if (ImGui::SmallButton(snap_lbl))
+            if (chip(snap_lbl))
             {
                 const SnapMode next =
                     (sm == SnapMode::None)
@@ -288,10 +307,10 @@ void ImGuiIntegration::draw_timeline_panel()
             if (ImGui::IsItemHovered())
                 ui::widgets::tooltip("Scrub snap mode (hold Alt to temporarily bypass)");
 
-            ImGui::SameLine(0, 6.0f);
+            ImGui::SameLine(0, 6.0f * scale);
             const float       cur_speed = timeline_editor_->playback_speed();
             const std::string speed_lbl = std::format("{:.2g}x", cur_speed);
-            if (ImGui::SmallButton(speed_lbl.c_str()))
+            if (chip(speed_lbl.c_str()))
             {
                 static constexpr float kSpeeds[] = {0.25f, 0.5f, 1.0f, 2.0f};
                 float                  next_s    = 1.0f;
@@ -308,10 +327,10 @@ void ImGuiIntegration::draw_timeline_panel()
             if (ImGui::IsItemHovered())
                 ui::widgets::tooltip("Playback speed (click to cycle 0.25x / 0.5x / 1x / 2x)");
 
-            ImGui::SameLine(0, 6.0f);
+            ImGui::SameLine(0, 6.0f * scale);
             const float       cur_fps = timeline_editor_->fps();
             const std::string fps_lbl = std::format("{:.0f}fps", cur_fps);
-            if (ImGui::SmallButton(fps_lbl.c_str()))
+            if (chip(fps_lbl.c_str()))
             {
                 const float next_fps =
                     (cur_fps < 27.0f) ? 30.0f : (cur_fps < 45.0f ? 60.0f : 24.0f);
@@ -320,13 +339,15 @@ void ImGuiIntegration::draw_timeline_panel()
             if (ImGui::IsItemHovered())
                 ui::widgets::tooltip("Timeline frame rate (click to cycle 24 / 30 / 60 FPS)");
 
-            ImGui::SameLine(0, 6.0f);
-            ImGui::SetNextItemWidth(62.0f);
+            ImGui::SameLine(0, 6.0f * scale);
+            ImGui::SetCursorPosY(chip_y);
+            ImGui::SetNextItemWidth(62.0f * scale);
             float dur = timeline_editor_->duration();
             if (ImGui::DragFloat("##tl_dur", &dur, 0.1f, 0.5f, 3600.0f, "%.1fs"))
                 timeline_editor_->set_duration(std::max(0.5f, dur));
             if (ImGui::IsItemHovered())
                 ui::widgets::tooltip("Timeline duration (seconds)");
+            ImGui::PopStyleVar();
         }
 
         // Time + frame readout — right-aligned

@@ -35,6 +35,7 @@
 #include "ui/imgui/imgui_integration.hpp"
 #include "ui/input/input.hpp"
 #include "ui/layout/layout_manager.hpp"
+#include "ui/theme/theme.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/window/window_manager.hpp"
 #include "render/vulkan/vk_backend.hpp"
@@ -339,6 +340,46 @@ TEST(WindowedSplit, AFigureIsDrawnAndScrolledInItsOwnPane)
         }
     ImGui::SetCurrentContext(prev);
     EXPECT_EQ(bars, 1);
+    app.shutdown_runtime();
+}
+
+// The Timeline slid half way open and stopped until the next input: nothing
+// asked for frames.  At a larger UI scale it opened at its height for 100 %,
+// without the ruler.
+TEST(WindowedTimeline, SlidesFullyOpenAndClosedInProportionToTheScale)
+{
+    if (!std::getenv("DISPLAY"))
+        GTEST_SKIP() << "No X display";
+    App app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    add_line(app.figure({.width = 1200, .height = 900}));
+    app.init_runtime();
+    auto* ui = app.ui_context();
+    if (!ui || !ui->imgui_ui)
+        GTEST_SKIP() << "No window UI";
+    step(app, 60);
+    const auto& layout = ui->imgui_ui->get_layout_manager();
+    // Frames as the idle loop draws them: a few after the input, then only
+    // while something moves.
+    const auto show = [&](bool visible)
+    {
+        ui->imgui_ui->set_timeline_visible(visible);
+        step(app, 3);
+        for (int i = 0; i < 300 && ui->imgui_ui->has_active_chrome_animations(); ++i)
+            step(app, 1);
+        EXPECT_FALSE(ui->imgui_ui->has_active_chrome_animations());
+        return layout.bottom_panel_height();
+    };
+    const float at_100 = show(true);
+    EXPECT_GE(at_100, 150.0f);
+    EXPECT_EQ(show(false), 0.0f);
+
+    auto&       theme = ui::ThemeManager::instance();
+    const float scale = theme.ui_scale();
+    theme.set_ui_scale(scale * 1.5f);
+    EXPECT_NEAR(show(true), at_100 * 1.5f, 1.0f);
+    theme.set_ui_scale(scale);
     app.shutdown_runtime();
 }
 

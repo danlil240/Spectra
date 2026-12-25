@@ -1129,6 +1129,11 @@ bool PluginManager::load_plugin(const std::string& path, std::string* error)
         }
     }
 
+    if (const std::string why = incomplete_library_reason(path); !why.empty())
+        return fail(why);
+    // Before the library's own code runs: the last line of a log that ends here.
+    SPECTRA_LOG_INFO("plugin", "Opening plugin {}", path);
+
     void*                   handle      = nullptr;
     SpectraPluginInitFn     init_fn     = nullptr;
     SpectraPluginShutdownFn shutdown_fn = nullptr;

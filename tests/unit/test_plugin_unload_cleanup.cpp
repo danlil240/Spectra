@@ -8,6 +8,8 @@
 // disabling must deactivate all of them, not just the commands.
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -390,6 +392,32 @@ TEST_F(PluginUnloadCleanupTest, UnloadDropsMixedOwnerUndoGroup)
     EXPECT_EQ(undo_.undo_count(), 0u);
     EXPECT_EQ(undo_.redo_count(), 0u);
     EXPECT_FALSE(undo_.undo());
+}
+
+// A build that is still running, a full disk or a broken copy leaves the start of
+// a library: opening it must not end the program.
+TEST_F(PluginUnloadCleanupTest, AnIncompleteLibraryIsRefused)
+{
+    std::ifstream     in(path_, std::ios::binary);
+    const std::string whole((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    ASSERT_GT(whole.size(), 6000u);
+    const auto part = std::filesystem::path(::testing::TempDir())
+                      / ("incomplete" + std::filesystem::path(path_).extension().string());
+    for (const size_t size : {size_t{100}, size_t{5000}, whole.size() / 2})
+    {
+        SCOPED_TRACE(size);
+        std::ofstream(part, std::ios::binary | std::ios::trunc)
+            .write(whole.data(), static_cast<std::streamsize>(size));
+        std::string why;
+        EXPECT_FALSE(mgr_.load_plugin(part.string(), &why));
+#ifdef __linux__
+        EXPECT_NE(why.find("incomplete"), std::string::npos) << why;
+#endif
+    }
+    std::filesystem::remove(part);
+    EXPECT_EQ(incomplete_library_reason(path_), "");
+    EXPECT_EQ(incomplete_library_reason("/no/such/file"), "");
+    EXPECT_TRUE(mgr_.load_plugin(path_));
 }
 
 TEST(PluginRegistryOwnership, NullOwnerNeverMatchesHostEntries)

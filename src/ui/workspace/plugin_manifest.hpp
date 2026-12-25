@@ -51,4 +51,11 @@ PluginManifest load_plugin_manifest(const std::string& json_path);
 /// Returns empty string if not found.
 std::string find_plugin_manifest_path(const std::string& library_path);
 
+/// Why the shared library at @p path cannot be whole: it is shorter than its
+/// own headers say (a copy or a build that is not finished).  Empty when
+/// nothing is wrong or it is no library.  dlopen() on Linux does not check
+/// this: it reads past the end of the file, which ends the program.  Always
+/// empty on other systems, whose loader checks it.
+std::string incomplete_library_reason(const std::string& path);
+
 }   // namespace spectra

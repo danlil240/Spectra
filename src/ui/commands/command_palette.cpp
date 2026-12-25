@@ -270,7 +270,7 @@ bool CommandPalette::draw(float window_width, float window_height)
             total_content_h += row_h + sp;
         }
         if (results_.empty())
-            total_content_h = row_h + space_4;   // "No matching commands"
+            total_content_h = row_h * 1.75f + space_4;   // "No matching commands" and the hint
     }
     content_height_ = total_content_h;
 
@@ -785,16 +785,16 @@ bool CommandPalette::draw(float window_width, float window_height)
         {
             if (font_body_)
                 ImGui::PushFont(font_body_);
-            ImGui::PushStyleColor(ImGuiCol_Text,
-                                  ImVec4(colors.text_tertiary.r,
-                                         colors.text_tertiary.g,
-                                         colors.text_tertiary.b,
-                                         0.6f));
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + space_4);
-            ImGui::SetCursorPosX((palette_w - ImGui::CalcTextSize("No matching commands").x)
-                                 * 0.5f);
-            ImGui::TextUnformatted("No matching commands");
-            ImGui::PopStyleColor();
+            const auto centred = [&](const char* text, const ui::Color& color)
+            {
+                ImGui::SetCursorPosX((palette_w - ImGui::CalcTextSize(text).x) * 0.5f);
+                ImGui::TextColored(ImVec4(color.r, color.g, color.b, 1.0f), "%s", text);
+            };
+            centred("No matching commands", colors.text_primary);
+            // What people look for here and no command does.
+            centred("Filters and math: Transforms menu. Look of the plot: Inspector.",
+                    colors.text_secondary);
             if (font_body_)
                 ImGui::PopFont();
         }

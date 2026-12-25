@@ -207,6 +207,50 @@ TEST(CommandRegistry, SearchNoMatch)
     EXPECT_TRUE(results.empty());
 }
 
+// Everyday words for commands with another label.
+TEST(CommandRegistry, SearchKnowsOtherWords)
+{
+    CommandRegistry reg;
+    for (const char* label : {"Online Documentation",
+                              "Keyboard Shortcuts and Mouse Gestures",
+                              "About Spectra",
+                              "Edit Series Style (Label, Color, Line Width, Marker)...",
+                              "Edit Axes (Title, Axis Labels, Limits)...",
+                              "Export PDF...",
+                              "Copy as Image",
+                              "Copy Series",
+                              "Link X Axes",
+                              "Add Data Tip at View Centre",
+                              "Remove All Data Tips and Measurements",
+                              "Data Tip: Next Peak or Trough",
+                              "Increase UI Scale"})
+        reg.register_command(label, label, []() {});
+
+    const auto finds = [&](const char* query, const char* label)
+    {
+        for (const auto& r : reg.search(query))
+            if (r.command->label.find(label) != std::string::npos)
+                return true;
+        return false;
+    };
+    EXPECT_TRUE(finds("help", "Documentation"));
+    EXPECT_TRUE(finds("Help", "Shortcuts"));
+    EXPECT_TRUE(finds("version", "About"));
+    EXPECT_TRUE(finds("rename", "Edit Series"));
+    EXPECT_TRUE(finds("rename", "Edit Axes"));
+    EXPECT_TRUE(finds("save picture", "Export"));
+    EXPECT_TRUE(finds("copy picture", "Copy as Image"));
+    EXPECT_TRUE(finds("print", "PDF"));
+    EXPECT_TRUE(finds("sync", "Link X"));
+    EXPECT_TRUE(finds("data cursor", "Add Data Tip"));
+    EXPECT_TRUE(finds("clear", "Remove All"));
+    EXPECT_TRUE(finds("max", "Next Peak"));
+    EXPECT_TRUE(finds("minimum", "Next Peak"));
+    EXPECT_TRUE(finds("duplicate", "Copy Series"));
+    EXPECT_TRUE(finds("font", "UI Scale"));
+    EXPECT_FALSE(finds("grenade", ""));
+}
+
 TEST(CommandRegistry, SearchMaxResults)
 {
     CommandRegistry reg;

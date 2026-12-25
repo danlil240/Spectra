@@ -50,11 +50,35 @@ void SeriesColumns::changed(Axis& axis)
     edition_ = new_edition();
 }
 
-template <typename T>
-void SeriesColumns::replace_x(std::span<const T> x)
+void SeriesColumns::set_x(std::span<const float> x)
 {
     x_.column.clear();
     x_.column.append(x);
+    x_replaced(x);
+}
+
+void SeriesColumns::set_x(std::span<const double> x, double origin)
+{
+    x_.column.assign(x, origin);
+    x_replaced(x);
+}
+
+void SeriesColumns::set_y(std::span<const float> y)
+{
+    y_.column.clear();
+    y_.column.append(y);
+    y_replaced();
+}
+
+void SeriesColumns::set_y(std::span<const double> y, double origin)
+{
+    y_.column.assign(y, origin);
+    y_replaced();
+}
+
+template <typename T>
+void SeriesColumns::x_replaced(std::span<const T> x)
+{
     x_.picked = 0.0;
     changed(x_);
     // x and y stay in step, chunk by chunk.
@@ -70,11 +94,8 @@ void SeriesColumns::replace_x(std::span<const T> x)
     }
 }
 
-template <typename T>
-void SeriesColumns::replace_y(std::span<const T> y)
+void SeriesColumns::y_replaced()
 {
-    y_.column.clear();
-    y_.column.append(y);
     y_.picked = 0.0;
     changed(y_);
     x_.column.align_front();
@@ -92,10 +113,6 @@ void SeriesColumns::push(T x, T y)
     y_.column.push_back(y);
 }
 
-template void SeriesColumns::replace_x(std::span<const float>);
-template void SeriesColumns::replace_x(std::span<const double>);
-template void SeriesColumns::replace_y(std::span<const float>);
-template void SeriesColumns::replace_y(std::span<const double>);
 template void SeriesColumns::push(float, float);
 template void SeriesColumns::push(double, double);
 

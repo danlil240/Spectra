@@ -1,12 +1,52 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace spectra::detail
 {
+
+// Smallest and largest finite value; {inf, -inf} if there is none.
+inline std::pair<double, double> finite_range(std::span<const double> values)
+{
+    constexpr double INF = std::numeric_limits<double>::infinity();
+
+    // In lanes, so that the loop can be vectorised.  NaN compares false.
+    constexpr size_t          LANES = 8;
+    std::array<double, LANES> lo;
+    std::array<double, LANES> hi;
+    lo.fill(INF);
+    hi.fill(-INF);
+    size_t i = 0;
+    for (; i + LANES <= values.size(); i += LANES)
+        for (size_t k = 0; k < LANES; ++k)
+        {
+            const double v = values[i + k];
+            lo[k]          = v < lo[k] ? v : lo[k];
+            hi[k]          = v > hi[k] ? v : hi[k];
+        }
+    for (; i < values.size(); ++i)
+    {
+        lo[0] = values[i] < lo[0] ? values[i] : lo[0];
+        hi[0] = values[i] > hi[0] ? values[i] : hi[0];
+    }
+    std::pair<double, double> range = {*std::min_element(lo.begin(), lo.end()),
+                                       *std::max_element(hi.begin(), hi.end())};
+    if (range.first != -INF && range.second != INF)
+        return range;
+
+    // There are infinities: leave them out.
+    range = {INF, -INF};
+    for (double v : values)
+        if (std::isfinite(v))
+            range = {std::min(range.first, v), std::max(range.second, v)};
+    return range;
+}
 
 // Pick the double-precision origin that the double data setters subtract
 // before storing the values (logical value = origin + stored value).
@@ -18,18 +58,8 @@ namespace spectra::detail
 // and keep ~24 bits of precision relative to the spread.
 inline double choose_data_origin(std::span<const double> values)
 {
-    double lo    = 0.0;
-    double hi    = 0.0;
-    bool   found = false;
-    for (double v : values)
-    {
-        if (!std::isfinite(v))
-            continue;
-        lo    = found ? std::min(lo, v) : v;
-        hi    = found ? std::max(hi, v) : v;
-        found = true;
-    }
-    if (!found)
+    const auto [lo, hi] = finite_range(values);
+    if (lo > hi)
         return 0.0;
 
     const double range   = hi - lo;

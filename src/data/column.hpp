@@ -100,6 +100,10 @@ class Column
     void append(std::span<const float> values);
     void append(std::span<const double> values);
 
+    /// Replaces all samples by values[i] - origin, in the memory that is there: as
+    /// clear() and append(), without giving the chunks back and asking for new ones.
+    void assign(std::span<const double> values, double origin = 0.0);
+
     /// Replaces sample @p index.
     void set(std::size_t index, double value);
 
@@ -127,6 +131,7 @@ class Column
     template <typename T>
     void        grow(std::vector<T>& values, std::size_t count) const;
     static void to_doubles(Chunk& chunk);
+    static void fill(Chunk& chunk, std::span<const double> values, double origin, bool doubles);
     void        rebuild(std::size_t chunk_size);
 
     std::vector<std::shared_ptr<Chunk>> chunks_;

@@ -247,13 +247,12 @@ LineSeries& LineSeries::set_y(std::span<const float> y)
 void LineSeries::set_x_f64(std::span<const double> x)
 {
     const double origin = detail::choose_data_origin(x);
-    auto         xs     = detail::to_offsets(x, origin);
     if (thread_safe_ && pending_)
     {
-        pending_->replace_x(std::move(xs), origin);
+        pending_->replace_x(detail::to_offsets(x, origin), origin);
         return;
     }
-    columns_->set_x(xs);
+    columns_->set_x(x, origin);
     x_offset_ = origin;
     dirty_    = true;
 }
@@ -261,13 +260,12 @@ void LineSeries::set_x_f64(std::span<const double> x)
 void LineSeries::set_y_f64(std::span<const double> y)
 {
     const double origin = detail::choose_data_origin(y);
-    auto         ys     = detail::to_offsets(y, origin);
     if (thread_safe_ && pending_)
     {
-        pending_->replace_y(std::move(ys), origin);
+        pending_->replace_y(detail::to_offsets(y, origin), origin);
         return;
     }
-    columns_->set_y(ys);
+    columns_->set_y(y, origin);
     y_offset_ = origin;
     dirty_    = true;
 }
@@ -470,13 +468,12 @@ ScatterSeries& ScatterSeries::set_y(std::span<const float> y)
 void ScatterSeries::set_x_f64(std::span<const double> x)
 {
     const double origin = detail::choose_data_origin(x);
-    auto         xs     = detail::to_offsets(x, origin);
     if (thread_safe_ && pending_)
     {
-        pending_->replace_x(std::move(xs), origin);
+        pending_->replace_x(detail::to_offsets(x, origin), origin);
         return;
     }
-    columns_->set_x(xs);
+    columns_->set_x(x, origin);
     x_offset_ = origin;
     dirty_    = true;
 }
@@ -484,13 +481,12 @@ void ScatterSeries::set_x_f64(std::span<const double> x)
 void ScatterSeries::set_y_f64(std::span<const double> y)
 {
     const double origin = detail::choose_data_origin(y);
-    auto         ys     = detail::to_offsets(y, origin);
     if (thread_safe_ && pending_)
     {
-        pending_->replace_y(std::move(ys), origin);
+        pending_->replace_y(detail::to_offsets(y, origin), origin);
         return;
     }
-    columns_->set_y(ys);
+    columns_->set_y(y, origin);
     y_offset_ = origin;
     dirty_    = true;
 }

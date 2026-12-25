@@ -335,7 +335,9 @@ zooming), `sp.use_inline(width=..., height=..., theme=...)` switches back; the
   `plt.savefig()` opens no window. `plt.show(block=False)` returns at once.
 - **Easy API** (`sp.plot`, `sp.scatter`, ...): the window opens with the first plot call, so a
   REPL session is live without `show()`; `sp.show()` at the end of a script waits until the
-  windows are closed.
+  windows are closed. A figure made with `sp.figure(show=False)` opens no window before
+  `sp.show()`. A script that saves several figures without `sp.show()` gets windows for the first
+  two at most, which close when it ends.
 - **Sessions** (`sp.Session()`, `session.figure()`): nothing opens until `fig.show()`.
 - **Headless** (CI, servers, the matplotlib "Agg" case): set `SPECTRA_DISPLAY=inline` (or call
   `sp.use_inline()`). No window is opened by any API and `show()` returns at once; `savefig`

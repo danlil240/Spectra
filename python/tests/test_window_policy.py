@@ -312,3 +312,67 @@ def test_launcher_starts_the_daemon_with_idle_exit():
     from spectra import _launcher
 
     assert '"--idle-exit"' in inspect.getsource(_launcher.ensure_backend)
+
+
+def test_a_figure_opened_by_hand_gets_no_second_window(session):
+    fig = sp.figure("My Plot")
+    fig.show()
+    sp.show()
+    assert fig.shown == 1
+    fig._visible = False   # its user closed the window
+    sp.plot([1, 2])
+    sp.show()
+    assert fig.shown == 1
+
+
+def test_figure_without_a_window(session):
+    fig = sp.figure("only a file", show=False)
+    sp.plot([1, 2, 3])
+    sp.savefig("a.png")
+    assert fig.shown == 0
+    sp.show(block=False)
+    assert fig.shown == 1
+
+
+def _save_figures(n):
+    for i in range(n):
+        sp.figure()
+        sp.plot([1, 2, 3])
+        sp.savefig(f"batch_{i}.png")
+
+
+def test_a_script_that_saves_many_figures_opens_no_window_for_each(session, monkeypatch):
+    monkeypatch.delattr(sys, "ps1", raising=False)
+    with pytest.warns(UserWarning, match="use_inline") as caught:
+        _save_figures(5)
+    assert len(caught) == 1
+    assert [f.shown for f in session.figures] == [1, 1, 0, 0, 0]
+    easy._close_saved()    # at the end of the script
+    assert [bool(f.closed) for f in session.figures] == [True, True, False, False, False]
+
+
+def test_windows_the_script_asked_for_stay(session, monkeypatch):
+    monkeypatch.delattr(sys, "ps1", raising=False)
+    with pytest.warns(UserWarning, match="use_inline"):
+        _save_figures(3)
+    sp.show(block=False)
+    assert [f.shown for f in session.figures] == [1, 1, 1]
+    easy._close_saved()
+    assert not any(f.closed for f in session.figures)
+
+
+def test_one_saved_figure_keeps_its_window(session, monkeypatch, recwarn):
+    monkeypatch.delattr(sys, "ps1", raising=False)
+    sp.plot([1, 2, 3])
+    for i in range(4):
+        sp.savefig(f"frame_{i}.png")
+    easy._close_saved()
+    assert not session.figures[0].closed and not recwarn.list
+
+
+def test_figures_saved_in_a_console_keep_their_windows(session, monkeypatch, recwarn):
+    monkeypatch.setattr(sys, "ps1", ">>> ", raising=False)
+    _save_figures(4)
+    easy._close_saved()
+    assert [f.shown for f in session.figures] == [1] * 4 and not recwarn.list
+    assert not any(f.closed for f in session.figures)

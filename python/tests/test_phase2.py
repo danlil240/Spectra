@@ -321,6 +321,30 @@ class TestFigureProxy:
         fig._shown_once = True
         assert fig.is_visible is True
 
+    def test_show_opens_no_second_window(self):
+        from spectra import _protocol as P
+        from spectra._figure import Figure
+
+        class FakeSession:
+            sent = []
+
+            def _read_waiting_events(self):
+                pass
+
+            def _request(self, kind, payload=b""):
+                self.sent.append(kind)
+                return {"header": {"window_id": 7}, "payload": b""}
+
+        fig = Figure(FakeSession(), 1)
+        fig.show()
+        fig.show()
+        fig.show(window_id=7)
+        assert FakeSession.sent == [P.REQ_SHOW]
+        fig.show(window_id=9)       # a tab of another window
+        fig._visible = False        # its user closed the window
+        fig.show()
+        assert FakeSession.sent == [P.REQ_SHOW] * 3
+
     def test_figure_axes_empty(self):
         from spectra._figure import Figure
         fig = Figure.__new__(Figure)

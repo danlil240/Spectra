@@ -528,6 +528,41 @@ TEST(DaemonDestroyFigure, AWindowThatIsStillStartingClosesToo)
     EXPECT_EQ(b.ctx.closing_windows.count(wid), 1u);
 }
 
+// A figure shown as a tab of another window leaves no empty window behind.
+TEST(DaemonShow, TheWindowAFigureMovesFromCloses)
+{
+    FakeBackend   b;
+    ipc::WindowId from = ipc::INVALID_WINDOW, to = ipc::INVALID_WINDOW;
+    auto          old_window = open_window(b, from, {b.backend_figure});
+    auto          new_window = open_window(b, to, {b.app_figure});
+    b.ctx.has_windows        = true;
+    const auto show          = [&]
+    {
+        ipc::ReqShowPayload p;
+        p.figure_id = b.backend_figure;
+        p.window_id = to;
+        daemon::handle_req_show(b.ctx,
+                                b.clients[0],
+                                b.request(ipc::MessageType::REQ_SHOW, ipc::encode_req_show(p)));
+        EXPECT_EQ(b.answer(), 0u);
+    };
+    show();
+    show();   // it is there already: nothing closes
+    EXPECT_EQ(b.graph.figures_for_window(to),
+              (std::vector<uint64_t>{b.app_figure, b.backend_figure}));
+
+    const auto closes = [&](size_t client, ipc::Connection& window)
+    {
+        b.clients[client].conn.reset();
+        bool closed = false;
+        while (auto m = window.recv())
+            closed |= m->header.type == ipc::MessageType::CMD_CLOSE_WINDOW;
+        return closed;
+    };
+    EXPECT_TRUE(closes(1, *old_window));
+    EXPECT_FALSE(closes(2, *new_window));
+}
+
 TEST(DaemonKnobs, AnOpenWindowIsToldAboutANewKnob)
 {
     FakeBackend b;

@@ -347,6 +347,8 @@ HandleResult handle_req_set_samples(DaemonContext& ctx, ClientSlot& slot, const 
     return HandleResult::Continue;
 }
 
+static void close_or_go_on(DaemonContext& ctx, ipc::WindowId wid, const std::string& reason);
+
 HandleResult handle_req_show(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_show(msg.payload);
@@ -379,7 +381,17 @@ HandleResult handle_req_show(DaemonContext& ctx, ClientSlot& slot, const ipc::Me
                           req->figure_id,
                           req->window_id);
 
+        std::vector<ipc::WindowId> before;   // windows it moves away from
+        for (auto wid : ctx.graph.all_window_ids())
+        {
+            const auto figs = ctx.graph.figures_for_window(wid);
+            if (wid != req->window_id
+                && std::find(figs.begin(), figs.end(), req->figure_id) != figs.end())
+                before.push_back(wid);
+        }
         ctx.graph.assign_figure(req->figure_id, req->window_id);
+        for (auto wid : before)
+            close_or_go_on(ctx, wid, "figure moved");
 
         auto assigned = ctx.graph.figures_for_window(req->window_id);
         for (auto& c : ctx.clients)
@@ -552,6 +564,25 @@ static void close_window(DaemonContext& ctx, ipc::WindowId wid, const std::strin
         }
     }
     ctx.closing_windows.insert(wid);
+}
+
+// A figure left window @p wid: it goes on with its other figures, or closes.
+static void close_or_go_on(DaemonContext& ctx, ipc::WindowId wid, const std::string& reason)
+{
+    const auto left = ctx.graph.figures_for_window(wid);
+    if (left.empty())
+    {
+        close_window(ctx, wid, reason);
+        return;
+    }
+    for (auto& c : ctx.clients)
+    {
+        if (c.window_id != wid || !c.conn)
+            continue;
+        send_assign_figures(*c.conn, wid, ctx.graph.session_id(), left, left[0]);
+        send_figures(*c.conn, wid, ctx.graph.session_id(), ctx.store, ctx.feed, left);
+        break;
+    }
 }
 
 HandleResult handle_req_close_figure(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
@@ -868,24 +899,8 @@ HandleResult handle_req_destroy_figure(DaemonContext&      ctx,
     ctx.store.remove_figure(req->figure_id);
     ctx.graph.remove_figure(req->figure_id);
 
-    // A window that showed it goes on with its other figures, or closes.
     for (auto wid : windows)
-    {
-        const auto left = ctx.graph.figures_for_window(wid);
-        if (left.empty())
-        {
-            close_window(ctx, wid, "figure destroyed");
-            continue;
-        }
-        for (auto& c : ctx.clients)
-        {
-            if (c.window_id != wid || !c.conn)
-                continue;
-            send_assign_figures(*c.conn, wid, ctx.graph.session_id(), left, left[0]);
-            send_figures(*c.conn, wid, ctx.graph.session_id(), ctx.store, ctx.feed, left);
-            break;
-        }
-    }
+        close_or_go_on(ctx, wid, "figure destroyed");
 
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
     return HandleResult::Continue;

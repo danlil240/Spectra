@@ -57,6 +57,7 @@ import atexit
 import datetime
 import math
 import numbers
+import sys
 import threading
 import time
 import traceback
@@ -391,6 +392,7 @@ class _EasyState:
         # (spectra.pyplot outside interactive mode), never on a plot call.
         self._deferred: set = set()
         self._defer_new = 0  # > 0 while a pyplot call runs: new figures are deferred
+        self._saved: set = set()  # ids of the figures a script saved while a plot call's window was open
         self._warned_no_display = False
         self._live_threads: List[threading.Thread] = []
         self._live_stop_events: List[threading.Event] = []
@@ -431,11 +433,15 @@ class _EasyState:
             self._current_fig = s.figure()
             self._current_axes = None
             self._current_axes_key = (1, 1, 1)
-            self._figures.append(self._current_fig)
-            self._pending_show.add(id(self._current_fig))
-            if self._defer_new > 0:
-                self._deferred.add(id(self._current_fig))
+            self._track_new(self._current_fig)
         return self._current_fig
+
+    def _track_new(self, fig) -> None:
+        """Keep a new figure until something opens its window."""
+        self._figures.append(fig)
+        self._pending_show.add(id(fig))
+        if self._defer_new > 0 or len(self._saved) > 1:
+            self._deferred.add(id(fig))
 
     def _show_if_pending(self):
         """Open the current figure's window if it has none yet.
@@ -458,7 +464,14 @@ class _EasyState:
             # PNG under the cell (post_run_cell hook), by show() or by savefig().
             _inline.track(fig)
             return
+        if explicit:
+            fig._opened_by_plot = False
         if id(fig) not in self._pending_show:
+            return
+        if getattr(fig, "_shown_once", False):   # Figure.show() came first
+            self._pending_show.discard(id(fig))
+            self._deferred.discard(id(fig))
+            _ensure_interactive_loop()
             return
         if not explicit and id(fig) in self._deferred:
             return
@@ -476,6 +489,7 @@ class _EasyState:
         self._pending_show.discard(id(fig))
         self._deferred.discard(id(fig))
         fig.show()
+        fig._opened_by_plot = not explicit
         _ensure_interactive_loop()
 
     def _show_all_pending(self) -> None:
@@ -544,6 +558,7 @@ class _EasyState:
         self._figures.clear()
         self._pending_show.clear()
         self._deferred.clear()
+        self._saved.clear()
         self._manual_limits.clear()
         self._axes_bounds.clear()
         self._fitted_limits.clear()
@@ -577,7 +592,18 @@ class _target_axes:
 
     def __exit__(self, *exc) -> None:
         _state._current_fig, _state._current_axes = self._saved
+
+
+def _close_saved() -> None:
+    """At exit: close the windows of a script that only saved its figures (two or more)."""
+    if len(_state._saved) > 1:
+        for fig in list(_state._figures):
+            if fig.id in _state._saved and fig._opened_by_plot:
+                _destroy_figure(fig)
+
+
 atexit.register(_state.shutdown)
+atexit.register(_close_saved)   # runs before the shutdown
 
 
 def _no_windows() -> str:
@@ -628,8 +654,12 @@ def _detach_current_figure() -> None:
 
 # ─── Figure / Axes Management ────────────────────────────────────────────────
 
-def figure(title: str = "", width: int = DEFAULT_WINDOW_WIDTH, height: int = DEFAULT_WINDOW_HEIGHT):
+def figure(title: str = "", width: int = DEFAULT_WINDOW_WIDTH, height: int = DEFAULT_WINDOW_HEIGHT,
+           show: bool = True):
     """Create a new figure window. All subsequent plots go here.
+
+    ``show=False``: plot calls open no window for it, only :func:`show` does; for
+    a figure that is only saved to a file.
 
     Returns the Figure object for advanced use.
     """
@@ -641,9 +671,8 @@ def figure(title: str = "", width: int = DEFAULT_WINDOW_WIDTH, height: int = DEF
     _state._current_axes = None
     _state._current_axes3d = None
     _state._current_axes_key = (1, 1, 1)
-    _state._figures.append(fig)
-    _state._pending_show.add(id(fig))
-    if _state._defer_new > 0:
+    _state._track_new(fig)
+    if not show:
         _state._deferred.add(id(fig))
     return fig
 
@@ -2836,13 +2865,28 @@ def savefig(path, width: int = 0, height: int = 0, format: Optional[str] = None,
         sp.savefig("plot.png")
         sp.savefig("plot.svg")
         sp.savefig("big.png", width=3000, height=1800)
+
+    A script that saves several figures and never calls :func:`show` opens windows for
+    the first two at most, and they close when it ends.
     """
     fig = _state._current_fig
     if fig is None:
         raise RuntimeError("no figure to save: plot something first")
     _state._flush_pending_knobs()
-    return fig.savefig(path, width=width, height=height, format=format, theme=theme, dpi=dpi,
-                       transparent=transparent, vectors_only=vectors_only)
+    written = fig.savefig(path, width=width, height=height, format=format, theme=theme, dpi=dpi,
+                          transparent=transparent, vectors_only=vectors_only)
+    if getattr(fig, "_opened_by_plot", False) and fig.id not in _state._saved \
+            and not hasattr(sys, "ps1"):
+        _state._saved.add(fig.id)
+        if len(_state._saved) == 2:
+            import warnings
+
+            warnings.warn(
+                "this script saves its figures: new ones open no window until sp.show(), and "
+                "the windows of the saved ones close when it ends. To open none at all, call "
+                "sp.use_inline() first or set SPECTRA_DISPLAY=inline.",
+                UserWarning, stacklevel=2)
+    return written
 
 
 def legend(visible: bool = True):

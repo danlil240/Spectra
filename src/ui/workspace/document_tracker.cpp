@@ -149,6 +149,9 @@ void hash_kind(Hasher& h, const Series& series)
     {
         h.values(s->bins(), s->cumulative(), s->density(), s->gradient());
         h.values(s->fill_alpha(), s->edge_width(), s->edge_color());
+        h.value(s->bin_range().has_value());
+        if (s->bin_range())
+            h.values(s->bin_range()->first, s->bin_range()->second);
     }
     else if (const auto* s = dynamic_cast<const BarSeries*>(&series))
     {

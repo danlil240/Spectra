@@ -170,6 +170,40 @@ int histogram_auto_bins(std::span<const float> values)
     return clamp_bins(std::max(std::ceil(std::sqrt(nd)), sturges));
 }
 
+std::optional<HistogramBins> common_histogram_bins(const Axes& ax)
+{
+    std::vector<double> all;
+    for (const auto& sp : ax.series())
+        if (dynamic_cast<const HistogramSeries*>(sp.get()))
+        {
+            const std::vector<double> values = finite_values(*sp);
+            all.insert(all.end(), values.begin(), values.end());
+        }
+    if (all.empty())
+        return std::nullopt;
+    const auto [lo, hi] = std::ranges::minmax(all);
+    return HistogramBins{
+        histogram_auto_bins(detail::to_float_offsets(all, detail::choose_data_origin(all))),
+        lo,
+        hi};
+}
+
+void align_histograms(Axes& ax)
+{
+    std::vector<HistogramSeries*> histograms;
+    for (auto& sp : ax.series_mut())
+        if (auto* h = dynamic_cast<HistogramSeries*>(sp.get()))
+            histograms.push_back(h);
+    if (histograms.size() < 2)
+        return;
+    if (const auto bins = common_histogram_bins(ax))
+        for (HistogramSeries* h : histograms)
+            h->bins(bins->count).bin_range(bins->lo - h->x_offset(), bins->hi - h->x_offset());
+    const auto names_one = [&ax](const HistogramSeries* h) { return h->label() == ax.xlabel(); };
+    if (std::ranges::any_of(histograms, names_one))
+        ax.xlabel("");
+}
+
 std::vector<double> finite_values(const Series& s)
 {
     std::vector<double> out;
@@ -372,6 +406,7 @@ void prepare_histogram_axes(Axes& ax, const std::string& values_label)
     ax.xaxis_datetime(false);
     ax.xlabel(values_label);
     ax.ylabel("Count");
+    align_histograms(ax);
 }
 
 Series* convert_series_now(Axes& ax, Series& s, PlotKind kind)
@@ -454,7 +489,17 @@ std::vector<Series*> add_histograms(const series_ops::Host&     host,
     if (snaps.size() > 1 || !fresh)
         for (auto& snap : snaps)
             snap.fill.fill_alpha = 0.5f;
-    auto made = series_ops::add_series(host, {figure, &ax}, snaps, description);
+    std::vector<Series*> made;
+    const auto           add = [&](StructureChange&)
+    {
+        made = series_ops::add_series(host, {figure, &ax}, snaps, description);
+        if (!made.empty() && !fresh)
+            align_histograms(ax);
+    };
+    Figure* const fig = host.figure ? host.figure(figure) : nullptr;
+    if (!fig)
+        return made;
+    edit_structure(host.undo, *fig, description, add);
     if (!made.empty() && fresh)
     {
         prepare_histogram_axes(ax, values_label);

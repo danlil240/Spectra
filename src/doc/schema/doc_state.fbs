@@ -670,6 +670,8 @@ table HistogramState (node: "spectra::HistogramSeries")
     edge_width: float = 1 (save, undo, affects: "style");
     /// Absent = a shade of the fill.
     edge_color: Color (save, undo, affects: "style");
+    /// What the bins cover at least, in the units of the values. Absent = the range of the values.
+    bin_range: Limits (save, undo, affects: "view");
 }
 
 table BarState (node: "spectra::BarSeries")

@@ -357,6 +357,7 @@ spectra::doc::fb::HistogramStateT capture(const spectra::HistogramSeries& obj)
     s.fill_alpha = obj.fill_alpha();
     s.edge_width = obj.edge_width();
     s.edge_color = detail::color_state(obj.edge_color());
+    s.bin_range = detail::limits_state(obj.bin_range());
     return s;
 }
 
@@ -369,6 +370,10 @@ void apply(const spectra::doc::fb::HistogramStateT& s, spectra::HistogramSeries&
     obj.fill_alpha(s.fill_alpha);
     obj.edge_width(s.edge_width);
     obj.edge_color(detail::color_of(s.edge_color));
+    if (s.bin_range)
+        obj.bin_range(s.bin_range->lower(), s.bin_range->upper());
+    else
+        obj.clear_bin_range();
 }
 
 // ─── ImageState (spectra::ImageSeries) ──────────────────────────────

@@ -2751,24 +2751,6 @@ void Inspector::draw_series_type_field(Series& s)
     }
 }
 
-void Inspector::draw_histogram_bins_field(HistogramSeries& hist)
-{
-    int bins = hist.bins();
-    if (widgets::int_drag_field("Bins", bins, 1, 1, HISTOGRAM_MAX_BINS) && bins != hist.bins())
-        hist.bins(std::clamp(bins, 1, HISTOGRAM_MAX_BINS));
-    const int auto_bins = histogram_auto_bins(hist.raw_values());
-    if (auto_bins != hist.bins())
-    {
-        const std::string label = std::format("Automatic Bins ({})", auto_bins);
-        if (widgets::button_field(label.c_str()))
-            hist.bins(auto_bins);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Freedman-Diaconis rule, at least log2(n) + 1 bins (Sturges); "
-                              "square root of the count when the middle half of the values "
-                              "is one value");
-    }
-}
-
 // The axes that shows `s`, if it is a 2D one.
 static const Axes* axes_of(const Figure* fig, const Series& s)
 {
@@ -2779,6 +2761,38 @@ static const Axes* axes_of(const Figure* fig, const Series& s)
             if (sp.get() == &s)
                 return ax;
     return nullptr;
+}
+
+void Inspector::draw_histogram_bins_field(HistogramSeries& hist)
+{
+    int bins = hist.bins();
+    if (widgets::int_drag_field("Bins", bins, 1, 1, HISTOGRAM_MAX_BINS) && bins != hist.bins())
+        hist.bins(std::clamp(bins, 1, HISTOGRAM_MAX_BINS));
+    // Of the histogram alone, or of all in the plot when they share their bins.
+    // Counted again only when one of them changes.
+    const Axes* axes        = hist.bin_range() ? axes_of(ctx_.figure, hist) : nullptr;
+    uint64_t    generations = hist.change_generation();
+    if (axes)
+        for (const auto& sp : axes->series())
+            generations += sp->change_generation();
+    if (auto_bins_series_ != hist.instance_id() || auto_bins_generations_ != generations)
+    {
+        const auto common      = axes ? common_histogram_bins(*axes) : std::nullopt;
+        auto_bins_             = common ? common->count : histogram_auto_bins(hist.raw_values());
+        auto_bins_series_      = hist.instance_id();
+        auto_bins_generations_ = generations;
+    }
+    const int auto_bins = auto_bins_;
+    if (auto_bins != hist.bins())
+    {
+        const std::string label = std::format("Automatic Bins ({})", auto_bins);
+        if (widgets::button_field(label.c_str()))
+            hist.bins(auto_bins);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Freedman-Diaconis rule, at least log2(n) + 1 bins (Sturges); "
+                              "square root of the count when the middle half of the values "
+                              "is one value");
+    }
 }
 
 // Computed again only when the series or its data changes.

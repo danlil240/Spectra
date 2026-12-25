@@ -60,6 +60,8 @@ struct SeriesSnapshot
     bool hist_cumulative = false;
     bool hist_density    = false;
 
+    std::optional<std::pair<double, double>> hist_range;
+
     bool is_3d() const { return type == Type::Line3D || type == Type::Scatter3D; }
     bool is_2d() const { return !is_3d(); }
 };

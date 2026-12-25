@@ -10251,6 +10251,7 @@ impl<'a> HistogramState<'a> {
   pub const VT_FILL_ALPHA: flatbuffers::VOffsetT = 12;
   pub const VT_EDGE_WIDTH: flatbuffers::VOffsetT = 14;
   pub const VT_EDGE_COLOR: flatbuffers::VOffsetT = 16;
+  pub const VT_BIN_RANGE: flatbuffers::VOffsetT = 18;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -10262,6 +10263,7 @@ impl<'a> HistogramState<'a> {
     args: &'args HistogramStateArgs<'args>
   ) -> flatbuffers::WIPOffset<HistogramState<'bldr>> {
     let mut builder = HistogramStateBuilder::new(_fbb);
+    if let Some(x) = args.bin_range { builder.add_bin_range(x); }
     if let Some(x) = args.edge_color { builder.add_edge_color(x); }
     builder.add_edge_width(args.edge_width);
     builder.add_fill_alpha(args.fill_alpha);
@@ -10323,6 +10325,14 @@ impl<'a> HistogramState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Color>(HistogramState::VT_EDGE_COLOR, None)}
   }
+  /// What the bins cover at least, in the units of the values. Absent = the range of the values.
+  #[inline]
+  pub fn bin_range(&self) -> Option<&'a Limits> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<Limits>(HistogramState::VT_BIN_RANGE, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for HistogramState<'_> {
@@ -10339,6 +10349,7 @@ impl flatbuffers::Verifiable for HistogramState<'_> {
      .visit_field::<f32>("fill_alpha", Self::VT_FILL_ALPHA, false)?
      .visit_field::<f32>("edge_width", Self::VT_EDGE_WIDTH, false)?
      .visit_field::<Color>("edge_color", Self::VT_EDGE_COLOR, false)?
+     .visit_field::<Limits>("bin_range", Self::VT_BIN_RANGE, false)?
      .finish();
     Ok(())
   }
@@ -10351,6 +10362,7 @@ pub struct HistogramStateArgs<'a> {
     pub fill_alpha: f32,
     pub edge_width: f32,
     pub edge_color: Option<&'a Color>,
+    pub bin_range: Option<&'a Limits>,
 }
 impl<'a> Default for HistogramStateArgs<'a> {
   #[inline]
@@ -10363,6 +10375,7 @@ impl<'a> Default for HistogramStateArgs<'a> {
       fill_alpha: 0.88,
       edge_width: 1.0,
       edge_color: None,
+      bin_range: None,
     }
   }
 }
@@ -10401,6 +10414,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> HistogramStateBuilder<'a, 'b, A
     self.fbb_.push_slot_always::<&Color>(HistogramState::VT_EDGE_COLOR, edge_color);
   }
   #[inline]
+  pub fn add_bin_range(&mut self, bin_range: &Limits) {
+    self.fbb_.push_slot_always::<&Limits>(HistogramState::VT_BIN_RANGE, bin_range);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> HistogramStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     HistogramStateBuilder {
@@ -10425,6 +10442,7 @@ impl core::fmt::Debug for HistogramState<'_> {
       ds.field("fill_alpha", &self.fill_alpha());
       ds.field("edge_width", &self.edge_width());
       ds.field("edge_color", &self.edge_color());
+      ds.field("bin_range", &self.bin_range());
       ds.finish()
   }
 }

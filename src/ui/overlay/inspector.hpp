@@ -294,7 +294,12 @@ class Inspector
     SeriesDescription description_;
     uint64_t          described_series_     = 0;
     uint64_t          described_generation_ = 0;
-    AxesExtentCache   axes_extent_;
+
+    // The automatic number of bins of the histogram shown last.
+    int             auto_bins_             = 1;
+    uint64_t        auto_bins_series_      = 0;
+    uint64_t        auto_bins_generations_ = 0;
+    AxesExtentCache axes_extent_;
 
     // Fonts
     ImFont* font_body_    = nullptr;

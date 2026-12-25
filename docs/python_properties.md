@@ -210,6 +210,7 @@ These, and the ones of the series' type below.
 | `fill_alpha` | number | `0.88` | 0 to 1. |
 | `edge_width` | number | `1.0` |  |
 | `edge_color` | colour or None | `None` | Absent = a shade of the fill. |
+| `bin_range` | (lower, upper) or None | `None` | What the bins cover at least, in the units of the values. Absent = the range of the values. |
 
 ## `band` series
 

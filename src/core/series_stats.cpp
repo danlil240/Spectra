@@ -737,6 +737,11 @@ void HistogramSeries::rebuild_geometry()
     // fixed +1 widening is lost to rounding once |lo| >= 2^24.
     double lo = *std::min_element(raw_values_.begin(), raw_values_.end());
     double hi = *std::max_element(raw_values_.begin(), raw_values_.end());
+    if (bin_range_)
+    {
+        lo = std::min(lo, bin_range_->first);
+        hi = std::max(hi, bin_range_->second);
+    }
     if (lo == hi)
     {
         double pad = std::max(1.0, std::abs(lo) * 1e-6);

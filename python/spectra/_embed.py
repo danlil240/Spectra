@@ -949,15 +949,30 @@ def _set_node(lib, node, what: str, properties: dict) -> None:
             raise RuntimeError((lib.spectra_last_error() or b"").decode("utf-8", "replace"))
 
 
+def _handle_of_open_surface(owner: str) -> property:
+    """The C handle ``_pointer`` of a figure, axes or series.  It is freed with the
+    surface (the attribute ``owner``): using it then would crash the process."""
+
+    def handle(self):
+        surface = getattr(self, owner)
+        if surface is not None and not surface._handle:
+            raise RuntimeError("the surface is closed")
+        return self._pointer
+
+    return property(handle)
+
+
 class EmbedSeries:
     """Proxy for a series in an embedded plot."""
 
-    __slots__ = ("_handle", "_lib", "_surface")
+    __slots__ = ("_pointer", "_lib", "_surface")
+
+    _handle = _handle_of_open_surface("_surface")
 
     def __init__(
         self, handle: ctypes.c_void_p, surface: "Optional[EmbedSurface]" = None
     ) -> None:
-        self._handle = handle
+        self._pointer = handle
         self._lib = _load_lib()
         # Owning surface, told about every change so live notebook canvases
         # can re-render (see EmbedSurface.add_change_listener).
@@ -1181,12 +1196,14 @@ class EmbedSeries:
 class EmbedAxes:
     """Proxy for axes in an embedded plot."""
 
-    __slots__ = ("_handle", "_lib", "_surface")
+    __slots__ = ("_pointer", "_lib", "_surface")
+
+    _handle = _handle_of_open_surface("_surface")
 
     def __init__(
         self, handle: ctypes.c_void_p, surface: "Optional[EmbedSurface]" = None
     ) -> None:
-        self._handle = handle
+        self._pointer = handle
         self._lib = _load_lib()
         # Owning surface, told about every change so live notebook canvases
         # can re-render (see EmbedSurface.add_change_listener).
@@ -1491,10 +1508,12 @@ class EmbedAxes:
 class EmbedFigure:
     """Proxy for a figure in an embedded plot."""
 
-    __slots__ = ("_handle", "_lib", "surface")
+    __slots__ = ("_pointer", "_lib", "surface")
+
+    _handle = _handle_of_open_surface("surface")
 
     def __init__(self, handle: ctypes.c_void_p, surface: "Optional[EmbedSurface]" = None) -> None:
-        self._handle = handle
+        self._pointer = handle
         self._lib = _load_lib()
         # The surface that owns this figure (used by spectra.notebook.show()).
         self.surface = surface
@@ -1701,6 +1720,8 @@ class EmbedSurface:
 
     def render(self) -> bytes:
         """Render one frame and return RGBA pixel data as bytes."""
+        if not self._handle:
+            raise RuntimeError("the surface is closed")
         w = self.width
         h = self.height
         buf_size = w * h * 4

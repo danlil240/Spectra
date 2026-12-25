@@ -438,3 +438,35 @@ class TestCallbacks:
         s.set_on_series_selected(None)
         s.set_on_hover(None)
         s.set_on_view_changed(None)
+
+
+_AFTER_CLOSE = """
+from spectra._embed import EmbedSurface
+
+with EmbedSurface(64, 64) as surface:
+    fig = surface.figure()
+    ax = fig.subplot(1, 1, 1)
+    line = ax.line([0, 1], [0, 1])
+for use in (lambda: line.set_y([1, 2]), lambda: line.set(width=2), line.properties,
+            lambda: ax.set_title("x"), lambda: ax.line([0, 1], [0, 1]), lambda: ax.set(title="x"),
+            lambda: fig.subplot(1, 1, 1), lambda: fig.set_title("x"), surface.render):
+    try:
+        use()
+    except RuntimeError as e:
+        assert str(e) == "the surface is closed"
+    else:
+        raise AssertionError("no error")
+print("alive")
+"""
+
+
+@_skip_embed
+def test_using_a_plot_after_its_surface_was_closed_raises():
+    import os
+    import subprocess
+    import sys
+
+    # In a process of its own: it would crash.
+    env = {**os.environ, "PYTHONPATH": os.path.join(os.path.dirname(__file__), "..")}
+    r = subprocess.run([sys.executable, "-c", _AFTER_CLOSE], env=env, capture_output=True, text=True)
+    assert r.stdout.strip() == "alive", (r.returncode, r.stderr)

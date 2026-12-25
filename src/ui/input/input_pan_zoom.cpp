@@ -1933,6 +1933,23 @@ void InputHandler::apply_view(Figure* fig, const ViewState& state)
         return;
     for (const auto& v : state)
     {
+        // The state of a 3D plot holds that plot alone.
+        Axes3D* ax3d = v.axes3d;
+        if (ax3d)
+        {
+            const auto left_out = [&](const auto& group)
+            {
+                return group.second.contains(ax3d)
+                       && std::any_of(group.second.members.begin(),
+                                      group.second.members.end(),
+                                      [&](const auto& m)
+                                      { return m.get() && !find_axes3d_view(state, m.get()); });
+            };
+            const auto& groups = axis_link_mgr_->groups_3d();
+            if (std::any_of(groups.begin(), groups.end(), left_out))
+                axis_link_mgr_->propagate_from_3d(ax3d);
+            continue;
+        }
         Axes*      ax   = v.axes;
         const bool live = figure_has_2d_axes(*fig, ax);
         if (!live)

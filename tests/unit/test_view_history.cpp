@@ -1673,6 +1673,61 @@ TEST_F(ViewInputFixture, UndoOfARunTakesEveryPlotBack)
     EXPECT_DOUBLE_EQ(other.x_limits().min, 0.0);
 }
 
+namespace
+{
+// Two 3D plots of the same data, linked on all axes.
+struct Linked3D
+{
+    Linked3D(Figure& fig, AxisLinkManager& links)
+        : a(fig.subplot3d(1, 2, 1)), b(fig.subplot3d(1, 2, 2))
+    {
+        const std::vector<float> v{0.0f, 1.0f, 2.0f};
+        for (Axes3D* ax : {&a, &b})
+        {
+            ax->line3d(v, v, v);
+            ax->auto_fit();
+        }
+        fig.compute_layout();
+        links.link_3d(&a, &b);
+        fit = a.x_limits();
+    }
+    double x(const Axes3D& ax, double f) const { return ax.viewport().x + ax.viewport().w * f; }
+    double y(const Axes3D& ax, double f) const { return ax.viewport().y + ax.viewport().h * f; }
+
+    Axes3D&    a;
+    Axes3D&    b;
+    AxisLimits fit;
+};
+}   // namespace
+
+// Ctrl+Z and Back after a pan or a range zoom take linked 3D plots back together.
+TEST_F(ViewInputFixture, Linked3DPlotsGoBackTogether)
+{
+    fig_ = std::make_unique<Figure>(FigureConfig{800, 600});
+    Linked3D p(*fig_, links_);
+    handler_.set_figure(fig_.get());
+
+    const auto pan = [&]
+    { drag(kLeft, p.x(p.a, 0.3), p.y(p.a, 0.7), p.x(p.a, 0.6), p.y(p.a, 0.7), kShift); };
+    const auto zoom = [&] { handler_.on_scroll(0.0, 2.0, p.x(p.a, 0.5), p.y(p.a, 0.5), kShift); };
+    for (const std::function<void()>& gesture : std::vector<std::function<void()>>{pan, zoom})
+    {
+        gesture();
+        const AxisLimits moved = p.a.x_limits();
+        ASSERT_NE(moved.min, p.fit.min);
+        ASSERT_DOUBLE_EQ(p.b.x_limits().min, moved.min);
+
+        ASSERT_TRUE(undo_.undo());
+        EXPECT_DOUBLE_EQ(p.a.x_limits().min, p.fit.min);
+        EXPECT_DOUBLE_EQ(p.b.x_limits().min, p.fit.min);
+        EXPECT_DOUBLE_EQ(p.b.x_limits().max, p.fit.max);
+        ASSERT_TRUE(undo_.redo());
+        EXPECT_DOUBLE_EQ(p.b.x_limits().min, moved.min);
+        ASSERT_TRUE(handler_.view_back());
+        EXPECT_DOUBLE_EQ(p.b.x_limits().min, p.fit.min);
+    }
+}
+
 TEST_F(ViewInputFixture, ClosingTheFigureDropsItsHistory)
 {
     handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));

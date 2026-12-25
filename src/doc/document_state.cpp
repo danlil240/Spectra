@@ -24,8 +24,6 @@ namespace spectra::doc
 namespace
 {
 
-constexpr int MAX_GRID_SIDE = 256;
-
 void add_series_entries(fb::FigureDocT& doc, const AxesBase& axes, uint32_t axes_index)
 {
     for (const auto& s : axes.series())

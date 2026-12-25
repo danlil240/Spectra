@@ -12,6 +12,7 @@
 //   vehicle_attitude_setpoint.roll_deg / pitch_deg / yaw_deg from q_d[0..3]
 //   vehicle_attitude.roll_error_deg / pitch_error_deg / yaw_error_deg
 //                                  setpoint minus estimate, on the estimate's times
+//       (of a tailsitter that flies as a plane: q turned by 90 degrees of pitch)
 //   vehicle_local_position.speed_h / speed_3d                from vx, vy, vz
 //   vehicle_local_position.x_error / y_error / z_error       setpoint minus estimate
 //   vehicle_thrust_setpoint.thrust_norm                      from xyz[0..2]

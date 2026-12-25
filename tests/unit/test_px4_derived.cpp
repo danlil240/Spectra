@@ -547,7 +547,7 @@ TEST(Px4DerivedTable, ComputesEulerErrorAndNormsFromAReader)
                                      std::vector<double>& ts,
                                      std::vector<double>& vs)
     {
-        ++reads;
+        reads += topic.starts_with("vehicle_attitude") ? 1 : 0;
         return read(topic, multi_id, path, ts, vs);
     };
     EulerCache cache;
@@ -586,6 +586,60 @@ TEST(Px4DerivedTable, ComputesEulerErrorAndNormsFromAReader)
                                         read,
                                         t,
                                         v));
+}
+
+// PX4 logs the attitude of a tailsitter as that of the multicopter all the time, but the setpoint
+// of the plane while it flies as one: they differed by 90 degrees of pitch.
+TEST(Px4DerivedTable, ATailsitterInForwardFlightIsShownAsThePlane)
+{
+    // The plane at roll 20, pitch 10, yaw 70 as its multicopter frame: turned back by 90 degrees.
+    const auto            plane = quat_from_euler_deg(20.0, 10.0, 70.0);
+    const double          h     = std::sqrt(0.5);
+    std::array<double, 4> logged{h * (plane[0] + plane[2]),
+                                 h * (plane[1] + plane[3]),
+                                 h * (plane[2] - plane[0]),
+                                 h * (plane[3] - plane[1])};
+    const auto            hover      = quat_from_euler_deg(3.0, 5.0, 70.0);
+    double                tailsitter = 1.0;
+    const FieldReader     read       = [&](const std::string& topic,
+                                 uint8_t,
+                                 const std::string&   path,
+                                 std::vector<double>& t,
+                                 std::vector<double>& v)
+    {
+        if (topic == "vehicle_status")
+        {
+            // A multicopter until 2 s and again from 4 s.
+            t = {0.0, 2.0, 4.0};
+            v = path == "vehicle_type" ? std::vector<double>{1.0, 2.0, 1.0}
+                                       : std::vector<double>(3, tailsitter);
+            return path == "vehicle_type" || path == "is_vtol_tailsitter";
+        }
+        const auto k = static_cast<size_t>(path[path.size() - 2] - '0');
+        t            = {1.0, 3.0, 5.0};
+        v            = {hover[k], topic == "vehicle_attitude" ? logged[k] : plane[k], hover[k]};
+        return true;
+    };
+    std::vector<double> t;
+    std::vector<double> v;
+    const auto          value = [&](const char* name)
+    {
+        EXPECT_TRUE(
+            compute_derived_signal(*find_derived_signal("vehicle_attitude", name), 0, read, t, v));
+        EXPECT_EQ(v.size(), 3u);
+        return v.size() == 3 ? v[1] : 0.0;
+    };
+    EXPECT_NEAR(value("roll_deg"), 20.0, 1e-9);
+    EXPECT_NEAR(v[0], 3.0, 1e-9);
+    EXPECT_NEAR(v[2], 3.0, 1e-9);
+    EXPECT_NEAR(value("pitch_deg"), 10.0, 1e-9);
+    EXPECT_NEAR(value("yaw_deg"), 70.0, 1e-9);
+    EXPECT_NEAR(value("pitch_error_deg"), 0.0, 1e-9);
+    // Every other vehicle is shown as logged.
+    tailsitter = 0.0;
+    EXPECT_NEAR(value("pitch_deg"),
+                quaternion_to_euler_deg(logged[0], logged[1], logged[2], logged[3]).pitch,
+                1e-9);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 #include "adapters/px4/ui/ulog_file_panel.hpp"
 
+#include "adapters/px4/logs/px4_derived.hpp"
 #include "adapters/px4/logs/px4_log_helpers.hpp"
 #include "adapters/px4/logs/px4_timeline.hpp"
 
@@ -350,6 +351,11 @@ const std::string& ULogFilePanel::field_hover_text(const ULogReader&     reader,
     field_hover_.text        = mgr.field_samples(topic, multi_id, path, times, values)
                                    ? log_field_summary(type, times, values)
                                    : (type.empty() ? std::string("derived") : type);
+    if (topic == "vehicle_attitude" && type.empty() && find_derived_signal(topic, path)
+        && mgr.field_samples("vehicle_status", 0, "is_vtol_tailsitter", times, values)
+        && std::find(values.begin(), values.end(), 1.0) != values.end())
+        field_hover_.text += "\nWhile this tailsitter flies as a plane: turned by 90 degrees of"
+                             " pitch, as its setpoint is";
     return field_hover_.text;
 }
 

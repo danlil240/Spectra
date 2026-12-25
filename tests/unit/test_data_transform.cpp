@@ -926,17 +926,29 @@ TEST(DataTransformEdge, SinglePoint)
     EXPECT_FLOAT_EQ(yo[0], 0.5f);   // Constant → 0.5
 }
 
-TEST(DataTransformEdge, DerivativeZeroDx)
+// Two samples with one x have no slope between them: the slope goes from the
+// first of them to the next x, as deriv() in a formula, and no 0 is made up.
+TEST(DataTransformEdge, DerivativeOverARepeatedX)
 {
-    std::vector<float> x = {1.0f, 1.0f};   // Same x values
-    std::vector<float> y = {0.0f, 5.0f};
-    std::vector<float> xo, yo;
+    std::vector<double> x = {0.0, 1.0, 1.0, 2.0, 3.0};
+    std::vector<double> y = {0.0, 1.0, 2.0, 3.0, 4.0};
+    std::vector<double> xo, yo;
+    DataTransform       t(TransformType::Derivative);
+    t.apply_y(std::span<const double>(x), std::span<const double>(y), xo, yo);
+    EXPECT_EQ(xo, (std::vector<double>{0.5, 1.5, 2.5}));
+    EXPECT_EQ(yo, (std::vector<double>{1.0, 2.0, 1.0}));
 
-    DataTransform t(TransformType::Derivative);
-    t.apply_y(x, y, xo, yo);
+    // The first of the two may have no value.
+    y[1] = std::numeric_limits<double>::quiet_NaN();
+    t.apply_y(std::span<const double>(x), std::span<const double>(y), xo, yo);
+    ASSERT_EQ(yo.size(), 3u);
+    EXPECT_DOUBLE_EQ(yo[1], 1.0);
 
-    ASSERT_EQ(yo.size(), 1u);
-    EXPECT_FLOAT_EQ(yo[0], 0.0f);   // Division by zero → 0
+    x = {1.0, 1.0};   // no other x
+    y = {0.0, 5.0};
+    t.apply_y(std::span<const double>(x), std::span<const double>(y), xo, yo);
+    EXPECT_TRUE(xo.empty());
+    EXPECT_TRUE(yo.empty());
 }
 
 TEST(DataTransformEdge, LargeDataset)

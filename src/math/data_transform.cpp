@@ -892,18 +892,26 @@ void DataTransform::apply_derivative(std::span<const double> x_in,
 
     // The slope of each step between neighbouring samples, (y[i+1] - y[i]) /
     // (x[i+1] - x[i]), placed at the step's midpoint x: n - 1 points.  This is
-    // numpy's diff(y) / diff(x) at the midpoints.  A step with no x change
-    // gives 0.
-    const size_t out_n = n - 1;
-    x_out.resize(out_n);
-    y_out.resize(out_n);
-
-    for (size_t i = 0; i < out_n; ++i)
+    // numpy's diff(y) / diff(x) at the midpoints.  Of samples with one x the
+    // first counts, as in deriv(): the slope to the next x holds all that
+    // happened since.
+    x_out.clear();
+    y_out.clear();
+    x_out.reserve(n - 1);
+    y_out.reserve(n - 1);
+    size_t from = 0;
+    for (size_t i = 1; i < n; ++i)
     {
-        double dx = x_in[i + 1] - x_in[i];
-        double dy = y_in[i + 1] - y_in[i];
-        x_out[i]  = (x_in[i] + x_in[i + 1]) * 0.5;
-        y_out[i]  = (dx != 0.0) ? (dy / dx) : 0.0;
+        const double dx = x_in[i] - x_in[from];
+        if (dx == 0.0)
+        {
+            if (!std::isfinite(y_in[from]))
+                from = i;
+            continue;
+        }
+        x_out.push_back((x_in[from] + x_in[i]) * 0.5);
+        y_out.push_back((y_in[i] - y_in[from]) / dx);
+        from = i;
     }
 }
 

@@ -135,6 +135,20 @@ TEST_F(ThemeToggleCommands, ChosenThemeAndPaletteAreRemembered)
     EXPECT_EQ(saves_, 3);
 }
 
+// The transparency values are part of the look of a theme.
+TEST_F(ThemeToggleCommands, TheGlassFollowsTheTheme)
+{
+    for (const bool store : {true, false})
+    {
+        if (!store)
+            ui_.settings_store = nullptr;
+        run("theme.light");
+        EXPECT_EQ(tm_.glass(), ui::ThemeGlassSettings::light_defaults());
+        run("theme.toggle");
+        EXPECT_EQ(tm_.glass(), ui::ThemeGlassSettings::night_defaults());
+    }
+}
+
 // Shells without a settings file switch for the session.
 TEST_F(ThemeToggleCommands, WorksWithoutASettingsStore)
 {

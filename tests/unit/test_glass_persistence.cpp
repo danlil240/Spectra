@@ -60,12 +60,10 @@ class GlassPersistence : public ::testing::Test
         s.tm.set_glass_settings(g, true);
         remember_glass(s.tm, s.store);
     }
-    // What clicking a theme card does.
+    // What clicking a theme card does, and a theme command.
     static void pick_theme(Session& s, const std::string& id)
     {
         ASSERT_TRUE(select_theme(s.tm, s.store, id));
-        s.tm.reset_glass_defaults();
-        remember_glass(s.tm, s.store);
     }
 
     static ThemeGlassSettings custom_glass()
@@ -135,12 +133,25 @@ TEST_F(GlassPersistence, ResetToThemeDefaultsIsRestored)
     EXPECT_EQ(s.tm.glass(), ThemeGlassSettings::night_defaults());
 }
 
+// A theme looks the same however it is chosen, and as after the next start.
 TEST_F(GlassPersistence, ThemeSwitchDropsGlassOfPreviousTheme)
 {
     {
         Session s;
         start(s);
         change_glass(s, custom_glass());
+        pick_theme(s, "light");
+        EXPECT_EQ(s.tm.glass(), ThemeGlassSettings::light_defaults());
+        // "Reset glass" is for the theme it is pressed in.
+        s.tm.reset_glass_defaults();
+        remember_glass(s.tm, s.store);
+        // The user's values are still there for their theme, and choosing the
+        // active theme again keeps them.
+        for (int i = 0; i < 2; ++i)
+        {
+            pick_theme(s, "night");
+            EXPECT_EQ(s.tm.glass(), custom_glass());
+        }
         pick_theme(s, "light");
     }
     Session s;

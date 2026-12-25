@@ -904,11 +904,8 @@ void SettingsPanel::draw_theme_section()
                                                     ImGuiButtonFlags_EnableNav);
         const bool   hovered = ImGui::IsItemHovered();
         const bool   active  = state.active_theme == id;
-        if (clicked && select_theme(*theme_mgr_, *store_, id))
-        {
-            theme_mgr_->reset_glass_defaults();
-            remember_glass(*theme_mgr_, *store_);
-        }
+        if (clicked)
+            select_theme(*theme_mgr_, *store_, id);
         if (hovered)
         {
             ImGui::SetTooltip("%s theme%s",

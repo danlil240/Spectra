@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 
 #include "python_message_handler.hpp"
 
@@ -121,6 +122,21 @@ bool send_resp_err(ipc::Connection&   conn,
     msg.payload            = ipc::encode_resp_err({req_id, code, message});
     msg.header.payload_len = static_cast<uint32_t>(msg.payload.size());
     return conn.send(msg);
+}
+
+void refuse_unknown_request(ipc::Connection& conn, ipc::SessionId sid, const ipc::Message& msg)
+{
+    if (msg.header.request_id == ipc::INVALID_REQUEST)
+        return;
+    char type[8];
+    std::snprintf(type, sizeof(type), "0x%04X", static_cast<unsigned>(msg.header.type));
+    send_resp_err(
+        conn,
+        sid,
+        msg.header.request_id,
+        501,
+        "Unknown request " + std::string(type) + ": this Spectra backend speaks IPC protocol "
+            + std::to_string(ipc::PROTOCOL_MAJOR) + "." + std::to_string(ipc::PROTOCOL_MINOR));
 }
 
 bool send_resp_ok(ipc::Connection& conn,

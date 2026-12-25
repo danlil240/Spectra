@@ -130,7 +130,10 @@ class InprocTopicServer final : public daemon::TopicSink, public TopicBindingPro
 
     // Send helpers (no daemon dependency).
     static void send_ok(ipc::Connection& conn, ipc::RequestId req_id);
-    static void send_err(ipc::Connection& conn, ipc::RequestId req_id, const std::string& reason);
+    static void send_err(ipc::Connection&   conn,
+                         ipc::RequestId     req_id,
+                         const std::string& reason,
+                         uint32_t           code = 400);
     static void send_welcome(ipc::Connection& conn);
     void        send_topic_list(ipc::Connection& conn, ipc::RequestId req_id);
 

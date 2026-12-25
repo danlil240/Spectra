@@ -292,7 +292,14 @@ void InprocTopicServer::handle_message(int /*fd*/,
             break;
         }
         case MT::EVT_HEARTBEAT:
+            break;
         default:
+            // A client that waits for the answer would call the app dead.
+            if (msg.header.request_id != ipc::INVALID_REQUEST)
+                send_err(conn,
+                         msg.header.request_id,
+                         "The Spectra app takes topics only, not this request",
+                         501);
             break;
     }
 }
@@ -393,11 +400,12 @@ void InprocTopicServer::send_ok(ipc::Connection& conn, ipc::RequestId req_id)
 
 void InprocTopicServer::send_err(ipc::Connection&   conn,
                                  ipc::RequestId     req_id,
-                                 const std::string& reason)
+                                 const std::string& reason,
+                                 uint32_t           code)
 {
     ipc::RespErrPayload p;
     p.request_id = req_id;
-    p.code       = 400;
+    p.code       = code;
     p.message    = reason;
     ipc::Message m;
     m.header.type        = ipc::MessageType::RESP_ERR;

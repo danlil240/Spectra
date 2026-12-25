@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <spectra/axes.hpp>
@@ -73,6 +74,34 @@ class RawPublisher
                && expect_ok();
     }
 
+    // Sends a batch and leaves the answer unread.
+    bool publish_unread(const std::string& name, std::vector<double> samples)
+    {
+        ipc::ReqPublishTopicSamplesPayload p;
+        p.name    = name;
+        p.samples = std::move(samples);
+        return send(ipc::MessageType::REQ_PUBLISH_TOPIC_SAMPLES,
+                    ipc::encode_req_publish_topic_samples(p));
+    }
+
+    // The header of a message whose payload does not follow.
+    bool send_part_of_a_message()
+    {
+        ipc::Message m;
+        m.header.type = ipc::MessageType::REQ_LIST_TOPICS;
+        m.payload.resize(1000);
+        auto wire = ipc::encode_message(m);
+        return spectra::test::send_raw(conn_->fd(), wire.data(), 100);
+    }
+
+    bool request(ipc::MessageType type, std::vector<uint8_t> payload)
+    {
+        return send(type, std::move(payload)) && expect_ok();
+    }
+
+    // The last RESP_ERR.
+    const ipc::RespErrPayload& last_error() const { return error_; }
+
     void close() { conn_.reset(); }
 
    private:
@@ -89,8 +118,12 @@ class RawPublisher
     bool expect_ok()
     {
         auto reply = conn_->recv();
+        if (reply && reply->header.type == ipc::MessageType::RESP_ERR)
+            error_ = ipc::decode_resp_err(reply->payload).value_or(ipc::RespErrPayload{});
         return reply && reply->header.type == ipc::MessageType::RESP_OK;
     }
+
+    ipc::RespErrPayload error_;
 
     std::unique_ptr<ipc::Connection> conn_;
     ipc::RequestId                   req_id_ = 0;
@@ -296,6 +329,12 @@ TEST_F(InprocTopicServerTest, UndoOfADeletedSeriesGetsItsSamplesBackAndNoOthers)
     EXPECT_FLOAT_EQ(a->y_data()[1], 20.0f);
     ASSERT_EQ(b->point_count(), 1u);
     EXPECT_FLOAT_EQ(b->y_data()[0], 50.0f);
+}
+
+TEST_F(InprocTopicServerTest, AnUnknownRequestIsAnswered)
+{
+    EXPECT_FALSE(pub_.request(static_cast<ipc::MessageType>(0x7777), {}));
+    EXPECT_EQ(pub_.last_error().code, 501u);
 }
 
 TEST_F(InprocTopicServerTest, UnregisteredFigureDropsSubscription)

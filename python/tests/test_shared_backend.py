@@ -129,6 +129,14 @@ def test_a_window_that_does_not_read_stops_nobody(backend):
     # It gets all of it when it reads again.
     assert P.STATE_SAMPLES in [t for t, _ in window.read()]
 
+def test_an_unknown_request_is_answered(backend):
+    s = backend.session()
+    with pytest.raises(BackendError, match="0x7777") as e:
+        s._request(0x7777, b"\x01\x02")
+    assert e.value.code == 501
+    s.figure("f")
+
+
 def test_the_figures_of_an_ended_script_go(backend):
     stays = backend.session()
     kept = stays.figure("kept")

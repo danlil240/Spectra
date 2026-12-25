@@ -698,6 +698,18 @@ TEST(DaemonEndedScript, ALostConnectionCanBeMadeAgain)
     EXPECT_FALSE(b.model.has_figure(lost));
 }
 
+// A client that is newer than the backend gets an answer to what the backend
+// does not know, instead of waiting for its time limit.
+TEST(DaemonRequests, AnUnknownOneIsAnswered)
+{
+    FakeBackend b;
+    const auto  m = b.request(static_cast<ipc::MessageType>(0x7777), {1, 2, 3});
+    daemon::refuse_unknown_request(*b.clients[0].conn, b.graph.session_id(), m);
+    std::string why;
+    EXPECT_EQ(b.answer(&why), 501u);
+    EXPECT_NE(why.find("0x7777"), std::string::npos) << why;
+}
+
 namespace
 {
 

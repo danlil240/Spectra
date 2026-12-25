@@ -161,6 +161,10 @@ bool send_resp_err(ipc::Connection&   conn,
                    uint32_t           code,
                    const std::string& message);
 
+// Answers a request this version does not know, so that a client of a later one
+// does not wait for it.  Nothing for a message that is not a request.
+void refuse_unknown_request(ipc::Connection& conn, ipc::SessionId sid, const ipc::Message& msg);
+
 bool send_resp_ok(ipc::Connection& conn,
                   ipc::SessionId   sid,
                   ipc::RequestId   req_id,

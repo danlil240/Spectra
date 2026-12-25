@@ -470,6 +470,7 @@ int main(int argc, char* argv[])
                     std::cerr << "[spectra-backend] Unknown message type 0x" << std::hex
                               << static_cast<uint16_t>(msg.header.type) << std::dec
                               << " from window=" << it->window_id << "\n";
+                    refuse_unknown_request(*it->conn, graph.session_id(), msg);
                     break;
             }
             publish_scope.reset();

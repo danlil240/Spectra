@@ -115,8 +115,9 @@ class FigureManager
     // Title management
     std::string get_title(FigureId index) const;
     void        set_title(FigureId index, const std::string& title);
-    // Names a tab that is still called "Figure N" after the file it shows.
-    void name_after_file(FigureId index, const std::string& path);
+    // Names a tab that is still called "Figure N" after the file it shows, and
+    // the number of other files shown with it: "run1", "run1 + 4 more".
+    void name_after_file(FigureId index, const std::string& path, size_t more = 0);
     // Whether the title is still the one it was made with ("Figure 3").
     bool has_default_title(FigureId index) const;
     // The title as the name of a file to save (without an extension), "" while

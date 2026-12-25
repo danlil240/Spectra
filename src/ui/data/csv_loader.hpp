@@ -124,6 +124,9 @@ CsvData parse_csv_text(std::string_view         text,
                        const std::atomic<bool>* cancel   = nullptr,
                        const CsvOptions&        options  = {});
 
+// The first rows of a CSV file (whole ones), enough for its columns.
+std::string read_csv_head(const std::string& path);
+
 // What of the file did not make it into the data, for the user; "" when all did.
 std::string csv_problems(const CsvData& data);
 

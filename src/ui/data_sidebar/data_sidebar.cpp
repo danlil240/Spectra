@@ -7,6 +7,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
@@ -44,6 +45,8 @@ std::vector<RowMenuItem> row_menu_items(const RowMenuState& s)
         items.push_back(RowMenuItem::Open);
     if (s.provider_actions && s.has_details)
         items.push_back(RowMenuItem::Details);
+    if (s.source_row && s.can_replace)
+        items.push_back(RowMenuItem::Replace);
     if (s.source_row && s.can_close)
     {
         if (!items.empty())
@@ -67,6 +70,49 @@ void DataSidebar::add_unloaded_files(const std::vector<std::string>& paths)
         for (size_t i = 0; i < model_.provider_count(); ++i)
             if (model_.provider(i)->add_unloaded(path))
                 break;
+}
+
+void DataSidebar::replace_csv_file(const std::string&             from,
+                                   const std::string&             to,
+                                   std::shared_ptr<const CsvData> data,
+                                   bool                           keep)
+{
+    if (!csv_)
+        return;
+    const uint64_t old_id   = csv_->file_id(from);
+    const bool     was_open = csv_->file_id(to) != 0;
+    const uint64_t new_id   = csv_->add_file_like(old_id, to, std::move(data));
+    // Curves that it had before may still be of an earlier version.
+    if (!was_open || new_id == old_id)
+        csv_->curves_reloaded(to);
+    last_refresh_time_ = -1.0;
+    if (new_id == 0 || new_id == old_id)
+        return;
+    // One that the workspace lists without having read it has no id.
+    const bool listed = !keep && (old_id != 0 ? csv_->close_source(old_id) : csv_->forget(from));
+    model_.refresh();
+    if (!undo_)
+        return;
+    UndoAction action;
+    action.description = "Replace file";
+    action.owner       = &UI_STATE_OWNER;
+    action.undo_fn     = [this, csv = csv_, from, old_id, new_id, listed, was_open]()
+    {
+        if (listed && !(old_id != 0 && csv->reopen_source(old_id)))
+            csv->add_unloaded(from);
+        if (!was_open)
+            csv->close_source(new_id);
+        model_.refresh();
+    };
+    action.redo_fn = [this, csv = csv_, from, old_id, new_id, listed, was_open]()
+    {
+        if (!was_open)
+            csv->reopen_source(new_id);
+        if (listed && !(old_id != 0 && csv->close_source(old_id)))
+            csv->forget(from);
+        model_.refresh();
+    };
+    undo_->push(std::move(action));
 }
 
 bool DataSidebar::close_source_row(size_t row)
@@ -623,10 +669,11 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                 }
             }
             RowMenuState ms;
-            ms.source_row = r.kind == RowKind::Source && src;
-            ms.state      = src ? src->state : DataSource::State::Static;
-            ms.can_close  = prov && prov->supports_close();
-            ms.can_expand = is_container(r.kind) && !model_.filtering()
+            ms.source_row  = r.kind == RowKind::Source && src;
+            ms.state       = src ? src->state : DataSource::State::Static;
+            ms.can_close   = prov && prov->supports_close();
+            ms.can_replace = prov && prov->supports_replace();
+            ms.can_expand  = is_container(r.kind) && !model_.filtering()
                             && ms.state != DataSource::State::NotLoaded;
             ms.provider_actions =
                 prov && (r.kind == RowKind::Provider || r.kind == RowKind::Source);
@@ -661,6 +708,10 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                     case RowMenuItem::Details:
                         if (ImGui::MenuItem(details_label.c_str()))
                             pick(Pending::DetailsProvider);
+                        break;
+                    case RowMenuItem::Replace:
+                        if (ImGui::MenuItem("Replace File..."))
+                            pick(Pending::ReplaceSource);
                         break;
                     case RowMenuItem::Separator:
                         ImGui::Separator();
@@ -876,6 +927,9 @@ void DataSidebar::run_pending_actions()
             break;
         case Pending::CloseSource:
             close_source_row(pending_row_);
+            break;
+        case Pending::ReplaceSource:
+            prov->replace_source(src_key);
             break;
         case Pending::OpenProvider:
             prov->open();

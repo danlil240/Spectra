@@ -742,7 +742,8 @@ class ImGuiIntegration
     // Queue a CSV file for loading (e.g. from OS drag-and-drop).
     // The file is parsed and the column picker dialog is opened on the next build_ui() call.
     // Several files dropped at once are queued and opened one after another: the next
-    // one is loaded once the column picker of the previous one is closed.
+    // one is loaded once the column picker of the previous one is closed.  Those with
+    // the columns of the file in the picker can be plotted with it (csv_more_files()).
     void request_csv_load(const std::string& path);
     // Show the "Open CSV" file dialog on the next build_ui() call.
     void request_open_csv_dialog() { pending_open_csv_ = true; }
@@ -753,15 +754,34 @@ class ImGuiIntegration
     const CsvData&     csv_data() const;
     const std::string& csv_error() const { return csv_error_; }
     size_t             pending_csv_load_count() const { return pending_csv_loads_.size(); }
+    // Waiting files with the same columns as the one in the picker ("runs"), and
+    // whether they are plotted with it ("Apply to all 5 files").
+    const std::vector<std::string>& csv_runs() const { return csv_runs_; }
+    void                            set_csv_apply_to_all(bool on) { csv_apply_to_all_ = on; }
+    // How many files "Plot" plots with the one in the picker.
+    size_t csv_more_files() const
+    {
+        return csv_apply_to_all_ && csv_picker_.z_col() < 0 ? csv_runs_.size() : 0;
+    }
     // True while a large file is being parsed on the worker thread.
     bool                  csv_loading() const { return csv_load_ != nullptr; }
     CsvPickerModel&       csv_picker() { return csv_picker_; }
     const CsvPickerModel& csv_picker() const { return csv_picker_; }
-    // Picker window title: "Plot columns from wide60.csv (1 of 3)".
+    // Reads the file in the picker again, with these import options, after the frame.
+    void read_csv_again(const CsvOptions& options) { csv_read_again_ = options; }
+    // Picker window title: "Plot columns from wide60.csv (1 of 3)", or "Plot columns
+    // from run1.csv + 4 files" for runs.
     std::string csv_dialog_title() const;
 
+    // Why the columns cannot go on the plots that show them already
+    // (CsvPlotLayout::MatchByName), "" when they can.
+    std::string csv_match_problem() const;
+    // Why "Plot" is disabled, "" when it can plot.
+    std::string csv_plot_problem() const;
+
     // Plots the column picker's current selection through the CSV plot callback
-    // and closes the picker, as its "Plot" button does.  Returns false (and
+    // and closes the picker, as its "Plot" button does.  With other files, once
+    // they are read: large ones on a worker thread.  Returns false (and
     // leaves the picker open) when there is nothing plottable.
     bool plot_csv_selection();
     // The file in the picker was plotted before and has changed since: gives
@@ -770,6 +790,17 @@ class ImGuiIntegration
     size_t reload_csv_curves();
     // How many curves that button is for, 0 when it is not there.
     size_t csv_reload_count() const { return csv_reload_count_; }
+
+    // Replace File...: asks for the CSV file that takes the place of the one at
+    // `path`, then calls replace_csv_file().
+    void ask_csv_replacement(const std::string& path);
+    // Reads the file `to` (on a frame, a large one on a worker thread) and gives its
+    // columns to every curve that is of the file `from` now, as one undo step:
+    // replace_csv().
+    void replace_csv_file(const std::string& from, const std::string& to);
+    // Called inside that undo step once curves show the file `to`.
+    using CsvReplacedCallback = std::function<void(const std::string& from, const std::string& to)>;
+    void set_csv_replaced_callback(CsvReplacedCallback cb) { csv_replaced_cb_ = std::move(cb); }
 
     // Extra draw callback — called at the end of build_ui() within the active
     // ImGui frame.  For a host that draws panels of its own.
@@ -1533,7 +1564,20 @@ class ImGuiIntegration
     // Theme settings window state
 
     // CSV plot callback (set by App)
-    CsvPlotCallback                                csv_plot_cb_;
+    CsvPlotCallback     csv_plot_cb_;
+    CsvReplacedCallback csv_replaced_cb_;
+    // replace_csv_file(), read one after another.  What `from` was at the call: the one
+    // before may give its name to other curves.
+    struct CsvReplacement
+    {
+        std::string                    from;
+        std::string                    to;
+        std::vector<uint64_t>          curves;   // csv_series_ids()
+        std::shared_ptr<const CsvData> was;      // null when the Data panel has not read it
+        CsvOptions                     options;
+    };
+    std::deque<CsvReplacement>                     pending_csv_replacements_;
+    CsvReplacement                                 csv_replacement_;   // the one being read
     std::map<std::string, std::pair<float, float>> csv_drop_points_;
 
     // Extra draw callback (see set_extra_draw_callback)
@@ -1590,6 +1634,21 @@ class ImGuiIntegration
     // "1 of 3": position in the batch of files queued together.
     size_t csv_batch_total_ = 0;
     size_t csv_batch_index_ = 0;
+    // See csv_runs().
+    std::vector<std::string> csv_runs_;
+    bool                     csv_apply_to_all_ = true;
+    // "Plot" was pressed for several files: they are read one after another, then
+    // all are plotted at once.
+    struct CsvRunsPlot
+    {
+        CsvPlotRequest           request;
+        std::deque<std::string>  files;             // still to read
+        std::vector<std::string> other_columns{};   // read, and not like the first
+        std::string              problems{};
+        size_t                   with_problems = 0;
+        bool                     large         = false;
+    };
+    std::optional<CsvRunsPlot> csv_runs_plot_;
     // Large files are parsed on a worker thread; the UI shows "Loading... N%".
     struct CsvLoadJob;
     std::unique_ptr<CsvLoadJob> csv_load_;
@@ -1669,7 +1728,21 @@ class ImGuiIntegration
     // parsed on a worker thread (see csv_load_); a parse error is reported as
     // a toast.
     void load_csv_into_dialog(const std::string& file);
-    void start_csv_load(const std::string& path, const CsvOptions& options);
+    void start_csv_load(const std::string& path,
+                        const CsvOptions&  options,
+                        const std::string& replaces  = {},
+                        bool               on_worker = false);
+    // Hands a read file to the picker, to the replacement or to the runs it is for.
+    void csv_loaded(const std::string&             path,
+                    const std::string&             replaces,
+                    std::shared_ptr<const CsvData> data);
+    // Adds those of `files` with the columns of the file in the picker to csv_runs_.
+    void find_csv_runs(const std::deque<std::string>& files);
+    void read_csv_runs();
+    void add_csv_run(const std::string& path, std::shared_ptr<const CsvData> data);
+    void plot_csv_request(const CsvPlotRequest& request);
+    void leave_csv_picker();   // Cancel
+    void finish_csv_replacement(std::shared_ptr<const CsvData> data);
     void draw_csv_import_options(const CsvData& data);
     // The rows below "X axis" when x is made from several columns.  True while
     // the formula has the keys.

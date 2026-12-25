@@ -217,20 +217,53 @@ void apply_transform_steps(std::span<const LayoutTransformStep> steps,
                            std::vector<double>&                 x,
                            std::vector<double>&                 y);
 
+// Shows the data of an axes whose series got other samples: all of it when
+// @p fit_view (it did before), else what the view has to change to show any.
+void show_data(Axes& axes, bool fit_view);
+
+// The import options (csv_options_from_text()) with which the series of @p figures
+// that were plotted from the CSV file at @p path read it.
+std::string csv_read_options(std::span<Figure* const> figures, const std::string& path);
+
 // How many series of @p figures were plotted from the CSV file at @p path.
 size_t count_csv_series(std::span<Figure* const> figures, const std::string& path);
+
+// Which ones: their Series::instance_id().
+std::vector<std::uint64_t> csv_series_ids(std::span<Figure* const> figures,
+                                          const std::string&       path);
 
 struct CsvReload
 {
     size_t      series = 0;   // that have new samples
-    std::string failed{};     // why the first of the others kept its own, if any
+    size_t      kept   = 0;   // that kept their own
+    std::string failed{};     // why the first of those did, if any
 };
 
 // Gives those series the samples of @p data, the file read again, as one undo
-// step.  They keep their style, and an axes the user zoomed keeps its view.
+// step.  They keep their style, and an axes the user zoomed keeps its view while
+// that shows some of the data.
 CsvReload reload_csv(UndoManager*                   undo,
                      std::span<Figure* const>       figures,
                      const std::string&             path,
                      std::shared_ptr<const CsvData> data);
+
+// The same with another file: the series of @p from get the columns of the same
+// names of @p data, the contents of the file @p to.  Their bindings name @p to
+// from then on, and so do labels that tell files apart ("alt (run1)").  A series
+// whose columns @p to does not have stays one of @p from, as it is.
+// @p was: the contents of @p from, if at hand, which say how its dates were read.
+// @p only: of the series of @p from those with these IDs (csv_series_ids()), when
+// others may have come to it since.
+CsvReload replace_csv(UndoManager*                      undo,
+                      std::span<Figure* const>          figures,
+                      const std::string&                from,
+                      const std::string&                to,
+                      std::shared_ptr<const CsvData>    data,
+                      const CsvData*                    was  = nullptr,
+                      const std::vector<std::uint64_t>* only = nullptr);
+
+// What the csv:// binding @p binding reads and @p data does not have ("no column
+// 'alt'"); "" when nothing is missing.
+std::string missing_in_csv(const CsvData& data, const DataBinding& binding);
 
 }   // namespace spectra

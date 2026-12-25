@@ -12,6 +12,8 @@ their own live system.
 | Open a layout (adds its figures as tabs) | **File > Open...** (or drop the file on the window) |
 | Reopen a recent layout | **File > Open Recent** |
 | Open a layout at startup | `spectra --layout dashboard.spectra` |
+| Open a layout with new data | `spectra --layout dashboard.spectra today.csv` |
+| Put another CSV file in place of one | right-click it in the Data panel > **Replace File...** |
 | See / fix bindings | **File > Data Bindings** |
 
 ## File format
@@ -133,11 +135,30 @@ of it.
 A series whose binding cannot be resolved stays empty and its legend shows
 `<label> [unresolved: <uri>]`. The **Data Bindings** window opens and lists
 every binding with its status; select one to type a replacement URI, pick a
-live topic, or **Locate file...** for a missing CSV (**Replace file...** for one
-that was found). All series bound to the same file name then use the file you
-picked, and their bindings name it, so a layout exported afterwards opens with
-it. Saving the layout again writes the original labels, not the
+live topic, or **Locate file...** for a missing CSV. All series bound to the same file
+name then use the file you picked, and their bindings name it, so a layout exported
+afterwards opens with it. The window also lists curves that were plotted from CSV files
+without a layout. Saving the layout again writes the original labels, not the
 `[unresolved: ...]` text.
+
+### The same plots with new data
+
+`spectra --layout dashboard.spectra today.csv` draws the layout from `today.csv`
+instead of the file it was made with. With several files, each one takes the place of
+the layout's file whose columns it has; a file of the same name comes first, then the
+order on the command line decides. If a file has only some of the columns, the curves of
+the others stay empty and are listed in **Data Bindings**. A file that has none of them
+opens in the column picker, as it does without a layout. A saved workspace after
+`--layout` gets the new data in the same way.
+
+**Replace File...** does this for plots that are open, with or without a layout:
+right-click a CSV file in the Data panel. Every curve of that file, in all open
+figures, then shows the column of the same name of the new file, and keeps its style and
+transforms. An x computed with a formula is computed again. Curves whose column the new
+file does not have keep their data, and a message names the first of them. It is one undo
+step. **Replace file...** in the **Data Bindings** window does the same.
+
+Both are for CSV files. The curves of a log follow **Replace log...** instead.
 
 When a layout is opened in an empty window it also restores the data palette,
 whether the Inspector is open, and how the window was split between figures.

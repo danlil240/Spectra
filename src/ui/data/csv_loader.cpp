@@ -1947,6 +1947,20 @@ static CsvData parse_table(std::string_view         text,
     return result;
 }
 
+std::string read_csv_head(const std::string& path)
+{
+    static constexpr size_t HEAD_BYTES = 256 * 1024;
+    std::ifstream           in(path, std::ios::binary);
+    std::string             text(HEAD_BYTES, '\0');
+    in.read(text.data(), static_cast<std::streamsize>(text.size()));
+    const bool cut = static_cast<size_t>(in.gcount()) == text.size();
+    text.resize(static_cast<size_t>(in.gcount()));
+    // The last row may be half of one.
+    if (const size_t end = text.find_last_of("\r\n"); cut && end != std::string::npos)
+        text.resize(end + 1);
+    return text;
+}
+
 std::string csv_problems(const CsvData& data)
 {
     std::string out;

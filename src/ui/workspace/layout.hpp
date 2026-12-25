@@ -72,6 +72,9 @@ bool rebind_slot(LayoutBindingSlot&     slot,
 void note_view(LayoutBindingSlot& slot, const FigureRegistry& registry);
 void show_data(const LayoutBindingSlot& slot, const FigureRegistry& registry);
 
+// The binding that the slot's series has: slot.uri, with the very file it is read from.
+std::string series_binding(const LayoutBindingSlot& slot);
+
 // Takes the samples out of the slot's series.
 void clear_slot(const LayoutBindingSlot& slot, const FigureRegistry& registry);
 

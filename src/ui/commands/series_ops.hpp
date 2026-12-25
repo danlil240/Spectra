@@ -169,6 +169,14 @@ bool change_visibility(const Host&                  host,
                        std::string                  label,
                        const std::function<void()>& change);
 
+// The same for curves on several plots of figure @p fig: shows or hides all of
+// @p series as one step.
+bool set_visible(const Host&                 host,
+                 Figure&                     fig,
+                 const std::vector<Series*>& series,
+                 bool                        visible,
+                 std::string                 label);
+
 // Replace series by new ones made from snapshots (Plot as > Scatter: the
 // same data drawn another way), as one undo step.  Each new series takes the
 // place of the one it replaces in its axes' list (legend order).  Returns the

@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 namespace spectra::ui
 {
@@ -67,13 +69,21 @@ inline bool reapply_auto_fit(Axes& ax, const AutoFitState& st)
 // Run `change` (which shows / hides series of `axes`) and keep an auto-fitted
 // 2D view fitted to what is visible afterwards.
 template <typename Fn>
+void change_visibility_refit(const std::vector<AxesBase*>& axes, Fn&& change)
+{
+    std::vector<std::pair<Axes*, AutoFitState>> fitted;
+    for (AxesBase* base : axes)
+        if (Axes* const ax = dynamic_cast<Axes*>(base))
+            fitted.emplace_back(ax, capture_auto_fit_state(*ax));
+    change();
+    for (const auto& [ax, st] : fitted)
+        reapply_auto_fit(*ax, st);
+}
+
+template <typename Fn>
 void change_visibility_refit(AxesBase* axes, Fn&& change)
 {
-    Axes* const        ax = dynamic_cast<Axes*>(axes);
-    const AutoFitState st = ax ? capture_auto_fit_state(*ax) : AutoFitState{};
-    change();
-    if (ax)
-        reapply_auto_fit(*ax, st);
+    change_visibility_refit(std::vector<AxesBase*>{axes}, std::forward<Fn>(change));
 }
 
 }   // namespace spectra::ui

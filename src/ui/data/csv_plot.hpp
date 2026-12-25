@@ -28,9 +28,17 @@ inline constexpr int CSV_ROW_INDEX = -1;
 // Where the picker puts the selected columns.
 enum class CsvPlotLayout : uint8_t
 {
-    SameAxes,    // every column on the target axes
-    Subplots,    // one subplot per column, stacked, x shared and linked
-    NewFigure,   // a fresh figure (subplots there when the ranges differ)
+    SameAxes,      // every column on the target axes
+    Subplots,      // one subplot per column, stacked, x shared and linked
+    NewFigure,     // a fresh figure (subplots there when the ranges differ)
+    MatchByName,   // each column on the plot that shows it already, of another file
+};
+
+// One more file with the columns of the picker's.
+struct CsvPlotRun
+{
+    std::string                    path;
+    std::shared_ptr<const CsvData> data;
 };
 
 // What the Column Picker hands to the host.
@@ -54,7 +62,28 @@ struct CsvPlotRequest
     bool  has_drop_point = false;
     float drop_x         = 0.0f;
     float drop_y         = 0.0f;
+    // Files plotted with this one, their columns at the same indices (and x made
+    // the same way: csv_with_x_like()).
+    std::vector<CsvPlotRun> more;
 };
+
+// For each of `columns`, the axes of `fig` with a curve of the column of that name
+// against the same x (the formula `x_formula`, else `x_col`), whatever file it is
+// from; null without one.  Transformed curves do not count.
+std::vector<Axes*> csv_axes_with_columns(Figure&                 fig,
+                                         const CsvData&          data,
+                                         int                     x_col,
+                                         const std::string&      x_formula,
+                                         const std::vector<int>& columns);
+
+std::vector<Axes*> csv_axes_with_columns(Figure& fig, const CsvPlotRequest& request);
+
+// The curves of `fig` read from the CSV file that `series` is from, when it shows
+// other CSV files too; empty when not.  `name`: of that file, told apart from the
+// others (csv_short_name()).
+std::vector<Series*> csv_curves_of_file(const Figure& fig,
+                                        const Series& series,
+                                        std::string*  name = nullptr);
 
 // The 2D axes of `fig` whose viewport holds (x, y); null when none does.
 Axes* csv_axes_at(Figure& fig, float x, float y);
@@ -92,6 +121,15 @@ std::string csv_column_binding(const CsvData&     data,
 // it from the other files of that name in `sources`: "run1/imu.csv".
 std::string csv_short_name(std::string_view source, const std::vector<std::string>& sources);
 
+// The label of a curve of column `column` that is read from the file `to` instead
+// of `from`: another one when it names the file ("alt (run1)"), else `label`.
+// `sources`: the files on its axes.
+std::string csv_label_of_file(const std::string&              label,
+                              const std::string&              column,
+                              const std::string&              from,
+                              const std::string&              to,
+                              const std::vector<std::string>& sources);
+
 // True when the view of `ax` is not the one auto_fit() gives: the user zoomed,
 // panned or typed limits.  Adding data then keeps that view.
 bool view_differs_from_fit(const Axes& ax);
@@ -116,7 +154,12 @@ LineSeries* plot_csv_column(Axes&              ax,
 //  - SameAxes: every column on `target` (the figure's first axes when null).
 //  - Subplots: the figure becomes a column of subplots with a shared x axis,
 //    one per selected column (existing subplots are kept above them).
-//  - z_col >= 0: 3D lines on a 3D axes of the figure.
+//  - MatchByName: each column on its axes of csv_axes_with_columns(); nothing is
+//    plotted when a column has none.
+//  - z_col >= 0: 3D lines on a 3D axes of the figure (of the first file only).
+//  - more: those files too.  Several columns get a subplot each, unless SameAxes
+//    is asked for, with one line per file named after it.  A file has one colour
+//    in all of them.
 //  - kind: each column is plotted as a line, then drawn as a scatter / bar in
 //    its place, or replaced by a histogram (histogram_now(): on the axes
 //    when it shows nothing else, else in a new subplot; histogram subplots

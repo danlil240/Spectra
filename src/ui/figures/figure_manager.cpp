@@ -637,11 +637,11 @@ bool FigureManager::has_default_title(FigureId index) const
            && title.find_first_not_of("0123456789", prefix.size()) == std::string::npos;
 }
 
-void FigureManager::name_after_file(FigureId index, const std::string& path)
+void FigureManager::name_after_file(FigureId index, const std::string& path, size_t more)
 {
     const std::string stem = std::filesystem::path(path).stem().string();
     if (has_default_title(index) && !stem.empty())
-        set_title(index, stem);
+        set_title(index, more ? stem + " + " + std::to_string(more) + " more" : stem);
 }
 
 std::string FigureManager::file_name_for(FigureId index) const

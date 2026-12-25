@@ -34,6 +34,7 @@ void CsvPickerModel::reset(std::shared_ptr<const CsvData> data)
     layout_chosen_       = false;
     ranges_differ_valid_ = false;
     sort_by_x_           = false;
+    more_files_          = 0;
     kind_                = PlotKind::Line;
     x_order_col_         = -2;
     x_source_            = CsvXSource::Column;
@@ -431,6 +432,8 @@ CsvPlotLayout CsvPickerModel::suggested_layout(bool figure_has_other_data) const
 {
     if (figure_has_other_data)
         return CsvPlotLayout::NewFigure;
+    if (more_files_ > 0)
+        return selected_.size() >= 2 ? CsvPlotLayout::Subplots : CsvPlotLayout::SameAxes;
     if (!ranges_differ_valid_)
     {
         ranges_differ_ = data_ && selected_.size() >= 2 && csv_ranges_differ(*data_, selected_);

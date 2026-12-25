@@ -1,6 +1,8 @@
 #include "window_ui_context_builder.hpp"
 
 #include <algorithm>
+#include <filesystem>
+#include <span>
 #include <spectra/figure_registry.hpp>
 
 #include <utility>
@@ -35,6 +37,7 @@
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/imgui/platform_windows.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
+    #include "ui/workspace/binding_resolver.hpp"
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
         #include "ui/window/window_manager.hpp"
     #endif
@@ -136,9 +139,52 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
             plot_csv_selection(*fig, target, request);
             if (was_empty)
             {
-                fig_mgr.name_after_file(active_id, request.path);
+                fig_mgr.name_after_file(active_id, request.path, request.more.size());
                 document.data_file_plotted(active_id);
             }
+        });
+
+    // A tab that is called after the file whose curves it shows follows them to
+    // the file that takes its place.
+    ui.imgui_ui->set_csv_replaced_callback(
+        [&fig_mgr, &registry, undo = &ui.undo_mgr](const std::string& from, const std::string& to)
+        {
+            const std::string old_title = std::filesystem::path(from).stem().string();
+            const std::string new_title = std::filesystem::path(to).stem().string();
+            // "run1", or "run1 + 4 more": what follows the name of the file stays.
+            struct Tab
+            {
+                FigureId    id;
+                std::string rest;
+            };
+            std::vector<Tab> renamed;
+            for (const FigureId id : fig_mgr.figure_ids())
+            {
+                Figure*           fig   = registry.get(id);
+                const std::string title = fig_mgr.get_title(id);
+                if (!fig || old_title == new_title || !title.starts_with(old_title)
+                    || count_csv_series(std::span(&fig, 1), to) == 0)
+                    continue;
+                std::string rest = title.substr(old_title.size());
+                if (rest.empty() || (rest.starts_with(" + ") && rest.ends_with(" more")))
+                    renamed.push_back({id, std::move(rest)});
+            }
+            const auto rename =
+                [&fig_mgr, renamed](const std::string& title, const std::string& other)
+            {
+                for (const Tab& tab : renamed)
+                    if (fig_mgr.get_title(tab.id) == title + tab.rest)
+                        fig_mgr.set_title(tab.id, other + tab.rest);
+            };
+            if (renamed.empty())
+                return;
+            rename(old_title, new_title);
+            UndoAction action;
+            action.description = "Rename tab";
+            action.owner       = &UI_STATE_OWNER;
+            action.undo_fn     = [=] { rename(new_title, old_title); };
+            action.redo_fn     = [=] { rename(old_title, new_title); };
+            undo->push(std::move(action));
         });
 
     // Log browser: double-click / welcome-screen drops plot into the plot of the
@@ -608,6 +654,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 return BindingResult{BindingStatus::Bound,
                                      "read from " + logs->file_with(binding)->path};
             });
+        ui->layout_session.set_replace_handler([imgui = ui->imgui_ui.get()](const std::string& path)
+                                               { imgui->ask_csv_replacement(path); });
+        ui->layout_session.set_spare_file_handler(
+            [imgui = ui->imgui_ui.get()](const std::string& path) { imgui->open_path(path); });
         ui->layout_session.set_log_picker(
             [imgui = ui->imgui_ui.get()](const std::string&                      folder,
                                          std::function<void(const std::string&)> on_path)
@@ -622,6 +672,8 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             { imgui->request_open_csv_dialog(); };
             hooks.open_file = [imgui = ui->imgui_ui.get()](const std::string& path)
             { imgui->open_path(path); };
+            hooks.replace_csv_file = [imgui = ui->imgui_ui.get()](const std::string& path)
+            { imgui->ask_csv_replacement(path); };
             ui->data_sidebar.set_csv_provider(
                 ui::data_sidebar::install_builtin_providers(ui->data_sidebar.model(), hooks));
             // Every window (inproc, detached, multiproc agent) plots into its

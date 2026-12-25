@@ -111,6 +111,13 @@ bool UnloadedFiles::close(uint64_t key)
            > 0;
 }
 
+std::string UnloadedFiles::path_of(uint64_t key) const
+{
+    const auto it =
+        std::ranges::find_if(paths_, [key](const auto& p) { return unloaded_key(p) == key; });
+    return it == paths_.end() ? std::string() : *it;
+}
+
 void UnloadedFiles::list_sources(std::vector<DataSource>& out) const
 {
     for (const std::string& path : paths_)
@@ -407,6 +414,14 @@ int CsvProvider::x_column(const CsvData& data)
     return data.num_cols >= 2 && data.plottable(0) ? 0 : -1;
 }
 
+// Bindings write paths with '/' on every system.
+static bool same_file(const std::string& a, const std::string& b)
+{
+    return a == b
+           || std::filesystem::path(a).generic_string()
+                  == std::filesystem::path(b).generic_string();
+}
+
 // `data` of the file of `old`, with the x that was computed for it.  `order`: of its dates.
 static std::shared_ptr<const CsvData> with_computed_x(const CsvData&                 old,
                                                       std::shared_ptr<const CsvData> data,
@@ -498,12 +513,38 @@ void CsvProvider::replace_data(const std::string& path, std::shared_ptr<const Cs
             f.data = with_computed_x(*f.data, data);
 }
 
+uint64_t CsvProvider::add_file_like(uint64_t                       like,
+                                    const std::string&             path,
+                                    std::shared_ptr<const CsvData> data)
+{
+    const auto old = std::ranges::find(files_, like, &File::id);
+    if (!data || old == files_.end() || same_file(old->path, path))
+        return add_file(path, std::move(data));
+    const CsvData&    had   = *old->data;
+    const int         x_col = old->x_col;
+    const std::string x     = x_col < 0 ? "" : had.header(static_cast<size_t>(x_col));
+    data              = with_computed_x(had, std::move(data), had.date_order(had.num_cols - 1));
+    const uint64_t id = add_file(path, data);   // `old` and `had` are gone now
+    if (x_col < 0)
+        set_x_column(id, -1);
+    for (size_t c = 0; x_col >= 0 && c < data->num_cols; ++c)
+        if (data->header(c) == x && set_x_column(id, static_cast<int>(c)))
+            break;
+    return id;
+}
+
 uint64_t CsvProvider::file_id(const std::string& path) const
 {
     for (const auto& f : files_)
-        if (f.path == path)
+        if (same_file(f.path, path))
             return f.id;
     return 0;
+}
+
+std::shared_ptr<const CsvData> CsvProvider::file_data(const std::string& path) const
+{
+    const auto it = std::ranges::find(files_, file_id(path), &File::id);
+    return it == files_.end() ? nullptr : it->data;
 }
 
 int CsvProvider::file_x_column(uint64_t file) const
@@ -556,6 +597,21 @@ bool CsvProvider::add_unloaded(const std::string& path)
 bool CsvProvider::set_source_running(uint64_t source_key, bool run)
 {
     return run && unloaded_.open(source_key);
+}
+
+void CsvProvider::replace_source(uint64_t source_key)
+{
+    const auto        it   = std::ranges::find(files_, source_key, &File::id);
+    const std::string path = it != files_.end() ? it->path : unloaded_.path_of(source_key);
+    if (replace_file_ && !path.empty())
+        replace_file_(path);
+}
+
+bool CsvProvider::forget(const std::string& path)
+{
+    const size_t before = unloaded_.paths().size();
+    unloaded_.remove(path);
+    return unloaded_.paths().size() != before;
 }
 
 void CsvProvider::list_sources(std::vector<DataSource>& out)
@@ -698,7 +754,9 @@ CsvProvider* install_builtin_providers(DataSidebarModel& model, const BuiltinPro
                                                              hooks.open_log_dialog,
                                                              hooks.open_file));
     auto* csv = static_cast<CsvProvider*>(
-        model.add_provider(std::make_unique<CsvProvider>(hooks.open_csv_dialog, hooks.open_file)));
+        model.add_provider(std::make_unique<CsvProvider>(hooks.open_csv_dialog,
+                                                         hooks.open_file,
+                                                         hooks.replace_csv_file)));
     if (hooks.topics_panel)
         model.add_provider(std::make_unique<TopicProvider>(hooks.topics_panel));
     return csv;

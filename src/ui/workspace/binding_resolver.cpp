@@ -19,6 +19,7 @@
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/csv_x_formula.hpp"
 #include "ui/data/time_axis.hpp"
+#include "ui/overlay/offview_hint.hpp"
 
 namespace spectra
 {
@@ -425,58 +426,184 @@ std::vector<CsvSeries> series_of_csv(std::span<Figure* const> figures, const std
 
 }   // namespace
 
+void show_data(Axes& axes, bool fit_view)
+{
+    Axes* ax = &axes;
+    if (ax->autoscale_mode() == AutoscaleMode::Manual || !offview::find(*ax).any_series)
+        return;
+    if (fit_view)
+    {
+        ax->auto_fit();
+        return;
+    }
+    const auto in_view = [](const Axes* a) { return offview::find(*a).any_in_view; };
+    if (in_view(ax))
+        return;
+    std::vector<Axes*> linked = ax->shared_x_axes();
+    const bool         keep_x = std::ranges::any_of(linked, in_view);
+    if (keep_x)
+        linked.clear();
+    linked.push_back(ax);
+    // Other values at the same time: the time range stays.
+    for (Axes* a : linked)
+        a->clear_ylim();
+    if (!keep_x && std::ranges::none_of(linked, in_view))
+        ax->clear_xlim();
+}
+
+std::string csv_read_options(std::span<Figure* const> figures, const std::string& path)
+{
+    const auto found = series_of_csv(figures, path);
+    return found.empty() ? std::string()
+                         : parse_data_binding(found.front().series->data_binding())->read;
+}
+
 size_t count_csv_series(std::span<Figure* const> figures, const std::string& path)
 {
     return series_of_csv(figures, path).size();
 }
+
+std::vector<std::uint64_t> csv_series_ids(std::span<Figure* const> figures, const std::string& path)
+{
+    std::vector<std::uint64_t> out;
+    for (const CsvSeries& s : series_of_csv(figures, path))
+        out.push_back(s.series->instance_id());
+    return out;
+}
+
+std::string missing_in_csv(const CsvData& data, const DataBinding& binding)
+{
+    const auto missing = [&](const std::string& column)
+    { return find_column(data, column) < 0 ? "no column '" + column + "'" : std::string(); };
+    if (std::string y = missing(binding.field); !y.empty())
+        return y;
+    if (!binding.x_formula.empty())
+    {
+        const std::string error = CsvFormula(data, binding.x_formula).error();
+        return error.empty() ? error : "X: " + error;
+    }
+    return binding.x_field.empty() ? std::string() : missing(binding.x_field);
+}
+
+namespace
+{
+
+// The order of the dates of @p binding's x column, for a file in which they can
+// be read either way, when the file @p was settled it.
+void keep_date_order(DataBinding& binding, const CsvData& was)
+{
+    const int x_col = binding.x_field.empty() ? -1 : find_column(was, binding.x_field);
+    if (x_col < 0 || !binding.x_dates.empty())
+        return;
+    const CsvDateOrder order = was.date_order(static_cast<size_t>(x_col));
+    if (order != CsvDateOrder::None)
+        binding.x_dates = order == CsvDateOrder::DayFirst ? "dmy" : "mdy";
+}
+
+// The csv:// sources of the series on @p axes.
+std::vector<std::string> csv_sources(const Axes& axes)
+{
+    std::vector<std::string> out;
+    for (const auto& series : axes.series())
+        if (const auto b = series ? parse_data_binding(series->data_binding()) : std::nullopt;
+            b && b->scheme == BindingScheme::Csv)
+            out.push_back(b->source);
+    return out;
+}
+
+}   // namespace
 
 CsvReload reload_csv(UndoManager*                   undo,
                      std::span<Figure* const>       figures,
                      const std::string&             path,
                      std::shared_ptr<const CsvData> data)
 {
-    CsvReload  result;
-    const auto found = series_of_csv(figures, path);
+    return replace_csv(undo, figures, path, path, std::move(data));
+}
+
+CsvReload replace_csv(UndoManager*                      undo,
+                      std::span<Figure* const>          figures,
+                      const std::string&                from,
+                      const std::string&                to,
+                      std::shared_ptr<const CsvData>    data,
+                      const CsvData*                    was,
+                      const std::vector<std::uint64_t>* only)
+{
+    CsvReload         result;
+    const std::string source  = fs::path(to).generic_string();
+    const bool        another = fs::path(from).generic_string() != source;
+    auto              found   = series_of_csv(figures, from);
+    if (only)
+        std::erase_if(found,
+                      [&](const CsvSeries& s)
+                      { return std::ranges::find(*only, s.series->instance_id()) == only->end(); });
     if (found.empty() || !data || !data->error.empty())
         return result;
 
     std::vector<Figure*> changed;
+    std::vector<Axes*>   axes;
     std::vector<Axes*>   fitted;   // showing all of their data: they go on doing so
     for (const CsvSeries& s : found)
     {
         if (std::find(changed.begin(), changed.end(), s.figure) == changed.end())
             changed.push_back(s.figure);
-        if (std::find(fitted.begin(), fitted.end(), s.axes) == fitted.end()
-            && !view_differs_from_fit(*s.axes))
+        if (std::find(axes.begin(), axes.end(), s.axes) != axes.end())
+            continue;
+        axes.push_back(s.axes);
+        if (!view_differs_from_fit(*s.axes))
             fitted.push_back(s.axes);
     }
 
-    OneCsvFile            file(path, std::move(data));
+    const std::string     from_name = fs::path(from).filename().string();
+    const std::string     to_name   = fs::path(to).filename().string();
+    OneCsvFile            file(to, std::move(data));
     const BindingResolver resolver(nullptr, &file);
-    edit_structure(
-        undo,
-        changed,
-        "Reload " + fs::path(path).filename().string(),
-        [&](StructureChange& told)
-        {
-            for (const CsvSeries& s : found)
-            {
-                keep_samples(*s.series);
-                const BindingResult read =
-                    resolver.resolve(s.series->data_binding(), *s.series, 0, 0, {}, s.axes);
-                if (read.status == BindingStatus::Bound)
-                {
-                    told.resampled.push_back(s.series);
-                    ++result.series;
-                }
-                else if (result.failed.empty())
-                {
-                    result.failed = s.series->label() + ": " + read.message;
-                }
-            }
-            for (Axes* axes : fitted)
-                axes->auto_fit();
-        });
+    edit_structure(undo,
+                   changed,
+                   another ? "Replace " + from_name + " with " + to_name : "Reload " + from_name,
+                   [&](StructureChange& told)
+                   {
+                       for (const CsvSeries& s : found)
+                       {
+                           std::string uri     = s.series->data_binding();
+                           auto        binding = *parse_data_binding(uri);
+                           const auto  old     = binding.source;
+                           if (another)
+                           {
+                               binding.source = source;
+                               if (was)
+                                   keep_date_order(binding, *was);
+                               uri = format_data_binding(binding);
+                           }
+                           keep_samples(*s.series);
+                           const BindingResult read =
+                               resolver.resolve(uri, *s.series, 0, 0, {}, s.axes);
+                           if (read.status != BindingStatus::Bound)
+                           {
+                               ++result.kept;
+                               if (result.failed.empty())
+                                   result.failed = s.series->label() + ": " + read.message;
+                               continue;
+                           }
+                           told.resampled.push_back(s.series);
+                           ++result.series;
+                           if (!another)
+                               continue;
+                           s.series->set_data_binding(uri);
+                           s.series->label(csv_label_of_file(s.series->label(),
+                                                             binding.field,
+                                                             old,
+                                                             source,
+                                                             csv_sources(*s.axes)));
+                       }
+                       for (Axes* ax : axes)
+                       {
+                           if (std::find(fitted.begin(), fitted.end(), ax) != fitted.end())
+                               ax->auto_fit();
+                           else
+                               show_data(*ax, false);
+                       }
+                   });
     return result;
 }
 

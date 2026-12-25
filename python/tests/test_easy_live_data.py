@@ -252,8 +252,85 @@ def test_dates_without_a_time(easy):
     line = sp.plot(days, [1, 2, 3])
     data = _doc(easy._session, line.figure_id)["data"][line.index]
     assert data["x_offset"] + _samples_x(easy, line)[0] == (
-        datetime.datetime(2026, 3, 1).timestamp())
+        datetime.datetime(2026, 3, 1, tzinfo=datetime.timezone.utc).timestamp())
     assert _doc(easy._session, line.figure_id)["axes"][0]["axes"][1]["x_datetime"]
+
+
+GRID = [[float(row + col) for col in range(8)] for row in range(6)]
+SMALL = [row[:3] for row in GRID[:3]]
+
+
+# The limits (left, right, bottom, top) of matplotlib 3.10 after the same calls.
+@pytest.mark.parametrize("calls, limits", [
+    (lambda ax: ax.imshow(GRID), (-0.5, 7.5, 5.5, -0.5)),
+    (lambda ax: ax.imshow(GRID, origin="upper"), (-0.5, 7.5, 5.5, -0.5)),
+    (lambda ax: ax.imshow(GRID, origin="lower"), (-0.5, 7.5, -0.5, 5.5)),
+    (lambda ax: ax.imshow(GRID, extent=(0, 10, 0, 5)), (0, 10, 0, 5)),
+    (lambda ax: ax.imshow(GRID, extent=(0, 10, 5, 0)), (0, 10, 5, 0)),
+    (lambda ax: ax.imshow(GRID, extent=(10, 0, 5, 0), origin="lower"), (10, 0, 5, 0)),
+    # What is drawn on top keeps the direction, and fits the data of all.
+    (lambda ax: (ax.imshow(GRID), ax.plot([0], [0], "r*")), (-0.5, 7.5, 5.5, -0.5)),
+    (lambda ax: (ax.imshow(GRID), ax.plot([0, 20], [0, 20])), (-0.5, 21.025, 21.025, -0.5)),
+    (lambda ax: (ax.imshow(GRID), ax.axhline(3)), (-0.5, 7.5, 5.5, -0.5)),
+    (lambda ax: (ax.imshow(GRID), ax.contour(GRID)), (-0.5, 7.5, 5.5, -0.5)),
+    (lambda ax: (ax.plot([0, 20], [0, 20]), ax.imshow(GRID)), (-0.5, 7.5, 5.5, -0.5)),
+    # The last image sets the limits.
+    (lambda ax: (ax.imshow(GRID), ax.imshow(SMALL)), (-0.5, 2.5, 2.5, -0.5)),
+    (lambda ax: (ax.imshow(SMALL), ax.imshow(GRID)), (-0.5, 7.5, 5.5, -0.5)),
+    (lambda ax: (ax.imshow(GRID), ax.imshow(SMALL, origin="lower")), (-0.5, 2.5, -0.5, 2.5)),
+    (lambda ax: (ax.imshow(GRID), ax.imshow(SMALL), ax.plot([1], [1])), (-0.5, 7.5, 5.5, -0.5)),
+    # Limits set by hand stay, until autoscale().
+    (lambda ax: (ax.set_ylim(0, 3), ax.imshow(GRID)), (-0.5, 7.5, 0, 3)),
+    (lambda ax: (ax.imshow(GRID), ax.invert_yaxis()), (-0.5, 7.5, -0.5, 5.5)),
+    (lambda ax: (ax.imshow(GRID), ax.set_ylim(3, 0), ax.autoscale()), (-0.5, 7.5, 5.5, -0.5)),
+    (lambda ax: (ax.imshow(GRID), ax.axis("tight")), (-0.5, 7.5, 5.5, -0.5)),
+    (lambda ax: (ax.imshow(GRID), ax.cla(), ax.plot([0, 20], [0, 20])), (-1, 21, -1, 21)),
+])
+def test_an_image_in_pyplot_sets_the_limits_of_matplotlib(easy, calls, limits):
+    ax = plt.subplots()[1]
+    calls(ax)
+    assert ax.get_xlim() + ax.get_ylim() == pytest.approx(limits)
+    sent = _axes(easy)
+    assert [sent[k][e] for k in ("x_limits", "y_limits") for e in ("lower", "upper")] == (
+        pytest.approx(list(limits)))
+
+
+def test_images_in_pyplot_share_their_limits(easy):
+    left, right = plt.subplots(1, 2, sharey=True)[1]
+    left.imshow(GRID)
+    right.plot([0, 1], [0, 9])
+    assert left.get_ylim() == right.get_ylim() == pytest.approx((9.475, -0.5))
+
+
+def test_new_data_does_not_turn_an_image_in_pyplot(easy):
+    ax = plt.subplots()[1]
+    ax.imshow(GRID)
+    (line,) = ax.plot([0, 1], [0, 1])
+    line.set_data([0, 7], [5, 0])
+    assert _axes(easy)["y_limits"] == {"lower": 5.5, "upper": -0.5}
+
+
+def test_the_first_row_of_an_image_is_where_the_axis_says(easy):
+    # The middle of each cell of the first row, from what the backend was sent.
+    def first_row(**keywords):
+        plt.figure()
+        plt.imshow([[1, 2, 3], [4, 5, 6]], **keywords)
+        image = _series(easy)[-1]["kind"][1]
+        x0, x1, y0, y1 = (image["extent"][k] for k in ("x0", "x1", "y0", "y1"))
+        return y1 + (y0 - y1) / 4 if image["origin"] == "Upper" else y0 + (y1 - y0) / 4
+
+    assert first_row() == 0.0
+    assert first_row(extent=(0, 3, 0, 4)) == 3.0
+    assert first_row(extent=(0, 3, 4, 0)) == 1.0
+    assert first_row(extent=(0, 3, 0, 4), origin="lower") == 1.0
+    assert first_row(extent=(0, 3, 4, 0), origin="lower") == 3.0
+
+
+def test_an_image_of_the_easy_api_keeps_its_axis_upward(easy):
+    sp.imshow(GRID)
+    assert _axes(easy)["y_limits"] == {"lower": -0.5, "upper": 5.5}
+    sp.plot([0], [0])
+    assert _axes(easy)["y_limits"] == {"lower": -0.5, "upper": 5.5}
 
 
 def test_an_error_names_the_argument_and_leaves_nothing(easy):

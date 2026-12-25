@@ -991,7 +991,11 @@ def _contour_style(name, kwargs):
                 and not all(isinstance(c, (int, float)) for c in colors):
             _ignore(name, {"colors (one per level)": True})
             colors = colors[0]
-        out["color"] = colors
+        elif isinstance(colors, (list, tuple)) and len(colors) == 1:
+            colors = colors[0]
+        # White lines lie on a filled plot.  Pure white is drawn dark on a light
+        # background (adapt_series_color_to_theme() in C++); this is white too.
+        out["color"] = (0.999, 0.999, 0.999) if _sp._color_letter(colors) == "w" else colors
     width = _pop_alias(kwargs, "linewidths", "linewidth", "lw")
     if width is not None:
         if isinstance(width, (list, tuple)):

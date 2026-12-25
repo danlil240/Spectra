@@ -134,6 +134,16 @@ def test_arguments_without_effect_warn(fake_plt):
         plt.pcolormesh([[1, 2], [3, 4]], shading="auto", edgecolors="none")
 
 
+def test_white_contour_lines_are_white(fake_plt):
+    ax, _ = fake_plt
+    for colors in ("w", "white", ["w"]):
+        line = plt.contour([[1, 2], [3, 4]], colors=colors)
+        # Pure white would be drawn dark on a light background.
+        assert line.letter is None and [round(255 * v) for v in line.rgb[:3]] == [255] * 3
+        assert line.rgb[0] < 1.0
+    assert plt.contour([[1, 2], [3, 4]], colors="k").letter == "k"
+
+
 def test_contourf_alpha_box_whiskers_and_step_histogram(fake_plt):
     ax, _ = fake_plt
     assert plt.contourf([[1, 2], [3, 4]], alpha=0.3).opacity == 0.3

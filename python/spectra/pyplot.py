@@ -12,7 +12,7 @@ Lets common matplotlib scripts run on Spectra by changing one import::
     plt.savefig("out.png")
     plt.show()
 
-Covered: plot, scatter, bar, barh, bar_label, hist, hist2d, errorbar,
+Covered: figure (with numbers and names), plot, scatter, bar, barh, bar_label, hist, hist2d, errorbar,
 fill_between, fill, stackplot, stem, step, stairs, boxplot, violinplot, imshow, pcolormesh (regular grids),
 contour, contourf, hlines/vlines, axhline/axvline, axhspan/axvspan,
 semilogx/semilogy/loglog, figure, subplot, subplots, xlabel/ylabel/title,
@@ -65,7 +65,7 @@ __all__ = [
     "axhspan", "axvspan", "hlines", "vlines", "boxplot", "violinplot", "imshow",
     "pcolormesh", "contour", "contourf", "cla", "clf", "ion", "ioff", "isinteractive",
     "draw", "pause", "colorbar", "xticks", "yticks", "tick_params", "margins", "get_cmap",
-    "bar_label", "stackplot", "clabel", "cm", "rcParams", "rc", "rc_context", "rcdefaults",
+    "get_fignums", "fignum_exists", "bar_label", "stackplot", "clabel", "cm", "rcParams", "rc", "rc_context", "rcdefaults",
     "axes", "Axes", "Axes3D", "Figure", "Colorbar", "Colormap",
 ]
 
@@ -191,6 +191,9 @@ class Figure:
         self._fig = fig
         self.figsize = figsize
         self.axes: List[Axes] = []
+        self.number = 0           # as in figure(1)
+        self._label = ""          # as in figure("A")
+        self._current: Optional[Axes] = None
 
     def savefig(self, fname, **kwargs):
         prev = _sp._state._current_fig
@@ -226,11 +229,8 @@ class Figure:
 
     def add_subplot(self, *args, **kwargs) -> "Axes":
         """add_subplot(nrows, ncols, index) or add_subplot(221); default (1, 1, 1)."""
-        prev = _sp._state._current_fig
-        _sp._state._current_fig = self._fig
-        if prev is not self._fig:
-            _sp._state._current_axes = None
-            _sp._state._current_axes3d = None
+        if _sp._state._current_fig is not self._fig:
+            _activate_figure(self)
         return subplot(*(args or (1, 1, 1)), **kwargs)
 
     def add_axes(self, *args, **kwargs):
@@ -243,7 +243,8 @@ class Figure:
         return list(self.axes)
 
     def gca(self) -> "Axes":
-        _sp._state._current_fig = self._fig
+        if _sp._state._current_fig is not self._fig:
+            _activate_figure(self)
         return gca()
 
     def clf(self) -> None:
@@ -307,20 +308,67 @@ _figures: Dict[int, Figure] = {}  # id(spectra figure) -> wrapper
 
 
 def _wrap_current_figure() -> Figure:
-    fig = _sp._state._ensure_figure()
+    return _wrap(_sp._state._ensure_figure())
+
+
+def _wrap(fig) -> Figure:
     w = _figures.get(id(fig))
     if w is None:
         w = Figure(fig)
+        w.number = max((o.number for o in _figures.values() if _is_open(o._fig)), default=0) + 1
         _figures[id(fig)] = w
     return w
+
+
+def _is_open(fig) -> bool:
+    """Whether pyplot still knows ``fig`` by its number: not after its window was
+    closed, nor in the notebook cells after the one that showed it."""
+    st = _sp._state
+    if id(fig) in st._detached or not any(f is fig for f in st._figures):
+        return False
+    return not getattr(fig, "_shown_once", False) or fig.is_visible
+
+
+def _numbered(num) -> Optional[Figure]:
+    """The open figure with this number or name, or None."""
+    for fig in list(_sp._state._figures):
+        if _is_open(fig):
+            w = _wrap(fig)
+            if (w._label if isinstance(num, str) else w.number) == num:
+                return w
+    return None
+
+
+def _activate_figure(w: Figure) -> None:
+    """Make ``w`` the current figure, with the axes that was current in it."""
+    if w._current is not None:
+        w._current._activate()
+        return
+    st = _sp._state
+    axes = list(getattr(w._fig, "axes", None) or [None])
+    flat = not getattr(axes[-1], "is_3d", False)
+    st._current_fig = w._fig
+    st._current_axes = axes[-1] if flat else None
+    st._current_axes3d = None if flat else axes[-1]
+    st._current_axes_key = (1, 1, 1)
 
 
 # ─── Figures and axes ────────────────────────────────────────────────────────
 
 def figure(num=None, figsize: Optional[Tuple[float, float]] = None, dpi: Optional[float] = None,
            **kwargs) -> Figure:
-    """Start a new figure.  ``figsize`` is in inches (at ``dpi``, default 100)."""
-    _ignore("figure", {k: v for k, v in kwargs.items() if k not in ("facecolor", "clear")})
+    """Start a new figure, or go back to the one with the number or name ``num``.
+
+    ``figsize`` is in inches (at ``dpi``, default 100); ``clear=True`` empties a
+    figure that exists."""
+    clear = kwargs.pop("clear", False)
+    _ignore("figure", {k: v for k, v in kwargs.items() if k != "facecolor"})
+    known = num if isinstance(num, Figure) else None if num is None else _numbered(num)
+    if known is not None:
+        if clear:
+            known.clear()
+        _activate_figure(known)
+        return known
     title = num if isinstance(num, str) else ""
     figsize = rcParams.get("figure.figsize") if figsize is None else figsize
     dpi = dpi or rcParams.get("figure.dpi")
@@ -329,9 +377,23 @@ def figure(num=None, figsize: Optional[Tuple[float, float]] = None, dpi: Optiona
         d = float(dpi) if dpi else _DEFAULT_DPI
         width, height = int(round(figsize[0] * d)), int(round(figsize[1] * d))
     fig = _sp.figure(title=title, width=width, height=height)
-    w = Figure(fig, tuple(figsize) if figsize is not None else None)
-    _figures[id(fig)] = w
+    w = _wrap(fig)
+    w.figsize = tuple(figsize) if figsize is not None else None
+    if isinstance(num, str):
+        w._label = num
+    elif num is not None:
+        w.number = int(num)
     return w
+
+
+def get_fignums() -> List[int]:
+    """The numbers of the open figures, in order."""
+    return sorted(_wrap(f).number for f in list(_sp._state._figures) if _is_open(f))
+
+
+def fignum_exists(num) -> bool:
+    """Whether a figure with this number or name is open."""
+    return _numbered(num) is not None
 
 
 def _new_axes(fig: Figure, key: Tuple[int, int, int], projection=None) -> Axes:
@@ -353,8 +415,15 @@ def subplot(*args, projection=None, **kwargs) -> Axes:
     if len(args) != 3:
         raise TypeError("subplot() takes (nrows, ncols, index) or a 3-digit integer")
     fig = _wrap_current_figure()
-    w = _new_axes(fig, tuple(int(a) for a in args), projection)
-    fig.axes.append(w)
+    key = tuple(int(a) for a in args)
+    for w in fig.axes:
+        if w._key == key and getattr(w._ax, "_twin_host", None) is None \
+                and (projection is None or isinstance(w, Axes3D) == (projection == "3d")):
+            break   # that cell has its axes already
+    else:
+        w = _new_axes(fig, key, projection)
+        fig.axes.append(w)
+    w._activate()
     return w
 
 
@@ -378,10 +447,11 @@ def subplots(nrows: int = 1, ncols: int = 1, figsize=None, dpi=None, squeeze: bo
     """
     layout = kwargs.pop("layout", None)
     constrained = kwargs.pop("constrained_layout", None)
+    num, clear = kwargs.pop("num", None), kwargs.pop("clear", False)
     subplot_kw = dict(kwargs.pop("subplot_kw", None) or {})
     projection = subplot_kw.pop("projection", None)
     _ignore("subplots", {**kwargs, **subplot_kw})
-    fig = figure(figsize=figsize, dpi=dpi)
+    fig = figure(num, figsize=figsize, dpi=dpi, clear=clear)
     grid = []
     for r in range(nrows):
         row = []
@@ -457,15 +527,27 @@ def gca() -> Axes:
 
 
 def close(fig=None) -> None:
-    """Close the current figure (or all with ``close("all")``)."""
+    """Close the current figure, or ``fig``: a figure, its number or name, or "all".
+
+    A number or name that no figure has is ignored."""
     if fig == "all":
         _figures.clear()
         _sp.close_all()
         return
-    if isinstance(fig, Figure):
-        _sp._state._current_fig = fig._fig
-    _figures.pop(id(_sp._state._current_fig), None)
+    st = _sp._state
+    before = st._current_fig
+    if fig is not None:
+        w = fig if isinstance(fig, Figure) else _numbered(fig)
+        if w is None:
+            return
+        st._current_fig = w._fig
+    closed = st._current_fig
+    _figures.pop(id(closed), None)
     _sp.close()
+    if before is not closed:
+        st._current_fig = before
+    if st._current_fig is not None:
+        _activate_figure(_wrap_current_figure())
 
 
 def show(*args, **kwargs) -> None:
@@ -2112,6 +2194,7 @@ class Axes:
 
     def _activate(self) -> None:
         st = _sp._state
+        self.figure._current = self
         st._current_fig = self.figure._fig
         st._current_axes = self._ax
         st._current_axes3d = None

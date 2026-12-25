@@ -391,6 +391,8 @@ class _EasyState:
         # Figures whose window opens only on show()/draw()/pause()/live()
         # (spectra.pyplot outside interactive mode), never on a plot call.
         self._deferred: set = set()
+        # Figures of earlier notebook cells: spectra.pyplot no longer finds them by number.
+        self._detached: set = set()
         self._defer_new = 0  # > 0 while a pyplot call runs: new figures are deferred
         self._saved: set = set()  # ids of the figures a script saved while a plot call's window was open
         self._warned_no_display = False
@@ -559,6 +561,7 @@ class _EasyState:
         self._pending_show.clear()
         self._deferred.clear()
         self._saved.clear()
+        self._detached.clear()
         self._manual_limits.clear()
         self._axes_bounds.clear()
         self._fitted_limits.clear()
@@ -646,6 +649,7 @@ def _detach_current_figure() -> None:
 
     The figure stays in the backend and its handle keeps working.
     """
+    _state._detached.update(id(fig) for fig in _state._figures)
     _state._current_fig = None
     _state._current_axes = None
     _state._current_axes3d = None
@@ -3357,7 +3361,8 @@ def close():
     # Remove from tracking
     if fig in _state._figures:
         _state._figures.remove(fig)
-    _state._pending_show.discard(id(fig))
+    for ids in (_state._pending_show, _state._deferred, _state._detached):
+        ids.discard(id(fig))   # the next figure may get this id
     # Switch current to the most recent remaining figure, or None
     if _state._figures:
         _state._current_fig = _state._figures[-1]

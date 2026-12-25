@@ -218,6 +218,15 @@ std::pair<int, int> px4_auto_plot_grid(int n)
     return {(n + 1) / 2, 2};
 }
 
+bool fit_px4_columns(Figure& figure, float width)
+{
+    if (figure.axes().empty() || !figure.axes().front() || figure.grid_cols() != 2
+        || width >= kPx4TwoColumnsMinWidth * figure.axes().front()->text_scale())
+        return false;
+    figure.set_grid(static_cast<int>(figure.axes().size()), 1);
+    return true;
+}
+
 // ─── Presets ─────────────────────────────────────────────────────────────
 
 namespace

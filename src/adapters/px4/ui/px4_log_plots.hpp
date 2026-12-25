@@ -106,9 +106,14 @@ LineSeries* plot_px4_field(Axes&               ax,
                            const std::string&  label = {},
                            double              scale = 1.0);
 
-// Rows and columns for `n` subplots: one column up to three, then two up to six,
-// then three.
+// Rows and columns for `n` subplots: one column up to three, then two.
 std::pair<int, int> px4_auto_plot_grid(int n);
+// Below this width of the canvas (unscaled pixels) the legends beside two columns of plots
+// take as much room as the lines.
+constexpr float kPx4TwoColumnsMinWidth = 1100.0f;
+// Puts the subplots of a preset one below the other when the figure is shown `width` wide and
+// that is too narrow for two columns.  True when it did.
+bool fit_px4_columns(Figure& figure, float width);
 
 // ─── Presets ─────────────────────────────────────────────────────────────
 

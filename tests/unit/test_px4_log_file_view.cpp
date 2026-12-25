@@ -32,6 +32,7 @@
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/logs/log_browser_panel.hpp"
+#include "ui/overlay/canvas_overlay_layer.hpp"
 #include "ui/theme/theme.hpp"
 #include "core/data_binding.hpp"
 #include "ulog_builder.hpp"
@@ -585,6 +586,81 @@ TEST_F(Px4LogFileViewTest, OpensWideAndTallEnoughForTheULogTabs)
     EXPECT_LE(w->Pos.y + w->Size.y, io.DisplaySize.y);
     ImGui::DestroyContext();
     spectra::ui::ThemeManager::set_current(nullptr);
+}
+
+namespace
+{
+// An ImGui context without a window, for as long as it lives.
+struct Headless
+{
+    Headless(float w, float h)
+    {
+        spectra::ui::ThemeManager::set_current(&theme);
+        ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.DisplaySize = ImVec2(w, h);
+        io.DeltaTime   = 1.0f / 60.0f;
+        io.IniFilename = nullptr;
+        io.Fonts->AddFontDefault();
+        unsigned char* px = nullptr;
+        int            tw = 0, th = 0;
+        io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+    }
+    ~Headless()
+    {
+        ImGui::DestroyContext();
+        spectra::ui::ThemeManager::set_current(nullptr);
+    }
+    spectra::ui::ThemeManager theme;
+};
+
+// Frames of `figure` shown `width` wide.
+void show_figure(LogBrowserPanel& panel, Figure& figure, float width)
+{
+    for (int frame = 0; frame < 5; ++frame)
+    {
+        ImGui::NewFrame();
+        spectra::ui::set_figure_area(&figure, {0.0f, 0.0f, width, 700.0f});
+        panel.update_figure(figure);
+        ImGui::EndFrame();
+    }
+}
+
+}   // namespace
+
+// Beside two columns of plots the legends take half of a narrow canvas.
+TEST_F(Px4LogFileViewTest, APresetHasOneColumnOnANarrowCanvas)
+{
+    const Headless  imgui(1600.0f, 900.0f);
+    Px4LogFileView* view = find_px4_file_view(panel_, id_);
+    ASSERT_NE(view, nullptr);
+    std::vector<spectra::px4::SubplotGroup> groups;
+    for (const char* title : {"A", "B", "C", "D"})
+    {
+        spectra::px4::SubplotGroup g;
+        g.title = title;
+        spectra::px4::AutoPlotField f;
+        f.topic = "battery_status";
+        f.field = "voltage_v";
+        g.fields.push_back(f);
+        groups.push_back(g);
+    }
+    ASSERT_TRUE(view->draw_layout("Narrow", groups)) << panel_.status();
+    Figure& narrow = *figures_.back();
+    ASSERT_EQ(narrow.grid_cols(), 2);
+    show_figure(panel_, narrow, 890.0f);
+    EXPECT_EQ(narrow.grid_cols(), 1);
+    EXPECT_EQ(narrow.grid_rows(), 4);
+    // Only once: the grid is the user's from then on.
+    narrow.set_grid(2, 2);
+    show_figure(panel_, narrow, 890.0f);
+    EXPECT_EQ(narrow.grid_cols(), 2);
+
+    ASSERT_TRUE(view->draw_layout("Wide", groups)) << panel_.status();
+    Figure& wide = *figures_.back();
+    ASSERT_NE(&wide, &narrow);
+    show_figure(panel_, wide, 1400.0f);
+    EXPECT_EQ(wide.grid_cols(), 2);
 }
 
 TEST_F(Px4LogFileViewTest, OnlyULogsGetTheViewAndRemovingTheFactoryDropsIt)

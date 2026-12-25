@@ -321,15 +321,22 @@ bool Px4LogFileView::draw_layout(const std::string&        name,
         browser_.set_status("No figure to draw preset " + name + " in", true);
         return false;
     }
-    drawn_[name] = {figure, layout_text(groups), {}, compare_id_};
+    drawn_[name]        = {figure, layout_text(groups), {}, compare_id_};
+    const auto new_page = [&]
+    {
+        if (!figure->axes().empty() && figure->axes().front())
+            new_pages_.push_back({figure->axes().front()->instance_id()});
+    };
     if (reads_in_background(other))
     {
         start_layout(name, *figure, std::move(groups), other);
+        new_page();
         return true;
     }
     report_layout(
         name,
         view_.plot_preset(*figure, std::move(groups), other ? &other->view_ : nullptr, live_.plot));
+    new_page();
     drawn_[name].layout = layout_text(layout_of(*figure));
     return true;
 }
@@ -490,7 +497,7 @@ void Px4LogFileView::finish_layout(LoadingLayout& l, Figure& figure)
 bool Px4LogFileView::poll_layouts()
 {
     std::erase_if(stopped_, [](const auto& loader) { return loader->finished(); });
-    bool drew = false;
+    bool drew = std::exchange(redraw_, false);
     for (size_t i = 0; i < loading_.size();)
     {
         LoadingLayout& l      = loading_[i];
@@ -919,6 +926,38 @@ void Px4LogFileView::field_plotted(Axes& ax, LineSeries& line, const spectra::lo
                           std::move(values),
                           angle_full_turn(topic, field.path));
     view_.adopt(ax, line, std::move(topic), field.path, multi_id);
+}
+
+void Px4LogFileView::update_figure(Figure& figure)
+{
+    view_.update(figure);
+    fit_columns(figure);
+}
+
+void Px4LogFileView::fit_columns(Figure& figure)
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (new_pages_.empty() || figure.axes().empty() || !figure.axes().front()
+        || !ImGui::GetCurrentContext())
+        return;
+    const auto page = std::find_if(new_pages_.begin(),
+                                   new_pages_.end(),
+                                   [id = figure.axes().front()->instance_id()](const NewPage& p)
+                                   { return p.axes == id; });
+    if (page == new_pages_.end())
+        return;
+    redraw_           = true;
+    const float width = ui::figure_area(&figure).w;
+    // In the first frames of a window its panels are not in their places yet.
+    if (width != page->width)
+        *page = {page->axes, width, 0};
+    if (++page->frames < 3)
+        return;
+    fit_px4_columns(figure, width);
+    new_pages_.erase(page);
+#else
+    (void)figure;
+#endif
 }
 
 #ifndef SPECTRA_USE_IMGUI

@@ -164,7 +164,7 @@ class Px4LogFileView final : public ui::logs::LogFileView
 
     void draw(Figure* figure) override;
     void field_plotted(Axes& ax, LineSeries& line, const spectra::logs::LogField& field) override;
-    void update_figure(Figure& figure) override { view_.update(figure); }
+    void update_figure(Figure& figure) override;
     void before_undo(Figure& figure) override { view_.take_marks_off(figure); }
 
    private:
@@ -203,6 +203,8 @@ class Px4LogFileView final : public ui::logs::LogFileView
     // Waits for the layout `figure` is waiting for, if any.
     void finish_loading(const Figure& figure);
     void report_layout(const std::string& name, const Px4PresetPlot& out);
+    // Chooses the columns of a new preset figure once it is on screen.
+    void fit_columns(Figure& figure);
     bool show_drawn(const std::string& name, const std::string& request);
 
     // An empty subplot of `figure`, or of a new figure titled `title`.
@@ -233,9 +235,18 @@ class Px4LogFileView final : public ui::logs::LogFileView
     mutable std::map<TimeOrigin, std::optional<double>> origin_offsets_;
     double                                              manual_offset_ = 0.0;
     uint32_t                                            compare_id_    = 0;   // Log Browser file id
-    uint32_t                 shown_compare_ = 0;   // as the ULog panel was told
-    std::vector<std::string> preset_menu_;         // read when the menu opens
-    std::vector<std::string> saved_menu_;          // those in the presets folder
+    // A preset just drawn, until the width it is shown at is known: see fit_columns().
+    struct NewPage
+    {
+        std::uint64_t axes   = 0;   // Axes::instance_id() of the first subplot
+        float         width  = 0.0f;
+        int           frames = 0;   // of that width
+    };
+    std::vector<NewPage>     new_pages_;
+    bool                     redraw_        = false;   // since the last poll_layouts()
+    uint32_t                 shown_compare_ = 0;       // as the ULog panel was told
+    std::vector<std::string> preset_menu_;             // read when the menu opens
+    std::vector<std::string> saved_menu_;              // those in the presets folder
     std::string              rename_from_;
     char                     name_buf_[128]    = {};
     char                     formula_buf_[512] = {};

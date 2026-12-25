@@ -2824,6 +2824,26 @@ void Inspector::draw_histogram_bins_field(HistogramSeries& hist)
     }
 }
 
+// A coordinate of data that covers @p span: enough digits to tell two values
+// of it apart (epoch seconds), at least six.
+static std::string stat_number(double value, double span)
+{
+    int digits = 6;
+    if (span > 0.0 && std::isfinite(span) && value != 0.0)
+        digits =
+            std::clamp(static_cast<int>(std::ceil(std::log10(std::abs(value) / span))) + 4, 6, 15);
+    return std::format("{:.{}g}", value, digits);
+}
+
+// 150000 -> "150,000"
+static std::string stat_count(size_t n)
+{
+    std::string text = std::to_string(n);
+    for (int i = static_cast<int>(text.size()) - 3; i > 0; i -= 3)
+        text.insert(static_cast<size_t>(i), ",");
+    return text;
+}
+
 void Inspector::draw_series_statistics(const Series& s)
 {
     data::SampleView x_data;
@@ -2832,7 +2852,7 @@ void Inspector::draw_series_statistics(const Series& s)
     get_series_data(s, x_data, y_data, count);
 
     // Point count with badge
-    widgets::stat_row("Points", std::format("{}", count).c_str());
+    widgets::stat_row("Points", stat_count(count).c_str());
 
     if (count == 0)
         return;
@@ -2869,7 +2889,7 @@ void Inspector::draw_series_statistics(const Series& s)
 
     const auto& st = cached_series_stats_;
     if (st.y_nonfinite > 0)
-        widgets::stat_row("NaN / Inf", std::format("{}", st.y_nonfinite).c_str());
+        widgets::stat_row("NaN / Inf", stat_count(st.y_nonfinite).c_str());
 
     widgets::small_spacing();
     widgets::separator_label("X Axis", font_heading_);
@@ -2877,10 +2897,11 @@ void Inspector::draw_series_statistics(const Series& s)
 
     if (st.x_finite > 0)
     {
-        widgets::stat_row("Min", std::format("{:.6g}", st.xmin).c_str());
-        widgets::stat_row("Max", std::format("{:.6g}", st.xmax).c_str());
-        widgets::stat_row("Range", std::format("{:.6g}", st.xmax - st.xmin).c_str());
-        widgets::stat_row("Mean", std::format("{:.6g}", st.x_mean).c_str());
+        const double span = st.xmax - st.xmin;
+        widgets::stat_row("Min", stat_number(st.xmin, span).c_str());
+        widgets::stat_row("Max", stat_number(st.xmax, span).c_str());
+        widgets::stat_row("Range", std::format("{:.6g}", span).c_str());
+        widgets::stat_row("Mean", stat_number(st.x_mean, span).c_str());
     }
 
     widgets::small_spacing();
@@ -2889,11 +2910,12 @@ void Inspector::draw_series_statistics(const Series& s)
 
     if (st.y_finite > 0)
     {
-        widgets::stat_row("Min", std::format("{:.6g}", st.ymin).c_str());
-        widgets::stat_row("Max", std::format("{:.6g}", st.ymax).c_str());
-        widgets::stat_row("Range", std::format("{:.6g}", st.ymax - st.ymin).c_str());
-        widgets::stat_row("Mean", std::format("{:.6g}", st.y_mean).c_str());
-        widgets::stat_row("Median", std::format("{:.6g}", st.y_median).c_str());
+        const double span = st.ymax - st.ymin;
+        widgets::stat_row("Min", stat_number(st.ymin, span).c_str());
+        widgets::stat_row("Max", stat_number(st.ymax, span).c_str());
+        widgets::stat_row("Range", std::format("{:.6g}", span).c_str());
+        widgets::stat_row("Mean", stat_number(st.y_mean, span).c_str());
+        widgets::stat_row("Median", stat_number(st.y_median, span).c_str());
         widgets::stat_row("Std (sample)", std::format("{:.6g}", st.y_std).c_str());
         widgets::stat_row("RMS", std::format("{:.6g}", st.y_rms).c_str());
 
@@ -2903,11 +2925,10 @@ void Inspector::draw_series_statistics(const Series& s)
             widgets::separator_label("Percentiles", font_heading_);
             widgets::small_spacing();
 
-            widgets::stat_row("P5", std::format("{:.6g}", st.p05).c_str());
-            widgets::stat_row("P25 (Q1)", std::format("{:.6g}", st.p25).c_str());
-            widgets::stat_row("P50 (Med)", std::format("{:.6g}", st.y_median).c_str());
-            widgets::stat_row("P75 (Q3)", std::format("{:.6g}", st.p75).c_str());
-            widgets::stat_row("P95", std::format("{:.6g}", st.p95).c_str());
+            widgets::stat_row("P5", stat_number(st.p05, span).c_str());
+            widgets::stat_row("P25 (Q1)", stat_number(st.p25, span).c_str());
+            widgets::stat_row("P75 (Q3)", stat_number(st.p75, span).c_str());
+            widgets::stat_row("P95", stat_number(st.p95, span).c_str());
             widgets::stat_row("IQR", std::format("{:.6g}", st.p75 - st.p25).c_str());
         }
 
@@ -3015,21 +3036,24 @@ void Inspector::draw_axes_statistics(const Axes& ax)
     const AxesExtent& extent = axes_extent_.get(ax);
 
     widgets::stat_row("Visible", std::format("{} / {}", visible, ax.series().size()).c_str());
-    widgets::stat_row("Total Points", std::format("{}", extent.points).c_str());
+    widgets::stat_row("Total Points", stat_count(extent.points).c_str());
 
     if (extent.points > 0)
     {
+        const auto range = [](const XRange& r)
+        {
+            const double span = r.hi - r.lo;
+            return std::format("[{}, {}]", stat_number(r.lo, span), stat_number(r.hi, span));
+        };
         widgets::small_spacing();
 
         if (extent.x.lo <= extent.x.hi)
         {
-            widgets::stat_row("X Extent",
-                              std::format("[{:.4g}, {:.4g}]", extent.x.lo, extent.x.hi).c_str());
+            widgets::stat_row("X Extent", range(extent.x).c_str());
         }
         if (extent.y.lo <= extent.y.hi)
         {
-            widgets::stat_row("Y Extent",
-                              std::format("[{:.4g}, {:.4g}]", extent.y.lo, extent.y.hi).c_str());
+            widgets::stat_row("Y Extent", range(extent.y).c_str());
         }
     }
 }

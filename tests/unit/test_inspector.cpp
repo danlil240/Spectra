@@ -1811,6 +1811,28 @@ TEST_F(InspectorImGui, PreviewShowsASingleSpike)
     EXPECT_GT(highest_point(3001), 30.0f) << "the spike must reach the top of the 40 px curve";
 }
 
+// "X Extent [0, 500]" for data that ends at 499.99.
+TEST_F(InspectorImGui, AxesStatisticsKeepTheDigits)
+{
+    std::vector<float> x(50000), y(50000);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = 0.01f * static_cast<float>(i);
+        y[i] = 1.0f;
+    }
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.line(x, y);
+
+    SelectionContext ctx;
+    select_axes_slot(ctx, fig, figure_axes_slots(fig)[0]);
+    Inspector insp;
+    insp.set_context(ctx);
+    const std::string out = draw(insp, fig);
+    EXPECT_NE(out.find("[0, 499.99]"), std::string::npos) << out;
+    EXPECT_NE(out.find("50,000"), std::string::npos) << out;
+}
+
 // Azimuth, Elevation and Field of View wrote to the camera without an undo
 // step: Ctrl+Z took back an older edit.
 TEST_F(InspectorImGui, CameraAngleIsOneUndoStep)

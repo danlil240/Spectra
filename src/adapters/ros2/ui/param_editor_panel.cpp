@@ -8,16 +8,19 @@
 #include <cctype>
 #include <cerrno>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <cstring>
 #include <exception>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <thread>
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include <imgui_internal.h>
     #include "ui/theme/theme_imgui.hpp"
 #endif
 
@@ -350,24 +353,36 @@ ParamDescriptor ParamDescriptor::from_msg(const rcl_interfaces::msg::ParameterDe
     return d;
 }
 
-double drag_speed_for(const ParamDescriptor& desc, double value)
+double slid_value(const ParamDescriptor& desc, double from, double to)
 {
-    if (desc.float_range_step > 0.0)
-        return desc.float_range_step;
-    if (desc.integer_range_step > 0)
-        return static_cast<double>(desc.integer_range_step);
+    const double lo = desc.float_range_min;
+    const double hi = desc.float_range_max;
+    // Pressed, not moved: what differs comes from the slider's arithmetic.
+    if (std::abs(to - from) < (hi - lo) * 1e-5)
+        return from;
+    // Without a step: 200 to 2000 round numbers over the range.
+    const bool   stepped = desc.float_range_step > 0.0;
+    const double step =
+        stepped ? desc.float_range_step : std::pow(10.0, std::floor(std::log10((hi - lo) / 200.0)));
+    const double first = stepped ? lo : 0.0;
+    const double n     = std::floor((to - first) / step);
+    const double down  = std::max(first + n * step, lo);
+    const double up    = std::min(first + (n + 1.0) * step, hi);
+    // 0.1 + 2 * 0.1 is 0.30000000000000004.
+    const std::string text = std::format("{:.15g}", to - down < up - to ? down : up);
+    return std::clamp(std::strtod(text.c_str(), nullptr), lo, hi);
+}
 
-    // Width is computed in double so a full int64 range cannot overflow.
-    double width = 0.0;
-    if (desc.has_float_range())
-        width = desc.float_range_max - desc.float_range_min;
-    else if (desc.has_integer_range())
-        width = static_cast<double>(desc.integer_range_max)
-                - static_cast<double>(desc.integer_range_min);
-    if (width > 0.0)
-        return width * 0.01;
-
-    return std::max(1e-6, std::abs(value) * 0.01);
+int64_t slid_value(const ParamDescriptor& desc, int64_t to)
+{
+    // Unsigned: a range can be longer than an int64_t.
+    const auto     lo   = static_cast<uint64_t>(desc.integer_range_min);
+    const uint64_t last = static_cast<uint64_t>(desc.integer_range_max) - lo;
+    const auto     step = static_cast<uint64_t>(std::max<int64_t>(desc.integer_range_step, 1));
+    const uint64_t at   = static_cast<uint64_t>(to) - lo;
+    const uint64_t down = at - at % step;
+    const uint64_t up   = last - down < step ? last : down + step;
+    return static_cast<int64_t>(lo + (at - down < up - at ? down : up));
 }
 
 // ---------------------------------------------------------------------------
@@ -1853,11 +1868,20 @@ void ParamEditorPanel::draw_toolbar()
         std::lock_guard<std::mutex> lk(mutex_);
         live = live_edit_;
     }
+    // Staged values would stay behind without their Apply button.
+    const bool waiting = !live && staged_count() > 0;
+    ImGui::BeginDisabled(waiting);
     if (ImGui::Checkbox("Live-edit", &live))
+    {
         set_live_edit(live);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("If checked, a value is sent when you finish editing it.\n"
-                          "If unchecked (Apply mode), click Apply to commit.");
+        if (live_edit_cb_)
+            live_edit_cb_(live);
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(waiting ? "Apply or discard the changed values first"
+                                  : "If checked, a value is sent when you finish editing it.\n"
+                                    "If unchecked (Apply mode), click Apply to commit.");
 
     // Apply / Discard (apply mode only)
     if (!live)
@@ -2146,6 +2170,81 @@ int resize_string(ImGuiInputTextCallbackData* data)
     return 0;
 }
 
+// Shows all of the value: the text of a field is read back when its edit is taken back.
+std::string double_format(double v)
+{
+    // A whole number shows its point, so that it reads as a double.
+    if (std::abs(v) < 1e9 && v == std::floor(v))
+        return "%.1f";
+    int digits = 9;
+    while (digits < 17 && std::strtod(std::format("{:.{}g}", v, digits).c_str(), nullptr) != v)
+        ++digits;
+    return std::format("%.{}g", digits);
+}
+
+// A slider for a number with a range, a field for others: a press that slips must not
+// change the parameter of a robot.  Returns whether the value changed.
+template <typename T, typename Format, typename Slid>
+bool draw_number(ImGuiDataType type,
+                 T&            v,
+                 const T       lo,
+                 const T       hi,
+                 bool          has_range,
+                 Format        format,
+                 Slid          slid)
+{
+    ImGui::SetNextItemWidth(-1);
+    bool changed = false;
+    if (!has_range)
+    {
+        changed = ImGui::InputScalar("##v", type, &v, nullptr, nullptr, format(v).c_str());
+    }
+    else
+    {
+        const T    before = v;
+        const bool typed  = ImGui::TempInputIsActive(ImGui::GetID("##v"));
+        // NoRoundToFormat: the display format must not round the stored value.
+        changed = ImGui::SliderScalar("##v",
+                                      type,
+                                      &v,
+                                      &lo,
+                                      &hi,
+                                      format(v).c_str(),
+                                      ImGuiSliderFlags_NoRoundToFormat);
+        if (changed && !typed)
+        {
+            v       = slid(before, v);
+            changed = v != before;
+        }
+        const auto text = [&](T value)
+        {
+            char buf[64];
+            ImGui::DataTypeFormatString(buf, sizeof(buf), type, &value, format(value).c_str());
+            return std::string(buf);
+        };
+        const std::string low  = text(lo);
+        const std::string high = text(hi);
+        if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
+            ImGui::SetTooltip("%s to %s. Ctrl+click to type a value.", low.c_str(), high.c_str());
+        // The ends of the range, where they do not touch the value.
+        const ImVec2 min    = ImGui::GetItemRectMin();
+        const ImVec2 max    = ImGui::GetItemRectMax();
+        const ImVec2 pad    = ImGui::GetStyle().FramePadding;
+        const float  low_w  = ImGui::CalcTextSize(low.c_str()).x;
+        const float  high_w = ImGui::CalcTextSize(high.c_str()).x;
+        const float  used   = ImGui::CalcTextSize(text(v).c_str()).x
+                           + 2.0f * (std::max(low_w, high_w) + 2.0f * pad.x);
+        if (used < max.x - min.x && !ImGui::TempInputIsActive(ImGui::GetItemID()))
+        {
+            const ImU32 color = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+            ImDrawList* draw  = ImGui::GetWindowDrawList();
+            draw->AddText(ImVec2(min.x + pad.x, min.y + pad.y), color, low.c_str());
+            draw->AddText(ImVec2(max.x - pad.x - high_w, min.y + pad.y), color, high.c_str());
+        }
+    }
+    return changed;
+}
+
 }   // namespace
 
 ParamEditorPanel::Edit ParamEditorPanel::draw_bool_widget(ParamEntry& entry)
@@ -2156,19 +2255,19 @@ ParamEditorPanel::Edit ParamEditorPanel::draw_bool_widget(ParamEntry& entry)
 
 ParamEditorPanel::Edit ParamEditorPanel::draw_int_widget(ParamEntry& entry)
 {
-    int64_t&      v         = entry.staged.int_val;
-    const bool    has_range = entry.descriptor.has_integer_range();
-    const int64_t lo        = entry.descriptor.integer_range_min;
-    const int64_t hi        = entry.descriptor.integer_range_max;
-    const double  speed = std::max(1.0, drag_speed_for(entry.descriptor, static_cast<double>(v)));
-    ImGui::SetNextItemWidth(-1);
-    // DragScalar rather than SliderScalar: it honours the step and accepts any int64 range.
-    const bool changed = ImGui::DragScalar("##v",
-                                           ImGuiDataType_S64,
-                                           &v,
-                                           static_cast<float>(speed),
-                                           has_range ? &lo : nullptr,
-                                           has_range ? &hi : nullptr);
+    int64_t&               v       = entry.staged.int_val;
+    const ParamDescriptor& desc    = entry.descriptor;
+    const int64_t          lo      = desc.integer_range_min;
+    const int64_t          hi      = desc.integer_range_max;
+    constexpr int64_t      MOST    = std::numeric_limits<int64_t>::max() / 2;
+    const bool             changed = draw_number(
+        ImGuiDataType_S64,
+        v,
+        lo,
+        hi,
+        lo < hi && lo >= -MOST && hi <= MOST,
+        [](int64_t) { return std::string("%lld"); },
+        [&](int64_t, int64_t to) { return slid_value(desc, to); });
     if (ImGui::IsItemDeactivatedAfterEdit())
         return Edit::Finished;
     return changed ? Edit::Changing : Edit::None;
@@ -2176,23 +2275,19 @@ ParamEditorPanel::Edit ParamEditorPanel::draw_int_widget(ParamEntry& entry)
 
 ParamEditorPanel::Edit ParamEditorPanel::draw_double_widget(ParamEntry& entry)
 {
-    double&      v         = entry.staged.double_val;
-    const bool   has_range = entry.descriptor.has_float_range();
-    const double lo        = entry.descriptor.float_range_min;
-    const double hi        = entry.descriptor.float_range_max;
-    const double speed     = drag_speed_for(entry.descriptor, v);
-    ImGui::SetNextItemWidth(-1);
-    // A whole number shows its point, so that it reads as a double.
-    const bool whole = std::abs(v) < 1e9 && v == std::floor(v);
-    // NoRoundToFormat: the display format must not round the stored value.
-    const bool changed = ImGui::DragScalar("##v",
-                                           ImGuiDataType_Double,
-                                           &v,
-                                           static_cast<float>(speed),
-                                           has_range ? &lo : nullptr,
-                                           has_range ? &hi : nullptr,
-                                           whole ? "%.1f" : "%.9g",
-                                           ImGuiSliderFlags_NoRoundToFormat);
+    double&                v    = entry.staged.double_val;
+    const ParamDescriptor& desc = entry.descriptor;
+    const double           lo   = desc.float_range_min;
+    const double           hi   = desc.float_range_max;
+    constexpr double       MOST = std::numeric_limits<double>::max() / 2;
+    const bool             changed =
+        draw_number(ImGuiDataType_Double,
+                    v,
+                    lo,
+                    hi,
+                    lo < hi && lo >= -MOST && hi <= MOST,
+                    double_format,
+                    [&](double from, double to) { return slid_value(desc, from, to); });
     if (ImGui::IsItemDeactivatedAfterEdit())
         return Edit::Finished;
     return changed ? Edit::Changing : Edit::None;

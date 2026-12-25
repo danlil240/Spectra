@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -50,6 +51,13 @@ ParamValue make_bool(bool v)
     ParamValue p;
     p.type     = ParamType::Bool;
     p.bool_val = v;
+    return p;
+}
+ParamValue make_int(int64_t v)
+{
+    ParamValue p;
+    p.type    = ParamType::Integer;
+    p.int_val = v;
     return p;
 }
 ParamValue make_double(double v)
@@ -114,9 +122,13 @@ class FakeNode
             });
         describe_ = node_->create_service<DescribeParameters>(
             "~/describe_parameters",
-            [](DescribeParameters::Request::SharedPtr  req,
-               DescribeParameters::Response::SharedPtr res)
-            { res->descriptors.resize(req->names.size()); });
+            [this](DescribeParameters::Request::SharedPtr  req,
+                   DescribeParameters::Response::SharedPtr res)
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                for (const auto& name : req->names)
+                    res->descriptors.push_back(descriptors_[name]);
+            });
         get_ = node_->create_service<GetParameters>(
             "~/get_parameters",
             [this](GetParameters::Request::SharedPtr req, GetParameters::Response::SharedPtr res)
@@ -145,6 +157,24 @@ class FakeNode
     }
 
     std::string name() const { return node_->get_fully_qualified_name(); }
+    void        set_range(const std::string& param, double from, double to, double step = 0.0)
+    {
+        rcl_interfaces::msg::FloatingPointRange range;
+        range.from_value = from;
+        range.to_value   = to;
+        range.step       = step;
+        std::lock_guard<std::mutex> lock(mutex_);
+        descriptors_[param].floating_point_range = {range};
+    }
+    void set_int_range(const std::string& param, int64_t from, int64_t to, uint64_t step = 0)
+    {
+        rcl_interfaces::msg::IntegerRange range;
+        range.from_value = from;
+        range.to_value   = to;
+        range.step       = step;
+        std::lock_guard<std::mutex> lock(mutex_);
+        descriptors_[param].integer_range = {range};
+    }
     std::vector<std::pair<std::string, ParamValue>> writes() const
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -156,12 +186,13 @@ class FakeNode
     std::atomic<int> list_calls{0};
 
    private:
-    mutable std::mutex                              mutex_;
-    std::map<std::string, ParamValue>               values_;
-    std::vector<std::pair<std::string, ParamValue>> writes_;
-    rclcpp::Node::SharedPtr                         node_;
-    rclcpp::ServiceBase::SharedPtr                  list_, describe_, get_, set_;
-    std::unique_ptr<Spinner>                        spinner_;
+    mutable std::mutex                                              mutex_;
+    std::map<std::string, ParamValue>                               values_;
+    std::map<std::string, rcl_interfaces::msg::ParameterDescriptor> descriptors_;
+    std::vector<std::pair<std::string, ParamValue>>                 writes_;
+    rclcpp::Node::SharedPtr                                         node_;
+    rclcpp::ServiceBase::SharedPtr                                  list_, describe_, get_, set_;
+    std::unique_ptr<Spinner>                                        spinner_;
 };
 
 class ParamEditorServicesTest : public ::testing::Test
@@ -325,7 +356,7 @@ class ParamEditorWidgetTest : public ParamEditorServicesTest
     {
         mouse(500.0f, 750.0f);
         frame(4);   // the window and the table find their sizes; nothing is hovered any more
-        const float x = 500.0f;
+        const float x = 460.0f;
         for (float y = 600.0f; y > 40.0f; y -= 4.0f)
         {
             mouse(x, y);
@@ -349,6 +380,7 @@ class ParamEditorWidgetTest : public ParamEditorServicesTest
 TEST_F(ParamEditorWidgetTest, ADragWritesTheValueOnceAndUndoRestoresIt)
 {
     FakeNode robot("pe_drag", {{"gain", make_double(1.0)}});
+    robot.set_range("gain", 0.0, 5.0);
     ASSERT_TRUE(load(robot));
 
     const ImVec2 at = to_widget();
@@ -368,6 +400,90 @@ TEST_F(ParamEditorWidgetTest, ADragWritesTheValueOnceAndUndoRestoresIt)
     ASSERT_TRUE(panel_->undo_last());
     ASSERT_TRUE(wait_for([&] { return robot.writes().size() == 2; }));
     EXPECT_DOUBLE_EQ(robot.writes().back().second.double_val, 1.0);
+}
+
+// A press that slips, as when text is selected, is no edit of a robot.
+TEST_F(ParamEditorWidgetTest, TheMouseDoesNotDragANumberWithoutARange)
+{
+    for (const auto& value : {make_double(1.5), make_int(3)})
+    {
+        FakeNode robot("pe_slip", {{"value", value}});
+        ASSERT_TRUE(load(robot));
+        const ImVec2 at = to_widget();
+        button(true);
+        for (int i = 1; i <= 7; ++i)
+            mouse(at.x + 10.0f * static_cast<float>(i), at.y);
+        button(false);
+        mouse(500.0f, 650.0f);
+        button(true);
+        button(false);
+        EXPECT_EQ(panel_->param_entry("value").staged, value);
+        std::this_thread::sleep_for(200ms);
+        EXPECT_TRUE(robot.writes().empty());
+    }
+}
+
+TEST_F(ParamEditorWidgetTest, ANumberIsTyped)
+{
+    FakeNode robot("pe_type", {{"gain", make_double(1.0 / 3.0)}});
+    ASSERT_TRUE(load(robot));
+    // Escape brings the text back, and with it the value and not only what is shown of it.
+    to_widget();
+    button(true);
+    button(false);
+    ImGui::GetIO().AddInputCharacter('7');
+    frame(2);
+    EXPECT_DOUBLE_EQ(panel_->param_entry("gain").staged.double_val, 7.0);
+    key(ImGuiKey_Escape);
+    EXPECT_DOUBLE_EQ(panel_->param_entry("gain").staged.double_val, 1.0 / 3.0);
+    std::this_thread::sleep_for(200ms);
+    EXPECT_TRUE(robot.writes().empty());
+
+    to_widget();
+    button(true);
+    button(false);
+    ImGui::GetIO().AddInputCharactersUTF8("2.25");
+    frame(2);
+    key(ImGuiKey_Enter);
+    ASSERT_TRUE(wait_for([&] { return !robot.writes().empty(); }));
+    EXPECT_DOUBLE_EQ(robot.writes()[0].second.double_val, 2.25);
+}
+
+// A node refuses values between the steps of a range.
+TEST_F(ParamEditorWidgetTest, ASliderGivesValuesTheNodeTakes)
+{
+    panel_->set_live_edit(false);
+    FakeNode robot("pe_steps", {{"value", make_double(0.5)}});
+    robot.set_range("value", 0.5, 2.0, 0.4);
+    ASSERT_TRUE(load(robot));
+    const auto staged_at = [this](float x)
+    {
+        const ImVec2 at = to_widget();
+        button(true);
+        mouse(x, at.y);
+        button(false);
+        return panel_->param_entry("value").staged;
+    };
+    EXPECT_DOUBLE_EQ(staged_at(900.0f).double_val, 2.0);   // the end is always allowed
+    EXPECT_DOUBLE_EQ(staged_at(100.0f).double_val, 0.5);
+    const double middle = staged_at(470.0f).double_val;
+    EXPECT_TRUE(middle == 0.9 || middle == 1.3 || middle == 1.7) << middle;
+
+    FakeNode whole("pe_int_steps", {{"value", make_int(10)}});
+    whole.set_int_range("value", 10, 30, 8);
+    ASSERT_TRUE(load(whole));
+    EXPECT_EQ(staged_at(900.0f).int_val, 30);
+    EXPECT_EQ(staged_at(100.0f).int_val, 10);
+    const int64_t between = staged_at(470.0f).int_val;
+    EXPECT_TRUE(between == 18 || between == 26) << between;
+
+    // Dear ImGui has no sliders this long.
+    FakeNode endless("pe_endless", {{"value", make_int(5)}});
+    endless.set_int_range("value", 0, INT64_MAX);
+    ASSERT_TRUE(load(endless));
+    EXPECT_EQ(staged_at(900.0f).int_val, 5);
+    EXPECT_TRUE(robot.writes().empty());
+    EXPECT_TRUE(whole.writes().empty());
 }
 
 TEST_F(ParamEditorWidgetTest, ALongTextIsNotCut)
@@ -451,6 +567,7 @@ TEST_F(ParamEditorWidgetTest, AWriteGoesToTheNodeItWasMadeFor)
 {
     FakeNode first("pe_first", {{"gain", make_double(1.0)}});
     FakeNode second("pe_second", {{"gain", make_double(1.0)}});
+    first.set_range("gain", 0.0, 5.0);
     first.set_delay_ms = 400;
     ASSERT_TRUE(load(first));
 

@@ -1106,43 +1106,52 @@ node:
 }
 
 // ===========================================================================
-// Drag speed and numeric precision
+// Slider values and numeric precision
 // ===========================================================================
 
-TEST(DragSpeedFor, DescriptorStepWins)
+TEST(SlidValue, IsOnAStepOrAtAnEnd)
 {
     ParamDescriptor f;
+    f.float_range_min  = 0.1;
+    f.float_range_max  = 1.0;
+    f.float_range_step = 0.1;
+    EXPECT_DOUBLE_EQ(ros2::slid_value(f, 0.1, 0.33), 0.3);
+    f.float_range_step = 0.4;
+    EXPECT_DOUBLE_EQ(ros2::slid_value(f, 0.1, 0.6), 0.5);
+    EXPECT_DOUBLE_EQ(ros2::slid_value(f, 0.1, 0.99), 1.0);
+    EXPECT_DOUBLE_EQ(ros2::slid_value(f, 0.9, 1.0), 1.0);
+    EXPECT_DOUBLE_EQ(ros2::slid_value(f, 0.9, 0.1), 0.1);
+    // A node compares with a tolerance of a few units in the last place.
     f.float_range_min  = 0.0;
-    f.float_range_max  = 100.0;
-    f.float_range_step = 0.25;
-    EXPECT_DOUBLE_EQ(ros2::drag_speed_for(f, 50.0), 0.25);
+    f.float_range_step = 1.0 / 3.0;
+    EXPECT_NEAR(ros2::slid_value(f, 0.0, 0.7), 2.0 / 3.0, 1e-15);
 
     ParamDescriptor i;
-    i.integer_range_min  = 0;
-    i.integer_range_max  = 1000;
-    i.integer_range_step = 5;
-    EXPECT_DOUBLE_EQ(ros2::drag_speed_for(i, 50.0), 5.0);
+    i.integer_range_min  = 10;
+    i.integer_range_max  = 30;
+    i.integer_range_step = 8;
+    EXPECT_EQ(ros2::slid_value(i, 21), 18);
+    EXPECT_EQ(ros2::slid_value(i, 23), 26);
+    EXPECT_EQ(ros2::slid_value(i, 29), 30);
+    EXPECT_EQ(ros2::slid_value(i, 10), 10);
+    i.integer_range_min  = INT64_MIN / 2;
+    i.integer_range_max  = INT64_MAX / 2;
+    i.integer_range_step = 0;
+    for (const int64_t v : {i.integer_range_min, int64_t{-7}, i.integer_range_max})
+        EXPECT_EQ(ros2::slid_value(i, v), v);
 }
 
-TEST(DragSpeedFor, RangeWithoutStepIsOnePercent)
+TEST(SlidValue, IsARoundNumberWithoutSteps)
 {
     ParamDescriptor f;
-    f.float_range_min = -1.0;
-    f.float_range_max = 1.0;
-    EXPECT_DOUBLE_EQ(ros2::drag_speed_for(f, 0.5), 0.02);
-
-    ParamDescriptor i;
-    i.integer_range_min = 0;
-    i.integer_range_max = 1000;
-    EXPECT_DOUBLE_EQ(ros2::drag_speed_for(i, 3.0), 10.0);
-}
-
-TEST(DragSpeedFor, NoDescriptorScalesWithMagnitude)
-{
-    const ParamDescriptor d;
-    EXPECT_DOUBLE_EQ(ros2::drag_speed_for(d, 500.0), 5.0);
-    EXPECT_DOUBLE_EQ(ros2::drag_speed_for(d, -500.0), 5.0);
-    EXPECT_DOUBLE_EQ(ros2::drag_speed_for(d, 0.0), 1e-6);
+    f.float_range_min = 0.0;
+    f.float_range_max = 5.0;
+    EXPECT_DOUBLE_EQ(ros2::slid_value(f, 1.5, 2.3456789), 2.35);
+    EXPECT_DOUBLE_EQ(ros2::slid_value(f, 1.5, 5.0), 5.0);
+    // Pressed, but not moved.
+    EXPECT_DOUBLE_EQ(ros2::slid_value(f, 1.2345, 1.23450001), 1.2345);
+    f.float_range_min = -0.123;
+    EXPECT_DOUBLE_EQ(ros2::slid_value(f, 1.0, -0.123), -0.123);
 }
 
 // The panel has no public setter for staged values, so this covers the value

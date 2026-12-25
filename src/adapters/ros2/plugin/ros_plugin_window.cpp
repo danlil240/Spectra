@@ -41,6 +41,7 @@
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/shell/menu_bar.hpp"
     #include "ui/shell/panel.hpp"
+    #include "ui/shell/panel_docking.hpp"
     #include "ui/shell/panel_registry.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -284,6 +285,14 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host, const RosS
     transport_ = std::make_unique<RosBagTransport>(
         [this](const Axes& ax) { return bag_plots_ && bag_plots_->shows_bag(ax); });
     panels_ = std::make_unique<RosPanels>(plugin_.core(), *this);
+    // Remembered, and off until the user switches it on: it writes to the robot at once.
+    panels_->param_editor().set_live_edit(RosSessionManager().load_param_live_edit());
+    panels_->param_editor().set_on_live_edit(
+        [](bool on)
+        {
+            if (!RosSessionManager().save_param_live_edit(on))
+                SPECTRA_LOG_WARN("ros", "Could not save the choice of Live-edit");
+        });
     try
     {
         provider_ = static_cast<RosTopicProvider*>(host_.data_sidebar().add_provider(
@@ -430,7 +439,8 @@ void RosPluginWindow::register_panels()
                              {
                                  if (scene)
                                  {
-                                     ImGuiWindowClass docked_only;
+                                     ImGuiWindowClass docked_only =
+                                         spectra::ui::shell::PanelDocking::window_class();
                                      docked_only.DockNodeFlagsOverrideSet =
                                          ImGuiDockNodeFlags_NoUndocking;
                                      ImGui::SetNextWindowClass(&docked_only);

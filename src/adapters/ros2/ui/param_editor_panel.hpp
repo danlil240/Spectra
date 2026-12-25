@@ -159,9 +159,11 @@ struct ParamDescriptor
     static ParamDescriptor from_msg(const rcl_interfaces::msg::ParameterDescriptor& msg);
 };
 
-// Drag speed (value units per pixel) for a numeric parameter widget: the
-// descriptor step if > 0, else 1 % of the range, else 1 % of |value| (at least 1e-6).
-double drag_speed_for(const ParamDescriptor& desc, double value);
+// The value of a slider that the mouse took to `to`: a step of the range, as the node
+// refuses what lies between, or without steps a round number.  `from` was the value
+// before; a press that did not move keeps it.
+double  slid_value(const ParamDescriptor& desc, double from, double to);
+int64_t slid_value(const ParamDescriptor& desc, int64_t to);
 
 // ---------------------------------------------------------------------------
 // ParamEntry — one parameter as known to the editor
@@ -265,6 +267,8 @@ class ParamEditorPanel
     // immediately.  If false (apply mode), changes are staged until Apply.
     void set_live_edit(bool live);
     bool live_edit() const;
+    // Called when the user switches it.
+    void set_on_live_edit(std::function<void(bool)> cb) { live_edit_cb_ = std::move(cb); }
 
     // ---------- lifecycle ------------------------------------------------
 
@@ -475,6 +479,8 @@ class ParamEditorPanel
     // Callbacks
     RefreshDoneCallback refresh_done_cb_;
     ParamSetCallback    param_set_cb_;
+
+    std::function<void(bool)> live_edit_cb_;
 
     // ---------- workers ---------------------------------------------------
 

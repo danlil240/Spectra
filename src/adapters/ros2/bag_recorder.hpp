@@ -61,6 +61,7 @@
     #include <rclcpp/rclcpp.hpp>
     #include <rosbag2_cpp/writer.hpp>
     #include <rosbag2_storage/storage_options.hpp>
+    #include <rosbag2_storage/topic_metadata.hpp>
 
     #include "callback_gate.hpp"
     #include "generic_subscription_compat.hpp"
@@ -159,6 +160,8 @@ class BagRecorder
     //   .db3  → "sqlite3"
     //   .mcap → "mcap"
     //   other → "sqlite3" (default)
+    //
+    // A topic that has no publisher yet gets into the bag with its first message.
     //
     // A topic that cannot be recorded (gone, unknown message type) is skipped, see
     // topic_status().  Returns false when nothing can be recorded (see last_error()),
@@ -260,13 +263,20 @@ class BagRecorder
     struct Topic
     {
         RecordedTopic status;
-        std::string   type;
         TopicQos      qos;
         Feed          feed;
+
+        // Used by start(), then by the writer thread only.
+        rosbag2_storage::TopicMetadata stored;
+        bool                           in_bag{false};   // the writer knows `stored`
     };
 
     // Register and subscribe each of `topics`; false when none can be recorded.
     bool subscribe_topics(const std::vector<std::string>& topics);
+
+    // Tell the writer of a topic with these publishers.  Throws when it refuses.
+    // Caller must hold mutex_.
+    void add_to_bag(Topic& topic, const std::vector<rclcpp::TopicEndpointInfo>& publishers);
 
     TopicQos choose_qos(const std::vector<TopicQos>& offered) const;
     // Throws when the message type cannot be loaded.

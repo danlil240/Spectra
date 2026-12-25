@@ -6,11 +6,20 @@
 
 #include <gtest/gtest.h>
 #include <chrono>
+#include <sstream>
+#include <string>
+#include <vector>
 
 #include <rclcpp/rclcpp.hpp>
 
 #include "tf/tf_listener.hpp"
 #include "ui/tf_tree_panel.hpp"
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+    #include <imgui_internal.h>
+
+    #include "ui/theme/theme.hpp"
+#endif
 
 using namespace spectra::adapters::ros2;
 
@@ -925,6 +934,138 @@ TEST(TfTreePanel_Filter, ALoopInTheTreeEnds)
     EXPECT_TRUE(v.count("a"));
     EXPECT_TRUE(v.count("b"));
 }
+
+// ---------------------------------------------------------------------------
+// Suite: a loop in the tree (two nodes that publish against each other)
+// ---------------------------------------------------------------------------
+
+TEST(TfTreePanel_Loop, SnapshotNamesTheFramesOfEachLoop)
+{
+    TfTreePanel panel;
+    panel.inject_transform(make_ts("map", "x"));
+    panel.inject_transform(make_ts("odom", "base_link"));
+    panel.inject_transform(make_ts("base_link", "camera"));   // hangs from the loop, not in it
+    panel.inject_transform(make_ts("camera", "lens"));
+    panel.inject_transform(make_ts("base_link", "odom"));
+    panel.inject_transform(make_ts("r1", "r2"));
+    panel.inject_transform(make_ts("r2", "r3"));
+    panel.inject_transform(make_ts("r3", "r1"));
+
+    const TfTreeSnapshot snap = panel.snapshot();
+    EXPECT_EQ(snap.roots, std::vector<std::string>{"map"});
+    // From parent to child, the first by name in front.
+    const std::vector<std::vector<std::string>> loops{{"base_link", "odom"}, {"r1", "r2", "r3"}};
+    EXPECT_EQ(snap.loops, loops);
+
+    // One of the two nodes is corrected.
+    panel.inject_transform(make_ts("map", "odom"));
+    EXPECT_EQ(panel.snapshot().loops.size(), 1u);
+    EXPECT_TRUE(robot_snapshot().loops.empty());
+}
+
+#ifdef SPECTRA_USE_IMGUI
+namespace
+{
+
+// The text of the panel in its third frame.
+std::string drawn_text(TfTreePanel& panel)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1000.0f, 1000.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.IniFilename = nullptr;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            w = 0, h = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+
+    std::string text;
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(900, 900));
+        if (frame == 2)
+            ImGui::LogToBuffer();
+        panel.draw(nullptr);
+        if (frame == 2)
+        {
+            text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            ImGui::LogFinish();
+        }
+        ImGui::Render();
+    }
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+    return text;
+}
+
+// How many lines of the tree are for `frame`.
+int tree_lines(const std::string& text, const std::string& frame)
+{
+    std::istringstream lines(text);
+    int                count = 0;
+    for (std::string line; std::getline(lines, line);)
+    {
+        std::istringstream words(line);
+        std::string        word;
+        words >> word;
+        if (word == ">" || word == "v")   // the arrow of a frame with children
+            words >> word;
+        count += word == frame ? 1 : 0;
+    }
+    return count;
+}
+
+}   // namespace
+
+TEST(TfTreePanel_Loop, ATreeThatIsOnlyALoopIsDrawn)
+{
+    TfTreePanel panel;
+    panel.inject_transform(make_ts("odom", "base_link"));
+    panel.inject_transform(make_ts("base_link", "odom"));
+
+    const std::string text = drawn_text(panel);
+    EXPECT_NE(text.find("Loop in the TF tree: base_link -> odom -> base_link"), std::string::npos)
+        << text;
+    EXPECT_EQ(tree_lines(text, "base_link"), 1) << text;
+    EXPECT_EQ(tree_lines(text, "odom"), 1) << text;
+}
+
+TEST(TfTreePanel_Loop, ALoopBesideATreeIsListedWithWhatHangsFromIt)
+{
+    TfTreePanel panel;
+    panel.inject_transform(make_ts("map", "x"));
+    panel.inject_transform(make_ts("odom", "base_link"));
+    panel.inject_transform(make_ts("base_link", "odom"));
+    panel.inject_transform(make_ts("odom", "camera"));
+
+    const std::string text = drawn_text(panel);
+    EXPECT_NE(text.find("Loop in the TF tree: base_link -> odom -> base_link"), std::string::npos)
+        << text;
+    for (const char* frame : {"map", "x", "odom", "base_link", "camera"})
+    {
+        EXPECT_EQ(tree_lines(text, frame), 1) << frame << " in:\n" << text;
+    }
+}
+
+TEST(TfTreePanel_Loop, AFrameThatIsItsOwnParentIsIgnored)
+{
+    TfTreePanel panel;
+    panel.inject_transform(make_ts("map", "odom"));
+    panel.inject_transform(make_ts("odom", "odom"));
+    panel.inject_transform(make_ts("odom", "/odom"));
+
+    EXPECT_TRUE(panel.snapshot().loops.empty());
+    const std::string text = drawn_text(panel);
+    EXPECT_EQ(text.find("Loop"), std::string::npos) << text;
+    EXPECT_EQ(tree_lines(text, "map"), 1) << text;
+    EXPECT_EQ(tree_lines(text, "odom"), 1) << text;
+}
+#endif
 
 // ===========================================================================
 // Suite: panels that share one TfListener (one per process, a panel per window)

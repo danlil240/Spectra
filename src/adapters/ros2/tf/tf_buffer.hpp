@@ -64,6 +64,9 @@ struct TfTreeSnapshot
     uint32_t static_frames{0};
     uint32_t dynamic_frames{0};
     uint32_t stale_frames{0};
+    // Frames that are above themselves, one list per loop, from parent to child.  No root
+    // leads to them.
+    std::vector<std::vector<std::string>> loops;
 };
 
 struct TransformResult

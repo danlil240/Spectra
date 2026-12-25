@@ -355,6 +355,7 @@ void Renderer::upload_series3d(Series& series, SeriesGpuData& gpu)
             backend_.upload_buffer(buffer, data.data(), bytes);
     };
 
+    ++gpu.geometry_serial;   // invalidates the sorted triangles and the dashes
     gpu.uploaded_count = 0;
     if (!g.x.empty())
     {
@@ -409,7 +410,6 @@ void Renderer::upload_series3d(Series& series, SeriesGpuData& gpu)
         gpu.index_count      = drawn && gpu.index_buffer ? g.triangles.size() : 0;
         gpu.aux_index_count  = drawn && gpu.aux_index_buffer ? g.edges.size() : 0;
         gpu.aux_vertex_count = gpu.aux_vertex_buffer ? floor.size() / 6 : 0;
-        ++gpu.geometry_serial;   // invalidates the translucent triangle sort
     }
     series.clear_dirty();
 }

@@ -17,26 +17,43 @@ Series3DGeometry geometry(const Series& s, const vec3& origin)
 
 void build(const SeriesView& view, std::vector<Series3DPrimitive>& out)
 {
-    const auto& s = series_module::as<LineSeries3D>(view);
-    if (s.point_count() < 2)
-        return;
-    auto& p = series_module::add(out, Kind::Polyline, "line3d", s.point_count(), view.color);
-    p.size  = s.width();
-    if (s.depth_shade())
-        p.depth_shade = DEPTH_SHADE_STRENGTH;
+    const auto& s     = series_module::as<LineSeries3D>(view);
+    const auto& style = s.plot_style();
+    const float shade = s.depth_shade() ? DEPTH_SHADE_STRENGTH : 0.0f;
+    if (style.has_line() && s.point_count() >= 2)
+    {
+        auto& p = series_module::add(out, Kind::Polyline, "line3d", s.point_count(), view.color);
+        p.size  = s.width();
+        p.line  = style.line_style;
+        p.depth_shade = shade;
+    }
+    if (style.has_marker() && s.point_count() > 0)
+    {
+        auto& p  = series_module::add(out, Kind::Markers, "line3d", s.point_count(), view.color);
+        p.size   = style.marker_size;
+        p.marker = style.marker_style;
+        p.lift   = s.width();   // over the line
+        p.depth_shade = shade;
+    }
 }
 
 void halo(const SeriesView& view, std::vector<Series3DPrimitive>& out)
 {
-    const auto& s = series_module::as<LineSeries3D>(view);
-    if (s.point_count() < 2)
+    const auto& s     = series_module::as<LineSeries3D>(view);
+    const auto& style = s.plot_style();
+    if (s.point_count() == 0)
         return;
-    auto& line = series_module::add(out, Kind::Polyline, "halo", s.point_count(), view.color);
-    line.size  = 1.5f;
-    line.lift  = s.width();   // over the line itself
+    // Over the line and its markers.
+    const float over = s.width() + (style.has_marker() ? style.marker_size : 0.0f);
+    if (style.has_line() && s.point_count() >= 2)
+    {
+        auto& line = series_module::add(out, Kind::Polyline, "halo", s.point_count(), view.color);
+        line.size  = 1.5f;
+        line.lift  = over;
+    }
     auto& dots = series_module::add(out, Kind::Markers, "halo", s.point_count(), view.color);
     dots.size  = 5.0f;
-    dots.lift  = s.width();
+    dots.lift  = over;
     dots.flat  = true;
 }
 

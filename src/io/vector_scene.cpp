@@ -2992,7 +2992,7 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
                         stroke_group_style(p.name, p.color, p.size + LINE_AA_EXTRA_PX, alpha);
                     ls.cap = VectorLineCap::Round;
                     groups.push_back({std::move(ls), -1, false});
-                    constexpr double END_PX    = 12.0;
+                    constexpr double END_PX    = 8.0;
                     const float      lift      = p.size + 2.0f * LINE_AA_EXTRA_PX + p.lift;
                     auto             add_piece = [&](const vec3& from, const vec3& to)
                     {
@@ -3005,27 +3005,94 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
                                 0.5f
                                 * (view.lifted_depth(from, lift) + view.lifted_depth(to, lift));
                     };
-                    for (size_t i = p.first; i + 1 < size_t{p.first} + p.count; ++i)
+                    const DashPattern        dashes = get_dash_pattern(p.line, p.size);
+                    const std::vector<float> phase =
+                        dashes.count > 0 ? view.dash_phases(geo.x, geo.y, geo.z, dashes.total)
+                                         : std::vector<float>{};
+                    const size_t end    = size_t{p.first} + p.count;
+                    const auto   clip_w = [&](const vec3& at)
+                    { return mat4_mul_vec4(view.data_to_clip, vec4{at - view.origin, 1.0}).w; };
+                    const auto sample = [&](size_t i)
+                    { return i >= p.first && i < end && finite3(point(i)); };
+                    for (size_t i = p.first; i < end; ++i)
                     {
-                        if (!finite3(point(i)) || !finite3(point(i + 1)))
+                        if (!sample(i))
                             continue;
-                        Corner a = corner(point(i));
-                        Corner b = corner(point(i + 1));
+                        Corner     a    = corner(point(i));
+                        const bool lone = !sample(i + 1);
+                        if (lone && sample(i - 1))
+                            continue;
+                        Corner b = lone ? a : corner(point(i + 1));
                         if (!clip_segment(a, b))
                             continue;
-                        // Painted in the order of their middles, a long segment that
-                        // comes nearer would cover the marker at its far end: the
-                        // ends are pieces of their own.
-                        const auto   pa  = view.project(a.data);
-                        const auto   pb  = view.project(b.data);
-                        const double len = pa && pb ? std::hypot(pb->x - pa->x, pb->y - pa->y) : 0;
-                        const double cut = len > 3.0 * END_PX && alpha >= 0.99f ? END_PX / len : 0;
-                        const std::array<Corner, 4> ends{a,
-                                                         between(a, b, cut),
-                                                         between(a, b, 1.0 - cut),
-                                                         b};
-                        for (size_t k = cut > 0.0 ? 0 : 1; k < (cut > 0.0 ? 3 : 2); ++k)
-                            add_piece(ends[k].data, ends[k + 1].data);
+                        const auto pa = view.project(a.data);
+                        const auto pb = view.project(b.data);
+                        if (!pa || !pb)
+                            continue;
+                        const double len = std::hypot(pb->x - pa->x, pb->y - pa->y);
+                        if (lone || !(len > 0.0))
+                        {
+                            add_piece(a.data, b.data);   // a dot
+                            continue;
+                        }
+                        // From one place on the screen to another, in pixels from a.
+                        const double wa   = clip_w(a.data);
+                        const double wb   = clip_w(b.data);
+                        const auto   draw = [&](double from, double to)
+                        {
+                            const auto at = [&](double px)
+                            {
+                                const double t = px / len;
+                                return px <= 0.0 ? a.data
+                                       : px >= len
+                                           ? b.data
+                                           : between(a, b, t * wa / (wb + t * (wa - wb))).data;
+                            };
+                            add_piece(at(from), at(to));
+                        };
+                        if (dashes.count == 0)
+                        {
+                            // Painted in the order of their middles, a long segment that
+                            // comes nearer would cover the marker at its far end: the
+                            // ends are pieces of their own.
+                            const double cut = len > 3.0 * END_PX && alpha >= 0.99f ? END_PX : 0.0;
+                            if (cut > 0.0)
+                                draw(0.0, cut);
+                            draw(cut, len - cut);
+                            if (cut > 0.0)
+                                draw(len - cut, len);
+                            continue;
+                        }
+                        // The dashes as pieces with round ends (dash_core_dist in
+                        // line3d.frag), those that can be in the plot.
+                        const auto   start = view.project(point(i));
+                        const double at_a =
+                            phase[i]
+                            + (start ? std::hypot(pa->x - start->x, pa->y - start->y) : 0.0);
+                        const Rect&  vp    = view.viewport;
+                        const double reach = std::hypot(vp.w, vp.h);
+                        const double mid   = ((vp.x + vp.w / 2 - pa->x) * (pb->x - pa->x)
+                                            + (vp.y + vp.h / 2 - pa->y) * (pb->y - pa->y))
+                                           / len;
+                        const double lo = std::max(0.0, mid - reach);
+                        const double hi = std::min(len, mid + reach);
+                        for (double base =
+                                 std::floor((at_a + lo) / dashes.total) * dashes.total - at_a;
+                             base < hi;
+                             base += dashes.total)
+                        {
+                            double acc = base;
+                            for (int k = 0; k + 1 < dashes.count; k += 2)
+                            {
+                                const double on   = dashes.segments[k];
+                                const double cap  = std::min(on, double{p.size}) / 2;
+                                const double from = std::max(acc + cap, lo);
+                                const double to   = std::min(acc + on - cap, hi);
+                                if (from <= to)
+                                    draw(from, to);
+                                acc += on + dashes.segments[k + 1];
+                            }
+                        }
                     }
                     break;
                 }

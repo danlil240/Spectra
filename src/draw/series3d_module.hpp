@@ -49,9 +49,10 @@ struct Series3DPrimitive
     uint32_t first = 0;
     uint32_t count = 0;
 
-    Color color;                // as drawn, alpha included
-    float size        = 1.0f;   // pixels: line width or marker size
-    float depth_shade = 0.0f;   // fade into the background with the distance, 0..1
+    Color     color;                // as drawn, alpha included
+    float     size        = 1.0f;   // pixels: line width or marker size
+    LineStyle line        = LineStyle::Solid;
+    float     depth_shade = 0.0f;   // fade into the background with the distance, 0..1
 
     // Lines and markers are flat.  So that what they lie on does not cut them, they
     // are drawn nearer: by their width, and by this many pixels more.

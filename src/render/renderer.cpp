@@ -235,6 +235,49 @@ BufferHandle Renderer::prepare_dash_phase_buffer(SeriesGpuData& gpu, const Serie
                           key.period,
                           dash_phase_scratch_,
                           key.start);
+    if (upload_dash_phases(gpu, slot))
+        gpu.dash_phase_key[slot] = key;
+    return buf;
+}
+
+BufferHandle Renderer::prepare_dash_phase_buffer_3d(const Series&     series,
+                                                    SeriesGpuData&    gpu,
+                                                    const Axes3DView& view,
+                                                    double            period)
+{
+    const SeriesGpuData::DashPhaseKey3D key{.serial = gpu.geometry_serial,
+                                            .clip   = view.data_to_clip,
+                                            .width  = view.viewport.w,
+                                            .height = view.viewport.h,
+                                            .period = period * stroke_scale_};
+    const uint32_t                      slot = backend_.current_flight_frame() % FRAME_BUFFER_SLOTS;
+    auto&                               buf  = gpu.dash_phase_buffer[slot];
+    if (buf && gpu.dash_phase_key_3d[slot] == key)
+        return buf;
+
+    const Series3DGeometry g = gpu.module3d->geometry(series, gpu.origin3d);
+    if (g.x.size() != gpu.uploaded_count || !(gpu.origin3d == view.origin) || !(period > 0.0))
+        return {};
+    // (x, y, z, phase) per point.
+    const std::vector<float> phase = view.dash_phases(g.x, g.y, g.z, key.period);
+    dash_phase_scratch_.resize(phase.size() * 4);
+    for (size_t i = 0; i < phase.size(); ++i)
+    {
+        float* p = &dash_phase_scratch_[i * 4];
+        p[0]     = g.x[i];
+        p[1]     = g.y[i];
+        p[2]     = g.z[i];
+        p[3]     = phase[i] / stroke_scale_;
+    }
+    if (upload_dash_phases(gpu, slot))
+        gpu.dash_phase_key_3d[slot] = key;
+    return buf;
+}
+
+// Puts dash_phase_scratch_ into the buffer of the slot.
+bool Renderer::upload_dash_phases(SeriesGpuData& gpu, uint32_t slot)
+{
+    auto&        buf   = gpu.dash_phase_buffer[slot];
     const size_t bytes = dash_phase_scratch_.size() * sizeof(float);
     if (!buf || gpu.dash_phase_capacity[slot] < bytes)
     {
@@ -244,10 +287,9 @@ BufferHandle Renderer::prepare_dash_phase_buffer(SeriesGpuData& gpu, const Serie
         gpu.dash_phase_capacity[slot] = buf ? bytes * 2 : 0;
     }
     if (!buf)
-        return {};
+        return false;
     backend_.upload_buffer(buf, dash_phase_scratch_.data(), bytes);
-    gpu.dash_phase_key[slot] = key;
-    return buf;
+    return true;
 }
 
 void Renderer::destroy_series_buffers(SeriesGpuData& gpu)
@@ -1446,7 +1488,7 @@ void Renderer::render_axes(AxesBase&   axes,
             {
                 auto gpu_it = series_gpu_data_.find(e.series);
                 if (gpu_it->second.type == SeriesType::Module3D)
-                    render_series3d(*e.series, gpu_it->second, e.part);
+                    render_series3d(*e.series, gpu_it->second, e.part, view);
                 else
                     render_series(*e.series, viewport);
             }

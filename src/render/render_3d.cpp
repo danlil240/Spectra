@@ -16,6 +16,7 @@
 #include "draw/scatter_marker.hpp"
 #include "draw/plot_colors.hpp"
 #include "draw/plot_theme.hpp"
+#include "render/line_geometry.hpp"
 
 namespace spectra
 {
@@ -398,7 +399,10 @@ void Renderer::render_arrows(Axes3D&           axes,
     }
 }
 
-void Renderer::render_series3d(Series& series, SeriesGpuData& gpu, const Series3DPart& part)
+void Renderer::render_series3d(Series&             series,
+                               SeriesGpuData&      gpu,
+                               const Series3DPart& part,
+                               const Axes3DView&   axes_view)
 {
     float       opacity = 1.0f;
     const Color color   = drawn_color(series, opacity);
@@ -421,13 +425,18 @@ void Renderer::render_series3d(Series& series, SeriesGpuData& gpu, const Series3
         series3d_draws_.front().first = part.first;
         series3d_draws_.front().count = part.count;
     }
-    draw_series3d_primitives(gpu, pc, /*overlay=*/false, part.pass);
+    BufferHandle dash_phases;
+    for (const Series3DPrimitive& p : series3d_draws_)
+        if (const DashPattern dashes = get_dash_pattern(p.line, p.size); dashes.count > 0)
+            dash_phases = prepare_dash_phase_buffer_3d(series, gpu, axes_view, dashes.total);
+    draw_series3d_primitives(gpu, pc, /*overlay=*/false, part.pass, dash_phases);
 }
 
 void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                                         const SeriesPushConstants& base,
                                         bool                       overlay,
-                                        Series3DPart::Pass         pass)
+                                        Series3DPart::Pass         pass,
+                                        BufferHandle               dash_phases)
 {
     using Kind = Series3DPrimitive::Kind;
 
@@ -469,9 +478,11 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                 pc._pad2[1]    = static_cast<float>(pass);
                 pc.line_style  = p.first;   // line3d.vert: the points it joins
                 pc.marker_type = p.first + count - 1;
+                if (dash_phases)
+                    set_line_dash(pc, p.line, p.size);
                 cmd().bind_pipeline(blend ? line3d_transparent_pipeline_ : line3d_pipeline_);
                 cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
+                cmd().bind_buffer(pc.dash_count > 0 ? dash_phases : gpu.ssbo, 0);
                 cmd().draw((count - 1) * 6, p.first * 6);
                 break;
             case Kind::Markers:

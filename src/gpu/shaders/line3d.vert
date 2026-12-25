@@ -31,7 +31,7 @@ layout(push_constant) uniform SeriesPC {
     float _pad2[2];
 };
 
-// Vertex data via SSBO (set 1, binding 0) — 3D points stored as vec4 (xyz + padding)
+// Vertex data via SSBO (set 1, binding 0) — 3D points stored as vec4 (xyz + dash phase)
 layout(std430, set = 1, binding = 0) readonly buffer VertexData {
     vec4 points[];
 };
@@ -44,7 +44,7 @@ layout(location = 2) flat out float v_phase;     // dash phase at its start
 layout(location = 3) out vec3 v_model_pos;
 // For a translucent line, whose joints must not blend twice (as in line.vert):
 // start (xy) and end (zw) of the segments before, this one and after, and which
-// of the outer two exist (bits 0 and 1).
+// of the outer two exist (bits 0 and 1).  Bit 2: the dot of a lone sample.
 layout(location = 4) flat out vec4 v_before;
 layout(location = 5) flat out vec4 v_seg;
 layout(location = 6) flat out vec4 v_after;
@@ -65,6 +65,11 @@ vec2 to_screen(vec4 clip) {
 
 vec4 load_point(int i) {
     return model * vec4(points[i].xyz + vec3(data_offset_x, data_offset_y, 0.0), 1.0);
+}
+
+bool finite_point(int i) {
+    vec3 p = points[i].xyz;
+    return !any(isnan(p)) && !any(isinf(p));
 }
 
 // The segment between two points on the screen, cut at the near plane: behind
@@ -119,6 +124,19 @@ void main() {
     v_length     = 0.0;
     v_phase      = 0.0;
     v_model_pos  = vec3(0.0);
+
+    // A sample between two gaps is a dot: the segment that starts at it has no
+    // length, or at the end of the line the one that ends at it.
+    bool drawn0 = finite_point(segment_index);
+    bool drawn1 = finite_point(segment_index + 1);
+    if (drawn0 && !drawn1
+        && (segment_index == int(first_point) || !finite_point(segment_index - 1))) {
+        mp1 = mp0;
+        v_neighbours = 4u;
+    } else if (drawn1 && !drawn0 && segment_index + 1 == int(last_point)) {
+        mp0 = mp1;
+        v_neighbours = 4u;
+    }
 
     vec4 clip0, clip1;
     if (!project_segment(mp0, mp1, clip0, clip1, v_seg)) {
@@ -180,20 +198,7 @@ void main() {
         }
     }
 
-    // Distance along the polyline up to this segment, for dash patterns only:
-    // it walks backwards through the SSBO to sum the screen-space segment
-    // lengths, at most 512 to bound the cost.
-    float cumul = 0.0;
-    if (dash_count > 0) {
-        int walk_limit = min(segment_index, 512);
-        for (int i = segment_index - 1; i >= segment_index - walk_limit; --i) {
-            vec4 ca = to_clip(load_point(i));
-            vec4 cb = to_clip(load_point(i + 1));
-            vec2 sa = (ca.xy / ca.w * 0.5 + 0.5) * viewport_size;
-            vec2 sb = (cb.xy / cb.w * 0.5 + 0.5) * viewport_size;
-            cumul += length(sb - sa);
-        }
-    }
-    v_phase = cumul;
+    if (dash_count > 0)
+        v_phase = points[segment_index].w;
     v_model_pos = mix(mp0.xyz, mp1.xyz, along);
 }

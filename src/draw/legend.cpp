@@ -33,10 +33,7 @@ LegendSwatch legend_swatch(const Series& s)
     else if (const auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&s))
         line(chunked->width());
     else if (const auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
-    {
-        out.kind       = SwatchKind::Line;
-        out.line_width = l3->width();
-    }
+        line(l3->width());
     else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
     {
         out.kind        = SwatchKind::Marker;

@@ -78,17 +78,6 @@ size_t line_draw_point_limit(size_t point_count, size_t uploaded_count, bool par
 namespace
 {
 
-void set_line_dash(SeriesPushConstants& pc, LineStyle style, float width)
-{
-    if (style == LineStyle::Solid || style == LineStyle::None)
-        return;
-    const DashPattern dp = get_dash_pattern(style, width);
-    for (int i = 0; i < dp.count && i < 8; ++i)
-        pc.dash_pattern[i] = dp.segments[i];
-    pc.dash_total = dp.total;
-    pc.dash_count = dp.count;
-}
-
 // The corners of an image along one axis, and for a log or sqrt axis what
 // image2d.frag needs to find the samples between them (extent_fraction()).
 struct ImageAxis

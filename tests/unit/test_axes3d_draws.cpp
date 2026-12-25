@@ -1271,3 +1271,47 @@ TEST(Axes3DDraws, ExportKeepsTheTickLabelsOfTheWindow)
             EXPECT_EQ(ticks(named), ticks(fig));
         }
 }
+
+// Dashes, markers and lone samples are in the export too.
+TEST(Axes3DDraws, ExportKeepsTheStyleOfALine)
+{
+    const float  gap = std::numeric_limits<float>::quiet_NaN();
+    const size_t n   = 2000;
+    Figure       fig({.width = 600, .height = 500});
+    auto&        ax = fig.subplot3d(1, 1, 1);
+    // Straight, of many samples.
+    std::vector<float> t(n);
+    for (size_t i = 0; i < n; ++i)
+        t[i] = static_cast<float>(i) / (n - 1);
+    const std::vector<float> zero(n, 0.0f);
+    auto& line = ax.line3d(t, zero, zero).width(3.0f).line_style(LineStyle::Dashed);
+    ax.xlim(0.0, 1.0);
+    ax.ylim(0.0, 1.0);
+    ax.zlim(0.0, 1.0);
+    fig.compute_layout();
+    const Axes3DView view = axes3d_view(ax);
+    const auto       a    = *view.project({0.0, 0.0, 0.0});
+    const auto       b    = *view.project({1.0, 0.0, 0.0});
+    const double     len  = std::hypot(b.x - a.x, b.y - a.y);
+    // How much of the line is drawn: dashes of 24 px, of which 3 are its round ends,
+    // and gaps of 12.
+    const auto drawn = [&]
+    {
+        double sum = 0.0;
+        for (const SvgPart& p : parts_of(SvgExporter::to_string(fig), "line3d"))
+            sum += std::hypot(p.xy.at(2) - p.xy.at(0), p.xy.at(3) - p.xy.at(1));
+        return sum;
+    };
+    EXPECT_NEAR(drawn(), len * 21.0 / 36.0, 24.0);
+    line.line_style(LineStyle::Solid);
+    EXPECT_NEAR(drawn(), len, 3.0);
+    line.line_style(LineStyle::None);
+    EXPECT_EQ(drawn(), 0.0);
+    line.marker_style(MarkerStyle::FilledCircle);
+    EXPECT_EQ(count_of(SvgExporter::to_string(fig), "<use"), n);
+
+    ax.clear_series();
+    const std::vector<float> lone{0.2f, gap, 0.5f, gap, 0.8f};
+    ax.line3d(lone, lone, lone);
+    EXPECT_EQ(parts_of(SvgExporter::to_string(fig), "line3d").size(), 3u);
+}

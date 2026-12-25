@@ -420,6 +420,11 @@ TEST(FigureDecoration, LegendSwatchShowsHowTheSeriesIsDrawn)
     EXPECT_EQ(legend_swatch(ax.chunked_line().width(5.0f)).line_width, 5.0f);
     EXPECT_EQ(legend_swatch(ax.scatter(kX, kY).size(9.0f)).marker_size, 9.0f);
     EXPECT_EQ(legend_swatch(ax.scatter(kX, kY)).marker, MarkerStyle::FilledCircle);
+    EXPECT_EQ(
+        legend_swatch(
+            LineSeries3D(kX, kX, kX).line_style(LineStyle::None).marker_style(MarkerStyle::Square))
+            .kind,
+        SwatchKind::Marker);
     EXPECT_EQ(legend_swatch(ax.stem(kX, kY)).kind, SwatchKind::Stem);
     EXPECT_EQ(legend_swatch(ax.stem(kX, kY)).marker, MarkerStyle::FilledCircle);
     EXPECT_EQ(legend_swatch(ax.stem(kX, kY).show_heads(false)).marker, MarkerStyle::None);

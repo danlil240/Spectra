@@ -1756,6 +1756,31 @@ TEST_F(ViewInputFixture, AFitOfLinked3DPlotsGetsThere)
     EXPECT_FLOAT_EQ(p.b.camera().azimuth, azimuth);
 }
 
+// A 3D plot cannot be zoomed out until its ranges are no longer numbers.
+TEST_F(ViewInputFixture, ZoomingOutA3DPlotStops)
+{
+    fig_ = std::make_unique<Figure>(FigureConfig{800, 600});
+    Linked3D p(*fig_, links_);
+    handler_.set_figure(fig_.get());
+    for (int i = 0; i < 200; ++i)
+        for (const double to : {-3000.0, 3000.0})
+        {
+            const AxisLimits before = p.a.x_limits();
+            drag(1, p.x(p.a, 0.5), p.y(p.a, 0.5), p.x(p.a, 0.5) + to, p.y(p.a, 0.5));
+            if (p.a.x_limits().max - p.a.x_limits().min < before.max - before.min)
+                undo_.undo();   // that way zooms in
+        }
+    for (const AxisLimits& l : {p.a.x_limits(), p.a.y_limits(), p.a.z_limits()})
+    {
+        EXPECT_TRUE(std::isfinite(l.min) && std::isfinite(l.max));
+        EXPECT_LE(l.max - l.min, 1e16);
+    }
+    for (int i = 0; i < 2000; ++i)
+        handler_.on_scroll(0.0, -10.0, p.x(p.a, 0.5), p.y(p.a, 0.5), kShift);
+    EXPECT_LE(p.a.x_limits().max - p.a.x_limits().min, 1e16);
+    EXPECT_LE(p.a.z_limits().max - p.a.z_limits().min, 1e16);
+}
+
 TEST_F(ViewInputFixture, ClosingTheFigureDropsItsHistory)
 {
     handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));

@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <span>
@@ -32,6 +33,37 @@ constexpr int MOUSE_BUTTON_LEFT  = 0;
 constexpr int MOUSE_BUTTON_RIGHT = 1;
 constexpr int ACTION_PRESS       = 1;
 constexpr int ACTION_RELEASE     = 0;
+
+// Zoom the ranges of a 3D plot.  A range stops at the widest useful view, like
+// that of a 2D axis (clamp_max_span).
+template <typename Zoom>
+void zoom_ranges_3d(Axes3D& ax, const Zoom& zoom)
+{
+    const auto ranges = [&ax] { return std::array{ax.x_limits(), ax.y_limits(), ax.z_limits()}; };
+    const auto from   = ranges();
+    zoom();
+    auto       to       = ranges();
+    const auto span     = [](const AxisLimits& l) { return l.max - l.min; };
+    const auto too_wide = [&](size_t i, double widest)
+    { return span(to[i]) > span(from[i]) && !(span(to[i]) <= widest); };
+    if (!too_wide(0, MAX_LINEAR_SPAN) && !too_wide(1, MAX_LINEAR_SPAN)
+        && !too_wide(2, MAX_LINEAR_SPAN))
+        return;
+    // The data may need more.
+    const Camera cam = ax.camera();
+    ax.auto_fit();
+    ax.camera()    = cam;
+    const auto fit = ranges();
+    for (size_t i = 0; i < to.size(); ++i)
+    {
+        const double size = std::max({span(fit[i]), std::abs(fit[i].min), std::abs(fit[i].max)});
+        if (too_wide(i, std::max(MAX_LINEAR_SPAN, MAX_LINEAR_SPAN_PER_FIT * size)))
+            to[i] = from[i];
+    }
+    ax.xlim(to[0].min, to[0].max);
+    ax.ylim(to[1].min, to[1].max);
+    ax.zlim(to[2].min, to[2].max);
+}
 
 }   // anonymous namespace
 
@@ -850,12 +882,17 @@ void InputHandler::handle_mouse_move_rclick_zoom(double x, double y)
         {
             if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_.get()))
             {
-                if (rclick_zoom_axis_ == ZoomAxis::X)
-                    axes3d->zoom_limits_x(static_cast<float>(factor_x));
-                else if (rclick_zoom_axis_ == ZoomAxis::Y)
-                    axes3d->zoom_limits_y(static_cast<float>(factor_x));
-                else if (rclick_zoom_axis_ == ZoomAxis::Z)
-                    axes3d->zoom_limits_z(static_cast<float>(factor_x));
+                zoom_ranges_3d(*axes3d,
+                               [&]
+                               {
+                                   const auto f = static_cast<float>(factor_x);
+                                   if (rclick_zoom_axis_ == ZoomAxis::X)
+                                       axes3d->zoom_limits_x(f);
+                                   else if (rclick_zoom_axis_ == ZoomAxis::Y)
+                                       axes3d->zoom_limits_y(f);
+                                   else if (rclick_zoom_axis_ == ZoomAxis::Z)
+                                       axes3d->zoom_limits_z(f);
+                               });
                 if (axis_link_mgr_)
                     axis_link_mgr_->propagate_from_3d(axes3d);
             }
@@ -1002,7 +1039,7 @@ void InputHandler::handle_scroll_3d(Axes3D* axes3d,
     {
         // Shift+wheel: scale the axis ranges about their centres (the box
         // keeps its size, the data inside it grows or shrinks).
-        axes3d->zoom_limits(factor);
+        zoom_ranges_3d(*axes3d, [&] { axes3d->zoom_limits(factor); });
         if (axis_link_mgr_)
             axis_link_mgr_->propagate_from_3d(axes3d);
     }

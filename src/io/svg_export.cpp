@@ -190,7 +190,8 @@ class SvgWriter final : public VectorWriter
                          + (p.rim_white ? "#ffffff" : "#000000") + "\" stroke-width=\""
                          + num(p.stroke_width) + "\" opacity=\"" + num(p.rim_opacity) + "\"/>";
             else if (p.filled)
-                defs_ += " fill=\"currentColor\"/>";
+                defs_ +=
+                    " fill=\"" + (p.color ? hex(*p.color) : std::string("currentColor")) + "\"/>";
             else
                 defs_ += " fill=\"none\" stroke=\"currentColor\" stroke-width=\""
                          + num(p.stroke_width) + "\"/>";

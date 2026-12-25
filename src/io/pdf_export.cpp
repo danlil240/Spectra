@@ -983,6 +983,8 @@ class PdfPageWriter final : public VectorWriter
                         + res_.alpha_state(per_mille(sa / 1000.0f * p.rim_opacity), fa) + " gs\n"
                         + pdf_num(p.stroke_width) + " w\n" + g + "S\n";
             }
+            else if (p.filled && p.color)
+                body += "q\n" + rgb_triplet(*p.color) + " rg\n" + g + "f\nQ\n";
             else if (p.filled)
                 body += g + "f\n";
             else

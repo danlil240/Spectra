@@ -52,6 +52,8 @@ void build(const SeriesView& view, SeriesDraws& out)
                               view.color,
                               style.marker_size,
                               style.marker_style);
+        if (style.has_line())
+            p.marker_fill = view.background;
         sampled(p, s);
         p.density = density;
     }

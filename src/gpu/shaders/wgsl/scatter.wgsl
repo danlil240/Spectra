@@ -283,12 +283,17 @@ fn shade_marker(in: VertexOutput, base_color_in: vec4<f32>) -> vec4<f32> {
     }
 
     var alpha = 0.0;
+    var fill  = 0.0;   // share of dash_pattern[1].xyz, the inside of a marker on a line
     if is_filled {
         alpha = smoothstep(aa, -aa, d);
     } else {
         let outer = smoothstep(aa, -aa, d);
         let inner = smoothstep(-aa, aa, d + stroke_w);
         alpha = outer * inner;
+        if series_pc.dash_pattern[1].w > 0.0 {
+            fill  = 1.0 - inner;
+            alpha = outer;
+        }
     }
 
     if alpha < 0.002 { discard; }
@@ -306,6 +311,8 @@ fn shade_marker(in: VertexOutput, base_color_in: vec4<f32>) -> vec4<f32> {
         }
         base_color = mix(base_color, mix(base_color, edge_target, abs(series_pc._pad2.y)), rim);
     }
+
+    base_color = mix(base_color, series_pc.dash_pattern[1].xyz, fill);
 
     return vec4<f32>(base_color, base_color_in.a * series_pc.opacity * alpha);
 }

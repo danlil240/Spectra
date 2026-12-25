@@ -179,7 +179,8 @@ TEST(StylePresets, NewAxesAndSeriesFollowTheStyle)
     auto&      sc   = ax.scatter(x, x);
     EXPECT_FALSE(ax.minor_grid_enabled());
     EXPECT_EQ(line.width(), style::find("talk")->line_width);
-    EXPECT_EQ(line.marker_size(), style::find("talk")->marker_size);
+    // Markers on a line are larger: it hides a part of them.
+    EXPECT_FLOAT_EQ(line.marker_size(), 1.4f * style::find("talk")->marker_size);
     EXPECT_EQ(sc.marker_size(), style::find("talk")->marker_size);
     // Talk enlarges the tick labels too, not only title / labels (QA 2026-12).
     EXPECT_EQ(ax.axis_style().tick_size, style::find("talk")->tick_size);
@@ -301,6 +302,20 @@ TEST(StylePresets, UndoIsANoOpOnceTheFigureIsClosed)
     alive = false;
     EXPECT_TRUE(undo.undo());   // runs, touches nothing
     EXPECT_TRUE(undo.redo());
+}
+
+TEST(StylePresets, MarkersOfLinesFollowTheStyle)
+{
+    Figure      fig;
+    auto&       ax    = fig.subplot(1, 1, 1);
+    auto&       dflt  = ax.plot(ramp(4), ramp(4), "-o");
+    auto&       given = ax.plot(ramp(4), ramp(4), "-o").marker_size(11.0f);
+    const float size  = dflt.marker_size();
+    EXPECT_GE(size, 8.0f);
+    const StyleSheet& talk = *style::find("talk");
+    fig.apply_style(talk);
+    EXPECT_FLOAT_EQ(dflt.marker_size(), size / 6.0f * talk.marker_size);
+    EXPECT_EQ(given.marker_size(), 11.0f);
 }
 
 // Scatter points are drawn at ScatterSeries::size().

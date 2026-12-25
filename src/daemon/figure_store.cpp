@@ -124,13 +124,15 @@ Series* add_typed_series(AxesBase& ax, const std::string& type)
     if (auto* line = dynamic_cast<LineSeries*>(s.get()))
     {
         line->width(ax.default_line_width());
-        line->marker_size(ax.default_marker_size());
+        line->marker_size(ax.default_line_marker_size());
     }
     else if (auto* sc = dynamic_cast<ScatterSeries*>(s.get()))
     {
         sc->marker_size(ax.default_marker_size());
         sc->size(ax.default_marker_size());   // scatter points are drawn at size()
     }
+    else if (dynamic_cast<ChunkedLineSeries*>(s.get()))
+        s->marker_size(ax.default_line_marker_size());
     return &ax.adopt_series(std::move(s));
 }
 

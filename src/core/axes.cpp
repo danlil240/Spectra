@@ -145,10 +145,13 @@ T& Axes::add_series(Args&&... args)
     // Plot style defaults (AxesBase::apply_style).
     if constexpr (std::is_base_of_v<LineSeries, T>)
         ref.width(default_line_width_);
-    if constexpr (std::is_base_of_v<LineSeries, T> || std::is_base_of_v<ScatterSeries, T>)
-        ref.marker_size(default_marker_size_);
+    if constexpr (std::is_base_of_v<LineSeries, T> || std::is_same_v<ChunkedLineSeries, T>)
+        ref.marker_size(default_line_marker_size());
     if constexpr (std::is_base_of_v<ScatterSeries, T>)
+    {
+        ref.marker_size(default_marker_size_);
         ref.size(default_marker_size_);   // scatter points are drawn at size()
+    }
     ref.set_event_context(event_system_, this);
     series_.push_back(std::move(s));
     if (event_system_)

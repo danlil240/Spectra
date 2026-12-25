@@ -68,6 +68,8 @@ builtins_range = range  # hist2d() has a ``range`` parameter, like matplotlib
 
 # Pixels per inch for figsize (matplotlib's default dpi).
 _DEFAULT_DPI = 100.0
+# matplotlib gives marker sizes in points.
+_PX_PER_POINT = _DEFAULT_DPI / 72.0
 
 _warned: set = set()
 
@@ -652,10 +654,10 @@ def plot(*args, **kwargs):
             x = list(range(len(names)))
         pos = (y,) if x is None else (x, y)
         points_only = fmarker is not None and fline is None and linestyle is None
-        size = float(markersize) if markersize is not None else None
+        size = float(markersize) * _PX_PER_POINT if markersize is not None else None
         if points_only:
             if size is None:
-                size = 3.0 if mk == "." else 6.0
+                size = (3.0 if mk == "." else 6.0) * _PX_PER_POINT
             s = _sp.scatter(*pos, color=color, size=size, label=style["label"], opacity=alpha,
                             marker=mk)
         else:
@@ -804,7 +806,7 @@ def scatter(x, y, s=None, c=None, marker=None, cmap=None, vmin=None, vmax=None, 
     size = None
     if s is not None:
         if isinstance(s, (int, float)):
-            size = max(1.0, math.sqrt(float(s)))
+            size = max(1.0, math.sqrt(float(s)) * _PX_PER_POINT)
         else:
             _ignore("scatter", {"s (per-point sizes)": True})
     mk = _style_token("scatter", "marker", marker)

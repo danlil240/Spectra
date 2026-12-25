@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <spectra/figure.hpp>
 #include <vector>
@@ -102,6 +103,7 @@ class RasterSink final : public DrawSink
         bool                 rim         = false;
         bool                 rim_white   = true;
         float                rim_opacity = 1.0f;
+        std::optional<Color> color;
     };
 
     [[nodiscard]] VectorPoint to_picture(double x, double y) const

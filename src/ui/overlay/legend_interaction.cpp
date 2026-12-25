@@ -28,6 +28,7 @@
     #include "ui/theme/theme.hpp"
     #include "core/legend_layout.hpp"
     #include "draw/legend.hpp"
+    #include "draw/scatter_marker.hpp"
     #include "render/text_fit.hpp"
 
 namespace spectra
@@ -58,19 +59,30 @@ ImU32 to_u32(const C& c, float alpha_scale = 1.0f)
 // Line and marker samples (legend_swatch.hpp): also drawn by the Inspector's
 // Line Style and Marker pickers.
 
-// Horizontal line sample from x0 to x1 in the dash pattern of @p style.
+// Horizontal line sample from x0 to x1 in the dash pattern of @p style, without
+// the part between gap.x and gap.y.
 void draw_line_sample(ImDrawList* dl,
                       float       x0,
                       float       x1,
                       float       y,
                       LineStyle   style,
                       float       w,
-                      ImU32       col)
+                      ImU32       col,
+                      ImVec2      gap)
 {
+    const auto dash = [&](float from, float to)
+    {
+        const float left  = gap.x < gap.y ? std::min(to, gap.x) : to;
+        const float right = std::max(from, gap.y);
+        if (from < left)
+            dl->AddLine(ImVec2(from, y), ImVec2(left, y), col, w);
+        if (left < to && right < to)
+            dl->AddLine(ImVec2(right, y), ImVec2(to, y), col, w);
+    };
     const DashPattern pattern = legend_dash_pattern(style, x1 - x0);
     if (!(pattern.total > 0.0f))
     {
-        dl->AddLine(ImVec2(x0, y), ImVec2(x1, y), col, w);
+        dash(x0, x1);
         return;
     }
     float x = x0;
@@ -78,7 +90,7 @@ void draw_line_sample(ImDrawList* dl,
     {
         const float end = std::min(x + pattern.segments[k], x1);
         if (k % 2 == 0)
-            dl->AddLine(ImVec2(x, y), ImVec2(end, y), col, w);
+            dash(x, end);
         x += pattern.segments[k];
     }
 }
@@ -182,20 +194,24 @@ void draw_series_swatch(ImDrawList* dl, const Series& s, float x, float cy, ImU3
     switch (swatch.kind)
     {
         case SwatchKind::Line:
+        {
+            const float width  = std::max(legend_line_width(swatch), 1.5f) * scale;
+            const float radius = std::clamp(swatch.marker_size, 5.0f, 9.0f) * 0.5f * scale;
+            // Not through an outlined marker, as in the plot.
+            const ImVec2 gap =
+                is_outlined(swatch.marker) ? ImVec2(cx - radius, cx + radius) : ImVec2(0.0f, 0.0f);
             draw_line_sample(dl,
                              x,
                              x + SWATCH_SIZE * scale,
                              cy,
                              swatch.line_style,
-                             std::max(legend_line_width(swatch), 1.5f) * scale,
-                             col);
+                             width,
+                             col,
+                             gap);
             if (swatch.marker != MarkerStyle::None)
-                draw_marker_sample(dl,
-                                   ImVec2(cx, cy),
-                                   std::clamp(swatch.marker_size, 5.0f, 9.0f) * 0.5f * scale,
-                                   swatch.marker,
-                                   col);
+                draw_marker_sample(dl, ImVec2(cx, cy), radius, swatch.marker, col);
             break;
+        }
         case SwatchKind::Marker:
             draw_marker_sample(dl, ImVec2(cx, cy), 4.0f * scale, swatch.marker, col);
             break;

@@ -221,6 +221,8 @@ class AxesBase
     float default_line_width() const { return default_line_width_; }
     /// @brief Marker size of new series (pixels).  Set by apply_style().
     float default_marker_size() const { return default_marker_size_; }
+    /// @brief The same on a new line, which hides a part of its markers.
+    float default_line_marker_size() const { return 1.4f * default_marker_size_; }
     /// @brief Set the line width and marker size of new series (values <= 0 or
     /// non-finite are ignored).  Existing series are not changed.
     void set_series_defaults(float line_width, float marker_size)

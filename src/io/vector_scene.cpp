@@ -314,7 +314,7 @@ struct SceneContext
     const SvgStyle& style;
     VectorWriter&   w;
     // (marker style, size in 1/100 px, edge mix in 1/1000) -> marker id
-    std::map<std::tuple<int, int, int>, int> marker_ids;
+    std::map<std::tuple<int, int, int, int>, int> marker_ids;
 
     // Plugin series export (SvgExportHost::custom_series); null exports none.
     const SvgExportHost*  host = nullptr;
@@ -324,7 +324,11 @@ struct SceneContext
 
     // `edge_mix` != 0 selects the renderer's default scatter dot: a filled
     // circle whose ~1 px rim is tinted towards white (> 0) or black (< 0).
-    int marker_symbol(MarkerStyle ms, float size, float edge_mix = 0.0f);
+    // `fill` is the inside of an outlined marker.
+    int marker_symbol(MarkerStyle                 ms,
+                      float                       size,
+                      float                       edge_mix = 0.0f,
+                      const std::optional<Color>& fill     = {});
 };
 
 VectorStyle fill_style(const Color& col, float opacity)
@@ -558,18 +562,33 @@ std::vector<MarkerPart> marker_parts(MarkerStyle ms, float size, float edge_mix)
     }
 }
 
-int SceneContext::marker_symbol(MarkerStyle ms, float size, float edge_mix)
+int SceneContext::marker_symbol(MarkerStyle                 ms,
+                                float                       size,
+                                float                       edge_mix,
+                                const std::optional<Color>& fill)
 {
+    const bool filled = fill && is_outlined(ms);
+    const auto level  = [](float v) { return static_cast<int>(std::lround(clamp01(v) * 255.0f)); };
     if (!(size > 0.0f) || !std::isfinite(size))
         size = 6.0f;
-    const auto key = std::make_tuple(static_cast<int>(ms),
-                                     static_cast<int>(std::lround(size * 100.0f)),
-                                     static_cast<int>(std::lround(edge_mix * 1000.0f)));
-    auto       it  = marker_ids.find(key);
+    const auto key =
+        std::make_tuple(static_cast<int>(ms),
+                        static_cast<int>(std::lround(size * 100.0f)),
+                        static_cast<int>(std::lround(edge_mix * 1000.0f)),
+                        filled ? level(fill->r) << 16 | level(fill->g) << 8 | level(fill->b) : -1);
+    auto it = marker_ids.find(key);
     if (it != marker_ids.end())
         return it->second;
-    const int id = static_cast<int>(marker_ids.size());
-    w.define_marker(id, marker_parts(ms, size, edge_mix));
+    const int               id    = static_cast<int>(marker_ids.size());
+    std::vector<MarkerPart> parts = marker_parts(ms, size, edge_mix);
+    if (filled)
+    {
+        MarkerPart inside = parts[0];
+        inside.filled     = true;
+        inside.color      = *fill;
+        parts.insert(parts.begin(), std::move(inside));
+    }
+    w.define_marker(id, parts);
     marker_ids.emplace(key, id);
     return id;
 }
@@ -947,24 +966,25 @@ std::vector<uint32_t> distinct_vertices(std::span<const float> x,
 // `borrow` false: x/y point at storage that dies before the list is replayed
 // (rebuilt geometry, derived head tips), so the points are copied through
 // use_marker() instead of borrowed by the series command.
-void emit_markers(SceneContext&             c,
-                  std::span<const float>    x,
-                  std::span<const float>    y,
-                  const DataToSvg&          m,
-                  double                    x_offset,
-                  double                    y_offset,
-                  MarkerStyle               ms,
-                  float                     size,
-                  const Color&              col,
-                  float                     alpha,
-                  const std::vector<Color>& colors   = {},
-                  float                     edge_mix = 0.0f,
-                  bool                      borrow   = true)
+void emit_markers(SceneContext&               c,
+                  std::span<const float>      x,
+                  std::span<const float>      y,
+                  const DataToSvg&            m,
+                  double                      x_offset,
+                  double                      y_offset,
+                  MarkerStyle                 ms,
+                  float                       size,
+                  const Color&                col,
+                  float                       alpha,
+                  const std::vector<Color>&   colors   = {},
+                  float                       edge_mix = 0.0f,
+                  bool                        borrow   = true,
+                  const std::optional<Color>& fill     = {})
 {
     const size_t n = std::min(x.size(), y.size());
     if (n == 0 || ms == MarkerStyle::None)
         return;
-    const int   id         = c.marker_symbol(ms, size, edge_mix);
+    const int   id         = c.marker_symbol(ms, size, edge_mix, fill);
     const float margin     = size + 2.0f;
     VectorGroup g          = named_group(6, "markers");
     g.style.color          = col;
@@ -1470,7 +1490,8 @@ void emit_module_series(SceneContext&       c,
                              p.color.a * density,
                              colors,
                              mk.edge_mix,
-                             /*borrow=*/every_point && borrowed);
+                             /*borrow=*/every_point && borrowed,
+                             c.style.transparent_background ? std::nullopt : p.marker_fill);
                 break;
             }
             case SeriesPrimitive::Kind::Image:
@@ -2108,7 +2129,10 @@ void emit_legend(SceneContext& c, const AxesBase& axes, const LegendConfig& cfg)
             VectorStyle s;
             s.color   = e.color;
             s.opacity = e.alpha;
-            c.w.use_marker(6, c.marker_symbol(style, size), cx, y, s);
+            // Clear of the line, as in the plot.
+            const auto inside =
+                swatch.kind == SwatchKind::Line ? std::optional<Color>(bg) : std::nullopt;
+            c.w.use_marker(6, c.marker_symbol(style, size, 0.0f, inside), cx, y, s);
         };
 
         switch (swatch.kind)

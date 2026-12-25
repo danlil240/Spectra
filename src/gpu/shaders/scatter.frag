@@ -227,6 +227,7 @@ void main() {
     }
 
     float alpha;
+    float fill = 0.0;   // share of dash_pattern[4..6], the inside of a marker on a line
     if (is_filled) {
         // Filled shape: smooth edge
         alpha = smoothstep(aa, -aa, d);
@@ -235,6 +236,10 @@ void main() {
         float outer = smoothstep(aa, -aa, d);
         float inner = smoothstep(-aa, aa, d + stroke_w);
         alpha = outer * inner;
+        if (dash_pattern[7] > 0.0) {
+            fill  = 1.0 - inner;
+            alpha = outer;
+        }
     }
 
     if (alpha < 0.002) discard;
@@ -262,6 +267,8 @@ void main() {
         vec3 target = _pad2[1] >= 0.0 ? vec3(1.0) : vec3(0.0);
         base_color = mix(base_color, mix(base_color, target, abs(_pad2[1])), rim);
     }
+
+    base_color = mix(base_color, vec3(dash_pattern[4], dash_pattern[5], dash_pattern[6]), fill);
 
     out_color = vec4(base_color, base_alpha * opacity * alpha);
 }

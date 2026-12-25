@@ -27,6 +27,9 @@ from spectra._axes import Axes  # noqa: E402
 from tests.doc_decode import RecordingSession  # noqa: E402
 
 
+PT = 100 / 72   # pixels per point at matplotlib's default dpi
+
+
 # ─── Fakes ────────────────────────────────────────────────────────────────────
 
 class _FakeSeries:
@@ -618,7 +621,7 @@ def test_pyplot_plot_routes_fmt(fake_plt):
     assert [s.kind for s in lines] == ["line", "scatter"]
     assert lines[0].letter == "r" and lines[0].width == 3.0
     assert lines[0].line_style == "-"
-    assert lines[1].letter == "b" and lines[1].marker_size == 6.0
+    assert lines[1].letter == "b" and lines[1].marker_size == pytest.approx(6 * PT)
     assert lines[1].marker_style == "o"
     dashed = ax.created[-1]
     assert dashed.letter == "g" and dashed.line_style == "--"
@@ -631,7 +634,7 @@ def test_pyplot_plot_line_with_markers_and_keywords(fake_plt):
     assert s.kind == "line" and s.letter == "k"
     assert s.line_style == "-." and s.marker_style == "^"
     (s,) = plt.plot([0, 1], [1, 2], linestyle="dotted", marker="s", ms=4)
-    assert s.line_style == ":" and s.marker_style == "s" and s.marker_size == 4.0
+    assert s.line_style == ":" and s.marker_style == "s" and s.marker_size == pytest.approx(4 * PT)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         (s,) = plt.plot([0, 1], [1, 2], linestyle=(0, (5, 2)), marker="8")
@@ -682,7 +685,7 @@ def test_pyplot_unknown_kwargs_warn_once(fake_plt):
     assert [str(x.message) for x in w] == [
         "spectra.pyplot.scatter: keyword 'zorder' is not supported and was ignored"]
     ax, _ = fake_plt
-    assert ax.created[0].marker_size == 5.0 and ax.created[0].letter == "k"
+    assert ax.created[0].marker_size == pytest.approx(5 * PT) and ax.created[0].letter == "k"
 
 
 def test_pyplot_hist_returns_counts_and_edges(fake_plt):

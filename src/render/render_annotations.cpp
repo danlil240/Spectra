@@ -357,10 +357,10 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
     { annotation_draws_.push_back({k, first, count, pc}); };
 
     // ── Box: background + border ──
+    // LegendConfig::uses_*_color: black RGB without the has_* flag = theme colour.
+    const Color bg =
+        config.uses_bg_color() ? config.bg_color : theme_color(tc.tooltip_bg, theme_, 0.9f);
     {
-        // LegendConfig::uses_*_color: black RGB without the has_* flag = theme colour.
-        const Color bg =
-            config.uses_bg_color() ? config.bg_color : theme_color(tc.tooltip_bg, theme_, 0.9f);
         const Color         border = config.uses_border_color() ? config.border_color
                                                                 : theme_color(tc.border_subtle, theme_);
         SeriesPushConstants pc{};
@@ -405,6 +405,13 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
             mpc.marker_type = static_cast<uint32_t>(style);
             mpc.point_size  = size;
             mpc.marker_size = size;
+            if (swatch.kind == SwatchKind::Line)   // clear of the line, as in the plot
+            {
+                mpc.dash_pattern[4] = bg.r;
+                mpc.dash_pattern[5] = bg.g;
+                mpc.dash_pattern[6] = bg.b;
+                mpc.dash_pattern[7] = 1.0f;
+            }
             add(AnnotationDraw::Kind::Marker, b.point(cx, my), 1, mpc);
         };
 

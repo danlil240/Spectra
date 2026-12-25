@@ -344,6 +344,13 @@ void Renderer::draw_series_markers(SeriesGpuData&         gpu,
     pc.marker_type = marker.marker_type;
     pc._pad2[1]    = marker.edge_mix;
     pc.point_size  = p.size;
+    if (p.marker_fill && !colormapped && !transparent_background_)
+    {
+        pc.dash_pattern[4] = p.marker_fill->r;
+        pc.dash_pattern[5] = p.marker_fill->g;
+        pc.dash_pattern[6] = p.marker_fill->b;
+        pc.dash_pattern[7] = 1.0f;
+    }
     // Points apart in the buffer: scatter.vert reads every stride-th one.
     const uint32_t stride = with_values ? 1 : p.stride;
     pc.line_style         = stride == 1 ? 0 : (first % stride) << 16 | stride;

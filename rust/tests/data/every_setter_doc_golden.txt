@@ -373,7 +373,7 @@ FigureDoc {
                         visible: true,
                         line_style: Dotted,
                         marker_style: TriangleUp,
-                        marker_size: 6.0,
+                        marker_size: 8.4,
                         opacity: 1.0,
                         excluded_from_autoscale: false,
                         show_in_legend: true,

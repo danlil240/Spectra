@@ -214,7 +214,7 @@ extern "C"
         }
         mgr->bind(sc, command_id);
         if (&to != mgr)
-            to.bind(sc, command_id);
+            to.bind_default(sc, command_id);
         return 0;
     }
 
@@ -1089,7 +1089,7 @@ void PluginManager::move_to_window(CommandRegistry* reg,
         for (const auto& b : handles_->shortcuts.all_bindings())
             if (old_shortcuts->command_for_shortcut(b.shortcut) == b.command_id
                 && reg->find(b.command_id))
-                shortcuts->bind(b.shortcut, b.command_id);
+                shortcuts->bind_default(b.shortcut, b.command_id);
     }
 }
 

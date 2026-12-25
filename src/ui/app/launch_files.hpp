@@ -84,7 +84,7 @@ struct LaunchArgs
     // --addon NAME ARGS...: the add-on to start for, and its own arguments.
     std::string              addon;
     std::vector<std::string> addon_args;
-    std::vector<std::string> warnings;   // unknown options, one line each
+    std::vector<std::string> warnings;   // printed one line each
     std::string              error;      // non-empty: print it and exit with code 2
     bool                     show_help    = false;
     bool                     show_version = false;
@@ -95,7 +95,7 @@ struct LaunchArgs
 // (also --layout=FILE), --no-plugins, --version/-v, --help/-h and
 // --no-native-dialogs (read by init_native_dialog_policy(), accepted here) and
 // --addon NAME, which takes the rest of the line.  Everything after "--" is a
-// file.  Unknown options produce a warning and are otherwise ignored.
+// file.  An unknown option is an error.
 // Positional paths are kept as given; the caller checks they exist and routes
 // them with classify_open_file().
 LaunchArgs parse_launch_args(int argc, const char* const* argv);

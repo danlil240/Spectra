@@ -261,7 +261,7 @@ std::string launch_usage()
            "GPU-accelerated scientific plotting application.\n"
            "\n"
            "Files are opened as if dropped on the window: CSV/TSV files open the\n"
-           "column picker, ULog (.ulg) and MCAP (.mcap) logs open in the log browser,\n"
+           "column picker, ULog (.ulg) and MCAP (.mcap) logs open in the Data panel,\n"
            "and .spectra layouts open like File > Open Layout.  Native plugins add\n"
            "file types and folders (see SPECTRA_PLUGIN_PATH).\n"
            "\n"

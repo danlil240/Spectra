@@ -52,7 +52,7 @@ panes refer to figures by position in the file, not by this session's ids.
 | `csv://<file>#<column>` | Column of a CSV file; x is the row index |
 | `csv://<file>?x=<column>#<column>` | Same, with an x column, e.g. `csv://flight.csv?x=time#alt` |
 | `csv://<file>?x=<column>&dates=dmy#<column>` | Same, when the dates of the x column read both ways (03/04/2024): `dmy` day first, `mdy` month first |
-| `ulog://<topic>.<field>` | PX4 ULog field, e.g. `ulog://vehicle_attitude.roll` — **reserved**: saved and shown, not resolved yet |
+| `ulog://<topic>.<field>` | Field of the open PX4 ULog, e.g. `ulog://vehicle_attitude.q[0]`; `ulog://sensor_gps/1.<field>` for the second instance of a topic |
 
 A layout is not a saved document: **File > Save** (`Ctrl+S`) writes a
 workspace that contains the data; a layout only says where the data comes
@@ -90,7 +90,8 @@ resolved:
   working directory, and the column is matched by header name (`Column N` for
   files without a header row). The axes' saved transform steps (scale, offset,
   abs, ...) are applied to the loaded data.
-- **ulog://** — reported as unresolved for now.
+- **ulog://** — read from the ULog that is open in the window. Open the log
+  first, then the layout; without an open log the series is unresolved.
 
 A series whose binding cannot be resolved stays empty and its legend shows
 `<label> [unresolved: <uri>]`. The **Data Bindings** window opens and lists
@@ -101,9 +102,9 @@ picked, and their bindings name it, so a layout exported afterwards opens with
 it. Saving the layout again writes the original labels, not the
 `[unresolved: ...]` text.
 
-When a layout is opened in an empty window it also restores the theme, data
-palette, panel visibility and dock arrangement; opened next to existing
-figures it only adds tabs.
+When a layout is opened in an empty window it also restores the data palette,
+panel visibility and dock arrangement; opened next to existing figures it only
+adds tabs. The theme stays the one of your settings.
 
 ## Limitations
 

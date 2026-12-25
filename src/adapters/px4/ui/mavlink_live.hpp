@@ -116,8 +116,8 @@ class MavlinkLive
 
     // Adds field `field` of `channel` to `ax` as a live line, with the history
     // the bridge still holds.  A first series sets the X label and makes the
-    // axes follow new data over view_seconds().  Null with `error` set when the
-    // connection or the channel does not exist.
+    // axes follow new data over view_seconds(), from 0 on until that is full.  Null with `error`
+    // set when the connection or the channel does not exist.
     LineSeries* plot(uint32_t           id,
                      const std::string& channel,
                      const std::string& field,
@@ -226,16 +226,27 @@ class MavlinkLive
         LiveGapDetector gap;
         double          last_t   = 0.0;
         bool            has_last = false;
+        // Where the line is, to know it again when an undone one comes back.
+        uint64_t figure = 0;   // Figure::instance_id()
+        uint64_t node   = 0;   // Series::node_id()
     };
 
     // Appends the samples of `feed` that arrived since its cursor.
     size_t pump(Series& s, Feed& feed);
-    void   set_status(std::string text, bool error);
+    // The feed of `s`; one that comes back through redo (or a move to another plot) gets
+    // the feed it had.  Null when it is not a live one.
+    Feed* feed_of(const Figure& figure, const Series& s);
+    // Puts the feeds of series that are gone aside.
+    void put_dead_feeds_aside();
+    // Lets the followed window of `ax` start at 0 until the data fills it.
+    void place_window(Axes& ax) const;
+    void set_status(std::string text, bool error);
 
     std::vector<std::unique_ptr<Connection>> connections_;
     uint32_t                                 next_id_ = 1;
     std::function<void()>                    wake_;
-    std::unordered_map<uint64_t, Feed>       feeds_;   // Series::instance_id()
+    std::unordered_map<uint64_t, Feed>       feeds_;    // Series::instance_id()
+    std::vector<Feed>                        undone_;   // of lines that are gone, newest last
     std::vector<px4::TelemetryMessage>       scratch_;
     std::vector<LinkState>                   last_states_;   // seen by tick()
     std::chrono::steady_clock::time_point    last_refresh_{};

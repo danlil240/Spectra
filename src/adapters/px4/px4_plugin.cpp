@@ -34,6 +34,7 @@
     #include "ui/data_sidebar/data_sidebar_model.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/logs/log_browser_panel.hpp"
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/shell/panel_registry.hpp"
@@ -165,10 +166,12 @@ class Px4Window
                                [&]
                                {
                                    const auto shown = host_.shown_figures();
-                                   Axes*      ax    = nullptr;
-                                   if (new_subplot && !shown.empty() && shown.front())
-                                       ax = empty_subplot(*shown.front());
-                                   plot_live(connection, channel, field, ax);
+                                   plot_live(
+                                       connection,
+                                       channel,
+                                       field,
+                                       nullptr,
+                                       new_subplot && !shown.empty() ? shown.front() : nullptr);
                                });
             });
 
@@ -206,6 +209,18 @@ class Px4Window
                 problem_.guard("live update", [&] { live_.update(figure); });
                 problem_.guard("timeline", [&] { move_through_log(figure); });
                 problem_.guard("flight mode names", [&] { draw_mode_names(); });
+                problem_.guard("new live plot",
+                               [&]
+                               {
+                                   if (new_live_subplot_ != 0
+                                       && scroll_to_subplot(figure,
+                                                            new_live_subplot_,
+                                                            ui::figure_area(&figure)))
+                                   {
+                                       new_live_subplot_ = 0;
+                                       wake_();   // seen in the next frame
+                                   }
+                               });
             });
         // Every pass of the main loop, also while the window is idle: every
         // figure is fed (one in a hidden tab keeps its history), only shown
@@ -311,11 +326,13 @@ class Px4Window
         view->plot_payload(payload, axes);
     }
 
-    // A field of a MAVLink channel, or all of them when @p field is empty.
+    // A field of a MAVLink channel, or all of them when @p field is empty; as one undo step.
+    // @p subplot_of: into a new subplot of this figure.
     void plot_live(uint32_t           connection,
                    const std::string& channel,
                    const std::string& field,
-                   Axes*              axes)
+                   Axes*              axes,
+                   Figure*            subplot_of = nullptr)
     {
         ui::logs::LogBrowserPanel* logs = host_.log_browser();
         const auto*                c    = live_.find(connection);
@@ -324,16 +341,29 @@ class Px4Window
         const std::vector<std::string> fields =
             field.empty() ? ui::live::MavlinkLive::channel_fields(*c, channel)
                           : std::vector<std::string>{field};
-        // One axes for all of them; without one a figure is made.
-        Axes* ax = fields.empty() ? nullptr : logs->axes_for(axes);
-        if (!ax)
+        if (fields.empty())
             return;
-        for (const std::string& f : fields)
-        {
-            std::string error;
-            if (!live_.plot(connection, channel, f, *ax, error))
-                host_.toasts().error("Could not plot " + channel, error);
-        }
+        logs->edit(subplot_of,
+                   axes,
+                   fields.size() > 1 ? "Plot channel" : "Plot field",
+                   [&]
+                   {
+                       if (subplot_of)
+                       {
+                           axes              = empty_subplot(*subplot_of);
+                           new_live_subplot_ = axes ? axes->instance_id() : 0;
+                       }
+                       // One axes for all of them; without one a figure is made.
+                       Axes* ax = logs->axes_for(axes);
+                       if (!ax)
+                           return;
+                       for (const std::string& f : fields)
+                       {
+                           std::string error;
+                           if (!live_.plot(connection, channel, f, *ax, error))
+                               host_.toasts().error("Could not plot " + channel, error);
+                       }
+                   });
     }
 
     // ─── Started for PX4 (spectra --addon PX4) ───────────────────────────
@@ -932,6 +962,7 @@ class Px4Window
     uint64_t                        frame_update_        = 0;
     uint64_t                        tick_                = 0;
     uint64_t                        status_segment_      = 0;
+    uint64_t                        new_live_subplot_    = 0;   // to scroll to
     Px4LogPlayhead                  playhead_;
 };
 

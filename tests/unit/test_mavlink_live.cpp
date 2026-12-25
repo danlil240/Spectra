@@ -24,6 +24,8 @@
     #include "adapters/px4/mavlink/px4_bridge.hpp"
     #include "adapters/px4/ui/mavlink_provider.hpp"
     #include "adapters/px4/ui/mavlink_live.hpp"
+    #include "ui/commands/doc_edit.hpp"
+    #include "ui/commands/undo_manager.hpp"
 
     #ifdef SPECTRA_USE_IMGUI
         #include <imgui.h>
@@ -365,6 +367,84 @@ TEST(MavlinkLive, APlotStartsWithTheHistoryAndFollowsNewData)
     EXPECT_EQ(nan_count(*s), 0u);
 }
 
+// Time 0 is the start of the link: the window does not begin before it.
+TEST(MavlinkLive, TheViewStartsAtZeroUntilTheWindowIsFull)
+{
+    Rig rig;
+    rig.live.set_view_seconds(4.0);
+    rig.bridge->begin_listening();
+    rig.run(100);   // to 1.98 s
+
+    Figure        fig;
+    Figure* const shown[] = {&fig};
+    Axes&         ax      = fig.subplot(1, 1, 1);
+    Axes&         other   = fig.subplot(2, 1, 2);
+    other.sharex(ax);
+    std::string error;
+    ASSERT_NE(rig.live.plot(rig.id, "ATTITUDE", "roll", ax, error), nullptr) << error;
+    EXPECT_NEAR(ax.x_limits().min, 0.0, 1e-9);
+    EXPECT_NEAR(ax.x_limits().max, 4.0, 1e-9);
+    EXPECT_TRUE(ax.is_presented_buffer_following());
+
+    rig.run(50);
+    rig.live.tick(shown);
+    EXPECT_NEAR(ax.x_limits().max, 4.0, 1e-9);
+
+    rig.run(100);   // to 4.98 s
+    rig.live.tick(shown);
+    EXPECT_NEAR(ax.x_limits().min, 0.98, 1e-6);
+    EXPECT_NEAR(ax.x_limits().max, 4.98, 1e-6);
+    EXPECT_NEAR(other.x_limits().max, 4.98, 1e-6);
+
+    rig.live.set_view_seconds(10.0);
+    rig.live.tick(shown);
+    EXPECT_NEAR(ax.x_limits().min, 0.0, 1e-6);
+    EXPECT_NEAR(ax.x_limits().max, 10.0, 1e-6);
+    rig.live.set_view_seconds(2.0);
+    rig.live.tick(shown);
+    EXPECT_NEAR(ax.x_limits().max, 4.98, 1e-6);
+}
+
+// Undo takes a live line away; redo brings it back, and it goes on receiving.
+TEST(MavlinkLive, AnUndoneLineIsLiveAgainAfterRedo)
+{
+    Rig rig;
+    rig.bridge->begin_listening();
+    rig.run(10);
+    Figure               fig;
+    Figure* const        shown[] = {&fig};
+    Axes&                ax      = fig.subplot(1, 1, 1);
+    spectra::UndoManager undo;
+    std::string          error;
+    ASSERT_TRUE(spectra::edit_structure(&undo,
+                                        fig,
+                                        "Plot field",
+                                        [&](spectra::StructureChange&)
+                                        { rig.live.plot(rig.id, "ATTITUDE", "roll", ax, error); }))
+        << error;
+    rig.run(5);
+    rig.live.tick(shown);
+    ASSERT_EQ(ax.series().size(), 1u);
+    EXPECT_EQ(ax.series()[0]->label(), "ATTITUDE.roll");
+
+    undo.undo();
+    EXPECT_TRUE(ax.series().empty());
+    rig.run(5);
+    rig.live.tick(shown);
+    EXPECT_EQ(rig.live.feed_count(), 0u);
+
+    undo.redo();
+    ASSERT_EQ(ax.series().size(), 1u);
+    rig.run(5);
+    rig.live.tick(shown);
+    EXPECT_EQ(rig.live.feed_count(), 1u);
+    // With what came while it was gone.
+    const auto p = points(*ax.series()[0]);
+    ASSERT_EQ(p.size(), 25u);
+    EXPECT_DOUBLE_EQ(p.back().second, 24.0);
+    EXPECT_TRUE(rig.live.live_field(*ax.series()[0]).has_value());
+}
+
 TEST(MavlinkLive, AFieldOfASavedLayoutWaitsForItsChannel)
 {
     Rig    rig;
@@ -630,6 +710,7 @@ TEST(MavlinkLive, AHiddenFigureKeepsItsSamplesWithoutAskingForADraw)
 TEST(MavlinkLive, PauseHoldsTheViewAndKeepsRecording)
 {
     Rig rig;
+    rig.live.set_view_seconds(0.5);   // full from the start
     rig.bridge->begin_listening();
     rig.run(50);   // 0 .. 0.98 s
     Figure      fig;
@@ -668,6 +749,7 @@ TEST(MavlinkLive, PauseHoldsTheViewAndKeepsRecording)
 TEST(MavlinkLive, APlotAddedWhilePausedIsHeldToo)
 {
     Rig rig;
+    rig.live.set_view_seconds(0.5);   // full from the start
     rig.bridge->begin_listening();
     rig.run(50);
     Figure        fig;

@@ -1,5 +1,6 @@
 // An x column made from other columns of a CSV file.
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -147,6 +148,27 @@ TEST(CsvXFormula, TheTimeBetweenDatesIsNoDate)
     ASSERT_TRUE(clock.is_datetime(0));
     EXPECT_TRUE(CsvFormula(clock, "time + ms / 1e3").is_datetime());
     EXPECT_FALSE(CsvFormula(clock, "time / 3600").is_datetime()) << "hours";
+}
+
+// A recording can begin long before the first row that has every value.
+TEST(CsvXFormula, DatesAreToldByTheFirstRowWithAValue)
+{
+    CsvData data = parse_csv_text("start,end,ms\n2024-03-10 09:30:00,2024-03-11 09:30:00,500\n");
+    ASSERT_TRUE(data.is_datetime(0) && data.is_datetime(1));
+    const size_t missing = 10'001;
+    for (std::vector<double>& column : data.columns)
+        column.insert(column.begin(), missing, column.front());
+    std::fill_n(data.columns[1].begin(), missing, std::nan(""));
+    data.num_rows += missing;
+
+    CsvFormula took(data, "end - start");
+    EXPECT_DOUBLE_EQ(took.at(missing), 86400.0);
+    EXPECT_FALSE(took.is_datetime());
+    EXPECT_TRUE(CsvFormula(data, "end + ms / 1e3").is_datetime());
+
+    // No row tells: nothing to call a date.
+    std::fill(data.columns[1].begin(), data.columns[1].end(), std::nan(""));
+    EXPECT_FALSE(CsvFormula(data, "end - start").is_datetime());
 }
 
 // "e" is 2.718 in every formula: the column of that name needs its number.

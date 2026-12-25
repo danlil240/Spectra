@@ -287,8 +287,7 @@ bool CsvFormula::gives_dates()
     // dates that are read, and is near the latest of them.
     static constexpr double HOUR = 3600.0;
     static constexpr double DAY  = 86400.0;
-    const size_t            rows = std::min<size_t>(data_->num_rows, 10'000);
-    for (size_t row = 0; row < rows; ++row)
+    for (size_t row = 0; row < data_->num_rows; ++row)
     {
         const double x = at(row);
         if (std::isnan(x))
@@ -306,7 +305,7 @@ bool CsvFormula::gives_dates()
         return std::abs(moved - step) < 1e-3
                && std::abs(x - latest) <= std::max(std::abs(latest) / 2.0, DAY);
     }
-    return true;
+    return false;   // no x in any row
 }
 
 double CsvFormula::at(size_t row)

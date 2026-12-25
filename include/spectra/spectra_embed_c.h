@@ -370,7 +370,8 @@ extern "C"
      * Returns 1 on success, 0 on failure. */
     int spectra_embed_render(SpectraEmbed* s, uint8_t* out_rgba);
 
-    /* Resize the surface. Returns 1 on success, 0 on failure. */
+    /* Resize the surface. Returns 1 on success, 0 on failure: it keeps its size
+     * then. */
     int spectra_embed_resize(SpectraEmbed* s, uint32_t width, uint32_t height);
 
     /* Render the current frame directly to a PNG file. Returns 1 on success. */

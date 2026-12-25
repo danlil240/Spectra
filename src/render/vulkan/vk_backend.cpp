@@ -841,6 +841,21 @@ bool VulkanBackend::give_up_msaa(const char* reason)
 
 bool VulkanBackend::create_offscreen_framebuffer(uint32_t width, uint32_t height)
 {
+    // Not every driver refuses a larger picture.
+    const VkPhysicalDeviceLimits& limits = ctx_.properties.limits;
+    const uint32_t max_w = std::min(limits.maxImageDimension2D, limits.maxFramebufferWidth);
+    const uint32_t max_h = std::min(limits.maxImageDimension2D, limits.maxFramebufferHeight);
+    if (width > max_w || height > max_h)
+    {
+        SPECTRA_LOG_ERROR("vulkan",
+                          "A picture of {}x{} is larger than the {}x{} the GPU can draw",
+                          width,
+                          height,
+                          max_w,
+                          max_h);
+        return false;
+    }
+
     try
     {
         vk::destroy_offscreen(ctx_.device, offscreen_);

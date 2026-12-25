@@ -1369,6 +1369,21 @@ TEST(EmbedCApi, WrongSurfaceConfigurationsAreRefused)
     spectra_embed_destroy(s);
 }
 
+TEST(EmbedCApi, AFailedResizeKeepsTheSurface)
+{
+    CSurface s;
+    spectra_axes_set_title(s.axes, "Title");
+    const auto before = s.picture();
+    ASSERT_EQ(spectra_embed_resize(s.embed, 100'000, 100'000), 0) << "larger than any GPU has";
+    EXPECT_STRNE(spectra_last_error(), "");
+    EXPECT_EQ(spectra_embed_is_valid(s.embed), 1);
+    EXPECT_EQ(spectra_embed_width(s.embed), 400u);
+    EXPECT_TRUE(s.picture() == before);
+    EXPECT_EQ(spectra_embed_resize(s.embed, 200, 150), 1);
+    std::vector<uint8_t> small(200 * 150 * 4);
+    EXPECT_EQ(spectra_embed_render(s.embed, small.data()), 1);
+}
+
 // Title, labels, limits and grid of 3D axes too.
 TEST(EmbedCApi, AxesSettersReach3DAxes)
 {

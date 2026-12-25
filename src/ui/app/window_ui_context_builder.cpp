@@ -1014,6 +1014,13 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->export_dialog.set_backend(options.backend);
     ui->export_dialog.set_start_dir_fn([ui_raw = ui.get()]()
                                        { return ui_raw->export_start_dir(); });
+    ui->export_dialog.set_overlay_fn(
+        [ui_raw = ui.get()](const Figure& figure)
+        {
+            return ui_raw->data_interaction
+                       ? ui_raw->data_interaction->capture_overlay_snapshot(figure)
+                       : OverlaySnapshot{};
+        });
     if (ui->imgui_ui)
     {
         ui->imgui_ui->set_settings_panel(&ui->settings_panel);

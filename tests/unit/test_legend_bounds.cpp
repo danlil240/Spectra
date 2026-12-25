@@ -16,6 +16,7 @@
 #include "render/text_fit.hpp"
 #include "core/figure_layout.hpp"
 #include "core/legend_layout.hpp"
+#include "draw/legend.hpp"
 
 #if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)
     #define SPECTRA_TEST_IMGUI_LEGEND 1
@@ -1379,4 +1380,58 @@ TEST(LegendBounds, StreamedDataHoldsTheCorner)
     // It ended.
     EXPECT_FALSE(data.update(n, 204.0));
     EXPECT_FALSE(data.update(++n, 204.1));
+}
+
+// An exported file has the legend where the window shows it, unless it would
+// cover data there at the size of the export.
+TEST(StaticLegendPlace, StartsFromTheCornerTheWindowShows)
+{
+    Figure                   fig({.width = 600, .height = 400});
+    auto&                    ax = fig.subplot(1, 1, 1);
+    const std::vector<float> x{0.0f, 1.0f, 2.0f, 3.0f, 4.0f};
+    const std::vector<float> flat(5, 0.0f);
+    auto&                    line = ax.line(x, flat).label("a");
+    ax.xlim(0.0, 4.0);
+    ax.ylim(-10.0, 10.0);
+    fig.compute_layout();
+
+    const std::vector<std::string> labels{"a"};
+    const TextMeasure font{[](const std::string& t) { return 7.0f * static_cast<float>(t.size()); },
+                           12.0f};
+    auto              place = [&]
+    {
+        return layout_static_legend(ax,
+                                    fig.legend(),
+                                    labels,
+                                    std::span(&font, 1),
+                                    LegendPosition::None);
+    };
+    const auto alone = place();
+    ASSERT_TRUE(alone.has_value());
+    EXPECT_NE(alone->corner, LegendPosition::BottomLeft);
+
+    ax.set_shown_legend({.corner = LegendPosition::BottomLeft});
+    auto shown = place();
+    ASSERT_TRUE(shown.has_value());
+    EXPECT_EQ(shown->corner, LegendPosition::BottomLeft);
+
+    // Dragged: the same corner and as far from it.
+    ax.set_shown_legend({.corner = LegendPosition::BottomLeft, .dx = 40.0f, .dy = -30.0f});
+    const auto dragged = place();
+    ASSERT_TRUE(dragged.has_value());
+    EXPECT_FLOAT_EQ(dragged->box.x, shown->box.x + 40.0f);
+    EXPECT_FLOAT_EQ(dragged->box.y, shown->box.y - 30.0f);
+
+    // Data under it: another corner.
+    std::vector<float> many_x, many_y;
+    for (int i = 0; i < 2000; ++i)
+    {
+        many_x.push_back(static_cast<float>(i % 40) * 0.02f);
+        many_y.push_back(-10.0f + static_cast<float>(i % 50) * 0.1f);
+    }
+    line.set_x(many_x).set_y(many_y);
+    ax.set_shown_legend({.corner = LegendPosition::BottomLeft});
+    shown = place();
+    ASSERT_TRUE(shown.has_value());
+    EXPECT_NE(shown->corner, LegendPosition::BottomLeft);
 }

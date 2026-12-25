@@ -49,7 +49,20 @@ bool marker_shows_slope(const DataMarker& m)
     const Axes* ax = m.axes.get();
     return m.dy_dx_valid && (!ax || ax->readout().slope);
 }
+
+std::string marker_slope_text(const DataMarker& m)
+{
+    return std::format("dy/dx: {:.4g}", m.dy_dx);
+}
 }   // namespace
+
+std::string marker_tip_text(const DataMarker& m)
+{
+    std::string text = marker_coord_text(m);
+    if (marker_shows_slope(m))
+        text += "\n" + marker_slope_text(m);
+    return text;
+}
 
 void DataMarkerManager::add(double        data_x,
                             double        data_y,
@@ -472,7 +485,7 @@ std::vector<TipBox> visible_tips(const std::vector<DataMarker>& markers,
         // Large values (epoch timestamps, big offsets) use fixed notation.
         t.coord = marker_coord_text(m);
         if (marker_shows_slope(m))
-            t.deriv = std::format("dy/dx: {:.4g}", m.dy_dx);
+            t.deriv = marker_slope_text(m);
         place_tip(t, m.series_label, k, map.viewport(), tips);
         tips.push_back(std::move(t));
     }

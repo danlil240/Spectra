@@ -1,6 +1,7 @@
 #pragma once
 
 #include <spectra/color.hpp>
+#include <spectra/fwd.hpp>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -30,6 +31,7 @@ struct OverlaySnapshot
         double      data_z       = 0.0;
         bool        is_3d        = false;
         int         series_index = -1;   // -1 = fall back to series_label match
+        std::string readout;             // what the tip shows below the name; not saved
     };
     std::vector<MarkerEntry> markers;
 
@@ -60,6 +62,10 @@ struct OverlaySnapshot
         float  dy         = 0.0f;
     };
     std::vector<LegendEntry> legends;
+
+    // The corner an automatic legend is in, per axes (indexed as above); None:
+    // not drawn yet, or placed by the figure.  For an export; not saved.
+    std::vector<LegendPosition> legend_corners;
 };
 
 }   // namespace spectra

@@ -166,7 +166,16 @@ OffscreenExportJob ExportOptionsDialog::make_job(const Figure&               fig
     job.style        = s.style;
     job.transparent  = s.transparent;
     job.vectors_only = s.vectors_only;
+    job.notes        = s.notes;
     return job;
+}
+
+std::shared_ptr<const FigureCopy> ExportOptionsDialog::copy_of(const Figure& figure) const
+{
+    if (!overlay_fn_)
+        return std::make_shared<const FigureCopy>(figure);
+    const OverlaySnapshot overlay = overlay_fn_(figure);
+    return std::make_shared<const FigureCopy>(figure, &overlay);
 }
 
 void ExportOptionsDialog::start_export(const Figure&               figure,
@@ -194,7 +203,7 @@ void ExportOptionsDialog::start_job(const Figure&      figure,
     image.request.png_width         = job.size.pixel_width;
     image.request.png_height        = job.size.pixel_height;
     ++running_;
-    image.figure = std::make_shared<const FigureCopy>(figure);
+    image.figure = copy_of(figure);
     // No wake function: wants_frames() keeps frames coming until it is ready.
     exports_->push(std::move(image),
                    [job](OffscreenPngQueue::Image& img) { render_offscreen_image(job, img); },
@@ -272,7 +281,7 @@ void ExportOptionsDialog::request_preview(Figure& figure)
         preview_dirty_ = false;
         return;
     }
-    preview_figure_        = std::make_shared<const FigureCopy>(figure);
+    preview_figure_        = copy_of(figure);
     OffscreenExportJob job = make_job(figure);
     job.figure             = preview_figure_.get();
     preview_dirty_         = false;
@@ -560,6 +569,10 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
     }
 
     ui::widgets::checkbox_field("Transparent background", s.transparent);
+    ui::widgets::checkbox_field("Notes and data tips", s.notes);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Draw the notes and the data tips of 2D plots.\n"
+                          "Data tips of 3D plots are only drawn in the window.");
     ImGui::BeginDisabled(raster);
     ui::widgets::checkbox_field("Large series as shapes", s.vectors_only);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))

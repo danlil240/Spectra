@@ -43,6 +43,10 @@ struct DataMarker
     bool                    selected    = false;   // picked for arrow-key stepping / delta readout
 };
 
+// The lines of a 2D data tip below the series name: the coordinates and, where
+// it means something, the slope.
+std::string marker_tip_text(const DataMarker& m);
+
 // Manages a collection of persistent data markers.
 // Markers survive zoom/pan and are drawn as pinned indicators on the canvas.
 class DataMarkerManager

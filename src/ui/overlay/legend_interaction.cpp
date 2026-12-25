@@ -295,6 +295,12 @@ void LegendInteraction::set_drag_offset(uintptr_t figure_id, size_t axes_index, 
     offset.dy    = dy;
 }
 
+LegendPosition LegendInteraction::best_corner(uintptr_t figure_id, size_t axes_index) const
+{
+    const auto it = best_corner_.find(make_offset_key(figure_id, axes_index));
+    return it != best_corner_.end() ? it->second : LegendPosition::None;
+}
+
 size_t LegendInteraction::window_slot(uintptr_t figure_id, size_t axes_index, bool& fresh)
 {
     const OffsetKey key = make_offset_key(figure_id, axes_index);

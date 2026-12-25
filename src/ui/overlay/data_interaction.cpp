@@ -2565,6 +2565,7 @@ OverlaySnapshot DataInteraction::capture_overlay_snapshot(const Figure& figure) 
         me.is_3d           = m.is_3d;
         me.series_label    = m.series_label;
         me.point_index     = m.point_index;
+        me.readout         = m.is_3d ? std::string() : marker_tip_text(m);
         const Axes*   ax   = m.axes.get();
         const Axes3D* ax3d = m.axes3d.get();
         const Series* s    = m.series.get();
@@ -2622,6 +2623,8 @@ OverlaySnapshot DataInteraction::capture_overlay_snapshot(const Figure& figure) 
             le.outside       = ax && best && ax->outside_legend_area().w > 0.0f;
             if (moved || le.outside)
                 snap.legends.push_back(le);
+            snap.legend_corners.push_back(best ? legend_.best_corner(fig_id, idx)
+                                               : LegendPosition::None);
             ++idx;
         };
         for (const auto& ax : figure.axes())

@@ -50,6 +50,7 @@ struct ExportDialogSettings
     float          scale        = 1.0f;   ///< PNG pixel multiplier (HiDPI)
     bool           transparent  = false;
     bool           vectors_only = false;   ///< SVG / PDF: never embed a series as a picture
+    bool           notes        = true;    ///< The window's notes and data tips
 
     bool operator==(const ExportDialogSettings&) const = default;
 };

@@ -5,18 +5,27 @@
 #include <spectra/figure_registry.hpp>
 #include <spectra/logger.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <optional>
+#include <string_view>
 #include <system_error>
+#include <utility>
+#include <vector>
 
+#include "core/text_metrics.hpp"
 #include "platform/clipboard_image.hpp"
 #include "render/backend.hpp"
 #include "stb_image.h"
 #include "ui/app/window_png_export.hpp"
+#include "ui/overlay/axis_mapping.hpp"
+#include "ui/workspace/figure_copy.hpp"
 #include "ui/workspace/figure_serializer.hpp"
 
 #ifdef _WIN32
@@ -89,6 +98,261 @@ bool deliver_offscreen_image(OffscreenPngQueue::Image& image)
     return true;
 }
 
+namespace
+{
+
+constexpr float NOTE_FONT_PX = 14.0f;   // of a text annotation without a size
+constexpr float NOTE_LINE_H  = 18.0f;
+constexpr float NOTE_PAD_X   = 8.0f;
+constexpr float NOTE_PAD_Y   = 5.0f;
+constexpr float NOTE_WRAP_W  = 400.0f;   // as in the window
+constexpr float TIP_DISTANCE = 20.0f;    // from the point to the box
+
+// Words of `text` in lines of at most max_w pixels, `$` as it is.
+std::vector<std::string> note_lines(std::string_view text, float max_w)
+{
+    std::vector<std::string> lines(1);
+    std::string              word;
+    auto                     add_word = [&]
+    {
+        std::string& line   = lines.back();
+        std::string  longer = line.empty() ? word : line + " " + word;
+        if (line.empty() || inter_mathtext_width(longer, NOTE_FONT_PX) <= max_w)
+            line = std::move(longer);
+        else
+            lines.push_back(word);
+        word.clear();
+    };
+    for (const char c : text)
+    {
+        if (c == ' ' || c == '\n')
+            add_word();
+        else if (c == '$')
+            word += "\\$";
+        else if (c != '\r')
+            word += c;
+        if (c == '\n')
+            lines.emplace_back();
+    }
+    add_word();
+    std::erase_if(lines, [](const std::string& l) { return l.empty(); });
+    return lines;
+}
+
+// Draws the window's notes and data tips as annotations of the figure, which
+// has the size of the export.
+class NoteDrawer
+{
+   public:
+    explicit NoteDrawer(Axes& axes) : axes_(axes), map_(axes) {}
+
+    void note(const OverlaySnapshot::AnnotationEntry& n)
+    {
+        const std::vector<std::string> lines = note_lines(n.text, wrap_width());
+        const Anchor                   at    = anchor(map_, n.data_x, n.data_y);
+        if (lines.empty() || !at.seen)
+            return;
+        const Rect           box = sized(lines);
+        std::optional<Color> ink;
+        if (n.text_color.a > 0.0f)
+            ink = n.text_color;
+        draw(lines,
+             ink,
+             n.color,
+             at,
+             at.x + n.offset_x - box.w * 0.5f,
+             at.y + n.offset_y - box.h * 0.5f,
+             box);
+    }
+
+    void tip(const OverlaySnapshot::MarkerEntry& m)
+    {
+        const size_t  hosted = axes_.series().size();
+        const auto    index  = static_cast<size_t>(std::max(0, m.series_index));
+        const Axes*   side   = &axes_;
+        const Series* series = nullptr;
+        if (m.series_index >= 0 && index < hosted)
+            series = axes_.series()[index].get();
+        else if (m.series_index >= 0 && axes_.twin()
+                 && index - hosted < axes_.twin()->series().size())
+        {
+            side   = axes_.twin();
+            series = side->series()[index - hosted].get();
+        }
+        const AxisMapping map(axes_.viewport(),
+                              axes_.x_limits(),
+                              side->y_limits(),
+                              axes_.xscale(),
+                              side->yscale());
+        const Anchor      at = anchor(map, m.data_x, m.data_y);
+        if (!at.seen)
+            return;
+        std::vector<std::string> lines = note_lines(m.series_label, wrap_width());
+        if (lines.size() > 1)
+            lines.resize(1);
+        for (std::string& l : note_lines(m.readout, wrap_width()))
+            lines.push_back(std::move(l));
+        if (lines.empty())
+            return;
+        // Above the point, below it where there is no room or another tip.
+        const Rect  box   = sized(lines);
+        const float left  = at.x - box.w * 0.5f;
+        const float above = at.y - TIP_DISTANCE - box.h;
+        const float below = at.y + TIP_DISTANCE;
+        const Rect& vp    = axes_.viewport();
+        const bool  fits  = below + box.h <= vp.y + vp.h;
+        const bool  flip  = above < vp.y || (fits && covers_tip(left, above, box));
+        draw(lines,
+             std::nullopt,
+             series ? std::optional<Color>(series->color()) : std::nullopt,
+             at,
+             left,
+             flip ? below : above,
+             box);
+    }
+
+   private:
+    struct Anchor
+    {
+        float x = 0.0f, y = 0.0f;
+        bool  seen = false;   // in the plot
+    };
+
+    float wrap_width() const
+    {
+        return std::clamp(axes_.viewport().w - 2.0f * NOTE_PAD_X, 40.0f, NOTE_WRAP_W);
+    }
+
+    Anchor anchor(const AxisMapping& map, double x, double y) const
+    {
+        const Rect& vp = axes_.viewport();
+        if (!map.x_drawable(x) || !map.y_drawable(y))
+            return {};
+        const auto px = static_cast<float>(map.to_screen_x(x));
+        const auto py = static_cast<float>(map.to_screen_y(y));
+        return {px, py, px >= vp.x && px <= vp.x + vp.w && py >= vp.y && py <= vp.y + vp.h};
+    }
+
+    static Rect sized(const std::vector<std::string>& lines)
+    {
+        float w = 0.0f;
+        for (const std::string& l : lines)
+            w = std::max(w, inter_mathtext_width(l, NOTE_FONT_PX));
+        return {0.0f,
+                0.0f,
+                w + 2.0f * NOTE_PAD_X,
+                static_cast<float>(lines.size()) * NOTE_LINE_H + 2.0f * NOTE_PAD_Y};
+    }
+
+    bool covers_tip(float left, float top, const Rect& box) const
+    {
+        return std::ranges::any_of(drawn_,
+                                   [&](const Rect& d) {
+                                       return left < d.x + d.w && left + box.w > d.x
+                                              && top < d.y + d.h && top + box.h > d.y;
+                                   });
+    }
+
+    TextAnnotation& text_at(float px, float py, std::string_view text)
+    {
+        using Coord = decltype(std::declval<const TextAnnotation&>().x());
+        return axes_
+            .text(static_cast<Coord>(map_.to_data_x(px)),
+                  static_cast<Coord>(map_.to_data_y(py)),
+                  text)
+            .halign(TextAnnotation::HAlign::Center)
+            .valign(TextAnnotation::VAlign::Middle);
+    }
+
+    void draw(const std::vector<std::string>& lines,
+              const std::optional<Color>&     ink,
+              const std::optional<Color>&     edge,
+              const Anchor&                   at,
+              float                           left,
+              float                           top,
+              Rect                            box)
+    {
+        using Coord    = decltype(std::declval<const TextAnnotation&>().x());
+        const Rect& vp = axes_.viewport();
+        box.x          = std::clamp(left, vp.x, std::max(vp.x, vp.x + vp.w - box.w));
+        box.y          = std::clamp(top, vp.y, std::max(vp.y, vp.y + vp.h - box.h));
+        const float cx = box.x + box.w * 0.5f;
+        const float cy = box.y + box.h * 0.5f;
+
+        // One box behind all lines: an annotation is one line, so its text is
+        // spaces as wide as the box needs beside its padding.
+        TextAnnotation::Box background;
+        background.pad        = (box.h - NOTE_LINE_H) * 0.5f;
+        background.edge       = edge;
+        const float     gap   = std::max(0.1f, inter_mathtext_width(" ", NOTE_FONT_PX));
+        const float     w     = std::max(gap, box.w - 2.0f * background.pad);
+        const auto      n     = static_cast<size_t>(std::ceil(w / gap));
+        TextAnnotation& frame = text_at(cx, cy, std::string(n, ' '));
+        frame.bbox(background)
+            .arrow_to(static_cast<Coord>(map_.to_data_x(at.x)),
+                      static_cast<Coord>(map_.to_data_y(at.y)));
+        if (edge)
+            frame.color(*edge);
+        for (size_t i = 0; i < lines.size(); ++i)
+        {
+            const float     y = box.y + NOTE_PAD_Y + (static_cast<float>(i) + 0.5f) * NOTE_LINE_H;
+            TextAnnotation& l = text_at(cx, y, lines[i]);
+            if (ink)
+                l.color(*ink);
+        }
+        drawn_.push_back(box);
+    }
+
+    Axes&             axes_;
+    AxisMapping       map_;
+    std::vector<Rect> drawn_;
+};
+
+// Legends where the window has them, and its notes and data tips.
+void add_window_overlay(Figure& fig, const OverlaySnapshot& overlay, bool notes)
+{
+    std::vector<AxesBase*> all;
+    for (const auto& ax : fig.axes_mut())
+        all.push_back(ax.get());
+    for (const auto& ax : fig.all_axes_mut())
+        all.push_back(ax.get());
+    for (size_t i = 0; i < all.size() && i < overlay.legend_corners.size(); ++i)
+        if (all[i] && overlay.legend_corners[i] != LegendPosition::None)
+            all[i]->set_shown_legend({.corner = overlay.legend_corners[i]});
+    for (const auto& le : overlay.legends)
+    {
+        AxesBase* ax = le.axes_index < all.size() ? all[le.axes_index] : nullptr;
+        if (!ax)
+            continue;
+        AxesBase::ShownLegend shown = ax->shown_legend();
+        shown.dx                    = le.dx;
+        shown.dy                    = le.dy;
+        ax->set_shown_legend(shown);
+        // As DataInteraction::append_overlay_snapshot().
+        if (le.outside && fig.legend().position == LegendPosition::Best)
+            ax->set_viewport(Rect{0.0f, 0.0f, 100.0f, 100.0f}, 1.0f);
+    }
+    if (!notes || (overlay.annotations.empty() && overlay.markers.empty()))
+        return;
+
+    fig.compute_layout();
+    for (size_t i = 0; i < fig.axes_mut().size(); ++i)
+    {
+        Axes* ax = fig.axes_mut()[i].get();
+        if (!ax || !(ax->viewport().w > 0.0f) || !(ax->viewport().h > 0.0f))
+            continue;
+        NoteDrawer drawer(*ax);
+        for (const auto& m : overlay.markers)
+            if (!m.is_3d && m.axes_index == i)
+                drawer.tip(m);
+        for (const auto& n : overlay.annotations)
+            if (n.axes_index == i)
+                drawer.note(n);
+    }
+}
+
+}   // namespace
+
 bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
 {
     // The Export dialogs, their previews and the window exports each have a
@@ -129,6 +393,8 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
     fig->set_size(job.size.layout_width, job.size.layout_height);
     // A file is one frame: never let a live figure keep the runtime spinning.
     fig->anim_ = FigureAnimState{};
+    if (job.figure->overlay)
+        add_window_overlay(*fig, *job.figure->overlay, job.notes);
 
     ExportOptions opts;
     opts.theme        = job.export_theme;

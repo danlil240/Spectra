@@ -134,6 +134,45 @@ TEST_F(OffscreenExportGpu, SvgAndPdfHonourStyleAndTransparency)
     EXPECT_EQ(read_all(job_.out_path).rfind("%PDF", 0), 0u);
 }
 
+// What the window draws over the plot: its notes and data tips.
+TEST_F(OffscreenExportGpu, NotesAndDataTipsAreInTheFile)
+{
+    OverlaySnapshot                  overlay;
+    OverlaySnapshot::AnnotationEntry note;
+    note.data_x = 1.0;
+    note.data_y = 2.0;
+    note.text   = "costs 5$ or 6$";
+    overlay.annotations.push_back(note);
+    OverlaySnapshot::MarkerEntry tip;
+    tip.data_x       = 3.0;
+    tip.data_y       = 3.0;
+    tip.series_label = "pinned";
+    tip.series_index = 0;
+    tip.readout      = "X: 3   Y: 3";
+    overlay.markers.push_back(tip);
+    tip.data_x       = 100.0;   // out of view
+    tip.series_label = "unseen";
+    overlay.markers.push_back(tip);
+    const FigureCopy copy(fig_, &overlay);
+
+    job_.figure   = &copy;
+    job_.format   = ExportFormat::Svg;
+    job_.out_path = (dir_ / "notes.svg").string();
+    ASSERT_TRUE(run_offscreen_export(job_));
+    const std::string svg = read_all(job_.out_path);
+    EXPECT_NE(svg.find("costs 5$ or 6$"), std::string::npos);
+    EXPECT_NE(svg.find(">pinned<"), std::string::npos);
+    EXPECT_NE(svg.find("X: 3 "), std::string::npos);
+    EXPECT_EQ(svg.find("unseen"), std::string::npos);
+
+    job_.notes    = false;
+    job_.out_path = (dir_ / "plain.svg").string();
+    ASSERT_TRUE(run_offscreen_export(job_));
+    const std::string plain = read_all(job_.out_path);
+    EXPECT_EQ(plain.find("costs"), std::string::npos);
+    EXPECT_EQ(plain.find("pinned"), std::string::npos);
+}
+
 TEST_F(OffscreenExportGpu, UnknownStyleFails)
 {
     job_.style    = "comic-sans";

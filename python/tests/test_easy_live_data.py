@@ -1,6 +1,7 @@
 """spectra.plot() and its relatives against a real backend: what their arguments
 do, and how the view follows data that changes."""
 
+import math
 import os
 import sys
 import time
@@ -166,6 +167,63 @@ def test_live_time_is_the_clocks_also_for_a_slow_callback(easy):
     assert calls[0][1] == 0.0
     assert calls[-1][1] == pytest.approx(clock, abs=0.03)
     assert sum(dt for _, _, dt in calls[1:]) == pytest.approx(calls[-1][1])
+
+
+def _live(easy, callback, points, **kwargs):
+    """sp.live(callback) until @p points values were returned: its axes and line."""
+    easy._ensure_figure()._visible = True   # it has no window here
+    calls = []
+
+    def count(t):
+        if len(calls) == points:
+            easy._live_stop_events[-1].set()
+            return None
+        calls.append(t)
+        return callback(t)
+
+    sp.live(count, **{"fps": 1000, **kwargs})
+    easy._live_threads[-1].join(20)
+    assert len(calls) == points
+    doc = _doc(easy._session, easy._current_fig.id)
+    axes = {"live_window": 0.0, "x_limits": None, "y_limits": None, **doc["axes"][0]["axes"][1]}
+    return axes, doc["data"][len(doc["series"]) - 1]["samples"][1]
+
+
+@pytest.mark.parametrize("window", [10, 3, None])
+def test_live_leaves_the_view_to_the_window(easy, window):
+    # Limits set for every value would undo each zoom and pan in the window.
+    axes, line = _live(easy, lambda t: 0.001 * t, 20, window=window)
+    assert (axes["live_window"], axes["x_limits"], axes["y_limits"]) == (window or 0.0, None, None)
+    assert len(line["x"]) == len(line["y"]) == 20
+
+
+@pytest.mark.parametrize("window", [0, -1, float("nan")])
+def test_live_needs_a_window_of_some_seconds(easy, window):
+    with pytest.raises(ValueError, match="window"):
+        sp.live(lambda t: t, window=window)
+
+
+def test_live_keeps_old_values_and_the_limits_of_the_user(easy):
+    sp.plot([0, 100], [3, 4])   # further right than the values: they stay in view
+    sp.ylim(-5, 5)
+    x = iter(range(50))
+    axes, line = _live(easy, lambda t: (next(x), t), 50)
+    assert line["x"] == list(range(50))
+    assert (axes["live_window"], axes["live_window_edge"]) == (10.0, {"value": 49.0})
+    assert (axes["x_limits"], axes["y_limits"]) == (
+        None, {"lower": -5.0, "upper": 5.0})
+
+
+def test_live_curve_whose_x_is_no_time(easy):
+    angles = iter(range(30))
+
+    def circle(t):
+        a = next(angles)
+        return [math.cos(a)], [math.sin(a)]
+
+    axes, line = _live(easy, circle, 30, window=0.01)
+    assert (axes["live_window"], axes["x_limits"], axes["y_limits"]) == (0.0, None, None)
+    assert len(line["x"]) == 10   # the newest window * fps points, as a tail
 
 
 @pytest.mark.parametrize("fps", [0, -5, float("nan")])

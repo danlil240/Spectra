@@ -54,7 +54,6 @@ When windows open
 from __future__ import annotations
 
 import atexit
-import bisect
 import datetime
 import math
 import numbers
@@ -2841,12 +2840,64 @@ def annotate(
 
 # ─── Live Streaming / Animation ──────────────────────────────────────────────
 
+class _LiveLine:
+    """The line that :func:`live` appends returned values to, made with the first."""
+
+    MAX_POINTS = 1_000_000   # what is left to scroll back to
+
+    def __init__(self, ax, label: str, window: Optional[float], fps: float):
+        self._ax, self._label, self._window = ax, label, window
+        self._tail = max(2, int(fps * (window or 0)))
+        self._series = None
+        self._newest = -math.inf
+        self._is_time = window is not None   # while x runs forward
+        self._other_x = -math.inf   # of the data that was there before
+
+    def _start(self) -> None:
+        ax, key = self._ax, (self._ax._figure_id, self._ax._index)
+        self._series = ax.line([], [], label=self._label)
+        self._series.set_max_points(self.MAX_POINTS)
+        # The view follows the data in the window, where the user can pause it:
+        # limits set from here would take back every zoom and pan.
+        view: dict = {}
+        if key + ("y",) not in _state._manual_limits:
+            view["y_limits"] = None
+        if _limits_key(ax, "x") in _state._manual_limits:
+            self._is_time = False
+        else:
+            view["live_window"] = self._window or 0.0
+            view["x_limits"] = None
+        if view:
+            ax.set(**view)
+        self._other_x = (_state._axes_bounds.get(key) or (0.0, -math.inf))[1]
+
+    def append(self, x: List[float], y: List[float]) -> None:
+        if self._series is None:
+            self._start()
+        self._series.append(x, y)
+        if not x or not self._is_time:
+            return
+        if any(b < a for a, b in zip([self._newest] + x, x)):
+            # No time, but a curve in the plane: all of its newest part.
+            self._is_time = False
+            self._series.set_max_points(self._tail)
+            self._ax.set(live_window=0.0, x_limits=None)
+            return
+        self._newest = x[-1]
+        if self._newest < self._other_x:
+            self._ax.set(live_window_edge=self._newest)
+        elif self._other_x > -math.inf:
+            self._ax.set(live_window_edge=None)
+            self._other_x = -math.inf
+
+
 def live(
     callback: Callable,
     fps: float = 30.0,
     duration: float = 0.0,
     title: str = "",
     label: str = "",
+    window: Optional[float] = 10.0,
 ):
     """Start a live-updating plot. The callback runs on a background thread.
 
@@ -2857,7 +2908,7 @@ def live(
 
     Usage::
 
-        # Return a number: it is appended to a line at time t (10 s window)
+        # Return a number: it is appended to a line at time t
         sp.live(lambda t: math.sin(t), fps=30, title="Sine wave", label="sin(t)")
 
         # Return (x, y) to append a point (or arrays of points)
@@ -2870,8 +2921,11 @@ def live(
         sp.show()   # keep the script (and so the updates) running
 
     ``title`` is the axes title and ``label`` the legend entry of the line that
-    the returned values are appended to.  ``duration`` (seconds, 0 = endless)
-    ends the updates.  If the callback raises, the error is printed once and
+    the returned values are appended to.  The view shows the newest ``window``
+    seconds of that line and follows it until you zoom or pan in the window; its
+    Following button takes it back.  ``window=None`` shows all of it.  Limits
+    set with :func:`xlim` / :func:`ylim` stay.  ``duration`` (seconds, 0 =
+    endless) ends the updates.  If the callback raises, the error is printed once and
     this live plot stops.  Returns a ``threading.Event``; ``set()`` it (or call
     :func:`stop_live`) to stop.
     """
@@ -2881,6 +2935,8 @@ def live(
 
     if not (fps > 0 and math.isfinite(fps)):
         raise ValueError(f"live(): fps must be greater than 0, got {fps!r}")
+    if window is not None and not (window > 0 and math.isfinite(window)):
+        raise ValueError(f"live(): window must be greater than 0 seconds or None, got {window!r}")
     if _inline.is_inline():
         import warnings
 
@@ -2914,18 +2970,12 @@ def live(
     sig = inspect.signature(callback)
     nparams = len(sig.parameters)
 
-    # Check if callback returns a value (auto-append mode)
-    # We'll detect this on first call
-    auto_series = None
-    auto_t_data = []
-    auto_y_data = []
-    window_size = int(fps * 10)  # 10 seconds of visible data
+    line = _LiveLine(ax, label, window, fps)
 
     stop_event = threading.Event()
     _state._live_stop_events.append(stop_event)
 
     def _loop():
-        nonlocal auto_series, auto_t_data, auto_y_data
         from ._animation import FramePacer
         from ._log import log
 
@@ -2969,55 +3019,15 @@ def live(
                             "returned values are appended to a 2D line; on a 3D plot update "
                             "the series in the callback (series.set_data_xyz) and return None")
 
-                    # Auto-append mode: if callback returns a real number (including NumPy scalars)
+                    # A returned number belongs to the time t.
                     if result is not None and _is_real_number(result):
-                        if auto_series is None:
-                            auto_series = ax.line([], [], label=label)
-                            try:
-                                ax.set_ylim(-2.0, 2.0)
-                            except Exception:
-                                pass
-                        auto_t_data.append(t)
-                        auto_y_data.append(float(result))
-                        # Sliding window
-                        old = bisect.bisect_left(auto_t_data, t - 10.0)
-                        del auto_t_data[:old], auto_y_data[:old]
-                        auto_series.set_data(auto_t_data, auto_y_data)
-                        if len(auto_t_data) > 1:
-                            try:
-                                ax.set_xlim(auto_t_data[0], auto_t_data[-1])
-                                ymin = min(auto_y_data)
-                                ymax = max(auto_y_data)
-                                margin = max(abs(ymax - ymin) * 0.1, 0.1)
-                                ax.set_ylim(ymin - margin, ymax + margin)
-                            except Exception:
-                                pass
-
-                    # Auto-append mode: if callback returns a tuple/list of numbers
-                    elif result is not None and isinstance(result, (tuple, list)):
-                        if len(result) == 2:
-                            xv, yv = result
-                            if auto_series is None:
-                                auto_series = ax.line([], [], label=label)
-                            if _is_real_number(xv) and _is_real_number(yv):
-                                auto_t_data.append(float(xv))
-                                auto_y_data.append(float(yv))
-                            else:
-                                auto_t_data.extend(_to_list(xv))
-                                auto_y_data.extend(_to_list(yv))
-                            if len(auto_t_data) > window_size:
-                                auto_t_data = auto_t_data[-window_size:]
-                                auto_y_data = auto_y_data[-window_size:]
-                            auto_series.set_data(auto_t_data, auto_y_data)
-                            if len(auto_t_data) > 1:
-                                try:
-                                    ax.set_xlim(auto_t_data[0], auto_t_data[-1])
-                                    ymin = min(auto_y_data)
-                                    ymax = max(auto_y_data)
-                                    margin = max(abs(ymax - ymin) * 0.1, 0.1)
-                                    ax.set_ylim(ymin - margin, ymax + margin)
-                                except Exception:
-                                    pass
+                        line.append([t], [float(result)])
+                    elif isinstance(result, (tuple, list)) and len(result) == 2:
+                        xv, yv = result
+                        if _is_real_number(xv) and _is_real_number(yv):
+                            line.append([float(xv)], [float(yv)])
+                        else:
+                            line.append(_to_list(xv), _to_list(yv))
 
                 except Exception:
                     # Report once and stop: a broken callback would otherwise

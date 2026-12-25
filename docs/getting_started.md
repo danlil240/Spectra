@@ -372,7 +372,8 @@ In C++ the Easy API (`spectra::plot(...)`, `spectra::show()`) opens windows in `
 ### Live Plots
 
 The shortest way is `sp.live`: the callback runs on a background thread at `fps`, and a
-number it returns is appended to a line at time `t` (the x axis follows the last 10 s).
+number it returns is appended to a line at time `t`. The view follows the last 10 s
+(`window=`) until you zoom or pan; older values stay, to scroll back to.
 
 ```python
 import math

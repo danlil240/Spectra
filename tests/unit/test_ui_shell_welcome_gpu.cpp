@@ -12,6 +12,8 @@
 
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <spectra/axes.hpp>
+    #include <spectra/axes3d.hpp>
     #include <spectra/figure.hpp>
     #include <spectra/figure_registry.hpp>
 
@@ -24,6 +26,7 @@
     #include "ui/app/window_ui_context.hpp"
     #include "ui/app/window_ui_context_builder.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data_sidebar/data_sidebar.hpp"
@@ -1549,6 +1552,110 @@ TEST(UiShellWelcomeGpu, DataFieldDropLandsInThePaneUnderTheMouse)
         EXPECT_EQ(provider->targets[0].axes, &right_ax)
             << "plotted into the active pane's figure, not the one under the mouse";
         EXPECT_EQ(provider->targets[0].figure_id, 1u);
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// Figure::axes() has no axes where the plot is 3D, and all_axes() none where it is
+// 2D: what goes to "the first plot" did nothing in a figure with both.
+TEST(UiShellWelcomeGpu, TheFirstPlotOfAMixedFigureTakesWhatHasNoPlotOfItsOwn)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    for (const int cell_3d : {1, 2})
+    {
+        SCOPED_TRACE(cell_3d);
+        const int       cell_2d = 3 - cell_3d;
+        FigureRegistry  registry;
+        SeriesClipboard clipboard;
+        auto            owned = std::make_unique<Figure>(FigureConfig{.width = 800, .height = 600});
+        Figure*         fig   = owned.get();
+        Axes3D&         in3d  = fig->subplot3d(1, 2, cell_3d);
+        Axes&           in2d  = fig->subplot(1, 2, cell_2d);
+        const FigureId  id    = registry.register_figure(std::move(owned));
+
+        Renderer       renderer(backend, tm);
+        SessionRuntime session(backend, renderer, registry);
+        Figure*        active_figure    = fig;
+        FigureId       active_figure_id = id;
+
+        WindowUIContextBuildOptions options;
+        options.registry                 = &registry;
+        options.theme_mgr                = &tm;
+        options.initial_figure_id        = id;
+        options.active_figure            = &active_figure;
+        options.active_figure_id         = &active_figure_id;
+        options.session                  = &session;
+        options.series_clipboard         = &clipboard;
+        options.create_imgui_integration = true;
+        auto ui_ctx                      = build_window_ui_context(options);
+        ASSERT_NE(ui_ctx, nullptr);
+        ASSERT_NE(ui_ctx->imgui_ui, nullptr);
+        auto& ui = *ui_ctx->imgui_ui;
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        // Paste goes to the first plot of either kind.
+        AxesBase& first = cell_3d == 1 ? static_cast<AxesBase&>(in3d) : in2d;
+        Figure    source;
+        clipboard.copy(source.subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f},
+                                                    std::vector<float>{0.0f, 1.0f}));
+        EXPECT_TRUE(ui_ctx->cmd_registry.execute("series.paste"));
+        EXPECT_EQ(first.series().size(), 1u);
+        EXPECT_EQ(in2d.series().size() + in3d.series().size(), 1u);
+
+        // A line at y = 0 and the 2D axes settings need a 2D one.
+        const size_t before = in2d.series().size();
+        EXPECT_TRUE(ui_ctx->cmd_registry.execute("plot.hline_zero"));
+        EXPECT_EQ(in2d.series().size(), before + 1);
+        EXPECT_TRUE(ui_ctx->cmd_registry.execute("axes.edit_properties"));
+        EXPECT_EQ(ui.selection_context().axes, &in2d);
+        EXPECT_EQ(ui.selection_context().axes_index, cell_2d - 1);
+
+        // So does a field let go over the 3D plot.
+        std::vector<Axes*> dropped;
+        ui.add_canvas_drop_target("TEST_DROP",
+                                  [&](const void*, size_t, Axes* ax) { dropped.push_back(ax); });
+        const auto frame = [&](float x, float y, bool down)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w     = 800.0f;
+            fi.display_h     = 600.0f;
+            fi.mouse_x       = x;
+            fi.mouse_y       = y;
+            fi.mouse_down[0] = down;
+            ui.new_frame_headless(fi);
+            if (down
+                && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern
+                                              | ImGuiDragDropFlags_SourceNoPreviewTooltip))
+            {
+                ImGui::SetDragDropPayload("TEST_DROP", &id, sizeof(id));
+                ImGui::EndDragDropSource();
+            }
+            ui.build_ui(*fig);
+            ImGui::EndFrame();
+        };
+        frame(-1.0f, -1.0f, false);
+        const Rect canvas = ui.get_layout_manager().canvas_rect();
+        const Rect half{canvas.x, canvas.y, canvas.w * 0.5f, canvas.h};
+        in3d.set_viewport(half);
+        in2d.set_viewport(Rect{half.x + half.w, half.y, half.w, half.h});
+        const float x = half.x + half.w * 0.5f;
+        const float y = half.y + half.h * 0.5f;
+        frame(x, y, true);
+        frame(x, y, true);
+        frame(x, y, false);
+        EXPECT_EQ(dropped, std::vector<Axes*>{&in2d});
+
+        ui_ctx.reset();
     }
 
     ui::ThemeManager::set_current(nullptr);

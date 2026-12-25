@@ -15,6 +15,7 @@
 
 #include "ui/app/window_ui_context.hpp"
 #include "ui/figures/figure_manager.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/native_dialog_policy.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -217,9 +218,8 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
                 return;
             }
 
-            if (fig->axes().empty())
-                fig->subplot(1, 1, 1);
-            auto& ax = *fig->axes_mut()[0];
+            Axes* first = first_plot(*fig);
+            Axes& ax    = first ? *first : fig->subplot(1, 1, 1);
 
             std::vector<float> x_caller = json_get_float_array(req.params_json, "x");
             std::vector<float> y_caller = json_get_float_array(req.params_json, "y");

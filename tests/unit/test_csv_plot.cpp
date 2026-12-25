@@ -241,6 +241,26 @@ TEST(CsvPlot, ZColumnReplacesEmptyPlaceholderAxes)
     EXPECT_EQ(kept.axes().size(), 1u);
 }
 
+// A file for a figure whose first plot is 3D was drawn over that plot.
+TEST(CsvPlot, AMixedFigureGetsItInItsFirst2DPlot)
+{
+    for (const int cell_3d : {1, 2})
+    {
+        SCOPED_TRACE(cell_3d);
+        Figure fig;
+        fig.subplot3d(1, 2, cell_3d);
+        Axes&          in2d = fig.subplot(1, 2, 3 - cell_3d);
+        CsvPlotRequest req;
+        req.path   = "f.csv";
+        req.data   = parse("t,v\n0,1\n1,2\n2,4\n");
+        req.x_col  = 0;
+        req.y_cols = {1};
+        EXPECT_EQ(plot_csv_selection(fig, nullptr, req), 1u);
+        EXPECT_EQ(in2d.series().size(), 1u);
+        EXPECT_EQ(fig.get_axes(static_cast<size_t>(cell_3d - 1)), nullptr);
+    }
+}
+
 // ─── Picker model ───────────────────────────────────────────────────────────
 
 TEST(CsvPickerModel, PreselectsOnlySmallFiles)

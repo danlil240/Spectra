@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "imgui_integration_internal.hpp"
+    #include "ui/figures/subplot_ops.hpp"
     #include "ui/window/window_placement.hpp"
 
 namespace spectra
@@ -100,11 +101,11 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
     }
 
     // Render actual figure data if available
-    bool drew_real_data = false;
-    if (figure && !figure->axes().empty())
+    bool        drew_real_data = false;
+    const Axes* first          = figure ? first_plot(*figure) : nullptr;
+    if (first)
     {
-        // Use the first (active) axes
-        const auto& ax      = *figure->axes()[0];
+        const auto& ax      = *first;
         AxisLimits  xl      = ax.x_limits();
         AxisLimits  yl      = ax.y_limits();
         double      x_range = xl.max - xl.min;

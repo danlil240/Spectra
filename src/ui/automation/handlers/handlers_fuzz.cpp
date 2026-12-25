@@ -16,6 +16,7 @@
 #include "ui/app/window_ui_context.hpp"
 #include "ui/commands/command_registry.hpp"
 #include "ui/figures/figure_manager.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/input/input.hpp"
 #include "ui/native_dialog_policy.hpp"
 #include "ui/ui_interaction_log.hpp"
@@ -477,13 +478,11 @@ std::string run_fuzz_action(FuzzAction       action,
             if (ids.empty())
                 break;
             std::uniform_int_distribution<size_t> fig_dist(0, ids.size() - 1);
-            Figure* fig = app->figure_registry().get(ids[fig_dist(rng)]);
-            if (!fig || fig->axes().empty())
+            Figure*     fig = app->figure_registry().get(ids[fig_dist(rng)]);
+            const Axes* ax  = fig ? first_plot(*fig) : nullptr;
+            if (!ax || ax->series().empty())
                 break;
-            auto& ax = *fig->axes()[0];
-            if (ax.series().empty())
-                break;
-            auto* series = ax.series()[0].get();
+            auto* series = ax->series()[0].get();
             auto* line   = dynamic_cast<LineSeries*>(series);
             if (line)
             {

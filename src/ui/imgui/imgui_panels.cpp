@@ -1876,9 +1876,7 @@ Axes* ImGuiIntegration::drop_axes(const CanvasSpot& spot)
 {
     if (auto* ax = dynamic_cast<Axes*>(spot.axes))
         return ax;
-    if (spot.figure && !spot.figure->axes().empty())
-        return spot.figure->axes().front().get();
-    return nullptr;
+    return spot.figure ? first_plot(*spot.figure) : nullptr;
 }
 
 void ImGuiIntegration::draw_canvas_drop_overlay(

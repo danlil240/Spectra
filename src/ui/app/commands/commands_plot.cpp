@@ -13,6 +13,7 @@
 #include "ui/commands/plot_kind.hpp"
 #include "ui/commands/series_ops.hpp"
 #include "ui/commands/undo_manager.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/overlay/plot_overlay_dialog.hpp"
 #include "ui/plot/plot_annotations.hpp"
 
@@ -54,8 +55,8 @@ std::vector<CommandDescriptor> make_plot_commands(CommandContext& ctx)
                 }
             }
         }
-        if (!ax && active_figure && !active_figure->axes().empty())
-            ax = active_figure->axes_mut()[0].get();
+        if (!ax && active_figure)
+            ax = first_plot(*active_figure);
         return ax;
     };
 

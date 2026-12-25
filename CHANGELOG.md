@@ -569,6 +569,8 @@ summarise the main changes rather than listing every commit.
 
 - Python: `sp.gca()` after a 3D plot returns its 3D axes. It added an empty 2D plot to the figure, and the
   next calls went there.
+- Python: after a 3D and then a 2D plot in one figure, `sp.title()`, the labels, the limits and `sp.gca()` go
+  to the 2D plot. They stayed on the 3D one, also after `sp.subplots()`.
 - Python: `pyplot.bar(bottom=[...])` and `barh(left=[...])` start each bar at its own value, so waterfall and
   Gantt charts are right (also with dates).
 - Python and Rust: `surf()` draws surfaces over polar, rotated and parametric grids (Python), keeps every line

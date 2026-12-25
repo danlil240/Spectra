@@ -645,3 +645,36 @@ def test_gca_after_a_3d_plot_is_the_3d_axes(easy):
     assert sp.subplot3d(1, 1, 1) is sp.gca()
     flat = sp.subplot(1, 2, 2)
     assert sp.gca() is flat
+
+
+@pytest.mark.parametrize("draw", [lambda: sp.plot([1, 2, 3]), lambda: sp.scatter([1, 2], [3, 4]),
+                                  lambda: sp.hist([1, 2, 2, 3]), lambda: sp.hline(1.0)])
+def test_gca_is_the_axes_of_the_latest_plot(easy, draw):
+    """After plot3() and then plot() it was still the 3D axes."""
+    sp.plot3([0, 1], [0, 1], [0, 1])
+    cube = sp.gca()
+    draw()
+    flat = sp.gca()
+    assert cube.is_3d and not flat.is_3d
+
+    sp.plot3([0, 1], [1, 0], [0, 1])          # back to the same 3D axes
+    assert sp.gca() is cube
+    assert len(easy._current_fig.axes) == 2
+
+
+def test_settings_and_notes_on_the_2d_axes_keep_the_3d_one_current(easy):
+    flat = sp.plot([1, 2, 3]) and sp.gca()
+    sp.plot3([0, 1], [0, 1], [0, 1])
+    cube = sp.gca()
+    assert cube.is_3d
+    sp.xscale("log")                          # only 2D axes have a scale
+    sp.text(1, 2, "note")
+    assert sp.gca() is cube
+    flat.plot([3, 2, 1])                      # on an axes given by name
+    assert sp.gca() is cube
+
+
+def test_subplots_after_a_3d_plot_makes_its_first_axes_current(easy):
+    sp.plot3([0, 1], [0, 1], [0, 1])
+    axes = sp.subplots(1, 2)
+    assert sp.gca() is axes[0]

@@ -389,6 +389,7 @@ class _EasyState:
         self._current_fig = None
         self._current_axes = None
         self._current_axes3d = None
+        self._drew_3d = False   # with both kinds of axes: the last plot call was a 3D one
         self._current_axes_key = (1, 1, 1)  # (rows, cols, index)
         self._figures: List = []
         self._pending_show: set = set()  # figure ids needing show()
@@ -514,8 +515,9 @@ class _EasyState:
             self._show_figure(fig, explicit=True)
 
     def _ensure_axes(self):
-        """Lazily create axes on the current figure."""
+        """The 2D axes to draw on, made if there is none. It becomes the current axes."""
         self._ensure_session()
+        self._drew_3d = False
         if self._current_axes is None:
             fig = self._ensure_figure()
             r, c, i = self._current_axes_key
@@ -523,9 +525,17 @@ class _EasyState:
             self._axes_made(self._current_axes)
         return self._current_axes
 
+    def _axes_to_set(self):
+        """The 2D axes for a setting such as ``xscale()``, or a note: the current axes stays."""
+        drew_3d = self._drew_3d
+        ax = self._ensure_axes()
+        self._drew_3d = drew_3d
+        return ax
+
     def _ensure_axes3d(self):
         """Lazily create a 3D axes on the current figure."""
         self._ensure_session()
+        self._drew_3d = True
         if self._current_axes3d is None:
             fig = self._ensure_figure()
             self._current_axes3d = fig.subplot3d(1, 1, 1)
@@ -600,13 +610,13 @@ class _target_axes:
         self._saved = None
 
     def __enter__(self):
-        self._saved = (_state._current_fig, _state._current_axes)
+        self._saved = (_state._current_fig, _state._current_axes, _state._drew_3d)
         _state._current_fig = None      # _show_if_pending() then does nothing
         _state._current_axes = self._ax
         return self._ax
 
     def __exit__(self, *exc) -> None:
-        _state._current_fig, _state._current_axes = self._saved
+        _state._current_fig, _state._current_axes, _state._drew_3d = self._saved
 
 
 def _close_saved() -> None:
@@ -2710,8 +2720,8 @@ def surf(
 # ─── Axes Configuration ──────────────────────────────────────────────────────
 
 def _current_axes_any():
-    """Return the current axes (2D or 3D), preferring whichever was last set."""
-    if _state._current_axes3d is not None:
+    """Return the current axes (2D or 3D): the one of the last plot call."""
+    if _state._current_axes3d is not None and (_state._current_axes is None or _state._drew_3d):
         return _state._current_axes3d
     return _state._ensure_axes()
 
@@ -2719,12 +2729,12 @@ def _current_axes_any():
 def xticks(ticks=None, labels=None):
     """Fixed x ticks of the current axes at ``ticks`` with optional
     ``labels``; ``[]`` hides them and ``None`` restores automatic ticks."""
-    _state._ensure_axes().set_xticks(ticks, labels)
+    _state._axes_to_set().set_xticks(ticks, labels)
 
 
 def yticks(ticks=None, labels=None):
     """Fixed y ticks of the current axes; see :func:`xticks`."""
-    _state._ensure_axes().set_yticks(ticks, labels)
+    _state._axes_to_set().set_yticks(ticks, labels)
 
 
 def _fit_grid(ax, x0: float, x1: float, y0: float, y1: float) -> None:
@@ -2936,7 +2946,7 @@ def _set_scale(which: int, scale: str) -> None:
     from ._axes import scale_to_wire
 
     scale_to_wire(scale)  # validate before touching the backend
-    ax = _state._ensure_axes()
+    ax = _state._axes_to_set()
     (ax.set_xscale if which == 0 else ax.set_yscale)(scale)
     key = (getattr(ax, "_figure_id", 0), getattr(ax, "_index", 0))
     scales = list(_state._axes_scales.get(key, ("linear", "linear")))
@@ -3041,7 +3051,7 @@ def text(
         sp.text(2.0, 0.5, "peak", color="red", fontsize=16)
         sp.text(2.0, 0.5, "peak", bbox=True, rotation=30)
     """
-    ax = _state._ensure_axes()
+    ax = _state._axes_to_set()
     ann = ax.text(x, y, s, color=_parse_color(color), fontsize=fontsize, ha=ha, va=va,
                   bbox=bbox, halo=halo, rotation=rotation)
     _state._show_if_pending()
@@ -3066,7 +3076,7 @@ def annotate(
 
         sp.annotate("local max", xy=(3.1, 0.9), xytext=(4.0, 1.2), bbox=True)
     """
-    ax = _state._ensure_axes()
+    ax = _state._axes_to_set()
     ann = ax.annotate(s, xy, xytext, color=_parse_color(color), fontsize=fontsize, bbox=bbox,
                       halo=halo, rotation=rotation)
     _state._show_if_pending()
@@ -3514,6 +3524,7 @@ def subplots(rows: int, cols: int, sharex=False, sharey=False):
     if sharex or sharey:
         _share_axes(fig, axes_list, cols, sharex, sharey)
     _state._current_axes = axes_list[0] if axes_list else None
+    _state._current_axes3d = None
     _state._current_axes_key = (rows, cols, 1)
     return axes_list
 

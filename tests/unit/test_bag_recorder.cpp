@@ -47,6 +47,24 @@
 namespace fs = std::filesystem;
 using namespace spectra::adapters::ros2;
 
+// The bags of this run; removed when it ends.
+static const fs::path& tmp_root()
+{
+    static const fs::path root =
+        fs::temp_directory_path()
+        / ("spectra_rec_test_"
+           + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    return root;
+}
+
+static std::string make_tmp_dir(const std::string& name)
+{
+    static int     count = 0;
+    const fs::path dir   = tmp_root() / (name + "_" + std::to_string(count++));
+    fs::create_directories(dir);
+    return dir.string();
+}
+
 // ---------------------------------------------------------------------------
 // RclcppEnvironment — initialises / shuts down rclcpp once for the process.
 // ---------------------------------------------------------------------------
@@ -67,20 +85,10 @@ class RclcppEnvironment : public ::testing::Environment
         {
             rclcpp::shutdown();
         }
+        std::error_code ec;
+        fs::remove_all(tmp_root(), ec);
     }
 };
-
-// ---------------------------------------------------------------------------
-// Unique temp directory per test.
-// ---------------------------------------------------------------------------
-
-static std::string make_tmp_dir(const std::string& name)
-{
-    const auto  ns  = std::chrono::steady_clock::now().time_since_epoch().count();
-    std::string dir = "/tmp/spectra_rec_test_" + name + "_" + std::to_string(ns);
-    fs::create_directories(dir);
-    return dir;
-}
 
 // ---------------------------------------------------------------------------
 // Fixture — shared node + executor

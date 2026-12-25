@@ -38,8 +38,16 @@ bool point_at(const Series& series, size_t index, double& x, double& y);
 // With @p half_window > 0 (data X units) the slope is the least-squares fit
 // of the samples within ±half_window of the sample (at least its
 // neighbours), so dense noisy data reads the slope of the curve as drawn,
-// not of two adjacent noisy samples.
-bool point_derivative(const Series& series, size_t index, float& dy_dx, double half_window = 0.0);
+// not of two adjacent noisy samples.  @p reach gets the X distance of the
+// farthest sample of that fit, 0 for a slope between the neighbours.
+bool point_derivative(const Series& series,
+                      size_t        index,
+                      float&        dy_dx,
+                      double        half_window = 0.0,
+                      double*       reach       = nullptr);
+
+// The slope for a readout, with the X range it is fitted over: "50.2 (±0.017 s)".
+std::string slope_text(float dy_dx, double reach, const Axes* axes);
 
 // Readout slope window: data X distance of SLOPE_HALF_WINDOW_PX screen pixels
 // at @p x on @p axes (0 when unknown, which means adjacent samples).

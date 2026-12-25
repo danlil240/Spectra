@@ -16,6 +16,7 @@
     #include "axis_readout.hpp"
     #include "core/bidi.hpp"
     #include "core/series_columns.hpp"
+    #include "measure_math.hpp"
     #include "overlay_text_fit.hpp"
     #include "readout_format.hpp"
     #include "ui/theme/design_tokens.hpp"
@@ -70,7 +71,8 @@ std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
                     {nearest.kind == HoverHitKind::Segment ? y_name + " (interp.)" : y_name,
                      y_str(nearest.data_y)});
                 if (nearest.dy_dx_valid && (!r || r->slope))
-                    rows.push_back({"dy/dx", std::format("{:.4g}", nearest.dy_dx)});
+                    rows.push_back(
+                        {"dy/dx", measure::slope_text(nearest.dy_dx, nearest.dy_dx_reach, ax)});
                 break;
             }
         case HoverHitKind::Gap:

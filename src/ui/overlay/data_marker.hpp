@@ -41,6 +41,11 @@ struct DataMarker
     bool                    dy_dx_valid = false;   // true when derivative was computed
     bool                    is_3d       = false;
     bool                    selected    = false;   // picked for arrow-key stepping / delta readout
+
+    // The slope is fitted over this X distance to each side, taken from the view
+    // when the tip was put there: a zoom does not change its number.  0: not yet.
+    double slope_window = 0.0;
+    double dy_dx_reach  = 0.0;   // what of it has samples, for the label
 };
 
 // Manages a collection of persistent data markers.

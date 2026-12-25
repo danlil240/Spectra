@@ -72,8 +72,14 @@ bool point_at(const Series& series, size_t index, double& x, double& y)
     return true;
 }
 
-bool point_derivative(const Series& series, size_t index, float& dy_dx, double half_window)
+bool point_derivative(const Series& series,
+                      size_t        index,
+                      float&        dy_dx,
+                      double        half_window,
+                      double*       reach)
 {
+    if (reach)
+        *reach = 0.0;
     // A slope only means something along a drawn curve: scatter points are
     // unordered samples, so their neighbours in memory are arbitrary.
     if (dynamic_cast<const LineSeries*>(&series) == nullptr)
@@ -125,6 +131,8 @@ bool point_derivative(const Series& series, size_t index, float& dy_dx, double h
         if (n < 2.0 || !(std::abs(den) > 0.0))
             return false;
         dy_dx = static_cast<float>((n * sxy - sx * sy) / den);
+        if (reach && (a < lo || b > hi))
+            *reach = std::max(std::abs(xi - s.x[a]), std::abs(s.x[b] - xi));
         return std::isfinite(dy_dx);
     }
     const double dx = s.x[hi] - s.x[lo];
@@ -378,15 +386,27 @@ std::string format_value(double v, double resolution)
     return std::format("{:.6g}", v);
 }
 
+namespace
+{
+// A right Y axis (twinx) has the X axis of its plot.
+const Axes& x_axis_of(const Axes& axes)
+{
+    return axes.is_twin() ? *axes.twin_host() : axes;
+}
+
+std::string x_unit_of(const Axes& on_x)
+{
+    const std::string unit = axis_unit(on_x.xlabel());
+    return unit.empty() && on_x.xaxis_datetime() ? "s" : unit;
+}
+}   // namespace
+
 MeasureFormat measure_format(const Axes& axes, double x_at, double y_at)
 {
     MeasureFormat f;
-    // A right Y axis (twinx) has the X axis of its plot.
-    const Axes& on_x = axes.is_twin() ? *axes.twin_host() : axes;
-    f.x_unit         = axis_unit(on_x.xlabel());
-    f.y_unit         = axis_unit(axes.ylabel());
-    if (f.x_unit.empty() && on_x.xaxis_datetime())
-        f.x_unit = "s";
+    const Axes&   on_x = x_axis_of(axes);
+    f.x_unit           = x_unit_of(on_x);
+    f.y_unit           = axis_unit(axes.ylabel());
     if (f.y_unit.empty() && axes.yaxis_datetime())
         f.y_unit = "s";
     f.xscale       = axes.xscale();
@@ -439,6 +459,17 @@ void add_dx_lines(const Measurement& m, const MeasureFormat& fmt, std::vector<st
         lines.push_back("1/\xCE\x94x  " + std::format("{:.4g}", 1.0 / std::abs(m.dx)) + " Hz");
 }
 }   // namespace
+
+std::string slope_text(float dy_dx, double reach, const Axes* axes)
+{
+    std::string text = std::format("{:.4g}", dy_dx);
+    if (reach > 0.0)
+        text += " (\xC2\xB1"
+                + with_unit(std::format("{:.2g}", reach),
+                            axes ? x_unit_of(x_axis_of(*axes)) : std::string())
+                + ")";
+    return text;
+}
 
 std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFormat& fmt)
 {

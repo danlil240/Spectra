@@ -2421,7 +2421,8 @@ NearestPointResult DataInteraction::nearest_of(const NearestFound&  found,
             measure::point_derivative(*bs,
                                       best.point_index,
                                       best.dy_dx,
-                                      measure::slope_half_window(best.axes, best.data_x));
+                                      measure::slope_half_window(best.axes, best.data_x),
+                                      &best.dy_dx_reach);
     }
 
     return best;

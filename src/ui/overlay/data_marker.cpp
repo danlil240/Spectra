@@ -43,6 +43,16 @@ std::string marker_coord_text(const DataMarker& m)
            + ui::format_axis_value(ax, ui::ReadoutAxis::Y, m.data_y, 6);
 }
 
+void measure_slope(DataMarker& m, const Series& series, double x)
+{
+    if (!(m.slope_window > 0.0))
+        m.slope_window = measure::slope_half_window(m.axes.get(), x);
+    m.dy_dx_valid =
+        measure::point_derivative(series, m.point_index, m.dy_dx, m.slope_window, &m.dy_dx_reach);
+    if (!m.dy_dx_valid)
+        m.dy_dx = 0.0f;
+}
+
 // dy/dx, unless the axes say a slope means nothing there (a spectrum).
 bool marker_shows_slope(const DataMarker& m)
 {
@@ -189,13 +199,7 @@ void DataMarkerManager::refresh_from_series()
             {
                 m.data_x = x;
                 m.data_y = y;
-                m.dy_dx_valid =
-                    measure::point_derivative(*s,
-                                              m.point_index,
-                                              m.dy_dx,
-                                              measure::slope_half_window(m.axes.get(), x));
-                if (!m.dy_dx_valid)
-                    m.dy_dx = 0.0f;
+                measure_slope(m, *s, x);
             }
         }
         else if (const auto* ls3 = dynamic_cast<const LineSeries3D*>(s))
@@ -281,15 +285,11 @@ bool DataMarkerManager::move_to_point(size_t idx, size_t point_index)
     double y = 0.0;
     if (!measure::point_at(*s, point_index, x, y))
         return false;
-    m.data_x      = x;
-    m.data_y      = y;
-    m.point_index = point_index;
-    m.dy_dx_valid = measure::point_derivative(*s,
-                                              point_index,
-                                              m.dy_dx,
-                                              measure::slope_half_window(m.axes.get(), x));
-    if (!m.dy_dx_valid)
-        m.dy_dx = 0.0f;
+    m.data_x       = x;
+    m.data_y       = y;
+    m.point_index  = point_index;
+    m.slope_window = 0.0;
+    measure_slope(m, *s, x);
     return true;
 }
 
@@ -472,7 +472,7 @@ std::vector<TipBox> visible_tips(const std::vector<DataMarker>& markers,
         // Large values (epoch timestamps, big offsets) use fixed notation.
         t.coord = marker_coord_text(m);
         if (marker_shows_slope(m))
-            t.deriv = std::format("dy/dx: {:.4g}", m.dy_dx);
+            t.deriv = "dy/dx: " + measure::slope_text(m.dy_dx, m.dy_dx_reach, m.axes.get());
         place_tip(t, m.series_label, k, map.viewport(), tips);
         tips.push_back(std::move(t));
     }

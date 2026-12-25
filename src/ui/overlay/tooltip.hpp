@@ -54,6 +54,7 @@ struct NearestPointResult
     float                 ndc_depth   = 1.0f;    // Clip-space depth for 3D tie-breaking
     float                 dy_dx       = 0.0f;    // Finite-difference derivative at the point
     bool                  dy_dx_valid = false;   // True when derivative could be computed
+    double                dy_dx_reach = 0.0;     // X distance it is fitted over to each side
     bool                  is_3d       = false;
     LivePtr<const Axes3D> axes3d      = nullptr;   // Owning 3D axes (for axis labels)
     LivePtr<const Axes>   axes        = nullptr;   // Owning 2D axes (date-time readouts)

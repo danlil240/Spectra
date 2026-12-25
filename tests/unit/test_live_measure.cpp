@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <gtest/gtest.h>
+#include <numbers>
 #include <optional>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -552,6 +553,44 @@ TEST(DataTipNav, MarkerSelectionAndMove)
     EXPECT_TRUE(mgr.clear_selection());
     EXPECT_EQ(mgr.selected_count(), 0u);
     EXPECT_FALSE(mgr.clear_selection());
+}
+
+// The slope of a tip belongs to the tip: a zoom does not change it, and its label
+// names the X range it is fitted over.
+TEST(DataTipNav, SlopeOfATipDoesNotFollowTheZoom)
+{
+    std::vector<double> x, y;
+    for (int i = 0; i <= 5000; ++i)
+    {
+        x.push_back(i * 0.001);
+        y.push_back(std::sin(2.0 * std::numbers::pi * 10.0 * x.back()));
+    }
+    Figure fig({.width = 1000, .height = 500});
+    auto&  ax = fig.subplot(1, 1, 1);
+    auto&  s  = ax.line(x, y);
+    ax.xlabel("Time (s)");
+    ax.set_viewport(Rect{0.0f, 0.0f, 1000.0f, 500.0f});
+    ax.xlim(0.0, 5.0);
+
+    DataMarkerManager mgr;
+    mgr.add(2.7, 0.0, &s, 2700, &ax);
+    mgr.refresh_from_series();
+    const float at_full_view = mgr.markers()[0].dy_dx;
+    EXPECT_NEAR(at_full_view, 50.0f, 10.0f);
+    EXPECT_NEAR(mgr.markers()[0].dy_dx_reach, 0.025, 0.0011);
+    EXPECT_EQ(measure::slope_text(50.17f, 0.0251, &ax),
+              "50.17 (\xC2\xB1"
+              "0.025 s)");
+
+    ax.xlim(2.65, 2.75);
+    mgr.refresh_from_series();
+    EXPECT_FLOAT_EQ(mgr.markers()[0].dy_dx, at_full_view);
+
+    // Put there in this view: between the neighbours, so no range to name.
+    ASSERT_TRUE(mgr.move_to_point(0, 2700));
+    EXPECT_NEAR(mgr.markers()[0].dy_dx, 62.8f, 0.1f);
+    EXPECT_DOUBLE_EQ(mgr.markers()[0].dy_dx_reach, 0.0);
+    EXPECT_EQ(measure::slope_text(62.79f, 0.0, &ax), "62.79");
 }
 #endif
 

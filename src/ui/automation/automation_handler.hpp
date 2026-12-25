@@ -88,6 +88,9 @@ inline AutomationHandlerEntry automation_handler(std::string                    
                                   std::move(handler)};
 }
 
+// The answer to a call that saves an image: its path and size, or @p error.
+std::string image_answer(uint64_t id, const std::string& path, const std::string& error);
+
 // ── Handler group factories ──────────────────────────────────────────────────
 
 std::vector<AutomationHandlerEntry> make_command_handlers();

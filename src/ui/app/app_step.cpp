@@ -1611,6 +1611,9 @@ App::StepResult App::run_frame(double idle_wait_s)
                 theme_mgr_.get(),
                 &svg_host))
             rt.session.redraw_tracker().mark_dirty("png export");
+        if (rt.auto_server)
+            for (const WindowPngExport::FinishedPng& png : rt.png_export.finished_pngs())
+                rt.auto_server->image_saved(png.path, png.error);
     }
 
     // The active figure's animation is over

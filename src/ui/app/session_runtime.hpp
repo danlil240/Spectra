@@ -79,6 +79,9 @@ class SessionRuntime
     // Access the redraw tracker (for event-driven rendering).
     RedrawTracker& redraw_tracker() { return redraw_tracker_; }
 
+    // How many calls of tick() have drawn a window.
+    uint64_t drawn_frames() const { return drawn_frames_; }
+
     // The longest tick() waits for an event when nothing has to be drawn.
     static constexpr double IDLE_WAIT_S = 0.1;
     void                    set_idle_wait(double seconds) { idle_wait_s_ = seconds; }
@@ -161,7 +164,8 @@ class SessionRuntime
 
     // Event-driven rendering: only redraw when something changes.
     RedrawTracker redraw_tracker_;
-    double        idle_wait_s_ = IDLE_WAIT_S;
+    uint64_t      drawn_frames_ = 0;
+    double        idle_wait_s_  = IDLE_WAIT_S;
 
     // What the windows showed when the last step() left them at rest.
     std::optional<uint64_t> shown_at_rest_;

@@ -111,17 +111,19 @@ constexpr std::array<ToolSpec, 28> kTools = {{
      R"json({"type":"object","properties":{"figure_id":{"type":"integer"},"type":{"type":"string","enum":["line","scatter","bar","histogram"],"default":"line"},"x":{"type":"array","items":{"type":"number"},"description":"X data values, as many as y. Without x: 0, 1, 2, ..."},"y":{"type":"array","items":{"type":"number"},"description":"Y data values. A histogram counts these."},"bins":{"type":"integer","default":30,"minimum":1,"maximum":100000,"description":"Number of bins (histogram only)"},"n_points":{"type":"integer","default":100,"minimum":1,"maximum":10000000,"description":"Points of the sample sine that is drawn when neither x nor y is given"},"label":{"type":"string","default":""}},"required":["figure_id"],"additionalProperties":false})json",
      "add_series"},
     {"pump_frames",
-     "Advance the application by rendering the specified number of frames.",
+     "Advance the application by rendering the specified number of frames, and wait for them.",
      R"json({"type":"object","properties":{"count":{"type":"integer","default":1}},"additionalProperties":false})json",
      "pump_frames"},
     {"capture_screenshot",
-     "Capture a screenshot of the current active figure. path is a file name relative to the "
-     "capture directory ($SPECTRA_CAPTURE_DIR); the result returns the absolute path.",
+     "Capture a screenshot of the current active figure. path is a .png file name relative to the "
+     "capture directory ($SPECTRA_CAPTURE_DIR); the result comes when the file is written and "
+     "returns the absolute path and the size.",
      R"json({"type":"object","properties":{"path":{"type":"string","default":"spectra_auto_screenshot.png"}},"additionalProperties":false})json",
      "capture_screenshot"},
     {"capture_window",
-     "Capture a full-window screenshot including UI chrome. path is a file name relative to the "
-     "capture directory ($SPECTRA_CAPTURE_DIR); the result returns the absolute path.",
+     "Capture a full-window screenshot including UI chrome. path is a .png file name relative to "
+     "the capture directory ($SPECTRA_CAPTURE_DIR); the result returns the absolute path and the "
+     "size.",
      R"json({"type":"object","properties":{"path":{"type":"string","default":"spectra_auto_window.png"}},"additionalProperties":false})json",
      "capture_window"},
     {"resize_window",

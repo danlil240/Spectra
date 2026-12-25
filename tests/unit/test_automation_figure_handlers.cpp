@@ -13,6 +13,7 @@
 #include <spectra/series_stats.hpp>
 
 #include <chrono>
+#include <filesystem>
 #include <future>
 #include <stdexcept>
 #include <string>
@@ -22,6 +23,7 @@
     #include <unistd.h>
 #endif
 
+#include "env_guard.hpp"
 #include "ui/automation/automation_dispatch.hpp"
 #include "ui/automation/automation_handler.hpp"
 #include "ui/automation/automation_json.hpp"
@@ -172,6 +174,28 @@ TEST(AutomationFigureInfo, EverySeriesHasItsKindAndSize)
     EXPECT_EQ(info.find("unknown"), std::string::npos) << info;
     const std::string state = call(handlers, "get_state", "{}", app);
     EXPECT_NE(state.find("\"total_series\":11"), std::string::npos) << state;
+}
+
+// A headless app has no window that writes the image after its next frame.
+TEST(AutomationCapture, AHeadlessAppWritesTheScreenshotAtOnce)
+{
+    const auto     dir = std::filesystem::temp_directory_path() / "spectra_capture_headless";
+    test::EnvGuard env("SPECTRA_CAPTURE_DIR");
+    env.set(dir.string());
+    App app({.headless = true, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device";
+    app.figure({.width = 320, .height = 240}).subplot(1, 1, 1);
+    app.init_runtime();
+    const std::string answer = call(make_capture_handlers(),
+                                    "capture_screenshot",
+                                    R"({"path":"plot"})",
+                                    app,
+                                    app.ui_context());
+    EXPECT_NE(answer.find("plot.png\",\"width\":320,\"height\":240"), std::string::npos) << answer;
+    EXPECT_TRUE(std::filesystem::exists(dir / "plot.png"));
+    app.shutdown_runtime();
+    std::filesystem::remove_all(dir);
 }
 
 TEST(AutomationInput, WrongNumbersAreRefused)

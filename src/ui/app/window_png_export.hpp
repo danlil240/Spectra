@@ -96,6 +96,15 @@ class WindowPngExport
     // call began.
     const std::vector<std::string>& failed_saves() const { return failed_saves_; }
 
+    // PNG files that were asked for and are written now, or failed for good, since
+    // that call began.
+    struct FinishedPng
+    {
+        std::string path;
+        std::string error;   // empty: the file is there
+    };
+    const std::vector<FinishedPng>& finished_pngs() const { return finished_pngs_; }
+
    private:
     friend bool service_window_exports(WindowPngExport&,
                                        FigureRegistry&,
@@ -110,6 +119,7 @@ class WindowPngExport
     OffscreenPngQueue offscreen_;
 
     std::vector<std::string> failed_saves_;
+    std::vector<FinishedPng> finished_pngs_;
 
     std::string path_;
     std::string theme_;

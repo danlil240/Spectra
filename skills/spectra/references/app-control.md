@@ -80,11 +80,11 @@ print(call("capture_screenshot", path="plot.png")["path"])   # open this file an
 | `list_commands` | | Every command id with its label, shortcut and enabled flag |
 | `execute_command` | `command_id` | Run a command on the active figure |
 | `list_menus` | | Menu entries and whether they are enabled |
-| `capture_screenshot` | `path` | PNG of the active figure alone |
-| `capture_window` | `path` | PNG of the whole window; returns its size |
+| `capture_screenshot` | `path` | PNG of the active figure alone; answers with `path`, `width` and `height` when the file is written |
+| `capture_window` | `path` | PNG of the whole window; answers the same way |
 | `get_screenshot_base64` | | Whole window as base64 text. Large, so prefer the two above |
-| `wait_frames` | `count` (1 to 600) | Wait until the app has drawn that many frames |
-| `pump_frames` | `count` | Ask for frames to be drawn |
+| `wait_frames` | `count` (1 to 600) | Have the app draw that many frames and wait for them. `"waited": false` means that the window is minimised and is not drawn |
+| `pump_frames` | `count` (1 to 600) | The same; answers with the number of frames |
 | `get_window_size`, `resize_window` | `width`, `height` | Window size in pixels |
 | `mouse_move` | `x`, `y` | Move the pointer |
 | `mouse_click`, `double_click` | `x`, `y`, `button`, `modifiers` | Button 0 left, 1 right, 2 middle |

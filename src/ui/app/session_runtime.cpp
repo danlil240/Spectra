@@ -265,6 +265,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     bool       allow_animation_tick    = true;
     bool       should_render_tick      = true;   // Any window
     bool       caret_drawn             = false;
+    bool       drawn                   = false;   // Any window
     bool       has_any_animation       = false;
     bool       has_ui_chrome_animation = false;
     float      max_animation_fps       = 0.0f;
@@ -804,6 +805,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             {
                 redraw_tracker_.mark_dirty("swapchain_recovery", wctx->id);
             }
+            drawn                       = drawn || rendered;
             wctx->ui_ctx->drawn_content = shown_content(*wctx, registry_);
 
             // The next window is drawn without waiting for the GPU.  The windows
@@ -852,7 +854,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                        nullptr
 #endif
         );
-        win_rt_.render(*headless_ui_ctx, frame_state, &profiler_);
+        drawn = win_rt_.render(*headless_ui_ctx, frame_state, &profiler_);
     }
 
     // Simple render path for non-Vulkan backends (e.g. WebGPU) that don't
@@ -881,9 +883,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             renderer_.render_text(static_cast<float>(layout_w), static_cast<float>(layout_h));
             renderer_.end_render_pass();
             backend_.end_frame();
+            drawn = true;
         }
     }
 #endif
+    drawn_frames_ += drawn ? 1 : 0;
 
     // ── Process deferred preview window create/destroy ─────────
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)

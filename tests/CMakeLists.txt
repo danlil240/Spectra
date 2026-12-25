@@ -1700,6 +1700,10 @@ if(SPECTRA_USE_ROS2)
         target_compile_definitions(unit_test_tf_tree_panel PRIVATE
             SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         )
+        # The tests that draw the panel need imgui.h.
+        if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+            target_include_directories(unit_test_tf_tree_panel SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+        endif()
         add_test(NAME unit_test_tf_tree_panel COMMAND unit_test_tf_tree_panel)
         set_tests_properties(unit_test_tf_tree_panel PROPERTIES LABELS "ros2")
     endif()

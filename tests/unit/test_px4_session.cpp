@@ -231,6 +231,48 @@ TEST(Px4SessionTest, SaveAndLoadThroughAFile)
     EXPECT_EQ(back.last_file, "x.ulg");
 }
 
+// Every figure of the window, in the order of the tabs.
+TEST(Px4SessionTest, TheOtherTabsAreKeptInTheirOrder)
+{
+    const auto group = [](const char* title)
+    {
+        AutoPlotField f;
+        f.topic = "t";
+        f.field = title;
+        f.label = title;
+        SubplotGroup g;
+        g.title = title;
+        g.fields.push_back(f);
+        return g;
+    };
+    Px4Session s;
+    s.title      = "Second";
+    s.groups     = {group("b")};
+    s.tab_index  = 1;
+    s.other_tabs = {{"First", {group("a")}}, {"Third", {group("c"), group("d")}}};
+
+    Px4Session  back;
+    std::string err;
+    ASSERT_TRUE(back.from_json_text(s.to_json_text(), err)) << err;
+    EXPECT_EQ(describe(back.groups), describe(s.groups));
+    const auto tabs = back.tabs();
+    ASSERT_EQ(tabs.size(), 3u);
+    EXPECT_EQ(back.tab_index, 1u);
+    EXPECT_EQ(tabs[0].title, "First");
+    EXPECT_EQ(tabs[1].title, "Second");
+    EXPECT_EQ(tabs[2].title, "Third");
+    EXPECT_EQ(describe(tabs[1].groups), describe(s.groups));
+    EXPECT_EQ(describe(tabs[2].groups), describe(s.other_tabs[1].groups));
+
+    // A file from before: one figure, without a name.
+    ASSERT_TRUE(back.from_json_text(
+        R"({"version": 1, "groups": [{"title": "G", "fields": [{"topic": "t", "field": "a"}]}]})",
+        err))
+        << err;
+    ASSERT_EQ(back.tabs().size(), 1u);
+    EXPECT_TRUE(back.tabs()[0].title.empty());
+}
+
 TEST(Px4SessionTest, CorruptFileIsRejectedAndLeavesTheSessionEmpty)
 {
     TempDir     dir("corrupt");

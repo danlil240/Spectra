@@ -10,6 +10,7 @@
 #include <spectra/figure_registry.hpp>
 #include <spectra/series.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -188,6 +189,7 @@ class Px4PluginTest : public ::testing::Test
             {
                 figure_titles_.push_back(title);
                 const FigureId id = ui_[i]->fig_mgr->create_figure(FigureConfig{});
+                ui_[i]->fig_mgr->set_title(id, title);
                 return registry_.get(id);
             });
         using State          = ui::logs::LogBrowserPanel::OpenState;
@@ -426,7 +428,7 @@ TEST_F(Px4PluginTest, WaitsForLogsThatAreReadInTheBackground)
 
     // The last session waits for its logs too.
     finish_reading(restart({}));
-    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Last session - px4_fixture.ulg"});
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
     EXPECT_EQ(loader_->status()[0].problem, "");
 }
 
@@ -444,7 +446,42 @@ TEST_F(Px4PluginTest, TheLastSessionComesBack)
     WindowHost& again = restart({});
     EXPECT_EQ(again.log_browser()->files().size(), 2u);
     EXPECT_EQ(ui_[0]->title_document(), "px4_fixture.ulg");
-    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Last session - px4_fixture.ulg"});
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
+    EXPECT_EQ(loader_->status()[0].problem, "");
+}
+
+// Every tab with plots comes back, under its name and in its place, and the one that was in
+// front is in front again.
+TEST_F(Px4PluginTest, EveryTabOfTheLastSessionComesBack)
+{
+    WindowHost&                w    = restart({kLog});
+    ui::logs::LogBrowserPanel& logs = *w.log_browser();
+    const uint32_t             file = logs.files().front().id;
+    for (const char* title : {"My volts", "My amperes"})
+    {
+        Figure* figure = logs.new_figure(title);
+        ASSERT_NE(figure, nullptr);
+        ASSERT_NE(logs.plot_payload({file, 0}, &figure->subplot(1, 1, 1)), nullptr);
+    }
+    ASSERT_NE(logs.new_figure("Empty"), nullptr);
+    FigureManager& figures = w.figures();
+    const auto     ids     = figures.figure_ids();
+    ASSERT_GE(ids.size(), 4u);
+    const auto volts =
+        std::find_if(ids.begin(),
+                     ids.end(),
+                     [&](FigureId id) { return figures.get_title(id) == "My volts"; });
+    ASSERT_NE(volts, ids.end());
+    figures.queue_switch(*volts);
+    figures.process_pending();
+    const std::string saved = saved_session();
+    EXPECT_NE(saved.find("My amperes"), std::string::npos) << saved;
+
+    WindowHost& again = restart({});
+    EXPECT_EQ(figure_titles_,
+              (std::vector<std::string>{"Flight Overview", "My volts", "My amperes"}));
+    again.figures().process_pending();
+    EXPECT_EQ(again.figures().get_title(again.figures().active_index()), "My volts");
     EXPECT_EQ(loader_->status()[0].problem, "");
 }
 

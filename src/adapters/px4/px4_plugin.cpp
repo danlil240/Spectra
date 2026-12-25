@@ -452,7 +452,7 @@ class Px4Window
                     other->set_time_origin(last.comparison_time_origin);
                 other->set_manual_offset(last.comparison_manual_offset_s);
             }
-            if (!last.groups.empty() && view.draw_layout("Last session", last.groups))
+            if (draw_last_plots(view, last))
                 return;
         }
         // Drawn for the user, not asked for: a log without these fields opens
@@ -461,6 +461,31 @@ class Px4Window
         const std::string          status = logs.status();
         if (!view.apply_preset(default_preset_name()))
             logs.set_status(status, false);
+    }
+
+    // The plots of the last session, each figure in its tab; false when the log has nothing of
+    // them.
+    bool draw_last_plots(Px4LogFileView& view, const Px4Session& last)
+    {
+        const auto tabs  = last.tabs();
+        FigureId   front = INVALID_FIGURE_ID;
+        size_t     drawn = 0;
+        for (size_t i = 0; i < tabs.size(); ++i)
+        {
+            if (!view.draw_layout(tabs[i].title.empty() ? "Last session" : tabs[i].title,
+                                  tabs[i].groups))
+                continue;
+            if (++drawn == 1 || i == last.tab_index)
+                front = host_.figures().active_index();
+        }
+        if (drawn > 1)
+        {
+            host_.figures().queue_switch(front);
+            host_.log_browser()->set_status(
+                "Last session: " + std::to_string(drawn) + " tabs of plots",
+                false);
+        }
+        return drawn > 0;
     }
 
     // ─── The last session ────────────────────────────────────────────────
@@ -507,8 +532,11 @@ class Px4Window
         }
         if (!cfg.ulog_file.empty())
         {
-            if (only_live(last.groups))
+            if (only_live(last))
+            {
                 last.groups.clear();
+                last.other_tabs.clear();
+            }
         }
         else
         {
@@ -522,12 +550,13 @@ class Px4Window
         restore_ = std::move(last);
     }
 
-    static bool only_live(const std::vector<SubplotGroup>& groups)
+    static bool only_live(const Px4Session& session)
     {
-        for (const auto& g : groups)
-            for (const auto& f : g.fields)
-                if (!f.live)
-                    return false;
+        for (const auto& tab : session.tabs())
+            for (const auto& g : tab.groups)
+                for (const auto& f : g.fields)
+                    if (!f.live)
+                        return false;
         return true;
     }
 
@@ -535,13 +564,15 @@ class Px4Window
     void restore_live_plots()
     {
         ui::logs::LogBrowserPanel* logs = host_.log_browser();
-        if (!restore_ || !logs || restore_->groups.empty() || !only_live(restore_->groups))
+        const auto tabs = restore_ ? restore_->tabs() : std::vector<Px4Session::Tab>{};
+        if (!logs || tabs.empty() || !only_live(*restore_))
             return;
-        if (Figure* figure = logs->new_figure("Live"))
-        {
-            plot_px4_layout(*figure, restore_->groups, {nullptr, nullptr, live_fields().plot});
-            restore_.reset();
-        }
+        for (const auto& tab : tabs)
+            if (Figure* figure = logs->new_figure(tab.title.empty() ? "Live" : tab.title))
+            {
+                plot_px4_layout(*figure, tab.groups, {nullptr, nullptr, live_fields().plot});
+                restore_.reset();
+            }
     }
 
     Px4Session capture_session()
@@ -581,11 +612,7 @@ class Px4Window
             s.send_heartbeat = c.bridge->send_heartbeat();
             s.rate_requests  = c.bridge->rate_requests_allowed();
         }
-        const auto shown = host_.shown_figures();
-        if (!shown.empty() && shown.front())
-            s.groups =
-                view ? view->layout_of(*shown.front())
-                     : capture_px4_layout(*shown.front(), nullptr, nullptr, live_fields().describe);
+        capture_tabs(s, view);
         // The last log did not open (moved, on another drive, cancelled): it and
         // its plots stay remembered until something else is plotted.
         if (restore_ && s.groups.empty())
@@ -598,6 +625,47 @@ class Px4Window
             return kept;
         }
         return s;
+    }
+
+    // The plots of every figure of this window.  Those of another log are left out.
+    void capture_tabs(Px4Session& s, Px4LogFileView* view)
+    {
+        const auto    shown  = host_.shown_figures();
+        const Figure* active = shown.empty() ? nullptr : shown.front();
+        const auto*   logs   = host_.log_browser();
+        const auto*   log    = view && logs ? logs->find_file(view->file_id()) : nullptr;
+        for (const FigureId id : host_.figures().figure_ids())
+        {
+            const Figure* figure = host_.figures().get_figure(id);
+            if (!figure)
+                continue;
+            Px4Session::Tab tab;
+            tab.groups =
+                view ? view->layout_of(*figure)
+                     : capture_px4_layout(*figure, nullptr, nullptr, live_fields().describe);
+            if (tab.groups.empty())
+                continue;
+            // The name of the log is added again when several are open.
+            tab.title = host_.figures().get_title(id);
+            if (const std::string of = log ? " - " + log->name : std::string();
+                !of.empty() && tab.title.ends_with(of))
+                tab.title.resize(tab.title.size() - of.size());
+            if (figure == active)
+            {
+                s.tab_index = s.other_tabs.size();
+                s.title     = std::move(tab.title);
+                s.groups    = std::move(tab.groups);
+            }
+            else
+                s.other_tabs.push_back(std::move(tab));
+        }
+        if (!s.groups.empty() || s.other_tabs.empty())
+            return;
+        // The tab in front shows nothing of the log.
+        s.title  = std::move(s.other_tabs.front().title);
+        s.groups = std::move(s.other_tabs.front().groups);
+        s.other_tabs.erase(s.other_tabs.begin());
+        s.tab_index = 0;
     }
 
     // What changed since save_session() last looked.  Not when the plots or the

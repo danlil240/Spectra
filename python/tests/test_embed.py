@@ -80,6 +80,10 @@ class TestFigure:
         fig = s.figure()
         assert isinstance(fig, EmbedFigure)
 
+    def test_a_refused_surface_says_why(self):
+        with pytest.raises(RuntimeError, match="at least 1"):
+            EmbedSurface(0, 100)
+
     def test_subplot(self):
         s = EmbedSurface(128, 128)
         fig = s.figure()

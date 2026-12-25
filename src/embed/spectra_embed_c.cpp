@@ -17,6 +17,7 @@
 #include "embed_detail.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <span>
@@ -375,6 +376,112 @@ static void c_guard_void(F&& body) noexcept
     }
 }
 
+// ── Refusals ────────────────────────────────────────────────────────────────
+// A void function has no other way to say that it did nothing: each of these
+// leaves the reason in the last error when it returns false or nullptr.
+
+template <typename T>
+static bool given(const T* p)
+{
+    if (!p)
+        report_bad_argument();
+    return p != nullptr;
+}
+
+// @p kind names what the call works on, as in "a bar series".
+template <typename T>
+static T* series_as(SpectraSeries* s, const char* kind)
+{
+    if (!given(s))
+        return nullptr;
+    auto* series = dynamic_cast<T*>(s->ptr);
+    if (!series)
+        set_last_error(std::string("this call needs ") + kind);
+    return series;
+}
+
+// Values of the enums in the header, which start at 0.
+static bool known_value(int value, int last, const char* what)
+{
+    if (value >= 0 && value <= last)
+        return true;
+    set_last_error("unknown " + std::string(what) + " " + std::to_string(value) + ": 0 to "
+                   + std::to_string(last) + " exist");
+    return false;
+}
+
+static bool finite(double a, double b, const char* what)
+{
+    if (std::isfinite(a) && std::isfinite(b))
+        return true;
+    set_last_error(std::string(what) + " must be finite");
+    return false;
+}
+
+// Calls @p use with the 2D or 3D axes.
+template <typename F>
+static bool with_axes(const SpectraAxes* ax, F&& use)
+{
+    if (ax && ax->axes_2d)
+        use(*ax->axes_2d);
+    else if (ax && ax->axes_3d)
+        use(*ax->axes_3d);
+    else
+    {
+        report_bad_argument();
+        return false;
+    }
+    return true;
+}
+
+static bool needs_2d(const SpectraAxes* ax)
+{
+    if (!given(ax))
+        return false;
+    if (!ax->axes_2d)
+        set_last_error("this call needs 2D axes");
+    return ax->axes_2d != nullptr;
+}
+
+static SpectraEmbed* make_surface(const spectra::EmbedConfig& cfg)
+{
+    if (cfg.width == 0 || cfg.height == 0)
+    {
+        set_last_error("the width and the height of a surface must be at least 1");
+        return nullptr;
+    }
+    if (!finite(cfg.dpi_scale, cfg.background_alpha, "the DPI scale and the background alpha"))
+        return nullptr;
+    auto s = std::make_unique<SpectraEmbed>(cfg);
+    if (!s->surface.is_valid())
+    {
+        set_last_error("the surface could not be created: no Vulkan device that Spectra can use, "
+                       "or a size it has no memory for");
+        return nullptr;
+    }
+    if (s->surface.theme() != cfg.theme)
+        set_last_error("unknown theme \"" + cfg.theme + "\": the default one is used");
+    return s.release();
+}
+
+static bool draw(SpectraEmbed& s, uint8_t* out_rgba)
+{
+    if (s.surface.render_to_buffer(out_rgba))
+        return true;
+    set_last_error(s.surface.active_figure()
+                       ? "the frame could not be drawn: the GPU is lost or out of memory"
+                       : "there is no figure to draw");
+    return false;
+}
+
+static bool save_png(const char* path, const uint8_t* rgba, uint32_t w, uint32_t h)
+{
+    if (spectra::ImageExporter::write_png(path, rgba, w, h))
+        return true;
+    set_last_error(std::string("cannot write ") + path);
+    return false;
+}
+
 // ── Properties by name ───────────────────────────────────────────────────────
 
 enum NodeType
@@ -479,6 +586,17 @@ static spectra::TextAnnotation* c_annotation_at(SpectraAxes* ax, int index)
     return list[static_cast<size_t>(index)].get();
 }
 
+// The same for a setter, which reports a wrong one.
+static spectra::TextAnnotation* annotation_of(SpectraAxes* ax, int index)
+{
+    if (!needs_2d(ax))
+        return nullptr;
+    auto* note = c_annotation_at(ax, index);
+    if (!note)
+        set_last_error("these axes have no annotation " + std::to_string(index));
+    return note;
+}
+
 // ── Series bodies, for float and double samples ──────────────────────────────
 
 template <typename T>
@@ -569,6 +687,8 @@ static void replace_z(SpectraSeries* s, const T* z, uint32_t n)
         l3->set_z(samples(z, n));
     else if (auto* s3 = dynamic_cast<spectra::ScatterSeries3D*>(s->ptr))
         s3->set_z(samples(z, n));
+    else
+        set_last_error("this call needs a 3D line or scatter series");
 }
 
 template <typename T>
@@ -590,7 +710,7 @@ static void set_samples(SpectraSeries* s,
                                            replace_y(series, samples(y, n));
                                    });
     if (!xy)
-        report_bad_argument();
+        set_last_error("this call needs a line or scatter series");
 }
 
 template <typename T>
@@ -598,8 +718,14 @@ static void append_samples(SpectraSeries* s, const T* x, const T* y, uint32_t n)
 {
     if (!s || !s->ptr || !x || !y || n == 0)
         return report_bad_argument();
-    for (uint32_t i = 0; i < n; ++i)
-        append_point(*s->ptr, x[i], y[i]);
+    const bool xy = with_xy_series(s,
+                                   [&](auto& series)
+                                   {
+                                       for (uint32_t i = 0; i < n; ++i)
+                                           append_point(series, x[i], y[i]);
+                                   });
+    if (!xy)
+        return set_last_error("this call needs a line or scatter series");
     trim_to_capacity(s);
 }
 
@@ -609,16 +735,7 @@ extern "C"
 
     SpectraEmbed* spectra_embed_create(uint32_t width, uint32_t height)
     {
-        auto body = [&]() -> SpectraEmbed*
-        {
-            auto* s = new (std::nothrow) SpectraEmbed(width, height);
-            if (!s || !s->surface.is_valid())
-            {
-                delete s;
-                return nullptr;
-            }
-            return s;
-        };
+        auto body = [&]() { return make_surface(spectra::EmbedConfig{width, height}); };
         return c_guard<SpectraEmbed*>(nullptr, body);
     }
 
@@ -634,19 +751,13 @@ extern "C"
             spectra::EmbedConfig cfg;
             cfg.width            = width;
             cfg.height           = height;
-            cfg.dpi_scale        = dpi_scale > 0.0f ? dpi_scale : 1.0f;
+            cfg.dpi_scale        = dpi_scale <= 0.0f ? 1.0f : dpi_scale;
             cfg.msaa             = msaa > 0 ? msaa : 1;
             cfg.background_alpha = bg_alpha;
             if (theme)
                 cfg.theme = theme;
 
-            auto* s = new (std::nothrow) SpectraEmbed(cfg);
-            if (!s || !s->surface.is_valid())
-            {
-                delete s;
-                return nullptr;
-            }
-            return s;
+            return make_surface(cfg);
         };
         return c_guard<SpectraEmbed*>(nullptr, body);
     }
@@ -686,7 +797,7 @@ extern "C"
             cfg.width            = in->width > 0 ? in->width : cfg.width;
             cfg.height           = in->height > 0 ? in->height : cfg.height;
             cfg.msaa             = in->msaa > 0 ? in->msaa : 1;
-            cfg.dpi_scale        = in->dpi_scale > 0.0f ? in->dpi_scale : 1.0f;
+            cfg.dpi_scale        = in->dpi_scale <= 0.0f ? 1.0f : in->dpi_scale;
             cfg.background_alpha = in->background_alpha;
             if (in->theme)
                 cfg.theme = in->theme;
@@ -701,13 +812,7 @@ extern "C"
             cfg.show_legend      = in->show_legend != 0;
             cfg.show_crosshair   = in->show_crosshair != 0;
 
-            auto* s = new (std::nothrow) SpectraEmbed(cfg);
-            if (!s || !s->surface.is_valid())
-            {
-                delete s;
-                return nullptr;
-            }
-            return s;
+            return make_surface(cfg);
         };
         return c_guard<SpectraEmbed*>(nullptr, body);
     }
@@ -745,6 +850,8 @@ extern "C"
             if (!s)
                 return nullptr;
             auto* fig = s->surface.active_figure();
+            if (!fig)
+                set_last_error("the surface has no figure");
             return figure_handle(s, fig);
         };
         return c_guard<SpectraFigure*>(nullptr, body);
@@ -875,7 +982,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s && s->ptr)
+            if (given(s))
                 s->ptr->opacity(v);
         };
         c_guard_void(body);
@@ -901,7 +1008,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s && s->ptr)
+            if (given(s))
                 s->ptr->marker_size(v);
         };
         c_guard_void(body);
@@ -911,7 +1018,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s && s->ptr)
+            if (given(s) && known_value(style, SPECTRA_MARKER_TRIANGLE_RIGHT, "marker style"))
                 s->ptr->marker_style(to_marker_style(style));
         };
         c_guard_void(body);
@@ -921,7 +1028,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s && s->ptr)
+            if (given(s) && known_value(style, SPECTRA_LINE_DASH_DOT_DOT, "line style"))
                 s->ptr->line_style(to_line_style(style));
         };
         c_guard_void(body);
@@ -931,7 +1038,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s && s->ptr && label)
+            if (given(s) && given(label))
                 s->ptr->label(label);
         };
         c_guard_void(body);
@@ -991,7 +1098,7 @@ extern "C"
                                                series.set_y(none);
                                            });
             if (!xy)
-                report_bad_argument();
+                set_last_error("this call needs a line or scatter series");
         };
         c_guard_void(body);
     }
@@ -1002,7 +1109,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* bar = (s && s->ptr) ? dynamic_cast<spectra::BarSeries*>(s->ptr) : nullptr)
+            if (auto* bar = series_as<spectra::BarSeries>(s, "a bar series"))
                 bar->bar_width(width);
         };
         c_guard_void(body);
@@ -1012,7 +1119,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* bar = (s && s->ptr) ? dynamic_cast<spectra::BarSeries*>(s->ptr) : nullptr)
+            if (auto* bar = series_as<spectra::BarSeries>(s, "a bar series"))
                 bar->baseline(baseline);
         };
         c_guard_void(body);
@@ -1022,10 +1129,11 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* bar = (s && s->ptr) ? dynamic_cast<spectra::BarSeries*>(s->ptr) : nullptr)
-                bar->orientation(orientation == SPECTRA_BAR_HORIZONTAL
-                                     ? spectra::BarOrientation::Horizontal
-                                     : spectra::BarOrientation::Vertical);
+            if (auto* bar = series_as<spectra::BarSeries>(s, "a bar series"))
+                if (known_value(orientation, SPECTRA_BAR_HORIZONTAL, "bar orientation"))
+                    bar->orientation(orientation == SPECTRA_BAR_HORIZONTAL
+                                         ? spectra::BarOrientation::Horizontal
+                                         : spectra::BarOrientation::Vertical);
         };
         c_guard_void(body);
     }
@@ -1034,7 +1142,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* bar = (s && s->ptr) ? dynamic_cast<spectra::BarSeries*>(s->ptr) : nullptr)
+            if (auto* bar = series_as<spectra::BarSeries>(s, "a bar series"))
                 bar->gradient(enabled != 0);
         };
         c_guard_void(body);
@@ -1046,7 +1154,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* h = (s && s->ptr) ? dynamic_cast<spectra::HistogramSeries*>(s->ptr) : nullptr)
+            if (auto* h = series_as<spectra::HistogramSeries>(s, "a histogram"))
             {
                 h->bins(bins > 0 ? bins : 30);
                 h->rebuild_geometry();
@@ -1059,7 +1167,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* h = (s && s->ptr) ? dynamic_cast<spectra::HistogramSeries*>(s->ptr) : nullptr)
+            if (auto* h = series_as<spectra::HistogramSeries>(s, "a histogram"))
             {
                 h->cumulative(enabled != 0);
                 h->rebuild_geometry();
@@ -1072,7 +1180,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* h = (s && s->ptr) ? dynamic_cast<spectra::HistogramSeries*>(s->ptr) : nullptr)
+            if (auto* h = series_as<spectra::HistogramSeries>(s, "a histogram"))
             {
                 h->density(enabled != 0);
                 h->rebuild_geometry();
@@ -1085,7 +1193,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* h = (s && s->ptr) ? dynamic_cast<spectra::HistogramSeries*>(s->ptr) : nullptr)
+            if (auto* h = series_as<spectra::HistogramSeries>(s, "a histogram"))
             {
                 h->gradient(enabled != 0);
                 h->rebuild_geometry();
@@ -1178,9 +1286,9 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* surf =
-                    (s && s->ptr) ? dynamic_cast<spectra::SurfaceSeries*>(s->ptr) : nullptr)
-                surf->colormap(to_colormap(colormap));
+            if (auto* surf = series_as<spectra::SurfaceSeries>(s, "a surface series"))
+                if (known_value(colormap, SPECTRA_CMAP_HOT, "colormap"))
+                    surf->colormap(to_colormap(colormap));
         };
         c_guard_void(body);
     }
@@ -1189,9 +1297,9 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* surf =
-                    (s && s->ptr) ? dynamic_cast<spectra::SurfaceSeries*>(s->ptr) : nullptr)
-                surf->colormap_range(min_val, max_val);
+            if (auto* surf = series_as<spectra::SurfaceSeries>(s, "a surface series"))
+                if (finite(min_val, max_val, "the colormap range"))
+                    surf->colormap_range(min_val, max_val);
         };
         c_guard_void(body);
     }
@@ -1200,21 +1308,29 @@ extern "C"
     {
         auto body = [&]() -> int
         {
-            if (!name)
+            if (!given(s) || !given(name))
                 return 0;
             const auto cm = spectra::Colormap::from_name(name);
             if (!cm)
+            {
+                set_last_error("unknown colormap \"" + std::string(name) + '"');
                 return 0;
-            return with_colormapped_series(s, [&](auto& series) { series.colormap(*cm); }) ? 1 : 0;
+            }
+            if (with_colormapped_series(s, [&](auto& series) { series.colormap(*cm); }))
+                return 1;
+            set_last_error("this call needs a scatter, surface, image or contour series");
+            return 0;
         };
         return c_guard(0, body);
     }
 
     void spectra_series_set_colormap_reversed(SpectraSeries* s, int reversed)
     {
-        auto body = [&]() {
-            with_colormapped_series(s,
-                                    [&](auto& series) { series.colormap_reversed(reversed != 0); });
+        auto body = [&]()
+        {
+            const auto set = [&](auto& series) { series.colormap_reversed(reversed != 0); };
+            if (given(s) && !with_colormapped_series(s, set))
+                set_last_error("this call needs a scatter, surface, image or contour series");
         };
         c_guard_void(body);
     }
@@ -1225,9 +1341,9 @@ extern "C"
     {
         auto body = [&]() -> int
         {
-            if (!s || !out_rgba)
+            if (!given(s) || !given(out_rgba))
                 return 0;
-            return s->surface.render_to_buffer(out_rgba) ? 1 : 0;
+            return draw(*s, out_rgba) ? 1 : 0;
         };
         return c_guard<int>(0, body);
     }
@@ -1236,9 +1352,16 @@ extern "C"
     {
         auto body = [&]() -> int
         {
-            if (!s)
+            if (!given(s))
                 return 0;
-            return s->surface.resize(width, height) ? 1 : 0;
+            if (s->surface.resize(width, height))
+                return 1;
+            set_last_error("cannot resize to " + std::to_string(width) + "x"
+                           + std::to_string(height)
+                           + (width == 0 || height == 0
+                                  ? ": both must be at least 1"
+                                  : ": the GPU has no memory for it, or no pictures of that size"));
+            return 0;
         };
         return c_guard<int>(0, body);
     }
@@ -1247,14 +1370,12 @@ extern "C"
     {
         auto body = [&]() -> int
         {
-            if (!s || !path)
+            if (!given(s) || !given(path))
                 return 0;
             uint32_t             w = s->surface.width();
             uint32_t             h = s->surface.height();
             std::vector<uint8_t> buf(static_cast<size_t>(w) * h * 4);
-            if (!s->surface.render_to_buffer(buf.data()))
-                return 0;
-            return spectra::ImageExporter::write_png(path, buf.data(), w, h) ? 1 : 0;
+            return draw(*s, buf.data()) && save_png(path, buf.data(), w, h) ? 1 : 0;
         };
         return c_guard<int>(0, body);
     }
@@ -1277,7 +1398,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
+            if (given(s))
                 s->surface.inject_mouse_move(x, y);
         };
         c_guard_void(body);
@@ -1292,7 +1413,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
+            if (given(s))
                 s->surface.inject_mouse_button(button, action, mods, x, y);
         };
         c_guard_void(body);
@@ -1302,7 +1423,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
+            if (given(s))
                 s->surface.inject_scroll(dx, dy, cx, cy);
         };
         c_guard_void(body);
@@ -1312,7 +1433,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
+            if (given(s))
                 s->surface.inject_key(key, action, mods);
         };
         c_guard_void(body);
@@ -1322,7 +1443,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
+            if (given(s))
                 s->surface.inject_char(codepoint);
         };
         c_guard_void(body);
@@ -1342,7 +1463,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
+            if (given(s))
                 s->surface.update(dt);
         };
         c_guard_void(body);
@@ -1354,8 +1475,11 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
-                s->surface.set_dpi_scale(scale);
+            if (!given(s))
+                return;
+            if (!(scale > 0.0f) || !std::isfinite(scale))
+                return set_last_error("the DPI scale must be above 0 and finite");
+            s->surface.set_dpi_scale(scale);
         };
         c_guard_void(body);
     }
@@ -1387,7 +1511,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
+            if (given(s) && finite(alpha, alpha, "the background alpha"))
                 s->surface.set_background_alpha(alpha);
         };
         c_guard_void(body);
@@ -1409,7 +1533,13 @@ extern "C"
                 return report_bad_argument();
             // Apply to this surface's own ThemeManager — never the process-wide
             // redirect, which may belong to a different (or destroyed) surface.
+            const std::string before = s->surface.theme();
             s->surface.set_theme(theme);
+            if (s->surface.theme() != theme)
+            {
+                s->surface.set_theme(before);
+                set_last_error("unknown theme \"" + std::string(theme) + '"');
+            }
         };
         c_guard_void(body);
     }
@@ -1418,7 +1548,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
+            if (given(s))
                 s->surface.set_show_command_bar(visible != 0);
         };
         c_guard_void(body);
@@ -1428,7 +1558,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
+            if (given(s))
                 s->surface.set_show_status_bar(visible != 0);
         };
         c_guard_void(body);
@@ -1438,7 +1568,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
+            if (given(s))
                 s->surface.set_show_nav_rail(visible != 0);
         };
         c_guard_void(body);
@@ -1448,7 +1578,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
+            if (given(s))
                 s->surface.set_show_inspector(visible != 0);
         };
         c_guard_void(body);
@@ -1458,7 +1588,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
+            if (given(s))
                 s->surface.set_show_legend(visible != 0);
         };
         c_guard_void(body);
@@ -1468,7 +1598,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
+            if (given(s))
                 s->surface.set_show_crosshair(visible != 0);
         };
         c_guard_void(body);
@@ -1572,7 +1702,7 @@ extern "C"
     {
         auto body = [&]() -> int
         {
-            if (!s)
+            if (!given(s))
                 return 0;
             // Sanitized step and an integer frame count: a float accumulator
             // stalls (infinite loop) for fps = inf, huge fps or huge durations.
@@ -1589,7 +1719,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (s)
+            if (given(s))
                 s->surface.reset_frame_clock();
         };
         c_guard_void(body);
@@ -1680,9 +1810,8 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (!ax || !ax->axes_2d || !label)
-                return report_bad_argument();
-            ax->axes_2d->xlabel(label);
+            if (given(label))
+                with_axes(ax, [&](auto& axes) { axes.xlabel(label); });
         };
         c_guard_void(body);
     }
@@ -1691,9 +1820,8 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (!ax || !ax->axes_2d || !label)
-                return report_bad_argument();
-            ax->axes_2d->ylabel(label);
+            if (given(label))
+                with_axes(ax, [&](auto& axes) { axes.ylabel(label); });
         };
         c_guard_void(body);
     }
@@ -1702,9 +1830,8 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (!ax || !ax->axes_2d || !title)
-                return report_bad_argument();
-            ax->axes_2d->title(title);
+            if (given(title))
+                with_axes(ax, [&](auto& axes) { axes.title(title); });
         };
         c_guard_void(body);
     }
@@ -1715,7 +1842,7 @@ extern "C"
     {
         auto body = [&]() -> int
         {
-            if (!ax || !ax->axes_2d || !text)
+            if (!needs_2d(ax) || !given(text))
                 return -1;
             ax->axes_2d->text(x, y, text);
             return static_cast<int>(ax->axes_2d->annotations().size()) - 1;
@@ -1732,7 +1859,7 @@ extern "C"
     {
         auto body = [&]() -> int
         {
-            if (!ax || !ax->axes_2d || !text)
+            if (!needs_2d(ax) || !given(text))
                 return -1;
             ax->axes_2d->annotate(text, x, y, text_x, text_y);
             return static_cast<int>(ax->axes_2d->annotations().size()) - 1;
@@ -1744,7 +1871,7 @@ extern "C"
     {
         auto body = [&]() -> int
         {
-            if (!ax || !ax->axes_2d)
+            if (!needs_2d(ax))
                 return 0;
             return static_cast<int>(ax->axes_2d->annotations().size());
         };
@@ -1760,7 +1887,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* t = c_annotation_at(ax, index))
+            if (auto* t = annotation_of(ax, index))
                 t->color(spectra::Color(r, g, b, a));
         };
         c_guard_void(body);
@@ -1770,7 +1897,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* t = c_annotation_at(ax, index))
+            if (auto* t = annotation_of(ax, index))
                 t->font_size(font_size);
         };
         c_guard_void(body);
@@ -1780,12 +1907,12 @@ extern "C"
     {
         auto body = [&]()
         {
-            auto* t = c_annotation_at(ax, index);
+            auto* t = annotation_of(ax, index);
             if (!t)
-                return report_bad_argument();
-            if (halign >= SPECTRA_HALIGN_LEFT && halign <= SPECTRA_HALIGN_RIGHT)
+                return;
+            if (known_value(halign, SPECTRA_HALIGN_RIGHT, "horizontal alignment"))
                 t->halign(static_cast<spectra::TextAnnotation::HAlign>(halign));
-            if (valign >= SPECTRA_VALIGN_TOP && valign <= SPECTRA_VALIGN_BOTTOM)
+            if (known_value(valign, SPECTRA_VALIGN_BOTTOM, "vertical alignment"))
                 t->valign(static_cast<spectra::TextAnnotation::VAlign>(valign));
         };
         c_guard_void(body);
@@ -1795,7 +1922,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* t = c_annotation_at(ax, index))
+            if (auto* t = annotation_of(ax, index))
                 t->visible(visible != 0);
         };
         c_guard_void(body);
@@ -1805,7 +1932,7 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (ax && ax->axes_2d)
+            if (needs_2d(ax))
                 ax->axes_2d->clear_annotations();
         };
         c_guard_void(body);
@@ -1815,9 +1942,8 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (!ax || !ax->axes_2d)
-                return report_bad_argument();
-            ax->axes_2d->xlim(min_val, max_val);
+            if (finite(min_val, max_val, "the limits"))
+                with_axes(ax, [&](auto& axes) { axes.xlim(min_val, max_val); });
         };
         c_guard_void(body);
     }
@@ -1831,9 +1957,8 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (!ax || !ax->axes_2d)
-                return report_bad_argument();
-            ax->axes_2d->ylim(min_val, max_val);
+            if (finite(min_val, max_val, "the limits"))
+                with_axes(ax, [&](auto& axes) { axes.ylim(min_val, max_val); });
         };
         c_guard_void(body);
     }
@@ -1847,9 +1972,9 @@ extern "C"
     {
         auto body = [&]() -> int
         {
-            if (!ax || !ax->axes_2d)
+            spectra::AxisLimits lim{};
+            if (!with_axes(ax, [&](const auto& axes) { lim = axes.x_limits(); }))
                 return 0;
-            const auto lim = ax->axes_2d->x_limits();
             if (out_min)
                 *out_min = lim.min;
             if (out_max)
@@ -1863,9 +1988,9 @@ extern "C"
     {
         auto body = [&]() -> int
         {
-            if (!ax || !ax->axes_2d)
+            spectra::AxisLimits lim{};
+            if (!with_axes(ax, [&](const auto& axes) { lim = axes.y_limits(); }))
                 return 0;
-            const auto lim = ax->axes_2d->y_limits();
             if (out_min)
                 *out_min = lim.min;
             if (out_max)
@@ -1877,34 +2002,19 @@ extern "C"
 
     void spectra_axes_set_grid(SpectraAxes* ax, int enabled)
     {
-        auto body = [&]()
-        {
-            if (!ax || !ax->axes_2d)
-                return report_bad_argument();
-            ax->axes_2d->grid(enabled != 0);
-        };
+        auto body = [&]() { with_axes(ax, [&](auto& axes) { axes.grid(enabled != 0); }); };
         c_guard_void(body);
     }
 
     void spectra_axes_show_border(SpectraAxes* ax, int enabled)
     {
-        auto body = [&]()
-        {
-            if (!ax || !ax->axes_2d)
-                return report_bad_argument();
-            ax->axes_2d->show_border(enabled != 0);
-        };
+        auto body = [&]() { with_axes(ax, [&](auto& axes) { axes.show_border(enabled != 0); }); };
         c_guard_void(body);
     }
 
     void spectra_axes_auto_fit(SpectraAxes* ax)
     {
-        auto body = [&]()
-        {
-            if (!ax || !ax->axes_2d)
-                return report_bad_argument();
-            ax->axes_2d->auto_fit();
-        };
+        auto body = [&]() { with_axes(ax, [](auto& axes) { axes.auto_fit(); }); };
         c_guard_void(body);
     }
 
@@ -1912,8 +2022,8 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (!ax || !ax->axes_2d)
-                return report_bad_argument();
+            if (!needs_2d(ax) || !known_value(scale_type, SPECTRA_SCALE_SQRT, "scale"))
+                return;
             switch (scale_type)
             {
                 case SPECTRA_SCALE_LOG10:
@@ -1937,8 +2047,8 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (!ax || !ax->axes_2d)
-                return report_bad_argument();
+            if (!needs_2d(ax) || !known_value(scale_type, SPECTRA_SCALE_SQRT, "scale"))
+                return;
             switch (scale_type)
             {
                 case SPECTRA_SCALE_LOG10:
@@ -1975,6 +2085,8 @@ extern "C"
         {
             if (!ax || !ax->fig)
                 return report_bad_argument();
+            if (!known_value(position, SPECTRA_LEGEND_OUTSIDE_RIGHT, "legend position"))
+                return;
             ax->fig->legend().position = to_legend_position(position);
             if (position == SPECTRA_LEGEND_NONE)
                 ax->fig->legend().visible = false;
@@ -2058,8 +2170,16 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* sc = (s && s->ptr) ? dynamic_cast<spectra::ScatterSeries*>(s->ptr) : nullptr)
-                sc->color_values({values, count});
+            if (auto* sc = series_as<spectra::ScatterSeries>(s, "a scatter series"))
+            {
+                if (count > 0 && !given(values))
+                    return;
+                sc->color_values(samples(values, count));
+                if (count > 0 && count != sc->point_count())
+                    set_last_error("the series has " + std::to_string(sc->point_count())
+                                   + " points but " + std::to_string(count)
+                                   + " colour values: they show once there is one per point");
+            }
         };
         c_guard_void(body);
     }
@@ -2068,8 +2188,9 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* sc = (s && s->ptr) ? dynamic_cast<spectra::ScatterSeries*>(s->ptr) : nullptr)
-                sc->colormap(to_colormap(colormap));
+            if (auto* sc = series_as<spectra::ScatterSeries>(s, "a scatter series"))
+                if (known_value(colormap, SPECTRA_CMAP_HOT, "colormap"))
+                    sc->colormap(to_colormap(colormap));
         };
         c_guard_void(body);
     }
@@ -2078,8 +2199,9 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (auto* sc = (s && s->ptr) ? dynamic_cast<spectra::ScatterSeries*>(s->ptr) : nullptr)
-                sc->colormap_range(min_val, max_val);
+            if (auto* sc = series_as<spectra::ScatterSeries>(s, "a scatter series"))
+                if (finite(min_val, max_val, "the colormap range"))
+                    sc->colormap_range(min_val, max_val);
         };
         c_guard_void(body);
     }
@@ -2116,7 +2238,11 @@ extern "C"
 
         spectra::EmbedSurface surface(spectra::EmbedConfig{width, height});
         if (!surface.is_valid())
+        {
+            set_last_error("the picture could not be drawn: no Vulkan device that Spectra can use, "
+                           "or a size it has no memory for");
             return nullptr;
+        }
 
         auto& fig = surface.figure();
         auto& ax  = fig.subplot(1, 1, 1);
@@ -2183,14 +2309,14 @@ extern "C"
     {
         auto body = [&]() -> int
         {
-            if (!path)
+            if (!given(path))
                 return 0;
             uint32_t w   = 0;
             uint32_t h   = 0;
             uint8_t* buf = render_easy(x, y, count, width, height, &w, &h, false);
             if (!buf)
                 return 0;
-            bool ok = spectra::ImageExporter::write_png(path, buf, w, h);
+            bool ok = save_png(path, buf, w, h);
             delete[] buf;
             return ok ? 1 : 0;
         };
@@ -2206,14 +2332,14 @@ extern "C"
     {
         auto body = [&]() -> int
         {
-            if (!path)
+            if (!given(path))
                 return 0;
             uint32_t w   = 0;
             uint32_t h   = 0;
             uint8_t* buf = render_easy(x, y, count, width, height, &w, &h, true);
             if (!buf)
                 return 0;
-            bool ok = spectra::ImageExporter::write_png(path, buf, w, h);
+            bool ok = save_png(path, buf, w, h);
             delete[] buf;
             return ok ? 1 : 0;
         };

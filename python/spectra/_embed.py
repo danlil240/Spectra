@@ -1630,13 +1630,11 @@ class EmbedSurface:
             self._handle = self._lib.spectra_embed_create_config(ctypes.byref(cfg))
         else:
             self._handle = self._lib.spectra_embed_create(width, height)
-            if not show_legend:
+            if self._handle and not show_legend:
                 self._lib.spectra_embed_set_show_legend(self._handle, 0)
         if not self._handle:
-            raise RuntimeError(
-                "Failed to create EmbedSurface. "
-                "Is Vulkan available? (headless rendering requires a Vulkan driver)"
-            )
+            why = (self._lib.spectra_last_error() or b"").decode("utf-8", "replace")
+            raise RuntimeError(f"Failed to create EmbedSurface: {why}")
         self._width = width
         self._height = height
         # Pre-allocate pixel buffer

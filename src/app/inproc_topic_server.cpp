@@ -3,6 +3,7 @@
 #include "inproc_topic_server.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <optional>
@@ -101,6 +102,7 @@ void InprocTopicServer::stop()
     // Main thread: safe to drop figure-side state now that the worker is gone.
     fig_registry_ = nullptr;
     bindings_.clear();
+    gone_.clear();
     {
         std::lock_guard lock(pending_mu_);
         pending_.clear();
@@ -625,7 +627,8 @@ void InprocTopicServer::subscribe_from_panel(const ui::topics::SubscribeRequest&
         subscribed = registry_.subscribe(req.topic_name, sub, &kind, &retained_samples);
     }
     if (subscribed)
-        bindings_[sub_id] = Binding{sub, req.figure_id, ax->instance_id(), ls.instance_id()};
+        bindings_[sub_id] =
+            Binding{sub, req.figure_id, ax->instance_id(), ls.instance_id(), req.topic_name};
 
     if (!retained_samples.empty())
     {
@@ -633,6 +636,9 @@ void InprocTopicServer::subscribe_from_panel(const ui::topics::SubscribeRequest&
         const size_t n      = retained_samples.size() / stride;
         for (size_t k = 0; k < n; ++k)
             ls.append(retained_samples[k * stride], retained_samples[k * stride + 1]);
+        if (subscribed)
+            bindings_[sub_id].last = {retained_samples[(n - 1) * stride],
+                                      retained_samples[(n - 1) * stride + 1]};
     }
 
     // Without a live window, enable continuous auto-zoom on the subscribed
@@ -695,11 +701,16 @@ TopicBindingProvider::Result InprocTopicServer::bind_topic(const std::string& to
         std::lock_guard lock(reg_mu_);
         subscribed_now = registry_.subscribe_or_defer(topic, sub, &kind, &retained_samples);
     }
-    bindings_[sub_id] = Binding{sub, figure_id, owner->instance_id(), series.instance_id()};
+    Binding& binding =
+        (bindings_[sub_id] =
+             Binding{sub, figure_id, owner->instance_id(), series.instance_id(), topic});
 
     const size_t stride = daemon::TopicRegistry::stride_for(kind);
     for (size_t k = 0; k + 1 < retained_samples.size(); k += stride)
+    {
         series.append(retained_samples[k], retained_samples[k + 1]);
+        binding.last = {retained_samples[k], retained_samples[k + 1]};
+    }
 
     // Follow live data until the user pans: in the layout's live window, or by
     // fitting all of it.
@@ -756,17 +767,85 @@ void InprocTopicServer::drop_dead_bindings()
                                          {
                                              if (live_series(kv.second.series))
                                                  return false;
-                                             std::lock_guard lock(reg_mu_);
-                                             registry_.unsubscribe(kv.second.sub);
+                                             {
+                                                 std::lock_guard lock(reg_mu_);
+                                                 registry_.unsubscribe(kv.second.sub);
+                                             }
+                                             gone_.push_back(kv.second);
                                              return true;
                                          });
+    if (gone_.size() > MAX_GONE)
+        gone_.erase(gone_.begin(), gone_.end() - MAX_GONE);
     if (dropped > 0)
+        notify_topic_changed();   // subscriber counts changed
+}
+
+void InprocTopicServer::bind_restored_series()
+{
+    std::erase_if(gone_,
+                  [this](const Binding& b)
+                  { return !fig_registry_ || !fig_registry_->get(b.figure_id); });
+    bool bound = false;
+    std::erase_if(
+        gone_,
+        [&](Binding b)
+        {
+            // Only a series made for this topic has its URI: pasted copies do not.
+            const std::string uri  = topic_binding_uri(b.topic);
+            Series*           made = nullptr;
+            fig_registry_->get(b.figure_id)
+                ->for_each_axes(
+                    [&](AxesBase* a)
+                    {
+                        for (const auto& s : a->series())
+                            if (!made && s && s->data_binding() == uri
+                                && std::none_of(bindings_.begin(),
+                                                bindings_.end(),
+                                                [&](const auto& kv)
+                                                { return kv.second.series == s->instance_id(); }))
+                            {
+                                made   = s.get();
+                                b.axes = a->instance_id();
+                            }
+                    });
+            if (!made)
+                return false;
+            made->set_thread_safe(true);
+            b.series           = made->instance_id();
+            b.sub.series_index = next_sub_id_++;
+
+            // It has the samples up to the delete: the later ones follow.
+            ipc::TopicKind      kind = ipc::TopicKind::Scalar2D;
+            std::vector<double> retained;
+            {
+                std::lock_guard lock(reg_mu_);
+                registry_.subscribe_or_defer(b.topic, b.sub, &kind, &retained);
+            }
+            const size_t stride = daemon::TopicRegistry::stride_for(kind);
+            size_t       next   = 0;
+            for (size_t k = retained.size() / stride; b.last && next == 0 && k-- > 0;)
+                if (same(retained[k * stride], b.last->first)
+                    && same(retained[k * stride + 1], b.last->second))
+                    next = (k + 1) * stride;
+            for (size_t k = next; k + 1 < retained.size(); k += stride)
+            {
+                made->append(retained[k], retained[k + 1]);
+                b.last = {retained[k], retained[k + 1]};
+            }
+            const uint32_t sub_id = b.sub.series_index;
+            bindings_[sub_id]     = std::move(b);
+            bound                 = true;
+            return true;
+        });
+    if (bound)
         notify_topic_changed();   // subscriber counts changed
 }
 
 void InprocTopicServer::drain_pending()
 {
     drop_dead_bindings();
+    if (!gone_.empty())
+        bind_restored_series();
 
     std::vector<PendingBatch> batches;
     {
@@ -822,6 +901,8 @@ void InprocTopicServer::drain_pending()
         }
         for (size_t k = 0; k + 1 < batch.xy.size(); k += 2)
             s->append(batch.xy[k], batch.xy[k + 1]);
+        if (batch.xy.size() >= 2)
+            it->second.last = {batch.xy[batch.xy.size() - 2], batch.xy.back()};
 
         // resolve() found the binding's axes in its figure.
         auto* ax = dynamic_cast<Axes*>(live_axes(it->second.axes));

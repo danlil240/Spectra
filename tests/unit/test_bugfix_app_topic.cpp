@@ -288,8 +288,9 @@ TEST_F(InprocTopicServerTest, ADeletedSeriesIsUnsubscribedWithoutANewSample)
 }
 
 // Undo of the delete puts the line back as it was, as a series of its own: with
-// its samples, and without those of a line plotted meanwhile or later.
-TEST_F(InprocTopicServerTest, UndoOfADeletedSeriesGetsItsSamplesBackAndNoOthers)
+// its samples and those that came since, live again, and without those of a line
+// plotted meanwhile or later.
+TEST_F(InprocTopicServerTest, UndoOfADeletedSeriesIsLiveAgain)
 {
     ASSERT_TRUE(pub_.declare("a"));
     ASSERT_TRUE(pub_.declare("b"));
@@ -315,18 +316,24 @@ TEST_F(InprocTopicServerTest, UndoOfADeletedSeriesGetsItsSamplesBackAndNoOthers)
     ASSERT_TRUE(ax_->series().empty());
     drain_and_commit(server_, *ax_);   // the next frame
     ASSERT_TRUE(panel_->submit_subscribe("b", fig_id_, 0));
+    ASSERT_TRUE(pub_.publish("a", {2.5, 25.0}));
+    drain_and_commit(server_, *ax_);
     ASSERT_TRUE(undo.undo());
     ASSERT_EQ(ax_->series().size(), 2u);
     LineSeries* a = line_at(*ax_, 0);
     LineSeries* b = line_at(*ax_, 1);
     EXPECT_EQ(a->label(), "a");
     EXPECT_EQ(a->data_binding(), "topic://a");
+    drain_and_commit(server_, *ax_);
+    EXPECT_EQ(subscriber_count(server_, "a"), 1u);
 
     ASSERT_TRUE(pub_.publish("a", {3.0, 30.0}));
     ASSERT_TRUE(pub_.publish("b", {5.0, 50.0}));
     drain_and_commit(server_, *ax_);
-    ASSERT_EQ(a->point_count(), 2u);
+    ASSERT_EQ(a->point_count(), 4u);
     EXPECT_FLOAT_EQ(a->y_data()[1], 20.0f);
+    EXPECT_FLOAT_EQ(a->y_data()[2], 25.0f);
+    EXPECT_FLOAT_EQ(a->y_data()[3], 30.0f);
     ASSERT_EQ(b->point_count(), 1u);
     EXPECT_FLOAT_EQ(b->y_data()[0], 50.0f);
 }

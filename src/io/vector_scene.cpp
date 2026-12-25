@@ -2352,6 +2352,45 @@ void emit_annotations(SceneContext& c, const Axes& axes, const DataToSvg& m, int
     c.w.end_group();
 }
 
+// The texts of ShapeSeries (data-space labels), clipped to the plot area.
+void emit_shape_texts(SceneContext& c, const Axes& axes, const DataToSvg& m, int clip)
+{
+    static constexpr const char* anchors[] = {"start", "middle", "end"};
+    static constexpr VAlign      valigns[] = {VAlign::Top, VAlign::Middle, VAlign::Bottom};
+    for (const auto& sp : axes.series())
+    {
+        auto* shape_src = dynamic_cast<const ShapeSeries*>(sp.get());
+        if (!shape_src || !shape_src->visible())
+            continue;
+        ShapeSeries shape = *shape_src;   // its text is generated with the geometry
+        shape.rebuild_geometry();
+        if (shape.text_annotations().empty())
+            continue;
+        VectorGroup g = named_group(4, "shape-texts");
+        g.clip        = clip;
+        c.w.begin_group(g);
+        const Color sc = theme_series_color(shape, c.style);
+        for (const auto& ann : shape.text_annotations())
+        {
+            const auto x = m.map_x(shape.x_offset() + ann.x);
+            const auto y = m.map_y(shape.y_offset() + ann.y);
+            if (!std::isfinite(x) || !std::isfinite(y))
+                continue;
+            Color tc = ann.text_color.a > 0.01f ? ann.text_color : sc;
+            tc.a *= shape.opacity();
+            emit_text(c.w,
+                      ann.content,
+                      x,
+                      y,
+                      ann.font_size > 0.0f ? ann.font_size : LABEL_FONT_PX,
+                      tc,
+                      anchors[std::clamp(ann.align, 0, 2)],
+                      valigns[std::clamp(ann.valign, 0, 2)]);
+        }
+        c.w.end_group();
+    }
+}
+
 void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
 {
     const Rect vp = axes.viewport();
@@ -2387,6 +2426,7 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
 
     // Text annotations (above the series, clipped to the plot area).
     emit_annotations(c, axes, m, clip);
+    emit_shape_texts(c, axes, m, clip);
 
     // Border and tick marks (axis_line colour, render_geometry.cpp).  Text
     // sizes / colours from the AxisStyle (unset → theme), as in the renderer.
@@ -2508,32 +2548,6 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
             "middle",
             VAlign::Top,
             TextExtra{true});
-    }
-
-    // ShapeSeries text annotations (data-space labels).
-    static constexpr const char* anchors[] = {"start", "middle", "end"};
-    static constexpr VAlign      valigns[] = {VAlign::Top, VAlign::Middle, VAlign::Bottom};
-    for (const auto& sp : axes.series())
-    {
-        auto* shape_src = dynamic_cast<const ShapeSeries*>(sp.get());
-        if (!shape_src || !shape_src->visible())
-            continue;
-        ShapeSeries shape = *shape_src;   // its text is generated with the geometry
-        shape.rebuild_geometry();
-        const Color sc = theme_series_color(shape, st);
-        for (const auto& ann : shape.text_annotations())
-        {
-            Color tc = ann.text_color.a > 0.01f ? ann.text_color : sc;
-            tc.a *= shape.opacity();
-            emit_text(c.w,
-                      ann.content,
-                      m.map_x(shape.x_offset() + ann.x),
-                      m.map_y(shape.y_offset() + ann.y),
-                      ann.font_size > 0.0f ? ann.font_size : LABEL_FONT_PX,
-                      tc,
-                      anchors[std::clamp(ann.align, 0, 2)],
-                      valigns[std::clamp(ann.valign, 0, 2)]);
-        }
     }
 
     if (const Axes* twin = axes.twin())

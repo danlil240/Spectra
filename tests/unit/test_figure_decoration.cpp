@@ -639,6 +639,61 @@ TEST(FigureDecoration, ScreenShapeTextFollowsItsSeries)
     EXPECT_LT(text(0.0, 5.0f, false).size(), shown.size());
 }
 
+// A text at a place in the data is not drawn over the plot next to it.
+TEST(FigureDecoration, TextsInTheDataEndAtTheEdgeOfTheirPlot)
+{
+    for (const float turned : {0.0f, 30.0f, 135.0f})
+    {
+        SCOPED_TRACE(turned);
+        Figure fig({.width = 900, .height = 400});
+        auto&  ax = fig.subplot(1, 2, 1);
+        fig.subplot(1, 2, 2);
+        ax.xlim(0.0, 3.0);
+        ax.ylim(0.0, 3.0);
+        ax.shapes()
+            .text(2.8, 1.5, "over the edge")
+            .line_color(Color{1.0f, 0.0f, 0.0f, 1.0f})
+            .text(3.4, 1.5, "right of the plot")
+            .line_color(Color{1.0f, 0.0f, 0.0f, 1.0f});
+        ax.text(2.8, 2.8, "over the corner").rotation(turned).color(Color{1.0f, 0.0f, 0.0f, 1.0f});
+        fig.compute_layout();
+        const Rect vp = ax.viewport();
+
+        int                corners = 0;
+        float              right   = 0.0f;
+        std::istringstream drawn(GpuFrame(fig).backend.geometry_of(PipelineType::Text));
+        for (std::string vertex; drawn >> vertex;)
+        {
+            float    x = 0, y = 0, u = 0, v = 0;
+            unsigned rgba = 0;
+            if (std::sscanf(vertex.c_str(), "%f,%f,%f,%f,%x", &x, &y, &u, &v, &rgba) != 5
+                || rgba != 0xFF0000FFu)
+                continue;
+            ++corners;
+            right = std::max(right, x);
+            EXPECT_GE(x, vp.x - 0.01f);
+            EXPECT_LE(x, vp.x + vp.w + 0.01f);
+            EXPECT_GE(y, vp.y - 0.01f);
+            EXPECT_LE(y, vp.y + vp.h + 0.01f);
+        }
+        EXPECT_EQ(corners % 3, 0);
+        EXPECT_GT(corners, 24);
+        EXPECT_NEAR(right, vp.x + vp.w, 0.01f);   // cut, not left out
+
+        const std::string svg = SvgExporter::to_string(fig);
+        for (const char* text : {"over the edge", "over the corner"})
+        {
+            // Of the groups around it, one has the clip path of the plot.
+            const size_t at = svg.find(text);
+            ASSERT_NE(at, std::string::npos) << text;
+            const size_t group = svg.rfind("<g ", at);
+            EXPECT_NE(svg.substr(group, svg.find('>', group) - group).find("clip-path="),
+                      std::string::npos)
+                << text;
+        }
+    }
+}
+
 // ── Displays scaled where a window unit is a pixel (X11, Windows) ───────────
 
 namespace

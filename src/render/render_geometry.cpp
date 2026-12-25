@@ -406,11 +406,16 @@ void Renderer::render_plot_text(Figure& figure)
                 text_renderer_.clear_clip_rect();
         }
 
+        // Texts at a place in the data end at the plot's edge.
+        const bool shows_data = vp.w > 0.0f && vp.h > 0.0f;
+        if (shows_data)
+            text_renderer_.set_clip_rect(vp.x, vp.y, vp.x + vp.w, vp.y + vp.h);
+
         // ── ShapeSeries text annotations (data-space text labels) ──
         for (const auto& sp : axes.series())
         {
             auto* shape = dynamic_cast<const ShapeSeries*>(sp.get());
-            if (!shape || !shape->visible() || shape->text_annotations().empty())
+            if (!shows_data || !shape || !shape->visible() || shape->text_annotations().empty())
                 continue;
 
             const auto& sc = shape->color();
@@ -418,6 +423,8 @@ void Renderer::render_plot_text(Figure& figure)
             {
                 float px = data_to_px_x(shape->x_offset() + ann.x);
                 float py = data_to_px_y(shape->y_offset() + ann.y);
+                if (!std::isfinite(px) || !std::isfinite(py))
+                    continue;
 
                 // Determine text color: use annotation color if set, else series color
                 Color    tc        = (ann.text_color.a > 0.01f) ? ann.text_color : sc;
@@ -445,11 +452,10 @@ void Renderer::render_plot_text(Figure& figure)
             }
         }
 
-        // ── Axes text annotations (Axes::text / Axes::annotate), clipped to the plot area ──
-        if (!axes.annotations().empty() && vp.w > 0.0f && vp.h > 0.0f)
+        // ── Axes text annotations (Axes::text / Axes::annotate) ──
+        if (!axes.annotations().empty() && shows_data)
         {
             const uint32_t default_rgba = color_to_rgba(colors.text_primary);
-            text_renderer_.set_clip_rect(vp.x, vp.y, vp.x + vp.w, vp.y + vp.h);
             for (const auto& ann : axes.annotations())
             {
                 if (!ann || !ann->visible() || ann->text().empty())
@@ -508,8 +514,8 @@ void Renderer::render_plot_text(Figure& figure)
                 }
                 draw(px, py, rgba);
             }
-            text_renderer_.clear_clip_rect();
         }
+        text_renderer_.clear_clip_rect();
     }
 
     // ── 3D Axes: billboarded tick labels, axis labels, title ──

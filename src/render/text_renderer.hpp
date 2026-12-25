@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -100,9 +101,9 @@ class TextRenderer
                            TextVAlign         valign = TextVAlign::Middle,
                            float              scale  = 1.0f);
 
-    // Clip subsequently queued unrotated 2D text to a screen-space rectangle
-    // (glyph quads are cropped, so text can be partially visible).  Rotated
-    // text is not clipped.  Stays active until clear_clip_rect().
+    // Clip subsequently queued 2D text to a screen-space rectangle (glyph quads
+    // are cropped, so text can be partially visible).  Stays active until
+    // clear_clip_rect().
     void set_clip_rect(float x0, float y0, float x1, float y1);
     void clear_clip_rect() { clip_enabled_ = false; }
 
@@ -294,12 +295,16 @@ class TextRenderer
 
     bool initialized_ = false;
 
-    // Optional clip rectangle for draw_text() (screen pixels).
+    // Optional clip rectangle for 2D text (screen pixels).
     bool  clip_enabled_ = false;
     float clip_x0_      = 0.0f;
     float clip_y0_      = 0.0f;
     float clip_x1_      = 0.0f;
     float clip_y1_      = 0.0f;
+
+    // Appends the part of a turned glyph quad that is inside the clip rectangle.
+    void append_clipped_quad(std::vector<TextVertex>&         target,
+                             const std::array<TextVertex, 4>& quad) const;
 
     // Helper: append quad vertices for a single glyph
     void append_glyph(std::vector<TextVertex>& target,

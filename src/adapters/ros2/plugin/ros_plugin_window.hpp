@@ -64,9 +64,16 @@ class RosPluginWindow final : public RosPanelActions
     // shows the recording.  Not when the window is gone by then.
     void when_bag_opened(std::function<void()> fn);
 
+    // Whether the bag of a session or a workspace takes the place of another open one.
+    enum class OpenBag
+    {
+        Stays,   // it was asked for on the command line
+        Replaced,
+    };
+
     // The panels and plots of a session file, in figures of their own.  False
     // when it cannot be read (a notification says why).
-    bool open_session(const std::string& path);
+    bool open_session(const std::string& path, OpenBag open_bag = OpenBag::Replaced);
 
     // Shows the panels of a ros_layout_names() layout and hides the others.
     void show_layout(const std::string& name);
@@ -81,7 +88,7 @@ class RosPluginWindow final : public RosPanelActions
     std::vector<RosSession> capture_figures();
     bool                    has_figures() { return !all_figures().empty(); }
     // The panels and settings of a session, not its plots.
-    void apply_panels(const RosSavedState& state);
+    void apply_panels(const RosSavedState& state, OpenBag open_bag);
 
     // RosPanelActions
     void request_select_topic(const std::string& topic, const std::string& type_hint) override;
@@ -135,8 +142,9 @@ class RosPluginWindow final : public RosPanelActions
     // clocks, history, displays, the 3D view, the bag.  A session has the
     // panels and plots too, as spectra-ros files do.
     RosSavedState capture_settings() const;
-    void          apply_settings(const RosSavedState& state);
-    void          apply_session(const RosSavedState& state);
+    void          apply_settings(const RosSavedState& state, OpenBag open_bag);
+    void          open_saved_bag(const std::string& path, OpenBag open_bag);
+    void          apply_session(const RosSavedState& state, OpenBag open_bag);
     void          add_session_figures(const std::vector<RosSession>& figures);
     // The last session of the ROS application, in the user's config folder.
     bool restore_last_session();

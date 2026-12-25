@@ -352,7 +352,7 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host, const RosS
             });
         // Before those of the window's file: it may be another file by now.
         if (before)
-            apply_panels(*before);
+            apply_panels(*before, OpenBag::Stays);
         host_.add_file_settings(
             RosPlugin::kName,
             [this, &errors](AddonSettings::Target target)
@@ -958,7 +958,9 @@ void RosPluginWindow::apply_start_config(const RosStartConfig& cfg)
 
     // A list of topics is the set of plots the user wants; otherwise the last
     // session comes back.
-    const bool session  = !cfg.session.empty() && open_session(cfg.session);
+    const bool session =
+        !cfg.session.empty()
+        && open_session(cfg.session, cfg.bag.empty() ? OpenBag::Replaced : OpenBag::Stays);
     const bool restored = !session && cfg.session.empty() && !cfg.no_restore && cfg.topics.empty()
                           && restore_last_session();
     // Not before the plots of the last session are back.

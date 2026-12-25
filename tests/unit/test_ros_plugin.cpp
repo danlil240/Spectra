@@ -275,7 +275,8 @@ class RosPluginTest : public ::testing::Test
     }
     // A session with one figure per topic, each with the topic's `field`.
     std::string session_file(const std::vector<std::string>& topics,
-                             const std::string&              field = "data")
+                             const std::string&              field = "data",
+                             const std::string&              bag   = {})
     {
         const auto figure = [&](const std::string& topic)
         {
@@ -283,7 +284,8 @@ class RosPluginTest : public ::testing::Test
                    R"([{"topic": ")"
                    + topic + R"(", "field_path": ")" + field + R"(", "subplot_slot": 1}])";
         };
-        std::string text = "{" + figure(topics.at(0)) + R"(, "more_figures": [)";
+        std::string text =
+            "{" + figure(topics.at(0)) + R"(, "bag_path": ")" + bag + R"(", "more_figures": [)";
         for (size_t i = 1; i < topics.size(); ++i)
             text += (i > 1 ? ", {" : "{") + figure(topics[i]) + "}";
         const std::string path = (config_ / "test.spectra-ros-session").string();
@@ -1513,6 +1515,71 @@ TEST_F(RosPluginTest, StartBagIsOpenedAndItsTopicsPlotted)
     EXPECT_EQ(line->point_count(), 4u);
     EXPECT_EQ(line->label(), "/b/x/data");
     EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+// A session opened by the user shows its own bag, not the one that happens to be open.
+TEST_F(RosPluginTest, ASessionOpensItsOwnBag)
+{
+    const auto mine  = float64_test_bag::write("plugin_session_bag", "/b/x", {1, 2, 3, 4});
+    const auto other = float64_test_bag::write("plugin_other_bag", "/b/x", {7, 8});
+    ASSERT_FALSE(mine.storage.empty());
+    ASSERT_FALSE(other.storage.empty());
+    load().attach_window(window(0));
+    EXPECT_FALSE(host_.files_.open(1, other.storage));
+    ASSERT_TRUE(opens(0, other.storage));
+
+    const auto points = [&](size_t count)
+    {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < until)
+        {
+            pass(0);
+            const Figure* fig = ui_[0]->fig_mgr->active_figure();
+            if (fig && !fig->axes().empty() && !fig->axes()[0]->series().empty()
+                && dynamic_cast<const LineSeries&>(*fig->axes()[0]->series()[0]).point_count()
+                       == count)
+                return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
+    };
+    EXPECT_TRUE(host_.files_.open(1, session_file({"/b/x"}, "data", mine.folder)));
+    EXPECT_TRUE(points(4));
+    EXPECT_TRUE(ui_[0]->toasts.toasts().empty());
+
+    // It was moved: the plots have another source, and the user is told.
+    EXPECT_TRUE(host_.files_.open(1, session_file({"/b/x"}, "data", "/nowhere/run_7")));
+    pass(0);
+    ASSERT_EQ(ui_[0]->toasts.toasts().size(), 1u);
+    const ui::Toast& toast = ui_[0]->toasts.toasts().back();
+    EXPECT_NE(toast.detail.find("/nowhere/run_7"), std::string::npos) << toast.detail;
+    EXPECT_NE(toast.detail.find(mine.folder), std::string::npos) << toast.detail;
+}
+
+// Both on the command line: --bag is meant for this start.
+TEST_F(RosPluginTest, TheBagOfTheCommandLineStaysOpen)
+{
+    const auto mine  = float64_test_bag::write("plugin_cli_bag", "/b/x", {1, 2, 3, 4});
+    const auto other = float64_test_bag::write("plugin_cli_other", "/b/x", {7, 8});
+    ASSERT_FALSE(mine.storage.empty());
+    ASSERT_FALSE(other.storage.empty());
+    host_.args = std::vector<std::string>{"--bag",
+                                          mine.folder,
+                                          "--session",
+                                          session_file({"/b/x"}, "data", other.folder)};
+    load().attach_window(window(0));
+    ASSERT_TRUE(opens(0, mine.folder));
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    size_t     count = 0;
+    while (count == 0 && std::chrono::steady_clock::now() < until)
+    {
+        pass(0);
+        if (const Figure* fig = ui_[0]->fig_mgr->active_figure();
+            fig && !fig->axes().empty() && !fig->axes()[0]->series().empty())
+            count = dynamic_cast<const LineSeries&>(*fig->axes()[0]->series()[0]).point_count();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    EXPECT_EQ(count, 4u);
 }
 
 TEST_F(RosPluginTest, PlotsOfAClosedBagStayInTheLastSession)

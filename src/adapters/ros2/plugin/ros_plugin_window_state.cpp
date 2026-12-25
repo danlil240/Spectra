@@ -27,6 +27,7 @@
 #include "ros_plugin_window.hpp"
 #include "ros_saved_state.hpp"
 #include "ros_start_config.hpp"
+#include "ui/commands/command_registry.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/axis_link.hpp"
 #include "ui/figures/figure_manager.hpp"
@@ -138,7 +139,7 @@ std::vector<RosSession> RosPluginWindow::capture_figures()
     return out;
 }
 
-void RosPluginWindow::apply_settings(const RosSavedState& state)
+void RosPluginWindow::apply_settings(const RosSavedState& state, OpenBag open_bag)
 {
     const RosSession& s = state.session;
     if (state.time_source)
@@ -191,23 +192,47 @@ void RosPluginWindow::apply_settings(const RosSavedState& state)
                            [](double v) { return static_cast<float>(v); });
     panels_->scene_viewport().set_background_rgba(background);
 
-    // An open bag stays: it was chosen after the file was written.
-    std::error_code ec;
-    RosPluginBag*   bag = plugin_.bag();
-    if (!s.bag_path.empty() && bag && !bag->is_open() && !bag->is_opening()
-        && std::filesystem::exists(s.bag_path, ec))
-    {
-        bag->start_open(
-            s.bag_path,
-            [this, alive = std::weak_ptr<int>(alive_)](bool ok, const std::string& error)
-            {
-                if (!ok && !alive.expired())
-                    host_.toasts().error("Could not open the bag", error);
-            });
-    }
+    open_saved_bag(s.bag_path, open_bag);
 }
 
-void RosPluginWindow::apply_panels(const RosSavedState& state)
+void RosPluginWindow::open_saved_bag(const std::string& path, OpenBag open_bag)
+{
+    RosPluginBag* bag = plugin_.bag();
+    if (path.empty() || !bag)
+        return;
+    const std::string current = bag->is_opening() ? bag->opening_path() : bag->path();
+    std::error_code   ec;
+    if (!current.empty()
+        && (open_bag == OpenBag::Stays || current == path
+            || std::filesystem::equivalent(current, path, ec)))
+        return;
+    if (!std::filesystem::exists(path, ec))
+    {
+        // Else its plots wait for topics that nobody publishes, or show another bag.
+        std::string text = path;
+        if (!current.empty())
+            text += "\nIts plots show the open bag " + current;
+        const uint64_t toast =
+            host_.toasts().warning("The bag of this file was not found", std::move(text));
+        host_.toasts().set_lifetime(toast, ui::ToastQueue::ERROR_LIFETIME);
+        host_.toasts().set_action(toast,
+                                  "Open Bag...",
+                                  [this, alive = std::weak_ptr<int>(alive_)]
+                                  {
+                                      if (!alive.expired())
+                                          host_.commands().execute("ros.open_bag");
+                                  });
+        return;
+    }
+    bag->start_open(path,
+                    [this, alive = std::weak_ptr<int>(alive_)](bool ok, const std::string& error)
+                    {
+                        if (!ok && !alive.expired())
+                            host_.toasts().error("Could not open the bag", error);
+                    });
+}
+
+void RosPluginWindow::apply_panels(const RosSavedState& state, OpenBag open_bag)
 {
     const RosSession& s = state.session;
 #ifdef SPECTRA_USE_IMGUI
@@ -224,12 +249,12 @@ void RosPluginWindow::apply_panels(const RosSavedState& state)
                                                  .show_bw     = s.topic_monitor.show_bw,
                                                  .show_age    = s.topic_monitor.show_age,
                                                  .show_hidden = s.topic_monitor.show_hidden});
-    apply_settings(state);
+    apply_settings(state, open_bag);
 }
 
-void RosPluginWindow::apply_session(const RosSavedState& state)
+void RosPluginWindow::apply_session(const RosSavedState& state, OpenBag open_bag)
 {
-    apply_panels(state);
+    apply_panels(state, open_bag);
     const RosSession&       s       = state.session;
     std::vector<RosSession> figures = state.more_figures;
     figures.insert(figures.begin(), s);
@@ -286,7 +311,7 @@ void RosPluginWindow::link_time_axes(Figure& fig)
         host_.axis_links().add_to_group(group, ax);
 }
 
-bool RosPluginWindow::open_session(const std::string& path)
+bool RosPluginWindow::open_session(const std::string& path, OpenBag open_bag)
 {
     const std::optional<std::string> text = read_text(path);
     RosSavedState                    state;
@@ -296,7 +321,7 @@ bool RosPluginWindow::open_session(const std::string& path)
         host_.toasts().error("Could not open the session", error);
         return false;
     }
-    apply_session(state);
+    apply_session(state, open_bag);
     session_path_ = path;
     return true;
 }
@@ -314,7 +339,7 @@ bool RosPluginWindow::restore_last_session()
         SPECTRA_LOG_WARN("ros", "The last session was not restored from {}: {}", path, error);
         return false;
     }
-    apply_session(state);
+    apply_session(state, OpenBag::Stays);
     return true;
 }
 
@@ -347,7 +372,10 @@ void RosPluginWindow::restore_file_settings(const std::string& text)
         host_.toasts().error("The ROS settings of this file were not read", error);
         return;
     }
-    apply_settings(state);
+    // One that is being opened was asked for on the command line, with this file.
+    apply_settings(
+        state,
+        plugin_.bag() && plugin_.bag()->is_opening() ? OpenBag::Stays : OpenBag::Replaced);
     // The figures are there already (a document, or the add-on came later).
     // Their samples stay until "Reconnect Saved Plots".
     const std::vector<Figure*> figures = all_figures();

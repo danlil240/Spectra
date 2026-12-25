@@ -19,6 +19,8 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+
+    #include "ui/theme/theme.hpp"
 #endif
 
 using namespace spectra;
@@ -213,6 +215,60 @@ TEST_F(FileDialogTest, AutomationUsesTheInAppPrompt)
     EXPECT_TRUE(chosen.empty());
     set_native_dialogs_enabled(was_enabled);
 }
+
+#ifdef SPECTRA_USE_IMGUI
+// The prompt opens with its path selected: what is typed replaces it.
+TEST_F(FileDialogTest, TypingReplacesThePath)
+{
+    const bool was_enabled = native_dialogs_enabled();
+    set_native_dialogs_enabled(false);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1200.0f, 800.0f);
+    io.IniFilename = nullptr;
+    ui::ThemeManager theme;
+    ui::ThemeManager::set_current(&theme);
+    io.Fonts->AddFontDefault();
+    unsigned char* pixels = nullptr;
+    int            w = 0, h = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+    FileDialogService service;
+    const auto        frames = [&](int n)
+    {
+        for (; n > 0; --n)
+        {
+            ImGui::NewFrame();
+            ImGui::Begin("Data Bindings");
+            ImGui::Button("Replace file...");
+            ImGui::End();
+            service.draw();
+            ImGui::EndFrame();
+        }
+    };
+    // Typed into and cancelled: the field kept its caret, and the selection of
+    // the next time was gone.
+    service.request(save_request(), [](const std::string&) {});
+    frames(3);
+    io.AddInputCharactersUTF8("x");
+    frames(2);
+    EXPECT_EQ(service.prompt_text(), "x");
+    io.AddKeyEvent(ImGuiKey_Escape, true);
+    frames(2);
+    io.AddKeyEvent(ImGuiKey_Escape, false);
+    frames(2);
+    ASSERT_FALSE(service.active());
+
+    service.request(save_request(), [](const std::string&) {});
+    frames(3);
+    io.AddInputCharactersUTF8("new.png");
+    frames(3);
+    EXPECT_EQ(service.prompt_text(), "new.png");
+    service.cancel();
+    ImGui::DestroyContext();
+    ui::ThemeManager::set_current(nullptr);
+    set_native_dialogs_enabled(was_enabled);
+}
+#endif
 
 // The native dialog asks about the name as typed.  Without an extension that
 // is not the file that gets written: "plot" replaced plot.png unasked.

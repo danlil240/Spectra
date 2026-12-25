@@ -608,6 +608,8 @@ summarise the main changes rather than listing every commit.
 
 #### Backend, C++ and C APIs, plugins and automation
 
+- C++: samples that a line or scatter series gave out (`x_chunk()`) can be passed to its `set_x()` and
+  `set_y()`. They were read after they were freed.
 - A damaged message or file with an empty typed value is refused. It used to end the backend and every window.
 - Closing one figure from Python keeps its window open when other figures are tabs in it.
 - Figures of finished scripts no longer stay in the backend's memory after their windows are closed.

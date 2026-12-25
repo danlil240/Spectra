@@ -142,8 +142,7 @@ class SeriesColumns
     // After samples of `axis` changed other than at the end.
     void changed(Axis& axis);
 
-    template <typename T>
-    void x_replaced(std::span<const T> x);
+    void x_replaced();
     void y_replaced();
     template <typename T>
     void push(T x, T y);

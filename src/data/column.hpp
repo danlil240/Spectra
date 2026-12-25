@@ -100,8 +100,11 @@ class Column
     void append(std::span<const float> values);
     void append(std::span<const double> values);
 
-    /// Replaces all samples by values[i] - origin, in the memory that is there: as
-    /// clear() and append(), without giving the chunks back and asking for new ones.
+    /// Replaces all samples, as clear() and append(). @p values may be samples of
+    /// this column.
+    void assign(std::span<const float> values);
+    /// The new samples are values[i] - origin. They go into the memory that is
+    /// there, instead of giving the chunks back and asking for new ones.
     void assign(std::span<const double> values, double origin = 0.0);
 
     /// Replaces sample @p index.

@@ -12,6 +12,24 @@ namespace spectra
 namespace detail
 {
 
+namespace
+{
+// Where the last run of x that never goes down begins: after the last gap and the
+// last step back.
+template <typename T>
+std::uint64_t last_ascent(std::span<const T> x)
+{
+    for (std::size_t i = x.size(); i > 0; --i)
+    {
+        if (std::isnan(x[i - 1]))
+            return i;
+        if (i > 1 && x[i - 1] < x[i - 2])
+            return i - 1;
+    }
+    return 0;
+}
+}   // namespace
+
 SeriesColumns::SeriesColumns(const SeriesColumns& other)
 {
     *this = other;
@@ -50,23 +68,24 @@ void SeriesColumns::changed(Axis& axis)
     edition_ = new_edition();
 }
 
+// x may be samples of this series: they are gone after assign().
 void SeriesColumns::set_x(std::span<const float> x)
 {
-    x_.column.clear();
-    x_.column.append(x);
-    x_replaced(x);
+    x_ascends_from_ = last_ascent(x);
+    x_.column.assign(x);
+    x_replaced();
 }
 
 void SeriesColumns::set_x(std::span<const double> x, double origin)
 {
+    x_ascends_from_ = last_ascent(x);
     x_.column.assign(x, origin);
-    x_replaced(x);
+    x_replaced();
 }
 
 void SeriesColumns::set_y(std::span<const float> y)
 {
-    y_.column.clear();
-    y_.column.append(y);
+    y_.column.assign(y);
     y_replaced();
 }
 
@@ -76,22 +95,12 @@ void SeriesColumns::set_y(std::span<const double> y, double origin)
     y_replaced();
 }
 
-template <typename T>
-void SeriesColumns::x_replaced(std::span<const T> x)
+void SeriesColumns::x_replaced()
 {
     x_.picked = 0.0;
     changed(x_);
     // x and y stay in step, chunk by chunk.
     y_.column.align_front();
-
-    x_ascends_from_ = 0;
-    for (std::size_t i = x.size(); i > 0 && x_ascends_from_ == 0; --i)
-    {
-        if (std::isnan(x[i - 1]))
-            x_ascends_from_ = i;
-        else if (i > 1 && x[i - 1] < x[i - 2])
-            x_ascends_from_ = i - 1;
-    }
 }
 
 void SeriesColumns::share_x(const SeriesColumns& from)

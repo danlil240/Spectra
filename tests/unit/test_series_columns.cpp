@@ -73,6 +73,13 @@ class DayLongSeries : public testing::Test
 using PointSeries = testing::Types<LineSeries, ScatterSeries>;
 TYPED_TEST_SUITE(DayLongSeries, PointSeries);
 
+template <typename Samples>
+class OwnSamples : public testing::Test
+{
+};
+using SampleVectors = testing::Types<std::vector<float>, std::vector<double>>;
+TYPED_TEST_SUITE(OwnSamples, SampleVectors);
+
 }   // namespace
 
 // ─── Column: changes other than at the end ──────────────────────────────────
@@ -188,6 +195,11 @@ TEST(ColumnEdits, NewDataGoesIntoTheMemoryThatIsThere)
     // The new data may be part of the old.
     column.assign(column.chunk(1).doubles.subspan(100));
     EXPECT_EQ(read(column), std::vector<double>(3996, 0.1 - 0.05));
+
+    column.assign(std::vector<float>(5000, 2.5f));
+    column.assign(column.chunk(1).floats.subspan(4));
+    EXPECT_EQ(read(column), std::vector<double>(900, 2.5));
+    column.assign(std::vector<double>(3996, 0.1 - 0.05));
 
     // Not into the memory that a copy reads.
     const Column copy = column;
@@ -390,6 +402,41 @@ TEST(SeriesColumnsPoints, ACopiedSeriesHasItsOwnSamples)
     assigned.append(1.0f, 1.0f);
     assigned = copy;
     expect_a_day(assigned, "assigned");
+}
+
+// The program may keep a part of a series: the samples it passes are the ones that
+// are replaced.
+TYPED_TEST(OwnSamples, CanReplaceTheSeries)
+{
+    using T = typename TypeParam::value_type;
+    // Off by a third, so that a T of double is stored as double.
+    std::vector<T> x = {T(0), T(6), T(2), T(3), T(4)};
+    for (T& v : x)
+        v += T(1) / T(3);
+    const auto stored = [](const SampleChunk& chunk)
+    {
+        if constexpr (std::is_same_v<T, double>)
+            return chunk.doubles();
+        else
+            return chunk.floats();
+    };
+    for (std::size_t from = 0; from < x.size(); ++from)
+    {
+        SCOPED_TRACE(from);
+        const std::vector<double> rest(x.begin() + static_cast<std::ptrdiff_t>(from), x.end());
+        LineSeries                line;
+        line.set_x(std::span<const T>(x));
+        line.set_y(std::span<const T>(x));
+        line.set_x(stored(line.x_chunk(0)).subspan(from));
+        line.set_y(stored(line.y_chunk(0)).subspan(from));
+        ASSERT_EQ(line.point_count(), rest.size());
+        for (std::size_t i = 0; i < rest.size(); ++i)
+        {
+            EXPECT_EQ(line.x_offset() + line.x_at(i), rest[i]) << i;
+            EXPECT_EQ(line.y_offset() + line.y_at(i), rest[i]) << i;
+        }
+        EXPECT_EQ(line.columns().x_sorted(), std::is_sorted(rest.begin(), rest.end()));
+    }
 }
 
 // ─── Long streams ───────────────────────────────────────────────────────────

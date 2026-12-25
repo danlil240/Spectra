@@ -3,6 +3,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <functional>
 #include <iterator>
 #include <utility>
 
@@ -24,6 +25,14 @@ template <typename T>
 bool any_finite(std::span<const T> values)
 {
     return std::any_of(values.begin(), values.end(), [](T v) { return std::isfinite(v); });
+}
+
+template <typename T>
+bool lies_in(std::span<const T> values, const std::vector<T>& memory)
+{
+    const T* const begin = memory.data();
+    return !memory.empty() && std::greater_equal<>{}(values.data(), begin)
+           && std::less<>{}(values.data(), begin + memory.size());
 }
 
 template <typename T>
@@ -270,6 +279,15 @@ void Column::fill(Chunk& chunk, std::span<const double> values, double origin, b
     chunk.is_double = doubles;
 }
 
+void Column::assign(std::span<const float> values)
+{
+    std::vector<std::shared_ptr<Chunk>> before;   // to the end, if `values` are in there
+    if (std::ranges::any_of(chunks_, [&](const auto& c) { return lies_in(values, c->floats); }))
+        before = std::move(chunks_);
+    clear();
+    append(values);
+}
+
 void Column::assign(std::span<const double> values, double origin)
 {
     const auto before = std::move(chunks_);   // to the end: `values` may be in there
@@ -279,10 +297,11 @@ void Column::assign(std::span<const double> values, double origin)
     {
         const std::size_t n      = std::min(chunk_size_, values.size());
         const std::size_t i      = chunks_.size();
-        const auto        usable = [n](const std::shared_ptr<Chunk>& c)
+        const auto        usable = [&](const std::shared_ptr<Chunk>& c)
         {
             const std::size_t room = std::max(c->floats.capacity(), c->doubles.capacity());
-            return c.use_count() == 1 && room / 2 <= n;   // else much of it stays empty
+            return c.use_count() == 1 && room / 2 <= n   // else much of it stays empty
+                   && !lies_in(values, c->doubles);
         };
         auto chunk = i < before.size() && usable(before[i]) ? before[i] : std::make_shared<Chunk>();
         fill(*chunk, values.first(n), origin, has_doubles());

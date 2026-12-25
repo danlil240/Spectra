@@ -127,6 +127,7 @@ SeriesSnapshot SeriesClipboard::snapshot(const Series& series)
         snap.bar_baseline    = bars->baseline();
         snap.bar_orientation = bars->orientation();
         snap.bar_categories  = bars->categories();
+        snap.bar_bottoms     = bars->bottoms();
         snap.x_data          = bars->bar_positions();
         snap.y_data          = bars->bar_heights();
     }
@@ -207,7 +208,8 @@ Series* SeriesClipboard::paste_to(AxesBase& axes_base, const SeriesSnapshot& sna
             s.bar_width(snap.bar_width)
                 .baseline(snap.bar_baseline)
                 .orientation(snap.bar_orientation)
-                .gradient(snap.gradient);
+                .gradient(snap.gradient)
+                .bottoms(snap.bar_bottoms);
             s.fill_style(snap.fill);
             if (!snap.bar_categories.empty())
                 s.categories(snap.bar_categories);

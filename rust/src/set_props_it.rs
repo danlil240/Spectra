@@ -76,6 +76,9 @@ same! {
     Vec<f32>: Option<Vector<'_, f32>>, |v, s| {
         s.is_some_and(|s| s.iter().eq(v.iter().copied()))
     };
+    Vec<f64>: Option<Vector<'_, f64>>, |v, s| {
+        s.is_some_and(|s| s.iter().eq(v.iter().copied()))
+    };
     Vec<String>: Option<Vector<'_, ForwardsUOffset<&str>>>, |v, s| {
         s.is_some_and(|s| s.iter().eq(v.iter().map(String::as_str)))
     };

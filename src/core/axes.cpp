@@ -1594,6 +1594,24 @@ static void layout_stacked_bars(const std::vector<BarSeries*>& bars)
     }
 }
 
+// Bars with their own bottoms start there, in every mode.
+static void layout_own_bottoms(BarSeries& b)
+{
+    const double       off    = bar_value_offset(b);
+    const size_t       n      = std::min(b.bar_positions().size(), b.bar_heights().size());
+    const auto&        starts = b.bottoms();
+    std::vector<float> bases(n, b.baseline());
+    double             origin = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < std::min(n, starts.size()); ++i)
+    {
+        bases[i] = static_cast<float>(starts[i] - off);
+        if (std::isfinite(starts[i]))
+            origin = std::min(origin, starts[i] - off);
+    }
+    const float value_origin = std::isfinite(origin) ? static_cast<float>(origin) : b.baseline();
+    b.set_layout(0.0f, -1.0f, std::move(bases), true, value_origin);
+}
+
 static void apply_bar_layout(BarMode mode, const std::vector<BarSeries*>& bars)
 {
     for (BarOrientation o : {BarOrientation::Vertical, BarOrientation::Horizontal})
@@ -1603,7 +1621,9 @@ static void apply_bar_layout(BarMode mode, const std::vector<BarSeries*>& bars)
         {
             if (b->orientation() != o)
                 continue;
-            if (b->visible() && mode != BarMode::Overlay)
+            if (!b->bottoms().empty())
+                layout_own_bottoms(*b);
+            else if (b->visible() && mode != BarMode::Overlay)
                 shown.push_back(b);
             else
                 b->reset_layout();

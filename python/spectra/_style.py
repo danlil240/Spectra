@@ -55,6 +55,8 @@ _MARKER_ALIASES = {
     "O": "O",       # Spectra extensions: filled circle / square / triangle
     "S": "S",
     "A": "A",
+    "_": "_",       # strokes, as long as the marker size
+    "|": "|",
     "circle": "o",
     "square": "s",
     "diamond": "d",

@@ -479,6 +479,16 @@ TEST(SeriesProbeHit, BarRectangles)
     EXPECT_FALSE(bar_at(bars, 0.2, 3.0).has_value());
 }
 
+TEST(SeriesProbeHit, BarsThatStartAboveTheAxis)
+{
+    Axes  ax;
+    auto& bars = ax.bar(std::vector<float>{0.0f, 1.0f}, std::vector<float>{4.0f, 2.0f});
+    bars.bottoms({0.0, 4.0});
+    ax.sync_bar_layout();
+    EXPECT_EQ(bar_at(bars, 1.0, 5.0), std::optional<size_t>(1));
+    EXPECT_FALSE(bar_at(bars, 1.0, 1.0).has_value());   // below the bar
+}
+
 TEST(SeriesProbeHit, HistogramBins)
 {
     std::vector<float> v = {0.0f, 0.5f, 1.5f, 3.9f, 4.0f};

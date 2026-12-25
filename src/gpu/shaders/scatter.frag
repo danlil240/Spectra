@@ -85,6 +85,12 @@ float sdf_plus(vec2 p, float arm_w) {
                max(d.x - 0.75, d.y - arm_w));
 }
 
+// A stroke along x, `size` px long and 1.5 px thick, with cut-off ends.
+float sdf_hline(vec2 p, float size) {
+    vec2 d = abs(p) - vec2(size, 1.5) / (size + 2.0);
+    return max(d.x, d.y);
+}
+
 float sdf_cross(vec2 p, float arm_w) {
     vec2 r = vec2(p.x - p.y, p.x + p.y) * 0.7071;
     return sdf_plus(r, arm_w);
@@ -144,7 +150,8 @@ void main() {
     // 6=Square, 7=Diamond, 8=TriUp, 9=TriDown, 10=TriLeft, 11=TriRight,
     // 12=Pentagon, 13=Hexagon,
     // 14=FilledCircle, 15=FilledSquare, 16=FilledDiamond, 17=FilledTriUp
-    // 18=default scatter dot (internal): filled circle with a contrasting edge
+    // 18=HLine, 19=VLine
+    // 20=default scatter dot (internal): filled circle with a contrasting edge
 
     switch (marker_type) {
         case 1u: // Point — small filled circle
@@ -215,7 +222,15 @@ void main() {
             d = sdf_triangle_up(v_uv);
             is_filled = true;
             break;
-        case 18u: // Default scatter dot (no explicit marker style)
+        case 18u: // Horizontal line
+            d = sdf_hline(v_uv, point_size);
+            is_filled = true;
+            break;
+        case 19u: // Vertical line
+            d = sdf_hline(v_uv.yx, point_size);
+            is_filled = true;
+            break;
+        case 20u: // Default scatter dot (no explicit marker style)
             d = sdf_circle(v_uv);
             is_filled = true;
             has_edge = true;

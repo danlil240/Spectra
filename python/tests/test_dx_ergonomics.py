@@ -13,7 +13,7 @@ from spectra import _easy as easy
 from spectra import _launcher as launcher
 from spectra._axes import Axes
 from spectra._figure import Figure
-from spectra._series import Series, _as_float64, _try_interleave_numpy
+from spectra._series import Series, _as_float64, _try_interleave_numpy, colormap_source
 from tests.doc_decode import RecordingSession
 
 
@@ -126,3 +126,42 @@ def test_series_rejects_multidimensional_numpy_arrays():
 
     with pytest.raises(ValueError, match="1-D"):
         _try_interleave_numpy(mat, mat)
+
+
+@pytest.mark.parametrize("call, message", [
+    (lambda sp, plt: sp.figure(700, 450), "first argument is the title.*width=700, height=450"),
+    (lambda sp, plt: sp.figure(width=-1), "whole numbers of pixels"),
+    (lambda sp, plt: sp.subplots(0, 1), "0 x 1 has no cells"),
+    (lambda sp, plt: plt.subplots(0, 1), "0 x 1 has no cells"),
+    (lambda sp, plt: plt.figure(figsize=(3,)), r"\(width, height\) in inches.*not \(3,\)"),
+    (lambda sp, plt: plt.figure(figsize=3), r"\(width, height\) in inches.*not 3"),
+    (lambda sp, plt: sp.xlim(5), "two values, such as"),
+    (lambda sp, plt: colormap_source("viridiss"), "did you mean 'viridis'.*Use one of.*, hot,"),
+    (lambda sp, plt: colormap_source("Blues_r"), "unknown colormap 'Blues_r'. Use one of"),
+])
+def test_typical_mistakes_are_explained(call, message, monkeypatch):
+    import spectra.pyplot as plt
+    from spectra._session import Session
+
+    # Nothing is sent before the arguments are checked: no backend is needed.
+    session = _FakeSession()
+    session.figure = lambda **kwargs: Session.figure(session, **kwargs)
+    monkeypatch.setattr(easy._state, "_ensure_session", lambda: session)
+    monkeypatch.setattr(easy, "_current_axes_any", lambda: Axes(session, 1, 0))
+    with pytest.raises((TypeError, ValueError), match=message):
+        call(easy, plt)
+    assert not session.requests
+
+
+def test_limits_are_two_values_or_a_pair():
+    import datetime
+
+    ax = Axes(_FakeSession(), 1, 0)
+    ax.set_xlim((0, 5))
+    ax.set_ylim(1, 2)
+    assert (ax.get_xlim(), ax.get_ylim()) == ((0.0, 5.0), (1.0, 2.0))
+    day = datetime.datetime(2026, 12, 25, tzinfo=datetime.timezone.utc)
+    ax.set(x_limits=(day, day + datetime.timedelta(days=1)))
+    assert ax.get_xlim() == (day.timestamp(), day.timestamp() + 86400.0)
+    with pytest.raises(ValueError, match="x_limits: expected"):
+        ax.set(x_limits="wide")

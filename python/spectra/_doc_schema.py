@@ -138,6 +138,7 @@ OBJECTS = {
         ("edge_width", 5, 14, "Float", None, None),
         ("edge_color", 6, 16, "Obj", None, 'Color'),
         ("categories", 7, 18, "Vector", 'String', None),
+        ("bottoms", 8, 20, "Vector", 'Double', None),
     )),
     "BoxPlotData": (False, 1, 0, (
         ("boxes", 0, 4, "Vector", 'Obj', 'BoxStats'),
@@ -548,7 +549,7 @@ ENUMS = {
     "LegendPosition": (False, {'TopRight': 0, 'TopLeft': 1, 'BottomRight': 2, 'BottomLeft': 3, 'None': 4, 'Best': 5, 'OutsideRight': 6}, {}),
     "LightMode": (False, {'Fixed': 0, 'Headlight': 1}, {}),
     "LineStyle": (False, {'None': 0, 'Solid': 1, 'Dashed': 2, 'Dotted': 3, 'DashDot': 4, 'DashDotDot': 5}, {}),
-    "MarkerStyle": (False, {'None': 0, 'Point': 1, 'Circle': 2, 'Plus': 3, 'Cross': 4, 'Star': 5, 'Square': 6, 'Diamond': 7, 'TriangleUp': 8, 'TriangleDown': 9, 'TriangleLeft': 10, 'TriangleRight': 11, 'Pentagon': 12, 'Hexagon': 13, 'FilledCircle': 14, 'FilledSquare': 15, 'FilledDiamond': 16, 'FilledTriangleUp': 17}, {}),
+    "MarkerStyle": (False, {'None': 0, 'Point': 1, 'Circle': 2, 'Plus': 3, 'Cross': 4, 'Star': 5, 'Square': 6, 'Diamond': 7, 'TriangleUp': 8, 'TriangleDown': 9, 'TriangleLeft': 10, 'TriangleRight': 11, 'Pentagon': 12, 'Hexagon': 13, 'FilledCircle': 14, 'FilledSquare': 15, 'FilledDiamond': 16, 'FilledTriangleUp': 17, 'HLine': 18, 'VLine': 19}, {}),
     "Projection": (False, {'Perspective': 0, 'Orthographic': 1}, {}),
     "ScaleType": (False, {'Linear': 0, 'Log10': 1, 'Log2': 2, 'Sqrt': 3}, {}),
     "SeriesKind": (True, {'NONE': 0, 'LineState': 1, 'ScatterState': 2, 'ChunkedLineState': 3, 'ImageState': 4, 'ContourState': 5, 'BandState': 6, 'BoxPlotState': 7, 'ViolinState': 8, 'HistogramState': 9, 'BarState': 10, 'StemState': 11, 'ShapesState': 12, 'CustomState': 13, 'Line3DState': 14, 'Scatter3DState': 15, 'SurfaceState': 16, 'MeshState': 17, 'Shapes3DState': 18}, {1: 'LineState', 2: 'ScatterState', 3: 'ChunkedLineState', 4: 'ImageState', 5: 'ContourState', 6: 'BandState', 7: 'BoxPlotState', 8: 'ViolinState', 9: 'HistogramState', 10: 'BarState', 11: 'StemState', 12: 'ShapesState', 13: 'CustomState', 14: 'Line3DState', 15: 'Scatter3DState', 16: 'SurfaceState', 17: 'MeshState', 18: 'Shapes3DState'}),
@@ -710,6 +711,7 @@ PROPERTIES = {
         "edge_width": ('number', 1.0, None, ''),
         "edge_color": ('colour or None', None, None, 'Absent = a shade of the fill.'),
         "categories": ('list of strings', [], None, 'One name per bar.'),
+        "bottoms": ('list of numbers', [], None, 'Where each bar starts; it then ends at its start plus its height. Empty = baseline.'),
     },
     "BoxPlotState": {
         "box_width": ('number', 0.6, None, ''),
@@ -825,7 +827,7 @@ PROPERTIES = {
         "color": ('colour or None', None, None, 'A colour, a palette slot or a colour letter; slots and letters follow the theme.'),
         "visible": ('bool', True, None, ''),
         "line_style": ('None | Solid | Dashed | Dotted | DashDot | DashDotDot', 'Solid', None, ''),
-        "marker_style": ('None | Point | Circle | Plus | Cross | Star | Square | Diamond | TriangleUp | TriangleDown | TriangleLeft | TriangleRight | Pentagon | Hexagon | FilledCircle | FilledSquare | FilledDiamond | FilledTriangleUp', 'None', None, ''),
+        "marker_style": ('None | Point | Circle | Plus | Cross | Star | Square | Diamond | TriangleUp | TriangleDown | TriangleLeft | TriangleRight | Pentagon | Hexagon | FilledCircle | FilledSquare | FilledDiamond | FilledTriangleUp | HLine | VLine', 'None', None, ''),
         "marker_size": ('number', 6.0, None, ''),
         "opacity": ('number', 1.0, None, ''),
         "excluded_from_autoscale": ('bool', False, None, ''),

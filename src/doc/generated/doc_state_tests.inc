@@ -165,6 +165,10 @@ static_assert(static_cast<int>(spectra::MarkerStyle::FilledDiamond) ==
               static_cast<int>(spectra::doc::fb::MarkerStyle::FilledDiamond));
 static_assert(static_cast<int>(spectra::MarkerStyle::FilledTriangleUp) ==
               static_cast<int>(spectra::doc::fb::MarkerStyle::FilledTriangleUp));
+static_assert(static_cast<int>(spectra::MarkerStyle::HLine) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::HLine));
+static_assert(static_cast<int>(spectra::MarkerStyle::VLine) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::VLine));
 static_assert(static_cast<int>(spectra::Camera::ProjectionMode::Perspective) ==
               static_cast<int>(spectra::doc::fb::Projection::Perspective));
 static_assert(static_cast<int>(spectra::Camera::ProjectionMode::Orthographic) ==
@@ -1230,6 +1234,13 @@ TEST(DocStateBar, Categories)
     check_property(s, BarProp::Categories);
 }
 
+TEST(DocStateBar, Bottoms)
+{
+    spectra::doc::fb::BarStateT s;
+    s.bottoms = {0.25, 0.5};
+    check_property(s, BarProp::Bottoms);
+}
+
 TEST(DocStateBar, AllProperties)
 {
     spectra::doc::fb::BarStateT s;
@@ -1241,6 +1252,7 @@ TEST(DocStateBar, AllProperties)
     s.edge_width = 2.5f;
     s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
     s.categories = {"categories0", "categories1"};
+    s.bottoms = {0.25, 0.5};
     check_state(s);
 }
 
@@ -1255,6 +1267,7 @@ TEST(DocStateBar, ResetsToDefaults)
     s.edge_width = 2.5f;
     s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
     s.categories = {"categories0", "categories1"};
+    s.bottoms = {0.25, 0.5};
     check_reset(s);
 }
 

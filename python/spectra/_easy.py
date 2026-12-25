@@ -54,10 +54,11 @@ When windows open
 from __future__ import annotations
 
 import atexit
-import bisect
 import datetime
 import math
 import numbers
+import os
+import sys
 import threading
 import time
 import traceback
@@ -72,8 +73,12 @@ from typing import (
 )
 
 from . import _colors
+from . import _transport  # noqa: F401  (registers its fork hook first)
+from ._axes import _removed_on_error
+from ._errors import BackendError
 from ._protocol import DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH
-from ._series import _unmasked, _validate_1d_lengths
+from ._series import (
+    _refuse_loose_points, _surface_grid, _surface_mesh, _unmasked, _validate_1d_lengths)
 
 # Type alias for data that can be list, tuple, or numpy array
 ArrayLike = Union[List[float], Tuple[float, ...], Sequence[float], Any]
@@ -390,22 +395,25 @@ class _EasyState:
         # Figures whose window opens only on show()/draw()/pause()/live()
         # (spectra.pyplot outside interactive mode), never on a plot call.
         self._deferred: set = set()
+        # Figures of earlier notebook cells: spectra.pyplot no longer finds them by number.
+        self._detached: set = set()
         self._defer_new = 0  # > 0 while a pyplot call runs: new figures are deferred
+        self._saved: set = set()  # ids of the figures a script saved while a plot call's window was open
         self._warned_no_display = False
         self._live_threads: List[threading.Thread] = []
         self._live_stop_events: List[threading.Event] = []
         self._shutting_down = False
+        self._axes_made = lambda ax: None   # pyplot's rcParams for a new axes
         self._axes_bounds: dict = {}  # id(axes) -> [xmin, xmax, ymin, ymax]
         # (figure_id, axes_index, "x" | "y") whose limits the user set with
         # xlim() / ylim(): plot calls no longer refit that axis (like matplotlib).
         self._manual_limits: set = set()
         # (fig, axes) -> [sx_lo, sx_hi, sy_lo, sy_hi]: sticky edges (bar baselines)
         self._axes_sticky: dict = {}
-        self._errorbar_counts: dict = {}  # (figure_id, axes_index) -> errorbar calls
         # (figure_id, axes_index, "x" | "y") -> the limits _apply_fit() sent last.
         self._fitted_limits: dict = {}
         self._axes_scales: dict = {}  # (figure_id, axes_index) -> [xscale, yscale]
-        self._axes_bars: dict = {}  # (figure_id, axes_index) -> [(x, h, bottom, horiz, width)]
+        self._axes_bars: dict = {}  # (figure_id, axes_index) -> [(x, h, bottom, horiz, width, starts)]
         self._datetime_axes: set = set()  # (figure_id, axes_index) with date-time x ticks
         self._subplot_cache: dict = {}  # (figure_id, rows, cols, index) -> Axes
         # sharex / sharey groups: (figure_id, axes_index) -> {"x": key, "y": key}
@@ -415,27 +423,41 @@ class _EasyState:
         self._pending_knobs: List[dict] = []
         self._interactive_bindings: List = []
         self._interactive_started = False
-        self._knob_values: dict = {}
+        self._knob_values: dict = {}   # (figure id, name) → value
+        self._knob_specs: dict = {}   # (figure id, name) → the (value, min, max) it began with
 
     def _ensure_session(self):
-        """Lazily create the backend session."""
+        """Lazily create the backend session, again when its backend has ended."""
+        from ._session import Session
+
+        if isinstance(self._session, Session) and self._session._is_lost():
+            closed = self._session._closed
+            self.shutdown()
+            if not closed:
+                import warnings
+
+                warnings.warn("the Spectra backend ended; its figures are gone, and a new "
+                              "session starts", RuntimeWarning, stacklevel=4)
         if self._session is None:
-            from ._session import Session
             self._session = Session()
         return self._session
 
     def _ensure_figure(self):
         """Lazily create a figure (show is deferred until data is ready)."""
+        s = self._ensure_session()
         if self._current_fig is None:
-            s = self._ensure_session()
             self._current_fig = s.figure()
             self._current_axes = None
             self._current_axes_key = (1, 1, 1)
-            self._figures.append(self._current_fig)
-            self._pending_show.add(id(self._current_fig))
-            if self._defer_new > 0:
-                self._deferred.add(id(self._current_fig))
+            self._track_new(self._current_fig)
         return self._current_fig
+
+    def _track_new(self, fig) -> None:
+        """Keep a new figure until something opens its window."""
+        self._figures.append(fig)
+        self._pending_show.add(id(fig))
+        if self._defer_new > 0 or len(self._saved) > 1:
+            self._deferred.add(id(fig))
 
     def _show_if_pending(self):
         """Open the current figure's window if it has none yet.
@@ -458,7 +480,14 @@ class _EasyState:
             # PNG under the cell (post_run_cell hook), by show() or by savefig().
             _inline.track(fig)
             return
+        if explicit:
+            fig._opened_by_plot = False
         if id(fig) not in self._pending_show:
+            return
+        if getattr(fig, "_shown_once", False):   # Figure.show() came first
+            self._pending_show.discard(id(fig))
+            self._deferred.discard(id(fig))
+            _ensure_interactive_loop()
             return
         if not explicit and id(fig) in self._deferred:
             return
@@ -476,6 +505,7 @@ class _EasyState:
         self._pending_show.discard(id(fig))
         self._deferred.discard(id(fig))
         fig.show()
+        fig._opened_by_plot = not explicit
         _ensure_interactive_loop()
 
     def _show_all_pending(self) -> None:
@@ -485,17 +515,21 @@ class _EasyState:
 
     def _ensure_axes(self):
         """Lazily create axes on the current figure."""
+        self._ensure_session()
         if self._current_axes is None:
             fig = self._ensure_figure()
             r, c, i = self._current_axes_key
             self._current_axes = fig.subplot(r, c, i)
+            self._axes_made(self._current_axes)
         return self._current_axes
 
     def _ensure_axes3d(self):
         """Lazily create a 3D axes on the current figure."""
+        self._ensure_session()
         if self._current_axes3d is None:
             fig = self._ensure_figure()
             self._current_axes3d = fig.subplot3d(1, 1, 1)
+            self._axes_made(self._current_axes3d)
         return self._current_axes3d
 
     def _flush_pending_knobs(self) -> None:
@@ -503,15 +537,9 @@ class _EasyState:
         if not self._pending_knobs:
             return
         session = self._ensure_session()
-        for spec in self._pending_knobs:
-            try:
-                session._add_knob(
-                    spec["figure_id"], spec["name"], spec["value"], spec["min"], spec["max"]
-                )
-            except Exception:
-                pass
-            self._knob_values[spec["name"]] = spec["value"]
-        self._pending_knobs.clear()
+        pending, self._pending_knobs = self._pending_knobs, []
+        for spec in pending:
+            _send_knob(session, spec)
 
     def shutdown(self):
         """Clean shutdown — stop live threads, close session."""
@@ -519,7 +547,8 @@ class _EasyState:
         for evt in self._live_stop_events:
             evt.set()
         for t in self._live_threads:
-            t.join(timeout=2.0)
+            if t is not threading.current_thread():
+                t.join(timeout=2.0)
         self._live_threads.clear()
         self._live_stop_events.clear()
         self._pending_knobs.clear()
@@ -530,6 +559,7 @@ class _EasyState:
         _inline._settings.pending.clear()
         _inline._settings.cell_touched = False
         self._knob_values.clear()
+        self._knob_specs.clear()
         if self._session is not None:
             try:
                 self._session.close()
@@ -542,11 +572,12 @@ class _EasyState:
         self._figures.clear()
         self._pending_show.clear()
         self._deferred.clear()
+        self._saved.clear()
+        self._detached.clear()
         self._manual_limits.clear()
         self._axes_bounds.clear()
         self._fitted_limits.clear()
         self._axes_sticky.clear()
-        self._errorbar_counts.clear()
         self._axes_scales.clear()
         self._axes_bars.clear()
         self._datetime_axes.clear()
@@ -576,7 +607,21 @@ class _target_axes:
 
     def __exit__(self, *exc) -> None:
         _state._current_fig, _state._current_axes = self._saved
+
+
+def _close_saved() -> None:
+    """At exit: close the windows of a script that only saved its figures (two or more)."""
+    if len(_state._saved) > 1:
+        for fig in list(_state._figures):
+            if fig.id in _state._saved and fig._opened_by_plot:
+                _destroy_figure(fig)
+
+
 atexit.register(_state.shutdown)
+atexit.register(_close_saved)   # runs before the shutdown
+if hasattr(os, "register_at_fork"):
+    # After _transport's: the session of the parent is no longer connected here.
+    os.register_at_fork(after_in_child=_state.shutdown)
 
 
 def _no_windows() -> str:
@@ -619,6 +664,7 @@ def _detach_current_figure() -> None:
 
     The figure stays in the backend and its handle keeps working.
     """
+    _state._detached.update(id(fig) for fig in _state._figures)
     _state._current_fig = None
     _state._current_axes = None
     _state._current_axes3d = None
@@ -627,22 +673,25 @@ def _detach_current_figure() -> None:
 
 # ─── Figure / Axes Management ────────────────────────────────────────────────
 
-def figure(title: str = "", width: int = DEFAULT_WINDOW_WIDTH, height: int = DEFAULT_WINDOW_HEIGHT):
+def figure(title: str = "", width: int = DEFAULT_WINDOW_WIDTH, height: int = DEFAULT_WINDOW_HEIGHT,
+           show: bool = True):
     """Create a new figure window. All subsequent plots go here.
+
+    ``show=False``: plot calls open no window for it, only :func:`show` does; for
+    a figure that is only saved to a file.
 
     Returns the Figure object for advanced use.
     """
+    s = _state._ensure_session()
     # Show any pending previous figure before creating a new one
     _state._show_if_pending()
-    s = _state._ensure_session()
     fig = s.figure(title=title, width=width, height=height)
     _state._current_fig = fig
     _state._current_axes = None
     _state._current_axes3d = None
     _state._current_axes_key = (1, 1, 1)
-    _state._figures.append(fig)
-    _state._pending_show.add(id(fig))
-    if _state._defer_new > 0:
+    _state._track_new(fig)
+    if not show:
         _state._deferred.add(id(fig))
     return fig
 
@@ -663,11 +712,11 @@ def tab(title: str = ""):
 
     Returns the new Figure object.
     """
+    s = _state._ensure_session()
     # Need at least one figure shown to have a window to add tabs to
     prev_fig = _state._current_fig
     _state._show_if_pending()
 
-    s = _state._ensure_session()
     fig = s.figure(title=title)
 
     from . import _inline
@@ -710,6 +759,7 @@ def subplot(rows: int, cols: Optional[int] = None, index: Optional[int] = None):
         _state._current_axes3d = None
         return cached
     _state._current_axes = fig.subplot(rows, cols, index)
+    _state._axes_made(_state._current_axes)
     _state._current_axes_key = (rows, cols, index)
     _state._current_axes3d = None
     _state._subplot_cache[cache_key] = _state._current_axes
@@ -729,6 +779,7 @@ def subplot3d(rows: int = 1, cols: int = 1, index: int = 1):
         _state._current_axes = None
         return cached
     _state._current_axes3d = fig.subplot3d(rows, cols, index)
+    _state._axes_made(_state._current_axes3d)
     _state._current_axes = None
     _state._subplot_cache[cache_key] = _state._current_axes3d
     return _state._current_axes3d
@@ -807,6 +858,51 @@ def _split_plot_args(args) -> List[Tuple[Any, Any, str]]:
     return groups
 
 
+def _xy_columns(x: Any, y: Any) -> Optional[List[Tuple[Any, Any]]]:
+    """2-D x or y as in matplotlib: (x, y) of each line, one for every column.
+
+    None when there is nothing to split: 1-D data, one row or one column."""
+    data = [v for v in (x, y) if v is not None]
+    if any(_is_dataframe(v) for v in data):
+        return None
+    shapes = [_shape(v) for v in data]
+    if any(len(s) > 2 for s in shapes):
+        raise ValueError(f"plot() takes 1-D or 2-D data, got the shape {_shape_text(data)}")
+    if not any(len(s) == 2 and min(s) > 1 for s in shapes):
+        return None
+    columns = [_columns(v) if len(s) == 2 else [v] for v, s in zip(data, shapes)]
+    n = max(len(c) for c in columns)
+    if any(s[0] != shapes[0][0] for s in shapes) or any(len(c) not in (1, n) for c in columns):
+        raise ValueError("x and y need the same number of rows, and as many columns or one; "
+                         f"got the shapes {_shape_text(data)}")
+    if x is None:
+        return [(None, c) for c in columns[0]]
+    return [(columns[0][i % len(columns[0])], columns[1][i % len(columns[1])]) for i in range(n)]
+
+
+def _columns(data: Any) -> List[Any]:
+    if isinstance(data, (list, tuple)):
+        return [list(c) for c in zip(*data)]
+    return [data[:, i] for i in range(data.shape[1])]
+
+
+def _shape(data: Any) -> Tuple[int, ...]:
+    """The shape of an array or of nested lists."""
+    shape = getattr(data, "shape", None)
+    if shape is not None:
+        return tuple(shape)
+    if isinstance(data, (list, tuple)) and data and all(
+            isinstance(row, (list, tuple)) or getattr(row, "ndim", 0) for row in data):
+        if len({len(row) for row in data}) == 1:
+            return (len(data), *_shape(data[0]))
+        raise ValueError("the rows of 2-D data must have the same length")
+    return (len(data),) if hasattr(data, "__len__") else ()
+
+
+def _shape_text(data: Sequence[Any]) -> str:
+    return " and ".join(str(_shape(v)) for v in data)
+
+
 def _split_fmt(args: tuple) -> Tuple[tuple, Optional[str]]:
     """Split a trailing MATLAB/matplotlib format string off plot()'s positional args."""
     if len(args) in (2, 3) and isinstance(args[-1], str):
@@ -837,6 +933,7 @@ def plot(
         sp.plot(x, y, width=2)            # line width (also linewidth=, lw=)
         sp.plot(x, y, alpha=0.5)          # half transparent
         a, b = sp.plot(x, y1, "r", x, y2, "b")   # several lines
+        sp.plot(x, table)                 # 2-D data: one line per column
 
     Format strings follow MATLAB/matplotlib: ``[colour][marker][line]`` with
     colours ``b g r c m y k w``, markers ``. o + x * s d D ^ v < > p h`` and
@@ -845,7 +942,7 @@ def plot(
     float32 block, so millions of points take well under a second.
 
     Returns the Series object for further customization (a list of them for
-    several lines).
+    several lines).  ``label`` may be a list for 2-D data, one per column.
     """
     from ._style import resolve_style
 
@@ -861,11 +958,19 @@ def plot(
     groups = _split_plot_args(args)
     if len(groups) > 1:
         for x, y, _ in groups:   # before anything is drawn
-            if x is not None:
+            if x is not None and _xy_columns(x, y) is None:
                 _validate_1d_lengths(("x", x), ("y", y))
-        return [plot(*(g for g in group if g is not None and not (isinstance(g, str) and g == "")),
+        made = [plot(*(g for g in group if g is not None and not (isinstance(g, str) and g == "")),
                      color=color, width=width, label=label, linestyle=linestyle, marker=marker,
                      **kwargs) for group in groups]
+        return [s for m in made for s in (m if isinstance(m, list) else [m])]
+    columns = _xy_columns(*groups[0][:2]) if groups else None
+    if columns is not None:
+        labels = _column_labels(label, len(columns))
+        fmt = groups[0][2]
+        return [plot(*(v for v in (x, y, fmt or None) if v is not None), color=color, width=width,
+                     label=name, linestyle=linestyle, marker=marker, **kwargs)
+                for (x, y), name in zip(columns, labels)]
     args, fmt = _split_fmt(args)
     if linestyle is None and "ls" in kwargs:
         linestyle = kwargs.pop("ls")
@@ -889,6 +994,16 @@ def plot(
     _auto_fit_axes(ax, x, y)
     _state._show_if_pending()
     return series
+
+
+def _column_labels(label: Any, n: int) -> List[Any]:
+    """The label of each of @p n columns: one for all, or a list."""
+    if label is None or isinstance(label, str):
+        return [label] * n
+    labels = list(label)
+    if len(labels) != n:
+        raise ValueError(f"label has {len(labels)} names for {n} columns")
+    return labels
 
 
 def step(
@@ -1031,12 +1146,13 @@ def scatter(
     ax = _state._ensure_axes()
     series = ax.scatter(x, y, label=label)
     series._fitted_axes = ax
-    _apply_series_style(series, color=color, size=size, marker=marker, **kwargs)
-    if values is not None:
-        series.set_color_values(values)
-        series.set_colormap("viridis" if cmap is None else cmap)
-        if vmin is not None:
-            series.set_colormap_range(vmin, vmax)
+    with _removed_on_error(ax, series):
+        _apply_series_style(series, color=color, size=size, marker=marker, **kwargs)
+        if values is not None:
+            series.set_color_values(values)
+            series.set_colormap("viridis" if cmap is None else cmap)
+            if vmin is not None:
+                series.set_colormap_range(vmin, vmax)
     _mark_datetime_x(ax, _xy_args_datetime(args))
     _auto_fit_axes(ax, x, y)
     _state._show_if_pending()
@@ -1071,9 +1187,6 @@ def stem(
     _auto_fit_axes(ax, x, y + [float(baseline)], sticky_y=[float(baseline)])
     _state._show_if_pending()
     return series
-
-
-_ERRORBAR_COLOR_CYCLE = ("b", "r", "g", "m", "c", "y")
 
 
 def _expand_err(err: Any, n: int, name: str) -> Tuple[List[float], List[float]]:
@@ -1112,29 +1225,57 @@ def errorbar(
     label: str = "",
     width: Optional[float] = None,
     size: Optional[float] = None,
+    ecolor: Union[str, Tuple, List, None] = None,
 ):
     """Line or markers with error bars, like ``matplotlib.pyplot.errorbar``.
 
     ``yerr`` / ``xerr`` may be a scalar, an array (symmetric) or a pair
-    ``(lower, upper)``.  ``fmt`` is ``"-"`` (line, default), ``"o"`` or
-    ``"."`` (markers) or ``"none"`` (error bars only).  ``capsize`` is the
-    full cap width in data units (0 = no caps, the matplotlib default).
+    ``(lower, upper)``.  ``fmt`` is a format string as in :func:`plot`
+    (``"-"``, the default, ``"o"``, ``"r--s"``) or ``"none"`` (error bars
+    only).  ``capsize`` is the full cap width in data units (0 = no caps, the
+    matplotlib default).  ``ecolor`` colours the error bars alone.
 
     Usage::
 
         sp.errorbar(x, y, yerr=0.1)
         sp.errorbar(x, y, yerr=(lo, hi), fmt="o", capsize=0.2)
+        sp.errorbar(x, y, yerr=0.1, fmt="-o", ecolor="red")
 
     Returns ``(data_series, bar_series)``; ``data_series`` is ``None`` when
     ``fmt="none"``.
     """
+    from ._style import resolve_style
+
+    if fmt in ("none", ""):
+        line = marker = "none"
+    else:
+        fmt_color, line, marker = resolve_style(fmt)
+        color = fmt_color if color is None else color
+    data, bars = _errorbar(x, y, yerr, xerr, line, marker, color=color, capsize=capsize,
+                           label=label, width=width, size=size, ecolor=ecolor)
+    return data, bars[0] if bars else None
+
+
+def _next_palette_color(ax) -> str:
+    """The colour that the next series of @p ax gets by itself: Axes::add_series in C++."""
+    twin = getattr(ax, "twin_host", None) or getattr(ax, "twin", None)
+    return f"C{len(ax.series) + (len(twin.series) if twin is not None else 0)}"
+
+
+def _errorbar(x, y, yerr, xerr, line, marker, color=None, capsize=0.0, cap_pixels=0.0, label="",
+              width=None, size=None, ecolor=None, elinewidth=None, opacity=None):
+    """errorbar() with the line style and marker tokens of _style.resolve_style().
+
+    ``cap_pixels`` draws caps that long on the screen instead of ``capsize``.
+    Returns the data series (None without line and marker) and the error-bar
+    series: one, or one per direction when both have ``cap_pixels``.
+    """
     _check_color(color)
+    _check_color(ecolor)
     xv = _to_list(x)
     yv = _to_list(y)
     if len(xv) != len(yv):
         raise ValueError(f"x has {len(xv)} values but y has {len(yv)}")
-    if fmt not in ("-", "o", ".", "none", ""):
-        raise ValueError("fmt must be '-', 'o', '.' or 'none'")
     n = len(xv)
     nan = float("nan")
     bx: List[float] = []
@@ -1149,6 +1290,7 @@ def errorbar(
                 for yc in (yi - l, yi + h):
                     bx.extend([xi - half_cap, xi + half_cap, nan])
                     by.extend([yc, yc, nan])
+    n_vertical = len(bx)
     if xerr is not None:
         lo, hi = _expand_err(xerr, n, "xerr")
         for xi, yi, l, h in zip(xv, yv, lo, hi):
@@ -1161,28 +1303,34 @@ def errorbar(
 
     ax = _state._ensure_axes()
     if color is None:
-        # Bars and data share one colour; the IPC API cannot copy a palette
-        # slot between series, so pick a theme-aware letter per call.
-        key = (getattr(ax, "_figure_id", 0), getattr(ax, "_index", 0))
-        count = _state._errorbar_counts.get(key, 0)
-        _state._errorbar_counts[key] = count + 1
-        color = _ERRORBAR_COLOR_CYCLE[count % len(_ERRORBAR_COLOR_CYCLE)]
+        color = _next_palette_color(ax)   # the bars and the data share one colour
 
     data_series = None
-    if fmt == "-":
+    if line != "none":
         data_series = ax.line(xv, yv, label=label)
-        _apply_series_style(data_series, color=color, width=width)
-    elif fmt in ("o", "."):
+        _apply_series_style(data_series, color=color, width=width, size=size, linestyle=line,
+                            marker=marker, opacity=opacity)
+    elif marker not in (None, "none"):
         data_series = ax.scatter(xv, yv, label=label)
-        marker = size if size is not None else (6.0 if fmt == "o" else 3.0)
-        _apply_series_style(data_series, color=color, size=marker)
+        if size is None:
+            size = 3.0 if marker == "." else 6.0
+        _apply_series_style(data_series, color=color, size=size, opacity=opacity,
+                            marker=None if marker in ("o", ".") else marker)
 
-    bar_series = None
-    if bx:
-        bar_series = ax.line(bx, by, label="" if data_series is not None else label)
-        _apply_color(bar_series, color)
-        if width is not None:
-            bar_series.set_line_width(float(width))
+    parts = [(0, len(bx), None)]
+    if cap_pixels > 0:
+        # A marker at each end of every bar keeps its size when zoomed.
+        parts = [(0, n_vertical, "_"), (n_vertical, len(bx), "|")]
+    bar_series = []
+    for first, last, cap in parts:
+        if first == last:
+            continue
+        s = ax.line(bx[first:last], by[first:last],
+                    label="" if data_series is not None or bar_series else label)
+        _apply_series_style(s, color=color if ecolor is None else ecolor,
+                            width=width if elinewidth is None else elinewidth, opacity=opacity,
+                            marker=cap, size=None if cap is None else cap_pixels)
+        bar_series.append(s)
     _mark_datetime_x(ax, _is_datetime_like(x))
     _auto_fit_axes(ax, xv + bx, yv + by)
     _state._show_if_pending()
@@ -1191,6 +1339,10 @@ def errorbar(
 
 def _finite_values(data: ArrayLike) -> Any:
     """The finite ones of @p data: a NumPy array, or a list without NumPy."""
+    shape = () if _is_dataframe(data) else _shape(data)
+    if len(shape) > 1 and sorted(shape)[-2] > 1:
+        raise ValueError(f"a histogram takes 1-D data, got the shape {shape}: call it once for "
+                         "each column, or pass data.ravel() to count all values together")
     values = _to_values(data)
     if isinstance(values, list):
         return [v for v in values if math.isfinite(v)]
@@ -1284,6 +1436,7 @@ def bar(
     edge_width: Optional[float] = None,
     edge_color: Union[str, Tuple, List, None] = None,
     stacked: Optional[bool] = None,
+    bottoms: Optional[ArrayLike] = None,
 ):
     """Bar chart drawn by the native bar series (filled bars, legend swatch).
 
@@ -1298,11 +1451,16 @@ def bar(
     (grouped).  ``stacked=True`` stacks them on top of each other instead
     (negative values stack downwards); it applies to the whole axes.
 
+    ``bottoms`` gives each bar a start of its own (a waterfall or Gantt chart):
+    bar ``i`` then runs from ``bottoms[i]`` to ``bottoms[i] + heights[i]`` and
+    stays in its place beside other bar series.
+
     Usage::
 
         sp.bar([1, 2, 3], [10, 20, 15])
         sp.bar(["a", "b", "c"], [3, 5, 2], color="g")
         sp.bar(["a", "b", "c"], [1, 2, 1], stacked=True)
+        sp.bar(["start", "sales", "costs"], [5, 3, -2], bottoms=[0, 5, 8])
     """
     _check_color(color)
     bw = float(width) if width is not None else float(bar_width)
@@ -1315,17 +1473,21 @@ def bar(
     hv = _to_list(heights)
     if len(xv) != len(hv):
         raise ValueError(f"x has {len(xv)} values but heights has {len(hv)}")
+    starts = None if bottoms is None else _to_list(bottoms)
+    if starts is not None and len(starts) != len(hv):
+        raise ValueError(f"bottoms has {len(starts)} values but heights has {len(hv)}")
 
     ax = _state._ensure_axes()
+    own = {} if starts is None else {"bottoms": starts}
     series = ax.bar(names if names is not None else xv, hv, width=bw, bottom=float(bottom),
-                    horizontal=horizontal, label=label, stacked=stacked,
+                    horizontal=horizontal, label=label, stacked=stacked, **own,
                     **_stat_style_kwargs(fill_alpha, edge_width, edge_color))
     _apply_color(series, color)
     ax_key = (ax._figure_id, ax._index)
     _state._axes_bars.setdefault(ax_key, []).append(
-        (xv, hv, float(bottom), bool(horizontal), bw))
-    if not horizontal:
-        _mark_datetime_x(ax, names is None and _is_datetime_like(x))
+        (xv, hv, float(bottom), bool(horizontal), bw, starts))
+    _mark_datetime_x(ax, _is_datetime_like(bottoms) if horizontal
+                     else names is None and _is_datetime_like(x))
     _refit_bars(ax)
     _state._show_if_pending()
     return series
@@ -1376,7 +1538,11 @@ def _refit_bars(ax) -> None:
         same = [b for b in bars if b[3] == horizontal]
         if not same:
             continue
-        ext, origins = _bar_value_extent(same, mode)
+        ext, origins = _bar_value_extent([b for b in same if b[5] is None], mode)
+        for _, heights, _, _, _, starts in same:
+            if starts is not None:   # these bars stand where they were put
+                ext += starts + [s + h for s, h in zip(starts, heights)]
+                origins += starts
         pos = [p + d * b[4] / 2.0 for b in same for p in b[0] for d in (-1.0, 1.0)]
         if horizontal:
             _auto_fit_axes(ax, ext, pos, sticky_x=origins)
@@ -1396,8 +1562,8 @@ def barh(
 ):
     """Horizontal bar chart (``bar(..., horizontal=True)``).
 
-    ``style`` takes ``fill_alpha``, ``edge_width`` and ``edge_color`` as in
-    :func:`bar`.
+    ``style`` takes ``fill_alpha``, ``edge_width``, ``edge_color`` and
+    ``bottoms`` (where each bar starts) as in :func:`bar`.
     """
     return bar(y, widths, bar_width=height, color=color, label=label, bottom=left,
                horizontal=True, stacked=stacked, **style)
@@ -1405,30 +1571,39 @@ def barh(
 
 def fill_between(
     x: ArrayLike,
-    y1: ArrayLike,
+    y1: Union[ArrayLike, float],
     y2: Union[ArrayLike, float] = 0.0,
     color: Union[str, Tuple, List, None] = None,
     alpha: float = 0.25,
     label: str = "",
     edges: bool = True,
     edge_width: float = 1.0,
+    where: Any = None,
+    interpolate: bool = False,
 ):
-    """Fill the area between ``y1`` and ``y2`` (a scalar or an array) over ``x``.
+    """Fill the area between ``y1`` and ``y2`` (scalars or arrays) over ``x``.
 
     Drawn by the native band series: a translucent fill with optional edge
-    lines.  ``alpha`` is the fill opacity.
+    lines.  ``alpha`` is the fill opacity.  ``where`` (one bool per point)
+    fills only between neighbouring points that are both true;
+    ``interpolate=True`` goes on to where the curves cross.
 
     Usage::
 
         sp.fill_between(x, lower, upper, alpha=0.3)
         sp.fill_between(x, y)          # down to 0
+        sp.fill_between(x, a, b, where=a > b, color="green")
     """
     _check_color(color)
     xv = _to_values(x)
-    a = _to_values(y1)
-    b = _to_values([float(y2)] * len(xv) if isinstance(y2, (int, float)) else y2)
+    a, b = (_to_values([float(y)] * len(xv) if isinstance(y, numbers.Real) else y)
+            for y in (y1, y2))
     if not len(xv) == len(a) == len(b):
         raise ValueError(f"x, y1 and y2 must have the same length ({len(xv)}, {len(a)}, {len(b)})")
+    # A constant edge (fill down to a baseline) is sticky, like a bar baseline.
+    sticky = [float(e[0]) for e in (a, b) if len(e) and all(v == e[0] for v in e)]
+    if where is not None:
+        xv, a, b = _fill_where(xv, a, b, [bool(w) for w in where], interpolate)
     if isinstance(a, list):
         lower = [min(p, q) for p, q in zip(a, b)]
         upper = [max(p, q) for p, q in zip(a, b)]
@@ -1443,11 +1618,32 @@ def fill_between(
                      show_edges=edges, label=label)
     _apply_color(series, color)
     _mark_datetime_x(ax, _is_datetime_like(x))
-    # A constant edge (fill down to a baseline) is sticky, like a bar baseline.
-    sticky = [float(e[0]) for e in (lower, upper) if len(e) and all(v == e[0] for v in e)]
     _auto_fit_axes(ax, xv, ys, sticky_y=sticky)
     _state._show_if_pending()
     return series
+
+
+def _fill_where(x, a, b, where: List[bool], interpolate: bool):
+    """The edges @p a and @p b with NaN, where a band ends, for each point not in @p where."""
+    if len(where) != len(x):
+        raise ValueError(f"where has {len(where)} values but the data has {len(x)}")
+    nan = float("nan")
+    xs: List[float] = []
+    lo: List[float] = []
+    hi: List[float] = []
+    for i, on in enumerate(where):
+        if interpolate and i > 0 and on != where[i - 1]:
+            d0, d1 = a[i - 1] - b[i - 1], a[i] - b[i]
+            if d0 * d1 < 0:   # the curves cross between the two points
+                t = d0 / (d0 - d1)
+                y = a[i - 1] + (a[i] - a[i - 1]) * t
+                xs.append(x[i - 1] + (x[i] - x[i - 1]) * t)
+                lo.append(y)
+                hi.append(y)
+        xs.append(x[i])
+        lo.append(a[i] if on else nan)
+        hi.append(b[i] if on else nan)
+    return xs, lo, hi
 
 
 def boxplot(
@@ -1457,6 +1653,7 @@ def boxplot(
     color: Union[str, Tuple, List, None] = None,
     label: str = "",
     show_outliers: bool = True,
+    whis: Union[float, Tuple[float, float]] = 1.5,
 ):
     """Box-and-whisker plot from one or more datasets.
 
@@ -1466,7 +1663,9 @@ def boxplot(
         sp.boxplot([data1, data2], positions=[1, 3], color="blue")
 
     Each dataset is a list/array of values. Statistics (median, Q1, Q3,
-    whiskers, outliers) are computed automatically.
+    whiskers, outliers) are computed automatically.  The whiskers reach to the
+    last value within ``whis`` times the box height, or with a pair of
+    percentiles, ``whis=(5, 95)``, to those; what is beyond is an outlier.
     """
     _check_color(color)
     import math
@@ -1497,9 +1696,11 @@ def boxplot(
         q1 = _percentile(values, 0.25)
         median = _percentile(values, 0.5)
         q3 = _percentile(values, 0.75)
-        iqr = q3 - q1
-        low_fence = q1 - 1.5 * iqr
-        high_fence = q3 + 1.5 * iqr
+        if isinstance(whis, (int, float)):
+            low_fence = q1 - whis * (q3 - q1)
+            high_fence = q3 + whis * (q3 - q1)
+        else:
+            low_fence, high_fence = (_percentile(values, float(p) / 100.0) for p in whis)
 
         wlo = values[0]
         whi = values[-1]
@@ -1779,22 +1980,22 @@ def fplot(
 _REF_SPAN = 1e12
 
 
-def _knob_list(knobs: dict, names: List[str]) -> Optional[List[float]]:
-    """The values of the sliders ``names``; None while one is not in the backend yet."""
-    if any(n not in knobs for n in names):
+def _knob_list(knobs: dict, keys: List[Tuple[int, str]]) -> Optional[List[float]]:
+    """The values of the sliders ``keys``; None while one is not in the backend yet."""
+    if any(k not in knobs for k in keys):
         return None
-    return [float(knobs[n]) for n in names]
+    return [float(knobs[k]) for k in keys]
 
 
 class _InteractiveHLine:
-    __slots__ = ("series", "knob_name")
+    __slots__ = ("series", "knob")
 
-    def __init__(self, series, knob_name: str) -> None:
+    def __init__(self, series, knob: Tuple[int, str]) -> None:
         self.series = series
-        self.knob_name = knob_name
+        self.knob = knob
 
     def values(self, knobs: dict) -> Optional[List[float]]:
-        return _knob_list(knobs, [self.knob_name])
+        return _knob_list(knobs, [self.knob])
 
     def apply(self, values: List[float]) -> None:
         y = values[0]
@@ -1802,14 +2003,14 @@ class _InteractiveHLine:
 
 
 class _InteractiveVLine:
-    __slots__ = ("series", "knob_name")
+    __slots__ = ("series", "knob")
 
-    def __init__(self, series, knob_name: str) -> None:
+    def __init__(self, series, knob: Tuple[int, str]) -> None:
         self.series = series
-        self.knob_name = knob_name
+        self.knob = knob
 
     def values(self, knobs: dict) -> Optional[List[float]]:
-        return _knob_list(knobs, [self.knob_name])
+        return _knob_list(knobs, [self.knob])
 
     def apply(self, values: List[float]) -> None:
         x = values[0]
@@ -1817,42 +2018,72 @@ class _InteractiveVLine:
 
 
 class _InteractiveFplot:
-    __slots__ = ("series", "func", "xs", "param_names")
+    __slots__ = ("series", "func", "xs", "params")
 
-    def __init__(self, series, func, xs: List[float], param_names: List[str]) -> None:
+    def __init__(self, series, func, xs: List[float], params: List[Tuple[int, str]]) -> None:
         self.series = series
         self.func = func
         self.xs = xs
-        self.param_names = param_names
+        self.params = params
 
     def values(self, knobs: dict) -> Optional[List[float]]:
-        return _knob_list(knobs, self.param_names)
+        return _knob_list(knobs, self.params)
 
     def apply(self, values: List[float]) -> None:
         ys = [float(self.func(x, *values)) for x in self.xs]
         self.series.set_data(self.xs, ys)
 
 
-def _queue_knob(ax, name: str, value: float, vmin: float, vmax: float) -> None:
+def _send_knob(session, spec: dict) -> None:
+    try:
+        session._add_knob(spec["figure_id"], spec["name"], spec["value"], spec["min"], spec["max"])
+    except BackendError as e:   # the plot is there all the same
+        import warnings
+
+        warnings.warn(f"no slider {spec['name']!r}: {e}", UserWarning, stacklevel=2)
+
+
+def _queue_knob(
+    ax, name: str, value: float, vmin: float, vmax: float, numbered: bool = False
+) -> Tuple[int, str]:
+    """Add a slider to the figure of @p ax; its key in the backend's knob values.
+
+    A figure has one slider of a name.  Another use of the name shares it, or,
+    if @p numbered, gets the next free number: "Y line 2".
+    """
+    specs = _state._knob_specs
+    if numbered:
+        base, n = name, 1
+        while (ax._figure_id, name) in specs:
+            n += 1
+            name = f"{base} {n}"
+    key = (ax._figure_id, name)
+    wanted = (float(value), float(vmin), float(vmax))
+    if key in specs:
+        if specs[key] != wanted:
+            import warnings
+
+            warnings.warn(
+                f"this figure has a slider {name!r} already ({specs[key][1]:g} to "
+                f"{specs[key][2]:g}, from {specs[key][0]:g}): it moves this one too, and the new "
+                "value and range are ignored. Another name gives a slider of its own",
+                UserWarning, stacklevel=3)
+        return key
+    specs[key] = wanted
+    _state._knob_values[key] = wanted[0]
     spec = {
         "figure_id": ax._figure_id,
         "name": name,
-        "value": float(value),
-        "min": float(vmin),
-        "max": float(vmax),
+        "value": wanted[0],
+        "min": wanted[1],
+        "max": wanted[2],
     }
-    _state._knob_values[name] = float(value)
     fig = _state._current_fig
     if fig is not None and id(fig) not in _state._pending_show:
-        session = _state._ensure_session()
-        try:
-            session._add_knob(
-                spec["figure_id"], spec["name"], spec["value"], spec["min"], spec["max"]
-            )
-        except Exception:
-            _state._pending_knobs.append(spec)
+        _send_knob(_state._ensure_session(), spec)
     else:
         _state._pending_knobs.append(spec)
+    return key
 
 
 def _poll_knob_values(session) -> dict:
@@ -1939,11 +2170,14 @@ def ihline(
     label: str = "",
     knob_name: str = "Y line",
 ):
-    """Interactive horizontal line — drag the PARAMETERS slider to move y."""
+    """Interactive horizontal line — drag the PARAMETERS slider to move y.
+
+    Lines with the same *knob_name* in one figure share a slider.
+    """
     series = hline(y, color=color, label=label)
     ax = _state._ensure_axes()
-    _queue_knob(ax, knob_name, y, ymin, ymax)
-    _bind_knobs(_InteractiveHLine(series, knob_name))
+    knob = _queue_knob(ax, knob_name, y, ymin, ymax, numbered=knob_name == "Y line")
+    _bind_knobs(_InteractiveHLine(series, knob))
     return series
 
 
@@ -1955,11 +2189,14 @@ def ivline(
     label: str = "",
     knob_name: str = "X line",
 ):
-    """Interactive vertical line — drag the PARAMETERS slider to move x."""
+    """Interactive vertical line — drag the PARAMETERS slider to move x.
+
+    Lines with the same *knob_name* in one figure share a slider.
+    """
     series = vline(x, color=color, label=label)
     ax = _state._ensure_axes()
-    _queue_knob(ax, knob_name, x, xmin, xmax)
-    _bind_knobs(_InteractiveVLine(series, knob_name))
+    knob = _queue_knob(ax, knob_name, x, xmin, xmax, numbered=knob_name == "X line")
+    _bind_knobs(_InteractiveVLine(series, knob))
     return series
 
 
@@ -2008,12 +2245,8 @@ def ifplot(
     _apply_series_style(series, color=color, width=width, **kwargs)
     _auto_fit_axes(ax, xs, ys)
 
-    param_names: List[str] = []
-    for name, value, vmin, vmax in param_specs:
-        _queue_knob(ax, name, value, vmin, vmax)
-        param_names.append(name)
-
-    _bind_knobs(_InteractiveFplot(series, func, xs, param_names))
+    knobs = [_queue_knob(ax, name, value, vmin, vmax) for name, value, vmin, vmax in param_specs]
+    _bind_knobs(_InteractiveFplot(series, func, xs, knobs))
     return series
 
 
@@ -2274,27 +2507,25 @@ def _auto_fit_axes(ax, x: Any, y: Any,
 
 
 def _auto_fit_axes3d(ax, x: List[float], y: List[float], z: List[float]) -> None:
-    """Set 3D axis limits to fit data with 5% padding, ignoring NaN values."""
-    def _fit(vals):
-        b = _finite_bounds(vals)
+    """Fit the 3D limits to what the axes shows and this data, with 5% padding,
+    ignoring NaN values.  Limits set by hand stay."""
+    key = (ax._figure_id, ax._index)
+    bounds = _state._axes_bounds.setdefault(key, [None] * 6)
+    for i, (name, values) in enumerate((("x", x), ("y", y), ("z", z))):
+        b = _finite_bounds(values)
         if b is None:
-            return None, None
+            continue
         lo, hi = b[0], b[1]
+        if bounds[2 * i] is not None:
+            lo, hi = min(lo, bounds[2 * i]), max(hi, bounds[2 * i + 1])
+        bounds[2 * i:2 * i + 2] = lo, hi
+        if key + (name,) in _state._manual_limits:
+            continue
         pad = (hi - lo) * 0.05 if hi != lo else 0.5
-        return lo - pad, hi + pad
-
-    xl, xh = _fit(x)
-    yl, yh = _fit(y)
-    zl, zh = _fit(z)
-    try:
-        if xl is not None:
-            ax.set_xlim(xl, xh)
-        if yl is not None:
-            ax.set_ylim(yl, yh)
-        if zl is not None:
-            ax.set_zlim(zl, zh)
-    except Exception:
-        pass
+        try:
+            getattr(ax, f"set_{name}lim")(lo - pad, hi + pad)
+        except Exception:
+            pass
 
 
 # ─── 3D Plotting ─────────────────────────────────────────────────────────────
@@ -2310,6 +2541,14 @@ def _flat(data: Any) -> Any:
     if isinstance(data, (list, tuple)) and data and isinstance(data[0], (list, tuple)):
         return [v for row in data for v in row]
     return data
+
+
+def _shape_2d(data: Any) -> Optional[Tuple[int, int]]:
+    """(rows, columns) of a 2-D array or of nested lists, else None."""
+    shape = getattr(data, "shape", None)
+    if shape is None and _flat(data) is not data:
+        shape = len(data), len(data[0])
+    return tuple(shape) if shape is not None and len(shape) == 2 else None
 
 
 def _surface_lists(x: ArrayLike, y: ArrayLike, z: ArrayLike):
@@ -2409,6 +2648,11 @@ def surf(
     colormap (a name such as "viridis" or "RdBu_r", or a list of colours);
     ``vmin`` / ``vmax`` fix the heights mapped onto its ends.
 
+    ``x`` and ``y`` are the 2-D arrays of a meshgrid, their raveled values, or
+    the x of each column and the y of each row.  2-D arrays of a curved grid
+    (polar, rotated, parametric) give a mesh in one colour, without ``edges``,
+    ``contours`` and ``cmap``.  Loose points are refused: see :func:`scatter3`.
+
     Usage::
 
         x = y = np.linspace(-3, 3, 50)
@@ -2423,17 +2667,41 @@ def surf(
     if (vmin is None) != (vmax is None):
         raise ValueError("give both vmin and vmax, or neither")
     xv, yv, zv = _surface_lists(x, y, z)
-    ax = _state._ensure_axes3d()
-    series = ax._add_series_3d("surface", xv, yv, zv, label=label or "surface")
-    _apply_color(series, color)
-    if edges:
-        series.set_show_edges(True)
-    if contours is not False and contours is not None:
-        series.set_contour_projection(True, 10 if contours is True else int(contours))
-    if cmap is not None:
-        series.set_colormap(cmap)
-    if vmin is not None:
-        series.set_colormap_range(vmin, vmax)
+    shapes = [_shape_2d(v) for v in (x, y, z)]
+    if None not in shapes and shapes[0] == shapes[1] != shapes[2]:
+        raise ValueError(f"surf(x, y, z): x, y and z must have the same shape, got {shapes[0]}, "
+                         f"{shapes[1]} and {shapes[2]}")
+    label = label or "surface"
+    cols, rows = _surface_grid(xv, yv)
+    if shapes[0] and shapes[0] == shapes[1] and min(shapes[0]) > 1 \
+            and len(cols) * len(rows) != len(zv):
+        refused = [name for name, given in (("cmap", cmap is not None), ("edges", edges),
+                                            ("contours", contours is not False
+                                             and contours is not None)) if given]
+        samples = _surface_mesh(xv, yv, zv, *shapes[0])
+        if refused:
+            import warnings
+
+            warnings.warn(
+                f"surf: {' and '.join(refused)} not drawn: a surface over a curved grid has "
+                "one colour", UserWarning, stacklevel=2)
+        ax = _state._ensure_axes3d()
+        series = ax._add_mesh(samples, label)
+        edges, contours, cmap, vmin = False, False, None, None
+    else:
+        _refuse_loose_points(cols, rows, len(zv))
+        ax = _state._ensure_axes3d()
+        series = ax._add_series_3d("surface", xv, yv, zv, label=label)
+    with _removed_on_error(ax, series):
+        _apply_color(series, color)
+        if edges:
+            series.set_show_edges(True)
+        if contours is not False and contours is not None:
+            series.set_contour_projection(True, 10 if contours is True else int(contours))
+        if cmap is not None:
+            series.set_colormap(cmap)
+        if vmin is not None:
+            series.set_colormap_range(vmin, vmax)
     _auto_fit_axes3d(ax, xv, yv, zv)
     _state._show_if_pending()
     return series
@@ -2617,16 +2885,16 @@ def ylabel(text: str):
     _current_axes_any().set_ylabel(text)
 
 
-def xlim(xmin: float, xmax: float):
-    """Set x-axis limits.  They stay until :func:`clear` (later plot calls on
+def xlim(xmin: float, xmax: Optional[float] = None):
+    """Set x-axis limits: ``xlim(0, 5)`` or ``xlim((0, 5))``.  They stay until :func:`clear` (later plot calls on
     this axes no longer refit the x axis to the data)."""
     ax = _current_axes_any()
     ax.set_xlim(xmin, xmax)
     _mark_manual_limits(ax, "x")
 
 
-def ylim(ymin: float, ymax: float):
-    """Set y-axis limits.  They stay until :func:`clear` (later plot calls on
+def ylim(ymin: float, ymax: Optional[float] = None):
+    """Set y-axis limits: ``ylim(0, 5)`` or ``ylim((0, 5))``.  They stay until :func:`clear` (later plot calls on
     this axes no longer refit the y axis to the data)."""
     ax = _current_axes_any()
     ax.set_ylim(ymin, ymax)
@@ -2644,7 +2912,7 @@ def _mark_manual_limits(ax, axis: str) -> None:
 def _auto_limits(ax, axis: str = "both") -> None:
     """Let plot calls fit the limits of ``ax`` to the data again."""
     key = (getattr(ax, "_figure_id", 0), getattr(ax, "_index", 0))
-    for a in ("x", "y"):
+    for a in ("x", "y", "z"):
         if axis in (a, "both"):
             _state._manual_limits.discard(key + (a,))
 
@@ -2718,17 +2986,34 @@ def savefig(path, width: int = 0, height: int = 0, format: Optional[str] = None,
         sp.savefig("plot.png")
         sp.savefig("plot.svg")
         sp.savefig("big.png", width=3000, height=1800)
+
+    A script that saves several figures and never calls :func:`show` opens windows for
+    the first two at most, and they close when it ends.
     """
     fig = _state._current_fig
     if fig is None:
         raise RuntimeError("no figure to save: plot something first")
     _state._flush_pending_knobs()
-    return fig.savefig(path, width=width, height=height, format=format, theme=theme, dpi=dpi,
-                       transparent=transparent, vectors_only=vectors_only)
+    written = fig.savefig(path, width=width, height=height, format=format, theme=theme, dpi=dpi,
+                          transparent=transparent, vectors_only=vectors_only)
+    if getattr(fig, "_opened_by_plot", False) and fig.id not in _state._saved \
+            and not hasattr(sys, "ps1"):
+        _state._saved.add(fig.id)
+        if len(_state._saved) == 2:
+            import warnings
+
+            warnings.warn(
+                "this script saves its figures: new ones open no window until sp.show(), and "
+                "the windows of the saved ones close when it ends. To open none at all, call "
+                "sp.use_inline() first or set SPECTRA_DISPLAY=inline.",
+                UserWarning, stacklevel=2)
+    return written
 
 
 def legend(visible: bool = True):
-    """Toggle legend visibility."""
+    """Show the legends of the current figure, or hide them with ``legend(False)``.
+
+    They are shown from the start: every series with a ``label`` has an entry."""
     _current_axes_any().legend(visible)
 
 
@@ -2790,12 +3075,64 @@ def annotate(
 
 # ─── Live Streaming / Animation ──────────────────────────────────────────────
 
+class _LiveLine:
+    """The line that :func:`live` appends returned values to, made with the first."""
+
+    MAX_POINTS = 1_000_000   # what is left to scroll back to
+
+    def __init__(self, ax, label: str, window: Optional[float], fps: float):
+        self._ax, self._label, self._window = ax, label, window
+        self._tail = max(2, int(fps * (window or 0)))
+        self._series = None
+        self._newest = -math.inf
+        self._is_time = window is not None   # while x runs forward
+        self._other_x = -math.inf   # of the data that was there before
+
+    def _start(self) -> None:
+        ax, key = self._ax, (self._ax._figure_id, self._ax._index)
+        self._series = ax.line([], [], label=self._label)
+        self._series.set_max_points(self.MAX_POINTS)
+        # The view follows the data in the window, where the user can pause it:
+        # limits set from here would take back every zoom and pan.
+        view: dict = {}
+        if key + ("y",) not in _state._manual_limits:
+            view["y_limits"] = None
+        if _limits_key(ax, "x") in _state._manual_limits:
+            self._is_time = False
+        else:
+            view["live_window"] = self._window or 0.0
+            view["x_limits"] = None
+        if view:
+            ax.set(**view)
+        self._other_x = (_state._axes_bounds.get(key) or (0.0, -math.inf))[1]
+
+    def append(self, x: List[float], y: List[float]) -> None:
+        if self._series is None:
+            self._start()
+        self._series.append(x, y)
+        if not x or not self._is_time:
+            return
+        if any(b < a for a, b in zip([self._newest] + x, x)):
+            # No time, but a curve in the plane: all of its newest part.
+            self._is_time = False
+            self._series.set_max_points(self._tail)
+            self._ax.set(live_window=0.0, x_limits=None)
+            return
+        self._newest = x[-1]
+        if self._newest < self._other_x:
+            self._ax.set(live_window_edge=self._newest)
+        elif self._other_x > -math.inf:
+            self._ax.set(live_window_edge=None)
+            self._other_x = -math.inf
+
+
 def live(
     callback: Callable,
     fps: float = 30.0,
     duration: float = 0.0,
     title: str = "",
     label: str = "",
+    window: Optional[float] = 10.0,
 ):
     """Start a live-updating plot. The callback runs on a background thread.
 
@@ -2806,7 +3143,7 @@ def live(
 
     Usage::
 
-        # Return a number: it is appended to a line at time t (10 s window)
+        # Return a number: it is appended to a line at time t
         sp.live(lambda t: math.sin(t), fps=30, title="Sine wave", label="sin(t)")
 
         # Return (x, y) to append a point (or arrays of points)
@@ -2819,8 +3156,11 @@ def live(
         sp.show()   # keep the script (and so the updates) running
 
     ``title`` is the axes title and ``label`` the legend entry of the line that
-    the returned values are appended to.  ``duration`` (seconds, 0 = endless)
-    ends the updates.  If the callback raises, the error is printed once and
+    the returned values are appended to.  The view shows the newest ``window``
+    seconds of that line and follows it until you zoom or pan in the window; its
+    Following button takes it back.  ``window=None`` shows all of it.  Limits
+    set with :func:`xlim` / :func:`ylim` stay.  ``duration`` (seconds, 0 =
+    endless) ends the updates.  If the callback raises, the error is printed once and
     this live plot stops.  Returns a ``threading.Event``; ``set()`` it (or call
     :func:`stop_live`) to stop.
     """
@@ -2830,6 +3170,8 @@ def live(
 
     if not (fps > 0 and math.isfinite(fps)):
         raise ValueError(f"live(): fps must be greater than 0, got {fps!r}")
+    if window is not None and not (window > 0 and math.isfinite(window)):
+        raise ValueError(f"live(): window must be greater than 0 seconds or None, got {window!r}")
     if _inline.is_inline():
         import warnings
 
@@ -2863,18 +3205,12 @@ def live(
     sig = inspect.signature(callback)
     nparams = len(sig.parameters)
 
-    # Check if callback returns a value (auto-append mode)
-    # We'll detect this on first call
-    auto_series = None
-    auto_t_data = []
-    auto_y_data = []
-    window_size = int(fps * 10)  # 10 seconds of visible data
+    line = _LiveLine(ax, label, window, fps)
 
     stop_event = threading.Event()
     _state._live_stop_events.append(stop_event)
 
     def _loop():
-        nonlocal auto_series, auto_t_data, auto_y_data
         from ._animation import FramePacer
         from ._log import log
 
@@ -2918,55 +3254,15 @@ def live(
                             "returned values are appended to a 2D line; on a 3D plot update "
                             "the series in the callback (series.set_data_xyz) and return None")
 
-                    # Auto-append mode: if callback returns a real number (including NumPy scalars)
+                    # A returned number belongs to the time t.
                     if result is not None and _is_real_number(result):
-                        if auto_series is None:
-                            auto_series = ax.line([], [], label=label)
-                            try:
-                                ax.set_ylim(-2.0, 2.0)
-                            except Exception:
-                                pass
-                        auto_t_data.append(t)
-                        auto_y_data.append(float(result))
-                        # Sliding window
-                        old = bisect.bisect_left(auto_t_data, t - 10.0)
-                        del auto_t_data[:old], auto_y_data[:old]
-                        auto_series.set_data(auto_t_data, auto_y_data)
-                        if len(auto_t_data) > 1:
-                            try:
-                                ax.set_xlim(auto_t_data[0], auto_t_data[-1])
-                                ymin = min(auto_y_data)
-                                ymax = max(auto_y_data)
-                                margin = max(abs(ymax - ymin) * 0.1, 0.1)
-                                ax.set_ylim(ymin - margin, ymax + margin)
-                            except Exception:
-                                pass
-
-                    # Auto-append mode: if callback returns a tuple/list of numbers
-                    elif result is not None and isinstance(result, (tuple, list)):
-                        if len(result) == 2:
-                            xv, yv = result
-                            if auto_series is None:
-                                auto_series = ax.line([], [], label=label)
-                            if _is_real_number(xv) and _is_real_number(yv):
-                                auto_t_data.append(float(xv))
-                                auto_y_data.append(float(yv))
-                            else:
-                                auto_t_data.extend(_to_list(xv))
-                                auto_y_data.extend(_to_list(yv))
-                            if len(auto_t_data) > window_size:
-                                auto_t_data = auto_t_data[-window_size:]
-                                auto_y_data = auto_y_data[-window_size:]
-                            auto_series.set_data(auto_t_data, auto_y_data)
-                            if len(auto_t_data) > 1:
-                                try:
-                                    ax.set_xlim(auto_t_data[0], auto_t_data[-1])
-                                    ymin = min(auto_y_data)
-                                    ymax = max(auto_y_data)
-                                    margin = max(abs(ymax - ymin) * 0.1, 0.1)
-                                    ax.set_ylim(ymin - margin, ymax + margin)
-                                except Exception:
-                                    pass
+                        line.append([t], [float(result)])
+                    elif isinstance(result, (tuple, list)) and len(result) == 2:
+                        xv, yv = result
+                        if _is_real_number(xv) and _is_real_number(yv):
+                            line.append([float(xv)], [float(yv)])
+                        else:
+                            line.append(_to_list(xv), _to_list(yv))
 
                 except Exception:
                     # Report once and stop: a broken callback would otherwise
@@ -3116,7 +3412,8 @@ def close():
     # Remove from tracking
     if fig in _state._figures:
         _state._figures.remove(fig)
-    _state._pending_show.discard(id(fig))
+    for ids in (_state._pending_show, _state._deferred, _state._detached):
+        ids.discard(id(fig))   # the next figure may get this id
     # Switch current to the most recent remaining figure, or None
     if _state._figures:
         _state._current_fig = _state._figures[-1]
@@ -3164,15 +3461,14 @@ def clear():
     The axes forgets the data extent it fitted its limits to, so the next
     plot fits its own data only.
     """
-    ax = _state._ensure_axes()
+    ax = _current_axes_any()
     ax.clear()
     _forget_axes_extent(ax)
 
 
 def _forget_axes_extent(ax) -> None:
     ax_key = (ax._figure_id, ax._index)
-    for d in (_state._axes_bounds, _state._axes_sticky, _state._errorbar_counts,
-              _state._axes_bars):
+    for d in (_state._axes_bounds, _state._axes_sticky, _state._axes_bars):
         d.pop(ax_key, None)
     for axis in ("x", "y"):
         _state._fitted_limits.pop(ax_key + (axis,), None)
@@ -3208,6 +3504,8 @@ def subplots(rows: int, cols: int, sharex=False, sharey=False):
         axes = sp.subplots(2, 2, sharex="col")
         # axes[0], axes[1], axes[2], axes[3]
     """
+    if rows < 1 or cols < 1:
+        raise ValueError(f"subplots: a grid of {rows} x {cols} has no cells")
     fig = _state._ensure_figure()
     axes_list = []
     for i in range(1, rows * cols + 1):
@@ -3238,6 +3536,11 @@ def _parse_xy_args(args, as_array: bool = False) -> Tuple[Any, Any]:
         except (TypeError, ValueError) as exc:
             raise type(exc)(f"{name} must be a list or array of numbers: {exc}") from None
 
+    shapes = [_shape(a) for a in args[:2] if not _is_dataframe(a)]
+    if any(len(s) > 1 and sorted(s)[-2] > 1 for s in shapes) \
+            and (len(shapes) < 2 or shapes[0] != shapes[1]):
+        raise ValueError(f"{'x and y' if len(shapes) > 1 else 'y'} must be 1-D, "
+                         f"got the shape {_shape_text(args[:2])}")
     if len(args) == 0:
         return [], []
     elif len(args) == 1:

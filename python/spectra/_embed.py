@@ -739,6 +739,23 @@ def _to_cvalues(data, ctype) -> Tuple[object, int]:
     return ctypes.cast(arr, ctypes.POINTER(ctype)), n
 
 
+def _png_bytes(data: bytes, width: int, height: int) -> bytes:
+    """RGBA pixels as a PNG file."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return (struct.pack(">I", len(body)) + kind + body
+                + struct.pack(">I", zlib.crc32(kind + body)))
+
+    row = width * 4
+    # Each row starts with its filter type (0: none).
+    rows = b"".join(b"\0" + data[i:i + row] for i in range(0, row * height, row))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
+
+
 def _to_float_ptr(data) -> Tuple[ctypes.POINTER(ctypes.c_float), int]:
     """Convert a sequence of floats to (ctypes float pointer, count)."""
     return _to_cvalues(data, ctypes.c_float)
@@ -949,15 +966,30 @@ def _set_node(lib, node, what: str, properties: dict) -> None:
             raise RuntimeError((lib.spectra_last_error() or b"").decode("utf-8", "replace"))
 
 
+def _handle_of_open_surface(owner: str) -> property:
+    """The C handle ``_pointer`` of a figure, axes or series.  It is freed with the
+    surface (the attribute ``owner``): using it then would crash the process."""
+
+    def handle(self):
+        surface = getattr(self, owner)
+        if surface is not None and not surface._handle:
+            raise RuntimeError("the surface is closed")
+        return self._pointer
+
+    return property(handle)
+
+
 class EmbedSeries:
     """Proxy for a series in an embedded plot."""
 
-    __slots__ = ("_handle", "_lib", "_surface")
+    __slots__ = ("_pointer", "_lib", "_surface")
+
+    _handle = _handle_of_open_surface("_surface")
 
     def __init__(
         self, handle: ctypes.c_void_p, surface: "Optional[EmbedSurface]" = None
     ) -> None:
-        self._handle = handle
+        self._pointer = handle
         self._lib = _load_lib()
         # Owning surface, told about every change so live notebook canvases
         # can re-render (see EmbedSurface.add_change_listener).
@@ -1181,12 +1213,14 @@ class EmbedSeries:
 class EmbedAxes:
     """Proxy for axes in an embedded plot."""
 
-    __slots__ = ("_handle", "_lib", "_surface")
+    __slots__ = ("_pointer", "_lib", "_surface")
+
+    _handle = _handle_of_open_surface("_surface")
 
     def __init__(
         self, handle: ctypes.c_void_p, surface: "Optional[EmbedSurface]" = None
     ) -> None:
-        self._handle = handle
+        self._pointer = handle
         self._lib = _load_lib()
         # Owning surface, told about every change so live notebook canvases
         # can re-render (see EmbedSurface.add_change_listener).
@@ -1491,19 +1525,22 @@ class EmbedAxes:
 class EmbedFigure:
     """Proxy for a figure in an embedded plot."""
 
-    __slots__ = ("_handle", "_lib", "surface")
+    __slots__ = ("_pointer", "_lib", "surface", "_subplots")
+
+    _handle = _handle_of_open_surface("surface")
 
     def __init__(self, handle: ctypes.c_void_p, surface: "Optional[EmbedSurface]" = None) -> None:
-        self._handle = handle
+        self._pointer = handle
         self._lib = _load_lib()
         # The surface that owns this figure (used by spectra.notebook.show()).
         self.surface = surface
+        self._subplots: dict = {}   # the 2D axes handed out, by their C handle
 
     def subplot(self, rows: int = 1, cols: int = 1, index: int = 1) -> EmbedAxes:
         h = self._lib.spectra_figure_subplot(self._handle, rows, cols, index)
         if not h:
             raise RuntimeError("Failed to create subplot")
-        return EmbedAxes(h, self.surface)
+        return self._subplots.setdefault(h, EmbedAxes(h, self.surface))
 
     def subplot3d(self, rows: int = 1, cols: int = 1, index: int = 1) -> EmbedAxes:
         h = self._lib.spectra_figure_subplot3d(self._handle, rows, cols, index)
@@ -1701,6 +1738,8 @@ class EmbedSurface:
 
     def render(self) -> bytes:
         """Render one frame and return RGBA pixel data as bytes."""
+        if not self._handle:
+            raise RuntimeError("the surface is closed")
         w = self.width
         h = self.height
         buf_size = w * h * 4
@@ -1747,12 +1786,7 @@ class EmbedSurface:
     def _repr_png_(self) -> Optional[bytes]:
         """Return PNG bytes for inline display in Jupyter notebooks."""
         try:
-            import io
-
-            img = self.render_pil()
-            buf = io.BytesIO()
-            img.save(buf, format="PNG")
-            return buf.getvalue()
+            return _png_bytes(self.render(), self.width, self.height)
         except Exception:
             return None
 

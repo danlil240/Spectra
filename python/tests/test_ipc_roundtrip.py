@@ -82,6 +82,99 @@ def backend_session():
         log.close()
 
 
+_FORKS = """
+import multiprocessing, os, sys, warnings
+import spectra as sp
+
+def draw(i):
+    sp.figure()
+    sp.plot([1, 2, i])
+    return sp.gcf()._session.session_id
+
+if __name__ == "__main__":
+    warnings.simplefilter("ignore", DeprecationWarning)   # threads and fork()
+    sp.use_inline()
+    line = sp.plot([1, 2, 3])
+    own = sp.Session().figure("own").subplot(1, 1, 1).line([0], [1])
+    pub = sp.Publisher("fork/topic")
+    pub.publish(0.0, 1.0)
+    child = os.fork()
+    if child == 0:
+        try:
+            own.append([4.0], [5.0])
+        except sp.ConnectionError as e:
+            assert "belongs to the process that made it" in str(e)
+            sys.exit(7)   # with the atexit functions
+        sys.exit(1)
+    assert os.waitpid(child, 0)[1] == 7 << 8
+    line.append([3.0], [4.0])
+    with multiprocessing.get_context("fork").Pool(3) as pool:
+        ids = pool.map(draw, range(6))
+    assert sp.gcf()._session.session_id and len(ids) == 6
+    line.append([5.0], [6.0])
+    own.append([5.0], [6.0])
+    pub.publish(1.0, 2.0)
+    assert pub.is_connected and pub.dropped == 0
+    print("done")
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork") or sys.platform == "darwin", reason="needs fork()")
+def test_a_forked_process_gets_a_session_of_its_own(backend_session, tmp_path):
+    script = tmp_path / "forks.py"
+    script.write_text(_FORKS, encoding="utf-8")
+    env = {**os.environ, "SPECTRA_SOCKET": backend_session._socket_path,
+           "PYTHONPATH": os.path.join(_REPO, "python")}
+    env.pop("SPECTRA_TRANSPORT", None)
+    r = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True,
+                       timeout=60)
+    assert r.stdout == "done\n" and r.returncode == 0, r.stderr
+
+
+def test_the_easy_api_goes_on_when_the_backend_has_ended(monkeypatch):
+    if _backend_binary() is None:
+        pytest.skip("spectra-backend not built")
+    import spectra as sp
+    from spectra import _easy
+
+    base = tempfile.mkdtemp(prefix="spx")
+    state = _easy._EasyState()
+    monkeypatch.setattr(_easy, "_state", state)
+    monkeypatch.setattr(state, "_show_figure", lambda fig, explicit: None)
+    backends = []
+
+    def start():
+        sock = os.path.join(base, f"{len(backends)}.sock")
+        backends.append(subprocess.Popen([_backend_binary(), "--socket", sock],
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        deadline = time.monotonic() + 10.0
+        while not os.path.lexists(sock) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        monkeypatch.setenv("SPECTRA_SOCKET", sock)
+
+    def end():
+        backends[-1].kill()
+        backends[-1].wait()
+
+    try:
+        start()
+        sp.plot([1, 2, 3])
+        old = sp.gcf()
+        for again in (lambda: sp.plot([1, 2, 3]), sp.figure, lambda: sp.subplot(2, 1, 1),
+                      lambda: sp.xlabel("t"), sp.tab):
+            end()
+            start()
+            with pytest.warns(RuntimeWarning, match="backend ended"):
+                again()
+            sp.plot([1, 2, 3])   # no second warning
+            assert sp.gcf()._session.list_figures() == [f.id for f in state._figures]
+        with pytest.raises(sp.ConnectionError, match="new Session"):
+            old.subplot(1, 1, 1)
+    finally:
+        state.shutdown()
+        end()
+
+
 def test_a_session_starts_a_backend_and_the_next_one_finds_it(monkeypatch):
     """Session() without a socket: the runtime directory is all both sides know."""
     if _backend_binary() is None:
@@ -300,7 +393,8 @@ def _rounded(value):
 def _check_golden(name, value):
     """@p value (as JSON) equals tests/data/@p name.  The goldens hold what the
     old REQ_UPDATE_PROPERTY / REQ_UPDATE_BATCH requests left in the backend,
-    recorded at protocol 1.2 when both kinds were sent and compared.  With
+    recorded at protocol 1.2 when both kinds were sent and compared (but for
+    legend(), which did nothing then).  With
     SPECTRA_UPDATE_GOLDEN=1 the file is rewritten instead."""
     path = os.path.join(os.path.dirname(__file__), "data", name)
     value = json.loads(json.dumps(value, sort_keys=True))
@@ -508,6 +602,34 @@ def test_every_setter_by_id_gives_the_recorded_figures(session):
     assert _close((yl["lower"], yl["upper"]), (0.0, 2.0))
     assert a0["xticks"]["positions"] == [0.0, 2.5, 5.0]
     assert flat["data"][0].get("x_offset", 0.0) > 1.0e9   # the origin set_data sent
+    assert flat["figure"]["legend_visible"] is False
+
+
+def test_legend_false_hides_the_legend(easy):
+    import spectra as sp
+    import spectra.pyplot as plt
+
+    sp.plot([0, 1], [0, 1], label="alpha")
+    figure = lambda: _doc(sp.gcf()._session, sp.gcf()._id)["figure"]   # noqa: E731
+    assert figure().get("legend_visible", True) is True
+    sp.legend(False)
+    assert figure()["legend_visible"] is False
+    plt.legend()
+    assert figure().get("legend_visible", True) is True
+
+
+def test_a_failed_call_leaves_no_series_in_the_backend(easy):
+    import spectra as sp
+
+    sp.plot([0, 1], [0, 1], label="first")
+    for call in (lambda: sp.gca().line(["a", "b"], [1, 2], label="ghost"),
+                 lambda: sp.imshow([[1, 2], [3, 4]], cmap="nope", label="ghost"),
+                 lambda: sp.scatter([1, 2], [1, 2], c=[1, 2], cmap="nope", label="ghost")):
+        with pytest.raises(ValueError):
+            call()
+    sp.plot([0, 1], [1, 0], label="second")
+    series = _doc(sp.gcf()._session, sp.gcf()._id)["series"]
+    assert [s["series"]["label"] for s in series] == ["first", "second"]
 
 
 def test_property_changes_in_one_request_stop_at_the_first_refused(session):
@@ -1055,9 +1177,11 @@ def test_sliders_update_their_series(easy, session, monkeypatch):
     easy.ihline(0.5, -1, 1)
     easy.ivline(0.25, -1, 1)
     # The backend has the sliders, at their first values.
-    assert easy._poll_knob_values(session) == {"a": 1.0, "b": 0.0, "Y line": 0.5, "X line": 0.25}
+    assert easy._poll_knob_values(session) == {
+        (fig.id, "a"): 1.0, (fig.id, "b"): 0.0, (fig.id, "Y line"): 0.5, (fig.id, "X line"): 0.25}
 
-    knobs = {"a": 2.0, "b": 3.0, "Y line": -0.5, "X line": 0.75}   # the user drags them
+    knobs = {(fig.id, "a"): 2.0, (fig.id, "b"): 3.0, (fig.id, "Y line"): -0.5,
+             (fig.id, "X line"): 0.75}   # the user drags them
     monkeypatch.setattr(easy, "_poll_knob_values", lambda s: dict(knobs))
 
     def points(i):
@@ -1072,9 +1196,38 @@ def test_sliders_update_their_series(easy, session, monkeypatch):
     monkeypatch.setattr(type(curve), "set_data", lambda self, x, y: sent.append(self))
     time.sleep(0.3)
     assert sent == []
-    knobs["a"] = 4.0
+    knobs[fig.id, "a"] = 4.0
     _wait_for(lambda: sent)
     assert sent == [curve]
+
+
+def test_every_interactive_line_has_a_slider_of_its_own(easy, session):
+    # Another script, whose figure has a slider of the same name.
+    local = session._socket_path == ""   # a local session is alone
+    other = session if local else Session(socket=session._socket_path, auto_launch=False)
+    theirs = other.figure("theirs")
+    other._add_knob(theirs.id, "Y line", 1.0, 0.0, 10.0)
+    fig = easy.gcf()
+    easy.ihline(2.0, 0, 10)
+    easy.ihline(700.0, 0, 1000)
+    easy.ivline(0.25)
+    easy.ihline(3.0, 0, 10, knob_name="level")
+    with pytest.warns(UserWarning, match="'level' already .0 to 10, from 3."):
+        easy.ihline(4.0, 0, 10, knob_name="level")
+    assert easy._poll_knob_values(session) == {
+        (theirs.id, "Y line"): 1.0, (fig.id, "Y line"): 2.0, (fig.id, "Y line 2"): 700.0,
+        (fig.id, "X line"): 0.25, (fig.id, "level"): 3.0}
+
+    def heights():
+        data = _doc(session, fig.id)["data"]
+        return [_xy(data[i])[0][1] for i in range(len(data))]
+
+    _wait_for(lambda: heights()[4] == 3.0)   # one slider moves both
+    assert heights()[:2] == [2.0, 700.0]
+    theirs.close()
+    assert (theirs.id, "Y line") not in easy._poll_knob_values(session)
+    if not local:
+        other.close()
 
 
 def test_ipc_sleep_does_not_wait_for_a_message_another_thread_read(backend_session, monkeypatch):

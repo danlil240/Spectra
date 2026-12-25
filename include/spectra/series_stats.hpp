@@ -635,6 +635,18 @@ class BarSeries : public Series
     }
     float baseline() const { return baseline_; }
 
+    /// Where each bar starts on the value axis, one value per bar (a waterfall
+    /// or Gantt chart).  Bar i then runs from bottoms[i] to bottoms[i] + its
+    /// height and stays in its place: Axes::bar_mode() does not move it.
+    /// Empty (default): every bar runs from baseline() to its height.
+    BarSeries& bottoms(std::vector<double> starts)
+    {
+        bottoms_ = std::move(starts);
+        dirty_   = true;
+        return *this;
+    }
+    const std::vector<double>& bottoms() const { return bottoms_; }
+
     // Orientation
     BarSeries& orientation(BarOrientation o)
     {
@@ -768,6 +780,7 @@ class BarSeries : public Series
    private:
     std::vector<float>       positions_;
     std::vector<float>       heights_;
+    std::vector<double>      bottoms_;   // not shifted by the data offset
     std::vector<std::string> categories_;
     float                    bar_width_   = 0.8f;
     float                    baseline_    = 0.0f;

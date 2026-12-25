@@ -253,3 +253,97 @@ class TestBackendsPackage:
     def test_qt_compat_importable(self):
         import spectra.backends._qt_compat
         assert spectra.backends._qt_compat is not None
+
+
+_USE_THE_WIDGET = """
+from spectra.backends import _qt_compat as qt
+from spectra.backends.backend_qtagg import SpectraWidget
+
+app = qt.QApplication([])
+box = qt.QWidget()
+layout = qt.QVBoxLayout(box)
+hint = qt.QLabel("a line of text")
+layout.addWidget(hint)
+widget = SpectraWidget(600, 400)
+layout.addWidget(widget)
+canvas, toolbar = widget.canvas, widget.toolbar
+print("icons", not any(a.icon().isNull() for a in toolbar._actions.values()))
+top, bottom = widget.axes(2, 1, 1), widget.axes(2, 1, 2)
+for ax in (top, bottom):
+    ax.line(list(range(11)), list(range(11)))
+box.resize(640, 700)
+box.show()
+app.processEvents()
+canvas._render_frame()
+print("hint is one line", hint.height() < 60)
+
+kinds = getattr(qt.QtCore.QEvent, "Type", qt.QtCore.QEvent)
+
+def mouse(kind, x, y):
+    at = qt.QPointF(x, y)
+    none, left = qt.Qt.NoButton, qt.Qt.LeftButton
+    event = qt.QMouseEvent(getattr(kinds, kind), at, at, none if kind == "MouseMove" else left,
+                           none if kind == "MouseButtonRelease" else left, qt.Qt.NoModifier)
+    qt.QApplication.sendEvent(canvas, event)
+
+def drag(x0, y0, x1, y1):
+    mouse("MouseMove", x0, y0)
+    mouse("MouseButtonPress", x0, y0)
+    mouse("MouseMove", (x0 + x1) / 2, (y0 + y1) / 2)
+    mouse("MouseMove", x1, y1)
+    global rectangle
+    rectangle = getattr(canvas, "_zoom_rect", None)
+    mouse("MouseButtonRelease", x1, y1)
+    for _ in range(100):   # the end of the zoom's animation
+        canvas.surface.update(0.02)
+
+def view():
+    return [v for ax in (top, bottom) for v in (*ax.get_xlim(), *ax.get_ylim())]
+
+def span(ax):
+    return ax.get_xlim()[1] - ax.get_xlim()[0]
+
+w, h = canvas.width(), canvas.height()
+start = view()
+drag(w * 0.5, h * 0.7, w * 0.6, h * 0.75)   # the lower plot
+moved = view()
+print("pan", abs(span(bottom) - 11) < 0.01 and moved[:4] == start[:4] and moved != start)
+print("no rectangle", rectangle is None)
+print("coordinates", toolbar._coord_label.text().startswith("x="))
+toolbar._actions["back"].trigger()
+print("back", view() == start)
+toolbar._actions["forward"].trigger()
+print("forward", view() == moved)
+toolbar._actions["zoom"].trigger()
+print("one mode", not toolbar._actions["pan"].isChecked())
+drag(w * 0.4, h * 0.65, w * 0.6, h * 0.8)
+print("zoom", span(bottom) < 5 and rectangle is not None and canvas._zoom_rect is None)
+toolbar._actions["back"].trigger()
+toolbar._actions["back"].trigger()
+print("back to the start", view() == start)
+"""
+
+
+@pytest.mark.parametrize("binding", ["PyQt6", "PySide6", "PyQt5", "PySide2"])
+def test_widget_navigation(binding):
+    """In a process of its own: only one binding fits in one."""
+    import importlib.util
+    import os
+    import subprocess
+    import sys
+
+    if importlib.util.find_spec(binding) is None:
+        pytest.skip(f"{binding} is not installed")
+    try:
+        from spectra._embed import _load_lib
+
+        _load_lib()
+    except (FileNotFoundError, OSError):
+        pytest.skip("libspectra_embed not built")
+    env = {**os.environ, "QT_API": binding.lower(), "QT_QPA_PLATFORM": "offscreen",
+           "PYTHONPATH": os.path.join(os.path.dirname(__file__), "..")}
+    r = subprocess.run([sys.executable, "-c", _USE_THE_WIDGET], env=env, capture_output=True,
+                       text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    wrong = [line for line in r.stdout.splitlines() if not line.endswith("True")]
+    assert not wrong and r.stdout.count("True") == 10

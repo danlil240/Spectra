@@ -154,6 +154,7 @@ void hash_kind(Hasher& h, const Series& series)
     {
         h.values(s->bar_width(), s->baseline(), s->orientation(), s->gradient());
         h.values(s->fill_alpha(), s->edge_width(), s->edge_color(), s->categories());
+        h.values(s->bottoms());
     }
     else if (const auto* s = dynamic_cast<const StemSeries*>(&series))
     {

@@ -1,6 +1,7 @@
 """spectra.plot() and its relatives against a real backend: what their arguments
 do, and how the view follows data that changes."""
 
+import math
 import os
 import sys
 import time
@@ -130,6 +131,23 @@ class _Column:
     def to_numpy(self):
         return self.values
 
+    def fillna(self, value):
+        np = pytest.importorskip("numpy")
+        return _Column(np.where(np.isnan(self.values), value, self.values), self.index)
+
+
+class _Frame(dict):
+    """As _Column, for a DataFrame of numbers."""
+
+    index = _Column([0, 1, 2])
+
+    @property
+    def columns(self):
+        return list(self)
+
+    def select_dtypes(self, include):
+        return self
+
 
 def test_pandas_options_without_effect_are_reported(easy, recwarn):
     from spectra import _pandas_backend
@@ -141,6 +159,30 @@ def test_pandas_options_without_effect_are_reported(easy, recwarn):
     _pandas_backend.plot(data, logy=True, legend=False)   # reported once
     assert [str(w.message) for w in recwarn if "pandas" in str(w.message)] == [
         "the spectra pandas backend ignores the option 'logy'"]
+
+
+def test_pandas_areas_and_bars_are_stacked(easy, recwarn):
+    from spectra import _pandas_backend
+
+    nan = float("nan")
+    frame = _Frame(a=_Column([1.0, 2.0, 3.0]), b=_Column([-1.0, 0.0, -2.0]),
+                   c=_Column([nan, 4.0, 1.0]))
+
+    def bands():
+        return [tuple(d["samples"][1][k] for k in ("lower", "upper"))
+                for d in _doc(easy._session, easy._current_fig.id)["data"].values()]
+
+    _pandas_backend.plot(frame, kind="area")
+    assert bands() == [([0, 0, 0], [1, 2, 3]), ([-1, 0, -2], [0, 0, 0]), ([1, 2, 3], [1, 6, 4])]
+    _pandas_backend.plot(_Frame(a=frame["a"], c=_Column([5.0, 4.0, 1.0])), kind="area",
+                         stacked=False)
+    assert bands() == [([0, 0, 0], [1, 2, 3]), ([0, 0, 0], [5, 4, 1])]
+    mixed = _Frame(a=_Column([1.0, -2.0, 3.0]), b=_Column([-3.0, -1.0, 1.0]))
+    with pytest.raises(ValueError, match="'a' has both"):
+        _pandas_backend.plot(mixed, kind="area")
+    ax = _pandas_backend.plot(mixed, kind="bar", stacked=True)
+    assert [s._bars[2] for s in ax.spectra_axes.series] == [[0, 0, 0], [0, -2, 3]]
+    assert not [w for w in recwarn if "pandas" in str(w.message)]
 
 
 def _run_live(easy, callback, seconds, **kwargs):
@@ -166,6 +208,63 @@ def test_live_time_is_the_clocks_also_for_a_slow_callback(easy):
     assert calls[0][1] == 0.0
     assert calls[-1][1] == pytest.approx(clock, abs=0.03)
     assert sum(dt for _, _, dt in calls[1:]) == pytest.approx(calls[-1][1])
+
+
+def _live(easy, callback, points, **kwargs):
+    """sp.live(callback) until @p points values were returned: its axes and line."""
+    easy._ensure_figure()._visible = True   # it has no window here
+    calls = []
+
+    def count(t):
+        if len(calls) == points:
+            easy._live_stop_events[-1].set()
+            return None
+        calls.append(t)
+        return callback(t)
+
+    sp.live(count, **{"fps": 1000, **kwargs})
+    easy._live_threads[-1].join(20)
+    assert len(calls) == points
+    doc = _doc(easy._session, easy._current_fig.id)
+    axes = {"live_window": 0.0, "x_limits": None, "y_limits": None, **doc["axes"][0]["axes"][1]}
+    return axes, doc["data"][len(doc["series"]) - 1]["samples"][1]
+
+
+@pytest.mark.parametrize("window", [10, 3, None])
+def test_live_leaves_the_view_to_the_window(easy, window):
+    # Limits set for every value would undo each zoom and pan in the window.
+    axes, line = _live(easy, lambda t: 0.001 * t, 20, window=window)
+    assert (axes["live_window"], axes["x_limits"], axes["y_limits"]) == (window or 0.0, None, None)
+    assert len(line["x"]) == len(line["y"]) == 20
+
+
+@pytest.mark.parametrize("window", [0, -1, float("nan")])
+def test_live_needs_a_window_of_some_seconds(easy, window):
+    with pytest.raises(ValueError, match="window"):
+        sp.live(lambda t: t, window=window)
+
+
+def test_live_keeps_old_values_and_the_limits_of_the_user(easy):
+    sp.plot([0, 100], [3, 4])   # further right than the values: they stay in view
+    sp.ylim(-5, 5)
+    x = iter(range(50))
+    axes, line = _live(easy, lambda t: (next(x), t), 50)
+    assert line["x"] == list(range(50))
+    assert (axes["live_window"], axes["live_window_edge"]) == (10.0, {"value": 49.0})
+    assert (axes["x_limits"], axes["y_limits"]) == (
+        None, {"lower": -5.0, "upper": 5.0})
+
+
+def test_live_curve_whose_x_is_no_time(easy):
+    angles = iter(range(30))
+
+    def circle(t):
+        a = next(angles)
+        return [math.cos(a)], [math.sin(a)]
+
+    axes, line = _live(easy, circle, 30, window=0.01)
+    assert (axes["live_window"], axes["x_limits"], axes["y_limits"]) == (0.0, None, None)
+    assert len(line["x"]) == 10   # the newest window * fps points, as a tail
 
 
 @pytest.mark.parametrize("fps", [0, -5, float("nan")])
@@ -367,6 +466,84 @@ def test_a_surface_from_the_x_of_columns_and_the_y_of_rows(easy):
     assert data[short.index]["samples"] == data[full.index]["samples"]
 
 
+def test_a_surface_keeps_every_line_of_a_fine_grid(easy):
+    np = pytest.importorskip("numpy")
+    for g in (np.linspace(0, 5e-6, 20), np.linspace(0, 5e-9, 20), np.logspace(-12, 0, 20),
+              1.7e9 + np.arange(20) * 1e-3):
+        for x, y in (np.meshgrid(g, g), np.meshgrid(g, g, indexing="ij")):
+            s = sp.surf(x, y, np.sin(x / g[-1]))
+            held = _doc(easy._session, s.figure_id)["data"][s.index]["samples"][1]
+            assert (len(held["x_grid"]), len(held["y_grid"]), len(held["z"])) == (20, 20, 400)
+    # Points of a line that are apart by a rounding error are on one line.
+    s = sp.surf([0.0, 0.3, 1e-13, 0.1 + 0.2], [0, 0, 1, 1], [1, 2, 3, 4])
+    held = _doc(easy._session, s.figure_id)["data"][s.index]["samples"][1]
+    assert (len(held["x_grid"]), held["z"]) == (2, [1, 2, 3, 4])
+
+
+def test_a_surface_over_a_polar_grid_is_a_mesh(easy):
+    np = pytest.importorskip("numpy")
+    r, t = np.meshgrid(np.linspace(0.05, 1, 4), np.linspace(0, 2 * np.pi, 6))
+    x, y, z = r * np.cos(t), r * np.sin(t), np.cos(4 * r)
+    for arrays in ((x, y, z), (x.tolist(), y.tolist(), z.tolist())):
+        s = sp.surf(*arrays, color="r", label="bowl")
+        doc = _doc(easy._session, s.figure_id)
+        assert doc["series"][s.index]["kind"][0] == "MeshState"
+        assert doc["series"][s.index]["series"]["label"] == "bowl"
+        held = doc["data"][s.index]["samples"][1]
+        vertices = np.reshape(held["vertices"], (24, 6))
+        assert np.allclose(vertices[:, :3], np.column_stack([x.ravel(), y.ravel(), z.ravel()]))
+        assert np.allclose(np.linalg.norm(vertices[:, 3:], axis=1), 1)
+        assert (len(held["indices"]), max(held["indices"])) == (5 * 3 * 2 * 3, 23)
+    with pytest.warns(UserWarning, match="cmap and edges"):
+        sp.surf(x, y, z, cmap="viridis", edges=True)
+    z[2, 2] = np.nan   # its four faces are left out
+    s = sp.surf(x, y, z)
+    held = _doc(easy._session, s.figure_id)["data"][s.index]["samples"][1]
+    assert len(held["indices"]) == (15 - 4) * 2 * 3 and 2 * 4 + 2 not in held["indices"]
+
+
+def test_loose_points_are_no_surface(easy):
+    np = pytest.importorskip("numpy")
+    v = np.random.default_rng(1).random(60)
+    before = sp.plot([0, 1], [0, 1])
+    for points in ((v, v[::-1], 5 + v), (v.tolist(),) * 3):
+        with pytest.raises(ValueError, match="scatter3"):
+            sp.surf(*points)
+    with pytest.raises(ValueError, match="same shape"):
+        sp.surf(np.zeros((3, 4)), np.zeros((3, 4)), np.zeros((4, 3)))
+    doc = _doc(easy._session, before.figure_id)
+    assert (len(doc["axes"]), len(doc["series"])) == (1, 1)
+    # A grid with a few points left out has holes there, not zeros.
+    x, y = (g.ravel()[:-1] for g in np.meshgrid([0, 1, 2], [0, 1, 2]))
+    s = sp.surf(x, y, x + 1)
+    z = _doc(easy._session, s.figure_id)["data"][s.index]["samples"][1]["z"]
+    assert z[:8] == [1, 2, 3, 1, 2, 3, 1, 2] and np.isnan(z[8])
+
+
+def test_a_colorbar_belongs_to_the_axes_of_its_picture(easy):
+    np = pytest.importorskip("numpy")
+
+    def shown():
+        return [a["axes"][1].get("colorbar_visible", False)
+                for a in _doc(easy._session, easy._current_fig.id)["axes"]]
+
+    fig, axs = plt.subplots(1, 2)
+    image = axs[0].imshow(np.arange(12).reshape(3, 4))
+    axs[1].imshow(np.arange(12).reshape(3, 4) * 10)
+    fig.colorbar(image)   # axs[1] is the current axes
+    assert shown() == [True, False]
+    fig, axs = plt.subplots(1, 3)
+    points = axs[1].scatter([0, 1], [0, 1], c=[1, 2])
+    fig.colorbar(points, ax=axs, label="K").set_label("mK")
+    assert shown() == [False, True, False]
+    fig.colorbar(ax=axs[2:])   # no picture: the axes that are given
+    assert shown() == [False, True, True]
+    line, = axs[0].plot([0, 1], [0, 1])
+    for plain in (line, axs[0].scatter([0, 1], [0, 1])):
+        with pytest.raises(TypeError, match="has no colour scale"):
+            fig.colorbar(plain)
+
+
 def test_new_values_of_an_image_in_place(easy):
     def samples(series):
         return _doc(easy._session, series.figure_id)["data"][series.index]["samples"][1]
@@ -410,3 +587,48 @@ def test_a_histogram_and_a_band_from_arrays(easy):
     assert list(doc[0]["samples"][1]["values"]) == [0, 1, 1, 4]
     assert list(doc[1]["samples"][1]["lower"]) == [0, -1, 0]
     assert list(doc[1]["samples"][1]["upper"]) == [1, 0, 2]
+
+
+# ─── 2-D data ────────────────────────────────────────────────────────────────
+
+def _xy(easy, series):
+    data = _doc(easy._session, series.figure_id)["data"][series.index]
+    return [list(data["samples"][1][axis]) for axis in "xy"]
+
+
+def test_plot_draws_one_line_per_column(easy):
+    np = pytest.importorskip("numpy")
+    x = np.arange(4.0)
+    table = np.column_stack([x, 2 * x, 3 * x])
+    lines = sp.plot(table, label=["a", "b", "c"])
+    assert [s.label for s in lines] == ["a", "b", "c"]
+    assert [_xy(easy, s)[1] for s in lines] == [[0, 1, 2, 3], [0, 2, 4, 6], [0, 3, 6, 9]]
+    assert _xy(easy, lines[2])[0] == [0, 1, 2, 3]
+    lines = sp.plot(10 * x, table, "r--", x, x)
+    assert len(lines) == 4 and _xy(easy, lines[1]) == [[0, 10, 20, 30], [0, 2, 4, 6]]
+    lines = plt.plot(table, 5 * table, "o", label="p")
+    assert [s.series_type for s in lines] == ["scatter"] * 3
+    assert _xy(easy, lines[1]) == [[0, 2, 4, 6], [0, 10, 20, 30]] and lines[2].label == "p"
+    assert [_xy(easy, s)[1] for s in plt.plot([[1, 2], [3, 4], [5, 6]])] == [[1, 3, 5], [2, 4, 6]]
+    # One row or one column is one line.
+    assert _xy(easy, sp.plot(x.reshape(-1, 1)))[1] == [0, 1, 2, 3] == _xy(easy, sp.plot([list(x)]))[1]
+
+
+def test_2d_data_elsewhere_name_their_shape(easy):
+    np = pytest.importorskip("numpy")
+    table = np.zeros((10, 3))
+    before = len(_series(easy))
+    for call, message in (
+            (lambda: sp.plot(np.arange(9), table), r"rows.*\(9,\) and \(10, 3\)"),
+            (lambda: sp.plot(table, np.zeros((10, 2))), r"\(10, 3\) and \(10, 2\)"),
+            (lambda: sp.plot(np.zeros((2, 3, 4))), r"\(2, 3, 4\)"),
+            (lambda: sp.plot(table, label=["a"]), "1 names for 3 columns"),
+            (lambda: sp.scatter(np.arange(10), table), r"1-D.*\(10,\) and \(10, 3\)"),
+            (lambda: sp.scatter(table), r"\(10, 3\)"),
+            (lambda: sp.stem(table), r"\(10, 3\)"),
+            (lambda: sp.hist(table), r"\(10, 3\).*ravel"),
+            (lambda: plt.hist(table), r"\(10, 3\).*ravel")):
+        with pytest.raises(ValueError, match=message):
+            call()
+    assert len(_series(easy)) == before
+    assert len(_xy(easy, sp.scatter(table, table))[0]) == 30   # as matplotlib

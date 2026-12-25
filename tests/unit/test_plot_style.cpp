@@ -85,6 +85,8 @@ TEST(MarkerStyleTest, EnumValues)
     EXPECT_EQ(static_cast<int>(MarkerStyle::FilledSquare), 15);
     EXPECT_EQ(static_cast<int>(MarkerStyle::FilledDiamond), 16);
     EXPECT_EQ(static_cast<int>(MarkerStyle::FilledTriangleUp), 17);
+    EXPECT_EQ(static_cast<int>(MarkerStyle::HLine), 18);
+    EXPECT_EQ(static_cast<int>(MarkerStyle::VLine), 19);
 }
 
 TEST(MarkerStyleTest, Names)
@@ -122,11 +124,13 @@ TEST(MarkerStyleTest, Symbols)
     EXPECT_EQ(marker_style_symbol(MarkerStyle::FilledSquare), 'S');
     EXPECT_EQ(marker_style_symbol(MarkerStyle::FilledDiamond), 'D');
     EXPECT_EQ(marker_style_symbol(MarkerStyle::FilledTriangleUp), 'A');
+    EXPECT_EQ(marker_style_symbol(MarkerStyle::HLine), '_');
+    EXPECT_EQ(marker_style_symbol(MarkerStyle::VLine), '|');
 }
 
 TEST(MarkerStyleTest, Count)
 {
-    EXPECT_EQ(MARKER_STYLE_COUNT, 18);
+    EXPECT_EQ(MARKER_STYLE_COUNT, 20);
     int count = 0;
     for (auto ms : ALL_MARKER_STYLES)
     {

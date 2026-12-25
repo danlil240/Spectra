@@ -9,8 +9,8 @@ namespace spectra
 // Shader-only marker code for scatter series that did not pick a marker
 // style: a filled circle with a thin edge tinted towards the theme contrast.
 // It sits after the last MarkerStyle value and is never exposed publicly.
-// Must match the `case 18u` branch in scatter.frag and scatter3d.frag.
-inline constexpr uint32_t DEFAULT_SCATTER_MARKER_CODE = 18u;
+// Must match the `case 20u` branch in scatter.frag, scatter3d.frag and scatter.wgsl.
+inline constexpr uint32_t DEFAULT_SCATTER_MARKER_CODE = 20u;
 
 // Edge tint for the default scatter dot. Positive mixes the edge towards
 // white (dark canvas), negative towards black (light canvas). Colormapped

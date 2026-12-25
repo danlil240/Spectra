@@ -1218,10 +1218,10 @@ impl flatbuffers::SimpleToVerifyInSlice for LineStyle {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_MARKER_STYLE: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_MARKER_STYLE: u8 = 17;
+pub const ENUM_MAX_MARKER_STYLE: u8 = 19;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_MARKER_STYLE: [MarkerStyle; 18] = [
+pub const ENUM_VALUES_MARKER_STYLE: [MarkerStyle; 20] = [
   MarkerStyle::None,
   MarkerStyle::Point,
   MarkerStyle::Circle,
@@ -1240,6 +1240,8 @@ pub const ENUM_VALUES_MARKER_STYLE: [MarkerStyle; 18] = [
   MarkerStyle::FilledSquare,
   MarkerStyle::FilledDiamond,
   MarkerStyle::FilledTriangleUp,
+  MarkerStyle::HLine,
+  MarkerStyle::VLine,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -1265,9 +1267,11 @@ impl MarkerStyle {
   pub const FilledSquare: Self = Self(15);
   pub const FilledDiamond: Self = Self(16);
   pub const FilledTriangleUp: Self = Self(17);
+  pub const HLine: Self = Self(18);
+  pub const VLine: Self = Self(19);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 17;
+  pub const ENUM_MAX: u8 = 19;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::None,
     Self::Point,
@@ -1287,6 +1291,8 @@ impl MarkerStyle {
     Self::FilledSquare,
     Self::FilledDiamond,
     Self::FilledTriangleUp,
+    Self::HLine,
+    Self::VLine,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -1309,6 +1315,8 @@ impl MarkerStyle {
       Self::FilledSquare => Some("FilledSquare"),
       Self::FilledDiamond => Some("FilledDiamond"),
       Self::FilledTriangleUp => Some("FilledTriangleUp"),
+      Self::HLine => Some("HLine"),
+      Self::VLine => Some("VLine"),
       _ => None,
     }
   }
@@ -10452,6 +10460,7 @@ impl<'a> BarState<'a> {
   pub const VT_EDGE_WIDTH: flatbuffers::VOffsetT = 14;
   pub const VT_EDGE_COLOR: flatbuffers::VOffsetT = 16;
   pub const VT_CATEGORIES: flatbuffers::VOffsetT = 18;
+  pub const VT_BOTTOMS: flatbuffers::VOffsetT = 20;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -10463,6 +10472,7 @@ impl<'a> BarState<'a> {
     args: &'args BarStateArgs<'args>
   ) -> flatbuffers::WIPOffset<BarState<'bldr>> {
     let mut builder = BarStateBuilder::new(_fbb);
+    if let Some(x) = args.bottoms { builder.add_bottoms(x); }
     if let Some(x) = args.categories { builder.add_categories(x); }
     if let Some(x) = args.edge_color { builder.add_edge_color(x); }
     builder.add_edge_width(args.edge_width);
@@ -10533,6 +10543,14 @@ impl<'a> BarState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<&'a str>>>>(BarState::VT_CATEGORIES, None)}
   }
+  /// Where each bar starts; it then ends at its start plus its height. Empty = baseline.
+  #[inline]
+  pub fn bottoms(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(BarState::VT_BOTTOMS, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for BarState<'_> {
@@ -10550,6 +10568,7 @@ impl flatbuffers::Verifiable for BarState<'_> {
      .visit_field::<f32>("edge_width", Self::VT_EDGE_WIDTH, false)?
      .visit_field::<Color>("edge_color", Self::VT_EDGE_COLOR, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<&'_ str>>>>("categories", Self::VT_CATEGORIES, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("bottoms", Self::VT_BOTTOMS, false)?
      .finish();
     Ok(())
   }
@@ -10563,6 +10582,7 @@ pub struct BarStateArgs<'a> {
     pub edge_width: f32,
     pub edge_color: Option<&'a Color>,
     pub categories: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<&'a str>>>>,
+    pub bottoms: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
 }
 impl<'a> Default for BarStateArgs<'a> {
   #[inline]
@@ -10576,6 +10596,7 @@ impl<'a> Default for BarStateArgs<'a> {
       edge_width: 1.0,
       edge_color: None,
       categories: None,
+      bottoms: None,
     }
   }
 }
@@ -10618,6 +10639,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> BarStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(BarState::VT_CATEGORIES, categories);
   }
   #[inline]
+  pub fn add_bottoms(&mut self, bottoms: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(BarState::VT_BOTTOMS, bottoms);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> BarStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     BarStateBuilder {
@@ -10643,6 +10668,7 @@ impl core::fmt::Debug for BarState<'_> {
       ds.field("edge_width", &self.edge_width());
       ds.field("edge_color", &self.edge_color());
       ds.field("categories", &self.categories());
+      ds.field("bottoms", &self.bottoms());
       ds.finish()
   }
 }

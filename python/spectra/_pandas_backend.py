@@ -33,6 +33,26 @@ def _index_values(index):
     return list(range(len(names))), names
 
 
+def _stacked(cols, kind: str):
+    """(name, values, base) of each column, standing on the columns before it.  As in
+    pandas a gap counts as 0 and negative values go down from 0: those of single
+    bars, or whole columns of an area or a line."""
+    import numpy as np
+
+    above = below = 0.0
+    for name, values in cols:
+        ys = values.fillna(0).to_numpy().astype(float)
+        down = ys < 0
+        if not kind.startswith("bar"):
+            if down.any() and (ys > 0).any():
+                raise ValueError(f"stacked=True needs columns that are all positive or all "
+                                 f"negative; {name!r} has both")
+            down = np.full(len(ys), down.any())
+        base = np.where(down, below, above)
+        above, below = np.where(down, above, base + ys), np.where(down, base + ys, below)
+        yield name, ys, base
+
+
 def plot(data, kind: str = "line", **kwargs):
     from . import pyplot as plt
 
@@ -52,6 +72,8 @@ def plot(data, kind: str = "line", **kwargs):
     x_col = kwargs.pop("x", None)
     y_col = kwargs.pop("y", None)
     bins = kwargs.pop("bins", 10)
+    stackable = kind in ("line", "area", "bar", "barh")
+    stacked = kwargs.pop("stacked", kind == "area") if stackable else False
     style = {k: kwargs.pop(k) for k in ("color", "alpha", "linewidth", "lw") if k in kwargs}
     is_frame = hasattr(data, "columns")
     if is_frame and label is not None:
@@ -95,17 +117,20 @@ def plot(data, kind: str = "line", **kwargs):
             ax.boxplot([values.dropna().to_numpy() for _, values in cols],
                        labels=[name for name, _ in cols])
         else:
-            for name, values in cols:
+            if kind == "area":
+                style.setdefault("alpha", 1.0 if stacked else 0.5)   # those of pandas
+            for name, ys, base in (_stacked(cols, kind) if stacked else
+                                   ((name, values.to_numpy(), None) for name, values in cols)):
                 label = {"label": name} if legend and name else {}
-                ys = values.to_numpy()
                 if kind == "line":
-                    ax.plot(xs, ys, **label, **style)
+                    ax.plot(xs, ys if base is None else base + ys, **label, **style)
                 elif kind == "area":
-                    ax.fill_between(xs, ys, 0, **label, **style)
+                    base = 0 if base is None else base
+                    ax.fill_between(xs, base, base + ys, **label, **style)
                 elif kind == "bar":
-                    ax.bar(names if names is not None else xs, ys, **label, **style)
+                    ax.bar(names if names is not None else xs, ys, bottom=base, **label, **style)
                 else:
-                    ax.barh(names if names is not None else xs, ys, **label, **style)
+                    ax.barh(names if names is not None else xs, ys, left=base, **label, **style)
             if names is not None and kind in ("line", "area"):
                 ax.set_xticks(xs, names)
 

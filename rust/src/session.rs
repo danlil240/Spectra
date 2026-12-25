@@ -789,13 +789,20 @@ impl Session {
     }
 
     /// Current values of the interactive knobs (sliders in the window's
-    /// PARAMETERS panel), by name. See [`Figure::add_knob`].
+    /// PARAMETERS panel), by name. See [`Figure::add_knob`]. Of several knobs
+    /// with one name, those of this session's figures come before those of
+    /// other programs; [`Figure::knob`] reads the one of a figure.
     pub fn knob_values(&self) -> Result<HashMap<String, f32>> {
+        let own: Vec<u64> = lock(&self.inner.figures).iter().map(|f| f.id).collect();
+        let mut knobs = self.knobs()?;
+        knobs.sort_by_key(|(id, ..)| own.contains(id));
+        Ok(knobs.into_iter().map(|(_, name, v)| (name, v)).collect())
+    }
+
+    /// Figure id, name and value of every knob in the backend.
+    pub(crate) fn knobs(&self) -> Result<Vec<(u64, String, f32)>> {
         let resp = self.request(p::REQ_GET_SNAPSHOT, &[])?;
-        Ok(codec::decode_snapshot_summary(&resp.payload)?
-            .knobs
-            .into_iter()
-            .collect())
+        Ok(codec::decode_snapshot_summary(&resp.payload)?.knobs)
     }
 
     /// Value of one knob, if it exists.

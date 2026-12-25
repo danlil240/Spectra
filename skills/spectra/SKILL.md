@@ -302,7 +302,6 @@ the command list, a client without MCP support, and how to get through file dial
 | `find_package(spectra)` cannot find Vulkan | `sudo apt install libvulkan-dev`. |
 | A topic plot stays empty | The topic name must match exactly; list topics in the app's Topics panel. Python's `subscribe_topic` needs the publisher to have declared the topic first. |
 | `import spectra` works but `sp.plot` is missing | Broken install: Python found an empty `spectra` folder. Check `spectra.__file__` (it must not be `None`), then `pip install --force-reinstall spectra-plot`. |
-| `TypeError: non-string passed to CreateString` | `label=None` is not accepted. Leave `label` out. |
 | A few spikes flatten the rest of the plot | Set `ylim` from the data that matters and tell the user what is cut off. |
 | Session plot shows only 0..1 | `ax.line` / `set_data` do not fit limits; use `ax.plot` or set limits. |
 

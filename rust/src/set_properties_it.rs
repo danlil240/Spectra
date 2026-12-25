@@ -283,7 +283,7 @@ fn rounded(line: &str) -> String {
 /// `text` equals `rust/tests/data/<name>`, line by line.  The goldens hold
 /// what the old `REQ_UPDATE_PROPERTY` / `REQ_UPDATE_BATCH` requests left in
 /// the backend, recorded at protocol 1.2 when both kinds were sent and
-/// compared.  With `SPECTRA_UPDATE_GOLDEN=1` the file is rewritten instead.
+/// compared (but for `legend()`, which did nothing then).  With `SPECTRA_UPDATE_GOLDEN=1` the file is rewritten instead.
 fn check_golden(name: &str, text: &str) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data")

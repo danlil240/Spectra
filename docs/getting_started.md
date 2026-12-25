@@ -335,7 +335,9 @@ zooming), `sp.use_inline(width=..., height=..., theme=...)` switches back; the
   `plt.savefig()` opens no window. `plt.show(block=False)` returns at once.
 - **Easy API** (`sp.plot`, `sp.scatter`, ...): the window opens with the first plot call, so a
   REPL session is live without `show()`; `sp.show()` at the end of a script waits until the
-  windows are closed.
+  windows are closed. A figure made with `sp.figure(show=False)` opens no window before
+  `sp.show()`. A script that saves several figures without `sp.show()` gets windows for the first
+  two at most, which close when it ends.
 - **Sessions** (`sp.Session()`, `session.figure()`): nothing opens until `fig.show()`.
 - **Headless** (CI, servers, the matplotlib "Agg" case): set `SPECTRA_DISPLAY=inline` (or call
   `sp.use_inline()`). No window is opened by any API and `show()` returns at once; `savefig`
@@ -348,7 +350,8 @@ zooming), `sp.use_inline(width=..., height=..., theme=...)` switches back; the
 - `savefig` also takes a binary file object (`io.BytesIO()`), and string x values
   (`plt.plot(["mon", "tue"], [1, 3])`) become category ticks.
 - pandas: `pd.options.plotting.backend = "spectra"` makes `df.plot(...)` draw with Spectra
-  (kinds line, scatter, bar, barh, hist, box, area).
+  (kinds line, scatter, bar, barh, hist, box, area; `stacked=` works for areas, bars and
+  lines, and areas are stacked unless you pass `stacked=False`).
 
 ```python
 import spectra.pyplot as plt
@@ -358,6 +361,11 @@ ax.plot([0, 1, 2, 3], [0, 1, 4, 9], label="x²")
 ax.set_xlabel("x")
 fig.savefig("quadratic.png")              # no window is opened
 ```
+
+`plt.subplots(subplot_kw={"projection": "3d"})` gives axes with `plot`, `scatter`, `plot_surface`,
+`set_zlabel` and `view_init`. Of `plt.rcParams` the figure size and dpi, `lines.linewidth`,
+`lines.markersize` and `font.size` have an effect. Arguments that Spectra ignores give one
+`UserWarning`, and whole features it lacks (`pie`, `quiver`, polar axes) `NotImplementedError`.
 
 The matplotlib names are the canonical ones in every language (`hist`, `boxplot`, `violinplot`,
 `savefig`, `errorbar`, `fill_between`, `step`); the older spellings (`histogram`, `box_plot`,
@@ -372,7 +380,8 @@ In C++ the Easy API (`spectra::plot(...)`, `spectra::show()`) opens windows in `
 ### Live Plots
 
 The shortest way is `sp.live`: the callback runs on a background thread at `fps`, and a
-number it returns is appended to a line at time `t` (the x axis follows the last 10 s).
+number it returns is appended to a line at time `t`. The view follows the last 10 s
+(`window=`) until you zoom or pan; older values stay, to scroll back to.
 
 ```python
 import math

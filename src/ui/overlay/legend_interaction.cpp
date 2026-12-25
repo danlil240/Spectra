@@ -189,6 +189,12 @@ void draw_marker_sample(ImDrawList* dl, ImVec2 c, float r, MarkerStyle m, ImU32 
         case MarkerStyle::Hexagon:
             ngon(6, up, false);
             break;
+        case MarkerStyle::HLine:
+            dl->AddLine(ImVec2(c.x - r, c.y), ImVec2(c.x + r, c.y), col, t);
+            break;
+        case MarkerStyle::VLine:
+            dl->AddLine(ImVec2(c.x, c.y - r), ImVec2(c.x, c.y + r), col, t);
+            break;
     }
 }
 

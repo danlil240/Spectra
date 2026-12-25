@@ -12,10 +12,11 @@ Lets common matplotlib scripts run on Spectra by changing one import::
     plt.savefig("out.png")
     plt.show()
 
-Covered: plot, scatter, bar, barh, hist, hist2d, errorbar, fill_between, fill,
-stem, step, stairs, boxplot, violinplot, imshow, pcolormesh (regular grids),
-contour, contourf, hlines/vlines, axhline/axvline, axhspan/axvspan,
-semilogx/semilogy/loglog, figure, subplot, subplots, xlabel/ylabel/title,
+Covered: plot, scatter, bar, barh, bar_label, hist, hist2d, errorbar,
+fill_between, fill, stackplot, stem, step, stairs, boxplot, violinplot,
+imshow, pcolormesh (regular grids), contour, contourf, hlines/vlines,
+axhline/axvline, axhspan/axvspan, semilogx/semilogy/loglog, figure (with
+numbers and names), subplot, subplots, xlabel/ylabel/title,
 legend, xlim/ylim, axis, xscale/yscale, grid, text, annotate, cla/clf,
 ion/ioff/draw/pause, colorbar, xticks/yticks, savefig, show, close, gcf/gca
 and the matching ``Axes`` methods (``ax.set(...)``, ``ax.get_xlim()``,
@@ -23,8 +24,10 @@ and the matching ``Axes`` methods (``ax.set(...)``, ``ax.get_xlim()``,
 ``linestyle=`` and ``marker=`` are honoured.  Keyword arguments Spectra
 cannot honour (dash tuples, per-point colours, ``bbox_inches`` ...) are
 ignored with one ``UserWarning`` per function and argument.  Whole features
-Spectra does not have yet (``pie``, ``quiver``, ``rcParams``, ``spines``,
-polar axes ...) raise ``NotImplementedError("not supported yet: ...")``.
+Spectra does not have yet (``pie``, ``quiver``, ``spines``, polar axes ...)
+raise ``NotImplementedError("not supported yet: ...")``.  Of ``rcParams`` the
+figure size and dpi, line width, marker size and font size have an effect.
+Axes with ``projection="3d"`` have plot, scatter and plot_surface.
 
 Windows open like matplotlib's: plot calls only build the figure, and
 ``show()`` (or ``draw()`` / ``pause()``, or any plot call after ``ion()``)
@@ -42,6 +45,7 @@ ignored.  ``subplots(sharex=..., sharey=...)`` links axis limits and
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import inspect
 import math
@@ -50,6 +54,8 @@ import warnings
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, TypeVar
 
 from . import _easy as _sp
+from ._axes import _removed_on_error
+from ._colors import is_color_name
 from . import style  # plt.style.use("paper") / plt.style.context("talk")
 
 __all__ = [
@@ -61,7 +67,8 @@ __all__ = [
     "axhspan", "axvspan", "hlines", "vlines", "boxplot", "violinplot", "imshow",
     "pcolormesh", "contour", "contourf", "cla", "clf", "ion", "ioff", "isinteractive",
     "draw", "pause", "colorbar", "xticks", "yticks", "tick_params", "margins", "get_cmap",
-    "Axes", "Figure", "Colorbar", "Colormap",
+    "get_fignums", "fignum_exists", "bar_label", "stackplot", "clabel", "cm", "rcParams", "rc", "rc_context", "rcdefaults",
+    "axes", "Axes", "Axes3D", "Figure", "Colorbar", "Colormap",
 ]
 
 builtins_range = range  # hist2d() has a ``range`` parameter, like matplotlib
@@ -80,6 +87,13 @@ def _ignore(func: str, kwargs: Dict[str, Any]) -> None:
         _warned.add((func, key))
         warnings.warn(f"spectra.pyplot.{func}: keyword {key!r} is not supported and was ignored",
                       UserWarning, stacklevel=3)
+
+
+def _drop_false(kwargs: Dict[str, Any], *names: str) -> None:
+    """Drop those of ``names`` that ask for nothing (False, None): no warning for them."""
+    for name in names:
+        if not kwargs.get(name):
+            kwargs.pop(name, None)
 
 
 def _pop_alias(kwargs: Dict[str, Any], *names: str, default=None):
@@ -102,7 +116,11 @@ _LINESTYLES = ("--", "-.", "-", ":")
 
 
 def _parse_fmt(fmt: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
-    """matplotlib fmt "[color][marker][line]" -> (colour letter or "C<n>", marker, linestyle)."""
+    """matplotlib fmt "[color][marker][line]" -> (colour letter or "C<n>", marker, linestyle).
+
+    A whole colour name ("tab:red") is a format too."""
+    if is_color_name(fmt):
+        return fmt, None, None
     color = marker = line = None
     rest = fmt
     while rest:
@@ -154,13 +172,8 @@ _UNSUPPORTED = {
     "table": "",
     "figtext": "use suptitle() or text()",
     "imsave": "use imshow() and savefig()",
-    "rcParams": "use spectra.pyplot.style.use(...) or per-call keywords",
-    "rc": "use spectra.pyplot.style.use(...) or per-call keywords",
-    "rc_context": "use spectra.pyplot.style.context(...)",
-    "cm": "pass colormap names, e.g. cmap=\"viridis\", or get_cmap(\"viridis\")",
     "subplot_mosaic": "use subplots()",
     "subplot2grid": "use subplots()",
-    "axes": "use subplot() / subplots()",
     "twiny": "only twinx() exists",
     "ginput": "",
     "switch_backend": "set SPECTRA_DISPLAY=inline for headless use",
@@ -180,6 +193,9 @@ class Figure:
         self._fig = fig
         self.figsize = figsize
         self.axes: List[Axes] = []
+        self.number = 0           # as in figure(1)
+        self._label = ""          # as in figure("A")
+        self._current: Optional[Axes] = None
 
     def savefig(self, fname, **kwargs):
         prev = _sp._state._current_fig
@@ -202,20 +218,21 @@ class Figure:
         _ignore("tight_layout", kwargs)
         self._fig.tight_layout()
 
+    def autofmt_xdate(self, *args, **kwargs) -> None:
+        """Accepted and ignored: the date labels never overlap."""
+
+    def align_labels(self, *args, **kwargs) -> None:
+        """Accepted and ignored: the axis labels follow the layout."""
+
+    align_xlabels = align_ylabels = align_labels
+
     def show(self, *args, **kwargs) -> None:
         show(*args, **kwargs)
 
     def add_subplot(self, *args, **kwargs) -> "Axes":
         """add_subplot(nrows, ncols, index) or add_subplot(221); default (1, 1, 1)."""
-        projection = kwargs.pop("projection", None)
-        if projection not in (None, "rectilinear"):
-            raise _unsupported(f"add_subplot(projection={projection!r})",
-                               "for 3D use spectra.subplot3d()")
-        prev = _sp._state._current_fig
-        _sp._state._current_fig = self._fig
-        if prev is not self._fig:
-            _sp._state._current_axes = None
-            _sp._state._current_axes3d = None
+        if _sp._state._current_fig is not self._fig:
+            _activate_figure(self)
         return subplot(*(args or (1, 1, 1)), **kwargs)
 
     def add_axes(self, *args, **kwargs):
@@ -228,7 +245,8 @@ class Figure:
         return list(self.axes)
 
     def gca(self) -> "Axes":
-        _sp._state._current_fig = self._fig
+        if _sp._state._current_fig is not self._fig:
+            _activate_figure(self)
         return gca()
 
     def clf(self) -> None:
@@ -292,45 +310,138 @@ _figures: Dict[int, Figure] = {}  # id(spectra figure) -> wrapper
 
 
 def _wrap_current_figure() -> Figure:
-    fig = _sp._state._ensure_figure()
+    return _wrap(_sp._state._ensure_figure())
+
+
+def _wrap(fig) -> Figure:
     w = _figures.get(id(fig))
     if w is None:
         w = Figure(fig)
+        w.number = max((o.number for o in _figures.values() if _is_open(o._fig)), default=0) + 1
         _figures[id(fig)] = w
     return w
+
+
+def _is_open(fig) -> bool:
+    """Whether pyplot still knows ``fig`` by its number: not after its window was
+    closed, nor in the notebook cells after the one that showed it."""
+    st = _sp._state
+    if id(fig) in st._detached or not any(f is fig for f in st._figures):
+        return False
+    return not getattr(fig, "_shown_once", False) or fig.is_visible
+
+
+def _numbered(num) -> Optional[Figure]:
+    """The open figure with this number or name, or None."""
+    for fig in list(_sp._state._figures):
+        if _is_open(fig):
+            w = _wrap(fig)
+            if (w._label if isinstance(num, str) else w.number) == num:
+                return w
+    return None
+
+
+def _activate_figure(w: Figure) -> None:
+    """Make ``w`` the current figure, with the axes that was current in it."""
+    if w._current is not None:
+        w._current._activate()
+        return
+    st = _sp._state
+    axes = list(getattr(w._fig, "axes", None) or [None])
+    flat = not getattr(axes[-1], "is_3d", False)
+    st._current_fig = w._fig
+    st._current_axes = axes[-1] if flat else None
+    st._current_axes3d = None if flat else axes[-1]
+    st._current_axes_key = (1, 1, 1)
 
 
 # ─── Figures and axes ────────────────────────────────────────────────────────
 
 def figure(num=None, figsize: Optional[Tuple[float, float]] = None, dpi: Optional[float] = None,
            **kwargs) -> Figure:
-    """Start a new figure.  ``figsize`` is in inches (at ``dpi``, default 100)."""
-    _ignore("figure", {k: v for k, v in kwargs.items() if k not in ("facecolor", "clear")})
+    """Start a new figure, or go back to the one with the number or name ``num``.
+
+    ``figsize`` is in inches (at ``dpi``, default 100); ``clear=True`` empties a
+    figure that exists."""
+    clear = kwargs.pop("clear", False)
+    _ignore("figure", {k: v for k, v in kwargs.items() if k != "facecolor"})
+    known = num if isinstance(num, Figure) else None if num is None else _numbered(num)
+    if known is not None:
+        if clear:
+            known.clear()
+        _activate_figure(known)
+        return known
     title = num if isinstance(num, str) else ""
+    figsize = rcParams.get("figure.figsize") if figsize is None else figsize
+    if figsize is not None:
+        try:
+            w, h = (float(v) for v in figsize)
+        except (TypeError, ValueError):
+            w = h = 0.0
+        if not (0 < w < math.inf and 0 < h < math.inf):
+            raise ValueError(f"figsize is (width, height) in inches, both above 0, not {figsize!r}")
+        figsize = (w, h)
+    dpi = dpi or rcParams.get("figure.dpi")
     width, height = _sp.DEFAULT_WINDOW_WIDTH, _sp.DEFAULT_WINDOW_HEIGHT
     if figsize is not None:
         d = float(dpi) if dpi else _DEFAULT_DPI
         width, height = int(round(figsize[0] * d)), int(round(figsize[1] * d))
     fig = _sp.figure(title=title, width=width, height=height)
-    w = Figure(fig, tuple(figsize) if figsize is not None else None)
-    _figures[id(fig)] = w
+    w = _wrap(fig)
+    w.figsize = figsize
+    if isinstance(num, str):
+        w._label = num
+    elif num is not None:
+        w.number = int(num)
     return w
 
 
-def subplot(*args, **kwargs) -> Axes:
-    """subplot(nrows, ncols, index) or subplot(221)."""
+def get_fignums() -> List[int]:
+    """The numbers of the open figures, in order."""
+    return sorted(_wrap(f).number for f in list(_sp._state._figures) if _is_open(f))
+
+
+def fignum_exists(num) -> bool:
+    """Whether a figure with this number or name is open."""
+    return _numbered(num) is not None
+
+
+def _new_axes(fig: Figure, key: Tuple[int, int, int], projection=None) -> Axes:
+    """The axes in cell ``key`` of the current figure, flat or 3D."""
+    if projection in (None, "rectilinear"):
+        return Axes(fig, _sp.subplot(*key), key)
+    if projection != "3d":
+        raise _unsupported(f"projection={projection!r}", "there is \"3d\"")
+    return Axes3D(fig, _sp.subplot3d(*key), key)
+
+
+def subplot(*args, projection=None, **kwargs) -> Axes:
+    """subplot(nrows, ncols, index) or subplot(221); ``projection="3d"`` gives an
+    :class:`Axes3D`."""
     _ignore("subplot", kwargs)
     if len(args) == 1 and isinstance(args[0], int) and args[0] >= 111:
         n = args[0]
         args = (n // 100, (n // 10) % 10, n % 10)
     if len(args) != 3:
         raise TypeError("subplot() takes (nrows, ncols, index) or a 3-digit integer")
-    rows, cols, index = (int(a) for a in args)
-    ax = _sp.subplot(rows, cols, index)
     fig = _wrap_current_figure()
-    w = Axes(fig, ax, (rows, cols, index))
-    fig.axes.append(w)
+    key = tuple(int(a) for a in args)
+    for w in fig.axes:
+        if w._key == key and getattr(w._ax, "_twin_host", None) is None \
+                and (projection is None or isinstance(w, Axes3D) == (projection == "3d")):
+            break   # that cell has its axes already
+    else:
+        w = _new_axes(fig, key, projection)
+        fig.axes.append(w)
+    w._activate()
     return w
+
+
+def axes(arg=None, **kwargs) -> Axes:
+    """axes() or axes(projection="3d"): one axes that fills the figure."""
+    if arg is not None:
+        raise _unsupported("axes(rect)", "axes sit on a subplot grid; use subplot()")
+    return subplot(1, 1, 1, **kwargs)
 
 
 def subplots(nrows: int = 1, ncols: int = 1, figsize=None, dpi=None, squeeze: bool = True,
@@ -344,16 +455,21 @@ def subplots(nrows: int = 1, ncols: int = 1, figsize=None, dpi=None, squeeze: bo
     outer axes only; ``layout="constrained"`` / ``constrained_layout`` choose
     whether the spacing is fitted to the labels (on by default).
     """
+    if nrows < 1 or ncols < 1:
+        raise ValueError(f"subplots: a grid of {nrows} x {ncols} has no cells")
     layout = kwargs.pop("layout", None)
     constrained = kwargs.pop("constrained_layout", None)
-    _ignore("subplots", kwargs)
-    fig = figure(figsize=figsize, dpi=dpi)
+    num, clear = kwargs.pop("num", None), kwargs.pop("clear", False)
+    subplot_kw = dict(kwargs.pop("subplot_kw", None) or {})
+    projection = subplot_kw.pop("projection", None)
+    _ignore("subplots", {**kwargs, **subplot_kw})
+    fig = figure(num, figsize=figsize, dpi=dpi, clear=clear)
     grid = []
     for r in range(nrows):
         row = []
         for c in range(ncols):
             index = r * ncols + c + 1
-            row.append(Axes(fig, _sp.subplot(nrows, ncols, index), (nrows, ncols, index)))
+            row.append(_new_axes(fig, (nrows, ncols, index), projection))
         grid.append(row)
     fig.axes = [a for row in grid for a in row]
     if sharex or sharey:
@@ -412,25 +528,38 @@ def twinx(ax: Optional[Axes] = None) -> Axes:
 def gca() -> Axes:
     """The current axes (created if there is none)."""
     fig = _wrap_current_figure()
-    ax = _sp._state._ensure_axes()
+    ax = _sp._current_axes_any()
     for w in fig.axes:
         if w._ax is ax:
             return w
-    w = Axes(fig, ax, _sp._state._current_axes_key)
+    kind = Axes3D if getattr(ax, "is_3d", False) else Axes
+    w = kind(fig, ax, _sp._state._current_axes_key)
     fig.axes.append(w)
     return w
 
 
 def close(fig=None) -> None:
-    """Close the current figure (or all with ``close("all")``)."""
+    """Close the current figure, or ``fig``: a figure, its number or name, or "all".
+
+    A number or name that no figure has is ignored."""
     if fig == "all":
         _figures.clear()
         _sp.close_all()
         return
-    if isinstance(fig, Figure):
-        _sp._state._current_fig = fig._fig
-    _figures.pop(id(_sp._state._current_fig), None)
+    st = _sp._state
+    before = st._current_fig
+    if fig is not None:
+        w = fig if isinstance(fig, Figure) else _numbered(fig)
+        if w is None:
+            return
+        st._current_fig = w._fig
+    closed = st._current_fig
+    _figures.pop(id(closed), None)
     _sp.close()
+    if before is not closed:
+        st._current_fig = before
+    if st._current_fig is not None:
+        _activate_figure(_wrap_current_figure())
 
 
 def show(*args, **kwargs) -> None:
@@ -470,6 +599,7 @@ def savefig(fname, dpi=None, format=None, **kwargs):
     vectors_only = bool(kwargs.pop("vectors_only", False))
     kwargs.pop("bbox_inches", None)  # layout is always tight
     _ignore("savefig", kwargs)
+    dpi = rcParams.get("savefig.dpi") if dpi is None else dpi
     if dpi is not None and dpi != "figure" and not (width or height):
         w = _figures.get(id(_sp._state._current_fig))
         if w is not None and w.figsize is not None:
@@ -523,7 +653,7 @@ def legend(*args, **kwargs) -> None:
         if isinstance(labels, str):
             labels = [labels]
         if handles is None:
-            handles = _sp._state._ensure_axes().series
+            handles = _sp._current_axes_any().series
         for handle, text_ in zip(handles, labels):
             if isinstance(handle, (list, tuple)) and handle:
                 handle = handle[0]
@@ -536,13 +666,14 @@ def legend(*args, **kwargs) -> None:
 
 def grid(visible: Optional[bool] = True, **kwargs) -> None:
     """Show or hide the grid."""
-    _ignore("grid", {k: v for k, v in kwargs.items() if k not in ("which", "axis")})
+    _ignore("grid", {k: v for k, v in kwargs.items()
+                     if k != "which" and (k, v) != ("axis", "both")})
     _sp.grid(True if visible is None else bool(visible))
 
 
 def _limits(args, kwargs, lo_key: str, hi_key: str, current):
     if len(args) == 1:
-        lo, hi = args[0]
+        lo, hi = args[0] if hasattr(args[0], "__len__") else (args[0], None)
     elif len(args) == 2:
         lo, hi = args
     else:
@@ -555,7 +686,7 @@ def _limits(args, kwargs, lo_key: str, hi_key: str, current):
 
 
 def _bounds(which: int):
-    ax = _sp._state._ensure_axes()
+    ax = _sp._current_axes_any()
     b = _sp._state._axes_bounds.get((ax._figure_id, ax._index))
     if b is None:
         return (0.0, 1.0)
@@ -602,8 +733,12 @@ def _style(kwargs: Dict[str, Any]) -> Dict[str, Any]:
     color = _pop_alias(kwargs, "color", "c")
     if color is not None:
         out["color"] = color
-    out["label"] = str(kwargs.pop("label", "") or "")
+    out["label"] = _legend_text(kwargs.pop("label", None))
     return out
+
+
+def _legend_text(label: Any) -> str:
+    return "" if label is None else str(label)
 
 
 def _style_token(func: str, kind: str, value: Any) -> Optional[str]:
@@ -624,9 +759,10 @@ def plot(*args, **kwargs):
 
     ``fmt`` colours, line styles ("-", "--", ":", "-.") and markers ("o", "s",
     "^", ...) are drawn like matplotlib, as are ``linestyle=``/``ls=`` and
-    ``marker=``, which adds markers to the line.
+    ``marker=``, which adds markers to the line.  2-D data draw one line per
+    column; ``label`` may then be a list.
     """
-    style = _style(kwargs)
+    line_color = _pop_alias(kwargs, "color", "c")
     width = _pop_alias(kwargs, "linewidth", "lw")
     alpha = kwargs.pop("alpha", None)
     linestyle = _pop_alias(kwargs, "linestyle", "ls")
@@ -634,16 +770,22 @@ def plot(*args, **kwargs):
     markersize = _pop_alias(kwargs, "markersize", "ms")
     drawstyle = _pop_alias(kwargs, "drawstyle", "ds")
     where = kwargs.pop("where", None)
-    _ignore("plot", kwargs)
     line_kw: Dict[str, Any] = {}
     if drawstyle is not None:
         line_kw["drawstyle"] = drawstyle
     elif where is not None:
         line_kw["where"] = where
+    label = kwargs.pop("label", None)
+    _ignore("plot", kwargs)
     out = []
+    groups = []   # (x, y, fmt, label) of each line: 2-D data have one per column
     for x, y, fmt in _split_plot_args(args):
+        columns = _sp._xy_columns(x, y) or [(x, y)]
+        names = _sp._column_labels(label, len(columns)) if len(columns) > 1 else [label]
+        groups += [(cx, cy, fmt, _legend_text(name)) for (cx, cy), name in zip(columns, names)]
+    for x, y, fmt, name in groups:
         fcolor, fmarker, fline = _parse_fmt(fmt) if fmt else (None, None, None)
-        color = style.get("color", fcolor)
+        color = fcolor if line_color is None else line_color
         mk = _style_token("plot", "marker", marker if marker is not None else fmarker)
         ls = _style_token("plot", "linestyle", linestyle if linestyle is not None else fline)
         names = _category_names(x)
@@ -656,13 +798,13 @@ def plot(*args, **kwargs):
         if points_only:
             if size is None:
                 size = 3.0 if mk == "." else 6.0
-            s = _sp.scatter(*pos, color=color, size=size, label=style["label"], opacity=alpha,
-                            marker=mk)
+            s = _sp.scatter(*pos, color=color, size=size, label=name, opacity=alpha, marker=mk)
         else:
-            s = _sp.plot(*pos, color=color, width=width, label=style["label"], opacity=alpha,
+            s = _sp.plot(*pos, color=color, width=width, label=name, opacity=alpha,
                          linestyle=ls, marker=mk, size=size, **line_kw)
-        s._fitted_axes = None   # as in matplotlib, set_data() keeps the view: see relim()
-        out.append(s)
+        for line in s if isinstance(s, list) else [s]:   # a list for a DataFrame
+            line._fitted_axes = None   # as in matplotlib, set_data() keeps the view: see relim()
+            out.append(line)
         if names is not None:
             _sp.xticks(list(range(len(names))), names)
     return out
@@ -849,7 +991,11 @@ def _contour_style(name, kwargs):
                 and not all(isinstance(c, (int, float)) for c in colors):
             _ignore(name, {"colors (one per level)": True})
             colors = colors[0]
-        out["color"] = colors
+        elif isinstance(colors, (list, tuple)) and len(colors) == 1:
+            colors = colors[0]
+        # White lines lie on a filled plot.  Pure white is drawn dark on a light
+        # background (adapt_series_color_to_theme() in C++); this is white too.
+        out["color"] = (0.999, 0.999, 0.999) if _sp._color_letter(colors) == "w" else colors
     width = _pop_alias(kwargs, "linewidths", "linewidth", "lw")
     if width is not None:
         if isinstance(width, (list, tuple)):
@@ -874,10 +1020,19 @@ def contourf(*args, levels=None, cmap=None, vmin=None, vmax=None, **kwargs):
     """Filled contours: ``contourf(Z)`` or ``contourf(X, Y, Z)``."""
     args, levels = _contour_levels(args, levels)
     label = kwargs.pop("label", "")
-    kwargs.pop("alpha", None)
+    alpha = kwargs.pop("alpha", None)
     _ignore("contourf", kwargs)
-    return _sp.contourf(*args, levels=8 if levels is None else levels, cmap=cmap, vmin=vmin,
-                        vmax=vmax, label=label)
+    series = _sp.contourf(*args, levels=8 if levels is None else levels, cmap=cmap, vmin=vmin,
+                          vmax=vmax, label=label)
+    if alpha is not None:
+        series.set_opacity(float(alpha))
+    return series
+
+
+def clabel(CS, levels=None, **kwargs) -> List[Any]:
+    """Labels on contour lines are not drawn: warns once (a colorbar shows the levels)."""
+    _ignore("clabel", {"labels on contour lines": True})
+    return []
 
 
 def _contour_levels(args, levels):
@@ -887,23 +1042,24 @@ def _contour_levels(args, levels):
     return args, levels
 
 
-def _bar_bottom(bottom):
-    """(scalar bottom, stacked) for matplotlib's ``bottom=`` / ``left=``.
-
-    A scalar is the bars' baseline.  A sequence is matplotlib's stacking
-    idiom (``bar(x, b, bottom=a)``): the axes switches to stacked bars, which
-    stack each series on the ones drawn before it.
-    """
+def _bar_bottoms(bottom, lengths):
+    """matplotlib's ``bottom=`` / ``left=`` as one start per bar, or None for 0."""
     if bottom is None:
-        return 0.0, None
+        return None
     try:
         len(bottom)
     except TypeError:
-        return float(bottom), None
-    return 0.0, True
+        start = _sp._coord(bottom)
+        return [start] * len(lengths) if start != 0.0 else None
+    return bottom
+
+
 def _fill_style(kwargs: Dict[str, Any]) -> Dict[str, Any]:
-    """Pop matplotlib's patch style keywords (edgecolor, linewidth, alpha)."""
+    """Pop matplotlib's patch style keywords (facecolor, edgecolor, linewidth, alpha)."""
     out: Dict[str, Any] = {}
+    face = _pop_alias(kwargs, "facecolor", "fc")
+    if face is not None:
+        out["color"] = face
     edge = _pop_alias(kwargs, "edgecolor", "ec")
     if edge is not None and str(edge).lower() != "none":
         out["edge_color"] = edge
@@ -921,81 +1077,187 @@ def _fill_style(kwargs: Dict[str, Any]) -> Dict[str, Any]:
 def bar(x, height, width=0.8, bottom=None, align="center", **kwargs):
     """Bar chart: bars of ``height`` at positions (or category names) ``x``.
 
-    A sequence ``bottom`` stacks the bars on the series drawn before.
+    ``bottom`` (a number, or one per bar) is where the bars start: they end at
+    ``bottom + height``, so ``bar(x, b, bottom=a)`` stands on the bars ``a``.
     """
     style = _style(kwargs)
     style.update(_fill_style(kwargs))
     if align != "center":
         _ignore("bar", {"align": align})
     _ignore("bar", kwargs)
-    base, stacked = _bar_bottom(bottom)
-    return _sp.bar(x, height, bar_width=float(width), bottom=base, stacked=stacked, **style)
+    return _sp.bar(x, height, bar_width=float(width), bottoms=_bar_bottoms(bottom, height),
+                   **style)
 
 
 def barh(y, width, height=0.8, left=None, align="center", **kwargs):
-    """Horizontal bar chart: bars of length ``width`` at positions (or names) ``y``."""
+    """Horizontal bar chart: bars of length ``width`` at positions (or names) ``y``.
+
+    ``left`` (a number, or one per bar) is where the bars start, as ``bottom``
+    of :func:`bar`.
+    """
     style = _style(kwargs)
     style.update(_fill_style(kwargs))
     if align != "center":
         _ignore("barh", {"align": align})
     _ignore("barh", kwargs)
-    base, stacked = _bar_bottom(left)
-    return _sp.bar(y, width, bar_width=float(height), bottom=base, horizontal=True,
-                   stacked=stacked, **style)
+    return _sp.bar(y, width, bar_width=float(height), bottoms=_bar_bottoms(left, width),
+                   horizontal=True, **style)
+
+
+def bar_label(container, labels=None, *, fmt="%g", label_type="edge", padding=0, **kwargs):
+    """Write the height of each bar of ``container`` (what :func:`bar` returned) at its end.
+
+    ``labels`` replaces the numbers, ``fmt`` is a ``"%.1f"`` or ``"{:.1f}"`` format or a
+    function, and ``label_type="center"`` puts the text in the middle of the bar.
+    """
+    bars = getattr(container, "_bars", None)
+    if bars is None:
+        raise TypeError("bar_label() takes what bar() or barh() returned")
+    if padding:
+        _ignore("bar_label", {"padding": padding})
+    ax = _axes_of(container)
+    if ax is not None and ax is not _sp._state._current_axes:
+        _sp._state._current_axes, _sp._state._current_axes3d = ax, None
+    positions, lengths, starts, horizontal = bars
+    out = []
+    for i, (pos, length, start) in enumerate(zip(positions, lengths, starts)):
+        if labels is not None:
+            label = str(labels[i]) if i < len(labels) else ""
+        elif callable(fmt):
+            label = fmt(length)
+        else:
+            label = fmt.format(length) if "{" in fmt else fmt % length
+        end = start + (length / 2.0 if label_type == "center" else length)
+        inner = label_type == "center"
+        if horizontal:
+            align = {"ha": "center" if inner else "left" if length >= 0 else "right",
+                     "va": "center"}
+        else:
+            align = {"ha": "center",
+                     "va": "center" if inner else "bottom" if length >= 0 else "top"}
+        xy = (end, pos) if horizontal else (pos, end)
+        if label and math.isfinite(length):
+            out.append(text(*xy, label, **{**align, **kwargs}))
+    return out
 
 
 def hist(x, bins=10, density=False, cumulative=False, **kwargs):
-    """Histogram; returns ``(counts, bin_edges, series)`` like matplotlib."""
+    """Histogram; returns ``(counts, bin_edges, series)`` like matplotlib.
+
+    ``histtype="step"`` draws the outline as a line."""
     style = _style(kwargs)
     style.update(_fill_style(kwargs))
-    kwargs.pop("histtype", None)
+    histtype = kwargs.pop("histtype", "bar")
+    if histtype not in ("bar", "step", "stepfilled"):
+        _ignore("hist", {f"histtype {histtype!r}": True})
     _ignore("hist", kwargs)
     if not isinstance(bins, int) or isinstance(bins, bool):
         raise TypeError("spectra.pyplot.hist: bins must be an int (equal-width bins)")
-    series = _sp.hist(x, bins=bins, density=bool(density), cumulative=bool(cumulative), **style)
-    values = [v for v in _sp._to_list(x) if math.isfinite(v)]
-    if not values:
+    values = _sp._finite_values(x)
+    outline = histtype == "step"
+    series = None if outline else _sp.hist(x, bins=bins, density=bool(density),
+                                           cumulative=bool(cumulative), **style)
+    if not len(values):
         return [], [], series
     lo, hi, counts = _sp._histogram_counts(values, bins, bool(density), bool(cumulative))
     step = (hi - lo) / bins
     edges = [lo + i * step for i in range(bins)] + [hi]
-    return counts, edges, series
+    if outline:
+        xs = [e for e in edges for _ in (0, 1)]
+        ys = [0.0] + [c for c in counts for _ in (0, 1)] + [0.0]
+        series = _sp.plot(xs, ys, color=style.get("edge_color", style.get("color")),
+                          width=style.get("edge_width"), opacity=style.get("fill_alpha"),
+                          label=style["label"])
+        _sp._auto_fit_axes(_sp._state._ensure_axes(), xs, ys, sticky_y=[0.0])
+    try:
+        import numpy as np
+
+        return np.array(counts), np.array(edges), series
+    except ImportError:
+        return counts, edges, series
 
 
 def errorbar(x, y, yerr=None, xerr=None, fmt="", **kwargs):
     """Line or markers with error bars; ``yerr`` / ``xerr`` are scalars, arrays
-    or ``(lower, upper)`` pairs.  ``fmt="none"`` draws the bars only."""
+    or ``(lower, upper)`` pairs.  ``fmt="none"`` draws the bars only.
+
+    ``ecolor`` / ``elinewidth`` style the bars alone; ``capsize`` is half the
+    length of a cap in pixels.  Returns ``(data, bars)``."""
     style = _style(kwargs)
     ecolor = kwargs.pop("ecolor", None)
     capsize = float(kwargs.pop("capsize", 0.0) or 0.0)
-    width = _pop_alias(kwargs, "linewidth", "lw", "elinewidth")
+    width = _pop_alias(kwargs, "linewidth", "lw")
+    elinewidth = kwargs.pop("elinewidth", None)
+    linestyle = _pop_alias(kwargs, "linestyle", "ls")
+    marker = kwargs.pop("marker", None)
+    markersize = _pop_alias(kwargs, "markersize", "ms")
+    alpha = kwargs.pop("alpha", None)
     _ignore("errorbar", kwargs)
-    fcolor, fmarker, fline = _parse_fmt(fmt) if fmt and fmt != "none" else (None, None, None)
-    color = style.get("color", fcolor if fcolor is not None else ecolor)
     if fmt == "none":
-        efmt = "none"
-    elif fmarker is not None and fline is None:
-        efmt = "o" if fmarker != "." else "."
+        line = mk = "none"
     else:
-        efmt = "-"
-    # matplotlib capsize is in points; Spectra caps are in data units, so
-    # draw a small cap relative to the x spacing.
-    cap = 0.0
-    if capsize > 0:
-        xs = sorted(set(_sp._to_list(x)))
-        spacing = min((b - a for a, b in zip(xs, xs[1:])), default=1.0) or 1.0
-        cap = spacing * 0.3
-    return _sp.errorbar(x, y, yerr=yerr, xerr=xerr, fmt=efmt, color=color, capsize=cap,
-                        label=style["label"], width=width)
+        fcolor, fmarker, fline = _parse_fmt(fmt) if fmt else (None, None, None)
+        style.setdefault("color", fcolor)
+        mk = _style_token("errorbar", "marker", marker if marker is not None else fmarker) or "none"
+        line = _style_token("errorbar", "linestyle", linestyle if linestyle is not None else fline)
+        if fmarker is not None and fline is None and linestyle is None:
+            line = "none"
+    # matplotlib's capsize is half the length of a cap.
+    data, bars = _sp._errorbar(x, y, yerr, xerr, line, mk, cap_pixels=2.0 * capsize, width=width,
+                               size=markersize, ecolor=ecolor, elinewidth=elinewidth,
+                               opacity=alpha, **style)
+    return data, bars[0] if bars else None
 
 
 def fill_between(x, y1, y2=0, alpha=None, **kwargs):
-    """Fill the area between ``y1`` and ``y2`` (a scalar or an array) over ``x``."""
+    """Fill the area between ``y1`` and ``y2`` (scalars or arrays) over ``x``.
+
+    ``where`` and ``interpolate`` work as in matplotlib.  The edges are drawn
+    only with an ``edgecolor``, in the colour of the fill.
+    """
     style = _style(kwargs)
-    for k in ("interpolate", "linewidth", "lw"):
-        kwargs.pop(k, None)
-    _ignore("fill_between", kwargs)  # where=, step=, ...
-    return _sp.fill_between(x, y1, y2, alpha=0.25 if alpha is None else float(alpha), **style)
+    face = _pop_alias(kwargs, "facecolor", "facecolors", "fc")
+    if face is not None:
+        style["color"] = face
+    where = kwargs.pop("where", None)
+    interpolate = bool(kwargs.pop("interpolate", False))
+    edges, width = _band_edges("fill_between", kwargs, style.get("color"))
+    _ignore("fill_between", kwargs)  # step=, ...
+    return _sp.fill_between(x, y1, y2, alpha=0.25 if alpha is None else float(alpha), where=where,
+                            interpolate=interpolate, edges=edges, edge_width=width, **style)
+
+
+def stackplot(x, *args, labels=(), colors=None, baseline="zero", **kwargs):
+    """Areas stacked on each other: ``stackplot(x, y1, y2, ...)`` or ``stackplot(x, Y)``
+    with one row of ``Y`` per area.  Returns a list with the band series."""
+    if baseline != "zero":
+        _ignore("stackplot", {"baseline": baseline})
+    rows = args[0] if len(args) == 1 and hasattr(args[0][0], "__len__") else args
+    alpha = kwargs.pop("alpha", None)
+    out = []
+    below = None
+    for i, row in enumerate(rows):
+        ys = _sp._to_list(row)
+        below = [0.0] * len(ys) if below is None else below
+        top = [a + b for a, b in zip(below, ys)]
+        style = {"color": colors[i % len(colors)]} if colors else {}
+        if i < len(labels):
+            style["label"] = labels[i]
+        out.append(fill_between(x, below, top, alpha=1.0 if alpha is None else alpha,
+                                **style, **kwargs))
+        below = top
+    return out
+
+
+def _band_edges(func: str, kwargs: Dict[str, Any], face) -> Tuple[bool, float]:
+    """Pop the edge keywords of a filled shape: (draw its edges, their width)."""
+    edge = _pop_alias(kwargs, "edgecolor", "edgecolors", "ec")
+    width = _pop_alias(kwargs, "linewidth", "linewidths", "lw")
+    if edge is None or isinstance(edge, str) and edge.lower() == "none" or width == 0:
+        return False, 1.0
+    if str(edge) not in (str(face), "face"):
+        _ignore(func, {"edgecolor (other than the fill's)": True})
+    return True, 1.0 if width is None else float(width)
 
 
 def stem(*args, linefmt=None, markerfmt=None, basefmt=None, bottom=0, **kwargs):
@@ -1017,7 +1279,6 @@ def _ref_line(func: str, draw, value, lo, hi, kwargs: Dict[str, Any]):
     alpha = kwargs.pop("alpha", None)
     if (lo, hi) != (0, 1):
         _ignore(func, {"xmin/xmax" if func == "axhline" else "ymin/ymax": True})
-    kwargs.pop("zorder", None)
     _ignore(func, kwargs)
     series = draw(_sp._coord(value), color=style.get("color"), label=style["label"])
     if ls is not None:
@@ -1184,15 +1445,31 @@ class Colorbar:
         self.ax.colorbar(False)
 
 
+def _axes_of(series):
+    """The :class:`spectra.Axes` that ``series`` was drawn on, or None."""
+    for fig in _sp._state._figures:
+        for ax in getattr(fig, "axes", ()):
+            if any(s is series for s in getattr(ax, "series", ())):
+                return ax
+    return None
+
+
 def colorbar(mappable=None, cax=None, ax=None, **kwargs) -> Colorbar:
-    """Colorbar for the colormapped series of ``ax`` (default: the current axes)."""
+    """Colorbar for ``mappable`` (what ``imshow``, ``scatter(c=...)``, ``contourf`` ...
+    return) beside the axes it is on; without it for ``ax``, default the current axes."""
     if cax is not None:
         _ignore("colorbar", {"cax": True})
     label = kwargs.pop("label", None)
     _ignore("colorbar", kwargs)
-    if isinstance(ax, (list, tuple)):
-        ax = ax[0] if ax else None
-    target = ax._ax if isinstance(ax, Axes) else _sp._current_axes_any()
+    kind = getattr(mappable, "_type", None)
+    if kind is not None and (kind not in ("image", "contour", "scatter", "scatter3d", "surface")
+                             or kind == "scatter" and mappable._color_values is None):
+        raise TypeError(f"colorbar(): this {kind} series has no colour scale "
+                        "(pass a picture, a contour plot or a scatter(c=values))")
+    if ax is not None and not isinstance(ax, Axes):   # a list or an array of axes
+        ax = next(iter(getattr(ax, "flat", ax)), None)
+    target = _axes_of(mappable) or (
+        ax._ax if isinstance(ax, Axes) else _sp._current_axes_any())
     target.colorbar(True)
     if label:
         target.set_colorbar_label(str(label))
@@ -1205,7 +1482,7 @@ def colorbar(mappable=None, cax=None, ax=None, **kwargs) -> Colorbar:
 
 def _current_limits(which: int) -> Tuple[float, float]:
     """The limits last sent to the current axes (x: 0, y: 1); data bounds before that."""
-    ax = _sp._state._ensure_axes()
+    ax = _sp._current_axes_any()
     if which == 0 and getattr(ax, "_twin_host", None) is not None:
         ax = ax._twin_host
     lim = getattr(ax, "_xlim" if which == 0 else "_ylim", None)
@@ -1340,7 +1617,7 @@ def autoscale(enable: bool = True, axis: str = "both", tight=None) -> None:
 
 def _legend_handles_labels():
     """``(series, labels)`` of the labelled series of the axes."""
-    handles = [s for s in _sp._state._ensure_axes().series if s.label]
+    handles = [s for s in _sp._current_axes_any().series if s.label]
     return handles, [s.label for s in handles]
 
 
@@ -1412,8 +1689,8 @@ def _span(func: str, lo, hi, across, horizontal: bool, kwargs: Dict[str, Any]):
     if face is not None and "color" not in style:
         style["color"] = face
     alpha = kwargs.pop("alpha", None)
-    for k in ("edgecolor", "ec", "linewidth", "lw", "zorder"):
-        kwargs.pop(k, None)
+    if _band_edges(func, kwargs, None)[0]:
+        _ignore(func, {"edgecolor": True})
     if across != (0, 1):
         _ignore(func, {"xmin/xmax" if horizontal else "ymin/ymax": True})
     _ignore(func, kwargs)
@@ -1479,15 +1756,16 @@ def boxplot(x, positions=None, widths=0.6, labels=None, showfliers=True, **kwarg
     sym = kwargs.pop("sym", None)
     if sym == "":
         showfliers = False
-    for k in ("notch", "patch_artist", "whis"):
-        kwargs.pop(k, None)
+    whis = kwargs.pop("whis", None)
+    _drop_false(kwargs, "notch", "patch_artist")
     if kwargs.pop("vert", True) is False or kwargs.pop("orientation", "vertical") != "vertical":
         _ignore("boxplot", {"horizontal boxes": True})
     _ignore("boxplot", kwargs)
     data = _datasets(x)
     pos = _positions(positions, len(data))
     series = _sp.boxplot(data, positions=pos, widths=float(widths), color=style.get("color"),
-                         label=style["label"], show_outliers=bool(showfliers))
+                         label=style["label"], show_outliers=bool(showfliers),
+                         whis=1.5 if whis is None else whis)
     if tick_labels is not None:
         xticks(pos, tick_labels)
     return {"boxes": [series]}
@@ -1499,15 +1777,16 @@ def violinplot(dataset, positions=None, widths=0.5, **kwargs):
     Returns ``{"bodies": [series]}``.
     """
     style = _style(kwargs)
-    for k in ("showmeans", "showmedians", "showextrema", "points", "bw_method"):
-        kwargs.pop(k, None)
+    points = kwargs.pop("points", None)
+    kwargs.pop("showmedians", None)   # the box inside a violin has the median
+    _drop_false(kwargs, "showmeans", "showextrema", "bw_method")
     if kwargs.pop("vert", True) is False or kwargs.pop("orientation", "vertical") != "vertical":
         _ignore("violinplot", {"horizontal violins": True})
     _ignore("violinplot", kwargs)
     data = _datasets(dataset)
     series = _sp.violin_plot(data, positions=_positions(positions, len(data)),
                              widths=float(widths), color=style.get("color"),
-                             label=style["label"])
+                             label=style["label"], resolution=int(points or 50))
     return {"bodies": [series]}
 
 
@@ -1595,8 +1874,12 @@ def pcolormesh(*args, cmap=None, vmin=None, vmax=None, alpha=None, **kwargs):
     are cell centres or cell edges, 1-D or 2-D (``meshgrid``).  A non-uniform
     grid raises ``NotImplementedError``.
     """
-    for k in ("shading", "edgecolors", "rasterized", "snap"):
+    for k in ("rasterized", "snap"):
         kwargs.pop(k, None)
+    if kwargs.get("shading") in (None, "auto", "flat", "nearest"):
+        kwargs.pop("shading", None)
+    if str(kwargs.get("edgecolors")).lower() in ("none", "face"):
+        kwargs.pop("edgecolors", None)
     label = kwargs.pop("label", "")
     _ignore("pcolormesh", kwargs)
     if len(args) == 1:
@@ -1658,8 +1941,7 @@ def fill(*args, **kwargs):
     if face is not None and "color" not in style:
         style["color"] = face
     alpha = kwargs.pop("alpha", None)
-    edge = _pop_alias(kwargs, "edgecolor", "ec")
-    width = _pop_alias(kwargs, "linewidth", "lw")
+    edges, width = _band_edges("fill", kwargs, style.get("color"))
     kwargs.pop("closed", None)
     _ignore("fill", kwargs)
     out = []
@@ -1677,15 +1959,17 @@ def fill(*args, **kwargs):
         cuts, lower, upper = _polygon_envelope(xs, ys)
         out.append(_sp.fill_between(cuts, lower, upper, color=color,
                                     alpha=1.0 if alpha is None else float(alpha),
-                                    label=style["label"], edges=edge is not None,
-                                    edge_width=1.0 if width is None else float(width)))
+                                    label=style["label"], edges=edges, edge_width=width))
     return out
 
 
 # ─── Colormaps ───────────────────────────────────────────────────────────────
 
 class Colormap:
-    """A colormap name, as returned by :func:`get_cmap`; pass it as ``cmap=``."""
+    """A built-in colormap, as returned by :func:`get_cmap`: pass it as ``cmap=``,
+    or call it for colours, ``plt.cm.viridis(0.5)``."""
+
+    N = 256
 
     def __init__(self, name: str) -> None:
         self.name = str(name)
@@ -1694,9 +1978,46 @@ class Colormap:
         name = self.name
         return Colormap(name[:-2] if name.endswith("_r") else name + "_r")
 
-    def __call__(self, *args, **kwargs):
-        raise _unsupported("calling a colormap for RGBA values",
-                           "the window does the colour mapping; pass cmap= and values")
+    def __call__(self, X, alpha=None):
+        """RGBA colours for values in 0..1 (or for integers: entries 0..255 of the map).
+
+        A number gives a tuple; an array gives an array with four columns (without
+        NumPy: a list of tuples).  NaN is transparent.
+        """
+        entries = self._entries(1.0 if alpha is None else float(alpha))
+        last = self.N - 1
+
+        def color(v):
+            if v != v:
+                return (0.0, 0.0, 0.0, 0.0)
+            i = v if isinstance(v, int) else math.floor(min(max(v, -1.0), 2.0) * self.N)
+            return entries[min(max(int(i), 0), last)]
+
+        try:
+            import numpy as np
+        except ImportError:
+            return color(X) if isinstance(X, (int, float)) else [color(v) for v in X]
+        x = np.asarray(X)
+        if x.ndim == 0:
+            return color(x.item())
+        table = np.array(entries + [(0.0, 0.0, 0.0, 0.0)])
+        if x.dtype.kind in "iub":
+            return table[np.clip(x.astype(np.int64), 0, last)]
+        x = x.astype(np.float64)
+        index = np.where(np.isnan(x), 0.0, np.clip(x, -1.0, 2.0) * self.N)
+        return table[np.where(np.isnan(x), last + 1,
+                              np.clip(np.floor(index), 0, last)).astype(np.int64)]
+
+    def _entries(self, alpha: float) -> List[Tuple[float, float, float, float]]:
+        from ._colormap_tables import TABLES
+
+        name = self.name.lower()
+        flipped = name.endswith("_r")
+        name = name[:-2] if flipped else name
+        rgb = bytes.fromhex(TABLES["gray" if name in ("grey", "grayscale", "greyscale") else name])
+        out = [(rgb[i] / 255.0, rgb[i + 1] / 255.0, rgb[i + 2] / 255.0, alpha)
+               for i in builtins_range(0, len(rgb), 3)]
+        return out[::-1] if flipped else out
 
     def __repr__(self) -> str:
         return f"Colormap({self.name!r})"
@@ -1704,9 +2025,104 @@ class Colormap:
 
 def get_cmap(name=None, lut=None) -> Colormap:
     """The colormap ``name`` (default "viridis") as an object to pass as ``cmap=``."""
+    if lut is not None:
+        _ignore("get_cmap", {"lut": lut})
     if isinstance(name, Colormap):
         return name
     return Colormap("viridis" if name is None else getattr(name, "name", name))
+
+
+class _Colormaps:
+    """``plt.cm``: the built-in colormaps by name, ``plt.cm.viridis``."""
+
+    get_cmap = staticmethod(get_cmap)
+
+    def __getattr__(self, name: str) -> Colormap:
+        from ._colormap_tables import TABLES
+
+        if name.lower().removesuffix("_r") not in TABLES:
+            raise _unsupported(f"pyplot.cm.{name}", "there are " + ", ".join(sorted(TABLES)))
+        return Colormap(name)
+
+
+cm = _Colormaps()
+
+
+# ─── Settings ────────────────────────────────────────────────────────────────
+
+class _RcParams(dict):
+    """matplotlib's settings.  Those in ``_DEFAULTS`` have an effect on what is drawn
+    afterwards; any other warns once and is only stored."""
+
+    _DEFAULTS = {
+        "figure.figsize": (_sp.DEFAULT_WINDOW_WIDTH / _DEFAULT_DPI,
+                           _sp.DEFAULT_WINDOW_HEIGHT / _DEFAULT_DPI),
+        "figure.dpi": _DEFAULT_DPI,
+        "savefig.dpi": "figure",
+        "lines.linewidth": 2.0,
+        "lines.markersize": 6.0,
+        "font.size": 10.0,
+    }
+
+    def __missing__(self, key: str):
+        return self._DEFAULTS[key]
+
+    def __setitem__(self, key: str, value) -> None:
+        if key not in self._DEFAULTS:
+            _ignore("rcParams", {key: value})
+        super().__setitem__(key, value)
+
+    def update(self, *args, **kwargs) -> None:
+        for key, value in dict(*args, **kwargs).items():
+            self[key] = value
+
+
+rcParams = _RcParams()
+
+_RC_ALIASES = {"lw": "linewidth", "ms": "markersize"}
+
+
+def rc(group, **kwargs) -> None:
+    """Set several rcParams of a group: ``rc("lines", linewidth=2)``."""
+    for name in (group,) if isinstance(group, str) else group:
+        rcParams.update({f"{name}.{_RC_ALIASES.get(k, k)}": v for k, v in kwargs.items()})
+
+
+def rcdefaults() -> None:
+    """Forget the rcParams that were set."""
+    rcParams.clear()
+
+
+@contextlib.contextmanager
+def rc_context(rc=None, fname=None):
+    """rcParams that hold inside a ``with`` block."""
+    if fname is not None:
+        _ignore("rc_context", {"fname": fname})
+    before = dict(rcParams)
+    try:
+        rcParams.update(rc or {})
+        yield
+    finally:
+        rcParams.clear()
+        dict.update(rcParams, before)
+
+
+def _apply_rc(ax) -> None:
+    """The rcParams in the look of a new axes."""
+    values: Dict[str, Any] = {}
+    if "lines.linewidth" in rcParams:
+        values["default_line_width"] = float(rcParams["lines.linewidth"])
+    if "lines.markersize" in rcParams:
+        values["default_marker_size"] = float(rcParams["lines.markersize"])
+    if "font.size" in rcParams:
+        # Spectra's own sizes stand for matplotlib's default of 10.
+        scale = float(rcParams["font.size"]) / 10.0
+        values.update(label_size=15.0 * scale, title_size=18.0 * scale, tick_size=13.0 * scale)
+    if values:
+        ax.set(**values)
+
+
+_sp._state._axes_made = _apply_rc
 
 
 # ─── Window policy ───────────────────────────────────────────────────────────
@@ -1732,7 +2148,8 @@ def _deferring(fn: _F) -> _F:
     return call  # type: ignore[return-value]
 
 
-_EAGER = {"show", "draw", "pause", "ion", "ioff", "isinteractive", "close", "get_cmap"}
+_EAGER = {"show", "draw", "pause", "ion", "ioff", "isinteractive", "close", "get_cmap",
+          "rc", "rc_context", "rcdefaults"}
 
 for _name in __all__:
     _obj = globals().get(_name)
@@ -1793,6 +2210,7 @@ class Axes:
 
     def _activate(self) -> None:
         st = _sp._state
+        self.figure._current = self
         st._current_fig = self.figure._fig
         st._current_axes = self._ax
         st._current_axes3d = None
@@ -1813,6 +2231,9 @@ class Axes:
     stem = _method(stem)
     boxplot = _method(boxplot)
     violinplot = _method(violinplot)
+    bar_label = _method(bar_label)
+    stackplot = _method(stackplot)
+    clabel = _method(clabel)
     imshow = _method(imshow)
     pcolormesh = _method(pcolormesh)
     contour = _method(contour)
@@ -1885,6 +2306,10 @@ class Axes:
             else:
                 setter(value)
 
+    def label_outer(self, *args, **kwargs) -> None:
+        """Accepted and ignored: ``subplots(sharex=True, sharey=True)`` keeps the tick
+        labels on the outer axes only."""
+
     def twinx(self) -> "Axes":
         """A second y axis on the right, sharing this axes' x axis (matplotlib's twinx)."""
         return twinx(self)
@@ -1914,3 +2339,145 @@ class Axes:
     def spectra_axes(self):
         """The underlying :class:`spectra.Axes`."""
         return self._ax
+
+
+# ─── 3D axes ─────────────────────────────────────────────────────────────────
+
+class Axes3D(Axes):
+    """The axes of ``subplots(subplot_kw={"projection": "3d"})``."""
+
+    def _activate(self) -> None:
+        super()._activate()
+        _sp._state._current_axes = None
+        _sp._state._current_axes3d = self._ax
+
+    @_method
+    def plot(xs, ys, zs=0, *fmt, **kwargs):  # noqa: N805 (_method adds self)
+        """plot(x, y, z, [fmt]): a line, or markers only with a format such as "o"."""
+        style = _style(kwargs)
+        width = _pop_alias(kwargs, "linewidth", "lw")
+        size = _pop_alias(kwargs, "markersize", "ms")
+        linestyle = _pop_alias(kwargs, "linestyle", "ls")
+        marker = kwargs.pop("marker", None)
+        alpha = kwargs.pop("alpha", None)
+        _ignore("Axes3D.plot", kwargs)
+        color, fmarker, line = _parse_fmt(fmt[0]) if fmt else (None, None, None)
+        style.setdefault("color", color)
+        marker = _style_token("Axes3D.plot", "marker", fmarker if marker is None else marker)
+        zs = _spread(zs, xs)
+        if fmarker is not None and line is None and linestyle is None:
+            series = _sp.scatter3(xs, ys, zs, size=6.0 if size is None else size, **style)
+        else:
+            line = _style_token("Axes3D.plot", "linestyle", linestyle or line or "-")
+            if line != "-":
+                _ignore("Axes3D.plot", {f"linestyle {line!r}": True})   # drawn solid
+            if marker is not None:
+                _ignore("Axes3D.plot", {"marker (on a line)": True})
+                marker = None
+            series = _sp.plot3(xs, ys, zs, width=width, **style)
+        _sp._apply_series_style(series, opacity=alpha, marker=marker)
+        return [series]
+
+    plot3D = plot
+
+    @_method
+    def scatter(xs, ys, zs=0, zdir="z", s=20, c=None, depthshade=True, **kwargs):  # noqa: N805
+        """scatter(x, y, z): markers; ``c`` is a colour or one number per point."""
+        style = _style(kwargs)
+        cmap, vmin, vmax = (kwargs.pop(k, None) for k in ("cmap", "vmin", "vmax"))
+        marker = _style_token("Axes3D.scatter", "marker", kwargs.pop("marker", None))
+        alpha = kwargs.pop("alpha", None)
+        if zdir != "z":
+            _ignore("Axes3D.scatter", {"zdir": zdir})
+        if not isinstance(s, (int, float)):
+            _ignore("Axes3D.scatter", {"s (per-point sizes)": True})
+            s = 20
+        _ignore("Axes3D.scatter", kwargs)
+        values = None if c is None or isinstance(c, (str, tuple)) else _color_values(c)
+        if values is None and c is not None:
+            style.setdefault("color", c)
+        series = _sp.scatter3(xs, ys, _spread(zs, xs), size=max(1.0, math.sqrt(float(s))),
+                              depthshade=bool(depthshade), **style)
+        with _removed_on_error(_sp._state._current_axes3d, series):
+            _sp._apply_series_style(series, opacity=alpha, marker=marker)
+            if values is not None:
+                series.set_color_values(values)
+                series.set_colormap("viridis" if cmap is None else cmap)
+                if vmin is not None and vmax is not None:
+                    series.set_colormap_range(vmin, vmax)
+        return series
+
+    scatter3D = scatter
+
+    @_method
+    def plot_surface(X, Y, Z, cmap=None, vmin=None, vmax=None, **kwargs):  # noqa: N805
+        """plot_surface(X, Y, Z): a surface, coloured by height with ``cmap=``."""
+        style = _style(kwargs)
+        alpha = kwargs.pop("alpha", None)
+        edges = _band_edges("Axes3D.plot_surface", kwargs, "k")[0]
+        for k in ("antialiased", "rstride", "cstride", "rcount", "ccount", "shade"):
+            kwargs.pop(k, None)   # the surface is drawn with every point
+        _ignore("Axes3D.plot_surface", kwargs)
+        if (vmin is None) != (vmax is None):
+            values = _sp._finite_bounds(_sp._to_list(_sp._flat(Z))) or (0.0, 1.0)
+            vmin, vmax = (values[0] if vmin is None else vmin), (values[1] if vmax is None else vmax)
+        series = _sp.surf(X, Y, Z, cmap=cmap, vmin=vmin, vmax=vmax, edges=edges, **style)
+        if not style.get("label"):
+            series.set_label("")   # surf() calls it "surface"
+        if alpha is not None:
+            series.set_opacity(float(alpha))
+        return series
+
+    def set_zlabel(self, label: str, **kwargs) -> None:
+        """Set the z axis label."""
+        _ignore("Axes3D.set_zlabel", kwargs)
+        self._ax.set(zlabel=str(label))
+
+    def set_zlim(self, *args, **kwargs):
+        """Set the z limits of the axes."""
+        self._activate()
+        lo, hi = _limits(args, kwargs, "bottom", "top", self.get_zlim)
+        _ignore("Axes3D.set_zlim", kwargs)
+        self._ax.set_zlim(lo, hi)
+        _sp._mark_manual_limits(self._ax, "z")
+        self._zlim = (lo, hi)
+        return lo, hi
+
+    def get_zlim(self) -> Tuple[float, float]:
+        """The z limits set with ``set_zlim``, or the range of the data."""
+        if getattr(self, "_zlim", None) is not None:
+            return self._zlim
+        b = _sp._state._axes_bounds.get((self._ax._figure_id, self._ax._index))
+        return (0.0, 1.0) if b is None or b[4] is None else (b[4], b[5])
+
+    def view_init(self, elev=None, azim=None, roll=None) -> None:
+        """Turn the camera: ``elev`` and ``azim`` in degrees, as in matplotlib."""
+        if roll:
+            _ignore("Axes3D.view_init", {"roll": roll})
+        self._ax.set(camera_elevation=30.0 if elev is None else float(elev),
+                     camera_azimuth=-60.0 if azim is None else float(azim))
+
+    def set_box_aspect(self, *args, **kwargs) -> None:
+        """The box is always a cube: warns once and changes nothing."""
+        _ignore("Axes3D.set_box_aspect", {"aspect": args})
+
+    plot_wireframe = _missing("plot_wireframe", "use plot_surface(edgecolor=\"k\")")
+    plot_trisurf = _missing("plot_trisurf")
+    bar3d = _missing("bar3d")
+
+
+def _spread(zs, xs):
+    """``zs`` for each point of ``xs`` (one number stands for all)."""
+    return [float(zs)] * len(xs) if isinstance(zs, (int, float)) else zs
+
+
+# What only a flat axes has must not add one on top of the 3D axes.
+for _name in ("step", "stairs", "bar", "barh", "hist", "hist2d", "errorbar", "fill_between",
+              "fill", "stem", "boxplot", "violinplot", "bar_label", "stackplot", "clabel",
+              "imshow", "pcolormesh", "contour", "contourf", "semilogx", "semilogy", "loglog",
+              "axhline", "axvline", "axhspan", "axvspan", "hlines", "vlines", "text",
+              "annotate", "set_xscale", "set_yscale", "set_xticks", "set_yticks",
+              "set_xticklabels", "set_yticklabels", "relim", "autoscale", "autoscale_view",
+              "twinx"):
+    setattr(Axes3D, _name, _missing(f"{_name}", "on 3D axes"))
+del _name

@@ -437,7 +437,7 @@ impl Figure {
     }
 
     /// Add an interactive knob (a slider in the window's PARAMETERS panel).
-    /// Read it back with [`Session::knob_values`].
+    /// Read it back with [`Figure::knob`] or [`Session::knob_values`].
     pub fn add_knob(&self, name: &str, value: f32, min: f32, max: f32) -> Result<&Self> {
         if name.is_empty() {
             return Err(Error::invalid("knob name must not be empty"));
@@ -450,6 +450,16 @@ impl Figure {
         let payload = codec::encode_add_knob(self.state.id, name, value, min, max);
         self.session.request(p::REQ_ADD_KNOB, &payload)?;
         Ok(self)
+    }
+
+    /// Current value of one of this figure's knobs, if it exists.
+    pub fn knob(&self, name: &str) -> Result<Option<f32>> {
+        Ok(self
+            .session
+            .knobs()?
+            .into_iter()
+            .find(|(id, n, _)| *id == self.state.id && n == name)
+            .map(|(_, _, value)| value))
     }
 
     /// Run `on_frame` at `fps` frames per second for `duration` seconds

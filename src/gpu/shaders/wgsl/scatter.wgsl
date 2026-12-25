@@ -175,6 +175,12 @@ fn sdf_triangle_down(p: vec2<f32>) -> f32 { return sdf_triangle_up(vec2<f32>(p.x
 fn sdf_triangle_left(p: vec2<f32>) -> f32 { return sdf_triangle_up(vec2<f32>(p.y, -p.x)); }
 fn sdf_triangle_right(p: vec2<f32>) -> f32 { return sdf_triangle_up(vec2<f32>(-p.y, p.x)); }
 
+// A stroke along x, `size` px long and 1.5 px thick, with cut-off ends.
+fn sdf_hline(p: vec2<f32>, size: f32) -> f32 {
+    let d = abs(p) - vec2<f32>(size, 1.5) / (size + 2.0);
+    return max(d.x, d.y);
+}
+
 fn sdf_plus(p: vec2<f32>, arm_w: f32) -> f32 {
     let d = abs(p);
     return min(max(d.x - arm_w, d.y - 0.75), max(d.x - 0.75, d.y - arm_w));
@@ -276,9 +282,11 @@ fn shade_marker(in: VertexOutput, base_color_in: vec4<f32>) -> vec4<f32> {
         case 15u: { d = sdf_square(in.v_uv);  is_filled = true; }
         case 16u: { d = sdf_diamond(in.v_uv); is_filled = true; }
         case 17u: { d = sdf_triangle_up(in.v_uv); is_filled = true; }
-        // 18 = default scatter dot (no explicit marker): filled circle with a
+        case 18u: { d = sdf_hline(in.v_uv, series_pc.point_size);    is_filled = true; }
+        case 19u: { d = sdf_hline(in.v_uv.yx, series_pc.point_size); is_filled = true; }
+        // 20 = default scatter dot (no explicit marker): filled circle with a
         // contrasting edge.
-        case 18u: { d = sdf_circle(in.v_uv);  is_filled = true; has_edge = true; }
+        case 20u: { d = sdf_circle(in.v_uv);  is_filled = true; has_edge = true; }
         default:  { d = sdf_circle(in.v_uv);  is_filled = true; }
     }
 

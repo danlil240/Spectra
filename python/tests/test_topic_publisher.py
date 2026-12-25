@@ -1,7 +1,9 @@
 """Tests for the Python topic publisher reconnect path."""
 
 import os
+import shutil
 import sys
+import tempfile
 
 import pytest
 
@@ -88,6 +90,44 @@ def test_publisher_retries_next_candidate_when_newest_socket_fails(monkeypatch):
     assert pub._socket_path == "good.sock"
     assert transports["bad.sock"].closed
     pub.close()
+
+
+def test_publisher_starts_a_backend_when_the_only_one_is_ending(monkeypatch):
+    """The backend of the script before may still accept, and close at once."""
+    started = []
+    monkeypatch.delenv("SPECTRA_SOCKET", raising=False)
+    monkeypatch.setattr(topic_mod, "resolve_socket_candidates", lambda explicit=None: ["old.sock"])
+    monkeypatch.setattr(topic_mod, "resolve_socket_path", lambda explicit=None: "")
+    monkeypatch.setattr(topic_mod, "ensure_backend",
+                        lambda path: started.append(path) or "new.sock")
+    monkeypatch.setattr(topic_mod.Transport, "connect", staticmethod(
+        lambda path: FakeTransport(path, welcome=path == "new.sock")))
+    pub = topic_mod.Publisher("demo/restart")
+    assert pub._socket_path == "new.sock" and started == [""]
+    pub.close()
+
+
+def test_many_publishers_start_quickly(monkeypatch):
+    """Finding the backend took 50 ms for each of them."""
+    import time
+
+    from spectra import _launcher
+    from tests.unix_server import unix_server
+
+    base = tempfile.mkdtemp(prefix="spx")
+    monkeypatch.setattr(_launcher, "_runtime_socket_dir", lambda: base)
+    monkeypatch.delenv("SPECTRA_SOCKET", raising=False)
+    connected = []
+    monkeypatch.setattr(topic_mod.Transport, "connect", staticmethod(
+        lambda path: connected.append(path) or FakeTransport(path)))
+    path = os.path.join(base, "spectra-7.sock")
+    with unix_server(path):
+        start = time.monotonic()
+        for i in range(40):
+            topic_mod.Publisher(f"motor/{i}").close()
+        assert time.monotonic() - start < 1.0
+    assert connected == [path] * 40
+    shutil.rmtree(base, ignore_errors=True)
 
 
 def test_publisher_checks_cached_transport_liveness_before_publish(monkeypatch):
@@ -225,3 +265,25 @@ def test_publish_takes_numpy_numbers():
     pub = _bare_publisher()
     assert pub._flatten((np.float32(1), np.int64(2))) == [1.0, 2.0]
     assert pub._flatten(([np.int32(1), np.float32(2)],)) == [1.0, 2.0]
+
+
+def test_arrays_are_sent_as_they_are():
+    np = pytest.importorskip("numpy")
+    from spectra import _codec as codec
+
+    pub = _bare_publisher()
+    x, y = np.arange(5.0), np.arange(5, dtype=np.int16) * 2
+    flat = [0.0, 0.0, 1.0, 2.0, 2.0, 4.0, 3.0, 6.0, 4.0, 8.0]
+    pairs = np.array(flat).reshape(-1, 2)
+    for args in ((x, y), (pairs,), (np.asfortranarray(pairs),), (np.array(flat, ">f4"),)):
+        samples = pub._flatten(args)
+        assert isinstance(samples, np.ndarray) and samples.tolist() == flat
+        assert codec.encode_req_publish_topic_samples("t", samples) == \
+            codec.encode_req_publish_topic_samples("t", flat)
+    for bad, error in (((x, y[1:]), "same length"), ((np.zeros((4, 3)),), "2 components"),
+                       ((pairs, pairs), "do not match"), ((x, x, x), "do not match")):
+        with pytest.raises((ValueError, TypeError), match=error):
+            pub._flatten(bad)
+    assert len(pub._flatten((x[:0], y[:0]))) == 0
+    when = np.array(["2026-12-25T00:00:01"], dtype="datetime64[ms]")
+    assert pub._flatten((when, np.array([1.0]))).tolist() == [1798156801.0, 1.0]

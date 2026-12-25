@@ -143,7 +143,7 @@ class MainWindow(QWidget):
         layout.addWidget(help_text)
 
         self.canvas = EasyEmbedCanvas(self)
-        layout.addWidget(self.canvas)
+        layout.addWidget(self.canvas, 1)   # all the room but the label's
 
 
 def main() -> None:

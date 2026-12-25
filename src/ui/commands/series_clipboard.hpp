@@ -55,6 +55,7 @@ struct SeriesSnapshot
     float                    bar_baseline    = 0.0f;
     BarOrientation           bar_orientation = BarOrientation::Vertical;
     std::vector<std::string> bar_categories;
+    std::vector<double>      bar_bottoms;
     // HistogramSeries
     int  hist_bins       = 30;
     bool hist_cumulative = false;

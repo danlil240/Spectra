@@ -140,7 +140,7 @@ enum MarkerStyle : ubyte (cpp_type: "spectra::MarkerStyle")
 {
     None, Point, Circle, Plus, Cross, Star, Square, Diamond, TriangleUp, TriangleDown,
     TriangleLeft, TriangleRight, Pentagon, Hexagon, FilledCircle, FilledSquare, FilledDiamond,
-    FilledTriangleUp
+    FilledTriangleUp, HLine, VLine
 }
 
 enum DrawStyle : ubyte (cpp_type: "spectra::DrawStyle") { Default, StepsPre, StepsMid, StepsPost }
@@ -684,6 +684,8 @@ table BarState (node: "spectra::BarSeries")
     edge_color: Color (save, undo, affects: "style");
     /// One name per bar.
     categories: [string] (save, undo, affects: "layout");
+    /// Where each bar starts; it then ends at its start plus its height. Empty = baseline.
+    bottoms: [double] (save, undo, affects: "view");
 }
 
 table StemState (node: "spectra::StemSeries")

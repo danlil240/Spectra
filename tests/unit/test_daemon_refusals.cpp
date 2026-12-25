@@ -528,6 +528,41 @@ TEST(DaemonDestroyFigure, AWindowThatIsStillStartingClosesToo)
     EXPECT_EQ(b.ctx.closing_windows.count(wid), 1u);
 }
 
+// A figure shown as a tab of another window leaves no empty window behind.
+TEST(DaemonShow, TheWindowAFigureMovesFromCloses)
+{
+    FakeBackend   b;
+    ipc::WindowId from = ipc::INVALID_WINDOW, to = ipc::INVALID_WINDOW;
+    auto          old_window = open_window(b, from, {b.backend_figure});
+    auto          new_window = open_window(b, to, {b.app_figure});
+    b.ctx.has_windows        = true;
+    const auto show          = [&]
+    {
+        ipc::ReqShowPayload p;
+        p.figure_id = b.backend_figure;
+        p.window_id = to;
+        daemon::handle_req_show(b.ctx,
+                                b.clients[0],
+                                b.request(ipc::MessageType::REQ_SHOW, ipc::encode_req_show(p)));
+        EXPECT_EQ(b.answer(), 0u);
+    };
+    show();
+    show();   // it is there already: nothing closes
+    EXPECT_EQ(b.graph.figures_for_window(to),
+              (std::vector<uint64_t>{b.app_figure, b.backend_figure}));
+
+    const auto closes = [&](size_t client, ipc::Connection& window)
+    {
+        b.clients[client].conn.reset();
+        bool closed = false;
+        while (auto m = window.recv())
+            closed |= m->header.type == ipc::MessageType::CMD_CLOSE_WINDOW;
+        return closed;
+    };
+    EXPECT_TRUE(closes(1, *old_window));
+    EXPECT_FALSE(closes(2, *new_window));
+}
+
 TEST(DaemonKnobs, AnOpenWindowIsToldAboutANewKnob)
 {
     FakeBackend b;
@@ -569,9 +604,58 @@ TEST(DaemonKnobs, AnOpenWindowIsToldAboutANewKnob)
         ASSERT_EQ(diff->ops.size(), 1u);
         const auto& op = diff->ops[0];
         EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_KNOB_VALUE);
+        EXPECT_EQ(op.figure_id, b.backend_figure);
         EXPECT_EQ(op.str_val, name);
         EXPECT_EQ(op.f1, value);
         EXPECT_EQ(op.f2, -2.0);
         EXPECT_EQ(op.f3, 2.0);
     }
+}
+
+// Two figures with a knob "gain" shared one, also when two programs had made
+// them, and it outlived its figure.
+TEST(DaemonKnobs, AKnobBelongsToItsFigure)
+{
+    daemon::FigureStore store;
+    const uint64_t      first  = store.create_figure("first", 640, 480);
+    const uint64_t      second = store.create_figure("second", 640, 480);
+
+    ipc::SnapshotKnobState knob;
+    knob.name      = "gain";
+    const auto add = [&](uint64_t figure, float value)
+    {
+        knob.figure_id = figure;
+        knob.value     = value;
+        return store.add_knob(knob);
+    };
+    EXPECT_TRUE(add(first, 0.25f));
+    EXPECT_TRUE(add(second, 0.75f));
+    EXPECT_FALSE(add(second, 0.5f));
+    EXPECT_TRUE(add(0, 0.125f));   // an app's: every figure's window has it
+
+    ipc::DiffOp op;
+    op.type      = ipc::DiffOp::Type::SET_KNOB_VALUE;
+    op.figure_id = second;
+    op.str_val   = "gain";
+    op.f1        = 1.0;
+    EXPECT_TRUE(store.apply_diff_op(op));
+
+    // As a window gets them, over the wire.
+    const auto values = [](const ipc::StateSnapshotPayload& snap)
+    {
+        std::vector<std::pair<uint64_t, float>> found;
+        const auto decoded = ipc::decode_state_snapshot(ipc::encode_state_snapshot(snap));
+        if (decoded)
+        {
+            for (const auto& k : decoded->knobs)
+                found.emplace_back(k.figure_id, k.value);
+        }
+        return found;
+    };
+    using Found = std::vector<std::pair<uint64_t, float>>;
+    EXPECT_EQ(values(store.snapshot({first})), (Found{{first, 0.25f}, {0, 0.125f}}));
+    EXPECT_EQ(values(store.snapshot()), (Found{{first, 0.25f}, {second, 1.0f}, {0, 0.125f}}));
+
+    store.remove_figure(second);
+    EXPECT_EQ(values(store.snapshot()), (Found{{first, 0.25f}, {0, 0.125f}}));
 }

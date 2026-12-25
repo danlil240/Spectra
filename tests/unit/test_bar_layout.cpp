@@ -341,6 +341,64 @@ TEST(BarAutoscale, AllZeroBarsStillGetARange)
     EXPECT_LT(yl.min, yl.max);
 }
 
+// ─── Bars with their own bottoms (waterfall, Gantt) ─────────────────────────
+
+TEST(BarBottoms, EachBarRunsFromItsBottomToItsHeightAboveIt)
+{
+    Axes  ax;
+    auto& a = ax.bar(kPos, std::vector<float>{5, 3, -2});
+    a.bottoms({0.0, 5.0, 8.0});
+    ax.sync_bar_layout();
+    EXPECT_FLOAT_EQ(a.bar_base(1), 5.0f);
+    EXPECT_FLOAT_EQ(a.bar_top(1), 8.0f);
+    EXPECT_FLOAT_EQ(a.bar_base(2), 8.0f);
+    EXPECT_FLOAT_EQ(a.bar_top(2), 6.0f);
+    EXPECT_FLOAT_EQ(a.bar_heights()[2], -2.0f);
+    const auto yl = ax.y_limits();
+    EXPECT_DOUBLE_EQ(yl.min, 0.0);   // stands on its lowest bottom
+    EXPECT_GT(yl.max, 8.0);
+
+    a.bottoms({});
+    ax.sync_bar_layout();
+    EXPECT_FLOAT_EQ(a.bar_base(1), 0.0f);
+    EXPECT_FLOAT_EQ(a.bar_top(1), 3.0f);
+}
+
+TEST(BarBottoms, KeepTheirPlaceInEveryBarMode)
+{
+    for (BarMode mode : {BarMode::Grouped, BarMode::Stacked, BarMode::Overlay})
+    {
+        Axes ax;
+        ax.bar_mode(mode);
+        auto& below = ax.bar(kPos, std::vector<float>{1, 2, 3});
+        auto& above = ax.bar(kPos, std::vector<float>{4, 4, 4});
+        above.bottoms({1.0, 2.0, 3.0});
+        ax.sync_bar_layout();
+        for (const BarSeries* b : {&below, &above})
+        {
+            EXPECT_FLOAT_EQ(bar_centre(*b, 1), 1.0f);
+            EXPECT_FLOAT_EQ(bar_thickness(*b, 1), 0.8f);
+        }
+        EXPECT_FLOAT_EQ(above.bar_base(2), 3.0f);
+        EXPECT_FLOAT_EQ(above.bar_top(2), 7.0f);
+    }
+}
+
+TEST(BarBottoms, AreNotRoundedOnADateAxis)
+{
+    const double t0 = 1734000000.0;
+    Axes         ax;
+    auto&        a = ax.bar(kPos, std::vector<float>{60, 60, 60});
+    a.orientation(BarOrientation::Horizontal).bottoms({t0, t0 + 60, t0 + 120});
+    a.x_offset(t0);
+    ax.sync_bar_layout();
+    EXPECT_FLOAT_EQ(a.bar_base(1), 60.0f);
+    EXPECT_FLOAT_EQ(a.bar_top(1), 120.0f);
+    const auto xl = ax.x_limits();
+    EXPECT_DOUBLE_EQ(xl.min, t0);
+    EXPECT_NEAR(xl.max, t0 + 189.0, 1.0);
+}
+
 // ─── Vector export ──────────────────────────────────────────────────────────
 
 namespace

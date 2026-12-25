@@ -152,6 +152,7 @@ pub(crate) enum Value<'a> {
     Str(&'a str),
     Strs(&'a [String]),
     Floats(&'a [f32]),
+    Doubles(&'a [f64]),
     Color(Option<Color>),
     Limits(Option<(f64, f64)>),
     Range(Option<(f32, f32)>),
@@ -242,6 +243,7 @@ impl Value<'_> {
             Value::Float(v) => finite(&[v.into()]),
             Value::Double(v) | Value::Coordinate(Some(v)) => finite(&[v]),
             Value::Floats(v) => need(v.iter().all(|v| v.is_finite()), "must be finite"),
+            Value::Doubles(v) => finite(v),
             Value::Color(Some(c)) => colors(&[c]),
             Value::Limits(Some((lo, hi))) => {
                 finite(&[lo, hi])?;

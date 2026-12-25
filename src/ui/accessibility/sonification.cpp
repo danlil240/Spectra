@@ -3,12 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <fstream>
 #include <limits>
+#include <sstream>
 
 #include <spectra/series.hpp>
 
 #include "core/series_columns.hpp"
+#include "io/write_file.hpp"
 
 #ifndef M_PI
     #define M_PI 3.14159265358979323846
@@ -147,9 +148,7 @@ bool write_wav(const std::string& path, const std::vector<int16_t>& pcm, uint32_
     if (pcm.empty())
         return false;
 
-    std::ofstream f(path, std::ios::binary);
-    if (!f.is_open())
-        return false;
+    std::ostringstream f;
 
     constexpr uint16_t channels    = 1;
     constexpr uint16_t bit_depth   = 16;
@@ -178,7 +177,7 @@ bool write_wav(const std::string& path, const std::vector<int16_t>& pcm, uint32_
     write_le(f, data_bytes, 4);
     f.write(reinterpret_cast<const char*>(pcm.data()), static_cast<std::streamsize>(data_bytes));
 
-    return f.good();
+    return io::write_file(path, f.str());
 }
 
 // ---------------------------------------------------------------------------

@@ -2,6 +2,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <fstream>
 #include <memory>
 #include <vector>
 #include <spectra/axes.hpp>
@@ -225,6 +226,46 @@ TEST_F(WindowUIContextBuilderTest, HtmlTableExportAsksWhereToWrite)
     EXPECT_FALSE(wrote_into_cwd);
     ASSERT_FALSE(ui_ctx->toasts.toasts().empty());
     EXPECT_EQ(ui_ctx->toasts.toasts().back().title, "Exported table.html");
+}
+
+// The CSV export wrote over the recording it had plotted.
+TEST_F(WindowUIContextBuilderTest, KnowsTheCsvFilesThatArePlotted)
+{
+    WindowUIContextBuildOptions options;
+    options.registry               = &registry_;
+    options.theme_mgr              = &theme_mgr_;
+    options.initial_figure_id      = primary_id_;
+    options.active_figure          = &active_figure_;
+    options.active_figure_id       = &active_figure_id_;
+    options.plugin_manager         = &plugin_manager_;
+    options.export_format_registry = &export_registry_;
+    options.overlay_registry       = &overlay_registry_;
+    options.series_clipboard       = &shared_clipboard_;
+
+    auto ui_ctx = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    ASSERT_NE(active_figure_, nullptr);
+
+    namespace fs       = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "spectra_test_plotted_csv";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string file  = (dir / "s.csv").string();
+    const std::string other = (dir / "other.csv").string();
+    std::ofstream(file) << "t,v\n0,1\n";
+    std::ofstream(other) << "t,v\n0,1\n";
+    ui_ctx->layout_session.csv_provider().set_file("s.csv", file);
+
+    ASSERT_TRUE(ui_ctx->is_plotted_file);
+    EXPECT_FALSE(ui_ctx->is_plotted_file(file));
+    auto& line =
+        active_figure_->subplot(1, 1, 1).line(std::vector<float>{0.0f}, std::vector<float>{1.0f});
+    line.set_data_binding("csv://s.csv?x=t#v");
+    EXPECT_TRUE(ui_ctx->is_plotted_file(file));
+    EXPECT_TRUE(ui_ctx->is_plotted_file((dir / "." / "s.csv").string()));
+    EXPECT_FALSE(ui_ctx->is_plotted_file(other));
+    EXPECT_FALSE(ui_ctx->is_plotted_file((dir / "new.csv").string()));
+    fs::remove_all(dir);
 }
 
 // QA S6-06: the first export started in $HOME (or wherever an earlier session

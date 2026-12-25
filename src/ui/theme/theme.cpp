@@ -1,6 +1,7 @@
 #include "theme.hpp"
 #include "core/config_paths.hpp"
 #include "core/json_key.hpp"
+#include "io/write_file.hpp"
 
 #include "design_tokens.hpp"
 #include "glass_tokens.hpp"
@@ -1452,10 +1453,7 @@ std::string data_palette_to_json(const DataPalette& p, int indent)
 
 bool write_theme_json(const Theme& t, const ThemeGlassSettings& g, const std::string& path)
 {
-    std::ofstream f(path);
-    if (!f.is_open())
-        return false;
-
+    std::ostringstream f;
     f << "{\n";
     f << "  \"name\": " << escape_json_string(t.name) << ",\n";
     if (!t.display_name.empty())
@@ -1481,7 +1479,7 @@ bool write_theme_json(const Theme& t, const ThemeGlassSettings& g, const std::st
     f << "  \"data_palette\": " << data_palette_to_json(t.data_palette, 2) << "\n";
     f << "}\n";
 
-    return f.good();
+    return io::write_file(path, f.str());
 }
 
 bool read_text_file(const std::string& path, std::string& out)
@@ -1624,11 +1622,7 @@ bool ThemeManager::export_data_palette_file(const std::string& palette_id,
         return false;
     DataPalette pal = src;
     pal.name        = palette_id;
-    std::ofstream f(path);
-    if (!f.is_open())
-        return false;
-    f << data_palette_to_json(pal, 0) << "\n";
-    return f.good();
+    return io::write_file(path, data_palette_to_json(pal, 0) + "\n");
 }
 
 bool ThemeManager::import_theme(const std::string& path)
@@ -1957,13 +1951,10 @@ ThemeManager::ImportResult ThemeManager::import_user_file(const std::string&    
         const fs::path dir = user_palettes_dir(config_dir);
         fs::create_directories(dir, ec);
         const fs::path dest = dir / (id + ".json");
+        if (!io::write_file(dest.string(), data_palette_to_json(pal, 0) + "\n"))
         {
-            std::ofstream f(dest);
-            if (!f.is_open() || !(f << data_palette_to_json(pal, 0) << "\n"))
-            {
-                res.error = "Cannot write " + dest.string();
-                return res;
-            }
+            res.error = "Cannot write " + dest.string();
+            return res;
         }
         register_data_palette(id, std::move(pal));
         if (id == current_data_palette_name_)

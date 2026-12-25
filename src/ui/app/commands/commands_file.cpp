@@ -112,6 +112,40 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     auto data_folder = [&]() -> std::string
     { return imgui_ui ? imgui_ui->data_folder() : std::string(); };
 
+    // The CSV file that bindings call @p source; "" when it is not found.
+    auto locate_csv = [&ui_ctx](const std::string& source)
+    {
+        std::string found = ui_ctx.layout_session.csv_provider().locate(source);
+        if (found.empty() && ui_ctx.settings_store)
+            for (const std::string& recent : ui_ctx.settings_store->data().recent_files)
+                if (std::filesystem::path(recent).filename().string() == source)
+                    return recent;
+        return found;
+    };
+    ui_ctx.is_plotted_file = [&registry, locate_csv](const std::string& path)
+    {
+        bool plotted = false;
+        for (FigureId id : registry.all_ids())
+        {
+            const Figure* fig = registry.get(id);
+            if (!fig)
+                continue;
+            fig->for_each_axes(
+                [&](const AxesBase* ax)
+                {
+                    for (const auto& s : ax->series())
+                    {
+                        const auto b = s ? parse_data_binding(s->data_binding()) : std::nullopt;
+                        if (plotted || !b || b->scheme != BindingScheme::Csv)
+                            continue;
+                        std::error_code ec;
+                        plotted = std::filesystem::equivalent(locate_csv(b->source), path, ec);
+                    }
+                });
+        }
+        return plotted;
+    };
+
     // File name (no extension) for an export of the active figure: its tab
     // title, or for a generic "Figure N" tab the data file its first bound
     // series came from, then the workspace file.
@@ -282,6 +316,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         host.default_stem    = default_export_stem;
         host.start_dir       = [&ui_ctx]() { return ui_ctx.export_start_dir(); };
         host.on_exported     = remember_export_dir;
+        host.is_plotted_file = ui_ctx.is_plotted_file;
         host.selected_series = [&]() -> std::vector<const Series*>
         {
             std::vector<const Series*> out;
@@ -739,15 +774,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     const auto binding = parse_data_binding(ss.binding);
                     if (!binding || binding->scheme != BindingScheme::Csv)
                         continue;
-                    std::string found = layout_session.csv_provider().locate(binding->source);
-                    if (found.empty() && ui_ctx.settings_store)
-                        for (const std::string& recent : ui_ctx.settings_store->data().recent_files)
-                            if (std::filesystem::path(recent).filename().string()
-                                == binding->source)
-                            {
-                                found = recent;
-                                break;
-                            }
+                    const std::string found = locate_csv(binding->source);
                     if (!found.empty())
                     {
                         dirs.push_back(std::filesystem::path(found).parent_path().string());

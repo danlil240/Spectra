@@ -5,6 +5,8 @@
     #include <imgui.h>
     #include <spectra/figure.hpp>
 
+    #include <algorithm>
+    #include <bit>
     #include <filesystem>
 
     #include "ui/dialogs/file_dialog.hpp"
@@ -80,26 +82,29 @@ bool CsvExportDialog::copy_table(const Figure&                           figure,
     return true;
 }
 
-void CsvExportDialog::export_to(const Figure& figure, const std::string& path)
+bool CsvExportDialog::export_to(const Figure&           figure,
+                                const std::string&      path,
+                                const CsvExportOptions& options,
+                                const char*             what)
 {
     const std::string name = std::filesystem::path(path).filename().string();
-    SeriesTableStats  stats;
-    std::string       error;
-    if (export_figure_csv(figure, path, options(), &stats, &error))
+    if (host_.is_plotted_file && host_.is_plotted_file(path))
     {
-        if (host_.on_exported)
-            host_.on_exported(path);
         if (toasts_)
-            toasts_->success(
-                "Exported " + name,
-                describe_table(stats)
-                    + (visible_only_ ? std::string(" (visible x-range)") : std::string()));
-        close();
+            toasts_->error("Could not export CSV",
+                           name + " is the file you are plotting. Choose another name.");
+        return false;
     }
+    SeriesTableStats stats;
+    std::string      error;
+    const bool       ok = export_figure_csv(figure, path, options, &stats, &error);
+    if (ok && host_.on_exported)
+        host_.on_exported(path);
+    if (ok && toasts_)
+        toasts_->success("Exported " + name, describe_table(stats) + what);
     else if (toasts_)
-    {
         toasts_->error("Could not export CSV", error);
-    }
+    return ok;
 }
 
 namespace
@@ -126,14 +131,17 @@ void CsvExportDialog::copy_region(const Figure& figure,
                [](const char* text) { ImGui::SetClipboardText(text); });
 }
 
-void CsvExportDialog::export_region(const Axes* axes, double x_min, double x_max)
+void CsvExportDialog::export_region(const Figure& figure,
+                                    const Axes*   axes,
+                                    double        x_min,
+                                    double        x_max)
 {
     region_options_  = region_options(axes, x_min, x_max);
     std::string stem = host_.default_stem ? host_.default_stem() : std::string();
     if (stem.empty())
         stem = "spectra_data";
     ask_save_path_async("Export Selected Range as CSV",
-                        stem + "_roi.csv",
+                        csv_export_name(figure, stem + "_roi"),
                         {"*.csv"},
                         "CSV file",
                         host_.start_dir ? host_.start_dir() : std::string(),
@@ -146,26 +154,45 @@ void CsvExportDialog::export_region(const Axes* axes, double x_min, double x_max
                         });
 }
 
+const SeriesTableStats& CsvExportDialog::table_stats(const Figure& figure)
+{
+    // Finding the series that share their x reads every row.
+    const CsvExportOptions o = options();
+    std::vector<uint64_t>  key{o.visible_range_only, o.shared_x};
+    for (const Series* s : o.only_series)
+        key.push_back(s->instance_id());
+    figure.for_each_axes(
+        [&key](const AxesBase* ax)
+        {
+            for (const auto& s : ax->series())
+                if (s)
+                    key.insert(key.end(), {s->instance_id(), s->change_generation()});
+        });
+    for (const auto& ax : figure.axes())
+        if (ax && o.visible_range_only)
+            key.insert(key.end(),
+                       {std::bit_cast<uint64_t>(ax->x_limits().min),
+                        std::bit_cast<uint64_t>(ax->x_limits().max)});
+    const double now = ImGui::GetTime();
+    if (key != stats_key_
+        && (now - stats_time_ > 0.5 || key.size() != stats_key_.size()
+            || !std::equal(key.begin(), key.begin() + 2, stats_key_.begin())))
+    {
+        stats_      = figure_table_stats(figure, o);
+        stats_key_  = std::move(key);
+        stats_time_ = now;
+    }
+    return stats_;
+}
+
 void CsvExportDialog::draw(Figure* figure)
 {
     if (!region_path_.empty())
     {
         const std::string path = std::move(region_path_);
         region_path_.clear();
-        SeriesTableStats stats;
-        std::string      error;
-        if (figure && export_figure_csv(*figure, path, region_options_, &stats, &error))
-        {
-            if (host_.on_exported)
-                host_.on_exported(path);
-            if (toasts_)
-                toasts_->success("Exported " + std::filesystem::path(path).filename().string(),
-                                 describe_table(stats) + " (selected x-range)");
-        }
-        else if (toasts_)
-        {
-            toasts_->error("Could not export CSV", error);
-        }
+        if (figure)
+            export_to(*figure, path, region_options_, " (selected x-range)");
     }
     if (!open_)
     {
@@ -181,9 +208,11 @@ void CsvExportDialog::draw(Figure* figure)
     {
         const std::string path = std::move(pending_path_);
         pending_path_.clear();
-        export_to(*figure, path);
-        if (!open_)
+        if (export_to(*figure, path, options(), visible_only_ ? " (visible x-range)" : ""))
+        {
+            close();
             return;
+        }
     }
 
     const auto& c = ui::theme();
@@ -217,36 +246,11 @@ void CsvExportDialog::draw(Figure* figure)
         ui::widgets::checkbox_field("Selected series only", selected_only_);
         ImGui::EndDisabled();
 
-        // What the file will hold.
-        SeriesTableStats stats;
-        {
-            // Count without building the text: an empty-separator pass is
-            // still O(rows), so only the header-level facts are shown live.
-            CsvExportOptions           o = options();
-            std::vector<const Series*> counted;
-            for (const auto& ax : figure->axes())
-            {
-                if (!ax)
-                    continue;
-                for (const auto& sp : ax->series())
-                {
-                    if (!sp)
-                        continue;
-                    if (!dynamic_cast<const LineSeries*>(sp.get())
-                        && !dynamic_cast<const ScatterSeries*>(sp.get()))
-                        continue;
-                    if (!o.only_series.empty()
-                        && std::find(o.only_series.begin(), o.only_series.end(), sp.get())
-                               == o.only_series.end())
-                        continue;
-                    counted.push_back(sp.get());
-                }
-            }
-            stats.series = counted.size();
-        }
+        const SeriesTableStats& stats = table_stats(*figure);
         ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary));
-        ImGui::Text("%zu series%s",
+        ImGui::Text("%zu series in %zu columns%s",
                     stats.series,
+                    stats.columns,
                     visible_only_ ? ", rows inside the current x-range" : ", all rows");
         ImGui::PopStyleColor();
         ImGui::Spacing();
@@ -285,7 +289,7 @@ void CsvExportDialog::draw(Figure* figure)
         if (stem.empty())
             stem = "spectra_data";
         ask_save_path_async("Export CSV Data",
-                            stem + ".csv",
+                            csv_export_name(*figure, stem),
                             {"*.csv"},
                             "CSV file",
                             host_.start_dir ? host_.start_dir() : std::string(),

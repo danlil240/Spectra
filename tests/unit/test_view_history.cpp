@@ -1852,6 +1852,22 @@ TEST_F(ViewInputFixture, FitYLooksAtEverySeriesType)
     EXPECT_GE(image.max, 50.0);
 }
 
+// With larger text the tick labels take more room, and the band that zooms and
+// pans their axis covers them.
+TEST_F(ViewInputFixture, TheGuttersGrowWithTheText)
+{
+    axes().twinx();
+    axes().set_text_scale(2.0f);
+    Axes* hit = nullptr;
+    EXPECT_EQ(handler_.hit_test_gutter(px(0.5), vp().y + vp().h + 60.0, &hit), AxisGutter::X);
+    EXPECT_EQ(handler_.hit_test_gutter(vp().x - 110.0, py(0.5), &hit), AxisGutter::Y);
+    EXPECT_EQ(hit, &axes());
+    EXPECT_EQ(handler_.hit_test_gutter(vp().x + vp().w + 110.0, py(0.5), &hit), AxisGutter::Y);
+    EXPECT_EQ(hit, axes().twin());
+    axes().set_text_scale(1.0f);
+    EXPECT_EQ(handler_.hit_test_gutter(px(0.5), vp().y + vp().h + 60.0, &hit), AxisGutter::None);
+}
+
 TEST_F(ViewInputFixture, ClosingTheFigureDropsItsHistory)
 {
     handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));

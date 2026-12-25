@@ -2250,7 +2250,11 @@ AxisGutter InputHandler::hit_test_gutter(double screen_x, double screen_y, Axes*
     {
         if (!ax)
             continue;
-        const AxisGutter g = hit_test_axis_gutter(ax->viewport(), screen_x, screen_y);
+        // As wide as the tick labels, which grow with the text.
+        const float      x_band = AXIS_GUTTER_X_BAND * ax->text_scale();
+        const float      y_band = AXIS_GUTTER_Y_BAND * ax->text_scale();
+        const AxisGutter g =
+            hit_test_axis_gutter(ax->viewport(), screen_x, screen_y, x_band, y_band);
         if (g != AxisGutter::None)
         {
             if (out_axes)
@@ -2258,7 +2262,7 @@ AxisGutter InputHandler::hit_test_gutter(double screen_x, double screen_y, Axes*
             return g;
         }
         // Right of the plot: the right Y axis' (twinx) tick labels.
-        if (ax->twin() && hit_test_right_y_gutter(ax->viewport(), screen_x, screen_y))
+        if (ax->twin() && hit_test_right_y_gutter(ax->viewport(), screen_x, screen_y, y_band))
         {
             if (out_axes)
                 *out_axes = ax->twin();

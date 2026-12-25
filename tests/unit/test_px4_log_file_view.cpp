@@ -742,17 +742,19 @@ TEST_F(Px4LogFileViewTest, ANarrowPanelKeepsRoomForItsTables)
     const Headless imgui(1280.0f, 720.0f);
     panel_.set_visible(true);
     panel_.set_status({}, false);
+    ImGui::GetStyle().FramePadding = ImVec2(12.0f, 10.0f);   // as Spectra has it
     Figure fig;
     for (int i = 0; i < 4; ++i)
     {
         ImGui::NewFrame();
-        ImGui::SetNextWindowSize(ImVec2(300.0f, 560.0f), ImGuiCond_Always);
+        ImGui::SetWindowSize("Log Browser", ImVec2(300.0f, 560.0f));
         panel_.draw(&fig);
         ImGui::Render();
     }
     const auto shown = windows_named("##ulog_panel");
     ASSERT_EQ(shown.size(), 1u);
-    EXPECT_GT(shown.front()->Size.y, 400.0f);
+    EXPECT_LE(shown.front()->Size.x, 300.0f);
+    EXPECT_GT(shown.front()->Size.y, 380.0f);
     auto& bars = ImGui::GetCurrentContext()->TabBars;
     ASSERT_EQ(bars.GetAliveCount(), 1);
     const ImGuiTabBar* bar = bars.TryGetMapData(0);

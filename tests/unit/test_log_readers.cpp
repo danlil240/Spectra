@@ -1018,6 +1018,60 @@ TEST(McapLogReader, ADeeplyNestedMessageIsSkipped)
     std::filesystem::remove(path);
 }
 
+// Every publisher of a topic can have a channel of its own.
+TEST(McapLogReader, ChannelsOfOneTopicAreOneListOfFieldsOrNamedApart)
+{
+    const auto        value = [](double v) { return "{\"v\": " + std::to_string(v) + "}"; };
+    const std::string path  = write_json_mcap("same_topic.mcap",
+                                              {"/a", "/a", "/a", "/b"},
+                                              {"{}", "{}", R"({"other": 1})", "{}"},
+                                              {{0, 1.0, value(0)},
+                                               {2, 1.0, value(100)},
+                                               {1, 3.0, value(2)},
+                                               {0, 2.0, value(1)},
+                                               {3, 2.0, value(7)},
+                                               {2, 2.0, value(101)}});
+    McapLogReader     reader;
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    ASSERT_EQ(reader.fields().size(), 3u);
+    EXPECT_EQ(reader.fields()[0].full_name(), "/a/v");
+    EXPECT_EQ(reader.fields()[1].full_name(), "/a (2)/v");
+    EXPECT_EQ(reader.fields()[2].full_name(), "/b/v");
+    LogSeries s;
+    ASSERT_TRUE(reader.read(0, s));
+    EXPECT_EQ(s.time, (std::vector<double>{1, 2, 3}));
+    EXPECT_EQ(s.values, (std::vector<double>{0, 1, 2}));
+    ASSERT_TRUE(reader.read(1, s));
+    EXPECT_EQ(s.values, (std::vector<double>{100, 101}));
+    std::filesystem::remove(path);
+}
+
+// Fields that come and go, in any order.
+TEST(McapLogReader, FieldsInAnotherOrderKeepTheirValues)
+{
+    const std::string path = write_json_mcap("orders.mcap",
+                                             {"/a"},
+                                             {"{}"},
+                                             {{0, 1.0, R"({"b": 1, "c": 10})"},
+                                              {0, 2.0, R"({"a": 5, "c": 11})"},
+                                              {0, 3.0, R"({"a": 6, "b": 2, "c": 12})"},
+                                              {0, 4.0, R"({"c": 13})"}});
+    McapLogReader     reader;
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    const auto values = [&](const char* name)
+    {
+        LogSeries s;
+        EXPECT_TRUE(reader.read(field_index(reader, "/a", name), s));
+        return s;
+    };
+    EXPECT_EQ(values("a").values, (std::vector<double>{5, 6}));
+    EXPECT_EQ(values("a").time, (std::vector<double>{2, 3}));
+    EXPECT_EQ(values("b").values, (std::vector<double>{1, 2}));
+    EXPECT_EQ(values("b").time, (std::vector<double>{1, 3}));
+    EXPECT_EQ(values("c").values, (std::vector<double>{10, 11, 12, 13}));
+    std::filesystem::remove(path);
+}
+
 // The library allocates the size a chunk says it unpacks to.
 TEST(McapLogReader, AChunkOfAnImpossibleSizeIsRefused)
 {

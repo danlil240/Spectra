@@ -191,7 +191,9 @@ struct ChannelState
     };
 
     Kind                                    kind = Kind::Skip;
-    std::string                             topic;
+    mcap::ChannelPtr                        channel;
+    mcap::SchemaPtr                         message_schema;
+    std::string                             topic;   // tells channels of one topic apart
     ros2msg::Schema                         schema;
     std::vector<FieldColumn>                columns;   // first-seen order
     std::unordered_map<std::string, size_t> by_path;
@@ -348,21 +350,46 @@ bool McapLogReader::open(const std::string& path)
     // cancelled.
     (void)reader.readSummary(mcap::ReadSummaryMethod::NoFallbackScan, [](const mcap::Status&) {});
 
-    std::unordered_map<mcap::ChannelId, ChannelState> channels;
-    ros2msg::DecodeOptions                            decode_opts;
+    std::unordered_map<mcap::ChannelId, ChannelState*> channels;
+    std::deque<ChannelState>                           states;   // stay where they are
+    ros2msg::DecodeOptions                             decode_opts;
     decode_opts.max_array_elements = options_.max_array_elements;
 
     auto state_for = [&](const mcap::MessageView& mv) -> ChannelState&
     {
-        auto [it, inserted] = channels.try_emplace(mv.channel->id);
-        ChannelState& s     = it->second;
-        if (!inserted)
-            return s;
+        ChannelState*& known = channels[mv.channel->id];
+        if (known)
+            return *known;
 
-        s.topic                = mv.channel->topic;
-        const auto& encoding   = mv.channel->messageEncoding;
-        const auto* schema     = mv.schema.get();
-        const auto  schema_enc = schema ? schema->encoding : std::string();
+        const auto& encoding = mv.channel->messageEncoding;
+        const auto* schema   = mv.schema.get();
+        // Each publisher of a topic may have a channel of its own: one list of
+        // fields, unless their messages differ.
+        const auto same_topic = [&](const ChannelState& s)
+        { return s.channel->topic == mv.channel->topic; };
+        const auto same_messages = [&](const ChannelState& s)
+        {
+            return same_topic(s) && s.channel->messageEncoding == encoding
+                   && (s.message_schema == mv.schema
+                       || (s.message_schema && schema && s.message_schema->name == schema->name
+                           && s.message_schema->encoding == schema->encoding
+                           && s.message_schema->data == schema->data));
+        };
+        if (const auto it = std::find_if(states.begin(), states.end(), same_messages);
+            it != states.end())
+        {
+            known = &*it;
+            return *known;
+        }
+        const auto    others = std::count_if(states.begin(), states.end(), same_topic);
+        ChannelState& s      = states.emplace_back();
+        known                = &s;
+        s.channel            = mv.channel;
+        s.message_schema     = mv.schema;
+        s.topic              = mv.channel->topic;
+        if (others > 0)
+            s.topic += " (" + std::to_string(others + 1) + ")";
+        const auto schema_enc = schema ? schema->encoding : std::string();
         if (encoding == "json")
         {
             s.kind = ChannelState::Kind::Json;
@@ -461,7 +488,7 @@ bool McapLogReader::open(const std::string& path)
 
     // Topics sorted by name; fields in first-seen order within a topic.
     std::vector<ChannelState*> ordered;
-    for (auto& [id, s] : channels)
+    for (ChannelState& s : states)
         ordered.push_back(&s);
     std::sort(ordered.begin(),
               ordered.end(),

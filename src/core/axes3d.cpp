@@ -180,6 +180,14 @@ bool Axes3D::compute_auto_limits(vec3& lo, vec3& hi) const
 
     if (!has_bounds)
         return false;
+    for (int i = 0; i < 3; ++i)
+    {
+        if (global_min[i] <= global_max[i])
+            continue;
+        // Nothing but gaps along this axis: the range of an axis without data.
+        global_min[i] = 0.0;
+        global_max[i] = 1.0;
+    }
 
     // Add 5% padding.  Degenerate (flat) axes get a padding that is relative
     // to the magnitude of the data, so tiny-scale data (e.g. 1e-8 wide) is

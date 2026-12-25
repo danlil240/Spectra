@@ -877,7 +877,8 @@ void InputHandler::handle_mouse_move_rclick_zoom(double x, double y)
                 // Zoom anchored at drag-start X position:
                 const AxisLimits from = active_axes_->x_limits();
                 const AxisLimits z    = clamp_max_span(
-                    active_axes_->xscale(),
+                    *active_axes_,
+                    ViewAxes::X,
                     from,
                     zoom_limits_about(active_axes_->xscale(), from, anchor_x, factor_x));
                 double new_xmin = z.min;
@@ -902,7 +903,8 @@ void InputHandler::handle_mouse_move_rclick_zoom(double x, double y)
                 // Zoom anchored at drag-start Y position
                 const AxisLimits from = active_axes_->y_limits();
                 const AxisLimits z    = clamp_max_span(
-                    active_axes_->yscale(),
+                    *active_axes_,
+                    ViewAxes::Y,
                     from,
                     zoom_limits_about(active_axes_->yscale(), from, anchor_y, factor_y));
                 double new_ymin = z.min;
@@ -1226,7 +1228,7 @@ void InputHandler::handle_scroll_2d(double   x_offset,
                                                              zoom_x ? left_x * factor : left_x),
                                            &clamped);
             at_limit                 = at_limit || clamped;
-            zx        = clamp_max_span(active_axes_->xscale(), end ? end->x : from, zx, &clamped);
+            zx = clamp_max_span(*active_axes_, ViewAxes::X, end ? end->x : from, zx, &clamped);
             at_widest = at_widest || clamped;
             active_axes_->xlim(zx.min, zx.max);
         }
@@ -1240,7 +1242,7 @@ void InputHandler::handle_scroll_2d(double   x_offset,
                                                              zoom_y ? left_y * factor : left_y),
                                            &clamped);
             at_limit                 = at_limit || clamped;
-            zy        = clamp_max_span(active_axes_->yscale(), end ? end->y : from, zy, &clamped);
+            zy = clamp_max_span(*active_axes_, ViewAxes::Y, end ? end->y : from, zy, &clamped);
             at_widest = at_widest || clamped;
             active_axes_->ylim(zy.min, zy.max);
         }

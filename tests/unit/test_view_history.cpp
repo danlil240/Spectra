@@ -717,6 +717,54 @@ TEST_F(ViewInputFixture, WheelZoomOutStopsOnALogAxis)
 #endif
 }
 
+// So does zooming out on a linear axis.
+TEST_F(ViewInputFixture, WheelZoomOutStopsOnALinearAxis)
+{
+    add_ramp(axes());
+#ifdef SPECTRA_USE_IMGUI
+    ui::ToastQueue toasts;
+    handler_.set_toast_queue(&toasts);
+#endif
+    for (int i = 0; i < 1000; ++i)
+        handler_.on_scroll(0.0, -1.0, px(0.5), py(0.5));
+    const AxisLimits x = axes().x_limits();
+    const AxisLimits y = axes().y_limits();
+    EXPECT_GT(x.max - x.min, 1e12);
+    EXPECT_LE(x.max - x.min, MAX_LINEAR_SPAN);
+    EXPECT_LE(y.max - y.min, MAX_LINEAR_SPAN);
+#ifdef SPECTRA_USE_IMGUI
+    ASSERT_EQ(toasts.size(), 1u);
+    EXPECT_EQ(toasts.toasts().front().title, "Minimum zoom");
+#endif
+}
+
+// Data of any size can be seen, and zoomed out from to well past it.
+TEST_F(ViewInputFixture, LargeValuesAreWithinReachOfTheWheel)
+{
+    for (const double big : {1.7e18, 1e300})
+    {
+        SCOPED_TRACE(big);
+        axes().clear_series();
+        axes().line(std::vector<double>{big, big * 1.01}, std::vector<double>{0.0, 1.0});
+        axes().auto_fit();
+        EXPECT_LE(axes().x_limits().min, big);
+        EXPECT_GE(axes().x_limits().max, big * 1.01);
+        for (int i = 0; i < 1000; ++i)
+            handler_.on_scroll(0.0, -1.0, px(0.5), py(0.5));
+        const AxisLimits x = axes().x_limits();
+        EXPECT_LT(x.min, 0.0);
+        EXPECT_GT(x.max, 1000.0 * big);
+        EXPECT_LE(x.max - x.min, 2.0 * MAX_LINEAR_SPAN_PER_FIT * big);
+    }
+    // Limits that were set are kept, and only a zoom in changes them.
+    axes().clear_series();
+    axes().xlim(0.0, 1e200);
+    handler_.on_scroll(0.0, -1.0, px(0.5), py(0.5));
+    EXPECT_DOUBLE_EQ(axes().x_limits().max - axes().x_limits().min, 1e200);
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));
+    EXPECT_LT(axes().x_limits().max - axes().x_limits().min, 1e200);
+}
+
 // A new gesture during a fit keeps the limits it set.
 TEST_F(ViewInputFixture, AnInterruptedFitDoesNotTakeOver)
 {
@@ -1569,6 +1617,17 @@ TEST_F(ViewUiFixture, ResetAndAutofitAreRecorded)
     ASSERT_TRUE(ui_->cmd_registry.execute("view.forward"));
     ui_->anim_controller.update(1.0f);
     EXPECT_NE(ax()->x_limits().min, 3.0);
+}
+
+// The - key stops where the wheel does.
+TEST_F(ViewUiFixture, KeyboardZoomOutStopsAtTheWidestView)
+{
+    ASSERT_NE(ui_->input_handler.keyboard_axes(), nullptr);
+    for (int i = 0; i < 400; ++i)
+        ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_out"));
+    const AxisLimits x = ax()->x_limits();
+    EXPECT_GT(x.max - x.min, 1e12);
+    EXPECT_LE(x.max - x.min, MAX_LINEAR_SPAN);
 }
 
 // QA S3-31: arrow pan, = / - zoom and A (fit) act on the last plot the

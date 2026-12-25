@@ -16,8 +16,10 @@ struct RosStatus
     std::string node;             // "/spectra_ros"
     size_t      domain{0};        // ROS_DOMAIN_ID
     bool        sim_time{false};
-    std::string bag;       // name of the open bag, empty when none
-    std::string opening;   // name of a bag that is being opened, and since when
+    bool        clock_stands{false};   // simulated time that /clock does not move
+    bool        clock_unused{false};   // /clock is published, the node uses the time of the PC
+    std::string bag;                   // name of the open bag, empty when none
+    std::string opening;               // name of a bag that is being opened, and since when
     double      opening_s{0.0};
     bool        bag_playing{false};
     double      playhead_s{0.0};
@@ -37,7 +39,9 @@ inline std::string ros_status_text(const RosStatus& s)
     std::string out = s.running ? "ROS " + s.node + " on domain " + std::to_string(s.domain)
                                 : std::string("ROS stopped");
     if (s.sim_time)
-        out += "  |  sim time";
+        out += s.clock_stands ? "  |  sim time stands still: no /clock" : "  |  sim time";
+    else if (s.clock_unused)
+        out += "  |  /clock not used";
     if (!s.bag.empty())
     {
         char buf[64];
@@ -77,10 +81,16 @@ inline std::string ros_status_text(const RosStatus& s)
     return out;
 }
 
-// What the counts of losses in ros_status_text() mean; empty when there are none.
+// What the warnings in ros_status_text() mean; empty when there are none.
 inline std::string ros_losses_text(const RosStatus& s)
 {
     std::string out;
+    if (s.sim_time && s.clock_stands)
+        out += "Simulated time: nothing publishes /clock, or the simulation is paused. "
+               "Samples placed by receive time are left out until it goes on.\n";
+    else if (s.clock_unused)
+        out += "/clock is published, but the plots use the time of this computer. "
+               "Start with --sim-time to use simulated time.\n";
     if (s.recording && s.recording_dropped > 0)
         out += "Dropped: the disk is too slow for the recording.\n";
     if (s.dropped_samples > 0)

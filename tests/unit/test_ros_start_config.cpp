@@ -210,6 +210,23 @@ TEST(RosStatusText, NamesTheBagThatIsBeingOpened)
     EXPECT_EQ(ros_status_text(s), "ROS /n on domain 0  |  opening run.mcap (12 s)");
 }
 
+TEST(RosStatusText, SaysWhenTheTimeIsWrong)
+{
+    RosStatus s;
+    s.running  = true;
+    s.node     = "/n";
+    s.sim_time = true;
+    EXPECT_EQ(ros_losses_text(s), "");
+    s.clock_stands = true;
+    EXPECT_EQ(ros_status_text(s), "ROS /n on domain 0  |  sim time stands still: no /clock");
+    EXPECT_NE(ros_losses_text(s), "");
+    s.sim_time     = false;
+    s.clock_stands = false;
+    s.clock_unused = true;
+    EXPECT_EQ(ros_status_text(s), "ROS /n on domain 0  |  /clock not used");
+    EXPECT_NE(ros_losses_text(s).find("--sim-time"), std::string::npos);
+}
+
 TEST(RosStatusText, SaysWhatIsGoingOn)
 {
     RosStatus s;

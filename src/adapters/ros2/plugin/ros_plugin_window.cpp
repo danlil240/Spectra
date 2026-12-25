@@ -763,6 +763,11 @@ bool RosPluginWindow::background_tick()
     panels_->poll(now_s, dt);
     state_tick(now_s);
     update_frame_menu(now_s);
+    if (now_s - last_clock_look_s_ > 1.0)
+    {
+        last_clock_look_s_ = now_s;
+        clock_published_   = plugin_.core().bridge()->node()->count_publishers("/clock") > 0;
+    }
 
     resume_lost_lines();
     const std::vector<Figure*> shown = host_.shown_figures();
@@ -1061,6 +1066,8 @@ RosStatus RosPluginWindow::status() const
     if (bridge && bridge->node())
         out.domain = bridge->node()->get_node_base_interface()->get_context()->get_domain_id();
     out.sim_time            = bridge && bridge->use_sim_time();
+    out.clock_stands        = plots_->clock_stands();
+    out.clock_unused        = clock_published_ && !out.sim_time;
     out.waiting             = plots_->waiting().size();
     const auto losses       = plots_->losses();
     out.dropped_samples     = losses.dropped;
@@ -1195,8 +1202,10 @@ void RosPluginWindow::update_status_segment()
                          [&]
                          {
                              const RosStatus s = status();
-                             const auto&     c = s.running ? spectra::ui::theme().text_secondary
-                                                           : spectra::ui::theme().error;
+                             const auto&     t = spectra::ui::theme();
+                             const auto&     c = !s.running       ? t.error
+                                                 : s.clock_stands ? t.warning
+                                                                  : t.text_secondary;
                              ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(c));
                              ImGui::TextUnformatted(ros_status_text(s).c_str());
                              ImGui::PopStyleColor();

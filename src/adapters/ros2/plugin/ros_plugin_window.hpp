@@ -230,6 +230,8 @@ class RosPluginWindow final : public RosPanelActions
     double                      last_settings_check_s_{0.0};
     std::vector<std::string>    menu_frames_;   // in the Fixed Frame menu
     double                      last_frame_menu_s_{0.0};
+    double                      last_clock_look_s_{0.0};
+    bool                        clock_published_{false};   // somebody publishes /clock
     uint64_t                    bag_generation_{0};
     bool                        bag_opening_shown_{false};
     // Expires with the window: callbacks the app runs later check it.

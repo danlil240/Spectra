@@ -666,6 +666,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     };
     document.set_view_state_fns([view_figures]() { return view_fingerprint(view_figures()); },
                                 [view_figures]() { return capture_view_state(view_figures()); });
+    document.set_suggest_name_fn([&]() { return fig_mgr.file_name_for(fig_mgr.active_index()); });
     // Save As starts next to the file, else where layouts were last saved,
     // else in the folder the data came from.  Non-blocking.
     document.set_ask_save_path_async_fn(
@@ -814,9 +815,10 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                                         "first");
                             return;
                         }
+                        const std::string name = fig_mgr.file_name_for(fig_mgr.active_index());
                         ask_save_path_async(
                             "Export Shareable Layout",
-                            "layout.spectra",
+                            name.empty() ? "layout.spectra" : name + "-layout.spectra",
                             {"*.spectra"},
                             "Spectra layout",
                             layout_session.last_dir,

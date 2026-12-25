@@ -138,6 +138,8 @@ class DocumentSession
     std::string display_name() const;
     // Suggested file name for Save As.
     std::string suggested_file_name() const;
+    // A name for a document without a file ("" for none), without extension.
+    void set_suggest_name_fn(std::function<std::string()> fn) { suggest_name_fn_ = std::move(fn); }
 
     // File > Save: writes to path() or asks for one (Save As).  Returns true
     // when the file was written before returning; with a non-blocking save
@@ -399,6 +401,7 @@ class DocumentSession
     SnapshotFn                              snapshot_fn_;
     CaptureFn                               capture_fn_;
     AskSavePathFn                           ask_save_path_fn_;
+    std::function<std::string()>            suggest_name_fn_;
     AskSavePathAsyncFn                      ask_save_path_async_fn_;
     OpenFn                                  open_fn_;
     OpenRestoredFn                          open_restored_fn_;

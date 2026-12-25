@@ -114,8 +114,13 @@ class FigureManager
     void        set_title(FigureId index, const std::string& title);
     // Names a tab that is still called "Figure N" after the file it shows.
     void name_after_file(FigureId index, const std::string& path);
-    void mark_modified(FigureId index, bool modified = true);
-    bool is_modified(FigureId index) const;
+    // Whether the title is still the one it was made with ("Figure 3").
+    bool has_default_title(FigureId index) const;
+    // The title as the name of a file to save (without an extension), "" while
+    // it is the default one.
+    std::string file_name_for(FigureId index) const;
+    void        mark_modified(FigureId index, bool modified = true);
+    bool        is_modified(FigureId index) const;
 
     // Callbacks
     void set_on_figure_changed(FigureChangeCallback cb) { on_figure_changed_ = std::move(cb); }

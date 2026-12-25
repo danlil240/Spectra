@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstring>
 #include <filesystem>
 #include <spectra/axes3d.hpp>
 #include <spectra/logger.hpp>
@@ -621,16 +622,32 @@ void FigureManager::set_title(FigureId index, const std::string& title)
     }
 }
 
-void FigureManager::name_after_file(FigureId index, const std::string& path)
+bool FigureManager::has_default_title(FigureId index) const
 {
     const std::string          title  = get_title(index);
     constexpr std::string_view prefix = "Figure ";
-    const bool                 is_default =
-        title.starts_with(prefix) && title.size() > prefix.size()
-        && title.find_first_not_of("0123456789", prefix.size()) == std::string::npos;
+    return title.starts_with(prefix) && title.size() > prefix.size()
+           && title.find_first_not_of("0123456789", prefix.size()) == std::string::npos;
+}
+
+void FigureManager::name_after_file(FigureId index, const std::string& path)
+{
     const std::string stem = std::filesystem::path(path).stem().string();
-    if (is_default && !stem.empty())
+    if (has_default_title(index) && !stem.empty())
         set_title(index, stem);
+}
+
+std::string FigureManager::file_name_for(FigureId index) const
+{
+    if (get_figure(index) == nullptr || has_default_title(index))
+        return {};
+    std::string name = get_title(index);
+    for (char& c : name)
+        if (static_cast<unsigned char>(c) < 0x20 || std::strchr("/\\:*?\"<>|", c) != nullptr)
+            c = '_';
+    while (!name.empty() && (name.back() == ' ' || name.back() == '.'))
+        name.pop_back();
+    return name.find_first_not_of(" ._") == std::string::npos ? std::string() : name;
 }
 
 void FigureManager::mark_modified(FigureId index, bool modified)

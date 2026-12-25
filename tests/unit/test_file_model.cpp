@@ -532,6 +532,9 @@ TEST(DocumentSession, SaveWritesTheDocumentAndClearsModified)
     EXPECT_FALSE(doc.save());
     EXPECT_EQ(suggested, "untitled.spectra");
     EXPECT_TRUE(doc.is_modified());
+    doc.set_suggest_name_fn([] { return std::string("live"); });
+    EXPECT_FALSE(doc.save());
+    EXPECT_EQ(suggested, "live.spectra");
 
     // The extension is added when the user leaves it out.
     const std::string target = (dir / "analysis").string();

@@ -365,9 +365,10 @@ std::string DocumentSession::display_name() const
 
 std::string DocumentSession::suggested_file_name() const
 {
-    if (path_.empty())
-        return std::string("untitled") + SPECTRA_EXT;
-    return fs::path(path_).filename().string();
+    if (!path_.empty())
+        return fs::path(path_).filename().string();
+    const std::string name = suggest_name_fn_ ? suggest_name_fn_() : std::string();
+    return (name.empty() ? "untitled" : name) + SPECTRA_EXT;
 }
 
 DocumentTracker::Snapshot DocumentSession::snapshot() const

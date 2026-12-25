@@ -302,4 +302,15 @@ StreamPosition stream_position(const ScatterSeries& s)
     return position(s.columns());
 }
 
+Endless endless_axis(const LineSeries& s)
+{
+    if (!s.is_reference_line() || s.point_count() != 2)
+        return Endless::No;
+    const data::SampleView x = x_samples(s);
+    const data::SampleView y = y_samples(s);
+    if (x[0] != x[1] && y[0] == y[1])
+        return Endless::AlongX;
+    return x[0] == x[1] && y[0] != y[1] ? Endless::AlongY : Endless::No;
+}
+
 }   // namespace spectra

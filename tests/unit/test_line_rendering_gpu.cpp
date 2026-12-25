@@ -339,6 +339,33 @@ TEST(LineRenderingGpu, FarZoomedDashesCountFromTheFirstPoint)
     EXPECT_GT(gaps, 10);
 }
 
+// A reference line has no ends to count its dashes from.
+TEST(LineRenderingGpu, DashesOfAReferenceLineAreEven)
+{
+    constexpr float kWidth = 2.0f;
+    Image           img;
+    spectra::Rect   vp{};
+    ASSERT_TRUE(render(
+        "reference_dash.png",
+        [&](spectra::Axes& ax) { ax.hline(0.5, "--").color(spectra::colors::black).width(kWidth); },
+        img,
+        vp));
+    const int        row = to_px_y(vp, 0.5);
+    const int        bgy = to_px_y(vp, 0.8);
+    std::vector<int> edges;   // where a dash starts or ends
+    bool             ink = false;
+    for (int x = to_px_x(vp, 0.05); x < to_px_x(vp, 0.95); ++x)
+        if (const bool now = img.diff(x, row, x, bgy) > 200; now != ink)
+        {
+            ink = now;
+            edges.push_back(x);
+        }
+    const double period = 12.0 * kWidth;
+    ASSERT_GT(edges.size(), 2.0 * 0.9 * vp.w / period - 3.0);
+    for (size_t i = 3; i < edges.size(); ++i)
+        EXPECT_NEAR(edges[i] - edges[i - 2], period, 1.5) << "at x=" << edges[i];
+}
+
 // Zoomed into a long line only the points near the view are uploaded.  The
 // picture is the same as with all of them.
 TEST(LineRenderingGpu, LongLineLooksTheSameWithPartOfItsPoints)

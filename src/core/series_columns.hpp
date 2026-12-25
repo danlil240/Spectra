@@ -189,4 +189,14 @@ struct StreamPosition
 StreamPosition stream_position(const LineSeries& s);
 StreamPosition stream_position(const ScatterSeries& s);
 
+// The axis along which a line has no ends: a reference line (Axes::hline(),
+// vline()) crosses the plot wherever the view is, its two points only say where.
+enum class Endless : std::uint8_t
+{
+    No,
+    AlongX,
+    AlongY,
+};
+Endless endless_axis(const LineSeries& s);
+
 }   // namespace spectra

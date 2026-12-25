@@ -673,6 +673,32 @@ TEST(HoverHit, ReferenceLineTooltipHasNoInterpolatedRow)
     EXPECT_EQ(hrows[0].value, "4");
 }
 
+// Reference lines cross the plot wherever the view is, however narrow.
+TEST(HoverHit, ReferenceLinesHaveNoEnds)
+{
+    const std::pair<double, double> views[] = {{1.7e12, 100'000.0},
+                                               {1.7e18, 1e11},
+                                               {0.0, 1e-9},
+                                               {-3e13, 5.0}};
+    for (const auto& [at, span] : views)
+    {
+        SCOPED_TRACE(at);
+        Figure fig({.width = 1000, .height = 500});
+        auto&  ax = make_axes(fig, at, at + span, at, at + span);
+        ax.hline(at + 0.4 * span);
+        const auto h = hover_pick(fig, 600.0, 300.0);
+        ASSERT_TRUE(h.found);
+        EXPECT_NEAR(h.screen_x, 600.0, 0.5);
+        EXPECT_NEAR(h.screen_y, 300.0, 0.5);
+        ax.clear_series();
+        ax.vline(at + 0.25 * span);
+        const auto v = hover_pick(fig, 250.0, 100.0);
+        ASSERT_TRUE(v.found);
+        EXPECT_NEAR(v.screen_x, 250.0, 0.5);
+        EXPECT_NEAR(v.screen_y, 100.0, 0.5);
+    }
+}
+
 // S5-15: a spectrum's tooltip names its values and shows no slope.
 TEST(HoverHit, AxesReadoutNamesTheRowsAndCanHideTheSlope)
 {

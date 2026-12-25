@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/series_columns.hpp"
 #include "data/sample_view.hpp"
 #include "ui/overlay/axes3d_pick.hpp"
 #include "ui/overlay/axis_mapping.hpp"
@@ -38,6 +39,7 @@ struct NearestSource
     bool                        sorted   = false;
     bool                        vertices = true;    // the samples themselves can be hit
     bool                        segments = false;   // a place between two samples can be
+    Endless                     endless  = Endless::No;
     std::shared_ptr<const void> keep;
 };
 

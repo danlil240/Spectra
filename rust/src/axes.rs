@@ -825,6 +825,10 @@ impl Axes {
         let s = self.add_series(SeriesKind::Line, "")?;
         s.set_data_f64(&[-REF_SPAN, REF_SPAN], &[y, y])?;
         s.set_color("gray")?.set_line_width(1.0)?;
+        s.set([
+            SeriesProp::ReferenceLine(true),
+            SeriesProp::ExcludedFromAutoscale(true),
+        ])?;
         Ok(s)
     }
 
@@ -834,6 +838,10 @@ impl Axes {
         let s = self.add_series(SeriesKind::Line, "")?;
         s.set_data_f64(&[x, x], &[-REF_SPAN, REF_SPAN])?;
         s.set_color("gray")?.set_line_width(1.0)?;
+        s.set([
+            SeriesProp::ReferenceLine(true),
+            SeriesProp::ExcludedFromAutoscale(true),
+        ])?;
         Ok(s)
     }
 

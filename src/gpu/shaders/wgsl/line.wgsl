@@ -238,10 +238,12 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     if has_phase() {
         out.phase = vertex_data[segment_index * 3 + 2];
     }
-    // The dashes count from the point, also when the segment was cut.
-    if drawable && series_pc.dash_total > 0.0 && any(s0 != pts[2]) {
-        let t     = out.phase + distance(pts[2], s0);
-        out.phase = t - series_pc.dash_total * floor(t / series_pc.dash_total);
+    // The dashes count from the point, also when the segment was cut.  One that is
+    // too far away to count from leaves them where the cut is.
+    let cut = distance(pts[2], s0);
+    if drawable && series_pc.dash_total > 0.0 && cut > 0.0 {
+        let t     = out.phase + cut;
+        out.phase = select(0.0, t - series_pc.dash_total * floor(t / series_pc.dash_total), cut < 1e7);
     }
 
     return out;

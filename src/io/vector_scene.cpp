@@ -1381,13 +1381,22 @@ void emit_module_series(SceneContext&       c,
     // Only types without fills and outliers have points that move the offsets.
     std::vector<float> owned_x;
     std::vector<float> owned_y;
-    const auto         gx       = floats_for_view(g.x, x0 - xoff, x1 - xoff, owned_x, xoff);
-    const auto         gy       = floats_for_view(g.y,
-                                    from_axis_space(m.yscale, m.y_min) - yoff,
-                                    from_axis_space(m.yscale, m.y_max) - yoff,
-                                    owned_y,
-                                    yoff);
-    const bool         borrowed = !copy && g.owned[0].empty() && owned_x.empty() && owned_y.empty();
+    const double       y0 = from_axis_space(m.yscale, m.y_min);
+    const double       y1 = from_axis_space(m.yscale, m.y_max);
+    auto               gx = floats_for_view(g.x, x0 - xoff, x1 - xoff, owned_x, xoff);
+    auto               gy = floats_for_view(g.y, y0 - yoff, y1 - yoff, owned_y, yoff);
+    // A line without ends goes from one side of the plot to the other.
+    const auto* line  = dynamic_cast<const LineSeries*>(&src);
+    const auto  along = line ? endless_axis(*line) : Endless::No;
+    if (along != Endless::No)
+    {
+        const bool          x    = along == Endless::AlongX;
+        std::vector<float>& ends = x ? owned_x : owned_y;
+        (x ? xoff : yoff)        = x ? x0 : y0;
+        ends                     = {0.0f, static_cast<float>(x ? x1 - x0 : y1 - y0)};
+        (x ? gx : gy)            = ends;
+    }
+    const bool borrowed = !copy && g.owned[0].empty() && owned_x.empty() && owned_y.empty();
     for (const SeriesPrimitive& p : draws.items())
     {
         const bool outliers = p.points == SeriesPrimitive::Points::Outliers;

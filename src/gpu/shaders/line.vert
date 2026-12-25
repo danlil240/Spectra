@@ -236,7 +236,9 @@ void main()
     v_seg4       = segs[4];
     v_neighbours = nb;
     v_phase      = has_phase() ? pdata[segment_index * 3 + 2] : 0.0;
-    // The dashes count from the point, also when the segment was cut.
-    if (drawable && dash_total > 0.0 && s0 != pts[2])
-        v_phase = mod(v_phase + distance(pts[2], s0), dash_total);
+    // The dashes count from the point, also when the segment was cut.  One that is
+    // too far away to count from leaves them where the cut is.
+    float cut = distance(pts[2], s0);
+    if (drawable && dash_total > 0.0 && cut > 0.0)
+        v_phase = cut < 1e7 ? mod(v_phase + cut, dash_total) : 0.0;
 }

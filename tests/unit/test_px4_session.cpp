@@ -231,6 +231,29 @@ TEST(Px4SessionTest, SaveAndLoadThroughAFile)
     EXPECT_EQ(back.last_file, "x.ulg");
 }
 
+// The disk is full when the session is written: the last one stays.
+TEST(Px4SessionTest, AFullDiskLeavesTheOldFile)
+{
+    std::error_code ec;
+    if (!fs::exists("/dev/full", ec))
+        GTEST_SKIP() << "no /dev/full on this system";
+    TempDir    dir("full");
+    const auto path = dir.path("px4_session.json");
+    Px4Session s;
+    s.last_file = "old.ulg";
+    std::string err;
+    ASSERT_TRUE(s.save(path, err)) << err;
+
+    fs::create_symlink("/dev/full", path + ".tmp", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    s.last_file = "new.ulg";
+    EXPECT_FALSE(s.save(path, err));
+    EXPECT_FALSE(err.empty());
+    Px4Session back;
+    ASSERT_TRUE(back.load(path, err)) << err;
+    EXPECT_EQ(back.last_file, "old.ulg");
+}
+
 // Every figure of the window, in the order of the tabs.
 TEST(Px4SessionTest, TheOtherTabsAreKeptInTheirOrder)
 {

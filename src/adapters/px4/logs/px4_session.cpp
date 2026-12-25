@@ -362,8 +362,10 @@ bool Px4Session::save(const std::string& path, std::string& error) const
             return false;
         }
         f << text;
-        if (!f.good())
+        f.close();   // a full disk may only show now
+        if (!f)
         {
+            std::filesystem::remove(tmp, ec);
             error = "write failed: " + tmp.string();
             return false;
         }

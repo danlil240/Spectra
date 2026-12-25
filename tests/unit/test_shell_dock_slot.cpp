@@ -7,6 +7,7 @@
     #include "ui/shell/dock_slot.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
+    #include "ui/theme/theme.hpp"
 
 using namespace spectra;
 using namespace spectra::ui::shell;
@@ -134,6 +135,67 @@ TEST(ShellDockSlot, DockSpaceOnlyForVisiblePanelsThatDock)
 
     shell.panels().set_visible("ext.right", true);
     EXPECT_TRUE(shell.wants_dock_space());
+}
+
+// The only docked panel, closed and opened again, floated over its old place.
+TEST(ShellDockSlot, APanelComesBackDockedAfterNoneWasShown)
+{
+    ui::ThemeManager themes;
+    ui::ThemeManager::set_current(&themes);
+    themes.ensure_initialized();
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(1200.0f, 700.0f);
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    unsigned char* pixels = nullptr;
+    int            w = 0, h = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+    {
+        ImGuiIntegration imgui;
+        SpectraAppShell  shell(&imgui);
+        PanelInfo        info;
+        info.id = info.title = "ext.left";
+        info.slot            = DockSlot::Left;
+        info.default_visible = true;
+        shell.panels().add(std::make_unique<CallbackPanel>(info,
+                                                           [](bool* open)
+                                                           {
+                                                               ImGui::Begin("ext.left", open);
+                                                               ImGui::End();
+                                                           }));
+        bool       shown  = true;
+        const auto frames = [&](int count)
+        {
+            for (int i = 0; i < count; ++i)
+            {
+                ImGui::NewFrame();
+                shell.follow_shown_panels();
+                if (shell.wants_dock_space())
+                    shell.submit_dock_space({0.0f, 0.0f, 1200.0f, 700.0f});
+                shell.panels().set_visible("ext.left", shown);   // as the nav rail does
+                shell.draw_movable_panels();
+                ImGui::Render();
+            }
+        };
+        const auto docked = []
+        {
+            const ImGuiWindow* window = ImGui::FindWindowByName("ext.left");
+            return window && window->DockIsActive
+                   && ImGui::DockNodeGetRootNode(window->DockNode)->IsDockSpace();
+        };
+        frames(8);
+        ASSERT_TRUE(docked());
+        const float width = ImGui::FindWindowByName("ext.left")->Size.x;
+        shown             = false;
+        frames(8);
+        shown = true;
+        frames(8);
+        EXPECT_TRUE(docked());
+        EXPECT_NEAR(ImGui::FindWindowByName("ext.left")->Size.x, width, 1.0f);
+    }
+    ImGui::DestroyContext();
+    ui::ThemeManager::set_current(nullptr);
 }
 #else
     #include <gtest/gtest.h>

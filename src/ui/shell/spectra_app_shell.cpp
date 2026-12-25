@@ -46,6 +46,11 @@ namespace
 {
 using spectra::ui::Icon;
 
+    #ifdef IMGUI_HAS_DOCK
+constexpr ImGuiDockNodeFlags DOCK_SPACE_FLAGS =
+    ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode;
+    #endif
+
 // command_id (optional) names the registry command the item stands for, so
 // the menu shows its shortcut.
 MenuAction make_toggle_action(const char*           label,
@@ -865,6 +870,18 @@ void SpectraAppShell::follow_shown_panels()
     for (const Panel* panel : panels_.all())
         count += panel->visible() && may_dock(*panel) ? 1 : 0;
     docking_.panels_shown(count);
+    #ifdef IMGUI_HAS_DOCK
+    // Hidden panels keep their places: Dear ImGui takes a panel out of a dock
+    // space that is gone.
+    if (count == 0 && main_dockspace_id_ != 0)
+    {
+        const ImGuiWindowClass panels = PanelDocking::window_class();
+        ImGui::DockSpace(main_dockspace_id_,
+                         ImVec2(0.0f, 0.0f),
+                         DOCK_SPACE_FLAGS | ImGuiDockNodeFlags_KeepAliveOnly,
+                         &panels);
+    }
+    #endif
 }
 
 bool SpectraAppShell::wants_dock_space() const
@@ -905,11 +922,7 @@ std::optional<spectra::Rect> SpectraAppShell::submit_dock_space(const spectra::R
         canvas_room_.apply(main_dockspace_id_, ImGui::GetContentRegionAvail().x);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         const ImGuiWindowClass panels = PanelDocking::window_class();
-        ImGui::DockSpace(
-            main_dockspace_id_,
-            ImVec2(0.0f, 0.0f),
-            ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode,
-            &panels);
+        ImGui::DockSpace(main_dockspace_id_, ImVec2(0.0f, 0.0f), DOCK_SPACE_FLAGS, &panels);
         ImGui::PopStyleColor();
         docking_.after_dock_space();
         if (const ImGuiDockNode* central = canvas_node(main_dockspace_id_);

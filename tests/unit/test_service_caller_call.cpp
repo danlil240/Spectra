@@ -182,6 +182,46 @@ TEST(ServiceCodec, NumbersOutsideTheFieldTypeAreRejected)
     }
 }
 
+// As "ros2 service call" does: a misspelt field is no reason to call with a default.
+TEST(ServiceCodec, WhatDoesNotMatchTheMessageIsReported)
+{
+    const auto error_of = [](const std::string& type, const std::string& json)
+    {
+        const auto* ts = codec::load_introspection_type_support(type);
+        if (!ts)
+            return "no type support for " + type;
+        codec::MessageBuffer msg(ts);
+        std::string          error;
+        return codec::fill_message(ts, msg.data(), json, error) ? std::string("ok") : error;
+    };
+    const std::string set = "rcl_interfaces/srv/SetParameters_Request";
+    EXPECT_EQ(error_of(set, R"({"parameters": [{"name": "a", "value": {"type": 2}}]})"), "ok");
+    EXPECT_EQ(error_of(set, R"({"parameters": [{"name": "a", "value.integer_value": 2.0}]})"),
+              "ok");
+    EXPECT_EQ(error_of(set, R"({"parameters": [{}, {"name": "a", "value": {"int_value": 5}}]})"),
+              "parameters[1]: No field 'int_value' in ParameterValue");
+    EXPECT_EQ(error_of(set, R"({"parameters": [{"value": {"integer_value": 1.7}}]})"),
+              "parameters[0]: Field 'value.integer_value': value 1.7 does not fit its type");
+    EXPECT_EQ(error_of(set, R"({"parameters": [{"value.kind": 1}]})"),
+              "parameters[0]: No field 'kind' in ParameterValue");
+    EXPECT_EQ(error_of(set, R"({"parameters": [{"value": 5}]})"),
+              "parameters[0]: Field 'value': 5 is not an object with fields");
+    EXPECT_EQ(error_of(set, R"({"parameters": [7]})"),
+              "parameters[0]: 7 is not an object with fields");
+    EXPECT_EQ(error_of(set, R"({"parameters": "a"})"), "Field 'parameters': \"a\" is not a list");
+    EXPECT_EQ(error_of(set, R"({"name.first": 1})"), "No field 'name' in SetParameters_Request");
+
+    // A list of fixed length: 36 numbers.  Fewer leave the rest as it is.
+    std::string numbers = "1";
+    for (int i = 1; i < 36; ++i)
+        numbers += ", 1";
+    const std::string pose = "geometry_msgs/msg/PoseWithCovariance";
+    EXPECT_EQ(error_of(pose, "{\"covariance\": [" + numbers + "]}"), "ok");
+    EXPECT_EQ(error_of(pose, R"({"covariance": []})"), "ok");
+    EXPECT_EQ(error_of(pose, "{\"covariance\": [" + numbers + ", 1]}"),
+              "Field 'covariance': 37 values, but it holds 36");
+}
+
 TEST(ServiceCodec, LoadsServiceHalves)
 {
     EXPECT_NE(codec::load_introspection_type_support("std_srvs/srv/SetBool_Request"), nullptr);

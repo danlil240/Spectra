@@ -10,6 +10,7 @@
 #include <dlfcn.h>
 #include <limits>
 #include <mutex>
+#include <string_view>
 #include <unordered_map>
 
 #include <nlohmann/json.hpp>
@@ -92,7 +93,8 @@ bool text_to_integer(const json& v, T& out)
     return err == std::errc() && end == s.data() + s.size() && !s.empty();
 }
 
-// Both conversions fail on a value outside the 64-bit range instead of wrapping.
+// Both conversions fail on a value outside the 64-bit range instead of wrapping, and on one
+// with a fraction instead of rounding.
 bool json_to_int(const json& v, int64_t& out)
 {
     if (v.is_number_unsigned())
@@ -113,8 +115,7 @@ bool json_to_int(const json& v, int64_t& out)
     double d = 0.0;
     if (!json_to_double(v, d) || !std::isfinite(d))
         return false;
-    d = std::round(d);
-    if (d < -0x1p63 || d >= 0x1p63)
+    if (d != std::trunc(d) || d < -0x1p63 || d >= 0x1p63)
         return false;
     out = static_cast<int64_t>(d);
     return true;
@@ -134,8 +135,7 @@ bool json_to_uint(const json& v, uint64_t& out)
     double d = 0.0;
     if (!json_to_double(v, d) || !std::isfinite(d))
         return false;
-    d = std::round(d);
-    if (d < 0.0 || d >= 0x1p64)
+    if (d != std::trunc(d) || d < 0.0 || d >= 0x1p64)
         return false;
     out = static_cast<uint64_t>(d);
     return true;
@@ -323,6 +323,73 @@ bool fill_members(const intro::MessageMembers* mm,
                   const json&                  src,
                   std::string&                 error);
 
+const intro::MessageMember* find_member(const intro::MessageMembers* mm, std::string_view name)
+{
+    for (uint32_t i = 0; i < mm->member_count_; ++i)
+    {
+        if (name == mm->members_[i].name_)
+            return &mm->members_[i];
+    }
+    return nullptr;
+}
+
+// Every key of `obj`, which may be a dotted path, names a field of the message; what is
+// given for a nested message is an object.
+bool check_keys(const intro::MessageMembers* mm, const json& obj, std::string& error)
+{
+    for (const auto& [key, value] : obj.items())
+    {
+        const intro::MessageMembers* in    = mm;
+        std::string_view             rest  = key;
+        const intro::MessageMember*  field = nullptr;
+        while (in != nullptr)
+        {
+            const size_t           dot  = rest.find('.');
+            const std::string_view name = rest.substr(0, dot);
+            field                       = find_member(in, name);
+            if (field == nullptr)
+            {
+                error = "No field '" + std::string(name) + "' in " + in->message_name_;
+                return false;
+            }
+            const bool nested = field->type_id_ == intro::ROS_TYPE_MESSAGE && !field->is_array_;
+            if (!nested && dot != std::string_view::npos)
+            {
+                error = "Field '" + std::string(rest.substr(0, dot)) + "' has no fields of its own";
+                return false;
+            }
+            in = nested ? members_of(field->members_) : nullptr;
+            if (dot == std::string_view::npos)
+                break;
+            rest.remove_prefix(dot + 1);
+        }
+        if (in == nullptr)
+            continue;   // a value
+        if (!value.is_object())
+        {
+            error = "Field '" + key + "': " + value.dump() + " is not an object with fields";
+            return false;
+        }
+        if (!check_keys(in, value, error))
+            return false;
+    }
+    return true;
+}
+
+// All of a message from an object; also one element of a list of messages.
+bool fill_object(const intro::MessageMembers* mm,
+                 uint8_t*                     base,
+                 const json&                  src,
+                 std::string&                 error)
+{
+    if (!src.is_object())
+    {
+        error = src.dump() + " is not an object with fields";
+        return false;
+    }
+    return check_keys(mm, src, error) && fill_members(mm, base, "", src, error);
+}
+
 bool fill_array(const intro::MessageMember& m,
                 uint8_t*                    field,
                 const std::string&          path,
@@ -330,14 +397,21 @@ bool fill_array(const intro::MessageMember& m,
                 std::string&                error)
 {
     if (!arr.is_array())
-        return true;   // not given as an array: leave the default
+    {
+        error = "Field '" + path + "': " + arr.dump() + " is not a list";
+        return false;
+    }
 
-    std::size_t count = arr.size();
+    const std::size_t count = arr.size();
+    if (m.array_size_ > 0 && count > m.array_size_)
+    {
+        error = "Field '" + path + "': " + std::to_string(count) + " values, but it holds "
+                + std::to_string(m.array_size_);
+        return false;
+    }
     if (m.resize_function)
         m.resize_function(field, count);
-    else if (m.size_function)
-        count = std::min<std::size_t>(count, m.size_function(field));
-    else
+    else if (!m.size_function)
         return true;
 
     for (std::size_t i = 0; i < count; ++i)
@@ -348,8 +422,13 @@ bool fill_array(const intro::MessageMember& m,
             if (!nested || !m.get_function)
                 continue;
             auto* elem = static_cast<uint8_t*>(m.get_function(field, i));
-            if (!elem || !fill_members(nested, elem, "", arr[i], error))
-                return !error.empty() ? false : true;
+            if (!elem)
+                continue;
+            if (!fill_object(nested, elem, arr[i], error))
+            {
+                error = path + "[" + std::to_string(i) + "]: " + error;
+                return false;
+            }
             continue;
         }
         if (!m.assign_function)
@@ -609,7 +688,7 @@ bool fill_message(const rosidl_message_type_support_t* ts,
             return false;
         }
     }
-    return fill_members(mm, static_cast<uint8_t*>(msg), "", src, error);
+    return fill_object(mm, static_cast<uint8_t*>(msg), src, error);
 }
 
 std::string message_to_json(const rosidl_message_type_support_t* ts,

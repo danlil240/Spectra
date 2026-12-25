@@ -53,7 +53,8 @@ class MessageBuffer
 // are accepted as well.  Fields missing from the JSON keep their default value.
 // Values may be JSON numbers, booleans or strings holding a number.  Sequence and
 // array fields are filled from JSON arrays.  Returns false and sets `error` when
-// the JSON cannot be parsed or a value does not fit its field.
+// the JSON cannot be parsed, a key names no field, or a value does not fit its
+// field (a fraction in an integer, too many values for a fixed list).
 bool fill_message(const rosidl_message_type_support_t* ts,
                   void*                                msg,
                   const std::string&                   request_json,

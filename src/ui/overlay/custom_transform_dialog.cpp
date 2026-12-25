@@ -508,24 +508,13 @@ void CustomTransformDialog::draw()
         // ── Integrated header strip ──
         float  header_h   = tokens::MODAL_HEADER_H;
         ImVec2 header_max = ImVec2(win_min.x + win_sz.x, win_min.y + header_h);
-        dl->AddRectFilledMultiColor(
-            win_min,
-            header_max,
-            ImGui::ColorConvertFloat4ToU32(
-                ImVec4(colors.bg_secondary.r, colors.bg_secondary.g, colors.bg_secondary.b, 1.0f)),
-            ImGui::ColorConvertFloat4ToU32(
-                ImVec4(colors.bg_secondary.r, colors.bg_secondary.g, colors.bg_secondary.b, 1.0f)),
-            ImGui::ColorConvertFloat4ToU32(
-                ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f)),
-            ImGui::ColorConvertFloat4ToU32(
-                ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f)));
-        // Accent top edge + bottom hairline ground the header.
-        dl->AddRectFilled(win_min,
-                          ImVec2(win_min.x + win_sz.x, win_min.y + 2.0f),
-                          ImGui::ColorConvertFloat4ToU32(
-                              ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.7f)),
-                          tokens::MODAL_RADIUS,
+        // Inside the window's border, with its corners.
+        dl->AddRectFilled(ImVec2(win_min.x + 1.0f, win_min.y + 1.0f),
+                          ImVec2(header_max.x - 1.0f, header_max.y),
+                          ImGui::ColorConvertFloat4ToU32(opaque(colors.bg_secondary)),
+                          tokens::MODAL_RADIUS - 1.0f,
                           ImDrawFlags_RoundCornersTop);
+        // Bottom hairline grounds the header.
         dl->AddLine(ImVec2(win_min.x, header_max.y),
                     ImVec2(header_max.x, header_max.y),
                     ImGui::ColorConvertFloat4ToU32(ImVec4(colors.border_subtle.r,
@@ -906,26 +895,24 @@ bool draw_transform_output_choice(SeriesTransformMode& mode, bool can_replace)
     const SeriesTransformMode before = mode;
     const bool                same   = mode == SeriesTransformMode::Copy
                       || (mode == SeriesTransformMode::Overwrite && !can_replace);
-    // The button is as high as a frame: the dialogs' padding makes it huge.
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(tokens::SPACE_1, 2.0f));
-    if (ImGui::RadioButton("Same plot", same))
+    if (widgets::radio_field("Same plot", same))
         mode = SeriesTransformMode::Copy;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Adds the result to the plot; the source stays");
     ImGui::SameLine(0.0f, tokens::SPACE_4);
-    if (ImGui::RadioButton("New subplot", mode == SeriesTransformMode::NewSubplot))
+    if (widgets::radio_field("New subplot", mode == SeriesTransformMode::NewSubplot))
         mode = SeriesTransformMode::NewSubplot;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Puts the result in a new subplot below; the source stays");
     ImGui::SameLine(0.0f, tokens::SPACE_4);
     ImGui::BeginDisabled(!can_replace);
-    if (ImGui::RadioButton("Replace source", can_replace && mode == SeriesTransformMode::Overwrite))
+    if (widgets::radio_field("Replace source",
+                             can_replace && mode == SeriesTransformMode::Overwrite))
         mode = SeriesTransformMode::Overwrite;
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip(can_replace ? "Changes the data of the source series (Ctrl+Z undoes)"
                                       : "One result from several series cannot replace them");
-    ImGui::PopStyleVar();
     return mode != before;
 }
 
@@ -993,7 +980,7 @@ void CustomTransformDialog::draw_targets()
                                        "Plot %zu",
                                        info.axes_index + 1);
                 ImGui::PushID(static_cast<int>(k));
-                ImGui::Checkbox(info.label.c_str(), &info.chosen);
+                widgets::checkbox_field(info.label.c_str(), info.chosen);
                 ImGui::PopID();
             }
             ImGui::EndCombo();
@@ -1083,7 +1070,7 @@ void CustomTransformDialog::draw_reference()
 
     ImGui::TextColored(opaque(colors.text_secondary), "Operators");
     ImGui::TextWrapped("+ - * / %% (remainder) ^ (power)  < <= > >= == !=  cond ? a : b");
-    if (ImGui::Checkbox("The formula computes x instead of y", &apply_to_x_))
+    if (widgets::checkbox_field("The formula computes x instead of y", apply_to_x_))
         validate_formula();
 }
 

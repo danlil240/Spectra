@@ -12,6 +12,7 @@
 
 #include <imgui.h>
 
+#include "ui/imgui/widgets.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/theme/theme_imgui.hpp"
 
@@ -112,12 +113,12 @@ void StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> sel
     const auto&  th    = ui::theme();
     const ImVec4 muted = ui::to_imvec4(th.text_secondary);
 
-    if (ImGui::RadioButton("Visible range", visible_range_))
+    if (widgets::radio_field("Visible range", visible_range_))
         visible_range_ = true;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Only the samples inside the x range each plot shows");
     ImGui::SameLine();
-    if (ImGui::RadioButton("All data", !visible_range_))
+    if (widgets::radio_field("All data", !visible_range_))
         visible_range_ = false;
     ImGui::SameLine();
     if (ImGui::Button("Copy as TSV"))

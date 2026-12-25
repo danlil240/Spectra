@@ -621,7 +621,7 @@ void ImGuiIntegration::draw_knobs_panel()
                 {
                     bool bv     = k.bool_value();
                     bool old_bv = bv;
-                    ImGui::Checkbox("##v", &bv);
+                    ui::widgets::checkbox_field("##v", bv);
                     k.value = bv ? 1.0f : 0.0f;
                     if (bv != old_bv)
                     {

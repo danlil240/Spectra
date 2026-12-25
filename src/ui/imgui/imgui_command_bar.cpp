@@ -1644,7 +1644,7 @@ void ImGuiIntegration::draw_plugins_panel()
                     // Off: detached from every window now, not loaded on the
                     // next start.
                     bool enabled = native[i].enabled;
-                    if (ImGui::Checkbox("##native_enabled", &enabled))
+                    if (ui::widgets::checkbox_field("##native_enabled", enabled))
                         native_enable_handler_(native[i].name, enabled);
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s",
@@ -1706,7 +1706,7 @@ void ImGuiIntegration::draw_plugins_panel()
         }
 
         bool enabled = plugin.enabled;
-        if (ImGui::Checkbox("Enabled", &enabled))
+        if (ui::widgets::checkbox_field("Enabled", enabled))
             plugin_manager_->set_plugin_enabled(plugin.name, enabled);
 
         ImGui::SameLine();

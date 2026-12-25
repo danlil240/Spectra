@@ -869,37 +869,88 @@ bool drag_field2(const char* label, double& v0, double& v1, float speed, const c
 
 // ─── Checkbox Field ─────────────────────────────────────────────────────────
 
-bool checkbox_field(const char* label, bool& value)
+// ImGui sizes the box from FramePadding; the app-wide padding is tuned for text
+// inputs and makes a bare checkbox as large as a button, so use a compact one.
+// The box fill is close to the panel colour: an outline of its own shows an
+// unchecked box, also inside panels that clear ImGuiCol_Border for their window
+// (the Inspector).
+static void push_check_style()
 {
     const auto& c = theme();
-    ImGui::PushID(label);
-
-    // The box is sized from FramePadding; the app-wide padding is tuned for text
-    // inputs and makes a bare checkbox oversized, so use a compact vertical padding.
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                         ImVec2(ImGui::GetStyle().FramePadding.x, tokens::SPACE_1));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
     ImGui::PushStyleColor(
         ImGuiCol_FrameBg,
         ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, c.bg_tertiary.a));
     ImGui::PushStyleColor(ImGuiCol_CheckMark,
                           ImVec4(c.accent.r, c.accent.g, c.accent.b, c.accent.a));
-    // The box fill is close to the panel colour: an outline of its own shows
-    // an unchecked box, also inside panels that clear ImGuiCol_Border for
-    // their window (the Inspector).
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
     ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(checkbox_border_color(c)));
+}
+
+static void pop_check_style()
+{
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar(3);
+}
+
+bool checkbox_field(const char* label, bool& value)
+{
+    ImGui::PushID(label);
+    push_check_style();
 
     bool changed = ImGui::Checkbox(label, &value);
     if (changed)
         log_ui_action("widget", label, "ok", "checkbox");
 
-    draw_focus_ring_if_needed();
+    draw_focus_ring_if_needed(tokens::SPACE_1);
 
-    ImGui::PopStyleColor(3);
-    ImGui::PopStyleVar(3);
+    pop_check_style();
     ImGui::PopID();
     return changed;
+}
+
+bool radio_field(const char* label, bool active)
+{
+    ImGui::PushID(label);
+    push_check_style();
+
+    const bool clicked = ImGui::RadioButton(label, active);
+    if (clicked)
+        log_ui_action("widget", label, "ok", "radio");
+
+    draw_focus_ring_if_needed(tokens::SPACE_1);
+
+    pop_check_style();
+    ImGui::PopID();
+    return clicked;
+}
+
+float check_box_size()
+{
+    return ImGui::GetFontSize() + 2.0f * tokens::SPACE_1;
+}
+
+void draw_check_box(ImDrawList* dl, const ImVec2& min, bool checked, bool enabled)
+{
+    const auto&  c    = theme();
+    const float  size = check_box_size();
+    const ImVec2 max(min.x + size, min.y + size);
+    dl->AddRectFilled(min, max, to_imu32(c.bg_tertiary), tokens::RADIUS_MD);
+    dl->AddRect(min,
+                max,
+                to_imu32(enabled ? checkbox_border_color(c) : c.border_subtle),
+                tokens::RADIUS_MD);
+    if (checked)
+    {
+        // The proportions of ImGui::Checkbox().
+        const float pad = std::max(1.0f, std::floor(size / 6.0f));
+        ImGui::RenderCheckMark(dl,
+                               ImVec2(min.x + pad, min.y + pad),
+                               to_imu32(c.accent),
+                               size - pad * 2.0f);
+    }
 }
 
 // ─── Toggle Field ───────────────────────────────────────────────────────────
@@ -2006,7 +2057,7 @@ void update_widget_hover(unsigned int id, bool hovered)
 
 // ─── Focus Ring ──────────────────────────────────────────────────────────────
 
-void draw_focus_ring_if_needed()
+void draw_focus_ring_if_needed(float pad_right)
 {
     // Only show on keyboard navigation, not mouse.
     if (!ImGui::IsItemFocused() || ImGui::IsItemActive())
@@ -2027,7 +2078,7 @@ void draw_focus_ring_if_needed()
         ImVec4(c.focus_ring.r, c.focus_ring.g, c.focus_ring.b, c.focus_ring.a));
 
     ImGui::GetWindowDrawList()->AddRect(ImVec2(r_min.x - offset, r_min.y - offset),
-                                        ImVec2(r_max.x + offset, r_max.y + offset),
+                                        ImVec2(r_max.x + offset + pad_right, r_max.y + offset),
                                         ring_col,
                                         radius,
                                         0,

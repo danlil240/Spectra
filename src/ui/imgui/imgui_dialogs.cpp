@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include <cstdio>
+    #include <format>
     #include <ranges>
     #include <string>
     #include <unordered_map>
@@ -265,7 +266,7 @@ void ImGuiIntegration::draw_csv_dialog()
                 auto               choice = [&](const char* text, CsvDateOrder to)
                 {
                     ImGui::SameLine();
-                    if (!ImGui::RadioButton(text, order == to) || order == to)
+                    if (!ui::widgets::radio_field(text, order == to) || order == to)
                         return;
                     csv_picker_.set_x_date_order(to);
                     if (data_sidebar_ && data_sidebar_->csv_provider())
@@ -286,7 +287,8 @@ void ImGuiIntegration::draw_csv_dialog()
                                    x_name.c_str());
                 ImGui::SameLine();
                 bool sort = csv_picker_.sort_by_x();
-                if (ImGui::Checkbox(("Sort rows by " + x_name + "##csv_sort_x").c_str(), &sort))
+                if (ui::widgets::checkbox_field(("Sort rows by " + x_name + "##csv_sort_x").c_str(),
+                                                sort))
                     csv_picker_.set_sort_by_x(sort);
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("Off: the line joins the rows in file order (right for a "
@@ -322,7 +324,7 @@ void ImGuiIntegration::draw_csv_dialog()
 
             // ── Fixed rows below the list ──────────────────────────────
             static constexpr int PREVIEW_ROWS = 3;
-            const float          ROW_H        = 24.0f * ui_s;
+            const float          ROW_H        = ui::widgets::check_box_size() + 6.0f * ui_s;
             const float          cell_pad_y   = 2.0f;
             // The button row is as tall as the "Plot into" combo next to it.
             const float button_h  = std::max(32.0f * ui_s, frame_h);
@@ -381,26 +383,11 @@ void ImGuiIntegration::draw_csv_dialog()
                             ImGui::SetTooltip("Text column: most of its cells are not numbers");
 
                         // Checkbox, name, and a tag for datetime / text columns.
-                        const float  box = 14.0f * ui_s;
+                        const float  box = ui::widgets::check_box_size();
                         const float  mid = pos.y + (ROW_H - spacing_y) * 0.5f;
                         const ImVec2 b0(pos.x + 6.0f * ui_s, mid - box * 0.5f);
                         const ImVec2 b1(b0.x + box, b0.y + box);
-                        if (selected)
-                        {
-                            dl->AddRectFilled(b0, b1, ui::to_imu32(colors.accent), 3.0f);
-                            ImGui::RenderCheckMark(dl,
-                                                   ImVec2(b0.x + 2.5f, b0.y + 2.5f),
-                                                   ui::to_imu32(colors.text_inverse),
-                                                   box - 5.0f);
-                        }
-                        else
-                        {
-                            dl->AddRect(b0,
-                                        b1,
-                                        ui::to_imu32(plottable ? colors.border_strong
-                                                               : colors.border_subtle),
-                                        3.0f);
-                        }
+                        ui::widgets::draw_check_box(dl, b0, selected, plottable);
                         const ImU32 name_col =
                             ui::to_imu32(plottable ? colors.text_primary : colors.text_tertiary);
                         dl->AddText(ImVec2(b1.x + 8.0f * ui_s, mid - line_h * 0.5f),
@@ -780,9 +767,9 @@ void ImGuiIntegration::draw_transform_params_dialog()
         ImGui::TextUnformatted("One-sided FFT magnitude of the whole series,\n"
                                "in a new subplot with a Frequency (Hz) axis.");
         ImGui::TextDisabled("For a Welch PSD in a new figure, use Show Spectrum.");
-        ImGui::Checkbox("Magnitude in dB (20 log10)", &xform_param_fft_db_);
-        ImGui::Checkbox("Hann window", &xform_param_fft_hann_);
-        ImGui::Checkbox("Remove DC offset", &xform_param_fft_rm_dc_);
+        ui::widgets::checkbox_field("Magnitude in dB (20 log10)", xform_param_fft_db_);
+        ui::widgets::checkbox_field("Hann window", xform_param_fft_hann_);
+        ui::widgets::checkbox_field("Remove DC offset", xform_param_fft_rm_dc_);
         if (input_until_enter("Sample rate Hz (0 = auto)", &xform_param_fft_fs_, 0.0, 0.0))
             submit = true;
         if (xform_param_fft_fs_ < 0.0)
@@ -952,7 +939,9 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
         ImGui::SetTooltip("Longer segments: finer frequency resolution, less averaging "
                           "(spectrum) or coarser time steps (spectrogram)");
     int overlap_pct = static_cast<int>(std::lround(e.overlap * 100.0));
-    if (ImGui::SliderInt("Overlap", &overlap_pct, 0, 90, "%d %%"))
+    // The number is in the label: on the track the grab would cover it.
+    const std::string overlap_label = std::format("Overlap: {} %###overlap", overlap_pct);
+    if (ImGui::SliderInt(overlap_label.c_str(), &overlap_pct, 0, 90, ""))
         e.overlap = static_cast<double>(overlap_pct) / 100.0;
     int scale = e.linear ? 1 : 0;
     ImGui::Combo("Spectrum scale", &scale, "PSD in dB\0PSD linear (unit\xC2\xB2/Hz)\0");

@@ -789,6 +789,10 @@ void ThemeManager::apply_to_imgui()
     // Check mark
     imgui_colors[ImGuiCol_CheckMark] = lin(colors.accent, 1.0f);
 
+    // Sliders
+    imgui_colors[ImGuiCol_SliderGrab]       = lin(colors.accent, 1.0f);
+    imgui_colors[ImGuiCol_SliderGrabActive] = lin(colors.accent_hover, 1.0f);
+
     // Buttons — clear state progression: rest → hover → press
     imgui_colors[ImGuiCol_Button]        = lin(colors.bg_tertiary, 0.92f);
     imgui_colors[ImGuiCol_ButtonHovered] = lin(button_hover, 0.98f);

@@ -1528,6 +1528,7 @@ class ImGuiIntegration
     // Window size the picker was last placed for: a resize centres it again.
     float csv_dialog_display_w_ = 0.0f;
     float csv_dialog_display_h_ = 0.0f;
+    float csv_dialog_scale_     = 0.0f;
     // "1 of 3": position in the batch of files queued together.
     size_t csv_batch_total_ = 0;
     size_t csv_batch_index_ = 0;

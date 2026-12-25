@@ -37,6 +37,7 @@
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
 
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -1026,7 +1027,7 @@ void FileDialogService::draw()
             ImGui::Text("\"%s\" is open in another window.", request_.title.c_str());
             ImGui::PopStyleColor();
             ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_2));
-            if (ImGui::Button("Cancel", ImVec2(96.0f, 0.0f)))
+            if (ImGui::Button("Cancel", ImVec2(96.0f * ui::overlay_scale(), 0.0f)))
                 do_cancel = true;
         }
         else
@@ -1040,7 +1041,8 @@ void FileDialogService::draw()
             const char* accept_label = request_.kind == FileDialogRequest::Kind::Save     ? "Save"
                                        : request_.kind == FileDialogRequest::Kind::Folder ? "Choose"
                                                                                           : "Open";
-            const float width        = std::clamp(io.DisplaySize.x - 120.0f, 260.0f, 560.0f);
+            const float width =
+                std::clamp(io.DisplaySize.x - 120.0f, 260.0f, 560.0f * ui::overlay_scale());
 
             ImGui::TextUnformatted(request_.title.c_str());
             ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary, 1.0f));

@@ -21,6 +21,7 @@
     #include "ui/commands/shortcut_config.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/imgui/widgets.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/theme.hpp"
 
 namespace spectra::ui::settings
@@ -1375,7 +1376,7 @@ void SettingsPanel::draw_shortcuts_tab()
     if (!searching)
     {
         ImGui::Spacing();
-        ImGui::SetNextItemWidth(300.0f);
+        ImGui::SetNextItemWidth(300.0f * overlay_scale());
         ImGui::InputTextWithHint("##sc_filter",
                                  "Filter by command, group or key...",
                                  filter_buf_,

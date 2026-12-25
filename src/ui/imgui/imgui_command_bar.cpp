@@ -1438,7 +1438,8 @@ void ImGuiIntegration::draw_plugins_panel()
         return;
 
     ImGui::SetNextWindowPos(ui::shell::floating_panel_pos(2), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(760.0f, 520.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(760.0f * ui::overlay_scale(), 520.0f * ui::overlay_scale()),
+                             ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Plugins", &show_plugins_panel_))
     {
         ImGui::End();

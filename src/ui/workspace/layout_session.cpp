@@ -14,6 +14,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include "imgui.h"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/theme_imgui.hpp"
 #endif
 
@@ -225,7 +226,8 @@ void LayoutSession::draw()
         return;
     prune();
 
-    ImGui::SetNextWindowSize(ImVec2(680.0f, 420.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(680.0f * ui::overlay_scale(), 420.0f * ui::overlay_scale()),
+                             ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Data Bindings", &visible_))
     {
         ImGui::End();

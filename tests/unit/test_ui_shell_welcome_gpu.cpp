@@ -269,6 +269,57 @@ TEST(UiShellWelcomeGpu, BarsMenusAndHintsHaveTheScaleOfTheDisplay)
     backend.shutdown();
 }
 
+// So are notifications, questions, the shortcut list and the timeline: their
+// boxes kept the pixels of 100 % around text twice as large.
+TEST(UiShellWelcomeGpu, DialogsToastsAndTimelineHaveTheScaleOfTheDisplay)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(1600, 1200));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        Figure fig(FigureConfig{.width = 800, .height = 600});
+        fig.subplot(1, 1, 1);
+        ui::ToastQueue   toasts;
+        DocumentSession  doc;
+        CommandRegistry  reg;
+        TimelineEditor   timeline;
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ui.set_command_registry(&reg);
+        ui.set_toast_queue(&toasts);
+        ui.set_document_session(&doc);
+        ui.set_timeline_editor(&timeline);
+        ui.set_reduced_motion(true);
+        ASSERT_TRUE(ui.init_headless(backend, 1600, 1200));
+
+        const ScaledWindows window{.ui = ui, .figure = &fig};
+        const ScaledWindows dialog{.ui = ui, .figure = &fig, .dialog = true};
+        const auto          id = toasts.push(ui::ToastKind::Info,
+                                    "Restore unsaved changes?",
+                                    "An untitled workspace (1 figure, autosaved 07:25)");
+        toasts.set_lifetime(id, 0.0f);
+        toasts.set_action(id, "Restore", []() {});
+        window.expect_doubled("##spectra_toasts");
+        toasts.dismiss(id);
+
+        ui.set_timeline_visible(true);
+        window.expect_doubled("##timeline_panel", 0.6f);
+        ui.set_timeline_visible(false);
+
+        ui.show_about("Spectra", "Plots");
+        dialog.expect_doubled("About Spectra");
+
+        doc.prompt().request(UnsavedChangesPrompt::Reason::Quit, true, []() {});
+        dialog.expect_doubled("Unsaved Changes##spectra_doc");
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
 // The app draws no frames while nothing moves: it must not stop while the
 // timeline slides open, or the panel stays half as high and over the plot.
 TEST(UiShellWelcomeGpu, FramesKeepComingUntilTheTimelineIsOpen)
@@ -368,6 +419,66 @@ TEST(UiShellWelcomeGpu, NotificationsStayBelowAnOpenMenu)
             ImGui::EndFrame();
         }
     }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// The column picker keeps its Plot button in view: in a small window, where
+// the lists above it give way, and when the UI scale changes while it is open.
+TEST(UiShellWelcomeGpu, TheColumnPickerKeepsItsButtonsInView)
+{
+    namespace fs = std::filesystem;
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(1600, 1200));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    const fs::path file = fs::temp_directory_path() / "spectra_test_picker_view.csv";
+    std::ofstream(file) << "t,a,b,c,d,e\n2,1,2,3,4,5\n1,2,3,4,5,6\n3,3,4,5,6,7\n";
+    {
+        Figure           fig(FigureConfig{.width = 800, .height = 600});
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 1600, 1200));
+        ui.request_csv_load(file.string());
+
+        const auto show = [&](float w, float h, float scale)
+        {
+            SCOPED_TRACE(testing::Message() << w << " x " << h << " at " << scale);
+            ui.set_display_scale(scale);
+            ImGuiWindow* dialog = nullptr;
+            for (int i = 0; i < 200 && (i < 4 || !dialog); ++i)
+            {
+                ImGuiIntegration::HeadlessFrameInput fi{};
+                fi.display_w = w;
+                fi.display_h = h;
+                ui.new_frame_headless(fi);
+                ui.build_ui(fig);
+                dialog = ImGui::FindWindowByName("###csv_dialog");
+                ImGui::EndFrame();
+                if (!dialog)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            ASSERT_NE(dialog, nullptr) << "column picker not opened";
+            EXPECT_GE(dialog->Pos.x, 0.0f);
+            EXPECT_GE(dialog->Pos.y, 0.0f);
+            EXPECT_LE(dialog->Pos.x + dialog->Size.x, w);
+            EXPECT_LE(dialog->Pos.y + dialog->Size.y, h);
+            // The lowest content is the row of buttons.
+            EXPECT_LE(dialog->DC.CursorMaxPos.y, dialog->Pos.y + dialog->Size.y);
+        };
+        show(1440.0f, 864.0f, 1.0f);
+        show(720.0f, 432.0f, 1.0f);
+        show(1600.0f, 1200.0f, 2.0f);
+        show(1600.0f, 1200.0f, 1.0f);
+        const ImGuiWindow* dialog = ImGui::FindWindowByName("###csv_dialog");
+        ASSERT_NE(dialog, nullptr);
+        EXPECT_LT(dialog->Size.x, 700.0f) << "still as large as at 200 %";
+    }
+    std::error_code ec;
+    fs::remove(file, ec);
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();
 }

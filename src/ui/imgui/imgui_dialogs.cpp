@@ -19,6 +19,7 @@
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/y_axis_ops.hpp"
     #include "ui/overlay/inspector_undo.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/submenu_placement.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/docking/split_view.hpp"
@@ -50,12 +51,13 @@ bool draw_loading_box(const std::string& name, float fraction, bool can_cancel)
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
                             ImGuiCond_Always,
                             ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(360.0f, 0.0f));
+    const float s = ui::overlay_scale();
+    ImGui::SetNextWindowSize(ImVec2(360.0f * s, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(colors.bg_elevated, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ui::to_imvec4(colors.accent, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_MD * s);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_4, ui::tokens::SPACE_3));
+                        ImVec2(ui::tokens::SPACE_4 * s, ui::tokens::SPACE_3 * s));
     bool cancel = false;
     if (ImGui::Begin("##file_loading",
                      nullptr,
@@ -127,12 +129,14 @@ void ImGuiIntegration::draw_csv_dialog()
                                     std::max(360.0f, io.DisplaySize.y - 32.0f));
     const bool  appearing = csv_dialog_appearing_;
     csv_dialog_appearing_ = false;
-    // After the window is resized the picker is centred and sized again, so
-    // it never sits off-centre or runs past the edge (QA S1-39).
-    const bool resized =
-        io.DisplaySize.x != csv_dialog_display_w_ || io.DisplaySize.y != csv_dialog_display_h_;
+    // After the window is resized, or the UI scale changed, the picker is
+    // centred and sized again, so it never sits off-centre or runs past the
+    // edge (QA S1-39).
+    const bool resized = io.DisplaySize.x != csv_dialog_display_w_
+                         || io.DisplaySize.y != csv_dialog_display_h_ || ui_s != csv_dialog_scale_;
     csv_dialog_display_w_ = io.DisplaySize.x;
     csv_dialog_display_h_ = io.DisplaySize.y;
+    csv_dialog_scale_     = ui_s;
     const ImGuiCond place = appearing || resized ? ImGuiCond_Always : ImGuiCond_Appearing;
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
                             place,
@@ -145,9 +149,9 @@ void ImGuiIntegration::draw_csv_dialog()
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(colors.bg_elevated, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_TitleBg, ui::to_imvec4(colors.bg_secondary, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ui::to_imvec4(colors.bg_secondary, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * ui_s);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_4, ui::tokens::SPACE_3));
+                        ImVec2(ui::tokens::SPACE_4 * ui_s, ui::tokens::SPACE_3 * ui_s));
 
     // The title names the file; "###" keeps the window identity stable.
     const std::string title = csv_dialog_title() + "###csv_dialog";
@@ -174,7 +178,7 @@ void ImGuiIntegration::draw_csv_dialog()
                                csv_error_.empty() ? "Could not read the file" : csv_error_.c_str());
             ImGui::PopTextWrapPos();
             ImGui::Spacing();
-            if (ImGui::Button("Close", ImVec2(120, 32))
+            if (ImGui::Button("Close", ImVec2(120.0f * ui_s, 32.0f * ui_s))
                 || (focused && ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
                 open = false;
         }
@@ -184,6 +188,19 @@ void ImGuiIntegration::draw_csv_dialog()
             const float       line_h    = ImGui::GetTextLineHeight();
             const float       frame_h   = ImGui::GetFrameHeight();
             const float       spacing_y = style.ItemSpacing.y;
+
+            // Summary, "Plot into" and the buttons stay at the lower edge; what
+            // does not fit above them in a small window scrolls.
+            // The button row is as tall as the "Plot into" combo next to it.
+            const float button_h = std::max(32.0f * ui_s, frame_h);
+            const float footer_h = frame_h + spacing_y    // plot as
+                                   + line_h + spacing_y   // summary / reason
+                                   + button_h;            // layout + buttons
+            ImGui::BeginChild("##csv_body",
+                              ImVec2(0.0f,
+                                     std::max(frame_h,
+                                              ImGui::GetContentRegionAvail().y - footer_h
+                                                  - spacing_y * 2.0f - 1.0f)));
 
             // ── File line ──────────────────────────────────────────────
             {
@@ -323,15 +340,13 @@ void ImGuiIntegration::draw_csv_dialog()
             // ── Fixed rows below the list ──────────────────────────────
             static constexpr int PREVIEW_ROWS = 3;
             const float          ROW_H        = 24.0f * ui_s;
-            const float          cell_pad_y   = 2.0f;
-            // The button row is as tall as the "Plot into" combo next to it.
-            const float button_h  = std::max(32.0f * ui_s, frame_h);
+            const float          cell_pad_y   = 2.0f * ui_s;
             const float preview_h = (PREVIEW_ROWS + 1) * (line_h + cell_pad_y * 2.0f) + 2.0f;
-            const float footer_h  = frame_h + spacing_y   // plot as
-                                   + line_h + spacing_y   // summary / reason
-                                   + button_h;            // layout + buttons
-            const float below_h = spacing_y + preview_h + spacing_y + 1.0f + spacing_y + footer_h;
-            const float list_h = std::max(ROW_H * 3.0f, ImGui::GetContentRegionAvail().y - below_h);
+            const float room      = ImGui::GetContentRegionAvail().y;
+            // In a small window the list needs the room more than the preview.
+            const bool  show_preview = room - spacing_y - preview_h >= ROW_H * 3.0f;
+            const float list_h =
+                std::max(ROW_H * 3.0f, show_preview ? room - spacing_y - preview_h : room);
 
             // ── Column list ────────────────────────────────────────────
             const std::vector<int> listed = csv_picker_.listed();
@@ -423,6 +438,7 @@ void ImGuiIntegration::draw_csv_dialog()
             ImGui::EndChild();
 
             // ── Preview: raw text of the first rows ────────────────────
+            if (show_preview)
             {
                 std::vector<int> cols;
                 if (csv_picker_.x_col() >= 0)
@@ -487,6 +503,7 @@ void ImGuiIntegration::draw_csv_dialog()
                 }
                 ImGui::EndChild();
             }
+            ImGui::EndChild();
 
             ImGui::Separator();
 
@@ -528,7 +545,8 @@ void ImGuiIntegration::draw_csv_dialog()
             ImGui::TextUnformatted("Plot into");
             ImGui::SameLine();
             ImGui::BeginDisabled(is_3d);
-            ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - buttons));
+            ImGui::SetNextItemWidth(
+                std::max(80.0f * ui_s, ImGui::GetContentRegionAvail().x - buttons));
             if (ImGui::BeginCombo("##csv_layout",
                                   is_3d ? "3D axes" : LAYOUT_SHORT[static_cast<int>(layout)]))
             {
@@ -710,7 +728,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
     ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y * 0.5f),
                             ImGuiCond_Appearing,
                             ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(380.0f, 0.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(380.0f * ui::overlay_scale(), 0.0f), ImGuiCond_FirstUseEver);
     const std::string title = xform_param_name_ + " Parameters##xform_params";
     if (!ImGui::Begin(title.c_str(),
                       &xform_param_open_,
@@ -785,10 +803,11 @@ void ImGuiIntegration::draw_transform_params_dialog()
     ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(colors.accent));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(colors.accent_hover));
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.text_inverse));
-    const bool clicked_apply = ImGui::Button("Apply", ImVec2(100.0f, 0.0f));
+    const ImVec2 button(100.0f * ui::overlay_scale(), 0.0f);
+    const bool   clicked_apply = ImGui::Button("Apply", button);
     ImGui::PopStyleColor(3);
     ImGui::SameLine();
-    if (ImGui::Button("Cancel", ImVec2(100.0f, 0.0f)))
+    if (ImGui::Button("Cancel", button))
         xform_param_open_ = false;
 
     if (clicked_apply || submit)
@@ -891,7 +910,7 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
     }
 
     SpectrumSettings& e = spectrum_options_edit_;
-    ImGui::PushItemWidth(200.0f);
+    ImGui::PushItemWidth(200.0f * ui::overlay_scale());
     static constexpr SpectralWindow WINDOWS[] = {SpectralWindow::Hann,
                                                  SpectralWindow::Hamming,
                                                  SpectralWindow::Rectangular};
@@ -935,13 +954,14 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
     ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(colors.accent));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(colors.accent_hover));
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.text_inverse));
-    const bool apply = ImGui::Button("Apply", ImVec2(100.0f, 0.0f));
+    const ImVec2 button(100.0f * ui::overlay_scale(), 0.0f);
+    const bool   apply = ImGui::Button("Apply", button);
     ImGui::PopStyleColor(3);
     ImGui::SameLine();
-    if (ImGui::Button("Defaults", ImVec2(100.0f, 0.0f)))
+    if (ImGui::Button("Defaults", button))
         e = SpectrumSettings{};
     ImGui::SameLine();
-    if (ImGui::Button("Close", ImVec2(100.0f, 0.0f)))
+    if (ImGui::Button("Close", button))
         spectrum_options_open_ = false;
     if (apply)
     {
@@ -956,8 +976,9 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
 void ImGuiIntegration::draw_shortcut_sheet()
 {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const ImVec2         size(std::min(640.0f, vp->WorkSize.x - 2.0f * ui::tokens::SPACE_4),
-                      std::min(620.0f, vp->WorkSize.y - 2.0f * ui::tokens::SPACE_4));
+    const float          s  = ui::overlay_scale();
+    const ImVec2         size(std::min(640.0f * s, vp->WorkSize.x - 2.0f * ui::tokens::SPACE_4),
+                      std::min(620.0f * s, vp->WorkSize.y - 2.0f * ui::tokens::SPACE_4));
     ImGui::SetNextWindowSize(size, ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     bool open = true;
@@ -1052,7 +1073,7 @@ void ImGuiIntegration::draw_about_window()
 {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(420.0f * ui::overlay_scale(), 0.0f), ImGuiCond_Appearing);
     bool              open  = true;
     const std::string title = "About " + about_app_name_ + "###about_window";
     if (ImGui::Begin(title.c_str(),
@@ -1091,22 +1112,22 @@ void ImGuiIntegration::draw_cvd_preview_badge()
         return;
 
     const auto& c = ui::theme();
+    const float s = ui::overlay_scale();
     // Top-left of the canvas, clear of the centred figure title and the legend.
     // (Below the figure tab strip of the pane, above the plot area's top edge.)
     ImGui::SetNextWindowPos(
-        ImVec2(canvas.x + ui::tokens::SPACE_3,
-               canvas.y + SplitPane::PANE_TAB_HEIGHT * (theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f)
-                   + ui::tokens::SPACE_1),
+        ImVec2(canvas.x + ui::tokens::SPACE_3 * s,
+               canvas.y + (SplitPane::PANE_TAB_HEIGHT + ui::tokens::SPACE_1) * s),
         ImGuiCond_Always);
     // Size to content (also overrides any size request left over this frame).
     ImGui::SetNextWindowSize(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1.0f, 1.0f));
     // Pill: half the badge height (a huge rounding makes ImGui grow the window).
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,
-                        (ImGui::GetTextLineHeight() + 2.0f * ui::tokens::SPACE_1) * 0.5f);
+                        (ImGui::GetTextLineHeight() + 2.0f * ui::tokens::SPACE_1 * s) * 0.5f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_3, ui::tokens::SPACE_1));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ui::tokens::SPACE_2, 0.0f));
+                        ImVec2(ui::tokens::SPACE_3 * s, ui::tokens::SPACE_1 * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ui::tokens::SPACE_2 * s, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
     ImGui::PushStyleColor(ImGuiCol_WindowBg,
                           ImVec4(c.bg_elevated.r, c.bg_elevated.g, c.bg_elevated.b, 1.0f));
@@ -1126,7 +1147,7 @@ void ImGuiIntegration::draw_cvd_preview_badge()
         if (ImGui::SmallButton("Off"))
             theme_mgr_->set_cvd_preview(ui::CVDType::None);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Show the real colours (View > Color Vision Preview)");
+            ImGui::SetTooltip("Show the real colors (View > Color Vision Preview)");
     }
     ImGui::End();
     ImGui::PopStyleColor(2);

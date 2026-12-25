@@ -1,5 +1,6 @@
 // plugin_ui_registry.cpp — panels and menu items of C plugins (API 2.3).
 
+#include "ui/overlay/overlay_scale.hpp"
 #include "ui/workspace/plugin_ui_registry.hpp"
 
 #include <algorithm>
@@ -343,7 +344,9 @@ bool PluginUiRegistry::sync()
                 {
                     if (!state->alive || !state->enabled || !state->draw)
                         return;
-                    ImGui::SetNextWindowSize(ImVec2(380.0f, 300.0f), ImGuiCond_FirstUseEver);
+                    ImGui::SetNextWindowSize(
+                        ImVec2(380.0f * ui::overlay_scale(), 300.0f * ui::overlay_scale()),
+                        ImGuiCond_FirstUseEver);
                     if (ImGui::Begin(state->title.c_str(), p_open))
                         draw_guarded(*state);
                     ImGui::End();

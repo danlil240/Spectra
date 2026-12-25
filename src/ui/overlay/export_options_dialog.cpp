@@ -16,6 +16,7 @@
 
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/imgui/widgets.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/shell/floating_panel.hpp"
     #include "ui/theme/theme.hpp"
@@ -357,7 +358,11 @@ void ExportOptionsDialog::draw(Figure* figure)
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     // Small windows (1280x720 and below): the options and preview scroll
     // inside the dialog so the buttons never end up off-screen.
-    const float chrome_h   = 150.0f;   // title bar, padding, status line, buttons
+    const float ui_s       = ui::overlay_scale();
+    const float options_w  = OPTIONS_WIDTH * ui_s;
+    const float preview_w  = PREVIEW_WIDTH * ui_s;
+    const float gap        = 16.0f * ui_s;
+    const float chrome_h   = 150.0f * ui_s;   // title bar, padding, status line, buttons
     const float max_body_h = std::max(160.0f, display.y - 2.0f * 16.0f - chrome_h);
     const float body_h     = std::min(body_content_h_, max_body_h);
     const bool  scrolls    = body_content_h_ > max_body_h + 0.5f;
@@ -378,7 +383,7 @@ void ExportOptionsDialog::draw(Figure* figure)
                                 ImVec2(0.5f, 0.5f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(c.bg_elevated));
     ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_default));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * ui_s, 14.0f * ui_s));
     bool keep_open = true;
     if (ImGui::Begin("Export Figure###spectra_export_options",
                      &keep_open,
@@ -401,21 +406,21 @@ void ExportOptionsDialog::draw(Figure* figure)
 
         const float scrollbar_w = scrolls ? ImGui::GetStyle().ScrollbarSize : 0.0f;
         ImGui::BeginChild("##export_body",
-                          ImVec2(OPTIONS_WIDTH + 16.0f + PREVIEW_WIDTH + scrollbar_w, body_h),
+                          ImVec2(options_w + gap + preview_w + scrollbar_w, body_h),
                           ImGuiChildFlags_None,
                           ImGuiWindowFlags_NoBackground
                               | (scrolls ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoScrollbar));
         ImGui::BeginGroup();
         // Fixed width, height follows the rows (pixel and inch modes differ).
         ImGui::BeginChild("##export_opts",
-                          ImVec2(OPTIONS_WIDTH, 0.0f),
+                          ImVec2(options_w, 0.0f),
                           ImGuiChildFlags_AutoResizeY,
                           ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
         draw_options(*figure);
         ImGui::EndChild();
         ImGui::EndGroup();
 
-        ImGui::SameLine(0.0f, 16.0f);
+        ImGui::SameLine(0.0f, gap);
         draw_preview(*figure);
         body_content_h_ = ImGui::GetCursorPosY();
         ImGui::EndChild();
@@ -431,19 +436,19 @@ void ExportOptionsDialog::draw(Figure* figure)
         {
             ImGui::PushStyleColor(ImGuiCol_Text,
                                   ui::to_imvec4(status_error_ ? c.error : c.text_secondary));
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + OPTIONS_WIDTH + PREVIEW_WIDTH);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + options_w + preview_w);
             ImGui::TextUnformatted(status_.c_str());
             ImGui::PopTextWrapPos();
             ImGui::PopStyleColor();
         }
 
         // Buttons, right-aligned.
-        const float button_w = 96.0f;
-        const float avail    = OPTIONS_WIDTH + 16.0f + PREVIEW_WIDTH;
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - 2.0f * button_w - 8.0f);
+        const float button_w = 96.0f * ui_s;
+        const float avail    = options_w + gap + preview_w;
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - 2.0f * button_w - 8.0f * ui_s);
         if (ImGui::Button("Cancel", ImVec2(button_w, 0.0f)))
             keep_open = false;
-        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::SameLine(0.0f, 8.0f * ui_s);
         ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(c.accent));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(c.accent_hover));
         ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_inverse));
@@ -584,7 +589,7 @@ void ExportOptionsDialog::draw_preview(Figure& figure)
     ImGui::PopStyleColor();
 
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const ImVec2 size(PREVIEW_WIDTH, PREVIEW_HEIGHT);
+    const ImVec2 size(PREVIEW_WIDTH * ui::overlay_scale(), PREVIEW_HEIGHT * ui::overlay_scale());
     ImGui::InvisibleButton("##export_preview", size);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(p0, ImVec2(p0.x + size.x, p0.y + size.y), ui::to_imu32(c.bg_secondary), 4.0f);

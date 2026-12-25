@@ -563,7 +563,8 @@ bool DataInteraction::hover_box_hidden_by_tip()
                           {
                               return m.series.is(nearest_.series)
                                      && m.point_index == nearest_.point_index
-                                     && nearest_.kind != HoverHitKind::Segment;
+                                     && nearest_.kind != HoverHitKind::Segment
+                                     && nearest_.kind != HoverHitKind::Band;
                           });
 }
 
@@ -1178,7 +1179,8 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
     // A series on the right Y axis: the tip goes on that axis, in its units.
     const Axes* const axes = nearest_.axes ? nearest_.axes.get() : active_axes_.get();
     if (active_axes_ && nearest_.kind != HoverHitKind::Vertex && nearest_.kind != HoverHitKind::Bar
-        && nearest_.kind != HoverHitKind::Bin)
+        && nearest_.kind != HoverHitKind::Bin && nearest_.kind != HoverHitKind::Box
+        && nearest_.kind != HoverHitKind::Violin)
     {
         // Between samples / inside an image / on a contour: pin a data tip at
         // the picked position (no stored sample to toggle).
@@ -2278,6 +2280,40 @@ NearestPointResult DataInteraction::nearest_of(const NearestFound&  found,
                     area_best.value       = hs->bin_counts()[*bin];
                     area_best.data_y      = area_best.value + yoff;
                     area_best.has_value   = true;
+                }
+            }
+            else if (auto* bp = dynamic_cast<const BoxPlotSeries*>(s))
+            {
+                if (const auto box = probe::box_at(*bp, cur_dx - xoff, cur_dy - yoff))
+                {
+                    area_best             = make_hit(axes, s, series_counter, HoverHitKind::Box);
+                    area_best.point_index = *box;
+                    area_best.data_x      = bp->positions()[*box] + xoff;
+                    area_best.data_y      = bp->stats()[*box].median + yoff;
+                }
+            }
+            else if (auto* vs = dynamic_cast<const ViolinSeries*>(s))
+            {
+                if (const auto violin = probe::violin_at(*vs, cur_dx - xoff, cur_dy - yoff))
+                {
+                    area_best             = make_hit(axes, s, series_counter, HoverHitKind::Violin);
+                    area_best.point_index = *violin;
+                    area_best.data_x      = vs->violins()[*violin].x_position + xoff;
+                    area_best.data_y      = cur_dy;
+                }
+            }
+            else if (auto* band = dynamic_cast<const BandSeries*>(s))
+            {
+                size_t left = 0;
+                double lo = 0.0, hi = 0.0;
+                if (probe::band_at(*band, cur_dx - xoff, cur_dy - yoff, left, lo, hi))
+                {
+                    area_best             = make_hit(axes, s, series_counter, HoverHitKind::Band);
+                    area_best.point_index = left;
+                    area_best.data_x      = cur_dx;
+                    area_best.data_y      = cur_dy;
+                    area_best.range_lo    = std::min(lo, hi) + yoff;
+                    area_best.range_hi    = std::max(lo, hi) + yoff;
                 }
             }
             else if (auto* img = dynamic_cast<const ImageSeries*>(s))

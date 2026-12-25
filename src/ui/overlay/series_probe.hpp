@@ -28,6 +28,9 @@ class BarSeries;
 class HistogramSeries;
 class ContourSeries;
 class ChunkedLineSeries;
+class BoxPlotSeries;
+class ViolinSeries;
+class BandSeries;
 
 namespace probe
 {
@@ -217,6 +220,21 @@ std::optional<size_t> histogram_bin_at(const HistogramSeries& hist, double x, do
 /// Histogram bin whose x range contains @p x (ignoring y).
 std::optional<size_t> histogram_bin_at_x(const HistogramSeries& hist, double x);
 
+/// Box plot under stored data point (x, y): its box, or a whisker as wide as its cap.
+std::optional<size_t> box_at(const BoxPlotSeries& boxes, double x, double y);
+
+/// Violin whose outline holds stored data point (x, y).
+std::optional<size_t> violin_at(const ViolinSeries& violins, double x, double y);
+
+/// Edges of a band at stored @p x: true when y lies between them.  @p index is the
+/// sample left of x.
+bool band_at(const BandSeries& band,
+             double            x,
+             double            y,
+             size_t&           index,
+             double&           lower,
+             double&           upper);
+
 /// Call @p fn(index, x, y) for the samples of @p s around x in [@p lo, @p hi],
 /// in absolute coordinates, until it returns false: the samples of lines and
 /// scatter plots, the heads of stems, the value of each bar and of each
@@ -225,8 +243,8 @@ std::optional<size_t> histogram_bin_at_x(const HistogramSeries& hist, double x);
 using SampleFn = std::function<bool(size_t, double, double)>;
 void visit_samples(const Series& s, double lo, double hi, const SampleFn& fn);
 
-/// Whether a stem, bar or histogram bin of @p s (from its base to its value)
-/// reaches into the box, in absolute coordinates.
+/// Whether a stem, bar or histogram bin of @p s (from its base to its value), a
+/// box plot, a violin or a band reaches into the box, in absolute coordinates.
 bool area_in_box(const Series& s, double x_lo, double x_hi, double y_lo, double y_hi);
 
 /// Contour level of the geometry point @p point_index (x_data()/y_data()).

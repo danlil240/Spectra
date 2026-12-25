@@ -120,6 +120,20 @@ class FigureManager
     // Callbacks
     void set_on_figure_changed(FigureChangeCallback cb) { on_figure_changed_ = std::move(cb); }
     void set_on_figure_closed(FigureCloseCallback cb) { on_figure_closed_ = std::move(cb); }
+    // What the window keeps about a figure, but not in it (notes, data tips, undo
+    // steps): called before a figure closes.  `restore` runs with the figure's ID
+    // once it is reopened; `bytes` count towards the reopen memory limit.
+    struct Kept
+    {
+        std::function<void(FigureId)> restore{};
+        size_t                        bytes = 0;
+    };
+    void set_keep_for_reopen(std::function<Kept(FigureId)> fn) { keep_for_reopen_ = std::move(fn); }
+    // Copies the same to a duplicate of a figure (from, to).
+    void set_on_figure_duplicated(std::function<void(FigureId, FigureId)> cb)
+    {
+        on_figure_duplicated_ = std::move(cb);
+    }
     void set_on_window_close_request(WindowCloseRequestCallback cb)
     {
         on_window_close_request_ = std::move(cb);
@@ -168,15 +182,22 @@ class FigureManager
     FigureCloseCallback        on_figure_closed_;
     WindowCloseRequestCallback on_window_close_request_;
 
+    std::function<Kept(FigureId)>           keep_for_reopen_;
+    std::function<void(FigureId, FigureId)> on_figure_duplicated_;
+    Kept                                    kept_;   // of the figure being closed
+
     // Recently closed figures (Reopen Closed Figure), oldest first.
     struct ClosedFigure
     {
         std::unique_ptr<Figure> figure;
         std::string             title;
-        size_t                  bytes = 0;   // of its series
+        size_t                  bytes = 0;   // of its series and what is kept
+        Kept                    kept{};
     };
     std::vector<ClosedFigure> closed_;
     size_t                    reopen_memory_limit_ = size_t{256} << 20;
+    // Before a figure closes: what to keep of it, then the callback.
+    void notify_closing(FigureId id);
     // Removes @p id from the registry: kept for reopen_closed() when it has
     // data, destroyed otherwise.
     void discard_figure(FigureId id);

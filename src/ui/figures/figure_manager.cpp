@@ -106,10 +106,7 @@ bool FigureManager::close_figure(FigureId index, bool keep_window)
     }
 
     // Notify before removal
-    if (on_figure_closed_)
-    {
-        on_figure_closed_(index);
-    }
+    notify_closing(index);
 
     // Remove from tab bar first (before modifying vectors)
     if (tab_bar_)
@@ -171,10 +168,7 @@ bool FigureManager::close_all_except(FigureId index)
 
     for (auto id : to_remove)
     {
-        if (on_figure_closed_)
-        {
-            on_figure_closed_(id);
-        }
+        notify_closing(id);
         discard_figure(id);
         states_.erase(id);
     }
@@ -215,10 +209,7 @@ bool FigureManager::close_to_right(FigureId index)
 
     for (auto id : to_remove)
     {
-        if (on_figure_closed_)
-        {
-            on_figure_closed_(id);
-        }
+        notify_closing(id);
         discard_figure(id);
         states_.erase(id);
     }
@@ -273,8 +264,16 @@ bool FigureManager::has_data(FigureId id) const
            || std::any_of(fig->all_axes().begin(), fig->all_axes().end(), shows);
 }
 
+void FigureManager::notify_closing(FigureId id)
+{
+    kept_ = keep_for_reopen_ ? keep_for_reopen_(id) : Kept{};
+    if (on_figure_closed_)
+        on_figure_closed_(id);
+}
+
 void FigureManager::discard_figure(FigureId id)
 {
+    Kept kept = std::exchange(kept_, {});
     if (!has_data(id))
     {
         registry_.unregister_figure(id);
@@ -283,7 +282,8 @@ void FigureManager::discard_figure(FigureId id)
     ClosedFigure closed;
     closed.title  = get_title(id);
     closed.figure = registry_.release(id);
-    closed.bytes  = series_bytes(*closed.figure);
+    closed.bytes  = series_bytes(*closed.figure) + kept.bytes;
+    closed.kept   = std::move(kept);
     closed_.push_back(std::move(closed));
     size_t total = 0;
     for (const ClosedFigure& c : closed_)
@@ -309,6 +309,8 @@ FigureId FigureManager::reopen_closed()
     if (tab_bar_)
         tab_bar_->add_tab(get_title(id));
     switch_to(id);
+    if (closed.kept.restore)
+        closed.kept.restore(id);
     return id;
 }
 
@@ -438,6 +440,8 @@ FigureId FigureManager::duplicate_figure(FigureId index)
     }
 
     switch_to(new_id);
+    if (on_figure_duplicated_)
+        on_figure_duplicated_(index, new_id);
     return new_id;
 }
 

@@ -30,6 +30,9 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "ui/app/session_runtime.hpp"
+#include "ui/commands/doc_edit.hpp"
+#include "ui/commands/plot_kind.hpp"
+#include "ui/commands/series_clipboard.hpp"
 #include "ui/docking/dock_arrange.hpp"
 #include "ui/automation/automation_handler.hpp"
 #include "ui/automation/automation_server.hpp"
@@ -529,6 +532,183 @@ TEST(WindowedSplit, EveryNewFigureGetsATabInTheActivePane)
               (std::vector<FigureId>{ids[1], added[0], added[1], added[2]}));
     EXPECT_EQ(pane->figure_index(), added[1]);
     EXPECT_EQ(dock.active_figure_index(), added[1]);
+}
+
+namespace
+{
+
+void retitle(WindowUIContext& ui, FigureId id, const char* title)
+{
+    Figure& fig = *ui.fig_mgr->get_figure(id);
+    edit(&ui.undo_mgr, fig, "Edit title", [&] { fig.axes_mut()[0]->title(title); });
+}
+
+std::string title_of(const WindowUIContext& ui, FigureId id)
+{
+    return ui.fig_mgr->get_figure(id)->axes()[0]->title();
+}
+
+}   // namespace
+
+// One undo stack for all tabs: Ctrl+Z changed a figure behind another tab.
+TEST(WindowedUndo, TheFigureThatChangesIsShownAndNamed)
+{
+    TabStrip t;
+    if (!t.open(2))
+        GTEST_SKIP() << "No window UI";
+    auto&      ui  = *t.ui;
+    const auto ids = ui.fig_mgr->figure_ids();
+    const auto run = [&](const char* command)
+    {
+        ASSERT_TRUE(ui.cmd_registry.execute(command));
+        step(t.app, 2);
+    };
+    const auto show = [&](FigureId id)
+    {
+        ui.fig_mgr->queue_switch(id);
+        step(t.app, 2);
+    };
+    show(ids[1]);
+    retitle(ui, ids[1], "mine");
+    run("edit.undo");
+    EXPECT_EQ(ui.toasts.toasts().back().title, "Undid: Edit title");
+    run("edit.redo");
+    show(ids[0]);
+    run("edit.undo");
+    EXPECT_EQ(title_of(ui, ids[1]), "");
+    EXPECT_EQ(ui.fig_mgr->active_index(), ids[1]);
+    EXPECT_EQ(ui.toasts.toasts().back().title,
+              "Undid: Edit title in " + ui.fig_mgr->get_title(ids[1]));
+    show(ids[0]);
+    run("edit.redo");
+    EXPECT_EQ(title_of(ui, ids[1]), "mine");
+    EXPECT_EQ(ui.fig_mgr->active_index(), ids[1]);
+
+    // Next to it in a split view it can be seen already.
+    dock_arrange::arrange(ui.dock_system, ids, dock_arrange::Mode::SideBySide, ids[0]);
+    show(ids[0]);
+    run("edit.undo");
+    EXPECT_EQ(title_of(ui, ids[1]), "");
+    EXPECT_EQ(ui.fig_mgr->active_index(), ids[0]);
+}
+
+// The steps of a closed figure did nothing but say "Undid", and after Reopen
+// they still named the closed one.
+TEST(WindowedUndo, StepsOfAClosedFigureComeBackWithIt)
+{
+    TabStrip t;
+    if (!t.open(2))
+        GTEST_SKIP() << "No window UI";
+    auto&      ui  = *t.ui;
+    const auto ids = ui.fig_mgr->figure_ids();
+    retitle(ui, ids[0], "a");
+    retitle(ui, ids[1], "b1");
+    retitle(ui, ids[1], "b2");
+    int renamed = 0;   // the tab, by the window's own callbacks
+    ui.undo_mgr.push(about_figure(ids[1], {"Rename", [&] { --renamed; }, [&] { ++renamed; }}));
+    ASSERT_TRUE(ui.undo_mgr.undo());
+    ASSERT_TRUE(ui.undo_mgr.undo());   // b2
+    ASSERT_TRUE(ui.fig_mgr->close_figure(ids[1]));
+    step(t.app, 2);
+    EXPECT_FALSE(ui.undo_mgr.can_redo());
+    EXPECT_EQ(ui.undo_mgr.undo_count(), 1u);
+    ASSERT_TRUE(ui.undo_mgr.undo());
+    EXPECT_EQ(title_of(ui, ids[0]), "");
+
+    const FigureId back = ui.fig_mgr->reopen_closed();
+    step(t.app, 2);
+    ASSERT_NE(back, INVALID_FIGURE_ID);
+    EXPECT_EQ(title_of(ui, back), "b1");
+    ASSERT_TRUE(ui.undo_mgr.redo());
+    EXPECT_EQ(title_of(ui, back), "b2");
+    ASSERT_TRUE(ui.undo_mgr.undo());
+    ASSERT_TRUE(ui.undo_mgr.undo());
+    EXPECT_EQ(title_of(ui, back), "");
+    EXPECT_FALSE(ui.undo_mgr.can_undo());
+    EXPECT_EQ(renamed, -1) << "nothing of the closed tab is renamed later";
+}
+
+// Undo of a plot closes the tab it opened, which is not the user closing it.
+TEST(WindowedUndo, APlotThatOpenedATabCanBeRedone)
+{
+    TabStrip t;
+    if (!t.open(1))
+        GTEST_SKIP() << "No window UI";
+    auto&          ui   = *t.ui;
+    const FigureId id   = ui.fig_mgr->figure_ids()[0];
+    const Series&  line = *ui.fig_mgr->get_figure(id)->axes()[0]->series()[0];
+    const auto     plot = [&]
+    {
+        plot_as_one_step(
+            ui.imgui_ui->series_ops_host(),
+            [&](std::function<void(FigureId)> made) { ui.fig_mgr->queue_create(std::move(made)); },
+            [&](FigureId made) { ui.fig_mgr->queue_close_keep_window(made); },
+            "Plot",
+            [&]
+            {
+                SeriesClipboard::paste_to(
+                    ui.fig_mgr->get_figure(ui.fig_mgr->create_figure())->subplot(1, 1, 1),
+                    SeriesClipboard::snapshot(line));
+            });
+        step(t.app, 2);
+    };
+    plot();
+    ASSERT_EQ(ui.fig_mgr->count(), 2u);
+    ASSERT_TRUE(ui.undo_mgr.undo());
+    step(t.app, 2);
+    ASSERT_EQ(ui.fig_mgr->count(), 1u);
+    ASSERT_TRUE(ui.undo_mgr.redo());
+    step(t.app, 2);
+    ASSERT_EQ(ui.fig_mgr->count(), 2u);
+    const Figure* again = ui.fig_mgr->get_figure(ui.fig_mgr->figure_ids()[1]);
+    ASSERT_EQ(again->axes().size(), 1u);
+    EXPECT_EQ(again->axes()[0]->series().size(), 1u);
+
+    // One that the user closes takes the step along.
+    ui.undo_mgr.clear();
+    plot();
+    ASSERT_EQ(ui.fig_mgr->count(), 3u);
+    ASSERT_TRUE(ui.undo_mgr.can_undo());
+    ASSERT_TRUE(ui.fig_mgr->close_figure(ui.fig_mgr->figure_ids()[2]));
+    step(t.app, 2);
+    EXPECT_FALSE(ui.undo_mgr.can_undo());
+}
+
+// Notes and data tips are the window's, not in the figure.
+TEST(WindowedTabs, DuplicateAndReopenKeepNotesAndDataTips)
+{
+    TabStrip t;
+    if (!t.open(2))
+        GTEST_SKIP() << "No window UI";
+    auto&           ui = *t.ui;
+    const FigureId  id = ui.fig_mgr->figure_ids()[1];
+    OverlaySnapshot made;
+    auto&           note = made.annotations.emplace_back();
+    note.data_x          = 3.0;
+    note.data_y          = 4.0;
+    note.text            = "my note";
+    auto& tip            = made.markers.emplace_back();
+    tip.data_x = tip.data_y = 5.0;
+    tip.point_index         = 5;
+    tip.series_index        = 0;
+    ui.data_interaction->append_overlay_snapshot(made, *ui.fig_mgr->get_figure(id));
+    step(t.app, 2);
+    const auto check = [&](FigureId figure, const char* what)
+    {
+        step(t.app, 2);
+        const auto has =
+            ui.data_interaction->capture_overlay_snapshot(*ui.fig_mgr->get_figure(figure));
+        ASSERT_EQ(has.annotations.size(), 1u) << what;
+        EXPECT_EQ(has.annotations[0].text, "my note") << what;
+        ASSERT_EQ(has.markers.size(), 1u) << what;
+        EXPECT_EQ(has.markers[0].point_index, 5u) << what;
+    };
+    check(id, "original");
+    check(ui.fig_mgr->duplicate_figure(id), "copy");
+    check(id, "original after the copy");
+    ASSERT_TRUE(ui.fig_mgr->close_figure(id));
+    step(t.app, 2);
+    check(ui.fig_mgr->reopen_closed(), "reopened");
 }
 
 // A click is a press and a release on the x: a press can be taken back.

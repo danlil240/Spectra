@@ -75,10 +75,11 @@ void rename_figure_undoable(FigureManager&     fig_mgr,
     };
     // The tab title is the window's (FigureState), in no document: the step
     // keeps its callbacks (UI_STATE_OWNER), which find the figure by its ID.
-    undo->push(UndoAction{"Rename figure",
-                          [apply, before]() { apply(before); },
-                          [apply, title]() { apply(title); },
-                          &UI_STATE_OWNER});
+    undo->push(about_figure(id,
+                            UndoAction{"Rename figure",
+                                       [apply, before]() { apply(before); },
+                                       [apply, title]() { apply(title); },
+                                       &UI_STATE_OWNER}));
 }
 
 // Where the CSV picker and the log browser of a window put what they plot:
@@ -413,6 +414,51 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
 
             if (on_closed)
                 on_closed(id, fig);
+        });
+
+    // Notes, data tips and legend positions are the window's; undo steps name the
+    // figure by its ID, and a reopened figure has another one.
+    ui->fig_mgr->set_on_figure_duplicated(
+        [registry, ui_raw](FigureId from, FigureId to)
+        {
+            const Figure* source = registry ? registry->get(from) : nullptr;
+            Figure*       copy   = registry ? registry->get(to) : nullptr;
+            if (source && copy && ui_raw->data_interaction)
+                ui_raw->data_interaction->append_overlay_snapshot(
+                    ui_raw->data_interaction->capture_overlay_snapshot(*source),
+                    *copy);
+        });
+    ui->fig_mgr->set_keep_for_reopen(
+        [registry, ui_raw](FigureId id)
+        {
+            FigureManager::Kept kept;
+            const Figure*       fig = registry ? registry->get(id) : nullptr;
+            if (!fig)
+                return kept;
+            struct Parts
+            {
+                OverlaySnapshot      overlays;
+                OpsUndo::FigureSteps steps;
+            };
+            auto parts = std::make_shared<Parts>();
+            if (ui_raw->data_interaction)
+                parts->overlays = ui_raw->data_interaction->capture_overlay_snapshot(*fig);
+            if (ui_raw->ops_undo)
+                parts->steps = ui_raw->ops_undo->take_figure(ui_raw->undo_mgr, id, fig, true);
+            else
+                ui_raw->undo_mgr.remove_if([id](const UndoAction& a) { return a.only_about(id); });
+            for (const auto* actions : {&parts->steps.actions.undo, &parts->steps.actions.redo})
+                for (const UndoAction& a : *actions)
+                    kept.bytes += a.bytes ? a.bytes() : 0;
+            kept.restore = [registry, ui_raw, parts](FigureId now)
+            {
+                Figure* back = registry->get(now);
+                if (back && ui_raw->data_interaction)
+                    ui_raw->data_interaction->append_overlay_snapshot(parts->overlays, *back);
+                if (ui_raw->ops_undo)
+                    ui_raw->ops_undo->adopt_figure(ui_raw->undo_mgr, std::move(parts->steps), now);
+            };
+            return kept;
         });
 
     auto* fig_mgr_ptr = ui->fig_mgr;

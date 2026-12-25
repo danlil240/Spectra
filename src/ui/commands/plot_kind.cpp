@@ -642,7 +642,8 @@ void fill_histogram_figure(const std::shared_ptr<HistogramFigure>& st,
                               st->bytes = bytes_of(st->snaps);
                           },
                           [st]() { redo_histogram_figure(st); }};
-        action.bytes = [st] { return st->bytes.load(); };
+        action.bytes        = [st] { return st->bytes.load(); };
+        action.opens_figure = true;
         st->host.undo->push(std::move(action));
     }
     st->host.undo->end_group();
@@ -872,7 +873,8 @@ void plot_as_one_step(const series_ops::Host&      host,
                               m->bytes = n;
                           },
                           [m]() { redo_made_figures(*m); }};
-        action.bytes = [m] { return m->bytes.load(); };
+        action.bytes        = [m] { return m->bytes.load(); };
+        action.opens_figure = true;
         host.undo->push(std::move(action));
     }
     if (host.undo)

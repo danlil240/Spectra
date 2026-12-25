@@ -34,6 +34,19 @@ bool UndoAction::owned_by(const void* token) const
     return owner == token || std::ranges::find(owners, token) != owners.end();
 }
 
+bool UndoAction::only_about(FigureId id) const
+{
+    return !figures.empty()
+           && std::ranges::all_of(figures, [id](FigureId figure) { return figure == id; });
+}
+
+UndoAction about_figure(FigureId id, UndoAction action)
+{
+    if (id != INVALID_FIGURE_ID)
+        action.figures.push_back(id);
+    return action;
+}
+
 // ─── Push ────────────────────────────────────────────────────────────────────
 
 void UndoManager::set_push_hook(std::function<void(UndoAction&)> hook)
@@ -157,6 +170,10 @@ bool UndoManager::undo()
         SPECTRA_LOG_TRACE("undo", "Undo: {}", action.description);
         ++revision_;
         fn = action.undo_fn;
+        // It has no figure to go with then: closing its own must not take the
+        // way back.
+        if (action.opens_figure)
+            action.figures.clear();
         redo_stack_.push_back(std::move(action));
     }
     // Execute outside lock
@@ -222,6 +239,14 @@ std::string UndoManager::redo_description() const
 {
     std::lock_guard lock(mutex_);
     return redo_stack_.empty() ? "" : redo_stack_.back().description;
+}
+
+void UndoManager::visit_next(bool redo, const std::function<void(const UndoAction&)>& fn) const
+{
+    std::lock_guard lock(mutex_);
+    const auto&     stack = redo ? redo_stack_ : undo_stack_;
+    if (!stack.empty())
+        fn(stack.back());
 }
 
 void UndoManager::rename_last(std::string description)
@@ -309,7 +334,11 @@ void UndoManager::end_group()
             add_owner(token);
     }
     for (const auto& a : actions)
+    {
         combined.op_steps.insert(combined.op_steps.end(), a.op_steps.begin(), a.op_steps.end());
+        combined.figures.insert(combined.figures.end(), a.figures.begin(), a.figures.end());
+        combined.opens_figure = combined.opens_figure || a.opens_figure;
+    }
     if (std::ranges::any_of(actions, [](const UndoAction& a) { return bool(a.bytes); }))
         combined.bytes = [actions] { return bytes_of(actions); };
     combined.undo_fn = [actions]()

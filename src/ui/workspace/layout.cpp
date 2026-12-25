@@ -12,6 +12,7 @@
 #include <system_error>
 
 #include "core/config_paths.hpp"
+#include "core/data_binding.hpp"
 
 namespace spectra
 {
@@ -140,6 +141,36 @@ bool rebind_slot(LayoutBindingSlot&     slot,
     slot.uri = uri;
     resolve_slot(slot, *series, resolver);
     return true;
+}
+
+void keep_csv_files(WorkspaceData&                            data,
+                    const std::string&                        layout_path,
+                    const std::map<std::string, std::string>& files)
+{
+    namespace fs = std::filesystem;
+    std::error_code        ec;
+    FileCsvBindingProvider csv;
+    for (const std::string& dir : Workspace::layout_search_dirs(data, layout_path, {}))
+        csv.add_search_dir(dir);
+    for (auto& fig : data.figures)
+    {
+        for (auto& ss : fig.series)
+        {
+            auto binding = parse_data_binding(ss.binding);
+            if (!binding || binding->scheme != BindingScheme::Csv)
+                continue;
+            const auto file = files.find(binding->source);
+            if (file == files.end() || !fs::is_regular_file(file->second, ec)
+                || fs::equivalent(csv.locate(binding->source), file->second, ec))
+                continue;
+            const fs::path path = fs::absolute(file->second, ec).lexically_normal();
+            const fs::path base =
+                fs::absolute(fs::path(layout_path), ec).parent_path().lexically_normal();
+            const fs::path rel = path.lexically_relative(base);   // empty: on another drive
+            binding->source    = (rel.empty() ? path : rel).generic_string();
+            ss.binding         = format_data_binding(*binding);
+        }
+    }
 }
 
 std::string remap_dock_figures(const std::string&                                      dock_state,

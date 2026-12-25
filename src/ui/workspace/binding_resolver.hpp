@@ -133,6 +133,7 @@ struct BindingResult
 {
     BindingStatus status = BindingStatus::Unresolved;
     std::string   message;   // reason when unresolved, details otherwise
+    std::string   file{};    // csv: path of the file the data was read from
 };
 
 // Fills a series from a field of the log a window has open.  Implemented by

@@ -65,9 +65,11 @@ those files were in, absolute and relative to the layout file (`data_dirs`,
 `data_dirs_rel`). When a layout is opened a CSV file is searched for next to
 the layout, in the relative folders, in the absolute folders, in the working
 directory and in the folders of recently opened data files; anything still
-missing can be picked in **File > Data Bindings**. `%`, `#`, `?`, `&`, `=` and control
-characters in names are percent-encoded (`%23` for `#`). Scheme names are
-case-insensitive.
+missing can be picked in **File > Data Bindings**. If this search would find
+another file of the same name first, the layout stores the file with its path
+from the layout's folder, e.g. `csv://../day2/flight.csv#alt`. `%`, `#`, `?`,
+`&`, `=` and control characters in names are percent-encoded (`%23` for `#`).
+Scheme names are case-insensitive.
 
 Bindings are recorded when a series is created: dropping a topic on a plot or
 pressing **Plot** in the Topics panel records `topic://<name>`, plotting
@@ -93,9 +95,11 @@ resolved:
 A series whose binding cannot be resolved stays empty and its legend shows
 `<label> [unresolved: <uri>]`. The **Data Bindings** window opens and lists
 every binding with its status; select one to type a replacement URI, pick a
-live topic, or **Locate file...** for a missing CSV (all series bound to the
-same file name are retried). Saving the layout again writes the original
-labels, not the `[unresolved: ...]` text.
+live topic, or **Locate file...** for a missing CSV (**Replace file...** for one
+that was found). All series bound to the same file name then use the file you
+picked, and their bindings name it, so a layout exported afterwards opens with
+it. Saving the layout again writes the original labels, not the
+`[unresolved: ...]` text.
 
 When a layout is opened in an empty window it also restores the theme, data
 palette, panel visibility and dock arrangement; opened next to existing

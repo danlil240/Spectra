@@ -561,7 +561,18 @@ struct DateColumn
     char   separator        = '.';
     size_t day_first_only   = 0;   // dates that cannot start with the month
     size_t month_first_only = 0;
+    // "20240310093015" is a date and a number.  It is read as a date until the
+    // column shows a number that is none: then all of them are numbers.
+    bool   has_numbers = false;
+    size_t bare_dates  = 0;
+    size_t bare_end    = 0;   // position in the text after the last of them
 };
+
+// 1900 to 2199: digits that make a date of another year are just a number.
+bool in_plausible_year(double t)
+{
+    return t >= -2208988800.0 && t < 7258118400.0;
+}
 
 // The order of a column's short dates.  `values` were read day first, those
 // that cannot be so month first, and are brought into the order found.
@@ -1063,6 +1074,7 @@ CsvData parse_csv_text(std::string_view         text,
     pos = first_line_pos;
     if (has_header)
         next_line(text, pos);
+    const size_t data_start = pos;
     const size_t row_estimate =
         static_cast<size_t>(
             std::count(text.begin() + static_cast<std::ptrdiff_t>(pos), text.end(), '\n'))
@@ -1079,6 +1091,35 @@ CsvData parse_csv_text(std::string_view         text,
     std::vector<size_t>     first_unreadable(ncols, 0);   // position in the text
     size_t                  first_long_row = 0;
     const double            nan            = std::numeric_limits<double>::quiet_NaN();
+
+    auto parse_number_cell = [delim](std::string_view field, double& value)
+    {
+        return try_parse_double(field, value)
+               || (delim != ',' && try_parse_decimal_comma(field, value));
+    };
+
+    // A date that starts with the year.  Bare digits only come here while the
+    // column may still be one of dates.
+    auto parse_year_first = [&](DateColumn& col, std::string_view field, double& value)
+    {
+        if (!looks_like_datetime_candidate(field) || !try_parse_datetime(field, value))
+            return false;
+        const bool bare = std::isdigit(static_cast<unsigned char>(field[4])) != 0
+                          && std::all_of(field.begin() + 5,
+                                         field.end(),
+                                         [delim](char ch) {
+                                             return (ch >= '0' && ch <= '9') || ch == '.'
+                                                    || (ch == ',' && delim != ',');
+                                         });
+        if ((bare && !in_plausible_year(value)) || !col.accept(DateColumn::Form::YearFirst))
+            return false;
+        if (bare)
+        {
+            ++col.bare_dates;
+            col.bare_end = pos;
+        }
+        return true;
+    };
 
     // A date that ends with the year, or a time alone.
     auto parse_other_date = [&](DateColumn& col, std::string_view field, double& value)
@@ -1127,22 +1168,24 @@ CsvData parse_csv_text(std::string_view         text,
         {
             const std::string_view field = c < fields.size() ? fields[c] : std::string_view{};
             double                 value = 0.0;
+            // In a column of numbers digits are no date.
+            const bool is_number = dates[c].has_numbers && parse_number_cell(field, value);
             if (field.empty())
             {
                 // Missing cell: a gap in the line, never a zero.
                 result.columns[c].push_back(nan);
             }
-            else if (looks_like_datetime_candidate(field) && try_parse_datetime(field, value)
-                     && dates[c].accept(DateColumn::Form::YearFirst))
+            else if (!is_number && parse_year_first(dates[c], field, value))
             {
                 ++numeric_cells[c];
                 ++datetime_cells[c];
                 result.columns[c].push_back(value);
             }
-            else if (try_parse_double(field, value)
-                     || (delim != ',' && try_parse_decimal_comma(field, value)))
+            else if (is_number || parse_number_cell(field, value))
             {
                 ++numeric_cells[c];
+                if (!std::isnan(value))
+                    dates[c].has_numbers = true;
                 result.columns[c].push_back(value);
             }
             else if (parse_other_date(dates[c], field, value))
@@ -1167,6 +1210,30 @@ CsvData parse_csv_text(std::string_view         text,
         if (progress)
             progress->store(static_cast<float>(pos) / static_cast<float>(text.size()),
                             std::memory_order_relaxed);
+    }
+
+    // Digits read as dates before their column turned out to hold numbers.
+    auto   read_too_soon = [](const DateColumn& d) { return d.has_numbers && d.bare_dates > 0; };
+    size_t reread_end    = 0;
+    for (size_t c = 0; c < ncols; ++c)
+    {
+        if (!read_too_soon(dates[c]))
+            continue;
+        datetime_cells[c] -= dates[c].bare_dates;
+        reread_end = std::max(reread_end, dates[c].bare_end);
+    }
+    pos = data_start;
+    for (size_t row = 0; pos < reread_end;)
+    {
+        const std::string_view line = next_line(text, pos);
+        if (is_skippable_line(line))
+            continue;
+        split_line(line, delim, fields, scratch);
+        for (size_t c = 0; c < ncols && c < fields.size(); ++c)
+            if (read_too_soon(dates[c]))
+                parse_number_cell(fields[c], result.columns[c][row]);
+        if ((++row & 0xFFF) == 0 && is_set(cancel))
+            return cancelled_csv();
     }
 
     result.num_rows = rows;

@@ -51,7 +51,7 @@ std::string FileCsvBindingProvider::locate(const std::string& file_name)
     {
         const fs::path candidate = fs::path(dir) / name;
         if (fs::is_regular_file(candidate, ec))
-            return candidate.string();
+            return (name.has_parent_path() ? candidate.lexically_normal() : candidate).string();
     }
     return {};
 }
@@ -262,7 +262,7 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
                 line->set_x(xs).set_y(ys);
             else
                 scatter->set_x(xs).set_y(ys);
-            return {BindingStatus::Bound, std::to_string(rows) + " points from " + path};
+            return {BindingStatus::Bound, std::to_string(rows) + " points from " + path, path};
         }
 
         case BindingScheme::Ulog:

@@ -97,20 +97,57 @@ bool LayoutSession::rebind(size_t index, const std::string& uri)
     return found;
 }
 
+std::string LayoutSession::csv_source_name(const std::string& replaced, const std::string& path)
+{
+    std::error_code   ec;
+    const std::string name = std::filesystem::path(path).filename().string();
+    if (!registry_ || std::filesystem::equivalent(csv_.locate(name), path, ec))
+        return name;
+    // Series that go on with another file of that name need it for themselves.
+    bool taken = false;
+    for (FigureId id : registry_->all_ids())
+    {
+        const Figure* fig = registry_->get(id);
+        if (!fig)
+            continue;
+        fig->for_each_axes(
+            [&](const AxesBase* ax)
+            {
+                for (const auto& s : ax->series())
+                {
+                    const auto b = s ? parse_data_binding(s->data_binding()) : std::nullopt;
+                    if (!b || b->scheme != BindingScheme::Csv || b->source != name)
+                        continue;
+                    taken = taken || name != replaced
+                            || std::none_of(slots_.begin(),
+                                            slots_.end(),
+                                            [&](const LayoutBindingSlot& slot)
+                                            { return slot.series == s.get(); });
+                }
+            });
+    }
+    return taken ? path : name;
+}
+
 size_t LayoutSession::use_csv_file(const std::string& file_name, const std::string& path)
 {
-    csv_.set_file(file_name, path);
+    const std::string source = csv_source_name(file_name, path);
+    csv_.set_file(source, path);
     if (!registry_)
         return 0;
     size_t bound = 0;
-    for (auto& slot : slots_)
+    for (size_t i = 0; i < slots_.size(); ++i)
     {
-        const auto b = parse_data_binding(slot.uri);
+        auto& slot = slots_[i];
+        auto  b    = parse_data_binding(slot.uri);
         if (!b || b->scheme != BindingScheme::Csv || b->source != file_name)
             continue;
-        if (rebind_slot(slot, slot.uri, *registry_, resolver())
+        b->source = source;
+        if (rebind_slot(slot, format_data_binding(*b), *registry_, resolver())
             && slot.result.status == BindingStatus::Bound)
             ++bound;
+        if (selected_ == static_cast<int>(i))
+            std::snprintf(edit_buf_, sizeof(edit_buf_), "%s", slot.uri.c_str());
     }
     release_files();
     return bound;
@@ -254,6 +291,15 @@ void LayoutSession::draw()
                 ImGui::SetTooltip("%s", slot.result.message.c_str());
             ImGui::TableSetColumnIndex(2);
             ImGui::TextUnformatted(slot.uri.empty() ? "(none)" : slot.uri.c_str());
+            if (!slot.result.file.empty())
+            {
+                // Files of one name differ by their folder.
+                const auto folder = std::filesystem::path(slot.result.file).parent_path();
+                ImGui::SameLine();
+                ImGui::TextDisabled(
+                    "in %s",
+                    (folder.has_filename() ? folder.filename() : folder).string().c_str());
+            }
             ImGui::PopID();
         }
         ImGui::EndTable();

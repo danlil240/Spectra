@@ -17,7 +17,8 @@
 // Components are percent-encoded where needed ('%', '#', '?', '&', '=' and
 // control characters), so file and column names may contain any character.
 // The CSV file is stored by name only, so a teammate's copy in another
-// directory still matches.  See docs/layouts.md.
+// directory still matches; with a path where the name alone would find another
+// file.  See docs/layouts.md.
 
 #include <optional>
 #include <string>

@@ -70,8 +70,9 @@ class LayoutSession
 
     // Re-resolve slot @p index with @p uri.  False if the series is gone.
     bool rebind(size_t index, const std::string& uri);
-    // Use @p path for CSV bindings naming @p file_name and retry every
-    // unresolved CSV slot.  Returns how many became bound.
+    // Reads every slot bound to the CSV file @p file_name from @p path instead.
+    // Their bindings name the new file from then on.  Returns how many became
+    // bound.
     size_t use_csv_file(const std::string& file_name, const std::string& path);
     // Forget slots whose series no longer exists.
     void prune();
@@ -92,6 +93,8 @@ class LayoutSession
 
    private:
     void pick_csv_for_selected();
+    // What bindings call the file at @p path that takes the place of @p replaced.
+    std::string csv_source_name(const std::string& replaced, const std::string& path);
     // The series have their data now: drop the parsed copies of the files.
     void release_files();
 

@@ -34,10 +34,15 @@ namespace spectra
 namespace
 {
 constexpr const char* kProtocolVersion = "2025-06-18";
-constexpr const char* kServerName      = "spectra-automation";
-constexpr size_t      kMaxBodyBytes    = 64u * 1024u * 1024u;
-constexpr size_t      kMaxHeaderBytes  = 64u * 1024u;
-constexpr const char* kInstructions =
+// What a client may ask for in "initialize"; another version gets kProtocolVersion.
+constexpr std::array<const char*, 4> kSupportedVersions = {"2025-11-25",
+                                                           kProtocolVersion,
+                                                           "2025-03-26",
+                                                           "2024-11-05"};
+constexpr const char*                kServerName        = "spectra-automation";
+constexpr size_t                     kMaxBodyBytes      = 64u * 1024u * 1024u;
+constexpr size_t                     kMaxHeaderBytes    = 64u * 1024u;
+constexpr const char*                kInstructions =
     "Control a running Spectra application. Use these tools to interact with Spectra's UI: execute "
     "commands, simulate mouse and keyboard input, create figures, manage series data, and capture "
     "screenshots.";
@@ -587,7 +592,10 @@ std::string build_tools_list_result()
 
 std::string build_initialize_result(const std::string& protocol_version)
 {
-    const std::string negotiated = protocol_version.empty() ? kProtocolVersion : protocol_version;
+    const bool supported =
+        std::find(kSupportedVersions.begin(), kSupportedVersions.end(), protocol_version)
+        != kSupportedVersions.end();
+    const std::string negotiated = supported ? protocol_version : kProtocolVersion;
     return R"({"protocolVersion":")" + json_escape(negotiated)
            + R"(","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":")"
            + std::string(kServerName) + R"(","version":")" + SPECTRA_VERSION_STRING
@@ -1084,7 +1092,9 @@ std::string McpServer::handle_http_request(const std::string& headers, const std
     if (std::string refused = refuse_request(headers); !refused.empty())
         return refused;
 
-    if (method == "GET")
+    // A client that opens a stream of server messages here must hear that there
+    // is none; the status page is at any other path.
+    if (method == "GET" && path != "/mcp")
     {
         const std::string health = R"({"name":"spectra-automation","status":"ok","endpoint":")"
                                    + json_escape(endpoint()) + "\"}";
@@ -1092,7 +1102,10 @@ std::string McpServer::handle_http_request(const std::string& headers, const std
     }
 
     if (method != "POST")
-        return make_http_response(405, jsonrpc_error("null", -32600, "Unsupported HTTP method"));
+        return make_http_response(405,
+                                  jsonrpc_error("null", -32600, "Unsupported HTTP method"),
+                                  "application/json",
+                                  "Allow: POST\r\n");
 
     if (path != "/mcp" && path != "/")
         return make_http_response(404, jsonrpc_error("null", -32601, "Unknown endpoint"));
@@ -1124,8 +1137,12 @@ std::string McpServer::handle_http_request(const std::string& headers, const std
             jsonrpc_result(id_raw, build_initialize_result(protocol_version)));
     }
 
-    if (rpc_method == "notifications/initialized")
+    // Notifications get no answer, whatever they are about.
+    if (rpc_method.rfind("notifications/", 0) == 0)
         return make_http_response(202, "", "application/json");
+
+    if (rpc_method == "ping")
+        return make_http_response(200, jsonrpc_result(id_raw, "{}"));
 
     if (rpc_method == "tools/list")
         return make_http_response(200, jsonrpc_result(id_raw, build_tools_list_result()));
@@ -1172,6 +1189,8 @@ std::string McpServer::handle_http_request(const std::string& headers, const std
                                                                       : error_text)));
     }
 
+    if (id_raw.empty())
+        return make_http_response(202, "", "application/json");
     return make_http_response(400, jsonrpc_error(id_raw, -32601, "Method not found"));
 }
 

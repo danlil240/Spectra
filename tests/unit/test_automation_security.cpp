@@ -278,6 +278,71 @@ TEST_F(McpGate, GetHealthRequiresToken)
     EXPECT_EQ(status_of(tok), 200);
 }
 
+// What the MCP specification asks of a server with nothing but tools.
+TEST_F(McpGate, ProtocolMessagesAreAnswered)
+{
+    const auto rpc = [&](const std::string& body)
+    { return server.handle_http_request(make_headers(kJson + kAuth), body); };
+    const auto has_no_body = [](const std::string& answer)
+    { return answer.size() > 4 && answer.compare(answer.size() - 4, 4, "\r\n\r\n") == 0; };
+
+    // A client that keeps the connection alive calls a server without an answer dead.
+    std::string r = rpc(R"({"jsonrpc":"2.0","id":7,"method":"ping"})");
+    EXPECT_EQ(status_of(r), 200) << r;
+    EXPECT_NE(r.find(R"("id":7,"result":{}})"), std::string::npos) << r;
+
+    // Every notification is taken without an answer.
+    for (const std::string body :
+         {R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}})",
+          R"({"jsonrpc":"2.0","method":"notifications/initialized"})",
+          R"({"jsonrpc":"2.0","method":"something/else"})"})
+    {
+        r = rpc(body);
+        EXPECT_EQ(status_of(r), 202) << body;
+        EXPECT_TRUE(has_no_body(r)) << r;
+    }
+    r = rpc(R"({"jsonrpc":"2.0","id":8,"method":"something/else"})");
+    EXPECT_NE(r.find("Method not found"), std::string::npos) << r;
+
+    const auto version = [&](const std::string& wanted)
+    {
+        const std::string answer =
+            rpc(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":")"
+                + wanted + R"("}})");
+        const std::string key   = R"("protocolVersion":")";
+        const size_t      start = answer.find(key);
+        if (start == std::string::npos)
+            return answer;
+        const size_t from = start + key.size();
+        return answer.substr(from, answer.find('"', from) - from);
+    };
+    EXPECT_EQ(version("2025-06-18"), "2025-06-18");
+    EXPECT_EQ(version("2025-03-26"), "2025-03-26");
+    EXPECT_EQ(version("banana"), "2025-06-18");
+
+    // No stream of server messages here.
+    r = server.handle_http_request("GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                                   "Accept: text/event-stream\r\n"
+                                       + kAuth + "\r\n",
+                                   "");
+    EXPECT_EQ(status_of(r), 405) << r;
+    EXPECT_NE(r.find("\r\nAllow: POST\r\n"), std::string::npos) << r;
+}
+
+// The tool list tells a client the limits that the calls have.
+TEST_F(McpGate, ToolSchemasNameTheLimits)
+{
+    const std::string r = post(kJson + kAuth);
+    for (const std::string part :
+         {R"("enum":["line","scatter","bar","histogram"])",
+          R"("n_points":{"type":"integer","default":100,"minimum":1,"maximum":10000000)",
+          R"("bins":{"type":"integer","default":30,"minimum":1,"maximum":100000)",
+          R"("button":{"type":"integer","default":0,"minimum":0,"maximum":4)",
+          R"("steps":{"type":"integer","default":10,"minimum":1,"maximum":1000)",
+          R"("width":{"type":"integer","minimum":1,"maximum":16384)"})
+        EXPECT_NE(r.find(part), std::string::npos) << part;
+}
+
 // ─── Path confinement ────────────────────────────────────────────────────────
 
 TEST(CapturePath, RelativeNameResolvedInsideBase)
@@ -631,7 +696,7 @@ TEST(McpServerLive, GetHealthAndChunkedAndSortedKeysWork)
 
     // DX-15: GET health check without Content-Length succeeds with 200 OK.
     const std::string get_req =
-        "GET /mcp HTTP/1.1\r\n" + host + "Authorization: Bearer dx-test-token\r\n\r\n";
+        "GET / HTTP/1.1\r\n" + host + "Authorization: Bearer dx-test-token\r\n\r\n";
     const std::string get_resp = send_raw(get_req);
     EXPECT_EQ(status_of(get_resp), 200) << get_resp;
     EXPECT_NE(get_resp.find("\"status\":\"ok\""), std::string::npos);

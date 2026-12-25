@@ -439,6 +439,12 @@ PlotResult CsvProvider::plot_field(uint64_t source_key, uint64_t field_key, cons
     if (!t.axes)
         return {false, "No plot to add the column to"};
 
+    // Against the row number it would squeeze what is plotted against it.
+    const std::string name = d.header(static_cast<size_t>(field_key));
+    if (static_cast<int>(field_key) == it->x_col && !t.axes->series().empty())
+        return {false,
+                name + " is the X column. Plot in New Subplot shows it against the row number"};
+
     // Same helper as the Column Picker: offsets, datetime axis, labels.
     std::string error;
     LineSeries* line =
@@ -446,8 +452,7 @@ PlotResult CsvProvider::plot_field(uint64_t source_key, uint64_t field_key, cons
     if (!line)
         return {false, error};
     return {true,
-            "Plotted " + d.header(static_cast<size_t>(field_key)) + " ("
-                + count_text(line->point_count(), "row", "rows") + ")",
+            "Plotted " + name + " (" + count_text(line->point_count(), "row", "rows") + ")",
             line};
 }
 

@@ -561,9 +561,15 @@ TEST(DataSidebarProviders, CsvColumnsPlotAgainstFirstColumn)
     EXPECT_FLOAT_EQ(line->y_data()[2], 4.0f);
     EXPECT_FALSE(line->data_binding().empty());
 
-    // The x column itself is plotted against row number.
+    // The x column itself is plotted against row number: not next to series
+    // against that column, which it would squeeze.
+    EXPECT_FALSE(model.plot_field(0, id2, 0, t).ok);
+    EXPECT_NE(model.status().find("time is the X column"), std::string::npos) << model.status();
+    EXPECT_EQ(ax.series().size(), 1u);
+    Axes& empty = fig.subplot(2, 1, 2);
+    t.axes      = &empty;
     ASSERT_TRUE(model.plot_field(0, id2, 0, t).ok);
-    auto* idx = dynamic_cast<spectra::LineSeries*>(ax.series()[1].get());
+    auto* idx = dynamic_cast<spectra::LineSeries*>(empty.series()[0].get());
     ASSERT_NE(idx, nullptr);
     EXPECT_FLOAT_EQ(idx->x_data()[1], 1.0f);
 

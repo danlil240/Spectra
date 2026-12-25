@@ -378,6 +378,20 @@ TEST(Px4PanelHelpers, LogMessagesAreFilteredBySeverityAndText)
     EXPECT_TRUE(visible_log_messages({}, LogSeverityFilter::All, "").empty());
 }
 
+TEST(Px4PanelHelpers, ALogMessageIsSplitFromItsModule)
+{
+    using Parts = std::pair<std::string_view, std::string_view>;
+    EXPECT_EQ(split_log_module("[commander] Takeoff detected"),
+              (Parts{"[commander]", "Takeoff detected"}));
+    EXPECT_EQ(split_log_module("[mavlink]\tdone"), (Parts{"[mavlink]", "done"}));
+    EXPECT_EQ(split_log_module("Takeoff [now]"), (Parts{"", "Takeoff [now]"}));
+    EXPECT_EQ(split_log_module("[two words] x"), (Parts{"", "[two words] x"}));
+    EXPECT_EQ(split_log_module("[alone]"), (Parts{"", "[alone]"}));
+    EXPECT_EQ(split_log_module("[] x"), (Parts{"", "[] x"}));
+    EXPECT_EQ(split_log_module("[open"), (Parts{"", "[open"}));
+    EXPECT_EQ(split_log_module(""), (Parts{"", ""}));
+}
+
 TEST(Px4PanelHelpers, LogSeverityTones)
 {
     for (const char level : {'0', '1', '2', '3'})

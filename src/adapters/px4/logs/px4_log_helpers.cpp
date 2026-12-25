@@ -230,6 +230,17 @@ LogSeverityTone log_severity_tone(uint8_t level) noexcept
     return LogSeverityTone::Normal;
 }
 
+std::pair<std::string_view, std::string_view> split_log_module(std::string_view message)
+{
+    const size_t end = message.starts_with('[') ? message.find(']') : std::string_view::npos;
+    if (end == std::string_view::npos || end < 2)
+        return {{}, message};
+    const size_t text = message.find_first_not_of(" \t", end + 1);
+    if (text == std::string_view::npos || message.find_first_of(" \t\r\n") < end)
+        return {{}, message};
+    return {message.substr(0, end + 1), message.substr(text)};
+}
+
 std::vector<size_t> visible_log_messages(std::span<const ULogLogMessage> messages,
                                          LogSeverityFilter               severity,
                                          std::string_view                text)

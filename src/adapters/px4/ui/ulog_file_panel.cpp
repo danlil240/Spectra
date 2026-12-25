@@ -1013,9 +1013,19 @@ void ULogFilePanel::draw_log_messages()
             ImGui::TextUnformatted(log.level_name());
             ImGui::TableNextColumn();
             // One line, so that all rows are as high as each other; the tooltip has all of it.
-            const char* text = log.message.c_str();
-            ImGui::TextUnformatted(text, text + std::strcspn(text, "\r\n"));
+            // The module that wrote it follows, as its name would take all of a narrow column.
+            const auto [module, text] = split_log_module(log.message);
+            const std::string_view line =
+                text.substr(0, text.find_last_not_of(" \t\r\n", text.find_first_of("\r\n")) + 1);
+            ImGui::TextUnformatted(line.data(), line.data() + line.size());
             ImGui::PopStyleColor();
+            if (!module.empty())
+            {
+                ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Text, muted);
+                ImGui::TextUnformatted(module.data(), module.data() + module.size());
+                ImGui::PopStyleColor();
+            }
         };
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(log_rows_.size()));

@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace spectra::px4
@@ -182,6 +183,10 @@ enum class LogSeverityTone
     Error,
 };
 LogSeverityTone log_severity_tone(uint8_t level) noexcept;
+
+// A logged message as {the module that wrote it, in its brackets, the rest}: "[commander] Takeoff
+// detected" is {"[commander]", "Takeoff detected"}.  Without a module the first is empty.
+std::pair<std::string_view, std::string_view> split_log_module(std::string_view message);
 
 // Indices of the messages that pass the severity filter and whose text contains `text`
 // (case-insensitive), in log order.  A message with an unknown level passes every severity

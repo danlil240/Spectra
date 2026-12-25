@@ -160,19 +160,19 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                  SPECTRA_LOG_DEBUG("clipboard", "series.paste: no active figure");
                  return;
              }
-             const auto& host   = imgui_ui->series_ops_host();
-             auto&       sel    = imgui_ui->selection_context();
-             AxesBase*   target = nullptr;
-             if (sel.type == ui::SelectionType::Series || sel.type == ui::SelectionType::Axes)
-             {
-                 AxesBase* wanted = sel.axes_base.get() ? sel.axes_base.get()
-                                                        : static_cast<AxesBase*>(sel.axes.get());
-                 if (sel.figure == current_fig
-                     && series_ops::figure_owns_axes(*current_fig, wanted))
-                     target = wanted;
-             }
-             if (!target)
-                 target = first_axes(*current_fig);
+             const auto& host = imgui_ui->series_ops_host();
+             AxesBase*   target =
+                 series_ops::paste_target(*current_fig,
+                                          imgui_ui->selection_context(),
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+                                          {
+                                              ui_ctx.input_handler.last_pressed_axes(),
+                                                  ui_ctx.input_handler.active_axes_base()
+                                          }
+    #else
+                                          {}
+    #endif
+                 );
              if (!target)
                  return;
              constexpr size_t kMaxSeriesPerAxes = 200;

@@ -197,6 +197,26 @@ TEST(SeriesOps, CopyKeepsTheSource)
     EXPECT_TRUE(f.ax(2).series().empty());
 }
 
+// Ctrl+V without a selection goes to the plot pressed last, not to the first one.
+TEST(SeriesOps, PasteGoesToTheCurrentPlot)
+{
+    Fixture f;
+    Figure& fig    = *f.figures[1];
+    Axes&   first  = f.ax(1);
+    Axes&   second = fig.subplot(2, 1, 2);
+    Axes&   third  = f.ax(2);   // of the other figure
+
+    ui::SelectionContext sel;
+    EXPECT_EQ(series_ops::paste_target(fig, sel, {&second, &first}), &second);
+    EXPECT_EQ(series_ops::paste_target(fig, sel, {nullptr, &second}), &second);
+    EXPECT_EQ(series_ops::paste_target(fig, sel, {&third}), &first);
+
+    auto& a = f.add_line(1, 0.0f, 1.0f, "a");
+    sel.select_series(&fig, &first, 0, &a, 0);
+    EXPECT_EQ(series_ops::paste_target(fig, sel, {&second}), &first);
+    EXPECT_EQ(series_ops::paste_target(*f.figures[2], sel, {}), &third);
+}
+
 // Tab and Shift+Tab go through the visible series of all plots, those of the
 // right Y axis included.
 TEST(SeriesOps, TabReachesEverySeriesOfTheFigure)

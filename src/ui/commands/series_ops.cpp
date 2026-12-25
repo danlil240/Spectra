@@ -158,6 +158,24 @@ Series* next_series(Figure& fig, const Series* current, const AxesBase* start, b
     return list[back ? to - 1 : from];
 }
 
+AxesBase* paste_target(Figure&                          fig,
+                       const ui::SelectionContext&      sel,
+                       std::initializer_list<AxesBase*> then)
+{
+    if (sel.figure == &fig
+        && (sel.type == ui::SelectionType::Series || sel.type == ui::SelectionType::Axes))
+    {
+        AxesBase* wanted =
+            sel.axes_base.get() ? sel.axes_base.get() : static_cast<AxesBase*>(sel.axes.get());
+        if (figure_owns_axes(fig, wanted))
+            return wanted;
+    }
+    for (AxesBase* axes : then)
+        if (figure_owns_axes(fig, axes))
+            return axes;
+    return first_axes(fig);
+}
+
 namespace
 {
 

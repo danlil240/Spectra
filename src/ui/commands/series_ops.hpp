@@ -11,6 +11,7 @@
 #include <spectra/fwd.hpp>
 
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -121,6 +122,12 @@ std::vector<SeriesRef> live_selection(const Host& host, const ui::SelectionConte
 // @p current, the first (last) one of the plot of @p start, else of the figure.
 // nullptr when none is visible.
 Series* next_series(Figure& fig, const Series* current, const AxesBase* start, bool back);
+
+// Where a paste goes in `fig`: the axes of the selection, else the first of `then`
+// the figure has, else its first axes.
+AxesBase* paste_target(Figure&                          fig,
+                       const ui::SelectionContext&      sel,
+                       std::initializer_list<AxesBase*> then);
 
 // Paste `snaps` into `target` as one undo step.  An empty target, or one
 // whose view was auto-fitted, is fitted to the new data.  Returns the new

@@ -986,6 +986,20 @@ TEST(CsvLoader, ALargeFileReadsLikeASmallOne)
     EXPECT_EQ(mixed.columns[0].back(), 37800.0);
 }
 
+// A header with many names over many rows of one value.
+TEST(CsvLoader, AFileThatIsNoTableTakesLittleMemory)
+{
+    std::string text;
+    for (int i = 0; i < 20'000; ++i)
+        text += "c" + std::to_string(i) + ",";
+    text += "end\n";
+    for (int i = 0; i < 20'000; ++i)
+        text += "1\n";
+    const auto d = spectra::parse_csv_text(text);
+    EXPECT_NE(d.error.find("far fewer cells"), std::string::npos) << d.error;
+    EXPECT_TRUE(d.columns.empty());
+}
+
 TEST(CsvLoader, NumbersDoNotDependOnTheLocale)
 {
     const std::string before = std::setlocale(LC_NUMERIC, nullptr);

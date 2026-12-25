@@ -16,6 +16,7 @@
 #include <future>
 #include <limits>
 #include <memory>
+#include <new>
 #include <span>
 #include <string_view>
 #include <system_error>
@@ -1576,10 +1577,15 @@ static CsvData cancelled_csv()
     return result;
 }
 
-CsvData parse_csv(const std::string&       path,
-                  std::atomic<float>*      progress,
-                  const std::atomic<bool>* cancel,
-                  const CsvOptions&        options)
+static CsvData parse_table(std::string_view         text,
+                           std::atomic<float>*      progress,
+                           const std::atomic<bool>* cancel,
+                           const CsvOptions&        options);
+
+static CsvData parse_file(const std::string&       path,
+                          std::atomic<float>*      progress,
+                          const std::atomic<bool>* cancel,
+                          const CsvOptions&        options)
 {
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open())
@@ -1596,7 +1602,7 @@ CsvData parse_csv(const std::string&       path,
         // Pipes and special files report no size: read to the end.
         const std::string text{std::istreambuf_iterator<char>(file),
                                std::istreambuf_iterator<char>()};
-        return parse_csv_text(text, progress, cancel, options);
+        return parse_table(text, progress, cancel, options);
     }
     // Read, not mapped: a program may write the file again while it is parsed.
     // In pieces, so that a cancel does not wait for a slow disk.
@@ -1611,13 +1617,44 @@ CsvData parse_csv(const std::string&       path,
     }
     if (!file)
         read += file.gcount();
-    return parse_csv_text({text.get(), static_cast<size_t>(read)}, progress, cancel, options);
+    return parse_table({text.get(), static_cast<size_t>(read)}, progress, cancel, options);
+}
+
+template <typename Fn>
+static CsvData within_memory(const Fn& fn)
+{
+    try
+    {
+        return fn();
+    }
+    catch (const std::bad_alloc&)
+    {
+        CsvData result;
+        result.error = "Not enough memory to read this file";
+        return result;
+    }
+}
+
+CsvData parse_csv(const std::string&       path,
+                  std::atomic<float>*      progress,
+                  const std::atomic<bool>* cancel,
+                  const CsvOptions&        options)
+{
+    return within_memory([&] { return parse_file(path, progress, cancel, options); });
 }
 
 CsvData parse_csv_text(std::string_view         text,
                        std::atomic<float>*      progress,
                        const std::atomic<bool>* cancel,
                        const CsvOptions&        options)
+{
+    return within_memory([&] { return parse_table(text, progress, cancel, options); });
+}
+
+static CsvData parse_table(std::string_view         text,
+                           std::atomic<float>*      progress,
+                           const std::atomic<bool>* cancel,
+                           const CsvOptions&        options)
 {
     CsvData result;
     result.options = options;
@@ -1782,12 +1819,22 @@ CsvData parse_csv_text(std::string_view         text,
 
     // Rows are parsed straight from the buffer into the columns, a large file in
     // several pieces at once.
-    std::vector<Piece> pieces   = cut_into_pieces(text, data_start);
-    size_t             max_rows = 0;
+    const std::string_view body     = text.substr(data_start);
+    std::vector<Piece>     pieces   = cut_into_pieces(text, data_start);
+    size_t                 max_rows = 0;
     for (Piece& piece : pieces)
     {
         piece.first_row = max_rows;
         max_rows += piece.max_rows;
+    }
+    // Missing cells take memory too.
+    static constexpr size_t MANY_CELLS     = 1'000'000;
+    static constexpr size_t CELLS_PER_BYTE = 64;
+    if (max_rows > MANY_CELLS / ncols && max_rows / CELLS_PER_BYTE > body.size() / ncols)
+    {
+        result.error =
+            "Most rows have far fewer cells than there are columns (" + std::to_string(ncols) + ")";
+        return result;
     }
     result.columns.resize(ncols);
     for_each_at_once(result.columns,

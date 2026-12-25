@@ -228,6 +228,9 @@ SubplotGroup px4_trajectory_group(const Px4LogFields& log);
 // A subplot of `figure` without data: one that is there, or a new one below the others.  Null
 // when the figure takes no more.
 Axes* empty_subplot(Figure& figure);
+// Scrolls a page of plots so that the subplot with this Axes::instance_id() is in `area`, where the
+// window shows `figure`.  False as long as it has no place yet.
+bool scroll_to_subplot(Figure& figure, std::uint64_t axes_id, const Rect& area);
 
 // ─── Navigation ──────────────────────────────────────────────────────────
 

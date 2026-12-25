@@ -152,7 +152,9 @@ Axes* Px4LogFileView::new_subplot(Figure* figure, const std::string& title)
         return nullptr;
     }
     Axes* ax = empty_subplot(*figure);
-    if (!ax)
+    if (ax)
+        new_subplot_ = ax->instance_id();
+    else
         browser_.set_status("This figure takes no further plots", true);
     return ax;
 }
@@ -931,7 +933,15 @@ void Px4LogFileView::field_plotted(Axes& ax, LineSeries& line, const spectra::lo
 void Px4LogFileView::update_figure(Figure& figure)
 {
     view_.update(figure);
+#ifdef SPECTRA_USE_IMGUI
     fit_columns(figure);
+    if (new_subplot_ != 0 && ImGui::GetCurrentContext()
+        && scroll_to_subplot(figure, new_subplot_, ui::figure_area(&figure)))
+    {
+        new_subplot_ = 0;
+        redraw_      = true;   // seen in the next frame
+    }
+#endif
 }
 
 void Px4LogFileView::fit_columns(Figure& figure)

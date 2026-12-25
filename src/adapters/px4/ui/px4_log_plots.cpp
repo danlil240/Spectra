@@ -656,7 +656,39 @@ Axes* empty_subplot(Figure& figure)
     for (auto& ax : figure.axes_mut())
         if (ax && ax->series().empty())
             return ax.get();
-    return add_subplot(figure, figure.axes().back().get(), /*right=*/false);
+    // A free place in the last row, else a new row, filled from the left.
+    const auto rows = static_cast<size_t>(std::max(1, figure.grid_rows()));
+    const auto cols = static_cast<size_t>(std::max(1, figure.grid_cols()));
+    const auto in3d = [](const auto& ax) { return ax != nullptr; };
+    if (std::none_of(figure.all_axes().begin(), figure.all_axes().end(), in3d))
+        for (size_t i = (rows - 1) * cols; i < rows * cols; ++i)
+            if (i >= figure.axes().size() || !figure.axes()[i])
+                return &figure.subplot(static_cast<int>(rows),
+                                       static_cast<int>(cols),
+                                       static_cast<int>(i) + 1);
+    const size_t last_row = std::min((rows - 1) * cols, figure.axes().size() - 1);
+    return add_subplot(figure, figure.axes()[last_row].get(), /*right=*/false);
+}
+
+bool scroll_to_subplot(Figure& figure, std::uint64_t axes_id, const Rect& area)
+{
+    for (const auto& ax : figure.axes())
+    {
+        if (!ax || ax->instance_id() != axes_id)
+            continue;
+        const Rect& at = ax->viewport();
+        if (at.h <= 0.0f || area.h <= 0.0f)
+            return false;
+        // With its time labels; the window keeps the offset within the page.
+        const float below = at.y + at.h + figure.style().margin_bottom - (area.y + area.h);
+        const float above = area.y + figure.style().margin_top - at.y;
+        if (below > 0.0f)
+            figure.set_scroll_offset_y(figure.scroll_offset_y() + below);
+        else if (above > 0.0f)
+            figure.set_scroll_offset_y(std::max(0.0f, figure.scroll_offset_y() - above));
+        return true;
+    }
+    return false;
 }
 
 // ─── Navigation ──────────────────────────────────────────────────────────

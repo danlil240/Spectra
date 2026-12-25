@@ -243,6 +243,7 @@ class Px4LogFileView final : public ui::logs::LogFileView
         int           frames = 0;   // of that width
     };
     std::vector<NewPage>     new_pages_;
+    std::uint64_t            new_subplot_   = 0;       // Axes::instance_id() of one to scroll to
     bool                     redraw_        = false;   // since the last poll_layouts()
     uint32_t                 shown_compare_ = 0;       // as the ULog panel was told
     std::vector<std::string> preset_menu_;             // read when the menu opens

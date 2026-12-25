@@ -470,6 +470,46 @@ TEST_F(Px4LogPlotsTest, ATrajectoryTheComparedLogLacksIsDrawnOnce)
     std::filesystem::remove(other_path, ec);
 }
 
+// Five plots in two columns leave a place free: the sixth goes there, the seventh into a new
+// row, from the left.
+TEST(Px4LogPlots, ANewSubplotTakesTheFreePlaceFirst)
+{
+    Figure      fig;
+    const float x[2] = {0.0f, 1.0f};
+    for (int i = 1; i <= 5; ++i)
+        fig.subplot(3, 2, i).line(x, x);
+    Axes* sixth = empty_subplot(fig);
+    ASSERT_NE(sixth, nullptr);
+    ASSERT_EQ(fig.axes().size(), 6u);
+    EXPECT_EQ(fig.axes()[5].get(), sixth);
+    EXPECT_EQ(fig.grid_rows(), 3);
+    EXPECT_EQ(empty_subplot(fig), sixth);   // still empty
+    sixth->line(x, x);
+
+    Axes* seventh = empty_subplot(fig);
+    ASSERT_NE(seventh, nullptr);
+    EXPECT_EQ(fig.grid_rows(), 4);
+    EXPECT_EQ(fig.grid_cols(), 2);
+    ASSERT_GE(fig.axes().size(), 7u);
+    EXPECT_EQ(fig.axes()[6].get(), seventh);
+}
+
+TEST(Px4LogPlots, AWindowScrollsToANewSubplot)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(2, 1, 1);
+    Axes&  lo = fig.subplot(2, 1, 2);
+    EXPECT_FALSE(scroll_to_subplot(fig, lo.instance_id(), {0.0f, 0.0f, 800.0f, 600.0f}));
+
+    ax.set_viewport({60.0f, 40.0f, 700.0f, 300.0f});
+    lo.set_viewport({60.0f, 700.0f, 700.0f, 300.0f});
+    EXPECT_TRUE(scroll_to_subplot(fig, ax.instance_id(), {0.0f, 0.0f, 800.0f, 600.0f}));
+    EXPECT_FLOAT_EQ(fig.scroll_offset_y(), 0.0f);   // in view already
+    EXPECT_TRUE(scroll_to_subplot(fig, lo.instance_id(), {0.0f, 0.0f, 800.0f, 600.0f}));
+    EXPECT_GE(fig.scroll_offset_y(), 400.0f);
+    EXPECT_FALSE(scroll_to_subplot(fig, 0, {0.0f, 0.0f, 800.0f, 600.0f}));
+}
+
 TEST_F(Px4LogPlotsTest, PresetTimeSubplotsShareTheirXAxis)
 {
     const Px4LogFields log(reader_);

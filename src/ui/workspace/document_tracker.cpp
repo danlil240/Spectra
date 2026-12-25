@@ -229,7 +229,7 @@ void hash_axes(Hasher& h, const AxesBase& ax)
         h.values(a2->xaxis_datetime(), a2->yaxis_datetime(), a2->xaxis_time_origin());
         h.values(a2->minor_grid_enabled(), a2->minor_ticks_enabled(), a2->border_enabled());
         h.values(a2->despined(), a2->tick_direction(), a2->bar_mode());
-        h.values(a2->x_tick_labels_visible(), a2->y_tick_labels_visible());
+        h.values(a2->x_tick_labels_enabled(), a2->y_tick_labels_enabled());
         hash_ticks(h, a2->manual_xticks());
         hash_ticks(h, a2->manual_yticks());
         h.values(a2->colorbar_visible(), a2->colorbar_label());

@@ -11,6 +11,7 @@
 #include <spectra/camera.hpp>
 #include <spectra/logger.hpp>
 
+#include "core/axis_text_style.hpp"
 #include "draw/axes3d_frame.hpp"
 #include "draw/axes3d_view.hpp"
 #include "draw/scatter_marker.hpp"
@@ -112,12 +113,17 @@ void Renderer::render_axes3d_frame(Axes3D&           axes,
 
     const auto&      colors = plot_colors();
     const ui::Color& grid   = colors.grid_major;
+    const Color&     own    = axes.axis_style().grid_color;
     // The grid does not write depth: anything in front of the back faces covers it.
     if (axes.grid_enabled())
         draw(gpu.grid3d,
              static_cast<int>(axes.grid_planes()),
              grid_overlay3d_pipeline_,
-             ui::Color(grid.r * 0.7f + 0.3f, grid.g * 0.7f + 0.3f, grid.b * 0.7f + 0.3f, 0.35f),
+             axis_color_is_set(own) ? ui::Color(own.r, own.g, own.b, own.a)
+                                    : ui::Color(grid.r * 0.7f + 0.3f,
+                                                grid.g * 0.7f + 0.3f,
+                                                grid.b * 0.7f + 0.3f,
+                                                0.35f),
              1.0f,
              [&] { return grid_lines(axes, view, axis_ticks()); });
     draw(gpu.box3d,

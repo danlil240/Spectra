@@ -273,8 +273,11 @@ std::optional<Axes3DView::ScreenPoint> grid_line_end(const Axes3D&     axes,
     return best;
 }
 
-Color axis_text_color(const AxisArrow& arrow)
+// That of the axis, unless the style has one (`own`).
+Color axis_text_color(const AxisArrow& arrow, const Color& own)
 {
+    if (axis_color_is_set(own))
+        return own;
     Color c = arrow.color;
     c.a     = 220.0f / 255.0f;
     return c;
@@ -362,7 +365,7 @@ GridNumbers place_ticks(const Axes3D&                   axes,
                 c.label.y      = at->y;
                 c.label.halign = HAlign::Center;
                 c.label.valign = VAlign::Middle;   // depth 0: in front of the data
-                c.label.color  = axis_text_color(arrows[ai]);
+                c.label.color  = axis_text_color(arrows[ai], axes.axis_style().tick_color);
                 c.box          = box_of(c.label, size);
                 c.number       = numbers[i];
             }
@@ -536,7 +539,7 @@ void place_names(const Axes3D&                   axes,
     for (int a = 0; a < 3; ++a)
     {
         const auto  ai    = static_cast<size_t>(a);
-        const Color color = axis_text_color(arrows[ai]);
+        const Color color = axis_text_color(arrows[ai], axes.axis_style().label_color);
         std::string text  = axes3d_arrow_label(*names[a], letters[a], ticks[ai].offset_label);
         if (place_name_on_grid(on_grid[ai],
                                a == view.faces.up_axis,

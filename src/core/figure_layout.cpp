@@ -408,21 +408,21 @@ void update_shared_tick_labels(Figure& fig)
         Axes* a = axes[i].get();
         if (!a)
             continue;
-        bool show_x = true;
-        bool show_y = true;
+        bool inner_x = false;
+        bool inner_y = false;
         for (const Axes* p : a->shared_x_axes())
         {
             const size_t j = slot(p);
             if (j != SIZE_MAX && j % cols == i % cols && j / cols > i / cols)
-                show_x = false;
+                inner_x = true;
         }
         for (const Axes* p : a->shared_y_axes())
         {
             const size_t j = slot(p);
             if (j != SIZE_MAX && j / cols == i / cols && j % cols < i % cols)
-                show_y = false;
+                inner_y = true;
         }
-        a->set_tick_labels_visible(show_x, show_y);
+        a->set_tick_labels_inner(inner_x, inner_y);
     }
 }
 

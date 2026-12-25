@@ -539,6 +539,42 @@ TEST(Axes3DDraws, OpacityIsAppliedOnce)
         EXPECT_NEAR(alphas[i], 0.5f, 1e-6f);
 }
 
+// AxisStyle's colours, as on 2D axes.
+TEST(Axes3DDraws, GridAndNamesTakeTheColoursOfTheStyle)
+{
+    const Color grid{1.0f, 0.0f, 0.0f, 0.8f};
+    const Color name{1.0f, 0.0f, 1.0f, 1.0f};
+    Figure      fig({.width = 800, .height = 600});
+    auto&       ax = fig.subplot3d(1, 1, 1);
+    ax.line3d(kX, kY, kZ);
+    ax.xlabel("X label");
+    const auto grid_colour = [&]
+    {
+        GpuFrame frame(fig);
+        for (const LoggedDraw& d : frame.backend.draws)
+            if (d.pipeline == PipelineType::GridOverlay3D)
+                return Color{d.pc.color[0], d.pc.color[1], d.pc.color[2], d.pc.color[3]};
+        return Color{};
+    };
+    const auto exported = [&](const char* colour)
+    {
+        const std::string svg = SvgExporter::to_string(fig);
+        size_t            n   = 0;
+        for (size_t at = 0; (at = svg.find(colour, at)) != std::string::npos; ++at)
+            ++n;
+        return n;
+    };
+    EXPECT_NE(grid_colour().r, 1.0f);
+    EXPECT_EQ(exported("#ff0000"), 0u);
+    ax.axis_style().grid_color  = grid;
+    ax.axis_style().label_color = name;
+    EXPECT_FLOAT_EQ(grid_colour().r, grid.r);
+    EXPECT_FLOAT_EQ(grid_colour().g, grid.g);
+    EXPECT_FLOAT_EQ(grid_colour().a, grid.a);
+    EXPECT_EQ(exported("#ff0000"), 1u);   // one path
+    EXPECT_GE(exported("#ff00ff"), 3u);   // the names
+}
+
 TEST(Axes3DDraws, EveryTypeIsFoundAndListsWhatItDraws)
 {
     std::set<std::string> found;

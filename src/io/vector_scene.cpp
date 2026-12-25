@@ -2726,8 +2726,12 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
             append_command(d, 'M', {a->x, a->y});
             append_command(d, 'L', {b->x, b->y});
         }
-        const Color& g       = st.grid_major;
-        const Color  blended = {g.r * 0.7f + 0.3f, g.g * 0.7f + 0.3f, g.b * 0.7f + 0.3f, 0.35f};
+        const Color& g   = st.grid_major;
+        const Color& own = axes.axis_style().grid_color;
+        const Color  blended =
+            axis_color_is_set(own)
+                 ? own
+                 : Color{g.r * 0.7f + 0.3f, g.g * 0.7f + 0.3f, g.b * 0.7f + 0.3f, 0.35f};
         if (!d.empty())
             c.w.path(6, d, stroke_group_style("grid", blended, 1.0f, blended.a));
     }

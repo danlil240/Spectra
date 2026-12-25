@@ -624,12 +624,21 @@ class Axes : public AxesBase
     /// @brief Whether the x / y tick labels are drawn.  The figure layout hides
     /// them on the inner axes of a shared column / row, so only the outer axes
     /// (bottom row for x, left column for y) carry them.
-    bool x_tick_labels_visible() const { return x_tick_labels_visible_; }
-    bool y_tick_labels_visible() const { return y_tick_labels_visible_; }
+    bool x_tick_labels_visible() const { return x_tick_labels_visible_ && !x_tick_labels_inner_; }
+    bool y_tick_labels_visible() const { return y_tick_labels_visible_ && !y_tick_labels_inner_; }
     void set_tick_labels_visible(bool x, bool y)
     {
         x_tick_labels_visible_ = x;
         y_tick_labels_visible_ = y;
+    }
+    /// @brief As set_tick_labels_visible() left them, whatever the figure layout hides.
+    bool x_tick_labels_enabled() const { return x_tick_labels_visible_; }
+    bool y_tick_labels_enabled() const { return y_tick_labels_visible_; }
+    /// @brief Called by the figure layout: an axes next to this one has its x / y labels.
+    void set_tick_labels_inner(bool x, bool y)
+    {
+        x_tick_labels_inner_ = x;
+        y_tick_labels_inner_ = y;
     }
 
     // Accessors
@@ -860,6 +869,8 @@ class Axes : public AxesBase
     std::shared_ptr<AxesShareGroup> share_y_;
     bool                            x_tick_labels_visible_ = true;
     bool                            y_tick_labels_visible_ = true;
+    bool                            x_tick_labels_inner_   = false;
+    bool                            y_tick_labels_inner_   = false;
 
     // Topic-driven continuous auto-zoom state (see set_topic_auto_zoom).
     bool                      topic_auto_zoom_ = false;

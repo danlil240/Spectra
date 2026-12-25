@@ -102,6 +102,7 @@ Axes3D::pan_limits  pans by changing the limits, which are saved
 
 # ─── Derived: recomputed by layout or drawing ────────────────────────────────
 Axes::set_viewport  plot area from the layout (derived)
+Axes::set_tick_labels_inner  which labels a neighbour of the grid has, from the layout (derived)
 Axes3D::set_viewport  plot area from the layout (derived)
 AxesBase::set_text_scale  export and headless text scale, set per render (derived)
 Figure::set_suptitle_rect  suptitle area from the layout (derived)

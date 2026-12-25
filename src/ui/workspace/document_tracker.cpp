@@ -219,7 +219,8 @@ void hash_axes(Hasher& h, const AxesBase& ax)
     h.values(st.title_size, st.grid_width, st.tick_size);
     h.values(ax.default_line_width(), ax.default_marker_size());
     // Left out: limits, the live window's edge and the camera.  Panning,
-    // zooming, orbiting and new data change them (see view_state.hpp).
+    // zooming, orbiting and new data change them (see view_state.hpp).  Nor which
+    // axes show their tick labels: the layout sets that from the shared axes.
     if (const auto* a2 = dynamic_cast<const Axes*>(&ax))
     {
         h.values(a2->get_xlabel(), a2->get_ylabel(), a2->xscale(), a2->yscale());
@@ -229,7 +230,6 @@ void hash_axes(Hasher& h, const AxesBase& ax)
         h.values(a2->xaxis_datetime(), a2->yaxis_datetime(), a2->xaxis_time_origin());
         h.values(a2->minor_grid_enabled(), a2->minor_ticks_enabled(), a2->border_enabled());
         h.values(a2->despined(), a2->tick_direction(), a2->bar_mode());
-        h.values(a2->x_tick_labels_visible(), a2->y_tick_labels_visible());
         hash_ticks(h, a2->manual_xticks());
         hash_ticks(h, a2->manual_yticks());
         h.values(a2->colorbar_visible(), a2->colorbar_label());
@@ -360,6 +360,15 @@ bool DocumentTracker::detect(const Snapshot& now)
         }
         changed = check(it->second, fp) || changed;
     }
+    // One that was made and closed again leaves nothing.
+    std::erase_if(figures_,
+                  [&now](const auto& f)
+                  {
+                      return f.second.added
+                             && std::ranges::none_of(now.figures,
+                                                     [&f](const auto& n)
+                                                     { return n.first == f.first; });
+                  });
     changed = check(structure_, now.structure) || changed;
     return changed;
 }
@@ -408,6 +417,16 @@ void DocumentTracker::mark_saved(const Snapshot& now)
     structure_   = Entry{now.structure, now.structure, false};
     initialized_ = true;
     forced_      = false;
+}
+
+void DocumentTracker::set_plotted(FigureId id, const Snapshot& now)
+{
+    absorb(now);
+    if (auto it = figures_.find(id); it != figures_.end())
+    {
+        it->second.added   = false;
+        it->second.plotted = true;
+    }
 }
 
 void DocumentTracker::set_filed(const Snapshot& now)

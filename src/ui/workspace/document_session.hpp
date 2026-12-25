@@ -176,6 +176,8 @@ class DocumentSession
     // they are on disk, so this window has nothing new to save.  In a window
     // with a file they are a change of it, because Save writes them too.
     void figures_opened();
+    // A data file was plotted in figure @p id, which was empty: the same.
+    void data_file_plotted(FigureId id);
     void mark_modified();
     bool is_modified() const { return tracker_.is_modified(); }
     bool is_figure_modified(FigureId id) const { return tracker_.is_figure_modified(id); }

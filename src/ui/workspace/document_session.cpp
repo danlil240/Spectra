@@ -600,6 +600,12 @@ void DocumentSession::figures_opened()
         absorb_external_changes();
 }
 
+void DocumentSession::data_file_plotted(FigureId id)
+{
+    if (path_.empty() && !saving() && snapshot_fn_)
+        tracker_.set_plotted(id, snapshot());
+}
+
 void DocumentSession::absorb_external_changes()
 {
     if (!snapshot_fn_)

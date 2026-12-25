@@ -87,8 +87,9 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
 {
     auto& fig_mgr = *ui.fig_mgr;
     ui.imgui_ui->set_csv_plot_callback(
-        [&fig_mgr, &registry](const CsvPlotRequest& request)
+        [&fig_mgr, &registry, &document = ui.document](const CsvPlotRequest& request)
         {
+            document.detect_changes();   // made before this plot
             FigureId active_id = fig_mgr.active_index();
             Figure*  fig       = registry.get(active_id);
             // A new figure when asked for, when there is none, and when the
@@ -132,7 +133,10 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
             const bool was_empty = !fig_mgr.has_data(active_id);
             plot_csv_selection(*fig, target, request);
             if (was_empty)
+            {
                 fig_mgr.name_after_file(active_id, request.path);
+                document.data_file_plotted(active_id);
+            }
         });
 
     // Log browser: double-click / welcome-screen drops plot into the

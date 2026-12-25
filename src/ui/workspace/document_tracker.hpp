@@ -80,14 +80,22 @@ class DocumentTracker
         bool     modified = false;
         bool     added    = false;   // the user made it since the last save
         bool     unfiled  = false;   // moved here; no file of this window holds it
+        bool     plotted  = false;   // first shown with a data file, which can be opened again
 
-        bool unsaved() const { return modified || (unfiled && baseline != k_blank_figure); }
+        bool unsaved() const
+        {
+            if (baseline == k_blank_figure)
+                return modified && !plotted;
+            return modified || added || unfiled;
+        }
     };
     // Stops tracking a figure and returns its state (all clear if unknown).
     Entry take_figure(FigureId id);
     // Tracks a figure that came from another window; @p now is this window
     // with the figure in it.
     void put_figure(FigureId id, const Entry& entry, const Snapshot& now);
+    // Figure @p id shows a data file and nothing else yet.
+    void set_plotted(FigureId id, const Snapshot& now);
     // The figures in @p now are those of a file of their own: as first seen, or
     // changed since then.
     void set_filed(const Snapshot& now);

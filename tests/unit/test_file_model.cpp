@@ -266,11 +266,11 @@ TEST(DocumentTracker, DetectFlagsUserChangesAbsorbKeepsProgramChanges)
     t.mark_saved(snapshot_of({{1, fig.get()}}));
     EXPECT_FALSE(t.is_modified());
 
-    // Adding a tab changes the structure.
+    // Adding a tab changes the structure, and what is in it is not saved.
     auto fig2 = figure_with_line();
     EXPECT_TRUE(t.detect(snapshot_of({{1, fig.get()}, {2, fig2.get()}})));
     EXPECT_TRUE(t.is_modified());
-    EXPECT_FALSE(t.is_figure_modified(2));
+    EXPECT_TRUE(t.is_figure_modified(2));
 
     t.mark_saved(snapshot_of({{1, fig.get()}}));
     EXPECT_FALSE(t.is_figure_modified(1));
@@ -2923,6 +2923,73 @@ TEST_F(FileModelFixture, AnEmptyFigureThatIsLeftIsNothingToSave)
     frame(ui);
     ASSERT_EQ(ui.fig_mgr->count(), 1u);
     EXPECT_FALSE(ui.document.is_modified());
+}
+
+// The dot of the window title and that of the tab follow one rule, and so do the
+// questions of Ctrl+Q and Ctrl+W: a data file that was only plotted is nothing
+// to save (the title had a dot, the tab had none), a change to it is.
+TEST_F(FileModelFixture, APlottedDataFileIsNothingToSaveUntilItIsChanged)
+{
+    for (const bool empty_figure : {false, true})
+    {
+        SCOPED_TRACE(empty_figure);
+        auto& ui = build(INVALID_FIGURE_ID, true);
+        frame(ui);
+        if (empty_figure)
+        {
+            EXPECT_TRUE(ui.cmd_registry.execute("figure.new"));
+            ui.fig_mgr->process_pending();
+            frame(ui);
+        }
+        CsvPlotRequest request;
+        request.path   = "imu.csv";
+        request.data   = std::make_shared<const CsvData>(parse_csv_text("t,v,w\n0,1,3\n1,2,2\n"));
+        request.x_col  = 0;
+        request.y_cols = {1, 2};
+        request.layout = CsvPlotLayout::Subplots;
+        ui.imgui_ui->csv_plot_callback()(request);
+        ASSERT_EQ(ui.fig_mgr->count(), 1u);
+        const FigureId id = ui.fig_mgr->active_index();
+        registry_.get(id)->compute_layout();   // hides the time labels of the upper plot
+        frame(ui);
+        EXPECT_FALSE(ui.document.is_modified());
+        EXPECT_FALSE(ui.document.is_figure_modified(id));
+
+        Figure& fig = *registry_.get(id);
+        fig.axes()[0]->ylabel("m/s");
+        frame(ui);
+        EXPECT_TRUE(ui.document.is_modified());
+        EXPECT_TRUE(ui.document.is_figure_modified(id));
+        // Without the plots nothing is left to save.
+        for (auto& ax : fig.axes_mut())
+        {
+            ax->clear_series();
+            ax->xlabel("");
+            ax->ylabel("");
+        }
+        frame(ui);
+        EXPECT_FALSE(ui.document.is_modified());
+        ui_ctx_.reset();
+    }
+}
+
+// A figure that is made with data in it (a copy, a preset of a log) is unsaved
+// as a whole: the title said so, the tab and Ctrl+W did not.
+TEST_F(FileModelFixture, ANewFigureWithDataIsUnsaved)
+{
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id);
+    ASSERT_TRUE(ui.document.save_to((config_dir_ / "one.spectra").string()));
+    frame(ui);
+    ASSERT_FALSE(ui.document.is_modified());
+    const FigureId copy = ui.fig_mgr->duplicate_figure(id);
+    ASSERT_NE(copy, INVALID_FIGURE_ID);
+    frame(ui);
+    EXPECT_TRUE(ui.document.is_modified());
+    EXPECT_TRUE(ui.document.is_figure_modified(copy));
+    EXPECT_FALSE(ui.document.is_figure_modified(id));
+    ASSERT_TRUE(ui.document.save_to((config_dir_ / "one.spectra").string()));
+    EXPECT_FALSE(ui.document.is_figure_modified(copy));
 }
 
 // Deleting the plots of a file changes that file: this still asks.

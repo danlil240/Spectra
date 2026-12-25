@@ -241,6 +241,20 @@ TEST(FigureFingerprint, ThemeColourResolutionIsNotAnEdit)
     EXPECT_EQ(base, figure_fingerprint(*fig));
 }
 
+// Laying out linked subplots hides the inner tick labels.  A layout that was
+// only opened counted as modified by that.
+TEST(FigureFingerprint, LayingOutLinkedSubplotsIsNoChange)
+{
+    Figure fig;
+    for (int i = 1; i <= 3; ++i)
+        fig.subplot(3, 1, i).line(std::vector<float>{0, 1}, std::vector<float>{0, 1});
+    fig.share_x(ShareAxes::All);
+    const uint64_t opened = figure_fingerprint(fig);
+    fig.compute_layout();
+    EXPECT_FALSE(fig.axes()[0]->x_tick_labels_visible());
+    EXPECT_EQ(figure_fingerprint(fig), opened);
+}
+
 TEST(DocumentTracker, DetectFlagsUserChangesAbsorbKeepsProgramChanges)
 {
     auto            fig = figure_with_line();

@@ -1561,6 +1561,22 @@ TEST(SeriesTransformDialog, XIsTheXOfTheSample)
         EXPECT_DOUBLE_EQ(later.x_offset() + detail::stored_x(later)[i], time[i] + 3600.0);
 }
 
+// A result too large for a float is no gap.
+TEST(SeriesTransformApply, ALargeResultOfFloatsKeepsItsValue)
+{
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    auto&      s  = add_line(ax, "a", {0, 1, 2}, {1, 50, 100});
+    const auto r  = apply_series_transform({{&ax, &s}},
+                                          registry_spec("exp"),
+                                          SeriesTransformMode::Copy,
+                                          nullptr);
+    EXPECT_EQ(r.gaps, 0u);
+    ASSERT_EQ(r.created.size(), 1u);
+    const Series& out = *r.created[0];
+    EXPECT_DOUBLE_EQ(out.y_offset() + detail::stored_y(out)[2], std::exp(100.0));
+}
+
 // Two of three selected: the dialog used to fall back to the whole plot.
 TEST(SeriesTransformDialog, PreselectKeepsExactlyTheSelectedSeries)
 {

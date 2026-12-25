@@ -1475,3 +1475,61 @@ TEST(DataTransformFFT, LongSignalsKeepALowNoiseFloor)
             noise = std::max(noise, fy[i]);
     EXPECT_LT(noise, -160.0f);
 }
+
+// ─── Exact numbers ──────────────────────────────────────────────────────────
+
+namespace
+{
+double apply_one(const DataTransform& t, double value)
+{
+    const std::vector<double> x = {0.0};
+    const std::vector<double> y = {value};
+    std::vector<double>       x_out;
+    std::vector<double>       y_out;
+    t.apply_y(x, y, x_out, y_out);
+    return y_out.empty() ? std::numeric_limits<double>::quiet_NaN() : y_out[0];
+}
+}   // namespace
+
+TEST(DataTransformExact, ParametersKeepTheirDigits)
+{
+    TransformParams p;
+    p.offset_value = -1700000001.0;
+    EXPECT_EQ(apply_one(DataTransform(TransformType::Offset, p), 1700000002.0), 1.0);
+    EXPECT_EQ(DataTransform(TransformType::Offset, p).description(), "y - 1700000001");
+    p.scale_factor = 1e-9;
+    EXPECT_NEAR(apply_one(DataTransform(TransformType::Scale, p), 1.7e18), 1.7e9, 1e-6);
+    p.scale_factor = 0.1;
+    EXPECT_EQ(apply_one(DataTransform(TransformType::Scale, p), 1e9), 1e8);
+    EXPECT_EQ(DataTransform(TransformType::Scale, p).description(), "y * 0.1");
+    p.clamp_min = 0.1;
+    p.clamp_max = 1700000001.0;
+    EXPECT_EQ(apply_one(DataTransform(TransformType::Clamp, p), 2e9), 1700000001.0);
+    EXPECT_EQ(apply_one(DataTransform(TransformType::Clamp, p), 0.0), 0.1);
+    EXPECT_EQ(DataTransform(TransformType::Clamp, p).description(), "Clamp [0.1, 1700000001]");
+}
+
+TEST(DataTransformExact, NamedFunctionsWorkInDouble)
+{
+    const auto run = [](const char* name, double value)
+    {
+        DataTransform t;
+        EXPECT_TRUE(TransformRegistry::instance().get_transform(name, t)) << name;
+        return apply_one(t, value);
+    };
+    EXPECT_DOUBLE_EQ(run("sin", 123456789.0), std::sin(123456789.0));
+    EXPECT_DOUBLE_EQ(run("cos", 123456789.0), std::cos(123456789.0));
+    EXPECT_DOUBLE_EQ(run("exp", 100.0), std::exp(100.0));
+    EXPECT_DOUBLE_EQ(run("square", 1e20), 1e40);
+    EXPECT_DOUBLE_EQ(run("square", 37.7749295), 37.7749295 * 37.7749295);
+    EXPECT_DOUBLE_EQ(run("sqrt", 2.0), std::sqrt(2.0));
+    EXPECT_DOUBLE_EQ(run("reciprocal", 3.0), 1.0 / 3.0);
+    EXPECT_TRUE(std::isnan(run("sqrt", -1.0)));
+    EXPECT_TRUE(std::isnan(run("reciprocal", 0.0)));
+
+    // One value at a time, and a pipeline of floats, still work.
+    DataTransform t;
+    ASSERT_TRUE(TransformRegistry::instance().get_transform("square", t));
+    EXPECT_TRUE(t.is_elementwise());
+    EXPECT_FLOAT_EQ(t.apply_scalar(3.0f), 9.0f);
+}

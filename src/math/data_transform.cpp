@@ -9,6 +9,7 @@
     #define M_PI 3.14159265358979323846
 #endif
 #include <complex>
+#include <format>
 #include <limits>
 #include <numeric>
 #include <sstream>
@@ -326,7 +327,8 @@ void DataTransform::apply_y(std::span<const double> x_in,
                 y_out.resize(n);
                 for (size_t i = 0; i < n; ++i)
                 {
-                    y_out[i] = custom_->func(static_cast<float>(y_in[i]));
+                    y_out[i] = custom_->exact ? custom_->exact(y_in[i])
+                                              : custom_->func(static_cast<float>(y_in[i]));
                 }
             }
             else
@@ -356,11 +358,12 @@ float DataTransform::apply_scalar(float value) const
         case TransformType::Negate:
             return -value;
         case TransformType::Scale:
-            return value * params_.scale_factor;
+            return static_cast<float>(value * params_.scale_factor);
         case TransformType::Offset:
-            return value + params_.offset_value;
+            return static_cast<float>(value + params_.offset_value);
         case TransformType::Clamp:
-            return std::clamp(value, params_.clamp_min, params_.clamp_max);
+            return static_cast<float>(
+                std::clamp(static_cast<double>(value), params_.clamp_min, params_.clamp_max));
         case TransformType::Custom:
         {
             if (!custom_)
@@ -435,23 +438,12 @@ std::string DataTransform::description() const
         case TransformType::Diff:
             return "First difference";
         case TransformType::Scale:
-        {
-            std::ostringstream ss;
-            ss << "y * " << params_.scale_factor;
-            return ss.str();
-        }
+            return std::format("y * {}", params_.scale_factor);
         case TransformType::Offset:
-        {
-            std::ostringstream ss;
-            ss << "y + " << params_.offset_value;
-            return ss.str();
-        }
+            return params_.offset_value < 0.0 ? std::format("y - {}", -params_.offset_value)
+                                              : std::format("y + {}", params_.offset_value);
         case TransformType::Clamp:
-        {
-            std::ostringstream ss;
-            ss << "Clamp [" << params_.clamp_min << ", " << params_.clamp_max << "]";
-            return ss.str();
-        }
+            return std::format("Clamp [{}, {}]", params_.clamp_min, params_.clamp_max);
         case TransformType::FFT:
         {
             std::ostringstream ss;
@@ -1268,19 +1260,18 @@ void TransformRegistry::register_builtins()
 {
     // Built-in convenience transforms registered as custom entries
     // so they can be looked up by name
-    register_transform("square", [](float v) { return v * v; }, "y²");
-    register_transform(
-        "sqrt",
-        [](float v)
-        { return (v >= 0.0f) ? std::sqrt(v) : std::numeric_limits<float>::quiet_NaN(); },
-        "√y");
-    register_transform(
-        "reciprocal",
-        [](float v) { return (v != 0.0f) ? (1.0f / v) : std::numeric_limits<float>::quiet_NaN(); },
-        "1/y");
-    register_transform("exp", [](float v) { return std::exp(v); }, "e^y");
-    register_transform("sin", [](float v) { return std::sin(v); }, "sin(y)");
-    register_transform("cos", [](float v) { return std::cos(v); }, "cos(y)");
+    const auto add = [this](const char* name, double (*fn)(double), const char* desc)
+    {
+        register_transform(name, [fn](float v) { return static_cast<float>(fn(v)); }, desc);
+        custom_transforms_[name].transform.custom_->exact = fn;
+    };
+    static constexpr double NONE = std::numeric_limits<double>::quiet_NaN();
+    add("square", [](double v) { return v * v; }, "y²");
+    add("sqrt", [](double v) { return v >= 0.0 ? std::sqrt(v) : NONE; }, "√y");
+    add("reciprocal", [](double v) { return v != 0.0 ? 1.0 / v : NONE; }, "1/y");
+    add("exp", [](double v) { return std::exp(v); }, "e^y");
+    add("sin", [](double v) { return std::sin(v); }, "sin(y)");
+    add("cos", [](double v) { return std::cos(v); }, "cos(y)");
 }
 
 // ─── Free functions ─────────────────────────────────────────────────────────

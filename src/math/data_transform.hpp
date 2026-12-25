@@ -41,15 +41,15 @@ enum class TransformType
 
 struct TransformParams
 {
-    float scale_factor    = 1.0f;    // For Scale transform
-    float offset_value    = 0.0f;    // For Offset transform
-    float clamp_min       = 0.0f;    // For Clamp transform
-    float clamp_max       = 1.0f;    // For Clamp transform
-    float log_base        = 10.0f;   // For custom log base (unused by Log10/Ln)
-    bool  fft_db          = false;   // For FFT: output in dB (20*log10(mag))
-    float fft_sample_rate = 0.0f;    // For FFT: sample rate for frequency axis
-    bool  fft_hann_window = false;   // For FFT: apply Hann window (coherent-gain compensated)
-    bool  fft_remove_dc   = false;   // For FFT: subtract finite mean before FFT
+    double scale_factor    = 1.0;     // For Scale transform
+    double offset_value    = 0.0;     // For Offset transform
+    double clamp_min       = 0.0;     // For Clamp transform
+    double clamp_max       = 1.0;     // For Clamp transform
+    float  log_base        = 10.0f;   // For custom log base (unused by Log10/Ln)
+    bool   fft_db          = false;   // For FFT: output in dB (20*log10(mag))
+    double fft_sample_rate = 0.0;     // For FFT: sample rate for frequency axis
+    bool   fft_hann_window = false;   // For FFT: apply Hann window (coherent-gain compensated)
+    bool   fft_remove_dc   = false;   // For FFT: subtract finite mean before FFT
 };
 
 // ─── Single transform step ──────────────────────────────────────────────────
@@ -82,8 +82,8 @@ class DataTransform
                  std::vector<float>&    x_out,
                  std::vector<float>&    y_out) const;
 
-    // The same on exact values.  A custom transform still gets floats, which is
-    // what its callback takes.
+    // The same on exact values.  A transform registered by a plugin still gets
+    // floats, which is what its callback takes.
     void apply_y(std::span<const double> x_in,
                  std::span<const double> y_in,
                  std::vector<double>&    x_out,
@@ -124,8 +124,9 @@ class DataTransform
     // or unloading the owner reaches every retained copy.
     struct CustomState
     {
-        CustomFunc                func;
-        CustomXYFunc              xy_func;
+        CustomFunc   func;
+        CustomXYFunc xy_func;
+        double (*exact)(double) = nullptr;   // func in double, for sin, exp, ...
         std::atomic<bool>         enabled{true};
         std::atomic<bool>         alive{true};
         mutable std::shared_mutex mutex;   // shared: apply; unique: revoke

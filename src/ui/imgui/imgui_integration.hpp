@@ -1063,14 +1063,14 @@ class ImGuiIntegration
     // Lightweight parameter dialog for Scale / Offset / Clamp / FFT transforms
     bool        xform_param_open_ = false;
     std::string xform_param_name_;
-    float       xform_param_scale_     = 2.0f;
-    float       xform_param_offset_    = 0.0f;
-    float       xform_param_clamp_min_ = 0.0f;
-    float       xform_param_clamp_max_ = 1.0f;
+    double      xform_param_scale_     = 2.0;
+    double      xform_param_offset_    = 0.0;
+    double      xform_param_clamp_min_ = 0.0;
+    double      xform_param_clamp_max_ = 1.0;
     bool        xform_param_fft_db_    = true;
     bool        xform_param_fft_hann_  = true;
     bool        xform_param_fft_rm_dc_ = true;
-    float       xform_param_fft_fs_    = 0.0f;
+    double      xform_param_fft_fs_    = 0.0;
     void        draw_transform_params_dialog();
     void        draw_spectrum_options_dialog();
 

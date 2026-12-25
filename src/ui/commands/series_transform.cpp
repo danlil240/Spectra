@@ -780,10 +780,18 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                     ++result.gaps;
         }
         // y relative to an origin near it, as every series keeps it.  Exact
-        // samples stay exact; the result of floats needs no more than floats.
-        p.x     = SampleCopy(std::move(x));
-        p.y_off = detail::choose_data_origin(y);
-        if (std::any_of(targets.begin(), targets.end(), reads_doubles))
+        // samples stay exact; the result of floats needs no more than floats,
+        // unless it is too large for one (exp).
+        p.x                  = SampleCopy(std::move(x));
+        p.y_off              = detail::choose_data_origin(y);
+        const auto too_large = [&p](double v)
+        {
+            return std::isfinite(v)
+                   && std::abs(v - p.y_off)
+                          > static_cast<double>(std::numeric_limits<float>::max());
+        };
+        if (std::any_of(targets.begin(), targets.end(), reads_doubles)
+            || std::any_of(y.begin(), y.end(), too_large))
         {
             for (double& v : y)
                 v -= p.y_off;

@@ -690,14 +690,28 @@ namespace
 // A parameter field that applies on Enter.  The value follows what is typed
 // (with EnterReturnsTrue a typed value reached it only on Enter, so typing 2
 // and clicking Apply used the old value), and only Enter in the field applies:
-// InputFloat also returns true when its -/+ step buttons change the value, so
+// InputDouble also returns true when its -/+ step buttons change the value, so
 // a step click applied the transform and closed the dialog.
-bool input_float_until_enter(const char* label, float* v)
+bool enter_pressed()
 {
-    ImGui::InputFloat(label, v, 0.1f, 1.0f, "%.6g");
-    return ImGui::IsItemDeactivated()
-           && (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
-               || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+    return ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+           || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+}
+
+bool input_until_enter(const char* label, double* v, double step = 0.1, double step_fast = 1.0)
+{
+    ImGui::InputDouble(label, v, step, step_fast, "%.15g");
+    return ImGui::IsItemDeactivated() && enter_pressed();
+}
+
+// Enter presses Apply when no field is edited and no list is open.  Call it
+// before the widgets, which close a list on Enter.  Not in the first frame: the
+// Enter that opened the dialog (command palette) is still down then.
+bool enter_applies()
+{
+    return ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
+           && !ImGui::IsWindowAppearing() && !ImGui::IsAnyItemActive()
+           && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && enter_pressed();
 }
 }   // namespace
 
@@ -728,13 +742,14 @@ void ImGuiIntegration::draw_transform_params_dialog()
         return;
     }
 
-    bool submit = false;
+    bool        submit  = enter_applies();
+    const char* problem = nullptr;   // why it cannot apply
     if (xform_param_name_ == "Scale")
     {
         ImGui::TextUnformatted("Multiply Y values by a constant factor.");
         if (ImGui::IsWindowAppearing())
             ImGui::SetKeyboardFocusHere();
-        if (input_float_until_enter("Factor", &xform_param_scale_))
+        if (input_until_enter("Factor", &xform_param_scale_))
             submit = true;
     }
     else if (xform_param_name_ == "Offset")
@@ -742,7 +757,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
         ImGui::TextUnformatted("Add a constant offset to Y values.");
         if (ImGui::IsWindowAppearing())
             ImGui::SetKeyboardFocusHere();
-        if (input_float_until_enter("Offset", &xform_param_offset_))
+        if (input_until_enter("Offset", &xform_param_offset_))
             submit = true;
     }
     else if (xform_param_name_ == "Clamp")
@@ -750,11 +765,13 @@ void ImGuiIntegration::draw_transform_params_dialog()
         ImGui::TextUnformatted("Clamp Y values to [min, max].");
         if (ImGui::IsWindowAppearing())
             ImGui::SetKeyboardFocusHere();
-        ImGui::InputFloat("Min", &xform_param_clamp_min_, 0.1f, 1.0f, "%.6g");
-        if (input_float_until_enter("Max", &xform_param_clamp_max_))
+        input_until_enter("Min", &xform_param_clamp_min_);   // Enter: Max is next
+        if (input_until_enter("Max", &xform_param_clamp_max_))
             submit = true;
-        if (xform_param_clamp_max_ < xform_param_clamp_min_)
-            xform_param_clamp_max_ = xform_param_clamp_min_;
+        if (!(xform_param_clamp_min_ < xform_param_clamp_max_))
+            problem = "Min must be below Max";
+        // Always one line, so the dialog keeps its size when it appears.
+        ImGui::TextColored(ui::to_imvec4(ui::theme().error), "%s", problem ? problem : " ");
     }
     else if (xform_param_name_ == "FFT")
     {
@@ -766,11 +783,12 @@ void ImGuiIntegration::draw_transform_params_dialog()
         ImGui::Checkbox("Magnitude in dB (20 log10)", &xform_param_fft_db_);
         ImGui::Checkbox("Hann window", &xform_param_fft_hann_);
         ImGui::Checkbox("Remove DC offset", &xform_param_fft_rm_dc_);
-        ImGui::InputFloat("Sample rate Hz (0 = auto)", &xform_param_fft_fs_, 0.0f, 0.0f, "%.6g");
-        if (xform_param_fft_fs_ < 0.0f)
-            xform_param_fft_fs_ = 0.0f;
+        if (input_until_enter("Sample rate Hz (0 = auto)", &xform_param_fft_fs_, 0.0, 0.0))
+            submit = true;
+        if (xform_param_fft_fs_ < 0.0)
+            xform_param_fft_fs_ = 0.0;
         // The rate comes from x, so its unit matters.
-        if (xform_param_fft_fs_ == 0.0f)
+        if (xform_param_fft_fs_ == 0.0)
         {
             const auto t = resolve_transform_targets(selection_ctx_,
                                                      current_figure_,
@@ -794,13 +812,15 @@ void ImGuiIntegration::draw_transform_params_dialog()
     ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(colors.accent));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(colors.accent_hover));
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.text_inverse));
+    ImGui::BeginDisabled(problem != nullptr);
     const bool clicked_apply = ImGui::Button("Apply", ImVec2(100.0f, 0.0f));
+    ImGui::EndDisabled();
     ImGui::PopStyleColor(3);
     ImGui::SameLine();
     if (ImGui::Button("Cancel", ImVec2(100.0f, 0.0f)))
         xform_param_open_ = false;
 
-    if (clicked_apply || submit)
+    if ((clicked_apply || submit) && !problem)
     {
         TransformParams params;
         TransformType   type = TransformType::Identity;
@@ -900,7 +920,8 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
         return;
     }
 
-    SpectrumSettings& e = spectrum_options_edit_;
+    SpectrumSettings& e      = spectrum_options_edit_;
+    const bool        submit = enter_applies();
     ImGui::PushItemWidth(200.0f);
     static constexpr SpectralWindow WINDOWS[] = {SpectralWindow::Hann,
                                                  SpectralWindow::Hamming,
@@ -945,7 +966,7 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
     ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(colors.accent));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(colors.accent_hover));
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.text_inverse));
-    const bool apply = ImGui::Button("Apply", ImVec2(100.0f, 0.0f));
+    const bool apply = ImGui::Button("Apply", ImVec2(100.0f, 0.0f)) || submit;
     ImGui::PopStyleColor(3);
     ImGui::SameLine();
     if (ImGui::Button("Defaults", ImVec2(100.0f, 0.0f)))

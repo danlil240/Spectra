@@ -396,7 +396,7 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
         for (size_t si = 0; si < t.steps.size(); ++si)
         {
             const auto& s = t.steps[si];
-            os << "        {\"type\": " << s.type << ", \"param\": " << s.param
+            os << "        {\"type\": " << s.type << ", \"param\": " << std::format("{}", s.param)
                << ", \"enabled\": " << (s.enabled ? "true" : "false") << "}";
             if (si + 1 < t.steps.size())
                 os << ",";
@@ -1057,7 +1057,7 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
             {
                 WorkspaceData::TransformState::Step step;
                 step.type    = static_cast<int>(read_number_value(s_json, "type", 0));
-                step.param   = static_cast<float>(read_number_value(s_json, "param", 0));
+                step.param   = read_number_value(s_json, "param", 0);
                 step.enabled = read_bool_value(s_json, "enabled", true);
                 ts.steps.push_back(step);
             }

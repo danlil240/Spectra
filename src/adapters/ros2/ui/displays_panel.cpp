@@ -118,7 +118,7 @@ std::vector<TopicDisplay> displays_for_topics(
     bool                      has_tf = false;
     for (const auto& topic : collect_available_topics(context))
     {
-        if (topic.types.empty() || topic.name.find("/_") != std::string::npos)
+        if (topic.types.empty() || is_hidden_name(topic.name))
             continue;
         for (const auto& type : types)
         {

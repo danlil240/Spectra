@@ -98,7 +98,10 @@ bool RosRecording::start(const RosRecordingOptions& options, std::string& error)
     if (topics.empty() && core_.discovery())
     {
         for (const TopicInfo& info : core_.discovery()->topics())
-            topics.push_back(info.name);
+        {
+            if (options.hidden || !is_hidden_name(info.name))
+                topics.push_back(info.name);
+        }
     }
     if (topics.empty())
     {
@@ -304,6 +307,7 @@ void RosRecordPanel::draw_setup()
         options.path = path_;
         if (!all_topics_)
             options.topics.assign(chosen_.begin(), chosen_.end());
+        options.hidden   = hidden_topics_;
         options.storage  = mcap_ ? "mcap" : "sqlite3";
         options.split_mb = split_mb_;
         options.split_s  = split_s_;
@@ -347,6 +351,10 @@ void RosRecordPanel::draw_setup()
     ImGui::Checkbox("All topics", &all_topics_);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Every topic there is when the recording starts");
+    same_line_if_fits(checkbox_width("Hidden topics"));
+    ImGui::Checkbox("Hidden topics", &hidden_topics_);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Topics with a name that starts with \"_\", as /image/_buf_cpu");
     if (all_topics_)
         return;
     if (ImGui::BeginChild("##topics"))
@@ -354,6 +362,8 @@ void RosRecordPanel::draw_setup()
         for (const TopicInfo& info : topics)
         {
             bool on = chosen_.count(info.name) != 0;
+            if (!on && !hidden_topics_ && is_hidden_name(info.name))
+                continue;
             if (ImGui::Checkbox(info.name.c_str(), &on))
             {
                 if (on)

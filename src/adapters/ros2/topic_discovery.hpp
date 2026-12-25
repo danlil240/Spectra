@@ -23,6 +23,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -47,6 +48,13 @@ struct QosInfo
     std::string history;       // "keep_last" | "keep_all" | "unknown"
     int         depth{0};
 };
+
+// A part of the name starts with '_': "ros2 topic list" leaves these out.  Lyrical makes one
+// beside every topic with large arrays, such as "/image/_buf_cpu".
+inline bool is_hidden_name(std::string_view name)
+{
+    return name.starts_with('_') || name.find("/_") != std::string_view::npos;
+}
 
 struct TopicInfo
 {

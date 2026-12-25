@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <set>
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/point_stamped.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
@@ -932,6 +933,44 @@ TEST_F(RosTopicProviderTest, RecordingBecomesABagOnePerProcess)
     EXPECT_FALSE(recording.start(options, error));
     EXPECT_NE(error.find("exists already"), std::string::npos);
     fs::remove_all(d);
+}
+
+// As "ros2 bag record -a": Lyrical has a hidden copy of every image and cloud.
+TEST_F(RosTopicProviderTest, AllTopicsLeavesTheHiddenOnesOut)
+{
+    namespace fs     = std::filesystem;
+    const fs::path d = fs::temp_directory_path() / "spectra_recording_hidden_test";
+    fs::remove_all(d);
+    auto shown  = publisher("/tp/seen");
+    auto hidden = publisher("/tp/seen/_copy");
+    ASSERT_TRUE(wait_for(
+        [&]
+        {
+            const auto topics = core_->discovery()->topics();
+            const auto has    = [&](const char* name)
+            { return std::ranges::find(topics, name, &TopicInfo::name) != topics.end(); };
+            return has("/tp/seen") && has("/tp/seen/_copy");
+        }));
+
+    RosRecording recording(*core_);
+    const auto   recorded = [&](RosRecordingOptions options)
+    {
+        options.path = d.string();
+        std::string           error;
+        std::set<std::string> names;
+        EXPECT_TRUE(recording.start(options, error)) << error;
+        for (const RecordedTopic& topic : recording.topics())
+            names.insert(topic.name);
+        recording.stop();
+        EXPECT_TRUE(wait_for([&] { return !recording.saving(); }));
+        fs::remove_all(d);
+        return names;
+    };
+    std::set<std::string> names = recorded({});
+    EXPECT_TRUE(names.contains("/tp/seen"));
+    EXPECT_FALSE(names.contains("/tp/seen/_copy"));
+    EXPECT_TRUE(recorded({.hidden = true}).contains("/tp/seen/_copy"));
+    EXPECT_EQ(recorded({.topics = {"/tp/seen/_copy"}}).size(), 1u);
 }
 
 TEST_F(RosTopicProviderTest, BagKeysPlayAndStep)

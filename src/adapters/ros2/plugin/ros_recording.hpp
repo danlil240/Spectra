@@ -26,6 +26,7 @@ struct RosRecordingOptions
 {
     std::string              path{};     // the bag folder to make; empty = default_recording_path()
     std::vector<std::string> topics{};   // empty = every topic there is now
+    bool                     hidden{false};   // ... also those with a hidden name
     std::string              storage{};       // "mcap", "sqlite3"; empty = default_storage()
     double                   split_mb{0.0};   // a new file after this size; 0 = never
     double                   split_s{0.0};    // ... or this time
@@ -105,6 +106,7 @@ class RosRecordPanel
     RosRecording&         recording_;
     Actions               actions_;
     bool                  all_topics_{true};
+    bool                  hidden_topics_{false};
     std::set<std::string> chosen_;
     bool                  mcap_{default_storage() == "mcap"};
     double                split_mb_{0.0};

@@ -14,6 +14,7 @@
     #include <span>
     #include <string>
     #include <unordered_map>
+    #include <utility>
     #include <vector>
 
     #include "core/legend_layout.hpp"
@@ -165,7 +166,13 @@ class LegendInteraction
     // change runs with ui::change_visibility_refit only.
     using VisibilityEdit =
         std::function<void(AxesBase* axes, std::string label, const std::function<void()>& change)>;
-    void set_visibility_edit(VisibilityEdit fn) { visibility_edit_ = std::move(fn); }
+    // @p take_back undoes the last one, unless something else was edited since, and
+    // returns whether it did: a double-click takes the edit of its first click back.
+    void set_visibility_edit(VisibilityEdit fn, std::function<bool()> take_back = {})
+    {
+        visibility_edit_ = std::move(fn);
+        take_back_edit_  = std::move(take_back);
+    }
 
     // ─── "+N more" cell (summarised legends) ────────────────────────────
 
@@ -294,6 +301,7 @@ class LegendInteraction
     LegendSolo                 solo_;
     ContextRequest             context_request_;
     VisibilityEdit             visibility_edit_;
+    std::function<bool()>      take_back_edit_;
     bool                       rows_fading_  = false;
     bool                       elide_middle_ = false;   // its names start alike
     std::vector<const Series*> selected_series_;

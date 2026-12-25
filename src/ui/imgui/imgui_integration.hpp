@@ -384,8 +384,20 @@ class ImGuiIntegration
         if (data_interaction_)
         {
             data_interaction_->legend().set_visibility_edit(
-                [this](AxesBase* axes, std::string label, const std::function<void()>& change) {
-                    series_ops::change_visibility(series_ops_host_, axes, std::move(label), change);
+                [this](AxesBase* axes, std::string label, const std::function<void()>& change)
+                {
+                    const UndoManager* undo = series_ops_host_.undo;
+                    const bool         step = series_ops::change_visibility(series_ops_host_,
+                                                                    axes,
+                                                                    std::move(label),
+                                                                    change);
+                    legend_edit_revision_ =
+                        step && undo ? std::optional(undo->revision()) : std::nullopt;
+                },
+                [this]()
+                {
+                    UndoManager* undo = series_ops_host_.undo;
+                    return undo && legend_edit_revision_ == undo->revision() && undo->undo();
                 });
         }
     }
@@ -1201,6 +1213,8 @@ class ImGuiIntegration
     // Series clipboard (not owned)
     SeriesClipboard* series_clipboard_ = nullptr;
     series_ops::Host series_ops_host_;
+    // UndoManager::revision() after the last visibility change from the legend.
+    std::optional<std::uint64_t> legend_edit_revision_;
 
     // Mode transition (not owned)
     ModeTransition* mode_transition_ = nullptr;

@@ -16,6 +16,7 @@
     #include "render/vulkan/vk_backend.hpp"
     #include "ui/app/pointer_move_replay.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/undo_manager.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/input/input.hpp"
     #include "ui/overlay/data_interaction.hpp"
@@ -325,6 +326,59 @@ TEST_F(ContextMenuInputGpu, APlotWorksWhileATextFieldHasTheFocus)
     frame(250.0f, 250.0f);
     EXPECT_TRUE(ui_->wants_capture_mouse());
     EXPECT_TRUE(ui_->wants_capture_mouse_at(250.0f, 250.0f));
+}
+
+// A double-click on a legend entry (only this series, or all again) is one undo
+// step, from what was shown before it.
+TEST_F(ContextMenuInputGpu, ALegendDoubleClickIsOneUndoStep)
+{
+    di_.set_theme_manager(&tm_);
+    UndoManager      undo;
+    series_ops::Host host;
+    host.figure_ids = [] { return std::vector<FigureId>{1}; };
+    host.figure     = [this](FigureId id) { return id == 1 ? &fig_ : nullptr; };
+    host.undo       = &undo;
+    ui_->set_series_ops_host(host);
+    line_->label("a");
+    std::vector<float> x = {0.0f, 10.0f};
+    for (const char* name : {"b", "c"})
+        axes_->line(x, x).label(name);
+    const auto shown = [this]
+    {
+        std::string s;
+        for (const auto& series : axes_->series())
+            if (series->visible())
+                s += series->label();
+        return s;
+    };
+    frame(1.0f, 599.0f);
+    frame(1.0f, 599.0f);
+    const std::string  name = di_.legend().window_name(reinterpret_cast<uintptr_t>(&fig_), 0);
+    const ImGuiWindow* card = ImGui::FindWindowByName(name.c_str());
+    ASSERT_NE(card, nullptr);
+    const ImVec2 b            = card->Rect().GetCenter();   // the second of three rows
+    const auto   double_click = [&]
+    {
+        for (int i = 0; i < 60; ++i)
+            frame(b.x, b.y);
+        for (int i = 0; i < 2; ++i)
+        {
+            left_down_ = true;
+            frame(b.x, b.y);
+            left_down_ = false;
+            frame(b.x, b.y);
+        }
+    };
+
+    double_click();
+    EXPECT_EQ(shown(), "b");
+    double_click();
+    EXPECT_EQ(shown(), "abc");
+    EXPECT_EQ(undo.undo_count(), 2u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(shown(), "b");
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(shown(), "abc");
 }
 
 // While a window keeps the pointer, the dropped move waits.

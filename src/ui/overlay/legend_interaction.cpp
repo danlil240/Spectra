@@ -1087,12 +1087,14 @@ bool LegendInteraction::draw_entry_row(Series&         s,
         if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && drawing_axes_)
         {
             // Double-click: solo this series (again: restore).  The first
-            // click of the pair toggled it; take that back in the same
-            // change, so the solo is one step after the click's.
-            const bool take_back = last_toggled_id_ == s.instance_id();
-            last_toggled_id_     = 0;
-            suppress_click_id_   = s.instance_id();
-            auto change          = [&]()
+            // click of the pair toggled it: undo that, so the solo is the one
+            // step of the double-click, or take it back in the same change.
+            bool take_back     = last_toggled_id_ == s.instance_id();
+            last_toggled_id_   = 0;
+            suppress_click_id_ = s.instance_id();
+            if (take_back && take_back_edit_ && take_back_edit_())
+                take_back = false;
+            auto change = [&]()
             {
                 if (take_back)
                 {

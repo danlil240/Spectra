@@ -602,7 +602,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     if (!fig || !cur.axes)
                         return ui::data_sidebar::PlotResult{false, "No figure to plot in"};
                     // An empty single plot is used as it is.
-                    if (fig->axes().size() == 1 && cur.axes->series().empty())
+                    if (std::ranges::count_if(fig->axes(),
+                                              [](const auto& ax) { return ax != nullptr; })
+                            == 1
+                        && cur.axes->series().empty())
                         return plot(cur);
                     const Axes* last = nullptr;
                     for (const auto& ax : fig->axes())

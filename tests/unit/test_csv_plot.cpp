@@ -501,6 +501,25 @@ TEST(SubplotOps, FirstPlotOrNewIsOneUndoStep)
     EXPECT_EQ(undo.undo_count(), 0u);
 }
 
+// The first 2D plot of a figure with 3D plots gets a row of its own.
+TEST(SubplotOps, TheFirstPlotDoesNotCoverA3DPlot)
+{
+    UndoManager undo;
+    Figure      fig;
+    fig.subplot3d(1, 2, 1);
+    Axes3D& solid = fig.subplot3d(1, 2, 2);
+    Axes&   made  = first_plot_or_new(&undo, fig);
+    EXPECT_EQ(fig.grid_rows(), 2);
+    EXPECT_EQ(fig.grid_cols(), 2);
+    const std::vector<AxesBase*> cells = axes_by_cell(fig);
+    ASSERT_EQ(cells.size(), 3u);
+    EXPECT_EQ(cells[1], &solid);
+    EXPECT_EQ(cells[2], &made);
+    EXPECT_EQ(&first_plot_or_new(&undo, fig), &made);
+    // The axes of a figure with 3D plots are no part of the undo steps.
+    EXPECT_EQ(undo.undo_count(), 0u);
+}
+
 TEST(TimeAxis, SharedXSubplotsSwitchTogether)
 {
     Figure            fig;

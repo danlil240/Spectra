@@ -5,11 +5,15 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <mutex>
 #include <spectra/axes.hpp>
+#include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_stats.hpp>
+#include <string>
 #include <vector>
 
 #include "core/pending_series_data.hpp"
@@ -181,6 +185,58 @@ TEST(BugfixCoreSeries, ClockwiseConvexPolygonFillArea)
 }
 
 // ── Bug #70: clear_colormap_range restores data range ──────────────────────
+
+TEST(BugfixCoreSeries, ScatterPointsAreRemovedAtBothEnds)
+{
+    ScatterSeries            s;
+    const std::vector<float> xy     = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    const std::vector<float> values = {0, 10, 20, 30, 40, 50, 60, 70, 80, 90};
+    s.set_x(xy);
+    s.set_y(xy);
+    s.color_values(values);
+
+    EXPECT_EQ(s.erase_before(5.0f), 5u);
+    EXPECT_EQ(s.erase_after(7.0), 2u);
+    ASSERT_EQ(s.point_count(), 3u);
+    EXPECT_EQ(s.x_at(0), 5.0);
+    EXPECT_EQ(s.x_at(2), 7.0);
+    ASSERT_EQ(s.color_values_data().size(), 3u);
+    EXPECT_EQ(s.color_values_data()[0], 50.0f);
+    EXPECT_EQ(s.colormap_max(), 70.0f);
+
+    s.x_offset(100.0);
+    EXPECT_EQ(s.erase_before(106.0), 1u) << "a double is an absolute x";
+    EXPECT_EQ(s.erase_before(6.5f), 1u) << "a float is a stored value";
+    EXPECT_EQ(s.point_count(), 1u);
+}
+
+// Calls that a kind of series does not have say so, once, instead of looking
+// like they worked.
+TEST(BugfixCoreSeries, UnsupportedCallsAreLoggedOnce)
+{
+    std::mutex               mutex;
+    std::vector<std::string> warnings;
+    const auto               id = Logger::instance().add_sink(
+        [&](const Logger::LogEntry& e)
+        {
+            const std::lock_guard lock(mutex);
+            if (e.level == LogLevel::Warning)
+                warnings.push_back(e.message);
+        });
+    BarSeries bars;
+    for (int i = 0; i < 3; ++i)
+    {
+        EXPECT_EQ(bars.erase_before(5.0f), 0u);
+        EXPECT_EQ(bars.erase_after(5.0f), 0u);
+        EXPECT_EQ(bars.trim_to_max_points(1), 0u);
+        bars.set_thread_safe(true);
+        ScatterSeries().set_thread_safe(true);
+    }
+    Logger::instance().remove_sink(id);
+    ASSERT_EQ(warnings.size(), 4u);
+    EXPECT_NE(warnings[0].find("erase_before()"), std::string::npos) << warnings[0];
+    EXPECT_NE(warnings[3].find("set_thread_safe()"), std::string::npos) << warnings[3];
+}
 
 TEST(BugfixCoreSeries, ClearColormapRangeRestoresDataRange)
 {

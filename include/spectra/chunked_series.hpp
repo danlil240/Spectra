@@ -76,6 +76,16 @@ class ChunkedLineSeries : public Series
     using Series::erase_before;
     std::size_t erase_before(float x_threshold) override;
 
+    /// Remove all points with x > x_threshold (assumes x sorted ascending).
+    using Series::erase_after;
+    std::size_t erase_after(float x_threshold) override;
+
+    /// Drop the oldest points until at most max_points remain.
+    std::size_t trim_to_max_points(std::size_t max_points) override;
+
+    /// Thread-safe commit override (see Series::set_thread_safe()).
+    bool commit_pending() override;
+
     // ── Configuration ──
 
     /// Enable/disable the level-of-detail cache: minima and maxima of buckets of
@@ -246,6 +256,7 @@ class ChunkedLineSeries : public Series
    protected:
     void        append_f64(double x, double y) override;
     std::size_t erase_before_f64(double x_threshold) override;
+    std::size_t erase_after_f64(double x_threshold) override;
 
    private:
     friend struct detail::StoredSamples;
@@ -253,9 +264,7 @@ class ChunkedLineSeries : public Series
     void        data_replaced();
     void        data_appended();
     void        enforce_memory_budget();
-    void        drop_picked_origin();
-    void        push_absolute(double x, double y);
-    std::size_t erase_first(std::size_t count);
+    std::size_t erased(std::size_t count);
     double      shown_width(std::size_t first, std::size_t end) const;
 
     struct Impl;

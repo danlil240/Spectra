@@ -290,6 +290,43 @@ TEST(ChunkedLineSeries, LoadBinaryColumns)
     std::remove(path.c_str());
 }
 
+// ─── Removing points ────────────────────────────────────────────────────────
+
+TEST(ChunkedLineSeries, PointsAreRemovedAtBothEnds)
+{
+    ChunkedLineSeries series;
+    series.set_chunk_size(16);
+    for (int i = 0; i < 100; ++i)
+        series.append(static_cast<float>(i), static_cast<float>(i));
+    ASSERT_EQ(series.data_bounds().y_max, 99.0);
+    ASSERT_FALSE(series.visible_points(0.0, 99.0, 10).empty());   // fills the caches
+
+    EXPECT_EQ(series.erase_after(69.0f), 30u);
+    EXPECT_EQ(series.point_count(), 70u);
+    EXPECT_EQ(series.data_bounds().y_max, 69.0);
+
+    // Points that come in place of the removed ones, with other values.
+    for (int i = 70; i < 100; ++i)
+        series.append(static_cast<float>(i), -5.0f);
+    EXPECT_EQ(series.data_bounds().y_max, 69.0);
+    EXPECT_EQ(series.data_bounds().y_min, -5.0);
+    const auto view = series.visible_data(0.0f, 99.0f, 10);
+    const auto top  = std::max_element(view.y.begin(), view.y.end());
+    ASSERT_NE(top, view.y.end());
+    EXPECT_EQ(*top, 69.0f);
+
+    EXPECT_EQ(series.trim_to_max_points(40), 60u);
+    EXPECT_EQ(series.x_at(0), 60.0);
+    EXPECT_EQ(series.trim_to_max_points(40), 0u);
+
+    series.x_offset(1000.0);
+    EXPECT_EQ(series.erase_after(1089.5), 10u) << "a double is an absolute x";
+    EXPECT_EQ(series.erase_before(1070.0), 10u);
+    EXPECT_EQ(series.point_count(), 20u);
+    EXPECT_EQ(series.erase_after(-1.0f), 20u);
+    EXPECT_EQ(series.point_count(), 0u);
+}
+
 // ─── Unique pointer ownership ───────────────────────────────────────────────
 
 TEST(ChunkedLineSeries, UniquePtrOwnership)

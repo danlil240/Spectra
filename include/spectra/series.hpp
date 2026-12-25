@@ -382,7 +382,9 @@ class Series
     // ── Thread-safe data access (opt-in) ──
     /// When enabled, set_x/set_y/append/erase_before route through a pending
     /// buffer that is committed atomically at frame boundary.  Default off
-    /// (zero overhead for single-threaded callers).
+    /// (zero overhead for single-threaded callers).  Only LineSeries,
+    /// ScatterSeries and ChunkedLineSeries have the buffer: change any other
+    /// series on the thread that draws it.
     void set_thread_safe(bool enabled);
     bool is_thread_safe() const { return thread_safe_; }
 
@@ -478,7 +480,11 @@ class Series
     /// The float form compares against the stored values (relative to
     /// x_offset()); a double threshold (see append(double, double)) is an
     /// absolute x value.
-    virtual size_t erase_before(float /*x_threshold*/) { return 0; }
+    ///
+    /// LineSeries, ScatterSeries and ChunkedLineSeries have erase_before(),
+    /// erase_after() and trim_to_max_points(), the 3D lines and points only the
+    /// last one.  On any other series they remove nothing and the log says so once.
+    virtual size_t erase_before(float x_threshold);
     /// @brief Remove points with x below an absolute double x; see erase_before(float).
     template <typename T>
         requires detail::wants_f64_overload_v<T>
@@ -487,7 +493,7 @@ class Series
         return erase_before_f64(static_cast<double>(x_threshold));
     }
     /// @brief Remove points with x above a threshold; returns how many were removed.
-    virtual size_t erase_after(float /*x_threshold*/) { return 0; }
+    virtual size_t erase_after(float x_threshold);
     /// @brief Remove points with x above an absolute double x; see erase_before(float).
     template <typename T>
         requires detail::wants_f64_overload_v<T>
@@ -496,7 +502,7 @@ class Series
         return erase_after_f64(static_cast<double>(x_threshold));
     }
     /// @brief Drop the oldest points so at most @p max_points remain.
-    virtual size_t trim_to_max_points(size_t /*max_points*/) { return 0; }
+    virtual size_t trim_to_max_points(size_t max_points);
     /// @brief Approximate memory used by the series data.
     virtual size_t memory_bytes() const { return 0; }
 
@@ -918,21 +924,30 @@ class ScatterSeries : public Series
     float colormap_max() const { return colormap_max_; }
     bool  colormap_range_set() const { return colormap_set_; }
 
-    /// Drop the oldest points (with their colour values) until at most
-    /// max_points remain.
+    /// Remove points, with their colour values, as in a LineSeries: those with x
+    /// below or above a threshold (x sorted ascending), or the oldest ones until
+    /// at most max_points remain.
+    using Series::erase_before;
+    size_t erase_before(float x_threshold) override;
+    using Series::erase_after;
+    size_t erase_after(float x_threshold) override;
     size_t trim_to_max_points(size_t max_points) override;
 
     /// Thread-safe commit override.
     bool commit_pending() override;
 
    protected:
-    void append_f64(double x, double y) override;
+    void   append_f64(double x, double y) override;
+    size_t erase_before_f64(double x_threshold) override;
+    size_t erase_after_f64(double x_threshold) override;
 
    private:
     friend struct detail::StoredSamples;
 
-    void set_x_f64(std::span<const double> x);
-    void set_y_f64(std::span<const double> y);
+    // After `count` points were removed from `first` on: their colours go too.
+    size_t erased(size_t had, size_t first, size_t count);
+    void   set_x_f64(std::span<const double> x);
+    void   set_y_f64(std::span<const double> y);
 
     detail::SeriesColumnsPtr columns_;
     float                    point_size_ = 6.0f;   // default marker diameter in pixels

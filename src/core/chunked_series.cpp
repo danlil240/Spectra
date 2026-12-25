@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "core/data_origin.hpp"
+#include "core/pending_series_data.hpp"
 #include "core/stored_samples.hpp"
 #include "data/block_bounds.hpp"
 #include "data/column.hpp"
@@ -35,7 +36,7 @@ struct ChunkedLineSeries::Impl
     std::size_t max_visible_points = 65536;
     float       prefetch_margin    = 0.1f;
     QueryStats  last_stats;
-    double      picked_x = 0.0;   // origins append_f64() picked, 0 = none
+    double      picked_x = 0.0;   // origins append_absolute() picked, 0 = none
     double      picked_y = 0.0;
 
     std::uint64_t ascends_from = 0;   // stream index: from there to sorted_to x is sorted
@@ -61,6 +62,91 @@ struct ChunkedLineSeries::Impl
         y.erase_front(count);
         sorted_to -= std::min(sorted_to, count);
         return count;
+    }
+
+    // Removes the points from `keep` on.
+    std::size_t erase_from(std::size_t keep)
+    {
+        const std::size_t count = x.erase_back(x.size() - std::min(keep, x.size()));
+        if (count == 0)
+            return 0;
+        y.erase_back(count);
+        // Points to come get the stream indices of the removed ones.
+        ++edition;
+        levels.clear();
+        breaks.clear();
+        x_bounds.clear();
+        y_bounds.clear();
+        ascends_from = 0;
+        sorted_to    = 0;
+        return count;
+    }
+
+    // The functions of detail::SeriesColumns that PendingSeriesData::commit()
+    // needs.  Nothing queues only one axis here, and x comes first.
+
+    [[nodiscard]] std::size_t point_count() const { return x.size(); }
+
+    // Before float data replaces the samples: it is not relative to an origin
+    // that an append picked.  Offsets the program set stay.
+    void        drop_picked_x(double& offset) { drop_picked(picked_x, offset); }
+    void        drop_picked_y(double& offset) { drop_picked(picked_y, offset); }
+    static void drop_picked(double& picked, double& offset)
+    {
+        if (picked != 0.0 && offset == picked)
+            offset = 0.0;
+        picked = 0.0;
+    }
+
+    template <typename T>
+    void set_x(std::span<const T> values)
+    {
+        clear();
+        x.append(values);
+    }
+    template <typename T>
+    void set_y(std::span<const T> values)
+    {
+        y.append(values);
+    }
+
+    void append(double px, double py)
+    {
+        x.push_back(px);
+        y.push_back(py);
+    }
+
+    // The first point may pick the offsets of the series.
+    void append_absolute(double px, double py, double& x_offset, double& y_offset)
+    {
+        const bool   empty = x.empty();
+        const double xoff  = x_offset;
+        const double yoff  = y_offset;
+        detail::pick_stream_origins(px, py, empty, empty, x_offset, y_offset);
+        if (x_offset != xoff)
+            picked_x = x_offset;
+        if (y_offset != yoff)
+            picked_y = y_offset;
+        append(px - x_offset, py - y_offset);
+    }
+
+    // T: a float threshold is compared with x rounded to float, as in LineSeries.
+    template <typename T>
+    std::size_t erase_before(T threshold)
+    {
+        return erase_front(
+            partition(0, [threshold](double v) { return static_cast<T>(v) < threshold; }));
+    }
+    template <typename T>
+    std::size_t erase_after(T threshold)
+    {
+        return erase_from(
+            partition(0, [threshold](double v) { return static_cast<T>(v) <= threshold; }));
+    }
+
+    std::size_t trim(std::size_t max_points)
+    {
+        return x.size() > max_points ? erase_front(x.size() - max_points) : 0;
     }
 
     // Looks at the samples that came since the last time.
@@ -199,22 +285,11 @@ ChunkedLineSeries::~ChunkedLineSeries() = default;
 
 // ── Data ingestion ──
 
-// Before float data replaces the samples: it is not relative to an origin that
-// an append picked.  Offsets the program set stay.
-void ChunkedLineSeries::drop_picked_origin()
-{
-    if (impl_->picked_x != 0.0 && x_offset_ == impl_->picked_x)
-        x_offset_ = 0.0;
-    if (impl_->picked_y != 0.0 && y_offset_ == impl_->picked_y)
-        y_offset_ = 0.0;
-    impl_->picked_x = 0.0;
-    impl_->picked_y = 0.0;
-}
-
 // New data comes in place of all samples.
 void ChunkedLineSeries::data_replaced()
 {
-    drop_picked_origin();
+    impl_->drop_picked_x(x_offset_);
+    impl_->drop_picked_y(y_offset_);
     impl_->clear();
     dirty_ = true;
 }
@@ -222,6 +297,11 @@ void ChunkedLineSeries::data_replaced()
 ChunkedLineSeries& ChunkedLineSeries::set_data(std::span<const float> x, std::span<const float> y)
 {
     assert(x.size() == y.size());
+    if (thread_safe_ && pending_)
+    {
+        pending_->replace(x, y);
+        return *this;
+    }
     data_replaced();
     impl_->x.append(x);
     impl_->y.append(y);
@@ -256,6 +336,18 @@ ChunkedLineSeries& ChunkedLineSeries::load_binary(const std::string& path,
     }
     if (interleaved.size() < count * 2)
         return *this;
+
+    if (thread_safe_ && pending_)
+    {
+        std::vector<float> x(count);
+        std::vector<float> y(count);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            x[i] = interleaved[i * 2];
+            y[i] = interleaved[i * 2 + 1];
+        }
+        return set_data(x, y);
+    }
 
     data_replaced();
 
@@ -300,12 +392,7 @@ ChunkedLineSeries& ChunkedLineSeries::load_binary_columns(const std::string& pat
     if (actual == 0)
         return *this;
 
-    data_replaced();
-    impl_->x.append(x_span.subspan(0, actual));
-    impl_->y.append(y_span.subspan(0, actual));
-    impl_->sorted();
-
-    return *this;
+    return set_data(x_span.first(actual), y_span.first(actual));
 }
 
 void ChunkedLineSeries::data_appended()
@@ -317,34 +404,35 @@ void ChunkedLineSeries::data_appended()
 
 void ChunkedLineSeries::append(float x, float y)
 {
+    if (thread_safe_ && pending_)
+    {
+        pending_->append(x, y);
+        return;
+    }
     impl_->x.push_back(x);
     impl_->y.push_back(y);
     data_appended();
 }
 
-void ChunkedLineSeries::push_absolute(double x, double y)
-{
-    const bool   empty = impl_->x.empty();
-    const double xoff  = x_offset_;
-    const double yoff  = y_offset_;
-    detail::pick_stream_origins(x, y, empty, empty, x_offset_, y_offset_);
-    if (x_offset_ != xoff)
-        impl_->picked_x = x_offset_;
-    if (y_offset_ != yoff)
-        impl_->picked_y = y_offset_;
-    impl_->x.push_back(x - x_offset_);
-    impl_->y.push_back(y - y_offset_);
-}
-
 void ChunkedLineSeries::append_f64(double x, double y)
 {
-    push_absolute(x, y);
+    if (thread_safe_ && pending_)
+    {
+        pending_->append_f64(x, y);
+        return;
+    }
+    impl_->append_absolute(x, y, x_offset_, y_offset_);
     data_appended();
 }
 
 void ChunkedLineSeries::append_batch(std::span<const float> x, std::span<const float> y)
 {
     assert(x.size() == y.size());
+    if (thread_safe_ && pending_)
+    {
+        pending_->append_batch(x, y);
+        return;
+    }
     impl_->x.append(x);
     impl_->y.append(y);
     data_appended();
@@ -353,13 +441,34 @@ void ChunkedLineSeries::append_batch(std::span<const float> x, std::span<const f
 void ChunkedLineSeries::append_batch(std::span<const double> x, std::span<const double> y)
 {
     assert(x.size() == y.size());
+    if (thread_safe_ && pending_)
+    {
+        pending_->append_batch(x, y);
+        return;
+    }
     for (std::size_t i = 0; i < x.size(); ++i)
-        push_absolute(x[i], y[i]);
+        impl_->append_absolute(x[i], y[i], x_offset_, y_offset_);
     data_appended();
+}
+
+bool ChunkedLineSeries::commit_pending()
+{
+    if (!pending_ || !pending_->has_pending() || !pending_->commit(*impl_, x_offset_, y_offset_))
+        return false;
+    impl_->sorted();
+    enforce_memory_budget();
+    mark_dirty();
+    return true;
 }
 
 void detail::StoredSamples::append(ChunkedLineSeries& s, const Values& x, const Values& y)
 {
+    if (s.thread_safe_ && s.pending_)
+    {
+        for (std::size_t i = 0; i < size_of(x); ++i)
+            s.pending_->append_stored(value_at(x, i), value_at(y, i));
+        return;
+    }
     const auto add = [](data::Column& column, const Values& v)
     {
         if (v.doubles.empty())
@@ -408,20 +517,58 @@ data::Bounds detail::StoredSamples::y_bounds(const ChunkedLineSeries& s,
 
 std::size_t ChunkedLineSeries::erase_before(float x_threshold)
 {
-    return erase_first(lower_index(x_threshold));
+    if (thread_safe_ && pending_)
+    {
+        pending_->erase_before(x_threshold);
+        return 0;   // Actual count available after commit.
+    }
+    return erased(impl_->erase_before(x_threshold));
 }
 
 std::size_t ChunkedLineSeries::erase_before_f64(double x_threshold)
 {
-    return erase_first(lower_index(x_threshold - x_offset_));
+    if (thread_safe_ && pending_)
+    {
+        pending_->erase_before(x_threshold);
+        return 0;   // Actual count available after commit.
+    }
+    return erased(impl_->erase_before(x_threshold - x_offset_));
 }
 
-std::size_t ChunkedLineSeries::erase_first(std::size_t count)
+std::size_t ChunkedLineSeries::erase_after(float x_threshold)
 {
-    if (count == 0)
+    if (thread_safe_ && pending_)
+    {
+        pending_->erase_after(x_threshold);
         return 0;
-    impl_->erase_front(count);
-    dirty_ = true;
+    }
+    return erased(impl_->erase_after(x_threshold));
+}
+
+std::size_t ChunkedLineSeries::erase_after_f64(double x_threshold)
+{
+    if (thread_safe_ && pending_)
+    {
+        pending_->erase_after(x_threshold);
+        return 0;
+    }
+    return erased(impl_->erase_after(x_threshold - x_offset_));
+}
+
+std::size_t ChunkedLineSeries::trim_to_max_points(std::size_t max_points)
+{
+    if (thread_safe_ && pending_)
+    {
+        pending_->trim_to_max_points(max_points);
+        return 0;
+    }
+    return erased(impl_->trim(max_points));
+}
+
+std::size_t ChunkedLineSeries::erased(std::size_t count)
+{
+    if (count > 0)
+        dirty_ = true;
     return count;
 }
 

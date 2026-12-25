@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <spectra/chunked_series.hpp>
 #include <spectra/event_bus.hpp>
+#include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 
 #include "data_origin.hpp"
@@ -37,6 +39,32 @@ Series::~Series() = default;
 void Series::append_f64(double x, double y)
 {
     append(static_cast<float>(x - x_offset_), static_cast<float>(y - y_offset_));
+}
+
+// The kinds of series whose points can be removed override these.
+
+size_t Series::erase_before(float /*x_threshold*/)
+{
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true))
+        SPECTRA_LOG_WARN("series", "erase_before() does nothing on this kind of series");
+    return 0;
+}
+
+size_t Series::erase_after(float /*x_threshold*/)
+{
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true))
+        SPECTRA_LOG_WARN("series", "erase_after() does nothing on this kind of series");
+    return 0;
+}
+
+size_t Series::trim_to_max_points(size_t /*max_points*/)
+{
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true))
+        SPECTRA_LOG_WARN("series", "trim_to_max_points() does nothing on this kind of series");
+    return 0;
 }
 
 size_t Series::erase_before_f64(double x_threshold)
@@ -97,6 +125,14 @@ void Series::set_thread_safe(bool enabled)
     thread_safe_ = enabled;
     if (enabled && !pending_)
         pending_.reset(new PendingSeriesData());
+
+    static std::atomic<bool> logged{false};
+    if (enabled && !dynamic_cast<const LineSeries*>(this)
+        && !dynamic_cast<const ScatterSeries*>(this)
+        && !dynamic_cast<const ChunkedLineSeries*>(this) && !logged.exchange(true))
+        SPECTRA_LOG_WARN("series",
+                         "set_thread_safe() has no effect on this kind of series: change it on "
+                         "the thread that draws it");
 }
 
 bool Series::commit_pending()
@@ -580,6 +616,52 @@ bool ScatterSeries::set_point_y(size_t idx, float value)
     return true;
 }
 
+size_t ScatterSeries::erase_before(float x_threshold)
+{
+    if (thread_safe_ && pending_)
+    {
+        pending_->erase_before(x_threshold);
+        return 0;   // Actual count available after commit.
+    }
+    const size_t had = point_count();
+    return erased(had, 0, columns_->erase_before(x_threshold));
+}
+
+size_t ScatterSeries::erase_before_f64(double x_threshold)
+{
+    if (thread_safe_ && pending_)
+    {
+        pending_->erase_before(x_threshold);
+        return 0;   // Actual count available after commit.
+    }
+    const size_t had = point_count();
+    return erased(had, 0, columns_->erase_before(x_threshold - x_offset_));
+}
+
+size_t ScatterSeries::erase_after(float x_threshold)
+{
+    if (thread_safe_ && pending_)
+    {
+        pending_->erase_after(x_threshold);
+        return 0;
+    }
+    const size_t had   = point_count();
+    const size_t count = columns_->erase_after(x_threshold);
+    return erased(had, had - count, count);
+}
+
+size_t ScatterSeries::erase_after_f64(double x_threshold)
+{
+    if (thread_safe_ && pending_)
+    {
+        pending_->erase_after(x_threshold);
+        return 0;
+    }
+    const size_t had   = point_count();
+    const size_t count = columns_->erase_after(x_threshold - x_offset_);
+    return erased(had, had - count, count);
+}
+
 size_t ScatterSeries::trim_to_max_points(size_t max_points)
 {
     if (thread_safe_ && pending_)
@@ -587,19 +669,23 @@ size_t ScatterSeries::trim_to_max_points(size_t max_points)
         pending_->trim_to_max_points(max_points);
         return 0;
     }
-    const size_t had     = point_count();
-    const size_t removed = columns_->trim(max_points);
-    if (removed == 0)
+    const size_t had = point_count();
+    return erased(had, 0, columns_->trim(max_points));
+}
+
+size_t ScatterSeries::erased(size_t had, size_t first, size_t count)
+{
+    if (count == 0)
         return 0;
     if (color_values_.size() == had)
     {
-        color_values_.erase(color_values_.begin(),
-                            color_values_.begin() + static_cast<std::ptrdiff_t>(removed));
+        const auto begin = color_values_.begin() + static_cast<std::ptrdiff_t>(first);
+        color_values_.erase(begin, begin + static_cast<std::ptrdiff_t>(count));
         if (!colormap_set_)
             recompute_colormap_range();
     }
     dirty_ = true;
-    return removed;
+    return count;
 }
 
 ScatterSeries& ScatterSeries::format(std::string_view fmt)
@@ -610,7 +696,12 @@ ScatterSeries& ScatterSeries::format(std::string_view fmt)
 
 bool ScatterSeries::commit_pending()
 {
-    if (!pending_ || !pending_->has_pending() || !pending_->commit(*columns_, x_offset_, y_offset_))
+    if (!pending_ || !pending_->has_pending()
+        || !pending_->commit(*columns_,
+                             x_offset_,
+                             y_offset_,
+                             [this](size_t had, size_t first, size_t count)
+                             { erased(had, first, count); }))
         return false;
     mark_dirty();
     return true;

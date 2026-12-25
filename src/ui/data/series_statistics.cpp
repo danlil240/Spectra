@@ -12,12 +12,14 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <limits>
 #include <utility>
 
 #include "core/series_columns.hpp"
 #include "core/stored_samples.hpp"
+#include "ui/overlay/axis_readout.hpp"
 
 namespace spectra
 {
@@ -344,6 +346,7 @@ SeriesStatistics compute_series_statistics(const Series& s, std::optional<XRange
 
 SeriesDescription describe_series(const Series& s)
 {
+    using Kind = StatValue::Kind;
     SeriesDescription out;
     if (const auto* box = dynamic_cast<const BoxPlotSeries*>(&s))
     {
@@ -356,14 +359,16 @@ SeriesDescription describe_series(const Series& s)
             section.axis                = 'y';
             out.points += b.count;
             if (b.count > 0)
-                section.values.push_back({"Values", static_cast<double>(b.count), true});
+                section.values.push_back({"Values", static_cast<double>(b.count), Kind::Count});
             for (const auto& [label, value] : {std::pair{"Median", b.median},
                                                std::pair{"Q1", b.q1},
                                                std::pair{"Q3", b.q3},
                                                std::pair{"Whisker Low", b.whisker_low},
                                                std::pair{"Whisker High", b.whisker_high}})
                 section.values.push_back({label, off + value});
-            section.values.push_back({"Outliers", static_cast<double>(b.outliers.size()), true});
+            section.values.push_back(
+                {"Outliers", static_cast<double>(b.outliers.size()), Kind::Count});
+            section.range = {off + b.whisker_low, off + b.whisker_high};
         }
         return out;
     }
@@ -376,17 +381,18 @@ SeriesDescription describe_series(const Series& s)
     {
         if (c.values)
             out.points = band ? c.samples.size() : out.points + c.samples.size();
-        StatSection section{c.name, c.axis, {}};
-        const auto  add = [&section](const char* label, double value)
-        { section.values.push_back({label, value}); };
+        StatSection section{c.name, c.axis, {}, {}};
+        const auto  add = [&section](const char* label, double value, Kind kind = Kind::Value)
+        { section.values.push_back({label, value, kind}); };
         if (!c.values)
         {
             const Extent e = extent_of(c, 0, c.samples.size());
             if (e.finite == 0)
                 continue;
+            section.range = {e.min, e.max};
             add("Min", e.min);
             add("Max", e.max);
-            add("Range", e.max - e.min);
+            add("Range", e.max - e.min, Kind::Difference);
             add("Mean", e.sum / static_cast<double>(e.finite));
             out.sections.push_back(std::move(section));
             continue;
@@ -396,20 +402,21 @@ SeriesDescription describe_series(const Series& s)
         if (st.y_finite == 0)
             continue;
         if (groups)
-            section.values.push_back({"Values", static_cast<double>(st.y_finite), true});
+            section.values.push_back({"Values", static_cast<double>(st.y_finite), Kind::Count});
+        section.range = {st.ymin, st.ymax};
         add("Min", st.ymin);
         add("Max", st.ymax);
-        add("Range", st.ymax - st.ymin);
+        add("Range", st.ymax - st.ymin, Kind::Difference);
         add("Mean", st.y_mean);
         add("Median", st.y_median);
-        add("Std (sample)", st.y_std);
+        add("Std (sample)", st.y_std, Kind::Difference);
         add("RMS", st.y_rms);
         if (st.y_finite >= 4)
         {
             if (!groups)
             {
                 out.sections.push_back(std::move(section));
-                section = {"Percentiles", c.axis, {}};
+                section = {"Percentiles", c.axis, section.range, {}};
             }
             add("P5", st.p05);
             add("P25 (Q1)", st.p25);
@@ -417,12 +424,88 @@ SeriesDescription describe_series(const Series& s)
                 add("P50 (Med)", st.y_median);
             add("P75 (Q3)", st.p75);
             add("P95", st.p95);
-            add("IQR", st.p75 - st.p25);
+            add("IQR", st.p75 - st.p25, Kind::Difference);
         }
         out.sections.push_back(std::move(section));
     }
     out.preview = preview_of(s, columns);
     return out;
+}
+
+// ─── Numbers as text ────────────────────────────────────────────────────────
+
+namespace
+{
+
+constexpr double SECONDS_PER_DAY = 86400.0;
+
+bool is_date(const Axes* axes, char axis)
+{
+    return (axis == 'x' && ui::axis_is_datetime(axes, ui::ReadoutAxis::X))
+           || (axis == 'y' && ui::axis_is_datetime(axes, ui::ReadoutAxis::Y));
+}
+
+bool whole_day(double t)
+{
+    return std::fmod(t, SECONDS_PER_DAY) == 0.0 && !is_time_of_day(t);
+}
+
+}   // namespace
+
+std::string statistics_text(const Axes* axes, char axis, double v, const XRange& range)
+{
+    const double span = range.hi - range.lo;
+    if (is_date(axes, axis))
+    {
+        if (whole_day(v) && whole_day(range.lo) && whole_day(range.hi))
+            return format_datetime_readout(v, SECONDS_PER_DAY);
+        return format_datetime_readout(v, span > 0.0 ? std::min(1.0, span * 1e-3) : 0.0);
+    }
+    constexpr int LEAST   = 6;
+    constexpr int MOST    = 15;
+    int           digits  = LEAST;
+    const double  largest = std::max(std::abs(range.lo), std::abs(range.hi));
+    if (span > 0.0 && std::isfinite(span))
+        digits = std::max(digits, static_cast<int>(std::ceil(std::log10(largest / span))) + 4);
+    // No exponent for a number that is only somewhat longer.
+    if (const double size = std::abs(v); size >= 1.0 && size < 1e12)
+        digits = std::max(digits, static_cast<int>(std::floor(std::log10(size))) + 1);
+    return std::format("{:.{}g}", v, std::min(digits, MOST));
+}
+
+std::string exact_text(const Axes* axes, char axis, double v)
+{
+    if (is_date(axes, axis))
+        return format_datetime_readout(v, v == std::floor(v) ? 1.0 : 1e-6);
+    // 47 + 0.3977419 is not exactly 47.3977419, but as near as a sum gets.
+    std::string  text = std::format("{:.15g}", v);
+    const double read = std::strtod(text.c_str(), nullptr);
+    if (std::abs(read - v) <= 2.0 * std::numeric_limits<double>::epsilon() * std::abs(v))
+        return text;
+    return std::format("{}", v);
+}
+
+std::string stat_value_text(const Axes*        axes,
+                            const StatSection& section,
+                            const StatValue&   v,
+                            bool               exact)
+{
+    if (v.kind == StatValue::Kind::Count)
+        return std::format("{:.0f}", v.value);
+    if (v.kind == StatValue::Kind::Difference)
+    {
+        if (exact || !is_date(axes, section.axis))
+            return exact ? exact_text(nullptr, 0, v.value)
+                         : statistics_text(nullptr, 0, v.value, {});
+        constexpr double HOUR = 3600.0;
+        if (v.value >= 2.0 * SECONDS_PER_DAY)
+            return std::format("{:.4g} days", v.value / SECONDS_PER_DAY);
+        if (v.value >= 2.0 * HOUR)
+            return std::format("{:.4g} h", v.value / HOUR);
+        return std::format("{:.6g} s", v.value);
+    }
+    return exact ? exact_text(axes, section.axis, v.value)
+                 : statistics_text(axes, section.axis, v.value, section.range);
 }
 
 // ─── Statistics table ───────────────────────────────────────────────────────
@@ -603,10 +686,11 @@ std::string statistics_tsv(const std::vector<StatisticsRow>& rows)
 {
     std::string out =
         "series\taxis\tn\tmin\tmax\tmean\tmedian\tstd\trms\tp5\tp95\tx from\tx to\tNaN\n";
-    auto num = [](double v) { return std::isnan(v) ? "" : std::format("{:.6g}", v); };
     for (const auto& r : rows)
     {
-        const auto& s = r.stats;
+        const auto& s   = r.stats;
+        const auto  num = [&r](double v, char axis = 'y')
+        { return std::isnan(v) ? std::string() : exact_text(r.axes, axis, v); };
         out += r.name + '\t' + (r.right_axis ? "right" : "left") + '\t' + std::to_string(s.y_finite)
                + '\t';
         if (s.y_finite == 0)
@@ -614,12 +698,12 @@ std::string statistics_tsv(const std::vector<StatisticsRow>& rows)
         else
         {
             out += num(s.ymin) + '\t' + num(s.ymax) + '\t' + num(s.y_mean) + '\t' + num(s.y_median)
-                   + '\t' + num(s.y_std) + '\t' + num(s.y_rms) + '\t'
+                   + '\t' + num(s.y_std, 0) + '\t' + num(s.y_rms) + '\t'
                    + (s.y_finite >= 4 ? num(s.p05) : "") + '\t'
                    + (s.y_finite >= 4 ? num(s.p95) : "") + '\t';
         }
         if (s.x_finite > 0)
-            out += num(s.xmin) + '\t' + num(s.xmax);
+            out += num(s.xmin, 'x') + '\t' + num(s.xmax, 'x');
         else
             out += '\t';
         out += '\t' + std::to_string(s.y_nonfinite) + '\n';

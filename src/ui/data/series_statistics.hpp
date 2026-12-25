@@ -78,15 +78,22 @@ SeriesStatistics compute_series_statistics(const Series&         s,
 
 struct StatValue
 {
+    enum class Kind : uint8_t
+    {
+        Value,        // a value on the axis: a date on a date axis
+        Difference,   // of two values, in the unit of the axis
+        Count,        // of samples
+    };
     const char* label = "";
     double      value = 0.0;
-    bool        count = false;   // a number of samples
+    Kind        kind  = Kind::Value;
 };
 
 struct StatSection
 {
     std::string            title;
     char                   axis = 0;   // SampleColumn::axis
+    XRange                 range;      // of its samples, for statistics_text()
     std::vector<StatValue> values;
 };
 
@@ -99,6 +106,20 @@ struct SeriesDescription
 };
 
 SeriesDescription describe_series(const Series& s);
+
+// ─── Numbers as text ────────────────────────────────────────────────────────
+
+// A value on an axis ('x' or 'y') of `axes`, with the digits that tell values in
+// `range` apart: 2700754, not 2.70075e+06.  A date on a date axis.
+std::string statistics_text(const Axes* axes, char axis, double v, const XRange& range);
+
+// The same to copy: it reads back as the value.
+std::string exact_text(const Axes* axes, char axis, double v);
+
+std::string stat_value_text(const Axes*        axes,
+                            const StatSection& section,
+                            const StatValue&   v,
+                            bool               exact = false);
 
 // ─── Extent of an axes' data ────────────────────────────────────────────────
 

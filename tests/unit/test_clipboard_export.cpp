@@ -1,11 +1,14 @@
 #include <gtest/gtest.h>
 #include <cstdlib>
 #include <span>
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
 #include <vector>
 
 #include "ui/data/clipboard_export.hpp"
+#include "ui/data/csv_loader.hpp"
 
 using namespace spectra;
 
@@ -226,4 +229,32 @@ TEST(ClipboardExport, SmallValuesAfterALargeFirstOneAreWrittenAsGiven)
                                         "-12.34",
                                         "1700086400.123456",
                                         "0.001"}));
+}
+
+// Dates stay dates, written with as many digits as the column needs, and the file
+// opens with the same times.
+TEST(ClipboardExport, TimesOnADateAxisAreWrittenAsDates)
+{
+    constexpr double T     = 1735776000.0;   // 2025-01-02 00:00:00
+    const auto       table = [](const std::vector<double>& times, bool dates = true)
+    {
+        Figure fig;
+        Axes&  ax = fig.subplot(1, 1, 1);
+        ax.xlabel("date");
+        ax.xaxis_datetime(dates);
+        ax.line(times, std::vector<double>(times.size(), 1.5)).label("v");
+        const std::string csv  = figure_series_table(fig, {}, ',');
+        const CsvData     read = parse_csv_text(csv);
+        EXPECT_EQ(read.is_datetime(0), dates) << csv;
+        EXPECT_EQ(read.columns.size(), 2u);
+        for (size_t i = 0; i < times.size() && i < read.columns[0].size(); ++i)
+            EXPECT_NEAR(read.columns[0][i], times[i], 1e-6) << csv;
+        return csv;
+    };
+    EXPECT_EQ(table({T, T + 86400.0}), "date,v\n2025-01-02,1.5\n2025-01-03,1.5\n");
+    EXPECT_EQ(table({T, T + 90.0}), "date,v\n2025-01-02 00:00:00,1.5\n2025-01-02 00:01:30,1.5\n");
+    EXPECT_EQ(table({T, T + 0.25}),
+              "date,v\n2025-01-02 00:00:00.00,1.5\n2025-01-02 00:00:00.25,1.5\n");
+    EXPECT_EQ(table({T, T + 1.0}, false), "date,v\n1735776000,1.5\n1735776001,1.5\n");
+    EXPECT_EQ(table({36000.0, 36001.0}), "date,v\n10:00:00,1.5\n10:00:01,1.5\n");
 }

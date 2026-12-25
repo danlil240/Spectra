@@ -26,9 +26,10 @@ namespace spectra
 // all write values this way.
 struct ExportColumnFormat
 {
-    double offset  = 0.0;
-    int    digits  = 0;       // significant digits, 0 = shortest
-    bool   doubles = false;   // some values are not floats
+    double offset    = 0.0;
+    int    digits    = 0;       // significant digits, 0 = shortest
+    bool   doubles   = false;   // some values are not floats
+    double date_step = 0.0;     // > 0: dates (Unix seconds), written to this many seconds
 };
 ExportColumnFormat export_format_for_column(double offset, const data::SampleView& stored);
 std::string        format_export_value(double stored, const ExportColumnFormat& format);
@@ -50,6 +51,8 @@ struct SeriesTableOptions
     bool shared_x = false;
     // Header of the shared x column ("" = "x").
     std::string x_header;
+    // Whether the x of the series are dates (unset = no): written as such.
+    std::function<bool(const Series&)> x_is_date;
     // Keep only the rows whose x lies in the range this returns for the
     // series (false / unset = all rows).
     std::function<bool(const Series&, double& x_min, double& x_max)> x_range;

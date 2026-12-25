@@ -257,8 +257,61 @@ TEST(SeriesStatisticsTable, TsvHasAHeaderAndOneLinePerRow)
     const std::string tsv = statistics_tsv(statistics_rows(fig, {}, false));
     EXPECT_EQ(tsv,
               "series\taxis\tn\tmin\tmax\tmean\tmedian\tstd\trms\tp5\tp95\tx from\tx to\tNaN\n"
-              "sig\tleft\t4\t1\t4\t2.5\t2.5\t1.29099\t2.73861\t1.15\t3.85\t0\t3\t0\n"
+              "sig\tleft\t4\t1\t4\t2.5\t2.5\t1.2909944487358056\t2.73861278752583\t1.15\t3.85\t0"
+              "\t3\t0\n"
               "empty\tleft\t0\t\t\t\t\t\t\t\t\t0\t1\t2\n");
+}
+
+// As many digits as tell the values of a series apart.
+TEST(StatisticsText, HasTheDigitsThatTheRangeNeeds)
+{
+    const auto text = [](double v, double lo, double hi)
+    { return statistics_text(nullptr, 'y', v, {lo, hi}); };
+    EXPECT_EQ(text(2700754, 2700754, 23400000), "2700754");
+    EXPECT_EQ(text(12345678.9, 2700754, 23400000), "12345679");
+    EXPECT_EQ(text(47.3977419, 47.3977419, 47.3978418), "47.3977419");
+    EXPECT_EQ(text(1735776000.25, 1735776000.0, 1735776010.0), "1735776000.25");
+    EXPECT_EQ(text(1.0 / 3.0, 0.0, 1.0), "0.333333");
+    EXPECT_EQ(text(5.0, 5.0, 5.0), "5");
+    EXPECT_EQ(text(-0.00001234567, -1.0, 1.0), "-1.23457e-05");
+    EXPECT_EQ(text(1.5e300, 0.0, 1.5e300), "1.5e+300");
+
+    // The text to copy reads back as the value, without the noise of a sum.
+    EXPECT_EQ(exact_text(nullptr, 'y', 47.0 + 0.3977419), "47.3977419");
+    EXPECT_EQ(exact_text(nullptr, 'y', 1735776000.123456), "1735776000.123456");
+    EXPECT_EQ(exact_text(nullptr, 'y', 1.0 / 3.0), "0.3333333333333333");
+}
+
+TEST(StatisticsText, ShowsDatesOnADateAxis)
+{
+    constexpr double DAY = 86400.0;
+    constexpr double T   = 1735776000.0;   // 2025-01-02 00:00:00
+    Figure           fig;
+    Axes&            ax = fig.subplot(1, 1, 1);
+    ax.xaxis_datetime(true);
+    const XRange days{T, T + 60 * DAY};
+    EXPECT_EQ(statistics_text(&ax, 'x', T, days), "2025-01-02");
+    EXPECT_EQ(statistics_text(&ax, 'x', T + 0.5 * DAY, days), "2025-01-02 12:00:00");   // a mean
+    EXPECT_EQ(statistics_text(&ax, 'x', T, {T, T + 2.0}), "2025-01-02 00:00:00.000");
+    EXPECT_EQ(statistics_text(&ax, 'y', T, days), "1735776000");
+    EXPECT_EQ(exact_text(&ax, 'x', T), "2025-01-02 00:00:00");
+    EXPECT_EQ(exact_text(&ax, 'x', T + 0.25), "2025-01-02 00:00:00.250000");
+    const StatSection section{"X Axis", 'x', days, {}};
+    const auto        range = [&](double seconds)
+    { return stat_value_text(&ax, section, {"Range", seconds, StatValue::Kind::Difference}); };
+    EXPECT_EQ(range(60 * DAY), "60 days");
+    EXPECT_EQ(range(9000.0), "2.5 h");
+    EXPECT_EQ(range(90.0), "90 s");
+    // A time of day has no date; a time on a plain axis is a number.
+    EXPECT_EQ(statistics_text(&ax, 'x', 0.5 * DAY, {0.0, DAY}), "12:00:00");
+    EXPECT_EQ(statistics_text(nullptr, 'x', T, days), "1735776000");
+
+    auto& s = ax.line(std::vector<double>{T, T + DAY}, std::vector<double>{2700754, 9e6});
+    s.label("volume");
+    const std::string tsv = statistics_tsv(statistics_rows(fig, {}, false));
+    EXPECT_NE(tsv.find("volume\tleft\t2\t2700754\t9000000\t"), std::string::npos) << tsv;
+    EXPECT_NE(tsv.find("\t2025-01-02 00:00:00\t2025-01-03 00:00:00\t0\n"), std::string::npos)
+        << tsv;
 }
 
 TEST(AxesExtent, CoversWhatEveryKindOfSeriesShows)

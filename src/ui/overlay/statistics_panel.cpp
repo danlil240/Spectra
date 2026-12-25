@@ -7,7 +7,6 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
-#include <format>
 #include <functional>
 #include <iterator>
 
@@ -76,11 +75,6 @@ Keys make_keys(const Figure* fig, std::span<const Series* const> selection, bool
             add_axes_keys(keys, *twin, visible_range);
     }
     return keys;
-}
-
-std::string num(double v)
-{
-    return std::format("{:.6g}", v);
 }
 
 }   // namespace
@@ -216,12 +210,20 @@ void StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> sel
             {
                 ImGui::TableNextColumn();
                 const bool shown = any && (k < 6 || pct) && !std::isnan(vals[k]);
-                ImGui::TextUnformatted(shown ? num(vals[k]).c_str() : "-");
+                // The deviation is a difference: no date, its own digits.
+                const bool        deviation = k == 4;
+                const XRange      range     = deviation ? XRange{} : XRange{s.ymin, s.ymax};
+                const std::string text =
+                    shown ? statistics_text(r.axes, deviation ? 0 : 'y', vals[k], range) : "-";
+                ImGui::TextUnformatted(text.c_str());
             }
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(s.x_finite > 0 ? num(s.xmin).c_str() : "-");
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(s.x_finite > 0 ? num(s.xmax).c_str() : "-");
+            for (const double x : {s.xmin, s.xmax})
+            {
+                ImGui::TableNextColumn();
+                const std::string text =
+                    s.x_finite > 0 ? statistics_text(r.axes, 'x', x, {s.xmin, s.xmax}) : "-";
+                ImGui::TextUnformatted(text.c_str());
+            }
             ImGui::TableNextColumn();
             ImGui::Text("%zu", s.y_nonfinite);
             ImGui::PopID();

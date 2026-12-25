@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/datetime_ticks.hpp"
 #include "core/series_columns.hpp"
 
 namespace spectra
@@ -128,7 +129,9 @@ double without_rounding(double offset, double stored)
 // 1e7 + 0.123 or a Unix timestamp is not rounded away.
 void append_value(std::string& out, double stored, const ExportColumnFormat& format)
 {
-    if (format.doubles)
+    if (format.date_step > 0.0)
+        out += format_datetime_readout(format.offset + stored, format.date_step);
+    else if (format.doubles)
         append_shortest(out, without_rounding(format.offset, stored));
     else if (format.offset == 0.0)
         append_shortest(out, static_cast<float>(stored));
@@ -136,6 +139,32 @@ void append_value(std::string& out, double stored, const ExportColumnFormat& for
         out += std::format("{}", format.offset + stored);
     else
         out += std::format("{:.{}g}", format.offset + stored, format.digits);
+}
+
+// The largest step of a day, a second or a part of it that every time fits.  One
+// for the column: dates of two forms do not read back.
+double date_step_of(double offset, const data::SampleView& stored)
+{
+    constexpr double DAY       = 86400.0;
+    constexpr double PRECISION = 5e-7;   // of a double with the seconds since 1970
+    constexpr int    DIGITS    = 6;
+    bool             days      = true;
+    int              digits    = 0;
+    for (size_t i = 0; i < stored.size() && digits < DIGITS; ++i)
+    {
+        const double t = offset + stored[i];
+        if (!std::isfinite(t))
+            continue;
+        days = days && std::fmod(t, DAY) == 0.0 && !is_time_of_day(t);
+        while (digits < DIGITS)
+        {
+            const double scale = std::pow(10.0, digits);
+            if (std::abs(t * scale - std::round(t * scale)) < PRECISION * scale)
+                break;
+            ++digits;
+        }
+    }
+    return days && digits == 0 ? DAY : std::pow(10.0, -digits);
 }
 
 }   // namespace
@@ -270,6 +299,8 @@ std::string series_to_table(const std::vector<const Series*>& series,
         }
 
         c.x_format = export_format_for_column(s->x_offset(), c.xs);
+        if (options.x_is_date && options.x_is_date(*s))
+            c.x_format.date_step = date_step_of(s->x_offset(), c.xs);
         c.y_format = export_format_for_column(s->y_offset(), c.ys);
         max_rows   = std::max(max_rows, c.count);
         cols.push_back(std::move(c));
@@ -452,9 +483,19 @@ std::string figure_series_table(const Figure&           figure,
         return {};
 
     SeriesTableOptions table;
-    table.sep      = sep;
-    table.shared_x = options.shared_x;
-    table.x_header = x_header;
+    table.sep       = sep;
+    table.shared_x  = options.shared_x;
+    table.x_header  = x_header;
+    table.x_is_date = [&owners](const Series& s)
+    {
+        return std::any_of(owners.begin(),
+                           owners.end(),
+                           [&s](const auto& owner)
+                           {
+                               return owner.first == &s && owner.second->xaxis_datetime()
+                                      && owner.second->xscale() == ScaleType::Linear;
+                           });
+    };
     if (options.x_range_set)
     {
         table.x_range = [&options](const Series&, double& lo, double& hi)

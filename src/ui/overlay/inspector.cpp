@@ -25,6 +25,7 @@
     #include <vector>
 
     #include "core/axis_text_style.hpp"
+    #include "core/figure_layout.hpp"
     #include "ipc/figure_document.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/commands/command_registry.hpp"
@@ -2768,6 +2769,18 @@ void Inspector::draw_histogram_bins_field(HistogramSeries& hist)
     }
 }
 
+// The axes that shows `s`, if it is a 2D one.
+static const Axes* axes_of(const Figure* fig, const Series& s)
+{
+    if (!fig)
+        return nullptr;
+    for (const Axes* ax : axes_with_twins(*fig))
+        for (const auto& sp : ax->series())
+            if (sp.get() == &s)
+                return ax;
+    return nullptr;
+}
+
 // Computed again only when the series or its data changes.
 const SeriesDescription& Inspector::description_of(const Series& s)
 {
@@ -2782,7 +2795,8 @@ const SeriesDescription& Inspector::description_of(const Series& s)
 
 void Inspector::draw_series_statistics(const Series& s)
 {
-    const SeriesDescription& d = description_of(s);
+    const SeriesDescription& d    = description_of(s);
+    const Axes*              axes = axes_of(ctx_.figure, s);   // for its dates
     widgets::stat_row("Points", std::format("{}", d.points).c_str());
     if (d.nonfinite > 0)
         widgets::stat_row("NaN / Inf", std::format("{}", d.nonfinite).c_str());
@@ -2793,7 +2807,7 @@ void Inspector::draw_series_statistics(const Series& s)
         widgets::separator_label(section.title.c_str(), font_heading_);
         widgets::small_spacing();
         for (const StatValue& v : section.values)
-            widgets::stat_row(v.label, std::format("{:.6g}", v.value).c_str());
+            widgets::stat_row(v.label, stat_value_text(axes, section, v).c_str());
     }
     if (d.sections.empty())
         return;
@@ -2811,7 +2825,8 @@ void Inspector::draw_series_statistics(const Series& s)
             const char* separator = " ";
             for (const StatValue& v : section.values)
             {
-                text += std::format("{}{}={}", separator, v.label, v.value);
+                text += separator + std::string(v.label) + "="
+                        + stat_value_text(axes, section, v, true);
                 separator = ", ";
             }
             text += '\n';
@@ -2851,16 +2866,19 @@ void Inspector::draw_axes_statistics(const Axes& ax)
     if (extent.points > 0)
     {
         widgets::small_spacing();
+        const auto text = [&ax](char axis, const XRange& range)
+        {
+            return "[" + statistics_text(&ax, axis, range.lo, range) + ", "
+                   + statistics_text(&ax, axis, range.hi, range) + "]";
+        };
 
         if (extent.x.lo <= extent.x.hi)
         {
-            widgets::stat_row("X Extent",
-                              std::format("[{:.4g}, {:.4g}]", extent.x.lo, extent.x.hi).c_str());
+            widgets::stat_row("X Extent", text('x', extent.x).c_str());
         }
         if (extent.y.lo <= extent.y.hi)
         {
-            widgets::stat_row("Y Extent",
-                              std::format("[{:.4g}, {:.4g}]", extent.y.lo, extent.y.hi).c_str());
+            widgets::stat_row("Y Extent", text('y', extent.y).c_str());
         }
     }
 }

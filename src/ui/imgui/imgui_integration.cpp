@@ -1887,10 +1887,12 @@ void ImGuiIntegration::build_empty_ui()
     // Draw welcome screen with centered logo.  WindowRuntime clears the window
     // to its background colour: a fill here would cover the scene of an add-on.
     const ImGuiIO& io = ImGui::GetIO();
-    spectra::Rect  free_area{0.0f, 0.0f, io.DisplaySize.x, io.DisplaySize.y};
+    const float    menu_h =
+        ImGui::GetFrameHeight() + 2.0f * (theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f);
+    spectra::Rect free_area{0.0f, menu_h, io.DisplaySize.x, io.DisplaySize.y - menu_h};
     if (dock_canvas_override_)
         free_area = layout_manager_->canvas_rect();
-    draw_welcome_screen(free_area.x, free_area.w, io.DisplaySize.y, dt);
+    draw_welcome_screen(free_area);
 
     // CSV files dropped or passed on the command line before any figure exists.
     process_pending_opens();
@@ -2380,9 +2382,8 @@ const WelcomeRecent& ImGuiIntegration::recent()
     return recent_;
 }
 
-void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float display_h, float dt)
+void ImGuiIntegration::draw_welcome_screen(const spectra::Rect& area)
 {
-    (void)dt;
     namespace tokens   = ui::tokens;
     const auto& colors = theme_colors();
     ImDrawList* bg     = ImGui::GetBackgroundDrawList();
@@ -2390,10 +2391,8 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     // Sizes below are for 100 %.
     const float scale = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
 
-    // Menu bar height offset
-    const float menu_h    = ImGui::GetFrameHeight() + 2.0f * scale;
-    const float content_h = std::max(0.0f, display_h - menu_h);
-    const float cx        = std::floor(left + display_w * 0.5f);
+    const float content_h = std::max(0.0f, area.h);
+    const float cx        = std::floor(area.x + area.w * 0.5f);
 
     ImFont*     body_font    = ImGui::GetFont();
     const float body_size    = ImGui::GetFontSize();
@@ -2443,10 +2442,10 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     const float side     = tokens::SPACE_6 * scale;
     const float col_gap  = tokens::SPACE_12 * scale;
     const float wide_col = 300.0f * scale;
-    const bool  two_cols = display_w >= 2.0f * wide_col + col_gap + 2.0f * side;
+    const bool  two_cols = area.w >= 2.0f * wide_col + col_gap + 2.0f * side;
     const float col_w =
         two_cols ? wide_col
-                 : std::max(160.0f * scale, std::min(360.0f * scale, display_w - 2.0f * side));
+                 : std::max(160.0f * scale, std::min(360.0f * scale, area.w - 2.0f * side));
     const float footer_h      = 64.0f * scale;
     const float avail_h       = std::max(0.0f, content_h - footer_h - tokens::SPACE_4 * scale);
     const float start_h       = header_h + row_h * static_cast<float>(actions.size());
@@ -2483,7 +2482,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     recent.resize(std::min(recent.size(), recent_rows));
 
     const float total_h = hero_height() + cols_height(recent_rows);
-    float       y       = menu_h + std::max(tokens::SPACE_4 * scale, (avail_h - total_h) * 0.45f);
+    float       y       = area.y + std::max(tokens::SPACE_4 * scale, (avail_h - total_h) * 0.45f);
 
     // ── Logo, title, subtitle ──
     if (show_hero)
@@ -2700,12 +2699,11 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
         welcome_command_shortcut(command_registry_, shortcut_manager_, "app.command_palette");
     if (!palette.empty())
         hint += "  \xC2\xB7  " + palette + "  Command palette";
-    if (body_font->CalcTextSizeA(small_size, FLT_MAX, 0.0f, hint.c_str()).x
-        > display_w - 2.0f * side)
+    if (body_font->CalcTextSizeA(small_size, FLT_MAX, 0.0f, hint.c_str()).x > area.w - 2.0f * side)
         hint = "Drop CSV, ULog or MCAP files anywhere";
     centered_text(body_font,
                   small_size,
-                  display_h - 52.0f * scale,
+                  area.y + area.h - 52.0f * scale,
                   ui::to_imu32(colors.text_secondary, 0.9f),
                   hint.c_str());
     {
@@ -2716,7 +2714,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     #endif
         centered_text(body_font,
                       11.0f * scale,
-                      display_h - 28.0f * scale,
+                      area.y + area.h - 28.0f * scale,
                       ui::to_imu32(colors.text_tertiary, 0.86f),
                       ver);
     }

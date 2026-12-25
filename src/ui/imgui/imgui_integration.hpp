@@ -1592,7 +1592,8 @@ class ImGuiIntegration
     void destroy_logo_textures();
     // Over the width @p display_w from @p left: the part of the window that no
     // docked panel covers.
-    void draw_welcome_screen(float left, float display_w, float display_h, float dt);
+    // In the part of the window that no panel takes.
+    void draw_welcome_screen(const spectra::Rect& area);
     // Runs a welcome-screen action (registry command or WELCOME_*_ID pseudo id).
     void run_welcome_action(const std::string& id);
     // Shows the Topics panel (start page "Topics / connect...").

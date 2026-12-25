@@ -312,6 +312,7 @@ SettingsData merge_with_file(const SettingsData& file,
     take(&SettingsData::nav_rail_visible);
     take(&SettingsData::timeline_visible);
     take(&SettingsData::ui_scale);
+    take(&SettingsData::motion);
     take(&SettingsData::transform_output);
     take(&SettingsData::last_export_dir);
     take(&SettingsData::export_dialog);

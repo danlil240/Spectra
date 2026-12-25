@@ -284,10 +284,18 @@ std::string normalize_recent_path(const std::string& file)
 }
 }   // namespace
 
+void RecentLayouts::reload()
+{
+    std::error_code ec;
+    if (!path_.empty() && std::filesystem::exists(path_, ec))
+        load();
+}
+
 void RecentLayouts::push(const std::string& file)
 {
     if (file.empty())
         return;
+    reload();
     const std::string norm = normalize_recent_path(file);
     entries_.erase(std::remove(entries_.begin(), entries_.end(), norm), entries_.end());
     entries_.insert(entries_.begin(), norm);
@@ -298,6 +306,7 @@ void RecentLayouts::push(const std::string& file)
 
 void RecentLayouts::remove(const std::string& file)
 {
+    reload();
     const std::string norm = normalize_recent_path(file);
     entries_.erase(std::remove_if(entries_.begin(),
                                   entries_.end(),

@@ -763,8 +763,11 @@ void ThemeManager::apply_to_imgui()
     imgui_colors[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0.15f);   // Subtle depth shadow
 
     // Text
-    imgui_colors[ImGuiCol_Text]         = lin(colors.text_primary, 1.0f);
-    imgui_colors[ImGuiCol_TextDisabled] = lin(colors.text_tertiary, 1.0f);
+    imgui_colors[ImGuiCol_Text]            = lin(colors.text_primary, 1.0f);
+    imgui_colors[ImGuiCol_TextDisabled]    = lin(colors.text_tertiary, 1.0f);
+    imgui_colors[ImGuiCol_TextLink]        = lin(colors.accent, 1.0f);
+    imgui_colors[ImGuiCol_TextSelectedBg]  = lin(colors.accent, 0.35f);
+    imgui_colors[ImGuiCol_InputTextCursor] = lin(colors.text_primary, 1.0f);
 
     // Frame backgrounds — use input_bg token with visible hover lift
     imgui_colors[ImGuiCol_FrameBg]        = lin(colors.input_bg, 1.0f);
@@ -786,8 +789,10 @@ void ThemeManager::apply_to_imgui()
     imgui_colors[ImGuiCol_ScrollbarGrabHovered] = lin(colors.text_secondary, 1.0f);
     imgui_colors[ImGuiCol_ScrollbarGrabActive]  = lin(colors.accent, 1.0f);
 
-    // Check mark
-    imgui_colors[ImGuiCol_CheckMark] = lin(colors.accent, 1.0f);
+    // Check mark and slider handles
+    imgui_colors[ImGuiCol_CheckMark]        = lin(colors.accent, 1.0f);
+    imgui_colors[ImGuiCol_SliderGrab]       = lin(colors.accent, 1.0f);
+    imgui_colors[ImGuiCol_SliderGrabActive] = lin(colors.accent_hover, 1.0f);
 
     // Buttons — clear state progression: rest → hover → press
     imgui_colors[ImGuiCol_Button]        = lin(colors.bg_tertiary, 0.92f);
@@ -810,11 +815,14 @@ void ThemeManager::apply_to_imgui()
     imgui_colors[ImGuiCol_ResizeGripActive]  = lin(colors.accent, 1.0f);
 
     // Tabs — clear active tab with strong contrast, visible hover lift
-    imgui_colors[ImGuiCol_Tab]               = lin(tab_idle, 0.90f);
-    imgui_colors[ImGuiCol_TabHovered]        = lin(tab_hover, 0.95f);
-    imgui_colors[ImGuiCol_TabSelected]       = lin(tab_selected, 1.0f);
-    imgui_colors[ImGuiCol_TabDimmed]         = lin(colors.bg_secondary, 0.55f);
-    imgui_colors[ImGuiCol_TabDimmedSelected] = lin(tab_selected, 0.82f);
+    imgui_colors[ImGuiCol_Tab]                       = lin(tab_idle, 0.90f);
+    imgui_colors[ImGuiCol_TabHovered]                = lin(tab_hover, 0.95f);
+    imgui_colors[ImGuiCol_TabSelected]               = lin(tab_selected, 1.0f);
+    imgui_colors[ImGuiCol_TabDimmed]                 = lin(colors.bg_secondary, 0.55f);
+    imgui_colors[ImGuiCol_TabDimmedSelected]         = lin(tab_selected, 0.82f);
+    imgui_colors[ImGuiCol_TabSelectedOverline]       = lin(colors.accent, 1.0f);
+    imgui_colors[ImGuiCol_TabDimmedSelectedOverline] = lin(colors.accent, 0.0f);
+    imgui_colors[ImGuiCol_UnsavedMarker]             = lin(colors.text_primary, 1.0f);
 
     // Plot lines (for ImGui plot widgets)
     imgui_colors[ImGuiCol_PlotLines]            = lin(colors.accent, 1.0f);
@@ -828,10 +836,13 @@ void ThemeManager::apply_to_imgui()
     imgui_colors[ImGuiCol_TableBorderLight]  = lin(colors.border_subtle, 1.0f);
     imgui_colors[ImGuiCol_TableRowBg]        = ImVec4(0, 0, 0, 0);
     imgui_colors[ImGuiCol_TableRowBgAlt]     = lin(colors.bg_tertiary, 0.5f);
+    imgui_colors[ImGuiCol_TreeLines]         = lin(colors.border_default);
 
     // Drag and drop — muted accent, not shouty
-    imgui_colors[ImGuiCol_DragDropTarget] = lin(colors.accent, 0.7f);
-    imgui_colors[ImGuiCol_DockingPreview] = lin(colors.accent, 0.45f);
+    imgui_colors[ImGuiCol_DragDropTarget]   = lin(colors.accent, 0.7f);
+    imgui_colors[ImGuiCol_DragDropTargetBg] = ImVec4(0, 0, 0, 0);
+    imgui_colors[ImGuiCol_DockingPreview]   = lin(colors.accent, 0.45f);
+    imgui_colors[ImGuiCol_DockingEmptyBg]   = lin(colors.bg_primary, 1.0f);
 
     // Navigation — strong focus indicators for keyboard navigation
     imgui_colors[ImGuiCol_NavHighlight]          = lin(colors.focus_ring, 0.80f);

@@ -410,8 +410,20 @@ class Px4Window
         return redraw;
     }
 
+    // The figure a window starts with, as long as nothing was put into it; else null.
+    Figure* untouched_figure()
+    {
+        const auto shown = host_.shown_figures();
+        if (shown.size() != 1 || !shown.front() || !shown.front()->all_axes().empty())
+            return nullptr;
+        for (const auto& ax : shown.front()->axes())
+            if (ax && (!ax->series().empty() || !ax->annotations().empty() || !ax->title().empty()))
+                return nullptr;   // a title: a preset that is being read
+        return shown.front();
+    }
+
     // Draws the usual plots of the logs the user opened since the last look.  In a Spectra
-    // that was not started for PX4 only when the window shows no figure yet.
+    // that was not started for PX4 only when the window shows no plot yet.
     bool open_new_logs()
     {
         ui::logs::LogBrowserPanel* logs = host_.log_browser();
@@ -424,18 +436,20 @@ class Px4Window
         bool drawn = false;
         for (const uint32_t id : fresh)
         {
-            Px4LogFileView* view = find_px4_file_view(*logs, id);
-            if (!view || (!start_ && !host_.shown_figures().empty()))
+            Px4LogFileView* view  = find_px4_file_view(*logs, id);
+            Figure* const   empty = start_ ? nullptr : untouched_figure();
+            if (!view || (!start_ && !empty && !host_.shown_figures().empty()))
                 continue;
-            open_log(*view);
+            open_log(*view, empty);
             drawn = true;
         }
         return drawn;
     }
 
     // The plots of a log the user opened: those of the last run for the first
-    // one (another log when the last one is gone), else the usual ones.
-    void open_log(Px4LogFileView& view)
+    // one (another log when the last one is gone), else the usual ones, in `empty` when it
+    // is not null.
+    void open_log(Px4LogFileView& view, Figure* empty)
     {
         if (compare_with_ != 0)
             view.set_comparison(std::exchange(compare_with_, 0), nullptr);
@@ -459,8 +473,12 @@ class Px4Window
         // with its usual line, not with an error.
         ui::logs::LogBrowserPanel& logs   = *host_.log_browser();
         const std::string          status = logs.status();
-        if (!view.apply_preset(default_preset_name()))
+        if (!view.apply_preset(default_preset_name(), empty))
             logs.set_status(status, false);
+        else if (empty)
+            for (const FigureId id : host_.figures().figure_ids())
+                if (host_.figures().get_figure(id) == empty)
+                    host_.figures().set_title(id, default_preset_name());
     }
 
     // The plots of the last session, each figure in its tab; false when the log has nothing of

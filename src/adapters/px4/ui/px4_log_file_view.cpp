@@ -233,7 +233,7 @@ Axes* axes_with_id(const Figure& figure, std::uint64_t id)
 }
 }   // namespace
 
-bool Px4LogFileView::apply_preset(const std::string& name)
+bool Px4LogFileView::apply_preset(const std::string& name, Figure* into)
 {
     // A preset saved under a built-in name (from spectra-px4) replaces it.
     Px4Session      s;
@@ -255,7 +255,7 @@ bool Px4LogFileView::apply_preset(const std::string& name)
 
     if (show_drawn(name, layout_text(s.groups)))
         return true;
-    return draw_layout(name, std::move(s.groups));
+    return draw_layout(name, std::move(s.groups), into);
 }
 
 bool Px4LogFileView::show_drawn(const std::string& name, const std::string& request)
@@ -284,7 +284,9 @@ std::string Px4LogFileView::figure_title(const std::string& what) const
     return browser_.files().size() > 1 ? what + " - " + name_ : what;
 }
 
-bool Px4LogFileView::draw_layout(const std::string& name, std::vector<SubplotGroup> groups)
+bool Px4LogFileView::draw_layout(const std::string&        name,
+                                 std::vector<SubplotGroup> groups,
+                                 Figure*                   into)
 {
     Px4LogFileView* const other = comparison();
     // Nothing to draw: say so without leaving an empty figure behind.
@@ -313,7 +315,7 @@ bool Px4LogFileView::draw_layout(const std::string& name, std::vector<SubplotGro
         }
     }
 
-    Figure* figure = browser_.new_figure(figure_title(name));
+    Figure* figure = into ? into : browser_.new_figure(figure_title(name));
     if (!figure)
     {
         browser_.set_status("No figure to draw preset " + name + " in", true);

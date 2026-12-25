@@ -92,13 +92,16 @@ class Px4LogFileView final : public ui::logs::LogFileView
     // Preset names: the built-in ones, then those saved in the presets folder.
     std::vector<std::string> preset_names() const;
     // Draws the preset `name` into a new figure (the panel's FigureFactory), or shows the
-    // figure it drew before when that still has the same plots.
-    bool               apply_preset(const std::string& name);
+    // figure it drew before when that still has the same plots.  `into`: an empty figure to
+    // use instead of a new one.
+    bool               apply_preset(const std::string& name, Figure* into = nullptr);
     const std::string& presets_dir() const { return presets_dir_; }
     // Draws `groups` into a new figure titled `name`.  The subplots appear at once; the samples
     // of a log large enough to be read in the background are read in the background too, and
     // poll_layouts() adds them.
-    bool draw_layout(const std::string& name, std::vector<SubplotGroup> groups);
+    bool draw_layout(const std::string&        name,
+                     std::vector<SubplotGroup> groups,
+                     Figure*                   into = nullptr);
     // Once per pass of the main loop: adds what has been read since.  True when it did.
     bool poll_layouts();
     bool loading_layouts() const { return !loading_.empty(); }

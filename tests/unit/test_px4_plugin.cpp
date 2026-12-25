@@ -357,6 +357,37 @@ TEST_F(Px4PluginTest, InSpectraALogIsDrawnInAnEmptyWindow)
     EXPECT_EQ(figure_titles_.size(), 1u);
 }
 
+// The window of a Spectra started for itself has an empty figure from the start: the usual plots
+// go into it.  A figure with something in it stays as it is.
+TEST_F(Px4PluginTest, InSpectraALogIsDrawnInTheEmptyFigureOfTheWindow)
+{
+    for (const bool used : {false, true})
+    {
+        for (const FigureId id : registry_.all_ids())
+            registry_.unregister_figure(id);
+        loader_.reset();
+        hosts_[0].reset();
+        ui_[0].reset();
+        figure_titles_.clear();
+        NativePluginLoader& loader = load();
+        WindowHost&         w      = window(0);
+        wire_files(0);
+        const FigureId id = w.figures().create_figure(FigureConfig{});
+        w.figures().process_pending();
+        ASSERT_EQ(w.shown_figures().size(), 1u);
+        Figure& figure = *registry_.get(id);
+        Axes&   ax     = figure.subplot(1, 1, 1);
+        if (used)
+            ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+        loader.attach_window(w);
+        ASSERT_TRUE(w.open_path(kLog));
+        ui_[0]->run_background_ticks();
+        EXPECT_TRUE(figure_titles_.empty()) << "a second tab";
+        EXPECT_EQ(figure.axes().size() > 1u, !used);
+        EXPECT_EQ(w.figures().get_title(id) == "Flight Overview", !used);
+    }
+}
+
 TEST_F(Px4PluginTest, ACommandLineItCannotReadIsReported)
 {
     host_.args_                = {{"--link", "carrier-pigeon://x"}};

@@ -125,6 +125,26 @@ TEST(FigureHandover, PlotsNobodyChangedDoNotAsk)
     EXPECT_FALSE(w2.doc.is_modified());
 }
 
+TEST(FigureHandover, APlottedDataFileIsAsUnchangedAsBefore)
+{
+    Window w1, w2;
+    auto   a = make_figure(), b = make_figure();
+    w1.frame();
+    w1.add(1, *a);
+    w1.doc.data_file_plotted(1);
+    w1.frame();
+    w1.add(2, *b);
+    w1.doc.data_file_plotted(2);
+    w1.frame();
+    ASSERT_FALSE(w1.doc.is_modified());
+    move_figure(w1, w2, 1);
+    EXPECT_FALSE(w2.doc.is_figure_modified(1));
+    EXPECT_FALSE(w2.doc.is_modified());
+    edit(*a, "mine");
+    w2.frame();
+    EXPECT_TRUE(w2.doc.is_figure_modified(1));
+}
+
 TEST(FigureHandover, ATabTheUserMadeIsUnsavedWork)
 {
     auto   a = make_figure(), b = make_figure();

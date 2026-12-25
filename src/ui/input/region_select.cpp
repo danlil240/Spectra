@@ -451,8 +451,8 @@ void RegionSelect::draw_mini_toolbar(float       rx0,
         buttons.push_back("Zoom to ROI");
     if (on_action_)
     {
-        buttons.push_back("Copy Data");
-        buttons.push_back("Export CSV...");
+        buttons.push_back("Copy x range");
+        buttons.push_back("Export x range...");
     }
     buttons.push_back("Dismiss");
     float buttons_w = 0.0f;
@@ -554,12 +554,13 @@ void RegionSelect::draw_mini_toolbar(float       rx0,
         }
         if (on_action_)
         {
-            // The rows of this subplot inside the rectangle's x-range.
+            // The rows of this subplot inside the rectangle's x range: every
+            // series, also what lies above or below the box.
             ImGui::SameLine();
-            if (ImGui::SmallButton("Copy Data"))
+            if (ImGui::SmallButton("Copy x range"))
                 on_action_(Action::Copy);
             ImGui::SameLine();
-            if (ImGui::SmallButton("Export CSV..."))
+            if (ImGui::SmallButton("Export x range..."))
                 on_action_(Action::ExportCsv);
         }
         ImGui::SameLine();

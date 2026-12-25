@@ -322,20 +322,63 @@ uint64_t CsvProvider::add_file(const std::string& path, std::shared_ptr<const Cs
 {
     if (!data || !data->error.empty() || data->num_cols == 0)
         return 0;
-    files_.erase(
-        std::remove_if(files_.begin(), files_.end(), [&](const File& f) { return f.path == path; }),
-        files_.end());
+    const auto old =
+        std::find_if(files_.begin(), files_.end(), [&](const File& f) { return f.path == path; });
     File f;
-    f.id    = next_id_++;
-    f.path  = path;
-    f.name  = std::filesystem::path(path).filename().string();
-    f.x_col = x_column(*data);
-    f.data  = std::move(data);
+    f.path     = path;
+    f.name     = std::filesystem::path(path).filename().string();
+    f.x_col    = x_column(*data);
+    f.outdated = curves_outdated(path);
+    if (old != files_.end() && old->data->headers == data->headers)
+    {
+        // The same file again: its rows, and what is plotted from them, stay.
+        f.id = old->id;
+        if (old->x_col < 0 || data->plottable(static_cast<size_t>(old->x_col)))
+            f.x_col = old->x_col;
+    }
+    else
+    {
+        f.id = next_id_++;
+    }
+    f.data = std::move(data);
     std::error_code ec;
     if (const auto bytes = std::filesystem::file_size(path, ec); !ec)
+    {
         f.size_text = byte_text(bytes);
-    files_.push_back(std::move(f));
-    return files_.back().id;
+        f.bytes     = bytes;
+    }
+    if (const auto written = std::filesystem::last_write_time(path, ec); !ec)
+        f.written = written;
+    const uint64_t id = f.id;
+    if (old != files_.end())
+        *old = std::move(f);
+    else
+        files_.push_back(std::move(f));
+    return id;
+}
+
+bool CsvProvider::changed_on_disk(const File& file)
+{
+    std::error_code ec;
+    const auto      written = std::filesystem::last_write_time(file.path, ec);
+    if (ec)
+        return false;
+    const auto bytes = std::filesystem::file_size(file.path, ec);
+    return !ec && (written != file.written || bytes != file.bytes);
+}
+
+bool CsvProvider::curves_outdated(const std::string& path) const
+{
+    const auto it =
+        std::find_if(files_.begin(), files_.end(), [&](const File& f) { return f.path == path; });
+    return it != files_.end() && (it->outdated || changed_on_disk(*it));
+}
+
+void CsvProvider::curves_reloaded(const std::string& path)
+{
+    for (auto& f : files_)
+        if (f.path == path)
+            f.outdated = false;
 }
 
 void CsvProvider::replace_data(const std::string& path, std::shared_ptr<const CsvData> data)
@@ -400,6 +443,8 @@ void CsvProvider::list_sources(std::vector<DataSource>& out)
         src.tooltip = file.path + "\n" + src.detail;
         if (!file.size_text.empty())
             src.tooltip += ", " + file.size_text;
+        if (changed_on_disk(file))
+            src.warning = "The file has changed since it was read: open it again to reload it";
         const int xc = file.x_col;
         for (size_t c = 0; c < d.num_cols; ++c)
         {

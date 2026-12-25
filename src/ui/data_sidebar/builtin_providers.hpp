@@ -11,6 +11,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -118,6 +119,11 @@ class CsvProvider final : public DataProvider
         std::shared_ptr<const CsvData> data;
         int                            x_col = -1;   // column on x, -1 for the row number
         std::string                    size_text;    // of the file: "12.3 MB"
+        // The file on disk when it was added, to see that it changed since.
+        std::uintmax_t                  bytes = 0;
+        std::filesystem::file_time_type written{};
+        // Curves may still show what an earlier version of the file had.
+        bool outdated = false;
     };
 
     // `open_dialog` shows the host's CSV file dialog (may be empty).
@@ -164,6 +170,10 @@ class CsvProvider final : public DataProvider
 
     // Id of the loaded file at `path`, 0 when it is not loaded.
     uint64_t file_id(const std::string& path) const;
+    // True when the file at `path` was loaded and has changed since, or was
+    // loaded again without curves_reloaded(): its curves are of another one.
+    bool curves_outdated(const std::string& path) const;
+    void curves_reloaded(const std::string& path);
     // Plot the file's columns against `column` from now on (-1: the row
     // number), e.g. the X chosen in the Column Picker or "Use as X".  False
     // for an unknown file or a column that cannot be plotted.
@@ -172,6 +182,8 @@ class CsvProvider final : public DataProvider
     int file_x_column(uint64_t file) const;
 
    private:
+    static bool changed_on_disk(const File& file);
+
     std::vector<File>     files_;
     std::vector<File>     closed_;   // kept for reopen_source()
     uint64_t              next_id_ = 1;

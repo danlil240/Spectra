@@ -2330,6 +2330,7 @@ void ImGuiIntegration::load_csv_into_dialog(const std::string& file)
     csv_file_path_      = path;
     csv_data_loaded_    = false;
     csv_import_options_ = false;
+    csv_reload_count_   = 0;
     csv_error_.clear();
     start_csv_load(path, {});
 }
@@ -2366,6 +2367,12 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
         csv_dialog_open_ = true;
         return;
     }
+    // Plotted before, and it is another file now, or nobody knows (a layout,
+    // or closed in the Data panel): offer to replace its curves.
+    if (const auto* csv = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr;
+        !csv_data_loaded_ && csv && inspector_.live_figures()
+        && (csv->file_id(path) == 0 || csv->curves_outdated(path)))
+        csv_reload_count_ = count_csv_series(inspector_.live_figures()(), path);
     csv_file_path_   = path;
     csv_error_       = data ? data->error : "Could not read the file";
     csv_data_loaded_ = csv_error_.empty();

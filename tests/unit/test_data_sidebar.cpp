@@ -527,9 +527,9 @@ TEST(DataSidebarProviders, CsvColumnsPlotAgainstFirstColumn)
     EXPECT_EQ(csv->add_file("bad.csv", bad), 0u);
     const uint64_t id = csv->open_file(path);
     ASSERT_NE(id, 0u);
-    // Re-opening replaces the entry.
+    // Re-opening renews the entry.
     const uint64_t id2 = csv->open_file(path);
-    EXPECT_NE(id2, id);
+    EXPECT_EQ(id2, id);
     EXPECT_EQ(csv->files().size(), 1u);
     model.refresh();
 
@@ -622,6 +622,42 @@ TEST(DataSidebarProviders, FilesOfOneNameShowTheirFolder)
     EXPECT_TRUE(spectra::same_csv_binding("csv://imu.csv?x=t#ax", second));
     EXPECT_FALSE(spectra::same_csv_binding("csv://imu.csv?x=t#ay", second));
     std::filesystem::remove_all(root);
+}
+
+// Opened again after it was written anew, a file keeps its rows in the panel:
+// the marks of what is plotted from it, and the X column.
+TEST(DataSidebarProviders, AChangedCsvKeepsItsEntry)
+{
+    const std::string path = temp_path("live.csv");
+    std::ofstream(path) << "n,t,v\n0,10,5\n1,11,6\n";
+    DataSidebarModel model;
+    CsvProvider*     csv = install_builtin_providers(model, {});
+    const uint64_t   id  = csv->open_file(path);
+    ASSERT_TRUE(csv->set_x_column(id, 1));
+    EXPECT_FALSE(csv->curves_outdated(path));
+    model.refresh();
+    EXPECT_TRUE(model.sources(0).at(0).warning.empty()) << model.sources(0).at(0).warning;
+
+    std::ofstream(path) << "n,t,v\n0,10,5\n1,11,6\n2,12,7\n";
+    EXPECT_TRUE(csv->curves_outdated(path));
+    model.refresh();
+    EXPECT_NE(model.sources(0).at(0).warning.find("has changed"), std::string::npos)
+        << model.sources(0).at(0).warning;
+
+    EXPECT_EQ(csv->open_file(path), id);
+    EXPECT_EQ(csv->file_x_column(id), 1);
+    model.refresh();
+    ASSERT_EQ(model.sources(0).size(), 1u);
+    EXPECT_EQ(model.sources(0)[0].detail, "3 rows");
+    EXPECT_TRUE(model.sources(0)[0].warning.empty()) << model.sources(0)[0].warning;
+    EXPECT_TRUE(csv->curves_outdated(path)) << "read again, but its curves were not";
+    csv->curves_reloaded(path);
+    EXPECT_FALSE(csv->curves_outdated(path));
+
+    // Other columns: another table.
+    std::ofstream(path) << "t,w\n0,1\n";
+    EXPECT_NE(csv->open_file(path), id);
+    std::filesystem::remove(path);
 }
 
 TEST(DataSidebarProviders, CsvColumnsPlotAgainstChosenXColumn)

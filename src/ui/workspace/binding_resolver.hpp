@@ -35,6 +35,7 @@ namespace spectra
 {
 
 class Series;
+class UndoManager;
 struct DataBinding;
 
 using LayoutTransformStep = WorkspaceData::TransformState::Step;
@@ -213,5 +214,21 @@ class BindingResolver
 void apply_transform_steps(std::span<const LayoutTransformStep> steps,
                            std::vector<double>&                 x,
                            std::vector<double>&                 y);
+
+// How many series of @p figures were plotted from the CSV file at @p path.
+size_t count_csv_series(std::span<Figure* const> figures, const std::string& path);
+
+struct CsvReload
+{
+    size_t      series = 0;   // that have new samples
+    std::string failed{};     // why the first of the others kept its own, if any
+};
+
+// Gives those series the samples of @p data, the file read again, as one undo
+// step.  They keep their style, and an axes the user zoomed keeps its view.
+CsvReload reload_csv(UndoManager*                   undo,
+                     std::span<Figure* const>       figures,
+                     const std::string&             path,
+                     std::shared_ptr<const CsvData> data);
 
 }   // namespace spectra

@@ -739,6 +739,12 @@ class ImGuiIntegration
     // and closes the picker, as its "Plot" button does.  Returns false (and
     // leaves the picker open) when there is nothing plottable.
     bool plot_csv_selection();
+    // The file in the picker was plotted before and has changed since: gives
+    // those curves its new samples and closes the picker, as its "Reload"
+    // button does.  Returns how many got them.
+    size_t reload_csv_curves();
+    // How many curves that button is for, 0 when it is not there.
+    size_t csv_reload_count() const { return csv_reload_count_; }
 
     // Extra draw callback — called at the end of build_ui() within the active
     // ImGui frame.  For a host that draws panels of its own.
@@ -1535,6 +1541,7 @@ class ImGuiIntegration
     std::unique_ptr<CsvLoadJob> csv_load_;
     std::string                 csv_error_;
     bool                        csv_import_options_ = false;   // their row is shown
+    size_t                      csv_reload_count_   = 0;       // see csv_reload_count()
     // The user chose other ones: the file is read again after the frame.
     std::optional<CsvOptions> csv_read_again_;
 

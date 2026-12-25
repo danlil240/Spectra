@@ -188,9 +188,11 @@ void ImGuiIntegration::draw_csv_dialog()
     // About 60% of the window height: the column list gets what the fixed
     // rows above and below it leave over.  Sizes grow with the UI scale and
     // stay inside the window.
-    const float ui_s      = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
-    const float dialog_w  = std::min(600.0f * ui_s, std::max(360.0f, io.DisplaySize.x - 48.0f));
-    const float options_h = csv_import_options_ ? ImGui::GetFrameHeightWithSpacing() : 0.0f;
+    const float ui_s     = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
+    const float dialog_w = std::min(600.0f * ui_s, std::max(360.0f, io.DisplaySize.x - 48.0f));
+    const float row_h    = ImGui::GetFrameHeightWithSpacing();
+    const float options_h =
+        (csv_import_options_ ? row_h : 0.0f) + (csv_reload_count_ > 0 ? row_h : 0.0f);
     const float dialog_h  = std::min(std::max(io.DisplaySize.y * 0.6f, 560.0f * ui_s) + options_h,
                                     std::max(360.0f, io.DisplaySize.y - 32.0f));
     const bool  appearing = csv_dialog_appearing_;
@@ -218,9 +220,10 @@ void ImGuiIntegration::draw_csv_dialog()
                         ImVec2(ui::tokens::SPACE_4, ui::tokens::SPACE_3));
 
     // The title names the file; "###" keeps the window identity stable.
-    const std::string title = csv_dialog_title() + "###csv_dialog";
-    bool              open  = csv_dialog_open_;
-    bool              plot  = false;
+    const std::string title  = csv_dialog_title() + "###csv_dialog";
+    bool              open   = csv_dialog_open_;
+    bool              plot   = false;
+    bool              reload = false;
     // NoScrollWithMouse: the wheel scrolls the column list, or nothing; it
     // never falls through to the plot behind the dialog.
     if (ImGui::Begin(title.c_str(),
@@ -273,6 +276,25 @@ void ImGuiIntegration::draw_csv_dialog()
                     ImGui::PopStyleColor();
                 }
                 ImGui::PopTextWrapPos();
+                if (csv_reload_count_ > 0)
+                {
+                    const std::string n = std::to_string(csv_reload_count_);
+                    ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(colors.accent, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                                          ui::to_imvec4(colors.accent_hover, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonActive,
+                                          ui::to_imvec4(colors.accent_hover, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.text_inverse, 1.0f));
+                    reload = ImGui::Button((csv_reload_count_ == 1 ? "Reload the curve"
+                                                                   : "Reload the " + n + " curves")
+                                               .c_str());
+                    ImGui::PopStyleColor(4);
+                    ImGui::SameLine();
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::PushStyleColor(ImGuiCol_Text, text_secondary);
+                    ImGui::TextWrapped("plotted from this file, with the data it has now");
+                    ImGui::PopStyleColor();
+                }
                 if (csv_import_options_)
                 {
                     draw_csv_import_options(*data);
@@ -668,7 +690,9 @@ void ImGuiIntegration::draw_csv_dialog()
     ImGui::PopStyleColor(3);
 
     const std::optional<CsvOptions> read_again = std::exchange(csv_read_again_, std::nullopt);
-    if (plot)
+    if (reload)
+        reload_csv_curves();
+    else if (plot)
         plot_csv_selection();
     else if (!open)
         csv_dialog_open_ = false;
@@ -719,6 +743,33 @@ void ImGuiIntegration::draw_csv_plot_as_combo(bool is_3d)
     ImGui::TextColored(ui::to_imvec4(theme_colors().text_tertiary, 1.0f),
                        "%s",
                        visual_order(hint).c_str());
+}
+
+size_t ImGuiIntegration::reload_csv_curves()
+{
+    csv_dialog_open_ = false;
+    if (!inspector_.live_figures())
+        return 0;
+    std::shared_ptr<const CsvData> data = csv_picker_.shared_data();
+    if (data && csv_picker_.sort_by_x() && !csv_picker_.x_in_order())
+        data = std::make_shared<const CsvData>(
+            csv_sorted_by(*data, static_cast<size_t>(csv_picker_.x_col())));
+    const CsvReload done =
+        reload_csv(undo_manager_, inspector_.live_figures()(), csv_file_path_, std::move(data));
+    if (data_sidebar_ && data_sidebar_->csv_provider())
+        data_sidebar_->csv_provider()->curves_reloaded(csv_file_path_);
+    if (toasts_)
+    {
+        const std::string name = std::filesystem::path(csv_file_path_).filename().string();
+        if (done.series > 0)
+            toasts_->success("Reloaded " + name,
+                             std::to_string(done.series)
+                                 + (done.series == 1 ? " curve has" : " curves have")
+                                 + " the new data");
+        if (!done.failed.empty())
+            toasts_->warning("Not every curve of " + name + " could be reloaded", done.failed);
+    }
+    return done.series;
 }
 
 bool ImGuiIntegration::plot_csv_selection()

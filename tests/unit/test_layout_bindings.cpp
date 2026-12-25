@@ -1791,3 +1791,61 @@ TEST(LayoutSession, ALargeCsvIsReadInTheBackground)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     fs::remove_all(dir);
 }
+
+// The file is written again while its columns are plotted.
+TEST(ReloadCsv, CurvesGetTheNewDataAsOneStep)
+{
+    const fs::path root = temp_path("reload");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path file = root / "live.csv";
+    write_text(file, "t,u,v\n0,1,10\n1,2,20\n");
+    write_text(root / "other.csv", "t,u\n0,7\n1,8\n");
+
+    OpenedLayout plotted;
+    plotted.plot(file);
+    Axes& ax = *plotted.figure->axes()[0];
+    ASSERT_NE(plot_csv_column(ax, parse_csv(file.string()), file.string(), 0, 2), nullptr);
+    plotted.plot(root / "other.csv");
+    ax.auto_fit();
+    plotted.series(0).label("speed").set_color(colors::red);
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        {[] { return std::vector<FigureId>{1}; }, [&](FigureId) { return plotted.figure; }});
+
+    Figure* const figures[] = {plotted.figure};
+    EXPECT_EQ(count_csv_series(figures, file.string()), 2u);
+    write_text(file, "t,u\n0,3\n1,4\n2,50\n");
+    const auto      data = std::make_shared<const CsvData>(parse_csv(file.string()));
+    const CsvReload done = reload_csv(&undo, figures, file.string(), data);
+
+    // u has its three rows and its looks; v is no longer in the file.
+    EXPECT_EQ(done.series, 1u);
+    EXPECT_NE(done.failed.find("v"), std::string::npos) << done.failed;
+    ASSERT_EQ(plotted.line(0).point_count(), 3u);
+    EXPECT_DOUBLE_EQ(plotted.line(0).y_offset() + plotted.line(0).y_at(2), 50.0);
+    EXPECT_EQ(plotted.series(0).label(), "speed");
+    EXPECT_EQ(plotted.series(0).color().r, colors::red.r);
+    EXPECT_EQ(plotted.series(0).color().g, colors::red.g);
+    EXPECT_EQ(plotted.line(1).point_count(), 2u);
+    EXPECT_DOUBLE_EQ(plotted.first_y(1), 10.0);
+    EXPECT_DOUBLE_EQ(plotted.first_y(2), 7.0) << "another file";
+    EXPECT_EQ(ax.series().size(), 3u);
+    EXPECT_GE(ax.y_limits().max, 50.0) << "the whole curve was in view, and is again";
+
+    ASSERT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(plotted.line(0).point_count(), 2u);
+    EXPECT_DOUBLE_EQ(plotted.first_y(0), 1.0);
+    ASSERT_TRUE(undo.redo());
+    EXPECT_EQ(plotted.line(0).point_count(), 3u);
+
+    // A part zoomed in on stays.
+    ax.xlim(0.5, 1.5);
+    ax.ylim(0.0, 5.0);
+    reload_csv(&undo, figures, file.string(), data);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 1.5);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 5.0);
+    fs::remove_all(root);
+}

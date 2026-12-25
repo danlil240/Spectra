@@ -7,11 +7,16 @@
 #include <spectra/series.hpp>
 #include <system_error>
 
+#include <spectra/figure.hpp>
+
 #include "core/data_origin.hpp"
 #include "core/data_binding.hpp"
+#include "core/figure_layout.hpp"
 #include "core/stored_samples.hpp"
 #include "math/data_transform.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/transform_steps.hpp"
+#include "ui/data/csv_plot.hpp"
 
 namespace spectra
 {
@@ -332,6 +337,117 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
         }
     }
     return unresolved("unknown binding");
+}
+
+// ─── A file read again ──────────────────────────────────────────────────────
+
+namespace
+{
+
+// One file, whose contents are at hand.
+class OneCsvFile final : public CsvBindingProvider
+{
+   public:
+    OneCsvFile(std::string path, std::shared_ptr<const CsvData> data)
+        : path_(std::move(path)), data_(std::move(data))
+    {
+    }
+
+    std::string    locate(const std::string&) override { return path_; }
+    const CsvData& load(const std::string& path, const CsvOptions& options) override
+    {
+        if (options == data_->options)
+            return *data_;
+        auto& other = read_other_ways_[csv_options_text(options)];
+        if (!other)
+            other = std::make_unique<CsvData>(parse_csv(path, nullptr, nullptr, options));
+        return *other;
+    }
+
+   private:
+    std::string                                     path_;
+    std::shared_ptr<const CsvData>                  data_;
+    std::map<std::string, std::unique_ptr<CsvData>> read_other_ways_;
+};
+
+struct CsvSeries
+{
+    Figure* figure;
+    Axes*   axes;
+    Series* series;
+};
+
+std::vector<CsvSeries> series_of_csv(std::span<Figure* const> figures, const std::string& path)
+{
+    const std::string      source = fs::path(path).generic_string();
+    std::vector<CsvSeries> found;
+    for (Figure* figure : figures)
+        for (Axes* axes : axes_with_twins(*figure))
+            for (const auto& series : axes->series())
+            {
+                const auto binding = series ? parse_data_binding(series->data_binding())
+                                            : std::optional<DataBinding>{};
+                if (binding && binding->scheme == BindingScheme::Csv
+                    && same_csv_source(binding->source, source))
+                    found.push_back({figure, axes, series.get()});
+            }
+    return found;
+}
+
+}   // namespace
+
+size_t count_csv_series(std::span<Figure* const> figures, const std::string& path)
+{
+    return series_of_csv(figures, path).size();
+}
+
+CsvReload reload_csv(UndoManager*                   undo,
+                     std::span<Figure* const>       figures,
+                     const std::string&             path,
+                     std::shared_ptr<const CsvData> data)
+{
+    CsvReload  result;
+    const auto found = series_of_csv(figures, path);
+    if (found.empty() || !data || !data->error.empty())
+        return result;
+
+    std::vector<Figure*> changed;
+    std::vector<Axes*>   fitted;   // showing all of their data: they go on doing so
+    for (const CsvSeries& s : found)
+    {
+        if (std::find(changed.begin(), changed.end(), s.figure) == changed.end())
+            changed.push_back(s.figure);
+        if (std::find(fitted.begin(), fitted.end(), s.axes) == fitted.end()
+            && !view_differs_from_fit(*s.axes))
+            fitted.push_back(s.axes);
+    }
+
+    OneCsvFile            file(path, std::move(data));
+    const BindingResolver resolver(nullptr, &file);
+    edit_structure(undo,
+                   changed,
+                   "Reload " + fs::path(path).filename().string(),
+                   [&](StructureChange& told)
+                   {
+                       for (const CsvSeries& s : found)
+                       {
+                           keep_samples(*s.series);
+                           const BindingResult read =
+                               resolver.resolve(s.series->data_binding(), *s.series, 0, 0, {});
+                           if (read.status == BindingStatus::Bound)
+                           {
+                               told.resampled.push_back(s.series);
+                               ++result.series;
+                           }
+                           else if (result.failed.empty())
+                           {
+                               result.failed = s.series->label() + ": " + read.message;
+                           }
+                       }
+                       for (Axes* axes : fitted)
+                           axes->auto_fit();
+                   });
+    return result;
 }
 
 }   // namespace spectra

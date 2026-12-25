@@ -28,6 +28,9 @@ summarise the main changes rather than listing every commit.
   which is remembered. Before, dragging the mouse over a number changed the robot at once. Numbers with a
   range have a slider with its ends, others an input field.
 - Zooming out stops at a very wide view (10^15, or far around the data if it needs more).
+- `spectra.pyplot.imshow` puts row `i` at `y = i`, like matplotlib: with row 0 at the top, the y axis runs
+  downwards. Points, lines and texts drawn on an image are now on the right row. If your code turned the
+  rows round to make up for this, remove that. `spectra.imshow` is unchanged.
 
 ### Removed
 
@@ -83,8 +86,13 @@ summarise the main changes rather than listing every commit.
   such as a pressure or a latitude.
 - A 3D surface with gaps (NaN) in its first or last cell is no longer drawn flat in an empty box, and
   infinite values no longer spoil the automatic limits of 3D plots.
-- Zooming with the wheel, a right-drag or a box works on an axis that runs from high to low. Before, one
-  notch of the wheel collapsed the view, and a box turned the axis round.
+- An axis that runs from high to low, such as `ylim(100, 0)`, shows all its labels; before, only one was
+  left. Zooming it with the wheel, a right-drag or a box works, and fitting the view keeps its direction.
+  Before, one notch of the wheel collapsed the view, and a box or a fit turned the axis round.
+- Python: dates without a time zone are drawn at the time given. Before, `datetime` values were moved by the
+  time zone of the PC, so they did not match the same times as NumPy dates. Limits, ticks, reference lines
+  and texts take dates too.
+- Python: `pyplot.plot(x, y, marker="o")` draws the line with its markers, not only the markers.
 
 ## [0.8.1] - 2026-12-24
 

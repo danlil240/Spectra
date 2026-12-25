@@ -109,6 +109,9 @@ App::App(const AppConfig& config) : App(config, nullptr) {}
 
 App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(config)
 {
+    if (!config_.headless)
+        PerfMetrics::instance().mark_startup_begin();
+
     // Install the default console/file sinks unless the host application has
     // already configured logging (its own sinks or setup_dual_logging()).
     spectra::ensure_default_logging();
@@ -178,6 +181,8 @@ App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(conf
     }
 
     initialized_ = true;
+    if (!config_.headless)
+        PerfMetrics::instance().mark_startup_end();
     SPECTRA_LOG_INFO("app", "Spectra application initialized successfully");
 }
 
@@ -602,11 +607,24 @@ static void release_plugin_ui_host(PluginManager&    plugin_manager,
 }
 #endif
 
-// Let the Topics panel list plugin data sources and start / stop them.  The
-// registry lives on AppRuntime, which outlives every window's panel.
-static void wire_data_source_controls(ui::topics::TopicsPanel& panel,
-                                      DataSourceRegistry&      data_sources)
+// Let the Topics panel list the UDP bridge and the plugin data sources, and
+// start / stop the latter.  Both live on AppRuntime, which outlives every
+// window's panel.
+static void wire_data_source_controls(ui::topics::TopicsPanel&                      panel,
+                                      DataSourceRegistry&                           data_sources,
+                                      const std::unique_ptr<daemon::UdpJsonBridge>& udp_bridge)
 {
+    panel.set_bridge_callback(
+        [&udp_bridge]() -> std::optional<ui::topics::BridgeRow>
+        {
+            if (!udp_bridge)
+                return std::nullopt;
+            const daemon::TopicBridgeStats st = udp_bridge->stats();
+            return ui::topics::BridgeRow{udp_bridge->describe(),
+                                         udp_bridge->status(),
+                                         st.last_error,
+                                         st.parse_errors > 0 || st.topic_limit};
+        });
     panel.set_data_source_callbacks(
         [&data_sources]()
         {
@@ -654,8 +672,9 @@ static void rewire_topics_panel_if_needed(InprocTopicServer&  server,
                                           WindowManager&      window_mgr,
                                           FigureRegistry&     registry,
                                           DataSourceRegistry& data_sources,
-                                          bool&               wired,
-                                          uint32_t&           wired_window_id)
+                                          const std::unique_ptr<daemon::UdpJsonBridge>& udp_bridge,
+                                          bool&                                         wired,
+                                          uint32_t& wired_window_id)
 {
     #ifdef SPECTRA_USE_IMGUI
     // Every window resolves layout topic bindings through the server (cheap
@@ -684,7 +703,7 @@ static void rewire_topics_panel_if_needed(InprocTopicServer&  server,
         return;
 
     server.wire_topics_panel(candidate->ui_ctx->topics_panel, &registry);
-    wire_data_source_controls(candidate->ui_ctx->topics_panel, data_sources);
+    wire_data_source_controls(candidate->ui_ctx->topics_panel, data_sources, udp_bridge);
     wired           = true;
     wired_window_id = candidate->id;
 }
@@ -695,7 +714,7 @@ void App::init_runtime()
 {
     // The numbers of the process, so not those of a headless export App in it.
     if (!config_.headless)
-        PerfMetrics::instance().mark_startup_begin();
+        PerfMetrics::instance().mark_startup_resume();
 
     if (!initialized_ || !backend_ || !renderer_)
     {
@@ -843,12 +862,15 @@ void App::init_runtime()
             // no event loop to run.  Fall back to one offscreen frame so the
             // pending save_png() / save_svg() / save_pdf() requests are still
             // written, then let run() return instead of spinning.
+            // The advice is for a program with figures of its own, not for `spectra`.
             SPECTRA_LOG_ERROR(
                 "app",
-                "Cannot open a window: no display found (is DISPLAY or WAYLAND_DISPLAY set?). "
-                "Nothing is shown; pending file exports are written offscreen. For programs "
-                "without a display use AppConfig::headless, or with the easy API "
-                "spectra::use_headless() / SPECTRA_HEADLESS=1.");
+                "Cannot open a window: no display found (is DISPLAY or WAYLAND_DISPLAY set?).{}",
+                all_ids.empty()
+                    ? ""
+                    : " Nothing is shown; pending file exports are written offscreen. For "
+                      "programs without a display use AppConfig::headless, or with the easy "
+                      "API spectra::use_headless() / SPECTRA_HEADLESS=1.");
             rt.glfw.reset();
             config_.headless = true;
             window_failed_   = true;
@@ -1148,6 +1170,28 @@ void App::init_runtime()
         wire_window_ui_runtime(wire_opts);
     }
 
+    // After the window's own commands and shortcuts, which a plugin must not take.
+    if (config_.load_plugins && !config_.headless && rt.ui_ctx_ptr && rt.settings_store)
+    {
+        const auto&              settings = rt.settings_store->data();
+        std::vector<std::string> dirs     = {PluginManager::default_plugin_dir()};
+        dirs.insert(dirs.end(), settings.plugin_scan_dirs.begin(), settings.plugin_scan_dirs.end());
+        const auto scan = rt.plugin_manager.load_from(dirs, settings.disabled_plugins);
+        rt.ui_ctx_ptr->settings_cfg.apply_overrides();   // the user's keys for their commands
+        if (!scan.failures.empty())
+        {
+            std::string reasons;
+            for (const std::string& failure : scan.failures)
+                reasons += (reasons.empty() ? "" : "\n") + failure;
+            rt.ui_ctx_ptr->toasts.error(scan.failures.size() == 1 ? "A plugin could not be loaded"
+                                                                  : "Plugins could not be loaded",
+                                        reasons);
+            if (rt.ui_ctx_ptr->imgui_ui)
+                rt.ui_ctx_ptr->imgui_ui->set_plugins_panel_status("Not loaded at start:\n"
+                                                                  + reasons);
+        }
+    }
+
     // `spectra --layout file.spectra`: opened on the first frame, once the
     // topic server is up so topic bindings can subscribe.
     if (!config_.open_layout.empty() && rt.ui_ctx_ptr)
@@ -1321,6 +1365,7 @@ void App::init_runtime()
                                           *rt.window_mgr,
                                           registry_,
                                           rt.data_source_registry,
+                                          rt.udp_bridge,
                                           rt.topics_panel_wired,
                                           rt.topics_panel_window_id);
             wired_via_window_mgr = true;
@@ -1332,7 +1377,9 @@ void App::init_runtime()
 #ifdef SPECTRA_USE_IMGUI
             rt.ui_ctx_ptr->layout_session.set_topic_provider(rt.topic_server.get());
 #endif
-            wire_data_source_controls(rt.ui_ctx_ptr->topics_panel, rt.data_source_registry);
+            wire_data_source_controls(rt.ui_ctx_ptr->topics_panel,
+                                      rt.data_source_registry,
+                                      rt.udp_bridge);
         }
         rt.udp_bridge = start_udp_bridge_from_env(*rt.topic_server);
     }
@@ -1514,6 +1561,18 @@ App::StepResult App::run_frame(double idle_wait_s)
 #endif
                     rt.frame_state);
     rt.active_figure = rt.frame_state.active_figure;
+#ifdef SPECTRA_USE_IMGUI
+    // What a plugin did wrong: it is switched off, the user should know.
+    if (!config_.headless)
+        for (const PluginFault& fault : take_plugin_faults())
+        {
+            WindowUIContext* ui = ui_context();   // tick() may have closed the window
+            if (!ui || fault.name == "spectra_plugin_init")
+                continue;   // load_plugin() says why
+            ui->toasts.error("A plugin failed: " + fault.name, fault.reason);
+            rt.session.redraw_tracker().mark_dirty("plugin failed");
+        }
+#endif
     if (capture_theme)
     {
         capture_theme.reset();
@@ -1527,6 +1586,7 @@ App::StepResult App::run_frame(double idle_wait_s)
                                       *rt.window_mgr,
                                       registry_,
                                       rt.data_source_registry,
+                                      rt.udp_bridge,
                                       rt.topics_panel_wired,
                                       rt.topics_panel_window_id);
 #endif
@@ -1580,6 +1640,9 @@ App::StepResult App::run_frame(double idle_wait_s)
                 theme_mgr_.get(),
                 &svg_host))
             rt.session.redraw_tracker().mark_dirty("png export");
+        if (rt.auto_server)
+            for (const WindowPngExport::FinishedPng& png : rt.png_export.finished_pngs())
+                rt.auto_server->image_saved(png.path, png.error);
     }
 
     // The active figure's animation is over

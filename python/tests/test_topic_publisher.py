@@ -1,37 +1,31 @@
-"""Tests for the Python topic publisher reconnect path."""
+""
+    "Tests for the Python topic publisher reconnect path."
+    ""
 
-import os
-import shutil
-import sys
-import tempfile
+    import os import shutil import sys import tempfile
 
-import pytest
+        import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+            sys.path
+                .insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from spectra import _protocol as P
-from spectra._codec import PayloadEncoder
-from spectra._errors import ConnectionError as SpectraConnectionError
-from spectra._errors import TimeoutError as SpectraTimeoutError
-import spectra.topic as topic_mod
+                    from spectra import _protocol as P from spectra
+                ._codec import PayloadEncoder from spectra
+                ._errors import ConnectionError as SpectraConnectionError from
+    spectra._errors import TimeoutError as SpectraTimeoutError import spectra.topic as topic_mod
 
+    def _welcome(session_id = 123)
+    : enc = PayloadEncoder() enc.put_u64(P.TAG_SESSION_ID, session_id) enc.put_u64(P.TAG_WINDOW_ID,
+                                                                                   0) return {
+    "header" : {"type" : P.WELCOME, "request_id" : 0},
+    "payload" : enc.take(),
+}
 
-def _welcome(session_id=123):
-    enc = PayloadEncoder()
-    enc.put_u64(P.TAG_SESSION_ID, session_id)
-    enc.put_u64(P.TAG_WINDOW_ID, 0)
-    return {
-        "header": {"type": P.WELCOME, "request_id": 0},
-        "payload": enc.take(),
-    }
-
-
-def _ok(request_id):
-    return {
-        "header": {"type": P.RESP_OK, "request_id": request_id},
-        "payload": b"",
-    }
-
+            def _ok(request_id)
+    : return
+{
+    "header" : {"type" : P.RESP_OK, "request_id" : request_id}, "payload" : b "",
+}
 
 class FakeTransport:
     def __init__(self, path, *, alive=True, welcome=True):
@@ -287,3 +281,27 @@ def test_arrays_are_sent_as_they_are():
     assert len(pub._flatten((x[:0], y[:0]))) == 0
     when = np.array(["2026-12-25T00:00:01"], dtype="datetime64[ms]")
     assert pub._flatten((when, np.array([1.0]))).tolist() == [1798156801.0, 1.0]
+
+
+def test_a_refused_publisher_says_why(monkeypatch):
+    class RefusingBroker(FakeTransport):
+        def send(self, msg_type, payload=b"", request_id=0, session_id=0, window_id=0):
+            self.sent.append(msg_type)
+            if msg_type == P.REQ_DECLARE_TOPIC:
+                enc = PayloadEncoder()
+                enc.put_u64(P.TAG_REQUEST_ID, request_id)
+                enc.put_u32(P.TAG_ERROR_CODE, 409)
+                enc.put_string(P.TAG_ERROR_MESSAGE, "Topic 'demo/twice' is already published")
+                self._responses.append(
+                    {
+                        "header": {"type": P.RESP_ERR, "request_id": request_id},
+                        "payload": enc.take(),
+                    }
+                )
+
+    monkeypatch.setattr(topic_mod, "resolve_socket_candidates", lambda explicit=None: ["a.sock"])
+    monkeypatch.setattr(topic_mod.Transport, "connect", staticmethod(RefusingBroker))
+
+    with pytest.raises(SpectraConnectionError, match="demo/twice.*is already published") as e:
+        topic_mod.Publisher("demo/twice", auto_launch=False)
+    assert e.value.__cause__.code == 409

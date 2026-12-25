@@ -13,6 +13,9 @@
 //   handler, so in Select mode a driver click on a context-menu or Plot-menu
 //   item first cleared the series selection and the item seemed to do nothing.
 //
+// * What an automation client adds to an idle app must be drawn, and an image it
+//   asks for must be there when the answer comes.
+//
 // The windowed cases need an X display (registered under xvfb-run) and skip
 // without one.
 
@@ -23,11 +26,30 @@
 #include <spectra/figure.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <thread>
 #include <vector>
 
+#ifndef _WIN32
+    #include <sys/socket.h>
+    #include <sys/time.h>
+    #include <sys/un.h>
+    #include <unistd.h>
+
+    #include <cstring>
+#endif
+
+#include "env_guard.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "ui/app/perf_metrics.hpp"
 #include "ui/app/session_runtime.hpp"
 #include "ui/automation/automation_handler.hpp"
 #include "ui/automation/automation_server.hpp"
@@ -242,3 +264,199 @@ TEST(WindowedAutomation, ClickOnAMenuOverThePlotDoesNotReachThePlot)
     EXPECT_EQ(deselected, 1) << "the click on the menu reached the plot and deselected";
     app.shutdown_runtime();
 }
+
+// The number in the log is what the user waits for, so the graphics device counts,
+// which the App makes in its constructor.
+TEST(WindowedStartup, TheStartIsMeasuredFromTheConstructor)
+{
+    if (!std::getenv("DISPLAY"))
+        GTEST_SKIP() << "No X display";
+    using Clock      = std::chrono::steady_clock;
+    using Micro      = std::chrono::duration<double, std::micro>;
+    const auto begin = Clock::now();
+    App        app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    const Micro made = Clock::now() - begin;
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));   // the program's own work
+    const auto resumed = Clock::now();
+    app.init_runtime();
+    const Micro  initialized = Clock::now() - resumed;
+    const double start       = PerfMetrics::instance().startup_total_us();
+    EXPECT_GT(start, made.count() + 0.95 * initialized.count());
+    EXPECT_LE(start, made.count() + initialized.count());
+    app.shutdown_runtime();
+}
+
+#ifndef _WIN32
+namespace
+{
+
+// An app with its automation server, and a client that calls it as a script
+// does: over the socket, one call after the other.
+class WindowedAutomationClient : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        if (!std::getenv("DISPLAY"))
+            GTEST_SKIP() << "No X display";
+        dir_ = std::filesystem::temp_directory_path()
+               / ("spectra_auto_client_" + std::to_string(::getpid()));
+        std::filesystem::create_directories(dir_);
+        runtime_dir_.set(dir_.string());
+        socket_env_.set((dir_ / "auto.sock").string());
+        capture_dir_.set((dir_ / "captures").string());
+
+        AppConfig config;
+        config.socket_path = "";
+        app_               = std::make_unique<App>(config);
+        if (!app_->ok())
+            GTEST_SKIP() << "No Vulkan device / window";
+        app_->init_runtime();
+        if (!app_->ui_context() || !app_->window_manager())
+            GTEST_SKIP() << "No window";
+        rest();
+    }
+    void TearDown() override
+    {
+        if (app_)
+            app_->shutdown_runtime();
+        app_.reset();
+        if (!dir_.empty())
+            std::filesystem::remove_all(dir_);
+    }
+
+    // Until nothing is drawn any more.
+    void rest()
+    {
+        for (int i = 0; i < 300 && !app_->session()->redraw_tracker().is_idle(); ++i)
+            app_->step();
+        ASSERT_TRUE(app_->session()->redraw_tracker().is_idle());
+    }
+
+    std::string call(const std::string& method, const std::string& params)
+    {
+        const std::string path   = (dir_ / "auto.sock").string();
+        auto              answer = std::async(
+            std::launch::async,
+            [path, line = R"({"method":")" + method + R"(","params":)" + params + "}\n"]
+            {
+                const int     fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+                const timeval limit{20, 0};
+                ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+                sockaddr_un addr{};
+                addr.sun_family = AF_UNIX;
+                std::strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
+                std::string text;
+                if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0
+                    && ::write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size()))
+                {
+                    char    buf[4096];
+                    ssize_t n;
+                    while (text.find('\n') == std::string::npos
+                           && (n = ::read(fd, buf, sizeof(buf))) > 0)
+                        text.append(buf, static_cast<size_t>(n));
+                }
+                ::close(fd);
+                return text;
+            });
+        while (answer.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready)
+            app_->step();
+        return answer.get();
+    }
+
+    std::string read(const std::string& name) const
+    {
+        std::ifstream in(dir_ / "captures" / name, std::ios::binary);
+        return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    }
+
+    std::unique_ptr<App>  app_;
+    std::filesystem::path dir_;
+
+   private:
+    test::EnvGuard runtime_dir_{"XDG_RUNTIME_DIR"};
+    test::EnvGuard socket_env_{"SPECTRA_AUTO_SOCKET"};
+    test::EnvGuard capture_dir_{"SPECTRA_CAPTURE_DIR"};
+};
+
+bool ok(const std::string& answer)
+{
+    return answer.find("\"ok\":true") != std::string::npos;
+}
+
+}   // namespace
+
+// The window stayed as it was, for the capture and for the user, until the next
+// mouse move.
+TEST_F(WindowedAutomationClient, WhatIsAddedToAnIdleAppIsDrawn)
+{
+    ASSERT_TRUE(ok(call("capture_window", R"({"path":"before.png"})")));
+    std::string answer = call("create_figure", "{}");
+    ASSERT_TRUE(ok(answer)) << answer;
+    const std::string id = std::to_string(app_->figure_registry().all_ids().back());
+    ASSERT_TRUE(ok(call("wait_frames", R"({"count":5})")));
+    ASSERT_TRUE(ok(call("capture_window", R"({"path":"figure.png"})")));
+    EXPECT_TRUE(read("figure.png") != read("before.png")) << "the new figure is not on screen";
+
+    rest();
+    answer = call("add_series", R"({"figure_id":)" + id + R"(,"x":[0,1,2],"y":[0,4,1]})");
+    ASSERT_TRUE(ok(answer)) << answer;
+    ASSERT_TRUE(ok(call("wait_frames", R"({"count":5})")));
+    ASSERT_TRUE(ok(call("capture_window", R"({"path":"series.png"})")));
+    EXPECT_TRUE(read("series.png") != read("figure.png")) << "the new line is not on screen";
+}
+
+TEST_F(WindowedAutomationClient, AWaitForFramesCountsDrawnOnes)
+{
+    uint64_t          before = app_->session()->drawn_frames();
+    const std::string waited = call("wait_frames", R"({"count":12})");
+    EXPECT_NE(waited.find("\"waited\":true"), std::string::npos) << waited;
+    EXPECT_GE(app_->session()->drawn_frames() - before, 12u);
+
+    rest();
+    before                   = app_->session()->drawn_frames();
+    const std::string pumped = call("pump_frames", R"({"count":7})");
+    EXPECT_NE(pumped.find("\"pumped\":7"), std::string::npos) << pumped;
+    EXPECT_GE(app_->session()->drawn_frames() - before, 7u);
+
+    const std::string wrong = call("wait_frames", R"({"count":"many"})");
+    EXPECT_NE(wrong.find("count must be a number"), std::string::npos) << wrong;
+}
+
+TEST_F(WindowedAutomationClient, AScreenshotIsThereWhenTheAnswerComes)
+{
+    ASSERT_TRUE(ok(call("create_figure", R"({"width":400,"height":300})")));
+    const std::string id = std::to_string(app_->figure_registry().all_ids().back());
+    ASSERT_TRUE(ok(call("add_series", R"({"figure_id":)" + id + R"(,"x":[0,1],"y":[0,1]})")));
+
+    std::string answer = call("capture_screenshot", R"({"path":"plot.png"})");
+    ASSERT_TRUE(ok(answer)) << answer;
+    const std::string first = read("plot.png");
+    ASSERT_GT(first.size(), 100u) << answer;
+    EXPECT_NE(answer.find("\"width\":"), std::string::npos) << answer;
+    EXPECT_NE(answer.find("\"height\":"), std::string::npos) << answer;
+
+    // The same name again: the new picture, not the one from before.
+    ASSERT_TRUE(ok(call("add_series", R"({"figure_id":)" + id + R"(,"x":[0,1],"y":[1,0]})")));
+    answer = call("capture_screenshot", R"({"path":"plot.png"})");
+    ASSERT_TRUE(ok(answer)) << answer;
+    EXPECT_TRUE(read("plot.png") != first) << "the picture from before the change";
+
+    // Another format is refused, and a file that cannot be written is an error.
+    for (const char* tool : {"capture_screenshot", "capture_window"})
+    {
+        answer = call(tool, R"({"path":"plot.jpg"})");
+        EXPECT_NE(answer.find("Images are saved as .png, not .jpg"), std::string::npos) << answer;
+        answer = call(tool, R"({"path":"name"})");
+        EXPECT_NE(answer.find("name.png"), std::string::npos) << answer;
+        EXPECT_GT(read("name.png").size(), 100u);
+        std::filesystem::remove(dir_ / "captures" / "name.png");
+    }
+    std::filesystem::create_directories(dir_ / "captures" / "folder.png" / "full");
+    answer = call("capture_screenshot", R"({"path":"folder.png"})");
+    EXPECT_NE(answer.find("\"ok\":false"), std::string::npos) << answer;
+    EXPECT_EQ(answer.find("Timeout"), std::string::npos) << answer;
+}
+#endif

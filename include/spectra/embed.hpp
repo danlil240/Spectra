@@ -316,7 +316,8 @@ class EmbedSurface
 
     // ── Figure management ───────────────────────────────────────────────
 
-    // Create a new figure on this surface.
+    // Create a new figure on this surface.  The first one is active; show a later
+    // one with set_active_figure().
     Figure& figure(const FigureConfig& cfg = {});
 
     // Get the currently active figure (nullptr if none).

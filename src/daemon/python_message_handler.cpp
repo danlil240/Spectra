@@ -77,6 +77,7 @@ HandleResult handle_req_create_figure(DaemonContext& ctx, ClientSlot& slot, cons
         req->title.empty() ? default_figure_title(ctx.store.figure_count() + 1) : req->title;
     auto fid = ctx.store.create_figure(title, req->width, req->height);
     ctx.graph.register_figure(fid, title);
+    slot.client_figures.insert(fid);
 
     SPECTRA_LOG_DEBUG("daemon", "Python: created figure {} title={}", fid, req->title);
 
@@ -610,23 +611,20 @@ HandleResult handle_req_close_figure(DaemonContext& ctx, ClientSlot& slot, const
                       "Python: REQ_CLOSE_FIGURE figure={} (closing window, keeping figure)",
                       req->figure_id);
 
-    // Find and close agent windows displaying this figure
+    // Its window closes, unless it is a tab in one with other figures.
     for (auto wid : ctx.graph.all_window_ids())
     {
-        auto figs    = ctx.graph.figures_for_window(wid);
-        bool has_fig = false;
-        for (auto fid : figs)
-        {
-            if (fid == req->figure_id)
-            {
-                has_fig = true;
-                break;
-            }
-        }
-        if (!has_fig)
+        const auto figs = ctx.graph.figures_for_window(wid);
+        if (std::find(figs.begin(), figs.end(), req->figure_id) == figs.end())
             continue;
-
-        close_window(ctx, wid, "figure closed");
+        if (figs.size() == 1)
+        {
+            close_window(ctx, wid, "figure closed");
+            continue;
+        }
+        ctx.graph.unassign_figure(req->figure_id, wid);
+        close_or_go_on(ctx, wid, "figure closed");
+        notify_python_window_closed(ctx, req->figure_id, wid, "figure closed");
     }
 
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
@@ -900,6 +898,8 @@ HandleResult handle_req_destroy_figure(DaemonContext&      ctx,
 
     ctx.store.remove_figure(req->figure_id);
     ctx.graph.remove_figure(req->figure_id);
+    for (auto& c : ctx.clients)
+        c.client_figures.erase(req->figure_id);
 
     for (auto wid : windows)
         close_or_go_on(ctx, wid, "figure destroyed");
@@ -948,6 +948,13 @@ HandleResult handle_req_reconnect(DaemonContext& ctx, ClientSlot& slot, const ip
         return HandleResult::Continue;
     }
 
+    // The figures that scripts made are this client's too from now on.
+    for (const uint64_t id : ctx.store.all_figure_ids())
+        if (ctx.store.accepts_requests(id))
+            slot.client_figures.insert(id);
+    std::erase_if(ctx.ended_figures,
+                  [&](const EndedFigure& f) { return slot.client_figures.contains(f.id); });
+
     // Send full snapshot so the reconnecting client can rebuild state
     auto snap = ctx.store.snapshot();
     send_python_response(*slot.conn,
@@ -963,6 +970,7 @@ HandleResult handle_req_disconnect(DaemonContext& /*ctx*/,
                                    const ipc::Message& /*msg*/)
 {
     SPECTRA_LOG_DEBUG("daemon", "Python client disconnected gracefully");
+    slot.finished = true;
     slot.conn->close();
     return HandleResult::EraseAndContinue;
 }

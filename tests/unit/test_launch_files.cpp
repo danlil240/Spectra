@@ -101,6 +101,16 @@ TEST(LaunchArgs, HelpNamesTheMenuItemsThatExist)
     EXPECT_NE(help.find("File > Open Layout"), std::string::npos);
 }
 
+TEST(LaunchArgs, NoPlugins)
+{
+    EXPECT_FALSE(parse({"a.csv"}).no_plugins);
+    const LaunchArgs a = parse({"--no-plugins", "a.csv"});
+    EXPECT_TRUE(a.error.empty()) << a.error;
+    EXPECT_TRUE(a.no_plugins);
+    EXPECT_EQ(a.files, (std::vector<std::string>{"a.csv"}));
+    EXPECT_NE(launch_usage().find("--no-plugins"), std::string::npos);
+}
+
 TEST(LaunchArgs, KnownDialogFlagIsAccepted)
 {
     EXPECT_TRUE(parse({"--no-native-dialogs"}).warnings.empty());

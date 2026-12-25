@@ -372,6 +372,21 @@ TEST(DisabledNativePlugins, RoundTripAndOldFilesHaveNone)
     std::filesystem::remove(path);
 }
 
+TEST(DisabledPlugins, RoundTrip)
+{
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_disabled_c_plugins_"
+           + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".json");
+    SettingsStore store;
+    store.data_mut().disabled_plugins = {"/a/one.so", "C:\\two.dll"};
+    ASSERT_TRUE(store.save(path.string()));
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    EXPECT_EQ(loaded.data().disabled_plugins, store.data().disabled_plugins);
+    std::filesystem::remove(path);
+}
+
 // Two running Spectras: each read the file at its start.
 TEST(SettingsFile, AChangeKeepsWhatAnotherProcessSaved)
 {

@@ -3,6 +3,7 @@
 #include <spectra/logger.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cfloat>
 #include <utility>
 
@@ -42,7 +43,8 @@ struct EmbedSurface::Impl
     Figure*  active_fig    = nullptr;
     FigureId active_fig_id = INVALID_FIGURE_ID;
 
-    bool initialized = false;
+    bool initialized     = false;
+    bool has_framebuffer = true;   // false: a resize failed and nothing can be drawn
 
     // ── Background ──────────────────────────────────────────────────────
     float background_alpha() const { return std::clamp(config.background_alpha, 0.0f, 1.0f); }
@@ -516,7 +518,7 @@ struct EmbedSurface::Impl
 
     bool render_frame()
     {
-        if (!initialized || !active_fig)
+        if (!initialized || !has_framebuffer || !active_fig)
             return false;
 
         // Device lost is unrecoverable: begin_frame() would fail forever, so
@@ -690,7 +692,7 @@ EmbedSurface& EmbedSurface::operator=(EmbedSurface&&) noexcept = default;
 
 bool EmbedSurface::is_valid() const
 {
-    return impl_ && impl_->initialized;
+    return impl_ && impl_->initialized && impl_->has_framebuffer;
 }
 
 // ── Figure management ───────────────────────────────────────────────────────
@@ -751,7 +753,7 @@ bool EmbedSurface::resize(uint32_t width, uint32_t height)
     if (!impl_ || !impl_->initialized)
         return false;
 
-    if (width == impl_->config.width && height == impl_->config.height)
+    if (width == impl_->config.width && height == impl_->config.height && impl_->has_framebuffer)
         return true;   // no-op
 
     impl_->backend->wait_idle();
@@ -759,8 +761,15 @@ bool EmbedSurface::resize(uint32_t width, uint32_t height)
     if (!impl_->backend->create_offscreen_framebuffer(width, height))
     {
         SPECTRA_LOG_ERROR("embed", "Failed to recreate offscreen framebuffer for resize");
+        // The old one is gone: go on in the old size, or draw nothing until a
+        // resize succeeds.
+        impl_->has_framebuffer =
+            impl_->backend->create_offscreen_framebuffer(impl_->config.width, impl_->config.height);
+        if (impl_->has_framebuffer)
+            impl_->backend->ensure_pipelines();
         return false;
     }
+    impl_->has_framebuffer = true;
 
     impl_->backend->ensure_pipelines();
 
@@ -955,7 +964,7 @@ float EmbedSurface::dpi_scale() const
 
 void EmbedSurface::set_dpi_scale(float scale)
 {
-    if (!impl_ || !(scale > 0.0f))
+    if (!impl_ || !(scale > 0.0f) || !std::isfinite(scale))
         return;
     impl_->config.dpi_scale = scale;
     impl_->backend_scales   = true;   // re-checked on the next render

@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -28,6 +29,7 @@
 #include "math/data_transform.hpp"
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/window_ui_context.hpp"
+#include "ui/settings/settings_store.hpp"
 #include "ui/window/window_manager.hpp"
 #include "ui/workspace/plugin_api.hpp"
 
@@ -180,6 +182,57 @@ TEST(PluginAppShutdown, WindowedAppDestroyedWithPluginsLoaded)
         app.step();
         // Windows are destroyed by ordinary shutdown with plugins loaded.
     }
+    expect_plugins_released();
+#endif
+}
+
+// The plugins folder and the folders added in the Plugins panel are loaded at
+// start, without the files switched off there; a file that is no plugin is
+// reported.
+TEST(PluginsAtStart, TheUsersFoldersAreLoaded)
+{
+#ifndef SPECTRA_HAVE_SHUTDOWN_PLUGINS
+    GTEST_SKIP() << "example plugins not built";
+#else
+    const fs::path folder = PluginManager::default_plugin_dir();
+    const fs::path extra  = folder.parent_path() / "more plugins";
+    fs::create_directories(folder);
+    fs::create_directories(extra);
+    fs::copy_file(SPECTRA_MOCK_LEAKY_PLUGIN_PATH, folder / "leaky.so");
+    fs::copy_file(SPECTRA_EXPORT_CSV_PLUGIN_PATH, folder / "off.so");
+    fs::copy_file(SPECTRA_TRANSFORM_SMOOTH_PLUGIN_PATH, extra / "smooth.so");
+    std::ofstream(extra / "text.so") << "no library";
+    {
+        ui::settings::SettingsStore settings;
+        settings.data_mut().plugin_scan_dirs = {extra.string(), folder.string()};
+        settings.data_mut().disabled_plugins = {(folder / "off.so").string()};
+        ASSERT_TRUE(settings.save());
+    }
+    const auto loaded_at_start = [](bool load_plugins) -> std::vector<std::string>
+    {
+        App app({.headless = false, .socket_path = "", .load_plugins = load_plugins});
+        app.figure({.width = 320, .height = 240}).subplot(1, 1, 1);
+        if (!init_windowed(app))
+            return {"no window"};
+        std::vector<std::string> names;
+        for (const PluginEntry& p : app.ui_context()->plugin_manager->plugins())
+            names.push_back(fs::path(p.path).filename().string());
+        auto& toasts = app.ui_context()->toasts;
+        EXPECT_EQ(toasts.toasts().size(), load_plugins ? 1u : 0u);
+        app.step();
+        return names;
+    };
+    const auto names = loaded_at_start(true);
+    if (names != std::vector<std::string>{"no window"})
+    {
+        EXPECT_EQ(names, (std::vector<std::string>{"leaky.so", "smooth.so"}));
+        EXPECT_TRUE(loaded_at_start(false).empty());
+    }
+    fs::remove_all(folder);
+    fs::remove_all(extra);
+    fs::remove(ui::settings::SettingsStore::default_path());
+    if (names == std::vector<std::string>{"no window"})
+        GTEST_SKIP() << "No Vulkan device or display";
     expect_plugins_released();
 #endif
 }

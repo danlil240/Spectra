@@ -72,6 +72,7 @@ struct Publisher::Impl
     uint32_t                                   ring_capacity = 4096;
     uint64_t                                   dropped       = 0;
     uint64_t                                   unanswered    = 0;   // id of a late request
+    std::string                                refusal;             // the last one reported
     std::chrono::steady_clock::time_point      next_reconnect_attempt;
     static constexpr std::chrono::milliseconds reconnect_backoff{500};
 
@@ -225,10 +226,23 @@ struct Publisher::Impl
             auto reply = conn->recv();
             if (!reply)
                 return Answer::Failed;
-            if (reply->header.request_id == msg.header.request_id)
-                return reply->header.type == ipc::MessageType::RESP_OK ? Answer::Ok
-                                                                       : Answer::Failed;
+            if (reply->header.request_id != msg.header.request_id)
+                continue;
+            if (reply->header.type == ipc::MessageType::RESP_OK)
+                return Answer::Ok;
+            report_refusal(*reply);
+            return Answer::Failed;
         }
+    }
+
+    // Says once why the backend refuses this publisher: it tries again twice a second.
+    void report_refusal(const ipc::Message& reply)
+    {
+        const auto err = ipc::decode_resp_err(reply.payload);
+        if (!err || err->message == refusal)
+            return;
+        refusal = err->message;
+        SPECTRA_LOG_WARN("publisher", "Topic '{}' is refused: {}", name, refusal);
     }
 };
 

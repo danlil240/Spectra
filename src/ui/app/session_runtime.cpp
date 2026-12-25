@@ -265,6 +265,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     bool       allow_animation_tick    = true;
     bool       should_render_tick      = true;   // Any window
     bool       caret_drawn             = false;
+    bool       drawn                   = false;   // Any window
     bool       has_any_animation       = false;
     bool       has_ui_chrome_animation = false;
     float      max_animation_fps       = 0.0f;
@@ -735,6 +736,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             // Runs whether or not this window renders this tick.
             if (wctx->ui_ctx && WindowRuntime::background_tick(*wctx->ui_ctx, win_fs.active_figure))
                 redraw_tracker_.mark_dirty("live data", wctx->id);
+            if (wctx->ui_ctx && wctx->ui_ctx->topics_panel.take_redraw())
+                redraw_tracker_.mark_dirty("topics panel", wctx->id);
 
     #ifdef SPECTRA_USE_IMGUI
             if (wctx->ui_ctx && wctx->ui_ctx->imgui_ui
@@ -802,6 +805,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             {
                 redraw_tracker_.mark_dirty("swapchain_recovery", wctx->id);
             }
+            drawn                       = drawn || rendered;
             wctx->ui_ctx->drawn_content = shown_content(*wctx, registry_);
 
             // The next window is drawn without waiting for the GPU.  The windows
@@ -850,7 +854,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                        nullptr
 #endif
         );
-        win_rt_.render(*headless_ui_ctx, frame_state, &profiler_);
+        drawn = win_rt_.render(*headless_ui_ctx, frame_state, &profiler_);
     }
 
     // Simple render path for non-Vulkan backends (e.g. WebGPU) that don't
@@ -879,9 +883,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             renderer_.render_text(static_cast<float>(layout_w), static_cast<float>(layout_h));
             renderer_.end_render_pass();
             backend_.end_frame();
+            drawn = true;
         }
     }
 #endif
+    drawn_frames_ += drawn ? 1 : 0;
 
     // ── Process deferred preview window create/destroy ─────────
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
@@ -1154,7 +1160,9 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 #endif
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-    if (window_mgr)
+    // It takes about 0.1 s, in which no input is handled: not while there is
+    // something to draw.  A tab that is dragged out before makes it itself.
+    if (window_mgr && redraw_tracker_.is_idle())
         window_mgr->warmup_preview_when_shown();
 #endif
 

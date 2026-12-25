@@ -45,6 +45,10 @@ class McpServer
     std::string handle_http_request(const std::string& headers, const std::string& body);
 
    private:
+    // The answer to a request that may not be served (Host, Origin, token); empty
+    // when it may.  Needs the headers only.
+    std::string refuse_request(const std::string& headers) const;
+
     void listener_thread_fn();
     void handle_client(int client_fd);
 

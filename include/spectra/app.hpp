@@ -80,6 +80,11 @@ struct AppConfig
     /// what the GPU can do.  0: 4, but 1 for windows on a computer without a GPU.
     /// The SPECTRA_MSAA environment variable overrides it.
     uint32_t msaa = 0;
+    /// Load the user's plugins when a windowed app starts: those in the plugins
+    /// folder of the config directory and in the folders added in the Plugins
+    /// panel.  The standalone `spectra` executable turns it on; the program must
+    /// export Spectra's C functions to its plugins.
+    bool load_plugins = false;
 };
 
 class SessionRuntime;

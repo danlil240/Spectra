@@ -28,6 +28,7 @@
     #include <netinet/in.h>
     #include <sys/socket.h>
     #include <sys/stat.h>
+    #include <sys/time.h>
     #include <unistd.h>
 #endif
 
@@ -275,6 +276,71 @@ TEST_F(McpGate, GetHealthRequiresToken)
     const std::string tok =
         server.handle_http_request("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n" + kAuth + "\r\n", "");
     EXPECT_EQ(status_of(tok), 200);
+}
+
+// What the MCP specification asks of a server with nothing but tools.
+TEST_F(McpGate, ProtocolMessagesAreAnswered)
+{
+    const auto rpc = [&](const std::string& body)
+    { return server.handle_http_request(make_headers(kJson + kAuth), body); };
+    const auto has_no_body = [](const std::string& answer)
+    { return answer.size() > 4 && answer.compare(answer.size() - 4, 4, "\r\n\r\n") == 0; };
+
+    // A client that keeps the connection alive calls a server without an answer dead.
+    std::string r = rpc(R"({"jsonrpc":"2.0","id":7,"method":"ping"})");
+    EXPECT_EQ(status_of(r), 200) << r;
+    EXPECT_NE(r.find(R"("id":7,"result":{}})"), std::string::npos) << r;
+
+    // Every notification is taken without an answer.
+    for (const std::string body :
+         {R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}})",
+          R"({"jsonrpc":"2.0","method":"notifications/initialized"})",
+          R"({"jsonrpc":"2.0","method":"something/else"})"})
+    {
+        r = rpc(body);
+        EXPECT_EQ(status_of(r), 202) << body;
+        EXPECT_TRUE(has_no_body(r)) << r;
+    }
+    r = rpc(R"({"jsonrpc":"2.0","id":8,"method":"something/else"})");
+    EXPECT_NE(r.find("Method not found"), std::string::npos) << r;
+
+    const auto version = [&](const std::string& wanted)
+    {
+        const std::string answer =
+            rpc(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":")"
+                + wanted + R"("}})");
+        const std::string key   = R"("protocolVersion":")";
+        const size_t      start = answer.find(key);
+        if (start == std::string::npos)
+            return answer;
+        const size_t from = start + key.size();
+        return answer.substr(from, answer.find('"', from) - from);
+    };
+    EXPECT_EQ(version("2025-06-18"), "2025-06-18");
+    EXPECT_EQ(version("2025-03-26"), "2025-03-26");
+    EXPECT_EQ(version("banana"), "2025-06-18");
+
+    // No stream of server messages here.
+    r = server.handle_http_request("GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                                   "Accept: text/event-stream\r\n"
+                                       + kAuth + "\r\n",
+                                   "");
+    EXPECT_EQ(status_of(r), 405) << r;
+    EXPECT_NE(r.find("\r\nAllow: POST\r\n"), std::string::npos) << r;
+}
+
+// The tool list tells a client the limits that the calls have.
+TEST_F(McpGate, ToolSchemasNameTheLimits)
+{
+    const std::string r = post(kJson + kAuth);
+    for (const std::string part :
+         {R"("enum":["line","scatter","bar","histogram"])",
+          R"("n_points":{"type":"integer","default":100,"minimum":1,"maximum":10000000)",
+          R"("bins":{"type":"integer","default":30,"minimum":1,"maximum":100000)",
+          R"("button":{"type":"integer","default":0,"minimum":0,"maximum":4)",
+          R"("steps":{"type":"integer","default":10,"minimum":1,"maximum":1000)",
+          R"("width":{"type":"integer","minimum":1,"maximum":16384)"})
+        EXPECT_NE(r.find(part), std::string::npos) << part;
 }
 
 // ─── Path confinement ────────────────────────────────────────────────────────
@@ -533,6 +599,57 @@ TEST(McpServerLive, StopWaitsForConnectedClients)
     std::filesystem::remove_all(tmp);
 }
 
+// The size of the second chunk made the position overflow back to its own line:
+// the thread ran for ever, also after the client was gone, and stop() with it.
+TEST(McpServerLive, AChunkOfImpossibleSizeIsRefused)
+{
+    const auto tmp = make_temp_dir("mcp_chunk");
+    ScopedEnv  xdg("XDG_RUNTIME_DIR", tmp.c_str());
+    ScopedEnv  tok("SPECTRA_MCP_TOKEN", "chunk-token");
+
+    AutomationServer automation;
+    McpServer        mcp;
+    ASSERT_TRUE(mcp.start(automation, "127.0.0.1", 0));
+    const auto send = [&](const std::string& request)
+    {
+        const int   fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port   = htons(mcp.port());
+        ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+        const timeval limit{5, 0};
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+        std::string out;
+        if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0
+            && ::write(fd, request.data(), request.size()) == static_cast<ssize_t>(request.size()))
+        {
+            char    buf[1024];
+            ssize_t n;
+            while ((n = ::read(fd, buf, sizeof(buf))) > 0)
+                out.append(buf, static_cast<size_t>(n));
+        }
+        ::close(fd);
+        return out;
+    };
+    const std::string host  = "Host: 127.0.0.1:" + std::to_string(mcp.port()) + "\r\n";
+    const std::string auth  = "Authorization: Bearer chunk-token\r\n";
+    const std::string start = "POST /mcp HTTP/1.1\r\n";
+    const std::string chunks =
+        "Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n14\r\n"
+        + std::string(20, ' ') + "\r\nFFFFFFFFFFFFFFEC\r\n";
+
+    // Who may not ask is refused at the headers, before anything is decoded.
+    EXPECT_EQ(status_of(send(start + "Host: x\r\n" + chunks)), 403);
+    EXPECT_EQ(status_of(send(start + host + chunks)), 401);
+    EXPECT_EQ(status_of(send(start + host + "Content-Length: 1000000\r\n\r\n")), 401);
+    EXPECT_EQ(status_of(send(start + host + auth + chunks)), 400);
+
+    const auto t0 = std::chrono::steady_clock::now();
+    mcp.stop();
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(5));
+    std::filesystem::remove_all(tmp);
+}
+
 TEST(McpServerLive, GetHealthAndChunkedAndSortedKeysWork)
 {
     const auto tmp = make_temp_dir("mcp_dx15_16");
@@ -579,7 +696,7 @@ TEST(McpServerLive, GetHealthAndChunkedAndSortedKeysWork)
 
     // DX-15: GET health check without Content-Length succeeds with 200 OK.
     const std::string get_req =
-        "GET /mcp HTTP/1.1\r\n" + host + "Authorization: Bearer dx-test-token\r\n\r\n";
+        "GET / HTTP/1.1\r\n" + host + "Authorization: Bearer dx-test-token\r\n\r\n";
     const std::string get_resp = send_raw(get_req);
     EXPECT_EQ(status_of(get_resp), 200) << get_resp;
     EXPECT_NE(get_resp.find("\"status\":\"ok\""), std::string::npos);

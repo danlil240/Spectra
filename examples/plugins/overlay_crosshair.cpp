@@ -10,7 +10,7 @@
 // Load:   Place the resulting .so in ~/.config/spectra/plugins/ or load
 //         manually via the Plugin Manager UI.
 
-#include "ui/workspace/plugin_api.hpp"
+#include <spectra/plugin_api.hpp>
 
 using namespace spectra;
 

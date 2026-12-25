@@ -4,6 +4,7 @@
 #include "../automation_json.hpp"
 #include "../automation_server.hpp"
 
+#include <algorithm>
 #include <format>
 
 #include "ui/app/session_runtime.hpp"
@@ -67,6 +68,35 @@ bool ui_owns_click(WindowUIContext* ui_ctx, double x, double y)
     return false;
 #endif
 }
+
+// A position in the window.
+constexpr ParamSpec coordinate(const char* name)
+{
+    return {.name = name, .kind = ParamKind::Number, .required = true, .min = -1e6, .max = 1e6};
+}
+
+// The mouse buttons that ImGui knows.
+constexpr ParamSpec kButton{.name     = "button",
+                            .kind     = ParamKind::Int,
+                            .required = false,
+                            .min      = 0,
+                            .max      = 4};
+constexpr ParamSpec kModifiers{.name = "modifiers", .kind = ParamKind::Int, .required = false};
+constexpr ParamSpec kSteps{.name     = "steps",
+                           .kind     = ParamKind::Int,
+                           .required = false,
+                           .min      = 1,
+                           .max      = 1000};
+constexpr ParamSpec kScrollX{.name     = "dx",
+                             .kind     = ParamKind::Number,
+                             .required = false,
+                             .min      = -1000,
+                             .max      = 1000};
+constexpr ParamSpec kScrollY{.name     = "dy",
+                             .kind     = ParamKind::Number,
+                             .required = false,
+                             .min      = -1000,
+                             .max      = 1000};
 }   // namespace
 
 std::vector<AutomationHandlerEntry> make_input_handlers()
@@ -79,8 +109,7 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
         "mouse_move",
         "Move the mouse cursor to the specified position.",
         kWindowUi,
-        {{.name = "x", .kind = ParamKind::Number, .required = true},
-         {.name = "y", .kind = ParamKind::Number, .required = true}},
+        {coordinate("x"), coordinate("y")},
         [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
         {
             double x = json_get_number(req.params_json, "x");
@@ -106,8 +135,7 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
         automation_handler("mouse_click",
                            "Click at the specified position.",
                            kWindowUi,
-                           {{.name = "x", .kind = ParamKind::Number, .required = true},
-                            {.name = "y", .kind = ParamKind::Number, .required = true}},
+                           {coordinate("x"), coordinate("y"), kButton, kModifiers},
                            [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
                            {
                                double x   = json_get_number(req.params_json, "x");
@@ -145,10 +173,13 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
         automation_handler("mouse_drag",
                            "Drag the mouse from one position to another.",
                            kWindowUi,
-                           {{.name = "x1", .kind = ParamKind::Number, .required = true},
-                            {.name = "y1", .kind = ParamKind::Number, .required = true},
-                            {.name = "x2", .kind = ParamKind::Number, .required = true},
-                            {.name = "y2", .kind = ParamKind::Number, .required = true}},
+                           {coordinate("x1"),
+                            coordinate("y1"),
+                            coordinate("x2"),
+                            coordinate("y2"),
+                            kButton,
+                            kModifiers,
+                            kSteps},
                            [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
                            {
                                double x1    = json_get_number(req.params_json, "x1");
@@ -181,8 +212,7 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
         automation_handler("scroll",
                            "Scroll at the specified position.",
                            kWindowUi,
-                           {{.name = "x", .kind = ParamKind::Number, .required = true},
-                            {.name = "y", .kind = ParamKind::Number, .required = true}},
+                           {coordinate("x"), coordinate("y"), kScrollX, kScrollY},
                            [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
                            {
                                double x  = json_get_number(req.params_json, "x");
@@ -205,7 +235,7 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
         automation_handler("key_press",
                            "Press and release a keyboard key.",
                            kWindowUi,
-                           {{.name = "key", .kind = ParamKind::Int, .required = true}},
+                           {{.name = "key", .kind = ParamKind::Int, .required = true}, kModifiers},
                            [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
                            {
                                int key = json_get_int(req.params_json, "key");
@@ -236,14 +266,15 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
                 ImGui::SetCurrentContext(win_ctx);
             if (ImGui::GetCurrentContext())
             {
-                auto& io = ImGui::GetIO();
-                for (char c : text)
-                    io.AddInputCharacter(static_cast<unsigned int>(c));
+                ImGui::GetIO().AddInputCharactersUTF8(text.c_str());
             }
             if (win_ctx && prev_ctx != win_ctx)
                 ImGui::SetCurrentContext(prev_ctx);
             wake_renderer(app, "text_input");
-            req.response_json = json_ok(req.id, "{\"chars\":" + std::to_string(text.size()) + "}");
+            // Characters, not bytes: those that start one.
+            const auto chars =
+                std::count_if(text.begin(), text.end(), [](char c) { return (c & 0xC0) != 0x80; });
+            req.response_json = json_ok(req.id, "{\"chars\":" + std::to_string(chars) + "}");
 #else
             (void)app;
             (void)ui_ctx;
@@ -255,8 +286,7 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
         automation_handler("double_click",
                            "Double-click at the specified position.",
                            kWindowUi,
-                           {{.name = "x", .kind = ParamKind::Number, .required = true},
-                            {.name = "y", .kind = ParamKind::Number, .required = true}},
+                           {coordinate("x"), coordinate("y"), kButton, kModifiers},
                            [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
                            {
                                double x   = json_get_number(req.params_json, "x");

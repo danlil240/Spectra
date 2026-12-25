@@ -55,6 +55,11 @@ namespace spectra::doc
 // std::invalid_argument for a @p root_table the schema does not have.
 bool drop_empty_union_types(std::span<uint8_t> buf, std::string_view root_table);
 
+// Whether every union in @p buf, a verified buffer of table @p root_table, that
+// names a type also has its value.  FlatBuffers' verifier accepts one without:
+// reading it would go through a null pointer.
+bool unions_have_values(std::span<const uint8_t> buf, std::string_view root_table);
+
 // The FlatBuffers bytes of @p state: what files store and messages carry.
 // Every scalar is written, defaults too, so the bytes do not depend on the
 // schema's defaults: a default changed later cannot change what a saved file
@@ -90,7 +95,8 @@ template <class State>
 std::optional<State> decode(std::span<const uint8_t> bytes)
 {
     flatbuffers::Verifier verifier(bytes.data(), bytes.size());
-    if (!verifier.VerifyBuffer<typename State::TableType>(nullptr))
+    if (!verifier.VerifyBuffer<typename State::TableType>(nullptr)
+        || !unions_have_values(bytes, State::TableType::GetFullyQualifiedName()))
         return std::nullopt;
     State out;
     flatbuffers::GetRoot<typename State::TableType>(bytes.data())->UnPackTo(&out);

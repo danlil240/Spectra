@@ -273,6 +273,10 @@ std::string serialize(const SettingsData& d)
     for (size_t i = 0; i < d.plugin_scan_dirs.size(); ++i)
         os << (i ? ", " : "") << '"' << escape_json(d.plugin_scan_dirs[i]) << '"';
     os << "],\n";
+    os << "  \"disabled_plugins\": [";
+    for (size_t i = 0; i < d.disabled_plugins.size(); ++i)
+        os << (i ? ", " : "") << '"' << escape_json(d.disabled_plugins[i]) << '"';
+    os << "],\n";
     // Formula presets as three arrays of the same length (name, formula, x/y).
     auto preset_array = [&](const char* key, auto field)
     {
@@ -318,6 +322,7 @@ SettingsData merge_with_file(const SettingsData& file,
     take(&SettingsData::export_dialog);
     take(&SettingsData::disabled_native_plugins);
     take(&SettingsData::plugin_scan_dirs);
+    take(&SettingsData::disabled_plugins);
     take(&SettingsData::formula_presets);
     if (now.glass == before.glass && now.glass_theme == before.glass_theme)
     {
@@ -504,6 +509,15 @@ bool SettingsStore::load(const std::string& path)
             && std::find(data_.plugin_scan_dirs.begin(), data_.plugin_scan_dirs.end(), dir)
                    == data_.plugin_scan_dirs.end())
             data_.plugin_scan_dirs.push_back(dir);
+    }
+
+    data_.disabled_plugins.clear();
+    for (const std::string& path : read_json_string_array(json, "disabled_plugins"))
+    {
+        if (!path.empty()
+            && std::find(data_.disabled_plugins.begin(), data_.disabled_plugins.end(), path)
+                   == data_.disabled_plugins.end())
+            data_.disabled_plugins.push_back(path);
     }
 
     data_.formula_presets.clear();

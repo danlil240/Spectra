@@ -7,6 +7,7 @@
 
 #include "ui/app/window_ui_context.hpp"
 
+#include <algorithm>
 #include <sstream>
 
 namespace spectra
@@ -20,24 +21,17 @@ std::vector<AutomationHandlerEntry> make_utility_handlers()
         "pump_frames",
         "Advance the application by rendering the specified number of frames.",
         AutomationContextFlag::None,
-        {},
+        {{.name = "count", .kind = ParamKind::Int, .required = false}},
         [](AutomationRequest& req, App* /*app*/, WindowUIContext* /*ui_ctx*/)
-        {
-            int count = json_get_int(req.params_json, "count", 1);
-            if (count < 1)
-                count = 1;
-            if (count > 600)
-                count = 600;
-            req.response_json = json_ok(req.id, "{\"pumped\":" + std::to_string(count) + "}");
-        }));
+        { req.wait_frames = std::clamp(json_get_int(req.params_json, "count", 1), 1, 600); }));
 
-    entries.push_back(
-        automation_handler("wait_frames",
-                           "Defer the response until N frames have elapsed.",
-                           AutomationContextFlag::None,
-                           {},
-                           [](AutomationRequest& req, App* /*app*/, WindowUIContext* /*ui_ctx*/)
-                           { req.response_json = json_ok(req.id, "{\"waited\":true}"); }));
+    entries.push_back(automation_handler(
+        "wait_frames",
+        "Defer the response until N frames have elapsed.",
+        AutomationContextFlag::None,
+        {{.name = "count", .kind = ParamKind::Int, .required = false}},
+        [](AutomationRequest& req, App* /*app*/, WindowUIContext* /*ui_ctx*/)
+        { req.wait_frames = std::clamp(json_get_int(req.params_json, "count", 1), 1, 600); }));
 
     entries.push_back(
         automation_handler("ping",

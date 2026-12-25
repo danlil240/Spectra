@@ -493,6 +493,21 @@ UdpBridgeConfig loopback_config()
 
 }   // namespace
 
+// Python's json.dumps() writes these; the other fields of the message count.
+TEST(TopicDatagram, NotANumberIsNoSample)
+{
+    std::vector<std::vector<FlatField>> msgs;
+    EXPECT_EQ(decode_text_datagram(R"({"a": NaN, "b": [Infinity, -Infinity, -1], "c": 2})", msgs),
+              0u);
+    ASSERT_EQ(msgs.size(), 1u);
+    ASSERT_EQ(msgs[0].size(), 2u);
+    EXPECT_EQ(msgs[0][0].path, "b/2");
+    EXPECT_EQ(msgs[0][0].value, -1.0);
+    EXPECT_EQ(msgs[0][1].path, "c");
+    EXPECT_EQ(decode_text_datagram(R"({"a": Nope})", msgs), 1u);
+    EXPECT_EQ(decode_text_datagram(R"({"a": -Inf})", msgs), 1u);
+}
+
 TEST(UdpJsonBridge, LoopbackJsonReachesTopicStore)
 {
     TopicIngestQueue queue;
@@ -580,6 +595,34 @@ TEST(UdpJsonBridge, TopicCapLimitsNewNames)
     EXPECT_NE(find_topic(infos, "udp/b"), nullptr);
     EXPECT_EQ(find_topic(infos, "udp/a")->total_samples, 2u);
     EXPECT_EQ(bridge.stats().samples_dropped, 2u);
+    EXPECT_TRUE(bridge.stats().topic_limit);
+    EXPECT_EQ(bridge.status(), "2 datagrams, topic limit 2 reached");
+}
+
+// What arrives and cannot be read is told, with the reason: an empty list looks
+// the same as a sender that sends nothing.
+TEST(UdpJsonBridge, TellsWhatCouldNotBeRead)
+{
+    TopicIngestQueue queue;
+    UdpJsonBridge    bridge(loopback_config());
+    ASSERT_TRUE(bridge.start(queue, OWNER, nullptr));
+    EXPECT_EQ(bridge.status(), "no datagrams yet");
+    ASSERT_TRUE(send_udp(bridge.bound_port(), "x=1"));
+    ASSERT_TRUE(wait_for_messages(bridge, 1));
+    EXPECT_EQ(bridge.status(), "1 datagram");
+    EXPECT_TRUE(bridge.stats().last_error.empty());
+
+    ASSERT_TRUE(send_udp(bridge.bound_port(), "{\"a\":\x01\n" + std::string(200, 'b')));
+    ASSERT_TRUE(wait_for_messages(bridge, 2));
+    EXPECT_EQ(bridge.status(), "2 datagrams, 1 not readable");
+    const std::string error = bridge.stats().last_error;
+    EXPECT_NE(error.find("at offset 5"), std::string::npos) << error;
+    EXPECT_NE(error.find("{\"a\":..b"), std::string::npos) << error;
+    EXPECT_LT(error.size(), 120u);
+
+    ASSERT_TRUE(send_udp(bridge.bound_port(), "a=b"));
+    ASSERT_TRUE(wait_for_messages(bridge, 3));
+    EXPECT_EQ(bridge.stats().last_error, "no number: 'a=b'");
 }
 
 TEST(UdpJsonBridge, PortInUseFailsCleanly)

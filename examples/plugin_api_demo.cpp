@@ -192,12 +192,12 @@ void demo_plugin_api_concepts()
 
     std::cout << "📚 REFERENCE IMPLEMENTATION\n";
     std::cout << "The actual implementation is in:\n";
-    std::cout << "• src/ui/plugin_api.hpp - C ABI definitions and PluginManager\n";
-    std::cout << "• src/ui/plugin_api.cpp - Host implementation and loading logic\n";
+    std::cout << "• include/spectra/plugin_api.hpp - C ABI definitions\n";
+    std::cout << "• src/ui/workspace/plugin_api.cpp - Host implementation and loading logic\n";
     std::cout << "• tests/unit/test_plugin_api.cpp - Comprehensive API tests\n\n";
 
     std::cout << "🔧 PLUGIN DEVELOPMENT WORKFLOW\n\n";
-    std::cout << "1. Setup: Include plugin_api.h and link against the ABI\n";
+    std::cout << "1. Setup: Include <spectra/plugin_api.hpp> and link against the ABI\n";
     std::cout << "2. Implementation: Write plugin logic using C ABI functions\n";
     std::cout << "3. Testing: Use the test framework to verify plugin behavior\n";
     std::cout << "4. Packaging: Build as shared library with proper exports\n";

@@ -6,6 +6,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
+#include <set>
+#include <stdexcept>
 
 #include "adapters/data_source_registry.hpp"
 #include "core/config_paths.hpp"
@@ -14,6 +17,7 @@
 #include "render/backend.hpp"
 #include "render/series_type_registry.hpp"
 #include "spectra/logger.hpp"
+#include "spectra/version.hpp"
 #include "ui/commands/command_registry.hpp"
 #include "ui/commands/shortcut_manager.hpp"
 #include "ui/workspace/plugin_ui_registry.hpp"
@@ -119,6 +123,23 @@ const void* module_owner_of(Fn fn)
     return fn ? module_owner_of_address(reinterpret_cast<const void*>(fn)) : nullptr;
 }
 
+// The command @p sc runs when that is neither @p command_id nor another command
+// of the same plugin; nullptr otherwise.
+const Command* other_command_of_shortcut(const ShortcutManager& shortcuts,
+                                         const CommandRegistry* commands,
+                                         const Shortcut&        sc,
+                                         const std::string&     command_id)
+{
+    const std::string bound = shortcuts.command_for_shortcut(sc);
+    if (!commands || bound.empty() || bound == command_id)
+        return nullptr;
+    const Command* other = commands->find(bound);
+    const Command* own   = commands->find(command_id);
+    if (other && own && own->owner && own->owner == other->owner)
+        return nullptr;
+    return other;
+}
+
 }   // namespace
 
 // ─── C ABI host functions ────────────────────────────────────────────────────
@@ -180,9 +201,20 @@ extern "C"
         Shortcut sc  = Shortcut::from_string(shortcut_str);
         if (!sc.valid())
             return -1;
+        ShortcutManager& to = mgr->target();
+        if (const Command* other =
+                other_command_of_shortcut(to, to.command_registry(), sc, command_id))
+        {
+            SPECTRA_LOG_WARN("plugin",
+                             "Command '{}' does not get the shortcut {}: '{}' has it",
+                             command_id,
+                             sc.to_string(),
+                             other->id);
+            return -3;
+        }
         mgr->bind(sc, command_id);
-        if (ShortcutManager& to = mgr->target(); &to != mgr)
-            to.bind(sc, command_id);
+        if (&to != mgr)
+            to.bind_default(sc, command_id);
         return 0;
     }
 
@@ -282,6 +314,11 @@ extern "C"
                 x_out.resize(count);
                 y_out.resize(count);
                 cb(x_in.data(), y_in.data(), count, x_out.data(), y_out.data(), &out_count, ud);
+                // Caught by the transform, which fails then.
+                if (out_count > count)
+                    throw std::length_error("it wrote " + std::to_string(out_count)
+                                            + " values, there is room for "
+                                            + std::to_string(count));
                 x_out.resize(out_count);
                 y_out.resize(out_count);
             },
@@ -543,11 +580,13 @@ extern "C"
        public:
         explicit CDataSourceAdapter(const SpectraDataSourceDesc& desc) : desc_(desc) {}
 
+        // The registry guards start(), stop() and poll(); these are guarded here.
         [[nodiscard]] const char* name() const override
         {
+            const char* name = desc_.name;
             if (desc_.name_fn)
-                return desc_.name_fn(desc_.user_data);
-            return desc_.name ? desc_.name : "Unknown";
+                guarded([&]() { name = desc_.name_fn(desc_.user_data); });
+            return name ? name : "Unknown";
         }
 
         void start() override
@@ -564,9 +603,10 @@ extern "C"
 
         [[nodiscard]] bool is_running() const override
         {
+            int running = 0;
             if (desc_.is_running_fn)
-                return desc_.is_running_fn(desc_.user_data) != 0;
-            return false;
+                guarded([&]() { running = desc_.is_running_fn(desc_.user_data); });
+            return running != 0;
         }
 
         std::vector<DataPoint> poll() override
@@ -600,11 +640,18 @@ extern "C"
         void build_ui() override
         {
             if (desc_.build_ui_fn)
-                desc_.build_ui_fn(desc_.user_data);
+                guarded([&]() { desc_.build_ui_fn(desc_.user_data); });
         }
 
        private:
-        SpectraDataSourceDesc desc_;
+        // Not called again after some faults (PluginDiagnostics::quarantined).
+        void guarded(const std::function<void()>& fn) const
+        {
+            plugin_guard_invoke(desc_.name ? desc_.name : "data source", [&fn]() { fn(); }, &diag_);
+        }
+
+        SpectraDataSourceDesc     desc_;
+        mutable PluginDiagnostics diag_;
     };
 
     int spectra_register_data_source(SpectraDataSourceRegistry    registry,
@@ -1042,7 +1089,7 @@ void PluginManager::move_to_window(CommandRegistry* reg,
         for (const auto& b : handles_->shortcuts.all_bindings())
             if (old_shortcuts->command_for_shortcut(b.shortcut) == b.command_id
                 && reg->find(b.command_id))
-                shortcuts->bind(b.shortcut, b.command_id);
+                shortcuts->bind_default(b.shortcut, b.command_id);
     }
 }
 
@@ -1127,7 +1174,18 @@ bool PluginManager::load_plugin(const std::string& path, std::string* error)
                              manifest.author.empty() ? "unknown" : manifest.author,
                              manifest.api_version);
         }
+        if (manifest.needs_newer_spectra(SPECTRA_VERSION_STRING))
+            SPECTRA_LOG_WARN("plugin",
+                             "Plugin '{}' is made for Spectra {} or newer, this is {}",
+                             manifest.name.empty() ? path : manifest.name,
+                             manifest.min_spectra_version,
+                             SPECTRA_VERSION_STRING);
     }
+
+    if (const std::string why = incomplete_library_reason(path); !why.empty())
+        return fail(why);
+    // Before the library's own code runs: the last line of a log that ends here.
+    SPECTRA_LOG_INFO("plugin", "Opening plugin {}", path);
 
     void*                   handle      = nullptr;
     SpectraPluginInitFn     init_fn     = nullptr;
@@ -1194,7 +1252,7 @@ bool PluginManager::load_plugin(const std::string& path, std::string* error)
     if (result != 0)
     {
         unregister_series_types(series_type_reg_, plugin_series_entries);
-        release_registrations({}, owner);
+        release_registrations(owner);
         plugin_series_entries.clear();   // see close_plugin()
 #ifdef _WIN32
         FreeLibrary(static_cast<HMODULE>(handle));
@@ -1210,7 +1268,7 @@ bool PluginManager::load_plugin(const std::string& path, std::string* error)
     if (info.api_version_major != SPECTRA_PLUGIN_API_VERSION_MAJOR)
     {
         unregister_series_types(series_type_reg_, plugin_series_entries);
-        release_registrations({}, owner);
+        release_registrations(owner);
         plugin_series_entries.clear();   // see close_plugin()
 #ifdef _WIN32
         FreeLibrary(static_cast<HMODULE>(handle));
@@ -1256,13 +1314,10 @@ bool PluginManager::load_plugin(const std::string& path, std::string* error)
     return true;
 }
 
-void PluginManager::release_registrations(const std::vector<std::string>& command_ids,
-                                          const void*                     owner)
+void PluginManager::release_registrations(const void* owner)
 {
     if (registry_)
     {
-        for (const auto& cmd_id : command_ids)
-            registry_->unregister_command(cmd_id);
         for (const auto& cmd_id : registry_->ids_owned_by(owner))
         {
             registry_->unregister_command(cmd_id);
@@ -1296,13 +1351,13 @@ void PluginManager::close_plugin(PluginEntry& p)
     // GPU state is released now and they draw nothing until a type of that
     // name is registered again.
     unregister_series_types(series_type_reg_, p.registered_series_type_entries);
-    release_registrations(p.registered_commands, p.owner);
+    release_registrations(p.owner);
 
     if (p.shutdown_fn)
         plugin_guard_invoke("spectra_plugin_shutdown", [&]() { p.shutdown_fn(); });
 
     // Anything the plugin registered from its shutdown function.
-    release_registrations(p.registered_commands, p.owner);
+    release_registrations(p.owner);
 
     // A plugin that links spectra statically (Windows) created these entries'
     // shared_ptr control blocks in its own module; releasing the last weak
@@ -1395,8 +1450,6 @@ void PluginManager::set_plugin_enabled(const std::string& name, bool enabled)
             // Gate every extension the plugin registered, not just commands.
             if (registry_)
             {
-                for (const auto& cmd_id : p.registered_commands)
-                    registry_->set_enabled(cmd_id, enabled);
                 for (const auto& cmd_id : registry_->ids_owned_by(p.owner))
                     registry_->set_enabled(cmd_id, enabled);
             }
@@ -1447,7 +1500,40 @@ std::vector<std::string> PluginManager::discover(const std::string& directory) c
     {
         // Ignore filesystem errors
     }
+    std::sort(paths.begin(), paths.end());
     return paths;
+}
+
+PluginManager::ScanResult PluginManager::load_from(const std::vector<std::string>& dirs,
+                                                   const std::vector<std::string>& skip)
+{
+    // A folder can be given twice, or reached through a link.
+    const auto same_file = [](const std::string& a, const std::string& b)
+    {
+        std::error_code ec;
+        return a == b || std::filesystem::equivalent(a, b, ec);
+    };
+    ScanResult result;
+    for (const auto& dir : dirs)
+    {
+        for (const auto& path : discover(dir))
+        {
+            const auto is_path = [&](const std::string& other) { return same_file(path, other); };
+            if (std::any_of(skip.begin(), skip.end(), is_path))
+                continue;
+            const auto loaded = plugins();
+            if (std::any_of(loaded.begin(),
+                            loaded.end(),
+                            [&](const PluginEntry& p) { return is_path(p.path); }))
+                continue;
+            std::string why;
+            if (load_plugin(path, &why))
+                ++result.loaded;
+            else
+                result.failures.push_back(path + ": " + why);
+        }
+    }
+    return result;
 }
 
 std::string PluginManager::default_plugin_dir()
@@ -1467,12 +1553,22 @@ std::string PluginManager::contributions(const PluginEntry& plugin) const
             return;
         parts.push_back(std::to_string(n) + " " + (n == 1 ? one : many) + " (" + where + ")");
     };
-    const void* owner = plugin.owner;
+    const void*                    owner = plugin.owner;
+    const std::vector<std::string> menus =
+        ui_reg_ ? ui_reg_->menus_of(owner) : std::vector<std::string>();
+    std::string menu_names;
+    for (const auto& menu : std::set<std::string>(menus.begin(), menus.end()))
+        menu_names += (menu_names.empty() ? "" : ", ") + menu;
     add(owner && transform_reg_ ? transform_reg_->count_owned(owner) : 0,
         "transform",
         "transforms",
         "Transforms menu, Plugins");
-    add(plugin.registered_commands.size(), "command", "commands", "command palette, Ctrl+K");
+    add(registry_ ? registry_->ids_owned_by(owner).size() : 0,
+        "command",
+        "commands",
+        "command palette, Ctrl+K");
+    add(ui_reg_ ? ui_reg_->panels_of(owner) : 0, "panel", "panels", "rail and View menu");
+    add(menus.size(), "menu item", "menu items", menu_names.c_str());
     add(owner && overlay_reg_ ? overlay_reg_->count_owned(owner) : 0,
         "overlay",
         "overlays",
@@ -1484,13 +1580,34 @@ std::string PluginManager::contributions(const PluginEntry& plugin) const
     add(owner && data_source_reg_ ? data_source_reg_->count_owned(owner) : 0,
         "data source",
         "data sources",
-        "Data sidebar");
+        "Topics panel, Data sources");
     add(plugin.registered_series_types.size(), "series type", "series types", "plot types");
     if (parts.empty())
         return "Adds nothing yet";
     std::string out = "Adds ";
     for (size_t i = 0; i < parts.size(); ++i)
         out += (i == 0 ? "" : ", ") + parts[i];
+    return out;
+}
+
+std::vector<std::string> PluginManager::notices(const PluginEntry& plugin) const
+{
+    std::vector<std::string> out;
+    if (plugin.manifest.needs_newer_spectra(SPECTRA_VERSION_STRING))
+        out.push_back("It is made for Spectra " + plugin.manifest.min_spectra_version
+                      + " or newer, this is " SPECTRA_VERSION_STRING ": parts of it may not work");
+    if (!registry_ || !shortcut_mgr_)
+        return out;
+    for (const auto& id : registry_->ids_owned_by(plugin.owner))
+    {
+        const Command* cmd = registry_->find(id);
+        const Shortcut sc  = cmd ? Shortcut::from_string(cmd->shortcut) : Shortcut{};
+        if (!sc.valid())
+            continue;
+        if (const Command* other = other_command_of_shortcut(*shortcut_mgr_, registry_, sc, id))
+            out.push_back(sc.display_string() + " does not run \"" + cmd->label + "\": \""
+                          + other->label + "\" has it (Settings > Shortcuts)");
+    }
     return out;
 }
 

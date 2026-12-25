@@ -5,6 +5,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <format>
 #include <iomanip>
 #include <iostream>
 #include <optional>
@@ -253,6 +254,21 @@ bool Logger::is_enabled(LogLevel level) const
         return false;
     std::lock_guard<std::mutex> lock(mutex_);
     return level >= min_level_;
+}
+
+std::string Logger::format_number(std::string_view spec, double v)
+{
+    return std::vformat("{" + std::string(spec) + "}", std::make_format_args(v));
+}
+
+std::string Logger::format_number(std::string_view spec, long long v)
+{
+    return std::vformat("{" + std::string(spec) + "}", std::make_format_args(v));
+}
+
+std::string Logger::format_number(std::string_view spec, unsigned long long v)
+{
+    return std::vformat("{" + std::string(spec) + "}", std::make_format_args(v));
 }
 
 std::string Logger::level_to_string(LogLevel level)

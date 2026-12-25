@@ -863,6 +863,7 @@ bool VulkanBackend::create_offscreen_framebuffer(uint32_t width, uint32_t height
                           max_offscreen_edge());
         return false;
     }
+
     try
     {
         vk::destroy_offscreen(ctx_.device, offscreen_);

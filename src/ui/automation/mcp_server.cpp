@@ -11,6 +11,7 @@
 #include <array>
 #include <cerrno>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -33,10 +34,15 @@ namespace spectra
 namespace
 {
 constexpr const char* kProtocolVersion = "2025-06-18";
-constexpr const char* kServerName      = "spectra-automation";
-constexpr size_t      kMaxBodyBytes    = 64u * 1024u * 1024u;
-constexpr size_t      kMaxHeaderBytes  = 64u * 1024u;
-constexpr const char* kInstructions =
+// What a client may ask for in "initialize"; another version gets kProtocolVersion.
+constexpr std::array<const char*, 4> kSupportedVersions = {"2025-11-25",
+                                                           kProtocolVersion,
+                                                           "2025-03-26",
+                                                           "2024-11-05"};
+constexpr const char*                kServerName        = "spectra-automation";
+constexpr size_t                     kMaxBodyBytes      = 64u * 1024u * 1024u;
+constexpr size_t                     kMaxHeaderBytes    = 64u * 1024u;
+constexpr const char*                kInstructions =
     "Control a running Spectra application. Use these tools to interact with Spectra's UI: execute "
     "commands, simulate mouse and keyboard input, create figures, manage series data, and capture "
     "screenshots.";
@@ -49,6 +55,7 @@ struct ToolSpec
     const char* automation_method;
 };
 
+// clang-format off
 constexpr std::array<ToolSpec, 28> kTools = {{
     {"ping",
      "Ping the Spectra application to verify the connection is alive.",
@@ -76,11 +83,11 @@ constexpr std::array<ToolSpec, 28> kTools = {{
      "mouse_move"},
     {"mouse_click",
      "Click at the specified position.",
-     R"json({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"button":{"type":"integer","default":0},"modifiers":{"type":"integer","default":0}},"required":["x","y"],"additionalProperties":false})json",
+     R"json({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"button":{"type":"integer","default":0,"minimum":0,"maximum":4,"description":"0 left, 1 right, 2 middle."},"modifiers":{"type":"integer","default":0}},"required":["x","y"],"additionalProperties":false})json",
      "mouse_click"},
     {"mouse_drag",
      "Drag the mouse from one position to another.",
-     R"json({"type":"object","properties":{"x1":{"type":"number"},"y1":{"type":"number"},"x2":{"type":"number"},"y2":{"type":"number"},"button":{"type":"integer","default":0},"modifiers":{"type":"integer","default":0},"steps":{"type":"integer","default":10}},"required":["x1","y1","x2","y2"],"additionalProperties":false})json",
+     R"json({"type":"object","properties":{"x1":{"type":"number"},"y1":{"type":"number"},"x2":{"type":"number"},"y2":{"type":"number"},"button":{"type":"integer","default":0,"minimum":0,"maximum":4,"description":"0 left, 1 right, 2 middle."},"modifiers":{"type":"integer","default":0},"steps":{"type":"integer","default":10,"minimum":1,"maximum":1000}},"required":["x1","y1","x2","y2"],"additionalProperties":false})json",
      "mouse_drag"},
     {"scroll",
      "Scroll at the specified position.",
@@ -92,34 +99,36 @@ constexpr std::array<ToolSpec, 28> kTools = {{
      "key_press"},
     {"create_figure",
      "Create a new figure in Spectra.",
-     R"json({"type":"object","properties":{"width":{"type":"integer","default":1280},"height":{"type":"integer","default":720}},"additionalProperties":false})json",
+     R"json({"type":"object","properties":{"width":{"type":"integer","default":1280,"minimum":1,"maximum":16384},"height":{"type":"integer","default":720,"minimum":1,"maximum":16384}},"additionalProperties":false})json",
      "create_figure"},
     {"switch_figure",
      "Switch to a specific figure by its ID.",
      R"json({"type":"object","properties":{"figure_id":{"type":"integer"}},"required":["figure_id"],"additionalProperties":false})json",
      "switch_figure"},
     {"add_series",
-     "Add a data series to a figure. Provide x/y arrays for custom data, or n_points for "
-     "auto-generated sine data.",
-     R"json({"type":"object","properties":{"figure_id":{"type":"integer"},"type":{"type":"string","default":"line","description":"Series type: line, scatter, bar, histogram"},"x":{"type":"array","items":{"type":"number"},"description":"X data values"},"y":{"type":"array","items":{"type":"number"},"description":"Y data values"},"bins":{"type":"integer","default":30,"description":"Number of bins (histogram only)"},"n_points":{"type":"integer","default":100,"description":"Points to auto-generate if x/y not provided"},"label":{"type":"string","default":""}},"required":["figure_id"],"additionalProperties":false})json",
+     "Add a data series to a figure. Provide x/y arrays for custom data; without both a sample "
+     "sine of n_points is drawn.",
+     R"json({"type":"object","properties":{"figure_id":{"type":"integer"},"type":{"type":"string","enum":["line","scatter","bar","histogram"],"default":"line"},"x":{"type":"array","items":{"type":"number"},"description":"X data values, as many as y. Without x: 0, 1, 2, ..."},"y":{"type":"array","items":{"type":"number"},"description":"Y data values. A histogram counts these."},"bins":{"type":"integer","default":30,"minimum":1,"maximum":100000,"description":"Number of bins (histogram only)"},"n_points":{"type":"integer","default":100,"minimum":1,"maximum":10000000,"description":"Points of the sample sine that is drawn when neither x nor y is given"},"label":{"type":"string","default":""}},"required":["figure_id"],"additionalProperties":false})json",
      "add_series"},
     {"pump_frames",
-     "Advance the application by rendering the specified number of frames.",
+     "Advance the application by rendering the specified number of frames, and wait for them.",
      R"json({"type":"object","properties":{"count":{"type":"integer","default":1}},"additionalProperties":false})json",
      "pump_frames"},
     {"capture_screenshot",
-     "Capture a screenshot of the current active figure. path is a file name relative to the "
-     "capture directory ($SPECTRA_CAPTURE_DIR); the result returns the absolute path.",
+     "Capture a screenshot of the current active figure. path is a .png file name relative to the "
+     "capture directory ($SPECTRA_CAPTURE_DIR); the result comes when the file is written and "
+     "returns the absolute path and the size.",
      R"json({"type":"object","properties":{"path":{"type":"string","default":"spectra_auto_screenshot.png"}},"additionalProperties":false})json",
      "capture_screenshot"},
     {"capture_window",
-     "Capture a full-window screenshot including UI chrome. path is a file name relative to the "
-     "capture directory ($SPECTRA_CAPTURE_DIR); the result returns the absolute path.",
+     "Capture a full-window screenshot including UI chrome. path is a .png file name relative to "
+     "the capture directory ($SPECTRA_CAPTURE_DIR); the result returns the absolute path and the "
+     "size.",
      R"json({"type":"object","properties":{"path":{"type":"string","default":"spectra_auto_window.png"}},"additionalProperties":false})json",
      "capture_window"},
     {"resize_window",
      "Resize the active Spectra window.",
-     R"json({"type":"object","properties":{"width":{"type":"integer"},"height":{"type":"integer"}},"required":["width","height"],"additionalProperties":false})json",
+     R"json({"type":"object","properties":{"width":{"type":"integer","minimum":1,"maximum":16384},"height":{"type":"integer","minimum":1,"maximum":16384}},"required":["width","height"],"additionalProperties":false})json",
      "resize_window"},
     {"get_screenshot_base64",
      "Capture a full-window screenshot and return it as base64-encoded PNG data inline.",
@@ -136,7 +145,7 @@ constexpr std::array<ToolSpec, 28> kTools = {{
      "text_input"},
     {"double_click",
      "Double-click at the specified position.",
-     R"json({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"button":{"type":"integer","default":0},"modifiers":{"type":"integer","default":0}},"required":["x","y"],"additionalProperties":false})json",
+     R"json({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"button":{"type":"integer","default":0,"minimum":0,"maximum":4,"description":"0 left, 1 right, 2 middle."},"modifiers":{"type":"integer","default":0}},"required":["x","y"],"additionalProperties":false})json",
      "double_click"},
     {"get_figure_info",
      "Get detailed information about a specific figure including axes, series, and limits.",
@@ -168,6 +177,7 @@ constexpr std::array<ToolSpec, 28> kTools = {{
      R"json({"type":"object","properties":{},"additionalProperties":false})json",
      "dismiss_ui_capture"},
 }};
+// clang-format on
 
 size_t skip_ws(const std::string& text, size_t pos)
 {
@@ -584,7 +594,10 @@ std::string build_tools_list_result()
 
 std::string build_initialize_result(const std::string& protocol_version)
 {
-    const std::string negotiated = protocol_version.empty() ? kProtocolVersion : protocol_version;
+    const bool supported =
+        std::find(kSupportedVersions.begin(), kSupportedVersions.end(), protocol_version)
+        != kSupportedVersions.end();
+    const std::string negotiated = supported ? protocol_version : kProtocolVersion;
     return R"({"protocolVersion":")" + json_escape(negotiated)
            + R"(","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":")"
            + std::string(kServerName) + R"(","version":")" + SPECTRA_VERSION_STRING
@@ -808,6 +821,7 @@ void McpServer::handle_client(int client_fd)
     size_t      content_length = 0;
     size_t      header_end     = std::string::npos;
     bool        is_chunked     = false;
+    bool        whole          = false;   // the request was read to its end
 
     auto try_decode_chunked = [](const std::string& raw, std::string& out, bool& bad_syntax) -> bool
     {
@@ -854,7 +868,7 @@ void McpServer::handle_client(int client_fd)
                     return true;
                 return raw.find("\r\n\r\n", pos) != std::string::npos;
             }
-            if (out.size() + chunk_len > kMaxBodyBytes)
+            if (chunk_len > kMaxBodyBytes - out.size())
             {
                 bad_syntax = true;
                 return false;
@@ -901,6 +915,11 @@ void McpServer::handle_client(int client_fd)
                 std::istringstream iss(headers.substr(0, first_crlf));
                 iss >> method;
             }
+
+            // Before the body is read: whoever may not ask gets no more work done.
+            response = refuse_request(headers);
+            if (!response.empty())
+                break;
 
             const auto te = find_header(headers, "Transfer-Encoding");
             if (te && to_lower(*te).find("chunked") != std::string::npos)
@@ -949,6 +968,7 @@ void McpServer::handle_client(int client_fd)
             {
                 const std::string headers = request.substr(0, header_end + 4);
                 response                  = handle_http_request(headers, decoded_body);
+                whole                     = true;
                 break;
             }
             if (bad_chunk)
@@ -964,6 +984,7 @@ void McpServer::handle_client(int client_fd)
             const std::string headers = request.substr(0, header_end + 4);
             const std::string body    = request.substr(header_end + 4, content_length);
             response                  = handle_http_request(headers, body);
+            whole                     = true;
             break;
         }
     }
@@ -989,6 +1010,21 @@ void McpServer::handle_client(int client_fd)
         total += static_cast<size_t>(n);
     }
 
+    // Closing a socket with unread data resets the connection, and the client
+    // may lose the answer: take in what is still coming, for a short time.
+    ::shutdown(client_fd, SHUT_WR);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    struct pollfd rest
+    {
+    };
+    rest.fd     = client_fd;
+    rest.events = POLLIN;
+    while (!whole && running_.load(std::memory_order_relaxed)
+           && std::chrono::steady_clock::now() < until && ::poll(&rest, 1, 100) > 0
+           && ::read(client_fd, chunk, sizeof(chunk)) > 0)
+    {
+    }
+
     {
         // Last use of `this`: stop() may return (and the server be destroyed) as
         // soon as the lock is released, so notify while holding it.
@@ -1004,20 +1040,9 @@ void McpServer::handle_client(int client_fd)
 #endif
 }
 
-std::string McpServer::handle_http_request(const std::string& headers, const std::string& body)
+// Security gate (applies to every request, including GET).
+std::string McpServer::refuse_request(const std::string& headers) const
 {
-    const size_t line_end = headers.find("\r\n");
-    if (line_end == std::string::npos)
-        return make_http_response(400, jsonrpc_error("null", -32700, "Invalid HTTP request"));
-
-    const std::string  request_line = headers.substr(0, line_end);
-    std::istringstream iss(request_line);
-    std::string        method;
-    std::string        path;
-    std::string        version;
-    iss >> method >> path >> version;
-
-    // ── Security gate (applies to every request, including GET) ──────────────
     // 1. Host must be loopback: defeats DNS rebinding from a web page.
     const auto host = find_header(headers, "Host");
     if (!host || !host_header_allowed(*host, bind_host_, port_))
@@ -1050,8 +1075,28 @@ std::string McpServer::handle_http_request(const std::string& headers, const std
                 "application/json",
                 "WWW-Authenticate: Bearer realm=\"spectra\"\r\n");
     }
+    return "";
+}
 
-    if (method == "GET")
+std::string McpServer::handle_http_request(const std::string& headers, const std::string& body)
+{
+    const size_t line_end = headers.find("\r\n");
+    if (line_end == std::string::npos)
+        return make_http_response(400, jsonrpc_error("null", -32700, "Invalid HTTP request"));
+
+    const std::string  request_line = headers.substr(0, line_end);
+    std::istringstream iss(request_line);
+    std::string        method;
+    std::string        path;
+    std::string        version;
+    iss >> method >> path >> version;
+
+    if (std::string refused = refuse_request(headers); !refused.empty())
+        return refused;
+
+    // A client that opens a stream of server messages here must hear that there
+    // is none; the status page is at any other path.
+    if (method == "GET" && path != "/mcp")
     {
         const std::string health = R"({"name":"spectra-automation","status":"ok","endpoint":")"
                                    + json_escape(endpoint()) + "\"}";
@@ -1059,7 +1104,10 @@ std::string McpServer::handle_http_request(const std::string& headers, const std
     }
 
     if (method != "POST")
-        return make_http_response(405, jsonrpc_error("null", -32600, "Unsupported HTTP method"));
+        return make_http_response(405,
+                                  jsonrpc_error("null", -32600, "Unsupported HTTP method"),
+                                  "application/json",
+                                  "Allow: POST\r\n");
 
     if (path != "/mcp" && path != "/")
         return make_http_response(404, jsonrpc_error("null", -32601, "Unknown endpoint"));
@@ -1091,8 +1139,12 @@ std::string McpServer::handle_http_request(const std::string& headers, const std
             jsonrpc_result(id_raw, build_initialize_result(protocol_version)));
     }
 
-    if (rpc_method == "notifications/initialized")
+    // Notifications get no answer, whatever they are about.
+    if (rpc_method.rfind("notifications/", 0) == 0)
         return make_http_response(202, "", "application/json");
+
+    if (rpc_method == "ping")
+        return make_http_response(200, jsonrpc_result(id_raw, "{}"));
 
     if (rpc_method == "tools/list")
         return make_http_response(200, jsonrpc_result(id_raw, build_tools_list_result()));
@@ -1139,6 +1191,8 @@ std::string McpServer::handle_http_request(const std::string& headers, const std
                                                                       : error_text)));
     }
 
+    if (id_raw.empty())
+        return make_http_response(202, "", "application/json");
     return make_http_response(400, jsonrpc_error(id_raw, -32601, "Method not found"));
 }
 

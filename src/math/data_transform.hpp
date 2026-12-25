@@ -114,7 +114,9 @@ class DataTransform
     // pipelines): it is unavailable while its plugin is disabled, and for good
     // once the plugin unloads or the registration is removed or replaced.  An
     // unavailable transform never calls its callback: apply_y() passes the data
-    // through unchanged (identity) and apply_scalar() returns the input.
+    // through unchanged (identity) and apply_scalar() returns the input.  A
+    // callback that throws or crashes gives the same result and makes the
+    // transform unavailable until its plugin is enabled again.
     bool is_available() const;
 
    private:
@@ -147,6 +149,10 @@ class DataTransform
 
     // Wraps a state already holding its callback (see TransformRegistry).
     DataTransform(const std::string& name, std::shared_ptr<CustomState> state, CustomKind kind);
+
+    // Runs a callback of custom_.  False when it failed: it is switched off then.
+    template <typename Fn>
+    bool run_custom(Fn&& fn) const;
 
     // Registry-side controls of the shared custom state (no-ops otherwise).
     void set_custom_enabled(bool enabled) const;

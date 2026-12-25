@@ -427,6 +427,16 @@ void ShortcutManager::bind(Shortcut shortcut, const std::string& command_id)
     bindings_[shortcut] = command_id;
 }
 
+void ShortcutManager::bind_default(Shortcut shortcut, const std::string& command_id)
+{
+    if (!shortcut.valid())
+        return;
+    bind(shortcut, command_id);
+    std::lock_guard lock(mutex_);
+    if (has_defaults_snapshot_)
+        default_bindings_[shortcut] = command_id;
+}
+
 void ShortcutManager::unbind(const Shortcut& shortcut)
 {
     std::lock_guard lock(mutex_);

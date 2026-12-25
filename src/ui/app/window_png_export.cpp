@@ -170,6 +170,8 @@ void WindowPngExport::collect(VulkanBackend* vk)
         SPECTRA_LOG_ERROR("export",
                           "PNG export failed: the window frame could not be read back ({})",
                           copy_to_clipboard_ ? std::string("clipboard") : path_);
+        if (!path_.empty())
+            finished_pngs_.push_back({path_, "the window could not be read back"});
         reset();
         return;
     }
@@ -197,11 +199,15 @@ void WindowPngExport::collect(VulkanBackend* vk)
     else if (!path_.empty())
     {
         if (ImageExporter::write_png(path_, pixels.data(), out_w, out_h))
+        {
             SPECTRA_LOG_INFO("export", "Saved PNG: " + path_);
+            finished_pngs_.push_back({path_, ""});
+        }
         else
         {
             SPECTRA_LOG_ERROR("export", "Failed to write PNG: " + path_);
             failed_saves_.push_back(path_);
+            finished_pngs_.push_back({path_, "cannot write " + path_});
         }
     }
     reset();
@@ -237,6 +243,8 @@ bool WindowPngExport::schedule(Figure& fig, VulkanBackend* vk, WindowContext* ta
     if (!vk)
     {
         SPECTRA_LOG_ERROR("export", "Windowed PNG export needs the Vulkan backend");
+        if (!path_.empty())
+            finished_pngs_.push_back({path_, "needs the Vulkan backend"});
         reset();
         return false;
     }
@@ -398,14 +406,21 @@ size_t WindowPngExport::collect_offscreen(FigureRegistry& registry)
     for (OffscreenPngQueue::Image& image : offscreen_.take_finished())
     {
         if (deliver_offscreen_image(image))
+        {
             ++delivered;
+            if (!image.request.png_path.empty())
+                finished_pngs_.push_back({image.request.png_path, ""});
+        }
         else if (Figure* fig = registry.get(image.figure_id))
             capture_window_instead(*fig, std::move(image.request), image.error);
         else
         {
             SPECTRA_LOG_ERROR("export", "The image was not written: {}", image.error);
             if (!image.request.png_path.empty())
+            {
                 failed_saves_.push_back(image.request.png_path);
+                finished_pngs_.push_back({image.request.png_path, image.error});
+            }
         }
     }
 #else
@@ -561,6 +576,7 @@ bool service_window_exports(WindowPngExport&     png_export,
                             const SvgExportHost* svg_host)
 {
     png_export.failed_saves_.clear();
+    png_export.finished_pngs_.clear();
     png_export.collect(vk);
     png_export.collect_offscreen(registry);
 

@@ -15,6 +15,7 @@
 
     #include "mock_panel_counters.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/shortcut_config.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/shell/menu_bar.hpp"
@@ -184,6 +185,50 @@ TEST_F(PluginPanels, RegisterDrawUnload)
 }
 
 // A throwing plugin command or panel ended the app.
+TEST_F(PluginPanels, ContributionsNameThePanelAndTheMenuItem)
+{
+    const PluginEntry* p = manager_.find_plugin(kPlugin);
+    ASSERT_NE(p, nullptr);
+    EXPECT_EQ(manager_.contributions(*p),
+              "Adds 1 command (command palette, Ctrl+K), 1 panel (rail and View menu), "
+              "1 menu item (Mock)");
+}
+
+// Settings > Shortcuts starts from the defaults at every change.
+TEST(PluginShortcuts, StayWhenAnotherShortcutIsChanged)
+{
+    HostWindow window;
+    window.shortcuts.set_command_registry(&window.commands);
+    window.commands.register_command("a.builtin", "Built-in", []() {});
+    window.shortcuts.bind(Shortcut::from_string("Ctrl+F8"), "a.builtin");
+    window.shortcuts.snapshot_defaults();
+    PluginUiRegistry ui;
+    ui.set_host(&window.panels, &window.menus, &window.commands);
+    PluginManager manager;
+    manager.set_command_registry(&window.commands);
+    manager.set_shortcut_manager(&window.shortcuts);
+    manager.set_plugin_ui_registry(&ui);
+    if (std::string(SPECTRA_MOCK_PANEL_PLUGIN_PATH).empty())
+        GTEST_SKIP() << "mock panel plugin not built";
+    ASSERT_TRUE(manager.load_plugin(SPECTRA_MOCK_PANEL_PLUGIN_PATH));
+    const Shortcut key = Shortcut::from_string("Ctrl+F9");
+    ASSERT_EQ(window.shortcuts.command_for_shortcut(key), "mock.hello.run");
+
+    ShortcutConfig config;
+    config.set_shortcut_manager(&window.shortcuts);
+    config.set_override("a.builtin", "Ctrl+F7");
+    config.apply_overrides();
+    EXPECT_EQ(window.shortcuts.command_for_shortcut(key), "mock.hello.run");
+
+    // A choice for the plugin's own command replaces its default.
+    config.set_override("mock.hello.run", "Ctrl+F6");
+    config.apply_overrides();
+    EXPECT_EQ(window.shortcuts.command_for_shortcut(key), "");
+    EXPECT_EQ(window.shortcuts.command_for_shortcut(Shortcut::from_string("Ctrl+F6")),
+              "mock.hello.run");
+    manager.unload_all();
+}
+
 TEST_F(PluginPanels, AThrowingPluginDoesNotEndTheApp)
 {
     ui_.sync();

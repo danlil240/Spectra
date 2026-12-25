@@ -5,7 +5,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <spectra/axes.hpp>
@@ -518,6 +520,47 @@ TEST(DaemonDestroyFigure, AWindowWithOtherFiguresKeepsThem)
     EXPECT_TRUE(snapshot);
 }
 
+// Closing the window of a figure that is a tab next to others takes only that
+// figure away; the figure stays in the backend.
+TEST(DaemonCloseFigure, AWindowWithOtherFiguresKeepsThem)
+{
+    FakeBackend   b;
+    ipc::WindowId wid    = ipc::INVALID_WINDOW;
+    auto          window = open_window(b, wid, {b.backend_figure, b.app_figure});
+    const auto    close  = [&b](uint64_t id)
+    {
+        ipc::ReqCloseFigurePayload p;
+        p.figure_id = id;
+        daemon::handle_req_close_figure(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_CLOSE_FIGURE, ipc::encode_req_close_figure(p)));
+    };
+    close(b.backend_figure);
+    EXPECT_TRUE(b.model.has_figure(b.backend_figure));
+    EXPECT_EQ(b.graph.figures_for_window(wid), std::vector<uint64_t>{b.app_figure});
+    auto told = b.python->recv();   // the script hears that its figure is in no window
+    ASSERT_TRUE(told);
+    ASSERT_EQ(told->header.type, ipc::MessageType::EVT_WINDOW_CLOSED);
+    EXPECT_EQ(ipc::decode_evt_window_closed(told->payload)->figure_id, b.backend_figure);
+    EXPECT_EQ(b.answer(), 0u);
+
+    auto m = window->recv();
+    ASSERT_TRUE(m);
+    ASSERT_EQ(m->header.type, ipc::MessageType::CMD_ASSIGN_FIGURES);
+    EXPECT_EQ(ipc::decode_cmd_assign_figures(m->payload)->figure_ids,
+              std::vector<uint64_t>{b.app_figure});
+
+    // The last one closes the window.
+    close(b.app_figure);
+    EXPECT_EQ(b.answer(), 0u);
+    b.clients[1].conn.reset();
+    bool closed = false;
+    while (auto next = window->recv())
+        closed = closed || next->header.type == ipc::MessageType::CMD_CLOSE_WINDOW;
+    EXPECT_TRUE(closed);
+}
+
 // A window whose process has not connected yet closes when it says HELLO.
 TEST(DaemonDestroyFigure, AWindowThatIsStillStartingClosesToo)
 {
@@ -658,4 +701,172 @@ TEST(DaemonKnobs, AKnobBelongsToItsFigure)
 
     store.remove_figure(second);
     EXPECT_EQ(values(store.snapshot()), (Found{{first, 0.25f}, {0, 0.125f}}));
+}
+
+namespace
+{
+
+// A figure made by client @p slot (REQ_CREATE_FIGURE).
+uint64_t create_figure(FakeBackend& b, daemon::ClientSlot& slot)
+{
+    const auto before = b.model.all_figure_ids();
+    daemon::handle_req_create_figure(
+        b.ctx,
+        slot,
+        b.request(ipc::MessageType::REQ_CREATE_FIGURE, ipc::encode_req_create_figure({})));
+    b.python->recv();
+    for (const uint64_t id : b.model.all_figure_ids())
+        if (std::find(before.begin(), before.end(), id) == before.end())
+            return id;
+    ADD_FAILURE() << "no figure was made";
+    return 0;
+}
+
+void end_client(FakeBackend& b, bool says_goodbye)
+{
+    if (says_goodbye)
+        daemon::handle_req_disconnect(b.ctx,
+                                      b.clients[0],
+                                      b.request(ipc::MessageType::REQ_DISCONNECT, {}));
+    daemon::release_client_slot(b.ctx, b.clients[0], "disconnected");
+    daemon::drop_ended_figures(b.ctx);
+}
+
+}   // namespace
+
+// The figures of a script that ended go when no window shows them: nobody could
+// show them again, and their data stayed until the backend ended.
+TEST(DaemonEndedScript, ItsFiguresGoWithTheirWindow)
+{
+    FakeBackend    b;
+    const uint64_t hidden = create_figure(b, b.clients[0]);
+    const uint64_t shown  = create_figure(b, b.clients[0]);
+    ipc::WindowId  wid    = ipc::INVALID_WINDOW;
+    auto           window = open_window(b, wid, {shown});
+    end_client(b, true);
+    EXPECT_FALSE(b.model.has_figure(hidden));
+    EXPECT_TRUE(b.model.has_figure(shown)) << "its window still shows it";
+    EXPECT_TRUE(b.model.has_figure(b.app_figure));
+
+    daemon::release_client_slot(b.ctx, b.clients[1], "user_close");
+    daemon::drop_ended_figures(b.ctx);
+    EXPECT_FALSE(b.model.has_figure(shown));
+}
+
+// A script whose connection was lost can come back for them (REQ_RECONNECT).
+TEST(DaemonEndedScript, ALostConnectionCanBeMadeAgain)
+{
+    FakeBackend    b;
+    const uint64_t id = create_figure(b, b.clients[0]);
+    end_client(b, false);
+    ASSERT_TRUE(b.model.has_figure(id));
+    ASSERT_EQ(b.ctx.ended_figures.size(), 1u);
+    EXPECT_GT(b.ctx.ended_figures[0].keep_until, std::chrono::steady_clock::now());
+
+    b.clients[0].client_id = 2;   // connected again
+    daemon::handle_req_reconnect(
+        b.ctx,
+        b.clients[0],
+        b.request(ipc::MessageType::REQ_RECONNECT, ipc::encode_req_reconnect({})));
+    EXPECT_TRUE(b.ctx.ended_figures.empty());
+    end_client(b, true);
+    EXPECT_FALSE(b.model.has_figure(id));
+
+    // Not for ever.
+    b.clients[0].finished = false;
+    const uint64_t lost   = create_figure(b, b.clients[0]);
+    end_client(b, false);
+    ASSERT_EQ(b.ctx.ended_figures.size(), 1u);
+    b.ctx.ended_figures[0].keep_until = std::chrono::steady_clock::now();
+    daemon::drop_ended_figures(b.ctx);
+    EXPECT_FALSE(b.model.has_figure(lost));
+}
+
+// Samples come only from the client that declared the topic.
+TEST(DaemonTopics, SamplesOfAnotherClientAreRefused)
+{
+    FakeBackend b;
+    b.clients[0].client_id = 7;
+    const auto publish     = [&b](std::string* why = nullptr)
+    {
+        ipc::ReqPublishTopicSamplesPayload p;
+        p.name    = "t";
+        p.samples = {0.0, 1.0};
+        daemon::handle_req_publish_topic_samples(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_PUBLISH_TOPIC_SAMPLES,
+                      ipc::encode_req_publish_topic_samples(p)));
+        return b.answer(why);
+    };
+    b.topics.declare("t", ipc::TopicKind::Scalar2D, "", 16, 8);
+    std::string why;
+    EXPECT_EQ(publish(&why), 409u);
+    EXPECT_NE(why.find("another client"), std::string::npos) << why;
+    EXPECT_EQ(b.topics.snapshot().at(0).total_samples, 0u);
+
+    b.topics.on_client_disconnect(8);
+    b.topics.declare("t", ipc::TopicKind::Scalar2D, "", 16, 7);
+    EXPECT_EQ(publish(), 0u);
+}
+
+// A client that is newer than the backend gets an answer to what the backend
+// does not know, instead of waiting for its time limit.
+TEST(DaemonRequests, AnUnknownOneIsAnswered)
+{
+    FakeBackend b;
+    const auto  m = b.request(static_cast<ipc::MessageType>(0x7777), {1, 2, 3});
+    daemon::refuse_unknown_request(*b.clients[0].conn, b.graph.session_id(), m);
+    std::string why;
+    EXPECT_EQ(b.answer(&why), 501u);
+    EXPECT_NE(why.find("0x7777"), std::string::npos) << why;
+}
+
+namespace
+{
+
+// The bytes of a table whose field @p slot (a union's type) is 1 and that has
+// no other field: a union that names a type and has no value.
+std::vector<uint8_t> union_without_value(flatbuffers::voffset_t slot)
+{
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto                     start = fbb.StartTable();
+    fbb.AddElement<uint8_t>(slot, 1, 0);
+    fbb.Finish(flatbuffers::Offset<void>(fbb.EndTable(start)));
+    return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+}   // namespace
+
+// FlatBuffers' verifier accepts a union that names a type and has no value;
+// reading it went through a null pointer and ended the backend.
+TEST(DaemonRefusals, AUnionWithoutItsValue)
+{
+    FakeBackend b;
+    {
+        ipc::ReqSetSamplesPayload p;
+        p.figure_id = b.backend_figure;
+        p.samples   = union_without_value(doc::fb::SeriesData::VT_SAMPLES_TYPE);
+        daemon::handle_req_set_samples(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_SET_SAMPLES, ipc::encode_req_set_samples(p)));
+        EXPECT_EQ(b.answer(), 400u);
+    }
+    {
+        ipc::PropertyChange c;
+        c.figure_id = b.backend_figure;
+        c.node      = ipc::PropertyNode::Series;
+        c.props     = {static_cast<uint16_t>(doc::SeriesProp::Color)};
+        c.state     = union_without_value(doc::fb::SeriesState::VT_COLOR_TYPE);
+        ipc::ReqSetPropertiesPayload p;
+        p.changes.push_back(c);
+        daemon::handle_req_set_properties(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_SET_PROPERTIES, ipc::encode_req_set_properties(p)));
+        EXPECT_NE(b.answer(), 0u);
+    }
+    EXPECT_FALSE(doc::decode<doc::fb::ScatterStateT>(
+        union_without_value(doc::fb::ScatterState::VT_COLORMAP_TYPE)));
 }

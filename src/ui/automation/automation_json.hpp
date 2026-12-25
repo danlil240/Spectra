@@ -8,7 +8,10 @@
 #include "core/utf8.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -239,8 +242,21 @@ inline std::string json_unescape(const std::string& body)
     return out;
 }
 
+// Where the value of `key` starts; npos when there is no such key.
+inline size_t json_value_pos(const std::string& json, const std::string& key)
+{
+    auto pos = json_find_key(json, key);
+    if (pos == std::string::npos)
+        return pos;
+    pos = json.find(':', pos + key.size() + 2);
+    if (pos == std::string::npos)
+        return pos;
+    return json.find_first_not_of(" \t\n\r", pos + 1);
+}
+
 // Return the value of `key`. String values are returned decoded (see
-// json_unescape); other scalar values are returned as their raw token text.
+// json_unescape); other scalar values are returned as their raw token text,
+// null as no text.
 inline std::string json_get_string(const std::string& json, const std::string& key)
 {
     std::string search = "\"" + key + "\"";
@@ -271,6 +287,8 @@ inline std::string json_get_string(const std::string& json, const std::string& k
         }
         return json_unescape(json.substr(start, std::min(end, json.size()) - start));
     }
+    if (json.compare(pos, 4, "null") == 0)
+        return "";
     size_t start = pos;
     size_t end   = json.find_first_of(",}] \t\n\r", start);
     if (end == std::string::npos)
@@ -293,43 +311,52 @@ inline double json_get_number(const std::string& json, const std::string& key, d
     }
 }
 
+// The nearest int when the number does not fit into one.
 inline int json_get_int(const std::string& json, const std::string& key, int fb = 0)
 {
-    return static_cast<int>(json_get_number(json, key, fb));
+    const double v = json_get_number(json, key, fb);
+    if (std::isnan(v))
+        return fb;
+    return static_cast<int>(std::clamp(v,
+                                       static_cast<double>(std::numeric_limits<int>::min()),
+                                       static_cast<double>(std::numeric_limits<int>::max())));
 }
 
-inline std::vector<float> json_get_float_array(const std::string& json, const std::string& key)
+// Reads the list of numbers `key` into @p out, which is empty when the key is
+// missing.  False when an entry is no number a float can hold: leaving it out
+// would move the ones after it.  @p error names the entry.
+inline bool json_get_float_array(const std::string&  json,
+                                 const std::string&  key,
+                                 std::vector<float>& out,
+                                 std::string&        error)
 {
-    std::string search = "\"" + key + "\"";
-    auto        pos    = json_find_key(json, key);
-    if (pos == std::string::npos)
-        return {};
-    pos = json.find(':', pos + search.size());
-    if (pos == std::string::npos)
-        return {};
-    pos = json.find_first_not_of(" \t\n\r", pos + 1);
+    out.clear();
+    size_t pos = json_value_pos(json, key);
     if (pos == std::string::npos || json[pos] != '[')
-        return {};
+        return true;
     ++pos;
-    std::vector<float> result;
     while (pos < json.size())
     {
         pos = json.find_first_not_of(" \t\n\r,", pos);
         if (pos == std::string::npos || json[pos] == ']')
             break;
-        size_t end = json.find_first_of(",]}", pos);
-        if (end == std::string::npos)
-            break;
-        try
+        const size_t      end  = std::min(json.find_first_of(",]} \t\n\r", pos), json.size());
+        const std::string text = json.substr(pos, end - pos);
+        char*             rest = nullptr;
+        const double      v    = std::strtod(text.c_str(), &rest);
+        // NaN and Infinity (Python writes them) are taken, 1e99 is not.
+        const bool too_large = std::abs(v) > std::numeric_limits<float>::max()
+                               && text.find_first_of("0123456789") != std::string::npos;
+        if (rest != text.c_str() + text.size() || too_large)
         {
-            result.push_back(std::stof(json.substr(pos, end - pos)));
+            error =
+                key + "[" + std::to_string(out.size()) + "] is not a number: " + text.substr(0, 40);
+            return false;
         }
-        catch (...)
-        {
-        }
+        out.push_back(static_cast<float>(v));
         pos = end;
     }
-    return result;
+    return true;
 }
 
 inline uint64_t json_get_uint64(const std::string& json, const std::string& key, uint64_t fb = 0)

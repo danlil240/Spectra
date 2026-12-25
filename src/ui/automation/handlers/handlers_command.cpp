@@ -85,6 +85,14 @@ std::vector<AutomationHandlerEntry> make_command_handlers()
         {},
         [](AutomationRequest& req, App* /*app*/, WindowUIContext* ui_ctx)
         {
+            // The shortcut a command was registered with, unless another one has it.
+            const auto shortcut = [ui_ctx](const Command& cmd)
+            {
+                const Shortcut    sc = Shortcut::from_string(cmd.shortcut);
+                const std::string bound =
+                    sc.valid() ? ui_ctx->shortcut_mgr.command_for_shortcut(sc) : std::string();
+                return bound.empty() || bound == cmd.id ? cmd.shortcut : std::string();
+            };
             auto               all = ui_ctx->cmd_registry.all_commands();
             std::ostringstream oss;
             oss << "[";
@@ -95,7 +103,7 @@ std::vector<AutomationHandlerEntry> make_command_handlers()
                 oss << R"({"id":")" << json_escape(all[i]->id) << R"(","label":")"
                     << json_escape(all[i]->label) << R"(","category":")"
                     << json_escape(all[i]->category) << R"(","shortcut":")"
-                    << json_escape(all[i]->shortcut) << R"(","enabled":)"
+                    << json_escape(shortcut(*all[i])) << R"(","enabled":)"
                     << (all[i]->enabled ? "true" : "false") << "}";
             }
             oss << "]";

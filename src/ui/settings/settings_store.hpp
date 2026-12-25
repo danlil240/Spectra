@@ -108,6 +108,8 @@ struct SettingsData
     std::vector<std::string> disabled_native_plugins;
     // Plugins panel: custom folders scanned for plugins, also at start.
     std::vector<std::string> plugin_scan_dirs;
+    // Plugin files (paths) switched off in the Plugins panel: a scan leaves them out.
+    std::vector<std::string> disabled_plugins;
     // Custom Formula presets (Save Preset), in the order they were saved.
     std::vector<FormulaPreset> formula_presets;
 };

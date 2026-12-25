@@ -8,8 +8,9 @@
 #   )
 #
 # Produces a header with:
-#   static const unsigned char InterFont_ttf_data[] = { 0x00, 0x01, ... };
-#   static const unsigned int  InterFont_ttf_size = sizeof(InterFont_ttf_data);
+#   inline constexpr unsigned char InterFont_ttf_data[] = { 0x00, 0x01, ... };
+#   inline constexpr unsigned int  InterFont_ttf_size = sizeof(InterFont_ttf_data);
+# (inline: one copy in a program, however many files include it)
 
 function(embed_binary_file)
     cmake_parse_arguments(EMB "" "INPUT;OUTPUT;VARIABLE" "" ${ARGN})
@@ -43,10 +44,10 @@ function(embed_binary_file)
         "#pragma once\n"
         "// Auto-generated from ${EMB_INPUT} — do not edit.\n"
         "// Size: ${_size} bytes\n\n"
-        "static const unsigned char ${EMB_VARIABLE}_data[] = {\n"
+        "inline constexpr unsigned char ${EMB_VARIABLE}_data[] = {\n"
         "    ${_bytes}\n"
         "};\n\n"
-        "static const unsigned int ${EMB_VARIABLE}_size = sizeof(${EMB_VARIABLE}_data);\n"
+        "inline constexpr unsigned int ${EMB_VARIABLE}_size = sizeof(${EMB_VARIABLE}_data);\n"
     )
 
     message(STATUS "Embedded ${EMB_INPUT} -> ${EMB_OUTPUT} (${_size} bytes)")

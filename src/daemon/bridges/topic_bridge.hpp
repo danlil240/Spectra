@@ -65,6 +65,9 @@ struct TopicBridgeStats
     uint64_t samples_published = 0;
     uint64_t samples_dropped   = 0;   // sink full or topic limit reached
     uint32_t topics_seen       = 0;
+    bool     topic_limit       = false;   // fields were dropped at the topic limit
+    // Why the last message that could not be read failed, and how it began.
+    std::string last_error = {};
 };
 
 class TopicBridge

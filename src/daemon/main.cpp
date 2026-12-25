@@ -365,7 +365,12 @@ int main(int argc, char* argv[])
                 continue;
             }
 
-            auto msg_opt = it->conn->recv();
+            auto msg_opt = it->conn->recv_arrived();
+            if (!msg_opt && it->conn->is_open())
+            {
+                ++it;   // the rest of its message is still to come
+                continue;
+            }
             if (!msg_opt)
             {
                 // Connection closed or error
@@ -470,6 +475,7 @@ int main(int argc, char* argv[])
                     std::cerr << "[spectra-backend] Unknown message type 0x" << std::hex
                               << static_cast<uint16_t>(msg.header.type) << std::dec
                               << " from window=" << it->window_id << "\n";
+                    refuse_unknown_request(*it->conn, graph.session_id(), msg);
                     break;
             }
             publish_scope.reset();

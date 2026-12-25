@@ -3,6 +3,7 @@
 #include "inproc_topic_server.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <optional>
@@ -34,6 +35,18 @@ namespace
 // stops calling drain_pending() (e.g. a stalled main loop): newer batches are
 // dropped until the queue is drained.
 constexpr size_t MAX_PENDING_POINTS = size_t{1} << 22;
+
+// A client with this much unread that took nothing for so long is closed.
+constexpr ipc::Connection::UnsentLimit UNSENT_LIMIT{size_t{16} << 20,
+                                                    std::chrono::milliseconds{10000}};
+
+// Deleted live lines that an undo can still bring back to life.
+constexpr size_t MAX_GONE = 256;
+
+bool same(double a, double b)
+{
+    return a == b || (std::isnan(a) && std::isnan(b));
+}
 
 }   // namespace
 
@@ -89,6 +102,7 @@ void InprocTopicServer::stop()
     // Main thread: safe to drop figure-side state now that the worker is gone.
     fig_registry_ = nullptr;
     bindings_.clear();
+    gone_.clear();
     {
         std::lock_guard lock(pending_mu_);
         pending_.clear();
@@ -149,6 +163,8 @@ void InprocTopicServer::run_loop()
 
     while (running_.load())
     {
+        for (size_t i = 0; i < clients.size(); ++i)
+            fds[i + 1].want_write = clients[i].conn->unsent() > 0;
         const int rc = ipc::poll_sockets(fds, 100 /*ms*/);
         if (rc < 0)
             break;
@@ -166,6 +182,8 @@ void InprocTopicServer::run_loop()
                 ClientState cs;
                 cs.client_id = next_client_id_++;
                 cs.conn      = std::move(conn);
+                // A client that does not read its answers holds nobody up.
+                cs.conn->set_buffered_send(UNSENT_LIMIT);
                 clients.push_back(std::move(cs));
                 dirty = true;
             }
@@ -178,22 +196,18 @@ void InprocTopicServer::run_loop()
             if (cfd_idx >= static_cast<int>(fds.size()))
                 break;
 
-            bool dead = false;
+            if (fds[cfd_idx].writable)
+                clients[i].conn->flush();
             if (fds[cfd_idx].readable)
             {
-                auto msg = clients[i].conn->recv();
-                if (!msg)
-                {
-                    dead = true;
-                }
-                else
-                {
+                // Nothing while the rest of a message is still to come.
+                if (auto msg = clients[i].conn->recv_arrived())
                     handle_message(clients[i].conn->fd(),
                                    *clients[i].conn,
                                    clients[i].client_id,
                                    *msg);
-                }
             }
+            const bool dead = !clients[i].conn->is_open();
 
             if (dead)
             {
@@ -235,9 +249,22 @@ void InprocTopicServer::handle_message(int /*fd*/,
                 send_err(conn, msg.header.request_id, "Bad payload");
                 return;
             }
+            auto declared = daemon::TopicRegistry::DeclareResult::Conflict;
             {
                 std::lock_guard lock(reg_mu_);
-                registry_.declare(req->name, req->kind, req->unit, req->ring_capacity, client_id);
+                declared = registry_.declare(req->name,
+                                             req->kind,
+                                             req->unit,
+                                             req->ring_capacity,
+                                             client_id);
+            }
+            if (declared == daemon::TopicRegistry::DeclareResult::Conflict)
+            {
+                const std::string why =
+                    "Topic '" + req->name + "' is already published by another program";
+                SPECTRA_LOG_WARN("topics", "Refused a publisher: {}", why);
+                send_err(conn, msg.header.request_id, why, 409);
+                return;
             }
             SPECTRA_LOG_DEBUG("topics", "Topic declared: {}", req->name);
             send_ok(conn, msg.header.request_id);
@@ -255,6 +282,7 @@ void InprocTopicServer::handle_message(int /*fd*/,
 
             ipc::TopicKind                         kind = ipc::TopicKind::Scalar2D;
             std::vector<daemon::TopicSubscription> subs_out;
+            std::vector<double>                    gap;
             {
                 std::lock_guard lock(reg_mu_);
                 // publish() also fails on a stride mismatch: check the declared
@@ -265,6 +293,14 @@ void InprocTopicServer::handle_message(int /*fd*/,
                     send_err(conn, msg.header.request_id, "Topic not declared");
                     return;
                 }
+                if (!registry_.is_owner(req->name, client_id))
+                {
+                    send_err(conn,
+                             msg.header.request_id,
+                             "Topic '" + req->name + "' was declared by another client",
+                             409);
+                    return;
+                }
                 if (req->samples.size() % daemon::TopicRegistry::stride_for(*declared_kind) != 0)
                 {
                     send_err(conn,
@@ -272,7 +308,7 @@ void InprocTopicServer::handle_message(int /*fd*/,
                              "Sample count is not a multiple of the topic stride");
                     return;
                 }
-                if (!registry_.publish(req->name, req->samples, &kind, &subs_out))
+                if (!registry_.publish(req->name, req->samples, &kind, &subs_out, 0, &gap))
                 {
                     send_err(conn, msg.header.request_id, "Topic not declared");
                     return;
@@ -281,6 +317,7 @@ void InprocTopicServer::handle_message(int /*fd*/,
 
             // Queue for the main thread.  The worker must not touch Figure /
             // Axes / Series: they are owned and mutated by the main thread.
+            req->samples.insert(req->samples.begin(), gap.begin(), gap.end());
             queue_pending(req->name, kind, req->samples, subs_out);
 
             send_ok(conn, msg.header.request_id);
@@ -292,7 +329,14 @@ void InprocTopicServer::handle_message(int /*fd*/,
             break;
         }
         case MT::EVT_HEARTBEAT:
+            break;
         default:
+            // A client that waits for the answer would call the app dead.
+            if (msg.header.request_id != ipc::INVALID_REQUEST)
+                send_err(conn,
+                         msg.header.request_id,
+                         "The Spectra app takes topics only, not this request",
+                         501);
             break;
     }
 }
@@ -393,11 +437,12 @@ void InprocTopicServer::send_ok(ipc::Connection& conn, ipc::RequestId req_id)
 
 void InprocTopicServer::send_err(ipc::Connection&   conn,
                                  ipc::RequestId     req_id,
-                                 const std::string& reason)
+                                 const std::string& reason,
+                                 uint32_t           code)
 {
     ipc::RespErrPayload p;
     p.request_id = req_id;
-    p.code       = 400;
+    p.code       = code;
     p.message    = reason;
     ipc::Message m;
     m.header.type        = ipc::MessageType::RESP_ERR;
@@ -582,7 +627,8 @@ void InprocTopicServer::subscribe_from_panel(const ui::topics::SubscribeRequest&
         subscribed = registry_.subscribe(req.topic_name, sub, &kind, &retained_samples);
     }
     if (subscribed)
-        bindings_[sub_id] = Binding{sub, req.figure_id, ax->instance_id(), ls.instance_id()};
+        bindings_[sub_id] =
+            Binding{sub, req.figure_id, ax->instance_id(), ls.instance_id(), req.topic_name};
 
     if (!retained_samples.empty())
     {
@@ -590,6 +636,9 @@ void InprocTopicServer::subscribe_from_panel(const ui::topics::SubscribeRequest&
         const size_t n      = retained_samples.size() / stride;
         for (size_t k = 0; k < n; ++k)
             ls.append(retained_samples[k * stride], retained_samples[k * stride + 1]);
+        if (subscribed)
+            bindings_[sub_id].last = {retained_samples[(n - 1) * stride],
+                                      retained_samples[(n - 1) * stride + 1]};
     }
 
     // Without a live window, enable continuous auto-zoom on the subscribed
@@ -652,11 +701,16 @@ TopicBindingProvider::Result InprocTopicServer::bind_topic(const std::string& to
         std::lock_guard lock(reg_mu_);
         subscribed_now = registry_.subscribe_or_defer(topic, sub, &kind, &retained_samples);
     }
-    bindings_[sub_id] = Binding{sub, figure_id, owner->instance_id(), series.instance_id()};
+    Binding& binding =
+        (bindings_[sub_id] =
+             Binding{sub, figure_id, owner->instance_id(), series.instance_id(), topic});
 
     const size_t stride = daemon::TopicRegistry::stride_for(kind);
     for (size_t k = 0; k + 1 < retained_samples.size(); k += stride)
+    {
         series.append(retained_samples[k], retained_samples[k + 1]);
+        binding.last = {retained_samples[k], retained_samples[k + 1]};
+    }
 
     // Follow live data until the user pans: in the layout's live window, or by
     // fitting all of it.
@@ -713,17 +767,85 @@ void InprocTopicServer::drop_dead_bindings()
                                          {
                                              if (live_series(kv.second.series))
                                                  return false;
-                                             std::lock_guard lock(reg_mu_);
-                                             registry_.unsubscribe(kv.second.sub);
+                                             {
+                                                 std::lock_guard lock(reg_mu_);
+                                                 registry_.unsubscribe(kv.second.sub);
+                                             }
+                                             gone_.push_back(kv.second);
                                              return true;
                                          });
+    if (gone_.size() > MAX_GONE)
+        gone_.erase(gone_.begin(), gone_.end() - MAX_GONE);
     if (dropped > 0)
+        notify_topic_changed();   // subscriber counts changed
+}
+
+void InprocTopicServer::bind_restored_series()
+{
+    std::erase_if(gone_,
+                  [this](const Binding& b)
+                  { return !fig_registry_ || !fig_registry_->get(b.figure_id); });
+    bool bound = false;
+    std::erase_if(
+        gone_,
+        [&](Binding b)
+        {
+            // Only a series made for this topic has its URI: pasted copies do not.
+            const std::string uri  = topic_binding_uri(b.topic);
+            Series*           made = nullptr;
+            fig_registry_->get(b.figure_id)
+                ->for_each_axes(
+                    [&](AxesBase* a)
+                    {
+                        for (const auto& s : a->series())
+                            if (!made && s && s->data_binding() == uri
+                                && std::none_of(bindings_.begin(),
+                                                bindings_.end(),
+                                                [&](const auto& kv)
+                                                { return kv.second.series == s->instance_id(); }))
+                            {
+                                made   = s.get();
+                                b.axes = a->instance_id();
+                            }
+                    });
+            if (!made)
+                return false;
+            made->set_thread_safe(true);
+            b.series           = made->instance_id();
+            b.sub.series_index = next_sub_id_++;
+
+            // It has the samples up to the delete: the later ones follow.
+            ipc::TopicKind      kind = ipc::TopicKind::Scalar2D;
+            std::vector<double> retained;
+            {
+                std::lock_guard lock(reg_mu_);
+                registry_.subscribe_or_defer(b.topic, b.sub, &kind, &retained);
+            }
+            const size_t stride = daemon::TopicRegistry::stride_for(kind);
+            size_t       next   = 0;
+            for (size_t k = retained.size() / stride; b.last && next == 0 && k-- > 0;)
+                if (same(retained[k * stride], b.last->first)
+                    && same(retained[k * stride + 1], b.last->second))
+                    next = (k + 1) * stride;
+            for (size_t k = next; k + 1 < retained.size(); k += stride)
+            {
+                made->append(retained[k], retained[k + 1]);
+                b.last = {retained[k], retained[k + 1]};
+            }
+            const uint32_t sub_id = b.sub.series_index;
+            bindings_[sub_id]     = std::move(b);
+            bound                 = true;
+            return true;
+        });
+    if (bound)
         notify_topic_changed();   // subscriber counts changed
 }
 
 void InprocTopicServer::drain_pending()
 {
     drop_dead_bindings();
+    if (!gone_.empty())
+        bind_restored_series();
 
     std::vector<PendingBatch> batches;
     {
@@ -779,6 +901,8 @@ void InprocTopicServer::drain_pending()
         }
         for (size_t k = 0; k + 1 < batch.xy.size(); k += 2)
             s->append(batch.xy[k], batch.xy[k + 1]);
+        if (batch.xy.size() >= 2)
+            it->second.last = {batch.xy[batch.xy.size() - 2], batch.xy.back()};
 
         // resolve() found the binding's axes in its figure.
         auto* ax = dynamic_cast<Axes*>(live_axes(it->second.axes));

@@ -3,6 +3,7 @@
 #include <chrono>
 #include <exception>
 #include <mutex>
+#include <utility>
 
 #include "spectra/logger.hpp"
 
@@ -136,6 +137,19 @@ void install_signal_handlers()
 
 }   // namespace
 
+namespace
+{
+std::mutex               s_faults_mutex;
+std::vector<PluginFault> s_faults;
+constexpr std::size_t    kMaxFaults = 16;
+}   // namespace
+
+std::vector<PluginFault> take_plugin_faults()
+{
+    std::lock_guard lock(s_faults_mutex);
+    return std::exchange(s_faults, {});
+}
+
 PluginCallResult plugin_guard_invoke(const char* context_name,
                                      void (*fn)(void*),
                                      void*              arg,
@@ -151,6 +165,12 @@ PluginCallResult plugin_guard_invoke(const char* context_name,
 
     auto record_fault = [&](const std::string& reason)
     {
+        {
+            std::lock_guard lock(s_faults_mutex);
+            if (s_faults.size() >= kMaxFaults)
+                s_faults.erase(s_faults.begin());
+            s_faults.push_back({name, reason});
+        }
         if (!diag)
             return;
         diag->fault_count++;

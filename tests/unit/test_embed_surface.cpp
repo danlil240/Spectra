@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -1273,8 +1275,160 @@ TEST(EmbedCApi, WrongArgumentsLeaveAMessage)
 
     SpectraAxes* cube = spectra_figure_subplot3d(s.figure, 1, 2, 2);
     ASSERT_NE(cube, nullptr);
-    spectra_axes_set_xlim(cube, 0.0f, 1.0f);   // a 2D call
+    spectra_axes_set_xscale(cube, SPECTRA_SCALE_LOG10);   // a 2D call
     EXPECT_STRNE(spectra_last_error(), "");
+}
+
+// Calls that cannot do anything say why, and change nothing.
+TEST(EmbedCApi, CallsWithoutAnEffectLeaveAMessage)
+{
+    CSurface    s;
+    const float v[] = {1.0f, 2.0f};
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+
+    SpectraSeries* line    = spectra_axes_line(s.axes, v, v, 2, "line");
+    SpectraSeries* scatter = spectra_axes_scatter(s.axes, v, v, 2, "scatter");
+    SpectraSeries* bars    = spectra_axes_bar(s.axes, v, v, 2, "bars");
+    ASSERT_TRUE(line && scatter && bars);
+    spectra_axes_set_xlim(s.axes, 0.0f, 3.0f);
+    const auto before = s.picture();
+
+    const std::vector<std::pair<const char*, std::function<void()>>> calls = {
+        {"bar width of a line", [&] { spectra_series_set_bar_width(line, 1.0f); }},
+        {"histogram bins of a line", [&] { spectra_series_set_histogram_bins(line, 5); }},
+        {"scatter colormap of a line",
+         [&] { spectra_series_set_scatter_colormap(line, SPECTRA_CMAP_JET); }},
+        {"surface colormap of a line",
+         [&] { spectra_series_set_colormap(line, SPECTRA_CMAP_JET); }},
+        {"reversed colormap of a line", [&] { spectra_series_set_colormap_reversed(line, 1); }},
+        {"named colormap of a line", [&] { spectra_series_set_colormap_name(line, "jet"); }},
+        {"unknown name", [&] { spectra_series_set_colormap_name(scatter, "nope"); }},
+        {"z of a line", [&] { spectra_series_set_z(line, v, 2); }},
+        {"points of bars", [&] { spectra_series_append_xy(bars, 1.0f, 1.0f); }},
+        {"marker style", [&] { spectra_series_set_marker_style(line, 99); }},
+        {"line style", [&] { spectra_series_set_line_style(line, -1); }},
+        {"colormap", [&] { spectra_series_set_scatter_colormap(scatter, 99); }},
+        {"scale", [&] { spectra_axes_set_xscale(s.axes, 9); }},
+        {"legend position", [&] { spectra_axes_set_legend_position(s.axes, 42); }},
+        {"limit", [&] { spectra_axes_set_xlim(s.axes, nan, 1.0f); }},
+        {"annotation", [&] { spectra_axes_annotation_set_color(s.axes, 77, 1, 0, 0, 1); }},
+        {"theme", [&] { spectra_embed_set_theme(s.embed, "nope"); }},
+        {"DPI scale", [&] { spectra_embed_set_dpi_scale(s.embed, nan); }},
+        {"picture path", [&] { spectra_embed_render_png(s.embed, "/nonexistent/x.png"); }},
+        {"size", [&] { spectra_embed_resize(s.embed, 0, 10); }},
+        {"null series", [&] { spectra_series_set_opacity(nullptr, 1.0f); }},
+        {"null label", [&] { spectra_series_set_label(line, nullptr); }},
+        {"null surface", [&] { spectra_embed_mouse_move(nullptr, 1.0f, 1.0f); }},
+    };
+    for (const auto& [what, call] : calls)
+    {
+        spectra_clear_last_error();
+        call();
+        EXPECT_STRNE(spectra_last_error(), "") << what;
+    }
+    EXPECT_TRUE(s.picture() == before);
+    EXPECT_STREQ(spectra_last_error(), "");
+}
+
+TEST(EmbedCApi, ScatterColoursAreChecked)
+{
+    CSurface       s;
+    const float    v[]     = {1.0f, 2.0f, 3.0f};
+    SpectraSeries* scatter = spectra_axes_scatter(s.axes, v, v, 3, nullptr);
+    ASSERT_NE(scatter, nullptr);
+    spectra_series_set_scatter_colormap(scatter, SPECTRA_CMAP_JET);
+    const auto plain = s.picture();
+
+    spectra_series_set_scatter_colors(scatter, nullptr, 3);
+    EXPECT_STRNE(spectra_last_error(), "");
+    spectra_series_set_scatter_colors(scatter, v, 2);
+    EXPECT_STRNE(spectra_last_error(), "") << "2 colours for 3 points";
+
+    spectra_series_set_scatter_colors(scatter, v, 3);
+    EXPECT_STREQ(spectra_last_error(), "");
+    EXPECT_TRUE(s.picture() != plain);
+    spectra_series_set_scatter_colors(scatter, nullptr, 0);
+    EXPECT_STREQ(spectra_last_error(), "");
+    EXPECT_TRUE(s.picture() == plain) << "0 values take the colours away";
+}
+
+TEST(EmbedCApi, WrongSurfaceConfigurationsAreRefused)
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ(spectra_embed_create(0, 0), nullptr);
+    EXPECT_NE(std::string(spectra_last_error()).find("width"), std::string::npos);
+    EXPECT_EQ(spectra_embed_create_ex(64, 64, nullptr, nan, 1, 1.0f), nullptr);
+    EXPECT_NE(std::string(spectra_last_error()).find("DPI"), std::string::npos);
+
+    SpectraEmbed* s = spectra_embed_create_ex(64, 64, "nope", 1.0f, 3, 1.0f);
+    EXPECT_NE(std::string(spectra_last_error()).find("nope"), std::string::npos);
+    ASSERT_NE(s, nullptr);
+    spectra_figure_subplot(spectra_embed_figure(s), 1, 1, 1);
+    std::vector<uint8_t> pixels(64 * 64 * 4);
+    EXPECT_EQ(spectra_embed_render(s, pixels.data()), 1) << "3 samples are lowered to 2 or 1";
+    spectra_embed_destroy(s);
+}
+
+TEST(EmbedCApi, AFailedResizeKeepsTheSurface)
+{
+    CSurface s;
+    spectra_axes_set_title(s.axes, "Title");
+    const auto before = s.picture();
+    ASSERT_EQ(spectra_embed_resize(s.embed, 100'000, 100'000), 0) << "larger than any GPU has";
+    EXPECT_STRNE(spectra_last_error(), "");
+    EXPECT_EQ(spectra_embed_is_valid(s.embed), 1);
+    EXPECT_EQ(spectra_embed_width(s.embed), 400u);
+    EXPECT_TRUE(s.picture() == before);
+    EXPECT_EQ(spectra_embed_resize(s.embed, 200, 150), 1);
+    std::vector<uint8_t> small(200 * 150 * 4);
+    EXPECT_EQ(spectra_embed_render(s.embed, small.data()), 1);
+}
+
+TEST(EmbedCApi, AnotherFigureCanBeShown)
+{
+    CSurface       s;
+    const auto     first  = s.picture();
+    SpectraFigure* second = spectra_embed_figure(s.embed);
+    ASSERT_NE(second, nullptr);
+    spectra_axes_set_title(spectra_figure_subplot(second, 1, 1, 1), "Second");
+    EXPECT_EQ(spectra_embed_active_figure(s.embed), s.figure);
+    EXPECT_EQ(spectra_embed_set_active_figure(s.embed, second), 1);
+    EXPECT_EQ(spectra_embed_active_figure(s.embed), second);
+    EXPECT_TRUE(s.picture() != first);
+    EXPECT_EQ(spectra_embed_set_active_figure(s.embed, s.figure), 1);
+    EXPECT_TRUE(s.picture() == first);
+
+    CSurface other;
+    EXPECT_EQ(spectra_embed_set_active_figure(s.embed, other.figure), 0);
+    EXPECT_STRNE(spectra_last_error(), "");
+    EXPECT_EQ(spectra_embed_set_active_figure(s.embed, nullptr), 0);
+    EXPECT_EQ(spectra_embed_active_figure(s.embed), s.figure);
+}
+
+// Title, labels, limits and grid of 3D axes too.
+TEST(EmbedCApi, AxesSettersReach3DAxes)
+{
+    CSurface     s;
+    SpectraAxes* cube = spectra_figure_subplot3d(s.figure, 1, 1, 1);
+    ASSERT_NE(cube, nullptr);
+    const std::vector<std::function<void()>> calls = {
+        [&] { spectra_axes_set_title(cube, "Title"); },
+        [&] { spectra_axes_set_xlabel(cube, "x label"); },
+        [&] { spectra_axes_set_ylabel(cube, "y label"); },
+        [&] { spectra_axes_set_xlim(cube, -7.0f, 7.0f); },
+    };
+    for (std::size_t i = 0; i < calls.size(); ++i)
+    {
+        const auto before = s.picture();
+        calls[i]();
+        EXPECT_STREQ(spectra_last_error(), "") << i;
+        EXPECT_TRUE(s.picture() != before) << i;
+    }
+    double lo = 0.0;
+    double hi = 0.0;
+    EXPECT_EQ(spectra_axes_get_xlim(cube, &lo, &hi), 1);
+    EXPECT_EQ(lo, -7.0);
+    EXPECT_EQ(hi, 7.0);
 }
 
 // 1 cm steps at a northing of 5250 km are lost in floats.

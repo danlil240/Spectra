@@ -34,7 +34,11 @@ extern "C"
      * serializing access) until spectra_embed_destroy() is called on that
      * surface. Asking for the same underlying object again returns the same
      * handle. No C API function lets a C++ exception escape: failures are
-     * reported through the documented return values (NULL / 0). */
+     * reported through the documented return values (NULL / 0), and
+     * spectra_last_error() has the reason.  It is the only sign of a function
+     * without a return value: one that cannot use an argument (a NULL, a series
+     * of another kind, an unknown SPECTRA_* value, a NaN) leaves everything as
+     * it is.  Every call empties it first. */
     typedef struct SpectraEmbed  SpectraEmbed;
     typedef struct SpectraFigure SpectraFigure;
     typedef struct SpectraAxes   SpectraAxes;
@@ -125,9 +129,11 @@ extern "C"
     /* Create an embed surface with extended configuration.
      * theme        - theme name ("dark", "night", or "light"), or NULL for default.
      * dpi_scale    - DPI scale factor (1.0 = 96 DPI, 2.0 = Retina/HiDPI).
-     * msaa         - MSAA samples (1 = no MSAA, 4 = 4x MSAA).
+     * msaa         - MSAA samples (1 = no MSAA, 4 = 4x MSAA); a number the GPU
+     *                does not have is lowered to one it has.
      * bg_alpha     - Background alpha (1.0 = opaque, 0.0 = transparent).
-     * Returns NULL on failure. */
+     * Returns NULL on failure.  An unknown theme is no failure: the surface has
+     * the default one and spectra_last_error() says so. */
     SpectraEmbed* spectra_embed_create_ex(uint32_t    width,
                                           uint32_t    height,
                                           const char* theme,
@@ -167,17 +173,23 @@ extern "C"
     /* Returns 1 if the surface is valid, 0 otherwise. */
     int spectra_embed_is_valid(const SpectraEmbed* s);
 
-    /* Last error message recorded on the calling thread (empty string if none). */
+    /* Why the last call on this thread failed (empty string if it did not). */
     const char* spectra_last_error(void);
     void        spectra_clear_last_error(void);
 
     /* ── Figure management ─────────────────────────────────────────────────── */
 
-    /* Create a new figure. Returns NULL on failure. */
+    /* Create a new figure. Returns NULL on failure.  The first one of a surface
+     * is active, that is drawn and gets the input; show a later one with
+     * spectra_embed_set_active_figure(). */
     SpectraFigure* spectra_embed_figure(SpectraEmbed* s);
 
     /* Get the active figure. Returns NULL if none. */
     SpectraFigure* spectra_embed_active_figure(SpectraEmbed* s);
+
+    /* Show another figure of this surface. Returns 1 on success, 0 if the figure
+     * is NULL or of another surface. */
+    int spectra_embed_set_active_figure(SpectraEmbed* s, SpectraFigure* fig);
 
     /* ── Axes management ───────────────────────────────────────────────────── */
 
@@ -364,7 +376,8 @@ extern "C"
      * Returns 1 on success, 0 on failure. */
     int spectra_embed_render(SpectraEmbed* s, uint8_t* out_rgba);
 
-    /* Resize the surface. Returns 1 on success, 0 on failure. */
+    /* Resize the surface. Returns 1 on success, 0 on failure: it keeps its size
+     * then. */
     int spectra_embed_resize(SpectraEmbed* s, uint32_t width, uint32_t height);
 
     /* Render the current frame directly to a PNG file. Returns 1 on success. */
@@ -411,7 +424,7 @@ extern "C"
 
     /* ── Theme & UI chrome ────────────────────────────────────────────────── */
 
-    /* Set theme ("dark" or "light"). */
+    /* Set theme by name, such as "dark", "night" or "light". */
     void spectra_embed_set_theme(SpectraEmbed* s, const char* theme);
 
     /* Show/hide UI chrome elements (requires ImGui build).
@@ -597,7 +610,8 @@ extern "C"
     /* ── Scatter colormap ──────────────────────────────────────── */
 
     /* Set per-point color values for a scatter series.  Each value is mapped
-     * through the active colormap (default: Viridis) to produce per-point colors. */
+     * through the active colormap (default: Viridis) to produce per-point colors.
+     * They show while there is one per point; a count of 0 removes them. */
     void spectra_series_set_scatter_colors(SpectraSeries* s, const float* values, uint32_t count);
 
     /* Set the colormap type for a scatter series (SPECTRA_CMAP_*). */

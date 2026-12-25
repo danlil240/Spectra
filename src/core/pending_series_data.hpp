@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <functional>
@@ -57,6 +58,17 @@ class PendingSeriesData
         mutate([&]() { queue_replace(Y, std::vector<float>(y.begin(), y.end()), {}); });
     }
 
+    // Both axes in one step: a commit never sees one without the other.
+    void replace(std::span<const float> x, std::span<const float> y)
+    {
+        mutate(
+            [&]()
+            {
+                queue_replace(X, std::vector<float>(x.begin(), x.end()), {});
+                queue_replace(Y, std::vector<float>(y.begin(), y.end()), {});
+            });
+    }
+
     // Full replace from the double-precision setters: the data are relative to
     // `offset`, which is applied together with them at commit so the series
     // never pairs new data with an old offset.
@@ -98,6 +110,18 @@ class PendingSeriesData
         mutate([&]() { queue_append({x, y, true}); });
     }
 
+    // The points (x[i], y[i]) in one step; doubles are absolute values.
+    template <typename T>
+    void append_batch(std::span<const T> x, std::span<const T> y)
+    {
+        mutate(
+            [&]()
+            {
+                for (size_t i = 0; i < std::min(x.size(), y.size()); ++i)
+                    queue_append({x[i], y[i], std::is_same_v<T, double>});
+            });
+    }
+
     // A float threshold is a stored value, a double one a logical x value
     // (offset included), resolved against the live x offset at commit.
     void erase_before(float threshold)
@@ -126,7 +150,17 @@ class PendingSeriesData
 
     // Apply all pending operations to the samples and offsets of a series.
     // Returns true if any data was modified.
-    bool commit(detail::SeriesColumns& columns, double& x_offset, double& y_offset)
+    // Columns: detail::SeriesColumns, or something with the same functions.
+    template <typename Columns>
+    bool commit(Columns& columns, double& x_offset, double& y_offset)
+    {
+        return commit(columns, x_offset, y_offset, [](size_t, size_t, size_t) {});
+    }
+
+    // Calls erased(points before, first one removed, how many) after each step
+    // that removed points, for what the series keeps per point besides x and y.
+    template <typename Columns, typename Erased>
+    bool commit(Columns& columns, double& x_offset, double& y_offset, Erased&& erased)
     {
         SpinLockGuard guard(lock_);
 
@@ -158,11 +192,19 @@ class PendingSeriesData
             }
             else if (const auto* erase = std::get_if<Erase>(&step))
             {
-                changed |= apply(*erase, columns, x_offset) > 0;
+                const size_t had     = columns.point_count();
+                const size_t removed = apply(*erase, columns, x_offset);
+                if (removed > 0)
+                    erased(had, erase->before ? 0 : had - removed, removed);
+                changed |= removed > 0;
             }
             else
             {
-                changed |= columns.trim(std::get<Trim>(step).max_points) > 0;
+                const size_t had     = columns.point_count();
+                const size_t removed = columns.trim(std::get<Trim>(step).max_points);
+                if (removed > 0)
+                    erased(had, 0, removed);
+                changed |= removed > 0;
             }
         }
         steps_.clear();
@@ -280,7 +322,8 @@ class PendingSeriesData
         steps_.push_back(Replace{axis, std::move(samples), offset});
     }
 
-    static void apply(const Replace& step, detail::SeriesColumns& columns, double& offset)
+    template <typename Columns>
+    static void apply(const Replace& step, Columns& columns, double& offset)
     {
         const bool x = step.axis == X;
         if (std::holds_alternative<std::vector<float>>(step.samples))
@@ -291,7 +334,8 @@ class PendingSeriesData
         offset = step.offset.value_or(offset);
     }
 
-    static size_t apply(const Erase& step, detail::SeriesColumns& columns, double x_offset)
+    template <typename Columns>
+    static size_t apply(const Erase& step, Columns& columns, double x_offset)
     {
         return std::visit(
             [&](auto threshold)

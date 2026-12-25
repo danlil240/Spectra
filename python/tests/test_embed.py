@@ -80,6 +80,23 @@ class TestFigure:
         fig = s.figure()
         assert isinstance(fig, EmbedFigure)
 
+    def test_another_figure_can_be_shown(self):
+        s = EmbedSurface(200, 150)
+        first, second = s.figure(), s.figure()
+        first.subplot(1, 1, 1).line([0, 1], [0, 1])
+        second.subplot(1, 1, 1).line([0, 1], [1, 0])
+        picture = s.render()
+        s.set_active_figure(second)
+        assert s.render() != picture
+        s.set_active_figure(first)
+        assert s.render() == picture
+        with pytest.raises(ValueError, match="another surface"):
+            s.set_active_figure(EmbedSurface(64, 64).figure())
+
+    def test_a_refused_surface_says_why(self):
+        with pytest.raises(RuntimeError, match="at least 1"):
+            EmbedSurface(0, 100)
+
     def test_subplot(self):
         s = EmbedSurface(128, 128)
         fig = s.figure()

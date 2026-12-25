@@ -64,6 +64,10 @@ class PluginUiRegistry
 
     size_t panel_count() const;
 
+    // Number of panels of @p owner, and the menu of each of its menu items.
+    size_t                   panels_of(const void* owner) const;
+    std::vector<std::string> menus_of(const void* owner) const;
+
    private:
     struct PanelState;
     static void draw_guarded(PanelState& state);

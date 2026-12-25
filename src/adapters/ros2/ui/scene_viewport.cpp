@@ -120,10 +120,7 @@ bool fit_camera_to_bounds(const SceneBounds& bounds, spectra::Camera& camera)
 
 bool fit_camera_to_scene(const SceneManager& scene, spectra::Camera& camera)
 {
-    SceneBounds bounds;
-    for (const auto& entity : scene.entities())
-        bounds.include(scene_entity_bounds(entity));
-    return fit_camera_to_bounds(bounds, camera);
+    return fit_camera_to_bounds(scene_content_bounds(scene.entities()), camera);
 }
 
 bool project_point(const spectra::Camera& camera,
@@ -483,9 +480,7 @@ SceneCanvasResult draw_scene_canvas(SceneManager&               scene,
                        rounding);
     draw_list->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
 
-    SceneBounds bounds;
-    for (const auto& entity : scene.entities())
-        bounds.include(scene_entity_bounds(entity));
+    const SceneBounds bounds = scene_content_bounds(scene.entities());
 
     if (!camera_initialized && bounds.valid)
         camera_initialized = fit_camera_to_bounds(bounds, camera);
@@ -581,32 +576,32 @@ void SceneViewport::draw(bool*              p_open,
 
     const ImGuiStyle& style = ImGui::GetStyle();
 
-    if (ImGui::SmallButton("Reset View"))
+    if (ImGui::Button("Reset View"))
     {
         camera_.reset();
         camera_initialized_ = fit_camera_to_scene(scene, camera_);
     }
     same_line_if_fits(button_width("Top"));
-    if (ImGui::SmallButton("Top"))
+    if (ImGui::Button("Top"))
     {
         camera_.set_view_preset(spectra::Camera::ViewPreset::Top);
         camera_initialized_ = true;
     }
     // In ROS x is forward and y is left.
     same_line_if_fits(button_width("Front"));
-    if (ImGui::SmallButton("Front"))
+    if (ImGui::Button("Front"))
     {
         camera_.align_view_to_axis(spectra::Camera::AxisView::PositiveX);
         camera_initialized_ = true;
     }
     same_line_if_fits(button_width("Side"));
-    if (ImGui::SmallButton("Side"))
+    if (ImGui::Button("Side"))
     {
         camera_.align_view_to_axis(spectra::Camera::AxisView::PositiveY);
         camera_initialized_ = true;
     }
     same_line_if_fits(button_width("Fit View"));
-    if (ImGui::SmallButton("Fit View"))
+    if (ImGui::Button("Fit View"))
         camera_initialized_ = fit_camera_to_scene(scene, camera_);
     same_line_if_fits(checkbox_width("Perspective"));
     int projection =

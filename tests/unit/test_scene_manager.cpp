@@ -359,6 +359,18 @@ TEST(SceneManager, PickBillboardEntityByBounds)
     EXPECT_EQ(*picked, 0u);
 }
 
+// The grid is there to be seen, not to be looked at.
+TEST(SceneManager, TheViewIsFittedToWhatIsOnTheGrid)
+{
+    SceneManager scene;
+    SceneEntity  grid = shape(ScenePrimitive::Cube, {0.0, 0.0, 0.0}, {20.0, 20.0, 0.0});
+    grid.type         = "grid";
+    scene.add_entity(grid);
+    EXPECT_NEAR(scene_content_bounds(scene.entities()).max.x, 10.0, 1e-9);
+    scene.add_entity(shape(ScenePrimitive::Cube, {1.0, 0.0, 0.0}, {2.0, 2.0, 2.0}));
+    EXPECT_NEAR(scene_content_bounds(scene.entities()).max.x, 2.0, 1e-9);
+}
+
 TEST(SceneManager, EntitiesPreserveInsertionOrder)
 {
     SceneManager scene;

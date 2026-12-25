@@ -9,6 +9,7 @@
 
 #include "display/config_blob.hpp"
 #include "display/display_colors.hpp"
+#include "display/pose_shape.hpp"
 #include "display/setting_widgets.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
@@ -24,6 +25,12 @@ namespace spectra::adapters::ros2
 
 namespace
 {
+std::string color_text(const spectra::Color& color)
+{
+    return std::format("{:.3f}, {:.3f}, {:.3f}, {:.3f}", color.r, color.g, color.b, color.a);
+}
+
+// Of a cloud that lacks what the mode shows.
 uint32_t pointcloud_default_color(PointCloudDisplay::ColorMode mode)
 {
     switch (mode)
@@ -168,7 +175,7 @@ void PointCloudDisplay::submit_renderables(SceneManager& scene)
 
     const std::string& label = topic_.empty() ? cloud.frame->topic : topic_;
     if (!entity_ || entity_generation_ != cloud.generation || entity_point_size_ != point_size_
-        || entity_label_ != label)
+        || entity_label_ != label || entity_color_ != color_text(flat_color_))
     {
         entity_label_ = label;
         rebuild_entity(cloud);
@@ -185,6 +192,7 @@ void PointCloudDisplay::rebuild_entity(const Cloud& cloud)
     entity_               = std::make_shared<SceneEntity>();
     entity_generation_    = cloud.generation;
     entity_point_size_    = point_size_;
+    entity_color_         = color_text(flat_color_);
     entity_->type         = "pointcloud";
     entity_->label        = entity_label_.empty() ? display_name() : entity_label_;
     entity_->display_name = display_name();
@@ -202,7 +210,9 @@ void PointCloudDisplay::rebuild_entity(const Cloud& cloud)
     entity_->point_set        = std::move(point_set);
 
     const spectra::Color default_color =
-        unpack_scene_rgba(pointcloud_default_color(cloud.color_mode));
+        cloud.color_mode == ColorMode::Flat
+            ? flat_color_
+            : unpack_scene_rgba(pointcloud_default_color(cloud.color_mode));
     if (!colored)
         entity_->color = default_color;
 
@@ -214,12 +224,7 @@ void PointCloudDisplay::rebuild_entity(const Cloud& cloud)
         {"point_size", std::to_string(point_size_)},
         {"has_rgb", frame.has_rgb ? "true" : "false"},
         {"has_intensity", frame.has_intensity ? "true" : "false"},
-        {"color",
-         std::format("{:.3f}, {:.3f}, {:.3f}, {:.3f}",
-                     default_color.r,
-                     default_color.g,
-                     default_color.b,
-                     default_color.a)},
+        {"color", color_text(default_color)},
     };
 }
 
@@ -237,6 +242,8 @@ void PointCloudDisplay::draw_inspector_ui()
         color_mode_ = static_cast<ColorMode>(current_mode);
     }
 
+    if (current_mode == static_cast<int>(ColorMode::Flat))
+        edit_color("Color", flat_color_, false);
     ImGui::SliderFloat("Point Size", &point_size_, 1.0f, 10.0f, "%.1f");
     slider("Max Points", max_points_, 1'000, 500'000);
     checkbox("Use Message Stamp", use_message_stamp_);
@@ -277,6 +284,7 @@ std::string PointCloudDisplay::serialize_config_blob() const
     out.set("point_size", point_size_);
     out.set("max_points", max_points_.load());
     out.set("use_message_stamp", use_message_stamp_.load());
+    out.set("color", flat_color_);
     return out.text();
 }
 
@@ -292,6 +300,7 @@ void PointCloudDisplay::deserialize_config_blob(const std::string& blob)
     in.get("point_size", point_size_, 0.1f, 100.0f);
     in.get("max_points", max_points, 1, std::numeric_limits<int>::max());
     in.get("use_message_stamp", use_message_stamp);
+    in.get("color", flat_color_);
 
     set_topic(topic);
     max_points_        = max_points;

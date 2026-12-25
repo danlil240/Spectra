@@ -55,6 +55,31 @@ void set_region(Backend& backend, const Rect& viewport)
                         static_cast<uint32_t>(viewport.w),
                         static_cast<uint32_t>(viewport.h));
 }
+
+// The place for a label: moved up over those already placed, a few lines at most.
+float free_label_top(std::vector<Rect>& placed, Rect label)
+{
+    constexpr int    kMaxLines  = 6;
+    constexpr size_t kMaxLabels = 200;   // more than anyone reads
+    const float      wanted     = label.y;
+    if (placed.size() >= kMaxLabels)
+        return wanted;
+    const auto covers = [&](const Rect& other)
+    {
+        return label.x < other.x + other.w && other.x < label.x + label.w
+               && label.y < other.y + other.h && other.y < label.y + label.h;
+    };
+    auto hit = std::find_if(placed.begin(), placed.end(), covers);
+    for (int line = 0; line < kMaxLines && hit != placed.end(); ++line)
+    {
+        label.y = hit->y - label.h;
+        hit     = std::find_if(placed.begin(), placed.end(), covers);
+    }
+    if (hit != placed.end())
+        label.y = wanted;
+    placed.push_back(label);
+    return label.y;
+}
 }   // namespace
 
 void SceneRenderer::create_pipelines(Backend& backend)
@@ -435,6 +460,7 @@ void SceneRenderer::render(Renderer&                   renderer,
 
     const mat4 vp =
         mat4_mul(camera.projection_matrix(viewport.w / viewport.h), camera.view_matrix());
+    std::vector<Rect> placed;
     for (const auto& entity : scene.entities())
     {
         if (entity.text.empty() || entity.color.a <= 0.0f)
@@ -453,15 +479,35 @@ void SceneRenderer::render(Renderer&                   renderer,
             || y > viewport.y + viewport.h)
             continue;
 
-        text_renderer.draw_text_depth(entity.text,
-                                      x,
-                                      y - 14.0f * stroke_scale,
-                                      depth,
-                                      FontSize::Tick,
-                                      pack_scene_rgba(entity.color),
-                                      TextAlign::Center,
-                                      TextVAlign::Bottom,
-                                      stroke_scale);
+        const auto  size = text_renderer.measure_text(entity.text, FontSize::Tick, stroke_scale);
+        const float top  = free_label_top(placed,
+                                          {x - size.width * 0.5f,
+                                           y - 14.0f * stroke_scale - size.height,
+                                           size.width,
+                                           size.height});
+        const auto  draw = [&](float dx, float dy, const Color& color)
+        {
+            text_renderer.draw_text_depth(entity.text,
+                                          x + dx,
+                                          top + size.height + dy,
+                                          depth,
+                                          FontSize::Tick,
+                                          pack_scene_rgba(color),
+                                          TextAlign::Center,
+                                          TextVAlign::Bottom,
+                                          stroke_scale);
+        };
+        // An outline that is dark around light text: it is read on a white map too.
+        const Color& color = entity.color;
+        const float  light = 0.3f * color.r + 0.59f * color.g + 0.11f * color.b;
+        const float  shade = light > 0.4f ? 0.0f : 1.0f;
+        const Color  outline{shade, shade, shade, color.a * 0.8f};
+        for (const float dx : {-stroke_scale, stroke_scale})
+        {
+            for (const float dy : {-stroke_scale, stroke_scale})
+                draw(dx, dy, outline);
+        }
+        draw(0.0f, 0.0f, color);
     }
 
     // The window flushes plot text only while a plot canvas is visible, so the

@@ -7,6 +7,7 @@
 
 #include "display/config_blob.hpp"
 #include "display/display_colors.hpp"
+#include "display/pose_shape.hpp"
 #include "display/setting_widgets.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
@@ -22,8 +23,6 @@ namespace spectra::adapters::ros2
 
 namespace
 {
-constexpr uint32_t kFlatRgba = 0xFFFFE280u;   // light blue
-
 std::string color_text(const spectra::Color& color)
 {
     return std::format("{:.3f}, {:.3f}, {:.3f}, {:.3f}", color.r, color.g, color.b, color.a);
@@ -101,9 +100,12 @@ void LaserScanDisplay::submit_renderables(SceneManager& scene)
     if (!enabled_)
         return;
 
-    const bool restyled = built_style_ != render_style_ || built_color_mode_ != color_mode_;
-    built_style_        = render_style_;
-    built_color_mode_   = color_mode_;
+    const std::string color = color_text(flat_color_);
+    const bool        restyled =
+        built_style_ != render_style_ || built_color_mode_ != color_mode_ || built_color_ != color;
+    built_style_      = render_style_;
+    built_color_mode_ = color_mode_;
+    built_color_      = color;
 
     std::lock_guard<std::mutex> lock(scans_mutex_);
     for (size_t index = 0; index < scans_.size(); ++index)
@@ -167,7 +169,7 @@ void LaserScanDisplay::rebuild_entity(Scan& scan)
     entity->scale        = frame.max_bounds - frame.min_bounds;
     entity->stamp_ns     = frame.stamp_ns;
     if (!colored)
-        entity->color = unpack_scene_rgba(kFlatRgba);
+        entity->color = flat_color_;
 
     if (points_style)
     {
@@ -197,7 +199,7 @@ void LaserScanDisplay::rebuild_entity(Scan& scan)
         {"max_range", std::to_string(frame.max_range)},
         {"average_range", std::to_string(frame.average_range)},
         {"has_intensity", frame.has_intensity ? "true" : "false"},
-        {"color", color_text(unpack_scene_rgba(kFlatRgba))},
+        {"color", color_text(flat_color_)},
     };
     scan.entity = std::move(entity);
 }
@@ -217,6 +219,8 @@ void LaserScanDisplay::draw_inspector_ui()
     int         color_mode    = static_cast<int>(color_mode_);
     if (ImGui::Combo("Color Mode", &color_mode, color_modes, 3))
         color_mode_ = static_cast<ColorMode>(color_mode);
+    if (color_mode_ == ColorMode::Flat)
+        edit_color("Color", flat_color_, false);
 
     slider("Trail Size", trail_size_, 1, 32);
     slider("Min Range", min_range_filter_, 0.0f, 50.0f, "%.2f");
@@ -248,6 +252,7 @@ std::string LaserScanDisplay::serialize_config_blob() const
     out.set("min_range", min_range_filter_.load());
     out.set("max_range", max_range_filter_.load());
     out.set("use_message_stamp", use_message_stamp_.load());
+    out.set("color", flat_color_);
     return out.text();
 }
 
@@ -268,6 +273,7 @@ void LaserScanDisplay::deserialize_config_blob(const std::string& blob)
     in.get("min_range", min_range, 0.0f, 1.0e6f);
     in.get("max_range", max_range, 0.001f, 1.0e6f);
     in.get("use_message_stamp", use_message_stamp);
+    in.get("color", flat_color_);
 
     set_topic(topic);
     render_style_      = static_cast<RenderStyle>(render_style);

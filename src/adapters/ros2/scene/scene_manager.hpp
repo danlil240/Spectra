@@ -237,4 +237,7 @@ class SceneManager
     std::optional<SelectionKey> selected_key_;
 };
 
+// The box to fit the view to: of all but the grid, or of the grid when there is nothing else.
+SceneBounds scene_content_bounds(const SceneManager::EntityList& entities);
+
 }   // namespace spectra::adapters::ros2

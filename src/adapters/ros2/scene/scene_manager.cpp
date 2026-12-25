@@ -77,6 +77,15 @@ SceneBounds scene_entity_bounds(const SceneEntity& entity)
     return bounds;
 }
 
+SceneBounds scene_content_bounds(const SceneManager::EntityList& entities)
+{
+    SceneBounds content;
+    SceneBounds grid;
+    for (const auto& entity : entities)
+        (entity.type == "grid" ? grid : content).include(scene_entity_bounds(entity));
+    return content.valid ? content : grid;
+}
+
 bool SceneManager::SelectionKey::matches(const SceneEntity& entity) const
 {
     return entity.label == label && entity.type == type && entity.topic == topic

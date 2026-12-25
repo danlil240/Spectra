@@ -310,3 +310,26 @@ TEST(LaserScanDisplay, TopicSetViaConfig)
                                     "0.000;max_range=100.000;use_message_stamp=1");
     EXPECT_EQ(display.topic(), "/lidar_scan");
 }
+
+// Two scans can be told apart: each has its own colour, which is saved.
+TEST(LaserScanDisplay, TheFlatColourCanBeChosen)
+{
+    LaserScanDisplay display;
+    DisplayContext   context;
+    context.fixed_frame = "laser";
+    display.on_enable(context);
+    display.ingest_scan_frame(*adapt_laserscan_message(make_scan(), "/scan"));
+
+    const auto shown = [&]
+    {
+        display.on_update(0.016f);
+        SceneManager scene;
+        display.submit_renderables(scene);
+        return scene.entity_count() == 1 ? scene.entities()[0].color : spectra::Color{};
+    };
+    shown();
+    display.deserialize_config_blob("topic=/scan;color=0.25,0.5,0.75,1");
+    EXPECT_FLOAT_EQ(shown().r, 0.25f);   // also for a scan that was drawn already
+    EXPECT_FLOAT_EQ(shown().b, 0.75f);
+    EXPECT_NE(display.serialize_config_blob().find("color=0.25,0.5,0.75,1"), std::string::npos);
+}

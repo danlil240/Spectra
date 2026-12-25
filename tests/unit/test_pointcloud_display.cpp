@@ -854,3 +854,25 @@ TEST(PointCloudDisplay, EmptyCloudClearsTheView)
     EXPECT_EQ(entities_after(make_cloud_xyz32()), 1u);
     EXPECT_EQ(entities_after(empty), 0u);
 }
+
+TEST(PointCloudDisplay, TheFlatColourCanBeChosen)
+{
+    PointCloudDisplay display;
+    DisplayContext    context;
+    context.fixed_frame = "lidar";
+    display.on_enable(context);
+    display.ingest_pointcloud_frame(*adapt_pointcloud_message(make_cloud_xyz32(), "/points", 8));
+
+    const auto shown = [&]
+    {
+        display.on_update(0.016f);
+        SceneManager scene;
+        display.submit_renderables(scene);
+        return scene.entity_count() == 1 ? scene.entities()[0].color : spectra::Color{};
+    };
+    shown();
+    display.deserialize_config_blob("topic=/points;color=0.25,0.5,0.75,1");
+    EXPECT_FLOAT_EQ(shown().r, 0.25f);   // also for a cloud that was drawn already
+    EXPECT_FLOAT_EQ(shown().b, 0.75f);
+    EXPECT_NE(display.serialize_config_blob().find("color=0.25,0.5,0.75,1"), std::string::npos);
+}

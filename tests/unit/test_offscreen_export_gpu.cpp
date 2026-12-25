@@ -327,6 +327,100 @@ TEST_F(OffscreenExportGpu, BoxesAndTheLegendCoverTheTextsUnderThem)
     EXPECT_GT(count("covered.png", blue), 20);
 }
 
+// Letters used to be enlarged from bitmaps for the size on screen.
+TEST_F(OffscreenExportGpu, TextOfALargePictureHasSharpEdges)
+{
+    AppConfig cfg;
+    cfg.headless = true;
+    App app(cfg);
+    if (!app.ok())
+        GTEST_SKIP() << "no Vulkan device";
+    for (const float size : {13.0f, 18.0f, 36.0f})
+    {
+        SCOPED_TRACE("size " + std::to_string(size));
+        auto& fig = app.figure({.width = 400, .height = 200});
+        auto& ax  = fig.subplot(1, 1, 1);
+        ax.xlim(0.0, 1.0);
+        ax.ylim(0.0, 1.0);
+        ax.grid(false);
+        ax.text(0.2f, 0.4f, "HHHHH").color(colors::red).font_size(size);
+        ExportOptions options;
+        options.width  = 1600;
+        options.height = 800;
+        ASSERT_TRUE(fig.save_png((dir_ / "text.png").string(), options));
+        app.run();
+
+        int            w = 0, h = 0, n = 0;
+        unsigned char* px = stbi_load((dir_ / "text.png").string().c_str(), &w, &h, &n, 4);
+        ASSERT_NE(px, nullptr);
+        ASSERT_EQ(w, 1600);
+        // Pixels between 10 % and 90 % of the colour, for each side of a stem.
+        int partly = 0, sides = 0;
+        for (int y = 0; y < h; ++y)
+        {
+            const auto red = [&](int x)
+            { return px[4 * (y * w + x)] - px[4 * (y * w + x) + 1] - 10; };
+            for (int x = 1; x < w; ++x)
+            {
+                partly += red(x) > 25 && red(x) < 220 ? 1 : 0;
+                sides += (red(x - 1) < 120) != (red(x) < 120) ? 1 : 0;
+            }
+        }
+        stbi_image_free(px);
+        ASSERT_GT(sides, 100);
+        EXPECT_LT(static_cast<double>(partly) / sides, 1.5);
+    }
+}
+
+// The room for letters of other sizes is used again: a program that writes many
+// sizes gets the same picture as one that writes only the last one.
+TEST_F(OffscreenExportGpu, ManyPictureSizesLeaveSharpTextForTheNextOne)
+{
+    const std::string letters = "abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789";
+    const auto        write   = [&](App& app, uint32_t scale, const std::string& name)
+    {
+        auto& fig = app.figure({.width = 300, .height = 50});
+        auto& ax  = fig.subplot(1, 1, 1);
+        ax.xlim(0.0, 1.0);
+        ax.ylim(0.0, 1.0);
+        ax.text(0.0f, 0.2f, letters).font_size(13.0f);
+        ax.text(0.0f, 0.5f, letters).font_size(18.0f);
+        ax.text(0.0f, 0.8f, letters).font_size(24.0f);
+        // Not in the font of the program: comes from the system, if at all.
+        ax.text(0.7f, 0.8f, "\xE6\xB8\xA9\xE5\xBA\xA6");
+        ExportOptions options;
+        options.width  = 300 * scale;
+        options.height = 50 * scale;
+        EXPECT_TRUE(fig.save_png((dir_ / name).string(), options));
+        app.run();
+    };
+    AppConfig cfg;
+    cfg.headless = true;
+    {
+        App app(cfg);
+        if (!app.ok())
+            GTEST_SKIP() << "no Vulkan device";
+        write(app, 4, "alone.png");
+    }
+    App app(cfg);
+    ASSERT_TRUE(app.ok());
+    for (uint32_t scale = 5; scale < 10; ++scale)
+        write(app, scale, "size" + std::to_string(scale) + ".png");
+    write(app, 4, "again.png");   // makes room
+    write(app, 4, "last.png");
+    int            w = 0, h = 0, n = 0;
+    unsigned char* a = stbi_load((dir_ / "alone.png").string().c_str(), &w, &h, &n, 4);
+    unsigned char* b = stbi_load((dir_ / "last.png").string().c_str(), &w, &h, &n, 4);
+    ASSERT_NE(a, nullptr);
+    ASSERT_NE(b, nullptr);
+    int most = 0;
+    for (int i = 0; i < 4 * w * h; ++i)
+        most = std::max(most, std::abs(a[i] - b[i]));
+    stbi_image_free(a);
+    stbi_image_free(b);
+    EXPECT_LE(most, 16);   // the letters are at other places in the texture
+}
+
 // It used to be written with an empty part, and reported as saved.
 TEST_F(OffscreenExportGpu, APictureLargerThanTheGpuDrawsIsNotWritten)
 {

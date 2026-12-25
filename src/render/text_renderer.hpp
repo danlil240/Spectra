@@ -114,8 +114,8 @@ class TextRenderer
 
     // Draw text at an arbitrary pixel size: the smallest baked preset at
     // least that large (else the largest) plus the scale to pass to
-    // draw_text() / measure_text().  Glyphs are rasterised with 4x
-    // oversampling, so up to ~4x the preset size is still a minification.
+    // draw_text() / measure_text().  Glyphs drawn larger than their preset, by
+    // the scale or by the pixel scale of an image, are rasterised for that size.
     struct ScaledFont
     {
         FontSize preset = FontSize::Label;
@@ -227,6 +227,7 @@ class TextRenderer
         std::unordered_map<uint32_t, GlyphInfo> glyphs;               // codepoint -> glyph
         std::unordered_set<uint32_t>            fallback_cps;         // glyphs from fallback fonts
         std::unordered_set<uint32_t>            missing_cps;          // resolved to tofu / ignored
+        std::vector<uint32_t>                   lazy_cps;             // added after init()
         GlyphInfo                               tofu{};               // hollow missing-glyph box
         bool                                    has_tofu = false;
     };
@@ -243,10 +244,17 @@ class TextRenderer
                                      const uint8_t* font_data,
                                      float          pack_size,
                                      int            face_index = 0) const;
-    bool             add_tofu_glyph(size_t size_index);
-    bool             alloc_atlas_rect(int w, int h, int& out_x, int& out_y) const;
-    bool             upload_atlas(Backend& backend);
-    void             prepare_atlas(Backend& backend);
+    // The glyph as drawn at `scale`: sized for it, and from a bitmap for its size
+    // in framebuffer pixels when the preset's one would be enlarged.
+    GlyphInfo drawn_glyph(size_t size_index, uint32_t cp, const GlyphInfo& base, float scale);
+    // Bitmap of a glyph `px` framebuffer pixels high; offsets and size in those pixels.
+    bool rasterize_sharp_glyph(size_t size_index, uint32_t cp, int px, GlyphInfo& out);
+    // Makes room for other sizes when most of the sharp glyphs are not in use.
+    void recycle_sharp_glyphs();
+    bool add_tofu_glyph(size_t size_index);
+    bool alloc_atlas_rect(int w, int h, int& out_x, int& out_y) const;
+    bool upload_atlas(Backend& backend);
+    void prepare_atlas(Backend& backend);
 
     // Primary font bytes, parsed font info and fallback chain (pimpl keeps
     // stb_truetype out of this header).
@@ -263,10 +271,21 @@ class TextRenderer
     mutable uint32_t             atlas_width_      = 0;
     mutable uint32_t             atlas_height_     = 0;
     mutable std::vector<uint8_t> atlas_bitmap_;
-    mutable int                  shelf_x_     = 0;
-    mutable int                  shelf_y_     = 0;
-    mutable int                  shelf_h_     = 0;
-    mutable bool                 atlas_dirty_ = false;
+    mutable int                  shelf_x_      = 0;
+    mutable int                  shelf_y_      = 0;
+    mutable int                  shelf_h_      = 0;
+    mutable bool                 atlas_dirty_  = false;
+    int                          baked_bottom_ = 0;   // the shelves start here
+
+    // Glyphs rasterised for one size in framebuffer pixels (key: size, codepoint).
+    struct SharpGlyph
+    {
+        GlyphInfo glyph{};   // zero width: no room, the preset's bitmap is used
+        uint64_t  used_in_frame = 0;
+    };
+    static constexpr int SHARP_ATLAS_ROWS = 3072;   // the rest is for new glyphs
+    std::unordered_map<uint64_t, SharpGlyph> sharp_glyphs_;
+    bool                                     sharp_full_ = false;
 
     // Replaced atlas textures still referenced by in-flight frames.
     struct RetiredTexture

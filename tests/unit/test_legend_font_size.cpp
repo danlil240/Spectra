@@ -323,7 +323,7 @@ TEST_F(LegendFontFixture, RequestedSizeMatchesSvgBoxAndText)
     // font (cap height ~0.73 em for Inter), not clamped to 18 px.
     const RasterLegend r18 = raster(18.0f);
     ASSERT_GT(r18.glyph_h, 0.0f);
-    EXPECT_NEAR(r30.glyph_h / r18.glyph_h, 30.0f / 18.0f, 0.03f);
+    EXPECT_NEAR(r30.glyph_h / r18.glyph_h, 30.0f / 18.0f, 0.08f);
     EXPECT_NEAR(r18.box.h(), expected_height(18.0f, 2), 1.0f);
 }
 

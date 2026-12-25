@@ -234,6 +234,19 @@ Axes* empty_subplot(Figure& figure);
 // window shows `figure`.  False as long as it has no place yet.
 bool scroll_to_subplot(Figure& figure, std::uint64_t axes_id, const Rect& area);
 
+// Where a strip of height `strip_h` with the names of the flight modes goes on `figure`, which
+// the window shows in `area`: above the title of the first of `axes` that has room for it in
+// view, else along the top edge of the first one in view, over the data.
+struct StripPlace
+{
+    const Axes* axes{nullptr};   // null: none is in view
+    float       y{0.0f};
+};
+StripPlace place_mode_strip(const Figure&                figure,
+                            std::span<const Axes* const> axes,
+                            const Rect&                  area,
+                            float                        strip_h);
+
 // ─── Navigation ──────────────────────────────────────────────────────────
 
 // The X range of the same width that shows `t`: around it, but not past the ends of the

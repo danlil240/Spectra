@@ -1020,15 +1020,20 @@ void Px4LogFileView::draw_time_mark(Figure&) const {}
 
 void Px4LogFileView::draw_mode_names(const Figure& figure) const
 {
-    const Px4LogView::ModeStrip strip = view_.mode_strip(figure);
-    if (!strip.axes)
-        return;
-    const Axes&      ax        = *strip.axes;
-    const Rect&      vp        = ax.viewport();
-    const AxisLimits xl        = ax.x_limits();
+    std::vector<const Axes*> with_modes;
+    for (const auto& a : figure.axes())
+        if (a && a->viewport().w >= 40.0f && !view_.mode_bands(*a).empty())
+            with_modes.push_back(a.get());
     const float      font_size = ImGui::GetFontSize() * 0.85f;
-    const float      strip_h   = std::floor(font_size + 4.0f);
-    if (vp.w < 40.0f || vp.h < strip_h * 3.0f || !(xl.max > xl.min))
+    const float      strip_h   = std::floor(font_size + 3.0f);
+    const Rect       area      = ui::figure_area(&figure);
+    const StripPlace place     = place_mode_strip(figure, with_modes, area, strip_h);
+    if (!place.axes)
+        return;
+    const Axes&      ax = *place.axes;
+    const Rect       vp{ax.viewport().x, place.y, ax.viewport().w, strip_h};
+    const AxisLimits xl = ax.x_limits();
+    if (!(xl.max > xl.min))
         return;
     ImDrawList* dl   = ui::canvas_overlay_draw_list();
     ImFont*     font = ImGui::GetFont();
@@ -1037,9 +1042,9 @@ void Px4LogFileView::draw_mode_names(const Figure& figure) const
     const ImU32 text =
         ImGui::ColorConvertFloat4ToU32(ui::to_imvec4(ui::theme().text_primary, 0.9f));
     // Not over the tab strip or a panel when the page of plots is scrolled.
-    const Rect seen = ui::intersect(vp, ui::figure_area(&figure));
+    const Rect seen = ui::intersect(vp, area);
     dl->PushClipRect(ImVec2(seen.x, seen.y), ImVec2(seen.x + seen.w, seen.y + seen.h), true);
-    for (const auto& [span, band] : strip.bands)
+    for (const auto& [span, band] : view_.mode_bands(ax))
     {
         const double offset = view_.time_offset();
         const float  x0 =
@@ -1060,7 +1065,7 @@ void Px4LogFileView::draw_mode_names(const Figure& figure) const
                                                 0.0f,
                                                 span->name.c_str());
         if (size.x + 8.0f <= r - l)   // too narrow for its name: the colour still marks it
-            dl->AddText(font, font_size, ImVec2(l + 4.0f, vp.y + 2.0f), text, span->name.c_str());
+            dl->AddText(font, font_size, ImVec2(l + 4.0f, vp.y + 1.5f), text, span->name.c_str());
     }
     dl->PopClipRect();
 }

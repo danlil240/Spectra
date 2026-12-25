@@ -14,6 +14,7 @@
 #include "adapters/px4/logs/px4_instances.hpp"
 #include "adapters/px4/logs/px4_plot_kinds.hpp"
 #include "adapters/px4/logs/px4_presets.hpp"
+#include "core/axis_text_style.hpp"
 #include "math/spectrum_view.hpp"
 #include "ui/figures/subplot_ops.hpp"
 
@@ -559,6 +560,11 @@ std::vector<Axes*> make_px4_subplots(Figure& figure, const std::vector<SubplotGr
     std::vector<Axes*> out;
     Axes*              time = nullptr;
     const auto [rows, cols] = px4_auto_plot_grid(static_cast<int>(groups.size()));
+    const bool unused       = std::all_of(figure.axes().begin(),
+                                    figure.axes().end(),
+                                    [](const auto& ax) { return !ax || ax->series().empty(); });
+    if (unused)   // room for the names of the flight modes above the first title
+        figure.style().margin_top = std::max(figure.style().margin_top, 46.0f);
     for (const SubplotGroup& g : groups)
     {
         Axes& ax = figure.subplot(rows, cols, static_cast<int>(out.size()) + 1);
@@ -696,6 +702,50 @@ bool scroll_to_subplot(Figure& figure, std::uint64_t axes_id, const Rect& area)
         return true;
     }
     return false;
+}
+
+StripPlace place_mode_strip(const Figure&                figure,
+                            std::span<const Axes* const> axes,
+                            const Rect&                  area,
+                            float                        strip_h)
+{
+    constexpr float kPad = 5.0f;   // between texts of a plot
+    StripPlace      inside;
+    for (const Axes* ax : axes)
+    {
+        const Rect& at = ax->viewport();
+        if (at.w <= 0.0f || at.h < 3.0f * strip_h || at.y + strip_h > area.y + area.h
+            || at.y + at.h < area.y + strip_h)
+            continue;
+        if (!inside.axes && at.y >= area.y)
+            inside = {ax, at.y};
+
+        const AxisTextMetrics text = axis_text_metrics(*ax);
+        const float title = ax->get_title().empty() ? 0.0f : text.title_px;   // its letters
+        const float y     = at.y - text.px(kPad) - title - strip_h;
+        // Below what stands above the plot: the figure's title, or a plot with its numbers.
+        float top = area.y;
+        if (const Rect& s = figure.suptitle_rect(); s.h > 0.0f && s.y < at.y)
+            top = std::max(top, s.y + s.h);
+        for (const auto& other : figure.axes())
+        {
+            if (!other || other.get() == ax)
+                continue;
+            const Rect& o = other->viewport();
+            if (o.y >= at.y || o.x >= at.x + at.w || o.x + o.w <= at.x)
+                continue;
+            const AxisTextMetrics below = axis_text_metrics(*other);
+            float                 end   = o.y + o.h + 0.5f * below.tick_length;
+            if (other->x_tick_labels_visible())
+                end += below.px(kPad) + PLOT_TEXT_LINE_FACTOR * below.tick_px;
+            if (!other->xlabel().empty())
+                end += below.px(kPad) + PLOT_TEXT_LINE_FACTOR * below.label_px;
+            top = std::max(top, end);
+        }
+        if (y >= top && !ax->has_presented_buffer())   // whose "Following" mark stands there
+            return {ax, y};
+    }
+    return inside;
 }
 
 // ─── Navigation ──────────────────────────────────────────────────────────

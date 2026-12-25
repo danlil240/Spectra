@@ -543,6 +543,46 @@ TEST(Px4LogPlots, AWindowScrollsToANewSubplot)
     EXPECT_FALSE(scroll_to_subplot(fig, 0, {0.0f, 0.0f, 800.0f, 600.0f}));
 }
 
+// The names of the flight modes stand between the plots, not over their curves.
+TEST(Px4LogPlots, TheFlightModeStripStandsAboveATitle)
+{
+    Figure fig;
+    Axes&  first  = fig.subplot(2, 1, 1);
+    Axes&  second = fig.subplot(2, 1, 2);
+    first.title("Attitude");
+    second.title("Rates");
+    second.sharex(first);
+    const Axes* const both[] = {&first, &second};
+    const Rect        area{0.0f, 70.0f, 800.0f, 600.0f};
+
+    // Where a window puts them: 40 px of margin above, 50 px between two plots.
+    first.set_viewport({60.0f, 110.0f, 700.0f, 150.0f});
+    second.set_viewport({60.0f, 310.0f, 700.0f, 150.0f});
+    first.set_tick_labels_visible(false, true);
+    StripPlace at = place_mode_strip(fig, both, area, 16.0f);
+    EXPECT_EQ(at.axes, &first);
+    EXPECT_GE(at.y, area.y);
+    EXPECT_LE(at.y + 16.0f, 110.0f - 17.0f);   // clear of the title
+
+    // The page is scrolled: the first plot that has the strip in view.
+    first.set_viewport({60.0f, 40.0f, 700.0f, 150.0f});
+    second.set_viewport({60.0f, 240.0f, 700.0f, 150.0f});
+    at = place_mode_strip(fig, both, area, 16.0f);
+    EXPECT_EQ(at.axes, &second);
+    EXPECT_GT(at.y, 190.0f);
+    EXPECT_LE(at.y + 16.0f, 240.0f - 17.0f);
+
+    // Numbers below the plot above leave no room: along the top edge, as a last resort.
+    first.set_tick_labels_visible(true, true);
+    at = place_mode_strip(fig, both, area, 16.0f);
+    EXPECT_EQ(at.axes, &second);
+    EXPECT_FLOAT_EQ(at.y, 240.0f);
+
+    first.set_viewport({60.0f, -400.0f, 700.0f, 150.0f});
+    second.set_viewport({60.0f, -200.0f, 700.0f, 150.0f});
+    EXPECT_EQ(place_mode_strip(fig, both, area, 16.0f).axes, nullptr);
+}
+
 TEST_F(Px4LogPlotsTest, PresetTimeSubplotsShareTheirXAxis)
 {
     const Px4LogFields log(reader_);

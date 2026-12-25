@@ -171,18 +171,13 @@ class Px4LogView
     // decorations are all gone (the user cleared the plot).
     void update(Figure& figure);
 
-    // The flight modes on the first time axes of a figure, for their names.
+    // The flight modes drawn on `ax`, for their names; none when they are not shown there.
     struct ModeBand
     {
         const Px4ModeSpan* span{nullptr};
         const Series*      band{nullptr};
     };
-    struct ModeStrip
-    {
-        const Axes*           axes{nullptr};   // null: none shown
-        std::vector<ModeBand> bands;
-    };
-    ModeStrip mode_strip(const Figure& figure) const;
+    std::vector<ModeBand> mode_bands(const Axes& ax) const;
 
     // The axes of `figure` this log decorates (its time axes).
     std::vector<Axes*> time_axes(Figure& figure) const;

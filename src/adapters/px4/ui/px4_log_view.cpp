@@ -583,25 +583,18 @@ void Px4LogView::decorate(Axes& ax)
         redecorate(ax, d);
 }
 
-Px4LogView::ModeStrip Px4LogView::mode_strip(const Figure& figure) const
+std::vector<Px4LogView::ModeBand> Px4LogView::mode_bands(const Axes& ax) const
 {
-    ModeStrip out;
-    if (!show_modes_ || timeline_.spans.empty())
+    std::vector<ModeBand> out;
+    const auto            it = decor_.find(ax.instance_id());
+    // The bands come first, one per span (see add_timeline()).
+    if (!show_modes_ || it == decor_.end() || !it->second.modes
+        || it->second.series.size() < timeline_.spans.size())
         return out;
-    for (const auto& axp : figure.axes())
-    {
-        const auto it = axp ? decor_.find(axp->instance_id()) : decor_.end();
-        // The bands come first, one per span (see add_timeline()).
-        if (it == decor_.end() || !it->second.modes
-            || it->second.series.size() < timeline_.spans.size())
-            continue;
-        out.axes = axp.get();
-        for (size_t i = 0; i < timeline_.spans.size(); ++i)
-            for (const auto& s : axp->series())
-                if (s->instance_id() == it->second.series[i])
-                    out.bands.push_back({&timeline_.spans[i], s.get()});
-        return out;
-    }
+    for (size_t i = 0; i < timeline_.spans.size(); ++i)
+        for (const auto& s : ax.series())
+            if (s->instance_id() == it->second.series[i])
+                out.push_back({&timeline_.spans[i], s.get()});
     return out;
 }
 

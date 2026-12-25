@@ -576,6 +576,9 @@ void Tooltip::draw_3d(const NearestPointResult& nearest,
         if (!nearest.axes3d->zlabel().empty())
             lbl_z = mathtext::to_plain_text(nearest.axes3d->zlabel());
     }
+    if (nearest.kind == HoverHitKind::Segment)
+        for (std::string* label : {&lbl_x, &lbl_y, &lbl_z})
+            *label += " (interp.)";
 
     const float scale     = ui::overlay_scale();
     const float padding   = 12.0f * scale;

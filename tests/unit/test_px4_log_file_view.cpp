@@ -1051,6 +1051,16 @@ TEST(Px4LogFileView, TheTrajectoryIsPlottedOncePerFigure)
     ASSERT_TRUE(view->add_trajectory(&figure));
     EXPECT_EQ(figure.axes().size(), 1u);
 
+    // Nor is the time of day of the plot above it.
+    Figure plots{spectra::FigureConfig{}};
+    Axes&  over_time = plots.subplot(1, 1, 1);
+    ASSERT_NE(view->plot_field("vehicle_local_position", "x", 0, &over_time), nullptr);
+    over_time.xaxis_datetime(true);
+    over_time.xaxis_time_origin(1.7e9);
+    ASSERT_TRUE(view->add_trajectory(&plots));
+    ASSERT_EQ(plots.axes().size(), 2u);
+    EXPECT_FALSE(plots.axes()[1]->xaxis_datetime());
+
     // A time origin is nothing to a map.
     ASSERT_TRUE(view->set_time_origin(spectra::px4::TimeOrigin::LogStart));
     panel.update_figure(figure);

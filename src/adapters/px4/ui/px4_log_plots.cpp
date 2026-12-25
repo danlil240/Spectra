@@ -228,6 +228,12 @@ void label_group(Axes& ax, const SubplotGroup& group)
 {
     ax.title(group.title);
     ax.grid(true);
+    // A new subplot reads its X axis as its neighbour does, which may be a time of day.
+    if (group.kind == SubplotKind::Spectrum || group.kind == SubplotKind::Trajectory)
+    {
+        ax.xaxis_datetime(false);
+        ax.xaxis_time_origin(0.0);
+    }
     std::string y = group.ylabel;
     switch (group.kind)
     {

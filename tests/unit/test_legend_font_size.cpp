@@ -227,8 +227,9 @@ struct LegendFontFixture : ::testing::Test
         {
             if (d.pipeline != PipelineType::Text)
                 continue;
-            const auto v = backend.as<TextVertex>(d);
-            for (size_t q = 0; q + 6 <= std::min<size_t>(v.size(), d.count); q += 6)
+            const auto   v   = backend.as<TextVertex>(d);
+            const size_t end = std::min<size_t>(v.size(), size_t{d.first} + d.count);
+            for (size_t q = d.first; q + 6 <= end; q += 6)
             {
                 Box g;
                 for (size_t k = 0; k < 6; ++k)

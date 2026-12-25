@@ -275,22 +275,57 @@ TEST_F(OffscreenExportGpu, AnExportDoesNotTakeCtrlC)
 }
 #endif
 
-// Ctrl+C in the program while an image waits: it is still written, not blank.
-// (Last: the request stays set for the process.)
-TEST_F(OffscreenExportGpu, AnImageIsDrawnAfterAnExitRequest)
+// Texts used to be drawn after every box, so they showed through all of them.
+TEST_F(OffscreenExportGpu, BoxesAndTheLegendCoverTheTextsUnderThem)
 {
-    job_.size.pixel_width  = job_.size.layout_width;
-    job_.size.pixel_height = job_.size.layout_height;
-    job_.out_path          = (dir_ / "before.png").string();
-    ASSERT_TRUE(run_offscreen_export(job_));
-    const std::string before = read_all(job_.out_path);
-    App::request_exit();
-    job_.out_path = (dir_ / "after.png").string();
-    ASSERT_TRUE(run_offscreen_export(job_));
-    EXPECT_TRUE(read_all(job_.out_path) == before);
-}
+    AppConfig cfg;
+    cfg.headless = true;
+    App app(cfg);
+    if (!app.ok())
+        GTEST_SKIP() << "no Vulkan device";
+    const auto count = [this](const std::string& name, auto&& is)
+    {
+        int            w = 0, h = 0, n = 0, found = 0;
+        unsigned char* px = stbi_load((dir_ / name).string().c_str(), &w, &h, &n, 4);
+        EXPECT_NE(px, nullptr) << name;
+        for (int i = 0; px && i < w * h; ++i)
+            found += is(px[4 * i], px[4 * i + 1], px[4 * i + 2]) ? 1 : 0;
+        stbi_image_free(px);
+        return found;
+    };
+    const auto red  = [](int r, int g, int b) { return r > 150 && g < 100 && b < 100; };
+    const auto blue = [](int r, int g, int b) { return b > 150 && r < 100 && g < 100; };
 
-}   // namespace
+    TextAnnotation::Box white;
+    white.fill      = colors::white;
+    const auto plot = [&](bool covered) -> Figure&
+    {
+        auto& fig = app.figure({.width = 400, .height = 300});
+        auto& ax  = fig.subplot(1, 1, 1);
+        ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f})
+            .label("a long name in the legend")
+            .color(colors::black);
+        ax.xlim(0.0, 1.0);
+        ax.ylim(0.0, 1.0);
+        fig.legend().position = LegendPosition::TopLeft;
+        fig.legend().visible  = covered;
+        fig.legend().bg_color = colors::white;
+        ax.text(0.1f, 0.83f, "under").color(colors::red).font_size(10.0f);
+        ax.text(0.5f, 0.3f, "under").color(colors::red).font_size(10.0f);
+        ax.text(0.5f, 0.3f, "over it")
+            .color(colors::blue)
+            .font_size(20.0f)
+            .bbox(white)
+            .visible(covered);
+        return fig;
+    };
+    ASSERT_TRUE(plot(false).save_png((dir_ / "bare.png").string()));
+    ASSERT_TRUE(plot(true).save_png((dir_ / "covered.png").string()));
+    app.run();
+    EXPECT_GT(count("bare.png", red), 20);
+    EXPECT_EQ(count("covered.png", red), 0);
+    EXPECT_GT(count("covered.png", blue), 20);
+}
 
 // It used to be written with an empty part, and reported as saved.
 TEST_F(OffscreenExportGpu, APictureLargerThanTheGpuDrawsIsNotWritten)
@@ -330,3 +365,20 @@ TEST_F(OffscreenExportGpu, APictureLargerThanTheGpuDrawsIsNotWritten)
     EXPECT_FALSE(run_offscreen_export(job_, &error));
     EXPECT_NE(error.find(std::to_string(too_wide - 8) + " px"), std::string::npos) << error;
 }
+
+// Ctrl+C in the program while an image waits: it is still written, not blank.
+// (Last: the request stays set for the process.)
+TEST_F(OffscreenExportGpu, AnImageIsDrawnAfterAnExitRequest)
+{
+    job_.size.pixel_width  = job_.size.layout_width;
+    job_.size.pixel_height = job_.size.layout_height;
+    job_.out_path          = (dir_ / "before.png").string();
+    ASSERT_TRUE(run_offscreen_export(job_));
+    const std::string before = read_all(job_.out_path);
+    App::request_exit();
+    job_.out_path = (dir_ / "after.png").string();
+    ASSERT_TRUE(run_offscreen_export(job_));
+    EXPECT_TRUE(read_all(job_.out_path) == before);
+}
+
+}   // namespace

@@ -149,6 +149,19 @@ class TextRenderer
     // screen_width/height: current framebuffer size (for ortho projection).
     void flush(Backend& backend, float screen_width, float screen_height);
 
+    // Text drawn in its place among other drawings: `queued()` marks a place in the 2D
+    // text, draw_until() draws the text queued before such a mark, so that what is
+    // drawn after it covers it.  The rest is left for flush().  `screen_ubo` holds the
+    // screen-space projection and is the uniform buffer uploaded last.  Changes the
+    // bound pipeline, buffers, viewport and scissor.
+    // Returns false when there was nothing to draw.
+    size_t queued() const { return vertices_.size(); }
+    bool   draw_until(Backend&     backend,
+                      size_t       mark,
+                      BufferHandle screen_ubo,
+                      float        screen_width,
+                      float        screen_height);
+
     // Flush depth-tested text (3D labels). Call after flush() or separately.
     // Uses TextDepth pipeline with depth test enabled.
     void flush_depth(Backend& backend, float screen_width, float screen_height);
@@ -271,6 +284,14 @@ class TextRenderer
     // Vertex batches
     std::vector<TextVertex> vertices_;         // 2D text (no depth test)
     std::vector<TextVertex> depth_vertices_;   // 3D text (depth-tested)
+    std::vector<TextVertex> upload_scratch_;
+
+    // 2D text of this flush that is drawn or uploaded already (see draw_until()).
+    size_t        drawn_       = 0;   // vertices_ before this one are drawn
+    size_t        upload_base_ = 0;   // [upload_base_, upload_end_) is in upload_slot_
+    size_t        upload_end_  = 0;
+    uint32_t      upload_slot_ = 0;
+    TextureHandle upload_atlas_;   // the atlas its texture coordinates are for
 
     // Vertex buffers: partitioned by swapchain flight frame, then by flush index.
     // Split-pane rendering flushes text once per pane (×2 for depth + 2D) within
@@ -323,14 +344,27 @@ class TextRenderer
                         float  cos_a,
                         float  sin_a) const;
 
-    // Internal: flush a vertex batch with a given pipeline
-    void flush_batch(Backend&                 backend,
-                     std::vector<TextVertex>& verts,
-                     BufferHandle&            vb,
-                     size_t&                  vb_capacity,
-                     PipelineHandle           pipeline,
-                     float                    screen_width,
-                     float                    screen_height);
+    // Internal: the vertices from `first` on, into a vertex buffer
+    void upload_vertices(Backend&                       backend,
+                         const std::vector<TextVertex>& verts,
+                         size_t                         first,
+                         BufferHandle&                  vb,
+                         size_t&                        vb_capacity);
+    // Internal: the screen-space projection, into text_ubo_
+    void upload_projection(Backend& backend, float screen_width, float screen_height);
+    // Internal: draw vertices of an uploaded buffer with a given pipeline
+    void draw_vertices(Backend&       backend,
+                       PipelineHandle pipeline,
+                       BufferHandle   ubo,
+                       TextureHandle  atlas,
+                       BufferHandle   vb,
+                       size_t         first,
+                       size_t         count,
+                       float          screen_width,
+                       float          screen_height);
+    // Internal: 2D text up to `mark` that is not drawn yet, uploaded when needed.
+    // Returns false when there is none, or no buffer left for it in this frame.
+    bool upload_queued(Backend& backend, size_t mark);
 
     // Mathtext ("$\\alpha_1$", see core/mathtext.hpp): runs laid out at preset `size`
     // times `scale`.  `width` / `height` are the text box (the line height grown by any

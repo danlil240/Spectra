@@ -976,8 +976,11 @@ class Renderer
         uint32_t first;
         uint32_t count;
         float    color[4];
+        size_t   text_before;   // texts it covers: TextRenderer::queued() at its own text
     };
     std::vector<AnnotationArrowDraw> annotation_arrow_draws_;
+    // TextRenderer::queued() before the text of each annotation (render_plot_text()).
+    std::unordered_map<const TextAnnotation*, size_t> annotation_text_start_;
 
     // Legend / colorbar annotation state (render_annotations.cpp).
     bool                            legend_overlay_active_  = false;

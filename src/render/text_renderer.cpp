@@ -1131,17 +1131,8 @@ void TextRenderer::draw_text_rotated(const std::string& text,
     }
 }
 
-void TextRenderer::flush_batch(Backend&                 backend,
-                               std::vector<TextVertex>& verts,
-                               BufferHandle&            vb,
-                               size_t&                  vb_capacity,
-                               PipelineHandle           pipeline,
-                               float                    screen_width,
-                               float                    screen_height)
+void TextRenderer::upload_projection(Backend& backend, float screen_width, float screen_height)
 {
-    if (verts.empty())
-        return;
-
     // Build screen-space orthographic projection:
     // Maps (0,0)-(w,h) to clip space [-1,1] x [-1,1].
     // Screen coords are Y-down (0=top, h=bottom).
@@ -1174,20 +1165,26 @@ void TextRenderer::flush_batch(Backend&                 backend,
 
     // Upload UBO data (must happen before bind, but bind must happen after pipeline)
     backend.upload_buffer(text_ubo_, &ubo, sizeof(FrameUBO));
+}
 
+void TextRenderer::upload_vertices(Backend&                       backend,
+                                   const std::vector<TextVertex>& verts,
+                                   size_t                         first,
+                                   BufferHandle&                  vb,
+                                   size_t&                        vb_capacity)
+{
     // Glyph texel coordinates -> normalised UV for the current atlas size
     // (the atlas may have grown since the text was queued).
     const float inv_w = 1.0f / static_cast<float>(std::max(1u, atlas_tex_width_));
     const float inv_h = 1.0f / static_cast<float>(std::max(1u, atlas_tex_height_));
-    for (auto& v : verts)
+    upload_scratch_.assign(verts.begin() + static_cast<std::ptrdiff_t>(first), verts.end());
+    for (auto& v : upload_scratch_)
     {
         v.u *= inv_w;
         v.v *= inv_h;
     }
 
-    // Upload vertex data
-    size_t byte_size = verts.size() * sizeof(TextVertex);
-
+    const size_t byte_size = upload_scratch_.size() * sizeof(TextVertex);
     if (!vb || vb_capacity < byte_size)
     {
         if (vb)
@@ -1196,8 +1193,19 @@ void TextRenderer::flush_batch(Backend&                 backend,
         vb           = backend.create_buffer(BufferUsage::Vertex, alloc);
         vb_capacity  = alloc;
     }
-    backend.upload_buffer(vb, verts.data(), byte_size);
+    backend.upload_buffer(vb, upload_scratch_.data(), byte_size);
+}
 
+void TextRenderer::draw_vertices(Backend&       backend,
+                                 PipelineHandle pipeline,
+                                 BufferHandle   ubo,
+                                 TextureHandle  atlas,
+                                 BufferHandle   vb,
+                                 size_t         first,
+                                 size_t         count,
+                                 float          screen_width,
+                                 float          screen_height)
+{
     // Bind text pipeline FIRST so current_pipeline_layout_ is text_pipeline_layout_
     // before any descriptor set binds (UBO at set 0, texture at set 1).
     backend.bind_pipeline(pipeline);
@@ -1211,10 +1219,10 @@ void TextRenderer::flush_batch(Backend&                 backend,
                         static_cast<uint32_t>(screen_height));
 
     // Bind UBO at set 0 (now uses text_pipeline_layout_)
-    backend.bind_buffer(text_ubo_, 0);
+    backend.bind_buffer(ubo, 0);
 
     // Bind atlas texture at set 1
-    backend.bind_texture(atlas_texture_, 0);
+    backend.bind_texture(atlas, 0);
 
     // Push dummy constants (pipeline layout requires them)
     SeriesPushConstants pc{};
@@ -1226,9 +1234,7 @@ void TextRenderer::flush_batch(Backend&                 backend,
 
     // Bind vertex buffer and draw
     backend.bind_buffer(vb, 0);
-    backend.draw(static_cast<uint32_t>(verts.size()));
-
-    verts.clear();
+    backend.draw(static_cast<uint32_t>(count), static_cast<uint32_t>(first));
 }
 
 void TextRenderer::begin_frame_recording(uint32_t flight_index, float pixel_scale)
@@ -1238,6 +1244,10 @@ void TextRenderer::begin_frame_recording(uint32_t flight_index, float pixel_scal
     flush_slot_base_    = (flight_index % TEXT_FLIGHT_FRAMES) * MAX_TEXT_FLUSHES_PER_FRAME;
     flush_cursor_       = 0;
     depth_flush_cursor_ = 0;
+    // A frame that was given up between draw_until() and flush().
+    if (drawn_ > 0)
+        vertices_.clear();
+    drawn_ = upload_base_ = upload_end_ = 0;
 }
 
 void TextRenderer::prepare_atlas(Backend& backend)
@@ -1257,32 +1267,68 @@ void TextRenderer::prepare_atlas(Backend& backend)
         upload_atlas(backend);
 }
 
+bool TextRenderer::upload_queued(Backend& backend, size_t mark)
+{
+    if (mark <= drawn_)
+        return false;
+    if (mark <= upload_end_)
+        return true;
+    if (flush_cursor_ >= MAX_TEXT_FLUSHES_PER_FRAME)
+        return false;
+    prepare_atlas(backend);
+    upload_slot_ = flush_slot_base_ + flush_cursor_;
+    ++flush_cursor_;
+    upload_vertices(backend,
+                    vertices_,
+                    drawn_,
+                    vertex_buffer_[upload_slot_],
+                    vertex_buffer_capacity_[upload_slot_]);
+    upload_base_  = drawn_;
+    upload_end_   = vertices_.size();
+    upload_atlas_ = atlas_texture_;
+    return true;
+}
+
+bool TextRenderer::draw_until(Backend&     backend,
+                              size_t       mark,
+                              BufferHandle screen_ubo,
+                              float        screen_width,
+                              float        screen_height)
+{
+    mark = std::min(mark, vertices_.size());
+    if (!initialized_ || !upload_queued(backend, mark))
+        return false;
+    draw_vertices(backend,
+                  text_pipeline_,
+                  screen_ubo,
+                  upload_atlas_,
+                  vertex_buffer_[upload_slot_],
+                  drawn_ - upload_base_,
+                  mark - drawn_,
+                  screen_width,
+                  screen_height);
+    drawn_ = mark;
+    return true;
+}
+
 void TextRenderer::flush(Backend& backend, float screen_width, float screen_height)
 {
     if (!initialized_)
         return;
-    prepare_atlas(backend);
-    if (flush_cursor_ >= MAX_TEXT_FLUSHES_PER_FRAME)
+    // Out of per-frame slots: the queued text is dropped rather than letting it
+    // carry over into the next frame's first flush (wrong pane / late).
+    if (upload_queued(backend, vertices_.size()))
     {
-        // Out of per-frame slots: drop the queued text rather than letting it
-        // carry over into the next frame's first flush (wrong pane / late).
-        vertices_.clear();
-        return;
+        upload_projection(backend, screen_width, screen_height);
+        draw_until(backend, vertices_.size(), text_ubo_, screen_width, screen_height);
     }
-    uint32_t slot = flush_slot_base_ + flush_cursor_;
-    ++flush_cursor_;
-    flush_batch(backend,
-                vertices_,
-                vertex_buffer_[slot],
-                vertex_buffer_capacity_[slot],
-                text_pipeline_,
-                screen_width,
-                screen_height);
+    vertices_.clear();
+    drawn_ = upload_base_ = upload_end_ = 0;
 }
 
 void TextRenderer::flush_depth(Backend& backend, float screen_width, float screen_height)
 {
-    if (!initialized_)
+    if (!initialized_ || depth_vertices_.empty())
         return;
     prepare_atlas(backend);
     if (depth_flush_cursor_ >= MAX_TEXT_FLUSHES_PER_FRAME)
@@ -1294,13 +1340,22 @@ void TextRenderer::flush_depth(Backend& backend, float screen_width, float scree
     }
     uint32_t slot = flush_slot_base_ + depth_flush_cursor_;
     ++depth_flush_cursor_;
-    flush_batch(backend,
-                depth_vertices_,
-                depth_vertex_buffer_[slot],
-                depth_vertex_buffer_capacity_[slot],
-                text_depth_pipeline_,
-                screen_width,
-                screen_height);
+    upload_vertices(backend,
+                    depth_vertices_,
+                    0,
+                    depth_vertex_buffer_[slot],
+                    depth_vertex_buffer_capacity_[slot]);
+    upload_projection(backend, screen_width, screen_height);
+    draw_vertices(backend,
+                  text_depth_pipeline_,
+                  text_ubo_,
+                  atlas_texture_,
+                  depth_vertex_buffer_[slot],
+                  0,
+                  depth_vertices_.size(),
+                  screen_width,
+                  screen_height);
+    depth_vertices_.clear();
 }
 
 }   // namespace spectra

@@ -341,3 +341,145 @@ TEST(WindowedSplit, AFigureIsDrawnAndScrolledInItsOwnPane)
     EXPECT_EQ(bars, 1);
     app.shutdown_runtime();
 }
+
+// ─── Tab strip ───────────────────────────────────────────────────────────────
+
+namespace
+{
+
+// A window with `n` figures; the mouse goes through ImGui as in the window.
+struct TabStrip
+{
+    App              app{{.headless = false, .socket_path = ""}};
+    WindowUIContext* ui = nullptr;
+    Rect             strip{};
+
+    bool open(int n)
+    {
+        if (!std::getenv("DISPLAY") || !app.ok())
+            return false;
+        add_line(app.figure({.width = 900, .height = 600}));
+        app.init_runtime();
+        // Those created at runtime open as tabs of the window.
+        for (int i = 1; i < n; ++i)
+            add_line(app.figure({.width = 900, .height = 600}));
+        ui = app.ui_context();
+        if (!ui || !ui->imgui_ui)
+            return false;
+        step(app, 5);
+        strip   = ui->dock_system.split_view().root()->bounds();
+        strip.h = SplitPane::PANE_TAB_HEIGHT;
+        return true;
+    }
+    ~TabStrip() { app.shutdown_runtime(); }
+
+    template <typename Fn>
+    void io(Fn&& fn)
+    {
+        ImGuiContext* prev = ImGui::GetCurrentContext();
+        ImGui::SetCurrentContext(ui->imgui_ui->imgui_context());
+        fn(ImGui::GetIO());
+        ImGui::SetCurrentContext(prev);
+    }
+    // Left button over the strip.  The position goes along with the button: the
+    // window reports where the real pointer is on each frame.
+    void left(float x, bool down)
+    {
+        io(
+            [&](ImGuiIO& io)
+            {
+                io.AddMousePosEvent(strip.x + x, strip.y + strip.h * 0.5f);
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+            });
+        step(app, 6);   // ImGui spreads fast input over several frames
+    }
+    void wheel(float x, float steps)
+    {
+        io(
+            [&](ImGuiIO& io)
+            {
+                io.AddMousePosEvent(strip.x + x, strip.y + strip.h * 0.5f);
+                io.AddMouseWheelEvent(0.0f, steps);
+            });
+        step(app, 6);
+    }
+    // The x at the right end of tab `i`, when all have the same width.
+    float close_x(size_t i, float tab_w) const
+    {
+        return 2.0f + static_cast<float>(i + 1) * (tab_w + 1.0f) - 1.0f - 10.0f;
+    }
+};
+
+}   // namespace
+
+// A click is a press and a release on the x: a press can be taken back.
+TEST(WindowedTabs, TheCloseButtonClosesOnRelease)
+{
+    TabStrip t;
+    if (!t.open(3))
+        GTEST_SKIP() << "No window UI";
+    const auto ids   = t.ui->fig_mgr->figure_ids();
+    const auto tab_w = [&]
+    {
+        float w = 0.0f;
+        t.io([&](ImGuiIO&) { w = ImGui::CalcTextSize("Figure 1").x + 28.0f; });
+        return w;
+    }();
+    ASSERT_EQ(ids.size(), 3u);
+
+    const float x = t.close_x(1, tab_w);
+    t.left(x, true);
+    EXPECT_EQ(t.ui->fig_mgr->count(), 3u) << "closed on the press";
+    t.left(x - 40.0f, false);
+    EXPECT_EQ(t.ui->fig_mgr->count(), 3u);
+    EXPECT_NE(t.ui->fig_mgr->active_index(), ids[1]) << "the press on the x chose the tab";
+
+    t.left(x, true);
+    t.left(x, false);
+    ASSERT_EQ(t.ui->fig_mgr->count(), 2u);
+    EXPECT_EQ(t.ui->fig_mgr->figure_ids(), (std::vector<FigureId>{ids[0], ids[2]}));
+}
+
+// Tabs that do not fit are reached with the wheel, not only from the list.
+TEST(WindowedTabs, TheWheelMovesTheShownTabs)
+{
+    TabStrip t;
+    if (!t.open(20))
+        GTEST_SKIP() << "No window UI";
+    const auto ids         = t.ui->fig_mgr->figure_ids();
+    float      x           = 15.0f;
+    const auto first_shown = [&]
+    {
+        x = 60.0f - x;   // not twice in one place: a double-click renames
+        t.left(x, true);
+        t.left(x, false);
+        const auto it = std::find(ids.begin(), ids.end(), t.ui->fig_mgr->active_index());
+        return it - ids.begin();
+    };
+    t.ui->fig_mgr->queue_switch(ids.back());
+    step(t.app, 3);
+    const auto first = first_shown();
+    ASSERT_GT(first, 5);
+    t.wheel(200.0f, 3.0f);
+    EXPECT_EQ(first_shown(), first - 3);
+    t.wheel(200.0f, 100.0f);
+    EXPECT_EQ(first_shown(), 0);
+    t.wheel(200.0f, -2.0f);
+    EXPECT_EQ(first_shown(), 2);
+}
+
+// The strip is drawn until the tab that was active before has its normal look.
+TEST(WindowedTabs, FramesAreDrawnUntilTheTabsAreAtRest)
+{
+    TabStrip t;
+    if (!t.open(3))
+        GTEST_SKIP() << "No window UI";
+    const auto ids = t.ui->fig_mgr->figure_ids();
+    step(t.app, 60);
+    ASSERT_FALSE(t.ui->imgui_ui->has_active_chrome_animations());
+    t.ui->fig_mgr->queue_switch(ids[t.ui->fig_mgr->active_index() == ids[0] ? 1 : 0]);
+    step(t.app, 2);
+    EXPECT_TRUE(t.ui->imgui_ui->has_active_chrome_animations());
+    step(t.app, 120);
+    EXPECT_FALSE(t.ui->imgui_ui->has_active_chrome_animations());
+}

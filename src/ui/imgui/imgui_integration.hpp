@@ -25,6 +25,7 @@
 
     #include "ui/docking/dock_system.hpp"
     #include "ui/figures/spectrum_figure.hpp"
+    #include "ui/figures/tab_title_fit.hpp"
     #include "ui/input/input.hpp"
     #include "ui/input/plot_cursor.hpp"
     #include "ui/commands/series_combine.hpp"
@@ -1357,15 +1358,21 @@ class ImGuiIntegration
         }
     };
     std::unordered_map<PaneTabAnimKey, PaneTabAnim, PaneTabAnimKeyHash> pane_tab_anims_;
+    bool pane_tabs_moving_ = false;   // a tab, its look or the insertion gap is on its way
+
+    // The run of tabs each pane shows when they do not all fit, by pane id.
+    std::unordered_map<uint32_t, ui::TabStripScroll> pane_tab_scroll_;
+    float                                            pane_tab_wheel_ = 0.0f;   // part of a step
+    // The tab whose close button the mouse was pressed on.
+    FigureId pane_tab_close_pressed_ = INVALID_FIGURE_ID;
 
     // Tab insertion gap animation state (for drag-between-tabs)
     struct InsertionGap
     {
-        uint32_t target_pane_id = 0;   // Pane where the gap is shown
-        size_t   insert_after_idx =
-            SIZE_MAX;               // Insert after this tab index (SIZE_MAX = before first)
-        float current_gap = 0.0f;   // Animated gap width
-        float target_gap  = 0.0f;   // Target gap width
+        uint32_t target_pane_id    = 0;          // Pane where the gap is shown
+        size_t   insert_before_idx = SIZE_MAX;   // Tab behind the gap (number of tabs: at the end)
+        float    current_gap       = 0.0f;       // Animated gap width
+        float    target_gap        = 0.0f;       // Target gap width
     };
     InsertionGap insertion_gap_;
 

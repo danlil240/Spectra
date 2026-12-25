@@ -72,8 +72,12 @@ void ImGuiIntegration::draw_pane_tab_headers()
     // list).
     const float TAB_FIT_MIN_W  = 80.0f * scale;
     const float OVERFLOW_BTN_W = 22.0f * scale;
-    auto        tab_widths     = [&](const auto& figs, float header_w, size_t active_li)
+    // The button also has the number of hidden tabs.
+    auto overflow_button_w = [&](const SplitPane& pane)
+    { return OVERFLOW_BTN_W + ImGui::CalcTextSize(std::to_string(pane.figure_count()).c_str()).x; };
+    auto tab_widths = [&](const SplitPane& pane, float header_w)
     {
+        const auto&        figs = pane.figure_indices();
         std::vector<float> natural(figs.size());
         for (size_t i = 0; i < figs.size(); ++i)
         {
@@ -82,10 +86,12 @@ void ImGuiIntegration::draw_pane_tab_headers()
         }
         const float avail = header_w - 2.0f - (ADD_BTN_W + 12.0f);
         return ui::layout_tab_strip(std::move(natural),
-                                    active_li,
+                                    pane.active_local_index(),
                                     avail,
-                                    avail - (OVERFLOW_BTN_W + 4.0f),
-                                    TAB_FIT_MIN_W);
+                                    avail - (overflow_button_w(pane) + 4.0f),
+                                    TAB_FIT_MIN_W,
+                                    1.0f,
+                                    &pane_tab_scroll_[pane.id()]);
     };
 
     // Helper: ImU32 from theme color
@@ -117,6 +123,8 @@ void ImGuiIntegration::draw_pane_tab_headers()
         bool                 show_add_button = false;
         Rect                 overflow_rect{};
         bool                 show_overflow = false;
+        size_t               hidden        = 0;       // tabs that are only in the list
+        float                gap_x         = -1.0f;   // where a dragged tab goes
     };
 
     std::vector<PaneHeader> headers;
@@ -127,10 +135,11 @@ void ImGuiIntegration::draw_pane_tab_headers()
 
     // Compute insertion gap: when dragging a tab over a pane header,
     // determine which position the tab would be inserted at
-    constexpr float GAP_WIDTH        = 60.0f;   // Width of the insertion gap
-    bool            has_active_gap   = false;
-    uint32_t        gap_pane_id      = 0;
-    size_t          gap_insert_after = SIZE_MAX;   // Insert after this local index
+    constexpr float GAP_WIDTH         = 60.0f;   // Width of the insertion gap
+    bool            has_active_gap    = false;
+    uint32_t        gap_pane_id       = 0;
+    size_t          gap_insert_before = SIZE_MAX;   // Local index of the tab behind the gap
+    bool            over_strip        = false;
 
     if (pane_tab_drag_.dragging && pane_tab_drag_.dragged_figure_index != INVALID_FIGURE_ID)
     {
@@ -148,38 +157,28 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 // Mouse is over this pane's header — compute insertion index
                 if (pane->id() != pane_tab_drag_.source_pane_id || pane->figure_count() > 1)
                 {
-                    gap_pane_id             = pane->id();
-                    has_active_gap          = true;
-                    gap_insert_after        = SIZE_MAX;   // Before first tab by default
-                    size_t      insert_slot = 0;
-                    const auto& figs        = pane->figure_indices();
-                    const auto  widths = tab_widths(figs, hr.w, pane->active_local_index()).widths;
-                    float       cx     = hr.x + 2.0f;
-                    for (size_t li = 0; li < figs.size(); ++li)
-                    {
-                        if (widths[li] <= 0.0f)
-                            continue;   // hidden (overflow list only)
-                        if (figs[li] == pane_tab_drag_.dragged_figure_index)
-                        {
-                            cx += 0;   // Skip the dragged tab's width
-                            continue;
-                        }
-                        const float w = widths[li];
-                        if (mouse.x > cx + w * 0.5f)
-                        {
-                            gap_insert_after = li;
-                            ++insert_slot;
-                        }
-                        cx += w + 1.0f;
-                    }
-                    pane_tab_drag_.hover_pane_id    = gap_pane_id;
-                    pane_tab_drag_.hover_insert_idx = insert_slot;
+                    const auto& figs = pane->figure_indices();
+                    const auto  it =
+                        std::find(figs.begin(), figs.end(), pane_tab_drag_.dragged_figure_index);
+                    const size_t dragged =
+                        it == figs.end() ? SIZE_MAX : static_cast<size_t>(it - figs.begin());
+                    const auto drop = ui::tab_drop_at(tab_widths(*pane, hr.w).widths,
+                                                      hr.x + 2.0f,
+                                                      mouse.x,
+                                                      dragged);
+                    over_strip      = true;
+                    // No gap at the place the tab already has.
+                    has_active_gap                  = drop.moves;
+                    gap_pane_id                     = pane->id();
+                    gap_insert_before               = drop.before;
+                    pane_tab_drag_.hover_pane_id    = pane->id();
+                    pane_tab_drag_.hover_insert_idx = drop.slot;
                 }
                 break;
             }
         }
     }
-    if (!has_active_gap && pane_tab_drag_.dragging)
+    if (!over_strip && pane_tab_drag_.dragging)
     {
         pane_tab_drag_.hover_pane_id    = 0;
         pane_tab_drag_.hover_insert_idx = SIZE_MAX;
@@ -189,9 +188,9 @@ void ImGuiIntegration::draw_pane_tab_headers()
     float lerp_t_gap = std::min(1.0f, ANIM_SPEED * dt);
     if (has_active_gap)
     {
-        insertion_gap_.target_pane_id   = gap_pane_id;
-        insertion_gap_.insert_after_idx = gap_insert_after;
-        insertion_gap_.target_gap       = GAP_WIDTH;
+        insertion_gap_.target_pane_id    = gap_pane_id;
+        insertion_gap_.insert_before_idx = gap_insert_before;
+        insertion_gap_.target_gap        = GAP_WIDTH;
     }
     else
     {
@@ -199,11 +198,12 @@ void ImGuiIntegration::draw_pane_tab_headers()
     }
     insertion_gap_.current_gap +=
         (insertion_gap_.target_gap - insertion_gap_.current_gap) * lerp_t_gap;
+    pane_tabs_moving_ = std::abs(insertion_gap_.target_gap - insertion_gap_.current_gap) > 0.5f;
     if (insertion_gap_.current_gap < 0.5f && insertion_gap_.target_gap == 0.0f)
     {
-        insertion_gap_.current_gap      = 0.0f;
-        insertion_gap_.target_pane_id   = 0;
-        insertion_gap_.insert_after_idx = SIZE_MAX;
+        insertion_gap_.current_gap       = 0.0f;
+        insertion_gap_.target_pane_id    = 0;
+        insertion_gap_.insert_before_idx = SIZE_MAX;
     }
 
     for (auto* pane_const : panes)
@@ -220,7 +220,24 @@ void ImGuiIntegration::draw_pane_tab_headers()
         ph.header_rect = hr;
 
         const auto& figs   = pane->figure_indices();
-        const auto  layout = tab_widths(figs, hr.w, pane->active_local_index());
+        auto        layout = tab_widths(*pane, hr.w);
+        // The wheel moves the shown run of tabs.
+        if (layout.hidden > 0 && hit.x >= hr.x && hit.x < hr.x + hr.w && hit.y >= hr.y
+            && hit.y < hr.y + hr.h && !pane_tab_drag_.dragging)
+        {
+            auto& scroll = pane_tab_scroll_[pane->id()];
+            pane_tab_wheel_ -= ImGui::GetIO().MouseWheel + ImGui::GetIO().MouseWheelH;
+            const float steps = std::trunc(pane_tab_wheel_);
+            if (steps != 0.0f)
+            {
+                pane_tab_wheel_ -= steps;
+                scroll.first =
+                    static_cast<size_t>(std::clamp(static_cast<float>(scroll.first) + steps,
+                                                   0.0f,
+                                                   static_cast<float>(layout.hidden)));
+                layout = tab_widths(*pane, hr.w);
+            }
+        }
         const auto& widths = layout.widths;
         float       cur_x  = hr.x + 2.0f;
 
@@ -242,11 +259,9 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 continue;   // hidden: listed in the overflow menu
 
             // Add insertion gap before this tab if needed
-            bool insert_gap_here = pane_has_gap
-                                   && ((insertion_gap_.insert_after_idx == SIZE_MAX && li == 0)
-                                       || (li > 0 && (li - 1) == insertion_gap_.insert_after_idx));
-            if (insert_gap_here)
+            if (pane_has_gap && li == insertion_gap_.insert_before_idx)
             {
+                ph.gap_x = cur_x + insertion_gap_.current_gap * 0.5f;
                 cur_x += insertion_gap_.current_gap;
             }
 
@@ -269,6 +284,8 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 (hit.x >= draw_x && hit.x < draw_x + tw && hit.y >= hr.y && hit.y < hr.y + TAB_H);
             anim.target_opacity = hovered ? 1.0f : (is_active_local ? 0.72f : 0.0f);
             anim.opacity += (anim.target_opacity - anim.opacity) * lerp_t;
+            pane_tabs_moving_ = pane_tabs_moving_ || std::abs(anim.target_x - anim.current_x) > 0.5f
+                                || std::abs(anim.target_opacity - anim.opacity) > 0.01f;
 
             TabRect tr{};
             tr.figure_index = fig_idx;
@@ -283,12 +300,16 @@ void ImGuiIntegration::draw_pane_tab_headers()
             cur_x += tw + 1.0f;
         }
 
+        if (pane_has_gap && insertion_gap_.insert_before_idx >= figs.size())
+            ph.gap_x = cur_x + insertion_gap_.current_gap * 0.5f;
+
         if (layout.overflow)
         {
             ph.show_overflow = true;
-            ph.overflow_rect = Rect{hr.x + hr.w - OVERFLOW_BTN_W - 4.0f,
+            ph.hidden        = layout.hidden;
+            ph.overflow_rect = Rect{hr.x + hr.w - overflow_button_w(*pane) - 4.0f,
                                     hr.y + 4.0f,
-                                    OVERFLOW_BTN_W,
+                                    overflow_button_w(*pane),
                                     TAB_H - 8.0f};
         }
         // "+" follows the last tab; the layout above keeps room for it.
@@ -306,6 +327,14 @@ void ImGuiIntegration::draw_pane_tab_headers()
     }
 
     std::erase_if(pane_tab_anims_, [&](const auto& kv) { return live_anims.count(kv.first) == 0; });
+    std::erase_if(pane_tab_scroll_,
+                  [&](const auto& kv)
+                  {
+                      return std::none_of(headers.begin(),
+                                          headers.end(),
+                                          [&](const PaneHeader& ph)
+                                          { return ph.pane->id() == kv.first; });
+                  });
 
     // ── Phase 2: Draw + input handling via per-pane ImGui windows ───────
     // Each pane header is drawn inside its own ImGui window so that ImGui's
@@ -360,19 +389,9 @@ void ImGuiIntegration::draw_pane_tab_headers()
                            ImVec2(hr.x + hr.w, hr.y + hr.h - 1),
                            to_col(theme.border_default, 0.70f),
                            1.0f);
-        if (insertion_gap_.current_gap > 0.1f && ph.pane->id() == insertion_gap_.target_pane_id)
+        if (insertion_gap_.target_gap > 0.0f && ph.gap_x >= 0.0f)
         {
-            float gap_x = hr.x + 8.0f;
-            if (!ph.tabs.empty())
-            {
-                if (insertion_gap_.insert_after_idx == SIZE_MAX)
-                    gap_x = ph.tabs.front().x - insertion_gap_.current_gap * 0.5f;
-                else
-                {
-                    size_t idx = std::min(insertion_gap_.insert_after_idx, ph.tabs.size() - 1);
-                    gap_x = ph.tabs[idx].x + ph.tabs[idx].w + insertion_gap_.current_gap * 0.5f;
-                }
-            }
+            const float gap_x = ph.gap_x;
             draw_list->AddLine(ImVec2(gap_x, hr.y + 5.0f),
                                ImVec2(gap_x, hr.y + hr.h - 5.0f),
                                to_col(theme.accent_hover, 0.92f),
@@ -399,11 +418,10 @@ void ImGuiIntegration::draw_pane_tab_headers()
             const bool is_focused_pane =
                 (panes.size() <= 1)
                 || (ph.pane->figure_index() == dock_system_->active_figure_index());
-            bool is_active_styled =
-                tr.is_active && !is_menu_open();   // Don't show active styling when menus are open
-            auto& anim     = pane_tab_anims_[{ph.pane->id(), tr.figure_index}];
-            float motion_t = std::clamp(anim.opacity, 0.0f, 1.0f);
-            float active_t =
+            const bool is_active_styled = tr.is_active;
+            auto&      anim             = pane_tab_anims_[{ph.pane->id(), tr.figure_index}];
+            float      motion_t         = std::clamp(anim.opacity, 0.0f, 1.0f);
+            float      active_t =
                 is_active_styled ? (is_focused_pane ? std::max(0.72f, motion_t) : 0.30f) : 0.0f;
             float hover_t = tr.is_hovered ? std::max(0.45f, motion_t) : motion_t * 0.45f;
             if (is_being_dragged)
@@ -529,8 +547,15 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 draw_list->AddLine(ImVec2(cx - sz, cy - sz), ImVec2(cx + sz, cy + sz), x_col, 1.5f);
                 draw_list->AddLine(ImVec2(cx - sz, cy + sz), ImVec2(cx + sz, cy - sz), x_col, 1.5f);
 
-                // Close click — route through FigureManager callback
+                // A click is a press and a release on the x.
                 if (close_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                {
+                    pane_tab_close_pressed_ = tr.figure_index;
+                    pane_tab_hovered_       = true;
+                    continue;
+                }
+                if (close_hovered && pane_tab_close_pressed_ == tr.figure_index
+                    && ImGui::IsMouseReleased(ImGuiMouseButton_Left))
                 {
                     if (pane_tab_close_cb_)
                         pane_tab_close_cb_(tr.figure_index);
@@ -685,9 +710,18 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 ImVec2(r.x + r.w, r.y + r.h),
                 hovered ? to_col(theme.border_default, 0.88f) : to_col(theme.border_subtle, 0.24f),
                 4.0f);
-            // Chevron pointing down.
-            const ImVec2 c(r.x + r.w * 0.5f, r.y + r.h * 0.5f);
-            const ImU32  col = hovered ? to_col(theme.accent) : to_col(theme.text_secondary);
+            // Chevron pointing down, behind the number of hidden tabs.
+            ImVec2      c(r.x + r.w * 0.5f, r.y + r.h * 0.5f);
+            const ImU32 col = hovered ? to_col(theme.accent) : to_col(theme.text_secondary);
+            if (ph.hidden > 0)
+            {
+                const std::string number = std::to_string(ph.hidden);
+                const ImVec2      size   = ImGui::CalcTextSize(number.c_str());
+                c.x                      = r.x + r.w - OVERFLOW_BTN_W * 0.5f;
+                draw_list->AddText(ImVec2(r.x + OVERFLOW_BTN_W * 0.25f, c.y - size.y * 0.5f),
+                                   col,
+                                   number.c_str());
+            }
             draw_list->AddLine(ImVec2(c.x - 4.0f, c.y - 2.0f), ImVec2(c.x, c.y + 2.0f), col, 1.5f);
             draw_list->AddLine(ImVec2(c.x, c.y + 2.0f), ImVec2(c.x + 4.0f, c.y - 2.0f), col, 1.5f);
             if (hovered)
@@ -710,6 +744,9 @@ void ImGuiIntegration::draw_pane_tab_headers()
         ImGui::PopStyleColor();
         ImGui::PopStyleVar(3);
     }
+
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        pane_tab_close_pressed_ = INVALID_FIGURE_ID;
 
     // ── Phase 3: Drag update ─────────────────────────────────────────────
     // The TabDragController manages the state machine (threshold detection,
@@ -926,20 +963,6 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 draw_list->AddRectFilled(ImVec2(hr.x, hr.y),
                                          ImVec2(hr.x + hr.w, hr.y + hr.h),
                                          to_col(theme.accent, 0.08f));
-
-                // Draw insertion line
-                float insert_x = hr.x + 4.0f;
-                for (auto& tr : ph.tabs)
-                {
-                    if (mouse.x > tr.x + tr.w * 0.5f)
-                    {
-                        insert_x = tr.x + tr.w + 1.0f;
-                    }
-                }
-                draw_list->AddLine(ImVec2(insert_x, hr.y + 4),
-                                   ImVec2(insert_x, hr.y + hr.h - 4),
-                                   to_col(theme.accent),
-                                   2.0f);
             }
         }
     }

@@ -542,6 +542,8 @@ bool ImGuiIntegration::has_active_chrome_animations() const
         return true;
     if (app_shell_ && app_shell_->panels_settling())
         return true;
+    if (pane_tabs_moving_)
+        return true;
     if (ui::widgets::any_section_animations_active())
         return true;
     if (theme_mgr_ && theme_mgr_->is_transitioning())
@@ -616,6 +618,7 @@ void ImGuiIntegration::new_frame()
 {
     if (!initialized_)
         return;
+    pane_tabs_moving_ = false;   // set when the strips are drawn
     ui::finish_undrawn_frame();
     ImGui_ImplVulkan_NewFrame();
     if (mouse_passthrough_)   // the backend sets it from this, on every frame

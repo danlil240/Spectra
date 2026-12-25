@@ -68,6 +68,9 @@ class RosBagPlots
     // topic the bag turned out to have.
     bool fill(LineSeries& line, Axes& ax, const RosPlotSpec& spec, std::string& error);
 
+    // `instance` is no line of the bag any more; it keeps its data.
+    void release(uint64_t instance);
+
     // What a line of the open bag shows; null for any other line.
     const RosPlotSpec* spec_of(const LineSeries& line) const;
 

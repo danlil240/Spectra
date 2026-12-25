@@ -1132,19 +1132,46 @@ TEST_F(RosPluginTest, SavedPlotsReconnectOnCommand)
     pass(1);
     auto                      fig = std::make_unique<Figure>();
     const std::vector<double> x(50, 1.0);
-    LineSeries&               line = fig->subplot(1, 1, 1).line();
+    Axes&                     ax   = fig->subplot(1, 1, 1);
+    LineSeries&               line = ax.line();
     line.set_x(std::span<const double>(x));
     line.set_y(std::span<const double>(x));
+    ax.presented_buffer(30.0f);
     const FigureId id = registry_.register_figure(std::move(fig));
     ui_[1]->fig_mgr->add_figure(id, FigureState(id, registry_.get(id)));
     ui_[1]->addon_settings.restore(settings);
     pass(1);
     EXPECT_EQ(line.point_count(), 50u);
     EXPECT_EQ(line.data_binding(), "ros:///ros_doc/a#data");
+    // Nothing comes in: not a live plot, and a message offers to make it one.
+    EXPECT_FALSE(ax.has_presented_buffer());
+    const std::optional<AxisLimits> view = ax.explicit_xlim();
+    ASSERT_TRUE(view.has_value());
+    EXPECT_DOUBLE_EQ(view->max, 1.0);
+    ASSERT_FALSE(ui_[1]->toasts.toasts().empty());
+    const ui::Toast offer = ui_[1]->toasts.toasts().back();
+    EXPECT_EQ(offer.title, "1 ROS plot shows recorded samples");
+    EXPECT_EQ(offer.action_label, "Reconnect");
+    ASSERT_TRUE(offer.action);
 
-    EXPECT_TRUE(ui_[1]->cmd_registry.execute("ros.reconnect_plots"));
+    offer.action();
+    EXPECT_EQ(line.point_count(), 0u);
+    EXPECT_TRUE(ax.has_presented_buffer());
+    EXPECT_TRUE(receives(1, "/ros_doc/a", line));
+
+    // The recorded samples are nowhere else: Undo brings them back.
+    ASSERT_TRUE(ui_[1]->undo_mgr.undo());
+    pass(1);
+    ASSERT_EQ(line.point_count(), 50u);
+    EXPECT_DOUBLE_EQ(line.y_offset() + line.y_at(49), 1.0);
+    EXPECT_FALSE(ax.has_presented_buffer());
+    ASSERT_TRUE(ui_[1]->undo_mgr.redo());
     EXPECT_EQ(line.point_count(), 0u);
     EXPECT_TRUE(receives(1, "/ros_doc/a", line));
+
+    EXPECT_FALSE(ui_[1]->toasts.toasts().empty());
+    EXPECT_TRUE(ui_[1]->cmd_registry.execute("ros.reconnect_plots"));
+    EXPECT_EQ(ui_[1]->toasts.toasts().back().title, "No saved ROS plots to reconnect");
     EXPECT_EQ(loader.status()[0].problem, "");
 }
 

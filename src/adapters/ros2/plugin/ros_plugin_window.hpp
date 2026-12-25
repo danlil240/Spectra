@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <spectra/axes.hpp>
 #include <string>
 #include <vector>
 
@@ -144,9 +145,20 @@ class RosPluginWindow final : public RosPanelActions
     void        restore_file_settings(const std::string& text);
     // The lines of this window with a ROS binding.
     std::vector<RosSavedState::Line> saved_lines();
-    // Lines that show the samples a file was saved with go on, live or from
-    // the open bag.
+    // Lines that show the samples a file was saved with go live, or show the
+    // open bag.  One step to undo, which brings the samples back.
     void reconnect_saved_plots();
+    // What such a line showed.
+    struct RecordedLine
+    {
+        uint64_t                  instance{0};   // Series::instance_id()
+        RosPlotSpec               spec{};
+        std::vector<double>       x{};
+        std::vector<double>       y{};
+        std::optional<AxisLimits> xlim{};
+    };
+    // Empties `line` and feeds it.  False when it cannot be plotted.
+    bool go_live(LineSeries& line, Axes& ax, const RosPlotSpec& spec);
     // Live lines that came with a figure of another window go on.
     void resume_lost_lines();
     // The settings whose change is an edit of the file.  The displays are one

@@ -691,6 +691,7 @@ void RosPluginWindow::unregister_all()
         host_.panels().remove(id);
 #endif
     host_.remove_file_settings(RosPlugin::kName);   // asks for the settings once more
+    host_.undo().remove_owned(this);
     host_.set_binding_provider(kPlotBindingScheme, {});
     panel_ids_.clear();
     if (RosPluginBag* bag = plugin_.bag(); bag && panels_)

@@ -27,6 +27,7 @@
 #include "ros_plugin_window.hpp"
 #include "ros_saved_state.hpp"
 #include "ros_start_config.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "ui/data/axis_link.hpp"
 #include "ui/figures/figure_manager.hpp"
 #include "ui/overlay/toast_queue.hpp"
@@ -346,7 +347,7 @@ void RosPluginWindow::restore_file_settings(const std::string& text)
     }
     apply_settings(state);
     // The figures are there already (a document, or the add-on came later).
-    // Their samples stay; "Reconnect Saved Plots" replaces them.
+    // Their samples stay until "Reconnect Saved Plots".
     const std::vector<Figure*> figures = all_figures();
     for (const RosSavedState::Line& saved : state.lines)
     {
@@ -359,15 +360,45 @@ void RosPluginWindow::restore_file_settings(const std::string& text)
             ax->series_mut()[saved.series]->set_data_binding(saved.binding);
     }
     when_bag_opened(
-        [this]
+        [this, of_bag = !state.session.bag_path.empty()]
         {
+            size_t recorded = 0;
             for_each_line(all_figures(),
                           [&](LineSeries& line, Axes& ax)
                           {
                               const auto spec = parse_plot_binding(line.data_binding());
-                              if (spec && line.point_count() == 0 && !spec_of(line))
+                              if (!spec || spec_of(line))
+                                  return;
+                              if (line.point_count() == 0)
+                              {
                                   bind_line(line, ax, *spec);
+                                  return;
+                              }
+                              ++recorded;
+                              if (ax.has_presented_buffer())
+                              {
+                                  // Nothing comes in: a view of the samples, not a live one.
+                                  const AxisLimits x = ax.x_limits();
+                                  ax.presented_buffer(0.0f);
+                                  ax.xlim(x.min, x.max);
+                              }
                           });
+            if (recorded == 0 || of_bag)
+                return;
+            const uint64_t toast = host_.toasts().info(
+                recorded == 1 ? "1 ROS plot shows recorded samples"
+                              : std::to_string(recorded) + " ROS plots show recorded samples",
+                "They are not connected to ROS");
+            host_.toasts().set_lifetime(toast, ui::ToastQueue::ERROR_LIFETIME);
+            host_.toasts().set_action(toast,
+                                      "Reconnect",
+                                      [this, alive = std::weak_ptr<int>(alive_)]
+                                      {
+                                          if (!alive.expired())
+                                              guarded(plugin_.errors(),
+                                                      "ROS reconnect",
+                                                      [&] { reconnect_saved_plots(); });
+                                      });
         });
     watched_settings_ = watched_settings();
 }
@@ -397,25 +428,87 @@ std::vector<RosSavedState::Line> RosPluginWindow::saved_lines()
 
 void RosPluginWindow::reconnect_saved_plots()
 {
-    size_t count = 0;
+    const auto recorded = std::make_shared<std::vector<RecordedLine>>();
     for_each_line(all_figures(),
                   [&](LineSeries& line, Axes& ax)
                   {
                       const auto spec = parse_plot_binding(line.data_binding());
                       if (!spec || spec_of(line))
                           return;
-                      const BindingResult result = bind_line(line, ax, *spec);
-                      if (result.status == BindingStatus::Unresolved)
+                      RecordedLine before{line.instance_id(), *spec, {}, {}, ax.explicit_xlim()};
+                      const size_t count = line.point_count();
+                      before.x.reserve(count);
+                      before.y.reserve(count);
+                      for (size_t i = 0; i < count; ++i)
                       {
-                          set_status(result.message, true);
-                          return;
+                          before.x.push_back(line.x_offset() + line.x_at(i));
+                          before.y.push_back(line.y_offset() + line.y_at(i));
                       }
-                      line.set_x(std::span<const double>{});
-                      line.set_y(std::span<const double>{});
-                      ++count;
+                      if (go_live(line, ax, *spec))
+                          recorded->push_back(std::move(before));
                   });
-    if (count == 0)
+    if (recorded->empty())
+    {
         host_.toasts().info("No saved ROS plots to reconnect", "");
+        return;
+    }
+
+    // The samples are kept nowhere else: Undo brings them back.
+    UndoAction step;
+    step.description = "Reconnect saved ROS plots";
+    step.owner       = this;
+    step.bytes       = [recorded]
+    {
+        size_t bytes = 0;
+        for (const RecordedLine& r : *recorded)
+            bytes += (r.x.capacity() + r.y.capacity()) * sizeof(double);
+        return bytes;
+    };
+    step.undo_fn = [this, recorded]
+    {
+        for (const RecordedLine& r : *recorded)
+        {
+            const auto [line, ax] = find_line(all_figures(), r.instance);
+            if (!line)
+                continue;
+            plots_->release(r.instance);
+            if (bag_plots_)
+                bag_plots_->release(r.instance);
+            line->set_x(std::span<const double>(r.x));
+            line->set_y(std::span<const double>(r.y));
+            ax->presented_buffer(0.0f);
+            if (r.xlim)
+                ax->xlim(r.xlim->min, r.xlim->max);
+            else
+                ax->clear_xlim();
+        }
+    };
+    step.redo_fn = [this, recorded]
+    {
+        for (const RecordedLine& r : *recorded)
+        {
+            const auto [line, ax] = find_line(all_figures(), r.instance);
+            if (line)
+                go_live(*line, *ax, r.spec);
+        }
+    };
+    host_.undo().push(std::move(step));
+    const size_t count = recorded->size();
+    host_.toasts().info("Reconnected " + std::to_string(count) + (count == 1 ? " plot" : " plots"),
+                        "Undo brings the recorded samples back");
+}
+
+bool RosPluginWindow::go_live(LineSeries& line, Axes& ax, const RosPlotSpec& spec)
+{
+    const BindingResult result = bind_line(line, ax, spec);
+    if (result.status == BindingStatus::Unresolved)
+    {
+        set_status(result.message, true);
+        return false;
+    }
+    line.set_x(std::span<const double>{});
+    line.set_y(std::span<const double>{});
+    return true;
 }
 
 void RosPluginWindow::resume_lost_lines()

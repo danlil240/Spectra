@@ -16,24 +16,6 @@
 namespace spectra::adapters::ros2
 {
 
-namespace
-{
-
-// The line `instance` and its axes in `figures`, or nulls.
-std::pair<LineSeries*, Axes*> find_line(std::span<Figure* const> figures, uint64_t instance)
-{
-    std::pair<LineSeries*, Axes*> found{nullptr, nullptr};
-    for_each_line(figures,
-                  [&](LineSeries& line, Axes& ax)
-                  {
-                      if (line.instance_id() == instance)
-                          found = {&line, &ax};
-                  });
-    return found;
-}
-
-}   // namespace
-
 RosBagPlots::RosBagPlots(RosCore& core, RosPluginBag& bag)
     : core_(core), bag_(bag), bag_generation_(bag.generation())
 {
@@ -179,6 +161,13 @@ bool RosBagPlots::fill(LineSeries& line, Axes& ax, const RosPlotSpec& wanted, st
     line.set_data_binding(plot_binding(spec));
     request(line.instance_id(), spec);
     return true;
+}
+
+void RosBagPlots::release(uint64_t instance)
+{
+    std::erase_if(pending_, [&](const Pending& p) { return p.instance == instance; });
+    bag_.lines().erase(instance);
+    bag_.unread().erase(instance);
 }
 
 const RosPlotSpec* RosBagPlots::spec_of(const LineSeries& line) const

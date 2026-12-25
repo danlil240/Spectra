@@ -65,6 +65,19 @@ fs::path temp_path_for(const fs::path& dest, const std::string& format)
     return dest.parent_path() / path_from_utf8(name);
 }
 
+// Why @p name cannot be the theme of a file; empty when it can.
+std::string unknown_theme(const std::vector<std::string>& known, const std::string& name)
+{
+    const auto is_known = [&known](const std::string& n)
+    { return std::find(known.begin(), known.end(), n) != known.end(); };
+    if (name.empty() || is_known(name) || is_known(lower(name)))
+        return {};
+    std::string all;
+    for (const std::string& n : known)
+        all += (all.empty() ? "" : ", ") + n;
+    return "export: unknown theme '" + name + "' (known: " + all + ")";
+}
+
 }   // namespace
 
 std::string resolve_export_format(const std::string& format, const std::string& path)
@@ -177,13 +190,19 @@ FigureExportResult export_figure(const ipc::FigureDocument&         document,
     // Not run(): it takes SIGINT and SIGTERM over, which belong to the process
     // that exports (a Python program with a local session).
     app->init_runtime();
-    while (!app->step().should_exit)
+    const std::string unknown = unknown_theme(app->themes(), req.theme);
+    while (unknown.empty() && !app->step().should_exit)
     {
     }
     app->shutdown_runtime();
     app->renderer()->notify_figure_removed(&shown);
     app->figure_registry().unregister_figure(id);
     app->renderer()->flush_all_deletions();
+    if (!unknown.empty())
+    {
+        kept = std::move(app);
+        return fail(400, unknown);
+    }
 
     std::error_code ec;
     if (!fs::exists(tmp, ec) || fs::file_size(tmp, ec) == 0 || ec)

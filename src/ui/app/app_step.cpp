@@ -1994,6 +1994,11 @@ void App::shutdown_runtime()
 }
 
 // ─── Accessors ───────────────────────────────────────────────────────────────
+std::vector<std::string> App::themes() const
+{
+    return theme_mgr_ ? theme_mgr_->available_themes() : std::vector<std::string>{};
+}
+
 WindowUIContext* App::ui_context()
 {
     if (!runtime_)

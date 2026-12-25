@@ -213,6 +213,31 @@ TEST_F(FigureExportGpu, InvalidRequestLeavesExistingFile)
     EXPECT_EQ(content, "previous");
 }
 
+// The file came out in another theme, and only the backend's log said so.
+TEST_F(FigureExportGpu, AnUnknownThemeIsRefused)
+{
+    std::unique_ptr<App>        app;
+    ipc::ReqExportFigurePayload req;
+    req.figure_id = fid_;
+    req.path      = (dir_ / "themed.png").string();
+    req.theme     = "nonsense";
+    auto res      = daemon::export_figure(document(), req, app);
+    if (res.code == 503)
+        GTEST_SKIP() << "no Vulkan device: " << res.message;
+    EXPECT_EQ(res.code, 400u);
+    EXPECT_NE(res.message.find("unknown theme 'nonsense' (known: night, dark, light"),
+              std::string::npos)
+        << res.message;
+    EXPECT_FALSE(fs::exists(req.path));
+    EXPECT_EQ(temp_files_in(dir_), 0u);
+
+    // The same App draws the next file.
+    req.theme = "Dark";
+    res       = daemon::export_figure(document(), req, app);
+    EXPECT_TRUE(res.ok()) << res.message;
+    EXPECT_TRUE(fs::exists(req.path));
+}
+
 // spectra::render_to_file() (the easy API's savefig): the file is on disk when
 // the call returns, without a window and without App::run() by the caller.
 TEST_F(FigureExportGpu, RenderToFileWritesNow)

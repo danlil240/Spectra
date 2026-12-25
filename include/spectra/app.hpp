@@ -140,6 +140,12 @@ class App
     /// file, ffmpeg not installed, a full disk, ...).
     bool recording_failed() const { return recording_failed_; }
 
+    /// @brief Names of the themes that files and windows can use.
+    ///
+    /// With AppConfig::use_user_settings those of the user's folder are there
+    /// after init_runtime().
+    std::vector<std::string> themes() const;
+
     /// @brief Create a new figure shown in its own window.
     Figure& figure(const FigureConfig& config = {});
     /// @brief Create a new figure shown as a tab next to @p sibling.

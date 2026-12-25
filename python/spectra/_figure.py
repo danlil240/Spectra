@@ -277,7 +277,7 @@ class Figure:
         ``vectors_only`` writes it as shapes too.
 
         Raises :class:`~spectra.BackendError` when the backend cannot write
-        the file (bad directory, no GPU/Vulkan driver, ...).
+        the file (bad directory, unknown theme, no GPU/Vulkan driver, ...).
         """
         import os
 

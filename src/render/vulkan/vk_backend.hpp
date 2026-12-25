@@ -61,7 +61,8 @@ class VulkanBackend : public Backend
     bool create_swapchain(uint32_t width, uint32_t height) override;
     bool recreate_swapchain(uint32_t width, uint32_t height) override;
 
-    bool create_offscreen_framebuffer(uint32_t width, uint32_t height) override;
+    bool     create_offscreen_framebuffer(uint32_t width, uint32_t height) override;
+    uint32_t max_offscreen_edge() const override;
 
     // The most samples the device has for color and depth, up to @p samples.
     void set_msaa_samples(uint32_t samples) override;

@@ -129,6 +129,16 @@ FigureExportResult export_figure(const ipc::FigureDocument&         document,
     std::unique_ptr<Figure> fig = ipc::build_figure(document);
     if (!fig)
         return fail(500, "export: the figure's document does not build");
+    if (format == "png")
+    {
+        const uint32_t width  = req.width > 0 ? req.width : fig->width();
+        const uint32_t height = req.height > 0 ? req.height : fig->height();
+        if (std::max(width, height) > MAX_EXPORT_EDGE)
+            return fail(400,
+                        "export: the picture would be " + std::to_string(width) + " x "
+                            + std::to_string(height) + " pixels; width and height must be at most "
+                            + std::to_string(MAX_EXPORT_EDGE) + " (figsize is in inches)");
+    }
     // A file is one frame: never let a live-streaming figure keep the
     // headless runtime spinning.
     fig->anim_ = FigureAnimState{};

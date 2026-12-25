@@ -20,6 +20,7 @@
 #include <thread>
 #include <vector>
 
+#include "render/backend.hpp"
 #include "stb_image.h"
 #include "ui/app/offscreen_export.hpp"
 #include "ui/settings/export_settings.hpp"
@@ -251,3 +252,42 @@ TEST_F(OffscreenExportGpu, AnImageIsDrawnAfterAnExitRequest)
 }
 
 }   // namespace
+
+// It used to be written with an empty part, and reported as saved.
+TEST_F(OffscreenExportGpu, APictureLargerThanTheGpuDrawsIsNotWritten)
+{
+    AppConfig cfg;
+    cfg.headless = true;
+    App app(cfg);
+    if (!app.ok())
+        GTEST_SKIP() << "no Vulkan device";
+    const uint32_t too_wide = app.backend()->max_offscreen_edge() + 8;
+    ASSERT_GT(too_wide, 4000u);
+    ASSERT_LT(too_wide, 1000000u);
+
+    ExportOptions wide;
+    wide.width  = too_wide;
+    wide.height = 32;
+    ExportOptions normal;
+    normal.width  = 300;
+    normal.height = 200;
+    auto& fig     = app.figure({.width = 300, .height = 200});
+    fig.subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    EXPECT_TRUE(fig.save_png((dir_ / "wide.png").string(), wide));
+    EXPECT_TRUE(fig.save_png((dir_ / "normal.png").string(), normal));
+    // A page has no such limit.
+    auto& page = app.figure({.width = too_wide, .height = 32});
+    page.subplot(1, 1, 1);
+    EXPECT_TRUE(page.save_svg((dir_ / "page.svg").string()));
+    app.run();
+    EXPECT_FALSE(fs::exists(dir_ / "wide.png"));
+    EXPECT_TRUE(fs::exists(dir_ / "normal.png"));
+    EXPECT_NE(read_all(dir_ / "page.svg").find("width=\"" + std::to_string(too_wide)),
+              std::string::npos);
+
+    job_.size.pixel_width = too_wide;
+    job_.out_path         = (dir_ / "dialog.png").string();
+    std::string error;
+    EXPECT_FALSE(run_offscreen_export(job_, &error));
+    EXPECT_NE(error.find(std::to_string(too_wide - 8) + " px"), std::string::npos) << error;
+}

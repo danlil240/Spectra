@@ -171,6 +171,9 @@ bool VulkanBackend::begin_frame(FrameProfiler* profiler)
 
     if (headless_)
     {
+        // create_offscreen_framebuffer() failed, and said why.
+        if (offscreen_.framebuffer == VK_NULL_HANDLE)
+            return false;
         // For offscreen, just allocate a command buffer
         if (active_window_->command_buffers.empty())
         {

@@ -173,6 +173,28 @@ TEST_F(FigureExportGpu, ALargeSeriesIsAPictureUnlessTheRequestAsksForShapes)
     }
 }
 
+// figsize=(640, 480), meant as pixels, took 12 GB of memory for an empty picture.
+TEST_F(FigureExportGpu, AFigureTooLargeForAPictureIsRefused)
+{
+    const auto                  large = model_.create_figure("large", 64000, 48000);
+    ipc::ReqExportFigurePayload req;
+    req.figure_id  = large;
+    req.path       = (dir_ / "large.png").string();
+    const auto doc = model_.document(large, true).value();
+    auto       res = daemon::export_figure(doc, req);
+    if (res.code == 503)
+        GTEST_SKIP() << "no Vulkan device: " << res.message;
+    EXPECT_EQ(res.code, 400u);
+    EXPECT_NE(res.message.find("64000 x 48000"), std::string::npos) << res.message;
+    EXPECT_NE(res.message.find("inches"), std::string::npos) << res.message;
+    EXPECT_FALSE(fs::exists(req.path));
+
+    req.width  = 320;
+    req.height = 240;
+    res        = daemon::export_figure(doc, req);
+    EXPECT_TRUE(res.ok()) << res.message;
+}
+
 TEST_F(FigureExportGpu, InvalidRequestLeavesExistingFile)
 {
     const fs::path existing = dir_ / "keep.png";

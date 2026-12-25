@@ -259,8 +259,11 @@ class Backend : public GpuCommandSink
     virtual bool create_swapchain(uint32_t width, uint32_t height)   = 0;
     virtual bool recreate_swapchain(uint32_t width, uint32_t height) = 0;
 
-    // Offscreen framebuffer (headless mode)
+    // Offscreen framebuffer (headless mode).  False when the device cannot make one of this
+    // size: then nothing can be drawn or read back.
     virtual bool create_offscreen_framebuffer(uint32_t width, uint32_t height) = 0;
+    // The longest edge that it can have.
+    virtual uint32_t max_offscreen_edge() const { return UINT32_MAX; }
 
     // Pipeline management
     virtual PipelineHandle create_pipeline(PipelineType type) = 0;

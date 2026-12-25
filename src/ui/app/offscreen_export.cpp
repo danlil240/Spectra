@@ -14,6 +14,7 @@
 #include <system_error>
 
 #include "platform/clipboard_image.hpp"
+#include "render/backend.hpp"
 #include "stb_image.h"
 #include "ui/app/window_png_export.hpp"
 #include "ui/workspace/figure_serializer.hpp"
@@ -112,6 +113,13 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
     App app(cfg, job.device_of);
     if (!app.ok())
         return fail("Export: no render backend available (Vulkan failed to initialize)");
+
+    const uint32_t edge     = std::max(job.size.pixel_width, job.size.pixel_height);
+    const uint32_t max_edge = app.backend()->max_offscreen_edge();
+    if (job.format == ui::settings::ExportFormat::Png && edge > max_edge)
+        return fail("Export: the picture would be " + std::to_string(job.size.pixel_width) + " x "
+                    + std::to_string(job.size.pixel_height) + " px, and this GPU draws at most "
+                    + std::to_string(max_edge) + " px per edge");
 
     auto fig = std::make_unique<Figure>();
     if (!job.figure || !FigureSerializer::load(*job.figure, *fig))

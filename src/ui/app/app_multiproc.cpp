@@ -247,7 +247,7 @@ void App::run_multiproc()
             uint32_t export_h =
                 fig->export_req_.png_height > 0 ? fig->export_req_.png_height : fig->height();
 
-            backend_->create_offscreen_framebuffer(export_w, export_h);
+            const bool has_picture = backend_->create_offscreen_framebuffer(export_w, export_h);
             static_cast<VulkanBackend*>(backend_.get())->ensure_pipelines();
 
             // Per-export themes (ExportOptions::theme): the PNG render and the
@@ -270,7 +270,7 @@ void App::run_multiproc()
 
             const bool transparent = fig->export_req_.png_transparent;
             renderer_->set_transparent_background(transparent);
-            if (backend_->begin_frame())
+            if (has_picture && backend_->begin_frame())
             {
                 renderer_->render_figure(*fig);
                 backend_->end_frame();
@@ -291,7 +291,15 @@ void App::run_multiproc()
                 break;
             }
 
-            if (!fig->export_req_.png_path.empty())
+            if (!fig->export_req_.png_path.empty() && !has_picture)
+            {
+                SPECTRA_LOG_ERROR("app",
+                                  "Cannot write {}: no picture of {} x {} px",
+                                  fig->export_req_.png_path,
+                                  export_w,
+                                  export_h);
+            }
+            else if (!fig->export_req_.png_path.empty())
             {
                 std::vector<uint8_t> pixels(static_cast<size_t>(export_w) * export_h * 4);
                 if (backend_->readback_framebuffer(pixels.data(), export_w, export_h))

@@ -289,7 +289,8 @@ struct App::AppRuntime
     std::unique_ptr<ui::settings::SettingsStore> settings_store;
 
     FrameState frame_state;
-    uint64_t   frame_number = 0;
+    uint64_t   frame_number    = 0;
+    bool       has_framebuffer = false;   // headless: create_offscreen_framebuffer() worked
 
     WindowUIContext*                 ui_ctx_ptr = nullptr;
     std::unique_ptr<WindowUIContext> headless_ui_ctx;
@@ -1189,7 +1190,9 @@ void App::init_runtime()
 
     if (config_.headless)
     {
-        backend_->create_offscreen_framebuffer(init_w, init_h);
+        // A figure larger than the GPU can draw may still be saved as SVG or PDF.
+        rt.has_framebuffer = std::max(init_w, init_h) <= backend_->max_offscreen_edge()
+                             && backend_->create_offscreen_framebuffer(init_w, init_h);
         if (config_.backend == RenderBackend::Vulkan)
             static_cast<VulkanBackend*>(backend_.get())->ensure_pipelines();
     }
@@ -1732,7 +1735,7 @@ void App::shutdown_runtime()
     svg_host.custom_series =
         [&rt](const CustomSeries& cs, const float* rgba, float opacity, CustomVectorSink& sink)
     { return rt.series_type_registry.export_vector(cs, rgba, opacity, sink); };
-    bool framebuffer_holds_active = true;
+    bool framebuffer_holds_active = rt.has_framebuffer;
     // One pass per figure, plus one for each further queued save request.
     std::vector<FigureId> export_passes;
     for (auto id : registry_.all_ids())
@@ -1768,10 +1771,11 @@ void App::shutdown_runtime()
                                 || (export_w != f.width()) || (export_h != f.height())
                                 || export_theme.active() || view_differs || transparent;
 
+            bool has_picture = true;
             if (needs_render)
             {
                 framebuffer_holds_active = false;
-                backend_->create_offscreen_framebuffer(export_w, export_h);
+                has_picture = backend_->create_offscreen_framebuffer(export_w, export_h);
                 if (config_.backend == RenderBackend::Vulkan)
                     static_cast<VulkanBackend*>(backend_.get())->ensure_pipelines();
 
@@ -1789,7 +1793,7 @@ void App::shutdown_runtime()
                 f.compute_layout();
 
                 renderer_->set_transparent_background(transparent);
-                if (backend_->begin_frame())
+                if (has_picture && backend_->begin_frame())
                 {
                     renderer_->render_figure(f);
                     backend_->end_frame();
@@ -1810,8 +1814,18 @@ void App::shutdown_runtime()
                 break;
             }
 
-            std::vector<uint8_t> pixels(static_cast<size_t>(export_w) * export_h * 4);
-            if (backend_->readback_framebuffer(pixels.data(), export_w, export_h))
+            // No memory for a picture that there is not: it can be many GB.
+            std::vector<uint8_t> pixels(has_picture ? static_cast<size_t>(export_w) * export_h * 4
+                                                    : 0);
+            if (!has_picture)
+            {
+                SPECTRA_LOG_ERROR("app",
+                                  "Cannot write {}: no picture of {} x {} px",
+                                  f.export_req_.png_path,
+                                  export_w,
+                                  export_h);
+            }
+            else if (backend_->readback_framebuffer(pixels.data(), export_w, export_h))
             {
                 if (transparent)
                     unpremultiply_rgba(pixels.data(), static_cast<size_t>(export_w) * export_h);

@@ -17,6 +17,7 @@
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/theme/design_tokens.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -35,14 +36,15 @@ struct ModalStyle
 {
     explicit ModalStyle(const ui::ThemeColors& c)
     {
+        const float s = ui::overlay_scale();
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                            ImVec2(ui::tokens::SPACE_6, ui::tokens::SPACE_5));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_LG);
+                            ImVec2(ui::tokens::SPACE_6 * s, ui::tokens::SPACE_5 * s));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_LG * s);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.5f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD * s);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                            ImVec2(ui::tokens::SPACE_4, ui::tokens::SPACE_2));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ui::tokens::SPACE_2, 6.0f));
+                            ImVec2(ui::tokens::SPACE_4 * s, ui::tokens::SPACE_2 * s));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ui::tokens::SPACE_2 * s, 6.0f * s));
         ImGui::PushStyleColor(ImGuiCol_PopupBg, ui::to_imvec4(c.bg_elevated, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_subtle, 0.3f));
         ImGui::PushStyleColor(ImGuiCol_TitleBg, ui::to_imvec4(c.bg_elevated, 1.0f));
@@ -64,6 +66,14 @@ enum class ButtonRole
     Secondary,
     Danger,
 };
+
+// Width of a modal's button: 110 px at 100 %, more when its text needs it.
+float modal_button_width(const char* label)
+{
+    return std::max(
+        110.0f * ui::overlay_scale(),
+        ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f);
+}
 
 bool modal_button(const ui::ThemeColors& c, const char* label, ButtonRole role, float width)
 {
@@ -175,10 +185,15 @@ void ImGuiIntegration::draw_toasts()
         return;
 
     const auto& c        = theme_colors();
-    const float width    = 340.0f;
-    const float margin   = ui::tokens::SPACE_4;
-    const float pad      = ui::tokens::SPACE_3;
-    const float accent_w = 3.0f;
+    const float s        = ui::overlay_scale();
+    const float margin   = ui::tokens::SPACE_4 * s;
+    const float width    = std::min(340.0f * s, std::max(1.0f, io.DisplaySize.x - margin * 2.0f));
+    const float pad      = ui::tokens::SPACE_3 * s;
+    const float space_1  = ui::tokens::SPACE_1 * s;
+    const float space_2  = ui::tokens::SPACE_2 * s;
+    const float radius   = ui::tokens::RADIUS_MD * s;
+    const float line_gap = 2.0f * s;
+    const float accent_w = 3.0f * s;
     const float icon_sz  = ImGui::GetTextLineHeight();
     float       bottom   = io.DisplaySize.y - margin;
     if (layout_manager_)
@@ -195,22 +210,22 @@ void ImGuiIntegration::draw_toasts()
         float    h;
     };
     std::vector<Card> cards;
-    const float       text_w   = width - pad * 2.0f - accent_w - icon_sz - ui::tokens::SPACE_2;
-    const float       close_sz = 18.0f;
+    const float       text_w   = width - pad * 2.0f - accent_w - icon_sz - space_2;
+    const float       close_sz = 18.0f * s;
     // The title wraps (a long one was cut off mid-sentence) left of the close button.
-    const float title_w = std::max(40.0f, text_w - close_sz - 4.0f);
+    const float title_w = std::max(40.0f * s, text_w - close_sz - space_1);
     for (const auto& t : toasts_->toasts())
     {
         float h = pad * 2.0f + ImGui::CalcTextSize(t.title.c_str(), nullptr, false, title_w).y;
         if (!t.detail.empty())
-            h += ImGui::CalcTextSize(t.detail.c_str(), nullptr, false, text_w).y + 2.0f;
+            h += ImGui::CalcTextSize(t.detail.c_str(), nullptr, false, text_w).y + line_gap;
         if (!t.action_label.empty())
-            h += ImGui::GetFrameHeight() + ui::tokens::SPACE_1;
+            h += ImGui::GetFrameHeight() + space_1;
         cards.push_back({t.id, h});
     }
     float total_h = 0.0f;
     for (const auto& card : cards)
-        total_h += card.h + ui::tokens::SPACE_2;
+        total_h += card.h + space_2;
 
     float anchor_right  = io.DisplaySize.x - margin;
     float anchor_bottom = bottom;
@@ -257,8 +272,17 @@ void ImGuiIntegration::draw_toasts()
                                    | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollWithMouse;
     if (ImGui::Begin("##spectra_toasts", nullptr, flags))
     {
-        // Docked panels are separate windows that get focus; keep the stack above them.
-        ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+        // Docked panels are separate windows that get focus; keep the stack above
+        // them, but below a menu that the user has opened.
+        ImGuiWindow* menu = nullptr;
+        for (const ImGuiPopupData& popup : ImGui::GetCurrentContext()->OpenPopupStack)
+            if (!menu && popup.Window && popup.Window->WasActive
+                && (popup.Window->Flags & ImGuiWindowFlags_Modal) == 0)
+                menu = popup.Window;
+        if (menu)
+            ImGui::BringWindowToDisplayBehind(ImGui::GetCurrentWindow(), menu);
+        else
+            ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         ImDrawList* dl       = ImGui::GetWindowDrawList();
         uint64_t    dismiss  = 0;
         uint64_t    activate = 0;
@@ -286,28 +310,24 @@ void ImGuiIntegration::draw_toasts()
             toasts_->set_paused(t.id, card_hovered);
             const bool card_clicked = ImGui::IsItemClicked();
 
-            for (int s = 1; s <= 3; ++s)
+            for (int layer = 1; layer <= 3; ++layer)
             {
-                const float off = static_cast<float>(s) * 2.0f;
+                const float off = static_cast<float>(layer) * 2.0f * s;
                 dl->AddRectFilled(ImVec2(p0.x + off * 0.3f, p0.y + off),
                                   ImVec2(p1.x + off * 0.3f, p1.y + off),
                                   IM_COL32(0, 0, 0, static_cast<int>(18 * alpha)),
-                                  ui::tokens::RADIUS_MD + off);
+                                  radius + off);
             }
             dl->AddRectFilled(
                 p0,
                 p1,
                 ui::to_imu32(card_hovered ? c.bg_tertiary : c.bg_elevated, 0.98f * alpha),
-                ui::tokens::RADIUS_MD);
-            dl->AddRect(p0,
-                        p1,
-                        ui::to_imu32(c.border_default, 0.65f * alpha),
-                        ui::tokens::RADIUS_MD);
-            dl->AddRectFilled(p0,
-                              ImVec2(p0.x + accent_w, p1.y),
-                              ui::to_imu32(kc, alpha),
-                              ui::tokens::RADIUS_MD,
-                              ImDrawFlags_RoundCornersLeft);
+                radius);
+            dl->AddRect(p0, p1, ui::to_imu32(c.border_default, 0.65f * alpha), radius);
+            // The left edge of the card itself, so it has the card's round corners.
+            dl->PushClipRect(p0, ImVec2(p0.x + accent_w, p1.y), true);
+            dl->AddRectFilled(p0, p1, ui::to_imu32(kc, alpha), radius);
+            dl->PopClipRect();
 
             const float tx = p0.x + accent_w + pad;
             float       ty = p0.y + pad;
@@ -315,11 +335,11 @@ void ImGuiIntegration::draw_toasts()
             {
                 dl->AddText(font_icon_,
                             icon_sz * 0.9f,
-                            ImVec2(tx, ty + 1.0f),
+                            ImVec2(tx, ty + s),
                             ui::to_imu32(kc, alpha),
                             ui::icon_str(toast_icon(t.kind)));
             }
-            const float text_x = tx + icon_sz + ui::tokens::SPACE_2;
+            const float text_x = tx + icon_sz + space_2;
             dl->AddText(nullptr,
                         0.0f,
                         ImVec2(text_x, ty),
@@ -328,19 +348,35 @@ void ImGuiIntegration::draw_toasts()
                         nullptr,
                         title_w);
 
-            // Dedicated close 'x' button (never collides with title text)
-            bool child_clicked = false;
-            ImGui::SetCursorScreenPos(ImVec2(p1.x - pad - close_sz, ty - 2.0f));
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-            ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary, alpha));
-            if (ImGui::SmallButton("x##dismiss_toast"))
+            // Close button in the corner (never collides with title text)
+            bool         child_clicked = false;
+            const ImVec2 close_min(p1.x - pad - close_sz,
+                                   ty + (ImGui::GetTextLineHeight() - close_sz) * 0.5f);
+            const ImVec2 close_max(close_min.x + close_sz, close_min.y + close_sz);
+            ImGui::SetCursorScreenPos(close_min);
+            if (ImGui::InvisibleButton("##dismiss_toast", ImVec2(close_sz, close_sz)))
             {
                 dismiss       = t.id;
                 child_clicked = true;
             }
-            ImGui::PopStyleColor(2);
+            const bool close_hovered = ImGui::IsItemHovered();
+            if (close_hovered)
+                dl->AddRectFilled(close_min,
+                                  close_max,
+                                  ui::to_imu32(c.text_primary, 0.12f * alpha),
+                                  ui::tokens::RADIUS_SM * s);
+            ImFont*     close_font = font_icon_ ? font_icon_ : ImGui::GetFont();
+            const char* close_text = font_icon_ ? ui::icon_str(ui::Icon::Close) : "x";
+            const float glyph      = icon_sz * 0.85f;
+            const auto  glyph_size = close_font->CalcTextSizeA(glyph, FLT_MAX, 0.0f, close_text);
+            dl->AddText(close_font,
+                        glyph,
+                        ImVec2(close_min.x + (close_sz - glyph_size.x) * 0.5f,
+                               close_min.y + (close_sz - glyph_size.y) * 0.5f),
+                        ui::to_imu32(close_hovered ? c.text_primary : c.text_secondary, alpha),
+                        close_text);
 
-            ty += ImGui::CalcTextSize(t.title.c_str(), nullptr, false, title_w).y + 2.0f;
+            ty += ImGui::CalcTextSize(t.title.c_str(), nullptr, false, title_w).y + line_gap;
             if (!t.detail.empty())
             {
                 dl->AddText(nullptr,
@@ -354,7 +390,7 @@ void ImGuiIntegration::draw_toasts()
             }
             if (!t.action_label.empty())
             {
-                ImGui::SetCursorScreenPos(ImVec2(text_x, ty + ui::tokens::SPACE_1));
+                ImGui::SetCursorScreenPos(ImVec2(text_x, ty + space_1));
                 if (modal_button(c, t.action_label.c_str(), ButtonRole::Secondary, 0.0f))
                 {
                     activate      = t.id;
@@ -364,7 +400,7 @@ void ImGuiIntegration::draw_toasts()
             if (card_clicked && !child_clicked && t.action_label.empty())
                 dismiss = t.id;
             ImGui::PopID();
-            y += h + ui::tokens::SPACE_2;
+            y += h + space_2;
         }
         if (activate)
             toasts_->activate(activate);
@@ -392,7 +428,9 @@ ImGuiIntegration::DocumentAnswer ImGuiIntegration::draw_document_modal(const cha
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
                             ImGuiCond_Appearing,
                             ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(420.0f, 0.0f), ImVec2(560.0f, 600.0f));
+    const float s = ui::overlay_scale();
+    ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(420.0f * s, io.DisplaySize.x), 0.0f),
+                                        ImVec2(560.0f * s, 600.0f * s));
 
     ModalStyle             style(c);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse
@@ -416,33 +454,34 @@ ImGuiIntegration::DocumentAnswer ImGuiIntegration::draw_document_modal(const cha
         ImGui::PopFont();
         ImGui::SameLine();
     }
+    // A long file name wraps: the box is at most 560 px wide.
     ImGui::PushFont(font_title_ ? font_title_ : ImGui::GetFont());
+    ImGui::PushTextWrapPos(560.0f * s - ui::tokens::SPACE_6 * s);
     ImGui::TextUnformatted(visual_order(q.headline).c_str());
+    ImGui::PopTextWrapPos();
     ImGui::PopFont();
-    ImGui::Dummy(ImVec2(0, 2));
+    ImGui::Dummy(ImVec2(0, 2.0f * s));
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary, 1.0f));
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 400.0f);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 400.0f * s);
     ImGui::TextUnformatted(visual_order(q.body).c_str());
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
-    ImGui::Dummy(ImVec2(0, ui::tokens::SPACE_3));
+    ImGui::Dummy(ImVec2(0, ui::tokens::SPACE_3 * s));
 
-    DocumentAnswer answer = DocumentAnswer::None;
-    const float    bw     = 110.0f;
-    if (modal_button(c, q.lose, ButtonRole::Danger, bw))
+    DocumentAnswer answer   = DocumentAnswer::None;
+    const float    cancel_w = modal_button_width("Cancel");
+    const float    keep_w   = modal_button_width(q.keep);
+    if (modal_button(c, q.lose, ButtonRole::Danger, modal_button_width(q.lose)))
         answer = DocumentAnswer::Lose;
     ImGui::SameLine();
     const float right =
-        ImGui::GetContentRegionAvail().x - (bw * 2.0f + ImGui::GetStyle().ItemSpacing.x);
+        ImGui::GetContentRegionAvail().x - (cancel_w + keep_w + ImGui::GetStyle().ItemSpacing.x);
     if (right > 0.0f)
-    {
-        ImGui::Dummy(ImVec2(right, 0.0f));
-        ImGui::SameLine();
-    }
-    if (modal_button(c, "Cancel", ButtonRole::Secondary, bw))
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + right);
+    if (modal_button(c, "Cancel", ButtonRole::Secondary, cancel_w))
         answer = DocumentAnswer::Cancel;
     ImGui::SameLine();
-    if (modal_button(c, q.keep, ButtonRole::Primary, bw))
+    if (modal_button(c, q.keep, ButtonRole::Primary, keep_w))
         answer = DocumentAnswer::Keep;
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_tertiary, 1.0f));
     ImGui::TextUnformatted("Enter: save    Esc: cancel");
@@ -625,28 +664,29 @@ void ImGuiIntegration::draw_recovery_prompt()
         return;
     }
 
+    const float s = ui::overlay_scale();
     ImGui::PushFont(font_title_ ? font_title_ : ImGui::GetFont());
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f * s);
     ImGui::TextUnformatted(document_->recovery_question().c_str());
     ImGui::PopTextWrapPos();
     ImGui::PopFont();
-    ImGui::Dummy(ImVec2(0, 2));
+    ImGui::Dummy(ImVec2(0, 2.0f * s));
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary, 1.0f));
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f * s);
     // True after a crash, a kill and a SIGTERM alike.
     ImGui::TextUnformatted("Spectra was closed with unsaved changes. The autosaved copy can "
                            "be restored into this window.");
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
-    ImGui::Dummy(ImVec2(0, ui::tokens::SPACE_3));
+    ImGui::Dummy(ImVec2(0, ui::tokens::SPACE_3 * s));
 
     bool restore = false;
     bool discard = false;
     bool later   = false;
-    if (modal_button(c, "Discard", ButtonRole::Danger, 110.0f))
+    if (modal_button(c, "Discard", ButtonRole::Danger, modal_button_width("Discard")))
         discard = true;
     ImGui::SameLine();
-    if (modal_button(c, "Restore", ButtonRole::Primary, 110.0f))
+    if (modal_button(c, "Restore", ButtonRole::Primary, modal_button_width("Restore")))
         restore = true;
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_tertiary, 1.0f));
     ImGui::TextUnformatted("Enter: restore    Esc: decide later");

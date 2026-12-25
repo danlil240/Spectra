@@ -3,11 +3,13 @@
 // menu model (issue #107). Needs a Vulkan device for ImGuiIntegration.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #ifdef SPECTRA_USE_IMGUI
@@ -21,6 +23,7 @@
     #include "imgui_internal.h"
     #include "render/renderer.hpp"
     #include "render/vulkan/vk_backend.hpp"
+    #include "ui/animation/timeline_editor.hpp"
     #include "ui/commands/command_palette.hpp"
     #include "ui/app/session_runtime.hpp"
     #include "ui/app/window_ui_context.hpp"
@@ -101,15 +104,21 @@ namespace
 // The corners of the letters, icons and pictures in the windows whose name starts
 // with `window` (null: the background): every four vertices that show an upright
 // part of a texture.  A larger rounded frame has more corners, so frames are left out.
-std::vector<ImVec2> picture_corners(const char* window)
+// From the window's corner if `from_window`: a dialog stays where it opened.
+std::vector<ImVec2> picture_corners(const char* window, bool from_window = false)
 {
     std::vector<const ImDrawList*> lists;
+    ImVec2                         origin;
     if (!window)
         lists.push_back(ImGui::GetBackgroundDrawList(ImGui::GetMainViewport()));
     else
         for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
             if (w->Active && !w->Hidden && std::string_view(w->Name).starts_with(window))
+            {
                 lists.push_back(w->DrawList);
+                if (from_window)
+                    origin = w->Pos;
+            }
     std::vector<ImVec2> out;
     for (const ImDrawList* drawn : lists)
     {
@@ -120,7 +129,7 @@ std::vector<ImVec2> picture_corners(const char* window)
                                  && q[0].uv.x != q[1].uv.x && q[0].uv.y == q[1].uv.y
                                  && q[2].uv.y == q[3].uv.y && q[0].uv.y != q[3].uv.y;
             for (int corner = 0; picture && corner < 4; ++corner)
-                out.push_back(q[corner].pos);
+                out.emplace_back(q[corner].pos.x - origin.x, q[corner].pos.y - origin.y);
             v += picture ? 4 : 1;
         }
     }
@@ -133,6 +142,7 @@ struct ScaledWindows
     ImGuiIntegration& ui;
     Figure*           figure = nullptr;   // null: the start page
     const char*       menu   = nullptr;   // opened with a click
+    bool              dialog = false;     // measured from its own corner
 
     std::vector<ImVec2> corners(const char* window, float scale) const
     {
@@ -152,7 +162,7 @@ struct ScaledWindows
             }
             else
                 ui.build_empty_ui();
-            out = picture_corners(window);
+            out = picture_corners(window, dialog);
             ImGui::EndFrame();
         };
         ui.set_display_scale(scale);
@@ -254,6 +264,62 @@ TEST(UiShellWelcomeGpu, BarsMenusAndHintsHaveTheScaleOfTheDisplay)
         window.expect_doubled("##inspector_toggle");
         window.expect_doubled("##empty_axes_hint");
         ScaledWindows{.ui = ui, .figure = &fig, .menu = "Axes"}.expect_doubled("##Popup");
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// A menu that is open is above the notifications.
+TEST(UiShellWelcomeGpu, NotificationsStayBelowAnOpenMenu)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        Figure fig(FigureConfig{.width = 800, .height = 600});
+        fig.subplot(1, 1, 1);
+        ui::ToastQueue toasts;
+        toasts.set_lifetime(toasts.push(ui::ToastKind::Info, "3 points hidden"), 0.0f);
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ui.set_toast_queue(&toasts);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        // Place in the drawing order; -1: not drawn.
+        const auto order = [](std::string_view name)
+        {
+            const auto& windows = ImGui::GetCurrentContext()->Windows;
+            for (int i = 0; i < windows.Size; ++i)
+                if (windows[i]->Active && std::string_view(windows[i]->Name).starts_with(name))
+                    return i;
+            return -1;
+        };
+        for (int frame = 0; frame < 6; ++frame)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 800.0f;
+            fi.display_h = 600.0f;
+            ui.new_frame_headless(fi);
+            if (frame == 2)
+                ImGui::OpenPopup("context menu");
+            if (ImGui::BeginPopup("context menu"))
+            {
+                ImGui::MenuItem("Add Subplot Below");
+                ImGui::EndPopup();
+            }
+            ui.build_ui(fig);
+            if (frame > 3)
+            {
+                ASSERT_GE(order("##spectra_toasts"), 0);
+                ASSERT_GE(order("##Popup"), 0);
+                EXPECT_LT(order("##spectra_toasts"), order("##Popup"));
+            }
+            ImGui::EndFrame();
+        }
     }
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();

@@ -54,6 +54,15 @@ panes refer to figures by position in the file, not by this session's ids.
 | `csv://<file>?x=<column>&dates=dmy#<column>` | Same, when the dates of the x column read both ways (03/04/2024): `dmy` day first, `mdy` month first |
 | `ulog://<topic>.<field>` | PX4 ULog field, e.g. `ulog://vehicle_attitude.roll` — **reserved**: saved and shown, not resolved yet |
 
+A series that was changed with the **Transforms** menu, or made by it, has the
+transforms in its binding, and the layout applies them again to the data it
+loads: `csv://flight.csv?x=time&steps=Scale:2;Abs#alt`,
+`ulog://sensor_gps.alt?steps=Offset:-120`. Steps are the transforms' names with
+their parameters: `Scale:<factor>`, `Offset:<value>`, `Clamp:<min>:<max>`,
+`FFT:<sample rate, 0 = automatic>` followed by `:db`, `:hann` and `:dc` for the
+options that are on. The result of a custom formula or of a combination of
+several series has no binding.
+
 A layout is not a saved document: **File > Save** (`Ctrl+S`) writes a
 workspace that contains the data; a layout only says where the data comes
 from. Exporting a layout warns when a figure has no data source and would
@@ -65,8 +74,8 @@ those files were in, relative to the layout file (`data_dirs_rel`), so nothing
 of your own folders goes into a file you share. Only a folder that has no
 relative path, on another Windows drive, is recorded as it is (`data_dirs`).
 When a layout is opened a CSV file is searched for next to the layout, in these
-folders, in the folders of recently opened data files and last in the working
-directory; anything still missing can be picked in **File > Data Bindings**. If
+folders, in the working directory and in the folders of recently opened data
+files; anything still missing can be picked in **File > Data Bindings**. If
 this search would find another file of the same name first, or when the layout
 uses two files of one name (`run1/imu.csv` and `run2/imu.csv`), the layout
 stores the file with its path from the layout's folder, e.g.
@@ -90,9 +99,8 @@ resolved:
   publisher appears (status *Waiting*). Axes with a live topic follow the data
   until you pan or zoom, as with a dropped topic.
 - **csv://** — the file is looked up as described above, and the column is
-  matched by header name (`Column N` for a column without one). The axes' saved
-  transform steps (scale, offset,
-  abs, ...) are applied to the loaded data.
+  matched by header name (`Column N` for a column without one). The transform
+  steps of the binding are applied to the loaded data.
 - **ulog://** — reported as unresolved for now.
 
 A series whose binding cannot be resolved stays empty and its legend shows
@@ -115,6 +123,7 @@ figures it only adds tabs.
   `spectra-window`, topic bindings are reported as unresolved.
 - Only 2D line and scatter series are rebuilt; 3D, surface, mesh and bar
   series in a layout are skipped.
-- Transform steps are applied to CSV data, not yet to live topics.
+- Transforms are saved for CSV and ULog data, not for live topics: a transformed
+  topic opens with its values as they are published.
 - The ROS2 app keeps its own session format (`ros_session.hpp`); it does not
   read or write layout bindings yet.

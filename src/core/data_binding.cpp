@@ -152,8 +152,8 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
             return fail(error, "CSV binding has an empty column name");
         b.source = std::move(*file);
         b.field  = std::move(*column);
-        // Query: key=value pairs separated by '&'.  "x" and "dates" are defined;
-        // unknown keys are ignored so newer files still open.
+        // Query: key=value pairs separated by '&'.  "x", "dates" and "steps" are
+        // defined; unknown keys are ignored so newer files still open.
         while (!query.empty())
         {
             const auto       amp  = query.find('&');
@@ -174,6 +174,13 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
             {
                 b.x_dates = std::string(dates);
             }
+            else if (pair.substr(0, eq) == "steps")
+            {
+                auto steps = decode_component(pair.substr(eq + 1));
+                if (!steps)
+                    return fail(error, "bad percent-encoding in CSV binding");
+                b.steps = std::move(*steps);
+            }
         }
         return b;
     }
@@ -184,14 +191,24 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
         const auto dot = rest.find('.');
         if (dot == std::string_view::npos)
             return fail(error, "ULog binding needs a field: ulog://<topic>.<field>");
+        static constexpr std::string_view STEPS = "?steps=";
+        std::string_view                  path  = rest.substr(dot + 1);
+        std::string_view                  after = {};
+        if (const auto q = path.find(STEPS); q != std::string_view::npos)
+        {
+            after = path.substr(q + STEPS.size());
+            path  = path.substr(0, q);
+        }
         auto topic = decode_component(rest.substr(0, dot));
-        auto field = decode_component(rest.substr(dot + 1));
-        if (!topic || !field)
+        auto field = decode_component(path);
+        auto steps = decode_component(after);
+        if (!topic || !field || !steps)
             return fail(error, "bad percent-encoding in ULog binding");
         if (topic->empty() || field->empty())
             return fail(error, "ULog binding needs a topic and a field");
         b.source = std::move(*topic);
         b.field  = std::move(*field);
+        b.steps  = std::move(*steps);
         return b;
     }
 
@@ -216,6 +233,8 @@ std::string format_data_binding(const DataBinding& b)
                 if (!b.x_dates.empty())
                     out += "&dates=" + encode_component(b.x_dates);
             }
+            if (!b.steps.empty())
+                out += (b.x_field.empty() ? "?steps=" : "&steps=") + encode_component(b.steps);
             out += '#';
             out += encode_component(b.field);
             break;
@@ -232,6 +251,8 @@ std::string format_data_binding(const DataBinding& b)
             }
             out += '.';
             out += encode_component(b.field);
+            if (!b.steps.empty())
+                out += "?steps=" + encode_component(b.steps);
             break;
         }
     }

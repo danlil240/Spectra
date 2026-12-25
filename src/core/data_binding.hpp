@@ -14,6 +14,10 @@
 //                                         ulog://vehicle_attitude.q[0] or
 //                                         ulog://sensor_gps/1.lat (instance 1)
 //
+// "steps" holds the transforms applied to the data since it was read
+// (ui/commands/transform_steps.hpp): csv://<file name>?x=<column>&steps=Scale:2#<column>,
+// ulog://<topic>.<field>?steps=Scale:2.
+//
 // Components are percent-encoded where needed ('%', '#', '?', '&', '=' and
 // control characters), so file and column names may contain any character.
 // While its series is open, a binding names the CSV file by its full path.  A
@@ -47,6 +51,8 @@ struct DataBinding
     // csv: "dmy" or "mdy" when the dates of the x column can be read either way
     // (10/03/2024): how they were read.  "" otherwise.
     std::string x_dates;
+    // csv, ulog: the transforms applied to the column.  "" = none.
+    std::string steps{};
 
     bool operator==(const DataBinding&) const = default;
 };
@@ -73,7 +79,7 @@ std::string_view csv_file_stem(std::string_view source);
 // True when two sources of csv:// bindings are one file: the same path, or the
 // same name when one of them has no folder (files of earlier versions).
 bool same_csv_source(std::string_view a, std::string_view b);
-// The same for two binding URIs: same_csv_source(), columns and dates.
+// The same for two binding URIs: same_csv_source(), columns, dates and steps.
 bool same_csv_binding(std::string_view a, std::string_view b);
 
 }   // namespace spectra

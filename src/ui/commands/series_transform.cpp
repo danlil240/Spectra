@@ -15,6 +15,7 @@
 #include "core/stored_samples.hpp"
 #include "math/data_transform.hpp"
 #include "series_clipboard.hpp"
+#include "transform_steps.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/input/selection_context.hpp"
@@ -128,13 +129,15 @@ Series* create_copy(Axes&                 ax,
                     const Series*         source,
                     const SeriesSnapshot& snap,
                     double                x_off,
-                    double                y_off)
+                    double                y_off,
+                    const std::string&    binding)
 {
     Series* s = SeriesClipboard::paste_to(ax, snap);
     if (!s)
         return nullptr;
     s->x_offset(x_off);
     s->y_offset(y_off);
+    s->set_data_binding(binding);
     const auto src_idx = source ? index_of(ax, source) : std::nullopt;
     const auto new_idx = index_of(ax, s);
     if (src_idx && new_idx && *new_idx != *src_idx + 1)
@@ -207,6 +210,7 @@ struct OverwriteRecord
     SampleCopy  old_x, old_y, new_x, new_y;
     double      old_x_off = 0.0, old_y_off = 0.0, new_x_off = 0.0, new_y_off = 0.0;
     std::string old_label, new_label;
+    std::string old_binding, new_binding;
 };
 
 struct CopyRecord
@@ -217,6 +221,7 @@ struct CopyRecord
     SeriesSnapshot snap;
     double         x_off = 0.0;
     double         y_off = 0.0;
+    std::string    binding;
 };
 
 struct AxesRecord
@@ -257,6 +262,7 @@ void undo_state(TransformState& st)
             continue;
         set_series_data(*o.series, o.old_x, o.old_y, o.old_x_off, o.old_y_off);
         o.series->label(o.old_label);
+        o.series->set_data_binding(o.old_binding);
     }
     for (auto& a : st.axes)
     {
@@ -278,12 +284,13 @@ void redo_state(TransformState& st)
             continue;
         set_series_data(*o.series, o.new_x, o.new_y, o.new_x_off, o.new_y_off);
         o.series->label(o.new_label);
+        o.series->set_data_binding(o.new_binding);
     }
     for (auto& c : st.copies)
     {
         if (c.current || !c.axes)
             continue;
-        c.current = create_copy(*c.axes, c.source, c.snap, c.x_off, c.y_off);
+        c.current = create_copy(*c.axes, c.source, c.snap, c.x_off, c.y_off, c.binding);
     }
     for (auto& a : st.axes)
     {
@@ -538,6 +545,7 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
                      std::vector<double>&    ry) { xform.apply_y(x, y, rx, ry); };
     out.suffix        = transform_suffix(name);
     out.description   = "Transform: " + name;
+    out.step          = transform_step(name);
     const auto t      = xform.type();
     out.changes_units = t == TransformType::Derivative || t == TransformType::FFT
                         || t == TransformType::Log10 || t == TransformType::Ln;
@@ -548,6 +556,8 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
         const bool      found = it != origin_transforms().end();
         out.fn_at             = found ? it->second.fn : nullptr;
         out.series_name       = found && it->second.one_result ? name : "";
+        if (found)
+            out.step.clear();   // reads other series too
     }
     return true;
 }
@@ -701,6 +711,9 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         return result;
     const std::string label = spec.description.empty() ? "Apply transform" : spec.description;
 
+    const auto copy_binding = [&](const Series& src)
+    { return file_binding_with_step(src.data_binding(), spec.step).value_or(""); };
+
     if (mode == SeriesTransformMode::NewSubplot)
     {
         const Axes& from = *pending.front().target.axes;
@@ -743,7 +756,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                                             nullptr,
                                             snap,
                                             spec.x_absolute ? 0.0 : src.x_offset(),
-                                            p.y_off);
+                                            p.y_off,
+                                            copy_binding(src));
                     if (!s)
                         continue;
                     result.created.push_back(s);
@@ -816,9 +830,14 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 o.new_x_off = x_off;
                 o.new_y_off = p.y_off;
                 o.new_label = name;
+                // A live series stays connected to its topic.
+                o.old_binding = src.data_binding();
+                o.new_binding =
+                    file_binding_with_step(o.old_binding, spec.step).value_or(o.old_binding);
                 keep_samples(src);   // the undo's Samples op holds them
                 set_series_data(src, o.new_x, o.new_y, o.new_x_off, o.new_y_off);
                 src.label(o.new_label);
+                src.set_data_binding(o.new_binding);
                 told.resampled.push_back(&src);
                 state->overwrites.push_back(std::move(o));
             }
@@ -833,11 +852,12 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 c.snap.visible = true;
                 c.x_off        = x_off;
                 c.y_off        = p.y_off;
+                c.binding      = copy_binding(src);
                 if (named)
                     style_as_new_series(c.snap, *c.axes);
                 else
                     make_distinguishable(c.snap, *c.axes);
-                c.current = create_copy(*c.axes, c.source, c.snap, c.x_off, c.y_off);
+                c.current = create_copy(*c.axes, c.source, c.snap, c.x_off, c.y_off, c.binding);
                 if (c.current)
                     result.created.push_back(c.current);
                 state->copies.push_back(std::move(c));

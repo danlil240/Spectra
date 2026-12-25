@@ -9,7 +9,9 @@
 
 #include "core/data_origin.hpp"
 #include "core/data_binding.hpp"
+#include "core/stored_samples.hpp"
 #include "math/data_transform.hpp"
+#include "ui/commands/transform_steps.hpp"
 
 namespace spectra
 {
@@ -189,6 +191,23 @@ BindingResult unresolved(std::string msg, std::string file = {})
     return {BindingStatus::Unresolved, std::move(msg), std::move(file)};
 }
 
+// Of a line or scatter series.
+void set_samples(Series& series, std::span<const double> x, std::span<const double> y)
+{
+    if (auto* line = dynamic_cast<LineSeries*>(&series))
+        line->set_x(x).set_y(y);
+    else if (auto* scatter = dynamic_cast<ScatterSeries*>(&series))
+        scatter->set_x(x).set_y(y);
+}
+
+std::vector<double> absolute(const data::SampleView& stored, double offset)
+{
+    std::vector<double> out(stored.size());
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = offset + stored[i];
+    return out;
+}
+
 }   // namespace
 
 BindingResult BindingResolver::resolve(const std::string&                   uri,
@@ -231,9 +250,7 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
         {
             if (!csv_)
                 return unresolved("CSV files cannot be opened here");
-            auto* line    = dynamic_cast<LineSeries*>(&series);
-            auto* scatter = dynamic_cast<ScatterSeries*>(&series);
-            if (!line && !scatter)
+            if (!dynamic_cast<LineSeries*>(&series) && !dynamic_cast<ScatterSeries*>(&series))
                 return unresolved("only line and scatter series can take CSV data");
 
             const std::string path = csv_->locate(binding->source);
@@ -279,19 +296,30 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
 
             const std::size_t rows = y.size();
             apply_transform_steps(steps, x, y);
-            const std::span<const double> xs(x);
-            const std::span<const double> ys(y);
-            if (line)
-                line->set_x(xs).set_y(ys);
-            else
-                scatter->set_x(xs).set_y(ys);
+            if (!apply_steps(binding->steps, x, y, error))
+                return unresolved(error, path);
+            set_samples(series, x, y);
             return {BindingStatus::Bound, std::to_string(rows) + " points from " + path, path};
         }
 
         case BindingScheme::Ulog:
             if (!ulog_)
                 return unresolved("no ULog is open in this window");
-            return ulog_->bind_ulog(binding->source, binding->field, series);
+            {
+                BindingResult result = ulog_->bind_ulog(binding->source, binding->field, series);
+                if (result.status != BindingStatus::Bound || binding->steps.empty())
+                    return result;
+                std::vector<double> x  = absolute(detail::stored_x(series), series.x_offset());
+                std::vector<double> y  = absolute(detail::stored_y(series), series.y_offset());
+                const bool          ok = apply_steps(binding->steps, x, y, error);
+                if (!ok)
+                {
+                    x.clear();
+                    y.clear();
+                }
+                set_samples(series, x, y);
+                return ok ? result : unresolved(error);
+            }
     }
     return unresolved("unknown binding");
 }

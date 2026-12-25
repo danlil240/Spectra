@@ -25,6 +25,10 @@
 #include "daemon/topic_registry.hpp"
 #include "env_guard.hpp"
 #include "math/data_transform.hpp"
+#include "ui/commands/ops_undo.hpp"
+#include "ui/commands/series_transform.hpp"
+#include "ui/commands/transform_steps.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/workspace/binding_resolver.hpp"
 #include "core/data_binding.hpp"
@@ -246,6 +250,29 @@ TEST(DataBindingUri, UlogIsReserved)
     auto        rt = parse_data_binding(format_data_binding(dotted));
     ASSERT_TRUE(rt);
     EXPECT_EQ(*rt, dotted);
+}
+
+TEST(DataBindingUri, TransformStepsRoundTrip)
+{
+    DataBinding b;
+    b.scheme = BindingScheme::Csv;
+    b.source = "flight.csv";
+    b.field  = "alt";
+    b.steps  = "Scale:2.5;Clamp:-1:5";
+    EXPECT_EQ(format_data_binding(b), "csv://flight.csv?steps=Scale:2.5;Clamp:-1:5#alt");
+    EXPECT_EQ(parse_data_binding(format_data_binding(b)), b);
+    b.x_field = "t";
+    b.x_dates = "dmy";
+    EXPECT_EQ(parse_data_binding(format_data_binding(b)), b);
+    b        = {};
+    b.scheme = BindingScheme::Ulog;
+    b.source = "sensor_gps/1";
+    b.field  = "a?steps=b.c";
+    b.steps  = "my filter & more";
+    EXPECT_EQ(parse_data_binding(format_data_binding(b)), b);
+
+    // The same column, but other data.
+    EXPECT_FALSE(same_csv_binding("csv://a.csv#alt", "csv://a.csv?steps=Abs#alt"));
 }
 
 TEST(DataBindingUri, MalformedUrisAreRejected)
@@ -1070,6 +1097,150 @@ TEST(LayoutSession, TwoCsvFilesOfOneNameStayTwo)
     EXPECT_EQ(one_run.session.unresolved_count(), 1u) << "the second run is not the first one";
     EXPECT_EQ(one_run.session.slots()[0].result.status, BindingStatus::Unresolved);
     fs::remove_all(root);
+}
+
+// Transforms > Scale and the like: the layout applies them to the file again.
+TEST(LayoutSession, TransformedSeriesAreTransformedAgain)
+{
+    const fs::path root = temp_path("transforms");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    std::string csv = "t,alt\n";
+    for (int i = 0; i < 16; ++i)
+        csv += std::to_string(1700000000 + i) + "," + std::to_string(i * i - 50) + ".25\n";
+    write_text(root / "data.csv", csv);
+
+    OpenedLayout plotted;
+    plotted.plot(root / "data.csv");
+    Axes&       ax = *plotted.figure->axes()[0];
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        {[] { return std::vector<FigureId>{1}; }, [&](FigureId) { return plotted.figure; }});
+    SeriesTransformHooks hooks;
+    hooks.figure_of  = [&](Axes*) { return plotted.figure; };
+    const auto apply = [&](const std::string&     name,
+                           TransformType          type,
+                           const TransformParams& params,
+                           SeriesTransformMode    mode)
+    {
+        SeriesTransformSpec spec;
+        if (type == TransformType::Custom)
+        {
+            ASSERT_TRUE(make_registry_transform_spec(name, spec));
+        }
+        else
+        {
+            const DataTransform transform(type, params);
+            spec.fn = [transform](const auto& x, const auto& y, auto& x_out, auto& y_out)
+            { transform.apply_y(x, y, x_out, y_out); };
+            spec.suffix     = name;
+            spec.x_absolute = type == TransformType::FFT;
+            spec.step       = transform_step(name, params);
+        }
+        const auto result =
+            apply_series_transform({{&ax, ax.series_mut()[0].get()}}, spec, mode, &undo, hooks);
+        EXPECT_EQ(result.applied, 1u) << name;
+    };
+
+    TransformParams p;
+    p.scale_factor = -2.1f;
+    p.offset_value = 0.3f;
+    p.clamp_min    = -150.5f;
+    p.clamp_max    = 60.0f;
+    p.fft_db = p.fft_remove_dc = true;
+    const std::string raw      = plotted.series(0).data_binding();
+    apply("Scale", TransformType::Scale, p, SeriesTransformMode::Overwrite);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(plotted.series(0).data_binding(), raw);
+    ASSERT_TRUE(undo.redo());
+    EXPECT_NE(plotted.series(0).data_binding(), raw);
+    apply("Clamp", TransformType::Clamp, p, SeriesTransformMode::Overwrite);
+    apply("sqrt", TransformType::Custom, p, SeriesTransformMode::Copy);
+    apply("Offset", TransformType::Offset, p, SeriesTransformMode::Copy);
+    apply("Derivative", TransformType::Custom, p, SeriesTransformMode::Copy);
+    apply("FFT", TransformType::FFT, p, SeriesTransformMode::NewSubplot);
+    ASSERT_EQ(plotted.figure->axes().size(), 2u);
+
+    const std::string layout = (root / "dash.spectra").string();
+    plotted.export_to(layout);
+    OpenedLayout opened(layout);
+    EXPECT_EQ(opened.session.unresolved_count(), 0u);
+    const auto samples = [](Figure& fig)
+    {
+        std::vector<std::pair<std::string, std::vector<double>>> out;
+        for (const auto& axes : fig.axes())
+            for (const auto& s : axes->series())
+            {
+                const auto&         line = dynamic_cast<const LineSeries&>(*s);
+                std::vector<double> values;
+                for (size_t i = 0; i < line.point_count(); ++i)
+                {
+                    values.push_back(line.x_offset() + line.x_at(i));
+                    const double y = line.y_offset() + line.y_at(i);
+                    values.push_back(std::isnan(y) ? -12345.0 : y);
+                }
+                out.emplace_back(s->label(), std::move(values));
+            }
+        return out;
+    };
+    const auto before = samples(*plotted.figure);
+    const auto after  = samples(*opened.figure);
+    ASSERT_EQ(before.size(), 5u);
+    ASSERT_EQ(after.size(), before.size());
+    for (size_t s = 0; s < before.size(); ++s)
+    {
+        EXPECT_EQ(after[s].first, before[s].first);
+        ASSERT_EQ(after[s].second.size(), before[s].second.size()) << before[s].first;
+        EXPECT_GT(before[s].second.size(), 8u) << before[s].first;
+        for (size_t i = 0; i < before[s].second.size(); ++i)
+            EXPECT_NEAR(after[s].second[i], before[s].second[i], 1e-3)
+                << before[s].first << " " << i;
+    }
+
+    // A formula may read other series: its result is no column of the file.
+    SeriesTransformSpec formula;
+    formula.fn = [](const auto& x, const auto& y, auto& x_out, auto& y_out)
+    {
+        x_out.assign(x.begin(), x.end());
+        y_out.assign(y.begin(), y.end());
+    };
+    formula.suffix = "y + s2_y";
+    apply_series_transform({{&ax, ax.series_mut()[0].get()}},
+                           formula,
+                           SeriesTransformMode::Overwrite,
+                           nullptr);
+    EXPECT_EQ(plotted.series(0).data_binding(), "");
+    fs::remove_all(root);
+}
+
+TEST(LayoutResolve, TransformsOfALogField)
+{
+    struct Log : UlogBindingProvider
+    {
+        BindingResult bind_ulog(const std::string&, const std::string& field, Series& s) override
+        {
+            EXPECT_EQ(field, "alt");
+            dynamic_cast<LineSeries&>(s)
+                .set_x(std::vector<double>{1e6, 1e6 + 1})
+                .set_y(std::vector<double>{100.0, 200.0});
+            return {BindingStatus::Bound, "2 points"};
+        }
+    } log;
+    const BindingResolver resolver(nullptr, nullptr, &log);
+    LineSeries            line;
+    EXPECT_EQ(resolver.resolve("ulog://gps.alt?steps=Scale:2", line, 1, 0).status,
+              BindingStatus::Bound);
+    ASSERT_EQ(line.point_count(), 2u);
+    EXPECT_EQ(line.y_offset() + line.y_at(1), 400.0);
+    EXPECT_EQ(line.x_offset() + line.x_at(1), 1e6 + 1);
+
+    // A plugin's transform that is not loaded here: not the values as if there
+    // was none.
+    const auto missing = resolver.resolve("ulog://gps.alt?steps=Scale:2;my filter", line, 1, 0);
+    EXPECT_EQ(missing.status, BindingStatus::Unresolved);
+    EXPECT_NE(missing.message.find("my filter"), std::string::npos) << missing.message;
+    EXPECT_EQ(line.point_count(), 0u);
 }
 
 // Layouts of two projects, each with its own log.csv, in one window.

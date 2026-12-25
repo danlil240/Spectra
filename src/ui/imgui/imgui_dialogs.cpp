@@ -31,6 +31,7 @@
     #include "ui/logs/log_browser_panel.hpp"
     #include "ui/workspace/layout_session.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/commands/transform_steps.hpp"
     #include "ui/commands/command_registry.hpp"
 
 namespace spectra
@@ -833,6 +834,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
                               std::vector<double>&    x_out,
                               std::vector<double>&    y_out)
             { xform.apply_y(x_in, y_in, x_out, y_out); };
+            spec.step        = transform_step(xform_param_name_, params);
             spec.suffix      = xform.description();
             spec.description = "Transform: " + xform.description();
             auto mode        = transform_output_;

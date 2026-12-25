@@ -197,8 +197,13 @@ TEST(Workspace3DRoundTrip, Mixed2DAnd3DAxes)
 // A 2D plot next to a 3D one is on another list of the figure.
 TEST(Workspace3DRoundTrip, ALayoutKeeps2DPlotsNextToA3DPlot)
 {
-    Figure fig;
-    fig.subplot3d(1, 2, 1).zlim(-2.0, 2.0);
+    Figure  fig;
+    Axes3D& path = fig.subplot3d(1, 2, 1);
+    path.zlim(-2.0, 2.0);
+    path.xlabel("north");
+    path.ylabel("east");
+    path.zlabel("up");
+    path.title("Path");
     Axes& plot = fig.subplot(1, 2, 2);
     plot.line().label("speed").set_data_binding("csv://run.csv?x=t#speed");
     plot.xlim(3.0, 4.0);
@@ -212,7 +217,12 @@ TEST(Workspace3DRoundTrip, ALayoutKeeps2DPlotsNextToA3DPlot)
 
     ASSERT_EQ(opened->all_axes().size(), 1u);
     ASSERT_TRUE(opened->all_axes()[0]);
-    EXPECT_DOUBLE_EQ(static_cast<Axes3D&>(*opened->all_axes()[0]).z_limits().max, 2.0);
+    const auto& solid = static_cast<Axes3D&>(*opened->all_axes()[0]);
+    EXPECT_DOUBLE_EQ(solid.z_limits().max, 2.0);
+    EXPECT_EQ(solid.get_xlabel(), "north");
+    EXPECT_EQ(solid.get_ylabel(), "east");
+    EXPECT_EQ(solid.get_zlabel(), "up");
+    EXPECT_EQ(solid.get_title(), "Path");
     ASSERT_EQ(opened->axes().size(), 2u);
     ASSERT_TRUE(opened->axes()[1]);
     const Axes& ax = *opened->axes()[1];

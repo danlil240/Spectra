@@ -1595,8 +1595,17 @@ std::unique_ptr<Figure> Workspace::build_layout_figure(const WorkspaceData::Figu
     {
         const auto& as = state.axes[ai];
         if (as.is_3d)
-            continue;
-        if (Axes* ax = fig->get_axes(ai))
+        {
+            // apply() sets the label of z.
+            if (ai < fig->all_axes().size())
+                if (auto* solid = dynamic_cast<Axes3D*>(fig->all_axes()[ai].get()))
+                {
+                    solid->xlabel(as.x_label);
+                    solid->ylabel(as.y_label);
+                    solid->title(as.title);
+                }
+        }
+        else if (Axes* ax = fig->get_axes(ai))
         {
             ax->xlabel(as.x_label);
             ax->ylabel(as.y_label);

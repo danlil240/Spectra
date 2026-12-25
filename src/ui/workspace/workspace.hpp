@@ -188,10 +188,10 @@ struct WorkspaceData
     bool     layout_only    = false;
     uint32_t layout_version = 0;
     // Layouts: folders the bound CSV files were in when the layout was saved,
-    // absolute and relative to the layout file (same order, optional keys
-    // "data_dirs" / "data_dirs_rel").  CSV bindings store file names only;
-    // these let a layout saved away from its data find it again, on this
-    // machine (absolute) or in a moved / shared project folder (relative).
+    // relative to the layout file ("data_dirs_rel"), or absolute where there is
+    // no relative path ("data_dirs"; earlier versions wrote every folder there
+    // too).  Optional keys.  CSV bindings store file names only; these let a
+    // layout saved away from its data find it again.
     std::vector<std::string> data_dirs;
     std::vector<std::string> data_dirs_rel;
 
@@ -293,7 +293,7 @@ class Workspace
                                  float                       inspector_width,
                                  bool                        nav_rail_expanded);
 
-    // Records @p abs_dirs (deduplicated) as the layout's data folders, with
+    // Records @p abs_dirs (deduplicated) as the layout's data folders, by
     // their paths relative to the folder of @p layout_path.
     static void set_layout_data_dirs(WorkspaceData&                  data,
                                      const std::vector<std::string>& abs_dirs,

@@ -1143,7 +1143,7 @@ TEST(TopicRegistryPending, SubscriptionBeforeDeclareIsPromoted)
 }
 
 // QA 2026-12: a layout saved away from its CSV opened empty (file names only).
-TEST(LayoutDataDirs, SavedAbsoluteAndRelativeAndSearchedInOrder)
+TEST(LayoutDataDirs, SavedRelativeAndSearchedInOrder)
 {
     namespace fs        = std::filesystem;
     const fs::path root = fs::temp_directory_path() / "spectra_layout_dirs_test";
@@ -1157,8 +1157,8 @@ TEST(LayoutDataDirs, SavedAbsoluteAndRelativeAndSearchedInOrder)
     WorkspaceData data;
     Workspace::make_layout(data);
     Workspace::set_layout_data_dirs(data, {data_dir, data_dir, ""}, layout);
-    ASSERT_EQ(data.data_dirs.size(), 1u);
-    EXPECT_EQ(data.data_dirs[0], data_dir);
+    // The absolute folder would show everyone the user's name.
+    EXPECT_TRUE(data.data_dirs.empty());
     ASSERT_EQ(data.data_dirs_rel.size(), 1u);
     EXPECT_EQ(data.data_dirs_rel[0], "../data");
 
@@ -1176,8 +1176,10 @@ TEST(LayoutDataDirs, SavedAbsoluteAndRelativeAndSearchedInOrder)
     // Search folders are normalised to the platform's separators.
     EXPECT_EQ(fs::path(dirs[2]), fs::path("/somewhere/recent"));
 
-    // The project folder moved: the relative folder comes before the old absolute one.
+    // The project folder moved: the relative folder comes before the old
+    // absolute one, which earlier versions wrote too.
     const std::string moved = (root / "moved" / "layouts" / "dash.spectra").string();
+    back.data_dirs          = {data_dir};
     dirs                    = Workspace::layout_search_dirs(back, moved, {});
     ASSERT_EQ(dirs.size(), 3u);
     EXPECT_EQ(dirs[1], (root / "moved" / "data").string());

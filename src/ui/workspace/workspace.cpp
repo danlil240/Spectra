@@ -1478,14 +1478,14 @@ void Workspace::set_layout_data_dirs(WorkspaceData&                  data,
     {
         if (dir.empty())
             continue;
-        const std::string abs = fs::absolute(fs::path(dir), ec).lexically_normal().string();
-        if (std::find(data.data_dirs.begin(), data.data_dirs.end(), abs) != data.data_dirs.end())
-            continue;
-        fs::path rel = fs::path(abs).lexically_relative(base);
-        if (rel.empty())
-            rel = ".";
-        data.data_dirs.push_back(abs);
-        data.data_dirs_rel.push_back(rel.generic_string());
+        // The layout is shared: an absolute folder, which often holds the user's
+        // name, is written only when there is no relative one (another drive).
+        const fs::path abs  = fs::absolute(fs::path(dir), ec).lexically_normal();
+        const fs::path rel  = abs.lexically_relative(base);
+        auto&          dirs = rel.empty() ? data.data_dirs : data.data_dirs_rel;
+        std::string    text = rel.empty() ? abs.string() : rel.generic_string();
+        if (std::find(dirs.begin(), dirs.end(), text) == dirs.end())
+            dirs.push_back(std::move(text));
     }
 }
 

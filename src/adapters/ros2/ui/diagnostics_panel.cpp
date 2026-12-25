@@ -17,6 +17,10 @@
     #include <diagnostic_msgs/msg/diagnostic_array.hpp>
     #include <rclcpp/serialized_message.hpp>
 #endif
+#ifdef SPECTRA_ROS2_BAG
+    #include "bag_reader.hpp"
+    #include "display/serialized_message.hpp"
+#endif
 
 namespace spectra::adapters::ros2
 {
@@ -30,6 +34,29 @@ static int64_t wall_ns()
     using namespace std::chrono;
     return duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
 }
+
+#ifdef SPECTRA_USE_ROS2
+static std::vector<DiagStatus> parse_statuses(const diagnostic_msgs::msg::DiagnosticArray& msg,
+                                              int64_t arrival_ns)
+{
+    std::vector<DiagStatus> statuses;
+    statuses.reserve(msg.status.size());
+    for (const auto& status : msg.status)
+    {
+        DiagStatus parsed;
+        parsed.level       = static_cast<DiagLevel>(status.level);
+        parsed.name        = status.name;
+        parsed.message     = status.message;
+        parsed.hardware_id = status.hardware_id;
+        parsed.arrival_ns  = arrival_ns;
+        parsed.values.reserve(status.values.size());
+        for (const auto& value : status.values)
+            parsed.values.push_back({value.key, value.value});
+        statuses.push_back(std::move(parsed));
+    }
+    return statuses;
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // diag_level_name
@@ -187,22 +214,7 @@ bool DiagnosticsPanel::start()
                     ~Leave() { gate.leave(); }
                 } leave{*gate};
 
-                const int64_t           arrival_ns = wall_ns();
-                std::vector<DiagStatus> statuses;
-                statuses.reserve(msg->status.size());
-                for (const auto& status : msg->status)
-                {
-                    DiagStatus parsed;
-                    parsed.level       = static_cast<DiagLevel>(status.level);
-                    parsed.name        = status.name;
-                    parsed.message     = status.message;
-                    parsed.hardware_id = status.hardware_id;
-                    parsed.arrival_ns  = arrival_ns;
-                    parsed.values.reserve(status.values.size());
-                    for (const auto& value : status.values)
-                        parsed.values.push_back({value.key, value.value});
-                    statuses.push_back(std::move(parsed));
-                }
+                std::vector<DiagStatus> statuses = parse_statuses(*msg, wall_ns());
 
                 std::lock_guard<std::mutex> lock(pending_mutex_);
                 pending_status_batches_.push_back(std::move(statuses));
@@ -240,12 +252,71 @@ void DiagnosticsPanel::stop()
 }
 
 // ---------------------------------------------------------------------------
+// The open bag
+// ---------------------------------------------------------------------------
+
+int64_t DiagnosticsPanel::now_ns() const
+{
+    return bag_mode_ ? bag_time_ns_ : wall_ns();
+}
+
+void DiagnosticsPanel::set_bag_mode(bool on, bool recorded)
+{
+    bag_recorded_ = on && recorded;
+    if (on == bag_mode_)
+        return;
+    if (on)
+        was_running_ = is_running();
+    stop();
+    bag_mode_      = on;
+    bag_time_ns_   = 0;
+    bag_newest_ns_ = 0;
+    model_         = {};
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        pending_status_batches_.clear();
+    }
+    if (!on && was_running_)
+        start();
+}
+
+void DiagnosticsPanel::set_bag_time_ns(int64_t time_ns)
+{
+    if (!bag_mode_)
+        return;
+    bag_time_ns_                           = time_ns;
+    constexpr int64_t PLAYHEAD_ROUNDING_NS = 1000;
+    if (bag_newest_ns_ > time_ns + PLAYHEAD_ROUNDING_NS)
+    {
+        // The playhead went back to before the first message.
+        model_         = {};
+        bag_newest_ns_ = 0;
+    }
+}
+
+#ifdef SPECTRA_ROS2_BAG
+void DiagnosticsPanel::ingest_bag_message(const BagMessage& msg)
+{
+    if (!bag_mode_ || msg.topic != BAG_TOPIC)
+        return;
+    diagnostic_msgs::msg::DiagnosticArray array;
+    if (!deserialize_cdr(msg.serialized_data, array))
+        return;
+    if (msg.timestamp_ns < bag_newest_ns_)
+        model_ = {};
+    bag_newest_ns_ = msg.timestamp_ns;
+    bag_time_ns_   = msg.timestamp_ns;
+    inject_array(parse_statuses(array, msg.timestamp_ns));
+}
+#endif
+
+// ---------------------------------------------------------------------------
 // poll — apply what arrived, update model
 // ---------------------------------------------------------------------------
 
 void DiagnosticsPanel::poll()
 {
-    const int64_t now = wall_ns();
+    const int64_t now = now_ns();
 
     std::vector<std::vector<DiagStatus>> pending_batches;
     {
@@ -370,6 +441,7 @@ void DiagnosticsPanel::draw(bool* p_open)
         return;
     }
 
+    note_shown();
     draw_summary_bar();
     ImGui::Separator();
     draw_filter_bar();
@@ -471,6 +543,14 @@ bool DiagnosticsPanel::draw_filter_bar()
 
 void DiagnosticsPanel::draw_component_table()
 {
+    if (model_.order.empty() && bag_mode_)
+    {
+        ImGui::TextWrapped("%s",
+                           bag_recorded_ ? "No message on /diagnostics up to the playhead."
+                                         : "The open bag has no component states: /diagnostics was "
+                                           "not recorded.");
+        return;
+    }
     if (model_.order.empty())
     {
         ImGui::TextWrapped("No message on %s yet. Nodes report their health there, for example "
@@ -611,7 +691,7 @@ void DiagnosticsPanel::draw_component_row(DiagComponent& comp)
     // ---- Message column ----
     ImGui::TableSetColumnIndex(2);
     {
-        const int64_t now     = wall_ns();
+        const int64_t now     = now_ns();
         const double  since_s = comp.seconds_since_update(now);
         if (comp.level == DiagLevel::Stale && since_s > 0.5)
         {

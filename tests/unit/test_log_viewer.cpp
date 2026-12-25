@@ -646,6 +646,12 @@ TEST(LogViewerPanel, EmptyTableSaysWhy)
 {
     EXPECT_NE(LogViewerPanel::empty_state_text(0).find("/rosout"), std::string::npos);
     EXPECT_NE(LogViewerPanel::empty_state_text(5).find("filters"), std::string::npos);
+    using Source = RosLogViewer::Source;
+    EXPECT_NE(LogViewerPanel::empty_state_text(0, Source::BagLoading).find("Reading"),
+              std::string::npos);
+    EXPECT_NE(LogViewerPanel::empty_state_text(0, Source::Bag).find("not recorded"),
+              std::string::npos);
+    EXPECT_NE(LogViewerPanel::empty_state_text(5, Source::Bag).find("filters"), std::string::npos);
 }
 
 TEST(LogViewerPanel, TitleDefault)

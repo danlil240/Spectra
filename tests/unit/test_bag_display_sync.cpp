@@ -18,8 +18,10 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
+#include <rcl_interfaces/msg/log.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/serialization.hpp>
 #include <rclcpp/serialized_message.hpp>
@@ -39,8 +41,11 @@
 #include "display/odometry_display.hpp"
 #include "display/robot_model_display.hpp"
 #include "message_introspector.hpp"
+#include "plugin/ros_plugin_bag.hpp"
 #include "ros2_bridge.hpp"
 #include "ros_core.hpp"
+#include "ros_log_viewer.hpp"
+#include "ros_panels.hpp"
 #include "tf/tf_buffer.hpp"
 
 using namespace spectra::adapters::ros2;
@@ -384,7 +389,7 @@ TEST_F(BagDisplaySyncTest, ThePlayerReadsOnlyTheTopicsThatAreShown)
     player.pause();
 
     // The panel opens, or shows another topic, at rest: the message of that time.
-    player.set_topics({"/other"});
+    player.set_topics({{"/other"}});
     EXPECT_TRUE(player.behind());
     player.advance(0.0);
     EXPECT_FALSE(player.behind());
@@ -591,6 +596,164 @@ TEST_F(BagDisplaySyncTest, DisplaysLeaveTheLiveTopicsWhileABagIsOpen)
     core.bag_display_sync()->close();
     core.reset_bag_display_state();
     EXPECT_TRUE(subscribed(true));
+}
+
+struct NoActions final : RosPanelActions
+{
+    void request_select_topic(const std::string&, const std::string&) override {}
+    void request_plot(const std::string&, const std::string&) override {}
+    void request_plot_field(const std::string&, const std::string&, const std::string&) override {}
+    void request_plot_drop(const FieldDragPayload&, PlotTarget) override {}
+    void request_show_panel(const char*) override {}
+    void request_show_log_time(int64_t) override {}
+    bool request_open_bag(const std::string&) override { return false; }
+    void request_close_bag() override {}
+    bool is_favorite_topic(const std::string&) const override { return false; }
+    void toggle_favorite_topic(const std::string&) override {}
+    void request_fixed_frame(const std::string&) override {}
+};
+
+// /rosout: a message each second for 10 s, stamped 2 s before it was recorded.
+// /diagnostics: "a" and "b" take turns every 0.5 s; "a" warns from 5 s on.
+std::string write_log_bag()
+{
+    const std::string               dir = make_bag_dir("log");
+    rosbag2_storage::StorageOptions opts;
+    opts.uri        = dir;
+    opts.storage_id = "sqlite3";
+    rosbag2_cpp::Writer writer;
+    writer.open(opts);
+    rosbag2_storage::TopicMetadata meta;
+    meta.serialization_format = "cdr";
+    meta.name                 = "/rosout";
+    meta.type                 = "rcl_interfaces/msg/Log";
+    writer.create_topic(meta);
+    meta.name = "/diagnostics";
+    meta.type = "diagnostic_msgs/msg/DiagnosticArray";
+    writer.create_topic(meta);
+    for (int i = 0; i < 20; ++i)
+    {
+        const int64_t t_ns = kStartNs + i * 5 * kStepNs;
+        if (i % 2 == 0)
+        {
+            rcl_interfaces::msg::Log log;
+            log.stamp.sec = static_cast<int32_t>(t_ns / 1000000000LL) - 2;
+            log.level     = 30;
+            log.name      = "driver";
+            log.msg       = "recorded " + std::to_string(i / 2);
+            write_message(writer, "/rosout", t_ns, log);
+        }
+        diagnostic_msgs::msg::DiagnosticArray  array;
+        diagnostic_msgs::msg::DiagnosticStatus status;
+        status.name    = i % 2 == 0 ? "a" : "b";
+        status.level   = i % 2 == 0 && i >= 10 ? 1 : 0;
+        status.message = std::to_string(i);
+        array.status.push_back(status);
+        write_message(writer, "/diagnostics", t_ns, array);
+    }
+    return dir;
+}
+
+TEST(BagPanels, LogViewerAndDiagnosticsShowTheOpenBag)
+{
+    const std::string dir = write_log_bag();
+    RosCoreConfig     config;
+    config.node_name = "bag_panels";
+    RosCore core(config);
+    ASSERT_TRUE(core.init(0, nullptr));
+    ASSERT_TRUE(core.start());
+    NoActions    actions;
+    RosPluginBag bag(core);
+    RosPanels    panels(core, actions);
+    bag.add_window(panels);
+
+    auto node = rclcpp::Node::make_shared("bag_panels_robot");
+    auto live = node->create_publisher<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics", 10);
+    const auto until = [&](const auto& pred)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+        while (!pred() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return pred();
+    };
+    EXPECT_TRUE(until([&] { return live->get_subscription_count() == 1; }));
+
+    std::string error;
+    ASSERT_TRUE(bag.open(dir, error)) << error;
+    EXPECT_FALSE(core.log_viewer()->is_subscribed());
+    EXPECT_TRUE(until([&] { return live->get_subscription_count() == 0; }));
+
+    // Nobody looks at the panels: nothing is read.
+    double     now_s = 0.0;
+    const auto frame = [&](bool shown, double dt = 0.0)
+    {
+        now_s += 0.02;
+        if (shown)
+        {
+            panels.log_viewer().note_shown();
+            panels.diagnostics().note_shown();
+        }
+        panels.poll(now_s, 0.02f);
+        bag.advance(dt);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    };
+    for (int i = 0; i < 20; ++i)
+        frame(false);
+    EXPECT_TRUE(panels.log_viewer().shown_entries().empty());
+    EXPECT_FALSE(bag.reading_log());
+
+    // The whole log, for finding a place in the bag.
+    const auto settle = [&]
+    {
+        frame(true);
+        for (int i = 0; i < 1000 && (bag.reading_log() || core.bag_player()->behind()); ++i)
+            frame(true);
+    };
+    settle();
+    EXPECT_EQ(core.log_viewer()->source(), RosLogViewer::Source::Bag);
+    const std::vector<LogEntry> entries = panels.log_viewer().shown_entries();
+    ASSERT_EQ(entries.size(), 10u);
+    EXPECT_EQ(entries.front().message, "recorded 0");
+    EXPECT_EQ(entries.front().severity, LogSeverity::Warn);
+    EXPECT_EQ(entries.front().bag_ns, kStartNs);
+    EXPECT_EQ(entries.front().stamp_ns, kStartNs - 2000000000LL);
+    EXPECT_EQ(entries.back().message, "recorded 9");
+
+    // The components at the playhead, of every node that reported.
+    const auto state = [&](const char* name) -> std::string
+    {
+        const auto& components = panels.diagnostics().model().components;
+        const auto  it         = components.find(name);
+        return it == components.end()
+                   ? "none"
+                   : diag_level_name(it->second.level) + (" " + it->second.message);
+    };
+    EXPECT_EQ(state("a"), "OK 0");
+    EXPECT_EQ(state("b"), "none");
+    core.bag_player()->seek(7.2);
+    settle();
+    EXPECT_EQ(state("a"), "WARN 14");
+    EXPECT_EQ(state("b"), "OK 13");
+    core.bag_player()->seek(3.2);
+    settle();
+    EXPECT_EQ(state("a"), "OK 6");
+    EXPECT_EQ(state("b"), "OK 5");
+    core.bag_player()->play();
+    frame(true, 0.5);
+    settle();
+    EXPECT_EQ(state("b"), "OK 7");
+    EXPECT_EQ(panels.diagnostics().model().count_stale, 0);
+
+    bag.close();
+    EXPECT_TRUE(panels.log_viewer().shown_entries().empty());
+    EXPECT_EQ(state("a"), "none");
+    EXPECT_TRUE(core.log_viewer()->is_subscribed());
+    EXPECT_TRUE(until([&] { return live->get_subscription_count() == 1; }));
+
+    bag.remove_window(panels);
+    panels.stop();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
 
 int main(int argc, char** argv)

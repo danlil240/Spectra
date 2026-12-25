@@ -57,6 +57,7 @@ namespace spectra::adapters::ros2
 {
 
 class SceneRenderer;
+struct BagFeedTopic;
 struct BagMessage;
 
 // What a window does when its ROS panels ask for something.  App thread.
@@ -119,8 +120,8 @@ class RosPanels
     void set_bag_playhead(double sec);
 #ifdef SPECTRA_ROS2_BAG
     void ingest_bag_message(const BagMessage& msg, int64_t bag_start_ns);
-    // The topic whose messages ingest_bag_message() shows now; empty when none.
-    std::string bag_topic_wanted() const;
+    // The topics whose messages ingest_bag_message() shows now.
+    std::vector<BagFeedTopic> bag_topics_wanted() const;
 #endif
 
     // How the Topic Monitor measures `topic` in this window.
@@ -204,6 +205,7 @@ class RosPanels
     void wire_callbacks();
     void update_topic_monitors(double now_s);
     void update_echo_subscription(double now_s);
+    void update_bag_diagnostics(double now_s);
 
     RosCore&         core_;
     RosPanelActions& actions_;
@@ -231,6 +233,8 @@ class RosPanels
     TopicMonitorPolicy                             monitor_policy_;
     std::unordered_map<std::string, TopicConsumer> topic_monitors_;
     double                                         echo_last_shown_s_{-1.0};
+    double                                         diagnostics_last_shown_s_{-1.0};
+    bool                                           diagnostics_wanted_{false};
 
     // Topics of the open bag: the Topic Monitor counts them from playback.
     std::unordered_map<std::string, RecordedRate> recorded_;   // topics of the open bag

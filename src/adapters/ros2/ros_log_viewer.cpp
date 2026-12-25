@@ -221,6 +221,60 @@ bool RosLogViewer::is_subscribed() const
 }
 
 // ---------------------------------------------------------------------------
+// The log of a bag
+// ---------------------------------------------------------------------------
+
+void RosLogViewer::change_source(Source source, size_t capacity)
+{
+    set_capacity(capacity);
+    std::lock_guard<std::mutex> lock(ring_mutex_);
+    ring_head_ = 0;
+    ring_size_ = 0;
+    source_.store(source, std::memory_order_relaxed);
+    source_start_.store(total_received(), std::memory_order_relaxed);
+}
+
+void RosLogViewer::show_bag()
+{
+    unsubscribe();
+    if (source() == Source::Live)
+        live_capacity_ = capacity_;
+    change_source(Source::BagLoading, MAX_CAPACITY);
+}
+
+void RosLogViewer::add_recorded(const rcl_interfaces::msg::Log& msg, int64_t bag_ns)
+{
+    std::lock_guard<std::mutex> lock(ring_mutex_);
+    LogEntry                    e = make_entry(next_seq_++,
+                            msg.level,
+                            msg.stamp.sec,
+                            msg.stamp.nanosec,
+                            static_cast<double>(bag_ns) * 1e-9,
+                            msg.name,
+                            msg.msg,
+                            msg.file,
+                            msg.function,
+                            msg.line);
+    e.bag_ns                      = bag_ns;
+    append(std::move(e));
+}
+
+void RosLogViewer::recorded_complete()
+{
+    std::lock_guard<std::mutex> lock(ring_mutex_);
+    if (source() == Source::BagLoading)
+        source_.store(Source::Bag, std::memory_order_relaxed);
+}
+
+void RosLogViewer::show_live()
+{
+    if (source() == Source::Live)
+        return;
+    change_source(Source::Live, live_capacity_);
+    subscribe(topic_);
+}
+
+// ---------------------------------------------------------------------------
 // Buffer control
 // ---------------------------------------------------------------------------
 
@@ -379,6 +433,11 @@ void RosLogViewer::inject(LogEntry e)
     if (e.seq == 0)
         e.seq = next_seq_;
     ++next_seq_;
+    append(std::move(e));
+}
+
+void RosLogViewer::append(LogEntry&& e)
+{
     ring_[ring_head_] = std::move(e);
     ring_head_        = (ring_head_ + 1) % capacity_;
     if (ring_size_ < capacity_)
@@ -432,7 +491,7 @@ void RosLogViewer::on_message(const rcl_interfaces::msg::Log& msg)
         seq = next_seq_++;
     }
 
-    LogEntry e = make_entry(seq,
+    LogEntry                    e = make_entry(seq,
                             msg.level,
                             msg.stamp.sec,
                             msg.stamp.nanosec,
@@ -442,14 +501,10 @@ void RosLogViewer::on_message(const rcl_interfaces::msg::Log& msg)
                             msg.file,
                             msg.function,
                             msg.line);
-    {
-        std::lock_guard<std::mutex> lock(ring_mutex_);
-        ring_[ring_head_] = std::move(e);
-        ring_head_        = (ring_head_ + 1) % capacity_;
-        if (ring_size_ < capacity_)
-            ++ring_size_;
-        total_received_.fetch_add(1, std::memory_order_relaxed);
-    }
+    std::lock_guard<std::mutex> lock(ring_mutex_);
+    // It may have been under way when a bag was opened.
+    if (source() == Source::Live)
+        append(std::move(e));
 }
 
 }   // namespace spectra::adapters::ros2

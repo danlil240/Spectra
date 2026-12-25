@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -195,9 +196,9 @@ class BagPlayer
     // Messages read from the bag, also ahead of the playhead.
     uint64_t reader_messages_read() const;
 
-    // The topics whose messages the raw message callback wants; none: nothing is read.
-    // All of the bag until this is called.
-    void set_topics(const std::vector<std::string>& topics);
+    // The topics whose messages the raw message callback wants, with how much of them before
+    // a playhead that was moved; none: nothing is read.  All of the bag until this is called.
+    void set_topics(const std::vector<BagFeedTopic>& topics);
 
     // advance() has messages left for the playhead where it stands (it was moved, or the
     // topics changed): call it again, also while paused.
@@ -301,16 +302,17 @@ class BagPlayer
 
     // The playhead was moved, or other topics are wanted: they are not out yet.
     bool behind_{false};
-    // Up to where messages were given out: a jump ahead starts with some of them again.
-    int64_t given_until_ns_{std::numeric_limits<int64_t>::min()};
+    // Up to where messages of each topic were given out: a jump ahead, or another topic,
+    // starts with some of them again.
+    std::map<std::string, int64_t> given_until_ns_;
 
     // Callbacks.
     StateCallback      on_state_change_;
     PlayheadCallback   on_playhead_;
     RawMessageCallback on_raw_message_;
 
-    std::optional<std::vector<std::string>> wanted_;        // set_topics()
-    uint32_t                                injected_{0};   // in this advance()
+    std::optional<std::vector<BagFeedTopic>> wanted_;        // set_topics()
+    uint32_t                                 injected_{0};   // in this advance()
 };
 
 }   // namespace spectra::adapters::ros2

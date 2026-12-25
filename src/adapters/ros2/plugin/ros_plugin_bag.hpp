@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "bag_feed.hpp"
 #include "ros_plot_spec.hpp"
 
 namespace spectra::adapters::ros2
@@ -90,6 +91,9 @@ class RosPluginBag
     void add_window(RosPanels& panels);
     void remove_window(RosPanels& panels);
 
+    // The log messages of the bag are being read, for a Log Viewer that is on screen.
+    bool reading_log() const { return reading_log_; }
+
     // Bag mode and playhead for the scene refresh.
     void fill_scene_frame(RosSceneFrame& frame) const;
 
@@ -103,6 +107,7 @@ class RosPluginBag
     bool install(Loaded& loaded, std::string& error);
     void finish_open();
     void show_in(RosPanels& panels);
+    void read_log();
 
     RosCore&                core_;
     std::vector<RosPanels*> windows_;
@@ -118,6 +123,9 @@ class RosPluginBag
     std::vector<Opening>                  dropped_;   // cancelled, not through yet
 
     std::deque<std::string> warnings_;
+
+    BagFeed log_;   // /rosout, open until all of it is read
+    bool    reading_log_ = false;
 
     std::map<uint64_t, RosPlotSpec> lines_;
     std::set<uint64_t>              unread_;

@@ -17,6 +17,9 @@
 namespace spectra::adapters::ros2
 {
 
+// Switching tabs back and forth keeps what a hidden panel receives.
+static constexpr double GRACE_S = 3.0;
+
 RosPanels::RosPanels(RosCore& core, RosPanelActions& actions)
     : core_(core), actions_(actions), scene_renderer_(std::make_unique<SceneRenderer>())
 {
@@ -259,6 +262,7 @@ void RosPanels::poll(double now_s, float dt)
     topic_list_->release_unused_echoes(now_s);
     if (node_graph_->take_shown())
         node_graph_->tick(dt);
+    update_bag_diagnostics(now_s);
     diagnostics_->poll();
 }
 
@@ -303,12 +307,19 @@ void RosPanels::update_topic_monitors(double now_s)
 
 void RosPanels::update_echo_subscription(double now_s)
 {
-    constexpr double GRACE_S = 3.0;   // switching tabs back and forth keeps the subscription
     if (!topic_echo_)
         return;
     if (topic_echo_->take_shown())
         echo_last_shown_s_ = now_s;
     topic_echo_->set_wanted(echo_last_shown_s_ >= 0.0 && now_s - echo_last_shown_s_ <= GRACE_S);
+}
+
+void RosPanels::update_bag_diagnostics(double now_s)
+{
+    if (diagnostics_->take_shown())
+        diagnostics_last_shown_s_ = now_s;
+    diagnostics_wanted_ =
+        diagnostics_last_shown_s_ >= 0.0 && now_s - diagnostics_last_shown_s_ <= GRACE_S;
 }
 
 void RosPanels::show_topic(const std::string& topic, const std::string& type)
@@ -345,12 +356,19 @@ void RosPanels::set_bag_mode(bool on)
     topic_echo_->set_bag_echo_mode(on);
     if (on)
         topic_echo_->set_bag_playhead(0.0);
+    diagnostics_->set_bag_mode(on, recorded_.contains(DiagnosticsPanel::BAG_TOPIC));
+    // The messages that the panel was paused at are gone.
+    log_viewer_->set_paused(false);
 }
 
 void RosPanels::set_bag_playhead(double sec)
 {
     if (topic_echo_)
         topic_echo_->set_bag_playhead(sec);
+    // Until the messages of a playhead that was moved are here, the old state stays.
+    if (const BagPlayer* player = core_.bag_player(); player && !player->behind())
+        diagnostics_->set_bag_time_ns(player->metadata().start_time_ns
+                                      + static_cast<int64_t>(sec * 1e9));
 }
 
 #ifdef SPECTRA_ROS2_BAG
@@ -358,13 +376,18 @@ void RosPanels::ingest_bag_message(const BagMessage& msg, int64_t bag_start_ns)
 {
     if (topic_echo_ && core_.introspector())
         topic_echo_->ingest_bag_message(msg, *core_.introspector(), bag_start_ns);
+    diagnostics_->ingest_bag_message(msg);
 }
 
-std::string RosPanels::bag_topic_wanted() const
+std::vector<BagFeedTopic> RosPanels::bag_topics_wanted() const
 {
-    return topic_echo_ && topic_echo_->bag_echo_mode() && topic_echo_->wanted()
-               ? topic_echo_->topic_name()
-               : std::string();
+    std::vector<BagFeedTopic> topics;
+    if (topic_echo_ && topic_echo_->bag_echo_mode() && topic_echo_->wanted()
+        && !topic_echo_->topic_name().empty())
+        topics.push_back({topic_echo_->topic_name()});
+    if (diagnostics_->bag_mode() && diagnostics_wanted_)
+        topics.push_back({DiagnosticsPanel::BAG_TOPIC, DiagnosticsPanel::BAG_HISTORY_NS});
+    return topics;
 }
 #endif
 

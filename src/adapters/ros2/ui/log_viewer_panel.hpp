@@ -42,6 +42,7 @@
 #include <functional>
 #include <regex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ros_log_viewer.hpp"
@@ -147,7 +148,12 @@ class LogViewerPanel
 
     // Text in the empty table: why there is nothing (no message received yet, or the
     // filters hide every one).
-    static std::string empty_state_text(uint64_t total_received);
+    static std::string empty_state_text(uint64_t             received,
+                                        RosLogViewer::Source source = RosLogViewer::Source::Live);
+
+    // The panel is on screen: the log of the open bag is read then.
+    void note_shown() { shown_ = true; }
+    bool take_shown() { return std::exchange(shown_, false); }
 
    private:
     // -----------------------------------------------------------------------
@@ -223,6 +229,8 @@ class LogViewerPanel
 
     // Clear: the receive count when cleared; older entries are hidden.
     uint64_t cleared_total_{0};
+
+    bool shown_{false};
 
     // Seek callback.
     SeekCallback seek_cb_;

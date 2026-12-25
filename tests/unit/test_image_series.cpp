@@ -769,6 +769,39 @@ TEST(ImageSvg, RowsOnALogAxisAreAtTheirValues)
     }
 }
 
+// Between an opaque yellow and an invisible black pixel the colour stays yellow.
+TEST(ImageSvg, SmoothColoursFadeWithoutADarkEdge)
+{
+    Figure                   fig({.width = 400, .height = 300});
+    auto&                    ax     = fig.subplot(1, 1, 1);
+    const std::vector<float> pixels = {1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    ax.imshow(std::vector<float>{0.0f, 0.0f}, 2, 1)
+        .set_rgba(pixels, 2, 1)
+        .interpolation(ImageInterpolation::Bilinear);
+    fig.compute_layout();
+    const std::string svg = SvgExporter::to_string(fig);
+    const std::string key = "xlink:href=\"data:image/png;base64,";
+    const auto        at  = svg.find(key);
+    ASSERT_NE(at, std::string::npos);
+    const auto end = svg.find('"', at + key.size());
+    const auto png =
+        base64_decode(std::string_view(svg).substr(at + key.size(), end - at - key.size()));
+    int      w = 0, h = 0, ch = 0;
+    uint8_t* px = stbi_load_from_memory(png.data(), static_cast<int>(png.size()), &w, &h, &ch, 4);
+    ASSERT_NE(px, nullptr);
+    int seen = 0;
+    for (int i = 0; i < w * h; ++i)
+    {
+        if (px[i * 4 + 3] < 8)
+            continue;
+        ++seen;
+        ASSERT_GE(px[i * 4], 250) << "pixel " << i;
+        ASSERT_EQ(px[i * 4 + 2], 0) << "pixel " << i;
+    }
+    EXPECT_GT(seen, w * h / 2);
+    stbi_image_free(px);
+}
+
 // A font whose "1" is 4 px wide and every other character 8 px.
 TEST(ImageLabels, TheWidestValueDecidesForAllCells)
 {

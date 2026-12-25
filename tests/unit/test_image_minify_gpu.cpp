@@ -1,6 +1,7 @@
 // Images with more samples than pixels: each pixel shows the mean of its
-// samples, so nothing flickers while panning and no sample is lost.  And images on
-// log and sqrt axes: every cell where its values are.
+// samples, so nothing flickers while panning and no sample is lost.  Images on log
+// and sqrt axes: every cell where its values are.  And smooth colour images: they
+// fade into the plot, whatever colour their invisible pixels have.
 
 #include <gtest/gtest.h>
 
@@ -199,4 +200,39 @@ TEST(ImageUnevenAxisGpu, EveryCellIsAtItsValues)
             }
         }
     }
+}
+
+// From opaque yellow to an invisible black pixel: the black must not show.
+TEST(ImageAlphaGpu, SmoothColoursFadeWithoutADarkEdge)
+{
+    const std::vector<float> pixels = {1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    App                      app({.headless = true, .socket_path = ""});
+    ASSERT_TRUE(app.ok());
+    auto& fig = app.figure({.width = W, .height = H});
+    auto& ax  = fig.subplot(1, 1, 1);
+    ax.grid(false);
+    ax.imshow(std::vector<float>{0.0f, 0.0f}, 2, 1)
+        .set_rgba(pixels, 2, 1)
+        .extent(0.0, 1.0, 0.0, 1.0)
+        .interpolation(ImageInterpolation::Bilinear);
+    ax.xlim(0.0, 1.0);
+    ax.ylim(0.0, 1.0);
+    app.run();
+    std::vector<uint8_t> px(size_t{W} * H * 4);
+    ASSERT_TRUE(app.backend()->readback_framebuffer(px.data(), W, H));
+    fig.compute_layout();
+    const Rect vp = ax.viewport();
+    const auto at = [&](double x, int channel)
+    {
+        const auto col = static_cast<size_t>(vp.x + x * vp.w);
+        const auto row = static_cast<size_t>(vp.y + vp.h * 0.5f);
+        return static_cast<int>(px[(row * W + col) * 4 + static_cast<size_t>(channel)]);
+    };
+    for (int channel = 0; channel < 3; ++channel)
+    {
+        const int yellow = at(0.1, channel);
+        const int canvas = at(0.9, channel);
+        EXPECT_NEAR(at(0.5, channel), (yellow + canvas) / 2, 2) << "channel " << channel;
+    }
+    EXPECT_GT(at(0.1, 0), 250);
 }

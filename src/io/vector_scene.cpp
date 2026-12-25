@@ -1823,9 +1823,12 @@ std::vector<uint8_t> rasterize_image(const ImageSeries& img,
             const auto ny =
                 std::clamp(static_cast<int64_t>(std::floor(pcy + 0.5)), int64_t{0}, rows - 1);
             float s[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            // Colours are mixed premultiplied: what an invisible cell holds must not show.
+            const auto weighted = [&](int64_t cx, int64_t cy, int ch)
+            { return sample(cx, cy, ch) * (rgba && bilin && ch < 3 ? sample(cx, cy, 3) : 1.0); };
             for (int ch = 0; ch < (rgba ? 4 : 1); ++ch)
             {
-                double val = sample(nx, ny, ch);
+                double val = weighted(nx, ny, ch);
                 if (bilin)
                 {
                     const auto   x0 = static_cast<int64_t>(std::floor(pcx));
@@ -1834,16 +1837,16 @@ std::vector<uint8_t> rasterize_image(const ImageSeries& img,
                     const auto   y1 = std::min(y0 + 1, rows - 1);
                     const double fx = pcx - static_cast<double>(x0);
                     const double fy = pcy - static_cast<double>(y0);
-                    const double a =
-                        sample(x0, y0, ch) + (sample(x1, y0, ch) - sample(x0, y0, ch)) * fx;
-                    const double b =
-                        sample(x0, y1, ch) + (sample(x1, y1, ch) - sample(x0, y1, ch)) * fx;
+                    const double a  = std::lerp(weighted(x0, y0, ch), weighted(x1, y0, ch), fx);
+                    const double b  = std::lerp(weighted(x0, y1, ch), weighted(x1, y1, ch), fx);
                     const double bl = a + (b - a) * fy;
                     if (std::isfinite(bl))
                         val = bl;   // a NaN neighbour falls back to the nearest sample
                 }
                 s[ch] = static_cast<float>(val);
             }
+            for (int ch = 0; ch < 3 && rgba && bilin && s[3] > 0.0f; ++ch)
+                s[ch] /= s[3];
             if (!across.cells.empty() || !down.cells.empty())
             {
                 const std::array<double, 2> cx =

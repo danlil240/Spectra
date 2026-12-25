@@ -56,6 +56,14 @@ float extent_fraction(float t, vec4 inv, bool log_axis) {
     return inv.x + inv.y * s;
 }
 
+// Colours are mixed premultiplied: what an invisible texel holds must not show.
+vec4 premultiplied(vec4 s, bool rgba) {
+    return rgba ? vec4(s.rgb * s.a, s.a) : s;
+}
+vec4 straight(vec4 s, bool rgba) {
+    return rgba && s.a > 0.0 ? vec4(s.rgb / s.a, s.a) : s;
+}
+
 bool usable(vec4 s, bool rgba) {
     return rgba || !(isnan(s.r) || isinf(s.r));
 }
@@ -86,14 +94,13 @@ vec4 pixel_mean(vec2 p, vec2 cells, ivec2 size, bool rgba, vec4 centre) {
         vec4 s    = texelFetch(values_tex, clamp(ivec2(at), ivec2(0), size - 1), 0);
         if (usable(s, rgba)) {
             float w = max(part.x, 0.0) * max(part.y, 0.0);
-            sum += rgba ? vec4(s.rgb * s.a, s.a) * w : s * w;
+            sum += premultiplied(s, rgba) * w;
             weight += w;
         }
     }
     if (weight <= 0.0)
         return centre;
-    sum /= weight;
-    return rgba && sum.a > 0.0 ? vec4(sum.rgb / sum.a, sum.a) : sum;
+    return straight(sum / weight, rgba);
 }
 
 void main() {
@@ -118,26 +125,24 @@ void main() {
     vec2  pc      = clamp(p, vec2(0.0), vec2(size - 1));
     ivec2 nearest = clamp(ivec2(floor(pc + 0.5)), ivec2(0), size - 1);
 
+    bool rgba = (flags & FLAG_RGBA) != 0u;
+
     // Samples per pixel along the grid's columns and rows.  One to a pixel, but
     // for rounding, is shown as it is.
     vec2 cells = fwidth(at) * vec2(size);
 
     vec4 s;
     if (any(greaterThan(cells, vec2(1.01)))) {
-        s = pixel_mean(pc,
-                       cells,
-                       size,
-                       (flags & FLAG_RGBA) != 0u,
-                       texelFetch(values_tex, nearest, 0));
+        s = pixel_mean(pc, cells, size, rgba, texelFetch(values_tex, nearest, 0));
     } else if ((flags & FLAG_BILINEAR) != 0u) {
         ivec2 i0 = ivec2(floor(pc));
         ivec2 i1 = min(i0 + 1, size - 1);
         vec2  f  = pc - vec2(i0);
-        vec4  a  = texelFetch(values_tex, i0, 0);
-        vec4  b  = texelFetch(values_tex, ivec2(i1.x, i0.y), 0);
-        vec4  c  = texelFetch(values_tex, ivec2(i0.x, i1.y), 0);
-        vec4  d  = texelFetch(values_tex, i1, 0);
-        s = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        vec4  a  = premultiplied(texelFetch(values_tex, i0, 0), rgba);
+        vec4  b  = premultiplied(texelFetch(values_tex, ivec2(i1.x, i0.y), 0), rgba);
+        vec4  c  = premultiplied(texelFetch(values_tex, ivec2(i0.x, i1.y), 0), rgba);
+        vec4  d  = premultiplied(texelFetch(values_tex, i1, 0), rgba);
+        s = straight(mix(mix(a, b, f.x), mix(c, d, f.x), f.y), rgba);
         // A NaN neighbour poisons the blend: fall back to the nearest sample.
         if (isnan(s.r))
             s = texelFetch(values_tex, nearest, 0);
@@ -145,7 +150,7 @@ void main() {
         s = texelFetch(values_tex, nearest, 0);
     }
 
-    if ((flags & FLAG_RGBA) != 0u) {
+    if (rgba) {
         float a = s.a * color.a;
         if (a <= 0.0)
             discard;

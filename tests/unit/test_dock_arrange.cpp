@@ -132,6 +132,23 @@ TEST(DockArrange, RestoreDropsClosedFiguresAndAdoptsNewOnes)
     EXPECT_EQ(dock.split_view().pane_for_figure(1)->figure_index(), 1u);
 }
 
+// Ctrl+Z while a divider is held.
+TEST(DockArrange, RestoreEndsTheSplitterDrag)
+{
+    DockSystem dock;
+    with_canvas(dock);
+    dock_arrange::arrange(dock, {1, 2}, dock_arrange::Mode::SideBySide, 1);
+    const auto two = dock_arrange::capture(dock);
+    dock.split_figure_down(2, 3);
+    dock.begin_splitter_drag(600.0f, 400.0f);
+    ASSERT_TRUE(dock.is_dragging_splitter());
+
+    dock_arrange::restore(dock, two, {1, 2});
+    ASSERT_FALSE(dock.is_dragging_splitter());
+    dock.update_splitter_drag(300.0f);
+    EXPECT_NEAR(dock.split_view().root()->split_ratio(), 0.5f, 1e-4f);
+}
+
 TEST(DockArrange, EqualizeAfterRepeatedSplits)
 {
     DockSystem dock;

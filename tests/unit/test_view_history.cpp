@@ -1781,6 +1781,30 @@ TEST_F(ViewInputFixture, ZoomingOutA3DPlotStops)
     EXPECT_LE(p.a.z_limits().max - p.a.z_limits().min, 1e16);
 }
 
+// Linked axes that run backwards fit the data of them all too.
+TEST_F(ViewInputFixture, AFitOfReversedLinkedAxesFitsAllTheirData)
+{
+    const auto line = [](Axes& ax, float x1)
+    { ax.line(std::vector<float>{0.0f, x1}, std::vector<float>{0.0f, x1}); };
+    Axes& wider = fig_->subplot(2, 1, 2);
+    line(axes(), 100.0f);
+    line(wider, 1000.0f);
+    links_.link(&axes(), &wider, LinkAxis::Both);
+    for (Axes* ax : {&axes(), &wider})
+    {
+        ax->xlim(40.0, 20.0);
+        ax->ylim(40.0, 20.0);
+    }
+    handler_.fit_axes_with_links(&axes(), "Fit");
+    for (Axes* ax : {&axes(), &wider})
+    {
+        EXPECT_GE(ax->x_limits().min, 1000.0);
+        EXPECT_LE(ax->x_limits().max, 0.0);
+        EXPECT_GE(ax->y_limits().min, 1000.0);
+        EXPECT_LE(ax->y_limits().max, 0.0);
+    }
+}
+
 TEST_F(ViewInputFixture, ClosingTheFigureDropsItsHistory)
 {
     handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));

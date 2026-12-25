@@ -1859,13 +1859,23 @@ bool InputHandler::fit_axes(Axes* ax, ViewState& after, const HomeView* home)
     Axes*            right     = ax->twin();
     const AxisLimits old_right = right ? right->y_limits() : AxisLimits{};
     AxesView         target    = fit_view(*ax, home);
-    // Linked axes show one range: the data of them all.
-    if (target.auto_x && !target.following)
-        if (const auto x = linked_fit(*ax, LinkAxis::X);
+    // Linked axes show one range: the data of them all.  One that runs
+    // backwards stays so, with fixed limits.
+    const auto all_data = [&](LinkAxis dim, const AxisLimits& old)
+    {
+        std::optional<AxisLimits> all = linked_fit(*ax, dim);
+        if (all && old.min > old.max)
+            std::swap(all->min, all->max);
+        return all;
+    };
+    const bool backwards_x = !home && old_x.min > old_x.max;
+    const bool backwards_y = !home && old_y.min > old_y.max;
+    if ((target.auto_x || backwards_x) && !target.following)
+        if (const auto x = all_data(LinkAxis::X, old_x);
             x && !looks_same(*ax, LinkAxis::X, target.x, *x))
             ax->xlim(x->min, x->max);
-    if (target.auto_y)
-        if (const auto y = linked_fit(*ax, LinkAxis::Y);
+    if (target.auto_y || backwards_y)
+        if (const auto y = all_data(LinkAxis::Y, old_y);
             y && !looks_same(*ax, LinkAxis::Y, target.y, *y))
         {
             ax->ylim(y->min, y->max);

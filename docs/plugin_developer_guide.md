@@ -237,15 +237,17 @@ SpectraCommandDesc desc{};
 desc.id           = "my_plugin.do_thing";  // must be globally unique
 desc.label        = "My Plugin: Do Thing";
 desc.category     = "My Plugin";
-desc.shortcut_hint = "Ctrl+Shift+T";
+desc.shortcut_hint = "Ctrl+Shift+Y";
 desc.callback     = my_command;
 desc.user_data    = nullptr;
 
 spectra_register_command(ctx->command_registry, &desc);
 
 // Bind a shortcut (optional)
-spectra_bind_shortcut(ctx->shortcut_manager, "Ctrl+Shift+T", "my_plugin.do_thing");
+spectra_bind_shortcut(ctx->shortcut_manager, "Ctrl+Shift+Y", "my_plugin.do_thing");
 ```
+
+`spectra_bind_shortcut()` returns `-3` and changes nothing when the shortcut belongs to something else, such as `Ctrl+Shift+T`, the Topics panel. The Plugins panel says so, and the user can choose another one in **Settings → Shortcuts**.
 
 Push undo/redo actions for reversible operations:
 

@@ -156,7 +156,9 @@ extern "C"
     // Execute a command via C ABI.
     int spectra_execute_command(SpectraCommandRegistry registry, const char* command_id);
 
-    // Bind a shortcut via C ABI.
+    // Bind a shortcut via C ABI.  Returns 0, -1 for a bad argument, or -3 when the
+    // shortcut belongs to a command that is not this plugin's: it stays there.
+    // Register the command first.
     int spectra_bind_shortcut(SpectraShortcutManager manager,
                               const char*            shortcut_str,
                               const char*            command_id);

@@ -123,6 +123,23 @@ const void* module_owner_of(Fn fn)
     return fn ? module_owner_of_address(reinterpret_cast<const void*>(fn)) : nullptr;
 }
 
+// The command @p sc runs when that is neither @p command_id nor another command
+// of the same plugin; nullptr otherwise.
+const Command* other_command_of_shortcut(const ShortcutManager& shortcuts,
+                                         const CommandRegistry* commands,
+                                         const Shortcut&        sc,
+                                         const std::string&     command_id)
+{
+    const std::string bound = shortcuts.command_for_shortcut(sc);
+    if (!commands || bound.empty() || bound == command_id)
+        return nullptr;
+    const Command* other = commands->find(bound);
+    const Command* own   = commands->find(command_id);
+    if (other && own && own->owner && own->owner == other->owner)
+        return nullptr;
+    return other;
+}
+
 }   // namespace
 
 // ─── C ABI host functions ────────────────────────────────────────────────────
@@ -184,8 +201,19 @@ extern "C"
         Shortcut sc  = Shortcut::from_string(shortcut_str);
         if (!sc.valid())
             return -1;
+        ShortcutManager& to = mgr->target();
+        if (const Command* other =
+                other_command_of_shortcut(to, to.command_registry(), sc, command_id))
+        {
+            SPECTRA_LOG_WARN("plugin",
+                             "Command '{}' does not get the shortcut {}: '{}' has it",
+                             command_id,
+                             sc.to_string(),
+                             other->id);
+            return -3;
+        }
         mgr->bind(sc, command_id);
-        if (ShortcutManager& to = mgr->target(); &to != mgr)
+        if (&to != mgr)
             to.bind(sc, command_id);
         return 0;
     }
@@ -1535,6 +1563,18 @@ std::vector<std::string> PluginManager::notices(const PluginEntry& plugin) const
     if (plugin.manifest.needs_newer_spectra(SPECTRA_VERSION_STRING))
         out.push_back("It is made for Spectra " + plugin.manifest.min_spectra_version
                       + " or newer, this is " SPECTRA_VERSION_STRING ": parts of it may not work");
+    if (!registry_ || !shortcut_mgr_)
+        return out;
+    for (const auto& id : registry_->ids_owned_by(plugin.owner))
+    {
+        const Command* cmd = registry_->find(id);
+        const Shortcut sc  = cmd ? Shortcut::from_string(cmd->shortcut) : Shortcut{};
+        if (!sc.valid())
+            continue;
+        if (const Command* other = other_command_of_shortcut(*shortcut_mgr_, registry_, sc, id))
+            out.push_back(sc.display_string() + " does not run \"" + cmd->label + "\": \""
+                          + other->label + "\" has it (Settings > Shortcuts)");
+    }
     return out;
 }
 

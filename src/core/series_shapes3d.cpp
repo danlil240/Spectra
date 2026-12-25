@@ -754,24 +754,28 @@ void ShapeSeries3D::measure(const vec3& origin)
     const size_t n                        = vertices_.size() / 6;
     if (n == 0)
         return;
-    vec3  lo{1e30f, 1e30f, 1e30f};
-    vec3  hi{-1e30f, -1e30f, -1e30f};
-    float sum[3] = {};
+    vec3   lo{1e30f, 1e30f, 1e30f};
+    vec3   hi{-1e30f, -1e30f, -1e30f};
+    float  sum[3]   = {};
+    size_t count[3] = {};
     for (size_t i = 0; i < n; ++i)
         for (int a = 0; a < 3; ++a)
         {
             const float v = vertices_[i * 6 + a];
+            if (!std::isfinite(v))
+                continue;
             sum[a] += v;
+            ++count[a];
             if (v < lo[a])
                 lo[a] = v;
             if (v > hi[a])
                 hi[a] = v;
         }
-    const auto count = static_cast<float>(n);
-    centroid_        = origin + vec3{sum[0] / count, sum[1] / count, sum[2] / count};
     // No finite vertex seen: report empty bounds instead of inverted sentinels.
     if (lo.x > hi.x || lo.y > hi.y || lo.z > hi.z)
         return;
+    for (int a = 0; a < 3; ++a)
+        centroid_[a] = origin[a] + sum[a] / static_cast<float>(count[a]);
     bounds_min_ = origin + lo;
     bounds_max_ = origin + hi;
 }

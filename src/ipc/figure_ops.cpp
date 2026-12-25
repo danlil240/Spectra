@@ -1977,7 +1977,7 @@ void follow_points(const Figure& figure, std::span<SeriesOp> ops)
     }
 }
 
-bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out)
+bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out, bool samples)
 {
     AxesBase* axes  = nullptr;
     size_t    index = 0;
@@ -1996,8 +1996,10 @@ bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out)
     }
     if (!axes || series.node_id() == 0 || axes->node_id() == 0)
         return false;
-    auto   buffers = doc::encode_samples(series);
-    size_t total   = 0;
+    std::vector<std::vector<uint8_t>> buffers;
+    if (samples)
+        buffers = doc::encode_samples(series);
+    size_t total = 0;
     for (const auto& b : buffers)
         total += b.size();
     const auto entry = doc::encode(doc::capture_series_entry(series));
@@ -2346,7 +2348,7 @@ bool structure_ops(const Figure&          figure,
                 op.series = s->node_id();
                 op.axes   = a->node_id();
             }
-            else if (!create_op_for(figure, *s, op))
+            else if (!create_op_for(figure, *s, op, diff.created_samples))
                 return fail(
                     error,
                     "series " + std::to_string(s->node_id()) + " does not fit in a message");

@@ -128,8 +128,8 @@ void follow_points(const Figure& figure, std::span<SeriesOp> ops);
 // The op that creates @p series again where it is in @p figure, with its
 // node ID, properties and samples (the undo of a Remove).  False when the
 // series or its axes has no node ID, or its samples do not fit in one
-// message.
-bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out);
+// message.  Without @p samples the op has none (StructureDiff).
+bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out, bool samples = true);
 
 // The op that moves @p series to where it is now in @p figure (its axes and
 // place), by node ID.  False when the series is not in the figure or it or its
@@ -176,6 +176,9 @@ struct StructureDiff
     // Points rewritten in place: a Points op each (not for a series with a
     // Samples op).
     std::span<const PointsEdit> points;
+    // False: only the ops that undo the change are wanted, and a Create op
+    // does not copy the samples of its series.
+    bool created_samples = true;
 };
 
 // The ops that bring document @p before (with the samples of the series it

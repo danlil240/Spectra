@@ -19,6 +19,7 @@
 #include "ui/data/time_axis.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "core/data_binding.hpp"
+#include "core/stored_samples.hpp"
 
 using namespace spectra;
 
@@ -166,6 +167,31 @@ TEST(CsvPlot, SameAxesSetsLabels)
     EXPECT_EQ(fig.axes()[0]->ylabel(), "V");   // shared unit
     EXPECT_FALSE(figure_has_other_data(fig, "volts.csv"));
     EXPECT_TRUE(figure_has_other_data(fig, "other.csv"));
+}
+
+// The x column is in memory once, until a series changes its x samples.
+TEST(CsvPlot, SeriesOfOneFileShareTheirXSamples)
+{
+    const auto     data = parse("t,a,b\n1,5,8\n2,6,9\n4,7,7\n");
+    Figure         fig;
+    CsvPlotRequest req;
+    req.path   = "f.csv";
+    req.data   = data;
+    req.x_col  = 0;
+    req.y_cols = {0, 1, 2};   // t itself goes against the row number
+    req.layout = CsvPlotLayout::SameAxes;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, req), 3u);
+    const auto line = [&](size_t i) -> LineSeries&
+    { return dynamic_cast<LineSeries&>(*fig.axes()[0]->series_mut()[i]); };
+    const auto x_of = [&](size_t i) { return detail::StoredSamples::columns(line(i)).first; };
+    EXPECT_EQ(x_of(0)[2], 2.0);
+    EXPECT_EQ(x_of(1)[2], 4.0);
+    EXPECT_EQ(x_of(1).chunk(0).floats.data(), x_of(2).chunk(0).floats.data());
+
+    ASSERT_TRUE(line(1).set_point_x(0, -3.0f));
+    EXPECT_EQ(x_of(1)[0], -3.0);
+    EXPECT_EQ(x_of(2)[0], 1.0);
+    EXPECT_TRUE(line(2).x_is_sorted());
 }
 
 TEST(CsvPlot, SubplotsOnePerColumnWithSharedX)

@@ -16,6 +16,7 @@
 
 #include "core/data_origin.hpp"
 #include "core/data_binding.hpp"
+#include "core/stored_samples.hpp"
 #include "ui/figures/subplot_ops.hpp"
 
 namespace spectra
@@ -312,7 +313,8 @@ LineSeries* plot_csv_column(Axes&              ax,
                             const std::string& path,
                             int                x_col,
                             size_t             y_col,
-                            std::string*       error)
+                            std::string*       error,
+                            const LineSeries*  same_x)
 {
     auto fail = [&](std::string message) -> LineSeries*
     {
@@ -340,8 +342,12 @@ LineSeries* plot_csv_column(Axes&              ax,
     // A view the user zoomed or panned stays: only an axes still showing its
     // fitted (auto) view is fitted again to take in the new column.
     const bool  keep_view = !first_series && view_differs_from_fit(ax);
-    LineSeries& line =
-        ax.line(std::span<const double>(x.data(), n), std::span<const double>(y.data(), n));
+    LineSeries& line      = ax.line();
+    if (same_x && same_x->point_count() == n)
+        detail::StoredSamples::share_x(line, *same_x);
+    else
+        line.set_x(std::span<const double>(x.data(), n));
+    line.set_y(std::span<const double>(y.data(), n));
     line.label(data.header(y_col));
     // Saved by File > Save Layout.  The Data sidebar finds the column's series
     // by it too, also for columns plotted against the row number.
@@ -458,6 +464,24 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
         return added;
     }
 
+    // The lines share the samples of the x column; x itself is plotted against
+    // the row number.
+    const LineSeries* same_x = nullptr;
+    const auto        plot   = [&](Axes& ax, int column)
+    {
+        const bool  is_x = column == request.x_col;
+        LineSeries* line = plot_csv_column(ax,
+                                           data,
+                                           file,
+                                           request.x_col,
+                                           static_cast<size_t>(column),
+                                           nullptr,
+                                           is_x ? nullptr : same_x);
+        if (line && !is_x && request.kind == PlotKind::Line)
+            same_x = line;
+        return line;
+    };
+
     size_t     added = 0;
     const bool subplots =
         request.layout == CsvPlotLayout::Subplots
@@ -476,8 +500,7 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
         for (size_t k = 0; k < y_cols.size(); ++k)
         {
             Axes& ax = fig.subplot(rows, 1, static_cast<int>(used + k + 1));
-            if (LineSeries* line =
-                    plot_csv_column(ax, data, file, request.x_col, static_cast<size_t>(y_cols[k])))
+            if (LineSeries* line = plot(ax, y_cols[k]))
             {
                 if (ax.ylabel().empty())
                     ax.ylabel(data.header(static_cast<size_t>(y_cols[k])));
@@ -513,8 +536,7 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
     Axes* col_ax = ax;
     for (int c : y_cols)
     {
-        if (LineSeries* line =
-                plot_csv_column(*col_ax, data, file, request.x_col, static_cast<size_t>(c)))
+        if (LineSeries* line = plot(*col_ax, c))
         {
             Axes* on = draw_as(fig, *col_ax, *line, request.kind);
             if (request.kind == PlotKind::Histogram)

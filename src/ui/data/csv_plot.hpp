@@ -100,13 +100,16 @@ bool view_differs_from_fit(const Axes& ax);
 // a datetime x column, labels the series, sets the x label on an unlabelled
 // axes, and records the layout binding.  Null (with `error`) when the column
 // cannot be plotted (text column, no rows, bad index).  The axes is fitted to
-// the new data unless the user zoomed it (view_differs_from_fit()).
+// the new data unless the user zoomed it (view_differs_from_fit()).  `same_x`
+// is a line just plotted from `data` against the same x column: its x samples
+// are shared, not copied.
 LineSeries* plot_csv_column(Axes&              ax,
                             const CsvData&     data,
                             const std::string& path,
                             int                x_col,
                             size_t             y_col,
-                            std::string*       error = nullptr);
+                            std::string*       error  = nullptr,
+                            const LineSeries*  same_x = nullptr);
 
 // Plot a picker selection into `fig`.
 //  - SameAxes: every column on `target` (the figure's first axes when null).

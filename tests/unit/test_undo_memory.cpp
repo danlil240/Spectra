@@ -179,6 +179,43 @@ TEST(UndoMemory, APointEditOfALongLineCopiesOnlyThePoint)
     }
 }
 
+// The step of a plotted series only removes it again.
+TEST(UndoMemory, ANewSeriesIsNotCopied)
+{
+    for (const bool by_id : {true, false})
+    {
+        SCOPED_TRACE(by_id ? "by figure ID" : "by pointer");
+        LineApp    app(10, by_id);
+        const auto v    = ramp(1'000'000);
+        const auto plot = [&]
+        {
+            edit_structure(&app.mgr,
+                           app.fig(),
+                           "Plot",
+                           [&](StructureChange&)
+                           {
+                               g_counting = false;   // the series itself
+                               app.ax->line(v, v);
+                               g_counting = true;
+                           });
+        };
+        EXPECT_LT(allocated(plot), size_t{256} << 10);
+        EXPECT_LT(app.mgr.memory_bytes(), 1024u);
+        ASSERT_TRUE(app.mgr.undo());
+        EXPECT_EQ(app.ax->series().size(), 1u);
+        // 8 MB of samples: tried on the document twice, then put into the series.
+        const size_t redo = allocated([&] { EXPECT_TRUE(app.mgr.redo()); });
+        if (by_id)
+        {
+            EXPECT_LT(redo, size_t{28} << 20);
+        }
+        ASSERT_EQ(app.ax->series().size(), 2u);
+        const auto& line = dynamic_cast<const LineSeries&>(*app.ax->series()[1]);
+        ASSERT_EQ(line.point_count(), v.size());
+        EXPECT_EQ(line.y_at(v.size() - 1), v.back());
+    }
+}
+
 // The axes follow the data, and the new value is far outside.
 TEST(UndoMemory, APointEditOnAnAutoscaledAxesToo)
 {

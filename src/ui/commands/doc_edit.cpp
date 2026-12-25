@@ -216,6 +216,7 @@ bool structure_edit_ops(const DocEdit&              e,
                         std::string*                why)
 {
     ipc::StructureDiff diff;
+    diff.created_samples = false;   // the inverse removes the series
     if (e.structure)
     {
         diff.leaving   = e.structure->leaving;
@@ -689,16 +690,28 @@ bool flip_ops(Figure&                             fig,
                 break;
             }
     }
-    std::vector<ipc::SeriesOp> kept;
-    ipc::FigureDocument        cur = before;
-    for (const auto& op : ops)
+    // The ops can hold all samples of large series: they are copied only when
+    // some do not apply, and no copy stays longer than it is needed.
+    std::vector<ipc::SeriesOp> some;
+    bool                       all = true;
     {
-        std::string reason = "the points are not there any more";
-        if (!past.count(&op) && ipc::apply_ops(cur, std::span(&op, 1), &reason))
-            kept.push_back(op);
-        else if (op.kind == ipc::SeriesOp::Kind::Points)
-            SPECTRA_LOG_WARN("undo", "a point edit does not undo: {}", reason);
+        ipc::FigureDocument cur = before;
+        for (size_t i = 0; i < ops.size(); ++i)
+        {
+            const auto& op     = ops[i];
+            std::string reason = "the points are not there any more";
+            const bool  applies =
+                !past.count(&op) && ipc::apply_ops(cur, std::span(&op, 1), &reason);
+            if (!applies && op.kind == ipc::SeriesOp::Kind::Points)
+                SPECTRA_LOG_WARN("undo", "a point edit does not undo: {}", reason);
+            if (!applies && all)
+                some.assign(ops.begin(), ops.begin() + static_cast<std::ptrdiff_t>(i));
+            all = all && applies;
+            if (applies && !all)
+                some.push_back(op);
+        }
     }
+    const std::vector<ipc::SeriesOp>& kept = all ? ops : some;
 
     std::vector<ipc::SeriesOp> inverse;
     if (!kept.empty() && !ipc::invert_ops(before, kept, inverse, why))
@@ -706,6 +719,7 @@ bool flip_ops(Figure&                             fig,
         ops.clear();
         return false;
     }
+    before            = {};
     DataRevisions was = data_revisions(fig);
     // They applied to the figure's own document: a refusal should not happen.
     if (!kept.empty() && !ipc::apply_ops(fig, kept, ipc::OpsMode::Strict, why, dropped))

@@ -276,6 +276,12 @@ class ImGuiIntegration
     {
         return shared_tool_mode_ ? *shared_tool_mode_ : interaction_mode_;
     }
+    // The figure has no 2D plot: only Pan (it orbits) works.
+    bool only_3d_plots() const;
+    // The plot the pointer was on last is a 3D one, or the figure has no other.
+    bool plot_is_3d() const;
+    // The tool the rail and the menus mark.
+    ToolMode shown_tool() const { return only_3d_plots() ? ToolMode::Pan : get_interaction_mode(); }
     // The active tool.  ImGuiIntegration owns it (nav rail, tool commands and
     // shortcuts all set it here) and mirrors it to the input handler.
     void set_interaction_mode(ToolMode mode);

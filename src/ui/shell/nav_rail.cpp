@@ -284,7 +284,7 @@ void NavRail::draw()
             if (item.dimmed)
                 ImGui::PopStyleVar();
 
-            if (clicked && item.on_click)
+            if (clicked && item.on_click && !item.dimmed)
                 item.on_click();
         }
     };

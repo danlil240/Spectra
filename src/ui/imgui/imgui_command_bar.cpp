@@ -13,6 +13,7 @@
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/series_combine.hpp"
     #include "ui/commands/series_transform.hpp"
+    #include "ui/input/tool_hints.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_panel.hpp"
@@ -87,7 +88,9 @@ static bool icon_label_button(const char* icon_codepoint,
         ImGui::SetNextWindowPos(ImVec2(bmax.x + ui::tokens::SPACE_1, (bmin.y + bmax.y) * 0.5f),
                                 ImGuiCond_Always,
                                 ImVec2(0.0f, 0.5f));
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 1.0f);   // also of a faded button
         ImGui::SetTooltip("%s", tooltip);
+        ImGui::PopStyleVar();
     }
     float dt       = ImGui::GetIO().DeltaTime;
     float hover_t  = storage->GetFloat(hover_anim_id, hovered ? 1.0f : 0.0f);
@@ -174,10 +177,11 @@ static bool icon_label_button(const char* icon_codepoint,
     float     text_alpha_v = active ? ui::tokens::NAV_RAIL_LABEL_ALPHA_ACTIVE
                                     : (hovered ? ui::tokens::NAV_RAIL_LABEL_ALPHA_HOVER
                                                : ui::tokens::NAV_RAIL_LABEL_ALPHA_INACTIVE);
-    ImU32     icon_col     = ImGui::ColorConvertFloat4ToU32(
-        ImVec4(icon_color.r, icon_color.g, icon_color.b, icon_alpha_v));
-    ImU32 text_col = ImGui::ColorConvertFloat4ToU32(
-        ImVec4(text_color.r, text_color.g, text_color.b, text_alpha_v));
+    // With the style's alpha: a tool that does not work here is faded.
+    ImU32 icon_col =
+        ImGui::GetColorU32(ImVec4(icon_color.r, icon_color.g, icon_color.b, icon_alpha_v));
+    ImU32 text_col =
+        ImGui::GetColorU32(ImVec4(text_color.r, text_color.g, text_color.b, text_alpha_v));
 
     float icon_draw_sz  = icon_sz * (1.0f + active_t * 0.03f);
     float label_draw_sz = label_sz;
@@ -1874,24 +1878,15 @@ void ImGuiIntegration::draw_nav_rail()
         };
 
         // ── Tool mode helper ──
-        bool active_is_3d = false;
-        if (input_handler_ && dynamic_cast<Axes3D*>(input_handler_->active_axes_base()) != nullptr)
+        const bool only_3d  = only_3d_plots();
+        auto       tool_btn = [&](ui::Icon icon, const char* label, ToolMode mode)
         {
-            active_is_3d = true;
-        }
-        else if (current_figure_ && current_figure_->axes().empty()
-                 && !current_figure_->all_axes().empty())
-        {
-            active_is_3d = true;
-        }
-        auto tool_btn = [&](ui::Icon icon, const char* label, ToolMode mode)
-        {
-            const bool  is_2d_only = active_is_3d && mode != ToolMode::Pan;
-            bool        is_active  = !is_2d_only && (interaction_mode_ == mode);
+            const bool  is_2d_only = only_3d && !ui::tool_works_in_3d(mode);
+            const bool  is_active  = shown_tool() == mode;
             std::string tip        = tool_tooltip(label, mode);
             if (is_2d_only)
                 tip += " (2D plots only — 3D uses drag to orbit, Shift+drag to pan)";
-            else if (active_is_3d && mode == ToolMode::Pan)
+            else if (only_3d && mode == ToolMode::Pan)
                 tip = "3D Orbit / Pan (drag to orbit, Shift+drag or middle-drag to pan)";
             if (is_2d_only)
                 ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.42f);
@@ -1902,7 +1897,8 @@ void ImGuiIntegration::draw_nav_rail()
                                   label_font,
                                   btn_w,
                                   btn_scale,
-                                  tip.c_str()))
+                                  tip.c_str())
+                && !is_2d_only)
             {
                 set_interaction_mode(mode);
             }

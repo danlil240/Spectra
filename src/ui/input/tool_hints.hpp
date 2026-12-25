@@ -11,9 +11,20 @@
 namespace spectra::ui
 {
 
-// One-line hint for the status bar while `mode` is the active tool.
-constexpr const char* tool_status_hint(ToolMode mode)
+// Only panning (which orbits there) works on a 3D plot: the other tools drag on the
+// two axes of a 2D plot.
+constexpr bool tool_works_in_3d(ToolMode mode)
 {
+    return mode == ToolMode::Pan;
+}
+
+// One-line hint for the status bar while `mode` is the active tool; on a 3D plot
+// (@p plot_3d) every tool drags the same way.
+constexpr const char* tool_status_hint(ToolMode mode, bool plot_3d = false)
+{
+    if (plot_3d)
+        return "?: shortcuts  \xC2\xB7  Drag: orbit  \xC2\xB7  Shift+drag: pan  \xC2\xB7  "
+               "Wheel: zoom  \xC2\xB7  Double-click: fit  \xC2\xB7  Click: data tip";
     switch (mode)
     {
         case ToolMode::Pan:

@@ -17,6 +17,7 @@
     #include "ui/app/pointer_move_replay.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/undo_manager.hpp"
+    #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/input/input.hpp"
     #include "ui/overlay/data_interaction.hpp"
@@ -379,6 +380,40 @@ TEST_F(ContextMenuInputGpu, ALegendDoubleClickIsOneUndoStep)
     EXPECT_EQ(shown(), "b");
     ASSERT_TRUE(undo.undo());
     EXPECT_EQ(shown(), "abc");
+}
+
+// On a 3D plot every drag orbits: the tools that need a 2D one are dimmed.
+TEST_F(ContextMenuInputGpu, ToolsFor2DPlotsAreDimmedInA3DFigure)
+{
+    const auto tools = [this](bool dimmed, bool active)
+    {
+        ui::shell::SpectraNavRail       rail(ui_.get(), nullptr);
+        std::vector<ui::shell::NavItem> items;
+        rail.build_items(items);
+        std::string out;
+        for (const auto& item : items)
+            if (item.tool_mode && (!dimmed || item.dimmed) && (!active || item.is_active()))
+                out += item.label + " ";
+        return out;
+    };
+    ui_->set_interaction_mode(ToolMode::Measure);
+    frame(1.0f, 599.0f);
+    EXPECT_EQ(tools(true, false), "");
+    EXPECT_EQ(tools(false, true), "Measure ");
+
+    // Next to a 2D plot they stay, also when the pointer comes from the 3D one.
+    Axes3D& ax3d = fig_.subplot3d(1, 2, 2);
+    input_.set_active_axes_base(&ax3d);
+    frame(1.0f, 599.0f);
+    EXPECT_TRUE(ui_->plot_is_3d());
+    EXPECT_EQ(tools(true, false), "");
+    EXPECT_EQ(tools(false, true), "Measure ");
+
+    // An empty 2D slot is no plot.
+    fig_.axes_mut()[0].reset();
+    frame(1.0f, 599.0f);
+    EXPECT_EQ(tools(true, false), "Select Zoom Measure Annotate ROI ");
+    EXPECT_EQ(tools(false, true), "Pan ");
 }
 
 // While a window keeps the pointer, the dropped move waits.

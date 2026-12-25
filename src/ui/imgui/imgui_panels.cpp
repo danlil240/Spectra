@@ -933,7 +933,8 @@ void ImGuiIntegration::draw_tool_menu_items()
             menu_shortcut_text(shortcut_manager_, command_registry_, tool_command_id(t.mode));
         if (ImGui::MenuItem(t.label,
                             key.empty() ? nullptr : key.c_str(),
-                            interaction_mode_ == t.mode))
+                            shown_tool() == t.mode,
+                            ui::tool_works_in_3d(t.mode) || !only_3d_plots()))
             set_interaction_mode(t.mode);
     }
 }
@@ -1061,10 +1062,10 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
              {
                  const char* mode_label = "Navigate";
                  ui::Color   mode_color = colors.text_secondary;
-                 switch (interaction_mode_)
+                 switch (plot_is_3d() ? ToolMode::Pan : interaction_mode_)
                  {
                      case ToolMode::Pan:
-                         mode_label = "Pan";
+                         mode_label = plot_is_3d() ? "Orbit" : "Pan";
                          mode_color = colors.accent;
                          break;
                      case ToolMode::BoxZoom:
@@ -1167,7 +1168,7 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
          {
              if (!current_figure_)
                  return;
-             const char* hint = ui::tool_status_hint(interaction_mode_);
+             const char* hint = ui::tool_status_hint(interaction_mode_, plot_is_3d());
              if (!hint || !*hint)
                  return;
              const auto& colors = theme_colors();

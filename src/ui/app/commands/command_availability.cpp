@@ -11,6 +11,7 @@
 #include "ui/camera/view_presets.hpp"
 #include "ui/commands/command_registry.hpp"
 #include "ui/figures/figure_manager.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/overlay/data_interaction.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -92,6 +93,15 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
 
     set({"file.save_layout"},
         [figure]() { return figure() ? Reason() : Reason("Nothing to export"); });
+
+    set({"tool.box_zoom", "tool.select", "tool.measure", "tool.annotate", "tool.roi"},
+        [figure]()
+        {
+            const Figure* fig = figure();
+            return fig && !first_plot(*fig) && first_axes(*fig)
+                       ? Reason("This tool works on 2D plots only")
+                       : Reason();
+        });
 
     const auto needs_3d = [ui, figure]() -> Reason
     {

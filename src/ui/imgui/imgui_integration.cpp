@@ -35,6 +35,7 @@
     // Embedded Spectra logo icon
     #include "spectra_icon_embedded.hpp"
 
+    #include "ui/figures/subplot_ops.hpp"
     #include "ui/imgui/nav_request.hpp"
     #include "ui/imgui/platform_windows.hpp"
     #include "ui/imgui/popup_keys.hpp"
@@ -1691,6 +1692,24 @@ void ImGuiIntegration::set_settings_panel(ui::settings::SettingsPanel* p)
 bool ImGuiIntegration::is_theme_settings_visible() const
 {
     return settings_panel_ && settings_panel_->is_visible() && settings_panel_->active_tab() == 0;
+}
+
+bool ImGuiIntegration::only_3d_plots() const
+{
+    return current_figure_ && !first_plot(*current_figure_) && first_axes(*current_figure_);
+}
+
+bool ImGuiIntegration::plot_is_3d() const
+{
+    if (!current_figure_)
+        return false;
+    // Only compared until the figure is seen to own it: it can be stale after a
+    // window closed.
+    if (const AxesBase* active = input_handler_ ? input_handler_->active_axes_base() : nullptr)
+        for (const auto& ax : current_figure_->all_axes())
+            if (ax.get() == active)
+                return dynamic_cast<const Axes3D*>(ax.get()) != nullptr;
+    return only_3d_plots();
 }
 
 std::string ImGuiIntegration::tool_tooltip(const char* label, ToolMode mode) const

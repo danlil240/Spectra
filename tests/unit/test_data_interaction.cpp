@@ -1989,6 +1989,48 @@ TEST(DataInteractionHover, NoHoverBoxOverADataTip)
     EXPECT_GT(drawn(true), drawn(false));
 }
 
+// A live series drops its oldest samples: a data tip stays on its sample, also for
+// undo, and goes when that sample goes.
+TEST(DataInteractionHover, ATipStaysOnItsSampleOfALiveSeries)
+{
+    for (const bool line : {false, true})
+    {
+        SCOPED_TRACE(line);
+        TwoFigures t;
+        Series&    s =
+            line ? static_cast<Series&>(t.ax_b.line()) : static_cast<Series&>(t.ax_b.scatter());
+        const auto roll = [&](double from, double to)
+        {
+            for (double x = from; x < to; x += 1.0)
+                s.append(x, 2.0 * x);
+            s.trim_to_max_points(100);
+            t.di.update(t.cur, t.b);
+        };
+        roll(0.0, 100.0);
+        ASSERT_TRUE(t.di.add_tip_near_x(t.ax_b, &s, 50.0));   // selected
+        const auto& tips = t.di.markers();
+        ASSERT_EQ(tips.size(), 1u);
+        roll(100.0, 130.0);
+        ASSERT_EQ(tips.size(), 1u);
+        EXPECT_DOUBLE_EQ(tips[0].data_x, 50.0);
+        EXPECT_DOUBLE_EQ(tips[0].data_y, 100.0);
+
+        // A step with the keys, taken back after more samples went.
+        ASSERT_TRUE(t.di.step_selected_markers(5, false));
+        EXPECT_DOUBLE_EQ(tips[0].data_x, 55.0);
+        roll(130.0, 140.0);
+        EXPECT_DOUBLE_EQ(tips[0].data_x, 55.0);
+        ASSERT_TRUE(t.undo.undo());
+        EXPECT_DOUBLE_EQ(tips[0].data_x, 50.0);
+
+        roll(140.0, 150.0);
+        ASSERT_EQ(tips.size(), 1u);   // now the oldest one
+        EXPECT_DOUBLE_EQ(tips[0].data_x, 50.0);
+        roll(150.0, 151.0);
+        EXPECT_TRUE(tips.empty());
+    }
+}
+
 // A page of plots that scrolls: a data tip and the crosshair do not reach over the
 // panel below the pane.
 TEST(DataInteractionHover, TipsAndCrosshairStayInsideThePaneOfTheirFigure)

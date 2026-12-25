@@ -425,8 +425,8 @@ class DataInteraction
     void move_tip(const StepFigure& on,
                   size_t            hint,
                   SeriesKey         series,
-                  size_t            from_pt,
-                  size_t            to_pt);
+                  std::uint64_t     from,
+                  std::uint64_t     to);
     // The step for pinning (pin) or removing a tip: one of the two above each way.
     UndoAction         tip_step(std::string label, bool pin, size_t idx, const DataMarker& snap);
     void               remove_tip(size_t idx);   // with its undo step
@@ -497,8 +497,8 @@ class DataInteraction
     std::uint64_t click_revision_    = 0;
 
     // Tip being dragged (-1: none) and the sample it started on.
-    int    drag_marker_      = -1;
-    size_t drag_start_point_ = 0;
+    int           drag_marker_       = -1;
+    std::uint64_t drag_start_sample_ = 0;   // DataMarker::sample()
     // Where the tip is dragged to while the sample there is searched.
     std::optional<std::pair<double, double>> drag_pending_;
     void drag_marker_to(double screen_x, double screen_y, bool now);

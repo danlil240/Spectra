@@ -201,7 +201,10 @@ void DataInteraction::update(const CursorReadout& pointer, Figure& figure, Figur
     Figure& hovered = *pointer_figure_;
 
     // Keep live marker coordinates, labels, colors, and derivatives synced with data edits.
+    const size_t tips = markers_.count();
     markers_.refresh_from_series();
+    if (markers_.count() != tips)
+        drag_marker_ = -1;   // indices shifted
 
     // Update legend animation state
     float dt = 0.016f;   // fallback
@@ -911,7 +914,7 @@ void DataInteraction::take_tip(const StepFigure& on,
     if (!s)
         return;
     const DataMarker* m = markers_.marker(hint);
-    if (m && m->series.is(s) && m->point_index == snap.point_index)
+    if (m && m->series.is(s) && m->sample() == snap.sample())
     {
         markers_.remove(hint);
         return;
@@ -919,7 +922,7 @@ void DataInteraction::take_tip(const StepFigure& on,
     for (size_t i = 0; i < markers_.count(); ++i)
     {
         const DataMarker* t = markers_.marker(i);
-        if (t && t->series.is(s) && t->point_index == snap.point_index)
+        if (t && t->series.is(s) && t->sample() == snap.sample())
         {
             markers_.remove(i);
             return;
@@ -930,8 +933,8 @@ void DataInteraction::take_tip(const StepFigure& on,
 void DataInteraction::move_tip(const StepFigure& on,
                                size_t            hint,
                                SeriesKey         series,
-                               size_t            from_pt,
-                               size_t            to_pt)
+                               std::uint64_t     from,
+                               std::uint64_t     to)
 {
     const Figure* fig = resolve(on, last_figure_);
     if (!fig)
@@ -940,17 +943,17 @@ void DataInteraction::move_tip(const StepFigure& on,
     if (!s)
         return;
     const DataMarker* m = markers_.marker(hint);
-    if (m && m->series.is(s) && m->point_index == from_pt)
+    if (m && m->series.is(s) && m->sample() == from)
     {
-        markers_.move_to_point(hint, to_pt);
+        markers_.move_to_sample(hint, to);
         return;
     }
     for (size_t i = 0; i < markers_.count(); ++i)
     {
         const DataMarker* t = markers_.marker(i);
-        if (t && t->series.is(s) && t->point_index == from_pt)
+        if (t && t->series.is(s) && t->sample() == from)
         {
-            markers_.move_to_point(i, to_pt);
+            markers_.move_to_sample(i, to);
             return;
         }
     }
@@ -1446,8 +1449,8 @@ bool DataInteraction::begin_marker_drag(double screen_x, double screen_y)
     const DataMarker* m = markers_.marker(static_cast<size_t>(hit));
     if (!m || !m->series || m->is_3d)
         return false;
-    drag_marker_      = hit;
-    drag_start_point_ = m->point_index;
+    drag_marker_       = hit;
+    drag_start_sample_ = m->sample();
     return true;
 }
 
@@ -1503,26 +1506,26 @@ void DataInteraction::end_marker_drag(double screen_x, double screen_y, bool mov
     const size_t uidx = static_cast<size_t>(idx);
     if (undo_mgr_)
     {
-        if (const DataMarker* m = markers_.marker(uidx); m && m->point_index != drag_start_point_)
+        if (const DataMarker* m = markers_.marker(uidx); m && m->sample() != drag_start_sample_)
         {
-            const size_t from_pt = drag_start_point_;
-            const size_t to_pt   = m->point_index;
+            const std::uint64_t from = drag_start_sample_;
+            const std::uint64_t to   = m->sample();
             // The series is live here; the step holds its id, not the pointer.
             const SeriesKey  sid(*m);
             const StepFigure on    = step_figure(last_figure_);
             const auto       alive = alive_.watch();
             undo_mgr_->push(UndoAction{"Move data tip",
-                                       [this, alive, on, uidx, sid, from_pt, to_pt]()
+                                       [this, alive, on, uidx, sid, from, to]()
                                        {
                                            if (alive.expired())
                                                return;
-                                           move_tip(on, uidx, sid, to_pt, from_pt);
+                                           move_tip(on, uidx, sid, to, from);
                                        },
-                                       [this, alive, on, uidx, sid, from_pt, to_pt]()
+                                       [this, alive, on, uidx, sid, from, to]()
                                        {
                                            if (alive.expired())
                                                return;
-                                           move_tip(on, uidx, sid, from_pt, to_pt);
+                                           move_tip(on, uidx, sid, from, to);
                                        },
                                        &UI_STATE_OWNER});
         }
@@ -1536,7 +1539,7 @@ void DataInteraction::cancel_marker_drag()
 {
     drop_dead_targets();
     if (drag_marker_ >= 0)
-        markers_.move_to_point(static_cast<size_t>(drag_marker_), drag_start_point_);
+        markers_.move_to_sample(static_cast<size_t>(drag_marker_), drag_start_sample_);
     drag_marker_ = -1;
     drag_pending_.reset();
 }
@@ -1681,10 +1684,10 @@ bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
     bool any = false;
     struct Move
     {
-        size_t    idx;
-        SeriesKey sid;
-        size_t    from_pt;
-        size_t    to_pt;
+        size_t        idx;
+        SeriesKey     sid;
+        std::uint64_t from;
+        std::uint64_t to;
     };
     std::vector<Move> moves;
     for (size_t i = 0; i < markers_.count(); ++i)
@@ -1702,9 +1705,10 @@ bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
         {
             if (*next != m->point_index)
             {
-                moves.push_back({i, SeriesKey(*m), m->point_index, *next});
+                const std::uint64_t from = m->sample();
                 markers_.move_to_point(i, *next);
                 tip_shown_at_ = {last_cursor_.screen_x, last_cursor_.screen_y};
+                moves.push_back({i, SeriesKey(*m), from, m->sample()});
             }
         }
     }
@@ -1718,14 +1722,14 @@ bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
                                        if (alive.expired())
                                            return;
                                        for (auto it = moves.rbegin(); it != moves.rend(); ++it)
-                                           move_tip(on, it->idx, it->sid, it->to_pt, it->from_pt);
+                                           move_tip(on, it->idx, it->sid, it->to, it->from);
                                    },
                                    [this, alive, on, moves]()
                                    {
                                        if (alive.expired())
                                            return;
                                        for (const auto& mv : moves)
-                                           move_tip(on, mv.idx, mv.sid, mv.from_pt, mv.to_pt);
+                                           move_tip(on, mv.idx, mv.sid, mv.from, mv.to);
                                    },
                                    &UI_STATE_OWNER});
     }

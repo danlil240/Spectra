@@ -12,6 +12,7 @@
     #include "axes3d_pick.hpp"
     #include "axis_readout.hpp"
     #include "core/label_layout.hpp"
+    #include "core/stored_samples.hpp"
     #include "measure_math.hpp"
     #include "readout_format.hpp"
     #include "core/bidi.hpp"
@@ -41,6 +42,12 @@ std::string marker_coord_text(const DataMarker& m)
     const std::string    y  = r && !r->y_name.empty() ? r->y_name : std::string("Y");
     return x + ": " + ui::format_axis_value(ax, ui::ReadoutAxis::X, m.data_x, 6) + "   " + y + ": "
            + ui::format_axis_value(ax, ui::ReadoutAxis::Y, m.data_y, 6);
+}
+
+// How many samples a series dropped at its front so far.
+std::uint64_t dropped_samples(const Series* series)
+{
+    return series ? detail::StoredSamples::position(*series).first : 0;
 }
 
 void measure_slope(DataMarker& m, const Series& series, double x)
@@ -74,6 +81,7 @@ void DataMarkerManager::add(double        data_x,
     m.data_y       = data_y;
     m.series       = series;
     m.point_index  = index;
+    m.dropped      = dropped_samples(series);
     m.color        = series ? series->color() : colors::white;
     m.series_label = series ? series->label() : std::string();
     m.axes         = axes;
@@ -113,6 +121,7 @@ void DataMarkerManager::add_3d(double        data_x,
     m.data_z       = data_z;
     m.series       = series;
     m.point_index  = index;
+    m.dropped      = dropped_samples(series);
     m.color        = series ? series->color() : colors::white;
     m.series_label = series ? series->label() : std::string();
     m.axes3d       = axes3d;
@@ -184,6 +193,22 @@ void DataMarkerManager::prune()
 
 void DataMarkerManager::refresh_from_series()
 {
+    // A live series dropped its oldest samples: a tip stays on its sample, and
+    // goes with it.
+    for (size_t i = 0; i < markers_.size();)
+    {
+        DataMarker&         m    = markers_[i];
+        const std::uint64_t now  = dropped_samples(m.series.get());
+        const std::uint64_t gone = now > m.dropped ? now - m.dropped : 0;
+        m.dropped                = now;
+        if (gone > m.point_index)
+        {
+            remove(i);
+            continue;
+        }
+        m.point_index -= static_cast<size_t>(gone);
+        ++i;
+    }
     for (auto& m : markers_)
     {
         const Series* s = m.series.get();
@@ -288,9 +313,18 @@ bool DataMarkerManager::move_to_point(size_t idx, size_t point_index)
     m.data_x       = x;
     m.data_y       = y;
     m.point_index  = point_index;
+    m.dropped      = dropped_samples(s);
     m.slope_window = 0.0;
     measure_slope(m, *s, x);
     return true;
+}
+
+bool DataMarkerManager::move_to_sample(size_t idx, std::uint64_t sample)
+{
+    if (idx >= markers_.size())
+        return false;
+    const std::uint64_t dropped = dropped_samples(markers_[idx].series.get());
+    return sample >= dropped && move_to_point(idx, static_cast<size_t>(sample - dropped));
 }
 
 namespace

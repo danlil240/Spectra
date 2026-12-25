@@ -195,6 +195,11 @@ def _load_lib() -> ctypes.CDLL:
     _lib.spectra_embed_active_figure.argtypes = [ctypes.c_void_p]
     _lib.spectra_embed_active_figure.restype = ctypes.c_void_p
 
+    # Optional: older libraries do not export it.
+    if hasattr(_lib, "spectra_embed_set_active_figure"):
+        _lib.spectra_embed_set_active_figure.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        _lib.spectra_embed_set_active_figure.restype = ctypes.c_int
+
     # Axes
     _lib.spectra_figure_subplot.argtypes = [
         ctypes.c_void_p,
@@ -1682,11 +1687,20 @@ class EmbedSurface:
         return bool(self._lib.spectra_embed_is_valid(self._handle))
 
     def figure(self) -> EmbedFigure:
-        """Create a new figure on this surface."""
+        """Create a new figure on this surface.
+
+        The first one is shown; show a later one with :meth:`set_active_figure`.
+        """
         h = self._lib.spectra_embed_figure(self._handle)
         if not h:
             raise RuntimeError("Failed to create figure")
         return EmbedFigure(h, self)
+
+    def set_active_figure(self, figure: EmbedFigure) -> None:
+        """Show another figure of this surface."""
+        if not self._lib.spectra_embed_set_active_figure(self._handle, figure._handle):
+            raise ValueError((self._lib.spectra_last_error() or b"").decode("utf-8", "replace"))
+        self._notify_changed()
 
     def resize(self, width: int, height: int) -> bool:
         """Resize the offscreen framebuffer."""

@@ -857,6 +857,23 @@ extern "C"
         return c_guard<SpectraFigure*>(nullptr, body);
     }
 
+    int spectra_embed_set_active_figure(SpectraEmbed* s, SpectraFigure* fig)
+    {
+        auto body = [&]() -> int
+        {
+            if (!given(s) || !given(fig))
+                return 0;
+            if (fig->owner != s)
+            {
+                set_last_error("the figure belongs to another surface");
+                return 0;
+            }
+            s->surface.set_active_figure(fig->ptr);
+            return 1;
+        };
+        return c_guard<int>(0, body);
+    }
+
     // ── Axes management ─────────────────────────────────────────────────────────
 
     SpectraAxes* spectra_figure_subplot(SpectraFigure* fig, int rows, int cols, int index)

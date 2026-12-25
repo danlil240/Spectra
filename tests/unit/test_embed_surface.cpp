@@ -1384,6 +1384,27 @@ TEST(EmbedCApi, AFailedResizeKeepsTheSurface)
     EXPECT_EQ(spectra_embed_render(s.embed, small.data()), 1);
 }
 
+TEST(EmbedCApi, AnotherFigureCanBeShown)
+{
+    CSurface       s;
+    const auto     first  = s.picture();
+    SpectraFigure* second = spectra_embed_figure(s.embed);
+    ASSERT_NE(second, nullptr);
+    spectra_axes_set_title(spectra_figure_subplot(second, 1, 1, 1), "Second");
+    EXPECT_EQ(spectra_embed_active_figure(s.embed), s.figure);
+    EXPECT_EQ(spectra_embed_set_active_figure(s.embed, second), 1);
+    EXPECT_EQ(spectra_embed_active_figure(s.embed), second);
+    EXPECT_TRUE(s.picture() != first);
+    EXPECT_EQ(spectra_embed_set_active_figure(s.embed, s.figure), 1);
+    EXPECT_TRUE(s.picture() == first);
+
+    CSurface other;
+    EXPECT_EQ(spectra_embed_set_active_figure(s.embed, other.figure), 0);
+    EXPECT_STRNE(spectra_last_error(), "");
+    EXPECT_EQ(spectra_embed_set_active_figure(s.embed, nullptr), 0);
+    EXPECT_EQ(spectra_embed_active_figure(s.embed), s.figure);
+}
+
 // Title, labels, limits and grid of 3D axes too.
 TEST(EmbedCApi, AxesSettersReach3DAxes)
 {

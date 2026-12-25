@@ -179,11 +179,17 @@ extern "C"
 
     /* ── Figure management ─────────────────────────────────────────────────── */
 
-    /* Create a new figure. Returns NULL on failure. */
+    /* Create a new figure. Returns NULL on failure.  The first one of a surface
+     * is active, that is drawn and gets the input; show a later one with
+     * spectra_embed_set_active_figure(). */
     SpectraFigure* spectra_embed_figure(SpectraEmbed* s);
 
     /* Get the active figure. Returns NULL if none. */
     SpectraFigure* spectra_embed_active_figure(SpectraEmbed* s);
+
+    /* Show another figure of this surface. Returns 1 on success, 0 if the figure
+     * is NULL or of another surface. */
+    int spectra_embed_set_active_figure(SpectraEmbed* s, SpectraFigure* fig);
 
     /* ── Axes management ───────────────────────────────────────────────────── */
 

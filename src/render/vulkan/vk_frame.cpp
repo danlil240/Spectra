@@ -240,10 +240,16 @@ void VulkanBackend::end_frame(FrameProfiler* profiler)
         // to shutdown/explicit flush points to avoid per-frame free churn on
         // software Vulkan drivers used in CI golden tests.  Textures hold large
         // images and pipelines are replaced rarely: flush once some are pending.
+        // So are buffers, of a program that replaces its series in every frame,
+        // once they are many or large.
+        constexpr size_t       MAX_PENDING_BUFFERS = 64;
+        constexpr VkDeviceSize MAX_PENDING_BYTES   = 64 * 1024 * 1024;
         ++frame_counter_;
         note_all_submissions_completed();
         if (!pending_texture_frees_.empty() || !pending_upload_frees_.empty()
-            || !pending_pipeline_frees_.empty())
+            || !pending_pipeline_frees_.empty()
+            || pending_buffer_frees_.size() > MAX_PENDING_BUFFERS
+            || pending_buffer_bytes_ > MAX_PENDING_BYTES)
             flush_pending_buffer_frees();
         return;
     }

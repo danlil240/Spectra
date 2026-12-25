@@ -389,6 +389,9 @@ class VulkanBackend : public Backend
         uint64_t    frame_destroyed;   // value of frame_counter_ when queued
     };
     std::vector<DeferredBufferFree> pending_buffer_frees_;
+    VkDeviceSize                    pending_buffer_bytes_ = 0;   // of all of them
+    void                            defer_free(BufferEntry&& entry);
+    static VkDeviceSize             bytes_of(const BufferEntry& entry);
     uint64_t                        frame_counter_ = 0;   // number of successful submissions
     // Highest submission index known to have completed on the GPU.
     uint64_t completed_submit_ = 0;

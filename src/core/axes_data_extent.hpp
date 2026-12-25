@@ -16,4 +16,10 @@ namespace spectra::detail
 /// false (leaving @p cx / @p cy untouched) when there is no finite data.
 bool data_center(const Axes& axes, double& cx, double& cy);
 
+/// The Y limits auto_fit() would give @p axes if it held only the data between
+/// @p x_min and @p x_max (every series type autoscale covers; an image or a
+/// contour plot counts as a whole).  Returns false, leaving @p y untouched,
+/// when there is none.
+bool fitted_y_in(const Axes& axes, double x_min, double x_max, AxisLimits& y);
+
 }   // namespace spectra::detail

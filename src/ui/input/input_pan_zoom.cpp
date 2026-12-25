@@ -6,13 +6,12 @@
 #include <array>
 #include <cstdint>
 #include <limits>
-#include <span>
 #include <string>
 #include <utility>
 #include <spectra/logger.hpp>
 
+#include "core/axes_data_extent.hpp"
 #include "core/axis_scale.hpp"
-#include "core/series_columns.hpp"
 #include "gesture_recognizer.hpp"
 #include "ui/animation/animation_controller.hpp"
 #include "ui/camera/view_presets.hpp"
@@ -2322,62 +2321,6 @@ void InputHandler::handle_gutter_move(double x, double y)
                                          active_axes_->y_limits());
 }
 
-namespace
-{
-// Y extent of the line / scatter samples whose x lies in @p xr (absolute data
-// coordinates, finite values only; positive only on a log Y axis).  False
-// when there are none.
-bool y_extent_in_x_range(const Axes& axes, AxisLimits xr, AxisLimits& out)
-{
-    const bool log_y = is_log_scale(axes.yscale());
-    double     lo    = std::numeric_limits<double>::infinity();
-    double     hi    = -lo;
-    for (const auto& sp : axes.series())
-    {
-        if (!sp || !sp->visible() || sp->excluded_from_autoscale() || sp->is_reference_line())
-            continue;
-        data::SampleView xs;
-        data::SampleView ys;
-        bool             sorted = false;
-        if (const auto* ls = dynamic_cast<const LineSeries*>(sp.get()))
-        {
-            xs     = x_samples(*ls);
-            ys     = y_samples(*ls);
-            sorted = ls->x_is_sorted();
-        }
-        else if (const auto* sc = dynamic_cast<const ScatterSeries*>(sp.get()))
-        {
-            xs     = x_samples(*sc);
-            ys     = y_samples(*sc);
-            sorted = sc->x_is_sorted();
-        }
-        const size_t n    = std::min(xs.size(), ys.size());
-        const double xoff = sp->x_offset();
-        const double yoff = sp->y_offset();
-        size_t       b    = 0;
-        size_t       e    = n;
-        if (sorted && n > 0)
-        {
-            b = xs.first(n).lower_bound(xr.min - xoff);
-            e = xs.first(n).upper_bound(xr.max - xoff);
-        }
-        for (size_t i = b; i < e; ++i)
-        {
-            const double xv = xs[i] + xoff;
-            const double yv = ys[i] + yoff;
-            if (!(xv >= xr.min && xv <= xr.max) || !std::isfinite(yv) || (log_y && !(yv > 0.0)))
-                continue;
-            lo = std::min(lo, yv);
-            hi = std::max(hi, yv);
-        }
-    }
-    if (!(lo <= hi))
-        return false;
-    out = {lo, hi};
-    return true;
-}
-}   // namespace
-
 void InputHandler::fit_gutter_axis(AxisGutter gutter, Axes* axes)
 {
     if (!axes || gutter == AxisGutter::None)
@@ -2401,21 +2344,8 @@ void InputHandler::fit_gutter_axis(AxisGutter gutter, Axes* axes)
     {
         // Y: the data inside the visible X range (what is on screen), padded
         // the way autoscale pads; the full fit when none is visible.
-        AxisLimits vis;
-        if (y_extent_in_x_range(*axes, x_reversed ? AxisLimits{x.max, x.min} : x, vis))
-        {
-            const ScaleType  ys = axes->yscale();
-            const AxisLimits a  = axis_space_limits(ys, vis);
-            const double     pad =
-                axes->autoscale_mode() == AutoscaleMode::Tight ? 0.0 : 0.05 * (a.max - a.min);
-            fy = {from_axis_space(ys, a.min - pad), from_axis_space(ys, a.max + pad)};
-            if (!(fy.max > fy.min))
-            {
-                // A flat line: centre it in a span of one unit (or a decade).
-                const double half = is_log_scale(ys) ? 0.5 : 0.5 * std::max(1.0, std::abs(vis.min));
-                fy = {from_axis_space(ys, a.min - half), from_axis_space(ys, a.max + half)};
-            }
-        }
+        const AxisLimits shown = x_reversed ? AxisLimits{x.max, x.min} : x;
+        detail::fitted_y_in(*axes, shown.min, shown.max, fy);
         if (std::isfinite(fy.min) && std::isfinite(fy.max) && fy.max > fy.min)
         {
             if (y.min > y.max)

@@ -1284,6 +1284,50 @@ static void data_extent_with_mode(const AxisExtent& x,
     stick(y_lim, y, sy, y_scale);
 }
 
+static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series,
+                              double                                      window_min,
+                              double                                      window_max,
+                              AxisExtent&                                 y_ext);
+
+bool detail::fitted_y_in(const Axes& axes, double x_min, double x_max, AxisLimits& y)
+{
+    AxisExtent ext;
+    windowed_y_extent(axes.series(), x_min, x_max, ext);
+    AxisExtent sticky;
+    const bool include_hidden = autoscale_includes_hidden(axes.series());
+    for (const auto& s : axes.series())
+    {
+        if (!s || s->excluded_from_autoscale() || (!include_hidden && !s->visible()))
+            continue;
+        AxisExtent sx;
+        AxisExtent sy;
+        if (!consume_sticky_extent(*s, sx, sy) || !sy.valid())
+            continue;
+        sticky.consume(sy.min);
+        sticky.consume(sy.max);
+        const bool grid = dynamic_cast<const ImageSeries*>(s.get()) != nullptr
+                          || dynamic_cast<const ContourSeries*>(s.get()) != nullptr;
+        if (grid && sx.valid() && sx.min <= x_max && sx.max >= x_min)
+        {
+            ext.consume(sy.min);
+            ext.consume(sy.max);
+        }
+    }
+    if (!ext.valid() || (is_log_scale(axes.yscale()) && !ext.has_positive()))
+        return false;
+    AxisLimits x;
+    data_extent_with_mode(AxisExtent{},
+                          ext,
+                          AxisExtent{},
+                          sticky,
+                          axes.autoscale_mode(),
+                          axes.xscale(),
+                          axes.yscale(),
+                          x,
+                          y);
+    return true;
+}
+
 static bool latest_x_value(const std::vector<std::unique_ptr<Series>>& series, double& latest_x)
 {
     bool has_value = false;

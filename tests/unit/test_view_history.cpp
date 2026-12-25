@@ -13,6 +13,7 @@
 #include <vector>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series_image.hpp>
 
 #include "ui/animation/animation_controller.hpp"
 #include "ui/commands/undo_manager.hpp"
@@ -1803,6 +1804,52 @@ TEST_F(ViewInputFixture, AFitOfReversedLinkedAxesFitsAllTheirData)
         EXPECT_GE(ax->y_limits().min, 1000.0);
         EXPECT_LE(ax->y_limits().max, 0.0);
     }
+}
+
+// A double-click on the Y tick labels fits bars, stems and images as well, and
+// bars stand on the axis as after Fit.
+TEST_F(ViewInputFixture, FitYLooksAtEverySeriesType)
+{
+    GestureRecognizer gesture;
+    handler_.set_gesture_recognizer(&gesture);
+    std::vector<float> x, bars, line;
+    for (int i = 0; i < 20; ++i)
+    {
+        x.push_back(static_cast<float>(i));
+        line.push_back(4.0f + 0.1f * static_cast<float>(i));
+        bars.push_back(10.0f + static_cast<float>(i));
+    }
+    axes().line(x, line);
+    axes().bar(x, bars);
+    axes().auto_fit();
+    const AxisLimits fit = axes().y_limits();
+    ASSERT_GE(fit.max, 29.0);
+
+    const auto fit_y = [&]
+    {
+        gesture.cancel_click();
+        axes().ylim(-500.0, 500.0);
+        for (int i = 0; i < 2; ++i)
+        {
+            handler_.on_mouse_button(kLeft, kPress, 0, vp().x - 20.0, py(0.5));
+            handler_.on_mouse_button(kLeft, kRelease, 0, vp().x - 20.0, py(0.5));
+        }
+        return axes().y_limits();
+    };
+    const AxisLimits all = fit_y();
+    EXPECT_NEAR(all.min, fit.min, 1e-6);
+    EXPECT_NEAR(all.max, fit.max, 1e-6);
+
+    // Only the bars on screen.
+    axes().xlim(-1.0, 4.5);
+    const AxisLimits some = fit_y();
+    EXPECT_GE(some.max, 14.0);
+    EXPECT_LT(some.max, 16.0);
+
+    axes().imshow(std::vector<float>(4, 1.0f), 2, 2).extent(0.0, 3.0, -50.0, 50.0);
+    const AxisLimits image = fit_y();
+    EXPECT_LE(image.min, -50.0);
+    EXPECT_GE(image.max, 50.0);
 }
 
 TEST_F(ViewInputFixture, ClosingTheFigureDropsItsHistory)

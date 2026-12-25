@@ -105,7 +105,7 @@ Keep the axes that `subplot3d()` returns. On 0.8.1 and older, `sp.gca()` after a
 ## Hide the axes
 
 `ax.show_axes(False)` leaves the data, title and legend: no frame, grid, ticks or labels. It works in 2D
-and 3D, and `plt.axis("off")` does the same in `spectra.pyplot`. It needs a version newer than 0.8.1;
+and 3D, and `plt.axis("off")` does the same in `spectra.pyplot`. It needs 0.9.0 or newer;
 older ones answer with a `BackendError` or have no such method.
 
 ## matplotlib-style code

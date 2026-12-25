@@ -99,7 +99,7 @@ int main() {
 ## Hide the axes
 
 `ax.show_axes(false)` leaves the data, title and legend of a 2D or 3D plot: no frame, grid, ticks or labels.
-It is newer than 0.8.1, so with that release the code does not compile.
+It is new in 0.9.0: with older releases the code does not compile.
 
 ## Animate
 

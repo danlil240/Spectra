@@ -169,7 +169,7 @@ A topic published by any process shows up in the running app:
 
 ## Commands
 
-`list_commands` is the authority. These are the ones in 0.8.1, without the add-on commands.
+`list_commands` is the authority. These are the ones in 0.9.0, without the add-on commands.
 
 | Area | Command ids |
 |---|---|
@@ -179,13 +179,13 @@ A topic published by any process shows up in the running app:
 | Figures | `figure.new`, `figure.close`, `figure.reopen_closed`, `figure.next_tab`, `figure.prev_tab`, `figure.tab_1` to `figure.tab_9`, `figure.move_to_window`, `figure.add_subplot_right`, `figure.add_subplot_below` |
 | App | `app.new_window`, `app.close_window`, `app.quit`, `app.cancel`, `app.command_palette` |
 | Panes | `view.split_right`, `view.split_down`, `view.close_split`, `view.reset_splits`, `view.equalize_splits`, `view.focus_next_pane`, `view.focus_prev_pane`, `view.arrange_grid`, `view.arrange_side_by_side`, `view.arrange_stacked` |
-| View | `view.autofit` (active axes), `view.reset` (all axes), `view.home`, `view.back`, `view.forward`, `view.zoom_in`, `view.zoom_out`, `view.pan_left`, `view.pan_right`, `view.pan_up`, `view.pan_down`, `view.follow_live`, `view.fullscreen` |
+| View | `view.autofit` (active axes), `view.reset` (all axes), `view.home`, `view.back`, `view.forward`, `view.zoom_in`, `view.zoom_out`, `view.pan_left`, `view.pan_right`, `view.pan_up`, `view.pan_down`, `view.page_up`, `view.page_down`, `view.follow_live`, `view.fullscreen` |
 | Show or hide | `view.toggle_grid`, `view.toggle_legend`, `view.toggle_border`, `view.toggle_crosshair`, `view.toggle_spikes_3d` |
 | Read values | `view.add_data_tip`, `view.tip_next_extremum`, `view.tip_prev_extremum`, `view.clear_data_tips`, `view.toggle_compare_at_x`, `view.compare_toggle_nearest`, `view.compare_toggle_sort` |
 | 3D | `view.3d_front`, `view.3d_back`, `view.3d_left`, `view.3d_right`, `view.3d_top`, `view.3d_bottom`, `view.3d_iso`, `view.3d_toggle_projection`, `view.3d_equal_aspect` |
 | Axes | `axes.edit_properties`, `axes.toggle_x_log`, `axes.toggle_y_log`, `axes.toggle_x_datetime`, `axes.link_x`, `axes.link_y`, `axes.link_z`, `axes.link_all`, `axes.link_x_all_figures`, `axes.unlink_all` |
 | Plot | `plot.as_line`, `plot.as_scatter`, `plot.as_bar`, `plot.as_histogram`, `plot.function`, `plot.hline`, `plot.vline`, `plot.hline_zero`, `plot.vline_zero` |
-| Series | `series.cycle_selection`, `series.deselect`, `series.edit_style`, `series.copy`, `series.cut`, `series.paste`, `series.delete` |
+| Series | `series.cycle_selection`, `series.cycle_selection_back`, `series.deselect`, `series.edit_style`, `series.copy`, `series.cut`, `series.paste`, `series.delete` |
 | Analysis | `data.statistics`, `data.show_spectrum`, `data.show_spectrogram`, `data.spectrum_options`, `data.refresh_spectrum` |
 | Mouse tools | `tool.pan`, `tool.box_zoom`, `tool.select`, `tool.measure`, `tool.annotate`, `tool.roi` |
 | Look | `theme.night`, `theme.dark`, `theme.light`, `theme.high_contrast`, `theme.toggle`, `style.default`, `style.paper`, `style.talk`, `style.minimal`, `style.dark-paper` |

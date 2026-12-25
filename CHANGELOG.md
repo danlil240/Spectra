@@ -11,6 +11,16 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-26
+
+Panels leave the window and come back, a CSV file can be replaced by another one or compared with others,
+and several hundred faults are fixed, among them crashes and damaged GIF recordings. Files of 0.8.1 open
+as before; the file formats, the IPC protocol (2.0) and the plugin API (2.3) are the same.
+
+**Before you update:** programs that use the C++ library must be compiled again. `spectra.pyplot.imshow`
+now has row `i` at `y = i`, like matplotlib. In the ROS Parameter Editor a value is sent only when you press
+**Apply**.
+
 ### Added
 
 - Panels leave the window: drag the header of Topics, Log Browser, Plugins or an add-on's panel out of
@@ -1997,7 +2007,8 @@ First tagged release.
 - Packaging: `.deb`, `.rpm`, AppImage, macOS and Windows installers, man page and shell
   completions.
 
-[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/danlil240/Spectra/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/danlil240/Spectra/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/danlil240/Spectra/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/danlil240/Spectra/compare/v0.6.0...v0.7.0

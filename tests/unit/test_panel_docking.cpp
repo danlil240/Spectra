@@ -412,7 +412,10 @@ TEST_F(PanelDockingTest, ThePanelTakesTheHighlightedPlaceBesideOthers)
     ImGui::GetIO().AddMousePosEvent(700.0f, 645.0f);
     frames(20);
     ImRect mark(ImVec2(FLT_MAX, FLT_MAX), ImVec2(-FLT_MAX, -FLT_MAX));
-    for (const ImDrawVert& v : ui::canvas_overlay_draw_list()->VtxBuffer)
+    // Its window by name: canvas_overlay_draw_list() is only for within a frame.
+    const ImGuiWindow* layer = ImGui::FindWindowByName("##canvas_overlay_layer");
+    ASSERT_NE(layer, nullptr);
+    for (const ImDrawVert& v : layer->DrawList->VtxBuffer)
         mark.Add(v.pos);
     ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
     frames(8);

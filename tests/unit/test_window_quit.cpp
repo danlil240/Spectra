@@ -352,8 +352,9 @@ TEST_F(WindowQuit, SecondWindowClosesWithItsLastFigureOrCloseWindow)
     WindowUIContext& ui2 = *wm->windows().back()->ui_ctx;
     ASSERT_TRUE(ui2.cmd_registry.execute("figure.close"));
     steps(3);
-    EXPECT_FALSE(ui2.document.prompt().is_open()) << "an empty figure asked to be saved";
-    EXPECT_EQ(wm->window_count(), 1u) << "the second window stayed open without figures";
+    ASSERT_EQ(wm->window_count(), 1u)
+        << "the second window stayed open without figures"
+        << (ui2.document.prompt().is_open() ? ": an empty figure asked to be saved" : "");
     EXPECT_EQ(wm->windows().front(), main_win);
 
     // File > Close Window (Ctrl+Shift+W) closes a second window with its figures.
@@ -366,9 +367,9 @@ TEST_F(WindowQuit, SecondWindowClosesWithItsLastFigureOrCloseWindow)
     ASSERT_TRUE(ui3.cmd_registry.execute("app.close_window"));
     steps(3);
     // Unsaved changes (the new tab) ask first, like the title-bar close.
-    if (ui3.document.prompt().is_open())
+    if (wm->window_count() == 2u)
     {
-        EXPECT_EQ(wm->window_count(), 2u);
+        ASSERT_TRUE(ui3.document.prompt().is_open());
         ui3.document.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
         steps(3);
     }

@@ -1,4 +1,8 @@
+#include <algorithm>
+#include <cmath>
+#include <format>
 #include <gtest/gtest.h>
+#include <numbers>
 #include <spectra/axes.hpp>
 #include <spectra/series.hpp>
 #include <vector>
@@ -61,6 +65,47 @@ TEST(PlotAnnotations, FunctionPlotParabola)
     EXPECT_FLOAT_EQ(line.x_data()[0], -2.0f);
     EXPECT_FLOAT_EQ(line.y_data()[0], 4.0f);
     EXPECT_FLOAT_EQ(line.y_data()[2], 0.0f);
+}
+
+// A fast function needs more samples than 200: with 4 in a period the line shows
+// a beat that the function does not have, and with one it is flat.
+TEST(PlotAnnotations, FunctionHasTheSamplesThatItsCurveNeeds)
+{
+    spectra::CompileOptions options;
+    options.plain_names = true;
+    spectra::ExpressionEngine expr;
+    for (const double hz : {0.1, 5.0, 20.0, 200.0})
+    {
+        ASSERT_TRUE(expr.compile(std::format("2*sin(2*pi*{}*x)+3", hz), options).ok);
+        const int n = spectra::ui::function_sample_count(expr, 0.0, 10.0);
+        EXPECT_GE(n, 2000);
+        EXPECT_TRUE(spectra::ui::function_samples_suffice(expr, 0.0, 10.0, n)) << hz;
+        spectra::Axes ax;
+        const auto&   line  = spectra::ui::add_function_plot(ax, expr, 0.0, 10.0, n);
+        double        worst = 0.0;
+        for (size_t i = 0; i + 1 < line.point_count(); ++i)
+        {
+            const double x   = 0.5 * (line.x_data()[i] + line.x_data()[i + 1]);
+            const double y   = 0.5 * (line.y_data()[i] + line.y_data()[i + 1]);
+            const double arg = 2.0 * std::numbers::pi * hz * x;
+            worst            = std::max(worst, std::abs(y - (2.0 * std::sin(arg) + 3.0)));
+        }
+        EXPECT_LT(worst, 0.05) << hz;
+    }
+    EXPECT_FALSE(spectra::ui::function_samples_suffice(expr, 0.0, 10.0, 200));
+    EXPECT_FALSE(spectra::ui::function_samples_suffice(expr, 0.0, 10.0, 2000));
+
+    // Jumps stay steep with any number of samples.
+    ASSERT_TRUE(expr.compile("floor(x)", options).ok);
+    const int steps = spectra::ui::function_sample_count(expr, 0.0, 10.0);
+    EXPECT_TRUE(spectra::ui::function_samples_suffice(expr, 0.0, 10.0, steps));
+
+    ASSERT_TRUE(expr.compile("x^2", options).ok);
+    EXPECT_EQ(spectra::ui::function_sample_count(expr, 0.0, 10.0), 2000);
+    EXPECT_TRUE(spectra::ui::function_samples_suffice(expr, 0.0, 10.0, 50));
+    // The values depend on the number of samples itself.
+    ASSERT_TRUE(expr.compile("sin(i/5)", options).ok);
+    EXPECT_EQ(spectra::ui::function_sample_count(expr, 0.0, 10.0), 200);
 }
 
 // QA S2-41: Plot Function offered the padded view range (-24.9995 ..

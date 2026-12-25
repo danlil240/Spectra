@@ -50,6 +50,8 @@ class PlotOverlayDialog
     double xmin_         = -1.0;
     double xmax_         = 1.0;
     int    samples_      = 200;
+    bool   own_samples_  = false;   // the user set samples_, else it follows the curve
+    bool   too_few_      = false;   // samples_ do not show the curve as it is
     char   formula_[256] = "x^2";
 
     std::string validation_error_;

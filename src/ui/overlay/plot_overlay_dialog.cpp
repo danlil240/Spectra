@@ -83,6 +83,7 @@ void PlotOverlayDialog::open(Figure* figure, Axes* axes, Mode mode, UndoManager*
     {
         std::strncpy(formula_, "x^2", sizeof(formula_) - 1);
         formula_[sizeof(formula_) - 1] = '\0';
+        own_samples_                   = false;
         validate_function();
     }
 }
@@ -105,6 +106,7 @@ void PlotOverlayDialog::validate_function()
 {
     validation_error_.clear();
     formula_valid_ = false;
+    too_few_       = false;
     ExpressionEngine engine;
     CompileOptions   options;
     options.plain_names        = true;
@@ -117,6 +119,11 @@ void PlotOverlayDialog::validate_function()
     // A misspelt name would plot NaN everywhere.
     validation_error_ = ExpressionPoints(engine).unknown_names_error();
     formula_valid_    = validation_error_.empty();
+    if (!formula_valid_)
+        return;
+    if (!own_samples_)
+        samples_ = function_sample_count(engine, xmin_, xmax_);
+    too_few_ = !function_samples_suffice(engine, xmin_, xmax_, samples_);
 }
 
 void PlotOverlayDialog::apply()
@@ -163,8 +170,7 @@ void PlotOverlayDialog::apply()
                 created = &add_vertical_reference_line(*ax, value_);
                 break;
             case Mode::Function:
-                samples_ = std::clamp(samples_, 2, 100000);
-                created  = &add_function_plot(*ax, engine, xmin_, xmax_, samples_, formula_);
+                created = &add_function_plot(*ax, engine, xmin_, xmax_, samples_, formula_);
                 break;
         }
     };
@@ -261,12 +267,21 @@ void PlotOverlayDialog::draw()
             {
                 validate_function();
             }
-            ImGui::InputDouble("X min", &xmin_, 0.0, 0.0, "%.8g");
-            ImGui::InputDouble("X max", &xmax_, 0.0, 0.0, "%.8g");
-            ImGui::InputInt("Samples", &samples_);
-            samples_ = std::clamp(samples_, 2, 100000);
+            if (ImGui::InputDouble("X min", &xmin_, 0.0, 0.0, "%.8g"))
+                validate_function();
+            if (ImGui::InputDouble("X max", &xmax_, 0.0, 0.0, "%.8g"))
+                validate_function();
+            if (ImGui::InputInt("Samples", &samples_))
+            {
+                samples_     = std::clamp(samples_, 2, FUNCTION_SAMPLES_MAX);
+                own_samples_ = true;
+                validate_function();
+            }
             if (!formula_valid_ && !validation_error_.empty())
                 ImGui::TextColored(to_imvec4(theme().error), "%s", validation_error_.c_str());
+            else if (too_few_)
+                ImGui::TextColored(to_imvec4(theme().warning),
+                                   "Too few samples: the line will not show the whole curve");
             ImGui::TextDisabled("Use variable x; e.g. x^2, sin(x), 2*x+1");
             break;
     }

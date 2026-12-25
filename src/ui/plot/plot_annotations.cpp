@@ -3,11 +3,15 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <locale>
+#include <numbers>
 #include <span>
 #include <sstream>
 #include <spectra/axes.hpp>
 #include <spectra/series.hpp>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "math/expression_engine.hpp"
@@ -40,6 +44,104 @@ LineSeries& add_vertical_reference_line(Axes& ax, double x, std::string_view lab
     return line;
 }
 
+namespace
+{
+
+struct FunctionSamples
+{
+    std::vector<double> x;
+    std::vector<double> y;
+};
+
+FunctionSamples sample_function(ExpressionEngine& expr, double xmin, double xmax, int n)
+{
+    FunctionSamples  out{std::vector<double>(static_cast<size_t>(n)),
+                        std::vector<double>(static_cast<size_t>(n))};
+    const double     dx = (xmax - xmin) / static_cast<double>(n - 1);
+    ExpressionPoints points(expr);
+    for (size_t k = 0; k < out.x.size(); ++k)
+    {
+        out.x[k] = xmin + dx * static_cast<double>(k);
+        out.y[k] = points.evaluate(out.x[k], 0.0, k, out.x.size());
+    }
+    return out;
+}
+
+// More samples to compare n with, at other phases of any oscillation: twice as many
+// could all fall on the same phase as the first ones.
+int more_samples(int n)
+{
+    return static_cast<int>(std::ceil(static_cast<double>(n) * std::numbers::phi));
+}
+
+// How many of the values `more` are away from the line through `few` by more
+// than `tolerance` of the height of the curve, as a part of all.
+double part_off_line(const FunctionSamples& few, const FunctionSamples& more, double tolerance)
+{
+    std::vector<double> errors;
+    errors.reserve(more.y.size());
+    double lo = std::numeric_limits<double>::infinity();
+    double hi = -std::numeric_limits<double>::infinity();
+    for (size_t j = 0; j < more.y.size(); ++j)
+    {
+        const double at = static_cast<double>(j) * static_cast<double>(few.y.size() - 1)
+                          / static_cast<double>(more.y.size() - 1);
+        const size_t k    = std::min(static_cast<size_t>(at), few.y.size() - 2);
+        const double line = std::lerp(few.y[k], few.y[k + 1], at - static_cast<double>(k));
+        if (!std::isfinite(more.y[j]) || !std::isfinite(line))
+            continue;
+        lo = std::min(lo, more.y[j]);
+        hi = std::max(hi, more.y[j]);
+        errors.push_back(std::abs(more.y[j] - line));
+    }
+    if (errors.empty())
+        return 0.0;
+    const double allowed = tolerance * (hi - lo);
+    const auto   off     = std::ranges::count_if(errors, [&](double e) { return e > allowed; });
+    return static_cast<double>(off) / static_cast<double>(errors.size());
+}
+
+bool reads_sample_index(const ExpressionEngine& expr)
+{
+    return std::ranges::any_of(expr.variables(),
+                               [](const std::string& name) { return name == "i" || name == "n"; });
+}
+
+}   // namespace
+
+bool function_samples_suffice(ExpressionEngine& expr, double xmin, double xmax, int n)
+{
+    constexpr double SEEN = 0.01;
+    constexpr double FEW  = 0.02;   // a few steep places: the jumps of floor(x)
+    n                     = std::clamp(n, 2, FUNCTION_SAMPLES_MAX);
+    return reads_sample_index(expr)
+           || part_off_line(sample_function(expr, xmin, xmax, n),
+                            sample_function(expr, xmin, xmax, more_samples(n)),
+                            SEEN)
+                  <= FEW;
+}
+
+int function_sample_count(ExpressionEngine& expr, double xmin, double xmax)
+{
+    constexpr int    BY_INDEX = 200;
+    constexpr int    FIRST    = 2000;   // more than one for every pixel of a wide plot
+    constexpr double CLOSE    = 0.002;
+    if (reads_sample_index(expr))
+        return BY_INDEX;
+    int             n       = FIRST;
+    FunctionSamples samples = sample_function(expr, xmin, xmax, n);
+    while (n < FUNCTION_SAMPLES_MAX)
+    {
+        const int       next = std::min(more_samples(n), FUNCTION_SAMPLES_MAX);
+        FunctionSamples more = sample_function(expr, xmin, xmax, next);
+        if (part_off_line(samples, more, CLOSE) == 0.0)
+            break;
+        n       = next;
+        samples = std::move(more);
+    }
+    return n;
+}
+
 LineSeries& add_function_plot(Axes&             ax,
                               ExpressionEngine& expr,
                               double            xmin,
@@ -48,21 +150,9 @@ LineSeries& add_function_plot(Axes&             ax,
                               std::string_view  label,
                               std::string_view  fmt)
 {
-    n = std::clamp(n, 2, 100000);
-    std::vector<double> xs(static_cast<size_t>(n));
-    std::vector<double> ys(static_cast<size_t>(n));
-
-    const double     dx = (xmax - xmin) / static_cast<double>(n - 1);
-    ExpressionPoints points(expr);
-    for (int i = 0; i < n; ++i)
-    {
-        const size_t k = static_cast<size_t>(i);
-        const double x = xmin + dx * static_cast<double>(i);
-        xs[k]          = x;
-        ys[k]          = points.evaluate(x, 0.0, k, static_cast<size_t>(n));
-    }
-
-    auto& line = ax.plot(std::span<const double>(xs), std::span<const double>(ys), fmt);
+    const FunctionSamples f =
+        sample_function(expr, xmin, xmax, std::clamp(n, 2, FUNCTION_SAMPLES_MAX));
+    auto& line = ax.plot(std::span<const double>(f.x), std::span<const double>(f.y), fmt);
     if (label.empty())
         line.label("f(x)");
     else

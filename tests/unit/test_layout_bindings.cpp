@@ -2205,8 +2205,7 @@ TEST(LayoutSession, BindingsFollowTheFigures)
     // Exported after that, it opens with the new file and names no folder of ours.
     const std::string again = (root / "again.spectra").string();
     opened.export_to(again);
-    std::ifstream     in(again);
-    const std::string json{std::istreambuf_iterator<char>(in), {}};
+    const std::string json = read_file(again);
     EXPECT_NE(json.find("csv://run2.csv?x=t#u"), std::string::npos) << json;
     EXPECT_EQ(json.find(root.filename().string()), std::string::npos) << json;
     OpenedLayout reopened(again);

@@ -131,6 +131,23 @@ class _Column:
     def to_numpy(self):
         return self.values
 
+    def fillna(self, value):
+        np = pytest.importorskip("numpy")
+        return _Column(np.where(np.isnan(self.values), value, self.values), self.index)
+
+
+class _Frame(dict):
+    """As _Column, for a DataFrame of numbers."""
+
+    index = _Column([0, 1, 2])
+
+    @property
+    def columns(self):
+        return list(self)
+
+    def select_dtypes(self, include):
+        return self
+
 
 def test_pandas_options_without_effect_are_reported(easy, recwarn):
     from spectra import _pandas_backend
@@ -142,6 +159,30 @@ def test_pandas_options_without_effect_are_reported(easy, recwarn):
     _pandas_backend.plot(data, logy=True, legend=False)   # reported once
     assert [str(w.message) for w in recwarn if "pandas" in str(w.message)] == [
         "the spectra pandas backend ignores the option 'logy'"]
+
+
+def test_pandas_areas_and_bars_are_stacked(easy, recwarn):
+    from spectra import _pandas_backend
+
+    nan = float("nan")
+    frame = _Frame(a=_Column([1.0, 2.0, 3.0]), b=_Column([-1.0, 0.0, -2.0]),
+                   c=_Column([nan, 4.0, 1.0]))
+
+    def bands():
+        return [tuple(d["samples"][1][k] for k in ("lower", "upper"))
+                for d in _doc(easy._session, easy._current_fig.id)["data"].values()]
+
+    _pandas_backend.plot(frame, kind="area")
+    assert bands() == [([0, 0, 0], [1, 2, 3]), ([-1, 0, -2], [0, 0, 0]), ([1, 2, 3], [1, 6, 4])]
+    _pandas_backend.plot(_Frame(a=frame["a"], c=_Column([5.0, 4.0, 1.0])), kind="area",
+                         stacked=False)
+    assert bands() == [([0, 0, 0], [1, 2, 3]), ([0, 0, 0], [5, 4, 1])]
+    mixed = _Frame(a=_Column([1.0, -2.0, 3.0]), b=_Column([-3.0, -1.0, 1.0]))
+    with pytest.raises(ValueError, match="'a' has both"):
+        _pandas_backend.plot(mixed, kind="area")
+    ax = _pandas_backend.plot(mixed, kind="bar", stacked=True)
+    assert [s._bars[2] for s in ax.spectra_axes.series] == [[0, 0, 0], [0, -2, 3]]
+    assert not [w for w in recwarn if "pandas" in str(w.message)]
 
 
 def _run_live(easy, callback, seconds, **kwargs):

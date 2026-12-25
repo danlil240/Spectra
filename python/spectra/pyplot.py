@@ -1206,7 +1206,7 @@ def errorbar(x, y, yerr=None, xerr=None, fmt="", **kwargs):
 
 
 def fill_between(x, y1, y2=0, alpha=None, **kwargs):
-    """Fill the area between ``y1`` and ``y2`` (a scalar or an array) over ``x``.
+    """Fill the area between ``y1`` and ``y2`` (scalars or arrays) over ``x``.
 
     ``where`` and ``interpolate`` work as in matplotlib.  The edges are drawn
     only with an ``edgecolor``, in the colour of the fill.

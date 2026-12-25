@@ -265,7 +265,7 @@ class TestErrorbar:
             easy.errorbar([0, 1, 2], [0, 0, 0], yerr=[1])
 
     def test_bad_fmt(self, fake_axes):
-        with pytest.raises(ValueError, match="fmt"):
+        with pytest.raises(ValueError, match="format string"):
             easy.errorbar([0], [0], fmt="line")
         with pytest.raises(ValueError, match="colour"):
             easy.errorbar([0], [0], yerr=1, ecolor="nocolour")

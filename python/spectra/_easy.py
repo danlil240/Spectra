@@ -1571,7 +1571,7 @@ def barh(
 
 def fill_between(
     x: ArrayLike,
-    y1: ArrayLike,
+    y1: Union[ArrayLike, float],
     y2: Union[ArrayLike, float] = 0.0,
     color: Union[str, Tuple, List, None] = None,
     alpha: float = 0.25,
@@ -1581,7 +1581,7 @@ def fill_between(
     where: Any = None,
     interpolate: bool = False,
 ):
-    """Fill the area between ``y1`` and ``y2`` (a scalar or an array) over ``x``.
+    """Fill the area between ``y1`` and ``y2`` (scalars or arrays) over ``x``.
 
     Drawn by the native band series: a translucent fill with optional edge
     lines.  ``alpha`` is the fill opacity.  ``where`` (one bool per point)
@@ -1596,8 +1596,8 @@ def fill_between(
     """
     _check_color(color)
     xv = _to_values(x)
-    a = _to_values(y1)
-    b = _to_values([float(y2)] * len(xv) if isinstance(y2, (int, float)) else y2)
+    a, b = (_to_values([float(y)] * len(xv) if isinstance(y, numbers.Real) else y)
+            for y in (y1, y2))
     if not len(xv) == len(a) == len(b):
         raise ValueError(f"x, y1 and y2 must have the same length ({len(xv)}, {len(a)}, {len(b)})")
     # A constant edge (fill down to a baseline) is sticky, like a bar baseline.

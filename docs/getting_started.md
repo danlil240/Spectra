@@ -350,7 +350,8 @@ zooming), `sp.use_inline(width=..., height=..., theme=...)` switches back; the
 - `savefig` also takes a binary file object (`io.BytesIO()`), and string x values
   (`plt.plot(["mon", "tue"], [1, 3])`) become category ticks.
 - pandas: `pd.options.plotting.backend = "spectra"` makes `df.plot(...)` draw with Spectra
-  (kinds line, scatter, bar, barh, hist, box, area).
+  (kinds line, scatter, bar, barh, hist, box, area; `stacked=` works for areas, bars and
+  lines, and areas are stacked unless you pass `stacked=False`).
 
 ```python
 import spectra.pyplot as plt

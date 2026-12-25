@@ -1089,6 +1089,15 @@ TEST(DataSidebar, CloseIsTheLastSourceMenuItemAfterASeparator)
                                         RowMenuItem::Separator,
                                         RowMenuItem::Close}));
 
+    RowMenuState replaceable = csv_file;
+    replaceable.can_replace  = true;
+    EXPECT_EQ(row_menu_items(replaceable),
+              (std::vector<RowMenuItem>{RowMenuItem::ExpandOrCollapse,
+                                        RowMenuItem::Open,
+                                        RowMenuItem::Replace,
+                                        RowMenuItem::Separator,
+                                        RowMenuItem::Close}));
+
     RowMenuState live = csv_file;
     live.state        = DataSource::State::Running;
     live.has_details  = true;
@@ -1376,4 +1385,161 @@ TEST(DataSidebar, StatusMessageFadesOut)
 
     ImGui::DestroyContext();
     spectra::ui::ThemeManager::set_current(nullptr);
+}
+
+// Replace File... of a CSV file: the new one is in its place, plotted against the
+// same column, until undo.
+TEST(DataSidebar, AReplacedFileIsListedInPlaceOfTheOldOne)
+{
+    const auto write = [](const char* name, const char* text)
+    {
+        const std::string path = temp_path(name);
+        std::ofstream(path) << text;
+        return path;
+    };
+    const std::string one = write("replace_1.csv", "t,a,b\n0,1,5\n1,2,6\n");
+    const std::string two = write("replace_2.csv", "b,t,a\n7,0,1\n8,1,2\n9,2,3\n");
+
+    DataSidebar              sidebar;
+    std::vector<std::string> asked;
+    BuiltinProviderHooks     hooks;
+    hooks.replace_csv_file = [&](const std::string& path) { asked.push_back(path); };
+    CsvProvider* csv       = install_builtin_providers(sidebar.model(), hooks);
+    sidebar.set_csv_provider(csv);
+    spectra::UndoManager undo;
+    sidebar.set_undo_manager(&undo);
+    const uint64_t id = csv->open_file(one);
+    ASSERT_TRUE(csv->set_x_column(id, 2));
+
+    ASSERT_TRUE(csv->supports_replace());
+    csv->replace_source(id);
+    EXPECT_EQ(asked, std::vector<std::string>{one});
+
+    const auto data = std::make_shared<const spectra::CsvData>(spectra::parse_csv(two));
+    sidebar.replace_csv_file(one, two, data, false);
+    ASSERT_EQ(csv->files().size(), 1u);
+    EXPECT_EQ(csv->files()[0].path, two);
+    EXPECT_EQ(csv->files()[0].x_col, 0) << "b, which is the first column now";
+    EXPECT_EQ(sidebar.model().source_count(), 1u);
+
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(csv->files().size(), 1u);
+    EXPECT_EQ(csv->files()[0].path, one);
+    EXPECT_EQ(csv->files()[0].x_col, 2);
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(csv->files().size(), 1u);
+    EXPECT_EQ(csv->files()[0].path, two);
+    ASSERT_TRUE(undo.undo());
+
+    // Some curves still show the old one.
+    sidebar.replace_csv_file(one, two, data, true);
+    EXPECT_EQ(csv->files().size(), 2u);
+    std::filesystem::remove(one);
+    std::filesystem::remove(two);
+}
+
+// The files of an opened workspace or layout are listed without being read.
+TEST(DataSidebar, AFileThatIsNotLoadedCanBeReplaced)
+{
+    const std::string two = temp_path("replace_unread.csv");
+    std::ofstream(two) << "t,a\n0,1\n";
+    const std::string        one = temp_path("replace_gone.csv");
+    DataSidebar              sidebar;
+    std::vector<std::string> asked;
+    BuiltinProviderHooks     hooks;
+    hooks.replace_csv_file = [&](const std::string& path) { asked.push_back(path); };
+    CsvProvider* csv       = install_builtin_providers(sidebar.model(), hooks);
+    sidebar.set_csv_provider(csv);
+    spectra::UndoManager undo;
+    sidebar.set_undo_manager(&undo);
+    sidebar.add_unloaded_files({one});
+    sidebar.model().refresh();
+    ASSERT_EQ(sidebar.model().sources(0).size(), 1u);
+    csv->replace_source(sidebar.model().sources(0)[0].key);
+    EXPECT_EQ(asked, std::vector<std::string>{one});
+
+    sidebar.replace_csv_file(one,
+                             two,
+                             std::make_shared<const spectra::CsvData>(spectra::parse_csv(two)),
+                             false);
+    EXPECT_EQ(sidebar.files(), std::vector<std::string>{two});
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(sidebar.files(), std::vector<std::string>{one});
+    ASSERT_TRUE(undo.redo());
+    EXPECT_EQ(sidebar.files(), std::vector<std::string>{two});
+    std::filesystem::remove(two);
+}
+
+// With the mouse: right-click on the file, then on the menu item.
+TEST(DataSidebar, TheMenuOfACsvFileAsksForItsReplacement)
+{
+    const std::string path = temp_path("replace_menu.csv");
+    std::ofstream(path) << "t,a\n0,1\n1,2\n";
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    LayoutManager            lm;
+    DataSidebar              sidebar;
+    std::vector<std::string> asked;
+    BuiltinProviderHooks     hooks;
+    hooks.replace_csv_file = [&](const std::string& file) { asked.push_back(file); };
+    CsvProvider* csv       = install_builtin_providers(sidebar.model(), hooks);
+    sidebar.set_layout_manager(&lm);
+    sidebar.set_csv_provider(csv);
+    ASSERT_NE(csv->open_file(path), 0u);
+    lm.set_left_panel_visible(true);
+    lm.update(1280.0f, 800.0f);
+
+    const auto frame = [&]
+    {
+        ImGui::NewFrame();
+        sidebar.draw();
+        ImGui::Render();
+    };
+    const auto click = [&](ImVec2 at, int button)
+    {
+        io.AddMousePosEvent(at.x, at.y);
+        frame();
+        io.AddMouseButtonEvent(button, true);
+        frame();
+        io.AddMouseButtonEvent(button, false);
+        frame();
+        frame();
+    };
+    frame();
+    frame();
+    const auto panel = lm.left_panel_rect();
+    // The items above Close, from the top; rows from the top until one has the menu.
+    for (float y = panel.y + 20.0f; y < panel.y + 300.0f && asked.empty(); y += 8.0f)
+        for (int item = 0; item < 3 && asked.empty(); ++item)
+        {
+            click(ImVec2(panel.x + panel.w * 0.5f, y), 1);
+            const auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+            if (popups.empty() || !popups.back().Window)
+                break;
+            // The right-click selected its row.
+            const auto selected = static_cast<size_t>(sidebar.model().selected());
+            if (sidebar.model().rows().at(selected).kind != RowKind::Source)
+                break;
+            const ImGuiWindow* menu = popups.back().Window;
+            const float        top  = menu->Pos.y + menu->WindowPadding.y;
+            click(ImVec2(menu->Pos.x + 30.0f,
+                         top
+                             + (static_cast<float>(item) + 0.5f)
+                                   * ImGui::GetTextLineHeightWithSpacing()),
+                  0);
+        }
+    EXPECT_EQ(asked, std::vector<std::string>{path});
+    EXPECT_EQ(csv->files().size(), 1u);
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+    std::filesystem::remove(path);
 }

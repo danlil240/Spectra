@@ -934,6 +934,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/workspace/view_state.cpp
         src/ui/workspace/document_session.cpp
         src/ui/overlay/toast_queue.cpp
+        src/ui/workspace/csv_match.cpp
         src/ui/workspace/layout.cpp
         src/ui/workspace/layout_session.cpp
         src/ui/commands/shortcut_config.cpp

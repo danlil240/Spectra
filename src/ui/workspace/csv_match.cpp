@@ -1,0 +1,228 @@
+#include "csv_match.hpp"
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <optional>
+#include <system_error>
+
+#include "binding_resolver.hpp"
+#include "core/data_binding.hpp"
+#include "ui/data/csv_plot.hpp"
+
+namespace spectra
+{
+
+namespace
+{
+
+namespace fs = std::filesystem;
+
+struct Source
+{
+    std::string              name;
+    std::vector<DataBinding> bindings;
+};
+
+std::vector<Source> csv_sources_of(const std::vector<std::string>& bindings)
+{
+    std::vector<Source> out;
+    for (const std::string& uri : bindings)
+    {
+        auto binding = parse_data_binding(uri);
+        if (!binding || binding->scheme != BindingScheme::Csv)
+            continue;
+        auto it =
+            std::ranges::find_if(out, [&](const Source& s) { return s.name == binding->source; });
+        if (it == out.end())
+            it = out.insert(out.end(), {binding->source, {}});
+        it->bindings.push_back(std::move(*binding));
+    }
+    return out;
+}
+
+// The first rows of a CSV file: enough for its columns.
+class CsvHead
+{
+   public:
+    explicit CsvHead(const std::string& path)
+    {
+        static constexpr std::size_t HEAD_BYTES = 256 * 1024;
+        std::ifstream                in(path, std::ios::binary);
+        text_.resize(HEAD_BYTES);
+        in.read(text_.data(), static_cast<std::streamsize>(text_.size()));
+        const bool cut = static_cast<std::size_t>(in.gcount()) == text_.size();
+        text_.resize(static_cast<std::size_t>(in.gcount()));
+        // The last row may be half of one.
+        if (const std::size_t end = text_.find_last_of("\r\n"); cut && end != std::string::npos)
+            text_.resize(end + 1);
+    }
+
+    const CsvData& read(const std::string& options)
+    {
+        const auto it = read_.find(options);
+        if (it != read_.end())
+            return it->second;
+        return read_
+            .emplace(options,
+                     parse_csv_text(text_, nullptr, nullptr, csv_options_from_text(options)))
+            .first->second;
+    }
+
+   private:
+    std::string                    text_;
+    std::map<std::string, CsvData> read_;
+};
+
+struct Fit
+{
+    std::size_t bound = 0;   // bindings it has the columns of
+    std::string missing{};   // what the first of the others wants
+};
+
+Fit fit_of(CsvHead& head, const Source& source)
+{
+    Fit out;
+    for (const DataBinding& binding : source.bindings)
+    {
+        const CsvData&    data = head.read(binding.read);
+        const std::string why  = data.error.empty() ? missing_in_csv(data, binding) : data.error;
+        if (why.empty())
+            ++out.bound;
+        else if (out.missing.empty())
+            out.missing = why;
+    }
+    return out;
+}
+
+}   // namespace
+
+std::vector<CsvMatch> match_csv_files(const std::vector<std::string>& bindings,
+                                      const std::vector<std::string>& files)
+{
+    const std::vector<Source>     sources = csv_sources_of(bindings);
+    std::vector<std::vector<Fit>> fits(files.size());
+    std::error_code               ec;
+    for (std::size_t f = 0; f < files.size(); ++f)
+    {
+        if (sources.empty() || !fs::is_regular_file(files[f], ec))
+            continue;
+        CsvHead head(files[f]);
+        for (const Source& source : sources)
+            fits[f].push_back(fit_of(head, source));
+    }
+
+    static constexpr std::size_t NONE = static_cast<std::size_t>(-1);
+    std::vector<std::size_t>     file_of(sources.size(), NONE);
+    std::vector<std::size_t>     source_of(files.size(), NONE);
+    const auto                   same_name = [&](std::size_t f, std::size_t s)
+    { return fs::path(files[f]).filename() == fs::path(sources[s].name).filename(); };
+    const auto take = [&](std::size_t f, std::size_t s)
+    {
+        file_of[s]   = f;
+        source_of[f] = s;
+    };
+
+    // Files that have all columns.  Another file moves to a source that fits it too
+    // when that leaves room for this one.
+    std::vector<bool>                      tried;
+    const std::function<bool(std::size_t)> place = [&](std::size_t f)
+    {
+        std::vector<std::size_t> order;
+        for (std::size_t s = 0; s < fits[f].size(); ++s)
+            if (fits[f][s].missing.empty())
+                order.push_back(s);
+        std::ranges::stable_partition(order, [&](std::size_t s) { return same_name(f, s); });
+        for (const std::size_t s : order)
+            if (file_of[s] == NONE)
+            {
+                take(f, s);
+                return true;
+            }
+        for (const std::size_t s : order)
+        {
+            if (tried[s])
+                continue;
+            tried[s] = true;
+            if (place(file_of[s]))
+            {
+                take(f, s);
+                return true;
+            }
+        }
+        return false;
+    };
+    for (const bool named : {true, false})
+        for (std::size_t f = 0; f < files.size(); ++f)
+        {
+            bool same = false;
+            for (std::size_t s = 0; s < fits[f].size(); ++s)
+                same = same || (fits[f][s].missing.empty() && same_name(f, s));
+            if (same != named)
+                continue;
+            tried.assign(sources.size(), false);
+            place(f);
+        }
+    for (std::size_t f = 0; f < files.size(); ++f)
+        for (std::size_t s = 0; s < fits[f].size() && source_of[f] == NONE; ++s)
+            if (file_of[s] == NONE && fits[f][s].bound > 0)
+                take(f, s);
+
+    std::vector<CsvMatch> out;
+    for (std::size_t s = 0; s < sources.size(); ++s)
+        if (const std::size_t f = file_of[s]; f != NONE)
+        {
+            const fs::path full = fs::absolute(files[f], ec);
+            out.push_back({sources[s].name,
+                           ec ? files[f] : full.lexically_normal().string(),
+                           fits[f][s].missing});
+        }
+    return out;
+}
+
+void use_csv_matches(WorkspaceData& data, const std::vector<CsvMatch>& matches)
+{
+    for (auto& figure : data.figures)
+    {
+        // As the bindings are now: a file may take the name of another source.
+        std::vector<std::optional<DataBinding>> bindings;
+        for (const auto& series : figure.series)
+            bindings.push_back(parse_data_binding(series.binding));
+        std::vector<std::string> sources;   // the files of the series from now on
+        const auto               match_of = [&](const std::optional<DataBinding>& b)
+        {
+            return b && b->scheme == BindingScheme::Csv
+                       ? std::ranges::find(matches, b->source, &CsvMatch::source)
+                       : matches.end();
+        };
+        for (const auto& b : bindings)
+        {
+            const auto match = match_of(b);
+            sources.push_back(match != matches.end() ? fs::path(match->file).generic_string()
+                              : b && b->scheme == BindingScheme::Csv ? b->source
+                                                                     : std::string());
+        }
+        for (std::size_t i = 0; i < figure.series.size(); ++i)
+        {
+            const auto match = match_of(bindings[i]);
+            if (match == matches.end())
+                continue;
+            auto&                    series = figure.series[i];
+            std::vector<std::string> beside;
+            for (std::size_t k = 0; k < figure.series.size(); ++k)
+                if (figure.series[k].axes_index == series.axes_index && !sources[k].empty())
+                    beside.push_back(sources[k]);
+            const std::string from = bindings[i]->source;
+            bindings[i]->source    = sources[i];
+            series.binding         = format_data_binding(*bindings[i]);
+            series.name =
+                csv_label_of_file(series.name, bindings[i]->field, from, sources[i], beside);
+            if (figure.custom_tab_title == fs::path(from).stem().string())
+                figure.custom_tab_title = fs::path(sources[i]).stem().string();
+        }
+    }
+}
+
+}   // namespace spectra

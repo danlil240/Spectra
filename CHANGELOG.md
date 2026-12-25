@@ -33,6 +33,12 @@ summarise the main changes rather than listing every commit.
 - The CSV column picker makes the x axis from several columns: **Seconds + fraction** adds a seconds column and
   a column of milli-, micro- or nanoseconds, and **Formula** computes x from any columns
   (`sec + nanosec / 1e9`). Layouts save the formula, and the Data panel plots more columns against the same x.
+- **Replace File...** on a CSV file in the Data panel loads another file into every plot that used it. Styles,
+  transforms and x formulas stay, and one Ctrl+Z takes it back.
+- `spectra --layout dashboard.spectra today.csv` opens the layout with the data of `today.csv`. The column picker
+  opens only for a file that has none of the layout's columns.
+- The Data Bindings window also lists curves plotted from CSV files without a layout, and the Data panel lists
+  the CSV files of an opened layout.
 
 #### Windows, tabs and panels
 

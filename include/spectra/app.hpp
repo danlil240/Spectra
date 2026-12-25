@@ -70,7 +70,9 @@ struct AppConfig
     std::string open_layout{};
     /// Files to open on the first frame of a windowed app, as if dropped on the
     /// window (`spectra data.csv flight.ulg`): CSV/TSV open the column picker,
-    /// ULog/MCAP the log browser, .spectra layouts like open_layout.
+    /// ULog/MCAP the log browser, .spectra layouts like open_layout.  With
+    /// open_layout, a CSV/TSV that has the columns of one of the layout's files
+    /// takes its place instead.
     std::vector<std::string> open_files{};
     /// Add-on to start for and its arguments (`spectra --addon NAME ARGS...`):
     /// the first element is the add-on's name.  Empty = none.

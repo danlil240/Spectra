@@ -29,7 +29,9 @@
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/submenu_placement.hpp"
     #include "ui/overlay/toast_queue.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/docking/split_view.hpp"
+    #include "ui/settings/settings_store.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/ui_interaction_log.hpp"
     #include "ui/overlay/toast_queue.hpp"
@@ -1021,6 +1023,77 @@ size_t ImGuiIntegration::reload_csv_curves()
             toasts_->warning("Not every curve of " + name + " could be reloaded", done.failed);
     }
     return done.series;
+}
+
+void ImGuiIntegration::ask_csv_replacement(const std::string& path)
+{
+    const std::filesystem::path file(path);
+    ask_open_path_async("Replace " + file.filename().string(),
+                        {"*.csv", "*.tsv", "*.txt"},
+                        "CSV files",
+                        file.parent_path().string(),
+                        [this, path](const std::string& to) { replace_csv_file(path, to); });
+}
+
+void ImGuiIntegration::replace_csv_file(const std::string& from, const std::string& to)
+{
+    std::error_code   ec;
+    const std::string full = std::filesystem::absolute(to, ec).lexically_normal().string();
+    pending_csv_replacements_.emplace_back(from, ec ? to : full);
+}
+
+void ImGuiIntegration::finish_csv_replacement(const std::string&             from,
+                                              const std::string&             to,
+                                              std::shared_ptr<const CsvData> data)
+{
+    const std::string from_name = std::filesystem::path(from).filename().string();
+    const std::string to_name   = std::filesystem::path(to).filename().string();
+    if (!data->error.empty())
+    {
+        if (toasts_)
+            toasts_->error("Could not load " + to_name, data->error);
+        return;
+    }
+    const auto* csv = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr;
+    const auto  was = csv ? csv->file_data(from) : nullptr;
+    const auto  figures =
+        inspector_.live_figures() ? inspector_.live_figures()() : std::vector<Figure*>{};
+    if (undo_manager_)
+        undo_manager_->begin_group("Replace " + from_name + " with " + to_name);
+    const CsvReload done = replace_csv(undo_manager_, figures, from, to, data, was.get());
+    // Nothing of it fits: all stays as it is.
+    const bool useless = done.series == 0 && done.kept > 0;
+    if (!useless)
+    {
+        if (data_sidebar_)
+            data_sidebar_->replace_csv_file(from, to, std::move(data), done.kept > 0);
+        if (csv_replaced_cb_ && done.series > 0)
+            csv_replaced_cb_(from, to);
+    }
+    if (undo_manager_)
+        undo_manager_->end_group();
+    if (layout_session_)
+        layout_session_->follow_figures();
+    if (useless)
+    {
+        if (toasts_)
+            toasts_->error(to_name + " does not fit the curves of " + from_name, done.failed);
+        return;
+    }
+    if (settings_store_)
+        settings_store_->add_recent_file(to);
+    if (!toasts_)
+        return;
+    toasts_->success("Replaced " + from_name + " with " + to_name,
+                     done.series == 0 ? "No curve was plotted from it"
+                                      : std::to_string(done.series)
+                                            + (done.series == 1 ? " curve has" : " curves have")
+                                            + " the new data");
+    if (done.kept > 0)
+        toasts_->warning(std::to_string(done.kept)
+                             + (done.kept == 1 ? " curve still shows " : " curves still show ")
+                             + from_name,
+                         done.failed);
 }
 
 bool ImGuiIntegration::plot_csv_selection()

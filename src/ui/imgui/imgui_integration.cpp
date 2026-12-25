@@ -612,7 +612,7 @@ bool ImGuiIntegration::has_active_chrome_animations() const
         return true;
     // A CSV file parsing on the worker thread: the progress bar moves and the
     // result is picked up on a frame.
-    if (csv_load_)
+    if (csv_load_ || !pending_csv_replacements_.empty())
         return true;
     // The same for a large file of a layout, and for a large log.
     if (layout_session_ && layout_session_->loading())
@@ -2339,11 +2339,28 @@ void ImGuiIntegration::process_pending_opens()
         // Worker finished?  Hand the data to the picker.
         if (csv_load_->result.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         {
-            auto              data = std::make_shared<const CsvData>(csv_load_->result.get());
-            const std::string path = csv_load_->path;
+            auto              data     = std::make_shared<const CsvData>(csv_load_->result.get());
+            const std::string path     = csv_load_->path;
+            const std::string replaces = csv_load_->replaces;
             csv_load_.reset();
-            finish_csv_load(path, std::move(data));
+            if (replaces.empty())
+                finish_csv_load(path, std::move(data));
+            else
+                finish_csv_replacement(replaces, path, std::move(data));
         }
+    }
+    if (!csv_load_ && !pending_csv_replacements_.empty())
+    {
+        const auto [from, to] = std::move(pending_csv_replacements_.front());
+        pending_csv_replacements_.pop_front();
+        // Read like the file it takes the place of, which the Data panel may not have
+        // (that of a layout).
+        const auto* csv     = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr;
+        const auto  old     = csv ? csv->file_data(from) : nullptr;
+        CsvOptions  options = old ? old->options : CsvOptions{};
+        if (!old && inspector_.live_figures())
+            options = csv_options_from_text(csv_read_options(inspector_.live_figures()(), from));
+        start_csv_load(to, options, from);
     }
     draw_csv_loading();
     // The same for a large log.
@@ -2431,7 +2448,9 @@ void ImGuiIntegration::load_csv_into_dialog(const std::string& file)
     start_csv_load(path, {});
 }
 
-void ImGuiIntegration::start_csv_load(const std::string& path, const CsvOptions& options)
+void ImGuiIntegration::start_csv_load(const std::string& path,
+                                      const CsvOptions&  options,
+                                      const std::string& replaces)
 {
     // Small files parse faster than a thread starts; large ones (a 2M-row
     // file takes seconds) go to a worker so the window stays responsive.
@@ -2440,13 +2459,16 @@ void ImGuiIntegration::start_csv_load(const std::string& path, const CsvOptions&
     const std::uintmax_t            size = std::filesystem::file_size(path, ec);
     if (ec || size < ASYNC_THRESHOLD_BYTES)
     {
-        finish_csv_load(
-            path,
-            std::make_shared<const CsvData>(parse_csv(path, nullptr, nullptr, options)));
+        auto data = std::make_shared<const CsvData>(parse_csv(path, nullptr, nullptr, options));
+        if (replaces.empty())
+            finish_csv_load(path, std::move(data));
+        else
+            finish_csv_replacement(replaces, path, std::move(data));
         return;
     }
-    csv_load_       = std::make_unique<CsvLoadJob>();
-    csv_load_->path = path;
+    csv_load_           = std::make_unique<CsvLoadJob>();
+    csv_load_->path     = path;
+    csv_load_->replaces = replaces;
     csv_load_->result =
         std::async(std::launch::async,
                    [path, options, progress = &csv_load_->progress, cancel = &csv_load_->cancel]()

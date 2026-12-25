@@ -1196,9 +1196,17 @@ void App::init_runtime()
     }
 
     // `spectra --layout file.spectra`: opened on the first frame, once the
-    // topic server is up so topic bindings can subscribe.
+    // topic server is up so topic bindings can subscribe.  The CSV files given with
+    // it (`--layout file.spectra today.csv`) are its data.
+    std::vector<std::string> open_files = config_.open_files;
     if (!config_.open_layout.empty() && rt.ui_ctx_ptr)
-        rt.ui_ctx_ptr->layout_session.request_open(config_.open_layout);
+    {
+        const auto csv = std::ranges::stable_partition(
+            open_files,
+            [](const std::string& f) { return classify_open_file(f) != OpenFileKind::Csv; });
+        rt.ui_ctx_ptr->layout_session.request_open(config_.open_layout, {csv.begin(), csv.end()});
+        open_files.erase(csv.begin(), csv.end());
+    }
 
     if (!config_.headless && rt.ui_ctx_ptr && rt.ui_ctx_ptr->imgui_ui)
     {
@@ -1241,7 +1249,7 @@ void App::init_runtime()
             || !config_.addon_args.empty())
             imgui_ui_ptr->set_recovery_quiet(true);
         // `spectra data.csv flight.ulg`: opened like a drop on the first window.
-        for (const std::string& path : config_.open_files)
+        for (const std::string& path : open_files)
             imgui_ui_ptr->open_path(path);
     }
 #endif

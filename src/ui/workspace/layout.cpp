@@ -56,6 +56,16 @@ std::string with_csv_file(const std::string& uri, const std::string& file)
     return format_data_binding(*binding);
 }
 
+}   // namespace
+
+std::string series_binding(const LayoutBindingSlot& slot)
+{
+    return slot.result.file.empty() ? slot.uri : with_csv_file(slot.uri, slot.result.file);
+}
+
+namespace
+{
+
 // @p file: read a csv:// binding from it ("" = from the file that it names).
 void resolve_slot(LayoutBindingSlot&     slot,
                   Series&                series,
@@ -80,8 +90,7 @@ void resolve_slot(LayoutBindingSlot&     slot,
                                        axes);
     }
     // The series names the very file, like one plotted from it.
-    series.set_data_binding(slot.result.file.empty() ? slot.uri
-                                                     : with_csv_file(slot.uri, slot.result.file));
+    series.set_data_binding(series_binding(slot));
     series.label(slot.result.status == BindingStatus::Unresolved
                      ? unresolved_label(slot.label, slot.uri)
                      : slot.label);
@@ -107,27 +116,8 @@ void note_view(LayoutBindingSlot& slot, const FigureRegistry& registry)
 
 void show_data(const LayoutBindingSlot& slot, const FigureRegistry& registry)
 {
-    Axes* ax = axes_with_data(slot, registry);
-    if (!ax || ax->autoscale_mode() == AutoscaleMode::Manual)
-        return;
-    if (slot.fit_view)
-    {
-        ax->auto_fit();
-        return;
-    }
-    const auto in_view = [](const Axes* a) { return offview::find(*a).any_in_view; };
-    if (in_view(ax))
-        return;
-    std::vector<Axes*> linked = ax->shared_x_axes();
-    const bool         keep_x = std::ranges::any_of(linked, in_view);
-    if (keep_x)
-        linked.clear();
-    linked.push_back(ax);
-    // Other values at the same time: the time range stays.
-    for (Axes* a : linked)
-        a->clear_ylim();
-    if (!keep_x && std::ranges::none_of(linked, in_view))
-        ax->clear_xlim();
+    if (Axes* ax = axes_with_data(slot, registry))
+        show_data(*ax, slot.fit_view);
 }
 
 LayoutOpenResult instantiate_layout(const WorkspaceData&   data,

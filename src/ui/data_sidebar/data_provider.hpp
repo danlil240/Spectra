@@ -147,6 +147,10 @@ class DataProvider
     virtual bool supports_close() const { return false; }
     virtual bool close_source(uint64_t /*source_key*/) { return false; }
 
+    // Asks for another file that takes the place of a source in every plot.
+    virtual bool supports_replace() const { return false; }
+    virtual void replace_source(uint64_t /*source_key*/) {}
+
     // Optional "open more" action shown on the provider row and in its empty
     // state (e.g. "Open Log..."), and the floating window with more detail.
     virtual std::string open_label() const { return {}; }

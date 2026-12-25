@@ -33,6 +33,7 @@
 #include "ui/data/csv_x_formula.hpp"
 #include "ui/data/time_axis.hpp"
 #include "ui/workspace/binding_resolver.hpp"
+#include "ui/workspace/csv_match.hpp"
 #include "core/data_binding.hpp"
 #include "ui/workspace/layout.hpp"
 #include "ui/workspace/layout_session.hpp"
@@ -1999,5 +2000,355 @@ TEST(ReloadCsv, CurvesGetTheNewDataAsOneStep)
     reload_csv(&undo, figures, file.string(), data);
     EXPECT_DOUBLE_EQ(ax.x_limits().max, 1.5);
     EXPECT_DOUBLE_EQ(ax.y_limits().max, 5.0);
+    fs::remove_all(root);
+}
+
+// Replace File...: today's log in the plots of yesterday's.
+TEST(ReplaceCsv, EveryCurveOfTheFileShowsTheNewOneAsOneStep)
+{
+    const fs::path root = temp_path("replace");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path one = root / "run1.csv";
+    const fs::path two = root / "run2.csv";
+    write_text(one, "t,u,v\n0,1,10\n1,2,20\n");
+    write_text(two, "v,t,u\n30,1000,3\n40,1001,4\n50,1002,5\n");
+    write_text(root / "other.csv", "t,u\n0,7\n1,8\n");
+
+    OpenedLayout plotted;
+    plotted.plot(one);
+    Axes& ax = *plotted.figure->axes()[0];
+    ASSERT_NE(plot_csv_column(ax, parse_csv(one.string()), one.string(), 0, 2), nullptr);
+    plotted.plot(root / "other.csv");
+    plotted.series(0).label("speed").set_color(colors::red);
+    // As a curve is called next to one of another file.
+    plotted.series(1).label("v (run1)");
+    ax.auto_fit();
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        {[] { return std::vector<FigureId>{1}; }, [&](FigureId) { return plotted.figure; }});
+    const std::string before = plotted.series(1).data_binding();
+    const std::string other  = plotted.series(2).data_binding();
+
+    Figure* const   figures[] = {plotted.figure};
+    const auto      data      = std::make_shared<const CsvData>(parse_csv(two.string()));
+    const CsvReload done      = replace_csv(&undo, figures, one.string(), two.string(), data);
+    EXPECT_EQ(done.series, 2u);
+    EXPECT_EQ(done.kept, 0u);
+    EXPECT_EQ(done.failed, "");
+    ASSERT_EQ(plotted.line(0).point_count(), 3u);
+    EXPECT_DOUBLE_EQ(plotted.first_y(0), 3.0);
+    EXPECT_DOUBLE_EQ(plotted.first_y(1), 30.0) << "by its name, not its place in the file";
+    EXPECT_DOUBLE_EQ(plotted.line(0).x_offset() + plotted.line(0).x_at(0), 1000.0);
+    EXPECT_EQ(plotted.series(0).label(), "speed");
+    EXPECT_EQ(plotted.series(0).color().r, colors::red.r);
+    EXPECT_EQ(plotted.series(1).label(), "v (run2)");
+    EXPECT_EQ(plotted.series(1).data_binding(), in_folder_of(before, two));
+    EXPECT_DOUBLE_EQ(plotted.first_y(2), 7.0) << "another file";
+    EXPECT_EQ(plotted.series(2).data_binding(), other);
+    EXPECT_GE(ax.x_limits().max, 1002.0);
+    EXPECT_EQ(count_csv_series(figures, one.string()), 0u);
+    EXPECT_EQ(count_csv_series(figures, two.string()), 2u);
+
+    ASSERT_EQ(undo.undo_count(), 1u);
+    EXPECT_EQ(undo.undo_description(), "Replace run1.csv with run2.csv");
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(plotted.line(1).point_count(), 2u);
+    EXPECT_DOUBLE_EQ(plotted.first_y(1), 10.0);
+    EXPECT_EQ(plotted.series(1).data_binding(), before);
+    EXPECT_EQ(plotted.series(1).label(), "v (run1)");
+    EXPECT_LT(ax.x_limits().max, 10.0);
+    ASSERT_TRUE(undo.redo());
+    EXPECT_DOUBLE_EQ(plotted.first_y(1), 30.0);
+    EXPECT_EQ(plotted.series(1).data_binding(), in_folder_of(before, two));
+    EXPECT_EQ(plotted.series(1).label(), "v (run2)");
+    fs::remove_all(root);
+}
+
+TEST(ReplaceCsv, ACurveWhoseColumnIsMissingStaysAsItIs)
+{
+    const fs::path root = temp_path("replace_missing");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path one = root / "run1.csv";
+    const fs::path two = root / "run2.csv";
+    write_text(one, "t,u,v\n0,1,10\n1,2,20\n");
+    write_text(two, "t,u\n0,3\n1,4\n2,5\n");
+
+    OpenedLayout plotted;
+    plotted.plot(one);
+    Axes& ax = *plotted.figure->axes()[0];
+    ASSERT_NE(plot_csv_column(ax, parse_csv(one.string()), one.string(), 0, 2), nullptr);
+    const std::string before    = plotted.series(1).data_binding();
+    Figure* const     figures[] = {plotted.figure};
+    const auto        data      = std::make_shared<const CsvData>(parse_csv(two.string()));
+    const CsvReload   done      = replace_csv(nullptr, figures, one.string(), two.string(), data);
+    EXPECT_EQ(done.series, 1u);
+    EXPECT_EQ(done.kept, 1u);
+    EXPECT_NE(done.failed.find("v"), std::string::npos) << done.failed;
+    EXPECT_DOUBLE_EQ(plotted.first_y(0), 3.0);
+    EXPECT_EQ(plotted.line(1).point_count(), 2u);
+    EXPECT_DOUBLE_EQ(plotted.first_y(1), 10.0);
+    EXPECT_EQ(plotted.series(1).data_binding(), before);
+    EXPECT_EQ(plotted.series(1).label(), "v");
+    fs::remove_all(root);
+}
+
+TEST(ReplaceCsv, AZoomedViewStaysOnlyWhereItShowsTheNewData)
+{
+    const fs::path root = temp_path("replace_view");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const auto write_run = [&](const char* name, int t0)
+    {
+        std::string csv = "t,u\n";
+        for (int i = 0; i < 100; ++i)
+            csv += std::to_string(t0 + i) + "," + std::to_string(i) + "\n";
+        write_text(root / name, csv);
+    };
+    write_run("run1.csv", 0);
+    write_run("run2.csv", 5);
+    write_run("run3.csv", 5000);
+    OpenedLayout plotted;
+    plotted.plot(root / "run1.csv");
+    Axes& ax = *plotted.figure->axes()[0];
+    ax.xlim(20.0, 30.0);
+    ax.ylim(10.0, 40.0);
+    Figure* const figures[] = {plotted.figure};
+    const auto    replace   = [&](const char* from, const char* to)
+    {
+        const std::string path = (root / to).string();
+        return replace_csv(nullptr,
+                           figures,
+                           (root / from).string(),
+                           path,
+                           std::make_shared<const CsvData>(parse_csv(path)))
+            .series;
+    };
+    ASSERT_EQ(replace("run1.csv", "run2.csv"), 1u);
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 20.0);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 40.0);
+    // Another day: nothing of it is at 20 to 30 s.
+    ASSERT_EQ(replace("run2.csv", "run3.csv"), 1u);
+    EXPECT_GE(ax.x_limits().max, 5000.0);
+    fs::remove_all(root);
+}
+
+// 1/2 is 1 February in the first file, whose other dates say so; the second one
+// could be read either way.
+TEST(ReplaceCsv, DatesAreReadAsInTheOldFile)
+{
+    const fs::path root = temp_path("replace_dates");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path one = root / "jan.csv";
+    const fs::path two = root / "feb.csv";
+    write_text(one, "when,u\n30/01/2024,1\n31/01/2024,2\n");
+    write_text(two, "when,u\n01/02/2024,3\n02/02/2024,4\n");
+    OpenedLayout plotted;
+    plotted.plot(one);
+    Figure* const figures[] = {plotted.figure};
+    const CsvData was       = parse_csv(one.string());
+    ASSERT_EQ(replace_csv(nullptr,
+                          figures,
+                          one.string(),
+                          two.string(),
+                          std::make_shared<const CsvData>(parse_csv(two.string())),
+                          &was)
+                  .series,
+              1u);
+    const auto x_of = [&](size_t i)
+    { return plotted.line(0).x_offset() + plotted.line(0).x_at(i); };
+    EXPECT_NEAR(x_of(1) - x_of(0), 86400.0, 1e-6) << "a day apart, not a month";
+    fs::remove_all(root);
+}
+
+// The Data Bindings window lists what is plotted from CSV files without a layout,
+// and does not keep the old file after another one took its place elsewhere.
+TEST(LayoutSession, BindingsFollowTheFigures)
+{
+    const fs::path root = temp_path("follow");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path one = root / "run1.csv";
+    const fs::path two = root / "run2.csv";
+    write_text(one, "t,u\n0,1\n1,2\n");
+    write_text(two, "t,u\n0,3\n1,4\n");
+    write_layout(root / "dash.spectra", {"csv://run1.csv?x=t#u"});
+
+    OpenedLayout opened((root / "dash.spectra").string());
+    ASSERT_EQ(opened.session.slots().size(), 1u);
+    opened.session.follow_figures();
+    ASSERT_EQ(opened.session.slots().size(), 1u);
+    EXPECT_EQ(opened.session.slots()[0].uri, "csv://run1.csv?x=t#u") << "nothing changed";
+
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        {[] { return std::vector<FigureId>{1}; }, [&](FigureId) { return opened.figure; }});
+    Figure* const figures[] = {opened.figure};
+    const auto    data      = std::make_shared<const CsvData>(parse_csv(two.string()));
+    ASSERT_EQ(replace_csv(&undo, figures, one.string(), two.string(), data).series, 1u);
+    opened.session.follow_figures();
+    ASSERT_EQ(opened.session.slots().size(), 1u);
+    EXPECT_EQ(opened.session.slots()[0].uri, opened.series(0).data_binding());
+    EXPECT_NE(opened.session.slots()[0].uri.find("run2.csv"), std::string::npos);
+    EXPECT_EQ(opened.session.slots()[0].result.status, BindingStatus::Bound);
+    ASSERT_TRUE(undo.undo());
+    opened.session.follow_figures();
+    EXPECT_NE(opened.session.slots()[0].uri.find("run1.csv"), std::string::npos);
+    ASSERT_TRUE(undo.redo());
+    opened.session.follow_figures();
+    EXPECT_EQ(fs::path(opened.file(0)), two);
+
+    // Exported after that, it opens with the new file and names no folder of ours.
+    const std::string again = (root / "again.spectra").string();
+    opened.export_to(again);
+    std::ifstream     in(again);
+    const std::string json{std::istreambuf_iterator<char>(in), {}};
+    EXPECT_NE(json.find("csv://run2.csv?x=t#u"), std::string::npos) << json;
+    EXPECT_EQ(json.find(root.filename().string()), std::string::npos) << json;
+    OpenedLayout reopened(again);
+    EXPECT_EQ(reopened.session.unresolved_count(), 0u);
+    EXPECT_DOUBLE_EQ(reopened.first_y(0), 3.0);
+
+    OpenedLayout plotted;
+    EXPECT_FALSE(plotted.session.has_bindings());
+    plotted.plot(one);
+    EXPECT_TRUE(plotted.session.has_bindings());
+    plotted.session.follow_figures();
+    ASSERT_EQ(plotted.session.slots().size(), 1u);
+    EXPECT_EQ(plotted.session.slots()[0].label, "u");
+    EXPECT_EQ(plotted.session.unresolved_count(), 0u);
+
+    // Those on a right axis too.
+    Axes& right = plotted.figure->axes()[0]->twinx();
+    ASSERT_NE(plot_csv_column(right, parse_csv(two.string()), two.string(), 0, 1), nullptr);
+    plotted.session.follow_figures();
+    EXPECT_EQ(plotted.session.slots().size(), 2u);
+    fs::remove_all(root);
+}
+
+// `spectra --layout dash.spectra today.csv`
+TEST(CsvMatch, FilesAreMatchedByTheColumnsTheLayoutReads)
+{
+    const fs::path root = temp_path("match");
+    write_text(root / "speed.csv", "t,speed,unused\n0,1,2\n");
+    write_text(root / "power.csv", "t,volts,amps\n0,1,2\n");
+    write_text(root / "both.csv", "t,volts,amps,speed\n0,1,2,3\n");
+    write_text(root / "volts.csv", "t,volts\n0,1\n");
+    write_text(root / "text.csv", "name\nx\n");
+    const auto                     in = [&](const char* name) { return (root / name).string(); };
+    const std::vector<std::string> bindings{"csv://old_a.csv?x=t#speed",
+                                            "csv://old_b.csv?x=t#volts",
+                                            "csv://old_b.csv?x=t#amps",
+                                            "topic://imu#ax",
+                                            ""};
+    const auto                     pairs = [&](const std::vector<std::string>& files)
+    {
+        std::map<std::string, std::string> out;
+        for (const CsvMatch& m : match_csv_files(bindings, files))
+            out[m.source] = fs::path(m.file).filename().string() + m.missing;
+        return out;
+    };
+    using Pairs = std::map<std::string, std::string>;
+
+    EXPECT_EQ(pairs({in("speed.csv")}), (Pairs{{"old_a.csv", "speed.csv"}}));
+    EXPECT_EQ(pairs({in("power.csv"), in("speed.csv")}),
+              (Pairs{{"old_a.csv", "speed.csv"}, {"old_b.csv", "power.csv"}}));
+    // both.csv fits either one, and leaves the one that speed.csv needs.
+    EXPECT_EQ(pairs({in("both.csv"), in("speed.csv")}),
+              (Pairs{{"old_a.csv", "speed.csv"}, {"old_b.csv", "both.csv"}}));
+    // Better than nothing, and what is missing is told.
+    EXPECT_EQ(pairs({in("volts.csv")}), (Pairs{{"old_b.csv", "volts.csvno column 'amps'"}}));
+    EXPECT_EQ(pairs({in("text.csv"), in("not_there.csv")}), Pairs{});
+    fs::remove_all(root);
+}
+
+TEST(CsvMatch, AFileOfTheSameNameComesFirst)
+{
+    const fs::path root = temp_path("match_name");
+    write_text(root / "left.csv", "t,u\n0,1\n");
+    write_text(root / "right.csv", "t,u\n0,1\n");
+    write_text(root / "new.csv", "t,u\n0,1\n");
+    const std::vector<std::string> bindings{"csv://left.csv?x=t#u", "csv://right.csv?x=t#u"};
+    const auto                     matches =
+        match_csv_files(bindings, {(root / "new.csv").string(), (root / "left.csv").string()});
+    ASSERT_EQ(matches.size(), 2u);
+    EXPECT_EQ(fs::path(matches[0].file).filename(), "left.csv");
+    EXPECT_EQ(fs::path(matches[1].file).filename(), "new.csv");
+    fs::remove_all(root);
+}
+
+// A formula names its columns too, and the files may be long.
+TEST(CsvMatch, FormulasAndLongFiles)
+{
+    const fs::path root = temp_path("match_long");
+    std::string    rows = "sec,nsec,u\n";
+    for (int i = 0; i < 60000; ++i)
+        rows += std::to_string(i) + ",5,1\n";
+    write_text(root / "long.csv", rows);
+    write_text(root / "short.csv", "sec,u\n0,1\n");
+    const std::vector<std::string> bindings{"csv://old.csv?xformula=sec + nsec / 1e9#u"};
+    const auto                     fits = match_csv_files(bindings, {(root / "long.csv").string()});
+    ASSERT_EQ(fits.size(), 1u);
+    EXPECT_EQ(fits[0].missing, "");
+    EXPECT_TRUE(match_csv_files(bindings, {(root / "short.csv").string()}).empty());
+    fs::remove_all(root);
+}
+
+TEST(CsvMatch, TheLayoutNamesTheNewFiles)
+{
+    WorkspaceData data;
+    auto&         figure    = data.figures.emplace_back();
+    figure.custom_tab_title = "run1";
+    const auto add          = [&](const char* name, const char* binding)
+    {
+        auto& s   = figure.series.emplace_back();
+        s.name    = name;
+        s.binding = binding;
+    };
+    add("alt (run1)", "csv://run1.csv?x=t#alt");
+    add("alt (base)", "csv://base.csv?x=t#alt");
+    add("Height", "csv://run1.csv?x=t#alt");
+    use_csv_matches(data, {{"run1.csv", "/data/run2.csv"}});
+    EXPECT_EQ(figure.custom_tab_title, "run2");
+    EXPECT_EQ(figure.series[0].name, "alt (run2)");
+    EXPECT_EQ(figure.series[0].binding, "csv:///data/run2.csv?x=t#alt");
+    EXPECT_EQ(figure.series[1].name, "alt (base)");
+    EXPECT_EQ(figure.series[1].binding, "csv://base.csv?x=t#alt");
+    EXPECT_EQ(figure.series[2].name, "Height");
+    EXPECT_EQ(figure.series[2].binding, "csv:///data/run2.csv?x=t#alt");
+}
+
+TEST(LayoutSession, FilesThatTheLayoutDoesNotTakeAreOpenedAfterIt)
+{
+    const fs::path root = temp_path("given");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    write_text(root / "today.csv", "t,u\n0,3\n1,4\n");
+    write_text(root / "else.csv", "a,b\n0,1\n");
+    LayoutSession            session;
+    FigureRegistry           registry;
+    std::vector<std::string> events;
+    session.set_figure_registry(&registry);
+    session.set_open_handler(
+        [&](const std::string& path)
+        {
+            for (const CsvMatch& m : session.match_given_files({"csv://old.csv?x=t#u"}))
+                events.push_back("take " + fs::path(m.file).filename().string());
+            events.push_back("open " + path);
+            return true;
+        });
+    session.set_spare_file_handler(
+        [&](const std::string& path)
+        { events.push_back("spare " + fs::path(path).filename().string()); });
+    session.request_open("dash.spectra",
+                         {(root / "else.csv").string(), (root / "today.csv").string()});
+    session.poll();
+    EXPECT_EQ(events,
+              (std::vector<std::string>{"take today.csv", "open dash.spectra", "spare else.csv"}));
+    EXPECT_TRUE(session.match_given_files({"csv://old.csv?x=t#u"}).empty()) << "once";
     fs::remove_all(root);
 }

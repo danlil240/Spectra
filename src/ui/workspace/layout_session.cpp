@@ -5,11 +5,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <set>
+#include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 
 #include "core/data_binding.hpp"
+#include "core/figure_layout.hpp"
 #include "../dialogs/file_dialog.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -28,6 +31,33 @@ bool from_log(const LayoutBindingSlot& slot)
 {
     const auto b = parse_data_binding(slot.uri);
     return b && (b->scheme == BindingScheme::Ulog || b->scheme == BindingScheme::Log);
+}
+
+// Bindings write paths with '/' on every system, layout files as they came.
+bool same_binding(const std::string& a, const std::string& b)
+{
+    auto x = parse_data_binding(a);
+    auto y = parse_data_binding(b);
+    if (!x || !y)
+        return a == b;
+    x->source = std::filesystem::path(x->source).generic_string();
+    y->source = std::filesystem::path(y->source).generic_string();
+    return format_data_binding(*x) == format_data_binding(*y);
+}
+
+// Of a series that has the data of its binding, which names the file by its path.
+BindingResult bound_result(const std::string& uri)
+{
+    const auto b = parse_data_binding(uri);
+    return {BindingStatus::Bound,
+            "",
+            b && b->scheme == BindingScheme::Csv ? std::filesystem::path(b->source).string() : ""};
+}
+
+bool from_csv(const Series& series)
+{
+    const auto b = parse_data_binding(series.data_binding());
+    return b && b->scheme == BindingScheme::Csv;
 }
 
 }   // namespace
@@ -49,10 +79,16 @@ void LayoutSession::poll()
 {
     if (open_fn_ && !pending_opens_.empty())
     {
-        std::vector<std::string> paths;
-        paths.swap(pending_opens_);
-        for (const auto& p : paths)
-            open_fn_(p);
+        std::vector<PendingOpen> opens;
+        opens.swap(pending_opens_);
+        for (auto& open : opens)
+        {
+            given_files_ = std::move(open.csv_files);
+            open_fn_(open.path);
+            for (const std::string& spare : std::exchange(given_files_, {}))
+                if (spare_file_fn_)
+                    spare_file_fn_(spare);
+        }
     }
 
     const bool csv_read = csv_.poll();
@@ -83,6 +119,23 @@ void LayoutSession::poll()
         show_unresolved();
     else if (shown_unasked_ && unresolved_count() == 0 && selected_ < 0)
         set_visible(false);   // the log it was waiting for is there
+}
+
+std::vector<CsvMatch> LayoutSession::match_given_files(const std::vector<std::string>& bindings)
+{
+    if (given_files_.empty())
+        return {};
+    auto matches = match_csv_files(bindings, given_files_);
+    std::erase_if(given_files_,
+                  [&](const std::string& file)
+                  {
+                      std::error_code ec;
+                      return std::ranges::any_of(
+                          matches,
+                          [&](const CsvMatch& m)
+                          { return std::filesystem::equivalent(m.file, file, ec); });
+                  });
+    return matches;
 }
 
 void LayoutSession::show_unresolved()
@@ -245,6 +298,69 @@ void LayoutSession::prune()
         selected_ = -1;
 }
 
+void LayoutSession::follow_figures()
+{
+    if (!registry_)
+        return;
+    prune();
+    std::set<uint64_t> listed;
+    for (auto& slot : slots_)
+    {
+        Series* series = find_series(*registry_, slot.figure_id, slot.series);
+        if (!series)
+            continue;
+        listed.insert(slot.series.id());
+        const std::string& uri = series->data_binding();
+        // What resolve_slot() gave it.
+        if (uri.empty() || uri == slot.uri || same_binding(uri, series_binding(slot)))
+            continue;
+        if (slot.result.status == BindingStatus::Unresolved)
+            series->label(slot.label);
+        else
+            slot.label = series->label();
+        if (selected_ == static_cast<int>(&slot - slots_.data()))
+            std::snprintf(edit_buf_, sizeof(edit_buf_), "%s", uri.c_str());
+        slot.uri    = uri;
+        slot.result = bound_result(uri);
+    }
+    for (const FigureId id : registry_->all_ids())
+    {
+        Figure* fig = registry_->get(id);
+        for (size_t ai = 0; fig && ai < fig->axes().size(); ++ai)
+        {
+            const Axes* host = fig->axes()[ai].get();
+            for (const Axes* ax : {host, host ? static_cast<const Axes*>(host->twin()) : nullptr})
+                for (size_t si = 0; ax && si < ax->series().size(); ++si)
+                {
+                    const Series* series = ax->series()[si].get();
+                    if (!series || listed.count(series->instance_id()) != 0 || !from_csv(*series))
+                        continue;
+                    LayoutBindingSlot slot;
+                    slot.figure_id  = id;
+                    slot.axes_index = static_cast<uint32_t>(ai);
+                    slot.series     = series;
+                    slot.uri        = series->data_binding();
+                    slot.label      = series->label();
+                    slot.result     = bound_result(slot.uri);
+                    slots_.push_back(std::move(slot));
+                }
+        }
+    }
+}
+
+bool LayoutSession::has_bindings() const
+{
+    if (!slots_.empty() || !registry_)
+        return !slots_.empty();
+    for (const FigureId id : registry_->all_ids())
+        if (const Figure* fig = registry_->get(id))
+            for (const Axes* ax : axes_with_twins(*fig))
+                if (std::ranges::any_of(ax->series(),
+                                        [](const auto& s) { return s && from_csv(*s); }))
+                    return true;
+    return false;
+}
+
 void LayoutSession::with_saved_labels(const std::function<void()>& fn)
 {
     std::vector<std::pair<Series*, std::string>> changed;
@@ -274,6 +390,12 @@ void LayoutSession::pick_csv_for_selected()
     if (!b || b->scheme != BindingScheme::Csv)
         return;
     const std::string source = b->source;
+    if (const auto& result = slots_[selected_].result;
+        result.status == BindingStatus::Bound && replace_fn_)
+    {
+        replace_fn_(result.file.empty() ? source : result.file);
+        return;
+    }
     // Start in the last used folder, else the home folder.
     std::string start = last_dir;
     if (start.empty())
@@ -339,7 +461,7 @@ void LayoutSession::draw()
 #ifdef SPECTRA_USE_IMGUI
     if (!visible_)
         return;
-    prune();
+    follow_figures();
 
     ImGui::SetNextWindowSize(ImVec2(680.0f * ui::overlay_scale(), 420.0f * ui::overlay_scale()),
                              ImGuiCond_FirstUseEver);
@@ -351,7 +473,7 @@ void LayoutSession::draw()
 
     const size_t unresolved = unresolved_count();
     if (slots_.empty())
-        ImGui::TextDisabled("No layout is open. Use File > Open...");
+        ImGui::TextDisabled("No layout is open, and no curve is from a CSV file.");
     else if (unresolved == 0)
         ImGui::TextUnformatted("All data bindings are resolved.");
     else
@@ -409,7 +531,7 @@ void LayoutSession::draw()
                 ImGui::SetTooltip("%s", slot.result.message.c_str());
             ImGui::TableSetColumnIndex(2);
             ImGui::TextUnformatted(slot.uri.empty() ? "(none)" : slot.uri.c_str());
-            if (!slot.result.file.empty())
+            if (!slot.result.file.empty() && !same_binding(slot.uri, series_binding(slot)))
             {
                 // Files of one name differ by their folder.
                 const auto folder = std::filesystem::path(slot.result.file).parent_path();

@@ -92,6 +92,15 @@ std::string csv_column_binding(const CsvData&     data,
 // it from the other files of that name in `sources`: "run1/imu.csv".
 std::string csv_short_name(std::string_view source, const std::vector<std::string>& sources);
 
+// The label of a curve of column `column` that is read from the file `to` instead
+// of `from`: another one when it names the file ("alt (run1)"), else `label`.
+// `sources`: the files on its axes.
+std::string csv_label_of_file(const std::string&              label,
+                              const std::string&              column,
+                              const std::string&              from,
+                              const std::string&              to,
+                              const std::vector<std::string>& sources);
+
 // True when the view of `ax` is not the one auto_fit() gives: the user zoomed,
 // panned or typed limits.  Adding data then keeps that view.
 bool view_differs_from_fit(const Axes& ax);

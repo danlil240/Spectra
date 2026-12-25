@@ -771,6 +771,16 @@ class ImGuiIntegration
     // How many curves that button is for, 0 when it is not there.
     size_t csv_reload_count() const { return csv_reload_count_; }
 
+    // Replace File...: asks for the CSV file that takes the place of the one at
+    // `path`, then calls replace_csv_file().
+    void ask_csv_replacement(const std::string& path);
+    // Reads the file `to` (on a frame, a large one on a worker thread) and gives its
+    // columns to every curve of the file `from`, as one undo step: replace_csv().
+    void replace_csv_file(const std::string& from, const std::string& to);
+    // Called inside that undo step once curves show the file `to`.
+    using CsvReplacedCallback = std::function<void(const std::string& from, const std::string& to)>;
+    void set_csv_replaced_callback(CsvReplacedCallback cb) { csv_replaced_cb_ = std::move(cb); }
+
     // Extra draw callback — called at the end of build_ui() within the active
     // ImGui frame.  For a host that draws panels of its own.
     using ExtraDrawCallback = std::function<void()>;
@@ -1533,8 +1543,11 @@ class ImGuiIntegration
     // Theme settings window state
 
     // CSV plot callback (set by App)
-    CsvPlotCallback                                csv_plot_cb_;
-    std::map<std::string, std::pair<float, float>> csv_drop_points_;
+    CsvPlotCallback     csv_plot_cb_;
+    CsvReplacedCallback csv_replaced_cb_;
+    // (from, to) of replace_csv_file(), read one after another.
+    std::deque<std::pair<std::string, std::string>> pending_csv_replacements_;
+    std::map<std::string, std::pair<float, float>>  csv_drop_points_;
 
     // Extra draw callback (see set_extra_draw_callback)
     ExtraDrawCallback                   extra_draw_cb_;
@@ -1669,7 +1682,12 @@ class ImGuiIntegration
     // parsed on a worker thread (see csv_load_); a parse error is reported as
     // a toast.
     void load_csv_into_dialog(const std::string& file);
-    void start_csv_load(const std::string& path, const CsvOptions& options);
+    void start_csv_load(const std::string& path,
+                        const CsvOptions&  options,
+                        const std::string& replaces = {});
+    void finish_csv_replacement(const std::string&             from,
+                                const std::string&             to,
+                                std::shared_ptr<const CsvData> data);
     void draw_csv_import_options(const CsvData& data);
     // The rows below "X axis" when x is made from several columns.  True while
     // the formula has the keys.

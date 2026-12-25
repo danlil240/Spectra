@@ -151,6 +151,15 @@ std::string csv_short_name(std::string_view source, const std::vector<std::strin
     return std::string(source.substr(start));
 }
 
+std::string csv_label_of_file(const std::string&              label,
+                              const std::string&              column,
+                              const std::string&              from,
+                              const std::string&              to,
+                              const std::vector<std::string>& sources)
+{
+    return is_label_with_file(label, column, from) ? label_with_file(column, to, sources) : label;
+}
+
 // A column against itself is not useful: it is plotted against the row number,
 // as is any column when x is the row number or a text column.
 static bool plots_against_row(const CsvData& data, int x_col, size_t y_col)

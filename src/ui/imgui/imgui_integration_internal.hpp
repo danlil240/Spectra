@@ -59,6 +59,7 @@
 struct spectra::ImGuiIntegration::CsvLoadJob
 {
     std::string          path;
+    std::string          replaces;   // the file it takes the place of; "": for the picker
     std::atomic<float>   progress{0.0f};
     std::atomic<bool>    cancel{false};
     std::future<CsvData> result;

@@ -24,6 +24,7 @@
     #include "ui/workspace/workspace.hpp"
     #include "ui/workspace/figure_copy.hpp"
     #include "ui/workspace/figure_serializer.hpp"
+    #include "ui/workspace/csv_match.hpp"
     #include "ui/workspace/layout.hpp"
     #include "ui/workspace/layout_session.hpp"
     #include "ui/workspace/view_state.hpp"
@@ -38,6 +39,7 @@
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "core/data_binding.hpp"
+    #include "core/figure_layout.hpp"
 
     #include <algorithm>
     #include <cctype>
@@ -914,6 +916,23 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         }
         layout_session.last_dir = abs_path.parent_path().string();
 
+        // The files given with the layout are read in place of its own.
+        std::vector<std::string> bindings;
+        for (const auto& figure : data.figures)
+            for (const auto& series : figure.series)
+                bindings.push_back(series.binding);
+        const auto given = layout_session.match_given_files(bindings);
+        use_csv_matches(data, given);
+        for (const CsvMatch& match : given)
+        {
+            const std::string from = fs::path(match.source).filename().string();
+            const std::string to   = fs::path(match.file).filename().string();
+            if (!match.missing.empty())
+                toasts.warning(to + " does not have all columns of " + from, match.missing);
+            else if (from != to)
+                toasts.info(to + " takes the place of " + from, fs::path(path).filename().string());
+        }
+
         const bool fresh = fig_mgr.count() == 0;
         // First: an add-on may bring back the source the bindings name.
         if (fresh)
@@ -973,6 +992,14 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                          result.count(BindingStatus::Bound),
                          result.count(BindingStatus::Waiting),
                          result.count(BindingStatus::Unresolved));
+        // Listed in the Data panel, where another file can take their place.
+        std::vector<std::string> files;
+        for (const LayoutBindingSlot& slot : result.slots)
+            if (const auto b = parse_data_binding(slot.uri);
+                b && b->scheme == BindingScheme::Csv && !slot.result.file.empty()
+                && std::ranges::find(files, slot.result.file) == files.end())
+                files.push_back(slot.result.file);
+        ui_ctx.data_sidebar.add_unloaded_files(files);
         layout_session.adopt(std::move(result));
         layout_session.recent().push(path);
         return "";
@@ -1118,6 +1145,23 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         queue_own_window(figs, std::move(move));
     };
 
+    // The CSV files given with a file whose figures have their data: their columns
+    // take the place of what the new figures show.
+    const auto use_given_files = [&](size_t open_before)
+    {
+        std::vector<std::string> bindings;
+        const auto               ids = fig_mgr.figure_ids();
+        for (size_t i = open_before; i < ids.size(); ++i)
+            if (const Figure* fig = registry.get(ids[i]))
+                for (const Axes* ax : axes_with_twins(*fig))
+                    for (const auto& series : ax->series())
+                        if (series)
+                            bindings.push_back(series->data_binding());
+        for (const CsvMatch& match : layout_session.match_given_files(bindings))
+            if (imgui_ui)
+                imgui_ui->replace_csv_file(match.source, match.file);
+    };
+
     // Every .spectra open (File > Open, Open Recent, drag and drop, --layout)
     // lands here and is routed by the file's contents.
     layout_session.set_open_handler(
@@ -1127,9 +1171,11 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
          open_figure_file,
          file_name_of,
          session,
-         move_file_to_new_window](const std::string& path) -> bool
+         move_file_to_new_window,
+         use_given_files](const std::string& path) -> bool
         {
-            const std::string name = file_name_of(path);
+            const std::string name        = file_name_of(path);
+            const size_t      open_before = fig_mgr.count();
             document.detect_changes();   // made before the file came
             switch (WorkspaceDocument::sniff_file(path))
             {
@@ -1139,9 +1185,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     return false;
                 case SpectraFileKind::WorkspaceDocument:
                 {
-                    const size_t open_before = fig_mgr.count();
-                    const bool   fresh       = open_before == 0;
-                    size_t       damaged     = 0;
+                    const bool fresh   = open_before == 0;
+                    size_t     damaged = 0;
                     if (!open_workspace_document(path, damaged))
                     {
                         toasts.error("Could not open " + name,
@@ -1149,6 +1194,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                         return false;
                     }
                     layout_session.recent().push(path);
+                    use_given_files(open_before);
                     // Three files opened are three tabs "Figure 1" otherwise.
                     if (const auto ids = fig_mgr.figure_ids(); ids.size() == open_before + 1)
                         fig_mgr.name_after_file(ids.back(), path);
@@ -1197,6 +1243,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                         return false;
                     }
                     document.figures_opened();
+                    use_given_files(open_before);
                     layout_session.recent().push(path);
                     toasts.success("Opened " + name, ui::ToastQueue::folder_detail(path));
                     return true;

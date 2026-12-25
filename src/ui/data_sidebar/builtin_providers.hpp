@@ -56,6 +56,8 @@ class UnloadedFiles
     // The source of a file: false when @p key is none of these.
     bool open(uint64_t key) const;
     bool close(uint64_t key);
+    // Its path, "" when @p key is none of these.
+    std::string path_of(uint64_t key) const;
 
     void                            list_sources(std::vector<DataSource>& out) const;
     const std::vector<std::string>& paths() const { return paths_; }
@@ -156,8 +158,12 @@ class CsvProvider final : public DataProvider
     };
 
     // `open_dialog` shows the host's CSV file dialog (may be empty).
-    explicit CsvProvider(std::function<void()> open_dialog = {}, OpenFileFn open_file = {})
-        : open_dialog_(std::move(open_dialog)), unloaded_(std::move(open_file))
+    // `replace_file` asks for the file that takes the place of one (may be empty).
+    explicit CsvProvider(std::function<void()> open_dialog  = {},
+                         OpenFileFn            open_file    = {},
+                         OpenFileFn            replace_file = {})
+        : open_dialog_(std::move(open_dialog)), unloaded_(std::move(open_file)),
+          replace_file_(std::move(replace_file))
     {
     }
 
@@ -173,6 +179,10 @@ class CsvProvider final : public DataProvider
     void        list_files(std::vector<std::string>& out) const override;
     bool        add_unloaded(const std::string& path) override;
     bool        set_source_running(uint64_t source_key, bool run) override;
+    bool        supports_replace() const override { return static_cast<bool>(replace_file_); }
+    void        replace_source(uint64_t source_key) override;
+    // Take a file that is not read yet off the list.
+    bool forget(const std::string& path);
     // Bring back a file close_source() closed, with its id and x column
     // (undo of Close).  False when it was not closed, or when the same path
     // has been opened again since.
@@ -188,6 +198,11 @@ class CsvProvider final : public DataProvider
     // Same, sharing the parsed data with the caller (the Column Picker) so a
     // large file is held in memory once.
     uint64_t add_file(const std::string& path, std::shared_ptr<const CsvData> data);
+    // Same for a file that takes the place of `like`: the x that was computed for that
+    // one is computed for it too, and it is plotted against the column of that name.
+    uint64_t add_file_like(uint64_t                       like,
+                           const std::string&             path,
+                           std::shared_ptr<const CsvData> data);
     // Parse and add a file from disk.
     uint64_t open_file(const std::string& path);
 
@@ -202,6 +217,8 @@ class CsvProvider final : public DataProvider
 
     // Id of the loaded file at `path`, 0 when it is not loaded.
     uint64_t file_id(const std::string& path) const;
+    // The contents of the loaded file at `path`, null when it is not loaded.
+    std::shared_ptr<const CsvData> file_data(const std::string& path) const;
     // True when the file at `path` was loaded and has changed since, or was
     // loaded again without curves_reloaded(): its curves are of another one.
     bool curves_outdated(const std::string& path) const;
@@ -221,6 +238,7 @@ class CsvProvider final : public DataProvider
     uint64_t              next_id_ = 1;
     std::function<void()> open_dialog_;
     UnloadedFiles         unloaded_;
+    OpenFileFn            replace_file_;
 };
 
 // Hooks the host supplies to install_builtin_providers().
@@ -231,6 +249,7 @@ struct BuiltinProviderHooks
     std::function<void()>  open_log_dialog;
     std::function<void()>  open_csv_dialog;
     OpenFileFn             open_file;
+    OpenFileFn             replace_csv_file;   // asks for another file in place of this one
 };
 
 // Register the providers above (CSV always; logs / topics when their panel is

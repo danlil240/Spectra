@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,7 @@ struct ImFont;
 
 namespace spectra
 {
+struct CsvData;
 class LayoutManager;
 class UndoManager;
 }   // namespace spectra
@@ -39,6 +41,7 @@ enum class RowMenuItem
     ExpandOrCollapse,
     Open,      // the provider's open_label(), e.g. "Open CSV..."
     Details,   // the provider's details_label()
+    Replace,   // another file in place of this one
     Separator,
     Close,
 };
@@ -47,6 +50,7 @@ struct RowMenuState
     bool              source_row       = false;   // a Source row (Start/Stop/Close apply)
     DataSource::State state            = DataSource::State::Static;
     bool              can_close        = false;
+    bool              can_replace      = false;
     bool              can_expand       = false;   // a container row while not searching
     bool              provider_actions = false;   // a Provider or Source row
     bool              has_open         = false;
@@ -85,6 +89,15 @@ class DataSidebar
     // push an undo step that brings it back.  The series already plotted
     // from it stay.  False when nothing was closed.
     bool close_source_row(size_t row);
+
+    // The curves of the CSV file @p from show the file @p to now, whose contents are
+    // @p data: list that one in its place, plotted against the column of the same
+    // name.  @p keep: some curves still show @p from, so it stays listed too.  Pushes
+    // an undo step that brings the list back.
+    void replace_csv_file(const std::string&             from,
+                          const std::string&             to,
+                          std::shared_ptr<const CsvData> data,
+                          bool                           keep);
 
     // Give the search box keyboard focus on the next draw (on open).
     void focus_search() { focus_search_ = true; }
@@ -125,6 +138,7 @@ class DataSidebar
         StartSource,
         StopSource,
         CloseSource,
+        ReplaceSource,
         OpenProvider,
         DetailsProvider,
     };

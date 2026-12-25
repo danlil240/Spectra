@@ -28,6 +28,7 @@
     #include <netinet/in.h>
     #include <sys/socket.h>
     #include <sys/stat.h>
+    #include <sys/time.h>
     #include <unistd.h>
 #endif
 
@@ -530,6 +531,57 @@ TEST(McpServerLive, StopWaitsForConnectedClients)
         ::close(fd);
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::filesystem::remove_all(tmp);
+}
+
+// The size of the second chunk made the position overflow back to its own line:
+// the thread ran for ever, also after the client was gone, and stop() with it.
+TEST(McpServerLive, AChunkOfImpossibleSizeIsRefused)
+{
+    const auto tmp = make_temp_dir("mcp_chunk");
+    ScopedEnv  xdg("XDG_RUNTIME_DIR", tmp.c_str());
+    ScopedEnv  tok("SPECTRA_MCP_TOKEN", "chunk-token");
+
+    AutomationServer automation;
+    McpServer        mcp;
+    ASSERT_TRUE(mcp.start(automation, "127.0.0.1", 0));
+    const auto send = [&](const std::string& request)
+    {
+        const int   fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port   = htons(mcp.port());
+        ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+        const timeval limit{5, 0};
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+        std::string out;
+        if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0
+            && ::write(fd, request.data(), request.size()) == static_cast<ssize_t>(request.size()))
+        {
+            char    buf[1024];
+            ssize_t n;
+            while ((n = ::read(fd, buf, sizeof(buf))) > 0)
+                out.append(buf, static_cast<size_t>(n));
+        }
+        ::close(fd);
+        return out;
+    };
+    const std::string host  = "Host: 127.0.0.1:" + std::to_string(mcp.port()) + "\r\n";
+    const std::string auth  = "Authorization: Bearer chunk-token\r\n";
+    const std::string start = "POST /mcp HTTP/1.1\r\n";
+    const std::string chunks =
+        "Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n14\r\n"
+        + std::string(20, ' ') + "\r\nFFFFFFFFFFFFFFEC\r\n";
+
+    // Who may not ask is refused at the headers, before anything is decoded.
+    EXPECT_EQ(status_of(send(start + "Host: x\r\n" + chunks)), 403);
+    EXPECT_EQ(status_of(send(start + host + chunks)), 401);
+    EXPECT_EQ(status_of(send(start + host + "Content-Length: 1000000\r\n\r\n")), 401);
+    EXPECT_EQ(status_of(send(start + host + auth + chunks)), 400);
+
+    const auto t0 = std::chrono::steady_clock::now();
+    mcp.stop();
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(5));
     std::filesystem::remove_all(tmp);
 }
 

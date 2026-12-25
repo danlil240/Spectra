@@ -11,6 +11,7 @@
 #include <array>
 #include <cerrno>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -810,6 +811,7 @@ void McpServer::handle_client(int client_fd)
     size_t      content_length = 0;
     size_t      header_end     = std::string::npos;
     bool        is_chunked     = false;
+    bool        whole          = false;   // the request was read to its end
 
     auto try_decode_chunked = [](const std::string& raw, std::string& out, bool& bad_syntax) -> bool
     {
@@ -856,7 +858,7 @@ void McpServer::handle_client(int client_fd)
                     return true;
                 return raw.find("\r\n\r\n", pos) != std::string::npos;
             }
-            if (out.size() + chunk_len > kMaxBodyBytes)
+            if (chunk_len > kMaxBodyBytes - out.size())
             {
                 bad_syntax = true;
                 return false;
@@ -903,6 +905,11 @@ void McpServer::handle_client(int client_fd)
                 std::istringstream iss(headers.substr(0, first_crlf));
                 iss >> method;
             }
+
+            // Before the body is read: whoever may not ask gets no more work done.
+            response = refuse_request(headers);
+            if (!response.empty())
+                break;
 
             const auto te = find_header(headers, "Transfer-Encoding");
             if (te && to_lower(*te).find("chunked") != std::string::npos)
@@ -951,6 +958,7 @@ void McpServer::handle_client(int client_fd)
             {
                 const std::string headers = request.substr(0, header_end + 4);
                 response                  = handle_http_request(headers, decoded_body);
+                whole                     = true;
                 break;
             }
             if (bad_chunk)
@@ -966,6 +974,7 @@ void McpServer::handle_client(int client_fd)
             const std::string headers = request.substr(0, header_end + 4);
             const std::string body    = request.substr(header_end + 4, content_length);
             response                  = handle_http_request(headers, body);
+            whole                     = true;
             break;
         }
     }
@@ -991,6 +1000,21 @@ void McpServer::handle_client(int client_fd)
         total += static_cast<size_t>(n);
     }
 
+    // Closing a socket with unread data resets the connection, and the client
+    // may lose the answer: take in what is still coming, for a short time.
+    ::shutdown(client_fd, SHUT_WR);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    struct pollfd rest
+    {
+    };
+    rest.fd     = client_fd;
+    rest.events = POLLIN;
+    while (!whole && running_.load(std::memory_order_relaxed)
+           && std::chrono::steady_clock::now() < until && ::poll(&rest, 1, 100) > 0
+           && ::read(client_fd, chunk, sizeof(chunk)) > 0)
+    {
+    }
+
     {
         // Last use of `this`: stop() may return (and the server be destroyed) as
         // soon as the lock is released, so notify while holding it.
@@ -1006,20 +1030,9 @@ void McpServer::handle_client(int client_fd)
 #endif
 }
 
-std::string McpServer::handle_http_request(const std::string& headers, const std::string& body)
+// Security gate (applies to every request, including GET).
+std::string McpServer::refuse_request(const std::string& headers) const
 {
-    const size_t line_end = headers.find("\r\n");
-    if (line_end == std::string::npos)
-        return make_http_response(400, jsonrpc_error("null", -32700, "Invalid HTTP request"));
-
-    const std::string  request_line = headers.substr(0, line_end);
-    std::istringstream iss(request_line);
-    std::string        method;
-    std::string        path;
-    std::string        version;
-    iss >> method >> path >> version;
-
-    // ── Security gate (applies to every request, including GET) ──────────────
     // 1. Host must be loopback: defeats DNS rebinding from a web page.
     const auto host = find_header(headers, "Host");
     if (!host || !host_header_allowed(*host, bind_host_, port_))
@@ -1052,6 +1065,24 @@ std::string McpServer::handle_http_request(const std::string& headers, const std
                 "application/json",
                 "WWW-Authenticate: Bearer realm=\"spectra\"\r\n");
     }
+    return "";
+}
+
+std::string McpServer::handle_http_request(const std::string& headers, const std::string& body)
+{
+    const size_t line_end = headers.find("\r\n");
+    if (line_end == std::string::npos)
+        return make_http_response(400, jsonrpc_error("null", -32700, "Invalid HTTP request"));
+
+    const std::string  request_line = headers.substr(0, line_end);
+    std::istringstream iss(request_line);
+    std::string        method;
+    std::string        path;
+    std::string        version;
+    iss >> method >> path >> version;
+
+    if (std::string refused = refuse_request(headers); !refused.empty())
+        return refused;
 
     if (method == "GET")
     {

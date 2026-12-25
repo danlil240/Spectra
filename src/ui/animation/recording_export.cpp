@@ -1017,7 +1017,13 @@ bool RecordingSession::write_gif()
 
         emit_code(clear_code);
         int next_code = eoi_code + 1;
-        int max_code  = (1 << code_size) - 1;
+
+        // A decoder adds each entry one code later, and the code size follows the decoder.
+        auto count_entry = [&]()
+        {
+            if (++next_code > (1 << code_size) && code_size < 12)
+                ++code_size;
+        };
 
         if (!indexed.empty())
         {
@@ -1035,24 +1041,19 @@ bool RecordingSession::write_gif()
                     emit_code(prefix);
                     if (next_code < 4096)
                     {
-                        next_code++;
-                        if (next_code > max_code && code_size < 12)
-                        {
-                            code_size++;
-                            max_code = (1 << code_size) - 1;
-                        }
+                        count_entry();
                     }
                     else
                     {
                         emit_code(clear_code);
                         clear_dict();
                         next_code = eoi_code + 1;
-                        max_code  = (1 << code_size) - 1;
                     }
                     prefix = suffix;
                 }
             }
             emit_code(prefix);
+            count_entry();
         }
 
         emit_code(eoi_code);

@@ -12,7 +12,7 @@
 // The SPIR-V bytecodes are embedded at compile time via a generated header
 // (see CMakeLists.txt for the build-time shader compilation step).
 
-#include "ui/workspace/plugin_api.hpp"
+#include <spectra/plugin_api.hpp>
 
 #include <cstdlib>
 #include <cstring>

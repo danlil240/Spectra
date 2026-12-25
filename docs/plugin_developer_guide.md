@@ -59,13 +59,13 @@ A minimal skeleton:
 
 ```cpp
 // my_plugin.cpp
-#include "ui/workspace/plugin_api.hpp"
+#include <spectra/plugin_api.hpp>
 
 using namespace spectra;
 
 extern "C" {
 
-int spectra_plugin_init(const SpectraPluginContext* ctx, SpectraPluginInfo* info)
+SPECTRA_PLUGIN_API int spectra_plugin_init(const SpectraPluginContext* ctx, SpectraPluginInfo* info)
 {
     info->name              = "My Plugin";
     info->version           = "1.0.0";
@@ -79,7 +79,7 @@ int spectra_plugin_init(const SpectraPluginContext* ctx, SpectraPluginInfo* info
     return 0;
 }
 
-void spectra_plugin_shutdown()
+SPECTRA_PLUGIN_API void spectra_plugin_shutdown()
 {
     // Clean up any resources allocated at init time.
 }
@@ -93,7 +93,9 @@ The strings in `SpectraPluginInfo` must remain valid for the lifetime of the plu
 
 ## Build instructions
 
-Plugins are built as shared libraries with `-fPIC` and linked against the `spectra` static library to get the C ABI registration functions.
+A plugin is a shared library that includes one header, `<spectra/plugin_api.hpp>`. It is installed with Spectra (`include/spectra/` in the source tree), holds plain C types only and needs no other Spectra header.
+
+On Linux the plugin does not link Spectra: the `spectra` program that loads it has the functions of the header. On macOS and Windows the plugin links the `spectra` static library to get them.
 
 ### Using the project's CMake helper
 
@@ -125,18 +127,25 @@ project(my_plugin CXX)
 find_package(spectra REQUIRED)
 
 add_library(my_plugin SHARED my_plugin.cpp)
-set_target_properties(my_plugin PROPERTIES PREFIX "" CXX_STANDARD 20)
-target_link_libraries(my_plugin PRIVATE spectra::spectra)
+set_target_properties(my_plugin PROPERTIES PREFIX "")
+target_compile_features(my_plugin PRIVATE cxx_std_20)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_include_directories(my_plugin PRIVATE
+        $<TARGET_PROPERTY:spectra::spectra,INTERFACE_INCLUDE_DIRECTORIES>)
+else()
+    target_link_libraries(my_plugin PRIVATE spectra::spectra)
+endif()
 ```
 
-Or with a raw compiler command:
+Configure it with `-DCMAKE_PREFIX_PATH=<prefix>` when Spectra is not installed in a system folder.
+
+Or with a raw compiler command on Linux:
 
 ```bash
-g++ -shared -fPIC -std=c++20 -o my_plugin.so my_plugin.cpp \
-    -I/path/to/spectra/src \
-    -I/path/to/spectra/build/generated \
-    -L/path/to/spectra/build/lib -lspectra
+g++ -shared -fPIC -std=c++20 -I<prefix>/include -o my_plugin.so my_plugin.cpp
 ```
+
+Without an installed Spectra (a wheel from pip has no headers), use the `include` folder of the source tree of the same release: `-I/path/to/spectra/include`.
 
 ### Plugin discovery
 

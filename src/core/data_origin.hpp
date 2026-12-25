@@ -44,8 +44,8 @@ inline double choose_data_origin(std::span<const double> values)
     return lo + 0.5 * range;
 }
 
-// Pick the origin for the first point streamed into an empty series through
-// the double-precision append(), when the series has no origin yet.
+// Pick the origin for the first value streamed into a series through the
+// double-precision append(), when the series has no origin yet.
 //
 // One value says nothing about the spread of the data to come, so this rule
 // only looks at magnitude: values of 1000 or more (where float spacing reaches
@@ -60,18 +60,18 @@ inline double choose_stream_origin(double first_value)
     return first_value;
 }
 
-// The first absolute (double) point streamed into an empty axis without an
-// origin picks one (choose_stream_origin).
+// The first absolute (double) value streamed into an axis that has none yet and
+// no origin picks one (choose_stream_origin).  Gaps before it are no values.
 inline void pick_stream_origins(double  x,
                                 double  y,
-                                bool    x_empty,
-                                bool    y_empty,
+                                bool    x_has_values,
+                                bool    y_has_values,
                                 double& x_offset,
                                 double& y_offset)
 {
-    if (x_empty && x_offset == 0.0)
+    if (!x_has_values && x_offset == 0.0)
         x_offset = choose_stream_origin(x);
-    if (y_empty && y_offset == 0.0)
+    if (!y_has_values && y_offset == 0.0)
         y_offset = choose_stream_origin(y);
 }
 

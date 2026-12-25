@@ -437,6 +437,28 @@ TYPED_TEST(DayLongSeries, FloatsAfterAStreamAreWhereTheySay)
     }
 }
 
+// Gaps at the start of a stream do not decide about its offset.
+TYPED_TEST(DayLongSeries, TheFirstValueOfAStreamPicksTheOffset)
+{
+    const double gap = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    TypeParam    s;
+    s.append(EPOCH, gap);
+    s.append(EPOCH + 1.0, inf);
+    s.append(EPOCH + 2.0, 1.7e9 + 0.125);
+    s.append(EPOCH + 3.0, 1.7e9 + 0.25);
+    EXPECT_EQ(s.y_offset(), 1.7e9 + 0.125);
+    EXPECT_EQ(s.y_data()[3], 0.125f);
+    EXPECT_TRUE(std::isnan(s.y_at(0)));
+
+    TypeParam small;
+    small.append(gap, 1.0);
+    small.append(5.0, gap);
+    small.append(EPOCH, 2000.0);
+    EXPECT_EQ(small.x_offset(), 0.0);
+    EXPECT_EQ(small.y_offset(), 0.0);
+}
+
 TYPED_TEST(DayLongSeries, AutoscaleSeesTheNewestSample)
 {
     const auto [x, y] = a_day();

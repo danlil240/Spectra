@@ -20,6 +20,12 @@ int power_of_two(std::size_t n)
 }
 
 template <typename T>
+bool any_finite(std::span<const T> values)
+{
+    return std::any_of(values.begin(), values.end(), [](T v) { return std::isfinite(v); });
+}
+
+template <typename T>
 void drop_front(std::vector<T>& values, std::size_t count)
 {
     values.erase(values.begin(),
@@ -153,6 +159,7 @@ void Column::push_back(float value)
         c.floats.push_back(value);
     }
     ++size_;
+    has_values_ = has_values_ || std::isfinite(value);
 }
 
 void Column::push_back(double value)
@@ -166,10 +173,12 @@ void Column::push_back(double value)
     grow(c.doubles, 1);
     c.doubles.push_back(value);
     ++size_;
+    has_values_ = has_values_ || std::isfinite(value);
 }
 
 void Column::append(std::span<const float> values)
 {
+    has_values_ = has_values_ || any_finite(values);
     while (!values.empty())
     {
         Chunk&            c = chunk_for_push(false);
@@ -193,6 +202,7 @@ void Column::append(std::span<const float> values)
 
 void Column::append(std::span<const double> values)
 {
+    has_values_ = has_values_ || any_finite(values);
     while (!values.empty())
     {
         const std::size_t k = (front_offset_ + size_) % chunk_size_;
@@ -233,6 +243,7 @@ void Column::set(std::size_t index, double value)
         c.doubles[k] = value;
     else
         c.floats[k] = static_cast<float>(value);
+    has_values_ = has_values_ || std::isfinite(value);
 }
 
 void Column::clear()
@@ -241,6 +252,7 @@ void Column::clear()
     size_         = 0;
     front_offset_ = 0;
     first_index_  = 0;
+    has_values_   = false;
 }
 
 std::size_t Column::erase_front(std::size_t count)
@@ -252,6 +264,7 @@ std::size_t Column::erase_front(std::size_t count)
     {
         chunks_.clear();
         front_offset_ = 0;
+        has_values_   = false;
         return count;
     }
     const std::size_t begin = front_offset_ + count;
@@ -278,6 +291,7 @@ std::size_t Column::erase_back(std::size_t count)
     {
         chunks_.clear();
         front_offset_ = 0;
+        has_values_   = false;
         return count;
     }
     const std::size_t end = front_offset_ + size_;   // position after the last sample

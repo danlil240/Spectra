@@ -73,7 +73,7 @@ class SeriesColumns
     void set_y(std::span<const double> y) { replace_y(y); }
     void append(float x, float y) { push(x, y); }
     void append(double x, double y) { push(x, y); }
-    // Append of absolute values.  The first one may pick the series' offsets
+    // Append of absolute values.  The first finite one may pick the series' offsets
     // (pick_stream_origins).
     void append_absolute(double x, double y, double& x_offset, double& y_offset);
     // Before floats replace the samples: they are not relative to an offset that

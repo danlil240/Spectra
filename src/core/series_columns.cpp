@@ -103,7 +103,7 @@ void SeriesColumns::append_absolute(double x, double y, double& x_offset, double
 {
     const double x_before = x_offset;
     const double y_before = y_offset;
-    pick_stream_origins(x, y, x_.column.empty(), y_.column.empty(), x_offset, y_offset);
+    pick_stream_origins(x, y, x_.column.has_values(), y_.column.has_values(), x_offset, y_offset);
     if (x_offset != x_before)
         x_.picked = x_offset;
     if (y_offset != y_before)

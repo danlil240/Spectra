@@ -299,8 +299,8 @@ void m4_decimate_sorted(const SampleView&      y,
             uint32_t first = 0, last = 0, lo = 0, hi = 0;
             for (size_t k = i; k < run_end; ++k)
             {
-                const auto  idx = static_cast<uint32_t>(k);
-                const float yk  = y[k];
+                const auto   idx = static_cast<uint32_t>(k);
+                const double yk  = y[k];
                 if (!std::isfinite(yk))
                 {
                     if (open)

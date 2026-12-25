@@ -47,6 +47,8 @@ class Column
     [[nodiscard]] std::size_t memory_bytes() const;
     /// True while any chunk holds doubles.
     [[nodiscard]] bool has_doubles() const;
+    /// False while there are only gaps: no sample yet, or NaN and infinities.
+    [[nodiscard]] bool has_values() const { return has_values_; }
 
     /// Number of samples erased from the front so far: sample i keeps the stream
     /// index first_index() + i when older samples go.  clear() starts over at 0.
@@ -133,6 +135,7 @@ class Column
     std::size_t   size_         = 0;
     std::size_t   front_offset_ = 0;   // first sample's position in chunks_[0]
     std::uint64_t first_index_  = 0;
+    bool          has_values_   = false;
 };
 
 }   // namespace spectra::data

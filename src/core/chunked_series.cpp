@@ -324,10 +324,14 @@ void ChunkedLineSeries::append(float x, float y)
 
 void ChunkedLineSeries::push_absolute(double x, double y)
 {
-    const bool   empty = impl_->x.empty();
-    const double xoff  = x_offset_;
-    const double yoff  = y_offset_;
-    detail::pick_stream_origins(x, y, empty, empty, x_offset_, y_offset_);
+    const double xoff = x_offset_;
+    const double yoff = y_offset_;
+    detail::pick_stream_origins(x,
+                                y,
+                                impl_->x.has_values(),
+                                impl_->y.has_values(),
+                                x_offset_,
+                                y_offset_);
     if (x_offset_ != xoff)
         impl_->picked_x = x_offset_;
     if (y_offset_ != yoff)

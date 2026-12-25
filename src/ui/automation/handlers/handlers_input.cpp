@@ -4,6 +4,7 @@
 #include "../automation_json.hpp"
 #include "../automation_server.hpp"
 
+#include <algorithm>
 #include <format>
 
 #include "ui/app/session_runtime.hpp"
@@ -265,14 +266,15 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
                 ImGui::SetCurrentContext(win_ctx);
             if (ImGui::GetCurrentContext())
             {
-                auto& io = ImGui::GetIO();
-                for (char c : text)
-                    io.AddInputCharacter(static_cast<unsigned int>(c));
+                ImGui::GetIO().AddInputCharactersUTF8(text.c_str());
             }
             if (win_ctx && prev_ctx != win_ctx)
                 ImGui::SetCurrentContext(prev_ctx);
             wake_renderer(app, "text_input");
-            req.response_json = json_ok(req.id, "{\"chars\":" + std::to_string(text.size()) + "}");
+            // Characters, not bytes: those that start one.
+            const auto chars =
+                std::count_if(text.begin(), text.end(), [](char c) { return (c & 0xC0) != 0x80; });
+            req.response_json = json_ok(req.id, "{\"chars\":" + std::to_string(chars) + "}");
 #else
             (void)app;
             (void)ui_ctx;

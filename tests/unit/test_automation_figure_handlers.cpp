@@ -24,6 +24,9 @@
 #include "ui/app/session_runtime.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/automation/automation_server.hpp"
+#ifdef SPECTRA_USE_IMGUI
+    #include "imgui_internal.h"
+#endif
 
 using namespace spectra;
 
@@ -168,6 +171,33 @@ TEST(AutomationInput, WrongNumbersAreRefused)
     }
     app.shutdown_runtime();
 }
+
+#ifdef SPECTRA_USE_IMGUI
+TEST(AutomationInput, TextIsTypedAsCharactersNotBytes)
+{
+    App             app({.headless = true, .socket_path = ""});
+    WindowUIContext ui;   // without an ImGui of its own: the current one is used
+    ImGuiContext*   before = ImGui::GetCurrentContext();
+    ImGuiContext*   imgui  = ImGui::CreateContext();
+    ImGui::SetCurrentContext(imgui);
+
+    const std::string answer = call(make_input_handlers(),
+                                    "text_input",
+                                    "{\"text\":\"\xC3\xA9p \xE2\x80\x93 \xD7\xA9\"}",
+                                    app,
+                                    &ui);
+    EXPECT_NE(answer.find("{\"chars\":6}"), std::string::npos) << answer;
+
+    std::vector<unsigned int> typed;
+    for (const ImGuiInputEvent& e : imgui->InputEventsQueue)
+        if (e.Type == ImGuiInputEventType_Text)
+            typed.push_back(e.Text.Char);
+    EXPECT_EQ(typed, (std::vector<unsigned int>{0xE9, 'p', ' ', 0x2013, ' ', 0x5E9}));
+
+    ImGui::DestroyContext(imgui);
+    ImGui::SetCurrentContext(before);
+}
+#endif
 
 #ifndef _WIN32
 // Whatever goes wrong in a call: the caller hears of it and the app goes on.

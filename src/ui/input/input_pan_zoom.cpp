@@ -2276,9 +2276,15 @@ void InputHandler::fit_gutter_axis(AxisGutter gutter, Axes* axes)
     AxisLimits      fx;
     AxisLimits      fy;
     axes->fitted_limits(fx, fy);
+    const AxisLimits x          = axes->x_limits();
+    const AxisLimits y          = axes->y_limits();
+    const bool       x_reversed = x.min > x.max;
+    // An axis that runs backwards stays so, as with Fit.
     if (gutter == AxisGutter::X)
     {
         // X: the whole data, as Fit does.
+        if (x_reversed)
+            std::swap(fx.min, fx.max);
         axes->xlim(fx.min, fx.max);
     }
     else
@@ -2286,7 +2292,7 @@ void InputHandler::fit_gutter_axis(AxisGutter gutter, Axes* axes)
         // Y: the data inside the visible X range (what is on screen), padded
         // the way autoscale pads; the full fit when none is visible.
         AxisLimits vis;
-        if (y_extent_in_x_range(*axes, axes->x_limits(), vis))
+        if (y_extent_in_x_range(*axes, x_reversed ? AxisLimits{x.max, x.min} : x, vis))
         {
             const ScaleType  ys = axes->yscale();
             const AxisLimits a  = axis_space_limits(ys, vis);
@@ -2301,7 +2307,11 @@ void InputHandler::fit_gutter_axis(AxisGutter gutter, Axes* axes)
             }
         }
         if (std::isfinite(fy.min) && std::isfinite(fy.max) && fy.max > fy.min)
+        {
+            if (y.min > y.max)
+                std::swap(fy.min, fy.max);
             axes->ylim(fy.min, fy.max);
+        }
     }
     if (axis_link_mgr_)
         axis_link_mgr_->propagate_limits(axes, axes->x_limits(), axes->y_limits());

@@ -976,6 +976,40 @@ TEST_F(ViewInputFixture, DoubleClickOnAGutterFitsThatAxis)
     EXPECT_DOUBLE_EQ(axes().x_limits().min, 20.0);
 }
 
+// An axis that runs from high to low is fitted in that direction, and Y to the
+// samples between the ends of a reversed X axis.
+TEST_F(ViewInputFixture, DoubleClickOnAGutterKeepsAReversedAxis)
+{
+    GestureRecognizer gesture;
+    handler_.set_gesture_recognizer(&gesture);
+    std::vector<float> x, y;
+    for (int i = 0; i <= 100; ++i)
+    {
+        x.push_back(static_cast<float>(i));
+        y.push_back(static_cast<float>(i));   // y = x
+    }
+    axes().line(x, y);
+    axes().xlim(40.0, 20.0);
+    axes().ylim(500.0, -500.0);
+
+    auto double_click = [&](double cx, double cy)
+    {
+        for (int i = 0; i < 2; ++i)
+        {
+            handler_.on_mouse_button(kLeft, kPress, 0, cx, cy);
+            handler_.on_mouse_button(kLeft, kRelease, 0, cx, cy);
+        }
+    };
+    double_click(vp().x - 20.0, py(0.5));
+    EXPECT_NEAR(axes().y_limits().min, 41.0, 1e-6);
+    EXPECT_NEAR(axes().y_limits().max, 19.0, 1e-6);
+
+    gesture.cancel_click();
+    double_click(px(0.5), vp().y + vp().h + 15.0);
+    EXPECT_NEAR(axes().x_limits().min, 105.0, 1e-6);
+    EXPECT_NEAR(axes().x_limits().max, -5.0, 1e-6);
+}
+
 TEST_F(ViewInputFixture, EscCancelsAGutterDrag)
 {
     const double gy = vp().y + vp().h + 15.0;

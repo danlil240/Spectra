@@ -2424,7 +2424,7 @@ static TickResult fixed_ticks(const TickResult& manual, AxisLimits lim, bool dat
     if (own || out.positions.empty())
         return out;
     if (datetime)
-        return label_datetime_ticks(std::move(out.positions));
+        return label_datetime_ticks(std::move(out.positions), lim.max < lim.min);
 
     const int decimals = decimals_for(out.positions, spacing);
     for (double v : out.positions)

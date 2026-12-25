@@ -162,18 +162,42 @@ inline AxisLimits clamp_min_span(AxisLimits lim, bool* clamped = nullptr)
 // lie in a few pixels, and soon one end of the axis is no longer a number.
 inline constexpr double MAX_LOG_SPAN_DECADES = 60.0;
 
-// Stop a zoom out at the widest useful view: @p zoomed when it is one, else
-// the view before it, @p from.  @p clamped (optional) reports the limit.
-inline AxisLimits clamp_max_span(ScaleType  scale,
-                                 AxisLimits from,
-                                 AxisLimits zoomed,
-                                 bool*      clamped = nullptr)
+// Widest zoomed view of any other axis.  Data that needs more (nanoseconds
+// since 1970, 1e300) can be zoomed out to this many times its own size, or its
+// distance from zero.
+inline constexpr double MAX_LINEAR_SPAN         = 1e15;
+inline constexpr double MAX_LINEAR_SPAN_PER_FIT = 1e6;
+
+// Stop a zoom out of the X or Y axis of @p axes at the widest useful view:
+// @p zoomed when it is one, else the view before it, @p from.  @p clamped
+// (optional) reports the limit.
+inline AxisLimits clamp_max_span(const Axes& axes,
+                                 ViewAxes    axis,
+                                 AxisLimits  from,
+                                 AxisLimits  zoomed,
+                                 bool*       clamped = nullptr)
 {
-    bool too_wide = !std::isfinite(zoomed.min) || !std::isfinite(zoomed.max)
-                    || !std::isfinite(zoomed.max - zoomed.min);
-    if (!too_wide && is_log_scale(scale) && zoomed.max - zoomed.min > from.max - from.min)
-        too_wide =
-            !(zoomed.min > 0.0) || std::log10(zoomed.max / zoomed.min) > MAX_LOG_SPAN_DECADES;
+    const double span = zoomed.max - zoomed.min;
+    bool         too_wide =
+        !std::isfinite(zoomed.min) || !std::isfinite(zoomed.max) || !std::isfinite(span);
+    if (!too_wide && span > from.max - from.min)
+    {
+        if (is_log_scale(axis == ViewAxes::X ? axes.xscale() : axes.yscale()))
+        {
+            too_wide =
+                !(zoomed.min > 0.0) || std::log10(zoomed.max / zoomed.min) > MAX_LOG_SPAN_DECADES;
+        }
+        else if (span > MAX_LINEAR_SPAN)
+        {
+            AxisLimits x;
+            AxisLimits y;
+            axes.fitted_limits(x, y);
+            const AxisLimits& fit = axis == ViewAxes::X ? x : y;
+            too_wide =
+                span > MAX_LINEAR_SPAN_PER_FIT
+                           * std::max({fit.max - fit.min, std::abs(fit.min), std::abs(fit.max)});
+        }
+    }
     if (clamped)
         *clamped = too_wide;
     return too_wide ? from : zoomed;

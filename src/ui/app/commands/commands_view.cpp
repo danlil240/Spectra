@@ -20,6 +20,7 @@
 #include "ui/docking/dock_arrange.hpp"
 #include "ui/figures/figure_manager.hpp"
 #include "ui/figures/subplot_ops.hpp"
+#include "ui/input/view_nav.hpp"
 #include "ui/overlay/live_status.hpp"
 #include "ui/overlay/marker_actions.hpp"
 
@@ -633,8 +634,11 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
         double cy = cx;
         if (!data_interaction || !data_interaction->selected_tip_position(ax, cx, cy))
             detail::data_center(ax, cx, cy);
-        return {zoom_limits_centered(ax.xscale(), ax.x_limits(), cx, factor),
-                zoom_limits_centered(ax.yscale(), ax.y_limits(), cy, factor)};
+        const AxisLimits x = ax.x_limits();
+        const AxisLimits y = ax.y_limits();
+        return {
+            clamp_max_span(ax, ViewAxes::X, x, zoom_limits_centered(ax.xscale(), x, cx, factor)),
+            clamp_max_span(ax, ViewAxes::Y, y, zoom_limits_centered(ax.yscale(), y, cy, factor))};
     };
 
     // ─── Keyboard view change ────────────────────────────────────────────

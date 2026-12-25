@@ -108,6 +108,49 @@ def test_aspect_axis_off_tick_params_warn_once(fake_plt):
     assert len(w) == 3
 
 
+def test_arguments_without_effect_warn(fake_plt):
+    x, y = [0, 1, 2], [1, 2, 3]
+    for call, name in (
+        (lambda: plt.axhline(1, zorder=3), "zorder"),
+        (lambda: plt.axhspan(0, 1, edgecolor="k", zorder=0), "edgecolor"),
+        (lambda: plt.boxplot(y, notch=True), "notch"),
+        (lambda: plt.boxplot(y, patch_artist=True), "patch_artist"),
+        (lambda: plt.violinplot(y, showmeans=True), "showmeans"),
+        (lambda: plt.violinplot(y, bw_method=0.2), "bw_method"),
+        (lambda: plt.hist(y, histtype="barstacked"), "histtype"),
+        (lambda: plt.grid(axis="y"), "axis"),
+        (lambda: plt.pcolormesh([[1, 2], [3, 4]], shading="gouraud"), "shading"),
+    ):
+        with pytest.warns(UserWarning, match=name):
+            call()
+    plt._warned.clear()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        plt.axhspan(0, 1, edgecolor="none", lw=0)
+        plt.boxplot(y, notch=False, patch_artist=False, whis=1.5)
+        plt.violinplot(y, showmeans=False, showmedians=True, showextrema=False, points=60)
+        plt.hist(y, histtype="stepfilled")
+        plt.grid(True, which="both", axis="both")
+        plt.pcolormesh([[1, 2], [3, 4]], shading="auto", edgecolors="none")
+
+
+def test_contourf_alpha_box_whiskers_and_step_histogram(fake_plt):
+    ax, _ = fake_plt
+    assert plt.contourf([[1, 2], [3, 4]], alpha=0.3).opacity == 0.3
+    data = [1, 2, 3, 4, 100]
+    lines = plt.boxplot(data)["boxes"][0]
+    assert max(v for v in lines.kw["y"] if not math.isnan(v)) == 4   # 100 is an outlier
+    assert ax.created[-1].kind == "scatter" and ax.created[-1].kw["y"] == [100]
+    n = len(ax.created)
+    lines = plt.boxplot(data, whis=(0, 100))["boxes"][0]
+    assert max(v for v in lines.kw["y"] if not math.isnan(v)) == 100
+    assert len(ax.created) == n + 1
+    counts, edges, line = plt.hist([0, 0, 1], bins=2, histtype="step", color="r")
+    assert line.kind == "line" and line.letter == "r"
+    assert line.kw["x"] == [0, 0, 0.5, 0.5, 1, 1] and line.kw["y"] == [0, 2, 2, 1, 1, 0]
+    assert list(counts) == [2, 1] and list(edges) == [0, 0.5, 1]
+
+
 def test_hlines_vlines_are_one_series_with_gaps(fake_plt):
     ax, _ = fake_plt
     s = plt.hlines([1, 2], 0, [5, 6], colors="r", linestyles="--", label="h")

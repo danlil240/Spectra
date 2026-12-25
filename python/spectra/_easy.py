@@ -1531,6 +1531,7 @@ def boxplot(
     color: Union[str, Tuple, List, None] = None,
     label: str = "",
     show_outliers: bool = True,
+    whis: Union[float, Tuple[float, float]] = 1.5,
 ):
     """Box-and-whisker plot from one or more datasets.
 
@@ -1540,7 +1541,9 @@ def boxplot(
         sp.boxplot([data1, data2], positions=[1, 3], color="blue")
 
     Each dataset is a list/array of values. Statistics (median, Q1, Q3,
-    whiskers, outliers) are computed automatically.
+    whiskers, outliers) are computed automatically.  The whiskers reach to the
+    last value within ``whis`` times the box height, or with a pair of
+    percentiles, ``whis=(5, 95)``, to those; what is beyond is an outlier.
     """
     _check_color(color)
     import math
@@ -1571,9 +1574,11 @@ def boxplot(
         q1 = _percentile(values, 0.25)
         median = _percentile(values, 0.5)
         q3 = _percentile(values, 0.75)
-        iqr = q3 - q1
-        low_fence = q1 - 1.5 * iqr
-        high_fence = q3 + 1.5 * iqr
+        if isinstance(whis, (int, float)):
+            low_fence = q1 - whis * (q3 - q1)
+            high_fence = q3 + whis * (q3 - q1)
+        else:
+            low_fence, high_fence = (_percentile(values, float(p) / 100.0) for p in whis)
 
         wlo = values[0]
         whi = values[-1]

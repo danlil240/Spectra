@@ -83,6 +83,13 @@ def _ignore(func: str, kwargs: Dict[str, Any]) -> None:
                       UserWarning, stacklevel=3)
 
 
+def _drop_false(kwargs: Dict[str, Any], *names: str) -> None:
+    """Drop those of ``names`` that ask for nothing (False, None): no warning for them."""
+    for name in names:
+        if not kwargs.get(name):
+            kwargs.pop(name, None)
+
+
 def _pop_alias(kwargs: Dict[str, Any], *names: str, default=None):
     """Pop the first of ``names`` present in ``kwargs`` (all of them are removed)."""
     value = default
@@ -541,7 +548,8 @@ def legend(*args, **kwargs) -> None:
 
 def grid(visible: Optional[bool] = True, **kwargs) -> None:
     """Show or hide the grid."""
-    _ignore("grid", {k: v for k, v in kwargs.items() if k not in ("which", "axis")})
+    _ignore("grid", {k: v for k, v in kwargs.items()
+                     if k != "which" and (k, v) != ("axis", "both")})
     _sp.grid(True if visible is None else bool(visible))
 
 
@@ -879,10 +887,13 @@ def contourf(*args, levels=None, cmap=None, vmin=None, vmax=None, **kwargs):
     """Filled contours: ``contourf(Z)`` or ``contourf(X, Y, Z)``."""
     args, levels = _contour_levels(args, levels)
     label = kwargs.pop("label", "")
-    kwargs.pop("alpha", None)
+    alpha = kwargs.pop("alpha", None)
     _ignore("contourf", kwargs)
-    return _sp.contourf(*args, levels=8 if levels is None else levels, cmap=cmap, vmin=vmin,
-                        vmax=vmax, label=label)
+    series = _sp.contourf(*args, levels=8 if levels is None else levels, cmap=cmap, vmin=vmin,
+                          vmax=vmax, label=label)
+    if alpha is not None:
+        series.set_opacity(float(alpha))
+    return series
 
 
 def _contour_levels(args, levels):
@@ -952,20 +963,33 @@ def barh(y, width, height=0.8, left=None, align="center", **kwargs):
 
 
 def hist(x, bins=10, density=False, cumulative=False, **kwargs):
-    """Histogram; returns ``(counts, bin_edges, series)`` like matplotlib."""
+    """Histogram; returns ``(counts, bin_edges, series)`` like matplotlib.
+
+    ``histtype="step"`` draws the outline as a line."""
     style = _style(kwargs)
     style.update(_fill_style(kwargs))
-    kwargs.pop("histtype", None)
+    histtype = kwargs.pop("histtype", "bar")
+    if histtype not in ("bar", "step", "stepfilled"):
+        _ignore("hist", {f"histtype {histtype!r}": True})
     _ignore("hist", kwargs)
     if not isinstance(bins, int) or isinstance(bins, bool):
         raise TypeError("spectra.pyplot.hist: bins must be an int (equal-width bins)")
-    series = _sp.hist(x, bins=bins, density=bool(density), cumulative=bool(cumulative), **style)
+    outline = histtype == "step"
+    series = None if outline else _sp.hist(x, bins=bins, density=bool(density),
+                                           cumulative=bool(cumulative), **style)
     values = [v for v in _sp._to_list(x) if math.isfinite(v)]
     if not values:
         return [], [], series
     lo, hi, counts = _sp._histogram_counts(values, bins, bool(density), bool(cumulative))
     step = (hi - lo) / bins
     edges = [lo + i * step for i in range(bins)] + [hi]
+    if outline:
+        xs = [e for e in edges for _ in (0, 1)]
+        ys = [0.0] + [c for c in counts for _ in (0, 1)] + [0.0]
+        series = _sp.plot(xs, ys, color=style.get("edge_color", style.get("color")),
+                          width=style.get("edge_width"), opacity=style.get("fill_alpha"),
+                          label=style["label"])
+        _sp._auto_fit_axes(_sp._state._ensure_axes(), xs, ys, sticky_y=[0.0])
     return counts, edges, series
 
 
@@ -1049,7 +1073,6 @@ def _ref_line(func: str, draw, value, lo, hi, kwargs: Dict[str, Any]):
     alpha = kwargs.pop("alpha", None)
     if (lo, hi) != (0, 1):
         _ignore(func, {"xmin/xmax" if func == "axhline" else "ymin/ymax": True})
-    kwargs.pop("zorder", None)
     _ignore(func, kwargs)
     series = draw(_sp._coord(value), color=style.get("color"), label=style["label"])
     if ls is not None:
@@ -1460,8 +1483,8 @@ def _span(func: str, lo, hi, across, horizontal: bool, kwargs: Dict[str, Any]):
     if face is not None and "color" not in style:
         style["color"] = face
     alpha = kwargs.pop("alpha", None)
-    for k in ("edgecolor", "ec", "linewidth", "lw", "zorder"):
-        kwargs.pop(k, None)
+    if _band_edges(func, kwargs, None)[0]:
+        _ignore(func, {"edgecolor": True})
     if across != (0, 1):
         _ignore(func, {"xmin/xmax" if horizontal else "ymin/ymax": True})
     _ignore(func, kwargs)
@@ -1527,15 +1550,16 @@ def boxplot(x, positions=None, widths=0.6, labels=None, showfliers=True, **kwarg
     sym = kwargs.pop("sym", None)
     if sym == "":
         showfliers = False
-    for k in ("notch", "patch_artist", "whis"):
-        kwargs.pop(k, None)
+    whis = kwargs.pop("whis", None)
+    _drop_false(kwargs, "notch", "patch_artist")
     if kwargs.pop("vert", True) is False or kwargs.pop("orientation", "vertical") != "vertical":
         _ignore("boxplot", {"horizontal boxes": True})
     _ignore("boxplot", kwargs)
     data = _datasets(x)
     pos = _positions(positions, len(data))
     series = _sp.boxplot(data, positions=pos, widths=float(widths), color=style.get("color"),
-                         label=style["label"], show_outliers=bool(showfliers))
+                         label=style["label"], show_outliers=bool(showfliers),
+                         whis=1.5 if whis is None else whis)
     if tick_labels is not None:
         xticks(pos, tick_labels)
     return {"boxes": [series]}
@@ -1547,15 +1571,16 @@ def violinplot(dataset, positions=None, widths=0.5, **kwargs):
     Returns ``{"bodies": [series]}``.
     """
     style = _style(kwargs)
-    for k in ("showmeans", "showmedians", "showextrema", "points", "bw_method"):
-        kwargs.pop(k, None)
+    points = kwargs.pop("points", None)
+    kwargs.pop("showmedians", None)   # the box inside a violin has the median
+    _drop_false(kwargs, "showmeans", "showextrema", "bw_method")
     if kwargs.pop("vert", True) is False or kwargs.pop("orientation", "vertical") != "vertical":
         _ignore("violinplot", {"horizontal violins": True})
     _ignore("violinplot", kwargs)
     data = _datasets(dataset)
     series = _sp.violin_plot(data, positions=_positions(positions, len(data)),
                              widths=float(widths), color=style.get("color"),
-                             label=style["label"])
+                             label=style["label"], resolution=int(points or 50))
     return {"bodies": [series]}
 
 
@@ -1643,8 +1668,12 @@ def pcolormesh(*args, cmap=None, vmin=None, vmax=None, alpha=None, **kwargs):
     are cell centres or cell edges, 1-D or 2-D (``meshgrid``).  A non-uniform
     grid raises ``NotImplementedError``.
     """
-    for k in ("shading", "edgecolors", "rasterized", "snap"):
+    for k in ("rasterized", "snap"):
         kwargs.pop(k, None)
+    if kwargs.get("shading") in (None, "auto", "flat", "nearest"):
+        kwargs.pop("shading", None)
+    if str(kwargs.get("edgecolors")).lower() in ("none", "face"):
+        kwargs.pop("edgecolors", None)
     label = kwargs.pop("label", "")
     _ignore("pcolormesh", kwargs)
     if len(args) == 1:

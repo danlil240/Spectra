@@ -22,6 +22,7 @@
     #include "ui/app/offscreen_export.hpp"
     #include "ui/app/offscreen_png_queue.hpp"
     #include "ui/settings/export_settings.hpp"
+    #include "ui/workspace/overlay_snapshot.hpp"
 
 namespace spectra
 {
@@ -65,6 +66,11 @@ class ExportOptionsDialog
     void set_figure_id_fn(std::function<uint64_t(const Figure&)> fn)
     {
         figure_id_fn_ = std::move(fn);
+    }
+    /// What the window draws over a figure: its notes, data tips and legends.
+    void set_overlay_fn(std::function<OverlaySnapshot(const Figure&)> fn)
+    {
+        overlay_fn_ = std::move(fn);
     }
     /// Called after every successful export (dialog or start_export()) with
     /// the written path and the id of the figure in it.
@@ -159,6 +165,7 @@ class ExportOptionsDialog
     void do_export(Figure& figure);
     void start_job(const Figure& figure, OffscreenExportJob job, const std::string& path);
     void finish_job(OffscreenPngQueue::Image& image);
+    std::shared_ptr<const FigureCopy> copy_of(const Figure& figure) const;
 
     ui::settings::SettingsStore*                                store_     = nullptr;
     ui::ThemeManager*                                           theme_mgr_ = nullptr;
@@ -166,6 +173,7 @@ class ExportOptionsDialog
     std::function<std::string()>                                start_dir_fn_;
     std::function<std::string()>                                default_name_fn_;
     std::function<uint64_t(const Figure&)>                      figure_id_fn_;
+    std::function<OverlaySnapshot(const Figure&)>               overlay_fn_;
     std::function<void(const std::string&, uint64_t)>           on_exported_;
     std::function<void(uint32_t, uint32_t)>                     on_copied_;
     std::function<void(const std::string&, const std::string&)> on_error_;

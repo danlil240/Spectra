@@ -104,6 +104,7 @@ Axes3D::pan_limits  pans by changing the limits, which are saved
 Axes::set_viewport  plot area from the layout (derived)
 Axes3D::set_viewport  plot area from the layout (derived)
 AxesBase::set_text_scale  export and headless text scale, set per render (derived)
+AxesBase::set_shown_legend  where a window shows the legend, given to the copy an export renders (runtime)
 Figure::set_suptitle_rect  suptitle area from the layout (derived)
 Figure::set_content_height  height of an overflowing grid, from the layout (derived)
 Figure::set_node_id_mark  largest node ID given while the figure lives; a loaded figure starts after its largest ID (derived)

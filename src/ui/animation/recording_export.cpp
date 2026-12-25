@@ -1,46 +1,25 @@
 #include "ui/animation/recording_export.hpp"
 
+#include <spectra/export.hpp>
+
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
-#include <numeric>
 #include <sstream>
+#include <string_view>
 
+#include "core/utf8_path.hpp"
 #include "io/ffmpeg_command.hpp"
+#include "io/write_file.hpp"
 #include "platform/sigpipe_guard.hpp"
 
 // Windows does not expose POSIX popen/pclose; use the MSVC equivalents.
 #if defined(_WIN32)
     #define popen  _popen
     #define pclose _pclose
-#endif
-
-// Suppress warnings in third-party STB headers
-#if defined(__clang__)
-    #pragma clang diagnostic push
-    #pragma clang diagnostic ignored "-Wall"
-    #pragma clang diagnostic ignored "-Wextra"
-    #pragma clang diagnostic ignored "-Wmissing-field-initializers"
-    #pragma clang diagnostic ignored "-Wunused-function"
-#elif defined(__GNUC__)
-    #pragma GCC diagnostic push
-    #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
-    #pragma GCC diagnostic ignored "-Wunused-function"
-#endif
-
-// stb_image_write for PNG frame export
-#ifndef STB_IMAGE_WRITE_IMPLEMENTATION
-    #define STB_IMAGE_WRITE_STATIC
-    #define STB_IMAGE_WRITE_IMPLEMENTATION
-#endif
-#include "stb_image_write.h"
-
-#if defined(__clang__)
-    #pragma clang diagnostic pop
-#elif defined(__GNUC__)
-    #pragma GCC diagnostic pop
 #endif
 
 namespace spectra
@@ -64,6 +43,7 @@ RecordingSession::~RecordingSession()
 {
     // Ensure cleanup
     std::lock_guard lock(mutex_);
+    drop_gif();
 #ifdef SPECTRA_USE_FFMPEG
     // Only close if we actually opened an MP4 pipe
     if (config_.format == RecordingFormat::MP4 && ffmpeg_pipe_ != nullptr)
@@ -186,7 +166,7 @@ bool RecordingSession::advance()
             }
             break;
         case RecordingFormat::GIF:
-            if (!accumulate_gif_frame())
+            if (!add_gif_frame())
             {
                 state_ = RecordingState::Failed;
                 if (on_complete_)
@@ -250,7 +230,7 @@ bool RecordingSession::finish()
             // Nothing to finalize for PNG sequence
             break;
         case RecordingFormat::GIF:
-            success = write_gif();
+            success = finish_gif();
             break;
         case RecordingFormat::MP4:
             success = finalize_mp4();
@@ -277,6 +257,7 @@ void RecordingSession::cancel()
     if (state_ == RecordingState::Recording || state_ == RecordingState::Encoding)
     {
         state_ = RecordingState::Cancelled;
+        drop_gif();
 #ifdef SPECTRA_USE_FFMPEG
         if (ffmpeg_pipe_)
         {
@@ -375,128 +356,274 @@ void RecordingSession::set_on_complete(std::function<void(bool)> cb)
 
 // ─── GIF utilities (static) ──────────────────────────────────────────────────
 
+namespace
+{
+
+// A colour and the number of pixels that have it.
+struct ColorCount
+{
+    std::array<uint8_t, 3> rgb{};
+    uint64_t               pixels = 0;
+};
+
+// Splits the colours at the median of their pixels, the box with the most pixels
+// first, and returns the mean of each box.
+std::vector<Color> median_cut_counts(std::vector<ColorCount> colors, uint32_t max_colors)
+{
+    struct Box
+    {
+        size_t   begin  = 0;
+        size_t   end    = 0;
+        uint64_t pixels = 0;
+        int      axis   = 0;   // where the colours differ most
+        int      range  = 0;   // and by how much
+    };
+    const auto make_box = [&colors](size_t begin, size_t end)
+    {
+        Box                    box{.begin = begin, .end = end};
+        std::array<uint8_t, 3> low{255, 255, 255};
+        std::array<uint8_t, 3> high{};
+        for (size_t i = begin; i < end; ++i)
+        {
+            box.pixels += colors[i].pixels;
+            for (size_t c = 0; c < 3; ++c)
+            {
+                low[c]  = std::min(low[c], colors[i].rgb[c]);
+                high[c] = std::max(high[c], colors[i].rgb[c]);
+            }
+        }
+        for (size_t c = 0; c < 3; ++c)
+        {
+            if (high[c] - low[c] > box.range)
+            {
+                box.range = high[c] - low[c];
+                box.axis  = static_cast<int>(c);
+            }
+        }
+        return box;
+    };
+
+    if (colors.empty() || max_colors == 0)
+        return {};
+    std::vector<Box> boxes{make_box(0, colors.size())};
+    while (boxes.size() < max_colors)
+    {
+        Box* best = nullptr;
+        for (Box& box : boxes)
+            if (box.range > 0 && (!best || box.pixels > best->pixels))
+                best = &box;
+        if (!best)
+            break;
+        const Box  box  = *best;
+        const auto axis = static_cast<size_t>(box.axis);
+        std::sort(colors.begin() + static_cast<ptrdiff_t>(box.begin),
+                  colors.begin() + static_cast<ptrdiff_t>(box.end),
+                  [axis](const ColorCount& a, const ColorCount& b)
+                  { return a.rgb[axis] < b.rgb[axis]; });
+        size_t   middle = box.begin;
+        uint64_t before = 0;
+        while (middle < box.end - 1 && (middle == box.begin || before < box.pixels / 2))
+            before += colors[middle++].pixels;
+        *best = make_box(box.begin, middle);
+        boxes.push_back(make_box(middle, box.end));
+    }
+
+    std::vector<Color> palette;
+    palette.reserve(boxes.size());
+    for (const Box& box : boxes)
+    {
+        std::array<double, 3> sum{};
+        for (size_t i = box.begin; i < box.end; ++i)
+            for (size_t c = 0; c < 3; ++c)
+                sum[c] +=
+                    static_cast<double>(colors[i].rgb[c]) * static_cast<double>(colors[i].pixels);
+        const double n = 255.0 * static_cast<double>(box.pixels);
+        palette.push_back({static_cast<float>(sum[0] / n),
+                           static_cast<float>(sum[1] / n),
+                           static_cast<float>(sum[2] / n),
+                           1.0f});
+    }
+    return palette;
+}
+
+// Pictures of a window have few colours in long runs, so the work is done once
+// per colour: 6 bits of each channel give the place in a table.
+constexpr size_t kColorCells = size_t{1} << 18;
+
+size_t color_cell(const uint8_t* rgb)
+{
+    return (size_t{rgb[0]} >> 2) << 12 | (size_t{rgb[1]} >> 2) << 6 | size_t{rgb[2]} >> 2;
+}
+
+std::vector<Color> picture_palette(const uint8_t* rgba, size_t pixels, uint32_t max_colors)
+{
+    struct Sum
+    {
+        std::array<uint64_t, 3> rgb{};
+        uint64_t                pixels = 0;
+    };
+    std::vector<uint32_t> number(kColorCells, 0);   // of the sum, from 1
+    std::vector<Sum>      sums;
+    for (size_t i = 0; i < pixels;)
+    {
+        const uint8_t* p   = rgba + i * 4;
+        size_t         run = 1;
+        while (i + run < pixels && std::memcmp(p, p + run * 4, 3) == 0)
+            ++run;
+        uint32_t& n = number[color_cell(p)];
+        if (n == 0)
+        {
+            sums.emplace_back();
+            n = static_cast<uint32_t>(sums.size());
+        }
+        Sum& sum = sums[n - 1];
+        for (size_t c = 0; c < 3; ++c)
+            sum.rgb[c] += p[c] * uint64_t{run};
+        sum.pixels += run;
+        i += run;
+    }
+    std::vector<ColorCount> colors(sums.size());
+    for (size_t i = 0; i < sums.size(); ++i)
+    {
+        colors[i].pixels = sums[i].pixels;
+        for (size_t c = 0; c < 3; ++c)
+            colors[i].rgb[c] = static_cast<uint8_t>(sums[i].rgb[c] / sums[i].pixels);
+    }
+    return median_cut_counts(std::move(colors), max_colors);
+}
+
+void put(std::string& out, std::initializer_list<int> bytes)
+{
+    for (const int b : bytes)
+        out.push_back(static_cast<char>(b));
+}
+
+void put_u16(std::string& out, uint32_t v)
+{
+    put(out, {static_cast<int>(v & 0xFF), static_cast<int>((v >> 8) & 0xFF)});
+}
+
+// The LZW codes of a picture, in blocks of up to 255 bytes and the empty one at the end.
+void put_lzw(std::string& out, const std::vector<uint8_t>& indexed, int min_code_size)
+{
+    const int clear_code = 1 << min_code_size;
+    const int eoi_code   = clear_code + 1;
+    int       code_size  = min_code_size + 1;
+
+    std::string block;
+    const auto  end_block = [&]()
+    {
+        out.push_back(static_cast<char>(block.size()));
+        out += block;
+        block.clear();
+    };
+    uint32_t   bit_buffer = 0;
+    int        bit_count  = 0;
+    const auto emit_code  = [&](int code)
+    {
+        bit_buffer |= static_cast<uint32_t>(code) << bit_count;
+        for (bit_count += code_size; bit_count >= 8; bit_count -= 8)
+        {
+            block.push_back(static_cast<char>(bit_buffer & 0xFF));
+            bit_buffer >>= 8;
+            if (block.size() == 255)
+                end_block();
+        }
+    };
+
+    // Real GIF89a LZW compression with open-addressed 8192-slot hash table.
+    constexpr uint32_t    kHashSize = 8192;
+    constexpr uint32_t    kHashMask = kHashSize - 1;
+    constexpr uint32_t    kEmptyKey = 0xFFFFFFFFu;
+    std::vector<uint32_t> dict_keys(kHashSize, kEmptyKey);
+    std::vector<uint16_t> dict_vals(kHashSize, 0);
+
+    auto clear_dict = [&]()
+    {
+        std::fill(dict_keys.begin(), dict_keys.end(), kEmptyKey);
+        code_size = min_code_size + 1;
+    };
+
+    auto find_or_insert = [&](int prefix, uint8_t suffix, int next_code_val) -> int
+    {
+        const uint32_t key  = (static_cast<uint32_t>(prefix) << 8) | suffix;
+        uint32_t       slot = ((key * 2654435761u) >> 19) & kHashMask;
+        while (dict_keys[slot] != kEmptyKey)
+        {
+            if (dict_keys[slot] == key)
+                return static_cast<int>(dict_vals[slot]);
+            slot = (slot + 1) & kHashMask;
+        }
+        if (next_code_val < 4096)
+        {
+            dict_keys[slot] = key;
+            dict_vals[slot] = static_cast<uint16_t>(next_code_val);
+        }
+        return -1;
+    };
+
+    emit_code(clear_code);
+    int next_code = eoi_code + 1;
+
+    // A decoder adds each entry one code later, and the code size follows the decoder.
+    auto count_entry = [&]()
+    {
+        if (++next_code > (1 << code_size) && code_size < 12)
+            ++code_size;
+    };
+
+    if (!indexed.empty())
+    {
+        int prefix = indexed[0];
+        for (size_t p = 1; p < indexed.size(); ++p)
+        {
+            const uint8_t suffix = indexed[p];
+            const int     found  = find_or_insert(prefix, suffix, next_code);
+            if (found >= 0)
+            {
+                prefix = found;
+            }
+            else
+            {
+                emit_code(prefix);
+                if (next_code < 4096)
+                {
+                    count_entry();
+                }
+                else
+                {
+                    emit_code(clear_code);
+                    clear_dict();
+                    next_code = eoi_code + 1;
+                }
+                prefix = suffix;
+            }
+        }
+        emit_code(prefix);
+        count_entry();
+    }
+
+    emit_code(eoi_code);
+    if (bit_count > 0)
+        block.push_back(static_cast<char>(bit_buffer & 0xFF));
+    if (!block.empty())
+        end_block();
+    put(out, {0});
+}
+
+}   // namespace
+
 std::vector<Color> RecordingSession::median_cut(const uint8_t* rgba,
                                                 size_t         pixel_count,
                                                 uint32_t       max_colors)
 {
-    if (pixel_count == 0 || max_colors == 0)
-        return {};
-
-    struct ColorBox
-    {
-        std::vector<uint32_t> indices;
-        uint8_t               r_min{}, r_max{}, g_min{}, g_max{}, b_min{}, b_max{};
-
-        void compute_bounds(const uint8_t* data)
-        {
-            r_min = g_min = b_min = 255;
-            r_max = g_max = b_max = 0;
-            for (uint32_t idx : indices)
-            {
-                uint8_t r = data[idx * 4 + 0];
-                uint8_t g = data[idx * 4 + 1];
-                uint8_t b = data[idx * 4 + 2];
-                r_min     = std::min(r_min, r);
-                r_max     = std::max(r_max, r);
-                g_min     = std::min(g_min, g);
-                g_max     = std::max(g_max, g);
-                b_min     = std::min(b_min, b);
-                b_max     = std::max(b_max, b);
-            }
-        }
-
-        Color average(const uint8_t* data) const
-        {
-            if (indices.empty())
-                return {};
-            uint64_t sr = 0;
-            uint64_t sg = 0;
-            uint64_t sb = 0;
-            for (uint32_t idx : indices)
-            {
-                sr += data[idx * 4 + 0];
-                sg += data[idx * 4 + 1];
-                sb += data[idx * 4 + 2];
-            }
-            auto n = static_cast<float>(indices.size());
-            return Color{static_cast<float>(sr) / (n * 255.0f),
-                         static_cast<float>(sg) / (n * 255.0f),
-                         static_cast<float>(sb) / (n * 255.0f),
-                         1.0f};
-        }
-
-        [[nodiscard]] uint8_t longest_axis() const
-        {
-            uint8_t dr = r_max - r_min;
-            uint8_t dg = g_max - g_min;
-            uint8_t db = b_max - b_min;
-            if (dr >= dg && dr >= db)
-                return 0;
-            if (dg >= dr && dg >= db)
-                return 1;
-            return 2;
-        }
-    };
-
-    // Build initial box (stride-sample large frames so palette generation stays fast)
-    ColorBox     initial;
-    const size_t step = std::max<size_t>(1, pixel_count / 65536);
-    initial.indices.reserve((pixel_count + step - 1) / step);
+    // Large pictures are sampled.
+    const size_t            step = std::max<size_t>(1, pixel_count / 65536);
+    std::vector<ColorCount> colors;
+    colors.reserve((pixel_count + step - 1) / step);
     for (size_t i = 0; i < pixel_count; i += step)
-        initial.indices.push_back(static_cast<uint32_t>(i));
-    initial.compute_bounds(rgba);
-
-    std::vector<ColorBox> boxes;
-    boxes.push_back(std::move(initial));
-
-    // Iteratively split the box with the largest range
-    while (boxes.size() < max_colors)
-    {
-        // Find box with most pixels (and non-trivial range)
-        size_t best      = 0;
-        size_t best_size = 0;
-        for (size_t i = 0; i < boxes.size(); ++i)
-        {
-            if (boxes[i].indices.size() > best_size
-                && (boxes[i].r_max > boxes[i].r_min || boxes[i].g_max > boxes[i].g_min
-                    || boxes[i].b_max > boxes[i].b_min))
-            {
-                best      = i;
-                best_size = boxes[i].indices.size();
-            }
-        }
-        if (best_size <= 1)
-            break;
-
-        auto&   box  = boxes[best];
-        uint8_t axis = box.longest_axis();
-
-        // Sort by the longest axis
-        std::sort(box.indices.begin(),
-                  box.indices.end(),
-                  [rgba, axis](uint32_t a, uint32_t b)
-                  { return rgba[a * 4 + axis] < rgba[b * 4 + axis]; });
-
-        // Split at median
-        size_t   mid = box.indices.size() / 2;
-        ColorBox box2;
-        box2.indices.assign(box.indices.begin() + static_cast<ptrdiff_t>(mid), box.indices.end());
-        box.indices.resize(mid);
-
-        box.compute_bounds(rgba);
-        box2.compute_bounds(rgba);
-
-        boxes.push_back(std::move(box2));
-    }
-
-    // Compute average color for each box
-    std::vector<Color> palette;
-    palette.reserve(boxes.size());
-    for (const auto& box : boxes)
-    {
-        palette.push_back(box.average(rgba));
-    }
-    return palette;
+        colors.push_back({{rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]}, 1});
+    return median_cut_counts(std::move(colors), max_colors);
 }
 
 uint8_t RecordingSession::nearest_palette_index(const std::vector<Color>& palette,
@@ -629,27 +756,10 @@ bool RecordingSession::prepare_output()
             return true;
         }
         case RecordingFormat::GIF:
-        {
-            gif_state_ = std::make_unique<GifState>();
-            // Ensure parent directory exists
-            auto parent = fs::path(config_.output_path).parent_path();
-            if (!parent.empty())
-            {
-                std::error_code ec;
-                fs::create_directories(parent, ec);
-            }
-            return true;
-        }
+            return begin_gif();
         case RecordingFormat::MP4:
         {
 #ifdef SPECTRA_USE_FFMPEG
-            std::string error;
-            if (!detail::ensure_ffmpeg_output_parent(config_.output_path, &error))
-            {
-                set_error(error);
-                return false;
-            }
-
             const detail::FfmpegCommandConfig ffmpeg_config{
                 .output_path = config_.output_path,
                 .width       = config_.width,
@@ -659,6 +769,13 @@ bool RecordingSession::prepare_output()
                 .pix_fmt     = config_.pix_fmt,
                 .crf         = config_.crf,
             };
+            std::string error;
+            if (!detail::check_video_file_type(ffmpeg_config, &error)
+                || !detail::ensure_ffmpeg_output_parent(config_.output_path, &error))
+            {
+                set_error(error);
+                return false;
+            }
 
             const std::string cmd = detail::build_ffmpeg_command(ffmpeg_config);
             ffmpeg_pipe_          = popen(cmd.c_str(), detail::ffmpeg_pipe_mode());
@@ -696,16 +813,12 @@ bool RecordingSession::write_png_frame()
             return true;
     }
 
-    int result = stbi_write_png(filename.str().c_str(),
-                                static_cast<int>(config_.width),
-                                static_cast<int>(config_.height),
-                                4,   // RGBA
-                                frame_buffer_.data(),
-                                static_cast<int>(config_.width * 4));
-
-    if (!result)
+    if (!ImageExporter::write_png(filename.str(),
+                                  frame_buffer_.data(),
+                                  config_.width,
+                                  config_.height))
     {
-        set_error("Failed to write PNG frame: " + filename.str());
+        set_error(io::write_error(filename.str(), frame_buffer_.size() / 8));
         return false;
     }
     last_png_   = filename.str();
@@ -713,365 +826,194 @@ bool RecordingSession::write_png_frame()
     return true;
 }
 
-bool RecordingSession::accumulate_gif_frame()
+// When a frame is shown first, in the 10 ms that a GIF counts in.  Rounded from the
+// start of the recording, so that the picture lasts as long as what it shows.
+uint32_t RecordingSession::gif_time_cs(uint32_t frame) const
+{
+    return static_cast<uint32_t>(std::lround(100.0 * frame / static_cast<double>(config_.fps)));
+}
+
+bool RecordingSession::begin_gif()
 {
     // Caller must hold mutex_
-    if (!gif_state_)
+    std::error_code ec;
+    const auto      path = path_from_utf8(config_.output_path);
+    if (path.has_parent_path())
+        std::filesystem::create_directories(path.parent_path(), ec);
+    gif_waiting_ = false;
+    gif_file_    = std::ofstream(path, std::ios::binary | std::ios::trunc);
+    if (!gif_file_.is_open())
+    {
+        set_error(io::write_error(config_.output_path, 0));
         return false;
-
-    const size_t pixel_count = static_cast<size_t>(config_.width) * config_.height;
-
-    // The same picture again is shown longer (a GIF delay has 16 bits of 10 ms).
-    constexpr float kMaxDelayS = 600.0f;
-    if (!gif_state_->frames.empty()
-        && static_cast<float>(gif_state_->repeats.back()) < kMaxDelayS * config_.fps
-        && frame_buffer_ == last_frame_)
-    {
-        ++gif_state_->repeats.back();
-        return true;
     }
 
-    // Compute global palette once from frame 0 and map EVERY frame against it
-    // (otherwise frames 1..N index into the wrong global color table!).
-    if (!gif_state_->palette_computed)
+    std::string out = "GIF89a";
+    put_u16(out, config_.width);
+    put_u16(out, config_.height);
+    put(out, {0, 0, 0});   // no colours for all pictures, background, aspect
+    put(out, {0x21, 0xFF, 0x0B});
+    out += "NETSCAPE2.0";
+    put(out, {0x03, 0x01, 0, 0, 0});   // repeats for ever
+    gif_file_ << out;
+    return true;
+}
+
+bool RecordingSession::add_gif_frame()
+{
+    // Caller must hold mutex_
+    const uint32_t now_cs = gif_time_cs(current_frame_);
+    if (gif_waiting_)
     {
-        gif_state_->global_palette_colors =
-            median_cut(frame_buffer_.data(), pixel_count, config_.gif_palette_size);
-        const auto& colors = gif_state_->global_palette_colors;
-        gif_state_->global_palette.resize(colors.size() * 3);
-        for (size_t i = 0; i < colors.size(); ++i)
+        const uint32_t shown = now_cs - gif_shown_cs_;
+        // The same picture again is shown longer (a delay has 16 bits).
+        if (shown < 60000 && frame_buffer_ == last_frame_)
+            return true;
+        // Viewers slow down a picture of less than 20 ms: the new one takes its place.
+        if (shown >= 2)
         {
-            gif_state_->global_palette[i * 3 + 0] = static_cast<uint8_t>(colors[i].r * 255.0f);
-            gif_state_->global_palette[i * 3 + 1] = static_cast<uint8_t>(colors[i].g * 255.0f);
-            gif_state_->global_palette[i * 3 + 2] = static_cast<uint8_t>(colors[i].b * 255.0f);
+            if (!write_gif_picture(shown))
+                return false;
+            gif_shown_cs_ = now_cs;
         }
-        gif_state_->palette_computed = true;
     }
-
-    const auto&          palette_colors = gif_state_->global_palette_colors;
-    std::vector<uint8_t> indexed(pixel_count);
-
-    if (config_.gif_dither && config_.width > 0 && config_.height > 0 && !palette_colors.empty())
+    else
     {
-        // Floyd-Steinberg error-diffusion dithering against the shared global palette
-        const uint32_t     w = config_.width;
-        const uint32_t     h = config_.height;
-        std::vector<float> err_r(pixel_count, 0.0f);
-        std::vector<float> err_g(pixel_count, 0.0f);
-        std::vector<float> err_b(pixel_count, 0.0f);
+        gif_shown_cs_ = now_cs;
+    }
+    last_frame_  = frame_buffer_;
+    gif_waiting_ = true;
+    return true;
+}
+
+// Writes last_frame_ with its own colours.
+bool RecordingSession::write_gif_picture(uint32_t delay_cs)
+{
+    // Caller must hold mutex_
+    const uint32_t w      = config_.width;
+    const uint32_t h      = config_.height;
+    const size_t   pixels = static_cast<size_t>(w) * h;
+    const uint8_t* rgba   = last_frame_.data();
+    const auto     palette =
+        picture_palette(rgba, pixels, std::clamp<uint32_t>(config_.gif_palette_size, 1, 256));
+    constexpr uint16_t    kUnknown = 0xFFFF;
+    std::vector<uint16_t> number(kColorCells, kUnknown);
+    const auto            number_of = [&](const uint8_t* rgb)
+    {
+        uint16_t& n = number[color_cell(rgb)];
+        if (n == kUnknown)
+            n = nearest_palette_index(palette, rgb[0], rgb[1], rgb[2]);
+        return static_cast<uint8_t>(n);
+    };
+
+    std::vector<uint8_t> indexed(pixels);
+    if (config_.gif_dither)
+    {
+        // Floyd-Steinberg error diffusion
+        std::vector<std::array<float, 3>> error(pixels);
         for (uint32_t y = 0; y < h; ++y)
         {
             for (uint32_t x = 0; x < w; ++x)
             {
-                const size_t idx = static_cast<size_t>(y) * w + x;
-                const float or_ = std::clamp(frame_buffer_[idx * 4 + 0] + err_r[idx], 0.0f, 255.0f);
-                const float og  = std::clamp(frame_buffer_[idx * 4 + 1] + err_g[idx], 0.0f, 255.0f);
-                const float ob  = std::clamp(frame_buffer_[idx * 4 + 2] + err_b[idx], 0.0f, 255.0f);
-                const uint8_t pi = nearest_palette_index(palette_colors,
-                                                         static_cast<uint8_t>(or_),
-                                                         static_cast<uint8_t>(og),
-                                                         static_cast<uint8_t>(ob));
-                indexed[idx]     = pi;
-                const float dr   = or_ - palette_colors[pi].r * 255.0f;
-                const float dg   = og - palette_colors[pi].g * 255.0f;
-                const float db   = ob - palette_colors[pi].b * 255.0f;
-                auto        add  = [&](uint32_t nx, uint32_t ny, float weight)
+                const size_t           i = static_cast<size_t>(y) * w + x;
+                std::array<float, 3>   wanted{};
+                std::array<uint8_t, 3> rgb{};
+                for (size_t c = 0; c < 3; ++c)
                 {
-                    if (nx < w && ny < h)
-                    {
-                        const size_t ni = static_cast<size_t>(ny) * w + nx;
-                        err_r[ni] += dr * weight;
-                        err_g[ni] += dg * weight;
-                        err_b[ni] += db * weight;
-                    }
+                    wanted[c] = std::clamp(rgba[i * 4 + c] + error[i][c], 0.0f, 255.0f);
+                    rgb[c]    = static_cast<uint8_t>(wanted[c]);
+                }
+                indexed[i]                      = number_of(rgb.data());
+                const Color&               used = palette[indexed[i]];
+                const std::array<float, 3> off{wanted[0] - used.r * 255.0f,
+                                               wanted[1] - used.g * 255.0f,
+                                               wanted[2] - used.b * 255.0f};
+                const auto                 pass_on = [&](size_t to, float weight)
+                {
+                    for (size_t c = 0; c < 3; ++c)
+                        error[to][c] += off[c] * weight;
                 };
-                add(x + 1, y, 7.0f / 16.0f);
-                if (x > 0)
-                    add(x - 1, y + 1, 3.0f / 16.0f);
-                add(x, y + 1, 5.0f / 16.0f);
-                add(x + 1, y + 1, 1.0f / 16.0f);
+                if (x + 1 < w)
+                    pass_on(i + 1, 7.0f / 16.0f);
+                if (y + 1 < h)
+                {
+                    if (x > 0)
+                        pass_on(i + w - 1, 3.0f / 16.0f);
+                    pass_on(i + w, 5.0f / 16.0f);
+                    if (x + 1 < w)
+                        pass_on(i + w + 1, 1.0f / 16.0f);
+                }
             }
         }
     }
     else
     {
-        for (size_t i = 0; i < pixel_count; ++i)
+        for (size_t i = 0; i < pixels; ++i)
         {
-            // Pictures of a window have long runs of one colour.
-            if (i > 0 && std::memcmp(&frame_buffer_[i * 4], &frame_buffer_[i * 4 - 4], 3) == 0)
-            {
-                indexed[i] = indexed[i - 1];
-                continue;
-            }
-            indexed[i] = nearest_palette_index(palette_colors,
-                                               frame_buffer_[i * 4 + 0],
-                                               frame_buffer_[i * 4 + 1],
-                                               frame_buffer_[i * 4 + 2]);
+            const uint8_t* p = rgba + i * 4;
+            indexed[i] = i > 0 && std::memcmp(p, p - 4, 3) == 0 ? indexed[i - 1] : number_of(p);
         }
     }
 
-    gif_state_->frames.push_back(std::move(indexed));
-    gif_state_->repeats.push_back(1);
-    last_frame_ = frame_buffer_;
-    return true;
+    int bits = 1;   // the table has 2, 4, 8 ... 256 colours
+    while ((size_t{1} << bits) < palette.size())
+        ++bits;
+
+    std::string out;
+    put(out, {0x21, 0xF9, 0x04, 0});   // stays until the next one is drawn over it
+    put_u16(out, delay_cs);
+    put(out, {0, 0});
+    put(out, {0x2C, 0, 0, 0, 0});   // at the upper left
+    put_u16(out, w);
+    put_u16(out, h);
+    put(out, {0x80 | (bits - 1)});   // with its own colours
+    for (const Color& c : palette)
+        put(out,
+            {static_cast<int>(std::lround(c.r * 255.0f)),
+             static_cast<int>(std::lround(c.g * 255.0f)),
+             static_cast<int>(std::lround(c.b * 255.0f))});
+    out.append(3 * ((size_t{1} << bits) - palette.size()), '\0');
+    const int min_code_size = std::max(2, bits);
+    put(out, {min_code_size});
+    put_lzw(out, indexed, min_code_size);
+
+    gif_waiting_ = false;
+    if (gif_file_.write(out.data(), static_cast<std::streamsize>(out.size())).flush())
+        return true;
+    set_error(io::write_error(config_.output_path, out.size()));
+    drop_gif();
+    return false;
 }
 
-bool RecordingSession::write_gif()
+bool RecordingSession::finish_gif()
 {
     // Caller must hold mutex_
-    // Minimal GIF89a writer
-    if (!gif_state_ || gif_state_->frames.empty())
+    if (!gif_waiting_)   // each frame leaves one
     {
         set_error("No frames to write");
+        drop_gif();
         return false;
     }
-
-    FILE* fp = std::fopen(config_.output_path.c_str(), "wb");
-    if (!fp)
-    {
-        set_error("Failed to open GIF output: " + config_.output_path);
+    if (!write_gif_picture(std::max(2u, gif_time_cs(current_frame_) - gif_shown_cs_)))
         return false;
-    }
+    gif_file_.put(0x3B);
+    gif_file_.close();
+    if (!gif_file_.fail())
+        return true;
+    set_error(io::write_error(config_.output_path, 1));
+    return false;
+}
 
-    auto   w             = static_cast<uint16_t>(config_.width);
-    auto   h             = static_cast<uint16_t>(config_.height);
-    size_t palette_count = gif_state_->global_palette.size() / 3;
-    if (palette_count == 0)
-        palette_count = 1;
-
-    // Find the smallest power of 2 >= palette_count
-    int color_table_bits = 1;
-    while ((1 << color_table_bits) < static_cast<int>(palette_count))
-    {
-        color_table_bits++;
-    }
-    if (color_table_bits > 8)
-        color_table_bits = 8;
-    int color_table_size = 1 << color_table_bits;
-
-    // GIF Header
-    std::fwrite("GIF89a", 1, 6, fp);
-
-    // Logical Screen Descriptor
-    std::fwrite(&w, 2, 1, fp);
-    std::fwrite(&h, 2, 1, fp);
-    uint8_t packed = 0x80 | ((color_table_bits - 1) & 0x07);   // Global color table flag + size
-    std::fwrite(&packed, 1, 1, fp);
-    uint8_t bg_index = 0;
-    std::fwrite(&bg_index, 1, 1, fp);
-    uint8_t aspect = 0;
-    std::fwrite(&aspect, 1, 1, fp);
-
-    // Global Color Table
-    std::vector<uint8_t> gct(color_table_size * 3, 0);
-    size_t               copy_bytes =
-        std::min(gif_state_->global_palette.size(), static_cast<size_t>(color_table_size * 3));
-    std::memcpy(gct.data(), gif_state_->global_palette.data(), copy_bytes);
-    std::fwrite(gct.data(), 1, gct.size(), fp);
-
-    // Netscape Application Extension (for looping)
-    {
-        uint8_t ext[] = {
-            0x21,
-            0xFF,
-            0x0B,
-            'N',
-            'E',
-            'T',
-            'S',
-            'C',
-            'A',
-            'P',
-            'E',
-            '2',
-            '.',
-            '0',
-            0x03,
-            0x01,
-            0x00,
-            0x00,   // Loop count (0 = infinite)
-            0x00    // Block terminator
-        };
-        std::fwrite(ext, 1, sizeof(ext), fp);
-    }
-
-    int min_code_size = color_table_bits;
-    if (min_code_size < 2)
-        min_code_size = 2;
-
-    for (size_t frame = 0; frame < gif_state_->frames.size(); ++frame)
-    {
-        const auto& indexed = gif_state_->frames[frame];
-        // Frame delay in centiseconds; 2 is the shortest one viewers respect.
-        const float seconds  = static_cast<float>(gif_state_->repeats[frame]) / config_.fps;
-        const auto  delay_cs = static_cast<uint16_t>(std::max(2.0f, std::round(100.0f * seconds)));
-
-        // Graphic Control Extension
-        uint8_t gce[] = {
-            0x21,
-            0xF9,
-            0x04,
-            0x00,   // Disposal method: none
-            static_cast<uint8_t>(delay_cs & 0xFF),
-            static_cast<uint8_t>((delay_cs >> 8) & 0xFF),
-            0x00,   // Transparent color index (unused)
-            0x00    // Block terminator
-        };
-        std::fwrite(gce, 1, sizeof(gce), fp);
-
-        // Image Descriptor
-        uint8_t img_desc = 0x2C;
-        std::fwrite(&img_desc, 1, 1, fp);
-        uint16_t left = 0;
-        uint16_t top  = 0;
-        std::fwrite(&left, 2, 1, fp);
-        std::fwrite(&top, 2, 1, fp);
-        std::fwrite(&w, 2, 1, fp);
-        std::fwrite(&h, 2, 1, fp);
-        uint8_t img_packed = 0x00;   // No local color table
-        std::fwrite(&img_packed, 1, 1, fp);
-
-        // LZW Minimum Code Size
-        auto lzw_min = static_cast<uint8_t>(min_code_size);
-        std::fwrite(&lzw_min, 1, 1, fp);
-
-        // Simple uncompressed LZW encoding:
-        // For simplicity, we use a basic approach that outputs clear codes
-        // frequently to avoid building a large dictionary.
-        int clear_code = 1 << min_code_size;
-        int eoi_code   = clear_code + 1;
-        int code_size  = min_code_size + 1;
-
-        // Bit packing state
-        std::vector<uint8_t> sub_block;
-        sub_block.reserve(256);
-        uint32_t bit_buffer = 0;
-        int      bit_count  = 0;
-
-        auto emit_code = [&](int code)
-        {
-            bit_buffer |= static_cast<uint32_t>(code) << bit_count;
-            bit_count += code_size;
-            while (bit_count >= 8)
-            {
-                sub_block.push_back(static_cast<uint8_t>(bit_buffer & 0xFF));
-                bit_buffer >>= 8;
-                bit_count -= 8;
-                if (sub_block.size() == 255)
-                {
-                    uint8_t sz = 255;
-                    std::fwrite(&sz, 1, 1, fp);
-                    std::fwrite(sub_block.data(), 1, 255, fp);
-                    sub_block.clear();
-                }
-            }
-        };
-
-        auto flush_bits = [&]()
-        {
-            if (bit_count > 0)
-            {
-                sub_block.push_back(static_cast<uint8_t>(bit_buffer & 0xFF));
-                bit_buffer = 0;
-                bit_count  = 0;
-            }
-            if (!sub_block.empty())
-            {
-                auto sz = static_cast<uint8_t>(sub_block.size());
-                std::fwrite(&sz, 1, 1, fp);
-                std::fwrite(sub_block.data(), 1, sub_block.size(), fp);
-                sub_block.clear();
-            }
-        };
-
-        // Real GIF89a LZW compression with open-addressed 8192-slot hash table.
-        constexpr uint32_t    kHashSize = 8192;
-        constexpr uint32_t    kHashMask = kHashSize - 1;
-        constexpr uint32_t    kEmptyKey = 0xFFFFFFFFu;
-        std::vector<uint32_t> dict_keys(kHashSize, kEmptyKey);
-        std::vector<uint16_t> dict_vals(kHashSize, 0);
-
-        auto clear_dict = [&]()
-        {
-            std::fill(dict_keys.begin(), dict_keys.end(), kEmptyKey);
-            code_size = min_code_size + 1;
-        };
-
-        auto find_or_insert = [&](int prefix, uint8_t suffix, int next_code_val) -> int
-        {
-            const uint32_t key  = (static_cast<uint32_t>(prefix) << 8) | suffix;
-            uint32_t       slot = ((key * 2654435761u) >> 19) & kHashMask;
-            while (dict_keys[slot] != kEmptyKey)
-            {
-                if (dict_keys[slot] == key)
-                    return static_cast<int>(dict_vals[slot]);
-                slot = (slot + 1) & kHashMask;
-            }
-            if (next_code_val < 4096)
-            {
-                dict_keys[slot] = key;
-                dict_vals[slot] = static_cast<uint16_t>(next_code_val);
-            }
-            return -1;
-        };
-
-        emit_code(clear_code);
-        int next_code = eoi_code + 1;
-
-        // A decoder adds each entry one code later, and the code size follows the decoder.
-        auto count_entry = [&]()
-        {
-            if (++next_code > (1 << code_size) && code_size < 12)
-                ++code_size;
-        };
-
-        if (!indexed.empty())
-        {
-            int prefix = indexed[0];
-            for (size_t p = 1; p < indexed.size(); ++p)
-            {
-                const uint8_t suffix = indexed[p];
-                const int     found  = find_or_insert(prefix, suffix, next_code);
-                if (found >= 0)
-                {
-                    prefix = found;
-                }
-                else
-                {
-                    emit_code(prefix);
-                    if (next_code < 4096)
-                    {
-                        count_entry();
-                    }
-                    else
-                    {
-                        emit_code(clear_code);
-                        clear_dict();
-                        next_code = eoi_code + 1;
-                    }
-                    prefix = suffix;
-                }
-            }
-            emit_code(prefix);
-            count_entry();
-        }
-
-        emit_code(eoi_code);
-        flush_bits();
-
-        // Block terminator
-        uint8_t zero = 0;
-        std::fwrite(&zero, 1, 1, fp);
-    }
-
-    // GIF Trailer
-    uint8_t trailer = 0x3B;
-    std::fwrite(&trailer, 1, 1, fp);
-
-    std::fclose(fp);
-
-    gif_state_.reset();
-    return true;
+// Removes a file that was not finished.
+void RecordingSession::drop_gif()
+{
+    // Caller must hold mutex_
+    if (!gif_file_.is_open())
+        return;
+    gif_file_.close();
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(path_from_utf8(config_.output_path), ec))
+        std::filesystem::remove(path_from_utf8(config_.output_path), ec);
 }
 
 bool RecordingSession::write_mp4_frame()

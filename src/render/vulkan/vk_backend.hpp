@@ -61,7 +61,8 @@ class VulkanBackend : public Backend
     bool create_swapchain(uint32_t width, uint32_t height) override;
     bool recreate_swapchain(uint32_t width, uint32_t height) override;
 
-    bool create_offscreen_framebuffer(uint32_t width, uint32_t height) override;
+    bool     create_offscreen_framebuffer(uint32_t width, uint32_t height) override;
+    uint32_t max_offscreen_edge() const override;
 
     // The most samples the device has for color and depth, up to @p samples.
     void set_msaa_samples(uint32_t samples) override;
@@ -145,6 +146,14 @@ class VulkanBackend : public Backend
     float pixel_scale() const override { return pixel_scale_; }
 
     bool readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint32_t height) override;
+    bool read_window_copy(uint8_t* out_rgba, uint32_t width, uint32_t height) override;
+    // True while read_window_copy() waits for the first frame of the window.
+    bool needs_window_copy(const WindowContext& wctx) const
+    {
+        return wctx.copy_frames_until > std::chrono::steady_clock::now()
+               && std::ranges::all_of(wctx.frame_copies,
+                                      [](const auto& c) { return c.submit == 0; });
+    }
 
     // Request a framebuffer capture during the next end_frame().
     // The copy happens after GPU submit but before present, when the
@@ -496,6 +505,8 @@ class VulkanBackend : public Backend
     };
     PendingCapture pending_capture_;
     bool           do_capture_before_present();
+    // Adds the copy for read_window_copy() to the frame.  True when it did.
+    bool record_window_copy();
     // Begins a command buffer for a copy to the CPU; null (and logged) on failure.
     VkCommandBuffer begin_capture_commands();
     // Submits it, waits and frees it.  False when the copy did not run.

@@ -991,7 +991,13 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         export_opts.formats         = options.export_format_registry;
         export_opts.commands        = &ui->cmd_registry;
         export_opts.active_figure   = active_figure_ptr;
-        export_opts.last_export_dir = &ui->last_export_dir;
+        export_opts.toasts          = &ui->toasts;
+        export_opts.is_plotted_file = ui->is_plotted_file;
+        export_opts.start_dir       = [ui_raw = ui.get()]() { return ui_raw->export_start_dir(); };
+        export_opts.default_stem    = [ui_raw = ui.get()]()
+        { return ui_raw->export_dialog.default_stem(); };
+        export_opts.on_exported = [ui_raw = ui.get()](const std::string& path)
+        { ui_raw->remember_export_dir(path); };
         ui->plugin_export_commands.attach(std::move(export_opts));
     }
 
@@ -1008,6 +1014,13 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->export_dialog.set_backend(options.backend);
     ui->export_dialog.set_start_dir_fn([ui_raw = ui.get()]()
                                        { return ui_raw->export_start_dir(); });
+    ui->export_dialog.set_overlay_fn(
+        [ui_raw = ui.get()](const Figure& figure)
+        {
+            return ui_raw->data_interaction
+                       ? ui_raw->data_interaction->capture_overlay_snapshot(figure)
+                       : OverlaySnapshot{};
+        });
     if (ui->imgui_ui)
     {
         ui->imgui_ui->set_settings_panel(&ui->settings_panel);

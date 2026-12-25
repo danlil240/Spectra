@@ -6,6 +6,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <cstdint>
     #include <functional>
     #include <string>
     #include <vector>
@@ -35,6 +36,8 @@ class CsvExportDialog
         std::function<std::string()> start_dir;
         /// Called with the written path (remember the folder).
         std::function<void(const std::string&)> on_exported;
+        /// True for a CSV file that is plotted: it is not written over.
+        std::function<bool(const std::string&)> is_plotted_file;
         /// Series selected in the window right now (may be empty).
         std::function<std::vector<const Series*>()> selected_series;
     };
@@ -66,10 +69,16 @@ class CsvExportDialog
     /// ROI tool: copy / export the rows of `axes` with x in [x_min, x_max].
     /// The export asks for a file and is written on a later draw().
     void copy_region(const Figure& figure, const Axes* axes, double x_min, double x_max);
-    void export_region(const Axes* axes, double x_min, double x_max);
+    void export_region(const Figure& figure, const Axes* axes, double x_min, double x_max);
 
    private:
-    void export_to(const Figure& figure, const std::string& path);
+    // Writes the table to @p path and says so; @p what follows the counts.
+    bool export_to(const Figure&           figure,
+                   const std::string&      path,
+                   const CsvExportOptions& options,
+                   const char*             what);
+    // What the file will hold, counted anew at most twice a second.
+    const SeriesTableStats& table_stats(const Figure& figure);
 
     Host            host_;
     ui::ToastQueue* toasts_        = nullptr;
@@ -79,6 +88,10 @@ class CsvExportDialog
     bool            shared_x_      = true;
     bool            selected_only_ = false;
     std::string     pending_path_;
+    // table_stats() and what it was counted for.
+    SeriesTableStats      stats_;
+    std::vector<uint64_t> stats_key_;
+    double                stats_time_ = -1.0;
     // ROI export waiting for / holding its file name.
     CsvExportOptions region_options_;
     std::string      region_path_;

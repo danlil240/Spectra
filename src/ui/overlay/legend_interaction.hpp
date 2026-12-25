@@ -78,6 +78,10 @@ class LegendInteraction
     bool drag_offset(uintptr_t figure_id, size_t axes_index, float& dx, float& dy) const;
     void set_drag_offset(uintptr_t figure_id, size_t axes_index, float dx, float dy);
 
+    // The corner the automatic legend of (figure, axes) is drawn in; None before
+    // it was drawn.
+    LegendPosition best_corner(uintptr_t figure_id, size_t axes_index) const;
+
     // Number of distinct legend ImGui windows ever named (pool size); bounded
     // by the number of legends visible at once, not by figures ever created.
     size_t legend_window_pool_size() const { return next_window_slot_; }

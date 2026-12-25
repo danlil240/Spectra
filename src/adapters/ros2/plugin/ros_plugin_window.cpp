@@ -273,7 +273,7 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host, const RosS
             return width > 0 && height > 0;
         },
             .grab = [this](uint8_t* rgba, uint32_t width, uint32_t height)
-        { return host_.backend().readback_framebuffer(rgba, width, height); },
+        { return host_.backend().read_window_copy(rgba, width, height); },
             .done =
             [this](bool ok, const std::string& text)
         {

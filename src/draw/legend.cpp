@@ -125,15 +125,22 @@ std::optional<StaticLegend> layout_static_legend(const AxesBase&              ax
     if (out.grid.rows <= 0)
         return std::nullopt;
 
+    const AxesBase::ShownLegend& shown   = axes.shown_legend();
+    const bool                   dragged = shown.dx != 0.0f || shown.dy != 0.0f;
+    if (shown.corner && previous == LegendPosition::None)
+        previous = *shown.corner;
     out.corner = resolve_position(axes,
                                   axes.viewport(),
                                   out.grid.width,
                                   out.grid.height,
                                   position,
                                   previous);
+    // The user put it there, whatever it covers.
+    if (shown.corner && dragged && position == LegendPosition::Best)
+        out.corner = *shown.corner;
     if (!fits(area, out.grid.width, out.grid.height, out.corner))
         return std::nullopt;
-    out.box = place(area, out.corner, out.grid.width, out.grid.height);
+    out.box = place(area, out.corner, out.grid.width, out.grid.height, shown.dx, shown.dy);
 
     // 0.5: float slack, so the widest label, which sized the column, is not cut.
     const float column = column_width(out.grid, out.pad_x, COL_GAP);

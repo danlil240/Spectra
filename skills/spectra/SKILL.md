@@ -265,7 +265,8 @@ More on topics, layouts, workspaces, plugins and environment variables:
   A `spectra.pyplot` script that only calls `savefig` needs nothing extra. In C++ call
   `spectra::use_headless()` first or set `SPECTRA_HEADLESS=1`. Without these, the Easy API
   warns or raises "cannot open a window: no display found".
-- **Video:** C++ `fig.animate()...record("out.mp4")`, with `ffmpeg` installed. See
+- **Video:** C++ `fig.animate()...record("out.mp4")` (or `.webm`, `.gif`), with `ffmpeg`
+  installed; `app.recording_failed()` after `app.run()` tells whether it worked. See
   [references/cpp.md](references/cpp.md).
 - After writing a file, open it and look at it before telling the user it is done.
 

@@ -751,13 +751,14 @@ static uint32_t find_memory_type(VkPhysicalDevice      physical_device,
 
 // Forward declare find_depth_format (defined at end of file)
 
-OffscreenContext create_offscreen_framebuffer(VkDevice              device,
-                                              VkPhysicalDevice      physical_device,
-                                              uint32_t              width,
-                                              uint32_t              height,
-                                              VkSampleCountFlagBits msaa_samples)
+// Throws with what was made so far in ctx.
+static void fill_offscreen(OffscreenContext&     ctx,
+                           VkDevice              device,
+                           VkPhysicalDevice      physical_device,
+                           uint32_t              width,
+                           uint32_t              height,
+                           VkSampleCountFlagBits msaa_samples)
 {
-    OffscreenContext ctx;
     // Use UNORM so that theme hex values (stored as sRGB) pass through 1:1
     // without hardware linear→sRGB gamma expansion.  This matches the
     // windowed swapchain format choice (choose_surface_format prefers UNORM).
@@ -1094,7 +1095,25 @@ OffscreenContext create_offscreen_framebuffer(VkDevice              device,
             throw std::runtime_error("Failed to create offscreen framebuffer");
         }
     }
+}
 
+OffscreenContext create_offscreen_framebuffer(VkDevice              device,
+                                              VkPhysicalDevice      physical_device,
+                                              uint32_t              width,
+                                              uint32_t              height,
+                                              VkSampleCountFlagBits msaa_samples)
+{
+    OffscreenContext ctx;
+    try
+    {
+        fill_offscreen(ctx, device, physical_device, width, height, msaa_samples);
+    }
+    catch (...)
+    {
+        // The caller tries again with fewer samples: not beside the images of this attempt.
+        destroy_offscreen(device, ctx);
+        throw;
+    }
     return ctx;
 }
 

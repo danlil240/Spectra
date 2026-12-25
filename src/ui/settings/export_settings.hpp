@@ -50,6 +50,7 @@ struct ExportDialogSettings
     float          scale        = 1.0f;   ///< PNG pixel multiplier (HiDPI)
     bool           transparent  = false;
     bool           vectors_only = false;   ///< SVG / PDF: never embed a series as a picture
+    bool           notes        = true;    ///< The window's notes and data tips
 
     bool operator==(const ExportDialogSettings&) const = default;
 };
@@ -108,12 +109,14 @@ struct ResolvedExportSize
 };
 
 /// Resolve the dialog's size choice against a figure of fig_w x fig_h:
-///  - pixels: layout = width_px x height_px (0 = the figure's size), PNG = layout x scale;
+///  - pixels: layout = width_px x height_px (0 = the figure's size, or @p full_height when
+///    more plots than fit the window scroll in it), PNG = layout x scale;
 ///  - inches: layout = inches x 96, PNG = round(inches x dpi), scale ignored (text and lines
 ///    keep their size relative to the page, like matplotlib's figsize + dpi).
 inline ResolvedExportSize resolve_export_size(const ExportDialogSettings& in,
                                               uint32_t                    fig_w,
-                                              uint32_t                    fig_h)
+                                              uint32_t                    fig_h,
+                                              uint32_t                    full_height = 0)
 {
     const ExportDialogSettings s = sanitized(in);
     ResolvedExportSize         r;
@@ -127,7 +130,7 @@ inline ResolvedExportSize resolve_export_size(const ExportDialogSettings& in,
     else
     {
         r.layout_width  = s.width_px > 0 ? s.width_px : fig_w;
-        r.layout_height = s.height_px > 0 ? s.height_px : fig_h;
+        r.layout_height = s.height_px > 0 ? s.height_px : std::max(fig_h, full_height);
     }
     r.layout_width  = std::clamp(r.layout_width, 1u, MAX_EXPORT_PIXELS);
     r.layout_height = std::clamp(r.layout_height, 1u, MAX_EXPORT_PIXELS);

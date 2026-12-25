@@ -2307,6 +2307,9 @@ if(SPECTRA_USE_ROS2)
         GTest::gtest_main
     )
     target_compile_features(unit_test_ros_video_recording PRIVATE cxx_std_20)
+    # Reads the pictures back.
+    target_include_directories(unit_test_ros_video_recording SYSTEM PRIVATE
+        ${CMAKE_SOURCE_DIR}/third_party/stb)
     target_include_directories(unit_test_ros_video_recording PRIVATE
         ${CMAKE_SOURCE_DIR}/src
         ${CMAKE_SOURCE_DIR}/src/adapters/ros2

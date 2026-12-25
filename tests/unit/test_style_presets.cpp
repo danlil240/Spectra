@@ -747,6 +747,16 @@ TEST(ExportDialogSettings, PixelSizeDefaultsToFigureAndScales)
     EXPECT_FLOAT_EQ(r.pixel_scale, 2.0f);
 }
 
+// More plots than fit the window scroll there; the file has room for all.
+TEST(ExportDialogSettings, TheDefaultHeightHasRoomForPlotsThatScroll)
+{
+    ExportDialogSettings s;
+    EXPECT_EQ(ui::settings::resolve_export_size(s, 1500, 900, 2848).layout_height, 2848u);
+    EXPECT_EQ(ui::settings::resolve_export_size(s, 1500, 900, 0).layout_height, 900u);
+    s.height_px = 900;   // chosen
+    EXPECT_EQ(ui::settings::resolve_export_size(s, 1500, 900, 2848).layout_height, 900u);
+}
+
 TEST(ExportDialogSettings, InchesAndDpi)
 {
     ExportDialogSettings s;

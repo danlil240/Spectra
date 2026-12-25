@@ -233,4 +233,16 @@ std::string ToastQueue::folder_detail(const std::string& path)
     return "in " + folder;
 }
 
+std::string ToastQueue::names_detail(const std::string&              intro,
+                                     const std::vector<std::string>& names)
+{
+    constexpr size_t MAX_NAMES = 3;
+    std::string      out;
+    for (size_t i = 0; i < std::min(names.size(), MAX_NAMES); ++i)
+        out += (i == 0 ? intro : ", ") + names[i];
+    if (names.size() > MAX_NAMES)
+        out += " and " + std::to_string(names.size() - MAX_NAMES) + " more";
+    return out;
+}
+
 }   // namespace spectra::ui

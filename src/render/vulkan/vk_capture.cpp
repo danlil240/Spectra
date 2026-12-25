@@ -5,6 +5,8 @@
 
 #include <spectra/logger.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <utility>
 #include <vector>
@@ -13,6 +15,33 @@
 
 namespace spectra
 {
+
+namespace
+{
+// A buffer for the CPU to read.  From memory that is not cached that takes tens
+// of milliseconds for a window.
+vk::GpuBuffer create_readback_buffer(const vk::DeviceContext& ctx, VkDeviceSize size)
+{
+    constexpr VkMemoryPropertyFlags MAPPED =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    const auto create = [&](VkMemoryPropertyFlags properties)
+    {
+        return vk::GpuBuffer::create(ctx.device,
+                                     ctx.physical_device,
+                                     size,
+                                     VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                     properties);
+    };
+    try
+    {
+        return create(MAPPED | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+    }
+    catch (const std::exception&)
+    {
+        return create(MAPPED);
+    }
+}
+}   // namespace
 
 bool VulkanBackend::readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint32_t height)
 {
@@ -193,12 +222,7 @@ bool VulkanBackend::readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint
     {
         try
         {
-            temp_staging = vk::GpuBuffer::create(
-                ctx_.device,
-                ctx_.physical_device,
-                buffer_size,
-                VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            temp_staging = create_readback_buffer(ctx_, buffer_size);
         }
         catch (const std::exception& e)
         {
@@ -359,6 +383,133 @@ bool VulkanBackend::readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint
                                swap_rb);
     }
 
+    return true;
+}
+
+bool VulkanBackend::record_window_copy()
+{
+    WindowContext& w = *active_window_;
+    if (w.copy_frames_until == std::chrono::steady_clock::time_point{})
+        return false;
+    if (std::chrono::steady_clock::now() > w.copy_frames_until)
+    {
+        for (auto& copy : w.frame_copies)
+            pending_upload_frees_.push_back(
+                {VK_NULL_HANDLE, std::move(copy.buffer), frame_counter_});
+        w.frame_copies.clear();
+        w.copy_frames_until = {};
+        return false;
+    }
+
+    // The frame before in this slot has completed (acquire_frame).
+    if (w.frame_copies.size() <= w.current_flight_frame)
+        w.frame_copies.resize(w.current_flight_frame + size_t{1});
+    WindowContext::FrameCopy& copy = w.frame_copies[w.current_flight_frame];
+    copy.submit                    = 0;
+    copy.extent                    = w.swapchain.extent;
+    const VkDeviceSize size        = VkDeviceSize{copy.extent.width} * copy.extent.height * 4;
+    if (!copy.buffer.valid() || copy.buffer.size() < size)
+    {
+        copy.buffer.destroy();
+        try
+        {
+            copy.buffer = create_readback_buffer(ctx_, size);
+        }
+        catch (const std::exception& e)
+        {
+            report_no_buffer_memory(size, e.what());
+            return false;
+        }
+    }
+
+    VkImageMemoryBarrier image{};
+    image.sType                       = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    image.oldLayout                   = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    image.newLayout                   = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    image.srcQueueFamilyIndex         = VK_QUEUE_FAMILY_IGNORED;
+    image.dstQueueFamilyIndex         = VK_QUEUE_FAMILY_IGNORED;
+    image.image                       = w.swapchain.images[w.current_image_index];
+    image.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    image.subresourceRange.levelCount = 1;
+    image.subresourceRange.layerCount = 1;
+    image.srcAccessMask               = VK_ACCESS_MEMORY_WRITE_BIT;
+    image.dstAccessMask               = VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(w.current_cmd,
+                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         0,
+                         0,
+                         nullptr,
+                         0,
+                         nullptr,
+                         1,
+                         &image);
+
+    VkBufferImageCopy region{};
+    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    region.imageSubresource.layerCount = 1;
+    region.imageExtent                 = {copy.extent.width, copy.extent.height, 1};
+    vkCmdCopyImageToBuffer(w.current_cmd,
+                           image.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           copy.buffer.buffer(),
+                           1,
+                           &region);
+
+    VkBufferMemoryBarrier host{};
+    host.sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    host.srcAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
+    host.dstAccessMask       = VK_ACCESS_HOST_READ_BIT;
+    host.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    host.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    host.buffer              = copy.buffer.buffer();
+    host.size                = VK_WHOLE_SIZE;
+    std::swap(image.oldLayout, image.newLayout);
+    image.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    image.dstAccessMask = 0;
+    vkCmdPipelineBarrier(w.current_cmd,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                         0,
+                         0,
+                         nullptr,
+                         1,
+                         &host,
+                         1,
+                         &image);
+    return true;
+}
+
+bool VulkanBackend::read_window_copy(uint8_t* out_rgba, uint32_t width, uint32_t height)
+{
+    if (headless_)
+        return readback_framebuffer(out_rgba, width, height);
+    if (!out_rgba || device_lost_ || !active_window_)
+        return false;
+    WindowContext& w    = *active_window_;
+    w.copy_frames_until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+
+    const auto newest =
+        std::ranges::max_element(w.frame_copies, {}, &WindowContext::FrameCopy::submit);
+    if (newest == w.frame_copies.end() || newest->submit == 0)
+        return false;
+    if (newest->submit > completed_submit_)
+    {
+        const auto slot = static_cast<uint32_t>(newest - w.frame_copies.begin());
+        if (slot >= w.in_flight_fences.size()
+            || vkWaitForFences(ctx_.device, 1, &w.in_flight_fences[slot], VK_TRUE, 1'000'000'000)
+                   != VK_SUCCESS)
+            return false;
+        note_fence_completed(w, slot);
+    }
+    const VkFormat format = w.swapchain.image_format;
+    vk::copy_readback_rows(out_rgba,
+                           width,
+                           height,
+                           static_cast<const uint8_t*>(newest->buffer.mapped_data()),
+                           newest->extent.width,
+                           newest->extent.height,
+                           format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_B8G8R8A8_SRGB);
     return true;
 }
 
@@ -538,12 +689,7 @@ bool VulkanBackend::do_capture_before_present()
     vk::GpuBuffer staging;
     try
     {
-        staging = vk::GpuBuffer::create(
-            ctx_.device,
-            ctx_.physical_device,
-            buffer_size,
-            VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        staging = create_readback_buffer(ctx_, buffer_size);
     }
     catch (const std::exception& e)
     {

@@ -403,6 +403,7 @@ void VulkanBackend::shutdown()
 
     if (active_window_)
     {
+        active_window_->frame_copies.clear();
         free_retired_swapchains(*active_window_, /*idle=*/true);
         vk::destroy_swapchain(ctx_.device, active_window_->swapchain);
         destroy_surface_for(*active_window_);
@@ -421,7 +422,7 @@ void VulkanBackend::shutdown()
         vk::destroy_debug_messenger(ctx_.instance, ctx_.debug_messenger);
 
     if (owns_instance_ && ctx_.instance != VK_NULL_HANDLE)
-        vkDestroyInstance(ctx_.instance, nullptr);
+        vk::release_instance(ctx_.instance);
 
     ctx_                             = {};
     owns_instance_                   = true;
@@ -839,8 +840,29 @@ bool VulkanBackend::give_up_msaa(const char* reason)
     return true;
 }
 
+uint32_t VulkanBackend::max_offscreen_edge() const
+{
+    const VkPhysicalDeviceLimits& limits = ctx_.properties.limits;
+    return std::min({limits.maxImageDimension2D,
+                     limits.maxFramebufferWidth,
+                     limits.maxFramebufferHeight,
+                     limits.maxViewportDimensions[0],
+                     limits.maxViewportDimensions[1]});
+}
+
 bool VulkanBackend::create_offscreen_framebuffer(uint32_t width, uint32_t height)
 {
+    // Beyond the limits drivers draw a part of the picture and report no error.
+    if (std::max(width, height) > max_offscreen_edge())
+    {
+        SPECTRA_LOG_ERROR("vulkan",
+                          "A picture of {} x {} px is too large: this GPU draws at most {} px "
+                          "per edge",
+                          width,
+                          height,
+                          max_offscreen_edge());
+        return false;
+    }
     try
     {
         vk::destroy_offscreen(ctx_.device, offscreen_);

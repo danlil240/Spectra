@@ -4,11 +4,11 @@
 // returns at once when App::ok() is false, which looks like a very fast frame.
 // Every benchmark that builds an App checks it with app_failed().
 //
-// On Linux with the NVIDIA driver, a process can only create a limited number
-// of VkInstances one after another (see the App class documentation): from
-// the 27th, vkCreateInstance fails, or, when other Vulkan drivers such as
-// Mesa's are installed, later Apps come up on another device (llvmpipe) after
-// about 10.  app_failed() also catches that second case.
+// On Linux with the NVIDIA driver, a process could only create a limited number
+// of Apps one after another until the first VkInstance was kept: from the 27th,
+// vkCreateInstance failed, or, when other Vulkan drivers such as Mesa's were
+// installed, later Apps came up on another device (llvmpipe) after about 10.
+// app_failed() also catches that second case.
 //
 // So benchmarks that time rendering share one process-wide App instead of
 // making one per iteration, and App start-up is timed in bench_startup only.

@@ -171,6 +171,9 @@ bool VulkanBackend::begin_frame(FrameProfiler* profiler)
 
     if (headless_)
     {
+        // create_offscreen_framebuffer() failed, and said why.
+        if (offscreen_.framebuffer == VK_NULL_HANDLE)
+            return false;
         // For offscreen, just allocate a command buffer
         if (active_window_->command_buffers.empty())
         {
@@ -210,6 +213,7 @@ bool VulkanBackend::begin_frame(FrameProfiler* profiler)
 
 void VulkanBackend::end_frame(FrameProfiler* profiler)
 {
+    const bool copied = !headless_ && record_window_copy();
     vkEndCommandBuffer(active_window_->current_cmd);
 
     if (headless_)
@@ -305,6 +309,8 @@ void VulkanBackend::end_frame(FrameProfiler* profiler)
     ++frame_counter_;
     if (active_window_->current_flight_frame < active_window_->fence_submit_index.size())
         active_window_->fence_submit_index[active_window_->current_flight_frame] = frame_counter_;
+    if (copied)
+        active_window_->frame_copies[active_window_->current_flight_frame].submit = frame_counter_;
     flush_pending_buffer_frees();
 
     // Save the image index being presented so readback_framebuffer can

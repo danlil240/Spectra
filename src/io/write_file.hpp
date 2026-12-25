@@ -66,4 +66,14 @@ inline bool write_file(const std::string& path, std::string_view bytes)
     return complete && detail::write_and_close(dest, bytes);
 }
 
+/// Why write_file() of @p size bytes to @p path failed, for a message.
+inline std::string write_error(const std::string& path, std::size_t size)
+{
+    std::error_code ec;
+    const auto      folder = std::filesystem::absolute(path_from_utf8(path), ec).parent_path();
+    const auto      room   = std::filesystem::space(folder, ec);
+    const bool      full   = !ec && room.available < size;
+    return "Cannot write " + path + (full ? ": the disk is full" : "");
+}
+
 }   // namespace spectra::io

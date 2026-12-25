@@ -165,6 +165,7 @@ void TextRenderer::set_fallback_font_paths(std::vector<std::string> paths)
         fd.fallback_cps.clear();
         fd.missing_cps.clear();
     }
+    sharp_glyphs_.clear();
 }
 
 bool TextRenderer::alloc_atlas_rect(int w, int h, int& out_x, int& out_y) const
@@ -247,8 +248,146 @@ bool TextRenderer::rasterize_glyph(size_t         si,
     gi.height             = q.y1 - q.y0;
     gi.x_advance          = pc.xadvance;
     fonts_[si].glyphs[cp] = gi;
-    atlas_dirty_          = true;
+    fonts_[si].lazy_cps.push_back(cp);
+    atlas_dirty_ = true;
     return true;
+}
+
+// Glyph quad magnified / minified by `scale` (same atlas texels).
+static GlyphInfo scaled_glyph(GlyphInfo g, float scale)
+{
+    if (scale != 1.0f)
+    {
+        g.x_offset *= scale;
+        g.y_offset *= scale;
+        g.width *= scale;
+        g.height *= scale;
+        g.x_advance *= scale;
+    }
+    return g;
+}
+
+bool TextRenderer::rasterize_sharp_glyph(size_t si, uint32_t cp, int px, GlyphInfo& out)
+{
+    const FontData& fd   = fonts_[si];
+    const uint8_t*  data = sources_->primary_data.data();
+    float           size = static_cast<float>(px);
+    int             face = 0;
+    if (fd.fallback_cps.count(cp) != 0)
+    {
+        FontFallbackChain& chain = sources_->fallback();
+        const int          idx   = chain.find(cp);
+        if (idx < 0)
+            return false;
+        data = chain.font_data(idx);
+        face = chain.face_index(idx);
+        size = -fd.em_pixels * size / fd.pixel_size;
+    }
+
+    stbtt_fontinfo info{};
+    const int      offset = stbtt_GetFontOffsetForIndex(data, face);
+    if (offset < 0 || !stbtt_InitFont(&info, data, offset))
+        return false;
+    // A texel holds the coverage of one pixel.  Two per pixel keep the edges even
+    // where a glyph is not on a whole pixel; a large one does not need that.
+    const int   over  = px <= 64 ? 2 : 1;
+    const float scale = (size > 0.0f ? stbtt_ScaleForPixelHeight(&info, size)
+                                     : stbtt_ScaleForMappingEmToPixels(&info, -size))
+                        * static_cast<float>(over);
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    stbtt_GetCodepointBitmapBox(&info, static_cast<int>(cp), scale, scale, &x0, &y0, &x1, &y1);
+    if (x1 <= x0 || y1 <= y0)
+        return false;
+    // The filter adds a texel; an empty one all around lets the edges fade out.
+    const int w  = x1 - x0 + over - 1;
+    const int h  = y1 - y0 + over - 1;
+    int       ax = 0;
+    int       ay = 0;
+    if (shelf_y_ + shelf_h_ + h > SHARP_ATLAS_ROWS || !alloc_atlas_rect(w + 2, h + 2, ax, ay))
+        return false;
+    float shift_x = 0.0f;
+    float shift_y = 0.0f;
+    stbtt_MakeCodepointBitmapSubpixelPrefilter(
+        &info,
+        &atlas_bitmap_[static_cast<size_t>(ay + 1) * atlas_width_ + static_cast<size_t>(ax + 1)],
+        w,
+        h,
+        static_cast<int>(atlas_width_),
+        scale,
+        scale,
+        0.0f,
+        0.0f,
+        over,
+        over,
+        &shift_x,
+        &shift_y,
+        static_cast<int>(cp));
+    const float texel = 1.0f / static_cast<float>(over);
+    out.u0            = static_cast<float>(ax);
+    out.v0            = static_cast<float>(ay);
+    out.u1            = static_cast<float>(ax + w + 2);
+    out.v1            = static_cast<float>(ay + h + 2);
+    out.x_offset      = static_cast<float>(x0 - 1) * texel + shift_x;
+    out.y_offset      = static_cast<float>(y0 - 1) * texel + shift_y;
+    out.width         = static_cast<float>(w + 2) * texel;
+    out.height        = static_cast<float>(h + 2) * texel;
+    atlas_dirty_      = true;
+    return true;
+}
+
+GlyphInfo TextRenderer::drawn_glyph(size_t si, uint32_t cp, const GlyphInfo& base, float scale)
+{
+    GlyphInfo       g        = scaled_glyph(base, scale);
+    const FontData& fd       = fonts_[si];
+    const float     enlarged = scale * pixel_scale_;
+    // Not for a hair: the preset's bitmap is as good there.
+    if (!(enlarged > 1.05f) || !(base.width > 0.0f) || &base == &fd.tofu)
+        return g;
+    constexpr float MAX_PX = 512.0f;
+    const int  px = static_cast<int>(std::ceil(std::min(fd.pixel_size * enlarged, MAX_PX) - 0.01f));
+    const auto key          = (static_cast<uint64_t>(px) << 32) | cp;
+    const auto [it, is_new] = sharp_glyphs_.try_emplace(key);
+    SharpGlyph& sharp       = it->second;
+    if (is_new && !rasterize_sharp_glyph(si, cp, px, sharp.glyph))
+        sharp_full_ = true;
+    sharp.used_in_frame = frame_serial_;
+    if (!(sharp.glyph.width > 0.0f))
+        return g;
+    const float to_px = fd.pixel_size * scale / static_cast<float>(px);
+    const float step  = g.x_advance;
+    g                 = scaled_glyph(sharp.glyph, to_px);
+    g.x_advance       = step;
+    return g;
+}
+
+void TextRenderer::recycle_sharp_glyphs()
+{
+    if (!sharp_full_)
+        return;
+    sharp_full_   = false;
+    size_t unused = 0;
+    for (const auto& [key, sharp] : sharp_glyphs_)
+        unused += sharp.used_in_frame + 1 < frame_serial_ ? 1 : 0;
+    if (unused * 3 < sharp_glyphs_.size())
+        return;   // one picture needs them all
+    sharp_glyphs_.clear();
+    for (FontData& fd : fonts_)
+    {
+        for (uint32_t cp : fd.lazy_cps)
+        {
+            fd.glyphs.erase(cp);
+            fd.fallback_cps.erase(cp);
+        }
+        fd.lazy_cps.clear();
+    }
+    shelf_x_ = 0;
+    shelf_y_ = baked_bottom_;
+    shelf_h_ = 0;
+    std::fill(atlas_bitmap_.begin() + static_cast<std::ptrdiff_t>(baked_bottom_) * atlas_width_,
+              atlas_bitmap_.end(),
+              uint8_t{0});
+    for (size_t si = 0; si < static_cast<size_t>(FontSize::Count); ++si)
+        add_tofu_glyph(si);
 }
 
 bool TextRenderer::add_tofu_glyph(size_t si)
@@ -465,9 +604,11 @@ bool TextRenderer::init(Backend& backend, const uint8_t* font_data, size_t font_
         baked_bottom = std::max(baked_bottom, static_cast<int>(pc.y1));
     // Start on a 16-texel boundary so the mip levels the sampler uses for the
     // 4x-oversampled glyphs never mix baked and lazily added glyphs.
-    shelf_x_ = 0;
-    shelf_y_ = (baked_bottom + 16) & ~15;
-    shelf_h_ = 0;
+    shelf_x_      = 0;
+    shelf_y_      = (baked_bottom + 16) & ~15;
+    shelf_h_      = 0;
+    baked_bottom_ = shelf_y_;
+    sharp_glyphs_.clear();
 
     // Extract font metrics and glyph info from packed chardata.
     const stbtt_fontinfo& font_info = src.primary_info;
@@ -782,20 +923,6 @@ TextRenderer::TextExtent TextRenderer::measure_text(const std::string& text,
 namespace
 {
 
-// Glyph quad magnified / minified by `scale` (same atlas texels).
-GlyphInfo scaled_glyph(GlyphInfo g, float scale)
-{
-    if (scale != 1.0f)
-    {
-        g.x_offset *= scale;
-        g.y_offset *= scale;
-        g.width *= scale;
-        g.height *= scale;
-        g.x_advance *= scale;
-    }
-    return g;
-}
-
 }   // namespace
 
 void TextRenderer::start_on_pixel(float& pivot_x,
@@ -872,16 +999,7 @@ void TextRenderer::draw_text(const std::string& text,
         if (!gp)
             continue;
 
-        GlyphInfo g = *gp;
-        if (scale != 1.0f)
-        {
-            // Same atlas texels, magnified / minified quad.
-            g.x_offset *= scale;
-            g.y_offset *= scale;
-            g.width *= scale;
-            g.height *= scale;
-            g.x_advance *= scale;
-        }
+        const GlyphInfo g = drawn_glyph(static_cast<size_t>(size), cp, *gp, scale);
         if (g.width > 0 && g.height > 0)
         {
             append_glyph(vertices_, g, cursor_x, cursor_y, 0.0f, color_rgba);
@@ -970,12 +1088,7 @@ void TextRenderer::queue_math_text(std::vector<TextVertex>& target,
             const GlyphInfo* gp = glyph_for(si, cp);
             if (!gp)
                 continue;
-            GlyphInfo g = *gp;
-            g.x_offset *= s;
-            g.y_offset *= s;
-            g.width *= s;
-            g.height *= s;
-            g.x_advance *= s;
+            const GlyphInfo g = drawn_glyph(si, cp, *gp, s);
             if (g.width > 0 && g.height > 0)
                 append_glyph(target, g, cursor_x, cursor_y, z, color, cos_a, sin_a, x, y);
             cursor_x += g.x_advance;
@@ -1045,7 +1158,7 @@ void TextRenderer::draw_text_depth(const std::string& text,
         if (!gp)
             continue;
 
-        const GlyphInfo g = scaled_glyph(*gp, scale);
+        const GlyphInfo g = drawn_glyph(static_cast<size_t>(size), cp, *gp, scale);
         if (g.width > 0 && g.height > 0)
         {
             append_glyph(depth_vertices_, g, cursor_x, cursor_y, ndc_depth, color_rgba);
@@ -1122,7 +1235,7 @@ void TextRenderer::draw_text_rotated(const std::string& text,
         if (!gp)
             continue;
 
-        const GlyphInfo g = scaled_glyph(*gp, scale);
+        const GlyphInfo g = drawn_glyph(static_cast<size_t>(size), cp, *gp, scale);
         if (g.width > 0 && g.height > 0)
         {
             append_glyph(vertices_, g, cursor_x, cursor_y, 0.0f, color_rgba, cos_a, sin_a, x, y);
@@ -1131,17 +1244,8 @@ void TextRenderer::draw_text_rotated(const std::string& text,
     }
 }
 
-void TextRenderer::flush_batch(Backend&                 backend,
-                               std::vector<TextVertex>& verts,
-                               BufferHandle&            vb,
-                               size_t&                  vb_capacity,
-                               PipelineHandle           pipeline,
-                               float                    screen_width,
-                               float                    screen_height)
+void TextRenderer::upload_projection(Backend& backend, float screen_width, float screen_height)
 {
-    if (verts.empty())
-        return;
-
     // Build screen-space orthographic projection:
     // Maps (0,0)-(w,h) to clip space [-1,1] x [-1,1].
     // Screen coords are Y-down (0=top, h=bottom).
@@ -1174,20 +1278,26 @@ void TextRenderer::flush_batch(Backend&                 backend,
 
     // Upload UBO data (must happen before bind, but bind must happen after pipeline)
     backend.upload_buffer(text_ubo_, &ubo, sizeof(FrameUBO));
+}
 
+void TextRenderer::upload_vertices(Backend&                       backend,
+                                   const std::vector<TextVertex>& verts,
+                                   size_t                         first,
+                                   BufferHandle&                  vb,
+                                   size_t&                        vb_capacity)
+{
     // Glyph texel coordinates -> normalised UV for the current atlas size
     // (the atlas may have grown since the text was queued).
     const float inv_w = 1.0f / static_cast<float>(std::max(1u, atlas_tex_width_));
     const float inv_h = 1.0f / static_cast<float>(std::max(1u, atlas_tex_height_));
-    for (auto& v : verts)
+    upload_scratch_.assign(verts.begin() + static_cast<std::ptrdiff_t>(first), verts.end());
+    for (auto& v : upload_scratch_)
     {
         v.u *= inv_w;
         v.v *= inv_h;
     }
 
-    // Upload vertex data
-    size_t byte_size = verts.size() * sizeof(TextVertex);
-
+    const size_t byte_size = upload_scratch_.size() * sizeof(TextVertex);
     if (!vb || vb_capacity < byte_size)
     {
         if (vb)
@@ -1196,8 +1306,19 @@ void TextRenderer::flush_batch(Backend&                 backend,
         vb           = backend.create_buffer(BufferUsage::Vertex, alloc);
         vb_capacity  = alloc;
     }
-    backend.upload_buffer(vb, verts.data(), byte_size);
+    backend.upload_buffer(vb, upload_scratch_.data(), byte_size);
+}
 
+void TextRenderer::draw_vertices(Backend&       backend,
+                                 PipelineHandle pipeline,
+                                 BufferHandle   ubo,
+                                 TextureHandle  atlas,
+                                 BufferHandle   vb,
+                                 size_t         first,
+                                 size_t         count,
+                                 float          screen_width,
+                                 float          screen_height)
+{
     // Bind text pipeline FIRST so current_pipeline_layout_ is text_pipeline_layout_
     // before any descriptor set binds (UBO at set 0, texture at set 1).
     backend.bind_pipeline(pipeline);
@@ -1211,10 +1332,10 @@ void TextRenderer::flush_batch(Backend&                 backend,
                         static_cast<uint32_t>(screen_height));
 
     // Bind UBO at set 0 (now uses text_pipeline_layout_)
-    backend.bind_buffer(text_ubo_, 0);
+    backend.bind_buffer(ubo, 0);
 
     // Bind atlas texture at set 1
-    backend.bind_texture(atlas_texture_, 0);
+    backend.bind_texture(atlas, 0);
 
     // Push dummy constants (pipeline layout requires them)
     SeriesPushConstants pc{};
@@ -1226,9 +1347,7 @@ void TextRenderer::flush_batch(Backend&                 backend,
 
     // Bind vertex buffer and draw
     backend.bind_buffer(vb, 0);
-    backend.draw(static_cast<uint32_t>(verts.size()));
-
-    verts.clear();
+    backend.draw(static_cast<uint32_t>(count), static_cast<uint32_t>(first));
 }
 
 void TextRenderer::begin_frame_recording(uint32_t flight_index, float pixel_scale)
@@ -1238,6 +1357,12 @@ void TextRenderer::begin_frame_recording(uint32_t flight_index, float pixel_scal
     flush_slot_base_    = (flight_index % TEXT_FLIGHT_FRAMES) * MAX_TEXT_FLUSHES_PER_FRAME;
     flush_cursor_       = 0;
     depth_flush_cursor_ = 0;
+    // A frame that was given up between draw_until() and flush().
+    if (drawn_ > 0)
+        vertices_.clear();
+    drawn_ = upload_base_ = upload_end_ = 0;
+    if (vertices_.empty() && depth_vertices_.empty())
+        recycle_sharp_glyphs();
 }
 
 void TextRenderer::prepare_atlas(Backend& backend)
@@ -1257,32 +1382,68 @@ void TextRenderer::prepare_atlas(Backend& backend)
         upload_atlas(backend);
 }
 
+bool TextRenderer::upload_queued(Backend& backend, size_t mark)
+{
+    if (mark <= drawn_)
+        return false;
+    if (mark <= upload_end_)
+        return true;
+    if (flush_cursor_ >= MAX_TEXT_FLUSHES_PER_FRAME)
+        return false;
+    prepare_atlas(backend);
+    upload_slot_ = flush_slot_base_ + flush_cursor_;
+    ++flush_cursor_;
+    upload_vertices(backend,
+                    vertices_,
+                    drawn_,
+                    vertex_buffer_[upload_slot_],
+                    vertex_buffer_capacity_[upload_slot_]);
+    upload_base_  = drawn_;
+    upload_end_   = vertices_.size();
+    upload_atlas_ = atlas_texture_;
+    return true;
+}
+
+bool TextRenderer::draw_until(Backend&     backend,
+                              size_t       mark,
+                              BufferHandle screen_ubo,
+                              float        screen_width,
+                              float        screen_height)
+{
+    mark = std::min(mark, vertices_.size());
+    if (!initialized_ || !upload_queued(backend, mark))
+        return false;
+    draw_vertices(backend,
+                  text_pipeline_,
+                  screen_ubo,
+                  upload_atlas_,
+                  vertex_buffer_[upload_slot_],
+                  drawn_ - upload_base_,
+                  mark - drawn_,
+                  screen_width,
+                  screen_height);
+    drawn_ = mark;
+    return true;
+}
+
 void TextRenderer::flush(Backend& backend, float screen_width, float screen_height)
 {
     if (!initialized_)
         return;
-    prepare_atlas(backend);
-    if (flush_cursor_ >= MAX_TEXT_FLUSHES_PER_FRAME)
+    // Out of per-frame slots: the queued text is dropped rather than letting it
+    // carry over into the next frame's first flush (wrong pane / late).
+    if (upload_queued(backend, vertices_.size()))
     {
-        // Out of per-frame slots: drop the queued text rather than letting it
-        // carry over into the next frame's first flush (wrong pane / late).
-        vertices_.clear();
-        return;
+        upload_projection(backend, screen_width, screen_height);
+        draw_until(backend, vertices_.size(), text_ubo_, screen_width, screen_height);
     }
-    uint32_t slot = flush_slot_base_ + flush_cursor_;
-    ++flush_cursor_;
-    flush_batch(backend,
-                vertices_,
-                vertex_buffer_[slot],
-                vertex_buffer_capacity_[slot],
-                text_pipeline_,
-                screen_width,
-                screen_height);
+    vertices_.clear();
+    drawn_ = upload_base_ = upload_end_ = 0;
 }
 
 void TextRenderer::flush_depth(Backend& backend, float screen_width, float screen_height)
 {
-    if (!initialized_)
+    if (!initialized_ || depth_vertices_.empty())
         return;
     prepare_atlas(backend);
     if (depth_flush_cursor_ >= MAX_TEXT_FLUSHES_PER_FRAME)
@@ -1294,13 +1455,22 @@ void TextRenderer::flush_depth(Backend& backend, float screen_width, float scree
     }
     uint32_t slot = flush_slot_base_ + depth_flush_cursor_;
     ++depth_flush_cursor_;
-    flush_batch(backend,
-                depth_vertices_,
-                depth_vertex_buffer_[slot],
-                depth_vertex_buffer_capacity_[slot],
-                text_depth_pipeline_,
-                screen_width,
-                screen_height);
+    upload_vertices(backend,
+                    depth_vertices_,
+                    0,
+                    depth_vertex_buffer_[slot],
+                    depth_vertex_buffer_capacity_[slot]);
+    upload_projection(backend, screen_width, screen_height);
+    draw_vertices(backend,
+                  text_depth_pipeline_,
+                  text_ubo_,
+                  atlas_texture_,
+                  depth_vertex_buffer_[slot],
+                  0,
+                  depth_vertices_.size(),
+                  screen_width,
+                  screen_height);
+    depth_vertices_.clear();
 }
 
 }   // namespace spectra

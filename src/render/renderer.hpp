@@ -204,6 +204,12 @@ class Renderer
     // GPU is guaranteed to have finished all previously submitted work
     // (e.g. right after begin_frame / fence wait).
     void flush_pending_deletions();
+    // The same for everything in the queue: no more frames may follow soon.
+    void flush_all_deletions()
+    {
+        for (uint32_t i = 0; i < DELETION_RING_SIZE; ++i)
+            flush_pending_deletions();
+    }
 
     Backend& backend() { return backend_; }
 
@@ -974,8 +980,11 @@ class Renderer
         uint32_t first;
         uint32_t count;
         float    color[4];
+        size_t   text_before;   // texts it covers: TextRenderer::queued() at its own text
     };
     std::vector<AnnotationArrowDraw> annotation_arrow_draws_;
+    // TextRenderer::queued() before the text of each annotation (render_plot_text()).
+    std::unordered_map<const TextAnnotation*, size_t> annotation_text_start_;
 
     // Legend / colorbar annotation state (render_annotations.cpp).
     bool                            legend_overlay_active_  = false;

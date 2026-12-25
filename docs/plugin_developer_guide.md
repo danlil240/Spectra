@@ -446,6 +446,10 @@ spectra_register_export_format(ctx->export_format_registry,
 | `pixel_width/height` | `uint32_t` | Pixel buffer dimensions |
 | `output_path` | `const char*` | Destination file path |
 
+`figure_json` holds the 2D lines and points. A right y axis is an entry of its own in `axes`,
+with the `index` of its subplot and `"right_axis": true`. Spectra tells the user which series
+(bars, 3D, ...) are not in it, and whether your callback wrote the file.
+
 Unregister:
 
 ```cpp

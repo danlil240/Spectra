@@ -20,6 +20,28 @@ inline bool list_or_menu_open()
     return top && (top->Flags & ImGuiWindowFlags_Modal) == 0;
 }
 
+inline ImGuiID dialog_keys_id()
+{
+    return ImHashStr("spectra_dialog_keys");
+}
+
+// Call after the ImGui::Begin() of a dialog that is a plain window: while it has the focus the
+// keys belong to it, as in a modal one, so Delete or G does not act on the plot behind it.
+inline void take_dialog_keys()
+{
+    ImGui::GetCurrentWindow()->RootWindow->StateStorage.SetBool(dialog_keys_id(), true);
+}
+
+// The window with the focus is such a dialog.
+inline bool dialog_has_keys()
+{
+    const ImGuiContext* ctx = ImGui::GetCurrentContext();
+    if (!ctx || !ctx->NavWindow)
+        return false;
+    const ImGuiWindow* root = ctx->NavWindow->RootWindow;
+    return (root->Active || root->WasActive) && root->StateStorage.GetBool(dialog_keys_id());
+}
+
 // Call before ImGui::NewFrame(): the arrow keys, Enter and Escape work in an open list or
 // menu.  Elsewhere they are the plot's, and a click into a panel must not take them from it.
 inline void update_popup_navigation()

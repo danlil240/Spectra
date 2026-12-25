@@ -12,6 +12,7 @@
 #include <string>
 
 #include "plugin/ros_video_recording.hpp"
+#include "stb_image.h"
 
 using namespace spectra::adapters::ros2;
 namespace fs = std::filesystem;
@@ -145,6 +146,84 @@ TEST_F(RosVideoRecordingTest, GoingAwayKeepsWhatWasRecorded)
     EXPECT_GT(fs::file_size(dir_ / "b.gif"), 0u);
 }
 
+// Pressing Record again with the same name in the field.
+TEST_F(RosVideoRecordingTest, AnExistingFileIsKept)
+{
+    const std::string path = (dir_ / "vid.gif").string();
+    RosVideoRecording video(actions());
+    std::string       error;
+    for (int i = 0; i < 2; ++i)
+    {
+        ASSERT_TRUE(video.start({path, RosVideoFormat::Gif, 10.0, 60.0}, error)) << error;
+        video.tick(0.3);
+        video.stop();
+        EXPECT_TRUE(ok_) << text_;
+    }
+    EXPECT_EQ(text_, (dir_ / "vid_2.gif").string());
+    EXPECT_TRUE(fs::exists(path));
+    EXPECT_TRUE(fs::exists(dir_ / "vid_2.gif"));
+}
+
+TEST_F(RosVideoRecordingTest, TheEndingFollowsTheFormat)
+{
+    const auto name = [this](const char* wanted, RosVideoFormat format)
+    { return fs::path(free_video_path((dir_ / wanted).string(), format)).filename().string(); };
+    EXPECT_EQ(name("vid", RosVideoFormat::Mp4), "vid.mp4");
+    EXPECT_EQ(name("vid.mp4", RosVideoFormat::Mp4), "vid.mp4");
+    EXPECT_EQ(name("vid.MP4", RosVideoFormat::Gif), "vid.gif");
+    EXPECT_EQ(name("vid.gif", RosVideoFormat::Mp4), "vid.mp4");
+    EXPECT_EQ(name("run.1", RosVideoFormat::Mp4), "run.1.mp4");
+    EXPECT_EQ(name("vid.mp4", RosVideoFormat::Png), "vid");
+    EXPECT_TRUE(name("", RosVideoFormat::Gif).starts_with("spectra_"));
+
+    fs::create_directories(dir_ / "vid");
+    EXPECT_EQ(name("vid", RosVideoFormat::Png), "vid");   // an empty folder
+    std::ofstream(dir_ / "vid" / "frame_0000.png") << "x";
+    EXPECT_EQ(name("vid", RosVideoFormat::Png), "vid_2");
+}
+
+// A GIF of a large window is recorded at half its size unless the user says so.
+TEST_F(RosVideoRecordingTest, HalfSizeIsTheMeanOfFourPixels)
+{
+    auto a = actions();
+    a.size = [](uint32_t& w, uint32_t& h)
+    {
+        w = 9;
+        h = 8;
+        return true;
+    };
+    a.grab = [this](uint8_t* rgba, uint32_t w, uint32_t h)
+    {
+        grabbed_w_ = w;
+        for (uint32_t i = 0; i < w * h; ++i)
+        {
+            const bool left = i % w < w / 2;
+            const bool even = i % 2 == 0;
+            rgba[4 * i] = rgba[4 * i + 1] = rgba[4 * i + 2] = left ? (even ? 100 : 200) : 20;
+            rgba[4 * i + 3]                                 = 255;
+        }
+        return true;
+    };
+    RosVideoRecording video(std::move(a));
+    std::string       error;
+    ASSERT_TRUE(
+        video.start({(dir_ / "half").string(), RosVideoFormat::Png, 10.0, 1.0, true}, error))
+        << error;
+    video.tick(0.1);
+    video.stop();
+    EXPECT_EQ(grabbed_w_, 8u);
+    int            w = 0, h = 0, n = 0;
+    unsigned char* px =
+        stbi_load((dir_ / "half" / "frame_0000.png").string().c_str(), &w, &h, &n, 4);
+    ASSERT_NE(px, nullptr);
+    EXPECT_EQ(w, 4);
+    EXPECT_EQ(h, 4);
+    EXPECT_EQ(px[0], 150);
+    EXPECT_EQ(px[4 * 3], 20);
+    EXPECT_EQ(px[3], 255);
+    stbi_image_free(px);
+}
+
 // "~/..." is what the field suggests.
 TEST_F(RosVideoRecordingTest, TildeIsTheHomeFolder)
 {
@@ -172,11 +251,28 @@ TEST_F(RosVideoRecordingTest, SaysWhyItCannotRecord)
     can_grab_    = false;
     error.clear();
     ASSERT_TRUE(video.start(pictures(10.0, 1.0), error)) << error;
-    video.tick(0.1);
+    for (int i = 0; i < 30; ++i)
+        video.tick(0.1);
     EXPECT_FALSE(video.active());
     EXPECT_EQ(done_, 1);
     EXPECT_FALSE(ok_);
     EXPECT_FALSE(text_.empty());
+}
+
+// The window leaves copies of its frames only while it is recorded, so the first
+// one comes a frame later.
+TEST_F(RosVideoRecordingTest, TheRecordingStartsWithTheFirstPicture)
+{
+    RosVideoRecording video(actions());
+    std::string       error;
+    can_grab_ = false;
+    ASSERT_TRUE(video.start(pictures(10.0, 1.0), error)) << error;
+    video.tick(0.5);
+    EXPECT_TRUE(video.active());
+    EXPECT_EQ(video.frames(), 0u);
+    can_grab_ = true;
+    video.tick(0.1);
+    EXPECT_EQ(video.frames(), 1u);
 }
 
 // A pass that took long has many frames due.  Encoding each of them would make

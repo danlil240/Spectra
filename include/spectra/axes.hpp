@@ -182,6 +182,17 @@ class AxesBase
     /// legend; zero-sized when none is reserved.
     const Rect& outside_legend_area() const { return outside_legend_area_; }
 
+    /// Where a window shows the legend of these axes, given to the copy that
+    /// is exported so the file has it in the same place.
+    struct ShownLegend
+    {
+        std::optional<LegendPosition> corner;      ///< Of an automatic (Best) legend
+        float                         dx = 0.0f;   ///< How far the user dragged it, in pixels
+        float                         dy = 0.0f;
+    };
+    const ShownLegend& shown_legend() const { return shown_legend_; }
+    void               set_shown_legend(const ShownLegend& l) { shown_legend_ = l; }
+
     /// Screen scale of the axes text, tick marks and their padding (the UI
     /// scale setting).  Set by the layout together with the viewport; 1 for
     /// exports and headless layouts.
@@ -273,6 +284,7 @@ class AxesBase
     AxisStyle                            axis_style_;
     Rect                                 viewport_;
     Rect                                 outside_legend_area_{0.0f, 0.0f, 0.0f, 0.0f};
+    ShownLegend                          shown_legend_;
     float                                text_scale_ = 1.0f;
     SeriesRemovedCallback                on_series_removed_;
     DestroyedCallback                    on_destroyed_;

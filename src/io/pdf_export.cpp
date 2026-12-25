@@ -687,15 +687,16 @@ class PdfPageWriter final : public VectorWriter
     {
         if (t.text.empty() || !(t.font_px > 0.0f))
             return;
+        const float em = inter_em_px(t.font_px);
         // Mathtext ($...$) is drawn run by run, each at its own size and baseline.
         std::vector<mathtext::Run> runs;
         double                     width = 0.0;
         if (mathtext::has_markup(t.text))
-            width = inter_mathtext_layout(t.text, t.font_px, runs);
+            width = inter_mathtext_layout(t.text, em, runs);
         else
         {
             runs.push_back(mathtext::Run{mathtext::Run::Kind::Text, std::string(t.text)});
-            width = inter_text_width(t.text, t.font_px);
+            width = inter_text_width(t.text, em);
         }
         if (runs.empty())
             return;
@@ -726,7 +727,7 @@ class PdfPageWriter final : public VectorWriter
                     y               = t.rot_y + s * dx + c * dy;
                 }
                 out_ += "/F1 ";
-                put_pdf_num(out_, static_cast<double>(t.font_px) * r.scale, 3);
+                put_pdf_num(out_, static_cast<double>(em) * r.scale, 3);
                 out_ += " Tf\n";
                 for (const double v : {c, s, s, -c})
                 {
@@ -753,7 +754,7 @@ class PdfPageWriter final : public VectorWriter
         {
             // Inter Medium is not embedded: thicken Regular with a thin stroke.
             set_stroke(t.color);
-            set_line(t.font_px * 0.015f, VectorLineCap::Unset, VectorLineJoin::Round, {});
+            set_line(em * 0.015f, VectorLineCap::Unset, VectorLineJoin::Round, {});
             set_alpha(per_mille(t.color.a), per_mille(t.color.a));
         }
         else

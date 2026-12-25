@@ -74,7 +74,8 @@ struct StaticLegend
 
 // Places a legend with one label per entry.  The first font is used unless it
 // has to summarise entries that a later one can show.  `previous` is the
-// corner a Best legend had last time.  Nothing if not even one row fits.
+// corner a Best legend had last time (None: the one a window shows, if any:
+// AxesBase::shown_legend()).  Nothing if not even one row fits.
 std::optional<StaticLegend> layout_static_legend(const AxesBase&              axes,
                                                  const LegendConfig&          config,
                                                  std::span<const std::string> labels,

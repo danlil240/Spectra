@@ -118,6 +118,40 @@ TEST_F(PopupKeysTest, ArrowsMoveInAnOpenListAndDoNotReachThePlot)
     EXPECT_FALSE(ImGui::GetIO().WantCaptureKeyboard);   // the plot has the keys again
 }
 
+// Tab, G and Delete in the Export dialog acted on the plot behind it.
+TEST_F(PopupKeysTest, ADialogKeepsTheKeysWhileItHasTheFocus)
+{
+    bool       open    = false;
+    const auto content = [&]()
+    {
+        if (!open)
+            return;
+        ImGui::SetNextWindowPos(ImVec2(400, 100));
+        ImGui::SetNextWindowSize(ImVec2(200, 200));
+        ImGui::Begin("dialog", &open);
+        spectra::ui::take_dialog_keys();
+        ImGui::BeginChild("body");
+        ImGui::Button("OK");
+        ImGui::EndChild();
+        ImGui::End();
+    };
+    frame(content);
+    EXPECT_FALSE(spectra::ui::dialog_has_keys());
+    open = true;
+    frame(content);
+    EXPECT_TRUE(spectra::ui::dialog_has_keys());
+    click(ImVec2(420, 140), content);   // in its child window
+    EXPECT_TRUE(spectra::ui::dialog_has_keys());
+    click(ImVec2(100, 100), content);   // the window behind it
+    EXPECT_FALSE(spectra::ui::dialog_has_keys());
+    click(ImVec2(500, 250), content);
+    EXPECT_TRUE(spectra::ui::dialog_has_keys());
+    open = false;
+    frame(content);
+    frame(content);
+    EXPECT_FALSE(spectra::ui::dialog_has_keys());
+}
+
 TEST_F(PopupKeysTest, ATextFieldInAPopupKeepsTheKeys)
 {
     char       text[64] = "";

@@ -98,6 +98,8 @@ class PdfExporter
 };
 
 #ifdef SPECTRA_USE_FFMPEG
+/// Encodes frames with the ffmpeg program: H.264 in .mp4, .mov and .mkv, VP9 in
+/// .webm, and animated .gif.  With another codec in Config::codec any ending goes.
 class VideoExporter
 {
    public:
@@ -111,6 +113,8 @@ class VideoExporter
         std::string pix_fmt = "yuv420p";
     };
 
+    /// Throws std::runtime_error when the folder cannot be made or the codec
+    /// does not go into a file with this ending.
     explicit VideoExporter(const Config& config);
     ~VideoExporter();
 

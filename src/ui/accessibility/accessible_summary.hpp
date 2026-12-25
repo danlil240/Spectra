@@ -18,9 +18,14 @@ struct SummaryOptions
     bool include_point_count   = true;   // Include point count info
     bool include_axis_ranges   = true;   // Include axis view ranges
     int  max_series_in_summary = 5;      // Max series to detail before summarizing
+    int  max_axes_in_summary   = 5;      // Max axes to detail before summarizing
 };
 
-/// Generate a natural-language accessible summary for a Figure.
+/// What kind of series this is, in words: "line", "bar chart", "3D scatter".
+std::string series_kind_name(const Series& series);
+
+/// Generate a natural-language accessible summary for a Figure: its 2D axes, each
+/// with its right y axis, then its 3D axes.
 ///
 /// Example output:
 /// "Figure with 2 axes (2×1 grid). Axes 1 ('Temperature'): 3 series."

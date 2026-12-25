@@ -63,6 +63,11 @@ struct InterFontMetrics
 };
 InterFontMetrics inter_font_metrics();
 
+// The CSS font size (em size) of Inter text drawn at a font size of `pixel_height`.
+// A font size of the renderer and of the window (stb_truetype) is the height from
+// ascender to descender, 1.21 em for Inter.
+float inter_em_px(float pixel_height);
+
 // Codepoints of UTF-8 `text`, in order (malformed bytes decode as themselves).
 std::vector<uint32_t> utf8_codepoints(std::string_view text);
 

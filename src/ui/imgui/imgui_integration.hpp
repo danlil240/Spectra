@@ -236,7 +236,7 @@ class ImGuiIntegration
    public:
     // A popup modal (Settings, export dialog, confirm prompt) is open.
     bool modal_open() const;
-    // A list or menu is open on top; the keys are for it.
+    // A list or menu is open on top, or a dialog has the focus; the keys are for it.
     bool               popup_open() const;
     bool               is_tab_interacting() const;
     bool               is_menu_open() const { return !open_menu_label_.empty(); }

@@ -108,7 +108,8 @@ void Renderer::render_annotations(Figure& figure)
     for (auto& axes_ptr : figure.all_axes())
         colorbar_for(axes_ptr.get());
 
-    const LegendConfig& legend = figure.legend();
+    const size_t        plot_text = text_renderer_.queued();
+    const LegendConfig& legend    = figure.legend();
     if (!legend_overlay_active_ && legend.visible && legend.position != LegendPosition::None)
     {
         for (auto& axes_ptr : figure.axes())
@@ -162,7 +163,12 @@ void Renderer::render_annotations(Figure& figure)
            BufferUsage::Storage,
            annotation_point_scratch_);
 
-    bind_screen_space_ubo(static_cast<float>(figure.width()), fh);
+    // The legend covers the texts of the plot too.
+    if (plot_text < text_renderer_.queued())
+        text_renderer_.flush_depth(backend_, annotation_fig_w_, fh);
+    bind_screen_space_ubo(annotation_fig_w_, fh);
+    if (plot_text < text_renderer_.queued())
+        text_renderer_.draw_until(backend_, plot_text, frame_ubo_buffer_, annotation_fig_w_, fh);
 
     for (const auto& d : annotation_draws_)
     {

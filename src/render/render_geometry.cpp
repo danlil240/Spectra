@@ -101,6 +101,7 @@ static TextRenderer::ScaledFont annotation_font(float font_size, float text_scal
 
 void Renderer::render_plot_text(Figure& figure)
 {
+    annotation_text_start_.clear();
     if (!text_renderer_.is_initialized())
         return;
 
@@ -454,7 +455,10 @@ void Renderer::render_plot_text(Figure& figure)
             text_renderer_.set_clip_rect(vp.x, vp.y, vp.x + vp.w, vp.y + vp.h);
             for (const auto& ann : axes.annotations())
             {
-                if (!ann || !ann->visible() || ann->text().empty())
+                if (!ann || !ann->visible())
+                    continue;
+                annotation_text_start_[ann.get()] = text_renderer_.queued();
+                if (ann->text().empty())
                     continue;
                 float px = data_to_px_x(ann->x());
                 float py = data_to_px_y(ann->y());
@@ -1052,11 +1056,13 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
             out[3] = theme_a;
         }
     };
-    auto push_draw = [&](uint32_t first, const float color[4])
+    size_t text_before = 0;
+    auto   push_draw   = [&](uint32_t first, const float color[4])
     {
         AnnotationArrowDraw d{};
-        d.first = first;
-        d.count = static_cast<uint32_t>(annotation_tri_scratch_.size() / 3) - first;
+        d.text_before = text_before;
+        d.first       = first;
+        d.count       = static_cast<uint32_t>(annotation_tri_scratch_.size() / 3) - first;
         std::copy(color, color + 4, d.color);
         if (d.count > 0)
             annotation_arrow_draws_.push_back(d);
@@ -1071,6 +1077,8 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
         const float ay = data_to_px_y(ann->y());
         if (!std::isfinite(ax) || !std::isfinite(ay))
             continue;
+        const auto start = annotation_text_start_.find(ann.get());
+        text_before      = start != annotation_text_start_.end() ? start->second : 0;
 
         float w = 0.0f;
         float h = 0.0f;
@@ -1183,12 +1191,18 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
     if (!(sc_x1 > sc_x0) || !(sc_y1 > sc_y0))
         return;
     const PixelRect clip = covering_pixels(sc_x0, sc_y0, sc_x1, sc_y1);
-    backend_.set_scissor(clip.x, clip.y, clip.w, clip.h);
-
-    backend_.bind_pipeline(stat_fill_pipeline_);
-    backend_.bind_buffer(gpu.annotation_buffer[slot], 0);
+    bool            bind = true;
     for (const auto& d : annotation_arrow_draws_)
     {
+        // The texts under this box or arrow come first.
+        if (text_renderer_.draw_until(backend_, d.text_before, frame_ubo_buffer_, fw, fh) || bind)
+        {
+            bind = false;
+            backend_.set_scissor(clip.x, clip.y, clip.w, clip.h);
+            backend_.bind_pipeline(stat_fill_pipeline_);
+            backend_.bind_buffer(frame_ubo_buffer_, 0);
+            backend_.bind_buffer(gpu.annotation_buffer[slot], 0);
+        }
         SeriesPushConstants pc{};
         std::copy(std::begin(d.color), std::end(d.color), pc.color);
         pc.line_width = 1.0f;

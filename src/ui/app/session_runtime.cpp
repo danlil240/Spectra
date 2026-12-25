@@ -786,7 +786,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             window_mgr->show_new_window(*wctx);
 
             bool rendered = false;
-            if (wctx->minimized && !vk->has_pending_capture())
+            if (wctx->minimized && !vk->has_pending_capture() && !vk->needs_window_copy(*wctx))
             {
                 if (win_fs.imgui_frame_started)
                     ImGui::EndFrame();

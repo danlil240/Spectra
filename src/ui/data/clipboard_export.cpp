@@ -5,8 +5,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <format>
-#include <fstream>
 #include <limits>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -18,6 +18,9 @@
 
 #include "core/datetime_ticks.hpp"
 #include "core/series_columns.hpp"
+#include "core/data_binding.hpp"
+#include "core/stored_samples.hpp"
+#include "io/write_file.hpp"
 
 namespace spectra
 {
@@ -212,6 +215,13 @@ std::string header_cell(const std::string& text, char sep)
     q += '"';
     return q;
 }
+
+// Series that go into the table: 2D lines and points.
+bool is_table_series(const Series* s)
+{
+    return dynamic_cast<const LineSeries*>(s) || dynamic_cast<const ScatterSeries*>(s)
+           || dynamic_cast<const ChunkedLineSeries*>(s);
+}
 }   // namespace
 
 std::string series_to_delimited(const std::vector<const Series*>& series, char sep)
@@ -221,9 +231,13 @@ std::string series_to_delimited(const std::vector<const Series*>& series, char s
     return series_to_table(series, options);
 }
 
-std::string series_to_table(const std::vector<const Series*>& series,
-                            const SeriesTableOptions&         options,
-                            SeriesTableStats*                 stats)
+namespace
+{
+// series_to_table(); without @p with_text only the statistics.
+std::string build_table(const std::vector<const Series*>& series,
+                        const SeriesTableOptions&         options,
+                        SeriesTableStats*                 stats,
+                        bool                              with_text)
 {
     if (stats)
         *stats = {};
@@ -253,31 +267,24 @@ std::string series_to_table(const std::vector<const Series*>& series,
 
     for (const auto* s : series)
     {
-        if (!s)
+        if (!is_table_series(s))
             continue;
-        Col    c;
-        size_t n = 0;
-        c.label  = s->label().empty() ? "series" : s->label();
-        if (auto* ls = dynamic_cast<const LineSeries*>(s))
+        Col c;
+        c.label = s->label().empty() ? "series" : s->label();
+        if (auto* chunked = dynamic_cast<const ChunkedLineSeries*>(s))
         {
-            n    = ls->point_count();
-            c.xs = x_samples(*ls);
-            c.ys = y_samples(*ls);
-        }
-        else if (auto* ss = dynamic_cast<const ScatterSeries*>(s))
-        {
-            n    = ss->point_count();
-            c.xs = x_samples(*ss);
-            c.ys = y_samples(*ss);
+            c.xs = detail::StoredSamples::x(*chunked);
+            c.ys = detail::StoredSamples::y(*chunked);
         }
         else
         {
-            continue;   // 3D series not supported in TSV export yet
+            c.xs = detail::stored_x(*s);
+            c.ys = detail::stored_y(*s);
         }
-        n       = std::min({n, c.xs.size(), c.ys.size()});
-        c.xs    = c.xs.first(n);
-        c.ys    = c.ys.first(n);
-        c.count = n;
+        const size_t n = std::min(c.xs.size(), c.ys.size());
+        c.xs           = c.xs.first(n);
+        c.ys           = c.ys.first(n);
+        c.count        = n;
 
         double lo = 0.0;
         double hi = 0.0;
@@ -315,102 +322,98 @@ std::string series_to_table(const std::vector<const Series*>& series,
     if (cols.empty())
         return {};
 
-    // A single x column when every series has the same x values.
-    bool shared = options.shared_x && cols.size() >= 1;
-    for (size_t ci = 1; shared && ci < cols.size(); ++ci)
+    // Series with the same x values share one x column: groups of indices into
+    // cols, in the order of their first series.
+    const auto same_x = [](const Col& a, const Col& b)
     {
-        const Col& a = cols.front();
-        const Col& b = cols[ci];
         if (a.count != b.count)
-        {
-            shared = false;
-            break;
-        }
+            return false;
         for (size_t row = 0; row < a.count; ++row)
         {
-            if (a.x_format.offset + a.xs[a.index(row)] != b.x_format.offset + b.xs[b.index(row)])
-            {
-                shared = false;
-                break;
-            }
+            const double xa = a.x_format.offset + a.xs[a.index(row)];
+            const double xb = b.x_format.offset + b.xs[b.index(row)];
+            if (xa != xb && !(std::isnan(xa) && std::isnan(xb)))
+                return false;
         }
-    }
-
-    // Header row
-    if (shared)
+        return true;
+    };
+    std::vector<std::vector<size_t>> groups;
+    for (size_t ci = 0; ci < cols.size(); ++ci)
     {
-        result += header_cell(options.x_header.empty() ? std::string("x") : options.x_header, sep);
-        for (const Col& c : cols)
-        {
-            result += sep;
-            result += header_cell(c.label, sep);
-        }
-    }
-    else
-    {
-        for (size_t ci = 0; ci < cols.size(); ++ci)
-        {
-            if (ci > 0)
-                result += sep;
-            result += header_cell(cols[ci].label + "_x", sep);
-            result += sep;
-            result += header_cell(cols[ci].label + "_y", sep);
-        }
-    }
-    result += '\n';
-
-    // Data rows
-    for (size_t row = 0; row < max_rows; ++row)
-    {
-        if (shared)
-        {
-            const Col& x = cols.front();
-            append_value(result, x.xs[x.index(row)], x.x_format);
-            for (const Col& c : cols)
-            {
-                result += sep;
-                append_value(result, c.ys[c.index(row)], c.y_format);
-            }
-            result += '\n';
-            continue;
-        }
-        for (size_t ci = 0; ci < cols.size(); ++ci)
-        {
-            if (ci > 0)
-                result += sep;
-
-            const auto& col = cols[ci];
-            if (row < col.count)
-            {
-                const size_t i = col.index(row);
-                append_value(result, col.xs[i], col.x_format);
-                result += sep;
-                append_value(result, col.ys[i], col.y_format);
-            }
-            else
-            {
-                result += sep;   // empty cells for shorter series
-            }
-        }
-        result += '\n';
+        auto group = groups.end();
+        if (options.shared_x)
+            group = std::find_if(groups.begin(),
+                                 groups.end(),
+                                 [&](const std::vector<size_t>& g)
+                                 { return same_x(cols[g.front()], cols[ci]); });
+        if (group == groups.end())
+            groups.push_back({ci});
+        else
+            group->push_back(ci);
     }
 
     if (stats)
     {
-        stats->series   = cols.size();
-        stats->rows     = max_rows;
-        stats->shared_x = shared;
+        stats->series  = cols.size();
+        stats->rows    = max_rows;
+        stats->columns = groups.size() + cols.size();
+    }
+    if (!with_text)
+        return {};
+
+    // Header row
+    for (const auto& group : groups)
+    {
+        const bool        first = &group == &groups.front();
+        const std::string label = cols[group.front()].label;
+        if (!first)
+            result += sep;
+        if (options.shared_x && first)
+            result +=
+                header_cell(options.x_header.empty() ? std::string("x") : options.x_header, sep);
+        else
+            result += header_cell(label + "_x", sep);
+        for (const size_t ci : group)
+        {
+            result += sep;
+            result += header_cell(options.shared_x ? cols[ci].label : label + "_y", sep);
+        }
+    }
+    result += '\n';
+
+    // Data rows; the cells of shorter series are empty.
+    for (size_t row = 0; row < max_rows; ++row)
+    {
+        for (const auto& group : groups)
+        {
+            if (&group != &groups.front())
+                result += sep;
+            const Col& x = cols[group.front()];
+            if (row < x.count)
+                append_value(result, x.xs[x.index(row)], x.x_format);
+            for (const size_t ci : group)
+            {
+                const Col& col = cols[ci];
+                result += sep;
+                if (row < col.count)
+                    append_value(result, col.ys[col.index(row)], col.y_format);
+            }
+        }
+        result += '\n';
     }
     return result;
+}
+}   // namespace
+
+std::string series_to_table(const std::vector<const Series*>& series,
+                            const SeriesTableOptions&         options,
+                            SeriesTableStats*                 stats)
+{
+    return build_table(series, options, stats, true);
 }
 
 namespace
 {
-
-bool is_table_series(const Series* s)
-{
-    return dynamic_cast<const LineSeries*>(s) || dynamic_cast<const ScatterSeries*>(s);
-}
 
 // x extent (absolute) of a line / scatter series; false when it has no finite x.
 bool series_x_extent(const Series& s, double& lo, double& hi)
@@ -420,6 +423,8 @@ bool series_x_extent(const Series& s, double& lo, double& hi)
         x = ls->columns().x_bounds(s.x_offset());
     else if (auto* ss = dynamic_cast<const ScatterSeries*>(&s))
         x = ss->columns().x_bounds(s.x_offset());
+    else if (auto* cs = dynamic_cast<const ChunkedLineSeries*>(&s))
+        x = detail::StoredSamples::x_bounds(*cs, 0, cs->point_count());
     if (x.has)
     {
         lo = s.x_offset() + x.min;
@@ -428,35 +433,53 @@ bool series_x_extent(const Series& s, double& lo, double& hi)
     return x.has;
 }
 
+// fn(series, axes) for every 2D line / scatter series of the figure, also those
+// on a right y axis.  `axes` is the subplot: a right axis shares its x axis.
+template <typename Fn>
+void for_each_table_series(const Figure& figure, Fn&& fn)
+{
+    for (const auto& ax : figure.axes())
+    {
+        for (const Axes* owner : {ax.get(), ax ? ax->twin() : nullptr})
+        {
+            if (!owner)
+                continue;
+            for (const auto& s : owner->series())
+                if (s && is_table_series(s.get()))
+                    fn(*s, *ax);
+        }
+    }
+}
+
 }   // namespace
 
 bool figure_is_x_zoomed(const Figure& figure)
 {
-    for (const auto& ax : figure.axes())
-    {
-        if (!ax)
-            continue;
-        const auto lim = ax->x_limits();
-        for (const auto& sp : ax->series())
-        {
-            double lo = 0.0;
-            double hi = 0.0;
-            if (!sp || !sp->visible() || !is_table_series(sp.get())
-                || !series_x_extent(*sp, lo, hi))
-                continue;
-            // A tolerance of 0.1% of the span: autoscale padding never counts.
-            const double tol = (hi - lo) * 1e-3;
-            if (lim.min > lo + tol || lim.max < hi - tol)
-                return true;
-        }
-    }
-    return false;
+    bool zoomed = false;
+    for_each_table_series(figure,
+                          [&zoomed](const Series& s, const Axes& ax)
+                          {
+                              double lo = 0.0;
+                              double hi = 0.0;
+                              if (zoomed || !s.visible() || !series_x_extent(s, lo, hi))
+                                  return;
+                              // A tolerance of 0.1% of the span: autoscale padding
+                              // never counts.
+                              const double tol      = (hi - lo) * 1e-3;
+                              const auto   lim      = ax.x_limits();
+                              const auto [min, max] = std::minmax(lim.min, lim.max);
+                              zoomed                = min > lo + tol || max < hi - tol;
+                          });
+    return zoomed;
 }
 
-std::string figure_series_table(const Figure&           figure,
-                                const CsvExportOptions& options,
-                                char                    sep,
-                                SeriesTableStats*       stats)
+namespace
+{
+std::string build_figure_table(const Figure&           figure,
+                               const CsvExportOptions& options,
+                               char                    sep,
+                               SeriesTableStats*       stats,
+                               bool                    with_text)
 {
     if (stats)
         *stats = {};
@@ -464,27 +487,23 @@ std::string figure_series_table(const Figure&           figure,
     // Series -> the axes showing it (visible range) and the x column's name.
     std::vector<std::pair<const Series*, const Axes*>> owners;
     std::string                                        x_header;
-    for (const auto& ax : figure.axes())
-    {
-        if (!ax || (options.only_axes && ax.get() != options.only_axes))
-            continue;
-        for (const auto& sp : ax->series())
+    for_each_table_series(
+        figure,
+        [&](const Series& s, const Axes& ax)
         {
-            const Series* s = sp.get();
-            if (!is_table_series(s))
-                continue;
+            if (options.only_axes && &ax != options.only_axes)
+                return;
             if (!options.only_series.empty()
-                && std::find(options.only_series.begin(), options.only_series.end(), s)
+                && std::find(options.only_series.begin(), options.only_series.end(), &s)
                        == options.only_series.end())
-                continue;
-            if (std::find(series.begin(), series.end(), s) != series.end())
-                continue;
-            series.push_back(s);
-            owners.emplace_back(s, ax.get());
+                return;
+            if (std::find(series.begin(), series.end(), &s) != series.end())
+                return;
+            series.push_back(&s);
+            owners.emplace_back(&s, &ax);
             if (x_header.empty())
-                x_header = ax->xlabel();
-        }
-    }
+                x_header = ax.xlabel();
+        });
     if (series.empty())
         return {};
 
@@ -527,7 +546,41 @@ std::string figure_series_table(const Figure&           figure,
             return false;
         };
     }
-    return series_to_table(series, table, stats);
+    return build_table(series, table, stats, with_text);
+}
+}   // namespace
+
+std::string figure_series_table(const Figure&           figure,
+                                const CsvExportOptions& options,
+                                char                    sep,
+                                SeriesTableStats*       stats)
+{
+    return build_figure_table(figure, options, sep, stats, true);
+}
+
+SeriesTableStats figure_table_stats(const Figure& figure, const CsvExportOptions& options)
+{
+    SeriesTableStats stats;
+    build_figure_table(figure, options, ',', &stats, false);
+    return stats;
+}
+
+std::string csv_export_name(const Figure& figure, const std::string& stem)
+{
+    const std::string name   = stem + ".csv";
+    bool              source = false;
+    figure.for_each_axes(
+        [&](const AxesBase* ax)
+        {
+            for (const auto& s : ax->series())
+            {
+                const auto b = s ? parse_data_binding(s->data_binding()) : std::nullopt;
+                source       = source
+                         || (b && b->scheme == BindingScheme::Csv
+                             && std::filesystem::path(b->source).filename() == name);
+            }
+        });
+    return source ? stem + "_export.csv" : name;
 }
 
 std::string describe_table(const SeriesTableStats& stats)
@@ -563,13 +616,8 @@ bool export_figure_csv(const Figure&           figure,
     if (local.rows == 0)
         return fail(options.x_range_set ? "No data points in the selected x-range"
                                         : "No data points in the visible x-range");
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    if (!f.is_open())
-        return fail("Cannot write " + path);
-    f << csv;
-    f.flush();
-    if (!f.good())
-        return fail("Write error on " + path);
+    if (!io::write_file(path, csv))
+        return fail(io::write_error(path, csv.size()));
     return true;
 }
 
@@ -587,8 +635,7 @@ bool export_figure_csv(const Figure& figure, const std::string& path, std::strin
         {
             for (const auto& s : ax->series())
             {
-                if (dynamic_cast<const LineSeries*>(s.get())
-                    || dynamic_cast<const ScatterSeries*>(s.get()))
+                if (is_table_series(s.get()))
                 {
                     if (std::find(series.begin(), series.end(), s.get()) == series.end())
                         series.push_back(s.get());
@@ -599,13 +646,8 @@ bool export_figure_csv(const Figure& figure, const std::string& path, std::strin
         return fail("This figure has no 2D line or scatter series to export");
 
     const std::string csv = series_to_delimited(series, ',');
-    std::ofstream     f(path, std::ios::binary | std::ios::trunc);
-    if (!f.is_open())
-        return fail("Cannot write " + path);
-    f << csv;
-    f.flush();
-    if (!f.good())
-        return fail("Write error on " + path);
+    if (!io::write_file(path, csv))
+        return fail(io::write_error(path, csv.size()));
     return true;
 }
 

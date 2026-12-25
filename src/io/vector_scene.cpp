@@ -249,12 +249,12 @@ float clamp01(float v)
     return std::clamp(std::isfinite(v) ? v : 0.0f, 0.0f, 1.0f);
 }
 
-// Advance width of a UTF-8 string set at font-size `font_px`, measured with
-// the embedded Inter font's real metrics (the exporter's first font-family
-// choice).  Drives every layout decision (legend box, label fitting, overlap).
+// Advance width of a UTF-8 string at the renderer's font size `font_px`,
+// measured with the embedded Inter font's real metrics (the exporter's first
+// font-family choice).  Drives every layout decision (legend box, label fitting, overlap).
 float measure_text_width(std::string_view s, float font_px)
 {
-    return inter_mathtext_width(s, font_px);
+    return inter_mathtext_width(s, inter_em_px(font_px));
 }
 
 // Renderer font sizes (text_renderer.cpp FONT_PIXEL_SIZES).  Axis labels use
@@ -284,6 +284,8 @@ float label_width(const std::string& text, LabelFont f)
     return measure_text_width(text, label_font_px(f));
 }
 
+// From the anchor to the baseline of a line of text font_px high, which has
+// 0.8 of its height above the baseline (Inter), as in the renderer.
 float baseline_offset(VAlign v, float font_px)
 {
     switch (v)
@@ -291,10 +293,10 @@ float baseline_offset(VAlign v, float font_px)
         case VAlign::Top:
             return 0.80f * font_px;
         case VAlign::Middle:
-            return 0.36f * font_px;
+            return 0.30f * font_px;
         case VAlign::Bottom:
         default:
-            return -0.22f * font_px;
+            return -0.20f * font_px;
     }
 }
 
@@ -806,7 +808,8 @@ std::vector<float> dash_array(LineStyle ls, float width)
     std::vector<float> out;
     for (int i = 0; i + 1 < dp.count && i < 8; i += 2)
     {
-        const float on = std::max(dp.segments[i] - width, 0.0f);
+        // Not 0: some viewers (cairo) leave out the dots of a dash-dot line then.
+        const float on = std::max(dp.segments[i] - width, 0.01f);
         out.push_back(on);
         out.push_back(dp.segments[i + 1] + (dp.segments[i] - on));
     }
@@ -1653,10 +1656,19 @@ void emit_text(VectorWriter&    w,
 
 // ─── Image and contour series ───────────────────────────────────────────────
 
-// RGBA8 pixels (top row first) of @p img drawn into a w x h rectangle whose
-// left/top edges are the image's x0/y1 corners (flip_x / flip_y when the
+// A part of an image as fractions of its width and height, from its left / top
+// edge on screen.
+struct ImagePart
+{
+    double u0 = 0.0, u1 = 1.0;
+    double v0 = 0.0, v1 = 1.0;
+};
+
+// RGBA8 pixels (top row first) of @p part of @p img drawn into a w x h rectangle.
+// Its left/top edges are the image's x0/y1 corners (flip_x / flip_y when the
 // extent is reversed on screen).  CPU mirror of src/gpu/shaders/image2d.frag.
 std::vector<uint8_t> rasterize_image(const ImageSeries& img,
+                                     const ImagePart&   part,
                                      uint32_t           w,
                                      uint32_t           h,
                                      bool               flip_x,
@@ -1686,8 +1698,9 @@ std::vector<uint8_t> rasterize_image(const ImageSeries& img,
     {
         for (uint32_t i = 0; i < w; ++i)
         {
-            double u = (static_cast<double>(i) + 0.5) / w;
-            double v = 1.0 - (static_cast<double>(j) + 0.5) / h;   // 0 at y0
+            double u = part.u0 + (part.u1 - part.u0) * (static_cast<double>(i) + 0.5) / w;
+            double v =   // 0 at y0
+                1.0 - (part.v0 + (part.v1 - part.v0) * (static_cast<double>(j) + 0.5) / h);
             if (flip_x)
                 u = 1.0 - u;
             if (flip_y)
@@ -1767,18 +1780,62 @@ void emit_image_series(SceneContext& c, const ImageSeries& img, const DataToSvg&
     if (!(sw > 0.0) || !(sh > 0.0))
         return;
 
+    // Only what is in view, with a pixel to spare for smooth edges.
+    ImagePart part;
+    part.u0 = std::clamp((m.vp_x - 1.0 - left) / sw, 0.0, 1.0);
+    part.u1 = std::clamp((m.vp_x + m.vp_w + 1.0 - left) / sw, 0.0, 1.0);
+    part.v0 = std::clamp((m.vp_y - 1.0 - top) / sh, 0.0, 1.0);
+    part.v1 = std::clamp((m.vp_y + m.vp_h + 1.0 - top) / sh, 0.0, 1.0);
+    if (!(part.u1 > part.u0) || !(part.v1 > part.v0))
+        return;
+
     // Flat cells: one PNG pixel per cell, scaled up without smoothing.
-    // Interpolated or node-aligned grids: rasterised at about screen
-    // resolution (capped) so the export matches the GPU sampling.
+    // Interpolated or node-aligned grids: rasterised so that the export matches the
+    // GPU sampling, finer than the screen where colours change at sharp edges.
     const bool cell_pixels =
         img.interpolation() == ImageInterpolation::Nearest && !img.node_aligned();
-    constexpr double MAX_RASTER = 2048.0;
-    const auto       w      = static_cast<uint32_t>(cell_pixels ? static_cast<double>(img.cols())
-                                                     : std::clamp(std::ceil(sw), 1.0, MAX_RASTER));
-    const auto       h      = static_cast<uint32_t>(cell_pixels ? static_cast<double>(img.rows())
-                                                     : std::clamp(std::ceil(sh), 1.0, MAX_RASTER));
-    const auto       pixels = rasterize_image(img, w, h, (sx1 < sx0), (sy1 > sy0));
-    c.w.image(6, left, top, sw, sh, pixels, w, h, cell_pixels, alpha, "image");
+    double w = 0.0;
+    double h = 0.0;
+    if (cell_pixels)
+    {
+        const auto whole = [](double& from, double& to, double cells)
+        {
+            const double first = std::floor(from * cells);
+            const double last  = std::max(std::ceil(to * cells), first + 1.0);
+            from               = first / cells;
+            to                 = last / cells;
+            return last - first;
+        };
+        w = whole(part.u0, part.u1, static_cast<double>(img.cols()));
+        h = whole(part.v0, part.v1, static_cast<double>(img.rows()));
+    }
+    else
+    {
+        const double view_w = (part.u1 - part.u0) * sw;
+        const double view_h = (part.v1 - part.v0) * sh;
+        const bool   smooth =
+            img.interpolation() == ImageInterpolation::Bilinear && img.levels().empty();
+        const double scale = std::min(smooth ? 1.0 : PICTURE_SCALE,
+                                      std::sqrt(PICTURE_MAX_PIXELS / (view_w * view_h)));
+        w = std::max(std::ceil(view_w * scale), 1.0);
+        h = std::max(std::ceil(view_h * scale), 1.0);
+    }
+    const auto pixels = rasterize_image(img,
+                                        part,
+                                        static_cast<uint32_t>(w),
+                                        static_cast<uint32_t>(h),
+                                        sx1<sx0, sy1> sy0);
+    c.w.image(6,
+              left + part.u0 * sw,
+              top + part.v0 * sh,
+              (part.u1 - part.u0) * sw,
+              (part.v1 - part.v0) * sh,
+              pixels,
+              static_cast<uint32_t>(w),
+              static_cast<uint32_t>(h),
+              cell_pixels,
+              alpha,
+              "image");
 
     // Heatmap cell values (render_geometry.cpp: same contrast rule).
     const TextMeasure font{[](const std::string& t)
@@ -1921,14 +1978,17 @@ void emit_legend(SceneContext& c, const AxesBase& axes, const LegendConfig& cfg)
         labels.push_back(entries.back().label);
     }
 
-    const float       font_px = cfg.font_size > 0.0f ? cfg.font_size : 12.5f;
-    const TextMeasure font{[font_px](const std::string& t)
-                           { return measure_text_width(t, font_px); },
-                           font_px};
-    const auto        legend =
-        layout_static_legend(axes, cfg, labels, std::span(&font, 1), LegendPosition::None);
+    // The renderer's sizes: the smaller one only where it shows more entries.
+    std::vector<float> sizes{cfg.font_size};
+    if (!(cfg.font_size > 0.0f))
+        sizes = {LABEL_FONT_PX, TICK_FONT_PX};
+    std::vector<TextMeasure> fonts;
+    for (const float px : sizes)
+        fonts.push_back({[px](const std::string& t) { return measure_text_width(t, px); }, px});
+    const auto legend = layout_static_legend(axes, cfg, labels, fonts, LegendPosition::None);
     if (!legend)
         return;
+    const float font_px    = sizes[legend->font];
     const Rect& r          = legend->box;
     const auto& grid       = legend->grid;
     const bool  cut_middle = legend_layout::labels_start_alike(labels);
@@ -2136,8 +2196,7 @@ void emit_annotations(SceneContext& c, const Axes& axes, const DataToSvg& m, int
         const Color col = ann->color().value_or(c.style.text_primary);
         const float fs  = ann->font_size() > 0.0f ? ann->font_size() : LABEL_FONT_PX;
         const float w   = measure_text_width(ann->text(), fs);
-        const float h   = 1.2f * fs;
-        const auto  box = annotation_layout::text_box(ax, ay, w, h, ann->halign(), ann->valign());
+        const auto  box = annotation_layout::text_box(ax, ay, w, fs, ann->halign(), ann->valign());
 
         // Background box (rotated with the text), as in the renderer.
         if (ann->bbox())
@@ -2170,7 +2229,7 @@ void emit_annotations(SceneContext& c, const Axes& axes, const DataToSvg& m, int
             const auto               ty = static_cast<float>(m.map_y(ann->arrow_y()));
             if (std::isfinite(tx) && std::isfinite(ty)
                 && annotation_layout::arrow_geometry(
-                    annotation_layout::annotation_extent(*ann, ax, ay, w, h),
+                    annotation_layout::annotation_extent(*ann, ax, ay, w, fs),
                     tx,
                     ty,
                     g))
@@ -2183,13 +2242,12 @@ void emit_annotations(SceneContext& c, const Axes& axes, const DataToSvg& m, int
             }
         }
 
-        // Baseline sits ~0.25 em above the bottom of the 1.2 em line box.
         VectorText t;
         t.indent  = 6;
         t.cls     = "annotation";
         t.text    = ann->text();
         t.x       = ax;
-        t.y       = box.y1 - 0.25f * fs;
+        t.y       = box.y1 + baseline_offset(VAlign::Bottom, fs);
         t.font_px = fs;
         t.color   = col;
         t.anchor  = static_cast<VectorAnchor>(std::clamp(static_cast<int>(ann->halign()), 0, 2));
@@ -3319,7 +3377,7 @@ float svg_plot_label_width(const std::string& text, LabelFont font)
 
 float svg_plot_label_font_px(LabelFont font)
 {
-    return label_font_px(font);
+    return inter_em_px(label_font_px(font));
 }
 
 }   // namespace spectra

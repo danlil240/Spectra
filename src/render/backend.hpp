@@ -259,8 +259,11 @@ class Backend : public GpuCommandSink
     virtual bool create_swapchain(uint32_t width, uint32_t height)   = 0;
     virtual bool recreate_swapchain(uint32_t width, uint32_t height) = 0;
 
-    // Offscreen framebuffer (headless mode)
+    // Offscreen framebuffer (headless mode).  False when the device cannot make one of this
+    // size: then nothing can be drawn or read back.
     virtual bool create_offscreen_framebuffer(uint32_t width, uint32_t height) = 0;
+    // The longest edge that it can have.
+    virtual uint32_t max_offscreen_edge() const { return UINT32_MAX; }
 
     // Pipeline management
     virtual PipelineHandle create_pipeline(PipelineType type) = 0;
@@ -338,6 +341,14 @@ class Backend : public GpuCommandSink
 
     // Readback (for offscreen/export)
     virtual bool readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint32_t height) = 0;
+
+    // What the active window shows, for a video or a screenshot of it.  Its
+    // frames leave a copy of themselves from the first call on, until 2 s after
+    // the last one: false until the first copy is there, which takes a frame.
+    virtual bool read_window_copy(uint8_t* out_rgba, uint32_t width, uint32_t height)
+    {
+        return readback_framebuffer(out_rgba, width, height);
+    }
 
     // MSAA configuration (must be set before creating swapchain/offscreen framebuffer)
     virtual void     set_msaa_samples(uint32_t samples) { msaa_samples_ = samples; }

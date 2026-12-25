@@ -29,6 +29,7 @@
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/overlay/visibility_refit.hpp"
     #include "ui/data/axis_link.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/input/tool_hints.hpp"
     #include "ui/logs/log_browser_panel.hpp"
     #include "ui/workspace/layout_session.hpp"
@@ -162,6 +163,7 @@ void ImGuiIntegration::draw_csv_dialog()
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar
                          | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings))
     {
+        ui::take_dialog_keys();
         const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         const bool popup_open =
             ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
@@ -722,6 +724,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
         return;
     }
 
+    ui::take_dialog_keys();
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
         && ImGui::IsKeyPressed(ImGuiKey_Escape))
     {
@@ -901,6 +904,8 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
         ImGui::End();
         return;
     }
+
+    ui::take_dialog_keys();
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
         && ImGui::IsKeyPressed(ImGuiKey_Escape))
     {

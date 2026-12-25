@@ -289,7 +289,8 @@ struct App::AppRuntime
     std::unique_ptr<ui::settings::SettingsStore> settings_store;
 
     FrameState frame_state;
-    uint64_t   frame_number = 0;
+    uint64_t   frame_number    = 0;
+    bool       has_framebuffer = false;   // headless: create_offscreen_framebuffer() worked
 
     WindowUIContext*                 ui_ctx_ptr = nullptr;
     std::unique_ptr<WindowUIContext> headless_ui_ctx;
@@ -775,6 +776,10 @@ void App::init_runtime()
     {
         rt.scheduler.set_mode(FrameScheduler::Mode::VSync);
     }
+    else if (init_active && !rt.frame_state.has_animation)
+    {
+        rt.scheduler.set_mode(FrameScheduler::Mode::Uncapped);   // one frame: nothing to pace
+    }
 
 #ifdef SPECTRA_USE_FFMPEG
     rt.is_recording = (init_active != nullptr) && !init_active->export_req_.video_path.empty();
@@ -782,6 +787,7 @@ void App::init_runtime()
     if (init_active && !init_active->export_req_.video_path.empty())
     {
         SPECTRA_LOG_WARN("app", "Video recording requested but SPECTRA_USE_FFMPEG is not enabled");
+        recording_failed_ = true;
     }
 #endif
 
@@ -789,21 +795,31 @@ void App::init_runtime()
     if (rt.is_recording)
     {
         VideoExporter::Config vcfg;
-        vcfg.output_path  = init_active->export_req_.video_path;
-        vcfg.width        = init_active->width();
-        vcfg.height       = init_active->height();
-        vcfg.fps          = init_active->anim_.fps;
-        rt.video_exporter = std::make_unique<VideoExporter>(vcfg);
+        vcfg.output_path = init_active->export_req_.video_path;
+        vcfg.width       = init_active->width();
+        vcfg.height      = init_active->height();
+        vcfg.fps         = init_active->anim_.fps;
+        try
+        {
+            rt.video_exporter = std::make_unique<VideoExporter>(vcfg);
+        }
+        catch (const std::exception& e)
+        {
+            SPECTRA_LOG_ERROR("app", "The video is not recorded: {}", e.what());
+        }
         // Offline recording: drive animation time from the frame counter so the
         // file has exactly duration * fps frames regardless of render speed.
         rt.scheduler.set_target_fps(init_active->anim_.fps);
         rt.scheduler.set_mode(FrameScheduler::Mode::Offline);
-        if (!rt.video_exporter->is_open())
+        if (!rt.video_exporter || !rt.video_exporter->is_open())
         {
-            SPECTRA_LOG_ERROR("app",
-                              "Failed to open video exporter for: {}",
-                              init_active->export_req_.video_path);
+            if (rt.video_exporter)
+                SPECTRA_LOG_ERROR("app",
+                                  "Failed to open video exporter for: {}",
+                                  init_active->export_req_.video_path);
             rt.video_exporter.reset();
+            recording_failed_ = true;
+            rt.session.request_exit();   // writes the other exports
         }
         else
         {
@@ -1185,7 +1201,9 @@ void App::init_runtime()
 
     if (config_.headless)
     {
-        backend_->create_offscreen_framebuffer(init_w, init_h);
+        // A figure larger than the GPU can draw may still be saved as SVG or PDF.
+        rt.has_framebuffer = std::max(init_w, init_h) <= backend_->max_offscreen_edge()
+                             && backend_->create_offscreen_framebuffer(init_w, init_h);
         if (config_.backend == RenderBackend::Vulkan)
             static_cast<VulkanBackend*>(backend_.get())->ensure_pipelines();
     }
@@ -1369,7 +1387,10 @@ void App::write_pending_exports_offscreen()
                 render_figure_copy(*fig, req.pdf_path, "pdf", o);
             }
             if (!req.video_path.empty())
+            {
+                recording_failed_ = true;
                 SPECTRA_LOG_ERROR("app", "Video '{}' was not recorded (no window)", req.video_path);
+            }
         }
     }
 }
@@ -1714,10 +1735,13 @@ void App::shutdown_runtime()
     if (rt.video_exporter)
     {
         if (!rt.video_exporter->finish())
+        {
+            recording_failed_ = true;
             SPECTRA_LOG_ERROR("app",
                               "The video is missing or broken: ffmpeg failed or is not installed "
                               "({} frames written)",
                               rt.video_frames_written);
+        }
         rt.video_exporter.reset();
     }
 #endif
@@ -1728,7 +1752,7 @@ void App::shutdown_runtime()
     svg_host.custom_series =
         [&rt](const CustomSeries& cs, const float* rgba, float opacity, CustomVectorSink& sink)
     { return rt.series_type_registry.export_vector(cs, rgba, opacity, sink); };
-    bool framebuffer_holds_active = true;
+    bool framebuffer_holds_active = rt.has_framebuffer;
     // One pass per figure, plus one for each further queued save request.
     std::vector<FigureId> export_passes;
     for (auto id : registry_.all_ids())
@@ -1764,10 +1788,11 @@ void App::shutdown_runtime()
                                 || (export_w != f.width()) || (export_h != f.height())
                                 || export_theme.active() || view_differs || transparent;
 
+            bool has_picture = true;
             if (needs_render)
             {
                 framebuffer_holds_active = false;
-                backend_->create_offscreen_framebuffer(export_w, export_h);
+                has_picture = backend_->create_offscreen_framebuffer(export_w, export_h);
                 if (config_.backend == RenderBackend::Vulkan)
                     static_cast<VulkanBackend*>(backend_.get())->ensure_pipelines();
 
@@ -1785,7 +1810,7 @@ void App::shutdown_runtime()
                 f.compute_layout();
 
                 renderer_->set_transparent_background(transparent);
-                if (backend_->begin_frame())
+                if (has_picture && backend_->begin_frame())
                 {
                     renderer_->render_figure(f);
                     backend_->end_frame();
@@ -1806,8 +1831,18 @@ void App::shutdown_runtime()
                 break;
             }
 
-            std::vector<uint8_t> pixels(static_cast<size_t>(export_w) * export_h * 4);
-            if (backend_->readback_framebuffer(pixels.data(), export_w, export_h))
+            // No memory for a picture that there is not: it can be many GB.
+            std::vector<uint8_t> pixels(has_picture ? static_cast<size_t>(export_w) * export_h * 4
+                                                    : 0);
+            if (!has_picture)
+            {
+                SPECTRA_LOG_ERROR("app",
+                                  "Cannot write {}: no picture of {} x {} px",
+                                  f.export_req_.png_path,
+                                  export_w,
+                                  export_h);
+            }
+            else if (backend_->readback_framebuffer(pixels.data(), export_w, export_h))
             {
                 if (transparent)
                     unpremultiply_rgba(pixels.data(), static_cast<size_t>(export_w) * export_h);

@@ -39,6 +39,8 @@ struct OffscreenExportJob
     std::string style;          ///< plot style to apply first ("" = keep)
     bool        transparent  = false;
     bool        vectors_only = false;   ///< ExportOptions::vectors_only
+    /// Draw the notes and the data tips of 2D plots that figure->overlay holds.
+    bool notes = true;
     /// The backend of the windows: rendering on its device does not stop them,
     /// starting another one can.  It must outlive the job.  Null: a new device.
     const VulkanBackend* device_of = nullptr;

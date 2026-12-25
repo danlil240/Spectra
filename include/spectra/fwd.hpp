@@ -11,6 +11,8 @@ using FigureId = uint64_t;
 // Sentinel value for "no figure" / invalid figure id.
 inline constexpr FigureId INVALID_FIGURE_ID = ~FigureId{0};
 
+enum class LegendPosition;   // <spectra/figure.hpp>
+
 class App;
 class Figure;
 class Axes;

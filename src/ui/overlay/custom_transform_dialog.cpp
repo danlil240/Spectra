@@ -24,6 +24,7 @@
     #include "math/expression_points.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_store.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
@@ -501,6 +502,7 @@ void CustomTransformDialog::draw()
                              | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     if (ImGui::Begin("##custom_xform", nullptr, flags))
     {
+        ui::take_dialog_keys();
         ImVec2      win_min = ImGui::GetWindowPos();
         ImVec2      win_sz  = ImGui::GetWindowSize();
         ImDrawList* dl      = ImGui::GetWindowDrawList();

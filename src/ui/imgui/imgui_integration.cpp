@@ -2068,7 +2068,7 @@ void ImGuiIntegration::region_csv_action(bool        export_csv,
     if (!csv_export_dialog_ || !current_figure_ || !axes)
         return;
     if (export_csv)
-        csv_export_dialog_->export_region(axes, x_min, x_max);
+        csv_export_dialog_->export_region(*current_figure_, axes, x_min, x_max);
     else
         csv_export_dialog_->copy_region(*current_figure_, axes, x_min, x_max);
 }
@@ -2929,7 +2929,7 @@ bool ImGuiIntegration::modal_open() const
 
 bool ImGuiIntegration::popup_open() const
 {
-    return initialized_ && ui::list_or_menu_open();
+    return initialized_ && (ui::list_or_menu_open() || ui::dialog_has_keys());
 }
 
 bool ImGuiIntegration::wants_capture_keyboard() const

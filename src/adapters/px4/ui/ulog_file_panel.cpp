@@ -160,20 +160,26 @@ void ULogFilePanel::draw_tabs()
 #ifdef SPECTRA_USE_IMGUI
     if (reader_.is_open())
     {
-        // Close together, so that the names fit in a narrow panel.
-        const float padding = ImGui::GetStyle().FramePadding.x * 0.6f;
-        ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, padding);
-        const bool tabs = ImGui::BeginTabBar("ULogTabs");
-        ImGui::PopStyleVar();
-        if (tabs)
+        // All tabs side by side also in a narrow panel: with less space around the names.
+        const ImGuiStyle& style = ImGui::GetStyle();
+        float             room  = ImGui::GetContentRegionAvail().x - 4.0f;
+        for (const char* name : {"Topics", "Messages", "Parameters", "Info"})
+            room -= ImGui::CalcTextSize(name).x;
+        const float gap    = std::min(style.ItemInnerSpacing.x, std::max(1.0f, room / 11.0f));
+        const float pad    = std::min(style.FramePadding.x * 0.6f,
+                                   std::max(1.0f, std::floor((room - 3.0f * gap) / 8.0f)));
+        const auto  spaced = [&](auto begin, const char* name)
         {
-            const auto begin_tab = [padding](const char* name)
-            {
-                ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, padding);
-                const bool open = ImGui::BeginTabItem(name);
-                ImGui::PopStyleVar();
-                return open;
-            };
+            ImGui::PushStyleVarX(ImGuiStyleVar_ItemInnerSpacing, gap);
+            ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, pad);
+            const bool open = begin(name);
+            ImGui::PopStyleVar(2);
+            return open;
+        };
+        if (spaced([](const char* n) { return ImGui::BeginTabBar(n); }, "ULogTabs"))
+        {
+            const auto begin_tab = [&](const char* name)
+            { return spaced([](const char* n) { return ImGui::BeginTabItem(n); }, name); };
             if (begin_tab("Topics"))
             {
                 draw_topic_tree();

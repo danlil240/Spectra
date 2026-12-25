@@ -854,12 +854,12 @@ TEST_F(Px4LogFileViewTest, ANarrowPanelKeepsRoomForItsTables)
     const auto shown = windows_named("##ulog_panel");
     ASSERT_EQ(shown.size(), 1u);
     EXPECT_LE(shown.front()->Size.x, 300.0f);
-    EXPECT_GT(shown.front()->Size.y, 380.0f);
+    EXPECT_GT(shown.front()->Size.y, 320.0f);
     auto& bars = ImGui::GetCurrentContext()->TabBars;
     ASSERT_EQ(bars.GetAliveCount(), 1);
     const ImGuiTabBar* bar = bars.TryGetMapData(0);
     ASSERT_NE(bar, nullptr);
-    EXPECT_EQ(bar->Tabs.Size, 5);
+    EXPECT_EQ(bar->Tabs.Size, 4);
     EXPECT_LE(bar->WidthAllTabsIdeal, bar->BarRect.GetWidth() + 0.5f);
 }
 

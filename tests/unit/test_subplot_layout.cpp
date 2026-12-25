@@ -261,6 +261,22 @@ TEST(FigureLayout, SpacingGrowthIsCappedOnTinyFigures)
     }
 }
 
+// A stack of plots in too little height: the gaps between the plots give way,
+// not the room of the x label below the last one.
+TEST(FigureLayout, TheLabelsBelowAFullStackStayInTheFigure)
+{
+    Figure fig({.width = 1440, .height = 900});
+    for (int i = 1; i <= 16; ++i)
+        fig.subplot(16, 1, i).plot(X, Y);
+    fig.share_x();
+    fig.axes().back()->xlabel("time (s)");
+    fig.compute_layout();
+    const Rect last = fig.axes().back()->viewport();
+    EXPECT_GE(900.0f - bottom(last), measure_decorations(*fig.axes().back()).bottom - 0.01f);
+    EXPECT_GT(last.h, 15.0f);
+    EXPECT_GT(fig.axes()[1]->viewport().y, bottom(fig.axes()[0]->viewport()));
+}
+
 TEST(FigureLayout, TightLayoutTurnsConstrainedLayoutOn)
 {
     Figure fig;

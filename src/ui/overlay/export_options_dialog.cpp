@@ -49,6 +49,14 @@ const char* const UNIT_LABELS[]   = {"Pixels", "Inches"};
 const float       SCALES[]        = {1.0f, 2.0f, 3.0f, 4.0f};
 const char* const SCALE_LABELS[]  = {"1x", "2x", "3x", "4x"};
 
+// Height of all plots of a figure that scrolls in its window; 0: it fits.
+uint32_t full_height(const Figure& figure)
+{
+    return figure.needs_scroll(static_cast<float>(figure.height()))
+               ? static_cast<uint32_t>(std::lround(figure.content_height()))
+               : 0;
+}
+
 int index_of_theme(const std::string& theme)
 {
     for (int i = 0; i < 3; ++i)
@@ -147,7 +155,8 @@ OffscreenExportJob ExportOptionsDialog::make_job(const Figure&               fig
     OffscreenExportJob job;
     job.device_of = backend_;
     job.format    = s.format;
-    job.size      = ui::settings::resolve_export_size(s, figure.width(), figure.height());
+    job.size =
+        ui::settings::resolve_export_size(s, figure.width(), figure.height(), full_height(figure));
     if (theme_mgr_)
     {
         job.app_theme   = theme_mgr_->current_theme_name();
@@ -508,17 +517,18 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
     if (ui::widgets::combo_field("Size in", unit, UNIT_LABELS, 2))
         s.unit = unit == 1 ? ExportSizeUnit::Inches : ExportSizeUnit::Pixels;
 
+    const uint32_t full = full_height(figure);
     if (s.unit == ExportSizeUnit::Pixels)
     {
         int w = s.width_px > 0 ? static_cast<int>(s.width_px) : static_cast<int>(figure.width());
-        int h = s.height_px > 0 ? static_cast<int>(s.height_px) : static_cast<int>(figure.height());
+        int h = static_cast<int>(s.height_px > 0 ? s.height_px : std::max(figure.height(), full));
         if (ui::widgets::int_drag_field("Width", w, 4, 16, 16384, "%d px"))
             s.width_px = static_cast<uint32_t>(std::max(16, w));
         if (ui::widgets::int_drag_field("Height", h, 4, 16, 16384, "%d px"))
             s.height_px = static_cast<uint32_t>(std::max(16, h));
         if (s.width_px > 0 || s.height_px > 0)
         {
-            if (ImGui::SmallButton("Use window size"))
+            if (ImGui::SmallButton(full > 0 ? "Fit all plots" : "Use window size"))
             {
                 s.width_px  = 0;
                 s.height_px = 0;
@@ -560,7 +570,8 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
 
     // What the file will be.
     ui::widgets::small_spacing();
-    const auto  r = ui::settings::resolve_export_size(s, figure.width(), figure.height());
+    const auto r =
+        ui::settings::resolve_export_size(s, figure.width(), figure.height(), full_height(figure));
     std::string summary;
     if (raster && s.unit == ExportSizeUnit::Inches)
         summary = std::format("{} x {} px at {:.0f} dpi", r.pixel_width, r.pixel_height, r.dpi);
@@ -575,6 +586,14 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ui::theme().text_secondary));
     ImGui::TextUnformatted(summary.c_str());
     ImGui::PopStyleColor();
+    if (r.layout_height < std::min(full, ui::settings::MAX_EXPORT_PIXELS))
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ui::theme().warning));
+        ImGui::TextWrapped("The plots are squeezed: on screen they are %u px high in all.", full);
+        ImGui::PopStyleColor();
+        if (s.unit == ExportSizeUnit::Inches && ImGui::SmallButton("Fit all plots"))
+            s.height_in = static_cast<float>(full) / ui::settings::LAYOUT_PX_PER_INCH;
+    }
 }
 
 void ExportOptionsDialog::draw_preview(Figure& figure)

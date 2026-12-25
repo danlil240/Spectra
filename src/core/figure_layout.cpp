@@ -322,8 +322,11 @@ GridSpacing compute_figure_spacing(const Figure&                       fig,
 
     // Never let the spacing eat the plots: past MAX_SPACING_FRACTION of the
     // size, every grown value gives back the same share of its growth (and on
-    // figures too small even for the minimums, everything shrinks).
+    // figures too small even for the minimums, everything shrinks; the outer
+    // margins keep @p lo_need / @p hi_need, the labels at the edges, first).
     auto limit = [](float               size,
+                    float               lo_need,
+                    float               hi_need,
                     float&              lo_base,
                     float&              hi_base,
                     std::vector<float>& gaps_base,
@@ -344,9 +347,20 @@ GridSpacing compute_figure_spacing(const Figure&                       fig,
         if (!(base < cap))
         {
             // Even the minimums do not fit (tiny figure): shrink everything.
-            const float k = sum > 0.0f ? std::max(0.0f, cap) / sum : 0.0f;
-            lo *= k;
-            hi *= k;
+            float       k       = sum > 0.0f ? std::max(0.0f, cap) / sum : 0.0f;
+            const float lo_keep = std::max(lo * k, std::min(lo, lo_need));
+            const float hi_keep = std::max(hi * k, std::min(hi, hi_need));
+            if (!gaps.empty() && lo_keep + hi_keep < cap * 0.5f)
+            {
+                k  = (cap - lo_keep - hi_keep) / std::max(1.0f, sum - lo - hi);
+                lo = lo_keep;
+                hi = hi_keep;
+            }
+            else
+            {
+                lo *= k;
+                hi *= k;
+            }
             for (auto& g : gaps)
                 g *= k;
             return;
@@ -358,6 +372,8 @@ GridSpacing compute_figure_spacing(const Figure&                       fig,
             gaps[i] = gaps_base[i] + (gaps[i] - gaps_base[i]) * t;
     };
     limit(width,
+          L.front(),
+          R.back(),
           sp.outer.left,
           sp.outer.right,
           sp.col_gaps,
@@ -365,6 +381,8 @@ GridSpacing compute_figure_spacing(const Figure&                       fig,
           grown.outer.right,
           grown.col_gaps);
     limit(height,
+          T.front(),
+          B.back(),
           sp.outer.top,
           sp.outer.bottom,
           sp.row_gaps,

@@ -2,8 +2,10 @@
 // lookup tables, grid geometry, autoscale, colorbar source and SVG export.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <gtest/gtest.h>
 #include <limits>
 #include <set>
@@ -655,6 +657,92 @@ std::vector<uint8_t> base64_decode(std::string_view in)
         }
     }
     return out;
+}
+
+// The picture of the first <image> of a file, and where it is.
+struct SvgImage
+{
+    double               x = 0.0, y = 0.0, width = 0.0, height = 0.0;
+    int                  w = 0, h = 0;
+    std::vector<uint8_t> rgba;
+};
+
+SvgImage first_image(const std::string& svg)
+{
+    SvgImage          out;
+    const std::string key = "xlink:href=\"data:image/png;base64,";
+    const auto        tag = svg.find("<image ");
+    const auto        at  = svg.find(key, tag);
+    if (tag == std::string::npos || at == std::string::npos)
+        return out;
+    const auto attr = [&](const char* name)
+    { return std::stod(svg.substr(svg.find(name, tag) + std::strlen(name), 32)); };
+    out.x          = attr(" x=\"");
+    out.y          = attr(" y=\"");
+    out.width      = attr(" width=\"");
+    out.height     = attr(" height=\"");
+    const auto end = svg.find('"', at + key.size());
+    const auto png =
+        base64_decode(std::string_view(svg).substr(at + key.size(), end - at - key.size()));
+    int      ch = 0;
+    uint8_t* px =
+        stbi_load_from_memory(png.data(), static_cast<int>(png.size()), &out.w, &out.h, &ch, 4);
+    if (px)
+        out.rgba.assign(px, px + static_cast<size_t>(out.w) * out.h * 4);
+    stbi_image_free(px);
+    return out;
+}
+
+// A file used to hold the whole image at 2048 px, however little of it is in view.
+TEST(ImageSvg, OnlyThePartInViewIsInTheFile)
+{
+    std::vector<float> v(100 * 100);
+    for (size_t r = 0; r < 100; ++r)
+        for (size_t c = 0; c < 100; ++c)
+            v[r * 100 + c] = static_cast<float>(c);
+
+    Figure fig({.width = 400, .height = 300});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.contourf(v, 100, 100).levels({0.0f, 50.0f, 99.0f}).extent(0.0, 99.0, 0.0, 99.0);
+    ax.xlim(49.0, 51.0);
+    ax.ylim(20.0, 22.0);
+    fig.compute_layout();
+    const Rect     vp    = ax.viewport();
+    const SvgImage bands = first_image(SvgExporter::to_string(fig));
+    ASSERT_FALSE(bands.rgba.empty());
+    EXPECT_NEAR(bands.x, vp.x, 1.5);
+    EXPECT_NEAR(bands.y, vp.y, 1.5);
+    EXPECT_NEAR(bands.width, vp.w, 3.0);
+    EXPECT_NEAR(bands.height, vp.h, 3.0);
+    // The edge between the bands, at x = 50, is in the middle and sharp in print.
+    EXPECT_GE(bands.w, 2.9 * vp.w);
+    const auto at = [&](double x)
+    {
+        const auto* p = &bands.rgba[static_cast<size_t>((bands.h / 2) * bands.w + x * bands.w) * 4];
+        return std::array<uint8_t, 3>{p[0], p[1], p[2]};
+    };
+    EXPECT_EQ(at(0.05), at(0.49));
+    EXPECT_NE(at(0.49), at(0.51));
+    EXPECT_EQ(at(0.51), at(0.95));
+
+    // Flat cells: whole cells, at their places.
+    Figure cells({.width = 400, .height = 300});
+    auto&  cx = cells.subplot(1, 1, 1);
+    auto&  im = cx.imshow(v, 100, 100);
+    cx.xlim(9.75, 12.25);
+    cx.ylim(39.75, 42.25);
+    cells.compute_layout();
+    const Rect     cvp  = cx.viewport();
+    const SvgImage flat = first_image(SvgExporter::to_string(cells));
+    ASSERT_LE(flat.w, 5);
+    ASSERT_LE(flat.h, 5);
+    const double cell = cvp.w / 2.5;
+    EXPECT_NEAR(flat.width, flat.w * cell, 0.05);
+    const double first = 9.75 + (flat.x - cvp.x) / cell - im.x0();   // the first column
+    EXPECT_NEAR(first, std::round(first), 0.01);
+    const Color want = im.color_for_value(static_cast<float>(std::round(first)));
+    EXPECT_NEAR(flat.rgba[0] / 255.0f, want.r, 0.01f);
+    EXPECT_NEAR(flat.rgba[1] / 255.0f, want.g, 0.01f);
 }
 
 TEST(ImageSvg, ImshowEmbedsOnePixelPerCell)

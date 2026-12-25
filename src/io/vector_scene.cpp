@@ -1642,10 +1642,19 @@ void emit_text(VectorWriter&    w,
 
 // ─── Image and contour series ───────────────────────────────────────────────
 
-// RGBA8 pixels (top row first) of @p img drawn into a w x h rectangle whose
-// left/top edges are the image's x0/y1 corners (flip_x / flip_y when the
+// A part of an image as fractions of its width and height, from its left / top
+// edge on screen.
+struct ImagePart
+{
+    double u0 = 0.0, u1 = 1.0;
+    double v0 = 0.0, v1 = 1.0;
+};
+
+// RGBA8 pixels (top row first) of @p part of @p img drawn into a w x h rectangle.
+// Its left/top edges are the image's x0/y1 corners (flip_x / flip_y when the
 // extent is reversed on screen).  CPU mirror of src/gpu/shaders/image2d.frag.
 std::vector<uint8_t> rasterize_image(const ImageSeries& img,
+                                     const ImagePart&   part,
                                      uint32_t           w,
                                      uint32_t           h,
                                      bool               flip_x,
@@ -1675,8 +1684,9 @@ std::vector<uint8_t> rasterize_image(const ImageSeries& img,
     {
         for (uint32_t i = 0; i < w; ++i)
         {
-            double u = (static_cast<double>(i) + 0.5) / w;
-            double v = 1.0 - (static_cast<double>(j) + 0.5) / h;   // 0 at y0
+            double u = part.u0 + (part.u1 - part.u0) * (static_cast<double>(i) + 0.5) / w;
+            double v =   // 0 at y0
+                1.0 - (part.v0 + (part.v1 - part.v0) * (static_cast<double>(j) + 0.5) / h);
             if (flip_x)
                 u = 1.0 - u;
             if (flip_y)
@@ -1756,18 +1766,62 @@ void emit_image_series(SceneContext& c, const ImageSeries& img, const DataToSvg&
     if (!(sw > 0.0) || !(sh > 0.0))
         return;
 
+    // Only what is in view, with a pixel to spare for smooth edges.
+    ImagePart part;
+    part.u0 = std::clamp((m.vp_x - 1.0 - left) / sw, 0.0, 1.0);
+    part.u1 = std::clamp((m.vp_x + m.vp_w + 1.0 - left) / sw, 0.0, 1.0);
+    part.v0 = std::clamp((m.vp_y - 1.0 - top) / sh, 0.0, 1.0);
+    part.v1 = std::clamp((m.vp_y + m.vp_h + 1.0 - top) / sh, 0.0, 1.0);
+    if (!(part.u1 > part.u0) || !(part.v1 > part.v0))
+        return;
+
     // Flat cells: one PNG pixel per cell, scaled up without smoothing.
-    // Interpolated or node-aligned grids: rasterised at about screen
-    // resolution (capped) so the export matches the GPU sampling.
+    // Interpolated or node-aligned grids: rasterised so that the export matches the
+    // GPU sampling, finer than the screen where colours change at sharp edges.
     const bool cell_pixels =
         img.interpolation() == ImageInterpolation::Nearest && !img.node_aligned();
-    constexpr double MAX_RASTER = 2048.0;
-    const auto       w      = static_cast<uint32_t>(cell_pixels ? static_cast<double>(img.cols())
-                                                     : std::clamp(std::ceil(sw), 1.0, MAX_RASTER));
-    const auto       h      = static_cast<uint32_t>(cell_pixels ? static_cast<double>(img.rows())
-                                                     : std::clamp(std::ceil(sh), 1.0, MAX_RASTER));
-    const auto       pixels = rasterize_image(img, w, h, (sx1 < sx0), (sy1 > sy0));
-    c.w.image(6, left, top, sw, sh, pixels, w, h, cell_pixels, alpha, "image");
+    double w = 0.0;
+    double h = 0.0;
+    if (cell_pixels)
+    {
+        const auto whole = [](double& from, double& to, double cells)
+        {
+            const double first = std::floor(from * cells);
+            const double last  = std::max(std::ceil(to * cells), first + 1.0);
+            from               = first / cells;
+            to                 = last / cells;
+            return last - first;
+        };
+        w = whole(part.u0, part.u1, static_cast<double>(img.cols()));
+        h = whole(part.v0, part.v1, static_cast<double>(img.rows()));
+    }
+    else
+    {
+        const double view_w = (part.u1 - part.u0) * sw;
+        const double view_h = (part.v1 - part.v0) * sh;
+        const bool   smooth =
+            img.interpolation() == ImageInterpolation::Bilinear && img.levels().empty();
+        const double scale = std::min(smooth ? 1.0 : PICTURE_SCALE,
+                                      std::sqrt(PICTURE_MAX_PIXELS / (view_w * view_h)));
+        w = std::max(std::ceil(view_w * scale), 1.0);
+        h = std::max(std::ceil(view_h * scale), 1.0);
+    }
+    const auto pixels = rasterize_image(img,
+                                        part,
+                                        static_cast<uint32_t>(w),
+                                        static_cast<uint32_t>(h),
+                                        sx1<sx0, sy1> sy0);
+    c.w.image(6,
+              left + part.u0 * sw,
+              top + part.v0 * sh,
+              (part.u1 - part.u0) * sw,
+              (part.v1 - part.v0) * sh,
+              pixels,
+              static_cast<uint32_t>(w),
+              static_cast<uint32_t>(h),
+              cell_pixels,
+              alpha,
+              "image");
 
     // Heatmap cell values (render_geometry.cpp: same contrast rule).
     const TextMeasure font{[](const std::string& t)

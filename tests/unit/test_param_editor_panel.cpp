@@ -19,7 +19,6 @@ using ros2::ParamEntry;
 using ros2::ParamType;
 using ros2::ParamValue;
 using ros2::PresetEntry;
-using ros2::UndoEntry;
 
 // ===========================================================================
 // Suite 1 — ParamType helpers
@@ -801,35 +800,6 @@ TEST(PresetEntry, InvalidWhenOnlyName)
     ros2::PresetEntry e;
     e.name = "test";
     EXPECT_FALSE(e.valid());
-}
-
-// ===========================================================================
-// Suite 12 — UndoEntry
-// ===========================================================================
-
-TEST(UndoEntry, DefaultInvalid)
-{
-    UndoEntry u;
-    EXPECT_FALSE(u.valid);
-}
-
-TEST(UndoEntry, FieldsStored)
-{
-    UndoEntry u;
-    u.valid      = true;
-    u.node_name  = "/my_node";
-    u.param_name = "gain";
-    ParamValue before;
-    before.type       = ParamType::Double;
-    before.double_val = 0.5;
-    ParamValue after;
-    after.type       = ParamType::Double;
-    after.double_val = 1.0;
-    u.before         = before;
-    u.after          = after;
-    EXPECT_DOUBLE_EQ(u.before.double_val, 0.5);
-    EXPECT_DOUBLE_EQ(u.after.double_val, 1.0);
-    EXPECT_EQ(u.param_name, "gain");
 }
 
 // ===========================================================================

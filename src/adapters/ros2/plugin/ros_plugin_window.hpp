@@ -201,7 +201,8 @@ class RosPluginWindow final : public RosPanelActions
     void        recording_finished(const RosRecording& recording);
     void        stop_recording();
     // While a bag is open, the keys that play and pan drive it.
-    void update_bag_keys();
+    void update_own_keys();
+    void undo_parameters();
     void run_bag_action(RosBagTransport::Action action);
 
     // ROS > Fixed Frame lists the frames known by now.
@@ -241,7 +242,7 @@ class RosPluginWindow final : public RosPanelActions
     uint64_t welcome_drop_target_{0};
     uint64_t status_segment_{0};
     uint64_t frame_update_{0};
-    bool     bag_keys_{false};
+    bool     own_keys_{false};   // the key gate is set
 
     std::optional<RosStartArgs> start_;   // applied by the first tick
     std::string                 session_path_;

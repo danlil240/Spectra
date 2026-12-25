@@ -536,7 +536,7 @@
                 <li>Type-aware widgets: checkbox / slider / input field</li>
                 <li>Range hints from <code>DescribeParameters</code></li>
                 <li>Live-edit or staged apply mode</li>
-                <li>Single-level undo per parameter</li>
+                <li>Undo of every edit, Apply and preset</li>
                 <li>Save / load YAML presets</li>
               </ul>
             </article>
@@ -877,7 +877,11 @@
             <article class="card">
               <h3>Undo &amp; Presets</h3>
               <ul>
-                <li>Single-level undo per parameter (Ctrl+Z or toolbar button)</li>
+                <li>
+                  <strong>Undo</strong>, or Ctrl+Z while the panel has the focus,
+                  takes back the last edit, Apply or preset as a whole; press it
+                  again for the one before
+                </li>
                 <li>Save current values as a named YAML preset</li>
                 <li>Load preset → applies saved values to current node</li>
                 <li>YAML format compatible with <code>ros2 param load</code></li>

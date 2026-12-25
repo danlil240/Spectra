@@ -725,9 +725,9 @@ void RosPluginWindow::unregister_all()
     if (frame_update_ != 0)
         host_.remove_frame_update(frame_update_);
     frame_update_ = 0;
-    if (bag_keys_)
+    if (own_keys_)
         host_.shortcuts().set_key_gate({});
-    bag_keys_ = false;
+    own_keys_ = false;
     if (plugin_.is_app())
         host_.set_app_identity({}, {});
     scene_callback_ = tick_ = drop_target_ = welcome_drop_target_ = status_segment_ = 0;
@@ -751,7 +751,7 @@ bool RosPluginWindow::background_tick()
     }
     show_bag_opening();
     update_status_segment();
-    update_bag_keys();
+    update_own_keys();
     if (panel_visible(kSceneId))
         plugin_.add_default_display();
     RosRecording* recording = plugin_.recording();
@@ -1423,13 +1423,13 @@ void RosPluginWindow::run_bag_action(RosBagTransport::Action action)
     transport_->run(action, *player, host_.shown_figures());
 }
 
-void RosPluginWindow::update_bag_keys()
+void RosPluginWindow::update_own_keys()
 {
     const RosPluginBag* bag  = plugin_.bag();
-    const bool          want = bag && bag->is_open();
-    if (want == bag_keys_)
+    const bool          want = (bag && bag->is_open()) || panels_->param_editor().has_focus();
+    if (want == own_keys_)
         return;
-    bag_keys_ = want;
+    own_keys_ = want;
     if (!want)
     {
         host_.shortcuts().set_key_gate({});
@@ -1440,6 +1440,11 @@ void RosPluginWindow::update_bag_keys()
     host_.shortcuts().set_key_gate(
         [this](const Shortcut& shortcut, const std::string& command_id)
         {
+            if (command_id == "edit.undo" && panels_->param_editor().has_focus())
+            {
+                guarded(plugin_.errors(), "ROS parameter undo", [&] { undo_parameters(); });
+                return false;
+            }
             const RosBagTransport::Action action = shortcut.mods == KeyMod::None
                                                        ? RosBagTransport::action_for(command_id)
                                                        : RosBagTransport::Action::None;
@@ -1450,6 +1455,16 @@ void RosPluginWindow::update_bag_keys()
             guarded(plugin_.errors(), "ROS bag key", [&] { run_bag_action(action); });
             return false;
         });
+}
+
+void RosPluginWindow::undo_parameters()
+{
+    ParamEditorPanel& editor = panels_->param_editor();
+    const std::string what   = editor.undo_description();
+    if (editor.undo_last())
+        host_.toasts().info("Undid on " + editor.target_node(), what);
+    else
+        host_.toasts().info("No parameter change to undo");
 }
 
 bool RosPluginWindow::request_open_bag(const std::string& path)

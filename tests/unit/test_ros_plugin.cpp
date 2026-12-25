@@ -1660,6 +1660,44 @@ TEST_F(RosPluginTest, KeysDriveTheOpenBagOnly)
     EXPECT_EQ(played, 2);
 }
 
+// Ctrl+Z in the Parameter Editor is for the parameters, and leaves the plots alone.
+TEST_F(RosPluginTest, UndoKeyInTheParameterEditorIsItsOwn)
+{
+    load().attach_window(window(0));
+    ShortcutManager& shortcuts = ui_[0]->shortcut_mgr;
+    shortcuts.set_command_registry(&ui_[0]->cmd_registry);
+    int undone = 0;
+    ui_[0]->cmd_registry.register_command("edit.undo", "Undo", [&] { ++undone; });
+    const Shortcut undo = Shortcut::from_string("Ctrl+Z");
+    ASSERT_TRUE(undo.valid());
+    shortcuts.bind(undo, "edit.undo");
+    auto press = [&] { return shortcuts.on_key(undo.key, 1, static_cast<int>(undo.mods)); };
+
+    const ImGuiScope     imgui;
+    ui::shell::AppShell& shell = *ui_[0]->app_shell;
+    const std::string    title = shell.panels().find("ros.param_editor")->title();
+    shell.panels().set_visible("ros.param_editor", true);
+    draw(0, 6);
+    for (const bool focused : {false, true, false})
+    {
+        SCOPED_TRACE(focused);
+        ImGui::SetWindowFocus(focused ? title.c_str() : nullptr);
+        draw(0, 3);
+        pass(0);
+        const int before = undone;
+        EXPECT_TRUE(press());
+        EXPECT_EQ(undone - before, focused ? 0 : 1);
+    }
+    // Closed with the focus in it.
+    ImGui::SetWindowFocus(title.c_str());
+    draw(0, 3);
+    pass(0);
+    shell.panels().set_visible("ros.param_editor", false);
+    draw(0, 3);
+    EXPECT_TRUE(press());
+    EXPECT_EQ(undone, 3);
+}
+
 TEST_F(RosPluginTest, RecordCommandStartsAndStops)
 {
     namespace fs        = std::filesystem;

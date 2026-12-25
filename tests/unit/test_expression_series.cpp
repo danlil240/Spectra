@@ -178,19 +178,59 @@ TEST(ExpressionSeries, SamplesAreEvaluatedInTimeOrder)
     EXPECT_DOUBLE_EQ(out[2].t, 3.0);
 }
 
-TEST(ExpressionSeries, NonFiniteResultsAndInputsMakeNoPoint)
+TEST(ExpressionSeries, NonFiniteResultsBreakTheLineOnce)
 {
     ExpressionSeries s;
     ASSERT_TRUE(s.compile("1 / $a").ok);
-    s.push(0, 1.0, 0.0);   // division by zero
+    s.push(0, 1.0, 0.0);   // division by zero, with no line before it to break
     s.push(0, 2.0, 4.0);
-    s.push(0, std::nan(""), 1.0);                              // bad time
-    s.push(0, 3.0, std::numeric_limits<double>::infinity());   // bad value
-    s.push(7, 4.0, 1.0);                                       // no such variable
-    const auto out = run(s);
-    ASSERT_EQ(out.size(), 1u);
+    s.push(0, std::nan(""), 1.0);   // bad time
+    s.push(7, 4.0, 1.0);            // no such variable
+    s.push(0, 5.0, 0.0);
+    s.push(0, 6.0, std::nan(""));
+    auto out = run(s);
+    ASSERT_EQ(out.size(), 2u);
     EXPECT_DOUBLE_EQ(out[0].t, 2.0);
     EXPECT_DOUBLE_EQ(out[0].value, 0.25);
+    EXPECT_DOUBLE_EQ(out[1].t, 5.0);
+    EXPECT_TRUE(std::isnan(out[1].value));
+
+    s.push(0, 7.0, 0.0);   // the same break, in the next batch
+    s.push(0, 8.0, 2.0);
+    out = run(s);
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_DOUBLE_EQ(out[0].t, 8.0);
+}
+
+// "cond ? nan : $v" hides samples: the line must not run through them.
+TEST(ExpressionSeries, NanHidesSamples)
+{
+    ExpressionSeries s;
+    ASSERT_TRUE(s.compile("($v >= 2) * ($v <= 5) ? nan : $v").ok);
+    for (int i = 0; i < 10; ++i)
+        s.push(0, i, i);
+    std::string shown;
+    for (const ExpressionPoint& p : run(s))
+        shown += std::isnan(p.value) ? "| " : std::to_string(static_cast<int>(p.value)) + " ";
+    EXPECT_EQ(shown, "0 1 | 6 7 8 9 ");
+}
+
+// The last good reading of a sensor that turned invalid is no reading.
+TEST(ExpressionSeries, ANanInputIsNotReplacedByAnOldValue)
+{
+    ExpressionSeries s;
+    ASSERT_TRUE(s.compile("$a + $b").ok);
+    s.push(1, 0.0, 10.0);
+    s.push(0, 1.0, 1.0);
+    s.push(1, 1.5, std::nan(""));
+    s.push(0, 2.0, 2.0);
+    s.push(1, 2.5, 20.0);
+    s.push(0, 3.0, 3.0);
+    const auto out = run(s);
+    ASSERT_EQ(out.size(), 3u);
+    EXPECT_DOUBLE_EQ(out[0].value, 11.0);
+    EXPECT_TRUE(std::isnan(out[1].value));
+    EXPECT_DOUBLE_EQ(out[2].value, 23.0);
 }
 
 TEST(ExpressionSeries, StreamingInPiecesEqualsOneBatch)

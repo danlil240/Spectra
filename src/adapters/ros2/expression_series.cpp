@@ -80,6 +80,7 @@ CompileResult ExpressionSeries::compile(const std::string& expression)
                  std::numeric_limits<double>::quiet_NaN());
     history_.assign(held_.size(), {});
     has_last_ = false;
+    in_line_  = false;
     return result;
 }
 
@@ -116,7 +117,7 @@ bool ExpressionSeries::value_at(size_t var, double t, double& out)
 
 void ExpressionSeries::push(size_t var, double t, double value)
 {
-    if (var >= held_.size() || !std::isfinite(t) || !std::isfinite(value))
+    if (var >= held_.size() || !std::isfinite(t))
         return;
     pending_.push_back(Event{t, static_cast<uint32_t>(var), value});
 }
@@ -129,6 +130,7 @@ void ExpressionSeries::reset()
     for (auto& h : history_)
         h.clear();
     has_last_ = false;
+    in_line_  = false;
 }
 
 void ExpressionSeries::evaluate_pending(std::vector<ExpressionPoint>& out)
@@ -191,8 +193,12 @@ void ExpressionSeries::evaluate_pending(std::vector<ExpressionPoint>& out)
         has_last_ = true;
 
         const double value = engine_.evaluate_values(held_, t);
+        // One NaN per run: the line breaks there.
         if (std::isfinite(value))
             out.push_back(ExpressionPoint{t, value});
+        else if (in_line_)
+            out.push_back(ExpressionPoint{t, std::numeric_limits<double>::quiet_NaN()});
+        in_line_ = std::isfinite(value);
     }
     pending_.clear();
 }

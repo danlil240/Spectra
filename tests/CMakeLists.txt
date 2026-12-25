@@ -2870,6 +2870,13 @@ if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND TARGET spectra-app)
     set_tests_properties(app_exports_clean PROPERTIES LABELS "packaging")
 endif()
 
+# `spectra` without a display: the reason and exit code 1.
+if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND TARGET spectra-app AND SPECTRA_USE_GLFW)
+    add_test(NAME app_without_display
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_no_display.sh $<TARGET_FILE:spectra-app>)
+    set_tests_properties(app_without_display PROPERTIES LABELS "gpu" RESOURCE_LOCK gpu)
+endif()
+
 # Native plugin loader: mock same-build plugins (no Spectra library linked;
 # they resolve Spectra from the test executable, which exports it like the
 # spectra executable does).  Linux only.

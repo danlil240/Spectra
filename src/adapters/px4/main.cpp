@@ -73,7 +73,7 @@ int start(const std::vector<std::string>& args)
     if (!app.ok())
         return 1;
     app.run();
-    return 0;
+    return app.window_failed() ? 1 : 0;
 }
 #endif
 

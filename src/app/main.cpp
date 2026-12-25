@@ -331,5 +331,5 @@ int main(int argc, char* argv[])
         return 1;
     // No figures created → build_empty_ui() renders the welcome screen
     app.run();
-    return 0;
+    return app.window_failed() ? 1 : 0;
 }

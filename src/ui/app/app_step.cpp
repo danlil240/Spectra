@@ -841,12 +841,15 @@ void App::init_runtime()
             // no event loop to run.  Fall back to one offscreen frame so the
             // pending save_png() / save_svg() / save_pdf() requests are still
             // written, then let run() return instead of spinning.
+            // The advice is for a program with figures of its own, not for `spectra`.
             SPECTRA_LOG_ERROR(
                 "app",
-                "Cannot open a window: no display found (is DISPLAY or WAYLAND_DISPLAY set?). "
-                "Nothing is shown; pending file exports are written offscreen. For programs "
-                "without a display use AppConfig::headless, or with the easy API "
-                "spectra::use_headless() / SPECTRA_HEADLESS=1.");
+                "Cannot open a window: no display found (is DISPLAY or WAYLAND_DISPLAY set?).{}",
+                all_ids.empty()
+                    ? ""
+                    : " Nothing is shown; pending file exports are written offscreen. For "
+                      "programs without a display use AppConfig::headless, or with the easy "
+                      "API spectra::use_headless() / SPECTRA_HEADLESS=1.");
             rt.glfw.reset();
             config_.headless = true;
             window_failed_   = true;

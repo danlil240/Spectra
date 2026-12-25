@@ -1953,6 +1953,42 @@ TEST(DataInteractionHover, ATipOnTheRightAxisSitsOnItsCurve)
     EXPECT_TRUE(t.di.markers().empty());
 }
 
+// The box at the hovered point does not lie over the label of a data tip there,
+// nor over one that a key just moved.
+TEST(DataInteractionHover, NoHoverBoxOverADataTip)
+{
+    TwoFigures t;
+    t.di.set_theme_manager(&t.theme);
+    const auto drawn = [&](bool hover_box)
+    {
+        t.di.set_tooltip(hover_box);
+        int n = 0;
+        for (int i = 0; i < 60; ++i)   // fades end
+        {
+            ImDrawList dl(ImGui::GetDrawListSharedData());
+            dl._ResetForNewFrame();
+            dl.PushClipRectFullScreen();
+            dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
+            t.di.update(t.cur, t.a);
+            t.di.draw_overlays(900.0f, 600.0f, &t.a, &dl);
+            n = dl.VtxBuffer.Size;
+        }
+        return n;
+    };
+    t.cur.screen_x = 300.0;   // the second sample: 1, 1
+    t.cur.screen_y = 540.0;
+    EXPECT_GT(drawn(true), drawn(false));
+    ASSERT_TRUE(t.di.on_mouse_click_datatip_only(0, 300.0, 540.0));
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    EXPECT_EQ(drawn(true), drawn(false));
+
+    ASSERT_TRUE(t.di.step_selected_markers(1, false));
+    ASSERT_EQ(t.di.markers()[0].point_index, 2u);
+    EXPECT_EQ(drawn(true), drawn(false));
+    t.cur.screen_x += 1.0;
+    EXPECT_GT(drawn(true), drawn(false));
+}
+
 // A page of plots that scrolls: a data tip and the crosshair do not reach over the
 // panel below the pane.
 TEST(DataInteractionHover, TipsAndCrosshairStayInsideThePaneOfTheirFigure)

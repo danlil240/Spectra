@@ -540,8 +540,28 @@ void DataInteraction::draw_overlays(float       window_width,
             }
         }
         tooltip_.set_top_limit(top);
-        tooltip_.draw(nearest_, window_width, window_height, dl);
+        tooltip_.draw(hover_box_hidden_by_tip() ? NearestPointResult{} : nearest_,
+                      window_width,
+                      window_height,
+                      dl);
     }
+}
+
+bool DataInteraction::hover_box_hidden_by_tip()
+{
+    if (tip_shown_at_
+        && (tip_shown_at_->first != last_cursor_.screen_x
+            || tip_shown_at_->second != last_cursor_.screen_y))
+        tip_shown_at_.reset();   // the pointer moved
+    return tip_shown_at_
+           || std::any_of(markers_.markers().begin(),
+                          markers_.markers().end(),
+                          [this](const DataMarker& m)
+                          {
+                              return m.series.is(nearest_.series)
+                                     && m.point_index == nearest_.point_index
+                                     && nearest_.kind != HoverHitKind::Segment;
+                          });
 }
 
 int DataInteraction::draw_offview_hints(Figure& figure, ImDrawList* dl)
@@ -1684,6 +1704,7 @@ bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
             {
                 moves.push_back({i, SeriesKey(*m), m->point_index, *next});
                 markers_.move_to_point(i, *next);
+                tip_shown_at_ = {last_cursor_.screen_x, last_cursor_.screen_y};
             }
         }
     }

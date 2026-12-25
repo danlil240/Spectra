@@ -504,9 +504,16 @@ class DataInteraction
     void drag_marker_to(double screen_x, double screen_y, bool now);
 
     // Screen <-> data mapping of the hovered 2D axes (through its axis scales).
+    // The box at the hovered point would lie over the label of a data tip: one
+    // sits on that point, or a key just moved it and the pointer still rests.
+    bool hover_box_hidden_by_tip();
+
     // The data tip at a screen position on the active axes or its right Y axis,
     // or -1.
     int marker_at(double screen_x, double screen_y) const;
+
+    // Where the pointer was when a key moved a tip.
+    std::optional<std::pair<double, double>> tip_shown_at_;
 
     AxisMapping active_mapping() const
     {

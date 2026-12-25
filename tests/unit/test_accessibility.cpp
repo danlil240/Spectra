@@ -1,7 +1,11 @@
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <limits>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
@@ -204,6 +208,111 @@ TEST_F(SonificationTest, SamplesWithinRange)
         EXPECT_LE(s, static_cast<int16_t>(32767));
         EXPECT_GE(s, static_cast<int16_t>(-32768));
     }
+}
+
+// The pitch heard in the part [from, to] of the sound (0..1), from the upward
+// zero crossings.
+static double pitch_of(const std::vector<int16_t>& pcm, double from, double to)
+{
+    const auto a     = static_cast<size_t>(from * static_cast<double>(pcm.size()));
+    const auto b     = static_cast<size_t>(to * static_cast<double>(pcm.size()));
+    size_t     first = 0, last = 0, count = 0;
+    for (size_t i = a + 1; i < b; ++i)
+    {
+        if (pcm[i - 1] < 0 && pcm[i] >= 0)
+        {
+            first = count == 0 ? i : first;
+            last  = i;
+            ++count;
+        }
+    }
+    return count < 2 ? 0.0
+                     : 44100.0 * static_cast<double>(count - 1) / static_cast<double>(last - first);
+}
+
+static bool silent(const std::vector<int16_t>& pcm, double from, double to)
+{
+    const auto a = static_cast<size_t>(from * static_cast<double>(pcm.size()));
+    const auto b = static_cast<size_t>(to * static_cast<double>(pcm.size()));
+    return std::all_of(pcm.begin() + static_cast<std::ptrdiff_t>(a),
+                       pcm.begin() + static_cast<std::ptrdiff_t>(b),
+                       [](int16_t v) { return v == 0; });
+}
+
+TEST_F(SonificationTest, PlaysTheGivenSeries)
+{
+    auto&               ax = fig_.subplot(1, 1, 1);
+    std::vector<double> x, falls, rises;
+    for (int i = 0; i <= 100; ++i)
+    {
+        x.push_back(i);
+        falls.push_back(100 - i);
+        rises.push_back(i * 0.5);
+    }
+    ax.line(x, falls);
+    auto& second = ax.line(x, rises);
+    auto& right  = ax.twinx().line(x, rises);
+    for (const auto& pcm : {sonify_axes(ax, {}, &second), sonify_axes(*ax.twin(), {}, &right)})
+    {
+        ASSERT_FALSE(pcm.empty());
+        EXPECT_NEAR(pitch_of(pcm, 0.0, 0.1), 253.0, 8.0);
+        EXPECT_NEAR(pitch_of(pcm, 0.9, 1.0), 847.0, 8.0);
+    }
+    EXPECT_NEAR(pitch_of(sonify_axes(ax), 0.0, 0.1), 847.0, 8.0) << "the first series";
+}
+
+TEST_F(SonificationTest, TimeFollowsXAndGapsAreSilent)
+{
+    auto&        ax  = fig_.subplot(1, 1, 1);
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    // Low until x = 5, a gap until 6, then high; most of the points are early.
+    std::vector<double> x, y;
+    for (int i = 0; i <= 500; ++i)
+    {
+        x.push_back(i * 0.01);
+        y.push_back(0.0);
+    }
+    x.insert(x.end(), {5.5, 6.0, 10.0});
+    y.insert(y.end(), {nan, 1.0, 1.0});
+    ax.line(x, y);
+    const auto pcm = sonify_axes(ax);
+    ASSERT_FALSE(pcm.empty());
+    EXPECT_NEAR(pitch_of(pcm, 0.05, 0.45), 220.0, 3.0);
+    EXPECT_TRUE(silent(pcm, 0.52, 0.59));
+    EXPECT_NEAR(pitch_of(pcm, 0.62, 0.95), 880.0, 5.0);
+}
+
+TEST_F(SonificationTest, AShortSpikeIsHeard)
+{
+    auto&               ax = fig_.subplot(1, 1, 1);
+    std::vector<double> x(1'000'000), y(1'000'000, 0.0);
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = static_cast<double>(i);
+    y[500'003] = 1.0;
+    ax.line(x, y);
+    const auto pcm = sonify_axes(ax);
+    ASSERT_FALSE(pcm.empty());
+    EXPECT_NEAR(pitch_of(pcm, 0.1, 0.4), 220.0, 3.0);
+    // Half of its step of 20 ms, which is 1/150 of the sound.
+    double high = 0.0;
+    for (double at = 0.49; at < 0.51; at += 0.0005)
+        high = std::max(high, pitch_of(pcm, at, at + 0.0025));
+    EXPECT_GT(high, 800.0);
+}
+
+TEST_F(SonificationTest, AXYCurvePlaysInItsOwnOrder)
+{
+    auto&               ax = fig_.subplot(1, 1, 1);
+    std::vector<double> x, y;
+    for (int i = 0; i <= 100; ++i)
+    {
+        x.push_back(i <= 50 ? i : 100 - i);
+        y.push_back(i);
+    }
+    ax.line(x, y);
+    const auto pcm = sonify_axes(ax);
+    EXPECT_NEAR(pitch_of(pcm, 0.45, 0.55), 550.0, 8.0);
+    EXPECT_NEAR(pitch_of(pcm, 0.9, 1.0), 847.0, 8.0);
 }
 
 TEST_F(SonificationTest, WriteWavCreatesFile)

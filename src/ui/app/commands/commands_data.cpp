@@ -395,74 +395,96 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
          {
              if (!active_figure)
                  return;
-             Axes* target_ax = nullptr;
+             // The selected line or scatter series, else the first one of the
+             // current plot, else of the figure.
+             const Series* series = nullptr;
+             if (const auto* imgui = ui_ctx.imgui_ui.get())
+             {
+                 const SeriesTransformTargets targets = imgui->transform_targets();
+                 if (targets.from_selection)
+                     series = targets.targets.front().series;
+             }
+             const auto first_of = [&](const Axes* ax)
+             {
+                 if (ax && !series)
+                     series = sonified_series(*ax);
+                 if (ax && !series && ax->twin())
+                     series = sonified_series(*ax->twin());
+             };
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
              // Through ui_ctx, not ctx: ctx lives only while commands are
              // registered, so reading it here would read freed stack memory.
-             target_ax = ui_ctx.input_handler.active_axes();
-             if (!target_ax)
-                 target_ax = ui_ctx.input_handler.last_pressed_axes();
+             const Axes* current = ui_ctx.input_handler.active_axes();
+             if (!current)
+                 current = ui_ctx.input_handler.last_pressed_axes();
              // Both pointers can be stale or belong to another figure.
-             bool on_active_figure = false;
-             for (auto& ax_ptr : active_figure->axes_mut())
-                 on_active_figure = on_active_figure || ax_ptr.get() == target_ax;
-             if (!on_active_figure)
-                 target_ax = nullptr;
+             for (const auto& ax : active_figure->axes())
+                 if (ax.get() == current)
+                     first_of(ax.get());
     #endif
-             if (!target_ax || target_ax->series().empty())
+             for (const auto& ax : active_figure->axes())
+                 first_of(ax.get());
+             if (!series)
              {
-                 for (auto& ax_ptr : active_figure->axes_mut())
-                 {
-                     if (ax_ptr && !ax_ptr->series().empty())
-                     {
-                         target_ax = ax_ptr.get();
-                         break;
-                     }
-                 }
-             }
-             if (!target_ax)
-             {
-                 toasts.warning("Nothing to sonify", "No visible 2D series on the active figure");
+                 toasts.warning("Nothing to sonify",
+                                "No visible line or scatter series with values on this figure");
                  return;
              }
-             // The axes is looked up again once the path is chosen: the
-             // figure can change (or close) while the dialog is open.
-             Figure*      fig     = active_figure;
-             const size_t ax_slot = [&]()
-             {
-                 const auto& axes = fig->axes_mut();
-                 for (size_t i = 0; i < axes.size(); ++i)
-                     if (axes[i].get() == target_ax)
-                         return i;
-                 return size_t{0};
-             }();
+             const std::string label =
+                 series->label().empty() ? std::string("the unnamed series") : series->label();
              ask_save_path_async(
-                 "Export Sonification",
+                 "Export Sonification of " + label,
                  export_stem("spectra_sonify") + ".wav",
                  {"*.wav"},
                  "WAV Audio",
                  ui_ctx.export_start_dir(),
-                 [&, fig, ax_slot](const std::string& chosen)
+                 // The series is looked up again once the path is chosen: the
+                 // figure can change (or close) while the dialog is open.
+                 [&, label, fig = active_figure, id = series->instance_id()](
+                     const std::string& chosen)
                  {
-                     if (!active_figure || active_figure != fig || ax_slot >= fig->axes_mut().size()
-                         || !fig->axes_mut()[ax_slot])
+                     if (!active_figure || active_figure != fig)
+                         return;
+                     const Axes*   owner = nullptr;
+                     const Series* found = nullptr;
+                     fig->for_each_axes(
+                         [&](const AxesBase* ax)
+                         {
+                             for (const auto& s : ax->series())
+                             {
+                                 if (s && s->instance_id() == id)
+                                 {
+                                     owner = dynamic_cast<const Axes*>(ax);
+                                     found = s.get();
+                                 }
+                             }
+                         });
+                     if (!owner)
                          return;
                      std::string path = chosen;
                      if (std::filesystem::path(path).extension().empty())
                          path += ".wav";
                      const std::string name = std::filesystem::path(path).filename().string();
-                     if (sonify_axes_to_wav(*fig->axes_mut()[ax_slot], path))
+                     const auto        pcm  = sonify_axes(*owner, {}, found);
+                     if (pcm.empty())
+                     {
+                         toasts.warning("Nothing to sonify", label + " has no values");
+                     }
+                     else if (write_wav(path, pcm, SonificationParams{}.sample_rate))
                      {
                          SPECTRA_LOG_INFO("accessibility",
-                                          "Sonification WAV exported to '{}'",
+                                          "Sonification of '{}' exported to '{}'",
+                                          label,
                                           path);
                          ui_ctx.remember_export_dir(path);
-                         toasts.success("Exported " + name, ui::ToastQueue::folder_detail(path));
+                         toasts.success(
+                             "Exported " + name,
+                             "Sound of " + label + "\n" + ui::ToastQueue::folder_detail(path));
                      }
                      else
                      {
                          SPECTRA_LOG_WARN("accessibility",
-                                          "Failed to sonify axes or write WAV to '{}'",
+                                          "Failed to write sonification WAV to '{}'",
                                           path);
                          toasts.error("Could not export sonification WAV", "Cannot write " + path);
                      }

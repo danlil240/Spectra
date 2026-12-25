@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <utility>
 
 #include <spectra/series.hpp>
 
@@ -34,106 +35,180 @@ static void write_le(std::ostream& out, T value, int bytes)
 
 }   // anonymous namespace
 
+namespace
+{
+
+// Both types store x and y the same way; empty views for any other series.
+std::pair<data::SampleView, data::SampleView> samples_of(const Series* series)
+{
+    if (const auto* l = dynamic_cast<const LineSeries*>(series))
+        return {x_samples(*l), y_samples(*l)};
+    if (const auto* s = dynamic_cast<const ScatterSeries*>(series))
+        return {x_samples(*s), y_samples(*s)};
+    return {};
+}
+
+struct Point
+{
+    double at;   // x, or the number of the sample; later the audio sample
+    double y;    // NaN: a gap
+};
+
+// The samples of `series` in the x range `view`, or all of them when it has
+// none there.
+std::vector<Point> points_in_view(const Series& series, const AxisLimits& view)
+{
+    const auto [xs, ys] = samples_of(&series);
+    const size_t n      = std::min(xs.size(), ys.size());
+    const bool   limit  = std::isfinite(view.min) && std::isfinite(view.max) && view.max > view.min;
+
+    std::vector<Point> points;
+    const auto         collect = [&](bool all)
+    {
+        bool sounds = false;
+        points.clear();
+        for (size_t i = 0; i < n; ++i)
+        {
+            const double x = xs[i] + series.x_offset();
+            if (!std::isfinite(x) || (!all && (x < view.min || x > view.max)))
+                continue;
+            points.push_back({x, ys[i] + series.y_offset()});
+            sounds = sounds || std::isfinite(points.back().y);
+        }
+        return sounds;
+    };
+    if (!(limit && collect(false)) && !collect(true))
+        return {};
+
+    // Time follows x.  A cloud has no order of its own; a line that goes back
+    // in x (a track) keeps its order, one sample after the other.
+    const auto by_x = [](const Point& a, const Point& b) { return a.at < b.at; };
+    if (!std::is_sorted(points.begin(), points.end(), by_x))
+    {
+        if (dynamic_cast<const ScatterSeries*>(&series))
+            std::stable_sort(points.begin(), points.end(), by_x);
+        else
+            for (size_t i = 0; i < points.size(); ++i)
+                points[i].at = static_cast<double>(i);
+    }
+    return points;
+}
+
+}   // anonymous namespace
+
+const Series* sonified_series(const Axes& axes)
+{
+    for (const auto& s : axes.series())
+    {
+        if (!s || !s->visible())
+            continue;
+        const data::SampleView ys = samples_of(s.get()).second;
+        for (size_t i = 0; i < ys.size(); ++i)
+            if (std::isfinite(ys[i]))
+                return s.get();
+    }
+    return nullptr;
+}
+
 // ---------------------------------------------------------------------------
 // sonify_axes
 // ---------------------------------------------------------------------------
-std::vector<int16_t> sonify_axes(const Axes& axes, const SonificationParams& params)
+std::vector<int16_t> sonify_axes(const Axes&               axes,
+                                 const SonificationParams& params,
+                                 const Series*             series)
 {
-    // Find the first compatible 2D series.
-    const LineSeries*    line    = nullptr;
-    const ScatterSeries* scatter = nullptr;
-    for (const auto& sp : axes.series())
-    {
-        if (!sp || !sp->visible())
-            continue;
-        if (auto* l = dynamic_cast<const LineSeries*>(sp.get()))
-        {
-            line = l;
-            break;
-        }
-        if (auto* s = dynamic_cast<const ScatterSeries*>(sp.get()))
-        {
-            scatter = s;
-            break;
-        }
-    }
-    if (!line && !scatter)
+    if (!series)
+        series = sonified_series(axes);
+    if (!series)
         return {};
-
-    const data::SampleView xd = line ? x_samples(*line) : x_samples(*scatter);
-    const data::SampleView yd = line ? y_samples(*line) : y_samples(*scatter);
-    const size_t           m  = std::min(xd.size(), yd.size());
-    if (m == 0)
-        return {};
-
-    // Collect finite samples inside the visible X range (falling back to all finite
-    // samples if the axes have not yet been fitted or limits exclude all data).
-    const AxisLimits xlim = axes.x_limits();
-    const bool use_xlim = std::isfinite(xlim.min) && std::isfinite(xlim.max) && xlim.max > xlim.min;
-    const double x_off  = line ? line->x_offset() : scatter->x_offset();
-    const double y_off  = line ? line->y_offset() : scatter->y_offset();
-
-    std::vector<double> ys;
-    ys.reserve(m);
-    for (size_t i = 0; i < m; ++i)
-    {
-        const double xv = xd[i] + x_off;
-        const double yv = yd[i] + y_off;
-        if (!std::isfinite(xv) || !std::isfinite(yv))
-            continue;
-        if (use_xlim && (xv < xlim.min || xv > xlim.max))
-            continue;
-        ys.push_back(yv);
-    }
-    if (ys.empty())
-    {
-        for (size_t i = 0; i < m; ++i)
-        {
-            const double yv = yd[i] + y_off;
-            if (std::isfinite(yv))
-                ys.push_back(yv);
-        }
-    }
-    if (ys.empty())
-        return {};
-
-    // Compute y range for frequency mapping.
-    double ymin = *std::min_element(ys.begin(), ys.end());
-    double ymax = *std::max_element(ys.begin(), ys.end());
-    if (ymax - ymin < std::numeric_limits<double>::epsilon())
-        ymax = ymin + 1.0;   // degenerate — use constant pitch
+    const Axes&        plot   = axes.is_twin() ? *axes.twin_host() : axes;
+    std::vector<Point> points = points_in_view(*series, plot.x_limits());
 
     const auto total_samples =
         static_cast<uint32_t>(params.duration_sec * static_cast<float>(params.sample_rate));
-    if (total_samples == 0)
+    if (points.empty() || total_samples == 0)
         return {};
-    std::vector<int16_t> pcm(total_samples, 0);
 
-    // Number of data points and total samples map linearly.
-    const size_t n     = ys.size();
-    double       phase = 0.0;   // accumulated phase in radians
-
-    for (uint32_t si = 0; si < total_samples; ++si)
+    // x to audio samples.
+    const double first = points.front().at;
+    const double span  = points.back().at - first;
+    double       ymin  = std::numeric_limits<double>::infinity();
+    double       ymax  = -ymin;
+    for (Point& p : points)
     {
-        // Which data point does this sample correspond to?
-        double t     = total_samples > 1
-                           ? static_cast<double>(si) / static_cast<double>(total_samples - 1)
-                           : 0.0;
-        auto   di    = static_cast<size_t>(t * static_cast<double>(n - 1));
-        di           = std::min(di, n - 1);
-        double y_val = ys[di];
+        p.at = span > 0.0 ? (p.at - first) / span * static_cast<double>(total_samples - 1) : 0.0;
+        if (std::isfinite(p.y))
+        {
+            ymin = std::min(ymin, p.y);
+            ymax = std::max(ymax, p.y);
+        }
+    }
 
-        // Map y_val to frequency (linear).
-        double norm = (y_val - ymin) / (ymax - ymin);
-        double freq = static_cast<double>(params.freq_lo_hz)
-                      + norm * static_cast<double>(params.freq_hi_hz - params.freq_lo_hz);
+    constexpr double     nan  = std::numeric_limits<double>::quiet_NaN();
+    const uint32_t       step = std::max(1u, params.sample_rate / 50u);            // 20 ms
+    const float          fade = 500.0f / static_cast<float>(params.sample_rate);   // 2 ms
+    std::vector<int16_t> pcm(total_samples, 0);
+    size_t               next  = 0;     // the first point after the current sample
+    double               phase = 0.0;   // accumulated phase in radians
+    double               freq  = 0.0;
+    float                gain  = 0.0f;
 
-        // Advance phase and generate sample.
-        phase = std::fmod(phase + 2.0 * M_PI * freq / static_cast<double>(params.sample_rate),
-                          2.0 * M_PI);
+    for (uint32_t start = 0; start < total_samples; start += step)
+    {
+        const uint32_t end = std::min(total_samples, start + step);
 
-        float sample = params.amplitude * static_cast<float>(std::sin(phase));
-        pcm[si]      = static_cast<int16_t>(sample * 32767.0f);
+        // Too many points to hear each: the lowest and the highest, half a step
+        // each, in the order they come in.
+        const Point* low   = nullptr;
+        const Point* high  = nullptr;
+        size_t       count = 0;
+        for (size_t i = next; i < points.size() && points[i].at < end; ++i)
+        {
+            const Point& p = points[i];
+            if (!std::isfinite(p.y))
+                continue;
+            low  = !low || p.y < low->y ? &p : low;
+            high = !high || p.y > high->y ? &p : high;
+            ++count;
+        }
+
+        for (uint32_t si = start; si < end; ++si)
+        {
+            while (next < points.size() && points[next].at <= si)
+                ++next;
+            double y = nan;
+            if (count > 2)
+            {
+                const bool first_half = si < start + step / 2;
+                y                     = (first_half ? std::min(low, high) : std::max(low, high))->y;
+            }
+            else if (next > 0 && std::isfinite(points[next - 1].y))
+            {
+                // Between two points on the line; a point before a gap for half
+                // a step, so that one alone is heard.
+                const Point& p = points[next - 1];
+                if (next < points.size() && std::isfinite(points[next].y))
+                    y = p.y + (points[next].y - p.y) * (si - p.at) / (points[next].at - p.at);
+                else if (next == points.size() || si - p.at < step / 2)
+                    y = p.y;
+            }
+
+            // Map y to frequency (linear); a gap fades out, without a click.
+            const bool sounds = std::isfinite(y);
+            if (sounds)
+            {
+                const double norm = ymax > ymin ? (y - ymin) / (ymax - ymin) : 0.0;
+                freq              = static_cast<double>(params.freq_lo_hz)
+                       + norm * static_cast<double>(params.freq_hi_hz - params.freq_lo_hz);
+            }
+            gain = std::clamp(gain + (sounds ? fade : -fade), 0.0f, 1.0f);
+
+            // Advance phase and generate sample.
+            phase = std::fmod(phase + 2.0 * M_PI * freq / static_cast<double>(params.sample_rate),
+                              2.0 * M_PI);
+            const float sample = params.amplitude * gain * static_cast<float>(std::sin(phase));
+            pcm[si]            = static_cast<int16_t>(sample * 32767.0f);
+        }
     }
 
     return pcm;
@@ -184,9 +259,12 @@ bool write_wav(const std::string& path, const std::vector<int16_t>& pcm, uint32_
 // ---------------------------------------------------------------------------
 // sonify_axes_to_wav
 // ---------------------------------------------------------------------------
-bool sonify_axes_to_wav(const Axes& axes, const std::string& path, const SonificationParams& params)
+bool sonify_axes_to_wav(const Axes&               axes,
+                        const std::string&        path,
+                        const SonificationParams& params,
+                        const Series*             series)
 {
-    auto pcm = sonify_axes(axes, params);
+    auto pcm = sonify_axes(axes, params, series);
     if (pcm.empty())
         return false;
     return write_wav(path, pcm, params.sample_rate);

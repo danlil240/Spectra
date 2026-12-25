@@ -11,7 +11,9 @@ namespace spectra
 // Sonification — audio representation of 2D series data.
 //
 // Maps the x-axis range to time and the y-axis range to pitch (frequency).
-// Generates a monophonic WAV file that plays back as a tone sweep.
+// Generates a monophonic WAV file that plays back as a tone sweep.  A gap in
+// the data is silent.  Where the points are too close to hear each, the tone
+// goes between the lowest and the highest every 20 ms.
 //
 // Algorithm:
 //   - Duration: `duration_sec` seconds total (default 3 s).
@@ -28,10 +30,16 @@ struct SonificationParams
     float    amplitude    = 0.5f;
 };
 
-// Generate PCM audio (16-bit signed, mono) for the visible portion of the
-// first LineSeries or ScatterSeries found in `axes`.
-// Returns an empty vector if no compatible series is present.
-std::vector<int16_t> sonify_axes(const Axes& axes, const SonificationParams& params = {});
+// The series sonify_axes() plays when it is given none: the first visible line
+// or scatter series of `axes` with a value.  Null without one.
+const Series* sonified_series(const Axes& axes);
+
+// Generate PCM audio (16-bit signed, mono) for the visible portion of `series`,
+// a line or scatter series of `axes`, else of sonified_series(axes).
+// Returns an empty vector if there is nothing to play.
+std::vector<int16_t> sonify_axes(const Axes&               axes,
+                                 const SonificationParams& params = {},
+                                 const Series*             series = nullptr);
 
 // Encode PCM data to an uncompressed WAV file.
 // Returns true on success.
@@ -41,6 +49,7 @@ bool write_wav(const std::string& path, const std::vector<int16_t>& pcm, uint32_
 // Returns true on success.
 bool sonify_axes_to_wav(const Axes&               axes,
                         const std::string&        path,
-                        const SonificationParams& params = {});
+                        const SonificationParams& params = {},
+                        const Series*             series = nullptr);
 
 }   // namespace spectra

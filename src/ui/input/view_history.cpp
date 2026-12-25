@@ -111,10 +111,14 @@ void restore_2d_views(const ViewState& state)
         if (!ax)
             continue;
         // xlim() pauses live follow (and tells listeners the limits); an
-        // automatic dimension then lets go of them again.
-        ax->xlim(v.x.min, v.x.max);
-        if (v.auto_x)
-            ax->clear_xlim();
+        // automatic dimension then lets go of them again.  A right Y axis has
+        // the x range of the left one.
+        if (!ax->is_twin() || !find_axes_view(state, ax->twin_host()))
+        {
+            ax->xlim(v.x.min, v.x.max);
+            if (v.auto_x)
+                ax->clear_xlim();
+        }
         ax->ylim(v.y.min, v.y.max);
         if (v.auto_y)
             ax->clear_ylim();
@@ -126,9 +130,11 @@ void restore_2d_views(const ViewState& state)
         if (ax && v.following)
             ax->resume_follow();
     }
-    // A state holding both y ranges of an axes with a right Y axis (twinx)
-    // set them both: the left one's change must not move the right one again
-    // (Axes::sync_twin_y).
+    mark_twins_synced(state);
+}
+
+void mark_twins_synced(const ViewState& state)
+{
     for (const auto& v : state)
     {
         Axes* ax = v.axes;

@@ -1272,6 +1272,7 @@ void InputHandler::handle_scroll_2d(double   x_offset,
         // pan is made at once.
         for (const AxesView& v : before)
             set_limits(v.axes, v.x, v.y);
+        mark_twins_synced(before);
         if (pan_x)
         {
             pan();
@@ -1409,6 +1410,7 @@ void InputHandler::finish_glide(const ViewGlide& glide)
         }
         cam.update_position_from_orbit();
     }
+    mark_twins_synced(glide.end);
 }
 
 void InputHandler::advance_glide(float dt)
@@ -1506,6 +1508,7 @@ void InputHandler::advance_glide(float dt)
             cam.update_position_from_orbit();
         }
     }
+    mark_twins_synced(glide_.end);
     // As they were taken: a linked or shared axes may have moved with another.
     for (AxesView& v : glide_.now)
     {
@@ -1523,13 +1526,20 @@ ViewState InputHandler::capture_view(Axes* ax) const
     ViewState state;
     if (!ax)
         return state;
-    state.push_back(axes_view_of(*ax));
-    if (axis_link_mgr_)
+    const auto add = [&state](Axes& a)
     {
+        if (!find_axes_view(state, &a))
+            state.push_back(axes_view_of(a));
+        // The right Y axis (twinx) moves with the left one.
+        a.sync_twin_y();
+        if (a.twin() && !find_axes_view(state, a.twin()))
+            state.push_back(axes_view_of(*a.twin()));
+    };
+    add(*ax);
+    if (axis_link_mgr_)
         for (Axes* peer : axis_link_mgr_->linked_peers(ax))
-            if (peer && !find_axes_view(state, peer))
-                state.push_back(axes_view_of(*peer));
-    }
+            if (peer)
+                add(*peer);
     return state;
 }
 
@@ -1540,6 +1550,7 @@ ViewState InputHandler::capture_figure_view(const Figure& fig)
     {
         if (!ax)
             continue;
+        ax->sync_twin_y();
         state.push_back(axes_view_of(*ax));
         if (ax->twin())   // the right Y axis (twinx)
             state.push_back(axes_view_of(*ax->twin()));
@@ -1549,11 +1560,7 @@ ViewState InputHandler::capture_figure_view(const Figure& fig)
 
 ViewState InputHandler::capture_view_with_twin(Axes* ax) const
 {
-    Axes*     host  = ax && ax->is_twin() ? ax->twin_host() : ax;
-    ViewState state = capture_view(host);
-    if (host && host->twin() && !find_axes_view(state, host->twin()))
-        state.push_back(axes_view_of(*host->twin()));
-    return state;
+    return capture_view(ax && ax->is_twin() ? ax->twin_host() : ax);
 }
 
 ViewState InputHandler::capture_view_3d(Axes3D* ax) const
@@ -1618,11 +1625,16 @@ void InputHandler::move_linked(Axes*      ax,
     for (Axes* peer : peers)
     {
         cancel_view_animations(peer);
+        peer->sync_twin_y();
         now.push_back(axes_view_of(*peer));
+        if (peer->twin())
+            now.push_back(axes_view_of(*peer->twin()));
     }
     axis_link_mgr_->propagate_limits(ax, x, y);
     for (Axes* peer : peers)
-        set_axes_view(after, axes_view_of(*peer));
+        peer->sync_twin_y();
+    for (const AxesView& v : now)
+        set_axes_view(after, axes_view_of(*v.axes));
     if (!animated)
         return;
     // Back to where they are now; update() moves them along with @p ax.
@@ -1635,6 +1647,7 @@ void InputHandler::move_linked(Axes*      ax,
         if (py.min != v.y.min || py.max != v.y.max)
             v.axes->ylim(v.y.min, v.y.max);
     }
+    mark_twins_synced(now);
     leading_axes_.emplace_back(ax);
 }
 
@@ -1647,6 +1660,25 @@ AxisLimits fitted_on(const Axes& ax, LinkAxis dim)
     AxisLimits y;
     ax.fitted_limits(x, y);
     return dim == LinkAxis::X ? x : y;
+}
+
+// The right Y axis of @p ax once the left one has the range @p y (it moves
+// along: Axes::sync_twin_y).  Both are left as they are.
+AxesView twin_at(Axes& ax, const AxisLimits& y)
+{
+    ax.sync_twin_y();
+    const ViewState now{axes_view_of(ax), axes_view_of(*ax.twin())};
+    ax.ylim(y.min, y.max);
+    ax.sync_twin_y();
+    const AxesView there = axes_view_of(*ax.twin());
+    for (const AxesView& v : now)
+    {
+        v.axes->ylim(v.y.min, v.y.max);
+        if (v.auto_y)
+            v.axes->clear_ylim();
+    }
+    ax.mark_twin_y_synced();
+    return there;
 }
 
 // Alike to the eye: both ends within 1 % of the span on screen.
@@ -1756,6 +1788,8 @@ void InputHandler::zoom_view(Axes* ax, AxisLimits x, AxisLimits y, const char* l
     const ViewState before   = capture_view(ax);
     ViewState       after    = before;
     const bool      animated = anim_ctrl_ != nullptr;
+    if (ax->twin())
+        set_axes_view(after, twin_at(*ax, y));
     if (anim_ctrl_)
     {
         anim_ctrl_->animate_axis_limits(*ax, x, y, ZOOM_ANIM_DURATION, ease::ease_out);
@@ -2010,8 +2044,11 @@ void InputHandler::commit_axes_limits_edit(Figure*     fig,
 {
     if (!ax)
         return;
-    ViewState before = capture_view(ax);
+    const AxesView old_right = ax->twin() ? axes_view_of(*ax->twin()) : AxesView{};
+    ViewState      before    = capture_view(ax);
     set_axes_view(before, ax, old_x, old_y);
+    if (old_right.axes)
+        set_axes_view(before, old_right);
     if (axis_link_mgr_)
         axis_link_mgr_->propagate_limits(ax, ax->x_limits(), ax->y_limits());
     ViewState after = capture_view(ax);
@@ -2036,6 +2073,9 @@ void InputHandler::finalize_pending_view(const ViewState* end_state)
     pending_view_figure_ = nullptr;
     if (!fig || !view_history_.find(fig))
         return;
+    for (const auto& v : entry->after)
+        if (Axes* ax = v.axes)
+            ax->sync_twin_y();
     for (auto& v : entry->after)
     {
         Axes* ax = v.axes;

@@ -98,6 +98,10 @@ void set_axes_view(ViewState& state, const AxesView& view);
 // The caller has checked that they are alive.
 void restore_2d_views(const ViewState& state);
 
+// Both Y axes of a plot (twinx) just got their ranges from @p state: the left
+// one's change must not move the right one again (Axes::sync_twin_y).
+void mark_twins_synced(const ViewState& state);
+
 // Set every axes of @p state that still belongs to @p fig to its limits, and
 // every 3D axes to its camera and ranges (stale pointers of removed axes are
 // skipped).  Returns the count applied.

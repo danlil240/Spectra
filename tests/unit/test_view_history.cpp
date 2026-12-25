@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include <chrono>
+#include <functional>
 #include <limits>
 #include <gtest/gtest.h>
 #include <thread>
@@ -1549,6 +1550,91 @@ TEST_F(ViewInputFixture, AFitOfA3DPlotIsAnimated)
     EXPECT_FLOAT_EQ(ax3.camera().distance, dist);
     EXPECT_DOUBLE_EQ(ax3.x_limits().min, fit.min);
     EXPECT_DOUBLE_EQ(ax3.x_limits().max, fit.max);
+}
+
+// The right Y axis goes back with the left one, also when the view it goes back
+// to is an automatic one.
+TEST_F(ViewInputFixture, ViewChangesOfARightAxisAreUndone)
+{
+    AnimationController anim;
+    add_ramp(axes());
+    Axes& right = axes().twinx();
+    right.line(std::vector<float>{0.0f, 100.0f}, std::vector<float>{-3.0f, 3.0f});
+    axes().auto_fit();
+    fig_->compute_layout();
+    const auto draw = [&]
+    {
+        for (int i = 0; i < 20; ++i)
+        {
+            handler_.update(0.05f);
+            axes().sync_twin_y();   // as the renderer does
+        }
+    };
+    draw();
+    const AxisLimits left0  = axes().y_limits();
+    const AxisLimits right0 = right.y_limits();
+
+    const auto wheel     = [&] { handler_.on_scroll(0.0, 3.0, px(0.5), py(0.3)); };
+    const auto pan       = [&] { drag(kLeft, px(0.5), py(0.5), px(0.6), py(0.8)); };
+    const auto box       = [&] { drag(kLeft, px(0.3), py(0.2), px(0.6), py(0.6), kCtrl); };
+    const auto rightdrag = [&] { drag(1, px(0.5), py(0.5), px(0.5) + 4.0, py(0.2)); };
+    int        step      = 0;
+    for (const bool animated : {false, true})
+    {
+        handler_.set_animation_controller(animated ? &anim : nullptr);
+        handler_.set_smooth_wheel(animated);
+        for (const std::function<void()>& gesture :
+             std::vector<std::function<void()>>{wheel, pan, box, rightdrag})
+        {
+            SCOPED_TRACE(step++);
+            gesture();
+            draw();
+            const AxisLimits left1  = axes().y_limits();
+            const AxisLimits right1 = right.y_limits();
+            EXPECT_NE(left1.min, left0.min);
+            // Both moved by the same share of their range.
+            EXPECT_NEAR((right1.min - right0.min) / (right0.max - right0.min),
+                        (left1.min - left0.min) / (left0.max - left0.min),
+                        1e-9);
+
+            ASSERT_TRUE(handler_.view_back());
+            draw();
+            EXPECT_DOUBLE_EQ(axes().y_limits().min, left0.min);
+            EXPECT_DOUBLE_EQ(right.y_limits().min, right0.min);
+            EXPECT_DOUBLE_EQ(right.y_limits().max, right0.max);
+            EXPECT_FALSE(right.explicit_ylim().has_value());
+
+            ASSERT_TRUE(handler_.view_forward());
+            draw();
+            EXPECT_NEAR(axes().y_limits().min, left1.min, 1e-9);
+            EXPECT_NEAR(right.y_limits().min, right1.min, 1e-9);
+            EXPECT_NEAR(right.y_limits().max, right1.max, 1e-9);
+            ASSERT_TRUE(undo_.undo());
+            draw();
+            EXPECT_DOUBLE_EQ(right.y_limits().max, right0.max);
+        }
+    }
+
+    // A zoom of the right axis alone, then one of the plot.
+    handler_.on_scroll(0.0, 3.0, vp().x + vp().w + 20.0, py(0.3));
+    draw();
+    handler_.on_scroll(0.0, 3.0, px(0.5), py(0.3));
+    draw();
+    ASSERT_TRUE(undo_.undo());
+    draw();
+    EXPECT_DOUBLE_EQ(axes().y_limits().min, left0.min);
+    EXPECT_DOUBLE_EQ(right.y_limits().min, right0.min);
+
+    // The left axis typed into the Inspector.
+    const AxisLimits x = axes().x_limits();
+    axes().ylim(10.0, 20.0);
+    handler_.commit_axes_limits_edit(fig_.get(), &axes(), x, left0, "inspector-ylim:1");
+    draw();
+    EXPECT_NE(right.y_limits().min, right0.min);
+    ASSERT_TRUE(undo_.undo());
+    draw();
+    EXPECT_NEAR(right.y_limits().min, right0.min, 1e-9);
+    EXPECT_NEAR(right.y_limits().max, right0.max, 1e-9);
 }
 
 // A run of view changes is one undo step, also when they were in several plots.

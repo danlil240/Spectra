@@ -2,8 +2,14 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_stats.hpp>
 #include <string>
 #include <vector>
 
@@ -55,6 +61,77 @@ TEST_F(HtmlTableTest, ALongStreamKeepsItsTimes)
     line.append(1.7e9 + 86400.251, 0.7);
     const std::string html = figure_to_html_table(fig_);
     EXPECT_NE(html.find("<td>1700086400.251</td><td>0.7</td>"), std::string::npos) << html;
+}
+
+TEST_F(HtmlTableTest, SeriesOnTheRightAxisHaveATable)
+{
+    auto& ax = fig_.subplot(1, 1, 1);
+    ax.ylabel("speed");
+    ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{3.0f, 4.0f}).label("left");
+    Axes& right = ax.twinx();
+    right.ylabel("height");
+    right.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{50.0f, 60.0f}).label("up");
+    const std::string html = figure_to_html_table(fig_);
+    EXPECT_NE(html.find("<caption>up</caption>"), std::string::npos) << html;
+    EXPECT_NE(html.find("<th scope=\"col\">height</th>"), std::string::npos) << html;
+    EXPECT_NE(html.find("<td>1</td><td>60</td>"), std::string::npos) << html;
+}
+
+TEST_F(HtmlTableTest, EveryKindOfSeriesHasATableOrASentence)
+{
+    using V  = std::vector<float>;
+    auto& ax = fig_.subplot(1, 1, 1);
+    ax.xlabel("time");
+    ax.ylabel("v");
+    ax.bar(V{1.0f, 2.0f}, V{5.0f, 7.5f}).categories({"first <", "second"}).label("bars");
+    ax.histogram(V{0.0f, 1.0f, 1.0f, 2.0f}, 2).label("hist");
+    ax.box_plot().add_box(3.0f, 2.0f, 1.0f, 4.0f, 0.5f, 6.0f, V{9.0f, 10.0f}).label("box");
+    ax.violin().add_violin(4.0f, V{1.0f, 2.0f, 3.0f}).label("violin");
+    ax.stem(V{1.0f}, V{8.25f}).label("stem");
+    ax.band(V{1.0f, 2.0f}, V{-1.5f, -2.5f}, V{1.5f, 2.5f}).label("band");
+    ax.imshow(V{1.0f, 2.0f, 3.0f, 42.5f}, 2, 2).label("image");
+    ax.contour(V{0.0f, 1.0f, 2.0f, 33.5f}, 2, 2).label("contour");
+    ax.shapes().rect(0.0f, 0.0f, 1.0f, 1.0f).label("box shape");
+
+    std::vector<std::string> left_out;
+    const std::string        html = figure_to_html_table(fig_, &left_out);
+    const auto has = [&html](const char* text) { return html.find(text) != std::string::npos; };
+    EXPECT_TRUE(has("<td>first &lt;</td><td>5</td>")) << html;
+    EXPECT_TRUE(has("time (from)</th><th scope=\"col\">time (to)</th><th scope=\"col\">Count"));
+    EXPECT_TRUE(has("<td>0</td><td>1</td><td>1</td>"));   // the first bin
+    EXPECT_TRUE(
+        has("<td>3</td><td>0.5</td><td>1</td><td>2</td><td>4</td><td>6</td><td>9, 10</td>"));
+    EXPECT_TRUE(has("<caption>violin</caption>"));
+    EXPECT_TRUE(has("<td>4</td><td>3</td>"));   // three samples
+    EXPECT_TRUE(has("<td>8.25</td>"));
+    EXPECT_TRUE(has("<td>2</td><td>-2.5</td><td>2.5</td>"));
+    EXPECT_TRUE(has("<td>42.5</td>"));
+    EXPECT_TRUE(has("<td>33.5</td>"));
+    EXPECT_TRUE(has("<p>box shape (shapes) has no table.</p>"));
+    EXPECT_EQ(left_out, std::vector<std::string>{"box shape"});
+}
+
+TEST_F(HtmlTableTest, TimesOnADateAxisAreDates)
+{
+    auto& ax = fig_.subplot(1, 1, 1);
+    ax.xaxis_datetime(true);
+    auto& line = ax.line();
+    line.append(1798106400.0, 1.0);
+    line.append(1798106400.25, 2.0);
+    const std::string html = figure_to_html_table(fig_);
+    EXPECT_NE(html.find("<td>2026-12-24 10:00:00.00</td><td>1</td>"), std::string::npos) << html;
+    EXPECT_NE(html.find("<td>2026-12-24 10:00:00.25</td><td>2</td>"), std::string::npos) << html;
+}
+
+TEST_F(HtmlTableTest, SurfacesHaveATable)
+{
+    using V  = std::vector<float>;
+    auto& ax = fig_.subplot3d(1, 1, 1);
+    ax.zlabel("height");
+    ax.surface(V{0.0f, 1.0f}, V{5.0f, 6.0f}, V{1.0f, 2.0f, 3.0f, 4.5f}).label("s");
+    const std::string html = figure_to_html_table(fig_);
+    EXPECT_NE(html.find("<td>3</td><td>1</td><td>6</td><td>4.5</td>"), std::string::npos) << html;
+    EXPECT_NE(html.find("<th scope=\"col\">height</th>"), std::string::npos) << html;
 }
 
 TEST_F(HtmlTableTest, DataValuesAppearsInRows)

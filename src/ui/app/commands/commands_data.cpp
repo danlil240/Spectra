@@ -27,9 +27,12 @@
     #include "ui/theme/icons.hpp"
 #endif
 
+#include <algorithm>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
+#include <format>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -351,11 +354,21 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                      if (std::filesystem::path(path).extension().empty())
                          path += ".html";
                      const std::string name = std::filesystem::path(path).filename().string();
-                     if (figure_to_html_table_file(*active_figure, path))
+                     std::vector<std::string> left_out;
+                     if (figure_to_html_table_file(*active_figure, path, &left_out))
                      {
                          SPECTRA_LOG_INFO("accessibility", "HTML table exported to '{}'", path);
                          ui_ctx.remember_export_dir(path);
-                         toasts.success("Exported " + name, ui::ToastQueue::folder_detail(path));
+                         std::string detail = ui::ToastQueue::folder_detail(path);
+                         if (!left_out.empty())
+                         {
+                             detail += ". No table for: " + left_out[0];
+                             for (size_t i = 1; i < std::min<size_t>(left_out.size(), 3); ++i)
+                                 detail += ", " + left_out[i];
+                             if (left_out.size() > 3)
+                                 detail += std::format(" and {} more", left_out.size() - 3);
+                         }
+                         toasts.success("Exported " + name, detail);
                      }
                      else
                      {
@@ -376,7 +389,10 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                     {
                         if (!active_figure)
                             return;
-                        const std::string summary = accessible_figure_summary(*active_figure);
+                        SummaryOptions all;
+                        all.max_axes_in_summary   = std::numeric_limits<int>::max();
+                        all.max_series_in_summary = std::numeric_limits<int>::max();
+                        const std::string summary = accessible_figure_summary(*active_figure, all);
                         if (summary.empty())
                             return;
                         // ImGui's clipboard works with every window backend.

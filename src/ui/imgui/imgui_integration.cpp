@@ -2660,7 +2660,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
             if (row("##recent", icon, false, item.name, item.folder, item.kind))
                 clicked_recent = static_cast<int>(i);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-                ImGui::SetTooltip("%s", visual_order(item.path).c_str());
+                ui::widgets::tooltip(visual_order(item.path).c_str());
             ImGui::PopID();
         }
     }

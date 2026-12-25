@@ -930,7 +930,7 @@ bool status_pill_clicked(const char* tooltip)
     if (!ImGui::IsWindowHovered() || !ImGui::IsMouseHoveringRect(mn, mx))
         return false;
     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-    ImGui::SetTooltip("%s", tooltip);
+    ui::widgets::tooltip(tooltip);
     return ImGui::IsMouseClicked(ImGuiMouseButton_Left);
 }
 }   // namespace
@@ -1174,8 +1174,8 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  if (ImGui::IsItemHovered())
                  {
                      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                     ImGui::SetTooltip("Zoom of the first plot relative to its first view.\n"
-                                       "Click to fit the view to the data.");
+                     ui::widgets::tooltip("Zoom of the first plot relative to its first view.\n"
+                                          "Click to fit the view to the data.");
                  }
              }
 
@@ -1216,7 +1216,7 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  ImGui::TextUnformatted(text.data(), text.data() + text.size());
                  ImGui::PopStyleColor();
                  if (text.size() < std::string_view(hint).size() && ImGui::IsItemHovered())
-                     ImGui::SetTooltip("%s", hint);
+                     ui::widgets::tooltip(hint);
              }
              ImGui::PopFont();
          }});
@@ -1308,9 +1308,9 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                      ImVec2(cursor_p.x + (fps_slot_w - fps_text_w) * 0.5f, cursor_p.y));
                  ImGui::TextUnformatted(fps_buf.c_str());
                  if (ImGui::IsItemHovered())
-                     ImGui::SetTooltip(fps_live
-                                           ? "Active rendering frame rate"
-                                           : "Idle: Spectra renders on demand to save CPU/GPU");
+                     ui::widgets::tooltip(fps_live
+                                              ? "Active rendering frame rate"
+                                              : "Idle: Spectra renders on demand to save CPU/GPU");
                  ImGui::PopStyleColor();
              }
 

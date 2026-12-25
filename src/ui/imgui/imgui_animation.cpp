@@ -213,7 +213,7 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->step_backward();
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Step Frame Back ([)");
+                ui::widgets::tooltip("Step Frame Back ([)");
             ImGui::SameLine(0, btn_gap);
 
             // Stop
@@ -227,7 +227,7 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->stop();
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Stop & Reset to Start");
+                ui::widgets::tooltip("Stop & Reset to Start");
             ImGui::SameLine(0, btn_gap);
 
             // Play/Pause — accent filled when playing
@@ -238,7 +238,7 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->toggle_play();
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s (Space)", is_playing ? "Pause" : "Play");
+                ui::widgets::tooltip(is_playing ? "Pause (Space)" : "Play (Space)");
             ImGui::SameLine(0, btn_gap);
 
             // Step forward
@@ -252,7 +252,7 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->step_forward();
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Step Frame Forward (])");
+                ui::widgets::tooltip("Step Frame Forward (])");
         }
 
         // Loop / Snap / Speed / FPS / Duration controls
@@ -270,7 +270,7 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->set_loop_mode(next);
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Loop mode (click to cycle Once / Loop / Ping-Pong)");
+                ui::widgets::tooltip("Loop mode (click to cycle Once / Loop / Ping-Pong)");
 
             ImGui::SameLine(0, 6.0f);
             const SnapMode sm       = timeline_editor_->snap_mode();
@@ -286,7 +286,7 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->set_snap_mode(next);
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Scrub snap mode (hold Alt to temporarily bypass)");
+                ui::widgets::tooltip("Scrub snap mode (hold Alt to temporarily bypass)");
 
             ImGui::SameLine(0, 6.0f);
             const float       cur_speed = timeline_editor_->playback_speed();
@@ -306,7 +306,7 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->set_playback_speed(next_s);
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Playback speed (click to cycle 0.25x / 0.5x / 1x / 2x)");
+                ui::widgets::tooltip("Playback speed (click to cycle 0.25x / 0.5x / 1x / 2x)");
 
             ImGui::SameLine(0, 6.0f);
             const float       cur_fps = timeline_editor_->fps();
@@ -318,7 +318,7 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->set_fps(next_fps);
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Timeline frame rate (click to cycle 24 / 30 / 60 FPS)");
+                ui::widgets::tooltip("Timeline frame rate (click to cycle 24 / 30 / 60 FPS)");
 
             ImGui::SameLine(0, 6.0f);
             ImGui::SetNextItemWidth(62.0f);
@@ -326,7 +326,7 @@ void ImGuiIntegration::draw_timeline_panel()
             if (ImGui::DragFloat("##tl_dur", &dur, 0.1f, 0.5f, 3600.0f, "%.1fs"))
                 timeline_editor_->set_duration(std::max(0.5f, dur));
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Timeline duration (seconds)");
+                ui::widgets::tooltip("Timeline duration (seconds)");
         }
 
         // Time + frame readout — right-aligned

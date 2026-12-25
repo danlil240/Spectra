@@ -1310,6 +1310,30 @@ bool icon_button(const char* cmdId, ui::Icon icon, const char* tooltip, bool act
 
 // ─── Tooltip above an item ───────────────────────────────────────────────────
 
+void tooltip(const char* text)
+{
+    const ImGuiContext& g        = *ImGui::GetCurrentContext();
+    ImVec2              padding  = g.Style.WindowPadding;
+    float               rounding = g.Style.WindowRounding;
+    float               border   = g.Style.WindowBorderSize;
+    // What the first push of a value replaced is the theme's.
+    for (auto it = g.StyleVarStack.end(); it != g.StyleVarStack.begin();)
+    {
+        --it;
+        if (it->VarIdx == ImGuiStyleVar_WindowPadding)
+            padding = ImVec2(it->BackupFloat[0], it->BackupFloat[1]);
+        else if (it->VarIdx == ImGuiStyleVar_WindowRounding)
+            rounding = it->BackupFloat[0];
+        else if (it->VarIdx == ImGuiStyleVar_WindowBorderSize)
+            border = it->BackupFloat[0];
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, rounding);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, border);
+    ImGui::SetTooltip("%s", text);
+    ImGui::PopStyleVar(3);
+}
+
 void item_tooltip_above(const char* text)
 {
     const ImVec2         lo  = ImGui::GetItemRectMin();

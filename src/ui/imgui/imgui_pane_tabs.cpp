@@ -482,7 +482,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
             ImVec2 text_pos(tr.x + TAB_PAD, tr.y + (tr.h - text_sz.y) * 0.5f);
 
             if (tr.is_hovered && title != full_title)
-                ImGui::SetTooltip("%s", visual_order(full_title).c_str());
+                ui::widgets::tooltip(visual_order(full_title).c_str());
             draw_list->PushClipRect(ImVec2(tr.x, tr.y),
                                     ImVec2(tr.x + tr.w - CLOSE_SZ - 2, tr.y + tr.h),
                                     true);
@@ -694,8 +694,8 @@ void ImGuiIntegration::draw_pane_tab_headers()
             {
                 if (!ImGui::IsPopupOpen("",
                                         ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
-                    ImGui::SetTooltip("All tabs of this pane (%d)",
-                                      static_cast<int>(ph.pane->figure_count()));
+                    ui::widgets::tooltip(
+                        std::format("All tabs of this pane ({})", ph.pane->figure_count()).c_str());
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 {
                     pane_overflow_menu_pane_ = ph.pane->id();
@@ -1463,10 +1463,8 @@ void ImGuiIntegration::draw_live_pill(Figure& figure, Axes& axes, size_t live_in
         if (hovered)
         {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            ImGui::BeginTooltip();
-            ImGui::TextUnformatted(st.following ? "Live: following new data. Click to pause."
-                                                : "Paused. Click or press End to follow new data.");
-            ImGui::EndTooltip();
+            ui::widgets::tooltip(st.following ? "Live: following new data. Click to pause."
+                                              : "Paused. Click or press End to follow new data.");
         }
     }
     ui::clip_current_window(area);

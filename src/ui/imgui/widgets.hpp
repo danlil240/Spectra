@@ -103,6 +103,10 @@ bool combo_field_with_samples(const char*          label,
                               int                  count,
                               const ComboSampleFn& draw_sample);
 
+// ImGui::SetTooltip() with the padding, corners and border of the theme, also in
+// a window that has pushed its own (a flat bar without padding).
+void tooltip(const char* text);
+
 // Tooltip for the last item, placed just above it and kept inside the
 // window's viewport (a mouse-placed tooltip covers the row below and runs
 // off the right edge).  Call when the item is hovered.

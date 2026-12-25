@@ -140,7 +140,7 @@ enum MarkerStyle : ubyte (cpp_type: "spectra::MarkerStyle")
 {
     None, Point, Circle, Plus, Cross, Star, Square, Diamond, TriangleUp, TriangleDown,
     TriangleLeft, TriangleRight, Pentagon, Hexagon, FilledCircle, FilledSquare, FilledDiamond,
-    FilledTriangleUp
+    FilledTriangleUp, HLine, VLine
 }
 
 enum DrawStyle : ubyte (cpp_type: "spectra::DrawStyle") { Default, StepsPre, StepsMid, StepsPost }

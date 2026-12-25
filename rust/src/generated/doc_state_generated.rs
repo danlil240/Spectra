@@ -1218,10 +1218,10 @@ impl flatbuffers::SimpleToVerifyInSlice for LineStyle {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_MARKER_STYLE: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_MARKER_STYLE: u8 = 17;
+pub const ENUM_MAX_MARKER_STYLE: u8 = 19;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_MARKER_STYLE: [MarkerStyle; 18] = [
+pub const ENUM_VALUES_MARKER_STYLE: [MarkerStyle; 20] = [
   MarkerStyle::None,
   MarkerStyle::Point,
   MarkerStyle::Circle,
@@ -1240,6 +1240,8 @@ pub const ENUM_VALUES_MARKER_STYLE: [MarkerStyle; 18] = [
   MarkerStyle::FilledSquare,
   MarkerStyle::FilledDiamond,
   MarkerStyle::FilledTriangleUp,
+  MarkerStyle::HLine,
+  MarkerStyle::VLine,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -1265,9 +1267,11 @@ impl MarkerStyle {
   pub const FilledSquare: Self = Self(15);
   pub const FilledDiamond: Self = Self(16);
   pub const FilledTriangleUp: Self = Self(17);
+  pub const HLine: Self = Self(18);
+  pub const VLine: Self = Self(19);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 17;
+  pub const ENUM_MAX: u8 = 19;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::None,
     Self::Point,
@@ -1287,6 +1291,8 @@ impl MarkerStyle {
     Self::FilledSquare,
     Self::FilledDiamond,
     Self::FilledTriangleUp,
+    Self::HLine,
+    Self::VLine,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -1309,6 +1315,8 @@ impl MarkerStyle {
       Self::FilledSquare => Some("FilledSquare"),
       Self::FilledDiamond => Some("FilledDiamond"),
       Self::FilledTriangleUp => Some("FilledTriangleUp"),
+      Self::HLine => Some("HLine"),
+      Self::VLine => Some("VLine"),
       _ => None,
     }
   }

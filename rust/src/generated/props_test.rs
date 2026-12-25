@@ -813,6 +813,8 @@ pub(crate) fn style_values() -> Vec<(&'static str, u8, u8)> {
         ("Marker::FilledSquare", Marker::FilledSquare.wire(), doc::MarkerStyle::FilledSquare.0),
         ("Marker::FilledDiamond", Marker::FilledDiamond.wire(), doc::MarkerStyle::FilledDiamond.0),
         ("Marker::FilledTriangle", Marker::FilledTriangle.wire(), doc::MarkerStyle::FilledTriangleUp.0),
+        ("Marker::HLine", Marker::HLine.wire(), doc::MarkerStyle::HLine.0),
+        ("Marker::VLine", Marker::VLine.wire(), doc::MarkerStyle::VLine.0),
         ("Scale::Linear", Scale::Linear.wire(), doc::ScaleType::Linear.0),
         ("Scale::Log", Scale::Log.wire(), doc::ScaleType::Log10.0),
         ("Scale::Log2", Scale::Log2.wire(), doc::ScaleType::Log2.0),

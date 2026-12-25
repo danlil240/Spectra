@@ -102,7 +102,7 @@ RUST_ENUMS = {
     "LineStyle": ("LineStyle", "None Solid Dashed Dotted DashDot DashDotDot"),
     "MarkerStyle": ("Marker", "None Point Circle Plus Cross Star Square Diamond TriangleUp "
                     "TriangleDown TriangleLeft TriangleRight Pentagon Hexagon FilledCircle "
-                    "FilledSquare FilledDiamond FilledTriangle"),
+                    "FilledSquare FilledDiamond FilledTriangle HLine VLine"),
     "DrawStyle": ("DrawStyle", "Default StepsPre StepsMid StepsPost"),
     "DenseLineMode": ("DenseMode", "Auto Exact Density"),
 }

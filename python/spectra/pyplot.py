@@ -50,6 +50,7 @@ import warnings
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, TypeVar
 
 from . import _easy as _sp
+from ._colors import is_color_name
 from . import style  # plt.style.use("paper") / plt.style.context("talk")
 
 __all__ = [
@@ -102,7 +103,11 @@ _LINESTYLES = ("--", "-.", "-", ":")
 
 
 def _parse_fmt(fmt: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
-    """matplotlib fmt "[color][marker][line]" -> (colour letter or "C<n>", marker, linestyle)."""
+    """matplotlib fmt "[color][marker][line]" -> (colour letter or "C<n>", marker, linestyle).
+
+    A whole colour name ("tab:red") is a format too."""
+    if is_color_name(fmt):
+        return fmt, None, None
     color = marker = line = None
     rest = fmt
     while rest:
@@ -966,29 +971,34 @@ def hist(x, bins=10, density=False, cumulative=False, **kwargs):
 
 def errorbar(x, y, yerr=None, xerr=None, fmt="", **kwargs):
     """Line or markers with error bars; ``yerr`` / ``xerr`` are scalars, arrays
-    or ``(lower, upper)`` pairs.  ``fmt="none"`` draws the bars only."""
+    or ``(lower, upper)`` pairs.  ``fmt="none"`` draws the bars only.
+
+    ``ecolor`` / ``elinewidth`` style the bars alone; ``capsize`` is half the
+    length of a cap in pixels.  Returns ``(data, bars)``."""
     style = _style(kwargs)
     ecolor = kwargs.pop("ecolor", None)
     capsize = float(kwargs.pop("capsize", 0.0) or 0.0)
-    width = _pop_alias(kwargs, "linewidth", "lw", "elinewidth")
+    width = _pop_alias(kwargs, "linewidth", "lw")
+    elinewidth = kwargs.pop("elinewidth", None)
+    linestyle = _pop_alias(kwargs, "linestyle", "ls")
+    marker = kwargs.pop("marker", None)
+    markersize = _pop_alias(kwargs, "markersize", "ms")
+    alpha = kwargs.pop("alpha", None)
     _ignore("errorbar", kwargs)
-    fcolor, fmarker, fline = _parse_fmt(fmt) if fmt and fmt != "none" else (None, None, None)
-    color = style.get("color", fcolor if fcolor is not None else ecolor)
     if fmt == "none":
-        efmt = "none"
-    elif fmarker is not None and fline is None:
-        efmt = "o" if fmarker != "." else "."
+        line = mk = "none"
     else:
-        efmt = "-"
-    # matplotlib capsize is in points; Spectra caps are in data units, so
-    # draw a small cap relative to the x spacing.
-    cap = 0.0
-    if capsize > 0:
-        xs = sorted(set(_sp._to_list(x)))
-        spacing = min((b - a for a, b in zip(xs, xs[1:])), default=1.0) or 1.0
-        cap = spacing * 0.3
-    return _sp.errorbar(x, y, yerr=yerr, xerr=xerr, fmt=efmt, color=color, capsize=cap,
-                        label=style["label"], width=width)
+        fcolor, fmarker, fline = _parse_fmt(fmt) if fmt else (None, None, None)
+        style.setdefault("color", fcolor)
+        mk = _style_token("errorbar", "marker", marker if marker is not None else fmarker) or "none"
+        line = _style_token("errorbar", "linestyle", linestyle if linestyle is not None else fline)
+        if fmarker is not None and fline is None and linestyle is None:
+            line = "none"
+    # matplotlib's capsize is half the length of a cap.
+    data, bars = _sp._errorbar(x, y, yerr, xerr, line, mk, cap_pixels=2.0 * capsize, width=width,
+                               size=markersize, ecolor=ecolor, elinewidth=elinewidth,
+                               opacity=alpha, **style)
+    return data, bars[0] if bars else None
 
 
 def fill_between(x, y1, y2=0, alpha=None, **kwargs):

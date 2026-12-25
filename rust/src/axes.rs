@@ -603,7 +603,7 @@ pub struct ErrorBarOptions {
     pub style: ErrorBarStyle,
     /// Full cap width in data units (0 = no caps).
     pub capsize: f64,
-    /// Colour of points and bars (default: a theme letter per call).
+    /// Colour of points and bars (default: the next palette colour).
     pub color: Option<String>,
     /// Legend label.
     pub label: String,
@@ -642,9 +642,6 @@ impl PartialEq for Axes {
         Arc::ptr_eq(&self.state, &other.state)
     }
 }
-
-/// Matplotlib-style errorbar colours when none is given (theme-aware letters).
-const ERRORBAR_CYCLE: [&str; 6] = ["b", "r", "g", "m", "c", "y"];
 
 impl Axes {
     pub(crate) fn from_state(figure: Figure, state: Arc<AxesState>) -> Self {
@@ -1608,8 +1605,8 @@ impl Axes {
         let color = match &opts.color {
             Some(c) => c.clone(),
             None => {
-                let k = lock(&self.state.series).len();
-                ERRORBAR_CYCLE[k % ERRORBAR_CYCLE.len()].to_string()
+                // The slot that the data series gets by itself, for both.
+                format!("C{}", lock(&self.state.series).len())
             }
         };
         let data = match opts.style {

@@ -401,7 +401,6 @@ class _EasyState:
         self._manual_limits: set = set()
         # (fig, axes) -> [sx_lo, sx_hi, sy_lo, sy_hi]: sticky edges (bar baselines)
         self._axes_sticky: dict = {}
-        self._errorbar_counts: dict = {}  # (figure_id, axes_index) -> errorbar calls
         # (figure_id, axes_index, "x" | "y") -> the limits _apply_fit() sent last.
         self._fitted_limits: dict = {}
         self._axes_scales: dict = {}  # (figure_id, axes_index) -> [xscale, yscale]
@@ -546,7 +545,6 @@ class _EasyState:
         self._axes_bounds.clear()
         self._fitted_limits.clear()
         self._axes_sticky.clear()
-        self._errorbar_counts.clear()
         self._axes_scales.clear()
         self._axes_bars.clear()
         self._datetime_axes.clear()
@@ -1073,9 +1071,6 @@ def stem(
     return series
 
 
-_ERRORBAR_COLOR_CYCLE = ("b", "r", "g", "m", "c", "y")
-
-
 def _expand_err(err: Any, n: int, name: str) -> Tuple[List[float], List[float]]:
     """Normalise an error spec to (lower, upper) lists of length n.
 
@@ -1112,29 +1107,57 @@ def errorbar(
     label: str = "",
     width: Optional[float] = None,
     size: Optional[float] = None,
+    ecolor: Union[str, Tuple, List, None] = None,
 ):
     """Line or markers with error bars, like ``matplotlib.pyplot.errorbar``.
 
     ``yerr`` / ``xerr`` may be a scalar, an array (symmetric) or a pair
-    ``(lower, upper)``.  ``fmt`` is ``"-"`` (line, default), ``"o"`` or
-    ``"."`` (markers) or ``"none"`` (error bars only).  ``capsize`` is the
-    full cap width in data units (0 = no caps, the matplotlib default).
+    ``(lower, upper)``.  ``fmt`` is a format string as in :func:`plot`
+    (``"-"``, the default, ``"o"``, ``"r--s"``) or ``"none"`` (error bars
+    only).  ``capsize`` is the full cap width in data units (0 = no caps, the
+    matplotlib default).  ``ecolor`` colours the error bars alone.
 
     Usage::
 
         sp.errorbar(x, y, yerr=0.1)
         sp.errorbar(x, y, yerr=(lo, hi), fmt="o", capsize=0.2)
+        sp.errorbar(x, y, yerr=0.1, fmt="-o", ecolor="red")
 
     Returns ``(data_series, bar_series)``; ``data_series`` is ``None`` when
     ``fmt="none"``.
     """
+    from ._style import resolve_style
+
+    if fmt in ("none", ""):
+        line = marker = "none"
+    else:
+        fmt_color, line, marker = resolve_style(fmt)
+        color = fmt_color if color is None else color
+    data, bars = _errorbar(x, y, yerr, xerr, line, marker, color=color, capsize=capsize,
+                           label=label, width=width, size=size, ecolor=ecolor)
+    return data, bars[0] if bars else None
+
+
+def _next_palette_color(ax) -> str:
+    """The colour that the next series of @p ax gets by itself: Axes::add_series in C++."""
+    twin = getattr(ax, "twin_host", None) or getattr(ax, "twin", None)
+    return f"C{len(ax.series) + (len(twin.series) if twin is not None else 0)}"
+
+
+def _errorbar(x, y, yerr, xerr, line, marker, color=None, capsize=0.0, cap_pixels=0.0, label="",
+              width=None, size=None, ecolor=None, elinewidth=None, opacity=None):
+    """errorbar() with the line style and marker tokens of _style.resolve_style().
+
+    ``cap_pixels`` draws caps that long on the screen instead of ``capsize``.
+    Returns the data series (None without line and marker) and the error-bar
+    series: one, or one per direction when both have ``cap_pixels``.
+    """
     _check_color(color)
+    _check_color(ecolor)
     xv = _to_list(x)
     yv = _to_list(y)
     if len(xv) != len(yv):
         raise ValueError(f"x has {len(xv)} values but y has {len(yv)}")
-    if fmt not in ("-", "o", ".", "none", ""):
-        raise ValueError("fmt must be '-', 'o', '.' or 'none'")
     n = len(xv)
     nan = float("nan")
     bx: List[float] = []
@@ -1149,6 +1172,7 @@ def errorbar(
                 for yc in (yi - l, yi + h):
                     bx.extend([xi - half_cap, xi + half_cap, nan])
                     by.extend([yc, yc, nan])
+    n_vertical = len(bx)
     if xerr is not None:
         lo, hi = _expand_err(xerr, n, "xerr")
         for xi, yi, l, h in zip(xv, yv, lo, hi):
@@ -1161,28 +1185,34 @@ def errorbar(
 
     ax = _state._ensure_axes()
     if color is None:
-        # Bars and data share one colour; the IPC API cannot copy a palette
-        # slot between series, so pick a theme-aware letter per call.
-        key = (getattr(ax, "_figure_id", 0), getattr(ax, "_index", 0))
-        count = _state._errorbar_counts.get(key, 0)
-        _state._errorbar_counts[key] = count + 1
-        color = _ERRORBAR_COLOR_CYCLE[count % len(_ERRORBAR_COLOR_CYCLE)]
+        color = _next_palette_color(ax)   # the bars and the data share one colour
 
     data_series = None
-    if fmt == "-":
+    if line != "none":
         data_series = ax.line(xv, yv, label=label)
-        _apply_series_style(data_series, color=color, width=width)
-    elif fmt in ("o", "."):
+        _apply_series_style(data_series, color=color, width=width, size=size, linestyle=line,
+                            marker=marker, opacity=opacity)
+    elif marker not in (None, "none"):
         data_series = ax.scatter(xv, yv, label=label)
-        marker = size if size is not None else (6.0 if fmt == "o" else 3.0)
-        _apply_series_style(data_series, color=color, size=marker)
+        if size is None:
+            size = 3.0 if marker == "." else 6.0
+        _apply_series_style(data_series, color=color, size=size, opacity=opacity,
+                            marker=None if marker in ("o", ".") else marker)
 
-    bar_series = None
-    if bx:
-        bar_series = ax.line(bx, by, label="" if data_series is not None else label)
-        _apply_color(bar_series, color)
-        if width is not None:
-            bar_series.set_line_width(float(width))
+    parts = [(0, len(bx), None)]
+    if cap_pixels > 0:
+        # A marker at each end of every bar keeps its size when zoomed.
+        parts = [(0, n_vertical, "_"), (n_vertical, len(bx), "|")]
+    bar_series = []
+    for first, last, cap in parts:
+        if first == last:
+            continue
+        s = ax.line(bx[first:last], by[first:last],
+                    label="" if data_series is not None or bar_series else label)
+        _apply_series_style(s, color=color if ecolor is None else ecolor,
+                            width=width if elinewidth is None else elinewidth, opacity=opacity,
+                            marker=cap, size=None if cap is None else cap_pixels)
+        bar_series.append(s)
     _mark_datetime_x(ax, _is_datetime_like(x))
     _auto_fit_axes(ax, xv + bx, yv + by)
     _state._show_if_pending()
@@ -3232,8 +3262,7 @@ def clear():
 
 def _forget_axes_extent(ax) -> None:
     ax_key = (ax._figure_id, ax._index)
-    for d in (_state._axes_bounds, _state._axes_sticky, _state._errorbar_counts,
-              _state._axes_bars):
+    for d in (_state._axes_bounds, _state._axes_sticky, _state._axes_bars):
         d.pop(ax_key, None)
     for axis in ("x", "y"):
         _state._fitted_limits.pop(ax_key + (axis,), None)

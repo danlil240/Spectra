@@ -496,6 +496,18 @@ std::vector<MarkerPart> marker_parts(MarkerStyle ms, float size, float edge_mix)
             }
             return {p};
         }
+        case MarkerStyle::HLine:
+        case MarkerStyle::VLine:
+        {
+            const float a = size * 0.5f;
+            MarkerPart  p;
+            p.kind         = MarkerPart::Kind::Path;
+            p.filled       = false;
+            p.stroke_width = 1.5f;
+            p.d            = ms == MarkerStyle::HLine ? "M" + num(-a) + " 0H" + num(a)
+                                                      : "M0 " + num(-a) + "V" + num(a);
+            return {p};
+        }
         case MarkerStyle::Star:
         {
             // sdStar(r = 0.9, n = 5, m = 3): inner radius 0.4227.
@@ -840,13 +852,15 @@ std::vector<uint32_t> visible_markers(std::span<const float> x,
                                       float                  margin)
 {
     // Outlines hide little of what is under them.
-    const bool        filled = style == MarkerStyle::Point || style >= MarkerStyle::FilledCircle;
-    const double      cell   = filled ? std::max(1.0, 0.25 * static_cast<double>(size)) : 1.0;
-    const double      left   = m.vp_x - margin;
-    const double      top    = m.vp_y - margin;
-    const auto        cols   = static_cast<size_t>((m.vp_w + 2.0 * margin) / cell) + 1;
-    const auto        rows   = static_cast<size_t>((m.vp_h + 2.0 * margin) / cell) + 1;
-    std::vector<bool> taken(cols * rows, false);
+    const bool filled =
+        style == MarkerStyle::Point
+        || (style >= MarkerStyle::FilledCircle && style <= MarkerStyle::FilledTriangleUp);
+    const double          cell = filled ? std::max(1.0, 0.25 * static_cast<double>(size)) : 1.0;
+    const double          left = m.vp_x - margin;
+    const double          top  = m.vp_y - margin;
+    const auto            cols = static_cast<size_t>((m.vp_w + 2.0 * margin) / cell) + 1;
+    const auto            rows = static_cast<size_t>((m.vp_h + 2.0 * margin) / cell) + 1;
+    std::vector<bool>     taken(cols * rows, false);
     std::vector<uint32_t> keep;
     for (size_t i = x.size(); i-- > 0;)   // the last one drawn is on top
     {

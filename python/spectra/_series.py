@@ -327,6 +327,7 @@ _LINE_STYLE_IDS = {"": 0, "none": 0, "None": 0, "-": 1, "--": 2, ":": 3, "-.": 4
 _MARKER_STYLE_IDS = {
     "": 0, "none": 0, "None": 0, ".": 1, "o": 2, "+": 3, "x": 4, "*": 5, "s": 6, "d": 7,
     "^": 8, "v": 9, "<": 10, ">": 11, "p": 12, "h": 13, "O": 14, "S": 15, "D": 16, "A": 17,
+    "_": 18, "|": 19,
 }
 # Colormap::from_name (src/core/colormap.cpp), lower case.
 _COLORMAP_TYPES = {

@@ -165,6 +165,10 @@ static_assert(static_cast<int>(spectra::MarkerStyle::FilledDiamond) ==
               static_cast<int>(spectra::doc::fb::MarkerStyle::FilledDiamond));
 static_assert(static_cast<int>(spectra::MarkerStyle::FilledTriangleUp) ==
               static_cast<int>(spectra::doc::fb::MarkerStyle::FilledTriangleUp));
+static_assert(static_cast<int>(spectra::MarkerStyle::HLine) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::HLine));
+static_assert(static_cast<int>(spectra::MarkerStyle::VLine) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::VLine));
 static_assert(static_cast<int>(spectra::Camera::ProjectionMode::Perspective) ==
               static_cast<int>(spectra::doc::fb::Projection::Perspective));
 static_assert(static_cast<int>(spectra::Camera::ProjectionMode::Orthographic) ==

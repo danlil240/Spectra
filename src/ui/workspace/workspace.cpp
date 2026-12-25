@@ -1587,8 +1587,7 @@ std::unique_ptr<Figure> Workspace::build_layout_figure(const WorkspaceData::Figu
         s->opacity(ss.opacity);
         if (ss.line_style >= 0 && ss.line_style <= static_cast<int>(LineStyle::DashDotDot))
             s->line_style(static_cast<LineStyle>(ss.line_style));
-        if (ss.marker_style >= 0
-            && ss.marker_style <= static_cast<int>(MarkerStyle::FilledTriangleUp))
+        if (ss.marker_style >= 0 && ss.marker_style < MARKER_STYLE_COUNT)
             s->marker_style(static_cast<MarkerStyle>(ss.marker_style));
         if (auto* ls = dynamic_cast<LineSeries*>(s))
         {

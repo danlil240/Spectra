@@ -161,7 +161,7 @@ These, and the ones of the series' type below.
 | `color` | colour or None | `None` | A colour, a palette slot or a colour letter; slots and letters follow the theme. |
 | `visible` | bool | `True` |  |
 | `line_style` | None \| Solid \| Dashed \| Dotted \| DashDot \| DashDotDot | `"Solid"` |  |
-| `marker_style` | None \| Point \| Circle \| Plus \| Cross \| Star \| Square \| Diamond \| TriangleUp \| TriangleDown \| TriangleLeft \| TriangleRight \| Pentagon \| Hexagon \| FilledCircle \| FilledSquare \| FilledDiamond \| FilledTriangleUp | `"None"` |  |
+| `marker_style` | None \| Point \| Circle \| Plus \| Cross \| Star \| Square \| Diamond \| TriangleUp \| TriangleDown \| TriangleLeft \| TriangleRight \| Pentagon \| Hexagon \| FilledCircle \| FilledSquare \| FilledDiamond \| FilledTriangleUp \| HLine \| VLine | `"None"` |  |
 | `marker_size` | number | `6.0` |  |
 | `opacity` | number | `1.0` |  |
 | `excluded_from_autoscale` | bool | `False` |  |

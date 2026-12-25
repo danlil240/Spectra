@@ -62,6 +62,9 @@ class _FakeSeries:
     def set_opacity(self, o):
         self.opacity = o
 
+    def set_palette_index(self, slot):
+        self.slot = slot
+
     def set_color_values(self, v):
         self.color_values = list(v)
 
@@ -76,7 +79,7 @@ class _FakeAxes:
     def __init__(self, index=0):
         self._figure_id = 1
         self._index = index
-        self.created = []
+        self.created = self.series = []
         self.limits = [None, None]
         self.scales = {}
         self.datetime_calls = []
@@ -219,14 +222,12 @@ def fake(monkeypatch):
     monkeypatch.setattr(st, "_ensure_axes", lambda: ax)
     monkeypatch.setattr(st, "_show_if_pending", lambda: None)
     monkeypatch.setattr(st, "_current_fig", fig)
-    for d in (st._axes_bounds, st._axes_sticky, st._axes_scales, st._errorbar_counts,
-              st._axes_bars):
+    for d in (st._axes_bounds, st._axes_sticky, st._axes_scales, st._axes_bars):
         d.clear()
     st._datetime_axes.clear()
     st._manual_limits.clear()
     yield ax, fig
-    for d in (st._axes_bounds, st._axes_sticky, st._axes_scales, st._errorbar_counts,
-              st._axes_bars):
+    for d in (st._axes_bounds, st._axes_sticky, st._axes_scales, st._axes_bars):
         d.clear()
     st._datetime_axes.clear()
     st._manual_limits.clear()
@@ -729,6 +730,25 @@ def test_pyplot_bar_fill_errorbar_stem(fake_plt):
     assert ax.created[2].kw["fill_opacity"] == 0.5
     assert ax.created[0].kw["edge_color"] == (0.0, 0.0, 0.0, 1.0)  # edgecolor="k"
     assert "edge_color" not in ax.created[1].kw  # theme-aware default
+
+
+def test_pyplot_errorbar_draws_what_its_arguments_say(fake_plt):
+    ax, _ = fake_plt
+    data, bars = plt.errorbar([0, 1], [1, 2], yerr=0.1, fmt="-o", ecolor="red", capsize=3,
+                              elinewidth=1, lw=2)
+    assert (data.kind, data.marker_style, data.line_style) == ("line", "o", "-")
+    assert (data.slot, data.width) == (0, 2.0)
+    # The caps are markers: 6 pixels long at any zoom.
+    assert (bars.letter, bars.width, bars.marker_style, bars.marker_size) == ("r", 1.0, "_", 6.0)
+    assert bars.kw["x"][:2] == [0.0, 0.0] and len(bars.kw["x"]) == 6
+    data, _ = plt.errorbar([0, 1], [1, 2], yerr=0.1, fmt="--s")
+    assert (data.kind, data.marker_style, data.line_style, data.slot) == ("line", "s", "--", 2)
+    data, bars = plt.errorbar([0, 1], [1, 2], yerr=0.1, xerr=0.2, color="tab:red", ls="none",
+                              marker="d", capsize=2)
+    assert (data.kind, data.marker_style) == ("scatter", "d")
+    assert [s.marker_style for s in ax.created[-2:]] == ["_", "|"] and bars is ax.created[-2]
+    assert plt.errorbar([0, 1], [1, 2], yerr=0.1, fmt="none", label="e")[0] is None
+    assert ax.created[-1].kw["label"] == "e"
 
 
 def test_bar_hist_fill_style_and_sticky_baseline(fake):

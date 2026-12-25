@@ -114,6 +114,10 @@ pub enum Marker {
     FilledSquare,
     /// `"A"` (filled triangle)
     FilledTriangle,
+    /// `"_"` (a horizontal stroke)
+    HLine,
+    /// `"|"` (a vertical stroke)
+    VLine,
     /// No marker.
     None,
 }
@@ -139,6 +143,8 @@ impl Marker {
             Marker::FilledCircle => "O",
             Marker::FilledSquare => "S",
             Marker::FilledTriangle => "A",
+            Marker::HLine => "_",
+            Marker::VLine => "|",
             Marker::None => "none",
         }
     }
@@ -164,6 +170,8 @@ impl Marker {
             Marker::FilledCircle => D::FilledCircle,
             Marker::FilledSquare => D::FilledSquare,
             Marker::FilledTriangle => D::FilledTriangleUp,
+            Marker::HLine => D::HLine,
+            Marker::VLine => D::VLine,
             Marker::None => D::None,
         }
         .0
@@ -188,6 +196,8 @@ impl Marker {
             'O' => Marker::FilledCircle,
             'S' => Marker::FilledSquare,
             'A' => Marker::FilledTriangle,
+            '_' => Marker::HLine,
+            '|' => Marker::VLine,
             _ => return None,
         })
     }
@@ -216,7 +226,7 @@ impl FromStr for Marker {
             "none" | "" => Marker::None,
             _ => {
                 return Err(Error::invalid(format!(
-                    "unknown marker {s:?}; use one of . o + x * s d D ^ v < > p h O S A or 'none'"
+                    "unknown marker {s:?}; use . o + x * s d D ^ v < > p h O S A _ | or 'none'"
                 )))
             }
         })

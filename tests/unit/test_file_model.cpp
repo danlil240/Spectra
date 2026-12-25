@@ -12,6 +12,7 @@
     #include <cstdlib>
     #include <filesystem>
     #include <fstream>
+    #include <functional>
     #include <iterator>
     #include <memory>
     #include <optional>
@@ -2294,6 +2295,105 @@ TEST_F(FileModelFixture, SaveThenOpenRestoresFiguresWithData)
     // Opening a missing file fails with an error toast.
     EXPECT_FALSE(ui2.open_file_fn((dir / "gone.spectra").string()));
     EXPECT_EQ(ui2.toasts.toasts().back().kind, ui::ToastKind::Error);
+    fs::remove_all(dir);
+}
+
+// The panes of a split view come back with their own figures, whatever ids the
+// figures had and get: from a file, a layout, the autosave of a crash and the
+// session state.
+TEST_F(FileModelFixture, SplitPanesComeBackWithTheirFigures)
+{
+    if (DocumentSession::process_alive(999999))
+        GTEST_SKIP() << "test pid is in use";
+    const fs::path dir      = fresh_dir("split_panes");
+    const auto     path     = (dir / "split.spectra").string();
+    const auto     layout   = (dir / "layout.spectra").string();
+    const fs::path recovery = dir / "recovery";
+    fs::create_directories(recovery);
+
+    // "Closed" was the first figure.  Of the others, "Left" has a pane, and
+    // "Behind" and "Right" are the tabs of the other one.
+    const FigureId closed = registry_.register_figure(figure_with_line());
+    const FigureId left   = registry_.register_figure(figure_with_line());
+    const FigureId behind = registry_.register_figure(figure_with_line());
+    const FigureId right  = registry_.register_figure(figure_with_line());
+    {
+        auto& ui = build(closed);
+        for (const FigureId id : {left, behind, right})
+            ui.fig_mgr->add_figure(id, FigureState{});
+        ui.fig_mgr->remove_figure(closed);
+        ui.fig_mgr->set_title(left, "Left");
+        ui.fig_mgr->set_title(behind, "Behind");
+        ui.fig_mgr->set_title(right, "Right");
+        ui.dock_system.split_view().root()->sync_figures(std::vector<FigureId>{left});
+        ui.dock_system.set_active_figure_index(left);
+        ASSERT_NE(ui.dock_system.split_right(behind), nullptr);
+        ui.dock_system.split_view().pane_for_figure(behind)->add_figure(right);
+        ui.dock_system.set_active_figure_index(right);
+        ASSERT_EQ(ui.fig_mgr->active_index(), right);
+
+        ui.document.enable_autosave(dir.string());
+        ui.document.autosave().set_debounce(std::chrono::seconds(0));
+        ui.document.autosave().set_interval(std::chrono::seconds(0));
+        frame(ui);
+        registry_.get(left)->axes()[0]->title("edited");
+        ui.document.detect_changes();
+        ui.document.tick_autosave();
+        fs::copy_file(ui.document.autosave().autosave_path(),
+                      recovery / "autosave-999999-aaaa.spectra");
+
+        ASSERT_TRUE(ui.document.save_to(path));
+        active_figure_ = registry_.get(right);
+        ASSERT_TRUE(ui.cmd_registry.execute("file.save_workspace"));
+
+        std::string               bytes;
+        WorkspaceDocumentContents contents;
+        WorkspaceData             data;
+        ASSERT_TRUE(WorkspaceDocument::read_file(path, bytes));
+        ASSERT_TRUE(WorkspaceDocument::decode(bytes, contents));
+        ASSERT_TRUE(Workspace::deserialize_json(contents.workspace_json, data));
+        Workspace::make_layout(data);
+        ASSERT_TRUE(Workspace::save(layout, data));
+    }
+
+    const std::pair<const char*, std::function<bool(WindowUIContext&)>> ways[] = {
+        {"file", [&](WindowUIContext& ui) { return ui.open_file_fn(path); }},
+        {"layout", [&](WindowUIContext& ui) { return ui.open_file_fn(layout); }},
+        {"recovery",
+         [&](WindowUIContext& ui)
+         {
+             ui.document.enable_autosave(recovery.string());
+             return ui.document.check_recovery() && ui.document.restore_recovery() == 1u;
+         }},
+        {"session state",
+         [&](WindowUIContext& ui) { return ui.cmd_registry.execute("file.load_workspace"); }},
+    };
+    for (const auto& [name, open] : ways)
+    {
+        SCOPED_TRACE(name);
+        ui_ctx_.reset();
+        active_figure_ = nullptr;
+        auto& ui       = build(INVALID_FIGURE_ID);
+        ASSERT_TRUE(open(ui));
+        ui.fig_mgr->process_pending();
+        ASSERT_EQ(ui.fig_mgr->count(), 3u);
+
+        const auto title = [&ui](FigureId id)
+        { return ui.fig_mgr->get_figure(id) ? ui.fig_mgr->get_title(id) : "not here"; };
+        std::vector<std::vector<std::string>> tabs;
+        std::vector<std::string>              shown;
+        for (const SplitPane* pane : ui.dock_system.split_view().all_panes())
+        {
+            tabs.emplace_back();
+            for (const FigureId id : pane->figure_indices())
+                tabs.back().push_back(title(id));
+            shown.push_back(title(pane->figure_index()));
+        }
+        EXPECT_EQ(tabs, (std::vector<std::vector<std::string>>{{"Left"}, {"Behind", "Right"}}));
+        EXPECT_EQ(shown, (std::vector<std::string>{"Left", "Right"}));
+        EXPECT_EQ(ui.fig_mgr->get_title(ui.fig_mgr->active_index()), "Right");
+    }
+    ui_ctx_.reset();
     fs::remove_all(dir);
 }
 

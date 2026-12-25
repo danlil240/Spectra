@@ -876,50 +876,24 @@ void InputHandler::handle_mouse_move_rclick_zoom(double x, double y)
             {
                 // Zoom anchored at drag-start X position:
                 const AxisLimits from = active_axes_->x_limits();
-                const AxisLimits z    = clamp_max_span(
-                    active_axes_->xscale(),
+                const AxisLimits z    = clamp_min_span(clamp_max_span(
+                    *active_axes_,
+                    ViewAxes::X,
                     from,
-                    zoom_limits_about(active_axes_->xscale(), from, anchor_x, factor_x));
-                double new_xmin = z.min;
-                double new_xmax = z.max;
-                {
-                    double abs_max   = std::max(std::abs(new_xmin), std::abs(new_xmax));
-                    double min_range = abs_max * std::numeric_limits<double>::epsilon() * 16.0;
-                    if (min_range < 1e-300)
-                        min_range = 1e-300;
-                    if (new_xmax - new_xmin < min_range)
-                    {
-                        double mid = (new_xmin + new_xmax) * 0.5;
-                        new_xmin   = mid - min_range * 0.5;
-                        new_xmax   = mid + min_range * 0.5;
-                    }
-                }
-                active_axes_->xlim(new_xmin, new_xmax);
+                    zoom_limits_about(active_axes_->xscale(), from, anchor_x, factor_x)));
+                active_axes_->xlim(z.min, z.max);
             }
 
             if (rclick_zoom_axis_ == ZoomAxis::Y || rclick_zoom_axis_ == ZoomAxis::XY)
             {
                 // Zoom anchored at drag-start Y position
                 const AxisLimits from = active_axes_->y_limits();
-                const AxisLimits z    = clamp_max_span(
-                    active_axes_->yscale(),
+                const AxisLimits z    = clamp_min_span(clamp_max_span(
+                    *active_axes_,
+                    ViewAxes::Y,
                     from,
-                    zoom_limits_about(active_axes_->yscale(), from, anchor_y, factor_y));
-                double new_ymin = z.min;
-                double new_ymax = z.max;
-                {
-                    double abs_max   = std::max(std::abs(new_ymin), std::abs(new_ymax));
-                    double min_range = abs_max * std::numeric_limits<double>::epsilon() * 16.0;
-                    if (min_range < 1e-300)
-                        min_range = 1e-300;
-                    if (new_ymax - new_ymin < min_range)
-                    {
-                        double mid = (new_ymin + new_ymax) * 0.5;
-                        new_ymin   = mid - min_range * 0.5;
-                        new_ymax   = mid + min_range * 0.5;
-                    }
-                }
-                active_axes_->ylim(new_ymin, new_ymax);
+                    zoom_limits_about(active_axes_->yscale(), from, anchor_y, factor_y)));
+                active_axes_->ylim(z.min, z.max);
             }
             if (axis_link_mgr_)
                 axis_link_mgr_->propagate_limits(active_axes_,
@@ -1226,7 +1200,7 @@ void InputHandler::handle_scroll_2d(double   x_offset,
                                                              zoom_x ? left_x * factor : left_x),
                                            &clamped);
             at_limit                 = at_limit || clamped;
-            zx        = clamp_max_span(active_axes_->xscale(), end ? end->x : from, zx, &clamped);
+            zx = clamp_max_span(*active_axes_, ViewAxes::X, end ? end->x : from, zx, &clamped);
             at_widest = at_widest || clamped;
             active_axes_->xlim(zx.min, zx.max);
         }
@@ -1240,7 +1214,7 @@ void InputHandler::handle_scroll_2d(double   x_offset,
                                                              zoom_y ? left_y * factor : left_y),
                                            &clamped);
             at_limit                 = at_limit || clamped;
-            zy        = clamp_max_span(active_axes_->yscale(), end ? end->y : from, zy, &clamped);
+            zy = clamp_max_span(*active_axes_, ViewAxes::Y, end ? end->y : from, zy, &clamped);
             at_widest = at_widest || clamped;
             active_axes_->ylim(zy.min, zy.max);
         }
@@ -2302,9 +2276,15 @@ void InputHandler::fit_gutter_axis(AxisGutter gutter, Axes* axes)
     AxisLimits      fx;
     AxisLimits      fy;
     axes->fitted_limits(fx, fy);
+    const AxisLimits x          = axes->x_limits();
+    const AxisLimits y          = axes->y_limits();
+    const bool       x_reversed = x.min > x.max;
+    // An axis that runs backwards stays so, as with Fit.
     if (gutter == AxisGutter::X)
     {
         // X: the whole data, as Fit does.
+        if (x_reversed)
+            std::swap(fx.min, fx.max);
         axes->xlim(fx.min, fx.max);
     }
     else
@@ -2312,7 +2292,7 @@ void InputHandler::fit_gutter_axis(AxisGutter gutter, Axes* axes)
         // Y: the data inside the visible X range (what is on screen), padded
         // the way autoscale pads; the full fit when none is visible.
         AxisLimits vis;
-        if (y_extent_in_x_range(*axes, axes->x_limits(), vis))
+        if (y_extent_in_x_range(*axes, x_reversed ? AxisLimits{x.max, x.min} : x, vis))
         {
             const ScaleType  ys = axes->yscale();
             const AxisLimits a  = axis_space_limits(ys, vis);
@@ -2327,7 +2307,11 @@ void InputHandler::fit_gutter_axis(AxisGutter gutter, Axes* axes)
             }
         }
         if (std::isfinite(fy.min) && std::isfinite(fy.max) && fy.max > fy.min)
+        {
+            if (y.min > y.max)
+                std::swap(fy.min, fy.max);
             axes->ylim(fy.min, fy.max);
+        }
     }
     if (axis_link_mgr_)
         axis_link_mgr_->propagate_limits(axes, axes->x_limits(), axes->y_limits());

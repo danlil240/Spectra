@@ -11,12 +11,14 @@
 
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <optional>
 #include <spectra/fwd.hpp>
 #include <string>
 #include <vector>
 
 #include "binding_resolver.hpp"
+#include "core/live_objects.hpp"
 #include "workspace.hpp"
 
 namespace spectra
@@ -30,9 +32,9 @@ struct LayoutBindingSlot
 {
     FigureId                         figure_id  = INVALID_FIGURE_ID;
     uint32_t                         axes_index = 0;
-    const Series*                    series     = nullptr;   // identity only: see find_series()
-    std::string                      uri;                    // "" = no binding saved
-    std::string                      label;                  // saved series label
+    SeriesRef<const Series>          series;
+    std::string                      uri;     // "" = no binding saved
+    std::string                      label;   // saved series label
     BindingResult                    result;
     std::vector<LayoutTransformStep> steps;   // the axes' saved transform steps
 };
@@ -61,18 +63,27 @@ bool rebind_slot(LayoutBindingSlot&     slot,
                  FigureRegistry&        registry,
                  const BindingResolver& resolver);
 
+// CSV bindings name a file without its folder, and opening the layout searches
+// for it (Workspace::layout_search_dirs()).  Where that would find another file
+// of the same name, the binding gets the path from the layout's folder.  @p files:
+// path of the file behind each name.  Call after Workspace::set_layout_data_dirs().
+void keep_csv_files(WorkspaceData&                            data,
+                    const std::string&                        layout_path,
+                    const std::map<std::string, std::string>& files);
+
 // Legend label of a series whose binding could not be resolved.
 std::string unresolved_label(const std::string& label, const std::string& uri);
 
 // The live series @p series of figure @p figure_id, or nullptr if the figure or
-// series is gone.  Only pointer identity is compared, so a stale pointer is
-// never dereferenced.
-Series* find_series(const FigureRegistry& registry, FigureId figure_id, const Series* series);
+// series is gone.
+Series* find_series(const FigureRegistry&          registry,
+                    FigureId                       figure_id,
+                    const SeriesRef<const Series>& series);
 
-// Rewrites the figure ids in a DockSystem state string ("figure" of each
-// leaf pane and "active").  @p map returns the replacement id, or nullopt to
-// keep it.  Layouts store figure positions (0, 1, ...) instead of this
-// session's ids.
+// Rewrites the figure ids in a DockSystem state string ("figure" and
+// "figures" of each leaf pane and "active").  @p map returns the replacement
+// id, or nullopt to keep it.  Files store figure positions (0, 1, ...) instead
+// of this session's ids; dock_arrange::restore_saved() reads them.
 std::string remap_dock_figures(const std::string&                                      dock_state,
                                const std::function<std::optional<FigureId>(FigureId)>& map);
 

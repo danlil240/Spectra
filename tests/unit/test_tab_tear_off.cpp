@@ -9,6 +9,7 @@
 
     #include <spectra/app.hpp>
     #include <spectra/axes.hpp>
+    #include <spectra/axes3d.hpp>
     #include <spectra/figure.hpp>
 
     #include <chrono>
@@ -25,6 +26,7 @@
     #include "render/vulkan/window_context.hpp"
     #include "ui/app/session_runtime.hpp"
     #include "ui/app/window_ui_context.hpp"
+    #include "ui/figures/figure_manager.hpp"
     #include "ui/figures/tab_drag_controller.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/window/window_manager.hpp"
@@ -199,6 +201,58 @@ TEST_F(TabTearOff, TheTitleStripGrowsWithTheDisplayScale)
         wm_->request_preview_window(280, 200, 900, 300, "Figure 1");
         wm_->process_deferred_preview();
         EXPECT_EQ(drag->hold_y, static_cast<int>(strip) / 2) << "held elsewhere than by its title";
+        wm_->request_destroy_preview();
+        wm_->process_deferred_preview();
+    }
+}
+
+// Figure::axes() has no axes where the plot is 3D: the card of a figure whose
+// first plot is 3D ended the program.
+TEST_F(TabTearOff, TheCardShowsTheFirst2DPlotOfAMixedFigure)
+{
+    wm_->set_left_button_query([] { return std::optional<bool>(true); });
+    WindowUIContext& ui  = *wm_->windows().front()->ui_ctx;
+    auto*            tab = ui.imgui_ui->tab_drag_controller();
+    ASSERT_NE(tab, nullptr);
+    for (const int cell_3d : {1, 2})
+    {
+        SCOPED_TRACE(cell_3d);
+        const FigureId id  = ui.fig_mgr->create_figure(FigureConfig{});
+        Figure*        fig = app_->figure_registry().get(id);
+        ASSERT_NE(fig, nullptr);
+        fig->axes_mut().clear();
+        fig->subplot3d(1, 2, cell_3d)
+            .line3d(std::vector<float>{0.0f, 1.0f},
+                    std::vector<float>{0.0f, 1.0f},
+                    std::vector<float>{0.0f, 1.0f});
+        fig->subplot(1, 2, 3 - cell_3d)
+            .line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f})
+            .color(Color{1.0f, 0.0f, 1.0f});
+
+        // Held, with the card open.
+        wm_->begin_mouse_release_tracking();
+        tab->on_mouse_down(1, id, 300.0f, 60.0f);
+        ASSERT_EQ(tab->dragged_figure(), id);
+        wm_->request_preview_window(280, 200, 900, 300, "Figure 2");
+        wm_->process_deferred_preview();
+        WindowContext* preview = wm_->preview_window();
+        ASSERT_NE(preview, nullptr);
+        app_->session()->redraw_tracker().mark_dirty("tear-off test");
+        app_->step();
+        ASSERT_EQ(tab->dragged_figure(), id);
+
+        ImGuiContext* current = ImGui::GetCurrentContext();
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(preview->imgui_context));
+        const ImDrawData* drawn = ImGui::GetDrawData();
+        ASSERT_NE(drawn, nullptr);
+        int line = 0;
+        for (const ImDrawList* list : drawn->CmdLists)
+            for (const ImDrawVert& v : list->VtxBuffer)
+                line += (v.col & IM_COL32(255, 255, 255, 0)) == IM_COL32(255, 0, 255, 0) ? 1 : 0;
+        EXPECT_GT(line, 0) << "the 2D plot's line is not on the card";
+        ImGui::SetCurrentContext(current);
+
+        tab->cancel();
         wm_->request_destroy_preview();
         wm_->process_deferred_preview();
     }

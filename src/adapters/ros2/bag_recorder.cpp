@@ -421,22 +421,20 @@ bool BagRecorder::subscribe_topics(const std::vector<std::string>& topics)
             topic.status.skipped = "there is no such topic";
             continue;
         }
-        topic.type = known->second.front();
-
-        // The writer has to know the topic before the first message.
-        rosbag2_storage::TopicMetadata tm;
-        tm.name                 = name;
-        tm.type                 = topic.type;
-        tm.serialization_format = "cdr";
-        bool in_bag             = false;
+        topic.stored.name                 = name;
+        topic.stored.type                 = known->second.front();
+        topic.stored.serialization_format = "cdr";
         try
         {
-            writer_->create_topic(tm);
-            in_bag                  = true;
-            const auto offered      = offered_by_publishers(*node_, name);
+            // The writer has to know the topic before the first message.  Without a publisher
+            // it is told with that message (write_message()): there is no QoS to store yet.
+            const auto publishers = node_->get_publishers_info_by_topic(name);
+            if (!publishers.empty())
+                add_to_bag(topic, publishers);
+            const auto offered      = offered_by(publishers);
             topic.status.publishers = offered.size();
             topic.qos               = choose_qos(offered);
-            topic.feed              = subscribe(name, topic.type, topic.qos);
+            topic.feed              = subscribe(name, topic.stored.type, topic.qos);
             ++recorded;
         }
         catch (const std::exception& e)
@@ -444,8 +442,8 @@ bool BagRecorder::subscribe_topics(const std::vector<std::string>& topics)
             topic.status.skipped = e.what();
             try
             {
-                if (in_bag)
-                    writer_->remove_topic(tm);
+                if (std::exchange(topic.in_bag, false))
+                    writer_->remove_topic(topic.stored);
             }
             catch (const std::exception&)
             {
@@ -461,6 +459,13 @@ bool BagRecorder::subscribe_topics(const std::vector<std::string>& topics)
     topics_      = std::move(made);
     topic_index_ = std::move(index);
     return recorded > 0;
+}
+
+void BagRecorder::add_to_bag(Topic& topic, const std::vector<rclcpp::TopicEndpointInfo>& publishers)
+{
+    bag_compat::set_publishers(topic.stored, publishers);
+    writer_->create_topic(topic.stored);
+    topic.in_bag = true;
 }
 
 TopicQos BagRecorder::choose_qos(const std::vector<TopicQos>& offered) const
@@ -527,7 +532,7 @@ void BagRecorder::update_subscriptions()
             if (!topic.status.skipped.empty())
                 continue;
             name         = topic.status.name;
-            type         = topic.type;
+            type         = topic.stored.type;
             current      = topic.qos;
             has_messages = topic.status.messages > 0;
         }
@@ -726,6 +731,10 @@ void BagRecorder::write_message(const QueuedMessage& m)
 
     try
     {
+        // The first message of a topic that had no publisher when the recording started.
+        const auto known = topic_index_.find(m.topic);
+        if (known != topic_index_.end() && !topics_[known->second].in_bag)
+            add_to_bag(topics_[known->second], node_->get_publishers_info_by_topic(m.topic));
         writer_->write(bag_msg);
     }
     catch (const std::exception& e)
@@ -810,24 +819,13 @@ void BagRecorder::do_split()
     }
 
     // Register the topics with the new writer
-    std::vector<std::pair<std::string, std::string>> recorded;
+    for (const Topic& topic : topics_)
     {
-        std::lock_guard<std::mutex> tlk(topics_mutex_);
-        for (const Topic& topic : topics_)
-        {
-            if (topic.status.skipped.empty())
-                recorded.emplace_back(topic.status.name, topic.type);
-        }
-    }
-    for (const auto& [name, type] : recorded)
-    {
-        rosbag2_storage::TopicMetadata tm;
-        tm.name                 = name;
-        tm.type                 = type;
-        tm.serialization_format = "cdr";
+        if (!topic.in_bag)
+            continue;
         try
         {
-            writer_->create_topic(tm);
+            writer_->create_topic(topic.stored);
         }
         catch (const std::exception& e)
         {

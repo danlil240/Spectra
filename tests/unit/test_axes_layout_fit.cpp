@@ -18,6 +18,7 @@
 #include "core/figure_layout.hpp"
 #include "core/text_metrics.hpp"
 #include "core/legend_layout.hpp"
+#include "draw/axes_labels.hpp"
 
 using namespace spectra;
 
@@ -42,6 +43,84 @@ bool is_number(const std::string& s)
 }
 
 }   // namespace
+
+// ─── Tick labels ────────────────────────────────────────────────────────────
+
+namespace
+{
+
+// The labels drawn along the x (or y) axis of a plot area of 710 x 500 pixels,
+// from left to right (from top to bottom).
+std::vector<std::string> drawn_labels(Axes& ax, bool x_axis)
+{
+    ax.set_viewport({70.0f, 40.0f, 710.0f, 500.0f});
+    const TickLabels all =
+        tick_labels(ax,
+                    axes_data_map(ax),
+                    axes_ticks(ax),
+                    {[](const std::string& t) { return inter_text_width(t, TICK_LABEL_FONT_PX); },
+                     TICK_LABEL_FONT_PX});
+    std::vector<PlacedText> axis;
+    for (const PlacedText& t : all.texts)
+        if ((t.valign == VAlign::Middle) != x_axis)
+            axis.push_back(t);
+    std::sort(axis.begin(),
+              axis.end(),
+              [&](const PlacedText& a, const PlacedText& b)
+              { return x_axis ? a.x < b.x : a.y < b.y; });
+    std::vector<std::string> out;
+    for (const PlacedText& t : axis)
+        out.push_back(t.text);
+    return out;
+}
+
+using Labels = std::vector<std::string>;
+
+}   // namespace
+
+TEST(TickLabels, AReversedAxisHasTheSameTicksAndLabels)
+{
+    for (const ScaleType scale : {ScaleType::Linear, ScaleType::Log10, ScaleType::Sqrt})
+        for (const bool x_axis : {true, false})
+        {
+            SCOPED_TRACE(std::to_string(static_cast<int>(scale)) + (x_axis ? " x" : " y"));
+            size_t     marks  = 0;
+            const auto labels = [&](double from, double to)
+            {
+                Axes ax;
+                ax.xscale(scale);
+                ax.yscale(scale);
+                ax.xlim(from, to);
+                ax.ylim(from, to);
+                ax.minor_ticks(true);
+                Labels out = drawn_labels(ax, x_axis);
+                marks      = axes_frame(ax, axes_data_map(ax), axes_ticks(ax)).ticks.size();
+                return out;
+            };
+            const Labels up       = labels(1.0, 1000.0);
+            const size_t up_marks = marks;
+            ASSERT_GE(up.size(), 4u);
+            EXPECT_EQ(labels(1000.0, 1.0), Labels(up.rbegin(), up.rend()));
+            EXPECT_EQ(marks, up_marks);
+        }
+}
+
+TEST(TickLabels, FixedTicksMayComeInAnyOrder)
+{
+    Axes ax;
+    ax.xlim(-180.0, 0.0);
+    ax.ylim(-180.0, 0.0);
+    ax.xticks({0.0, -45.0, -90.0, -180.0}, {"none", "45", "90", "180"});
+    ax.yticks({0.0, -45.0, -90.0, -180.0});
+    EXPECT_EQ(drawn_labels(ax, true), (Labels{"180", "90", "45", "none"}));
+    EXPECT_EQ(drawn_labels(ax, false), (Labels{"0", "-45", "-90", "-180"}));
+
+    // One too close to another is left out, also when others come between them.
+    ax.xticks({-180.0, -90.0, 0.0, -179.5, -45.0});
+    ax.yticks({-45.0, -179.5, 0.0, -90.0, -180.0});
+    EXPECT_EQ(drawn_labels(ax, true), (Labels{"-180.0", "-90.0", "-45.0", "0"}));
+    EXPECT_EQ(drawn_labels(ax, false), (Labels{"0", "-45.0", "-90.0", "-180.0"}));
+}
 
 // ─── Calendar helpers ───────────────────────────────────────────────────────
 

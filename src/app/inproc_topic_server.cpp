@@ -18,6 +18,7 @@
 #include "../ipc/codec.hpp"
 #include "../ipc/transport.hpp"
 #include "../core/data_binding.hpp"
+#include "../core/live_objects.hpp"
 #include "spectra/axes.hpp"
 #include "spectra/figure.hpp"
 #include "spectra/figure_registry.hpp"
@@ -581,7 +582,7 @@ void InprocTopicServer::subscribe_from_panel(const ui::topics::SubscribeRequest&
         subscribed = registry_.subscribe(req.topic_name, sub, &kind, &retained_samples);
     }
     if (subscribed)
-        bindings_[sub_id] = Binding{sub, req.figure_id, ax, &ls};
+        bindings_[sub_id] = Binding{sub, req.figure_id, ax->instance_id(), ls.instance_id()};
 
     if (!retained_samples.empty())
     {
@@ -651,7 +652,7 @@ TopicBindingProvider::Result InprocTopicServer::bind_topic(const std::string& to
         std::lock_guard lock(reg_mu_);
         subscribed_now = registry_.subscribe_or_defer(topic, sub, &kind, &retained_samples);
     }
-    bindings_[sub_id] = Binding{sub, figure_id, owner, &series};
+    bindings_[sub_id] = Binding{sub, figure_id, owner->instance_id(), series.instance_id()};
 
     const size_t stride = daemon::TopicRegistry::stride_for(kind);
     for (size_t k = 0; k + 1 < retained_samples.size(); k += stride)
@@ -687,9 +688,9 @@ size_t InprocTopicServer::pending_point_count() const
 void InprocTopicServer::keep_newest_in_view(Axes& ax)
 {
     // Axes that share x share the right edge, also those of another figure.
-    std::vector<const AxesBase*> group{&ax};
+    std::vector<uint64_t> group{ax.instance_id()};
     for (const Axes* m : ax.shared_x_axes())
-        group.push_back(m);
+        group.push_back(m->instance_id());
     std::optional<double> newest_x;
     {
         std::lock_guard lock(reg_mu_);
@@ -705,8 +706,25 @@ void InprocTopicServer::keep_newest_in_view(Axes& ax)
         daemon::keep_newest_in_view(ax, *newest_x);
 }
 
+void InprocTopicServer::drop_dead_bindings()
+{
+    const size_t dropped = std::erase_if(bindings_,
+                                         [this](const auto& kv)
+                                         {
+                                             if (live_series(kv.second.series))
+                                                 return false;
+                                             std::lock_guard lock(reg_mu_);
+                                             registry_.unsubscribe(kv.second.sub);
+                                             return true;
+                                         });
+    if (dropped > 0)
+        notify_topic_changed();   // subscriber counts changed
+}
+
 void InprocTopicServer::drain_pending()
 {
+    drop_dead_bindings();
+
     std::vector<PendingBatch> batches;
     {
         std::lock_guard lock(pending_mu_);
@@ -716,8 +734,7 @@ void InprocTopicServer::drain_pending()
     if (batches.empty())
         return;
 
-    // Resolve a binding against the live figure tree.  Only pointer identity
-    // is compared, so stale pointers are never dereferenced.
+    // Resolve a binding against the live figure tree, by instance_id().
     auto resolve = [this](const Binding& b) -> Series*
     {
         if (!fig_registry_)
@@ -729,14 +746,14 @@ void InprocTopicServer::drain_pending()
         fig->for_each_axes(
             [&](AxesBase* a)
             {
-                if (a == b.axes)
+                if (a->instance_id() == b.axes)
                     found_axes = a;
             });
         if (!found_axes)
             return nullptr;
         for (const auto& s : found_axes->series())
         {
-            if (s.get() == b.series)
+            if (s && s->instance_id() == b.series)
                 return s.get();
         }
         return nullptr;
@@ -764,7 +781,7 @@ void InprocTopicServer::drain_pending()
             s->append(batch.xy[k], batch.xy[k + 1]);
 
         // resolve() found the binding's axes in its figure.
-        auto* ax = dynamic_cast<Axes*>(it->second.axes);
+        auto* ax = dynamic_cast<Axes*>(live_axes(it->second.axes));
         if (!ax || !ax->has_presented_buffer())
             continue;
         bool window_ends = false;

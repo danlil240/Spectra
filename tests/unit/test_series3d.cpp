@@ -1,10 +1,13 @@
 #include <cmath>
 #include <gtest/gtest.h>
+#include <limits>
 #include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/math3d.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace spectra;
@@ -1148,6 +1151,76 @@ TEST(Series3D, NegativeCoordinates)
 
     EXPECT_FLOAT_EQ(min_bound.x, -10.0f);
     EXPECT_FLOAT_EQ(max_bound.x, -1.0f);
+}
+
+// Missing and infinite values take no part in the bounds, wherever they are.
+TEST(Series3D, BoundsSkipValuesThatAreNotFinite)
+{
+    const float              inf  = std::numeric_limits<float>::infinity();
+    const float              gap  = std::numeric_limits<float>::quiet_NaN();
+    const std::vector<float> grid = {0.0f, 1.0f, 2.0f};
+    const auto               z_of = [](const auto& s)
+    {
+        vec3 lo;
+        vec3 hi;
+        s.get_bounds(lo, hi);
+        return std::pair{lo.z, hi.z};
+    };
+    const std::pair range = {1.0, 7.0};
+    for (const float bad : {gap, inf, -inf})
+        for (const size_t at : {0u, 4u, 8u})
+        {
+            SCOPED_TRACE(std::to_string(bad) + " at " + std::to_string(at));
+            std::vector<float> z = {2.0f, 1.0f, 3.0f, 4.0f, 4.0f, 4.0f, 5.0f, 7.0f, 6.0f};
+            z[at]                = bad;
+            EXPECT_EQ(z_of(SurfaceSeries(grid, grid, z)), range);
+            EXPECT_EQ(z_of(LineSeries3D(z, z, z)), range);
+            EXPECT_EQ(z_of(ScatterSeries3D(z, z, z)), range);
+
+            const std::vector<double> grid_f64(grid.begin(), grid.end());
+            std::vector<double>       z_f64(z.begin(), z.end());
+            for (double& v : z_f64)
+                v += 1e-9;
+            const SurfaceSeries exact(grid_f64, grid_f64, z_f64);
+            EXPECT_EQ(z_of(exact), std::pair(1.0 + 1e-9, 7.0 + 1e-9));
+
+            std::vector<float> vertices;
+            for (const float v : z)
+                vertices.insert(vertices.end(), {v, v, v, 0.0f, 0.0f, 1.0f});
+            EXPECT_EQ(z_of(MeshSeries(vertices, std::vector<uint32_t>{0, 1, 2})), range);
+        }
+
+    ShapeSeries3D shapes;
+    shapes.box(0, 0, 0, 1, 1, 1).box(0, 0, inf, 1, 1, 1).box(0, 0, gap, 1, 1, 1);
+    EXPECT_EQ(z_of(shapes), std::pair(-1.0, 1.0));
+    EXPECT_EQ(shapes.compute_centroid().z, 0.0);
+}
+
+TEST(Axes3DIntegration, AutoFitOfAMaskedSurface)
+{
+    const float              gap  = std::numeric_limits<float>::quiet_NaN();
+    const std::vector<float> grid = {0.0f, 10.0f, 20.0f};
+    Axes3D                   ax;
+    ax.surface(grid, grid, std::vector<float>{gap, 1.0f, gap, 1.0f, 3.0f, 1.0f, gap, 1.0f, gap});
+    for (int fitted = 0; fitted < 2; ++fitted)
+    {
+        const AxisLimits z = ax.z_limits();
+        EXPECT_NEAR(z.min, 0.9, 1e-6);
+        EXPECT_NEAR(z.max, 3.1, 1e-6);
+        EXPECT_GE(ax.compute_z_ticks().positions.size(), 3u);
+        ax.auto_fit();
+    }
+
+    // Nothing but gaps: the other axes keep their range, z takes 0 to 1, and a
+    // second series decides alone.
+    Axes3D empty;
+    empty.surface(grid, grid, std::vector<float>(9, gap));
+    EXPECT_NEAR(empty.x_limits().max, 21.0, 1e-6);
+    EXPECT_LE(empty.z_limits().min, 0.0);
+    EXPECT_GE(empty.z_limits().max, 1.0);
+    EXPECT_LE(empty.z_limits().max, 2.0);
+    empty.scatter3d(grid, grid, std::vector<float>{100.0f, 150.0f, 200.0f});
+    EXPECT_NEAR(empty.z_limits().min, 95.0, 1e-6);
 }
 
 TEST(Series3D, ZeroSizedSurface)

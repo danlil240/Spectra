@@ -1,5 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <functional>
+#include <string>
+#include <vector>
+
 #include "ui/docking/split_view.hpp"
 
 using namespace spectra;
@@ -578,6 +582,63 @@ TEST(SplitViewManagerSplitter, DragRespectsMinSize)
 
     EXPECT_LE(splitter->split_ratio(), SplitPane::MAX_RATIO);
     mgr.end_splitter_drag();
+}
+
+// The panes can change while a divider is held (Ctrl+Z, Ctrl+W): the drag
+// must not go on with a divider that is gone.
+TEST(SplitViewManagerSplitter, DragEndsWhenItsDividerGoes)
+{
+    const std::string saved = R"({"active":0,"root":{"id":1,"leaf":false,"dir":"h","ratio":0.5,)"
+                              R"("first":{"id":2,"leaf":true,"figure":0},)"
+                              R"("second":{"id":3,"leaf":true,"figure":1}}})";
+    const std::vector<std::function<void(SplitViewManager&)>> changes = {
+        [](SplitViewManager& m) { m.unsplit_all(); },
+        [](SplitViewManager& m) { m.close_pane(1); },
+        [](SplitViewManager& m) { m.root()->unsplit(); },
+        [&saved](SplitViewManager& m) { m.deserialize(saved); },
+    };
+    for (size_t i = 0; i < changes.size(); ++i)
+    {
+        SCOPED_TRACE(i);
+        SplitViewManager mgr;
+        mgr.split_active(SplitDirection::Horizontal, 1, 0.5f);
+        mgr.update_layout(Rect{0.0f, 0.0f, 1000.0f, 600.0f});
+        mgr.begin_splitter_drag(mgr.splitter_at_point(500.0f, 300.0f), 500.0f);
+        ASSERT_TRUE(mgr.is_dragging_splitter());
+
+        changes[i](mgr);
+        ASSERT_FALSE(mgr.is_dragging_splitter());
+        EXPECT_EQ(mgr.dragging_splitter(), nullptr);
+
+        // Nor does it come back with the next split.
+        if (!mgr.is_split())
+            mgr.split_active(SplitDirection::Horizontal, 1, 0.5f);
+        EXPECT_FALSE(mgr.is_dragging_splitter());
+        mgr.update_splitter_drag(700.0f);
+        EXPECT_FLOAT_EQ(mgr.root()->split_ratio(), 0.5f);
+    }
+}
+
+// Pane 0 is left of 1 above 2: without 0 only the divider between 1 and 2 is
+// there, and only a drag of that one goes on.
+TEST(SplitViewManagerSplitter, DragStaysWithItsDividerWhenAPaneCloses)
+{
+    for (const bool inner : {false, true})
+    {
+        SCOPED_TRACE(inner);
+        SplitViewManager mgr;
+        mgr.split_active(SplitDirection::Horizontal, 1, 0.5f);
+        mgr.split_pane(1, SplitDirection::Vertical, 2, 0.5f);
+        mgr.update_layout(Rect{0.0f, 0.0f, 1000.0f, 600.0f});
+        mgr.begin_splitter_drag(inner ? mgr.root()->second() : mgr.root(), inner ? 300.0f : 500.0f);
+
+        ASSERT_TRUE(mgr.close_pane(0));
+        ASSERT_EQ(mgr.dragging_splitter(), inner ? mgr.root() : nullptr);
+        mgr.update_splitter_drag(360.0f);
+        EXPECT_FLOAT_EQ(mgr.root()->split_ratio(), inner ? 0.6f : 0.5f);
+        mgr.end_splitter_drag();
+        EXPECT_FALSE(mgr.is_dragging_splitter());
+    }
 }
 
 // ─── SplitViewManager Serialization ──────────────────────────────────────────

@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <string>
 #include <vector>
 
 #include "ui/docking/dock_arrange.hpp"
@@ -130,6 +131,126 @@ TEST(DockArrange, RestoreDropsClosedFiguresAndAdoptsNewOnes)
     EXPECT_EQ(dock.active_figure_index(), 1u);
     // The active pane still shows its figure, with the new one as a tab.
     EXPECT_EQ(dock.split_view().pane_for_figure(1)->figure_index(), 1u);
+}
+
+// Ctrl+Z while a divider is held.
+TEST(DockArrange, RestoreEndsTheSplitterDrag)
+{
+    DockSystem dock;
+    with_canvas(dock);
+    dock_arrange::arrange(dock, {1, 2}, dock_arrange::Mode::SideBySide, 1);
+    const auto two = dock_arrange::capture(dock);
+    dock.split_figure_down(2, 3);
+    dock.begin_splitter_drag(600.0f, 400.0f);
+    ASSERT_TRUE(dock.is_dragging_splitter());
+
+    dock_arrange::restore(dock, two, {1, 2});
+    ASSERT_FALSE(dock.is_dragging_splitter());
+    dock.update_splitter_drag(300.0f);
+    EXPECT_NEAR(dock.split_view().root()->split_ratio(), 0.5f, 1e-4f);
+}
+
+// The dock state of a file has figure positions; the figures have other ids
+// when it is opened.
+TEST(DockArrange, SavedPanesComeBackWithTheFiguresOfThisWindow)
+{
+    const char* saved = R"({"active":1,"root":{"id":1,"leaf":false,"dir":"v","ratio":0.3,)"
+                        R"("first":{"id":2,"leaf":true,"figure":1,"figures":[0,1],)"
+                        R"("active_local":1},"second":{"id":3,"leaf":true,"figure":2,)"
+                        R"("figures":[2],"active_local":0}}})";
+    DockSystem  dock;
+    with_canvas(dock);
+    ASSERT_TRUE(dock_arrange::restore_saved(dock, saved, {7, 4, 9}));
+    const auto panes = leaves(dock);
+    ASSERT_EQ(panes.size(), 2u);
+    EXPECT_EQ(panes[0]->figure_indices(), (std::vector<FigureId>{7, 4}));
+    EXPECT_EQ(panes[0]->figure_index(), 4u);
+    EXPECT_EQ(panes[1]->figure_indices(), (std::vector<FigureId>{9}));
+    EXPECT_EQ(dock.active_figure_index(), 4u);
+    EXPECT_NEAR(dock.split_view().root()->split_ratio(), 0.3f, 1e-4f);
+
+    EXPECT_FALSE(dock_arrange::restore_saved(dock, "", {7, 4, 9}));
+    EXPECT_EQ(leaves(dock).size(), 2u);
+}
+
+// Files up to 0.8.1 have positions in "figure" only, and in "figures" the ids
+// the figures had when the file was written.
+TEST(DockArrange, FilesWithForeignTabIdsKeepTheirPanes)
+{
+    const auto pane = [](FigureId shown, const char* tabs, size_t active)
+    {
+        return R"({"id":2,"leaf":true,"figure":)" + std::to_string(shown) + R"(,"figures":[)" + tabs
+               + R"(],"active_local":)" + std::to_string(active) + "}";
+    };
+    const auto state = [](FigureId active, const std::string& first, const std::string& second)
+    {
+        return R"({"active":)" + std::to_string(active)
+               + R"(,"root":{"id":1,"leaf":false,"dir":"h","ratio":0.5,"first":)" + first
+               + R"(,"second":)" + second + "}}";
+    };
+    struct Case
+    {
+        const char*           what;
+        std::string           state;
+        std::vector<FigureId> figures, first, second;
+        FigureId              first_shown;
+    };
+    const Case cases[] = {
+        {"one figure per pane",
+         state(0, pane(0, "2", 0), pane(1, "3", 0)),
+         {11, 12},
+         {11},
+         {12},
+         11},
+        {"the ids are those of other figures now, and one figure had no tab",
+         state(0, pane(0, "1", 0), pane(1, "2", 0)),
+         {1, 2, 3},
+         {1, 3},
+         {2},
+         1},
+        {"positions follow the panes",
+         state(1, pane(1, "2,5", 1), pane(2, "4", 0)),
+         {11, 12, 13},
+         {11, 12},
+         {13},
+         12},
+        {"positions follow the age of the figures",
+         state(2, pane(2, "2,5", 1), pane(1, "4", 0)),
+         {11, 12, 13},
+         {11, 13},
+         {12},
+         13},
+        {"neither: only the shown figures are known",
+         state(0, pane(0, "5,2", 1), pane(2, "4", 0)),
+         {11, 12, 13},
+         {11, 12},
+         {13},
+         11},
+    };
+    for (const Case& c : cases)
+    {
+        SCOPED_TRACE(c.what);
+        DockSystem dock;
+        with_canvas(dock);
+        ASSERT_TRUE(dock_arrange::restore_saved(dock, c.state, c.figures));
+        const auto panes = leaves(dock);
+        ASSERT_EQ(panes.size(), 2u);
+        EXPECT_EQ(panes[0]->figure_indices(), c.first);
+        EXPECT_EQ(panes[0]->figure_index(), c.first_shown);
+        EXPECT_EQ(panes[1]->figure_indices(), c.second);
+    }
+
+    // A pane without a figure is closed, and no figure is in two panes.
+    DockSystem dock;
+    with_canvas(dock);
+    ASSERT_TRUE(
+        dock_arrange::restore_saved(dock, state(1, pane(1, "2", 0), pane(3, "3", 0)), {11, 12}));
+    EXPECT_FALSE(dock.is_split());
+    EXPECT_EQ(all_tabs(dock), (std::vector<FigureId>{11, 12}));
+    ASSERT_TRUE(
+        dock_arrange::restore_saved(dock, state(1, pane(1, "2", 0), pane(1, "3", 0)), {11, 12}));
+    EXPECT_FALSE(dock.is_split());
+    EXPECT_EQ(all_tabs(dock), (std::vector<FigureId>{11, 12}));
 }
 
 TEST(DockArrange, EqualizeAfterRepeatedSplits)

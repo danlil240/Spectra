@@ -136,6 +136,8 @@ std::vector<double> step_candidates(double raw, bool integer_only)
                 out.push_back(clean(m * pow10i(k)));
         }
     }
+    // Steps past the largest double are none.
+    std::erase_if(out, [](double step) { return !std::isfinite(step); });
     return out;
 }
 
@@ -452,6 +454,15 @@ TickResult generate_linear_ticks(double lo, double hi, const LinearTickOptions& 
     const double axis_px     = opt.axis_px > 1.0 ? opt.axis_px : DEFAULT_TICK_AXIS_PX;
     const double target_px   = opt.target_px > 1.0 ? opt.target_px : Y_TICK_TARGET_PX;
     const double px_per_unit = axis_px / range;
+    const double raw         = range * target_px / axis_px;
+    if (!std::isfinite(raw))
+    {
+        // The range hardly fits in a double, its steps do not: a single tick.
+        const double mid = lo * 0.5 + hi * 0.5;
+        result.positions.push_back(mid);
+        result.labels.push_back(std::format("{:.15g}", mid));
+        return result;
+    }
 
     // Category axis: one tick per category when they all fit.
     if (opt.integer_steps && !opt.categories.empty())
@@ -482,9 +493,8 @@ TickResult generate_linear_ticks(double lo, double hi, const LinearTickOptions& 
         }
     }
 
-    const bool   integer_only = opt.integer_steps && range >= 2.0;
-    const double raw          = range * target_px / axis_px;
-    const auto   cands        = step_candidates(raw, integer_only);
+    const bool integer_only = opt.integer_steps && range >= 2.0;
+    const auto cands        = step_candidates(raw, integer_only);
 
     size_t idx = 0;
     if (integer_only)
@@ -540,6 +550,8 @@ TickResult generate_sqrt_ticks(double lo, double hi, const LinearTickOptions& op
     auto         px        = [&](double v) { return (signed_sqrt(v) - a_lo) / a_span * axis_px; };
     const bool   integer_only = opt.integer_steps && hi - lo >= 2.0;
     const double raw          = (hi - lo) * target_px / axis_px;
+    if (!(raw > 0.0) || !std::isfinite(raw))
+        return generate_linear_ticks(lo, hi, opt);
 
     double     min_gap_px = SQRT_MIN_GAP_FRACTION * target_px;
     TickResult result;

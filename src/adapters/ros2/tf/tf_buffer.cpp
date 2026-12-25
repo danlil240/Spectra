@@ -300,6 +300,29 @@ TfTreeSnapshot TfBuffer::snapshot() const
     }
 
     std::sort(snapshot.roots.begin(), snapshot.roots.end());
+
+    // A frame has one parent, so the way up from it ends at a root or goes round in a loop.
+    std::unordered_map<std::string, size_t> reached_from;
+    for (size_t start = 0; start < snapshot.frames.size(); ++start)
+    {
+        std::vector<std::string> way_up;
+        std::string              name = snapshot.frames[start].frame_id;
+        while (!name.empty() && reached_from.emplace(name, start).second)
+        {
+            way_up.push_back(name);
+            const auto it = frames_.find(name);
+            name          = it != frames_.end() ? it->second.parent_frame_id : std::string();
+        }
+        if (name.empty() || reached_from.at(name) != start)
+            continue;
+
+        std::vector<std::string> loop(std::find(way_up.begin(), way_up.end(), name), way_up.end());
+        std::reverse(loop.begin(), loop.end());
+        std::rotate(loop.begin(), std::min_element(loop.begin(), loop.end()), loop.end());
+        snapshot.loops.push_back(std::move(loop));
+    }
+    std::sort(snapshot.loops.begin(), snapshot.loops.end());
+
     snapshot.total_frames = static_cast<uint32_t>(snapshot.frames.size());
     return snapshot;
 }

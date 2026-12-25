@@ -6,6 +6,8 @@
 #include <gtest/gtest.h>
 
 #include <dlfcn.h>
+#include <imgui.h>
+#include <imgui_internal.h>
 #include <unistd.h>
 #include <spectra/figure_registry.hpp>
 
@@ -16,11 +18,13 @@
 #include <memory>
 #include <optional>
 #include <rclcpp/rclcpp.hpp>
+#include <set>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <string>
+#include <string_view>
 #include <thread>
 
 #include "adapters/data_source_registry.hpp"
@@ -149,6 +153,28 @@ const char* const kPanelIds[] = {"ros.topic_list",
                                  "ros.expression_editor",
                                  "ros.bag_record",
                                  "ros.record_video"};
+
+constexpr Rect kWorkspace{48.0f, 60.0f, 1552.0f, 900.0f};
+
+// Dear ImGui with a font, to draw panels without a GPU.
+struct ImGuiScope
+{
+    ImGuiScope()
+    {
+        ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(1600.0f, 1000.0f);
+        io.DeltaTime   = 1.0f / 60.0f;
+        io.Fonts->AddFontDefault();
+        unsigned char* px = nullptr;
+        int            w = 0, h = 0;
+        io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+    }
+    ~ImGuiScope() { ImGui::DestroyContext(); }
+    ImGuiScope(const ImGuiScope&)            = delete;
+    ImGuiScope& operator=(const ImGuiScope&) = delete;
+};
 
 EnvLookup env_with_distro(std::string distro)
 {
@@ -318,6 +344,61 @@ class RosPluginTest : public ::testing::Test
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         return false;
+    }
+    // Draws window i's panels and the dock space for them, as the app does.
+    void draw(int i, int frames)
+    {
+        ui::shell::SpectraAppShell& shell = *ui_[i]->app_shell;
+        for (; frames > 0; --frames)
+        {
+            ImGui::NewFrame();
+            shell.follow_shown_panels();
+            shell.submit_dock_space(kWorkspace);
+            shell.draw_movable_panels();
+            ImGui::Render();
+        }
+    }
+    // The windows of the last frame that are not docked beside the canvas.
+    static std::vector<std::string> loose_windows()
+    {
+        std::vector<std::string> out;
+        const ImGuiContext&      g = *ImGui::GetCurrentContext();
+        for (const ImGuiWindow* w : g.Windows)
+        {
+            if (w->LastFrameActive != g.FrameCount || w->IsFallbackWindow || w->DockNodeAsHost)
+                continue;
+            const bool docked =
+                w->DockNode && ImGui::DockNodeGetRootNode(w->DockNode)->IsDockSpace();
+            const bool part = !w->DockNode && (w->Flags & ImGuiWindowFlags_ChildWindow);
+            if (!docked && !part && std::string_view(w->Name) != "##SpectraDockHost")
+                out.emplace_back(w->Name);
+        }
+        return out;
+    }
+    // Puts the mouse on `item` in the upper part of the window `title`; false when it has none.
+    bool hover(int i, const std::string& title, const char* item)
+    {
+        ImGuiWindow* window = ImGui::FindWindowByName(title.c_str());
+        if (!window)
+            return false;
+        const ImGuiID id = window->GetID(item);
+        for (float y = 30.0f; y < 160.0f; y += 8.0f)
+            for (float x = 8.0f; x < window->Size.x; x += 8.0f)
+            {
+                ImGui::GetIO().AddMousePosEvent(window->Pos.x + x, window->Pos.y + y);
+                draw(i, 1);
+                if (ImGui::GetCurrentContext()->HoveredId == id)
+                    return true;
+            }
+        return false;
+    }
+    void click(int i)
+    {
+        for (const bool down : {true, false})
+        {
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+            draw(i, 1);
+        }
     }
     // The ROS panels window i shows, in kPanelIds order.
     std::vector<std::string> shown_panels(int i)
@@ -490,6 +571,80 @@ TEST_F(RosPluginTest, PanelCommandTogglesThePanel)
     EXPECT_TRUE(panels.find("ros.tf_tree")->visible());
     EXPECT_TRUE(ui_[0]->cmd_registry.execute("ros.panel.tf_tree"));
     EXPECT_FALSE(panels.find("ros.tf_tree")->visible());
+}
+
+// Panels are docked by the title they are registered with: a window of another name
+// opens on its own, outside the main window.
+TEST_F(RosPluginTest, EveryPanelOpensDocked)
+{
+    load().attach_window(window(0));
+    pass(0);
+    const ImGuiScope      imgui;
+    ui::shell::AppShell&  shell = *ui_[0]->app_shell;
+    std::set<std::string> titles;
+    for (const char* id : kPanelIds)
+    {
+        SCOPED_TRACE(id);
+        const std::string title = shell.panels().find(id)->title();
+        EXPECT_TRUE(titles.insert(title).second) << title << " is the title of two panels";
+        shell.panels().set_visible(id, true);
+        draw(0, 6);
+        const ImGuiWindow* shown = ImGui::FindWindowByName(title.c_str());
+        EXPECT_TRUE(shown && shown->LastFrameActive == ImGui::GetFrameCount())
+            << "no window " << title;
+        EXPECT_EQ(loose_windows(), std::vector<std::string>{});
+        shell.panels().set_visible(id, false);
+        draw(0, 2);
+    }
+}
+
+TEST_F(RosPluginTest, EveryPanelLayoutIsDocked)
+{
+    load().attach_window(window(0));
+    pass(0);
+    const ImGuiScope imgui;
+    for (const char* layout : {"default", "rviz", "rviz-plot", "monitor", "debug", "bag-review"})
+    {
+        SCOPED_TRACE(layout);
+        ASSERT_TRUE(ui_[0]->cmd_registry.execute(std::string("ros.layout.") + layout));
+        draw(0, 6);
+        EXPECT_FALSE(shown_panels(0).empty());
+        EXPECT_EQ(loose_windows(), std::vector<std::string>{});
+    }
+    // The scene has half of the window, in front of what shares its side.
+    ASSERT_TRUE(ui_[0]->cmd_registry.execute("ros.layout.rviz"));
+    draw(0, 6);
+    const std::string  title = ui_[0]->app_shell->panels().find("ros.scene_viewport")->title();
+    const ImGuiWindow* scene = ImGui::FindWindowByName(title.c_str());
+    ASSERT_TRUE(scene && scene->DockNode);
+    EXPECT_EQ(scene->DockNode->VisibleWindow, scene);
+    EXPECT_GT(scene->Size.x, 0.45f * kWorkspace.w);
+    EXPECT_FLOAT_EQ(scene->Pos.x + scene->Size.x, kWorkspace.x + kWorkspace.w);
+}
+
+// "Live-edit" writes to the robot at once: only the user switches it on, and it stays
+// as it was left.
+TEST_F(RosPluginTest, LiveEditOfParametersIsTheUsersChoice)
+{
+    const ImGuiScope imgui;
+    for (const bool was_on : {false, true, false})
+    {
+        SCOPED_TRACE(was_on);
+        load().attach_window(window(0));
+        pass(0);
+        auto* panel = ui_[0]->app_shell->panels().find("ros.param_editor");
+        panel->set_visible(true);
+        draw(0, 6);
+        // Only staged edits can be discarded.
+        EXPECT_EQ(hover(0, panel->title(), "Discard"), !was_on);
+        ASSERT_TRUE(hover(0, panel->title(), "Live-edit"));
+        click(0);
+        EXPECT_EQ(hover(0, panel->title(), "Discard"), was_on);
+        loader_->shutdown();
+        loader_.reset();
+        hosts_[0].reset();
+        ui_[0].reset();
+    }
 }
 
 TEST_F(RosPluginTest, PlottedFieldReceivesSamples)

@@ -2128,6 +2128,8 @@ static TickResult generate_log_ticks(double                   lo,
                                      const LinearTickOptions& opt)
 {
     TickResult result;
+    if (hi < lo)
+        std::swap(lo, hi);
     if (!(lo > 0.0) || !(hi > lo) || !std::isfinite(hi))
     {
         const double v = lo > 0.0 ? lo : 1.0;
@@ -2142,7 +2144,9 @@ static TickResult generate_log_ticks(double                   lo,
     // Tolerance so a limit sitting exactly on a power still gets its tick.
     constexpr double EPS  = 1e-9;
     const int        e_lo = static_cast<int>(std::ceil(a_lo - EPS));
-    const int        e_hi = static_cast<int>(std::floor(a_hi + EPS));
+    // 2^1023 is the last power of two in a double.
+    const int e_hi = std::min(static_cast<int>(std::floor(a_hi + EPS)),
+                              std::numeric_limits<double>::max_exponent - 1);
 
     if (e_hi - e_lo + 1 < 2)
     {
@@ -2313,9 +2317,13 @@ static std::optional<TickResult> named_category_ticks(
             w = std::max(w, inter_text_width(l, TICK_LABEL_FONT_PX));
         need = static_cast<double>(w) + TICK_LABEL_GAP_PX;
     }
-    if (gap_px >= need || !(gap_px > 0.0))
+    if (gap_px >= need)
         return all;
-    const auto stride = static_cast<size_t>(std::ceil(need / gap_px));
+    // Zoomed far out, only the first name is left.  There k no longer fits in a
+    // size_t, and a stride of 0 would never end.
+    size_t stride = all.positions.size();
+    if (gap_px * static_cast<double>(stride) > need)
+        stride = static_cast<size_t>(std::ceil(need / gap_px));
     TickResult thinned;
     for (size_t i = 0; i < all.positions.size(); i += stride)
     {

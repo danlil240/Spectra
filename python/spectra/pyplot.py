@@ -551,7 +551,7 @@ def _limits(args, kwargs, lo_key: str, hi_key: str, current):
         cur = current()
         lo = cur[0] if lo is None else lo
         hi = cur[1] if hi is None else hi
-    return float(lo), float(hi)
+    return _sp._coord(lo), _sp._coord(hi)
 
 
 def _bounds(which: int):
@@ -624,7 +624,7 @@ def plot(*args, **kwargs):
 
     ``fmt`` colours, line styles ("-", "--", ":", "-.") and markers ("o", "s",
     "^", ...) are drawn like matplotlib, as are ``linestyle=``/``ls=`` and
-    ``marker=``.
+    ``marker=``, which adds markers to the line.
     """
     style = _style(kwargs)
     width = _pop_alias(kwargs, "linewidth", "lw")
@@ -651,7 +651,7 @@ def plot(*args, **kwargs):
             # Category names on x, like matplotlib: point i sits at x = i.
             x = list(range(len(names)))
         pos = (y,) if x is None else (x, y)
-        points_only = mk not in (None, "none") and ls is None
+        points_only = fmarker is not None and fline is None and linestyle is None
         size = float(markersize) if markersize is not None else None
         if points_only:
             if size is None:
@@ -817,8 +817,9 @@ def scatter(x, y, s=None, c=None, marker=None, cmap=None, vmin=None, vmax=None, 
 def imshow(X, cmap=None, norm=None, aspect=None, interpolation=None, alpha=None, vmin=None,
            vmax=None, origin=None, extent=None, **kwargs):
     """Image of a 2D array (or an RGB(A) array); row 0 at the top unless
-    ``origin="lower"``.  ``interpolation`` other than "bilinear" draws flat
-    cells (matplotlib's "nearest")."""
+    ``origin="lower"``.  Row ``i`` is at ``y = i`` either way, as in matplotlib:
+    the y axis runs downwards when row 0 is at the top.  ``interpolation`` other
+    than "bilinear" draws flat cells (matplotlib's "nearest")."""
     if norm is not None:
         _ignore("imshow", {"norm": True})
     if aspect not in (None, "auto"):   # cells stretch to the axes, like "auto"
@@ -826,8 +827,18 @@ def imshow(X, cmap=None, norm=None, aspect=None, interpolation=None, alpha=None,
     label = kwargs.pop("label", "")
     _ignore("imshow", kwargs)
     interp = "bilinear" if interpolation in ("bilinear", "bicubic", "antialiased") else "nearest"
-    return _sp.imshow(X, cmap=cmap, vmin=vmin, vmax=vmax, extent=extent,
-                      origin=origin or "upper", interpolation=interp, label=label, alpha=alpha)
+    origin = origin or "upper"
+    if extent is None:
+        shape = getattr(X, "shape", ())
+        rows, cols = shape[:2] if len(shape) > 1 else _sp._grid_shape(X)[:2]
+        ys = (-0.5, rows - 0.5) if origin == "lower" else (rows - 0.5, -0.5)
+        extent = (-0.5, cols - 0.5) + ys
+    ax = _sp._state._ensure_axes()
+    series = ax.imshow(X, cmap=cmap, vmin=vmin, vmax=vmax, extent=extent, origin=origin,
+                       interpolation=interp, label=label, alpha=alpha)
+    _sp._fit_image(ax, *(_sp._coord(v) for v in extent))
+    _sp._state._show_if_pending()
+    return series
 
 
 def _contour_style(name, kwargs):
@@ -1008,7 +1019,7 @@ def _ref_line(func: str, draw, value, lo, hi, kwargs: Dict[str, Any]):
         _ignore(func, {"xmin/xmax" if func == "axhline" else "ymin/ymax": True})
     kwargs.pop("zorder", None)
     _ignore(func, kwargs)
-    series = draw(float(value), color=style.get("color"), label=style["label"])
+    series = draw(_sp._coord(value), color=style.get("color"), label=style["label"])
     if ls is not None:
         series.set_line_style(ls)
     if width is not None:
@@ -1234,7 +1245,7 @@ def axis(arg=None, **kwargs):
         if not arg:
             _ignore("axis", {"False (hidden axes)": True})
         return _current_limits(0) + _current_limits(1)
-    xmin, xmax, ymin, ymax = (float(v) for v in arg)
+    xmin, xmax, ymin, ymax = (_sp._coord(v) for v in arg)
     _sp.xlim(xmin, xmax)
     _sp.ylim(ymin, ymax)
     return xmin, xmax, ymin, ymax
@@ -1367,7 +1378,7 @@ def _segments(func: str, fixed, lo, hi, horizontal: bool, kwargs: Dict[str, Any]
         try:
             out = _sp._to_list(v)
         except TypeError:
-            out = [float(v)]
+            out = [_sp._coord(v)]
         return out * n if len(out) == 1 else out
 
     pos = seq(fixed, 1)
@@ -1406,7 +1417,7 @@ def _span(func: str, lo, hi, across, horizontal: bool, kwargs: Dict[str, Any]):
     if across != (0, 1):
         _ignore(func, {"xmin/xmax" if horizontal else "ymin/ymax": True})
     _ignore(func, kwargs)
-    lo, hi = sorted((float(lo), float(hi)))
+    lo, hi = sorted((_sp._coord(lo), _sp._coord(hi)))
     ax = _sp._state._ensure_axes()
     big = _sp._REF_SPAN
     if horizontal:

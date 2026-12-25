@@ -606,6 +606,23 @@ bool RosSessionManager::save_favorites(const std::vector<std::string>& topics)
     return write_file(default_favorites_path(), dump_json(out, 2));
 }
 
+bool RosSessionManager::load_param_live_edit()
+{
+    std::string content;
+    if (!read_file(default_param_editor_path(), content))
+        return false;
+    const json parsed = json::parse(content, nullptr, false);
+    const auto on     = parsed.find("live_edit");
+    return on != parsed.end() && on->is_boolean() && on->get<bool>();
+}
+
+bool RosSessionManager::save_param_live_edit(bool on)
+{
+    if (!ensure_directory(default_param_editor_path()))
+        return false;
+    return write_file(default_param_editor_path(), dump_json(json{{"live_edit", on}}, 2));
+}
+
 // ---------------------------------------------------------------------------
 // Paths
 // ---------------------------------------------------------------------------
@@ -626,6 +643,11 @@ std::string ros_config_dir()
 std::string RosSessionManager::default_favorites_path()
 {
     return ros_config_dir() + "/ros_favorites.json";
+}
+
+std::string RosSessionManager::default_param_editor_path()
+{
+    return ros_config_dir() + "/ros_param_editor.json";
 }
 
 std::string RosSessionManager::default_autosave_path()

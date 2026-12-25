@@ -1,9 +1,12 @@
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <random>
 
 #include "io/ffmpeg_command.hpp"
+#include "stb_image.h"
 #include "ui/animation/recording_export.hpp"
 
 using namespace spectra;
@@ -678,6 +681,157 @@ TEST(RecordingSessionGIF, ARepeatedPictureIsShownLonger)
         if (bytes[i] == 0x21 && bytes[i + 1] == 0xF9 && bytes[i + 2] == 0x04)
             delays.push_back(bytes[i + 4] | bytes[i + 5] << 8);
     EXPECT_EQ(delays, (std::vector<int>{40, 10, 10}));
+}
+
+// ─── GIF pictures read back ──────────────────────────────────────────────────
+
+// Records pictures of up to 256 colours, given as colour numbers, and returns the file.
+static std::vector<uint8_t> record_gif(const std::vector<std::vector<uint8_t>>& pictures,
+                                       uint32_t                                 width,
+                                       uint32_t                                 height)
+{
+    namespace fs           = std::filesystem;
+    const std::string path = (fs::temp_directory_path() / "spectra_test_read_back.gif").string();
+
+    RecordingSession rs;
+    RecordingConfig  cfg;
+    cfg.output_path = path;
+    cfg.format      = RecordingFormat::GIF;
+    cfg.width       = width;
+    cfg.height      = height;
+    cfg.fps         = 10.0f;
+    cfg.end_time    = (static_cast<float>(pictures.size()) - 0.5f) / cfg.fps;
+    cfg.gif_dither  = false;
+    const auto draw = [&](uint32_t frame, float, uint8_t* rgba, uint32_t, uint32_t)
+    {
+        for (const uint8_t colour : pictures[frame])
+        {
+            *rgba++ = colour;
+            *rgba++ = static_cast<uint8_t>(255 - colour);
+            *rgba++ = static_cast<uint8_t>(37 * colour);
+            *rgba++ = 255;
+        }
+        return true;
+    };
+    EXPECT_TRUE(rs.begin(cfg, draw));
+    EXPECT_TRUE(rs.run_all());
+
+    std::ifstream        in(path, std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+    in.close();
+    fs::remove(path);
+    return bytes;
+}
+
+// Decodes the file with stb_image and counts the pixels that have another colour.
+static size_t wrong_gif_pixels(const std::vector<uint8_t>&              gif,
+                               const std::vector<std::vector<uint8_t>>& pictures)
+{
+    int      w = 0, h = 0, count = 0, channels = 0;
+    int*     delays = nullptr;
+    stbi_uc* rgba   = stbi_load_gif_from_memory(gif.data(),
+                                              static_cast<int>(gif.size()),
+                                              &delays,
+                                              &w,
+                                              &h,
+                                              &count,
+                                              &channels,
+                                              4);
+    size_t   wrong  = 0;
+    for (size_t frame = 0; frame < pictures.size(); ++frame)
+    {
+        const auto& picture = pictures[frame];
+        if (!rgba || frame >= static_cast<size_t>(count)
+            || static_cast<size_t>(w) * static_cast<size_t>(h) != picture.size())
+        {
+            wrong += picture.size();
+            continue;
+        }
+        for (size_t i = 0; i < picture.size(); ++i)
+        {
+            // The palette may be off by one, which is less than the step between two colours.
+            const stbi_uc* pixel = rgba + (frame * picture.size() + i) * 4;
+            const int      blue  = static_cast<uint8_t>(37 * picture[i]);
+            if (std::abs(pixel[0] - picture[i]) > 1 || std::abs(pixel[1] - (255 - picture[i])) > 1
+                || std::abs(pixel[2] - blue) > 1)
+                ++wrong;
+        }
+    }
+    stbi_image_free(rgba);
+    stbi_image_free(delays);
+    return wrong;
+}
+
+// Reads the codes of the first picture as the standard says. True if the end code closes it.
+static bool gif_picture_has_end_code(const std::vector<uint8_t>& gif)
+{
+    // Header and palette, loop extension, delay extension, picture header.
+    size_t pos = 13 + 3 * (size_t{2} << (gif[10] & 7)) + 19 + 8 + 10;
+
+    const uint32_t       min_code_size = gif[pos++];
+    std::vector<uint8_t> data;
+    for (; gif[pos] != 0; pos += gif[pos] + size_t{1})
+        data.insert(data.end(), &gif[pos + 1], &gif[pos + 1] + gif[pos]);
+
+    const uint32_t clear_code = 1u << min_code_size;
+    uint32_t       code_size  = min_code_size + 1;
+    uint32_t       next_code  = clear_code + 1;   // the first code after a clear adds no entry
+    size_t         bit        = 0;
+    while (bit + code_size <= data.size() * 8)
+    {
+        uint32_t code = 0;
+        for (uint32_t i = 0; i < code_size; ++i, ++bit)
+            code |= ((data[bit / 8] >> (bit % 8)) & 1u) << i;
+        if (code == clear_code + 1)
+            return data.size() * 8 - bit < 8;
+        if (code == clear_code)
+        {
+            code_size = min_code_size + 1;
+            next_code = clear_code + 1;
+        }
+        else if (next_code < 4096 && ++next_code == (1u << code_size) && code_size < 12)
+        {
+            ++code_size;
+        }
+    }
+    return false;
+}
+
+// Noise in 256 colours fills the code table several times in every picture.
+TEST(RecordingSessionGIF, PicturesOfManyColoursReadBackTheSame)
+{
+    constexpr uint32_t                kSide = 160;
+    std::mt19937                      rng(1);
+    std::vector<std::vector<uint8_t>> pictures(4, std::vector<uint8_t>(kSide * kSide));
+    // The palette comes from the first picture: every colour is in it equally often.
+    for (size_t i = 0; i < pictures[0].size(); ++i)
+    {
+        pictures[0][i] = static_cast<uint8_t>(i);
+        std::swap(pictures[0][i], pictures[0][rng() % (i + 1)]);
+    }
+    for (size_t frame = 1; frame < pictures.size(); ++frame)
+    {
+        for (uint8_t& colour : pictures[frame])
+            colour = static_cast<uint8_t>(rng());
+    }
+
+    const auto gif = record_gif(pictures, kSide, kSide);
+    EXPECT_EQ(wrong_gif_pixels(gif, pictures), 0u);
+    EXPECT_TRUE(gif_picture_has_end_code(gif));
+}
+
+// Also when the last code of a picture is the one after which the codes get a bit longer.
+TEST(RecordingSessionGIF, PicturesOfAnyLengthReadBackTheSame)
+{
+    std::mt19937         rng(1);
+    std::vector<uint8_t> picture;
+    for (uint32_t width = 1; width <= 400; ++width)
+    {
+        picture.push_back(static_cast<uint8_t>(rng() % 8 * 30));
+        const auto gif = record_gif({picture}, width, 1);
+        ASSERT_EQ(wrong_gif_pixels(gif, {picture}), 0u) << "width " << width;
+        ASSERT_TRUE(gif_picture_has_end_code(gif)) << "width " << width;
+    }
 }
 
 // ─── Edge Cases ──────────────────────────────────────────────────────────────

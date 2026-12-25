@@ -838,7 +838,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         endif()
         # Decodes the exported PNGs with the bundled stb_image (svg_export: parses
         # the embedded font subset with stb_truetype).
-        if(_test MATCHES "^test_(headless_export_text|framebuffer_contrast|line_rendering_gpu|text_scaling|shape3d_first_frame|shape2d_first_frame|scatter3d_selection_gpu|window_export_extent|svg_export|pdf_export|image_series|colormap_alpha_gpu)$")
+        if(_test MATCHES "^test_(headless_export_text|framebuffer_contrast|line_rendering_gpu|text_scaling|shape3d_first_frame|shape2d_first_frame|scatter3d_selection_gpu|window_export_extent|svg_export|pdf_export|image_series|colormap_alpha_gpu|recording_export)$")
             target_include_directories(unit_${_test} SYSTEM PRIVATE
                 ${CMAKE_SOURCE_DIR}/third_party/stb)
         endif()
@@ -1700,6 +1700,10 @@ if(SPECTRA_USE_ROS2)
         target_compile_definitions(unit_test_tf_tree_panel PRIVATE
             SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         )
+        # The tests that draw the panel need imgui.h.
+        if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+            target_include_directories(unit_test_tf_tree_panel SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+        endif()
         add_test(NAME unit_test_tf_tree_panel COMMAND unit_test_tf_tree_panel)
         set_tests_properties(unit_test_tf_tree_panel PROPERTIES LABELS "ros2")
     endif()

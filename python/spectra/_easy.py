@@ -114,8 +114,13 @@ def _numpy_to_list(np: Any, arr: Any) -> List[float]:
 def _scalar_to_float(v: Any) -> float:
     if v is None:
         return float("nan")
-    if isinstance(v, datetime.date) and not isinstance(v, datetime.datetime):
-        v = datetime.datetime(v.year, v.month, v.day)
+    if isinstance(v, datetime.date):
+        if not isinstance(v, datetime.datetime):
+            v = datetime.datetime(v.year, v.month, v.day)
+        if v.tzinfo is None:
+            # Shown as given, like a datetime64: timestamp() would take it as
+            # the local time of this PC, and the axis is in UTC.
+            v = v.replace(tzinfo=datetime.timezone.utc)
     ts = getattr(v, "timestamp", None)
     if callable(ts):  # datetime / pandas.Timestamp
         try:
@@ -136,6 +141,11 @@ def _scalar_to_float(v: Any) -> float:
         if str(v) in ("<NA>", "NaT", "nan"):
             return float("nan")
         raise
+
+
+def _coord(v: Any) -> float:
+    """One position on an axis: a number, or a date as in the data (Unix seconds)."""
+    return float(v) if v is None else _scalar_to_float(v)   # None is a TypeError
 
 
 def _list_to_floats(values: list) -> List[float]:
@@ -248,9 +258,10 @@ def _is_datetime_like(data: Any) -> bool:
     if data is None or isinstance(data, (str, bytes, int, float)):
         return False
     dtype = getattr(data, "dtype", None)
-    if dtype is not None:
+    objects = getattr(dtype, "kind", "") == "O" and getattr(data, "ndim", 1) == 1
+    if dtype is not None and not objects:
         return getattr(dtype, "kind", "") == "M"
-    if isinstance(data, (list, tuple)):
+    if objects or isinstance(data, (list, tuple)):
         import datetime as _dt
 
         for v in data:
@@ -2108,21 +2119,34 @@ def _apply_fit(ax) -> None:
     sy = _shared_sticky(y_targets, 2)
     xr = _stick(xr, xb[0], xb[1], sx[0], sx[1], xscale)
     yr = _stick(yr, yb[0], yb[1], sy[0], sy[1], yscale)
-    manual = _state._manual_limits
     try:
-        if xr is not None:
-            for t in x_targets:
-                if (t._figure_id, t._index, "x") not in manual:
-                    t.set_xlim(*xr)
-                    t = getattr(t, "_twin_host", None) or t   # whose x axis it is
-                    _state._fitted_limits[(t._figure_id, t._index, "x")] = tuple(xr)
-        if yr is not None:
-            for t in y_targets:
-                if (t._figure_id, t._index, "y") not in manual:
-                    t.set_ylim(*yr)
-                    _state._fitted_limits[(t._figure_id, t._index, "y")] = tuple(yr)
+        for axis, targets, lim in (("x", x_targets, xr), ("y", y_targets, yr)):
+            if lim is not None:
+                backwards = any(_runs_backwards(_state._fitted_limits.get(_limits_key(t, axis)))
+                                for t in targets)
+                _send_fitted(targets, axis, lim[::-1] if backwards else lim)
     except Exception:
         pass
+
+
+def _limits_key(ax, axis: str) -> tuple:
+    """The key of ``ax`` in ``_fitted_limits``; a twin has the x axis of its host."""
+    if axis == "x":
+        ax = getattr(ax, "_twin_host", None) or ax
+    return ax._figure_id, ax._index, axis
+
+
+def _runs_backwards(limits) -> bool:
+    """Whether fitted limits run downwards or to the left (:func:`_fit_image`)."""
+    return limits is not None and limits[0] > limits[1]
+
+
+def _send_fitted(targets, axis: str, lim) -> None:
+    """Set limits that follow from the data, where the user has set none."""
+    for t in targets:
+        if (t._figure_id, t._index, axis) not in _state._manual_limits:
+            (t.set_xlim if axis == "x" else t.set_ylim)(*lim)
+            _state._fitted_limits[_limits_key(t, axis)] = tuple(lim)
 
 
 def _follow_data(ax) -> None:
@@ -2137,6 +2161,8 @@ def _follow_data(ax) -> None:
         for t in members or (ax,):
             if axis == "x":
                 t = t._twin_host or t
+            if _runs_backwards(_state._fitted_limits.get(_limits_key(t, axis))):
+                continue   # the window would turn the axis, and the image with it
             fitted = _state._fitted_limits.pop((t._figure_id, t._index, axis), None)
             if fitted is not None and fitted == getattr(t, attr):
                 t.set(**{axis + "_limits": None})
@@ -2439,6 +2465,17 @@ def _fit_grid(ax, x0: float, x1: float, y0: float, y1: float) -> None:
     _auto_fit_axes(ax, xs, ys, sticky_x=xs, sticky_y=ys)
 
 
+def _fit_image(ax, x0: float, x1: float, y0: float, y1: float) -> None:
+    """Fit the axes to an image as matplotlib does: from its first edge to its
+    last, so downwards when ``y0 > y1``, whatever else the axes hold."""
+    _fit_grid(ax, x0, x1, y0, y1)
+    key = (ax._figure_id, ax._index)
+    scales = _state._axes_scales.get(key, ("linear", "linear"))
+    for axis, scale, lim in (("x", scales[0], (x0, x1)), ("y", scales[1], (y0, y1))):
+        if x0 != x1 and y0 != y1 and (scale != "log" or min(lim) > 0):
+            _send_fitted(_shared_bounds(key, axis)[1] or (ax,), axis, lim)
+
+
 def imshow(values: Any, cmap: Any = None, vmin: Optional[float] = None,
            vmax: Optional[float] = None, extent: Optional[Sequence[float]] = None,
            origin: str = "upper", interpolation: str = "nearest", label: str = "",
@@ -2450,6 +2487,11 @@ def imshow(values: Any, cmap: Any = None, vmin: Optional[float] = None,
     ``extent=(x0, x1, y0, y1)`` places the outer cell edges.  The axes fit the
     image tightly; :func:`colorbar` adds its colour scale.
 
+    The y axis points up, so row 0 is at ``y = rows - 1`` and row ``i`` at
+    ``y = rows - 1 - i``: use that for points and texts on the image.  With
+    ``origin="lower"`` row ``i`` is at ``y = i``, row 0 at the bottom.
+    (``spectra.pyplot.imshow`` turns the y axis instead, like matplotlib.)
+
     Usage::
 
         sp.imshow(np.random.rand(32, 48), cmap="magma")
@@ -2460,7 +2502,7 @@ def imshow(values: Any, cmap: Any = None, vmin: Optional[float] = None,
                        interpolation=interpolation, label=label, alpha=alpha)
     rows, cols, _, _ = series._grid
     x0, x1, y0, y1 = extent if extent is not None else (-0.5, cols - 0.5, -0.5, rows - 0.5)
-    _fit_grid(ax, float(x0), float(x1), float(y0), float(y1))
+    _fit_grid(ax, _coord(x0), _coord(x1), _coord(y0), _coord(y1))
     _state._show_if_pending()
     return series
 
@@ -2980,12 +3022,12 @@ def append(series, x_or_y, y=None):
         sp.append(line, [1.0], [2.0])    # append x, y
         sp.append(line, 2.0)             # append single y (x auto-incremented)
     """
-    is_real = lambda v: isinstance(v, numbers.Real) and not isinstance(v, bool)
+    is_real = lambda v: isinstance(v, (numbers.Real, datetime.date)) and not isinstance(v, bool)
     if y is None:
         # Single value mode — auto-increment x per series
         next_x = float(getattr(series, "_easy_auto_x", 0.0))
         if is_real(x_or_y):
-            series.append([next_x], [float(x_or_y)])
+            series.append([next_x], [_coord(x_or_y)])
             try:
                 setattr(series, "_easy_auto_x", next_x + 1.0)
             except Exception:
@@ -3000,8 +3042,8 @@ def append(series, x_or_y, y=None):
                 pass
     else:
         if is_real(x_or_y) and is_real(y):
-            xf = float(x_or_y)
-            series.append([xf], [float(y)])
+            xf = _coord(x_or_y)
+            series.append([xf], [_coord(y)])
             try:
                 setattr(series, "_easy_auto_x", xf + 1.0)
             except Exception:

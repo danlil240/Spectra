@@ -12,11 +12,31 @@
 namespace spectra
 {
 
-Axes& first_plot_or_new(UndoManager* undo, Figure& fig)
+Axes* first_plot(const Figure& fig)
 {
     for (const auto& ax : fig.axes())
         if (ax)
-            return *ax;
+            return ax.get();
+    return nullptr;
+}
+
+AxesBase* first_axes(const Figure& fig)
+{
+    const size_t cells = std::max(fig.axes().size(), fig.all_axes().size());
+    for (size_t i = 0; i < cells; ++i)
+    {
+        if (i < fig.all_axes().size() && fig.all_axes()[i])
+            return fig.all_axes()[i].get();
+        if (i < fig.axes().size() && fig.axes()[i])
+            return fig.axes()[i].get();
+    }
+    return nullptr;
+}
+
+Axes& first_plot_or_new(UndoManager* undo, Figure& fig)
+{
+    if (Axes* ax = first_plot(fig))
+        return *ax;
     // edit_structure() runs the change even with a null manager.
     edit_structure(undo, fig, "New plot", [&](StructureChange&) { fig.subplot(1, 1, 1); });
     return *fig.axes()[0];

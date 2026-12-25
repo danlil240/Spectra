@@ -258,6 +258,58 @@ TEST_F(PanelDockingTest, CloseInTheHeaderMenuHidesThePanel)
     }
 }
 
+// The 3D scene of ROS is drawn under the UI of the main window: elsewhere its panel is empty.
+TEST_F(PanelDockingTest, APanelThatMustStayDockedCannotBeTakenOut)
+{
+    PanelInfo info;
+    info.id              = "test.docked";
+    info.title           = "Test";
+    info.default_visible = true;
+    panel_               = std::make_unique<CallbackPanel>(
+        info,
+        [](bool* open)
+        {
+            ImGuiWindowClass docked_only         = PanelDocking::window_class();
+            docked_only.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoUndocking;
+            ImGui::SetNextWindowClass(&docked_only);
+            ImGui::Begin("Test", open);
+            ImGui::End();
+        });
+    docking_.dock("Test", DockSlot::Right, 0.5f);
+    frames(6);
+    ASSERT_TRUE(docking_.is_docked("Test"));
+
+    ImGuiIO&     io  = ImGui::GetIO();
+    const ImVec2 tab = ImGui::FindWindowByName("Test")->DC.DockTabItemRect.GetCenter();
+    io.AddMousePosEvent(tab.x, tab.y);
+    frames(2);
+    for (const bool down : {true, false, true, false})
+    {
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+        frames(1);
+    }
+    frames(6);
+    EXPECT_TRUE(docking_.is_docked("Test")) << "after a double-click on its header";
+
+    io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+    frames(1);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+    frames(3);
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    ASSERT_EQ(g.OpenPopupStack.Size, 1);
+    const ImGuiWindow* menu = g.OpenPopupStack[0].Window;
+    ASSERT_NE(menu, nullptr);
+    // Open in Own Window is the first entry.
+    io.AddMousePosEvent(menu->Pos.x + menu->Size.x * 0.5f,
+                        menu->Pos.y + menu->WindowPadding.y + ImGui::GetTextLineHeight() * 0.5f);
+    frames(2);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    frames(1);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    frames(6);
+    EXPECT_TRUE(docking_.is_docked("Test")) << "after Open in Own Window";
+}
+
 // Native Wayland: a panel dropped past the edge was as good as lost.
 TEST_F(PanelDockingTest, WithoutOsWindowsAPanelDroppedPastTheEdgeComesBack)
 {

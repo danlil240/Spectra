@@ -7,6 +7,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <map>
+#include <memory>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
@@ -657,6 +658,32 @@ TEST(LayoutResolve, UnresolvedBindingsAreLabelledAndCanBeReplaced)
     EXPECT_FALSE(rebind_slot(result.slots[0], "topic://a", registry, resolver));
 }
 
+// The allocator often gives a new series the address of the one just deleted.
+TEST(LayoutResolve, ASlotDoesNotTakeANewSeriesAtItsAddress)
+{
+    auto fig  = make_dashboard();
+    auto data = capture_layout(*fig);
+
+    FakeCsv         csv;   // flight.csv missing
+    FigureRegistry  registry;
+    BindingResolver resolver(nullptr, &csv);
+    auto            result = instantiate_layout(data, registry, resolver);
+    auto&           slot   = result.slots[1];
+    auto*           temp   = dynamic_cast<ScatterSeries*>(
+        registry.get(result.figure_ids[0])->axes()[1]->series()[0].get());
+    ASSERT_NE(temp, nullptr);
+    ASSERT_EQ(find_series(registry, slot.figure_id, slot.series), temp);
+
+    std::destroy_at(temp);
+    std::construct_at(temp);
+    temp->label("my own data");
+    csv.add("flight.csv", {"temp"}, {{1.0f, 2.0f}});
+    EXPECT_EQ(find_series(registry, slot.figure_id, slot.series), nullptr);
+    EXPECT_FALSE(rebind_slot(slot, slot.uri, registry, resolver));
+    EXPECT_EQ(temp->point_count(), 0u);
+    EXPECT_EQ(temp->label(), "my own data");
+}
+
 TEST(LayoutResolve, NoProvidersMeansUnresolved)
 {
     LineSeries      s;
@@ -826,6 +853,190 @@ TEST(LayoutSession, SavedLabelsAndCsvReplacement)
     fs::remove_all(cfg);
 }
 
+namespace
+{
+
+// A window that opened the layout file @p layout, and what one of its figures
+// holds.
+struct OpenedLayout
+{
+    explicit OpenedLayout(const std::string& layout, std::vector<std::string> other_dirs = {})
+    {
+        WorkspaceData data;
+        EXPECT_TRUE(Workspace::load(layout, data));
+        session.set_figure_registry(&registry);
+        for (const auto& dir : Workspace::layout_search_dirs(data, layout, other_dirs))
+            session.csv_provider().add_search_dir(dir);
+        auto result = instantiate_layout(data, registry, session.resolver());
+        figure      = registry.get(result.figure_ids.at(0));
+        session.adopt(std::move(result));
+    }
+
+    // File > Export > Shareable Layout.
+    void export_to(const std::string& layout)
+    {
+        WorkspaceData data;
+        session.with_saved_labels(
+            [&] { data = Workspace::capture({figure}, 0, "dark", true, 300.0f, false); });
+        Workspace::make_layout(data);
+        std::map<std::string, std::string> files;
+        std::vector<std::string>           dirs;
+        for (const auto& series : data.figures.at(0).series)
+        {
+            const auto        b     = parse_data_binding(series.binding);
+            const std::string found = session.csv_provider().locate(b->source);
+            files[b->source]        = found;
+            dirs.push_back(fs::path(found).parent_path().string());
+        }
+        Workspace::set_layout_data_dirs(data, dirs, layout);
+        keep_csv_files(data, layout, files);
+        EXPECT_TRUE(Workspace::save(layout, data));
+    }
+
+    Series&     series(size_t i) { return *figure->axes().at(0)->series_mut().at(i); }
+    double      first_y(size_t i) { return line(i).y_offset() + line(i).y_at(0); }
+    LineSeries& line(size_t i) { return dynamic_cast<LineSeries&>(series(i)); }
+    std::string file(size_t i) { return fs::path(session.slots().at(i).result.file).string(); }
+
+    FigureRegistry registry;
+    LayoutSession  session;
+    Figure*        figure = nullptr;
+};
+
+void write_text(const fs::path& path, const std::string& text)
+{
+    fs::create_directories(path.parent_path());
+    std::ofstream(path) << text;
+}
+
+// A layout of one line per binding.
+void write_layout(const fs::path& path, const std::vector<std::string>& bindings)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    for (const auto& uri : bindings)
+        ax.line().label(uri.substr(uri.find('#') + 1)).set_data_binding(uri);
+    auto data = Workspace::capture({&fig}, 0, "dark", true, 300.0f, false);
+    Workspace::make_layout(data);
+    fs::create_directories(path.parent_path());
+    ASSERT_TRUE(Workspace::save(path.string(), data));
+}
+
+}   // namespace
+
+// Replace file... in the Data Bindings window: the layout exported after it
+// opens with the new file, though the old one is still found.
+TEST(LayoutSession, AReplacedCsvIsWhatIsSaved)
+{
+    const fs::path root = temp_path("replaced");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    write_text(root / "d1/day1.csv", "when,a,b\n01/02/2024,1,2\n02/02/2024,3,4\n");
+    write_text(root / "d2/day 2.csv", "when,a\n01/03/2024,10\n02/03/2024,30\n");
+    write_text(root / "d1/other.csv", "a\n7\n");
+    write_layout(root / "d1/first.spectra",
+                 {"csv://day1.csv?x=when&dates=dmy#a",
+                  "csv://other.csv#a",
+                  "csv://day1.csv#a",
+                  "csv://day1.csv#b"});
+
+    OpenedLayout first((root / "d1/first.spectra").string());
+    ASSERT_EQ(first.session.unresolved_count(), 0u);
+    EXPECT_EQ(first.session.use_csv_file("day1.csv", (root / "d2/day 2.csv").string()), 2u);
+
+    // Every series of the file, with its columns and dates; no other one.
+    const std::vector<std::string> expected = {"csv://day 2.csv?x=when&dates=dmy#a",
+                                               "csv://other.csv#a",
+                                               "csv://day 2.csv#a",
+                                               "csv://day 2.csv#b"};
+    for (size_t i = 0; i < expected.size(); ++i)
+    {
+        EXPECT_EQ(first.session.slots()[i].uri, expected[i]);
+        EXPECT_EQ(first.series(i).data_binding(), expected[i]);
+    }
+    EXPECT_EQ(fs::path(first.file(0)), root / "d2/day 2.csv");
+    EXPECT_EQ(fs::path(first.file(1)), root / "d1/other.csv");
+    // The new file has no column b: said with its name, and not saved as day 1.
+    EXPECT_EQ(first.session.slots()[3].result.message, "no column 'b' in day 2.csv");
+    // Another layout that names the old file still gets that file.
+    EXPECT_EQ(fs::path(first.session.csv_provider().locate("day1.csv")), root / "d1/day1.csv");
+
+    const std::string second = (root / "d3/second.spectra").string();
+    fs::create_directories(root / "d3");
+    first.export_to(second);
+    OpenedLayout reopened(second, {(root / "d1").string()});
+    for (size_t i = 0; i < expected.size(); ++i)
+        EXPECT_EQ(reopened.series(i).data_binding(), expected[i]);
+    EXPECT_EQ(reopened.session.unresolved_count(), 1u);
+    EXPECT_EQ(reopened.first_y(0), 10.0);
+    EXPECT_EQ(reopened.line(0).x_offset() + reopened.line(0).x_at(0), 1709251200.0);   // 1 March
+    EXPECT_EQ(reopened.first_y(1), 7.0);
+    EXPECT_EQ(reopened.first_y(2), 10.0);
+    fs::remove_all(root);
+}
+
+// The new file has the name of the old one, in another folder.
+TEST(LayoutSession, AReplacedCsvOfTheSameNameIsWhatIsSaved)
+{
+    const fs::path root = temp_path("samename");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    write_text(root / "d1/log.csv", "t,a\n0,1\n");
+    write_text(root / "d2/log.csv", "t,a\n0,10\n");
+    write_layout(root / "d1/first.spectra", {"csv://log.csv?x=t#a"});
+
+    OpenedLayout first((root / "d1/first.spectra").string());
+    ASSERT_EQ(first.first_y(0), 1.0);
+    EXPECT_EQ(first.session.use_csv_file("log.csv", (root / "d2/log.csv").string()), 1u);
+    EXPECT_EQ(first.first_y(0), 10.0);
+    EXPECT_EQ(fs::path(first.file(0)), root / "d2/log.csv");
+
+    // Next to the old file, next to the new one, and next to neither.
+    fs::create_directories(root / "d3");
+    for (const char* folder : {"d1", "d2", "d3"})
+    {
+        const std::string layout = (root / folder / "second.spectra").string();
+        first.export_to(layout);
+        OpenedLayout reopened(layout, {(root / "d1").string()});
+        EXPECT_EQ(reopened.first_y(0), 10.0) << folder;
+        EXPECT_EQ(fs::path(reopened.file(0)), root / "d2/log.csv") << folder;
+        // The folder is only named where the name alone finds the other file.
+        EXPECT_EQ(
+            reopened.series(0).data_binding(),
+            folder == std::string("d1") ? "csv://../d2/log.csv?x=t#a" : "csv://log.csv?x=t#a");
+        // And it can be exported again from there.
+        reopened.export_to((root / "d3/third.spectra").string());
+        EXPECT_EQ(OpenedLayout((root / "d3/third.spectra").string()).first_y(0), 10.0) << folder;
+    }
+    fs::remove_all(root);
+}
+
+// The name of the new file is taken by a file that other series use.
+TEST(LayoutSession, AReplacedCsvIsNotMixedUpWithAnotherOfItsName)
+{
+    const fs::path root = temp_path("taken");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    write_text(root / "d1/a.csv", "v\n1\n");
+    write_text(root / "d1/b.csv", "v\n2\n");
+    write_text(root / "d2/b.csv", "v\n20\n");
+    write_layout(root / "d1/first.spectra", {"csv://a.csv#v", "csv://b.csv#v"});
+
+    OpenedLayout first((root / "d1/first.spectra").string());
+    EXPECT_EQ(first.session.use_csv_file("a.csv", (root / "d2/b.csv").string()), 1u);
+    EXPECT_EQ(first.series(1).data_binding(), "csv://b.csv#v");
+    EXPECT_NE(first.series(0).data_binding(), first.series(1).data_binding());
+    for (const char* folder : {"d1", "d2"})
+    {
+        const std::string layout = (root / folder / "second.spectra").string();
+        first.export_to(layout);
+        OpenedLayout reopened(layout);
+        EXPECT_EQ(reopened.first_y(0), 20.0) << folder;
+        EXPECT_EQ(reopened.first_y(1), 2.0) << folder;
+    }
+    fs::remove_all(root);
+}
+
 TEST(LayoutRecent, KeepsMostRecentFirstAndCaps)
 {
     // Entries are stored absolute ("/d" becomes "D:\\d" on Windows).
@@ -867,6 +1078,17 @@ TEST(LayoutDock, FigureIdsAreRemapped)
     // Unknown ids are kept.
     EXPECT_EQ(remap_dock_figures(R"({"figure":5})", [](FigureId) { return std::nullopt; }),
               R"({"figure":5})");
+}
+
+TEST(LayoutDock, EveryTabOfAPaneIsRemapped)
+{
+    const std::string dock =
+        R"({"active":2,"root":{"id":2,"leaf":true,"figure":2,"figures":[30,2,5],"active_local":1}})";
+    EXPECT_EQ(
+        remap_dock_figures(dock,
+                           [](FigureId id) -> std::optional<FigureId>
+                           { return id == 5 ? std::nullopt : std::optional<FigureId>(id + 1); }),
+        R"({"active":3,"root":{"id":2,"leaf":true,"figure":3,"figures":[31,3,5],"active_local":1}})");
 }
 
 // ─── Pending topic subscriptions ────────────────────────────────────────────

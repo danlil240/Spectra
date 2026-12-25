@@ -222,6 +222,7 @@ bool SplitPane::unsplit(bool keep_first)
         return false;
     }
 
+    id_ = kept->id_;
     if (kept->is_leaf())
     {
         // Simple case: kept child is a leaf — absorb ALL its figures
@@ -618,6 +619,10 @@ std::unique_ptr<SplitPane> SplitPane::deserialize(const std::string& data)
                     if (active_idx < pane->figure_count())
                         pane->set_active_local_index(active_idx);
                 }
+                // The same figure, except in files up to 0.8.1: see
+                // dock_arrange::restore_saved().
+                if (!fig_str.empty())
+                    pane->set_figure_index(fig_idx);
             }
         }
         return pane;
@@ -955,22 +960,29 @@ SplitPane* SplitViewManager::find_splitter_recursive(SplitPane* node, float x, f
 void SplitViewManager::begin_splitter_drag(SplitPane* splitter_pane, float mouse_pos)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    dragging_splitter_ = splitter_pane;
+    dragging_splitter_ = splitter_pane ? splitter_pane->id() : 0;
     drag_start_pos_    = mouse_pos;
     drag_start_ratio_  = splitter_pane ? splitter_pane->split_ratio() : 0.5f;
+}
+
+SplitPane* SplitViewManager::dragging_splitter() const
+{
+    SplitPane* node = root_ && dragging_splitter_ ? root_->find_by_id(dragging_splitter_) : nullptr;
+    return node && node->is_split() ? node : nullptr;
 }
 
 void SplitViewManager::update_splitter_drag(float mouse_pos)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!dragging_splitter_)
+    SplitPane*                  splitter = dragging_splitter();
+    if (!splitter)
         return;
 
-    Rect  b     = dragging_splitter_->bounds();
+    Rect  b     = splitter->bounds();
     float delta = mouse_pos - drag_start_pos_;
 
     float total_size = NAN;
-    if (dragging_splitter_->split_direction() == SplitDirection::Horizontal)
+    if (splitter->split_direction() == SplitDirection::Horizontal)
     {
         total_size = b.w;
     }
@@ -992,14 +1004,14 @@ void SplitViewManager::update_splitter_drag(float mouse_pos)
     float hi        = std::min(SplitPane::MAX_RATIO, max_ratio);
     new_ratio       = (lo > hi) ? 0.5f : std::clamp(new_ratio, lo, hi);
 
-    dragging_splitter_->set_split_ratio(new_ratio);
+    splitter->set_split_ratio(new_ratio);
     recompute_layout();
 }
 
 void SplitViewManager::end_splitter_drag()
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    dragging_splitter_ = nullptr;
+    dragging_splitter_ = 0;
 }
 
 std::string SplitViewManager::serialize() const

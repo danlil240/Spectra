@@ -42,6 +42,19 @@ double finite_mean(const SampleChunk& values, size_t count, size_t first = 0, si
     return n > 0 ? sum / static_cast<double>(n) : 0.0;
 }
 
+// Bounds before the first finite value: a coordinate without any keeps them, and
+// vec3_min() and vec3_max() then take the bounds of the other series.
+constexpr double NO_BOUND = std::numeric_limits<double>::quiet_NaN();
+
+// Widens [lo, hi] by a value.  A gap (NaN) or an infinite value has no place on an axis.
+void add_finite(double v, double& lo, double& hi)
+{
+    if (!std::isfinite(v))
+        return;
+    lo = std::fmin(lo, v);
+    hi = std::fmax(hi, v);
+}
+
 // Point i of a series of coordinates, or of interleaved vertices.
 template <typename Point>
 void get_bounds_of(size_t n, const Point& point, vec3& min_out, vec3& max_out)
@@ -51,16 +64,13 @@ void get_bounds_of(size_t n, const Point& point, vec3& min_out, vec3& max_out)
         min_out = max_out = {0.0f, 0.0f, 0.0f};
         return;
     }
-    min_out = max_out = point(0);
-    for (size_t i = 1; i < n; ++i)
+    min_out = max_out = {NO_BOUND, NO_BOUND, NO_BOUND};
+    for (size_t i = 0; i < n; ++i)
     {
         const vec3 p = point(i);
-        min_out.x    = std::fmin(min_out.x, p.x);
-        min_out.y    = std::fmin(min_out.y, p.y);
-        min_out.z    = std::fmin(min_out.z, p.z);
-        max_out.x    = std::fmax(max_out.x, p.x);
-        max_out.y    = std::fmax(max_out.y, p.y);
-        max_out.z    = std::fmax(max_out.z, p.z);
+        add_finite(p.x, min_out.x, max_out.x);
+        add_finite(p.y, min_out.y, max_out.y);
+        add_finite(p.z, min_out.z, max_out.z);
     }
 }
 
@@ -625,9 +635,9 @@ void SurfaceSeries::get_bounds(vec3& min_out, vec3& max_out) const
         return;
     const auto range = [](const auto& values, double& lo, double& hi)
     {
-        const auto [min, max] = std::minmax_element(values.begin(), values.end());
-        lo                    = *min;
-        hi                    = *max;
+        lo = hi = NO_BOUND;
+        for (const double v : values)
+            add_finite(v, lo, hi);
     };
     const auto of = [&](const detail::Coordinates& c, double& lo, double& hi)
     {

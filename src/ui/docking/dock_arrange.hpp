@@ -7,6 +7,7 @@
 #include <spectra/fwd.hpp>
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "ui/docking/dock_system.hpp"
@@ -42,6 +43,14 @@ Snapshot capture(const DockSystem& dock);
 // not mention are added as tabs of the active pane, so no figure is ever left
 // without a tab.
 void restore(DockSystem& dock, const Snapshot& snap, const std::vector<FigureId>& existing);
+
+// Rebuild the split tree from the dock state of a file, which has figure
+// positions in place of ids: `figures` are the figures now, in that order.
+// As with restore() each of them gets a tab, and no pane is empty.  Returns
+// false, with nothing changed, when `state` cannot be read.
+bool restore_saved(DockSystem&                  dock,
+                   const std::string&           state,
+                   const std::vector<FigureId>& figures);
 
 enum class Mode
 {

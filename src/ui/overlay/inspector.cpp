@@ -37,6 +37,7 @@
     #include "ui/overlay/legend_swatch.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/input/input.hpp"
+    #include "ui/input/view_history.hpp"
     #include "ui/plot/plot_annotations.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
@@ -1657,7 +1658,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             }
             if (widgets::button_field("Auto-fit Now"))
             {
-                ax.auto_fit();
+                fit_view(ax);
             }
             widgets::end_group();
             widgets::end_animated_section();

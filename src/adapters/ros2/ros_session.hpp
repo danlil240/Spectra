@@ -336,12 +336,20 @@ class RosSessionManager
     std::vector<std::string> load_favorites();
     bool                     save_favorites(const std::vector<std::string>& topics);
 
+    // Whether the user switched Live-edit on in the Parameter Editor, in
+    // <config dir>/ros_param_editor.json.  Not part of a session: one that somebody else
+    // saved must not write to a robot.
+    bool load_param_live_edit();
+    bool save_param_live_edit(bool on);
+
     // ------------------------------------------------------------------
     // Paths
     // ------------------------------------------------------------------
 
     // Default favorite topics path: ~/.config/spectra/ros_favorites.json
     static std::string default_favorites_path();
+
+    static std::string default_param_editor_path();
 
     // Autosave file: <config dir>/ros_autosave.session.json
     static std::string default_autosave_path();

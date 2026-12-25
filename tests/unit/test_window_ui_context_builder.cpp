@@ -4,6 +4,8 @@
 #include <fstream>
 #include <memory>
 #include <vector>
+#include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
 #include <spectra/series.hpp>
@@ -379,6 +381,41 @@ TEST_F(WindowUIContextBuilderTest, FilePlotsGoToTheFigureOfTheWindow)
 
     EXPECT_TRUE(ui_ctx->log_browser_panel.has_axes_provider());
     EXPECT_TRUE(ui_ctx->log_browser_panel.has_figure_factory());
+}
+
+// Histograms need a plot of their own, and a figure with a 3D plot has no room
+// for another: they go into a new figure, wherever its 3D plot is.
+TEST_F(WindowUIContextBuilderTest, FileHistogramNextToA3DPlotGetsANewFigure)
+{
+    for (const int cell_3d : {1, 2})
+    {
+        SCOPED_TRACE(cell_3d);
+        auto  owned = std::make_unique<Figure>(FigureConfig{.width = 800, .height = 600});
+        auto& in3d  = owned->subplot3d(1, 2, cell_3d);
+        auto& in2d  = owned->subplot(1, 2, 3 - cell_3d);
+        in2d.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+        const Figure&               mixed = *owned;
+        WindowUIContextBuildOptions options;
+        options.registry                 = &registry_;
+        options.theme_mgr                = &theme_mgr_;
+        options.initial_figure_id        = registry_.register_figure(std::move(owned));
+        options.create_imgui_integration = true;
+        auto ui_ctx                      = build_window_ui_context(options);
+        ASSERT_NE(ui_ctx, nullptr);
+
+        const size_t   figures = registry_.all_ids().size();
+        CsvPlotRequest request;
+        request.path   = "f.csv";
+        request.data   = std::make_shared<const CsvData>(parse_csv_text("t,v\n0,1\n1,2\n2,4\n"));
+        request.x_col  = 0;
+        request.y_cols = {1};
+        request.kind   = PlotKind::Histogram;
+        ui_ctx->imgui_ui->csv_plot_callback()(request);
+        EXPECT_EQ(registry_.all_ids().size(), figures + 1);
+        EXPECT_EQ(in2d.series().size(), 1u);
+        EXPECT_TRUE(in3d.series().empty());
+        EXPECT_EQ(mixed.get_axes(static_cast<size_t>(cell_3d - 1)), nullptr);
+    }
 }
 
 // A field of the Log Browser is one undo step, in a plot that is there and in the one made for

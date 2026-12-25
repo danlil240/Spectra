@@ -15,21 +15,29 @@
 
     #include <gtest/gtest.h>
 
+    #include <algorithm>
     #include <atomic>
     #include <chrono>
     #include <cstdio>
+    #include <cstdlib>
     #include <filesystem>
     #include <mutex>
+    #include <sstream>
     #include <string>
     #include <thread>
     #include <vector>
 
     #include <rclcpp/rclcpp.hpp>
+    #include <rosbag2_cpp/reader.hpp>
     #include <std_msgs/msg/float64.hpp>
     #include <geometry_msgs/msg/twist.hpp>
 
+    #include "bag_message_compat.hpp"
     #include "bag_recorder.hpp"
     #include "bag_reader.hpp"
+    #if defined(SPECTRA_ROSBAG2_RECV_TIMESTAMP)
+        #include <rosbag2_storage/qos.hpp>
+    #endif
 
 namespace fs = std::filesystem;
 using namespace spectra::adapters::ros2;
@@ -1026,6 +1034,166 @@ TEST_F(BagRecorderTest, Recording_BestEffortAndLatchedTopicsAreInTheBag)
     EXPECT_EQ(messages_in_bag(path, "/rec_tl"), 1u);
     EXPECT_EQ(messages_in_bag(path, "/rec_rel"), 10u);
 }
+
+// sqlite3, and mcap where its plugin is installed: Humble's base packages leave it out.
+static std::vector<std::string> installed_storages()
+{
+    const char*        prefixes = std::getenv("AMENT_PREFIX_PATH");
+    std::istringstream list(prefixes ? prefixes : "");
+    for (std::string prefix; std::getline(list, prefix, ':');)
+    {
+        if (fs::exists(prefix + "/share/rosbag2_storage_mcap"))
+            return {"sqlite3", "mcap"};
+    }
+    return {"sqlite3"};
+}
+
+// What the bag (its folder, or one of its files) says of `topic`.
+static rosbag2_storage::TopicMetadata stored_topic(const std::string& uri,
+                                                   const std::string& storage_id,
+                                                   const std::string& topic)
+{
+    rosbag2_storage::StorageOptions options;
+    options.uri        = uri;
+    options.storage_id = storage_id;
+    rosbag2_cpp::Reader reader;
+    reader.open(options);
+    for (const auto& stored : reader.get_all_topics_and_types())
+    {
+        if (stored.name == topic)
+            return stored;
+    }
+    ADD_FAILURE() << topic << " is not in " << uri;
+    return {};
+}
+
+// The stored offers, the strongest first.
+static std::vector<TopicQos> stored_offers(const rosbag2_storage::TopicMetadata& topic)
+{
+    std::vector<TopicQos> offers;
+    #if defined(SPECTRA_ROSBAG2_RECV_TIMESTAMP)
+    for (const rclcpp::QoS& qos : topic.offered_qos_profiles)
+    {
+        offers.push_back({qos.reliability() == rclcpp::ReliabilityPolicy::Reliable,
+                          qos.durability() == rclcpp::DurabilityPolicy::TransientLocal});
+    }
+    #else
+    std::istringstream words(topic.offered_qos_profiles);
+    for (std::string word; words >> word;)
+    {
+        int value = 0;
+        if (word == "reliability:" && words >> value)
+            offers.push_back({value == RMW_QOS_POLICY_RELIABILITY_RELIABLE, false});
+        else if (word == "durability:" && words >> value)
+            offers.back().transient_local = value == RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL;
+    }
+    #endif
+    std::sort(offers.begin(),
+              offers.end(),
+              [](const TopicQos& a, const TopicQos& b)
+              { return a.reliable + a.transient_local > b.reliable + b.transient_local; });
+    return offers;
+}
+
+// `ros2 bag play` publishes with the QoS that it finds in the bag.
+TEST_F(BagRecorderTest, TheBagKeepsTheQosOfEveryPublisher)
+{
+    using Float64 = std_msgs::msg::Float64;
+    auto latched =
+        node_->create_publisher<Float64>("/rec_q_tl", rclcpp::QoS(1).reliable().transient_local());
+    auto best_effort = node_->create_publisher<Float64>("/rec_q_be", rclcpp::QoS(5).best_effort());
+    auto two_a       = node_->create_publisher<Float64>("/rec_q_two", rclcpp::QoS(5).best_effort());
+    auto two_b =
+        node_->create_publisher<Float64>("/rec_q_two", rclcpp::QoS(1).reliable().transient_local());
+    latched->publish(Float64());
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    const std::vector<TopicQos> keeps{{true, true}};
+    const std::vector<TopicQos> loses{{false, false}};
+    const std::vector<TopicQos> both{{true, true}, {false, false}};
+    for (const std::string& storage : installed_storages())
+    {
+        SCOPED_TRACE(storage);
+        const std::string path = make_tmp_dir("offers_" + storage) + "/bag";
+        std::string       second;
+        BagRecorder       rec(node_);
+        rec.set_storage_id(storage);
+        rec.set_max_size_bytes(1);   // a new file after every message
+        rec.set_split_callback(
+            [&](const RecordingSplitInfo& info)
+            {
+                if (second.empty())
+                    second = info.new_path;
+            });
+        ASSERT_TRUE(rec.start(path, {"/rec_q_tl", "/rec_q_be", "/rec_q_two"})) << rec.last_error();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        rec.stop();
+
+        ASSERT_FALSE(second.empty());
+        std::vector<std::string> uris{path, second};
+        for (const auto& entry : fs::directory_iterator(path))
+        {
+            if (entry.path().extension() != ".yaml")
+                uris.push_back(entry.path().string());   // a file on its own, without metadata.yaml
+        }
+        EXPECT_EQ(uris.size(), 3u);
+        for (const std::string& uri : uris)
+        {
+            SCOPED_TRACE(uri);
+            EXPECT_EQ(stored_offers(stored_topic(uri, storage, "/rec_q_tl")), keeps);
+            EXPECT_EQ(stored_offers(stored_topic(uri, storage, "/rec_q_be")), loses);
+            EXPECT_EQ(stored_offers(stored_topic(uri, storage, "/rec_q_two")), both);
+    #if defined(SPECTRA_ROSBAG2_RECV_TIMESTAMP)
+            EXPECT_EQ(stored_topic(uri, storage, "/rec_q_tl").type_description_hash.substr(0, 7),
+                      "RIHS01_");
+    #endif
+        }
+    }
+}
+
+// A topic that somebody listens to is known before the node that publishes it runs.
+TEST_F(BagRecorderTest, TheBagKeepsTheQosOfAPublisherThatCameLater)
+{
+    using Float64    = std_msgs::msg::Float64;
+    const auto qos   = rclcpp::QoS(1).reliable().transient_local();
+    auto       heard = node_->create_subscription<Float64>("/rec_q_late",
+                                                     qos,
+                                                     [](std::shared_ptr<const Float64>) {});
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    for (const std::string& storage : installed_storages())
+    {
+        SCOPED_TRACE(storage);
+        const std::string path = make_tmp_dir("late_" + storage) + "/bag";
+        BagRecorder       rec(node_);
+        rec.set_storage_id(storage);
+        ASSERT_TRUE(rec.start(path, {"/rec_q_late"})) << rec.last_error();
+        auto latched = node_->create_publisher<Float64>("/rec_q_late", qos);
+        latched->publish(Float64());
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+        while (rec.recorded_message_count() == 0 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        rec.stop();
+
+        EXPECT_EQ(rec.recorded_message_count(), 1u) << rec.last_error();
+        const std::vector<TopicQos> keeps{{true, true}};
+        EXPECT_EQ(stored_offers(stored_topic(path, storage, "/rec_q_late")), keeps);
+    }
+}
+
+    #if defined(SPECTRA_ROSBAG2_RECV_TIMESTAMP)
+// What a build for Humble writes, read by the rosbag2 of this one (5: Humble's version).
+TEST(BagQosText, IsReadBackByRosbag2)
+{
+    const std::vector<rclcpp::QoS> offered{
+        rclcpp::QoS(1).reliable().transient_local(),
+        rclcpp::QoS(5).best_effort().deadline(rclcpp::Duration(2, 500)),
+    };
+    const std::string text = bag_compat::qos_profiles_yaml(offered);
+    EXPECT_EQ(rosbag2_storage::to_rclcpp_qos_vector(text, 5), offered) << text;
+    EXPECT_TRUE(bag_compat::qos_profiles_yaml({}).empty());
+}
+    #endif
 
 TEST_F(BagRecorderTest, Start_SkipsATopicThatCannotBeRecorded)
 {

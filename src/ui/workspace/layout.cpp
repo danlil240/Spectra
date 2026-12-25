@@ -12,6 +12,8 @@
 #include <system_error>
 
 #include "core/config_paths.hpp"
+#include "core/data_binding.hpp"
+#include "core/figure_lookup.hpp"
 
 namespace spectra
 {
@@ -30,29 +32,12 @@ std::string unresolved_label(const std::string& label, const std::string& uri)
     return label.empty() ? "[unresolved: " + what + "]" : label + " [unresolved: " + what + "]";
 }
 
-Series* find_series(const FigureRegistry& registry, FigureId figure_id, const Series* series)
+Series* find_series(const FigureRegistry&          registry,
+                    FigureId                       figure_id,
+                    const SeriesRef<const Series>& series)
 {
-    if (!series)
-        return nullptr;
-    Figure* fig = registry.get(figure_id);
-    if (!fig)
-        return nullptr;
-    Series* found = nullptr;
-    fig->for_each_axes(
-        [&](AxesBase* ax)
-        {
-            if (found)
-                return;
-            for (auto& s : ax->series_mut())
-            {
-                if (s.get() == series)
-                {
-                    found = s.get();
-                    return;
-                }
-            }
-        });
-    return found;
+    const Figure* fig = registry.get(figure_id);
+    return fig ? find_series(*fig, series.id()) : nullptr;
 }
 
 namespace
@@ -142,17 +127,54 @@ bool rebind_slot(LayoutBindingSlot&     slot,
     return true;
 }
 
+void keep_csv_files(WorkspaceData&                            data,
+                    const std::string&                        layout_path,
+                    const std::map<std::string, std::string>& files)
+{
+    namespace fs = std::filesystem;
+    std::error_code        ec;
+    FileCsvBindingProvider csv;
+    for (const std::string& dir : Workspace::layout_search_dirs(data, layout_path, {}))
+        csv.add_search_dir(dir);
+    for (auto& fig : data.figures)
+    {
+        for (auto& ss : fig.series)
+        {
+            auto binding = parse_data_binding(ss.binding);
+            if (!binding || binding->scheme != BindingScheme::Csv)
+                continue;
+            const auto file = files.find(binding->source);
+            if (file == files.end() || !fs::is_regular_file(file->second, ec)
+                || fs::equivalent(csv.locate(binding->source), file->second, ec))
+                continue;
+            const fs::path path = fs::absolute(file->second, ec).lexically_normal();
+            const fs::path base =
+                fs::absolute(fs::path(layout_path), ec).parent_path().lexically_normal();
+            const fs::path rel = path.lexically_relative(base);   // empty: on another drive
+            binding->source    = (rel.empty() ? path : rel).generic_string();
+            ss.binding         = format_data_binding(*binding);
+        }
+    }
+}
+
 std::string remap_dock_figures(const std::string&                                      dock_state,
                                const std::function<std::optional<FigureId>(FigureId)>& map)
 {
     std::string out;
     out.reserve(dock_state.size());
-    size_t pos = 0;
+    size_t pos     = 0;
+    bool   in_list = false;   // after a number of "figures":[1,2]
     while (pos < dock_state.size())
     {
         size_t next = std::string::npos;
         size_t klen = 0;
-        for (const char* key : {"\"figure\":", "\"active\":"})
+        in_list     = in_list && dock_state[pos] == ',';
+        if (in_list)
+        {
+            next = pos;
+            klen = 1;
+        }
+        for (const char* key : {"\"figure\":", "\"figures\":[", "\"active\":"})
         {
             const size_t p = dock_state.find(key, pos);
             if (p < next)
@@ -167,7 +189,8 @@ std::string remap_dock_figures(const std::string&                               
             break;
         }
         const size_t num_start = next + klen;
-        size_t       num_end   = num_start;
+        in_list                = in_list || dock_state[num_start - 1] == '[';
+        size_t num_end         = num_start;
         while (num_end < dock_state.size()
                && std::isdigit(static_cast<unsigned char>(dock_state[num_end])))
             ++num_end;

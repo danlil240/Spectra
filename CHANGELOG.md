@@ -24,6 +24,13 @@ summarise the main changes rather than listing every commit.
 - Topics, Log Browser and Plugins open docked at a side of the window, no longer over the plot.
 - A tab dragged out of its window opens with the tab under the cursor. The card on the cursor has the
   shape of the window, is held by its title, and shows over other Spectra windows too.
+- ROS: the Parameter Editor sends a value only when you press **Apply**, unless you switch on Live-edit,
+  which is remembered. Before, dragging the mouse over a number changed the robot at once. Numbers with a
+  range have a slider with its ends, others an input field.
+- Zooming out stops at a very wide view (10^15, or far around the data if it needs more).
+- `spectra.pyplot.imshow` puts row `i` at `y = i`, like matplotlib: with row 0 at the top, the y axis runs
+  downwards. Points, lines and texts drawn on an image are now on the right row. If your code turned the
+  rows round to make up for this, remove that. `spectra.imshow` is unchanged.
 
 ### Removed
 
@@ -57,6 +64,35 @@ summarise the main changes rather than listing every commit.
 - On the same displays, annotations, texts of shapes, numbers in heatmaps, colorbars, menus, the status bar,
   the handle of the inspector, the hint in a plot without data, and lines and labels in 3D ROS scenes are as
   large as at 100 % too, and axes no longer get about twice as many ticks. Exported files are unchanged.
+- Dragging the tab of a figure with a 3D plot first and a 2D plot after it out of the window ended the
+  program; so did adding a series to it through automation. In such figures reference lines, Edit Axes,
+  Paste Series and dropped fields could do nothing, and a CSV could be drawn over the 3D plot.
+- Undoing or closing a pane while dragging the divider between split panes could crash the app.
+- Zooming far out on a chart with named categories no longer fills all memory.
+- ROS: a loop in the TF tree crashed the TF Tree panel. The panel now names the frames of the loop.
+- GIF recordings open again: every GIF of a window was damaged, and viewers showed an error or a black
+  picture.
+- ROS: bags recorded in Spectra keep the QoS of every topic, so `ros2 bag play` delivers `/tf_static`, `/map`
+  and `/robot_description` to late subscribers.
+- After you delete a live topic line, its samples no longer go on into the next line you add. The live
+  window also no longer stays at the time of the deleted topic.
+- A split view comes back with the right plot in each pane from a saved file, a layout or crash recovery.
+  Files saved wrong by earlier versions open correctly too.
+- A layout exported after **Replace file...** in Data Bindings opens with the new file, not the old one.
+- 14-digit numbers in a CSV file, such as nanosecond counters, are no longer turned into dates.
+- Double-clicking a cell in the Data Editor and typing replaces the whole value. Before, only part of it was
+  replaced, so 5 could become 50699.
+- A formula preset that names a series gives the same values as Apply when the series has a large offset,
+  such as a pressure or a latitude.
+- A 3D surface with gaps (NaN) in its first or last cell is no longer drawn flat in an empty box, and
+  infinite values no longer spoil the automatic limits of 3D plots.
+- An axis that runs from high to low, such as `ylim(100, 0)`, shows all its labels; before, only one was
+  left. Zooming it with the wheel, a right-drag or a box works, and fitting the view keeps its direction.
+  Before, one notch of the wheel collapsed the view, and a box or a fit turned the axis round.
+- Python: dates without a time zone are drawn at the time given. Before, `datetime` values were moved by the
+  time zone of the PC, so they did not match the same times as NumPy dates. Limits, ticks, reference lines
+  and texts take dates too.
+- Python: `pyplot.plot(x, y, marker="o")` draws the line with its markers, not only the markers.
 
 ## [0.8.1] - 2026-12-24
 

@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 def _finite_limits(lo: float, hi: float) -> Tuple[float, float]:
     """The limits as floats; ValueError for NaN or infinity, which draw nothing."""
-    lo, hi = float(lo), float(hi)
+    lo, hi = _coord(lo), _coord(hi)
     if not (math.isfinite(lo) and math.isfinite(hi)):
         raise ValueError(f"axis limits must be finite, got {lo} and {hi}")
     return lo, hi
@@ -346,7 +346,7 @@ class Axes:
             "value_decimals": max(0, min(9, int(decimals))),
         }
         if extent is not None:
-            ext = [float(v) for v in extent]
+            ext = _floats(list(extent))
             if len(ext) != 4 or not all(math.isfinite(v) for v in ext):
                 raise ValueError("extent must be 4 finite numbers (x0, x1, y0, y1)")
             kind_values["extent"] = tuple(ext)
@@ -716,7 +716,7 @@ class Axes:
         if ticks is None:
             pos: List[float] = []
         else:
-            pos = [float(t) for t in ticks]
+            pos = _floats(ticks)
             if not all(math.isfinite(p) for p in pos):
                 raise ValueError("tick positions must be finite")
         names: List[str] = []
@@ -871,7 +871,7 @@ class Axes:
         ann._font_size = float(fontsize)
         ann._halign = 1
         ann._valign = 1
-        ann._arrow = (float(xy[0]), float(xy[1]))
+        ann._arrow = (_coord(xy[0]), _coord(xy[1]))
         ann._set_style(bbox, halo, rotation)
         ann._send(append=True)
         self._annotations.append(ann)
@@ -1121,6 +1121,13 @@ def _floats(data) -> List[float]:
     return _to_list(data)
 
 
+def _coord(v) -> float:
+    """One position on an axis: a number, or a date as in the data (Unix seconds)."""
+    from . import _easy
+
+    return _easy._coord(v)
+
+
 def _category_names(x) -> Optional[List[str]]:
     """Category names when ``x`` holds strings, else None."""
     if isinstance(x, str):
@@ -1194,8 +1201,8 @@ class TextAnnotation:
     def __init__(self, axes: Axes, index: int, x: float, y: float, text: str) -> None:
         self._axes = axes
         self._index = index
-        self._x = float(x)
-        self._y = float(y)
+        self._x = _coord(x)
+        self._y = _coord(y)
         self._text = str(text)
         self._color: Optional[Tuple[float, ...]] = None
         self._font_size = 0.0
@@ -1393,7 +1400,7 @@ class TextAnnotation:
         return self
 
     def set_position(self, x: float, y: float) -> "TextAnnotation":
-        self._x, self._y = float(x), float(y)
+        self._x, self._y = _coord(x), _coord(y)
         self._send()
         return self
 
@@ -1415,7 +1422,7 @@ class TextAnnotation:
 
     def set_arrow(self, x: Optional[float], y: Optional[float] = None) -> "TextAnnotation":
         """Point an arrow at (x, y); ``set_arrow(None)`` removes it."""
-        self._arrow = None if x is None else (float(x), float(y if y is not None else 0.0))
+        self._arrow = None if x is None else (_coord(x), _coord(y if y is not None else 0.0))
         self._send()
         return self
 

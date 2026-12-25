@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/live_objects.hpp"
 #include "ui/commands/plot_kind.hpp"
 #include "ui/data_sidebar/data_provider.hpp"
 
@@ -256,11 +257,11 @@ class DataSidebarModel
 
     struct Plotted
     {
-        size_t    provider   = 0;
-        uint64_t  source_key = 0;
-        uint64_t  field_key  = 0;
-        Series*   series     = nullptr;
-        AxesBase* owner      = nullptr;
+        size_t            provider   = 0;
+        uint64_t          source_key = 0;
+        uint64_t          field_key  = 0;
+        LivePtr<Series>   series;
+        LivePtr<AxesBase> owner;
     };
     std::vector<Plotted> plotted_;
     SeriesAliveFn        series_alive_;

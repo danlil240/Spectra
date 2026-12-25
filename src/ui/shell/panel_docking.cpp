@@ -425,7 +425,9 @@ bool PanelDocking::header_actions(Panel& panel, ImGuiWindow* window)
             on_header = on_header && !other->DC.DockTabItemRect.Contains(g.IO.MousePos);
     }
     const bool docked = is_docked(panel.title());
-    const auto share  = [&](DockSlot slot)
+    const bool may_leave =
+        !(window->WindowClass.DockNodeFlagsOverrideSet & ImGuiDockNodeFlags_NoUndocking);
+    const auto share = [&](DockSlot slot)
     { return comfortable_share(slot, dock_ratio_for(slot), workspace_, ui_scale()); };
     const DockSlot home =
         dock_dir_for(panel.default_slot()) >= 0 ? panel.default_slot() : DockSlot::Left;
@@ -435,10 +437,10 @@ bool PanelDocking::header_actions(Panel& panel, ImGuiWindow* window)
         && !(window->DC.DockTabItemRect.Contains(g.IO.MousePos)
              && g.IO.MousePos.x > window->DC.DockTabItemRect.Max.x - close_button))
     {
-        if (docked)
-            undock(panel.title());
-        else
+        if (!docked)
             dock(panel.title(), home, share(home));
+        else if (may_leave)
+            undock(panel.title());
     }
 
     bool close = false;
@@ -448,7 +450,7 @@ bool PanelDocking::header_actions(Panel& panel, ImGuiWindow* window)
         ImGui::OpenPopup("##panel_header_menu");
     if (ImGui::BeginPopup("##panel_header_menu"))
     {
-        if (ImGui::MenuItem("Open in Own Window", nullptr, false, docked))
+        if (ImGui::MenuItem("Open in Own Window", nullptr, false, docked && may_leave))
             undock(panel.title());
         ImGui::Separator();
         if (ImGui::MenuItem("Dock Left"))

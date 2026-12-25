@@ -235,6 +235,23 @@ TEST_F(TopicPlot, FollowsTheTopicNotAStaticCurve)
     expect_x(21.0, 31.0);
 }
 
+// Nor must the topic of a deleted line, whose publisher went further and stopped.
+TEST_F(TopicPlot, ADeletedLineDoesNotHoldTheWindow)
+{
+    std::vector<float> x{0.0f, 1000.0f}, y{0.0f, 1.0f};
+    ax_->line(x, y);
+    run("a", 0.0, 500.0);
+    plot("a");
+    frame();
+    ASSERT_TRUE(ax_->remove_series(1));
+    frame();
+
+    run("b", 0.0, 30.0, PUBLISHER + 1);
+    plot("b");
+    frame();
+    expect_x(20.0, 30.0);
+}
+
 // Plots that share x share the right edge: the one whose topic is behind must
 // not pull the others back.
 TEST_F(TopicPlot, SharedXFollowsTheNewestTopicOfAllPlots)

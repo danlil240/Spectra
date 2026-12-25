@@ -42,7 +42,8 @@ Each also takes `color=` ("red", "#1f77b4", "tab:orange" or an RGB tuple) and `l
 Axes and figures: `title`, `suptitle`, `xlabel`, `ylabel`, `xlim`, `ylim`, `xticks`, `yticks`,
 `xscale("log")`, `yscale`, `grid`, `legend`, `colorbar(label=)`, `twinx()`, `subplot`,
 `subplots(rows, cols, sharex=)`, `subplot3d`, `figure`, `tab`, `gcf`, `gca`, `clear`, `close`,
-`close_all`. Labels accept mathtext such as `$\alpha_1$`. Datetime x values give a date axis.
+`close_all`. Labels accept mathtext such as `$\alpha_1$`. Datetime x values give a date axis in UTC;
+a `datetime` or `date` without a time zone is shown as given. Limits read back are Unix seconds.
 
 ```python
 import numpy as np

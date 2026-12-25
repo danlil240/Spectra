@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
+#include <limits>
 #include <memory>
 #include <spectra/axes.hpp>
 #include <spectra/series_stats.hpp>
@@ -382,6 +383,73 @@ TEST(CategoryTicks, CrowdedCategoriesAreThinned)
     {
         EXPECT_DOUBLE_EQ(v, std::round(v));
     }
+}
+
+// However far the view is zoomed out, the names are thinned and the ticks end.
+TEST(CategoryTicks, NamesFarOutAreThinnedToOne)
+{
+    constexpr double WIDEST = std::numeric_limits<double>::max();
+    Axes             ax;
+    ax.bar({"alpha", "beta", "gamma"}, std::vector<float>{1.0f, 2.0f, 3.0f});
+    ax.bar({"alpha", "beta", "gamma"}, std::vector<float>{1.0f, 2.0f, 3.0f})
+        .orientation(BarOrientation::Horizontal);
+    with_viewport(ax, 800.0f, 600.0f);
+    for (const AxisLimits& lim : {AxisLimits{-1.0, 1e6},
+                                  AxisLimits{-1.0, 1e19},
+                                  AxisLimits{-1.0, 1e21},
+                                  AxisLimits{-1e30, 1e30},
+                                  AxisLimits{-1.0, WIDEST},
+                                  AxisLimits{-WIDEST, WIDEST}})
+    {
+        SCOPED_TRACE(lim.max);
+        ax.xlim(lim.min, lim.max);
+        ax.ylim(lim.min, lim.max);
+        for (const TickResult& t : {ax.compute_x_ticks(), ax.compute_y_ticks()})
+        {
+            ASSERT_EQ(t.positions.size(), 1u);
+            ASSERT_EQ(t.labels.size(), 1u);
+            EXPECT_EQ(t.labels[0], "alpha");
+        }
+    }
+}
+
+// The widest limits a file or a call can set: a few finite ticks at most.
+TEST(TickGeneration, WidestRangesHaveFiniteTicks)
+{
+    constexpr double WIDEST = std::numeric_limits<double>::max();
+    for (const AxisLimits& lim : {AxisLimits{0.0, 1e300},
+                                  AxisLimits{0.0, 1e308},
+                                  AxisLimits{1.7e308, WIDEST},
+                                  AxisLimits{-1e308, 1e308},
+                                  AxisLimits{-WIDEST, WIDEST}})
+    {
+        for (const bool side_by_side : {false, true})
+        {
+            LinearTickOptions opt;
+            opt.axis_px             = 800.0;
+            opt.labels_side_by_side = side_by_side;
+            for (const TickResult& t : {generate_linear_ticks(lim.min, lim.max, opt),
+                                        generate_sqrt_ticks(lim.min, lim.max, opt)})
+            {
+                SCOPED_TRACE(lim.max);
+                EXPECT_GE(t.positions.size(), 1u);
+                EXPECT_LE(t.positions.size(), 40u);
+                EXPECT_EQ(t.positions.size(), t.labels.size());
+                for (double v : t.positions)
+                {
+                    EXPECT_TRUE(std::isfinite(v));
+                    EXPECT_GE(v, lim.min);
+                    EXPECT_LE(v, lim.max);
+                }
+            }
+        }
+    }
+
+    Axes ax;
+    ax.xscale(ScaleType::Log2);
+    ax.xlim(1.0, WIDEST);
+    for (double v : ax.compute_x_ticks().positions)
+        EXPECT_LE(v, WIDEST);
 }
 
 // --- Label formatting (P1-7) ---

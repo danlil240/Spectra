@@ -717,6 +717,77 @@ TEST_F(ViewInputFixture, WheelZoomOutStopsOnALogAxis)
 #endif
 }
 
+// So does zooming out on a linear axis.
+TEST_F(ViewInputFixture, WheelZoomOutStopsOnALinearAxis)
+{
+    add_ramp(axes());
+#ifdef SPECTRA_USE_IMGUI
+    ui::ToastQueue toasts;
+    handler_.set_toast_queue(&toasts);
+#endif
+    for (int i = 0; i < 1000; ++i)
+        handler_.on_scroll(0.0, -1.0, px(0.5), py(0.5));
+    const AxisLimits x = axes().x_limits();
+    const AxisLimits y = axes().y_limits();
+    EXPECT_GT(x.max - x.min, 1e12);
+    EXPECT_LE(x.max - x.min, MAX_LINEAR_SPAN);
+    EXPECT_LE(y.max - y.min, MAX_LINEAR_SPAN);
+#ifdef SPECTRA_USE_IMGUI
+    ASSERT_EQ(toasts.size(), 1u);
+    EXPECT_EQ(toasts.toasts().front().title, "Minimum zoom");
+#endif
+}
+
+// An axis drawn from high to low (depth, rows of a picture) zooms as any other.
+TEST_F(ViewInputFixture, TheWheelZoomsAReversedAxis)
+{
+    add_ramp(axes());
+    axes().xlim(10.0, 0.0);
+    axes().ylim(100.0, 0.0);
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));
+    EXPECT_LT(axes().x_limits().min - axes().x_limits().max, 10.0);
+    EXPECT_GT(axes().x_limits().min - axes().x_limits().max, 5.0);
+    EXPECT_LT(axes().y_limits().min - axes().y_limits().max, 100.0);
+    EXPECT_GT(axes().y_limits().min - axes().y_limits().max, 50.0);
+
+    for (int i = 0; i < 1000; ++i)
+        handler_.on_scroll(0.0, -1.0, px(0.5), py(0.5));
+    EXPECT_GT(axes().y_limits().min - axes().y_limits().max, 1e12);
+    EXPECT_LE(axes().y_limits().min - axes().y_limits().max, MAX_LINEAR_SPAN);
+
+    axes().ylim(100.0, 0.0);
+    for (int i = 0; i < 1000; ++i)
+        handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));
+    EXPECT_GT(axes().y_limits().min, axes().y_limits().max);
+}
+
+// Data of any size can be seen, and zoomed out from to well past it.
+TEST_F(ViewInputFixture, LargeValuesAreWithinReachOfTheWheel)
+{
+    for (const double big : {1.7e18, 1e300})
+    {
+        SCOPED_TRACE(big);
+        axes().clear_series();
+        axes().line(std::vector<double>{big, big * 1.01}, std::vector<double>{0.0, 1.0});
+        axes().auto_fit();
+        EXPECT_LE(axes().x_limits().min, big);
+        EXPECT_GE(axes().x_limits().max, big * 1.01);
+        for (int i = 0; i < 1000; ++i)
+            handler_.on_scroll(0.0, -1.0, px(0.5), py(0.5));
+        const AxisLimits x = axes().x_limits();
+        EXPECT_LT(x.min, 0.0);
+        EXPECT_GT(x.max, 1000.0 * big);
+        EXPECT_LE(x.max - x.min, 2.0 * MAX_LINEAR_SPAN_PER_FIT * big);
+    }
+    // Limits that were set are kept, and only a zoom in changes them.
+    axes().clear_series();
+    axes().xlim(0.0, 1e200);
+    handler_.on_scroll(0.0, -1.0, px(0.5), py(0.5));
+    EXPECT_DOUBLE_EQ(axes().x_limits().max - axes().x_limits().min, 1e200);
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));
+    EXPECT_LT(axes().x_limits().max - axes().x_limits().min, 1e200);
+}
+
 // A new gesture during a fit keeps the limits it set.
 TEST_F(ViewInputFixture, AnInterruptedFitDoesNotTakeOver)
 {
@@ -808,6 +879,56 @@ TEST_F(ViewInputFixture, HomeOfAnAutomaticPlotIsAutomatic)
     EXPECT_DOUBLE_EQ(axes().y_limits().max, 6.0);
 }
 
+// An axis that runs backwards stays so: an image with row 0 at the top is not
+// turned upside down.
+TEST_F(ViewInputFixture, AFitKeepsTheDirectionOfAnAxis)
+{
+    AnimationController      anim;
+    const std::vector<float> v{0.0f, 100.0f};
+    axes().line(v, v);
+    axes().twinx().line(v, v);
+    Axes& right = *axes().twin();
+    axes().auto_fit();
+    const AxisLimits x = axes().x_limits();
+    const AxisLimits y = axes().y_limits();
+    const AxisLimits r = right.y_limits();
+    for (const bool animated : {false, true})
+    {
+        SCOPED_TRACE(animated);
+        handler_.set_animation_controller(animated ? &anim : nullptr);
+        axes().xlim(20.0, 40.0);
+        axes().ylim(40.0, 20.0);
+        right.ylim(30.0, 10.0);
+        axes().mark_twin_y_synced();
+        handler_.fit_axes_with_links(&axes(), "Fit");
+        for (int i = 0; i < 20; ++i)
+        {
+            handler_.update(0.05f);
+            axes().sync_twin_y();
+        }
+        EXPECT_FALSE(axes().explicit_xlim().has_value());
+        EXPECT_DOUBLE_EQ(axes().x_limits().min, x.min);
+        EXPECT_DOUBLE_EQ(axes().y_limits().min, y.max);
+        EXPECT_DOUBLE_EQ(axes().y_limits().max, y.min);
+        EXPECT_DOUBLE_EQ(right.y_limits().min, r.max);
+        EXPECT_DOUBLE_EQ(right.y_limits().max, r.min);
+    }
+
+    axes().xlim(40.0, 20.0);
+    axes().ylim(20.0, 40.0);
+    fit_view(axes());
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, x.max);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, x.min);
+    EXPECT_FALSE(axes().explicit_ylim().has_value());
+
+    // Home is the view the plot started with, its direction too.
+    axes().ylim(40.0, 20.0);
+    const HomeView home{x, y, true, true};
+    fit_view(axes(), &home);
+    EXPECT_FALSE(axes().explicit_xlim().has_value());
+    EXPECT_FALSE(axes().explicit_ylim().has_value());
+}
+
 // QA S3-36: double-click on the tick labels fits that axis only: Y to the data
 // visible in the current X range, X to all the data.
 TEST_F(ViewInputFixture, DoubleClickOnAGutterFitsThatAxis)
@@ -855,6 +976,40 @@ TEST_F(ViewInputFixture, DoubleClickOnAGutterFitsThatAxis)
     EXPECT_DOUBLE_EQ(axes().x_limits().min, 20.0);
 }
 
+// An axis that runs from high to low is fitted in that direction, and Y to the
+// samples between the ends of a reversed X axis.
+TEST_F(ViewInputFixture, DoubleClickOnAGutterKeepsAReversedAxis)
+{
+    GestureRecognizer gesture;
+    handler_.set_gesture_recognizer(&gesture);
+    std::vector<float> x, y;
+    for (int i = 0; i <= 100; ++i)
+    {
+        x.push_back(static_cast<float>(i));
+        y.push_back(static_cast<float>(i));   // y = x
+    }
+    axes().line(x, y);
+    axes().xlim(40.0, 20.0);
+    axes().ylim(500.0, -500.0);
+
+    auto double_click = [&](double cx, double cy)
+    {
+        for (int i = 0; i < 2; ++i)
+        {
+            handler_.on_mouse_button(kLeft, kPress, 0, cx, cy);
+            handler_.on_mouse_button(kLeft, kRelease, 0, cx, cy);
+        }
+    };
+    double_click(vp().x - 20.0, py(0.5));
+    EXPECT_NEAR(axes().y_limits().min, 41.0, 1e-6);
+    EXPECT_NEAR(axes().y_limits().max, 19.0, 1e-6);
+
+    gesture.cancel_click();
+    double_click(px(0.5), vp().y + vp().h + 15.0);
+    EXPECT_NEAR(axes().x_limits().min, 105.0, 1e-6);
+    EXPECT_NEAR(axes().x_limits().max, -5.0, 1e-6);
+}
+
 TEST_F(ViewInputFixture, EscCancelsAGutterDrag)
 {
     const double gy = vp().y + vp().h + 15.0;
@@ -883,6 +1038,19 @@ TEST_F(ViewInputFixture, ThinBoxZoomZoomsOneAxis)
     EXPECT_NEAR(axes().y_limits().max, 9.0, 1e-3);
     EXPECT_NEAR(axes().x_limits().min, 2.0, 1e-3);
     EXPECT_EQ(history()->back_label(), "Zoom Y");
+}
+
+// The box is drawn from any corner; an axis from high to low keeps its direction.
+TEST_F(ViewInputFixture, BoxZoomKeepsAReversedAxis)
+{
+    add_ramp(axes());
+    axes().xlim(0.0, 10.0);
+    axes().ylim(100.0, 0.0);
+    handler_.set_tool_mode(ToolMode::BoxZoom);
+    drag(kLeft, px(0.2), py(0.2), px(0.6), py(0.7));
+    EXPECT_LT(axes().x_limits().min, axes().x_limits().max);
+    EXPECT_GT(axes().y_limits().min, axes().y_limits().max);
+    EXPECT_NEAR(axes().y_limits().min - axes().y_limits().max, 50.0, 1.0);
 }
 
 TEST_F(ViewInputFixture, ThinBoxZoomOnLogAxisStaysPositive)
@@ -1569,6 +1737,17 @@ TEST_F(ViewUiFixture, ResetAndAutofitAreRecorded)
     ASSERT_TRUE(ui_->cmd_registry.execute("view.forward"));
     ui_->anim_controller.update(1.0f);
     EXPECT_NE(ax()->x_limits().min, 3.0);
+}
+
+// The - key stops where the wheel does.
+TEST_F(ViewUiFixture, KeyboardZoomOutStopsAtTheWidestView)
+{
+    ASSERT_NE(ui_->input_handler.keyboard_axes(), nullptr);
+    for (int i = 0; i < 400; ++i)
+        ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_out"));
+    const AxisLimits x = ax()->x_limits();
+    EXPECT_GT(x.max - x.min, 1e12);
+    EXPECT_LE(x.max - x.min, MAX_LINEAR_SPAN);
 }
 
 // QA S3-31: arrow pan, = / - zoom and A (fit) act on the last plot the

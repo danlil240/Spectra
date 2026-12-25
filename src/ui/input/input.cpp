@@ -1287,6 +1287,16 @@ void InputHandler::apply_box_zoom()
         else if (kind == BoxZoomKind::Y)
             target_x = active_axes_->x_limits();
 
+        // An axis that runs from high to low keeps doing so.
+        const auto as_now = [](AxisLimits target, const AxisLimits& now)
+        {
+            if ((target.max < target.min) != (now.max < now.min))
+                std::swap(target.min, target.max);
+            return target;
+        };
+        target_x = as_now(target_x, active_axes_->x_limits());
+        target_y = as_now(target_y, active_axes_->y_limits());
+
         const char* label = kind == BoxZoomKind::X   ? "Zoom X"
                             : kind == BoxZoomKind::Y ? "Zoom Y"
                                                      : "Box zoom";

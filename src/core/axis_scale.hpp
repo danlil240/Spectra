@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <limits>
 #include <spectra/axes.hpp>
+#include <utility>
 #include <vector>
 
 namespace spectra
@@ -225,7 +226,8 @@ inline std::vector<double> log_minor_ticks(ScaleType s, double lo, double hi)
 /// Minor tick / grid positions (data space) within [lo, hi] (data limits):
 /// log_minor_ticks() on log axes; otherwise MINOR_TICK_SUBDIVISIONS - 1 values
 /// between each pair of major ticks, also continued past the first and last
-/// major tick to the limits (at most a few major intervals' worth).
+/// major tick to the limits (at most a few major intervals' worth).  The limits
+/// of a reversed axis may come as they are.
 inline constexpr int MINOR_TICK_SUBDIVISIONS = 5;
 /// Minor tick mark length as a fraction of the major tick length.
 inline constexpr float MINOR_TICK_LENGTH_RATIO = 0.55f;
@@ -235,6 +237,8 @@ inline std::vector<double> minor_tick_values(ScaleType                  s,
                                              double                     lo,
                                              double                     hi)
 {
+    if (hi < lo)
+        std::swap(lo, hi);
     if (is_log_scale(s))
         return log_minor_ticks(s, lo, hi);
     constexpr int       SUBDIV     = MINOR_TICK_SUBDIVISIONS;

@@ -168,9 +168,10 @@ void TfTreePanel::set_select_callback(FrameSelectCallback cb)
 #ifdef SPECTRA_USE_IMGUI
 namespace
 {
+// Takes what it draws out of `visible`: a frame is listed once, which also ends a loop.
 void draw_tree_node(const std::string&                      frame_id,
                     const TfTreeSnapshot&                   snapshot,
-                    const std::unordered_set<std::string>&  visible,
+                    std::unordered_set<std::string>&        visible,
                     std::string&                            selected_frame,
                     const TfTreePanel::FrameSelectCallback& callback)
 {
@@ -184,7 +185,7 @@ void draw_tree_node(const std::string&                      frame_id,
         }
     }
 
-    if (!stats || !visible.contains(frame_id))
+    if (!stats || visible.erase(frame_id) == 0)
         return;
 
     const auto children_it = snapshot.children.find(frame_id);
@@ -268,7 +269,7 @@ void TfTreePanel::draw_inline()
         callback = select_cb_;
     }
 
-    const auto visible = visible_tf_frames(snapshot, filter_buf_, show_static_, show_dynamic_);
+    auto visible = visible_tf_frames(snapshot, filter_buf_, show_static_, show_dynamic_);
     ImGui::BeginChild("##tf_tree_scroll",
                       ImVec2(0.0f, ImGui::GetContentRegionAvail().y * 0.55f),
                       0);
@@ -276,16 +277,19 @@ void TfTreePanel::draw_inline()
     {
         ImGui::TextDisabled("No TF frames received yet.");
     }
-    else if (snapshot.roots.empty())
+    // First, so that a loop is seen without scrolling.
+    for (const auto& loop : snapshot.loops)
     {
-        for (const auto& frame : snapshot.frames)
-            draw_tree_node(frame.frame_id, snapshot, visible, selected_frame_, callback);
+        std::string names;
+        for (const auto& frame : loop)
+            names += frame + " -> ";
+        ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().warning));
+        ImGui::TextWrapped("Loop in the TF tree: %s%s", names.c_str(), loop.front().c_str());
+        ImGui::PopStyleColor();
+        draw_tree_node(loop.front(), snapshot, visible, selected_frame_, callback);
     }
-    else
-    {
-        for (const auto& root : snapshot.roots)
-            draw_tree_node(root, snapshot, visible, selected_frame_, callback);
-    }
+    for (const auto& root : snapshot.roots)
+        draw_tree_node(root, snapshot, visible, selected_frame_, callback);
     ImGui::EndChild();
 
     ImGui::Separator();

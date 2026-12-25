@@ -77,7 +77,8 @@ struct HomeView
     bool following = false;
 };
 
-// Fit @p ax to its data at once, or give it @p home back; returns its view.
+// Fit @p ax to its data at once (an axis that runs backwards stays so), or give
+// it @p home back; returns its view.
 AxesView fit_view(Axes& ax, const HomeView* home = nullptr);
 
 // Set (or add) @p ax's limits in @p state, as fixed ones.

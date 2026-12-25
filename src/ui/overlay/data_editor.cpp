@@ -14,6 +14,7 @@
     #include <spectra/series3d.hpp>
 
     #include "imgui.h"
+    #include "imgui_internal.h"
 
     #include "core/stored_samples.hpp"
     #include "ui/commands/doc_edit.hpp"
@@ -158,6 +159,38 @@ void DataEditor::commit_samples(Series&                      series,
         StructureChange none;
         rewrite(none);
     }
+}
+
+bool DataEditor::draw_edit_field(const char* id)
+{
+    ImGui::SetNextItemWidth(-1);
+    if (edit_just_started_)
+    {
+        ImGui::SetKeyboardFocusHere();
+        edit_just_started_ = false;
+    }
+    const bool enter_pressed =
+        ImGui::InputText(id,
+                         edit_buf_,
+                         sizeof(edit_buf_),
+                         ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+
+    // The first click of a double click opened the field, and its second click
+    // makes ImGui select a word of the number ("0." of 0.0699): select all again.
+    // The lock keeps it so while the button is down and the mouse moves a little.
+    // Clicks after a pause (their count starts at 1 again) are the field's own.
+    const int clicks = ImGui::GetMouseClickedCount(ImGuiMouseButton_Left);
+    if (clicks == 1)
+        edit_first_clicks_ = false;
+    if (clicks > 1 && edit_first_clicks_ && ImGui::IsItemActive())
+    {
+        if (ImGuiInputTextState* state = ImGui::GetInputTextState(ImGui::GetItemID()))
+        {
+            state->SelectAll();
+            state->SelectedAllMouseLock = true;
+        }
+    }
+    return enter_pressed;
 }
 
 void DataEditor::draw(Figure& figure)
@@ -519,20 +552,10 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx, float table_
 
         if (is_editing)
         {
-            ImGui::SetNextItemWidth(-1);
-            if (edit_just_started_)
-            {
-                ImGui::SetKeyboardFocusHere();
-                edit_just_started_ = false;
-            }
-            const bool enter_pressed = ImGui::InputText(
-                cell_id.c_str(),
-                edit_buf_,
-                sizeof(edit_buf_),
-                ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-            const bool esc_pressed = ImGui::IsKeyPressed(ImGuiKey_Escape);
-            const bool deactivated = ImGui::IsItemDeactivated();
-            const bool edited_blur = ImGui::IsItemDeactivatedAfterEdit();
+            const bool enter_pressed = draw_edit_field(cell_id.c_str());
+            const bool esc_pressed   = ImGui::IsKeyPressed(ImGuiKey_Escape);
+            const bool deactivated   = ImGui::IsItemDeactivated();
+            const bool edited_blur   = ImGui::IsItemDeactivatedAfterEdit();
 
             if (esc_pressed)
             {
@@ -559,6 +582,7 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx, float table_
                 select_row(row);
                 editing_           = true;
                 edit_just_started_ = true;
+                edit_first_clicks_ = true;
                 edit_row_          = row;
                 edit_col_          = col;
                 edit_series_       = series_idx;
@@ -799,20 +823,10 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx, float table_
 
         if (is_editing)
         {
-            ImGui::SetNextItemWidth(-1);
-            if (edit_just_started_)
-            {
-                ImGui::SetKeyboardFocusHere();
-                edit_just_started_ = false;
-            }
-            const bool enter_pressed = ImGui::InputText(
-                cell_id.c_str(),
-                edit_buf_,
-                sizeof(edit_buf_),
-                ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-            const bool esc_pressed = ImGui::IsKeyPressed(ImGuiKey_Escape);
-            const bool deactivated = ImGui::IsItemDeactivated();
-            const bool edited_blur = ImGui::IsItemDeactivatedAfterEdit();
+            const bool enter_pressed = draw_edit_field(cell_id.c_str());
+            const bool esc_pressed   = ImGui::IsKeyPressed(ImGuiKey_Escape);
+            const bool deactivated   = ImGui::IsItemDeactivated();
+            const bool edited_blur   = ImGui::IsItemDeactivatedAfterEdit();
 
             if (esc_pressed)
             {
@@ -839,6 +853,7 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx, float table_
                 select_row(row);
                 editing_           = true;
                 edit_just_started_ = true;
+                edit_first_clicks_ = true;
                 edit_row_          = row;
                 edit_col_          = col;
                 edit_series_       = series_idx;

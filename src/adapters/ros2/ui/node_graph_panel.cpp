@@ -1064,11 +1064,8 @@ float NodeGraphPanel::rng_next()
 
 void NodeGraphPanel::draw(bool* p_open)
 {
-    std::string win_title;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        win_title = title_ + "###NodeGraphPanel";
-    }
+    // Without an id of its own: panels are docked by their title.
+    const std::string win_title = title();
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     const bool       window_open = ImGui::Begin(win_title.c_str(), p_open, flags);

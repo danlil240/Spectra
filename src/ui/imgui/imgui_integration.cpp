@@ -2089,7 +2089,8 @@ void ImGuiIntegration::open_csv_with_dialog()
                         [this](const std::string& path) { load_csv_into_dialog(path); });
 }
 
-void ImGuiIntegration::open_log_with_dialog()
+void ImGuiIntegration::open_log_with_dialog(const std::string&                      folder,
+                                            std::function<void(const std::string&)> chosen)
 {
     if (!log_browser_panel_)
         return;
@@ -2101,8 +2102,13 @@ void ImGuiIntegration::open_log_with_dialog()
     ask_open_path_async("Open Log File",
                         std::move(patterns),
                         "Log files",
-                        data_folder(),
-                        [this](const std::string& path) { open_log_file(path); });
+                        folder.empty() ? data_folder() : folder,
+                        [this, chosen = std::move(chosen)](const std::string& path)
+                        {
+                            if (chosen)
+                                chosen(path);
+                            open_log_file(path);
+                        });
 }
 
 bool ImGuiIntegration::open_log_file(const std::string& path)

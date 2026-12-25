@@ -1,5 +1,6 @@
 #include "ui/data/time_axis.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <span>
@@ -119,7 +120,9 @@ double log_time_shift(Axes& ax, double first_time)
 {
     if (ax.xaxis_datetime())
         return 0.0;
-    if (ax.series().empty())
+    // Series of a layout wait for their data without samples.
+    if (std::ranges::all_of(ax.series(),
+                            [](const auto& s) { return !s || detail::stored_x(*s).empty(); }))
         ax.xaxis_time_origin(first_time >= EPOCH_SECONDS_MIN ? first_time : 0.0);
     return ax.xaxis_time_origin();
 }

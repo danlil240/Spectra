@@ -307,10 +307,15 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
         }
 
         case BindingScheme::Ulog:
-            if (!ulog_)
-                return unresolved("no ULog is open in this window");
+        case BindingScheme::Log:
+        {
+            const bool px4 = ulog_ && binding->scheme == BindingScheme::Ulog;
+            if (!px4 && !logs_)
+                return unresolved("no log is open in this window");
             {
-                BindingResult result = ulog_->bind_ulog(binding->source, binding->field, series);
+                BindingResult result =
+                    px4 ? ulog_->bind_ulog(binding->source, binding->field, series)
+                        : logs_(*binding, series, figure_id, axes_index);
                 if (result.status != BindingStatus::Bound || binding->steps.empty())
                     return result;
                 std::vector<double> x  = absolute(detail::stored_x(series), series.x_offset());
@@ -324,6 +329,7 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
                 set_samples(series, x, y);
                 return ok ? result : unresolved(error);
             }
+        }
     }
     return unresolved("unknown binding");
 }

@@ -605,7 +605,10 @@ class ImGuiIntegration
 
     // Native "Open Log" dialog (File > Open Log...); opens the chosen file in
     // the log browser.  No-op without a log browser or native dialogs.
-    void open_log_with_dialog();
+    // Asks for a log, starting in `folder` ("": where data came from last), and
+    // opens it.  `chosen` gets its path before that.
+    void open_log_with_dialog(const std::string&                      folder = {},
+                              std::function<void(const std::string&)> chosen = {});
 
     // Native "Open File" dialog (File > Open File..., start page): CSV/TSV,
     // ULog, MCAP and .spectra layouts, routed by open_path().

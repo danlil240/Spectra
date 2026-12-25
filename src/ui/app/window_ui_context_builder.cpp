@@ -534,6 +534,30 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->log_browser_panel.set_open_dialog_callback([imgui = ui->imgui_ui.get()]()
                                                        { imgui->open_log_with_dialog(); });
         ui->imgui_ui->set_log_browser_panel(&ui->log_browser_panel);
+        // Layouts find the fields of open logs again, whichever is opened first.
+        ui->log_browser_panel.set_files_changed_callback(
+            [session = &ui->layout_session](const std::string& opened)
+            { session->logs_changed(opened); });
+        ui->layout_session.set_log_provider(
+            [logs = &ui->log_browser_panel, registry = options.registry](const DataBinding& binding,
+                                                                         Series&            series,
+                                                                         FigureId figure_id,
+                                                                         uint32_t axes_index)
+            {
+                const Figure* fig = registry ? registry->get(figure_id) : nullptr;
+                if (!fig || axes_index >= fig->axes().size() || !fig->axes()[axes_index])
+                    return BindingResult{BindingStatus::Unresolved, "the plot is gone"};
+                const std::string why =
+                    logs->fill_series(binding, *fig->axes()[axes_index], series);
+                if (!why.empty())
+                    return BindingResult{BindingStatus::Unresolved, why};
+                return BindingResult{BindingStatus::Bound,
+                                     "read from " + logs->file_with(binding)->path};
+            });
+        ui->layout_session.set_log_picker(
+            [imgui = ui->imgui_ui.get()](const std::string&                      folder,
+                                         std::function<void(const std::string&)> on_path)
+            { imgui->open_log_with_dialog(folder, std::move(on_path)); });
         {
             ui::data_sidebar::BuiltinProviderHooks hooks;
             hooks.log_panel       = &ui->log_browser_panel;

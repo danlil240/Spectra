@@ -13,6 +13,9 @@
 //   ulog://<topic>[/<multi_id>].<field>   PX4 ULog field of the open log, e.g.
 //                                         ulog://vehicle_attitude.q[0] or
 //                                         ulog://sensor_gps/1.lat (instance 1)
+//   log://<topic>.<field>                 field of another recording (MCAP, ROS 2
+//                                         bag) that is open, e.g.
+//                                         log:///imu.angular_velocity.x
 //
 // "read" of a CSV file says how to read it where the user chose that:
 // csv://<file name>?read=header:6;separator:tab#<column> (csv_options_text()).
@@ -39,21 +42,22 @@ enum class BindingScheme
     Topic,
     Csv,
     Ulog,
+    Log,
 };
 
 struct DataBinding
 {
     BindingScheme scheme = BindingScheme::Topic;
-    // topic: topic name.  csv: file name.  ulog: ULog topic (message) name.
+    // topic: topic name.  csv: file name.  ulog, log: topic (message) name.
     std::string source;
-    // csv: y column.  ulog: field path.  topic: unused.
+    // csv: y column.  ulog, log: field path.  topic: unused.
     std::string field;
     // csv: x column ("" = row index).  Unused otherwise.
     std::string x_field;
     // csv: "dmy" or "mdy" when the dates of the x column can be read either way
     // (10/03/2024): how they were read.  "" otherwise.
     std::string x_dates;
-    // csv, ulog: the transforms applied to the column.  "" = none.
+    // csv, ulog, log: the transforms applied to the column.  "" = none.
     std::string steps{};
     // csv: the options the file is read with.  "" = automatic.
     std::string read{};
@@ -61,7 +65,7 @@ struct DataBinding
     bool operator==(const DataBinding&) const = default;
 };
 
-// URI scheme name without "://" ("topic", "csv", "ulog").
+// URI scheme name without "://" ("topic", "csv", "ulog", "log").
 const char* binding_scheme_name(BindingScheme scheme);
 
 // Parses a binding URI.  Returns nullopt (and a reason in *error) for an empty

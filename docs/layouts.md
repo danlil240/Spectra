@@ -52,7 +52,8 @@ panes refer to figures by position in the file, not by this session's ids.
 | `csv://<file>#<column>` | Column of a CSV file; x is the row index |
 | `csv://<file>?x=<column>#<column>` | Same, with an x column, e.g. `csv://flight.csv?x=time#alt` |
 | `csv://<file>?x=<column>&dates=dmy#<column>` | Same, when the dates of the x column read both ways (03/04/2024): `dmy` day first, `mdy` month first |
-| `ulog://<topic>.<field>` | PX4 ULog field, e.g. `ulog://vehicle_attitude.roll` — **reserved**: saved and shown, not resolved yet |
+| `ulog://<topic>.<field>` | Field of the PX4 ULog that is open, e.g. `ulog://vehicle_attitude.q[0]`; another instance of a topic: `ulog://sensor_gps/1.alt` |
+| `log://<topic>.<field>` | Field of another recording that is open (MCAP, ROS 2 bag), e.g. `log:///imu.angular_velocity.x` |
 
 A series that was changed with the **Transforms** menu, or made by it, has the
 transforms in its binding, and the layout applies them again to the data it
@@ -88,9 +89,17 @@ stores the file with its path from the layout's folder, e.g.
 in names are percent-encoded (`%23` for `#`). Scheme names are
 case-insensitive.
 
+A layout whose curves come from a log records which one that was
+(`data_logs`, also relative to the layout file). It does not open the log
+itself: the curves are drawn from the log that is open, so one dashboard serves
+every flight. Event lines, flight modes and other reference lines are not
+stored; those of a flight log are drawn from the open log.
+
 Bindings are recorded when a series is created: dropping a topic on a plot or
 pressing **Plot** in the Topics panel records `topic://<name>`, plotting
-columns from **Load CSV** records `csv://<file>?x=<x column>#<y column>`.
+columns from **Load CSV** records `csv://<file>?x=<x column>#<y column>`, and
+plotting a field of a log records `ulog://<topic>.<field>` or
+`log://<topic>.<field>`.
 Series created from code have no binding unless you set one with
 `Series::set_data_binding()`.
 
@@ -106,7 +115,10 @@ resolved:
 - **csv://** — the file is looked up as described above, and the column is
   matched by header name (`Column N` for a column without one). The transform
   steps of the binding are applied to the loaded data.
-- **ulog://** — reported as unresolved for now.
+- **ulog://**, **log://** — read from the open log that has the field. Without
+  one the **Data Bindings** window says so and has **Open log...**; the plots
+  fill as soon as a log is open, whichever way that happens. **Replace log...**
+  draws all of them from another one.
 
 A plot that showed all its data when the layout was saved shows all of the data
 that it gets now. A zoomed plot keeps its view, unless the new data is outside
@@ -132,7 +144,7 @@ figures it only adds tabs.
   `spectra-window`, topic bindings are reported as unresolved.
 - Only 2D line and scatter series are rebuilt; 3D, surface, mesh and bar
   series in a layout are skipped.
-- Transforms are saved for CSV and ULog data, not for live topics: a transformed
+- Transforms are saved for data from CSV files and logs, not for live topics: a transformed
   topic opens with its values as they are published.
 - The ROS2 app keeps its own session format (`ros_session.hpp`); it does not
   read or write layout bindings yet.

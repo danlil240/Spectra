@@ -20,6 +20,17 @@
 namespace spectra
 {
 
+namespace
+{
+
+bool from_log(const LayoutBindingSlot& slot)
+{
+    const auto b = parse_data_binding(slot.uri);
+    return b && (b->scheme == BindingScheme::Ulog || b->scheme == BindingScheme::Log);
+}
+
+}   // namespace
+
 LayoutSession::LayoutSession() : recent_(RecentLayouts::default_path())
 {
     recent_.load();
@@ -43,9 +54,10 @@ void LayoutSession::poll()
             open_fn_(p);
     }
 
-    if (!csv_.poll() || !registry_)
+    const bool csv_read = csv_.poll();
+    if ((!csv_read && !retry_logs_) || !registry_)
         return;
-    const auto fill = [this]()
+    const auto fill = [&]()
     {
         std::vector<const LayoutBindingSlot*> filled;
         for (auto& slot : slots_)
@@ -55,6 +67,8 @@ void LayoutSession::poll()
                 && refill_slot(slot, *registry_, resolver()))
                 filled.push_back(&slot);
         }
+        if (retry_logs_)
+            fill_from_logs(filled);
         for (const LayoutBindingSlot* slot : filled)
             show_data(*slot, *registry_);
     };
@@ -62,9 +76,46 @@ void LayoutSession::poll()
         fill_guard_(fill);
     else
         fill();
+    retry_logs_ = replace_logs_ = false;
     release_files();
-    if (unresolved_count() > 0)
-        visible_ = true;
+    if (csv_read && unresolved_count() > 0)
+        show_unresolved();
+    else if (shown_unasked_ && unresolved_count() == 0 && selected_ < 0)
+        set_visible(false);   // the log it was waiting for is there
+}
+
+void LayoutSession::show_unresolved()
+{
+    shown_unasked_ = shown_unasked_ || !visible_;
+    visible_       = true;
+}
+
+void LayoutSession::logs_changed(const std::string& opened)
+{
+    retry_logs_ = true;
+    if (!opened.empty() && opened == replacing_log_)
+    {
+        replace_logs_ = true;
+        replacing_log_.clear();
+    }
+}
+
+void LayoutSession::fill_from_logs(std::vector<const LayoutBindingSlot*>& filled)
+{
+    std::vector<LayoutBindingSlot*> slots;
+    for (auto& slot : slots_)
+    {
+        if (!from_log(slot) || (!replace_logs_ && slot.result.status != BindingStatus::Unresolved))
+            continue;
+        slots.push_back(&slot);
+        note_view(slot, *registry_);
+    }
+    // The first log curve on the axes sets the time of its 0: none of the old ones may be left.
+    for (const LayoutBindingSlot* slot : slots)
+        clear_slot(*slot, *registry_);
+    for (LayoutBindingSlot* slot : slots)
+        if (refill_slot(*slot, *registry_, resolver()))
+            filled.push_back(slot);
 }
 
 void LayoutSession::release_files()
@@ -76,11 +127,16 @@ void LayoutSession::release_files()
 void LayoutSession::adopt(LayoutOpenResult result)
 {
     prune();
+    if (std::none_of(slots_.begin(), slots_.end(), from_log))
+        logs_.clear();
+    for (const std::string& log : result.logs)
+        if (std::find(logs_.begin(), logs_.end(), log) == logs_.end())
+            logs_.push_back(log);
     for (auto& slot : result.slots)
         slots_.push_back(std::move(slot));
     release_files();
     if (unresolved_count() > 0)
-        visible_ = true;
+        show_unresolved();
 }
 
 size_t LayoutSession::unresolved_count() const
@@ -239,6 +295,44 @@ void LayoutSession::pick_csv_for_selected()
                         });
 }
 
+// What the curves of a log need, and the button that gives it.
+void LayoutSession::draw_log_row()
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (!pick_log_ || std::none_of(slots_.begin(), slots_.end(), from_log))
+        return;
+    const auto any = [this](BindingStatus status)
+    {
+        return std::any_of(slots_.begin(),
+                           slots_.end(),
+                           [status](const LayoutBindingSlot& s)
+                           { return s.result.status == status && from_log(s); });
+    };
+    const bool missing = !any(BindingStatus::Bound);
+    if (!missing && any(BindingStatus::Unresolved))
+        ImGui::TextWrapped("The open log does not have all the curves of this layout.");
+    if (missing)
+    {
+        std::string names;
+        for (const std::string& log : logs_)
+            names += (names.empty() ? "" : ", ") + std::filesystem::path(log).filename().string();
+        ImGui::TextWrapped(
+            "%s",
+            names.empty() ? "This layout needs a flight log or a recording."
+                          : ("This layout needs a log. It was made from " + names + ".").c_str());
+    }
+    if (!ImGui::Button(missing ? "Open log..." : "Replace log..."))
+        return;
+    std::string     folder;
+    std::error_code ec;
+    for (const std::string& log : logs_)
+        if (const auto dir = std::filesystem::path(log).parent_path();
+            folder.empty() && std::filesystem::is_directory(dir, ec))
+            folder = dir.string();
+    pick_log_(folder, [this](const std::string& path) { use_log(path); });
+#endif
+}
+
 void LayoutSession::draw()
 {
 #ifdef SPECTRA_USE_IMGUI
@@ -262,6 +356,7 @@ void LayoutSession::draw()
         ImGui::Text("%zu unresolved binding%s: select one to pick a replacement.",
                     unresolved,
                     unresolved == 1 ? "" : "s");
+    draw_log_row();
 
     // Tall enough for every row up to 8, then it scrolls (row height follows the UI scale).
     const float row_h = ImGui::GetTextLineHeight() + ImGui::GetStyle().CellPadding.y * 2.0f + 1.0f;

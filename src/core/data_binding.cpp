@@ -101,6 +101,8 @@ const char* binding_scheme_name(BindingScheme scheme)
             return "csv";
         case BindingScheme::Ulog:
             return "ulog";
+        case BindingScheme::Log:
+            return "log";
     }
     return "topic";
 }
@@ -185,12 +187,15 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
         return b;
     }
 
-    if (iequals_prefix(scheme, "ulog://") && scheme.size() == 7)
+    const bool ulog = iequals_prefix(scheme, "ulog://") && scheme.size() == 7;
+    if (ulog || (iequals_prefix(scheme, "log://") && scheme.size() == 6))
     {
-        b.scheme       = BindingScheme::Ulog;
+        b.scheme       = ulog ? BindingScheme::Ulog : BindingScheme::Log;
         const auto dot = rest.find('.');
         if (dot == std::string_view::npos)
-            return fail(error, "ULog binding needs a field: ulog://<topic>.<field>");
+            return fail(error,
+                        ulog ? "ULog binding needs a field: ulog://<topic>.<field>"
+                             : "log binding needs a field: log://<topic>.<field>");
         static constexpr std::string_view STEPS = "?steps=";
         std::string_view                  path  = rest.substr(dot + 1);
         std::string_view                  after = {};
@@ -203,9 +208,9 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
         auto field = decode_component(path);
         auto steps = decode_component(after);
         if (!topic || !field || !steps)
-            return fail(error, "bad percent-encoding in ULog binding");
+            return fail(error, "bad percent-encoding in log binding");
         if (topic->empty() || field->empty())
-            return fail(error, "ULog binding needs a topic and a field");
+            return fail(error, "log binding needs a topic and a field");
         b.source = std::move(*topic);
         b.field  = std::move(*field);
         b.steps  = std::move(*steps);
@@ -247,6 +252,7 @@ std::string format_data_binding(const DataBinding& b)
             break;
         }
         case BindingScheme::Ulog:
+        case BindingScheme::Log:
         {
             // The first '.' separates topic and field, so a '.' in the topic
             // name is encoded; field paths keep theirs (e.g. "q.0").

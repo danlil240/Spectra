@@ -44,6 +44,7 @@ struct LayoutOpenResult
 {
     std::vector<FigureId>          figure_ids;   // registered, in file order
     std::vector<LayoutBindingSlot> slots;        // every rebuilt series
+    std::vector<std::string>       logs;         // the logs the layout was made from
 
     size_t count(BindingStatus status) const;
 };
@@ -70,6 +71,9 @@ bool rebind_slot(LayoutBindingSlot&     slot,
 // the new data is fitted.  Another view stays.
 void note_view(LayoutBindingSlot& slot, const FigureRegistry& registry);
 void show_data(const LayoutBindingSlot& slot, const FigureRegistry& registry);
+
+// Takes the samples out of the slot's series.
+void clear_slot(const LayoutBindingSlot& slot, const FigureRegistry& registry);
 
 // Resolve a slot again that waited for the file it was found in.  Returns false
 // when the slot's series no longer exists.

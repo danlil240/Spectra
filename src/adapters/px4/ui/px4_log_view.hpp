@@ -113,7 +113,15 @@ class Px4LogView
 
     // A series of this log plotted elsewhere (the data sidebar reads fields
     // through the generic reader): decorates `ax` and counts `s` as a field.
-    void adopt(Axes& ax, const Series& s, std::string topic, std::string path, uint8_t multi_id);
+    void adopt(Axes&         ax,
+               const Series& s,
+               std::string   topic,
+               std::string   path,
+               uint8_t       multi_id,
+               double        scale = 1.0);
+    // A layout filled `s` with a field of this log, or of another one (`mine` false): the next
+    // update() of its figure adopts it, or takes the marks of this log off its plot.
+    void filled(const Series& s, bool mine, std::string topic, std::string path, uint8_t multi_id);
 
     // The field a series of this log shows, when `s` is one this view plotted.
     struct PlottedField
@@ -243,6 +251,13 @@ class Px4LogView
         double t0{0.0}, t1{0.0}, f0{0.0}, f1{0.0};
         double offset{0.0};
     };
+    struct Filled
+    {
+        bool        mine{false};
+        std::string topic;
+        std::string path;
+        uint8_t     multi_id{0};
+    };
 
     // Makes the marks of `ax` anew.
     void redecorate(Axes& ax, AxesDecor& d);
@@ -253,6 +268,10 @@ class Px4LogView
     // Notes the lines of this log in `figure`, and finds those that undo or redo made anew.
     void track_lines(Figure& figure);
     void remember(const Series& line, PlottedField field);
+    // Whether `ax` holds a line of this log.
+    bool shows_line(const Axes& ax) const;
+    // Takes the marks of this log off `ax` for good.
+    void undecorate(Axes& ax);
     // Records what a preset drew from the log `log_id` as plots of this view.
     void take(const Px4PresetPlot& out, uint8_t log_id);
     // Moves the series of this log on `ax` to the time offset.
@@ -271,6 +290,7 @@ class Px4LogView
     std::unordered_map<std::uint64_t, PlottedField> plotted_;   // Series::instance_id()
     std::unordered_map<std::uint64_t, Spectrogram>  images_;    // Series::instance_id()
     std::unordered_map<std::uint64_t, SubplotGroup> derived_;   // Axes::instance_id()
+    std::unordered_map<std::uint64_t, Filled>       filled_;    // Series::instance_id()
     // The figure and the AxesBase::node_id() those were last seen with.
     std::unordered_map<std::uint64_t, std::pair<const Figure*, std::uint64_t>> derived_seen_;
     std::unordered_set<std::uint64_t> foreign_;    // seen, and not of this log

@@ -117,6 +117,7 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
         };
         write_dirs("data_dirs", data.data_dirs);
         write_dirs("data_dirs_rel", data.data_dirs_rel);
+        write_dirs("data_logs", data.data_logs);
     }
     os << R"(  "theme_name": ")" << escape_json(data.theme_name) << "\",\n";
     os << "  \"active_figure_index\": " << data.active_figure_index << ",\n";
@@ -800,6 +801,7 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
     {
         data.data_dirs     = parse_json_string_array(json, "data_dirs");
         data.data_dirs_rel = parse_json_string_array(json, "data_dirs_rel");
+        data.data_logs     = parse_json_string_array(json, "data_logs");
     }
 
     data.theme_name = read_string_value(json, "theme_name");
@@ -1405,6 +1407,7 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
                 ss.opacity      = s->opacity();
                 ss.axes_index   = static_cast<int>(axes_idx);
                 ss.binding      = s->data_binding();
+                ss.reference    = s->is_reference_line();
                 ss.line_style   = static_cast<int>(s->line_style());
                 ss.marker_style = static_cast<int>(s->marker_style());
 
@@ -1531,6 +1534,36 @@ void Workspace::set_layout_data_dirs(WorkspaceData&                  data,
     }
 }
 
+void Workspace::set_layout_logs(WorkspaceData&                  data,
+                                const std::vector<std::string>& logs,
+                                const std::string&              layout_path)
+{
+    namespace fs = std::filesystem;
+    data.data_logs.clear();
+    std::error_code ec;
+    const fs::path  base = fs::absolute(fs::path(layout_path), ec).parent_path().lexically_normal();
+    for (const std::string& log : logs)
+    {
+        const fs::path abs  = fs::absolute(fs::path(log), ec).lexically_normal();
+        const fs::path rel  = abs.lexically_relative(base);
+        std::string    text = (rel.empty() ? abs : rel).generic_string();
+        if (std::find(data.data_logs.begin(), data.data_logs.end(), text) == data.data_logs.end())
+            data.data_logs.push_back(std::move(text));
+    }
+}
+
+std::vector<std::string> Workspace::layout_logs(const WorkspaceData& data,
+                                                const std::string&   layout_path)
+{
+    namespace fs = std::filesystem;
+    std::error_code          ec;
+    const fs::path           base = fs::absolute(fs::path(layout_path), ec).parent_path();
+    std::vector<std::string> out;
+    for (const std::string& log : data.data_logs)
+        out.push_back((base / log).lexically_normal().string());
+    return out;
+}
+
 std::vector<std::string> Workspace::layout_search_dirs(const WorkspaceData&            data,
                                                        const std::string&              layout_path,
                                                        const std::vector<std::string>& extra_dirs)
@@ -1565,6 +1598,7 @@ void Workspace::make_layout(WorkspaceData& data)
     for (auto& fig : data.figures)
     {
         fig.is_modified = false;
+        std::erase_if(fig.series, [](const auto& s) { return s.reference && s.binding.empty(); });
         for (auto& s : fig.series)
             s.point_count = 0;   // no data in a layout
     }

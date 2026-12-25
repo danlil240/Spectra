@@ -22,6 +22,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/data_binding.hpp"
 #include "io/logs/log_reader_registry.hpp"
 #include "io/logs/mcap_log_reader.hpp"
 #include "io/logs/ulog_log_reader.hpp"
@@ -114,6 +115,58 @@ TEST(LogBrowserPanel, DroppedULogOpensAndPlotsIntoAxes)
     // A second field adds a second series to the same axes.
     ASSERT_NE(panel.plot_field(file.id, 0, &ax), nullptr);
     EXPECT_EQ(field_count(ax), 2u);
+}
+
+// What a layout stores of a plotted field, and how it finds that again.
+TEST(LogBrowserPanel, APlottedFieldNamesItsSource)
+{
+    ULogBuilder b;
+    b.add_format("gps:uint64_t timestamp;float alt;");
+    b.add_subscription(0, 1, "gps");
+    b.add_subscription(1, 2, "gps");
+    for (size_t i = 0; i < 3; ++i)
+        for (const uint16_t id : {1, 2})
+        {
+            const float v = static_cast<float>(10 * id + i);
+            b.add_data(id, 1'000'000 * (i + 1), reinterpret_cast<const uint8_t*>(&v), sizeof(v));
+        }
+    const std::string path = b.write_to_file(temp_path("two_gps.ulg"));
+
+    LogBrowserPanel          panel;
+    std::vector<std::string> changes;
+    panel.set_files_changed_callback([&](const std::string& opened) { changes.push_back(opened); });
+    ASSERT_TRUE(panel.open_file(path)) << panel.status();
+    const auto& reader = *panel.files()[0].reader;
+    Figure      fig({.width = 640, .height = 480});
+    Axes&       ax = fig.subplot(1, 1, 1);
+    for (const auto& [topic, binding] :
+         {std::pair{"gps", "ulog://gps.alt"}, std::pair{"gps[1]", "ulog://gps/1.alt"}})
+    {
+        const auto field = reader.find_field(topic, "alt");
+        ASSERT_TRUE(field) << topic;
+        const LineSeries* line = panel.plot_field(panel.files()[0].id, *field, &ax);
+        ASSERT_NE(line, nullptr) << panel.status();
+        EXPECT_EQ(line->data_binding(), binding);
+
+        const auto parsed = spectra::parse_data_binding(binding);
+        ASSERT_TRUE(parsed);
+        LineSeries again;
+        EXPECT_EQ(panel.fill_series(*parsed, ax, again), "");
+        EXPECT_TRUE(std::ranges::equal(again.y_data(), line->y_data())) << topic;
+        ASSERT_NE(panel.file_with(*parsed), nullptr);
+        EXPECT_EQ(panel.file_with(*parsed)->path, path);
+    }
+
+    LineSeries none;
+    const auto fill = [&](const char* uri)
+    { return panel.fill_series(*spectra::parse_data_binding(uri), ax, none); };
+    EXPECT_EQ(fill("ulog://gps.lat"), "no gps/lat in the open log");
+    EXPECT_EQ(fill("log://gps.alt"), "no recording is open");   // that is another format
+    EXPECT_EQ(none.point_count(), 0u);
+    panel.close_file(panel.files()[0].id);
+    EXPECT_EQ(fill("ulog://gps.alt"), "no ULog is open");
+    EXPECT_EQ(changes, (std::vector<std::string>{path, ""}));
+    std::filesystem::remove(path);
 }
 
 // A drone that moves a centimetre per sample: a float holds latitudes in steps
@@ -436,6 +489,18 @@ TEST(LogBrowserPanel, McapEpochTimestampsKeepPrecision)
     EXPECT_DOUBLE_EQ(ax.xaxis_time_origin(), 1'700'000'000.123);
     EXPECT_NEAR(x_at(*line, 0), 0.0, 1e-9);
     EXPECT_LT(ax.x_limits().max, 1.0);
+    // As a layout has it: the axes hold empty series that are filled later.
+    EXPECT_EQ(line->data_binding(), "log:///value.v");
+    Figure      layout({.width = 640, .height = 480});
+    Axes&       filled = layout.subplot(1, 1, 1);
+    LineSeries& first  = filled.line();
+    LineSeries& second = filled.line();
+    const auto  source = *spectra::parse_data_binding(line->data_binding());
+    EXPECT_EQ(panel.fill_series(source, filled, first), "");
+    EXPECT_EQ(panel.fill_series(source, filled, second), "");
+    EXPECT_DOUBLE_EQ(filled.xaxis_time_origin(), ax.xaxis_time_origin());
+    EXPECT_NEAR(x_at(second, 3), 0.003, 1e-6);
+
     // 1 ms steps on top of ~1.7e9 s survive (float alone would round to 128 s).
     for (size_t i = 0; i < 4; ++i)
         EXPECT_NEAR(ax.xaxis_time_origin() + x_at(*line, i),

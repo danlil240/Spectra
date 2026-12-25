@@ -101,6 +101,8 @@ struct WorkspaceData
         // Data binding URI (optional "binding" key; see data_binding.hpp).
         // Layout files store this instead of the data.
         std::string binding;
+        // A reference line or band (not in the file).
+        bool reference = false;
         // Line series: DrawStyle / DenseLineMode (optional keys, default 0).
         int draw_style = 0;
         int dense_mode = 0;
@@ -194,6 +196,10 @@ struct WorkspaceData
     // layout saved away from its data find it again.
     std::vector<std::string> data_dirs;
     std::vector<std::string> data_dirs_rel;
+    // Layouts: the logs its ulog:// and log:// bindings were read from, by
+    // their paths from the layout's folder (absolute ones on another drive).
+    // Optional key "data_logs".
+    std::vector<std::string> data_logs;
 
     // Undo history metadata (not the actual actions — just count for UI display)
     size_t undo_count = 0;
@@ -298,6 +304,12 @@ class Workspace
     static void set_layout_data_dirs(WorkspaceData&                  data,
                                      const std::vector<std::string>& abs_dirs,
                                      const std::string&              layout_path);
+    // Records @p logs as the layout's data_logs, and gives their paths back.
+    static void                     set_layout_logs(WorkspaceData&                  data,
+                                                    const std::vector<std::string>& logs,
+                                                    const std::string&              layout_path);
+    static std::vector<std::string> layout_logs(const WorkspaceData& data,
+                                                const std::string&   layout_path);
     // Where to look for a layout's CSV files, in order: next to the layout,
     // its relative data folders, its absolute ones, then @p extra_dirs
     // (working directory, recent data folders).  No duplicates, no empties.
@@ -308,7 +320,9 @@ class Workspace
     // Turn captured workspace state into a shareable layout: sets layout_only,
     // and drops what belongs to this session or user rather than to the
     // dashboard (point counts, data tips, undo counts, modified flags,
-    // shortcut overrides, plugin state, last export directory).
+    // shortcut overrides, plugin state, last export directory).  Reference
+    // lines and bands that name no data source are dropped too: only their
+    // samples say what they show (the events and flight modes of a log).
     static void make_layout(WorkspaceData& data);
 
     // Build an empty figure for a layout figure: build_figure() plus axes

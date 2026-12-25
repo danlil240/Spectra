@@ -10,8 +10,9 @@
 //   csv://    through a CsvBindingProvider, which finds the file by name and
 //             parses it, a large one in the background; the saved per-axes
 //             transform steps are applied;
-//   ulog://   through a UlogBindingProvider (the PX4 viewer's open log); a
-//             window without one reports the binding as unresolved.
+//   ulog://   through a UlogBindingProvider (the PX4 viewer's open log), else
+//             a LogBindingFn;
+//   log://    through a LogBindingFn (the logs open in the Log Browser).
 // The providers are interfaces so tests can use fakes.
 
 #include <atomic>
@@ -34,6 +35,7 @@ namespace spectra
 {
 
 class Series;
+struct DataBinding;
 
 using LayoutTransformStep = WorkspaceData::TransformState::Step;
 
@@ -160,6 +162,13 @@ class UlogBindingProvider
                                     Series&            series) = 0;
 };
 
+// Fills @p series on axes @p axes_index of @p figure_id from a field of an open
+// log: a ulog:// or log:// binding, whose steps are applied afterwards.
+using LogBindingFn = std::function<BindingResult(const DataBinding& binding,
+                                                 Series&            series,
+                                                 FigureId           figure_id,
+                                                 uint32_t           axes_index)>;
+
 // Fills the empty @p series on axes @p axes_index of @p figure_id from an
 // add-on's own kind of source, or arranges that it is filled later.
 using BindingFn = std::function<
@@ -174,8 +183,9 @@ class BindingResolver
     BindingResolver(TopicBindingProvider* topics,
                     CsvBindingProvider*   csv,
                     UlogBindingProvider*  ulog   = nullptr,
-                    const BindingFns*     addons = nullptr)
-        : topics_(topics), csv_(csv), ulog_(ulog), addons_(addons)
+                    const BindingFns*     addons = nullptr,
+                    LogBindingFn          logs   = {})
+        : topics_(topics), csv_(csv), ulog_(ulog), addons_(addons), logs_(std::move(logs))
     {
     }
 
@@ -193,6 +203,7 @@ class BindingResolver
     CsvBindingProvider*   csv_    = nullptr;
     UlogBindingProvider*  ulog_   = nullptr;
     const BindingFns*     addons_ = nullptr;
+    LogBindingFn          logs_;
 };
 
 // Applies saved transform steps (DataTransform types; disabled steps and

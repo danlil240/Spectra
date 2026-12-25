@@ -493,6 +493,74 @@ TEST_F(Px4LogFileViewTest, ALineOfTheLogCanBeFoundAgain)
     ASSERT_EQ(provider.bind_ulog(b->source, b->field, again).status, spectra::BindingStatus::Bound);
     EXPECT_TRUE(std::ranges::equal(again.y_data(), line->y_data()));
     EXPECT_TRUE(std::ranges::equal(again.x_data(), line->x_data()));
+
+    // With its factor: a layout draws the altitude up, and the CSV of it has it up.
+    std::string                          error;
+    spectra::px4::Px4LogView::FieldStyle style;
+    style.scale  = -1.0;
+    Axes& scaled = fig.subplot(2, 1, 2);
+    line         = view_->log().plot_field(scaled, "battery_status", "current_a", 0, error, style);
+    ASSERT_NE(line, nullptr) << error;
+    EXPECT_EQ(line->data_binding(), "ulog://battery_status.current_a?steps=Scale:-1");
+    Figure      layout;
+    LineSeries& filled = layout.subplot(1, 1, 1).line();
+    filled.set_data_binding(line->data_binding());
+    view_->log().filled(filled, true, "battery_status", "current_a", 0);
+    panel_.update_figure(layout);
+    ASSERT_NE(view_->log().plotted_field(&filled), nullptr);
+    EXPECT_EQ(view_->log().plotted_field(&filled)->scale, -1.0);
+}
+
+// A layout holds the curves only: the marks come with the log that fills them,
+// and go when another log does.
+TEST_F(Px4LogFileViewTest, ALayoutFilledFromTheLogGetsItsMarks)
+{
+    Figure      fig;
+    Axes&       ax   = fig.subplot(1, 2, 1);
+    Axes&       fft  = fig.subplot(1, 2, 2);
+    LineSeries& line = ax.line();
+    line.set_data_binding("ulog://battery_status.voltage_v");
+    fft.line().set_data_binding("ulog://battery_status.voltage_v?steps=FFT:0");
+    panel_.update_figure(fig);   // not filled yet
+    EXPECT_EQ(ax.series().size(), 1u);
+
+    std::vector<Px4LogFileView*>         views{view_};
+    spectra::px4::Px4UlogBindingProvider provider(
+        [&] { return views.back()->log().fields(); },
+        [&](const spectra::Series& s,
+            const std::string&     topic,
+            const std::string&     path,
+            uint8_t                multi_id)
+        {
+            for (Px4LogFileView* v : views)
+                v->log().filled(s, v == views.back(), topic, path, multi_id);
+        });
+    const auto fill = [&](Axes& on)
+    {
+        return provider.bind_ulog("battery_status", "voltage_v", *fields_of(on).at(0)).status
+               == spectra::BindingStatus::Bound;
+    };
+    ASSERT_TRUE(fill(ax) && fill(fft));
+    panel_.update_figure(fig);
+    EXPECT_EQ(band_count(ax), 3u);
+    const size_t events = event_line_count(ax);
+    EXPECT_GT(events, 0u);
+    EXPECT_EQ(fft.series().size(), 1u);   // no flight modes over a spectrum
+    const auto* field = view_->log().plotted_field(&line);
+    ASSERT_NE(field, nullptr);
+    EXPECT_EQ(field->topic, "battery_status");
+
+    const std::string other = write_flight_ulog("filled_other", 100);
+    ASSERT_TRUE(panel_.open_file(other)) << panel_.status();
+    views = {find_px4_file_view(panel_, id_), find_px4_file_view(panel_, panel_.files()[1].id)};
+    ASSERT_TRUE(fill(ax));
+    panel_.update_figure(fig);
+    EXPECT_NEAR(first_x(*fields_of(ax).at(0)), 101.0, 1e-9);
+    EXPECT_EQ(band_count(ax), 3u);   // those of the other log only
+    EXPECT_EQ(event_line_count(ax), events);
+    EXPECT_FALSE(views[0]->log().decorates(ax));
+    EXPECT_TRUE(views[1]->log().decorates(ax));
+    std::filesystem::remove(other);
 }
 
 TEST_F(Px4LogFileViewTest, SeekShowsAndMarksTheTime)

@@ -195,6 +195,16 @@ bool rebind_slot(LayoutBindingSlot&     slot,
     return true;
 }
 
+void clear_slot(const LayoutBindingSlot& slot, const FigureRegistry& registry)
+{
+    Series*    series = find_series(registry, slot.figure_id, slot.series);
+    const auto clear  = [](auto* s) { s->set_x({}).set_y({}); };
+    if (auto* line = dynamic_cast<LineSeries*>(series))
+        clear(line);
+    else if (auto* scatter = dynamic_cast<ScatterSeries*>(series))
+        clear(scatter);
+}
+
 bool refill_slot(LayoutBindingSlot& slot, FigureRegistry& registry, const BindingResolver& resolver)
 {
     Series* series = find_series(registry, slot.figure_id, slot.series);

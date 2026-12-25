@@ -732,11 +732,15 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         // saved somewhere else than next to its data.
         {
             std::vector<std::string>           dirs;
+            std::vector<std::string>           logs;
             std::map<std::string, std::string> files;
             for (const auto& f : data.figures)
                 for (const auto& ss : f.series)
                 {
                     const auto binding = parse_data_binding(ss.binding);
+                    if (const auto* log =
+                            binding ? ui_ctx.log_browser_panel.file_with(*binding) : nullptr)
+                        logs.push_back(log->path);
                     if (!binding || binding->scheme != BindingScheme::Csv)
                         continue;
                     std::string found = std::filesystem::path(binding->source).is_absolute()
@@ -757,6 +761,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     }
                 }
             Workspace::set_layout_data_dirs(data, dirs, path);
+            Workspace::set_layout_logs(data, logs, path);
             keep_csv_files(data, path, files);
         }
 
@@ -884,12 +889,15 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         if (fresh)
             restore_addon_settings(data);
         auto result = instantiate_layout(data, registry, layout_session.resolver());
+        result.logs = Workspace::layout_logs(data, path);
         for (size_t i = 0; i < result.figure_ids.size(); ++i)
         {
             const FigureId id = result.figure_ids[i];
             fig_mgr.add_figure(id, FigureState(id, registry.get(id)));
             if (!data.figures[i].custom_tab_title.empty())
                 fig_mgr.set_title(id, data.figures[i].custom_tab_title);
+            if (Figure* fig = registry.get(id))
+                ui_ctx.log_browser_panel.update_figure(*fig);   // a flight log's modes and events
         }
 
         restore_axis_links(ui_ctx.axis_link_mgr,
@@ -1174,6 +1182,10 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         {
             document.detect_changes();
             fill();
+            // The flight modes and events of a log that filled a plot.
+            for (const FigureId id : registry.all_ids())
+                if (Figure* fig = registry.get(id))
+                    ui_ctx.log_browser_panel.update_figure(*fig);
             document.absorb_external_changes();
         });
 

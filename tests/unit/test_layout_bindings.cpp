@@ -237,7 +237,7 @@ TEST(DataBindingUri, SpecialCharactersArePercentEncoded)
     EXPECT_EQ(*tp, t);
 }
 
-TEST(DataBindingUri, UlogIsReserved)
+TEST(DataBindingUri, UlogRoundTrip)
 {
     auto b = parse_data_binding("ulog://vehicle_attitude.q[0]");
     ASSERT_TRUE(b);
@@ -250,6 +250,16 @@ TEST(DataBindingUri, UlogIsReserved)
     auto        rt = parse_data_binding(format_data_binding(dotted));
     ASSERT_TRUE(rt);
     EXPECT_EQ(*rt, dotted);
+}
+
+// The field of a recording that is not a ULog.
+TEST(DataBindingUri, LogRoundTrip)
+{
+    const auto b = parse_data_binding("log:///imu.angular_velocity.x");
+    ASSERT_TRUE(b);
+    EXPECT_EQ(*b, (DataBinding{BindingScheme::Log, "/imu", "angular_velocity.x", "", ""}));
+    EXPECT_EQ(format_data_binding(*b), "log:///imu.angular_velocity.x");
+    EXPECT_FALSE(parse_data_binding("log:///imu"));
 }
 
 TEST(DataBindingUri, TransformStepsRoundTrip)
@@ -366,6 +376,25 @@ TEST(LayoutFile, SaveStoresBindingsAndNoSessionState)
     EXPECT_EQ(text.find("\"point_count\": 3"), std::string::npos);
     EXPECT_EQ(text.find("x_data"), std::string::npos);
     fs::remove(path);
+}
+
+// The events and flight modes of a log, whose samples a layout does not hold,
+// opened as "Armed [unresolved: no data source]".
+TEST(LayoutFile, ReferenceLinesWithoutASourceAreLeftOut)
+{
+    auto  fig = make_dashboard();
+    Axes& ax  = *fig->axes_mut()[0];
+    ax.vline(1.0).label("Armed");
+    const std::vector<float> x{0.0f, 1.0f}, lo{0.0f, 0.0f}, hi{1.0f, 1.0f};
+    ax.band(x, lo, hi).label("Hold").set_reference_line(true);
+    ax.vline(2.0).label("t0").set_data_binding(csv_binding_uri("flight.csv", "", "t0"));
+    ax.line().label("no source");
+
+    const WorkspaceData      data = capture_layout(*fig);
+    std::vector<std::string> names;
+    for (const auto& s : data.figures.at(0).series)
+        names.push_back(s.name);
+    EXPECT_EQ(names, (std::vector<std::string>{"accel_x", "t0", "no source", "temp", "alt"}));
 }
 
 // The figures before the cut opened without a word, and saving lost the rest.
@@ -702,7 +731,7 @@ TEST(LayoutResolve, UnresolvedBindingsAreLabelledAndCanBeReplaced)
     EXPECT_EQ(result.slots[2].result.status, BindingStatus::Unresolved);
     EXPECT_NE(result.slots[2].result.message.find("nope"), std::string::npos);
 
-    // ULog bindings are reserved, not resolved yet.
+    // Without a log there is nothing to take a log's field from.
     ASSERT_TRUE(rebind_slot(result.slots[0], "ulog://vehicle_attitude.roll", registry, resolver));
     EXPECT_EQ(result.slots[0].result.status, BindingStatus::Unresolved);
 
@@ -1389,6 +1418,93 @@ TEST(LayoutResolve, TransformsOfALogField)
     EXPECT_EQ(missing.status, BindingStatus::Unresolved);
     EXPECT_NE(missing.message.find("my filter"), std::string::npos) << missing.message;
     EXPECT_EQ(line.point_count(), 0u);
+}
+
+// The curves come once a log is open, whether that is opened before the layout
+// or after it.
+TEST(LayoutSession, ALogOpenedAfterTheLayoutFillsIt)
+{
+    const fs::path root = temp_path("log_layout");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path layout = root / "dash/l.spectra";
+    write_layout(layout, {"ulog://gps.alt", "ulog://gps.lat", "log:///imu.x", "csv://no.csv#a"});
+    {
+        WorkspaceData data;
+        ASSERT_TRUE(Workspace::load(layout.string(), data));
+        const std::string log = (root / "logs/flight1.ulg").string();
+        Workspace::set_layout_logs(data, {log, log}, layout.string());
+        EXPECT_EQ(data.data_logs, std::vector<std::string>{"../logs/flight1.ulg"});
+        ASSERT_TRUE(Workspace::save(layout.string(), data));
+        WorkspaceData again;
+        ASSERT_TRUE(Workspace::load(layout.string(), again));
+        EXPECT_EQ(Workspace::layout_logs(again, layout.string()), std::vector<std::string>{log});
+    }
+
+    // Topics of the open log, and what their values start with.
+    std::map<std::string, double> open;
+    OpenedLayout                  window;
+    window.session.set_log_provider(
+        [&](const DataBinding& b, Series& s, FigureId, uint32_t)
+        {
+            const auto it = open.find(b.source);
+            if (it == open.end())
+                return BindingResult{BindingStatus::Unresolved, "no log with " + b.source};
+            dynamic_cast<LineSeries&>(s)
+                .set_x(std::vector<double>{0.0, 1.0})
+                .set_y(std::vector<double>{it->second, 7.0});
+            return BindingResult{BindingStatus::Bound, "read"};
+        });
+    window.open(layout.string());
+    EXPECT_EQ(window.session.unresolved_count(), 4u);
+    EXPECT_TRUE(window.session.is_visible());
+
+    window.session.set_visible(false);
+    open = {{"gps", 1.0}};
+    window.session.logs_changed("/logs/a.ulg");
+    window.session.poll();
+    EXPECT_EQ(window.session.unresolved_count(), 2u);
+    EXPECT_EQ(window.first_y(0), 1.0);
+    EXPECT_EQ(window.first_y(1), 1.0);
+    EXPECT_EQ(window.series(0).label().find("unresolved"), std::string::npos);
+    EXPECT_FALSE(window.session.is_visible());   // closed by the user
+
+    // The next log gives what was missing; the curves that are there stay.
+    open = {{"gps", 2.0}, {"/imu", 3.0}};
+    window.session.logs_changed("/logs/b.ulg");
+    window.session.poll();
+    EXPECT_EQ(window.session.unresolved_count(), 1u);
+    EXPECT_EQ(window.first_y(0), 1.0);
+    EXPECT_EQ(window.first_y(2), 3.0);
+
+    // Picked with "Replace log...": all of them show it, also with nothing.
+    open = {{"gps", 4.0}};
+    window.session.use_log("/logs/c.ulg");
+    window.session.logs_changed("/logs/c.ulg");
+    window.session.poll();
+    EXPECT_EQ(window.first_y(0), 4.0);
+    EXPECT_EQ(window.first_y(1), 4.0);
+    EXPECT_EQ(window.line(2).point_count(), 0u);
+
+    // The window that asked for the log goes when nothing is missing any more.
+    write_layout(layout, {"ulog://gps.alt"});
+    open.clear();
+    OpenedLayout asks;
+    asks.session.set_log_provider(
+        [&](const DataBinding&, Series&, FigureId, uint32_t) {
+            return BindingResult{open.empty() ? BindingStatus::Unresolved : BindingStatus::Bound,
+                                 ""};
+        });
+    asks.open(layout.string());
+    EXPECT_TRUE(asks.session.is_visible());
+    asks.session.logs_changed("/logs/a.mcap");
+    asks.session.poll();
+    EXPECT_TRUE(asks.session.is_visible());
+    open = {{"gps", 1.0}};
+    asks.session.logs_changed("/logs/a.ulg");
+    asks.session.poll();
+    EXPECT_FALSE(asks.session.is_visible());
+    fs::remove_all(root);
 }
 
 // Layouts of two projects, each with its own log.csv, in one window.

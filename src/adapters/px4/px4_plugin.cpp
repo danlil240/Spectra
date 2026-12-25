@@ -828,11 +828,22 @@ class Px4Window
     std::optional<Px4Session>             restore_;            // for the first log opened
     std::chrono::steady_clock::time_point next_save_{};
     // Layouts with ulog:// bindings read the current log.
-    Px4UlogBindingProvider ulog_binding_{[this]() -> Px4LogFields
-                                         {
-                                             const Px4LogFileView* view = current_view();
-                                             return view ? view->log().fields() : Px4LogFields{};
-                                         }};
+    Px4UlogBindingProvider ulog_binding_{
+        [this]() -> Px4LogFields
+        {
+            const Px4LogFileView* view = current_view();
+            return view ? view->log().fields() : Px4LogFields{};
+        },
+        [this](const Series&      series,
+               const std::string& topic,
+               const std::string& path,
+               uint8_t            multi_id)
+        {
+            const Px4LogFileView* current = current_view();
+            for (const auto& f : host_.log_browser()->files())
+                if (Px4LogFileView* view = find_px4_file_view(*host_.log_browser(), f.id))
+                    view->log().filled(series, view == current, topic, path, multi_id);
+        }};
     // Outlives the registrations above: detach() runs before it is destroyed.
     ui::live::MavlinkLive           live_;
     ui::data_sidebar::DataProvider* provider_            = nullptr;

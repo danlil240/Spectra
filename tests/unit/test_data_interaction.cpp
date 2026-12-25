@@ -1929,6 +1929,30 @@ TEST(DataInteractionHover, RegionSelectionShowsWithItsFigureOnly)
     EXPECT_TRUE(shown(t.a));
 }
 
+// A tip on a series of the right Y axis sits on that series, in its units, and is
+// found there again.
+TEST(DataInteractionHover, ATipOnTheRightAxisSitsOnItsCurve)
+{
+    TwoFigures t;
+    t.ax_a.ylim(0.0, 1000.0);
+    Axes& right = t.ax_a.twinx();
+    right.set_viewport(t.ax_a.viewport());
+    right.ylim(0.0, 1.0);
+    const Series& s = right.line(t.x, std::vector<float>(4, 0.5f));
+    t.cur.screen_x  = 300.0;   // x = 1
+    t.cur.screen_y  = 300.0;   // 0.5 on the right axis
+    t.di.update(t.cur, t.a);
+    ASSERT_EQ(t.di.nearest_point().series, &s);
+    ASSERT_TRUE(t.di.on_mouse_click_datatip_only(0, 300.0, 300.0));
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    EXPECT_EQ(t.di.markers()[0].axes.get(), &right);
+    EXPECT_DOUBLE_EQ(t.di.markers()[0].data_y, 0.5);
+    EXPECT_TRUE(t.di.begin_marker_drag(300.0, 300.0));
+    t.di.cancel_marker_drag();
+    EXPECT_TRUE(t.di.on_mouse_click_datatip_only(1, 300.0, 300.0));
+    EXPECT_TRUE(t.di.markers().empty());
+}
+
 // A page of plots that scrolls: a data tip and the crosshair do not reach over the
 // panel below the pane.
 TEST(DataInteractionHover, TipsAndCrosshairStayInsideThePaneOfTheirFigure)

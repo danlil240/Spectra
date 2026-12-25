@@ -1089,6 +1089,24 @@ float DataInteraction::select_radius() const
     return 30.0f * (theme_mgr_ ? std::max(1.0f, theme_mgr_->ui_scale()) : 1.0f);
 }
 
+int DataInteraction::marker_at(double screen_x, double screen_y) const
+{
+    Axes* const axes = active_axes_.get();
+    for (const Axes* side : {axes, axes ? axes->twin() : nullptr})
+    {
+        if (!side)
+            continue;
+        const int hit = markers_.hit_test(static_cast<float>(screen_x),
+                                          static_cast<float>(screen_y),
+                                          AxisMapping(*side),
+                                          10.0f,
+                                          side);
+        if (hit >= 0)
+            return hit;
+    }
+    return -1;
+}
+
 bool DataInteraction::try_toggle_datatip_at_nearest()
 {
     if (!nearest_.found || nearest_.distance_px > select_radius())
@@ -1134,6 +1152,8 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
         return true;
     }
 
+    // A series on the right Y axis: the tip goes on that axis, in its units.
+    const Axes* const axes = nearest_.axes ? nearest_.axes.get() : active_axes_.get();
     if (active_axes_ && nearest_.kind != HoverHitKind::Vertex && nearest_.kind != HoverHitKind::Bar
         && nearest_.kind != HoverHitKind::Bin)
     {
@@ -1143,7 +1163,7 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
                      nearest_.data_y,
                      nearest_.series,
                      nearest_.point_index,
-                     active_axes_,
+                     axes,
                      nearest_.dy_dx,
                      nearest_.dy_dx_valid);
         if (markers_.count() > 0)
@@ -1170,7 +1190,7 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
                                                   nearest_.data_y,
                                                   nearest_.series,
                                                   nearest_.point_index,
-                                                  active_axes_,
+                                                  axes,
                                                   nearest_.dy_dx,
                                                   nearest_.dy_dx_valid);
         if (added && markers_.count() > 0)
@@ -1211,11 +1231,7 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
         }
         else if (active_axes_)
         {
-            int marker_hit = markers_.hit_test(static_cast<float>(screen_x),
-                                               static_cast<float>(screen_y),
-                                               active_mapping(),
-                                               10.0f,
-                                               active_axes_);
+            int marker_hit = marker_at(screen_x, screen_y);
             if (marker_hit >= 0)
             {
                 click_marker(static_cast<size_t>(marker_hit), mods);
@@ -1260,11 +1276,7 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
         }
         else if (active_axes_)
         {
-            int idx = markers_.hit_test(static_cast<float>(screen_x),
-                                        static_cast<float>(screen_y),
-                                        active_mapping(),
-                                        10.0f,
-                                        active_axes_);
+            int idx = marker_at(screen_x, screen_y);
             if (idx >= 0)
             {
                 remove_tip(static_cast<size_t>(idx));
@@ -1323,11 +1335,7 @@ bool DataInteraction::on_mouse_click(int button, double screen_x, double screen_
         }
         else if (active_axes_)
         {
-            int marker_hit = markers_.hit_test(static_cast<float>(screen_x),
-                                               static_cast<float>(screen_y),
-                                               active_mapping(),
-                                               10.0f,
-                                               active_axes_);
+            int marker_hit = marker_at(screen_x, screen_y);
             if (marker_hit >= 0)
             {
                 remove_tip(static_cast<size_t>(marker_hit));
@@ -1365,11 +1373,7 @@ bool DataInteraction::on_mouse_click(int button, double screen_x, double screen_
         }
         else if (active_axes_)
         {
-            int idx = markers_.hit_test(static_cast<float>(screen_x),
-                                        static_cast<float>(screen_y),
-                                        active_mapping(),
-                                        10.0f,
-                                        active_axes_);
+            int idx = marker_at(screen_x, screen_y);
             if (idx >= 0)
             {
                 remove_tip(static_cast<size_t>(idx));
@@ -1416,11 +1420,7 @@ bool DataInteraction::begin_marker_drag(double screen_x, double screen_y)
     refresh_pointer_state(screen_x, screen_y, false);
     if (!active_axes_ || active_axes3d_)
         return false;
-    const int hit = markers_.hit_test(static_cast<float>(screen_x),
-                                      static_cast<float>(screen_y),
-                                      active_mapping(),
-                                      10.0f,
-                                      active_axes_);
+    const int hit = marker_at(screen_x, screen_y);
     if (hit < 0)
         return false;
     const DataMarker* m = markers_.marker(static_cast<size_t>(hit));

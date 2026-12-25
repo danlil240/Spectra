@@ -34,6 +34,22 @@ namespace spectra::ui
 namespace
 {
 
+// Calls fn(index, axes) for every 2D axes of the figure, and with the same index
+// for its right Y axis.
+template <typename Fn>
+void for_each_side(const Figure& figure, Fn&& fn)
+{
+    for (size_t i = 0; i < figure.axes().size(); ++i)
+    {
+        Axes* ax = figure.axes()[i].get();
+        if (!ax)
+            continue;
+        fn(i, *ax);
+        if (Axes* twin = ax->twin())
+            fn(i, *twin);
+    }
+}
+
 // Every line and scatter series of the figure, in order: the formula's s0, s1, ...
 // x is as stored (with its offset), y is logical (Series::y_offset() added).
 struct FormulaSeries
@@ -49,25 +65,25 @@ std::shared_ptr<const FormulaSeries> formula_series(const Figure* figure, bool c
     auto out = std::make_shared<FormulaSeries>();
     if (!figure)
         return out;
-    for (auto& ax : figure->axes())
-    {
-        if (!ax)
-            continue;
-        for (auto& sp : ax->series())
+    for_each_side(
+        *figure,
+        [&](size_t, const Axes& ax)
         {
-            if (!sp)
-                continue;
-            ExpressionSeriesData ref{detail::stored_x(*sp),
-                                     detail::stored_y(*sp),
-                                     sp->x_offset(),
-                                     sp->label()};
-            if (copy)
-                ref.x = out->storage.emplace_back(detail::column_of(ref.x));
-            if (copy || sp->y_offset() != 0.0)
-                ref.y = out->storage.emplace_back(detail::column_of(ref.y, sp->y_offset()));
-            out->refs.push_back(std::move(ref));
-        }
-    }
+            for (auto& sp : ax.series())
+            {
+                if (!sp)
+                    continue;
+                ExpressionSeriesData ref{detail::stored_x(*sp),
+                                         detail::stored_y(*sp),
+                                         sp->x_offset(),
+                                         sp->label()};
+                if (copy)
+                    ref.x = out->storage.emplace_back(detail::column_of(ref.x));
+                if (copy || sp->y_offset() != 0.0)
+                    ref.y = out->storage.emplace_back(detail::column_of(ref.y, sp->y_offset()));
+                out->refs.push_back(std::move(ref));
+            }
+        });
     return out;
 }
 
@@ -303,15 +319,12 @@ void CustomTransformDialog::refresh_series_info()
         axes_ids_.push_back(ax ? ax->instance_id() : 0);
 
     // The same series, in the same order, as formula_series().
-    const auto series = formula_series(figure_);
-    for (size_t ai = 0; ai < figure_->axes().size(); ++ai)
+    const auto series   = formula_series(figure_);
+    const auto add_side = [&](size_t ai, const Axes& ax)
     {
-        const auto& ax = figure_->axes()[ai];
-        if (!ax)
-            continue;
-        for (size_t si = 0; si < ax->series().size(); ++si)
+        for (size_t si = 0; si < ax.series().size(); ++si)
         {
-            const Series* sp = ax->series()[si].get();
+            const Series* sp = ax.series()[si].get();
             if (!sp)
                 continue;
             const size_t k = series_info_.size();
@@ -337,26 +350,27 @@ void CustomTransformDialog::refresh_series_info()
             }
             series_info_.push_back(std::move(info));
         }
-    }
+    };
+    for_each_side(*figure_, add_side);
 }
 
 bool CustomTransformDialog::series_changed() const
 {
-    size_t k = 0;
-    for (const auto& ax : figure_->axes())
-    {
-        if (!ax)
-            continue;
-        for (const auto& sp : ax->series())
-        {
-            if (!sp)
-                continue;
-            if (k >= series_info_.size() || series_info_[k].series.id() != sp->instance_id())
-                return true;
-            ++k;
-        }
-    }
-    return k != series_info_.size();
+    size_t k       = 0;
+    bool   changed = false;
+    for_each_side(*figure_,
+                  [&](size_t, const Axes& ax)
+                  {
+                      for (const auto& sp : ax.series())
+                      {
+                          if (!sp)
+                              continue;
+                          changed = changed || k >= series_info_.size()
+                                    || series_info_[k].series.id() != sp->instance_id();
+                          ++k;
+                      }
+                  });
+    return changed || k != series_info_.size();
 }
 
 SeriesTransformTarget CustomTransformDialog::target(size_t k) const
@@ -367,9 +381,14 @@ SeriesTransformTarget CustomTransformDialog::target(size_t k) const
     if (series_info_[k].axes_index >= axes.size() || !axes[series_info_[k].axes_index])
         return {};
     Axes* ax = axes[series_info_[k].axes_index].get();
-    for (auto& sp : ax->series_mut())
-        if (sp && sp->instance_id() == series_info_[k].series.id())
-            return {ax, sp.get()};
+    for (Axes* side : {ax, ax->twin()})
+    {
+        if (!side)
+            continue;
+        for (auto& sp : side->series_mut())
+            if (sp && sp->instance_id() == series_info_[k].series.id())
+                return {side, sp.get()};
+    }
     return {};
 }
 

@@ -1156,7 +1156,8 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
                                     int ax_idx = 0;
                                     int s_idx  = 0;
                                     for (size_t a = 0; a < current_figure_->axes().size(); ++a)
-                                        if (current_figure_->axes()[a].get() == t.axes)
+                                        if (const Axes* own = current_figure_->axes()[a].get();
+                                            own && (own == t.axes || own->twin() == t.axes))
                                             ax_idx = static_cast<int>(a);
                                     for (size_t k = 0; k < t.axes->series().size(); ++k)
                                         if (t.axes->series()[k].get() == t.series)
@@ -1353,7 +1354,7 @@ SeriesTransformHooks ImGuiIntegration::series_transform_hooks()
         // A host without a figure registry (headless): the figure on screen.
         if (current_figure_)
             for (const auto& own : current_figure_->axes())
-                if (own && own.get() == ax)
+                if (own && (own.get() == ax || own->twin() == ax))
                     return current_figure_;
         return nullptr;
     };
@@ -1374,6 +1375,19 @@ void ImGuiIntegration::run_transform(const std::vector<SeriesTransformTarget>& t
         toasts_->warning(
             "No subplot added",
             "The result has no samples, or the figure has 3D plots, which take no subplot");
+    // The view the user chose is kept, and cuts off a part of the result.
+    if (!result.outside_view.empty() && input_handler_)
+    {
+        const auto id =
+            toasts_->info("Part of the result is outside the view", "The zoom was kept");
+        toasts_->set_action(id,
+                            "Fit",
+                            [this, ax = LivePtr<Axes>(result.outside_view.front())]()
+                            {
+                                if (input_handler_ && ax)
+                                    input_handler_->fit_axes_with_links(ax, "Auto-fit axes");
+                            });
+    }
     // Samples without a value (Log10 of values <= 0) are gaps: say so (S5-22).
     if (const auto gaps = transform_gaps_message(result, name); !gaps.empty())
         toasts_->warning(

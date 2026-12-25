@@ -158,6 +158,73 @@ TEST(SeriesTransformTargets, ReferenceLinesAndEmptySeriesAreSkipped)
     EXPECT_EQ(t.targets[0].series, p.temp);
 }
 
+// A series on the right Y axis is a target like the others: with it selected
+// the menu took the only series of the left axis instead.
+TEST(SeriesTransformTargets, ASeriesOnTheRightYAxisIsATarget)
+{
+    TwoPlots p;
+    Axes&    right = p.bottom->twinx();
+    auto&    volts = add_line(right, "volts", {0, 1, 2, 3}, {12, 12, 11, 11});
+
+    ui::SelectionContext sel;
+    sel.select_series(&p.fig, &right, 1, &volts, 0);
+    auto t = resolve_transform_targets(sel, &p.fig, p.bottom);
+    EXPECT_TRUE(t.from_selection);
+    ASSERT_EQ(t.targets.size(), 1u);
+    EXPECT_EQ(t.targets[0].series, &volts);
+    EXPECT_EQ(t.targets[0].axes, &right);
+
+    // Nothing selected: the plot has two series, one on each side.
+    sel.clear();
+    t = resolve_transform_targets(sel, &p.fig, p.bottom);
+    EXPECT_EQ(t.targets.size(), 2u);
+    EXPECT_TRUE(t.needs_selection());
+}
+
+// The copy goes next to its source on the right axis, in a colour that no
+// series of the plot has, on either side.
+TEST(SeriesTransformApply, ACopyOnTheRightYAxisHasItsOwnColour)
+{
+    TwoPlots p;
+    Axes&    right = p.top->twinx();
+    auto&    volts = add_line(right, "volts", {0, 1, 2, 3}, {12, 12, 11, 11});
+
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        OpsUndo::Figures{[] { return std::vector<FigureId>{1}; },
+                         [&](FigureId id) -> Figure* { return id == 1 ? &p.fig : nullptr; }});
+    SeriesTransformHooks hooks;
+    hooks.figure_of = [&](Axes*) -> Figure* { return &p.fig; };
+    const auto r    = apply_series_transform({{&right, &volts}},
+                                          registry_spec("Negate"),
+                                          SeriesTransformMode::Copy,
+                                          &undo,
+                                          hooks);
+    ASSERT_EQ(right.series().size(), 2u);
+    ASSERT_EQ(r.created.size(), 1u);
+    for (const Axes* ax : {p.top, &right})
+        for (const auto& s : ax->series())
+            if (s.get() != r.created[0])
+            {
+                EXPECT_NE(s->auto_color_index(), r.created[0]->auto_color_index()) << s->label();
+            }
+    // A copy of a left series does not take a colour of the right ones.
+    const auto l = apply_series_transform({{p.top, p.speed}},
+                                          registry_spec("Negate"),
+                                          SeriesTransformMode::Copy,
+                                          &undo,
+                                          hooks);
+    ASSERT_EQ(l.created.size(), 1u);
+    for (const auto& s : right.series())
+        EXPECT_NE(s->auto_color_index(), l.created[0]->auto_color_index()) << s->label();
+
+    ASSERT_TRUE(undo.undo());
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(right.series().size(), 1u);
+    EXPECT_EQ(p.top->series().size(), 2u);
+}
+
 TEST(SeriesTransformTargets, FallsBackToFirstAxesAndIgnoresForeignSelection)
 {
     TwoPlots             p;
@@ -374,6 +441,57 @@ TEST(SeriesTransformApply, AutoscalesOnlyWhenRangeChangesALot)
                                nullptr);
     EXPECT_TRUE(r.rescaled.empty());
     EXPECT_DOUBLE_EQ(p.bottom->y_limits().max, 7.0);
+}
+
+// While zoomed in, the samples outside the view are no reason to leave it.
+TEST(SeriesTransformApply, AZoomedViewStaysWhereItIs)
+{
+    Figure             fig;
+    Axes&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x(1000);
+    std::vector<float> y(1000);
+    std::vector<float> small(1000);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i]     = 0.01f * static_cast<float>(i);
+        y[i]     = std::sin(x[i]);
+        small[i] = 0.01f * y[i];
+    }
+    auto& s = add_line(ax, "b", x, y);
+    ax.xlim(1.0, 2.0);
+    ax.ylim(0.5, 1.1);
+
+    // |b| is b here: the view shows it as it is.
+    auto r = apply_series_transform({{&ax, &s}},
+                                    registry_spec("Abs"),
+                                    SeriesTransformMode::Copy,
+                                    nullptr);
+    EXPECT_TRUE(r.rescaled.empty());
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 1.0);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 2.0);
+    EXPECT_DOUBLE_EQ(ax.y_limits().min, 0.5);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 1.1);
+
+    // -b is below the view: y shows it too, x stays.
+    r = apply_series_transform({{&ax, &s}},
+                               registry_spec("Negate"),
+                               SeriesTransformMode::Copy,
+                               nullptr);
+    EXPECT_EQ(r.rescaled.size(), 1u);
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 1.0);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 2.0);
+    EXPECT_LT(ax.y_limits().min, -1.0);
+    EXPECT_GT(ax.y_limits().max, 1.0);
+
+    // A line that was as flat before keeps the view of the others.
+    auto& flat = add_line(ax, "small", x, small);
+    ax.ylim(-1.0, 1.0);
+    r = apply_series_transform({{&ax, &flat}},
+                               registry_spec("Abs"),
+                               SeriesTransformMode::Copy,
+                               nullptr);
+    EXPECT_TRUE(r.rescaled.empty());
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 1.0);
 }
 
 // ─── Undo / redo ────────────────────────────────────────────────────────────
@@ -1316,6 +1434,32 @@ TEST(SeriesTransformDialog, AFormulaOfYRunsOnEachChosenSeries)
     EXPECT_EQ(dlg.current_targets().size(), 2u);
     dlg.set_formula("sin(x)");
     EXPECT_FALSE(dlg.gives_one_result()) << "names no series";
+}
+
+// The series of the right Y axis can be named and chosen like the others.
+TEST(SeriesTransformDialog, OffersTheSeriesOnTheRightYAxis)
+{
+    TwoPlots                  p;
+    Axes&                     right = p.top->twinx();
+    auto&                     volts = add_line(right, "volts", {0, 1, 2, 3}, {12, 12, 11, 11});
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+
+    ui::SelectionContext sel;
+    sel.select_series(&p.fig, &right, 1, &volts, 0);
+    dlg.preselect(resolve_transform_targets(sel, &p.fig, nullptr));
+    ASSERT_EQ(dlg.current_targets().size(), 1u);
+    EXPECT_EQ(dlg.current_targets()[0].series, &volts);
+    EXPECT_EQ(dlg.current_targets()[0].axes, &right);
+    dlg.set_formula("y * 2");
+    ASSERT_TRUE(dlg.apply());
+    ASSERT_EQ(right.series().size(), 2u);
+    EXPECT_EQ(y_of(*right.series()[1]), (std::vector<float>{24, 24, 22, 22}));
+
+    dlg.set_formula("speed - volts");
+    ASSERT_TRUE(dlg.formula_valid()) << dlg.validation_error();
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_EQ(y_of(*p.top->series().back()), (std::vector<float>{-12, -10, -7, -5}));
 }
 
 // Two of three selected: the dialog used to fall back to the whole plot.

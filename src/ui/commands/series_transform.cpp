@@ -18,6 +18,7 @@
 #include "ui/commands/doc_edit.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/input/selection_context.hpp"
+#include "ui/overlay/visibility_refit.hpp"
 #include "undo_manager.hpp"
 
 namespace spectra
@@ -65,7 +66,14 @@ bool figure_owns(const Figure& fig, const Axes* ax)
         return false;
     return std::any_of(fig.axes().begin(),
                        fig.axes().end(),
-                       [ax](const std::unique_ptr<Axes>& a) { return a.get() == ax; });
+                       [ax](const std::unique_ptr<Axes>& a)
+                       { return a && (a.get() == ax || a->twin() == ax); });
+}
+
+// The axes of the plot `ax` is in: for a right Y axis the one it belongs to.
+const Axes& plot_of(const Axes& ax)
+{
+    return ax.is_twin() ? *ax.twin_host() : ax;
 }
 
 // Series a transform can apply to: data lines and scatters, not reference
@@ -75,14 +83,19 @@ bool is_transform_target(const Series* s)
     return is_xy_series(s) && !s->is_reference_line() && !detail::stored_x(*s).empty();
 }
 
-// The first palette slot no series of `ax` uses: a copy gets its own colour.
+// The first palette slot no series of the plot `ax` is in uses (on either Y
+// axis): a copy gets its own colour.
 int unused_color_slot(const Axes& ax)
 {
     std::vector<int> used;
-    for (const auto& sp : ax.series())
+    const Axes&      plot = plot_of(ax);
+    for (const Axes* side : {&plot, static_cast<const Axes*>(plot.twin())})
     {
-        if (sp && sp->auto_color_index() >= 0)
-            used.push_back(sp->auto_color_index());
+        if (!side)
+            continue;
+        for (const auto& sp : side->series())
+            if (sp && sp->auto_color_index() >= 0)
+                used.push_back(sp->auto_color_index());
     }
     int slot = 0;
     while (std::find(used.begin(), used.end(), slot) != used.end())
@@ -165,39 +178,69 @@ struct Extent
     bool valid() const { return lo <= hi; }
 };
 
-// Rule documented in the header: fit when the visible data leaves the view or
-// fills less than a quarter of it on either axis.
-bool view_needs_fit(const Axes& ax, const AxisLimits& vx, const AxisLimits& vy)
+// Adds the y of the samples of `s` inside the x range `vx` to `y`; when none is
+// inside, those of the two around it (a line between them crosses the view).
+// False when `s` is not in that range at all.
+bool add_y_in_range(const Series& s, const AxisLimits& vx, Extent& y)
 {
-    Extent ex;
-    Extent ey;
-    for (const auto& sp : ax.series())
+    constexpr double INF    = std::numeric_limits<double>::infinity();
+    const auto       xs     = detail::stored_x(s);
+    const auto       ys     = detail::stored_y(s);
+    const size_t     n      = std::min(xs.size(), ys.size());
+    bool             inside = false;
+    double           left = -INF, right = INF;   // the nearest x on each side
+    double           y_left = 0.0, y_right = 0.0;
+    for (size_t i = 0; i < n; ++i)
     {
-        if (!sp || !sp->visible() || sp->excluded_from_autoscale() || !is_xy_series(sp.get()))
-            continue;
-        const auto   xs = detail::stored_x(*sp);
-        const auto   ys = detail::stored_y(*sp);
-        const size_t n  = std::min(xs.size(), ys.size());
-        for (size_t i = 0; i < n; ++i)
+        const double x = s.x_offset() + xs[i];
+        const double v = s.y_offset() + ys[i];
+        if (x >= vx.min && x <= vx.max)
         {
-            ex.add(sp->x_offset() + xs[i]);
-            ey.add(sp->y_offset() + ys[i]);
+            inside = true;
+            y.add(v);
+        }
+        else if (x < vx.min && x > left)
+        {
+            left   = x;
+            y_left = v;
+        }
+        else if (x > vx.max && x < right)
+        {
+            right   = x;
+            y_right = v;
         }
     }
-    if (!ex.valid() || !ey.valid())
+    if (inside)
+        return true;
+    if (left == -INF || right == INF)
         return false;
+    y.add(y_left);
+    y.add(y_right);
+    return true;
+}
 
-    auto misfit = [](const Extent& e, const AxisLimits& v)
-    {
-        const double span = v.max - v.min;
-        if (!(span > 0.0) || !std::isfinite(span))
-            return true;
-        const double tol = span * 1e-6;
-        if (e.lo < v.min - tol || e.hi > v.max + tol)
-            return true;
-        return (e.hi - e.lo) < 0.25 * span;
-    };
-    return misfit(ex, vx) || misfit(ey, vy);
+// The part of the height of `v` that `e` fills.
+double filled(const Extent& e, const AxisLimits& v)
+{
+    const double span = v.max - v.min;
+    if (!e.valid() || !(span > 0.0))
+        return 0.0;
+    return std::max(0.0, std::min(e.hi, v.max) - std::max(e.lo, v.min)) / span;
+}
+
+// Fits y to what the x range shows; x stays.
+void fit_y_in_range(Axes& ax)
+{
+    const AxisLimits vx = ax.x_limits();
+    Extent           y;
+    for (const auto& sp : ax.series())
+        if (sp && sp->visible() && !sp->excluded_from_autoscale() && is_xy_series(sp.get()))
+            add_y_in_range(*sp, vx, y);
+    const double pad = y.valid() ? 0.05 * (y.hi - y.lo) : 0.0;
+    if (pad > 0.0 && ax.yscale() == ScaleType::Linear)
+        ax.ylim(y.lo - pad, y.hi + pad);
+    else
+        ax.clear_ylim();
 }
 
 struct OverwriteRecord
@@ -225,7 +268,13 @@ struct AxesRecord
     bool        rescaled  = false;
     bool        relabeled = false;
     AxisLimits  old_x, old_y;
+    AxisLimits  new_x, new_y;   // after a rescale
     std::string old_ylabel, new_ylabel;
+
+    ui::AutoFitState fitted;                 // the view showed all data before
+    bool             follows_data = false;   // ... and does again
+    bool             had_source   = false;   // a source is inside the view's x range
+    Extent           sources;                // y of the sources there
 };
 
 struct TransformState
@@ -289,9 +338,48 @@ void redo_state(TransformState& st)
     {
         if (a.relabeled)
             a.axes->ylabel(a.new_ylabel);
-        if (a.rescaled)
+        if (a.follows_data)
             a.axes->auto_fit();
+        else if (a.rescaled)
+        {
+            a.axes->xlim(a.new_x.min, a.new_x.max);
+            a.axes->ylim(a.new_y.min, a.new_y.max);
+        }
     }
+}
+
+// The view after a transform (rule in the header).  `results` are the series it
+// made or changed on these axes.  True when a visible part of them is above or
+// below the view.
+bool update_view(AxesRecord& a, const std::vector<const Series*>& results, bool x_absolute)
+{
+    Axes&  ax      = *a.axes;
+    bool   in_x    = false;
+    bool   outside = false;
+    Extent y;
+    for (const Series* s : results)
+        if (s->visible() && add_y_in_range(*s, a.old_x, y))
+            in_x = true;
+
+    a.follows_data = (a.fitted.x && a.fitted.y) || x_absolute || (a.had_source && !in_x);
+    if (a.follows_data)
+    {
+        ax.auto_fit();
+    }
+    else if (y.valid())
+    {
+        const AxisLimits& vy   = a.old_y;
+        const double      part = filled(y, vy);
+        if (y.hi < vy.min || y.lo > vy.max || (part < 0.25 && part < filled(a.sources, vy)))
+            fit_y_in_range(ax);
+        else
+            outside = y.lo < vy.min || y.hi > vy.max;
+    }
+    a.new_x = ax.x_limits();
+    a.new_y = ax.y_limits();
+    a.rescaled =
+        !ui::limits_nearly_equal(a.new_x, a.old_x) || !ui::limits_nearly_equal(a.new_y, a.old_y);
+    return outside;
 }
 
 }   // namespace
@@ -346,11 +434,16 @@ SeriesTransformTargets resolve_transform_targets(const ui::SelectionContext& sel
     if (!plot)
         return out;
 
+    if (plot->is_twin())
+        plot = plot->twin_host();
     out.plot = plot;
-    for (const auto& sp : plot->series())
+    for (Axes* side : {plot, plot->twin()})
     {
-        if (sp && sp->visible() && is_transform_target(sp.get()))
-            out.targets.push_back({plot, sp.get()});
+        if (!side)
+            continue;
+        for (const auto& sp : side->series())
+            if (sp && sp->visible() && is_transform_target(sp.get()))
+                out.targets.push_back({side, sp.get()});
     }
     return out;
 }
@@ -596,9 +689,10 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 return a;
         }
         AxesRecord rec;
-        rec.axes  = ax;
-        rec.old_x = ax->x_limits();
-        rec.old_y = ax->y_limits();
+        rec.axes   = ax;
+        rec.old_x  = ax->x_limits();
+        rec.old_y  = ax->y_limits();
+        rec.fitted = ui::capture_auto_fit_state(*ax);
         state->axes.push_back(rec);
         return state->axes.back();
     };
@@ -628,7 +722,9 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         const auto idx = index_of(*t.axes, t.series);
         if (!idx)
             continue;
-        axes_record(t.axes);
+        AxesRecord& on = axes_record(t.axes);
+        if (add_y_in_range(*t.series, on.old_x, on.sources))
+            on.had_source = true;
 
         const auto   xs    = detail::stored_x(*t.series);
         const auto   ys    = detail::stored_y(*t.series);
@@ -703,7 +799,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
 
     if (mode == SeriesTransformMode::NewSubplot)
     {
-        const Axes& from = *pending.front().target.axes;
+        const Axes& side = *pending.front().target.axes;
+        const Axes& from = plot_of(side);
         Figure*     fig  = hooks.figure_of ? hooks.figure_of(pending.front().target.axes) : nullptr;
         if (!fig)
             return result;
@@ -756,9 +853,9 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 if (!spec.y_label.empty())
                     made->ylabel(spec.y_label);
                 else if (!spec.changes_units)
-                    made->ylabel(from.ylabel());
-                else if (!named && !from.ylabel().empty())
-                    made->ylabel(from.ylabel() + " \xC2\xB7 " + spec.suffix);
+                    made->ylabel(side.ylabel());
+                else if (!named && !side.ylabel().empty())
+                    made->ylabel(side.ylabel() + " \xC2\xB7 " + spec.suffix);
                 made->grid(from.grid_enabled());
                 // It joined the shared axes of the figure, if any: other units
                 // and an x of its own have no place there.  An axis that stays
@@ -871,12 +968,17 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                     result.relabeled.push_back(a.axes);
                 }
             }
-            if (view_needs_fit(*a.axes, a.old_x, a.old_y))
-            {
-                a.rescaled = true;
-                a.axes->auto_fit();
+            std::vector<const Series*> made;
+            for (const auto& o : state->overwrites)
+                if (o.axes == a.axes)
+                    made.push_back(o.series);
+            for (const auto& c : state->copies)
+                if (c.axes == a.axes && c.current)
+                    made.push_back(c.current);
+            if (update_view(a, made, spec.x_absolute))
+                result.outside_view.push_back(a.axes);
+            if (a.rescaled)
                 result.rescaled.push_back(a.axes);
-            }
         }
     };
 

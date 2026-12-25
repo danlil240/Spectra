@@ -269,14 +269,14 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                  const Figure* f = ui_ctx.fig_mgr->get_figure(fid);
                  if (!f)
                      continue;
-                 for (const auto& ax : f->axes())
-                 {
-                     if (!ax)
-                         continue;
-                     for (const auto& s : ax->series())
-                         plotted =
-                             plotted || (s.get() && s.get()->instance_id() == it->second.series_id);
-                 }
+                 f->for_each_axes(
+                     [&](const AxesBase* ax)
+                     {
+                         for (const auto& s : ax->series())
+                             plotted =
+                                 plotted
+                                 || (s.get() && s.get()->instance_id() == it->second.series_id);
+                     });
              }
              std::string    error;
              SpectrumSource fresh = it->second;

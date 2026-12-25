@@ -303,7 +303,7 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                     }});
 
     cmds.push_back({"axes.edit_properties",
-                    "Edit Axes (Title, Axis Labels, Limits)...",
+                    "Edit Axes Properties (Title, Axis Labels, Limits)...",
                     "",
                     "Axes",
                     static_cast<uint16_t>(ui::Icon::Edit),

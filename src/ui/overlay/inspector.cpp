@@ -484,7 +484,7 @@ void Inspector::draw_figure_properties(Figure& fig)
                     sty.background_override = false;
                 ImGui::PopStyleColor();
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Follow the theme's canvas colour again");
+                    ImGui::SetTooltip("Follow the theme's canvas color again");
             }
             else
             {
@@ -507,15 +507,15 @@ void Inspector::draw_figure_properties(Figure& fig)
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(
                     "Constrained layout: margins and gaps grow so tick labels, axis labels\n"
-                    "and titles never overlap neighbouring subplots (values below are minimums)");
+                    "and titles never overlap neighboring subplots (values below are minimums)");
             widgets::drag_field("Top", sty.margin_top, 0.5f, 0.0f, 200.0f, "%.0f px");
             widgets::drag_field("Bottom", sty.margin_bottom, 0.5f, 0.0f, 200.0f, "%.0f px");
             widgets::drag_field("Left", sty.margin_left, 0.5f, 0.0f, 200.0f, "%.0f px");
             widgets::drag_field("Right", sty.margin_right, 0.5f, 0.0f, 200.0f, "%.0f px");
             widgets::section_spacing();
-            widgets::drag_field("H Gap", sty.subplot_hgap, 0.5f, 0.0f, 200.0f, "%.0f px");
-            widgets::drag_field("V Gap", sty.subplot_vgap, 0.5f, 0.0f, 200.0f, "%.0f px");
-            widgets::drag_field("Min Row H",
+            widgets::drag_field("Column Gap", sty.subplot_hgap, 0.5f, 0.0f, 200.0f, "%.0f px");
+            widgets::drag_field("Row Gap", sty.subplot_vgap, 0.5f, 0.0f, 200.0f, "%.0f px");
+            widgets::drag_field("Min Row Height",
                                 sty.min_subplot_height,
                                 1.0f,
                                 0.0f,
@@ -1518,7 +1518,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             draw_scale_field(ax, true);
             {
                 bool dt = ax.xaxis_datetime();
-                if (widgets::checkbox_field("Datetime Ticks", dt))
+                if (widgets::checkbox_field("Date/Time Axis", dt))
                     ax.xaxis_datetime(dt);
             }
             std::string xlabel = ax.get_xlabel();
@@ -1569,7 +1569,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             draw_scale_field(ax, false);
             {
                 bool dt = ax.yaxis_datetime();
-                if (widgets::checkbox_field("Datetime Ticks", dt))
+                if (widgets::checkbox_field("Date/Time Axis", dt))
                     ax.yaxis_datetime(dt);
             }
             std::string ylabel = ax.get_ylabel();
@@ -1610,7 +1610,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             if (widgets::checkbox_field("Minor Ticks", minor_ticks))
                 ax.minor_ticks(minor_ticks);
             bool despine = ax.despined();
-            if (widgets::checkbox_field("Hide Top/Right Spines", despine))
+            if (widgets::checkbox_field("Hide Top/Right Border", despine))
                 ax.despine(despine);
             {
                 const char* dirs[] = {"Out", "In"};
@@ -1638,7 +1638,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             {
                 ax.autoscale_mode(static_cast<AutoscaleMode>(mode));
             }
-            if (widgets::button_field("Auto-fit Now"))
+            if (widgets::button_field("Fit Now"))
             {
                 fit_view(ax);
             }
@@ -2047,7 +2047,7 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
         if (widgets::begin_animated_section("AUTOSCALE"))
         {
             widgets::begin_group("axes3d_autoscale");
-            if (widgets::button_field("Auto-fit Now"))
+            if (widgets::button_field("Fit Now"))
                 edit_drawn("Auto-fit 3D", [&] { ax.auto_fit(); });
             widgets::end_group();
             widgets::end_animated_section();

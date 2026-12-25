@@ -816,7 +816,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     // so the arrows step it and = / - zoom about it.
     cmds.push_back(
         {"view.add_data_tip",
-         "Add Data Tip at View Centre",
+         "Add Data Tip at View Center",
          "D",
          "View",
          0,

@@ -433,8 +433,8 @@ std::vector<TransformMenuGroup> transform_menu_groups(const std::vector<std::str
         {"Scale", "Scale", "Scale", "y * factor"},
         {"Offset", "Scale", "Offset", "y + offset"},
         {"Clamp", "Scale", "Clamp", "Limits y to a min..max range"},
-        {"Derivative", "Calculus", "Derivative", "dy/dx between neighbouring samples"},
-        {"Diff", "Calculus", "Step Difference", "y[i+1] - y[i] between neighbouring samples"},
+        {"Derivative", "Calculus", "Derivative", "dy/dx between neighboring samples"},
+        {"Diff", "Calculus", "Step Difference", "y[i+1] - y[i] between neighboring samples"},
         {"CumulativeSum", "Calculus", "Cumulative Sum", "Running sum of y"},
         {"FFT", "Signal", "FFT", "Magnitude spectrum of y against frequency"},
     };

@@ -1613,6 +1613,11 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         appearance.icon       = static_cast<uint16_t>(Icon::Palette);
         tools.add(std::move(appearance));
     }
+    {
+        MenuAction settings = command("Settings...", "panel.open_settings");
+        settings.icon       = static_cast<uint16_t>(Icon::Settings);
+        tools.add(std::move(settings));
+    }
     tools.add(command("Command Palette", "app.command_palette"));
 
     auto& plot = bar.menu("Plot");

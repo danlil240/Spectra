@@ -1300,7 +1300,7 @@ TEST(DataInteractionUndo, RedoOfAPinDoesNotBringBackATipOfADeletedSeries)
     ImGui::DestroyContext();
 }
 
-// "Add Data Tip at View Centre" (D) looked only at the left axis: a series on
+// "Add Data Tip at View Center" (D) looked only at the left axis: a series on
 // the right Y axis (twinx) never got a tip, even when it was the selected one.
 TEST(DataInteractionTips, AddTipNearXUsesRightAxisSeriesInTheirUnits)
 {

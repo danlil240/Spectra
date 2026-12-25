@@ -1774,14 +1774,10 @@ void SettingsPanel::draw_plot_defaults_section()
         ImGui::SetTooltip("Axis label size. Tick labels are 1 px smaller, titles 4 px larger.");
 
     // Values are spectra::LegendPosition.
-    static constexpr const char* k_pos_names[]  = {"Best (least overlap)",
-                                                   "Top right",
-                                                   "Top left",
-                                                   "Bottom right",
-                                                   "Bottom left",
-                                                   "Outside right"};
-    static constexpr int         k_pos_values[] = {5, 0, 1, 2, 3, 6};
-    int                          pos_idx        = 0;
+    static constexpr const char* k_pos_names[] =
+        {"Best", "Top right", "Top left", "Bottom right", "Bottom left", "Outside right"};
+    static constexpr int k_pos_values[] = {5, 0, 1, 2, 3, 6};
+    int                  pos_idx        = 0;
     for (int i = 0; i < 6; ++i)
         if (k_pos_values[i] == p.legend_position)
             pos_idx = i;

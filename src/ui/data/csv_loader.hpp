@@ -82,10 +82,13 @@ struct CsvData
     // Cells of number and date columns that are neither (drawn as gaps; empty
     // ones and "NA" are not counted), and rows with more cells than columns
     // (the rest is ignored).  The first of each by line of the file, from 1.
-    size_t      unreadable_cells      = 0;
-    size_t      first_unreadable_line = 0;
-    size_t      long_rows             = 0;
-    size_t      first_long_line       = 0;
+    size_t unreadable_cells      = 0;
+    size_t first_unreadable_line = 0;
+    size_t long_rows             = 0;
+    size_t first_long_line       = 0;
+    // The last column was made from the others with this formula
+    // (csv_with_x_formula()).  "": all columns are the file's.
+    std::string x_formula{};
     std::string error;   // Non-empty on parse failure
 
     // False for text columns and out-of-range indices.
@@ -102,6 +105,7 @@ struct CsvData
     {
         return column < column_date_ambiguous.size() && column_date_ambiguous[column] != 0;
     }
+    bool is_computed(size_t column) const { return !x_formula.empty() && column + 1 == num_cols; }
     // Header of a column, "Column N" when it has none.
     std::string header(size_t column) const;
 };

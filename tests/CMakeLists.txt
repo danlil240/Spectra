@@ -338,6 +338,7 @@ set(SPECTRA_UNIT_TESTS
     test_eigen_support
     test_csv_loader
     test_csv_plot
+    test_csv_x_formula
     test_ulog_reader
     test_log_readers
     test_log_browser_panel

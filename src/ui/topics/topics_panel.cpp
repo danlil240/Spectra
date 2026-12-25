@@ -249,18 +249,23 @@ bool TopicsPanel::draw(Figure* figure)
     size_t matched_count = 0;
     if (snapshot.empty())
     {
-        ImGui::TextDisabled("(no topics published)");
+        // As in the Data sidebar.
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("No topics published yet. Start a UDP bridge, a plugin source or a "
+                           "Python publisher.");
+        ImGui::PopStyleColor();
     }
     else if (ImGui::BeginTable(
                  "##topics_tbl",
                  5,
                  ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY))
     {
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 14.0f);
+        const float s = overlay_scale();
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 14.0f * s);
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, 32.0f);
-        ImGui::TableSetupColumn("Hz", ImGuiTableColumnFlags_WidthFixed, 56.0f);
-        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 80.0f);
+        ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, 32.0f * s);
+        ImGui::TableSetupColumn("Hz", ImGuiTableColumnFlags_WidthFixed, 56.0f * s);
+        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 80.0f * s);
         ImGui::TableHeadersRow();
 
         for (const auto& t : snapshot)

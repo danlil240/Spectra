@@ -1560,61 +1560,6 @@ void ImGuiIntegration::draw_plugins_panel()
                                + ", failed/skipped " + std::to_string(failed) + reasons;
     }
 
-    // Where "Rescan Default" looks (S5-30): plugins are found only there and
-    // in the folders added below.
-    ImGui::TextWrapped("Default folder: %s", PluginManager::default_plugin_dir().c_str());
-
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Custom scan directories:");
-    // A side panel is narrow: the folder keeps a readable width, its buttons go
-    // under it.
-    const float room = ImGui::GetContentRegionAvail().x;
-    ImGui::SetNextItemWidth(room > 420.0f ? room - 200.0f : room);
-    ImGui::InputText("##plugin_scan_dir", plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_));
-    same_line_if_fits("Browse...");
-    const bool add_dir = std::exchange(plugin_scan_dir_chosen_, false);
-    if (ImGui::Button("Browse...") && native_dialogs_enabled())
-        ask_open_folder_async("Plugin folder to scan",
-                              PluginManager::default_plugin_dir(),
-                              [this](const std::string& path)
-                              {
-                                  std::snprintf(plugin_scan_dir_buf_,
-                                                sizeof(plugin_scan_dir_buf_),
-                                                "%s",
-                                                path.c_str());
-                                  plugin_scan_dir_chosen_ = true;
-                              });
-    same_line_if_fits("Add Dir");
-    if (ImGui::Button("Add Dir") || add_dir)
-    {
-        std::string dir = plugin_scan_dir_buf_;
-        if (!dir.empty())
-        {
-            if (std::find(plugin_scan_dirs_.begin(), plugin_scan_dirs_.end(), dir)
-                == plugin_scan_dirs_.end())
-            {
-                plugin_scan_dirs_.push_back(dir);
-                save_plugin_scan_dirs();
-            }
-            plugin_scan_dir_buf_[0] = '\0';
-        }
-    }
-
-    for (size_t i = 0; i < plugin_scan_dirs_.size(); ++i)
-    {
-        ImGui::PushID(static_cast<int>(i));
-        ImGui::TextWrapped("%s", plugin_scan_dirs_[i].c_str());
-        same_line_if_fits("Remove");
-        if (ImGui::SmallButton("Remove"))
-        {
-            plugin_scan_dirs_.erase(plugin_scan_dirs_.begin() + static_cast<long>(i));
-            save_plugin_scan_dirs();
-            ImGui::PopID();
-            break;
-        }
-        ImGui::PopID();
-    }
-
     if (!plugin_panel_status_.empty())
     {
         ImGui::Spacing();
@@ -1670,9 +1615,9 @@ void ImGuiIntegration::draw_plugins_panel()
     auto plugins = plugin_manager_->plugins();
     if (plugins.empty())
     {
-        ImGui::TextUnformatted("No plugins loaded.");
-        ImGui::End();
-        return;
+        ImGui::SeparatorText("Your plugins");
+        ImGui::TextWrapped("None yet. Press Load Plugin..., or put a plugin into the default "
+                           "folder and press Rescan Default.");
     }
 
     std::string unload_name;
@@ -1722,6 +1667,66 @@ void ImGuiIntegration::draw_plugins_panel()
             plugin_panel_status_ = "Unloaded: " + unload_name;
         else
             plugin_panel_status_ = "Failed to unload: " + unload_name;
+    }
+
+    ImGui::Spacing();
+    if (ImGui::CollapsingHeader("Plugin folders"))
+    {
+        // Where "Rescan Default" looks (S5-30): plugins are found only there and
+        // in the folders added below.
+        ImGui::TextWrapped("Default folder: %s", PluginManager::default_plugin_dir().c_str());
+
+        ImGui::Spacing();
+        ImGui::TextUnformatted("Custom scan directories:");
+        // A side panel is narrow: the folder keeps a readable width, its buttons go
+        // under it.
+        const float room = ImGui::GetContentRegionAvail().x;
+        ImGui::SetNextItemWidth(
+            room > 420.0f * ui::overlay_scale() ? room - 200.0f * ui::overlay_scale() : room);
+        ImGui::InputText("##plugin_scan_dir", plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_));
+        same_line_if_fits("Browse...");
+        const bool add_dir = std::exchange(plugin_scan_dir_chosen_, false);
+        if (ImGui::Button("Browse...") && native_dialogs_enabled())
+            ask_open_folder_async("Plugin folder to scan",
+                                  PluginManager::default_plugin_dir(),
+                                  [this](const std::string& path)
+                                  {
+                                      std::snprintf(plugin_scan_dir_buf_,
+                                                    sizeof(plugin_scan_dir_buf_),
+                                                    "%s",
+                                                    path.c_str());
+                                      plugin_scan_dir_chosen_ = true;
+                                  });
+        same_line_if_fits("Add Dir");
+        if (ImGui::Button("Add Dir") || add_dir)
+        {
+            std::string dir = plugin_scan_dir_buf_;
+            if (!dir.empty())
+            {
+                if (std::find(plugin_scan_dirs_.begin(), plugin_scan_dirs_.end(), dir)
+                    == plugin_scan_dirs_.end())
+                {
+                    plugin_scan_dirs_.push_back(dir);
+                    save_plugin_scan_dirs();
+                }
+                plugin_scan_dir_buf_[0] = '\0';
+            }
+        }
+
+        for (size_t i = 0; i < plugin_scan_dirs_.size(); ++i)
+        {
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::TextWrapped("%s", plugin_scan_dirs_[i].c_str());
+            same_line_if_fits("Remove");
+            if (ImGui::SmallButton("Remove"))
+            {
+                plugin_scan_dirs_.erase(plugin_scan_dirs_.begin() + static_cast<long>(i));
+                save_plugin_scan_dirs();
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
     }
 
     ImGui::End();

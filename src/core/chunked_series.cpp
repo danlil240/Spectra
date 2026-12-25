@@ -1,10 +1,11 @@
 #include <spectra/chunked_series.hpp>
 
 #include <algorithm>
-#include <cassert>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <spectra/logger.hpp>
 #include <utility>
 
 #include "core/data_origin.hpp"
@@ -18,6 +19,32 @@
 
 namespace spectra
 {
+
+namespace
+{
+
+// How many points a call with `x` and `y` values has.
+std::size_t pair_count(std::size_t x, std::size_t y)
+{
+    static std::atomic<bool> logged{false};
+    if (x != y && !logged.exchange(true))
+        SPECTRA_LOG_WARN("series",
+                         "A ChunkedLineSeries got {} x but {} y values: the ones without a "
+                         "partner are left out",
+                         x,
+                         y);
+    return std::min(x, y);
+}
+
+void log_no_points(const std::string& path, std::size_t offset_bytes)
+{
+    SPECTRA_LOG_WARN("series",
+                     "No points loaded: {} has no samples from byte {} on",
+                     path,
+                     offset_bytes);
+}
+
+}   // namespace
 
 struct ChunkedLineSeries::Impl
 {
@@ -296,7 +323,9 @@ void ChunkedLineSeries::data_replaced()
 
 ChunkedLineSeries& ChunkedLineSeries::set_data(std::span<const float> x, std::span<const float> y)
 {
-    assert(x.size() == y.size());
+    const std::size_t n = pair_count(x.size(), y.size());
+    x                   = x.first(n);
+    y                   = y.first(n);
     if (thread_safe_ && pending_)
     {
         pending_->replace(x, y);
@@ -323,7 +352,10 @@ ChunkedLineSeries& ChunkedLineSeries::load_binary(const std::string& path,
         count = avail_pairs;
 
     if (count == 0)
+    {
+        log_no_points(path, offset_bytes);
         return *this;
+    }
 
     // Use the zero-copy span when the offset is float-aligned; otherwise copy
     // the bytes out (reading through a misaligned float* is UB).
@@ -371,6 +403,15 @@ ChunkedLineSeries& ChunkedLineSeries::load_binary_columns(const std::string& pat
     if (!file.is_open())
         return *this;
 
+    if (count == 0)
+    {
+        // All: up to the end of the file, and to the start of the other column.
+        const auto [first, second] = std::minmax(x_offset_bytes, y_offset_bytes);
+        count = file.size() > second ? (file.size() - second) / sizeof(float) : 0;
+        if (first != second)
+            count = std::min(count, (second - first) / sizeof(float));
+    }
+
     // Fall back to copying when an offset is not float-aligned (a misaligned
     // float* read is UB).
     std::vector<float>     x_copy;
@@ -390,7 +431,10 @@ ChunkedLineSeries& ChunkedLineSeries::load_binary_columns(const std::string& pat
 
     std::size_t actual = std::min(x_span.size(), y_span.size());
     if (actual == 0)
+    {
+        log_no_points(path, std::max(x_offset_bytes, y_offset_bytes));
         return *this;
+    }
 
     return set_data(x_span.first(actual), y_span.first(actual));
 }
@@ -427,26 +471,26 @@ void ChunkedLineSeries::append_f64(double x, double y)
 
 void ChunkedLineSeries::append_batch(std::span<const float> x, std::span<const float> y)
 {
-    assert(x.size() == y.size());
+    const std::size_t n = pair_count(x.size(), y.size());
     if (thread_safe_ && pending_)
     {
         pending_->append_batch(x, y);
         return;
     }
-    impl_->x.append(x);
-    impl_->y.append(y);
+    impl_->x.append(x.first(n));
+    impl_->y.append(y.first(n));
     data_appended();
 }
 
 void ChunkedLineSeries::append_batch(std::span<const double> x, std::span<const double> y)
 {
-    assert(x.size() == y.size());
+    const std::size_t n = pair_count(x.size(), y.size());
     if (thread_safe_ && pending_)
     {
         pending_->append_batch(x, y);
         return;
     }
-    for (std::size_t i = 0; i < x.size(); ++i)
+    for (std::size_t i = 0; i < n; ++i)
         impl_->append_absolute(x[i], y[i], x_offset_, y_offset_);
     data_appended();
 }

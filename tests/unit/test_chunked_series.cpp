@@ -290,6 +290,56 @@ TEST(ChunkedLineSeries, LoadBinaryColumns)
     std::remove(path.c_str());
 }
 
+TEST(ChunkedLineSeries, LoadBinaryColumnsWithoutACountLoadsAll)
+{
+    const std::vector<float> data = {0, 1, 2, 10, 11, 12};
+    const auto               path =
+        (std::filesystem::temp_directory_path() / "spectra_test_all_columns.bin").string();
+    std::ofstream(path, std::ios::binary)
+        .write(reinterpret_cast<const char*>(data.data()),
+               static_cast<std::streamsize>(data.size() * sizeof(float)));
+
+    ChunkedLineSeries series;
+    series.load_binary_columns(path, 0, 3 * sizeof(float), 0);
+    ASSERT_EQ(series.point_count(), 3u);
+    EXPECT_EQ(series.x_at(2), 2.0);
+    EXPECT_EQ(series.y_at(2), 12.0);
+
+    series.load_binary_columns(path, 3 * sizeof(float), sizeof(float), 0);   // y first
+    ASSERT_EQ(series.point_count(), 2u);
+    EXPECT_EQ(series.x_at(1), 11.0);
+    EXPECT_EQ(series.y_at(1), 2.0);
+
+    series.load_binary_columns(path, 0, 1000, 0);   // past the end
+    EXPECT_EQ(series.point_count(), 2u);
+    std::remove(path.c_str());
+
+    EXPECT_THROW(series.load_binary(path), std::runtime_error);
+    EXPECT_THROW(series.load_binary_columns(path, 0, 0, 0), std::runtime_error);
+}
+
+// ─── Columns of different length ────────────────────────────────────────────
+
+TEST(ChunkedLineSeries, ValuesWithoutAPartnerAreLeftOut)
+{
+    const std::vector<float>  many(1000, 1.0f);
+    const std::vector<float>  few = {5.0f, 6.0f, 7.0f};
+    const std::vector<double> many_d(1000, 1.0);
+    const std::vector<double> few_d = {8.0, 9.0};
+
+    ChunkedLineSeries series;
+    series.set_data(many, few);
+    ASSERT_EQ(series.point_count(), 3u);
+    EXPECT_EQ(series.y_at(2), 7.0);
+    series.append_batch(few, many);
+    ASSERT_EQ(series.point_count(), 6u);
+    EXPECT_EQ(series.y_at(5), 1.0);
+    series.append_batch(std::span<const double>(many_d), std::span<const double>(few_d));
+    ASSERT_EQ(series.point_count(), 8u);
+    EXPECT_EQ(series.y_at(7), 9.0);
+    EXPECT_EQ(series.data_bounds().y_max, 9.0);
+}
+
 // ─── Removing points ────────────────────────────────────────────────────────
 
 TEST(ChunkedLineSeries, PointsAreRemovedAtBothEnds)

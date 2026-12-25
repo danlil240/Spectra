@@ -615,30 +615,6 @@ void Inspector::draw_figure_properties(Figure& fig)
         }
     }
 
-    // ── Quick Actions
-    if (widgets::section_header("QUICK ACTIONS", &sec_quick_, font_heading_))
-    {
-        if (widgets::begin_animated_section("QUICK ACTIONS"))
-        {
-            widgets::begin_group("quick");
-            if (widgets::button_field("Reset to Defaults"))
-            {
-                spectra::edit(undo_mgr_,
-                              fig,
-                              "Reset figure style to defaults",
-                              [&]
-                              {
-                                  sty = FigureStyle{};
-                                  leg = LegendConfig{};
-                              });
-                // Its own step: the panel's edit starts after it.
-                props_before = capture_figure_props(fig);
-            }
-            widgets::end_group();
-            widgets::end_animated_section();
-        }
-    }
-
     track_figure_edit(fig, props_before);
 }
 
@@ -737,6 +713,26 @@ bool Inspector::draw_style_picker(Figure& fig)
             widgets::item_tooltip_above(
                 std::format("Apply the {} plot style to this figure", label).c_str());
     }
+    if (widgets::button_field("Reset to Defaults"))
+    {
+        // As a new figure: the preset "Default" covers what the other presets
+        // set on the plots (grid, borders, ticks, text), then the user's own
+        // plot defaults.
+        spectra::edit(undo_mgr_,
+                      fig,
+                      "Reset figure style to defaults",
+                      [&]
+                      {
+                          fig.style()  = FigureStyle{};
+                          fig.legend() = LegendConfig{};
+                          fig.apply_style("default");
+                          if (new_figure_style_)
+                              new_figure_style_(fig);
+                      });
+        applied = true;   // its own step: the panel's edit starts after it
+    }
+    if (ImGui::IsItemHovered())
+        widgets::item_tooltip_above("Style, background, layout and legend of a new figure");
     widgets::end_group();
     widgets::small_spacing();
     widgets::end_animated_section();

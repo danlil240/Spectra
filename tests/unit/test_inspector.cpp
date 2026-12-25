@@ -1893,6 +1893,55 @@ TEST_F(InspectorImGui, CameraAngleIsOneUndoStep)
     EXPECT_FLOAT_EQ(a3.camera().azimuth, 45.0f);
 }
 
+// "Reset to Defaults" left the grid off and the borders hidden after "Dark
+// paper", and the chip of that preset marked.
+TEST_F(InspectorImGui, ResetToDefaultsUndoesAStylePreset)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    ax.line(x, x);
+    fig.apply_style("dark-paper");
+    ASSERT_FALSE(ax.grid_enabled());
+    ASSERT_TRUE(ax.despined());
+
+    UndoManager      undo;
+    SelectionContext ctx;
+    ctx.select_figure(&fig);
+    Inspector insp;
+    insp.set_undo_manager(&undo);
+    insp.set_context(ctx);
+    bool defaults_applied = false;
+    insp.set_new_figure_style([&](Figure&) { defaults_applied = true; });
+    draw(insp, fig);
+
+    ImGuiIO& io      = ImGui::GetIO();
+    bool     clicked = false;
+    for (float y = 60.0f; y < 600.0f && !clicked; y += 6.0f)
+    {
+        io.AddMousePosEvent(200.0f, y);
+        draw(insp, fig, 1);
+        const ImGuiID      hovered = ImGui::GetCurrentContext()->HoveredId;
+        const ImGuiWindow* w       = ImGui::GetCurrentContext()->HoveredWindow;
+        if (hovered == 0 || !w
+            || hovered != ImHashStr("Reset to Defaults", 0, ImHashStr("plot_style", 0, w->ID)))
+            continue;
+        io.AddMouseButtonEvent(0, true);
+        draw(insp, fig, 1);
+        io.AddMouseButtonEvent(0, false);
+        draw(insp, fig, 1);
+        clicked = true;
+    }
+    ASSERT_TRUE(clicked) << "button not found";
+    EXPECT_TRUE(ax.grid_enabled());
+    EXPECT_FALSE(ax.despined());
+    EXPECT_EQ(fig.style_name(), "default");
+    EXPECT_TRUE(defaults_applied);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_FALSE(ax.grid_enabled());
+    EXPECT_EQ(fig.style_name(), "dark-paper");
+}
+
 // QA S4-30: "1 axes", and a series page headed "Line Series: temp_c" over a
 // "Line Series" row.
 TEST_F(InspectorImGui, FigureAndSeriesWording)

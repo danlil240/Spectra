@@ -1307,6 +1307,8 @@ void ImGuiIntegration::set_settings_store(ui::settings::SettingsStore* store)
     // Saved Custom Formula presets are back in the Transforms menu (S5-33).
     for (const auto& p : settings_store_->data().formula_presets)
         ui::register_formula_preset(p.name, p.formula, p.to_x);
+    inspector_.set_new_figure_style(
+        [store](Figure& fig) { ui::settings::apply_plot_defaults(fig, store->data().plot); });
 }
 
 void ImGuiIntegration::save_plugin_scan_dirs()

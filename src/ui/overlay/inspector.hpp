@@ -89,6 +89,12 @@ class Inspector
     // Undo history for property edits (not owned; may be null).
     void         set_undo_manager(UndoManager* um) { undo_mgr_ = um; }
     UndoManager* undo_manager() const { return undo_mgr_; }
+    // How a new figure looks (Settings > Plot Defaults), applied on top of the
+    // built-in style by "Reset to Defaults".
+    void set_new_figure_style(std::function<void(Figure&)> fn)
+    {
+        new_figure_style_ = std::move(fn);
+    }
     // Command registry (not owned): the Style picker runs style.<name> so the
     // change is undoable like the palette command.
     void set_command_registry(CommandRegistry* cr) { command_registry_ = cr; }
@@ -242,6 +248,7 @@ class Inspector
     SeriesAddedFn                  on_series_restored_;
     std::function<void(AxesBase&)> paste_series_;
     AxesLimitsEditFn               on_limits_edited_;
+    std::function<void(Figure&)>   new_figure_style_;
     SeriesYAxisFn                  on_series_y_axis_;
     Figure*                        drawn_figure_ = nullptr;   // the figure draw() is drawing
     void                           draw_series_y_axis_field(Series& s);
@@ -271,7 +278,6 @@ class Inspector
     bool sec_grid_       = true;
     bool sec_style_      = true;
     bool sec_stats_      = true;
-    bool sec_quick_      = false;
     bool sec_preview_    = true;   // Sparkline preview
     bool sec_axes_stats_ = true;   // Per-axes aggregate stats
     bool sec_ref_lines_  = true;   // Reference lines management

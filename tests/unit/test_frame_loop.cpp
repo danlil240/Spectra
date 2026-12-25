@@ -271,6 +271,33 @@ TEST_F(FrameLoop, ShortcutsWorkWhileATextFieldHasTheFocus)
     EXPECT_FALSE(sidebar());
 }
 
+// Dragging the only tab out made a new window without the open panels and
+// closed the old one.
+TEST_F(FrameLoop, TheOnlyTabTakesItsWindowAlong)
+{
+    const uint32_t id   = window().id;
+    auto*          glfw = static_cast<GLFWwindow*>(window().glfw_window);
+    int            w    = 0;
+    int            h    = 0;
+    glfwGetWindowSize(glfw, &w, &h);
+    app_->session()->queue_detach({window().active_figure_id, 400, 300, "A", 70, 60});
+    app_->session()->redraw_tracker().mark_dirty("test");
+    app_->step();
+    settle();
+    ASSERT_EQ(app_->window_manager()->windows().size(), 1u);
+    ASSERT_EQ(window().id, id);
+    int x  = 0;
+    int y  = 0;
+    int w2 = 0;
+    int h2 = 0;
+    glfwGetWindowPos(glfw, &x, &y);
+    glfwGetWindowSize(glfw, &w2, &h2);
+    EXPECT_EQ(x, 70);
+    EXPECT_EQ(y, 60);
+    EXPECT_EQ(w2, w);
+    EXPECT_EQ(h2, h);
+}
+
 // Two displays of different scale: each window is drawn at its own.
 TEST_F(FrameLoop, EachWindowHasTheScaleOfItsDisplay)
 {

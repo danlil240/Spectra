@@ -918,6 +918,13 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 continue;
             auto* src_fm = src_wctx->ui_ctx->fig_mgr;
 
+            // The only tab takes its window along, with its size and panels.
+            if (src_wctx->assigned_figures.size() == 1 && pd.more.empty() && pd.file.empty())
+            {
+                window_mgr->place_window(*src_wctx, pd.screen_x, pd.screen_y);
+                continue;
+            }
+
             Figure*     moved_figure = registry_.get(pd.figure_id);
             MovedFigure moved = begin_figure_move(*src_wctx->ui_ctx, pd.figure_id, moved_figure);
             FigureState detached_state = src_fm->remove_figure(pd.figure_id);

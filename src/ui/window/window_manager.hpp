@@ -189,6 +189,10 @@ class WindowManager
     // Set the screen position of a window (top-left corner).
     void set_window_position(WindowContext& wctx, int x, int y);
 
+    // The same, but kept inside the work area of the display it is on, so that a
+    // tab dropped near an edge does not leave a window mostly off screen.
+    void place_window(WindowContext& wctx, int screen_x, int screen_y);
+
     // Pass as create_window_with_ui()'s screen_x/screen_y to cascade the new
     // window from the existing ones instead of placing it explicitly.
     static constexpr int WINDOW_POS_AUTO = INT_MIN;

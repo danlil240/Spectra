@@ -111,7 +111,8 @@ class _FakeAxes:
     def band(self, x, lower, upper, fill_opacity=0.25, edge_width=1.0, show_edges=True,
              label=""):
         return self._add("band", x=list(x), lower=list(lower), upper=list(upper),
-                         fill_opacity=fill_opacity, show_edges=show_edges, label=label)
+                         fill_opacity=fill_opacity, show_edges=show_edges,
+                         edge_width=edge_width, label=label)
 
     def stem(self, x, y, baseline=0.0, stem_width=1.5, show_heads=True, label=""):
         return self._add("stem", x=list(x), y=list(y), baseline=baseline, label=label)
@@ -762,6 +763,38 @@ def test_bar_hist_fill_style_and_sticky_baseline(fake):
     assert h.kw["edge_width"] == 0.0 and "fill_alpha" not in h.kw
     sp.plot([0, 3], [-1, 1])  # data below the baseline: padded again
     assert ax.limits[1][0] < -1
+
+
+def test_fill_between_where(fake):
+    ax, _ = fake
+    s = sp.fill_between([0, 1, 2, 3], [1, 3, -1, -2], where=[True, True, False, False])
+    assert s.kw["x"] == [0, 1, 2, 3]
+    assert s.kw["upper"][:2] == [1, 3] and s.kw["lower"][:2] == [0, 0]
+    assert all(math.isnan(v) for v in s.kw["upper"][2:] + s.kw["lower"][2:])
+    assert ax.limits[1][0] == 0   # the baseline stays sticky
+    # interpolate goes on to the crossing at x = 1.75, from either side
+    for where, kept in (([1, 1, 0, 0], [0, 1, 2]), ([0, 0, 1, 1], [2, 3, 4])):
+        s = sp.fill_between([0, 1, 2, 3], [1, 3, -1, -2], 0, where=where, interpolate=True)
+        assert s.kw["x"] == [0, 1, 1.75, 2, 3]
+        assert [i for i, v in enumerate(s.kw["upper"]) if not math.isnan(v)] == kept
+        assert s.kw["upper"][2] == s.kw["lower"][2] == 0
+    with pytest.raises(ValueError, match="where has 2 values"):
+        sp.fill_between([0, 1, 2], [1, 2, 3], where=[True, False])
+
+
+def test_pyplot_fill_between_takes_matplotlibs_arguments(fake_plt):
+    ax, _ = fake_plt
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        s = plt.fill_between([0, 1, 2], [1, 2, 3], where=[True, True, False], facecolor="green",
+                             interpolate=True, linewidth=0)
+        assert s.letter == "g" and math.isnan(s.kw["upper"][2])
+        assert s.kw["show_edges"] is False
+        s = plt.fill_between([0, 1], [1, 2], color="r", edgecolor="r", lw=2)
+        assert s.kw["show_edges"] is True and s.kw["edge_width"] == 2.0
+        assert plt.fill([0, 1, 1], [0, 0, 1], ec="none")[0].kw["show_edges"] is False
+    with pytest.warns(UserWarning, match="edgecolor"):
+        plt.fill_between([0, 1], [1, 2], color="r", edgecolor="k")
 
 
 def test_barh_sticky_x_and_fill_between_to_zero(fake):

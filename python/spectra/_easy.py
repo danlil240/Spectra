@@ -1456,16 +1456,21 @@ def fill_between(
     label: str = "",
     edges: bool = True,
     edge_width: float = 1.0,
+    where: Any = None,
+    interpolate: bool = False,
 ):
     """Fill the area between ``y1`` and ``y2`` (a scalar or an array) over ``x``.
 
     Drawn by the native band series: a translucent fill with optional edge
-    lines.  ``alpha`` is the fill opacity.
+    lines.  ``alpha`` is the fill opacity.  ``where`` (one bool per point)
+    fills only between neighbouring points that are both true;
+    ``interpolate=True`` goes on to where the curves cross.
 
     Usage::
 
         sp.fill_between(x, lower, upper, alpha=0.3)
         sp.fill_between(x, y)          # down to 0
+        sp.fill_between(x, a, b, where=a > b, color="green")
     """
     _check_color(color)
     xv = _to_values(x)
@@ -1473,6 +1478,10 @@ def fill_between(
     b = _to_values([float(y2)] * len(xv) if isinstance(y2, (int, float)) else y2)
     if not len(xv) == len(a) == len(b):
         raise ValueError(f"x, y1 and y2 must have the same length ({len(xv)}, {len(a)}, {len(b)})")
+    # A constant edge (fill down to a baseline) is sticky, like a bar baseline.
+    sticky = [float(e[0]) for e in (a, b) if len(e) and all(v == e[0] for v in e)]
+    if where is not None:
+        xv, a, b = _fill_where(xv, a, b, [bool(w) for w in where], interpolate)
     if isinstance(a, list):
         lower = [min(p, q) for p, q in zip(a, b)]
         upper = [max(p, q) for p, q in zip(a, b)]
@@ -1487,11 +1496,32 @@ def fill_between(
                      show_edges=edges, label=label)
     _apply_color(series, color)
     _mark_datetime_x(ax, _is_datetime_like(x))
-    # A constant edge (fill down to a baseline) is sticky, like a bar baseline.
-    sticky = [float(e[0]) for e in (lower, upper) if len(e) and all(v == e[0] for v in e)]
     _auto_fit_axes(ax, xv, ys, sticky_y=sticky)
     _state._show_if_pending()
     return series
+
+
+def _fill_where(x, a, b, where: List[bool], interpolate: bool):
+    """The edges @p a and @p b with NaN, where a band ends, for each point not in @p where."""
+    if len(where) != len(x):
+        raise ValueError(f"where has {len(where)} values but the data has {len(x)}")
+    nan = float("nan")
+    xs: List[float] = []
+    lo: List[float] = []
+    hi: List[float] = []
+    for i, on in enumerate(where):
+        if interpolate and i > 0 and on != where[i - 1]:
+            d0, d1 = a[i - 1] - b[i - 1], a[i] - b[i]
+            if d0 * d1 < 0:   # the curves cross between the two points
+                t = d0 / (d0 - d1)
+                y = a[i - 1] + (a[i] - a[i - 1]) * t
+                xs.append(x[i - 1] + (x[i] - x[i - 1]) * t)
+                lo.append(y)
+                hi.append(y)
+        xs.append(x[i])
+        lo.append(a[i] if on else nan)
+        hi.append(b[i] if on else nan)
+    return xs, lo, hi
 
 
 def boxplot(

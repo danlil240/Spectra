@@ -1002,12 +1002,32 @@ def errorbar(x, y, yerr=None, xerr=None, fmt="", **kwargs):
 
 
 def fill_between(x, y1, y2=0, alpha=None, **kwargs):
-    """Fill the area between ``y1`` and ``y2`` (a scalar or an array) over ``x``."""
+    """Fill the area between ``y1`` and ``y2`` (a scalar or an array) over ``x``.
+
+    ``where`` and ``interpolate`` work as in matplotlib.  The edges are drawn
+    only with an ``edgecolor``, in the colour of the fill.
+    """
     style = _style(kwargs)
-    for k in ("interpolate", "linewidth", "lw"):
-        kwargs.pop(k, None)
-    _ignore("fill_between", kwargs)  # where=, step=, ...
-    return _sp.fill_between(x, y1, y2, alpha=0.25 if alpha is None else float(alpha), **style)
+    face = _pop_alias(kwargs, "facecolor", "facecolors", "fc")
+    if face is not None:
+        style["color"] = face
+    where = kwargs.pop("where", None)
+    interpolate = bool(kwargs.pop("interpolate", False))
+    edges, width = _band_edges("fill_between", kwargs, style.get("color"))
+    _ignore("fill_between", kwargs)  # step=, ...
+    return _sp.fill_between(x, y1, y2, alpha=0.25 if alpha is None else float(alpha), where=where,
+                            interpolate=interpolate, edges=edges, edge_width=width, **style)
+
+
+def _band_edges(func: str, kwargs: Dict[str, Any], face) -> Tuple[bool, float]:
+    """Pop the edge keywords of a filled shape: (draw its edges, their width)."""
+    edge = _pop_alias(kwargs, "edgecolor", "edgecolors", "ec")
+    width = _pop_alias(kwargs, "linewidth", "linewidths", "lw")
+    if edge is None or isinstance(edge, str) and edge.lower() == "none" or width == 0:
+        return False, 1.0
+    if str(edge) not in (str(face), "face"):
+        _ignore(func, {"edgecolor (other than the fill's)": True})
+    return True, 1.0 if width is None else float(width)
 
 
 def stem(*args, linefmt=None, markerfmt=None, basefmt=None, bottom=0, **kwargs):
@@ -1686,8 +1706,7 @@ def fill(*args, **kwargs):
     if face is not None and "color" not in style:
         style["color"] = face
     alpha = kwargs.pop("alpha", None)
-    edge = _pop_alias(kwargs, "edgecolor", "ec")
-    width = _pop_alias(kwargs, "linewidth", "lw")
+    edges, width = _band_edges("fill", kwargs, style.get("color"))
     kwargs.pop("closed", None)
     _ignore("fill", kwargs)
     out = []
@@ -1705,8 +1724,7 @@ def fill(*args, **kwargs):
         cuts, lower, upper = _polygon_envelope(xs, ys)
         out.append(_sp.fill_between(cuts, lower, upper, color=color,
                                     alpha=1.0 if alpha is None else float(alpha),
-                                    label=style["label"], edges=edge is not None,
-                                    edge_width=1.0 if width is None else float(width)))
+                                    label=style["label"], edges=edges, edge_width=width))
     return out
 
 

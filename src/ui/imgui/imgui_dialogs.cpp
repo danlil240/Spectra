@@ -864,6 +864,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
                               std::vector<double>&    y_out)
             { xform.apply_y(x_in, y_in, x_out, y_out); };
             spec.suffix      = xform.description();
+            spec.formula     = xform.description();   // "y * 2"; a clamp has no y
             spec.description = "Transform: " + xform.description();
             auto mode        = transform_output_;
             if (type == TransformType::FFT)

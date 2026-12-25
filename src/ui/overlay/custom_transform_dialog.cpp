@@ -1496,7 +1496,9 @@ bool CustomTransformDialog::apply()
     std::string suffix  = name_buf_[0] != '\0' ? std::string(name_buf_) : formula;
     if (suffix.size() > 24)
         suffix = suffix.substr(0, 23) + "\xE2\x80\xA6";   // ellipsis
-    spec.suffix      = suffix;
+    spec.suffix = suffix;
+    if (name_buf_[0] == '\0' && !apply_to_x_)
+        spec.formula = formula;
     spec.description = "Transform: " + formula;
     // Nobody knows the units of a formula: a new subplot does not claim the
     // source's y label for them.

@@ -1,12 +1,15 @@
 #include "series_transform.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
@@ -580,12 +583,75 @@ std::vector<TransformMenuGroup> transform_menu_groups(const std::vector<std::str
     return groups;
 }
 
+namespace
+{
+constexpr std::string_view DOT = " \xC2\xB7 ";   // U+00B7 middle dot
+
+// Longer than this, a name that transforms made is shortened.
+constexpr size_t MAX_MADE_NAME = 40;
+
+size_t characters(const std::string& s)
+{
+    return static_cast<size_t>(
+        std::count_if(s.begin(), s.end(), [](char c) { return (c & 0xC0) != 0x80; }));
+}
+
+// `formula` with `name` in the place of its one y, or "" when it has none or
+// several.  In brackets where the formula would read a sum or a product in the
+// name otherwise.
+std::string name_in_formula(const std::string& name, const std::string& formula)
+{
+    const auto word = [](char c)
+    { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$' || c == '.'; };
+    size_t at = std::string::npos;
+    for (size_t i = 0; i < formula.size(); ++i)
+    {
+        if (formula[i] != 'y' || (i > 0 && word(formula[i - 1]))
+            || (i + 1 < formula.size() && word(formula[i + 1])))
+            continue;
+        if (at != std::string::npos)
+            return {};
+        at = i;
+    }
+    if (at == std::string::npos)
+        return {};
+
+    const auto next_to = [&](size_t i, int step)
+    {
+        while (i < formula.size() && formula[i] == ' ')
+            i += static_cast<size_t>(step);   // wraps below 0, past the end
+        return i < formula.size() ? formula[i] : '\0';
+    };
+    const char before = next_to(at - 1, -1);
+    const char after  = next_to(at + 1, 1);
+    const bool sum = name.find(" + ") != std::string::npos || name.find(" - ") != std::string::npos;
+    const bool made = name.find(DOT) != std::string::npos;
+    const bool product =
+        name.find(" * ") != std::string::npos || name.find(" / ") != std::string::npos;
+    const bool alone = (before == '\0' || before == '(' || before == ',')
+                       && (after == '\0' || after == ')' || after == ',');
+    const bool adds =
+        (before == '\0' || before == '(' || before == ',' || before == '+')
+        && (after == '\0' || after == ')' || after == ',' || after == '+' || after == '-');
+    const bool keep = alone || (!sum && !made && !product) || (adds && !made);
+    return formula.substr(0, at) + (keep ? name : "(" + name + ")") + formula.substr(at + 1);
+}
+}   // namespace
+
 std::string transformed_series_name(const std::string& name,
                                     const std::string& suffix,
-                                    size_t             series_index)
+                                    size_t             series_index,
+                                    const std::string& formula)
 {
     const std::string base = name.empty() ? "series " + std::to_string(series_index + 1) : name;
-    return base + " \xC2\xB7 " + suffix;   // U+00B7 middle dot
+    if (const std::string whole = name_in_formula(base, formula);
+        !whole.empty() && characters(whole) <= std::max(MAX_MADE_NAME, characters(base) + 10))
+        return whole;
+    const std::string out = base + std::string(DOT) + suffix;
+    const size_t      end = base.find(DOT);
+    if (end == std::string::npos || characters(out) <= MAX_MADE_NAME)
+        return out;
+    return base.substr(0, end) + std::string(DOT) + "\xE2\x80\xA6" + std::string(DOT) + suffix;
 }
 
 namespace
@@ -809,7 +875,15 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         std::erase_if(pending, [](const Pending& p) { return p.x.size() == 0; });
     if (pending.empty())
         return result;
-    const std::string label = spec.description.empty() ? "Apply transform" : spec.description;
+    const std::string label       = spec.description.empty() ? "Apply transform" : spec.description;
+    const auto        result_name = [&](const Pending& p)
+    {
+        return named ? spec.series_name
+                     : transformed_series_name(p.target.series->label(),
+                                               spec.suffix,
+                                               p.index,
+                                               spec.formula);
+    };
 
     if (mode == SeriesTransformMode::NewSubplot)
     {
@@ -820,69 +894,67 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
             return result;
         // The subplot and all its series are one structure edit: its undo
         // takes them away again, the source plots are not touched.
-        edit_structure(
-            undo,
-            *fig,
-            label,
-            [&](StructureChange&)
-            {
-                Axes* made = add_subplot(*fig, &from, false);
-                if (!made)
-                    return;   // 3D figure
-                result.subplot = made;
-                for (auto& p : pending)
-                {
-                    const Series&  src  = *p.target.series;
-                    SeriesSnapshot snap = SeriesClipboard::snapshot(src);
-                    set_samples(snap, std::move(p.x), std::move(p.y));
-                    snap.label   = named ? spec.series_name
-                                         : transformed_series_name(src.label(), spec.suffix, p.index);
-                    snap.visible = true;
-                    // The source's colour says where a result comes from;
-                    // sources of two plots can have the same one.
-                    if (named)
-                        style_as_new_series(snap, from);
-                    else if (std::any_of(made->series().begin(),
-                                         made->series().end(),
-                                         [&](const std::unique_ptr<Series>& s) {
-                                             return s && snap.auto_color_index >= 0
-                                                    && s->auto_color_index()
-                                                           == snap.auto_color_index;
-                                         }))
-                        snap.auto_color_index = unused_color_slot(*made);
-                    Series* s = create_copy(*made,
-                                            nullptr,
-                                            snap,
-                                            spec.x_absolute ? 0.0 : src.x_offset(),
-                                            p.y_off);
-                    if (!s)
-                        continue;
-                    result.created.push_back(s);
-                    ++result.applied;
-                }
-                if (spec.x_absolute)
-                    made->xaxis_datetime(false);
-                if (!spec.x_label.empty() || !spec.x_absolute)
-                    made->xlabel(spec.x_label.empty() ? from.xlabel() : spec.x_label);
-                if (!spec.y_label.empty())
-                    made->ylabel(spec.y_label);
-                else if (!spec.changes_units)
-                    made->ylabel(side.ylabel());
-                else if (!named && !side.ylabel().empty())
-                    made->ylabel(side.ylabel() + " \xC2\xB7 " + spec.suffix);
-                made->grid(from.grid_enabled());
-                // It joined the shared axes of the figure, if any: other units
-                // and an x of its own have no place there.  An axis that stays
-                // shared shows the view the others have.
-                if (spec.x_absolute)
-                    made->unshare_x();
-                if (spec.changes_units)
-                    made->unshare_y();
-                if (!made->x_shared())
-                    made->clear_xlim();
-                if (!made->y_shared())
-                    made->clear_ylim();
-            });
+        edit_structure(undo,
+                       *fig,
+                       label,
+                       [&](StructureChange&)
+                       {
+                           Axes* made = add_subplot(*fig, &from, false);
+                           if (!made)
+                               return;   // 3D figure
+                           result.subplot = made;
+                           for (auto& p : pending)
+                           {
+                               const Series&  src  = *p.target.series;
+                               SeriesSnapshot snap = SeriesClipboard::snapshot(src);
+                               set_samples(snap, std::move(p.x), std::move(p.y));
+                               snap.label   = result_name(p);
+                               snap.visible = true;
+                               // The source's colour says where a result comes from;
+                               // sources of two plots can have the same one.
+                               if (named)
+                                   style_as_new_series(snap, from);
+                               else if (std::any_of(made->series().begin(),
+                                                    made->series().end(),
+                                                    [&](const std::unique_ptr<Series>& s) {
+                                                        return s && snap.auto_color_index >= 0
+                                                               && s->auto_color_index()
+                                                                      == snap.auto_color_index;
+                                                    }))
+                                   snap.auto_color_index = unused_color_slot(*made);
+                               Series* s = create_copy(*made,
+                                                       nullptr,
+                                                       snap,
+                                                       spec.x_absolute ? 0.0 : src.x_offset(),
+                                                       p.y_off);
+                               if (!s)
+                                   continue;
+                               result.created.push_back(s);
+                               ++result.applied;
+                           }
+                           if (spec.x_absolute)
+                               made->xaxis_datetime(false);
+                           if (!spec.x_label.empty() || !spec.x_absolute)
+                               made->xlabel(spec.x_label.empty() ? from.xlabel() : spec.x_label);
+                           if (!spec.y_label.empty())
+                               made->ylabel(spec.y_label);
+                           else if (!spec.changes_units)
+                               made->ylabel(side.ylabel());
+                           else if (!named && !side.ylabel().empty())
+                               made->ylabel(side.ylabel() + " \xC2\xB7 " + spec.suffix);
+                           made->grid(from.grid_enabled());
+                           // It joined the shared axes of the figure, if any: other units
+                           // and an x of its own have no place there.  An axis that stays
+                           // shared shows the view the others have.
+                           if (spec.x_absolute)
+                               made->unshare_x();
+                           if (spec.changes_units)
+                               made->unshare_y();
+                           if (!made->x_shared())
+                               made->clear_xlim();
+                           if (!made->y_shared())
+                               made->clear_ylim();
+                       });
         return result;
     }
 
@@ -909,8 +981,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         {
             Series&      src   = *p.target.series;
             const double x_off = spec.x_absolute ? 0.0 : src.x_offset();
-            const auto   name  = named ? spec.series_name
-                                       : transformed_series_name(src.label(), spec.suffix, p.index);
+            const auto   name  = result_name(p);
 
             if (mode == SeriesTransformMode::Overwrite)
             {

@@ -93,6 +93,7 @@ struct SeriesTransformSpec
                                     std::vector<double>&    y_out)>;
     FnAt        fn_at;
     std::string suffix;        // appended to series names: "<name> · <suffix>"
+    std::string formula;       // of y, such as "y * -3": see transformed_series_name()
     std::string description;   // undo/redo menu text
     // Output is in different units (derivative, FFT, log): in overwrite mode,
     // when every series of an axes was transformed, the axes' y label gets the
@@ -155,10 +156,14 @@ std::vector<TransformMenuGroup> transform_menu_groups(const std::vector<std::str
 // Registry transforms that open a parameter dialog before they apply.
 bool transform_asks_parameters(const std::string& registry_name);
 
-// "<name> · <suffix>"; an unnamed series is called "series <index + 1>".
+// "<name> · <suffix>"; an unnamed series is called "series <index + 1>".  With
+// a `formula` that has y once, the name takes its place: "a" and "y * -3" give
+// "a * -3".  A name that several transforms have made too long for a legend
+// keeps its source and the last one: "a · … · d/dt".
 std::string transformed_series_name(const std::string& name,
                                     const std::string& suffix,
-                                    size_t             series_index);
+                                    size_t             series_index,
+                                    const std::string& formula = {});
 
 struct SeriesTransformHooks
 {

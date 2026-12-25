@@ -302,6 +302,31 @@ TEST(SeriesTransformApply, UnnamedSeriesGetsPositionalName)
 {
     EXPECT_EQ(transformed_series_name("", "FFT", 2), "series 3" + kDot + "FFT");
     EXPECT_EQ(transformed_series_name("speed", "d/dt", 0), "speed" + kDot + "d/dt");
+
+    // A formula of y names the result with the source in the place of y.
+    const auto named = [](const std::string& name, const std::string& formula)
+    { return transformed_series_name(name, "S", 0, formula); };
+    EXPECT_EQ(named("a", "y * -3"), "a * -3");
+    EXPECT_EQ(named("a * -3", "y + 10.5"), "a * -3 + 10.5");
+    EXPECT_EQ(named("a + 10.5", "y * 2"), "(a + 10.5) * 2");
+    EXPECT_EQ(named("a" + kDot + "neg", "y * 2"), "(a" + kDot + "neg) * 2");
+    EXPECT_EQ(named("a - b", "2 * y"), "2 * (a - b)");
+    EXPECT_EQ(named("a - b", "lowpass(y, 5)"), "lowpass(a - b, 5)");
+    EXPECT_EQ(named("Temp [degC]", "y * 1.8 + 32"), "Temp [degC] * 1.8 + 32");
+    EXPECT_EQ(named("", "y * 2"), "series 1 * 2");
+    // No single y to replace, or too long: the formula's own name as before.
+    EXPECT_EQ(named("a", "y * y"), "a" + kDot + "S");
+    EXPECT_EQ(named("a", "s0_y * 2"), "a" + kDot + "S");
+    EXPECT_EQ(named("a", "clamp(y, -1.23456789, 1.23456789) * 1000000"), "a" + kDot + "S");
+
+    // A long chain keeps its source and its last step.
+    std::string chain = "a * -3 + 10.5";
+    for (const char* step : {"Clamp [5, 5]", "neg", "|y|", "d/dt"})
+        chain = transformed_series_name(chain, step, 0);
+    EXPECT_EQ(chain, "a * -3 + 10.5" + kDot + "\xE2\x80\xA6" + kDot + "d/dt");
+    // The user's own long name is not cut.
+    const std::string own(60, 'x');
+    EXPECT_EQ(transformed_series_name(own, "neg", 0), own + kDot + "neg");
     EXPECT_EQ(transform_suffix("Derivative"), "d/dt");
     EXPECT_EQ(transform_suffix("my_custom"), "my_custom");
 }
@@ -1234,7 +1259,7 @@ TEST(SeriesTransformDialog, FormulaAppliesToPreselectedSeriesWithUndo)
     ASSERT_TRUE(dlg.formula_valid());
     ASSERT_TRUE(dlg.apply());   // copy mode
     ASSERT_EQ(p.bottom->series().size(), 2u);
-    EXPECT_EQ(p.bottom->series()[1]->label(), "temp" + kDot + "y * 2");
+    EXPECT_EQ(p.bottom->series()[1]->label(), "temp * 2");
     EXPECT_EQ(to_vec(p.temp->y_data()), (std::vector<float>{5, 5, 6, 6}));
     ASSERT_TRUE(undo.undo());
     EXPECT_EQ(p.bottom->series().size(), 1u);

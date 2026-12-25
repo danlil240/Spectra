@@ -37,7 +37,7 @@ namespace
 constexpr uint32_t kCols = 8;
 constexpr uint32_t kRows = 6;
 
-std::vector<float> heatmap_blob()
+[[maybe_unused]] std::vector<float> heatmap_blob()
 {
     // Layout: [cols_bits, rows_bits, min, max, v0, v1, ...] (row-major values).
     std::vector<float> blob(4 + kCols * kRows);
@@ -59,7 +59,7 @@ struct Image
     const uint8_t* at(int x, int y) const { return &rgba[(static_cast<size_t>(y) * w + x) * 4]; }
 };
 
-bool load(const fs::path& p, Image& img)
+[[maybe_unused]] bool load(const fs::path& p, Image& img)
 {
     int      ch   = 0;
     stbi_uc* data = stbi_load(p.string().c_str(), &img.w, &img.h, &ch, 4);
@@ -71,7 +71,7 @@ bool load(const fs::path& p, Image& img)
 }
 
 // Theme backgrounds, grid and text are greys; viridis cells are saturated.
-bool is_colormapped(const uint8_t* p)
+[[maybe_unused]] bool is_colormapped(const uint8_t* p)
 {
     const int hi = std::max({p[0], p[1], p[2]});
     const int lo = std::min({p[0], p[1], p[2]});

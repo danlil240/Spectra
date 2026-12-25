@@ -1272,11 +1272,11 @@ void ImGuiIntegration::draw_pane_tab_headers()
                         {
                             AxesBase* target = first_axes(*paste_fig);
                             // One undo step, told to the structure hooks.
-                            if (target && series_clipboard_->peek())
+                            if (target)
                                 series_ops::add_series(
                                     series_ops_host_,
                                     series_ops::find_axes(series_ops_host_, target),
-                                    {*series_clipboard_->peek()},
+                                    series_clipboard_->peek_all(),
                                     "Paste series");
                         }
                     }

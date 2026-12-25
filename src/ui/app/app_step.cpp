@@ -1665,9 +1665,14 @@ void App::shutdown_runtime()
     SPECTRA_LOG_INFO("main_loop", "Exited main render loop");
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-    // Images still being rendered are waited for: not with a frozen window.
     if (rt.window_mgr)
+    {
+        // Ended by a signal: nobody was asked whether to save.
+        if (s_exit_requested_.load(std::memory_order_relaxed))
+            rt.window_mgr->flush_autosaves();
+        // Images still being rendered are waited for: not with a frozen window.
         rt.window_mgr->hide_all();
+    }
 #endif
     rt.png_export.finish_offscreen(registry_);
 

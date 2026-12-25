@@ -303,14 +303,35 @@ void WindowManager::request_close(uint32_t window_id)
 
 void WindowManager::close_step(uint32_t window_id, uint64_t attempt)
 {
-    if (WindowContext* wctx = find_window(window_id);
-        wctx
+    WindowContext* wctx = find_window(window_id);
+    if (wctx
         && !confirm_close(
             *wctx,
             [this, window_id, attempt]() { close_step(window_id, attempt); },
             attempt))
         return;
-    pending_close_ids_.push_back(window_id);
+    if (wctx)
+        close_confirmed(*wctx);
+    else
+        pending_close_ids_.push_back(window_id);
+}
+
+void WindowManager::close_confirmed(WindowContext& wctx)
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (wctx.ui_ctx)
+        wctx.ui_ctx->document.closing();
+#endif
+    pending_close_ids_.push_back(wctx.id);
+}
+
+void WindowManager::flush_autosaves()
+{
+#ifdef SPECTRA_USE_IMGUI
+    for (WindowContext* wctx : active_ptrs_)
+        if (wctx && wctx->ui_ctx)
+            wctx->ui_ctx->document.flush_autosave();
+#endif
 }
 
 void WindowManager::show_new_window(WindowContext& wctx)
@@ -377,7 +398,7 @@ void WindowManager::quit_step(uint64_t attempt)
     for (WindowContext* wctx : windows)
     {
         if (wctx)
-            pending_close_ids_.push_back(wctx->id);
+            close_confirmed(*wctx);
     }
 }
 

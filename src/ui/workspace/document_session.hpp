@@ -206,6 +206,10 @@ class DocumentSession
     // into a window with another file first).  @p stamp: file_stamp() of it at
     // that time.
     void adopt_file(const std::string& path, std::string stamp);
+    // The same for figures that were restored from @p autosave as unsaved
+    // changes to @p path ("" = never saved).  The file is kept until this
+    // window's own autosave has them; "" when there is nothing to keep.
+    void adopt_restored(const std::string& path, std::string stamp, const std::string& autosave);
     // "size mtime" of @p document: tells whether it was written again.  Empty
     // when it cannot be read.
     static std::string file_stamp(const std::string& document);
@@ -224,15 +228,22 @@ class DocumentSession
     void set_ask_untitled(bool ask);
     // Resolves the open prompt (Save runs save()).
     bool resolve_prompt(UnsavedChangesPrompt::Choice choice);
+    // The window closes for certain now: what the user chose not to save
+    // needs no recovery copy.
+    void closing();
 
     // ─── Autosave and recovery ───────────────────────────────────────────
-    // Starts writing <dir>/autosave-<pid>-<token>.spectra while modified.
+    // Starts writing <dir>/autosave-<pid>-<token>.spectra while modified, with
+    // <pid>-<token>.lock next to it, held for as long as this session exists.
     void                     enable_autosave(const std::string& dir);
     bool                     autosave_enabled() const { return autosave_enabled_; }
     WorkspaceAutosave&       autosave() { return autosave_; }
     const WorkspaceAutosave& autosave() const { return autosave_; }
     // Call every frame: writes the autosave when due.
     void tick_autosave();
+    // Writes what it does not have yet and waits: the app ends without asking
+    // (log-out, kill).
+    void flush_autosave();
     // Removes this window's autosave file (clean close, saved, discarded).
     void discard_autosave();
 
@@ -259,8 +270,9 @@ class DocumentSession
     void flush_view_state();
     void set_view_state_debounce(std::chrono::steady_clock::duration d) { view_debounce_ = d; }
 
-    // Autosave files in @p dir left behind by processes that are no longer
-    // running (crash / kill).  @p is_alive defaults to a process check.
+    // Autosave files in @p dir left behind by sessions that are no longer
+    // running (crash / kill): nobody holds their lock file.  @p is_alive
+    // (default: a process check) decides where that cannot be told.
     static std::vector<std::string> find_orphan_autosaves(
         const std::string&                  dir,
         const std::function<bool(int64_t)>& is_alive = {});
@@ -280,7 +292,8 @@ class DocumentSession
     bool                            check_recovery();
     const std::vector<std::string>& recovery_files() const { return recovery_files_; }
     bool                            recovery_pending() const { return !recovery_files_.empty(); }
-    // Opens every recovery file (as unsaved changes).  A single recovered
+    // Opens every recovery file (as unsaved changes), the newest in this
+    // window and each other one in its own.  A recovered
     // workspace keeps the file it was saved as: path() is restored and the
     // document is modified, so Ctrl+S writes back to that file.  The files
     // stay on disk until this window's own autosave holds the restored work
@@ -300,6 +313,12 @@ class DocumentSession
         std::string disk_stamp;       // original_path as last read or written ("" = unknown)
     };
     const std::vector<RecoveryInfo>& recovery_infos() const { return recovery_infos_; }
+    // Opens an autosave in a window of its own, which gets it by
+    // adopt_restored(): for the second and later ones of restore_recovery().
+    // Without it all of them are opened in this window.
+    using OpenRestoredFn =
+        std::function<bool(const std::string& autosave, const RecoveryInfo& info, size_t& damaged)>;
+    void set_open_restored_fn(OpenRestoredFn fn) { open_restored_fn_ = std::move(fn); }
     // The question the recovery prompt asks, e.g. "Restore unsaved changes to
     // session1.spectra (2 figures, autosaved 14:03)?".
     std::string        recovery_question() const;
@@ -312,6 +331,7 @@ class DocumentSession
     using Done = std::function<void(bool saved)>;
     // One save or autosave, from taking the state to the written file.
     struct SaveJob;
+    struct AutosaveLock;
     struct WaitingSave
     {
         std::string       path;
@@ -339,6 +359,10 @@ class DocumentSession
     // One of the figures is in the file that @p saved describes.
     static bool shows_figure_of(const DocumentTracker& saved, const DocumentTracker::Snapshot& now);
     void        remove_autosave_file();
+    void        lock_autosaves();
+    // Makes @p file (an autosave) one of this session: its new name, or the
+    // old one when it could not be renamed.
+    std::string claim_autosave(const std::string& file);
     // A viewer's window without a file: nothing of the user's to lose.
     bool viewer_document() const { return !ask_untitled_ && path_.empty(); }
 
@@ -355,9 +379,13 @@ class DocumentSession
     bool                           overwrite_pending_ = false;
     std::function<void(bool)>      overwrite_done_;   // of the save that waits for the answer
     std::string                    autosave_dir_;
+    std::string                    session_id_;    // "<pid>-<token>", in the names of its files
+    size_t                         claimed_ = 0;   // files named by claim_autosave()
+    std::unique_ptr<AutosaveLock>  lock_;
     std::string                    autosave_error_told_;
     bool                           autosave_enabled_        = false;
     bool                           close_confirmed_         = false;
+    bool                           closing_                 = false;
     uint64_t                       close_confirmed_attempt_ = 0;   // the attempt it was given for
     bool                           ask_untitled_            = true;
     bool                           recovery_checked_        = false;
@@ -373,6 +401,7 @@ class DocumentSession
     AskSavePathFn                           ask_save_path_fn_;
     AskSavePathAsyncFn                      ask_save_path_async_fn_;
     OpenFn                                  open_fn_;
+    OpenRestoredFn                          open_restored_fn_;
     ui::ToastQueue*                         toasts_ = nullptr;
     std::function<void(const std::string&)> on_saved_;
 

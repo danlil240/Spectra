@@ -9,7 +9,9 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <random>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
@@ -31,6 +33,8 @@
 #else
     #include <cerrno>
     #include <csignal>
+    #include <fcntl.h>
+    #include <sys/file.h>
     #include <unistd.h>
 #endif
 
@@ -62,8 +66,124 @@ std::string random_token()
 }
 
 constexpr const char* SPECTRA_EXT = ".spectra";
+constexpr const char* LOCK_EXT    = ".lock";
+
+// "<pid>-<token>" of the session that has the file @p name:
+// "autosave-<id>.spectra", "recovering-<id>x<n>.spectra" or "<id>.lock".
+std::string session_id_of(std::string name)
+{
+    if (!name.ends_with(LOCK_EXT))
+        name.erase(0, name.find('-') + 1);
+    name.resize(std::min(name.size(), name.find_first_of(".x")));
+    return name;
+}
+
+// Whether a session holds the lock file @p path.  Empty: this file system
+// cannot tell.
+std::optional<bool> is_locked(const fs::path& path)
+{
+#ifdef _WIN32
+    const HANDLE file = CreateFileW(path.c_str(),
+                                    GENERIC_READ,
+                                    0,
+                                    nullptr,
+                                    OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL,
+                                    nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_SHARING_VIOLATION ? std::optional(true) : std::nullopt;
+    CloseHandle(file);
+    return false;
+#elif defined(__EMSCRIPTEN__)
+    (void)path;
+    return std::nullopt;
+#else
+    const int file = ::open(path.c_str(), O_RDWR | O_CLOEXEC);
+    if (file < 0)
+        return std::nullopt;
+    const bool taken = ::flock(file, LOCK_EX | LOCK_NB) == 0;
+    const int  why   = errno;
+    ::close(file);
+    if (taken)
+        return false;
+    return why == EWOULDBLOCK ? std::optional(true) : std::nullopt;
+#endif
+}
+
+// Whether the session that has @p file, an autosave of process @p pid, still
+// runs.  The number alone does not tell: it is given out again after a
+// restart, and in a container every start gets the same one.
+bool session_alive(const fs::path& file, int64_t pid, const std::function<bool(int64_t)>& is_alive)
+{
+    const fs::path lock = file.parent_path() / (session_id_of(file.filename().string()) + LOCK_EXT);
+    std::error_code ec;
+    // An older version made none, and this process is not that one.
+    if (!fs::exists(lock, ec))
+        return pid != current_pid() && is_alive(pid);
+    const std::optional<bool> locked = is_locked(lock);
+    return locked ? *locked : is_alive(pid);
+}
+
+// Lock files that no session holds and no autosave needs any more.
+void remove_unused_locks(const fs::path& dir)
+{
+    std::error_code       ec;
+    std::set<std::string> needed;
+    std::vector<fs::path> locks;
+    for (const auto& entry : fs::directory_iterator(dir, ec))
+    {
+        const std::string name = entry.path().filename().string();
+        if (name.ends_with(LOCK_EXT))
+            locks.push_back(entry.path());
+        else if (DocumentSession::autosave_pid(name) >= 0)
+            needed.insert(session_id_of(name));
+    }
+    for (const auto& lock : locks)
+        if (!needed.contains(session_id_of(lock.filename().string())) && is_locked(lock) == false)
+            fs::remove(lock, ec);
+}
 
 }   // namespace
+
+// Held for as long as a session may have files in the autosave folder.
+struct DocumentSession::AutosaveLock
+{
+    fs::path path;
+#ifdef _WIN32
+    HANDLE file = INVALID_HANDLE_VALUE;
+#else
+    int file = -1;
+#endif
+
+    explicit AutosaveLock(fs::path p) : path(std::move(p))
+    {
+#ifdef _WIN32
+        file = CreateFileW(path.c_str(),
+                           GENERIC_READ | GENERIC_WRITE,
+                           0,
+                           nullptr,
+                           CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL,
+                           nullptr);
+#elif !defined(__EMSCRIPTEN__)
+        file = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        if (file >= 0)
+            ::flock(file, LOCK_EX);   // a check by another process is over at once
+#endif
+    }
+    ~AutosaveLock()
+    {
+#ifdef _WIN32
+        if (file != INVALID_HANDLE_VALUE)
+            CloseHandle(file);
+#else
+        if (file >= 0)
+            ::close(file);
+#endif
+    }
+    AutosaveLock(const AutosaveLock&)            = delete;
+    AutosaveLock& operator=(const AutosaveLock&) = delete;
+};
 
 std::string DocumentSession::file_stamp(const std::string& document)
 {
@@ -208,6 +328,12 @@ DocumentSession::~DocumentSession()
     // goes away modified without the prompt (signal, backend exit) keeps it.
     if (!tracker_.is_modified() || viewer_document())
         discard_autosave();
+    if (lock_)
+    {
+        const fs::path lock = lock_->path;
+        lock_.reset();
+        remove_unused_locks(lock.parent_path());
+    }
 }
 
 void DocumentSession::set_encode_fn(EncodeFn fn)
@@ -411,6 +537,7 @@ void DocumentSession::start_autosave()
 {
     if (!capture_fn_)
         return;
+    lock_autosaves();
     autosave_.begin();
     auto write = capture_fn_();
     if (!write)
@@ -711,9 +838,8 @@ void DocumentSession::adopt_figure(FigureId id, HandedFigure figure)
         tracker_.detect(now);
     if (!figure.restored_files.empty())
     {
-        restored_files_.insert(restored_files_.end(),
-                               figure.restored_files.begin(),
-                               figure.restored_files.end());
+        for (const std::string& file : figure.restored_files)
+            restored_files_.push_back(claim_autosave(file));
         restored_at_ = std::max(restored_at_, figure.restored_at);
     }
     if (tracker_.is_modified())
@@ -729,6 +855,17 @@ void DocumentSession::adopt_file(const std::string& path, std::string stamp)
     view_state_saved();
     if (!tracker_.is_modified())
         discard_autosave();
+}
+
+void DocumentSession::adopt_restored(const std::string& path,
+                                     std::string        stamp,
+                                     const std::string& autosave)
+{
+    adopt_file(path, std::move(stamp));
+    mark_modified();
+    if (!autosave.empty())
+        restored_files_.push_back(claim_autosave(autosave));
+    restored_at_ = WorkspaceAutosave::Clock::now();
 }
 
 void DocumentSession::set_ask_untitled(bool ask)
@@ -788,10 +925,19 @@ bool DocumentSession::resolve_prompt(UnsavedChangesPrompt::Choice choice)
             });
         return *ran;
     }
-    const bool ran = prompt_.resolve(choice);
-    if (ran && choice == UnsavedChangesPrompt::Choice::DontSave)
+    // A window that closes keeps its autosave until it does (closing()): a
+    // question in another window may still be cancelled.
+    const bool closes = prompt_.reason() == UnsavedChangesPrompt::Reason::Quit;
+    const bool ran    = prompt_.resolve(choice);
+    if (ran && !closes && choice == UnsavedChangesPrompt::Choice::DontSave)
         discard_autosave();
     return ran;
+}
+
+void DocumentSession::closing()
+{
+    discard_autosave();
+    closing_ = true;
 }
 
 // ─── Autosave ────────────────────────────────────────────────────────────────
@@ -843,18 +989,43 @@ std::string DocumentSession::current_program_name()
 
 void DocumentSession::enable_autosave(const std::string& dir)
 {
-    autosave_dir_ = dir;
-    const std::string file =
-        "autosave-" + std::to_string(current_pid()) + "-" + random_token() + SPECTRA_EXT;
+    autosave_dir_          = dir;
+    session_id_            = std::to_string(current_pid()) + "-" + random_token();
+    const std::string file = "autosave-" + session_id_ + SPECTRA_EXT;
     autosave_.set_autosave_path((fs::path(dir) / file).string());
     autosave_enabled_ = true;
+}
+
+void DocumentSession::lock_autosaves()
+{
+    if (lock_ || !autosave_enabled_)
+        return;
+    std::error_code ec;
+    fs::create_directories(autosave_dir_, ec);
+    lock_ = std::make_unique<AutosaveLock>(fs::path(autosave_dir_) / (session_id_ + LOCK_EXT));
+}
+
+std::string DocumentSession::claim_autosave(const std::string& file)
+{
+    if (!autosave_enabled_)
+        return file;
+    lock_autosaves();
+    const fs::path claimed =
+        fs::path(autosave_dir_)
+        / ("recovering-" + session_id_ + "x" + std::to_string(claimed_++) + SPECTRA_EXT);
+    std::error_code ec;
+    fs::rename(file, claimed, ec);
+    if (ec)
+        return file;
+    fs::rename(recovery_info_path(file), recovery_info_path(claimed.string()), ec);
+    return claimed.string();
 }
 
 void DocumentSession::tick_autosave()
 {
     finish_job(false);
     tick_view_state();
-    if (!autosave_enabled_ || !tracker_.is_modified() || viewer_document())
+    if (!autosave_enabled_ || closing_ || !tracker_.is_modified() || viewer_document())
         return;
     if (!job_ && autosave_.due())
         start_autosave();
@@ -867,6 +1038,24 @@ void DocumentSession::tick_autosave()
                              autosave_error_told_ + ". Save the workspace to keep your changes.");
     }
     // The restored work is in this window's autosave now.
+    if (!restored_files_.empty() && autosave_.saved_since(restored_at_))
+        remove_restored_files();
+}
+
+void DocumentSession::flush_autosave()
+{
+    if (!autosave_enabled_ || closing_)
+        return;
+    detect_changes();
+    finish_saves();
+    finish_job(true);
+    if (!tracker_.is_modified() || viewer_document())
+        return;
+    if (autosave_.has_unsaved_changes())
+    {
+        start_autosave();
+        finish_job(true);
+    }
     if (!restored_files_.empty() && autosave_.saved_since(restored_at_))
         remove_restored_files();
 }
@@ -1165,17 +1354,14 @@ std::vector<std::string> DocumentSession::find_orphan_autosaves(
     std::error_code                                         ec;
     if (dir.empty() || !fs::is_directory(dir, ec))
         return {};
-    const int64_t self = current_pid();
+    const std::function<bool(int64_t)> alive = is_alive ? is_alive : process_alive;
     for (const auto& entry : fs::directory_iterator(dir, ec))
     {
         if (!entry.is_regular_file(ec))
             continue;
         const std::string name = entry.path().filename().string();
         const int64_t     pid  = autosave_pid(name);
-        if (pid < 0 || pid == self)
-            continue;
-        const bool alive = is_alive ? is_alive(pid) : process_alive(pid);
-        if (alive)
+        if (pid < 0 || session_alive(entry.path(), pid, alive))
             continue;
         found.emplace_back(entry.last_write_time(ec), entry.path().string());
     }
@@ -1203,7 +1389,7 @@ void remove_unfinished_autosaves(const std::string& dir)
         if (!name.ends_with(TMP))
             continue;
         const int64_t pid = DocumentSession::autosave_pid(name.substr(0, name.size() - TMP.size()));
-        if (pid >= 0 && pid != current_pid() && !DocumentSession::process_alive(pid))
+        if (pid >= 0 && !session_alive(entry.path(), pid, DocumentSession::process_alive))
             stale.push_back(entry.path());
     }
     for (const auto& file : stale)
@@ -1219,32 +1405,25 @@ bool DocumentSession::check_recovery()
     recovery_checked_ = true;
 
     remove_unfinished_autosaves(autosave_dir_);
-    const std::string token = random_token();
-    size_t            n     = 0;
     for (const auto& file : find_orphan_autosaves(autosave_dir_))
     {
-        // Claim the file: rename fails if another window took it first.
-        const fs::path claimed = fs::path(autosave_dir_)
-                                 / ("recovering-" + std::to_string(current_pid()) + "-" + token
-                                    + "x" + std::to_string(n++) + SPECTRA_EXT);
-        std::error_code ec;
-        fs::rename(file, claimed, ec);
-        if (ec)
+        // Fails if another window took it first.
+        const std::string claimed = claim_autosave(file);
+        if (claimed == file)
             continue;
-        std::error_code info_ec;
-        fs::rename(recovery_info_path(file), recovery_info_path(claimed.string()), info_ec);
-        recovery_files_.push_back(claimed.string());
-        recovery_infos_.push_back(read_recovery_info(claimed.string()));
+        recovery_files_.push_back(claimed);
+        recovery_infos_.push_back(read_recovery_info(claimed));
     }
+    remove_unused_locks(autosave_dir_);
     return recovery_pending();
 }
 
 size_t DocumentSession::restore_recovery()
 {
     finish_saves();
-    size_t      restored = 0;
-    std::string original;   // the file a single recovered workspace belongs to
-    std::string original_stamp;
+    size_t       restored       = 0;
+    size_t       in_own_windows = 0;
+    RecoveryInfo here;   // the file that the work restored into this window belongs to
     // Not offered again, but kept: it may hold work that another version or a
     // person can still read.
     const auto put_aside = [this](const std::string& file) -> std::string
@@ -1271,11 +1450,16 @@ size_t DocumentSession::restore_recovery()
     const bool into_empty = path_.empty() && (!snapshot_fn_ || snapshot_fn_().figures.empty());
     for (size_t i = 0; i < recovery_files_.size(); ++i)
     {
-        const std::string& file    = recovery_files_[i];
+        const std::string& file = recovery_files_[i];
+        const RecoveryInfo info = i < recovery_infos_.size() ? recovery_infos_[i] : RecoveryInfo{};
         size_t             damaged = 0;
-        if (open_fn_ && open_fn_(file, damaged))
+        // The first one goes into this window, each other one into its own.
+        const bool own_window = restored > 0 && open_restored_fn_;
+        if (own_window ? open_restored_fn_(file, info, damaged)
+                       : open_fn_ && open_fn_(file, damaged))
         {
             ++restored;
+            in_own_windows += own_window ? 1 : 0;
             if (damaged > 0)
             {
                 in_part                = true;
@@ -1288,11 +1472,9 @@ size_t DocumentSession::restore_recovery()
                                          + kept);
                 continue;
             }
-            if (into_empty && recovery_files_.size() == 1 && i < recovery_infos_.size())
-            {
-                original       = recovery_infos_[i].original_path;
-                original_stamp = recovery_infos_[i].disk_stamp;
-            }
+            if (own_window)
+                continue;   // that window keeps it
+            here = restored == 1 ? info : RecoveryInfo{};
             // Kept until the autosave holds it: a crash before then must not
             // lose the work the user just restored.
             restored_files_.push_back(file);
@@ -1310,16 +1492,22 @@ size_t DocumentSession::restore_recovery()
         // the title names that file and Save writes back to it.
         if (into_empty)
         {
-            path_       = original;
-            disk_stamp_ = original_stamp;
+            path_       = here.original_path;
+            disk_stamp_ = here.disk_stamp;
             tracker_.mark_saved(snapshot());   // these are the figures of that file
         }
         mark_modified();
+        std::string detail = "Recovered from the last session. Save to keep it.";
+        if (in_own_windows > 0)
+            detail += in_own_windows == 1 ? " Another workspace is in a window of its own."
+                                          : " " + std::to_string(in_own_windows)
+                                                + " more workspaces are in windows of their own.";
         if (toasts_ && !in_part)
-            toasts_->success(original.empty() ? std::string("Restored unsaved work")
-                                              : "Restored unsaved changes to "
-                                                    + fs::path(original).filename().string(),
-                             "Recovered from the last session. Save to keep it.");
+            toasts_->success(
+                path_.empty() || !into_empty
+                    ? std::string("Restored unsaved work")
+                    : "Restored unsaved changes to " + fs::path(path_).filename().string(),
+                detail);
     }
     return restored;
 }

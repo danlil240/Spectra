@@ -347,6 +347,9 @@ int main(int argc, char* argv[])
     std::signal(SIGTERM, signal_handler);
 #ifndef _WIN32
     std::signal(SIGPIPE, SIG_IGN);
+    // The terminal closed; nohup ignores it.
+    if (std::signal(SIGHUP, signal_handler) == SIG_IGN)
+        std::signal(SIGHUP, SIG_IGN);
 #endif
 
     // Initialize dual logging: console=INFO+, file=TRACE+
@@ -1993,7 +1996,9 @@ int main(int argc, char* argv[])
     if (window_mgr)
     {
         window_mgr->set_interactive_frame_handler({});
-        window_mgr->hide_all();   // images still being rendered are waited for
+        if (!g_running.load(std::memory_order_relaxed))
+            window_mgr->flush_autosaves();   // ended by a signal, nobody was asked
+        window_mgr->hide_all();              // images still being rendered are waited for
     }
     backend_watcher.reset();
 #endif

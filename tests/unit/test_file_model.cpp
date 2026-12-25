@@ -798,7 +798,11 @@ TEST(DocumentSession, AViewerLeavesNoRecoveryFile)
 {
     const fs::path dir    = fresh_dir("viewer_autosave");
     const auto     copies = [&]
-    { return std::distance(fs::directory_iterator(dir), fs::directory_iterator()); };
+    {
+        return std::count_if(fs::directory_iterator(dir),
+                             fs::directory_iterator(),
+                             [](const auto& e) { return e.path().extension() != ".lock"; });
+    };
     for (const bool viewer : {false, true})
     {
         auto fig = figure_with_line();
@@ -895,11 +899,12 @@ TEST(DocumentSession, AutosaveWritesWhileModifiedAndCleansUp)
         clean.enable_autosave(dir.string());
         clean.detect_changes();
     }
-    // A clean close leaves only the earlier orphan and its info sidecar.
+    // A clean close leaves only the earlier orphan, its info sidecar and the
+    // lock file that nobody holds now.
     size_t files = 0;
     for (const auto& e : fs::directory_iterator(dir))
         files += e.is_regular_file() ? 1 : 0;
-    EXPECT_EQ(files, 2u);
+    EXPECT_EQ(files, 3u);
     EXPECT_TRUE(fs::exists(DocumentSession::recovery_info_path(autosave_path)));
     fs::remove_all(dir);
 }
@@ -1006,10 +1011,17 @@ TEST(DocumentSession, RecoveryOffersOrphansOfDeadProcessesOnly)
     const auto     write = [&](const std::string& name)
     { std::ofstream(dir / name, std::ios::binary) << WorkspaceDocument::encode({"{}", {}}); };
     write("autosave-999999-aaaa.spectra");   // dead
-    // This test process is alive on every platform (pid 1 is not on Windows).
-    const int64_t     self       = own_pid();
-    const std::string alive_name = "autosave-" + std::to_string(self) + "-bbbb.spectra";
-    write(alive_name);
+    // Another window of this process, which runs.
+    auto            fig = figure_with_line();
+    DocumentSession other;
+    other.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+    other.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
+    other.enable_autosave(dir.string());
+    other.detect_changes();
+    other.mark_modified();
+    other.flush_autosave();
+    const fs::path alive = other.autosave().autosave_path();
+    ASSERT_TRUE(fs::exists(alive));
     write("recovering-888888-cccc.spectra");   // claimed by a process that died too
     write("notes.txt");
     write("autosave-x-dddd.spectra");   // malformed
@@ -1022,8 +1034,8 @@ TEST(DocumentSession, RecoveryOffersOrphansOfDeadProcessesOnly)
 
     const auto orphans =
         DocumentSession::find_orphan_autosaves(dir.string(),
-                                               [self](int64_t pid) { return pid == self; });
-    EXPECT_EQ(orphans.size(), 2u);
+                                               [](int64_t pid) { return pid == 888888; });
+    EXPECT_EQ(orphans.size(), 1u);
 
     // Restore: each claimed file is opened, marked unsaved and deleted.
     // (A live pid 999999 / 888888 is unlikely; the real check is used here.)
@@ -1052,11 +1064,99 @@ TEST(DocumentSession, RecoveryOffersOrphansOfDeadProcessesOnly)
     EXPECT_FALSE(doc.recovery_pending());
     EXPECT_TRUE(doc.is_modified());
     EXPECT_EQ(toasts.toasts().back().kind, ui::ToastKind::Success);
-    EXPECT_TRUE(fs::exists(dir / alive_name));
+    EXPECT_TRUE(fs::exists(alive));
     // Saved (or Don't Save): the restored files are not offered again.
     doc.discard_autosave();
     for (const auto& f : opened)
         EXPECT_FALSE(fs::exists(f));
+    fs::remove_all(dir);
+}
+
+// A process number is given out again: after a restart by chance, in a
+// container at every start.  Recovery was not offered then.
+TEST(DocumentSession, RecoveryDoesNotTrustTheProcessNumber)
+{
+    const fs::path dir   = fresh_dir("recovery_pid");
+    const auto     write = [&](const std::string& name)
+    { std::ofstream(dir / name, std::ios::binary) << WorkspaceDocument::encode({"{}", {}}); };
+    const std::string pid = std::to_string(own_pid());
+    write("autosave-" + pid + "-aaaa.spectra");   // by an older version
+    write("autosave-" + pid + "-bbbb.spectra");
+    write("autosave-999999-cccc.spectra");
+    for (const auto* lock : {"-bbbb.lock", "-dddd.lock"})
+        std::ofstream(dir / (pid + lock)) << "";
+    std::ofstream(dir / "999999-cccc.lock") << "";
+    const auto every_pid_runs = [](int64_t) { return true; };
+    EXPECT_EQ(DocumentSession::find_orphan_autosaves(dir.string(), every_pid_runs).size(), 3u);
+
+    std::vector<std::string> claimed;
+    {
+        DocumentSession doc;
+        doc.enable_autosave(dir.string());
+        ASSERT_TRUE(doc.check_recovery());
+        claimed = doc.recovery_files();
+        EXPECT_EQ(claimed.size(), 3u);
+        // Theirs are gone, this one's is held.
+        const auto locks = [&]
+        {
+            size_t n = 0;
+            for (const auto& e : fs::directory_iterator(dir))
+                n += e.path().extension() == ".lock" ? 1 : 0;
+            return n;
+        };
+        EXPECT_EQ(locks(), 1u);
+        EXPECT_TRUE(DocumentSession::find_orphan_autosaves(dir.string()).empty());
+        DocumentSession second;   // a window next to it
+        second.enable_autosave(dir.string());
+        EXPECT_FALSE(second.check_recovery());
+    }
+    // Not answered: the next start offers them again.
+    EXPECT_EQ(DocumentSession::find_orphan_autosaves(dir.string()).size(), 3u);
+    {
+        DocumentSession doc;
+        doc.enable_autosave(dir.string());
+        ASSERT_TRUE(doc.check_recovery());
+        doc.discard_recovery();
+    }
+    EXPECT_TRUE(fs::is_empty(dir)) << "nothing is left behind";
+    fs::remove_all(dir);
+}
+
+// Log-out or kill: nobody is asked, so what the autosave does not have yet is
+// written on the way out.
+TEST(DocumentSession, TheLastEditsAreFlushedIntoTheAutosave)
+{
+    const fs::path dir = fresh_dir("autosave_flush");
+    auto           fig = figure_with_line();
+    for (const bool background : {false, true})
+    {
+        SCOPED_TRACE(background);
+        std::string     content = "first";
+        DocumentSession doc;
+        doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+        doc.set_encode_fn([&]() { return WorkspaceDocument::encode({content, {}}); });
+        if (background)
+            doc.set_background_saves([] {});
+        doc.enable_autosave(dir.string());
+        const std::string file = doc.autosave().autosave_path();
+        doc.flush_autosave();
+        EXPECT_FALSE(fs::exists(file)) << "nothing to protect";
+        doc.mark_modified();
+        doc.flush_autosave();
+        EXPECT_TRUE(fs::exists(file));
+        // Seconds later, long before the next autosave.
+        content = "second";
+        fig->axes()[0]->title(background ? "two" : "one");
+        doc.flush_autosave();
+        std::string bytes;
+        ASSERT_TRUE(WorkspaceDocument::read_file(file, bytes));
+        EXPECT_NE(bytes.find("second"), std::string::npos);
+        // Not once the user chose not to save.
+        doc.closing();
+        doc.mark_modified();
+        doc.flush_autosave();
+        EXPECT_FALSE(fs::exists(file));
+    }
     fs::remove_all(dir);
 }
 
@@ -1536,7 +1636,7 @@ TEST(DocumentSession, ADiscardedAutosaveGoesWithItsWindow)
         file = s.doc.autosave().autosave_path();
         s.edit("one");
         s.doc.tick_autosave();
-        EXPECT_FALSE(s.doc.confirm_close_window({}));
+        EXPECT_FALSE(s.doc.confirm_close_window([&] { s.doc.closing(); }));
         s.doc.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
         EXPECT_TRUE(s.doc.is_modified());
     }
@@ -1581,10 +1681,18 @@ TEST(DocumentSession, UnfinishedAutosavesOfDeadProcessesAreRemoved)
 {
     if (DocumentSession::process_alive(999999))
         GTEST_SKIP() << "test pid is in use";
-    const fs::path dir   = fresh_dir("autosave_tmp");
-    const fs::path dead  = dir / "autosave-999999-aaaa.spectra.tmp";
-    const fs::path live  = dir / ("autosave-" + std::to_string(own_pid()) + "-aaaa.spectra.tmp");
-    const fs::path other = dir / "notes.tmp";
+    const fs::path  dir   = fresh_dir("autosave_tmp");
+    const fs::path  dead  = dir / "autosave-999999-aaaa.spectra.tmp";
+    const fs::path  other = dir / "notes.tmp";
+    auto            fig   = figure_with_line();
+    DocumentSession running;
+    running.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+    running.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
+    running.enable_autosave(dir.string());
+    running.detect_changes();
+    running.mark_modified();
+    running.flush_autosave();
+    const fs::path live = running.autosave().autosave_path() + ".tmp";
     for (const auto& p : {dead, live, other})
         std::ofstream(p, std::ios::binary) << "x";
     DocumentSession doc;
@@ -1636,7 +1744,7 @@ TEST(DocumentSession, RecoveryRemembersTheFileAndNamesIt)
     doc.discard_autosave();   // saved / Don't Save
     size_t files = 0;
     for (const auto& e : fs::directory_iterator(dir))
-        files += e.is_regular_file() ? 1 : 0;
+        files += e.is_regular_file() && e.path().extension() != ".lock" ? 1 : 0;
     EXPECT_EQ(files, 0u);   // autosave and sidecar are gone
 
     // Wording for the other cases.

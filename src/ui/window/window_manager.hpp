@@ -122,6 +122,10 @@ class WindowManager
     // user picks Save or Don't Save.
     bool confirm_close(WindowContext& wctx, std::function<void()> again, uint64_t attempt);
 
+    // Brings the autosave of every window up to date, before the app ends
+    // without asking (log-out, kill).
+    void flush_autosaves();
+
     // The last figure of @p wctx went to another window: hides the window now
     // and destroys it with the next process_pending_closes(), without asking.
     void retire_window(WindowContext& wctx);
@@ -555,6 +559,7 @@ class WindowManager
     uint64_t next_close_attempt_ = 1;
     void     close_step(uint32_t window_id, uint64_t attempt);
     void     quit_step(uint64_t attempt);
+    void     close_confirmed(WindowContext& wctx);
 
     // Tearoff preview window (0 = none active)
     uint32_t preview_window_id_ = 0;

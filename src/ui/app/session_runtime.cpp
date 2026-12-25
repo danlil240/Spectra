@@ -928,7 +928,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             auto* src_fm = src_wctx->ui_ctx->fig_mgr;
 
             // The only tab takes its window along, with its size and panels.
-            if (src_wctx->assigned_figures.size() == 1 && pd.more.empty() && pd.file.empty())
+            if (src_wctx->assigned_figures.size() == 1 && pd.more.empty() && pd.file.empty()
+                && !pd.restored)
             {
                 window_mgr->place_window(*src_wctx, pd.screen_x, pd.screen_y);
                 continue;
@@ -972,11 +973,15 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             {
                 for (const FigureId id : pd.more)
                     window_mgr->move_figure(id, src_wctx->id, new_wctx->id);
-                if (new_wctx->ui_ctx && !pd.file.empty())
+                if (new_wctx->ui_ctx && (!pd.file.empty() || pd.restored))
                 {
                     if (!pd.more.empty() && new_wctx->ui_ctx->fig_mgr)
                         new_wctx->ui_ctx->fig_mgr->switch_to(pd.figure_id);
-                    new_wctx->ui_ctx->document.adopt_file(pd.file, pd.file_stamp);
+                    DocumentSession& document = new_wctx->ui_ctx->document;
+                    if (pd.restored)
+                        document.adopt_restored(pd.file, pd.file_stamp, pd.autosave);
+                    else
+                        document.adopt_file(pd.file, pd.file_stamp);
                 }
                 if (src_wctx->assigned_figures.empty() && !src_wctx->should_close)
                     window_mgr->retire_window(*src_wctx);

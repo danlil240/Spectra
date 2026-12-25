@@ -355,6 +355,13 @@ class JsonFlattener
         }
         if (c == 'n')
             return literal("null");
+        // Not JSON, but what Python's json.dumps() writes: no sample, as null.
+        if (c == 'N')
+            return literal("NaN");
+        if (c == 'I')
+            return literal("Infinity");
+        if (c == '-' && text_.substr(pos_, 2) == "-I")
+            return literal("-Infinity");
         if (c == '-' || (c >= '0' && c <= '9'))
             return number(path);
         return fail("unexpected character");

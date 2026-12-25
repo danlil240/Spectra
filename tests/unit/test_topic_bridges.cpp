@@ -493,6 +493,21 @@ UdpBridgeConfig loopback_config()
 
 }   // namespace
 
+// Python's json.dumps() writes these; the other fields of the message count.
+TEST(TopicDatagram, NotANumberIsNoSample)
+{
+    std::vector<std::vector<FlatField>> msgs;
+    EXPECT_EQ(decode_text_datagram(R"({"a": NaN, "b": [Infinity, -Infinity, -1], "c": 2})", msgs),
+              0u);
+    ASSERT_EQ(msgs.size(), 1u);
+    ASSERT_EQ(msgs[0].size(), 2u);
+    EXPECT_EQ(msgs[0][0].path, "b/2");
+    EXPECT_EQ(msgs[0][0].value, -1.0);
+    EXPECT_EQ(msgs[0][1].path, "c");
+    EXPECT_EQ(decode_text_datagram(R"({"a": Nope})", msgs), 1u);
+    EXPECT_EQ(decode_text_datagram(R"({"a": -Inf})", msgs), 1u);
+}
+
 TEST(UdpJsonBridge, LoopbackJsonReachesTopicStore)
 {
     TopicIngestQueue queue;

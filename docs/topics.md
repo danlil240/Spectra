@@ -159,7 +159,8 @@ seconds since the bridge started.
   (pretty-printed or newline-delimited). Anything else holds one CSV line per
   line, either `name=value` pairs or plain comma-separated values.
 - Numbers and booleans (`1` / `0`) become samples; strings, `null`, NaN and
-  infinities are ignored.
+  infinities (also `NaN`, `Infinity` and `-Infinity` as Python's `json.dumps`
+  writes them) are ignored.
 - A topic already owned by a live socket publisher is not taken over; the
   bridge's samples for that name are dropped.
 - Limits: 64 KiB per datagram, nesting depth 32, 1024 fields per message,

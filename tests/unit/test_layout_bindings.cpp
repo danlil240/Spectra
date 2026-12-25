@@ -7,6 +7,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <map>
+#include <memory>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
@@ -655,6 +656,32 @@ TEST(LayoutResolve, UnresolvedBindingsAreLabelledAndCanBeReplaced)
     // Once the series is removed the slot can no longer be rebound.
     opened->axes_mut()[0]->clear_series();
     EXPECT_FALSE(rebind_slot(result.slots[0], "topic://a", registry, resolver));
+}
+
+// The allocator often gives a new series the address of the one just deleted.
+TEST(LayoutResolve, ASlotDoesNotTakeANewSeriesAtItsAddress)
+{
+    auto fig  = make_dashboard();
+    auto data = capture_layout(*fig);
+
+    FakeCsv         csv;   // flight.csv missing
+    FigureRegistry  registry;
+    BindingResolver resolver(nullptr, &csv);
+    auto            result = instantiate_layout(data, registry, resolver);
+    auto&           slot   = result.slots[1];
+    auto*           temp   = dynamic_cast<ScatterSeries*>(
+        registry.get(result.figure_ids[0])->axes()[1]->series()[0].get());
+    ASSERT_NE(temp, nullptr);
+    ASSERT_EQ(find_series(registry, slot.figure_id, slot.series), temp);
+
+    std::destroy_at(temp);
+    std::construct_at(temp);
+    temp->label("my own data");
+    csv.add("flight.csv", {"temp"}, {{1.0f, 2.0f}});
+    EXPECT_EQ(find_series(registry, slot.figure_id, slot.series), nullptr);
+    EXPECT_FALSE(rebind_slot(slot, slot.uri, registry, resolver));
+    EXPECT_EQ(temp->point_count(), 0u);
+    EXPECT_EQ(temp->label(), "my own data");
 }
 
 TEST(LayoutResolve, NoProvidersMeansUnresolved)

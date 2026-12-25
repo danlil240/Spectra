@@ -15,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -694,6 +695,20 @@ TEST(DataSidebarModel, ActivatingAPlottedFieldRemovesItsSeries)
     ax.clear_series();
     model.drop_dead_series();
     EXPECT_EQ(model.plotted_series(a_row), nullptr);
+
+    // Nor is a new series at the address of the deleted one: activating the
+    // field plots it, and leaves the other series alone.
+    EXPECT_TRUE(model.toggle_row(a_row).ok);
+    ASSERT_EQ(ax.series().size(), 1u);
+    auto* other = dynamic_cast<spectra::LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(other, nullptr);
+    std::destroy_at(other);
+    std::construct_at(other);
+    model.drop_dead_series();
+    EXPECT_EQ(model.plotted_series(a_row), nullptr);
+    EXPECT_TRUE(model.toggle_row(a_row).ok);
+    EXPECT_EQ(removed.size(), 1u);
+    EXPECT_EQ(ax.series().size(), 2u);
 
     // Text columns are listed but cannot be plotted.
     if (label_row < model.rows().size())

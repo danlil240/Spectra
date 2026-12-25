@@ -4,7 +4,7 @@
 //    series on the owning thread via drain_pending() (no worker-side access to
 //    Figure / Axes / Series).
 //  - Subscriptions survive series index shifts and are dropped when their
-//    series is removed.
+//    series is removed; a new series at its address gets none of its samples.
 //  - A wired TopicsPanel unwires itself on destruction, so later topic
 //    changes never call into a freed panel.
 
@@ -25,6 +25,8 @@
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
 #include "ipc/transport.hpp"
+#include "ui/commands/series_ops.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "ui/topics/topics_panel.hpp"
 #include "sockets.hpp"
 
@@ -105,6 +107,13 @@ uint32_t subscriber_count(const InprocTopicServer& srv, const std::string& name)
 LineSeries* line_at(Axes& ax, size_t i)
 {
     return dynamic_cast<LineSeries*>(ax.series()[i].get());
+}
+
+// Destroys the series and makes a new one at its address.
+LineSeries* replace_in_place(LineSeries* s)
+{
+    std::destroy_at(s);
+    return std::construct_at(s);
 }
 
 // Drain into the series and apply the thread-safe pending buffers, as the
@@ -196,6 +205,97 @@ TEST_F(InprocTopicServerTest, SubscriptionFollowsSeriesAfterIndexShift)
     // The orphaned "a" subscription was dropped; "b" stays.
     EXPECT_EQ(subscriber_count(server_, "a"), 0u);
     EXPECT_EQ(subscriber_count(server_, "b"), 1u);
+}
+
+// The allocator often gives a new series the address of the one just deleted.
+TEST_F(InprocTopicServerTest, ASeriesAtADeletedOnesAddressGetsNoneOfItsSamples)
+{
+    ASSERT_TRUE(pub_.declare("a"));
+    ASSERT_TRUE(pub_.declare("b"));
+    ASSERT_TRUE(panel_->submit_subscribe("a", fig_id_, 0));
+    // "a"'s samples are on their way when its series goes.
+    ASSERT_TRUE(pub_.publish("a", {1.0, 1.0}));
+    LineSeries* own = replace_in_place(line_at(*ax_, 0));
+    own->append(5.0, 50.0);
+    drain_and_commit(server_, *ax_);
+    ASSERT_TRUE(pub_.publish("a", {2.0, 2.0}));
+    drain_and_commit(server_, *ax_);
+    ASSERT_EQ(own->point_count(), 1u);
+    EXPECT_FLOAT_EQ(own->y_data()[0], 50.0f);
+
+    // The same with another topic's series there.
+    ASSERT_TRUE(panel_->submit_subscribe("a", fig_id_, 0));
+    LineSeries* b = replace_in_place(line_at(*ax_, 1));
+    ASSERT_EQ(server_.bind_topic("b", fig_id_, 0, *b), TopicBindingProvider::Result::Subscribed);
+    ASSERT_TRUE(pub_.publish("a", {3.0, 3.0}));
+    ASSERT_TRUE(pub_.publish("b", {6.0, 60.0}));
+    drain_and_commit(server_, *ax_);
+    ASSERT_EQ(b->point_count(), 1u);
+    EXPECT_FLOAT_EQ(b->y_data()[0], 60.0f);
+    EXPECT_EQ(subscriber_count(server_, "a"), 0u);
+    EXPECT_EQ(subscriber_count(server_, "b"), 1u);
+}
+
+// Also when its publisher is silent: the next frame notices, not the next sample.
+TEST_F(InprocTopicServerTest, ADeletedSeriesIsUnsubscribedWithoutANewSample)
+{
+    ASSERT_TRUE(pub_.declare("a"));
+    ASSERT_TRUE(panel_->submit_subscribe("a", fig_id_, 0));
+    ASSERT_TRUE(panel_->submit_subscribe("a", fig_id_, 0));
+    EXPECT_EQ(subscriber_count(server_, "a"), 2u);
+
+    ASSERT_TRUE(ax_->remove_series(0));
+    server_.drain_pending();
+    EXPECT_EQ(subscriber_count(server_, "a"), 1u);
+
+    registry_.unregister_figure(fig_id_);
+    ax_ = nullptr;
+    server_.drain_pending();
+    EXPECT_EQ(subscriber_count(server_, "a"), 0u);
+}
+
+// Undo of the delete puts the line back as it was, as a series of its own: with
+// its samples, and without those of a line plotted meanwhile or later.
+TEST_F(InprocTopicServerTest, UndoOfADeletedSeriesGetsItsSamplesBackAndNoOthers)
+{
+    ASSERT_TRUE(pub_.declare("a"));
+    ASSERT_TRUE(pub_.declare("b"));
+    ASSERT_TRUE(panel_->submit_subscribe("a", fig_id_, 0));
+    ASSERT_TRUE(pub_.publish("a", {1.0, 10.0, 2.0, 20.0}));
+    drain_and_commit(server_, *ax_);
+
+    UndoManager      undo;
+    series_ops::Host host;
+    host.undo       = &undo;
+    host.figure_ids = [this] { return std::vector<FigureId>{fig_id_}; };
+    host.figure     = [this](FigureId id) { return registry_.get(id); };
+    host.remove     = [](AxesBase* owner, Series* series)
+    {
+        for (size_t i = 0; i < owner->series().size(); ++i)
+            if (owner->series()[i].get() == series)
+            {
+                owner->remove_series(i);
+                return;
+            }
+    };
+    ASSERT_EQ(series_ops::remove_series(host, {{{fig_id_, ax_}, line_at(*ax_, 0)}}, "Delete"), 1u);
+    ASSERT_TRUE(ax_->series().empty());
+    drain_and_commit(server_, *ax_);   // the next frame
+    ASSERT_TRUE(panel_->submit_subscribe("b", fig_id_, 0));
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(ax_->series().size(), 2u);
+    LineSeries* a = line_at(*ax_, 0);
+    LineSeries* b = line_at(*ax_, 1);
+    EXPECT_EQ(a->label(), "a");
+    EXPECT_EQ(a->data_binding(), "topic://a");
+
+    ASSERT_TRUE(pub_.publish("a", {3.0, 30.0}));
+    ASSERT_TRUE(pub_.publish("b", {5.0, 50.0}));
+    drain_and_commit(server_, *ax_);
+    ASSERT_EQ(a->point_count(), 2u);
+    EXPECT_FLOAT_EQ(a->y_data()[1], 20.0f);
+    ASSERT_EQ(b->point_count(), 1u);
+    EXPECT_FLOAT_EQ(b->y_data()[0], 50.0f);
 }
 
 TEST_F(InprocTopicServerTest, UnregisteredFigureDropsSubscription)

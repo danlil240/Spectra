@@ -1348,7 +1348,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     // Crosshair is handled by data_interaction (auto-enabled when entering Measure mode)
     if (input_handler_ && input_handler_->tool_mode() == ToolMode::Measure)
     {
-        draw_measure_overlay();
+        draw_measure_overlay(figure);
     }
 
     process_pending_opens();
@@ -1531,7 +1531,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
 
 // ─── Measure tool overlay ───────────────────────────────────────────────────
 
-void ImGuiIntegration::draw_measure_overlay()
+void ImGuiIntegration::draw_measure_overlay(const Figure& figure)
 {
     auto*       dl     = ui::canvas_overlay_draw_list();
     const auto& colors = theme_colors();
@@ -1575,6 +1575,27 @@ void ImGuiIntegration::draw_measure_overlay()
     const Axes* end_axes   = input_handler_->measure_end_axes();
     if (!ax || !start_axes || !end_axes || !(dragging || has_result))
         return;
+    const auto shows = [ax](const Figure* f)
+    {
+        return f
+               && std::any_of(f->axes().begin(),
+                              f->axes().end(),
+                              [ax](const auto& a) { return a.get() == ax; });
+    };
+    const Figure* shown = shows(&figure) ? &figure : nullptr;
+    if (!shown && dock_system_ && dock_system_->is_split() && get_figure_ptr_)
+        for (const auto& pane : dock_system_->get_pane_infos())
+            if (const Figure* f = get_figure_ptr_(pane.figure_index); shows(f))
+                shown = f;
+    if (!shown)
+        return;   // its tab is not in front
+    const Rect pane = ui::figure_area(shown);
+    dl->PushClipRect(ImVec2(pane.x, pane.y), ImVec2(pane.x + pane.w, pane.y + pane.h), true);
+    struct PopClip
+    {
+        ImDrawList* dl;
+        ~PopClip() { dl->PopClipRect(); }
+    } const pop_clip{dl};
 
     // Measure in data space, draw in axis space (log axes stay straight).
     const AxisMapping map(*start_axes);

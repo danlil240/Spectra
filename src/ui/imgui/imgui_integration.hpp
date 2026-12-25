@@ -1006,7 +1006,8 @@ class ImGuiIntegration
 
     void draw_plot_overlays(Figure& figure);
     // Measure tool: line, Δx/Δy legs, snap rings and the readout label.
-    void draw_measure_overlay();
+    // Only while the measured plot is on screen: @p figure, or one in a split pane.
+    void draw_measure_overlay(const Figure& figure);
     // Live pill of one presented-buffer axes (live_index: its order among them).
     void draw_live_pill(Figure& figure, Axes& axes, size_t live_index);
     void draw_topic_drop_target(Figure& figure);

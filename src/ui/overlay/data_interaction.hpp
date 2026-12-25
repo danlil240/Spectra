@@ -98,7 +98,8 @@ class DataInteraction
                        ImDrawList* dl             = nullptr);
 
     // The overlays of @p figure that stay without the pointer: hints for data
-    // out of view, data tips with their deltas, and annotations.
+    // out of view, data tips with their deltas, annotations and the region
+    // selection.
     // draw_overlays() draws the active figure's; split panes draw theirs here.
     void draw_pinned_overlays(Figure& figure, ImDrawList* dl);
 

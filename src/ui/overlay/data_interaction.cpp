@@ -416,6 +416,14 @@ void DataInteraction::draw_pinned_overlays(Figure& figure, ImDrawList* dl)
     {
         if (axes_ptr)
             annotations_.draw(AxisMapping(*axes_ptr), 1.0f, axes_ptr.get(), dl);
+        // The region selection stays on the plot where it was started.
+        if (axes_ptr && axes_ptr.get() == region_axes_
+            && (region_.is_dragging() || region_.has_selection()))
+        {
+            const PaneClip roi_clip(ui::canvas_overlay_draw_list(), &figure);
+            const ImVec2   size = ImGui::GetIO().DisplaySize;
+            region_.draw(AxisMapping(*axes_ptr), size.x, size.y);
+        }
     }
 
     // The crosshair is in another pane: its place on the axes linked to that one.
@@ -466,14 +474,6 @@ void DataInteraction::draw_overlays(float       window_width,
 
     // 3D spike lines under the tooltip and data tips' readouts.
     spikes3d_drawn_ = draw_spikes_3d(dl);
-
-    // Draw region selection overlay — use the axes where the ROI was started
-    // so it stays in the correct subplot when the cursor moves.
-    Axes* roi_axes = region_axes_ ? region_axes_ : active_axes_;
-    if (roi_axes && (region_.is_dragging() || region_.has_selection()))
-    {
-        region_.draw(AxisMapping(*roi_axes), window_width, window_height);
-    }
 
     // Draw crosshair: use multi-axes mode if figure has multiple axes
     {

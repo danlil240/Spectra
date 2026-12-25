@@ -18,6 +18,7 @@
 #if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)
     #define SPECTRA_TEST_HOVER 1
     #include <imgui.h>
+    #include <imgui_internal.h>
 
     #include "doc/doc_state.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
@@ -1831,6 +1832,36 @@ TEST(DataInteractionHover, InactivePaneShowsItsOverlaysAndTakesThePointer)
 
     t.di.clear_figure_cache(&t.b);
     EXPECT_FALSE(t.di.nearest_point().found);
+}
+
+// The region selection and its statistics are on screen only with their figure.
+TEST(DataInteractionHover, RegionSelectionShowsWithItsFigureOnly)
+{
+    TwoFigures t;
+    t.di.set_theme_manager(&t.theme);
+    t.di.update(t.cur, t.a);
+    t.di.begin_region_select(200.0, 100.0);
+    t.di.update_region_drag(700.0, 500.0);
+    t.di.finish_region_select();
+    ASSERT_TRUE(t.di.has_region_selection());
+
+    const auto shown = [&](Figure& front)
+    {
+        ImGui::EndFrame();
+        ImGui::NewFrame();
+        ImDrawList dl(ImGui::GetDrawListSharedData());
+        dl._ResetForNewFrame();
+        dl.PushClipRectFullScreen();
+        dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
+        t.di.update(t.cur, front);
+        t.di.draw_overlays(900.0f, 600.0f, &front, &dl);
+        const ImGuiWindow* w = ImGui::FindWindowByName("##region_stats");
+        return w && w->Active;
+    };
+    EXPECT_TRUE(shown(t.a));
+    EXPECT_FALSE(shown(t.b));
+    EXPECT_TRUE(t.di.has_region_selection());
+    EXPECT_TRUE(shown(t.a));
 }
 
 // A page of plots that scrolls: a data tip and the crosshair do not reach over the

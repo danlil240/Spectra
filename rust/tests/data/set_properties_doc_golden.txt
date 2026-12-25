@@ -561,6 +561,7 @@ FigureDoc {
                     edge_width: 1.0,
                     edge_color: None,
                     categories: None,
+                    bottoms: None,
                 },
                 plugin_type: None,
                 id: 12,

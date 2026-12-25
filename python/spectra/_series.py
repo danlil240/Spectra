@@ -786,7 +786,8 @@ class Series:
         return _props.properties(self._tables())
 
     def set_label(self, label: str) -> None:
-        """Set the series label."""
+        """Set the series label; with ``""`` (or None) it has no legend entry."""
+        label = "" if label is None else str(label)
         self._set_properties({"label": label})
         self._label = label
 

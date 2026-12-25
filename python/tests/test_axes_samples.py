@@ -238,3 +238,40 @@ def test_stats_series_need_2d_axes():
     with pytest.raises(ValueError):
         ax.bar([0.0], [1.0])
     assert sess.requests == []
+
+
+@pytest.mark.parametrize("add", [
+    lambda ax: ax.line(["a", "b"], [1, 2], label="ghost"),
+    lambda ax: ax.imshow([[1, 2], [3, 4]], cmap="nope"),
+    lambda ax: ax.imshow([[1, 2], [3, 4]], alpha="nope"),
+    lambda ax: ax.heatmap([[1, 2], [3, 4]], cmap="nope"),
+    lambda ax: ax.contour([[1, 2], [3, 4]], cmap="nope"),
+    lambda ax: ax.contourf([[1, 2], [3, 4]], vmin="nope"),
+    lambda ax: ax.scatter([1, 2], [1, object()]),
+])
+def test_a_call_that_fails_leaves_no_series(add):
+    sess = _Session()
+    ax = Axes(sess, 5, 0)
+    keep = ax.line([0, 1], [0, 1])
+    with pytest.raises((ValueError, TypeError)):
+        add(ax)
+    assert ax.series == [keep]
+    kinds = [t for t, _ in sess.requests]
+    assert kinds.count(P.REQ_ADD_SERIES) == 1 + kinds.count(P.REQ_REMOVE_SERIES)
+
+
+def test_a_label_of_none_is_no_label():
+    from spectra._fb_generated.spectra.ipc.fb.ReqAddSeriesPayload import ReqAddSeriesPayload
+
+    sess = _Session()
+    ax = Axes(sess, 5, 0)
+    ax.line([0, 1], [0, 1], label=None)
+    ax.bar([0, 1], [0, 1], label=None)
+    ax._add_mesh(b"", None)
+    ax.line([0, 1], [0, 1], label=7)
+    sent = [ReqAddSeriesPayload.GetRootAs(bytearray(p[1:]), 0).Label().decode()
+            for t, p in sess.requests if t == P.REQ_ADD_SERIES]
+    assert sent == ["", "", "", "7"]
+    ax.series[0].set_label("a")
+    ax.series[0].set_label(None)
+    assert ax.series[0].label == ""

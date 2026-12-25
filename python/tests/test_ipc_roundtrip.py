@@ -393,7 +393,8 @@ def _rounded(value):
 def _check_golden(name, value):
     """@p value (as JSON) equals tests/data/@p name.  The goldens hold what the
     old REQ_UPDATE_PROPERTY / REQ_UPDATE_BATCH requests left in the backend,
-    recorded at protocol 1.2 when both kinds were sent and compared.  With
+    recorded at protocol 1.2 when both kinds were sent and compared (but for
+    legend(), which did nothing then).  With
     SPECTRA_UPDATE_GOLDEN=1 the file is rewritten instead."""
     path = os.path.join(os.path.dirname(__file__), "data", name)
     value = json.loads(json.dumps(value, sort_keys=True))
@@ -601,6 +602,34 @@ def test_every_setter_by_id_gives_the_recorded_figures(session):
     assert _close((yl["lower"], yl["upper"]), (0.0, 2.0))
     assert a0["xticks"]["positions"] == [0.0, 2.5, 5.0]
     assert flat["data"][0].get("x_offset", 0.0) > 1.0e9   # the origin set_data sent
+    assert flat["figure"]["legend_visible"] is False
+
+
+def test_legend_false_hides_the_legend(easy):
+    import spectra as sp
+    import spectra.pyplot as plt
+
+    sp.plot([0, 1], [0, 1], label="alpha")
+    figure = lambda: _doc(sp.gcf()._session, sp.gcf()._id)["figure"]   # noqa: E731
+    assert figure().get("legend_visible", True) is True
+    sp.legend(False)
+    assert figure()["legend_visible"] is False
+    plt.legend()
+    assert figure().get("legend_visible", True) is True
+
+
+def test_a_failed_call_leaves_no_series_in_the_backend(easy):
+    import spectra as sp
+
+    sp.plot([0, 1], [0, 1], label="first")
+    for call in (lambda: sp.gca().line(["a", "b"], [1, 2], label="ghost"),
+                 lambda: sp.imshow([[1, 2], [3, 4]], cmap="nope", label="ghost"),
+                 lambda: sp.scatter([1, 2], [1, 2], c=[1, 2], cmap="nope", label="ghost")):
+        with pytest.raises(ValueError):
+            call()
+    sp.plot([0, 1], [1, 0], label="second")
+    series = _doc(sp.gcf()._session, sp.gcf()._id)["series"]
+    assert [s["series"]["label"] for s in series] == ["first", "second"]
 
 
 def test_property_changes_in_one_request_stop_at_the_first_refused(session):

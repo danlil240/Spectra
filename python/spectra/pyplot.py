@@ -54,6 +54,7 @@ import warnings
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, TypeVar
 
 from . import _easy as _sp
+from ._axes import _removed_on_error
 from ._colors import is_color_name
 from . import style  # plt.style.use("paper") / plt.style.context("talk")
 
@@ -2383,12 +2384,13 @@ class Axes3D(Axes):
             style.setdefault("color", c)
         series = _sp.scatter3(xs, ys, _spread(zs, xs), size=max(1.0, math.sqrt(float(s))),
                               depthshade=bool(depthshade), **style)
-        _sp._apply_series_style(series, opacity=alpha, marker=marker)
-        if values is not None:
-            series.set_color_values(values)
-            series.set_colormap("viridis" if cmap is None else cmap)
-            if vmin is not None and vmax is not None:
-                series.set_colormap_range(vmin, vmax)
+        with _removed_on_error(_sp._state._current_axes3d, series):
+            _sp._apply_series_style(series, opacity=alpha, marker=marker)
+            if values is not None:
+                series.set_color_values(values)
+                series.set_colormap("viridis" if cmap is None else cmap)
+                if vmin is not None and vmax is not None:
+                    series.set_colormap_range(vmin, vmax)
         return series
 
     scatter3D = scatter

@@ -1992,9 +1992,12 @@ impl Axes {
         self.violin(datasets)
     }
 
-    /// Show or hide the legend.
-    pub fn legend(&self, _visible: bool) -> Result<&Self> {
-        // The backend has always ignored it (a window's legend is its own).
+    /// Show or hide the legend. A figure has one switch for the legends of all
+    /// its axes.
+    pub fn legend(&self, visible: bool) -> Result<&Self> {
+        let change = doc_state::change(&[FigureProp::LegendVisible(visible)]);
+        self.session()
+            .set_properties(self.figure_id(), 0, &change)?;
         Ok(self)
     }
 
@@ -2035,9 +2038,14 @@ impl Axes {
         let mut b = AxesBatch {
             axes: self.clone(),
             props: Vec::new(),
+            legend: None,
         };
         build(&mut b);
-        self.set_props(b.props)
+        self.set_props(b.props)?;
+        match b.legend {
+            Some(visible) => self.legend(visible),
+            None => Ok(self),
+        }
     }
 
     // ─── Annotations ────────────────────────────────────────────────────
@@ -2319,6 +2327,7 @@ impl Axes {
 pub struct AxesBatch {
     axes: Axes,
     props: Vec<AnyAxesProp>,
+    legend: Option<bool>,
 }
 
 impl AxesBatch {
@@ -2362,8 +2371,8 @@ impl AxesBatch {
         self.push(axes_prop!(self.axes, Grid, visible))
     }
     /// See [`Axes::legend`].
-    pub fn legend(&mut self, _visible: bool) -> &mut Self {
-        // The backend ignores it.
+    pub fn legend(&mut self, visible: bool) -> &mut Self {
+        self.legend = Some(visible);
         self
     }
 }

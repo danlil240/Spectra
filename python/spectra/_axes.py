@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import math
 import struct
-from typing import TYPE_CHECKING, List, Optional, Sequence, Tuple, Union
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Iterator, List, Optional, Sequence, Tuple, Union
 
 from . import _protocol as P
 from . import _codec as codec
@@ -23,6 +24,21 @@ def _finite_limits(lo: float, hi: float) -> Tuple[float, float]:
     if not (math.isfinite(lo) and math.isfinite(hi)):
         raise ValueError(f"axis limits must be finite, got {lo} and {hi}")
     return lo, hi
+
+
+@contextmanager
+def _removed_on_error(axes, series) -> Iterator[None]:
+    """A call that fails leaves nothing behind: remove @p series again."""
+    try:
+        yield
+    except Exception:
+        place = [s is series for s in axes._series_list]
+        if any(place):
+            try:
+                axes.remove_series(place.index(True))
+            except Exception:   # the connection is gone: the first error says more
+                axes._series_list = [s for s in axes._series_list if s is not series]
+        raise
 
 
 class Axes:
@@ -124,8 +140,6 @@ class Axes:
         chart: bar ``i`` then runs from ``bottoms[i]`` to ``bottoms[i] +
         heights[i]``, and stays in its place beside other bar series.
         """
-        if stacked is not None:
-            self.set_bar_mode("stacked" if stacked else "grouped")
         names = _category_names(x)
         hv = _floats(heights)
         xv = [float(i) for i in range(len(names))] if names is not None else _floats(x)
@@ -144,8 +158,10 @@ class Axes:
             kind_values["bottoms"] = starts
             origin = _choose_data_origin(starts)
         offsets = {"x_offset" if horizontal else "y_offset": origin}
-        series = self._add_stats_series(
-            "bar", label, "BarState", kind_values, _samples.bar(xv, hv, **offsets))
+        samples = _samples.bar(xv, hv, **offsets)
+        if stacked is not None:
+            self.set_bar_mode("stacked" if stacked else "grouped")
+        series = self._add_stats_series("bar", label, "BarState", kind_values, samples)
         series._bars = (xv, hv, [float(bottom)] * len(xv) if bottoms is None else starts,
                         horizontal)
         return series
@@ -307,7 +323,8 @@ class Axes:
         series = self._add_stats_series(
             "contour", label, "ContourState", kind_values,
             _samples.contour(cols, rows, flat, xs, ys))
-        _apply_cmap(series, cmap, vmin, vmax, flat)
+        with _removed_on_error(self, series):
+            _apply_cmap(series, cmap, vmin, vmax, flat)
 
         def replace(new) -> None:
             if (vmin is None) != (vmax is None):
@@ -376,8 +393,11 @@ class Axes:
         series = self._add_stats_series(
             "image", label, "ImageState", kind_values,
             _samples.image(cols, rows, channels, flat))
-        if channels == 1:
-            _apply_cmap(series, cmap, vmin, vmax, flat)
+        with _removed_on_error(self, series):
+            if channels == 1:
+                _apply_cmap(series, cmap, vmin, vmax, flat)
+            if alpha is not None:
+                series.set_opacity(float(alpha))
 
         def replace(new) -> None:
             if levels and len(levels) == 1:   # that many over the range of the data
@@ -389,16 +409,14 @@ class Axes:
             series._set_samples(_samples.image(cols, rows, channels, new))
 
         series._grid = (rows, cols, channels, replace)
-        if alpha is not None:
-            series.set_opacity(float(alpha))
         return series
 
-    def _add_stats_series(self, series_type: str, label: str, table: str,
-                          kind_values: dict, samples: bytes) -> Series:
+    @contextmanager
+    def _new_series(self, series_type: str, label: Optional[str]) -> Iterator[Series]:
+        """A new series, for the ``with`` block to fill; removed when that fails."""
         from ._series import Series
 
-        if self.is_3d:
-            raise ValueError(f"{series_type} series need a 2D axes")
+        label = "" if label is None else str(label)
         payload = codec.encode_req_add_series(
             figure_id=self._figure_id,
             axes_index=self._index,
@@ -409,11 +427,19 @@ class Axes:
         _, series_index = codec.decode_resp_series_added(resp["payload"])
         series = Series(self._session, self._figure_id, series_index, series_type, label)
         self._series_list.append(series)
-        if kind_values:
-            self._session._set_properties(
-                self._figure_id, P.NODE_SERIES_KIND, series_index, table, kind_values)
-        series._set_samples(samples)
-        series._has_data = True
+        with _removed_on_error(self, series):
+            yield series
+
+    def _add_stats_series(self, series_type: str, label: str, table: str,
+                          kind_values: dict, samples: bytes) -> Series:
+        if self.is_3d:
+            raise ValueError(f"{series_type} series need a 2D axes")
+        with self._new_series(series_type, label) as series:
+            if kind_values:
+                self._session._set_properties(
+                    self._figure_id, P.NODE_SERIES_KIND, series._index, table, kind_values)
+            series._set_samples(samples)
+            series._has_data = True
         return series
 
     def _add_series(
@@ -423,31 +449,11 @@ class Axes:
         y: Union[List[float], "object"],
         label: str = "",
     ) -> Series:
-        from ._series import Series, _validate_1d_lengths
+        from ._series import _validate_1d_lengths
 
         _validate_1d_lengths(("x", x), ("y", y))
-
-        # Request series creation
-        payload = codec.encode_req_add_series(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            series_type=series_type,
-            label=label,
-        )
-        resp = self._session._request(P.REQ_ADD_SERIES, payload)
-        _, series_index = codec.decode_resp_series_added(resp["payload"])
-
-        series = Series(self._session, self._figure_id, series_index, series_type, label)
-        self._series_list.append(series)
-
-        # Set initial data — roll back local handle if validation fails
-        try:
+        with self._new_series(series_type, label) as series:
             series.set_data(x, y)
-        except Exception:
-            if series in self._series_list:
-                self._series_list.remove(series)
-            raise
-
         return series
 
     def _add_series_3d(
@@ -459,43 +465,18 @@ class Axes:
         label: str = "",
     ) -> Series:
         """Add a 3D series and set XYZ data."""
-        from ._series import Series, _validate_1d_lengths
+        from ._series import _validate_1d_lengths
 
         _validate_1d_lengths(("x", x), ("y", y), ("z", z))
-
-        payload = codec.encode_req_add_series(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            series_type=series_type,
-            label=label,
-        )
-        resp = self._session._request(P.REQ_ADD_SERIES, payload)
-        _, series_index = codec.decode_resp_series_added(resp["payload"])
-
-        series = Series(self._session, self._figure_id, series_index, series_type, label)
-        self._series_list.append(series)
-
-        try:
+        with self._new_series(series_type, label) as series:
             series.set_data_xyz(x, y, z)
-        except Exception:
-            if series in self._series_list:
-                self._series_list.remove(series)
-            raise
-
         return series
 
     def _add_mesh(self, samples: bytes, label: str) -> Series:
         """Add a 3D mesh from the MeshData buffer @p samples."""
-        from ._series import Series
-
-        payload = codec.encode_req_add_series(
-            figure_id=self._figure_id, axes_index=self._index, series_type="mesh", label=label)
-        resp = self._session._request(P.REQ_ADD_SERIES, payload)
-        _, series_index = codec.decode_resp_series_added(resp["payload"])
-        series = Series(self._session, self._figure_id, series_index, "mesh", label)
-        self._series_list.append(series)
-        series._set_samples(samples)
-        series._has_data = True
+        with self._new_series("mesh", label) as series:
+            series._set_samples(samples)
+            series._has_data = True
         return series
 
     @property
@@ -835,9 +816,11 @@ class Axes:
         self._set_or_update({"colorbar_label": str(label)})
 
     def legend(self, visible: bool = True) -> None:
-        """Toggle legend visibility on this axes."""
-        # The backend has always ignored it (a window's legend is its own).
-        return
+        """Show the legend, or hide it with ``False``.  A figure has one switch
+        for the legends of all its axes; a series without a label, or with
+        ``show_in_legend=False``, has no entry."""
+        self._session._set_properties(self._figure_id, P.NODE_FIGURE, 0, "FigureState",
+                                      {"legend_visible": bool(visible)})
 
     # ─── Text annotations ────────────────────────────────────────────────
 
@@ -1531,5 +1514,5 @@ class _AxesBatchContext:
         self._add({"grid": bool(visible)})
 
     def legend(self, visible: bool = True) -> None:
-        # The backend ignores it (a window's legend is its own).
-        return
+        self._changes.append((self._axes._figure_id, P.NODE_FIGURE, 0, "FigureState",
+                              {"legend_visible": bool(visible)}))

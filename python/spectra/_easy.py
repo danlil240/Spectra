@@ -74,6 +74,7 @@ from typing import (
 
 from . import _colors
 from . import _transport  # noqa: F401  (registers its fork hook first)
+from ._axes import _removed_on_error
 from ._errors import BackendError
 from ._protocol import DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH
 from ._series import (
@@ -1145,12 +1146,13 @@ def scatter(
     ax = _state._ensure_axes()
     series = ax.scatter(x, y, label=label)
     series._fitted_axes = ax
-    _apply_series_style(series, color=color, size=size, marker=marker, **kwargs)
-    if values is not None:
-        series.set_color_values(values)
-        series.set_colormap("viridis" if cmap is None else cmap)
-        if vmin is not None:
-            series.set_colormap_range(vmin, vmax)
+    with _removed_on_error(ax, series):
+        _apply_series_style(series, color=color, size=size, marker=marker, **kwargs)
+        if values is not None:
+            series.set_color_values(values)
+            series.set_colormap("viridis" if cmap is None else cmap)
+            if vmin is not None:
+                series.set_colormap_range(vmin, vmax)
     _mark_datetime_x(ax, _xy_args_datetime(args))
     _auto_fit_axes(ax, x, y)
     _state._show_if_pending()
@@ -2690,15 +2692,16 @@ def surf(
         _refuse_loose_points(cols, rows, len(zv))
         ax = _state._ensure_axes3d()
         series = ax._add_series_3d("surface", xv, yv, zv, label=label)
-    _apply_color(series, color)
-    if edges:
-        series.set_show_edges(True)
-    if contours is not False and contours is not None:
-        series.set_contour_projection(True, 10 if contours is True else int(contours))
-    if cmap is not None:
-        series.set_colormap(cmap)
-    if vmin is not None:
-        series.set_colormap_range(vmin, vmax)
+    with _removed_on_error(ax, series):
+        _apply_color(series, color)
+        if edges:
+            series.set_show_edges(True)
+        if contours is not False and contours is not None:
+            series.set_contour_projection(True, 10 if contours is True else int(contours))
+        if cmap is not None:
+            series.set_colormap(cmap)
+        if vmin is not None:
+            series.set_colormap_range(vmin, vmax)
     _auto_fit_axes3d(ax, xv, yv, zv)
     _state._show_if_pending()
     return series
@@ -3008,7 +3011,9 @@ def savefig(path, width: int = 0, height: int = 0, format: Optional[str] = None,
 
 
 def legend(visible: bool = True):
-    """Toggle legend visibility."""
+    """Show the legends of the current figure, or hide them with ``legend(False)``.
+
+    They are shown from the start: every series with a ``label`` has an entry."""
     _current_axes_any().legend(visible)
 
 

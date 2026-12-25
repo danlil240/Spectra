@@ -192,6 +192,11 @@ TEST(PanelDockingZones, ASideIsWideEnoughToReadAndLeavesTheCanvas)
     constexpr Rect narrow{0.0f, 0.0f, 500.0f, 600.0f};
     EXPECT_LE(comfortable_share(DockSlot::Left, 0.22f, narrow, 1.0f), 0.34f);
     EXPECT_FLOAT_EQ(comfortable_share(DockSlot::Bottom, 0.28f, narrow, 1.0f), 0.28f);
+
+    // A panel with wide content asks for more, and gets it where there is room.
+    constexpr Rect screen{0.0f, 0.0f, 1600.0f, 1000.0f};
+    EXPECT_FLOAT_EQ(comfortable_share(DockSlot::Left, 0.22f, screen, 1.0f, 480.0f), 0.3f);
+    EXPECT_LE(comfortable_share(DockSlot::Left, 0.22f, WORKSPACE, 1.0f, 480.0f), 0.34f);
 }
 
 TEST_F(PanelDockingTest, DocksAtItsSideAndLeavesItAgain)

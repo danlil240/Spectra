@@ -31,6 +31,9 @@ struct PanelInfo
     // Least share of the workspace for the panel's side when the panel first
     // appears there; 0 is the usual share of the slot.
     float share = 0.0f;
+    // Least width there in pixels at UI scale 1, as far as the canvas keeps
+    // most of the room; 0 is the usual one.
+    float width = 0.0f;
 };
 
 class Panel
@@ -49,6 +52,7 @@ class Panel
     DockSlot           default_slot() const { return info_.slot; }
     bool               closable() const { return info_.closable; }
     float              default_share() const { return info_.share; }
+    float              default_width() const { return info_.width; }
     bool               movable() const { return info_.movable; }
 
     // Docks the panel's window at `slot` (Left, Right or Bottom) with `share`

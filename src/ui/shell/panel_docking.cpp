@@ -93,11 +93,12 @@ Rect side_rect(DockSlot slot, float share, const Rect& workspace)
     return r;
 }
 
-float comfortable_share(DockSlot slot, float ratio, const Rect& workspace, float scale)
+float comfortable_share(DockSlot slot, float ratio, const Rect& workspace, float scale, float width)
 {
     if (slot == DockSlot::Bottom || workspace.w <= 0.0f)
         return ratio;
-    return std::max(ratio, std::min(SIDE_MIN_WIDTH * scale / workspace.w, SIDE_MAX_SHARE));
+    const float least = std::max(width, SIDE_MIN_WIDTH) * scale;
+    return std::max(ratio, std::min(least / workspace.w, SIDE_MAX_SHARE));
 }
 
 PanelDocking::HostStyle::HostStyle()
@@ -428,7 +429,13 @@ bool PanelDocking::header_actions(Panel& panel, ImGuiWindow* window)
     const bool may_leave =
         !(window->WindowClass.DockNodeFlagsOverrideSet & ImGuiDockNodeFlags_NoUndocking);
     const auto share = [&](DockSlot slot)
-    { return comfortable_share(slot, dock_ratio_for(slot), workspace_, ui_scale()); };
+    {
+        return comfortable_share(slot,
+                                 dock_ratio_for(slot),
+                                 workspace_,
+                                 ui_scale(),
+                                 panel.default_width());
+    };
     const DockSlot home =
         dock_dir_for(panel.default_slot()) >= 0 ? panel.default_slot() : DockSlot::Left;
     const float close_button = g.FontSize + g.Style.FramePadding.x;

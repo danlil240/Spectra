@@ -82,11 +82,11 @@ class ULogFilePanel
     void               set_load_error(std::string text) { load_error_ = std::move(text); }
     const std::string& load_error() const { return load_error_; }
 
-    // Called with the log time (seconds) of a clicked Log-tab row that has a
+    // Called with the log time (seconds) of a clicked Messages row that has a
     // timestamp; the shell centres its plots on it.
     using SeekCallback = std::function<void(double)>;
     void set_seek_callback(SeekCallback cb) { seek_cb_ = std::move(cb); }
-    // Seconds subtracted from the times in the Log tab (the plots' time
+    // Seconds subtracted from the times in the Messages tab (the plots' time
     // origin).  The seek callback still receives the logged boot time.
     // `time_of_day`: what is left then is a time of day.
     void set_time_offset(double seconds, bool time_of_day)
@@ -117,7 +117,7 @@ class ULogFilePanel
     /// Draw the panel — handles ImGui Begin/End and controller state.
     void draw(bool* p_open = nullptr);
 
-    // The tabs (Topics, Metadata, Info, Parameters, Log) without a window or
+    // The tabs (Topics, Messages, Parameters, Info) without a window or
     // the Open... header, for a host that embeds the panel in its own window.
     void draw_tabs();
 
@@ -180,8 +180,11 @@ class ULogFilePanel
     void draw_params_table();
     // Refreshes param_rows_ when the log, the comparison log or the filters
     // changed; true when the visible row order must be rebuilt.
-    bool refresh_param_rows();
-    void draw_log_messages();
+    bool        refresh_param_rows();
+    void        draw_log_messages();
+    void        draw_wrapped_messages();   // for a narrow panel
+    void        draw_message_actions(const ULogLogMessage& log, const char* tooltip);
+    std::string message_time_text(const ULogLogMessage& log) const;
 
     spectra::PanelDetachController detach_ctrl_;
 
@@ -222,7 +225,7 @@ class ULogFilePanel
     size_t    hidden_empty_topics_{0};   // counted by the last draw_topic_tree()
     TopicRows topic_rows_[2];            // primary, comparison log
 
-    // Log tab: the filters, and the rows that pass them.
+    // Messages tab: the filters, and the rows that pass them.
     LogSeverityFilter   log_severity_{LogSeverityFilter::All};
     char                log_text_buf_[96]{};
     std::vector<size_t> log_rows_;
@@ -230,13 +233,18 @@ class ULogFilePanel
     size_t              log_rows_total_{0};
     LogSeverityFilter   log_rows_severity_{LogSeverityFilter::All};
     std::string         log_rows_text_;
+    // Where each row ends in a narrow panel, whose texts wrap, and the width
+    // and font size this is for.
+    std::vector<float>      log_row_ends_;
+    std::pair<float, float> log_row_ends_for_{0.0f, 0.0f};
 
     // Cached Parameters-table row order (indices into reader_.parameters()),
     // rebuilt when the table's sort specs change or the reader loads a file
     // (tracked by ULogReader::generation(), so re-opening the same path after
     // the file changed re-sorts too).
-    std::vector<size_t> param_order_;
-    uint64_t            param_order_generation_{static_cast<uint64_t>(-1)};
+    std::vector<size_t>       param_order_;
+    uint64_t                  param_order_generation_{static_cast<uint64_t>(-1)};
+    std::vector<ParamSortKey> param_sort_;   // as the table's headers were clicked
 
     // Row model of the table (defaults, changes, comparison values) and the
     // state it was built for.
@@ -246,7 +254,7 @@ class ULogFilePanel
     uint64_t              param_rows_other_generation_{static_cast<uint64_t>(-1)};
     ParamFilter           param_filter_;
     ParamFilter           param_filter_applied_;
-    // Texts of the Metadata tab, for the log of this generation.
+    // Texts of the Info tab, for the log of this generation.
     std::optional<uint64_t> metadata_of_;
     std::string             release_text_;
     std::string             airframe_text_;

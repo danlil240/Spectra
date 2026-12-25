@@ -23,8 +23,13 @@ std::optional<DockSlot> edge_zone(float x, float y, const Rect& workspace, float
 Rect side_rect(DockSlot slot, float share, const Rect& workspace);
 
 // Share of a workspace of this size for a side that asks for `ratio` of it: wide
-// enough for a panel's content, and never most of the window.
-float comfortable_share(DockSlot slot, float ratio, const Rect& workspace, float scale);
+// enough for a panel's content (`width` pixels at scale 1, 0 = the usual), and
+// never most of the window.
+float comfortable_share(DockSlot    slot,
+                        float       ratio,
+                        const Rect& workspace,
+                        float       scale,
+                        float       width = 0.0f);
 
 // How panels are docked, dragged out and brought back.  One per Spectra window.
 //

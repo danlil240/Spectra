@@ -619,6 +619,10 @@ std::unique_ptr<SplitPane> SplitPane::deserialize(const std::string& data)
                     if (active_idx < pane->figure_count())
                         pane->set_active_local_index(active_idx);
                 }
+                // The same figure, except in files up to 0.8.1: see
+                // dock_arrange::restore_saved().
+                if (!fig_str.empty())
+                    pane->set_figure_index(fig_idx);
             }
         }
         return pane;

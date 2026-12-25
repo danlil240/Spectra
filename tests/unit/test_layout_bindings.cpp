@@ -869,6 +869,17 @@ TEST(LayoutDock, FigureIdsAreRemapped)
               R"({"figure":5})");
 }
 
+TEST(LayoutDock, EveryTabOfAPaneIsRemapped)
+{
+    const std::string dock =
+        R"({"active":2,"root":{"id":2,"leaf":true,"figure":2,"figures":[30,2,5],"active_local":1}})";
+    EXPECT_EQ(
+        remap_dock_figures(dock,
+                           [](FigureId id) -> std::optional<FigureId>
+                           { return id == 5 ? std::nullopt : std::optional<FigureId>(id + 1); }),
+        R"({"active":3,"root":{"id":2,"leaf":true,"figure":3,"figures":[31,3,5],"active_local":1}})");
+}
+
 // ─── Pending topic subscriptions ────────────────────────────────────────────
 
 TEST(TopicRegistryPending, SubscriptionBeforeDeclareIsPromoted)

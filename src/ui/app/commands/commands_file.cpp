@@ -16,6 +16,7 @@
 #include "ui/figures/figure_manager.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
+    #include "ui/docking/dock_arrange.hpp"
     #include "ui/export_dialog.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
@@ -565,16 +566,16 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     {
                         WorkspaceData data = capture_workspace();
                         // Figure positions, not this session's figure ids.
-                        const auto& ids = fig_mgr.figure_ids();
-                        data.dock_state =
-                            remap_dock_figures(data.dock_state,
-                                               [&ids](FigureId id) -> std::optional<FigureId>
-                                               {
-                                                   auto it = std::find(ids.begin(), ids.end(), id);
-                                                   if (it == ids.end())
-                                                       return std::nullopt;
-                                                   return static_cast<FigureId>(it - ids.begin());
-                                               });
+                        const auto& ids         = fig_mgr.figure_ids();
+                        auto        position_of = [&ids](FigureId id) -> std::optional<FigureId>
+                        {
+                            auto it = std::find(ids.begin(), ids.end(), id);
+                            if (it == ids.end())
+                                return std::nullopt;
+                            return static_cast<FigureId>(it - ids.begin());
+                        };
+                        data.active_figure_index = position_of(fig_mgr.active_index()).value_or(0);
+                        data.dock_state          = remap_dock_figures(data.dock_state, position_of);
                         // Says where it went: nothing else shows this save.
                         const std::string path = Workspace::default_path();
                         if (Workspace::save(path, data))
@@ -901,17 +902,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 lm.set_nav_rail_expanded(data.panels.nav_rail_expanded);
             }
             if (data.layout_only && !data.dock_state.empty())
-            {
-                const auto& ids = result.figure_ids;
-                dock_system.deserialize(
-                    remap_dock_figures(data.dock_state,
-                                       [&ids](FigureId pos) -> std::optional<FigureId>
-                                       {
-                                           if (pos < ids.size())
-                                               return ids[static_cast<size_t>(pos)];
-                                           return std::nullopt;
-                                       }));
-            }
+                dock_arrange::restore_saved(dock_system, data.dock_state, result.figure_ids);
             if (data_interaction)
             {
                 data_interaction->set_crosshair(data.interaction.crosshair_enabled);
@@ -1002,16 +993,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 lm.set_nav_rail_expanded(data.panels.nav_rail_expanded);
             }
             if (!data.dock_state.empty() && new_ids.size() == contents.figure_blobs.size())
-            {
-                dock_system.deserialize(
-                    remap_dock_figures(data.dock_state,
-                                       [&new_ids](FigureId pos) -> std::optional<FigureId>
-                                       {
-                                           if (pos < new_ids.size())
-                                               return new_ids[static_cast<size_t>(pos)];
-                                           return std::nullopt;
-                                       }));
-            }
+                dock_arrange::restore_saved(dock_system, data.dock_state, new_ids);
             if (data_interaction)
             {
                 data_interaction->set_crosshair(data.interaction.crosshair_enabled);
@@ -1338,7 +1320,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                  }
                  if (data.active_figure_index < fig_mgr.count())
                  {
-                     fig_mgr.queue_switch(data.active_figure_index);
+                     fig_mgr.queue_switch(fig_mgr.figure_ids()[data.active_figure_index]);
                  }
                  // The theme is the user's choice (Settings), not the file's: the saved
                  // theme_name is not applied, so opening or restoring a file never
@@ -1350,17 +1332,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                      lm.set_nav_rail_expanded(data.panels.nav_rail_expanded);
                  }
                  if (!data.dock_state.empty())
-                 {
-                     const auto ids = fig_mgr.figure_ids();
-                     dock_system.deserialize(
-                         remap_dock_figures(data.dock_state,
-                                            [&ids](FigureId pos) -> std::optional<FigureId>
-                                            {
-                                                if (pos < ids.size())
-                                                    return ids[static_cast<size_t>(pos)];
-                                                return std::nullopt;
-                                            }));
-                 }
+                     dock_arrange::restore_saved(dock_system,
+                                                 data.dock_state,
+                                                 fig_mgr.figure_ids());
                  if (ui_ctx.plugin_manager && !data.plugin_state.empty())
                      ui_ctx.plugin_manager->deserialize_state(data.plugin_state);
                  if (!data.last_export_dir.empty())

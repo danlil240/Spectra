@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 namespace spectra::dock_arrange
 {
@@ -58,14 +59,14 @@ void set_pane_figures(SplitPane& pane, const std::vector<FigureId>& figures, Fig
     }
 }
 
-void build(const Node& n, SplitPane& pane, const std::vector<FigureId>& existing)
+// @p left: the figures without a tab so far.
+void build(const Node& n, SplitPane& pane, std::vector<FigureId>& left)
 {
     if (n.leaf || !n.first || !n.second)
     {
         std::vector<FigureId> keep;
         for (FigureId id : n.figures)
-            if (std::find(existing.begin(), existing.end(), id) != existing.end()
-                && std::find(keep.begin(), keep.end(), id) == keep.end())
+            if (std::erase(left, id) > 0)
                 keep.push_back(id);
         set_pane_figures(pane, keep, n.active);
         return;
@@ -73,8 +74,8 @@ void build(const Node& n, SplitPane& pane, const std::vector<FigureId>& existing
     pane.split(n.direction, INVALID_FIGURE_ID, n.ratio);
     if (!pane.first() || !pane.second())
         return;
-    build(*n.first, *pane.first(), existing);
-    build(*n.second, *pane.second(), existing);
+    build(*n.first, *pane.first(), left);
+    build(*n.second, *pane.second(), left);
 }
 
 // Close leaves that ended up without a figure.
@@ -178,8 +179,9 @@ void restore(DockSystem& dock, const Snapshot& snap, const std::vector<FigureId>
     SplitPane* root = sv.root();
     if (!root)
         return;
+    std::vector<FigureId> left = existing;
     if (snap.root)
-        build(*snap.root, *root, existing);
+        build(*snap.root, *root, left);
     prune_empty(*root);
 
     std::vector<SplitPane*> leaves;
@@ -221,6 +223,66 @@ void restore(DockSystem& dock, const Snapshot& snap, const std::vector<FigureId>
     }
     dock.update_layout(sv.canvas_bounds());
     dock.notify_layout_changed();
+}
+
+bool restore_saved(DockSystem& dock, const std::string& state, const std::vector<FigureId>& figures)
+{
+    DockSystem saved;
+    if (!saved.deserialize(state))
+        return false;
+    const std::vector<SplitPane*> panes = saved.split_view().all_panes();
+
+    // names[i] is the number that the tab lists have for figure i: i itself.
+    // Files up to 0.8.1 have figure ids there, of the session that wrote them;
+    // only the shown tab of a pane has its position too.  The figures were in
+    // the order of the tabs (0.8.1) or of their ids (before): take the one
+    // that gives every shown tab its position.
+    std::vector<FigureId> names(figures.size());
+    std::iota(names.begin(), names.end(), FigureId{0});
+    const auto fits = [&]()
+    {
+        return std::all_of(
+            panes.begin(),
+            panes.end(),
+            [&](const SplitPane* p)
+            {
+                const FigureId i = p->figure_index();
+                return i >= figures.size()
+                       || (i < names.size()
+                           && names[i] == p->figure_indices()[p->active_local_index()]);
+            });
+    };
+    if (!fits())
+    {
+        names.clear();
+        for (const SplitPane* p : panes)
+            names.insert(names.end(), p->figure_indices().begin(), p->figure_indices().end());
+        if (!fits())
+            std::sort(names.begin(), names.end());
+        if (!fits())
+            names.clear();   // the shown tabs only
+    }
+
+    const auto figure_at = [&figures](FigureId i)
+    { return i < figures.size() ? figures[i] : INVALID_FIGURE_ID; };
+    for (SplitPane* p : panes)
+    {
+        const FigureId        shown = figure_at(p->figure_index());
+        std::vector<FigureId> tabs;
+        for (FigureId name : p->figure_indices())
+        {
+            const auto it = std::find(names.begin(), names.end(), name);
+            if (it != names.end())
+                tabs.push_back(figure_at(static_cast<FigureId>(it - names.begin())));
+        }
+        if (tabs.empty())
+            tabs.push_back(shown);
+        set_pane_figures(*p, tabs, shown);
+    }
+    Snapshot snap = capture(saved);
+    snap.active   = figure_at(snap.active);
+    restore(dock, snap, figures);
+    return true;
 }
 
 Snapshot make_layout(const std::vector<FigureId>& figures, Mode mode, FigureId active)

@@ -69,10 +69,10 @@ std::string unresolved_label(const std::string& label, const std::string& uri);
 // never dereferenced.
 Series* find_series(const FigureRegistry& registry, FigureId figure_id, const Series* series);
 
-// Rewrites the figure ids in a DockSystem state string ("figure" of each
-// leaf pane and "active").  @p map returns the replacement id, or nullopt to
-// keep it.  Layouts store figure positions (0, 1, ...) instead of this
-// session's ids.
+// Rewrites the figure ids in a DockSystem state string ("figure" and
+// "figures" of each leaf pane and "active").  @p map returns the replacement
+// id, or nullopt to keep it.  Files store figure positions (0, 1, ...) instead
+// of this session's ids; dock_arrange::restore_saved() reads them.
 std::string remap_dock_figures(const std::string&                                      dock_state,
                                const std::function<std::optional<FigureId>(FigureId)>& map);
 

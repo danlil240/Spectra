@@ -971,6 +971,8 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
 
              float y_offset = (bar_h - pill_h) * 0.5f;
              ImGui::SetCursorPosY(y_offset + (pill_h - text_h) * 0.5f);
+             // The first pill reaches this far to the left of its text.
+             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + pill_pad_h);
 
              ImDrawList* dl = ImGui::GetWindowDrawList();
 

@@ -941,6 +941,10 @@ void ImGuiIntegration::draw_command_bar()
             const float glow          = theme_mgr_ ? theme_mgr_->effective_glow_intensity() : 0.0f;
 
             const float home_btn = 28.0f * ui_s;
+            // As high as the menu buttons next to it (see draw_menubar_menu()).
+            ImGui::PushFont(font_menubar_);
+            const float home_h = ImGui::GetFontSize() + 2.0f * (ui::tokens::SPACE_2 + 1.0f) * ui_s;
+            ImGui::PopFont();
             ImGui::PushFont(font_icon_);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD * ui_s);
@@ -948,7 +952,7 @@ void ImGuiIntegration::draw_command_bar()
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
 
-            if (ImGui::Button("##home_btn", ImVec2(home_btn, home_btn)))
+            if (ImGui::Button("##home_btn", ImVec2(home_btn, home_h)))
             {
                 SPECTRA_LOG_DEBUG("ui_button", "Home button clicked - setting reset_view flag");
                 reset_view_ = true;
@@ -1761,13 +1765,13 @@ void ImGuiIntegration::draw_chrome_backdrops()
         }
         else
         {
-            const float inset = ui::tokens::PANEL_GAP + 2.0f;
+            const float inset = LayoutManager::NAV_RAIL_FRAME_INSET * ui::overlay_scale();
             if (nr.w > inset * 2.0f + 8.0f && nr.h > inset * 2.0f + 8.0f)
             {
                 draw_zone(
                     Rect{nr.x + inset, nr.y + inset, nr.w - inset * 2.0f, nr.h - inset * 2.0f},
                     ui::GlassSurface::Toolbar,
-                    ui::tokens::RADIUS_LG);
+                    ui::tokens::RADIUS_LG * ui::overlay_scale());
             }
             else
             {

@@ -732,11 +732,10 @@ TEST(UiShellWelcomeGpu, SettingsAndHelpStayInViewWhenTheRailScrolls)
             ImGui::EndFrame();
         };
         const auto rail = [] { return ImGui::FindWindowByName("##navrail"); };
-        // Where the rail reacts as this button: top and bottom, or 0 and 0 if nowhere.
-        const auto button = [&](const char* label)
+        // Where the rail reacts as this item: top and bottom, or 0 and 0 if nowhere.
+        const auto item = [&](ImGuiID id)
         {
-            const ImGuiID id = ImHashStr("##btn", 0, ImHashStr(label, 0, rail()->ID));
-            ImVec2        range(0.0f, 0.0f);
+            ImVec2 range(0.0f, 0.0f);
             for (float y = rail()->Pos.y; y < height; y += 4.0f)
             {
                 frame(y);
@@ -747,6 +746,8 @@ TEST(UiShellWelcomeGpu, SettingsAndHelpStayInViewWhenTheRailScrolls)
             }
             return range;
         };
+        const auto button = [&](const char* label)
+        { return item(ImHashStr("##btn", 0, ImHashStr(label, 0, rail()->ID))); };
         const auto rail_bottom = [&] { return rail()->Pos.y + rail()->Size.y; };
 
         // The plain app fits: nothing scrolls, Help is the last item.
@@ -787,6 +788,17 @@ TEST(UiShellWelcomeGpu, SettingsAndHelpStayInViewWhenTheRailScrolls)
             EXPECT_EQ(button("Ext 19").y, 0.0f);
             // The arrow is the last thing the rail draws: it ends above Settings.
             EXPECT_LE(rail()->DrawList->VtxBuffer.back().pos.y, settings.x);
+
+            // It has a row of its own, and a click on it shows more.
+            const ImVec2 down = item(ImHashStr("##rail_down", 0, rail()->ID));
+            EXPECT_GE(down.y - down.x, 8.0f);
+            EXPECT_LT(down.y, settings.x);
+            EXPECT_EQ(item(ImHashStr("##rail_up", 0, rail()->ID)).y, 0.0f);
+            frame((down.x + down.y) * 0.5f, true);
+            frame((down.x + down.y) * 0.5f, false);
+            frame(-1.0f);
+            EXPECT_GT(rail()->Scroll.y, 30.0f);
+            EXPECT_GT(item(ImHashStr("##rail_up", 0, rail()->ID)).y, 0.0f);
 
             // The last add-on panel comes into view above Settings, which does not move.
             for (int i = 0; i < 60; ++i)

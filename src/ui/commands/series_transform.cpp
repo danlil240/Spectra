@@ -15,6 +15,7 @@
 #include "core/stored_samples.hpp"
 #include "math/data_transform.hpp"
 #include "series_clipboard.hpp"
+#include "series_ops.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/input/selection_context.hpp"
@@ -75,19 +76,10 @@ bool is_transform_target(const Series* s)
     return is_xy_series(s) && !s->is_reference_line() && !detail::stored_x(*s).empty();
 }
 
-// The first palette slot no series of `ax` uses: a copy gets its own colour.
+// The first palette slot no series of the plot uses: a copy gets its own colour.
 int unused_color_slot(const Axes& ax)
 {
-    std::vector<int> used;
-    for (const auto& sp : ax.series())
-    {
-        if (sp && sp->auto_color_index() >= 0)
-            used.push_back(sp->auto_color_index());
-    }
-    int slot = 0;
-    while (std::find(used.begin(), used.end(), slot) != used.end())
-        ++slot;
-    return slot;
+    return series_ops::unused_color_slot(series_ops::series_of_plot(ax));
 }
 
 // Copies get the next free palette colour and a dashed line (or another

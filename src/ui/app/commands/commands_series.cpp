@@ -188,16 +188,20 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                                            + " series, the most a plot takes this way");
                  return;
              }
-             const auto   snaps = imgui_ui->series_clipboard()->peek_all();
-             const size_t n =
-                 series_ops::add_series(host,
-                                        series_ops::find_axes(host, target),
-                                        snaps,
-                                        snaps.size() > 1
-                                            ? "Paste " + std::to_string(snaps.size()) + " series"
-                                            : "Paste series")
-                     .size();
-             SPECTRA_LOG_INFO("clipboard", "series.paste: pasted " + std::to_string(n) + " series");
+             const auto snaps = imgui_ui->series_clipboard()->peek_all();
+             const auto made  = series_ops::add_series(
+                 host,
+                 series_ops::find_axes(host, target),
+                 snaps,
+                 snaps.size() > 1 ? "Paste " + std::to_string(snaps.size()) + " series"
+                                   : "Paste series");
+             SPECTRA_LOG_INFO("clipboard",
+                              "series.paste: pasted " + std::to_string(made.size()) + " series");
+             if (!made.empty())
+                 ui_ctx.toasts.info_replacing(
+                     "series.copy",
+                     made.size() > 1 ? "Pasted " + std::to_string(made.size()) + " series"
+                                     : "Pasted " + made.front()->label());
          }});
 
     cmds.push_back({"series.delete",

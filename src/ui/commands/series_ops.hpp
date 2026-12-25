@@ -129,9 +129,16 @@ AxesBase* paste_target(Figure&                          fig,
                        const ui::SelectionContext&      sel,
                        std::initializer_list<AxesBase*> then);
 
+// The series drawn in the plot of `axes`, on its left and its right Y axis.
+std::vector<const Series*> series_of_plot(const AxesBase& axes);
+
+// The first palette slot none of `series` uses.
+int unused_color_slot(const std::vector<const Series*>& series);
+
 // Paste `snaps` into `target` as one undo step.  An empty target, or one
-// whose view was auto-fitted, is fitted to the new data.  Returns the new
-// series (empty when the target is gone).
+// whose view was auto-fitted, is fitted to the new data.  A series whose
+// automatic colour or name the plot has already gets a free colour and a
+// number ("a (2)").  Returns the new series (empty when the target is gone).
 std::vector<Series*> add_series(const Host&                        host,
                                 const AxesRef&                     target,
                                 const std::vector<SeriesSnapshot>& snaps,
@@ -175,7 +182,9 @@ std::vector<Series*> replace_series(const Host&                     host,
                                     const std::vector<Replacement>& replacements,
                                     const std::string&              description);
 
-// Move (`copy` false) or copy series into `target` as one undo step.
+// Move (`copy` false) or copy series into `target` as one undo step.  An automatic
+// colour `target` has already is changed to a free one, and a copy is numbered as
+// in add_series().
 size_t transfer_series(const Host&                   host,
                        const std::vector<SeriesRef>& series,
                        const AxesRef&                target,

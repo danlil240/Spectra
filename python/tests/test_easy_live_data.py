@@ -367,6 +367,60 @@ def test_a_surface_from_the_x_of_columns_and_the_y_of_rows(easy):
     assert data[short.index]["samples"] == data[full.index]["samples"]
 
 
+def test_a_surface_keeps_every_line_of_a_fine_grid(easy):
+    np = pytest.importorskip("numpy")
+    for g in (np.linspace(0, 5e-6, 20), np.linspace(0, 5e-9, 20), np.logspace(-12, 0, 20),
+              1.7e9 + np.arange(20) * 1e-3):
+        for x, y in (np.meshgrid(g, g), np.meshgrid(g, g, indexing="ij")):
+            s = sp.surf(x, y, np.sin(x / g[-1]))
+            held = _doc(easy._session, s.figure_id)["data"][s.index]["samples"][1]
+            assert (len(held["x_grid"]), len(held["y_grid"]), len(held["z"])) == (20, 20, 400)
+    # Points of a line that are apart by a rounding error are on one line.
+    s = sp.surf([0.0, 0.3, 1e-13, 0.1 + 0.2], [0, 0, 1, 1], [1, 2, 3, 4])
+    held = _doc(easy._session, s.figure_id)["data"][s.index]["samples"][1]
+    assert (len(held["x_grid"]), held["z"]) == (2, [1, 2, 3, 4])
+
+
+def test_a_surface_over_a_polar_grid_is_a_mesh(easy):
+    np = pytest.importorskip("numpy")
+    r, t = np.meshgrid(np.linspace(0.05, 1, 4), np.linspace(0, 2 * np.pi, 6))
+    x, y, z = r * np.cos(t), r * np.sin(t), np.cos(4 * r)
+    for arrays in ((x, y, z), (x.tolist(), y.tolist(), z.tolist())):
+        s = sp.surf(*arrays, color="r", label="bowl")
+        doc = _doc(easy._session, s.figure_id)
+        assert doc["series"][s.index]["kind"][0] == "MeshState"
+        assert doc["series"][s.index]["series"]["label"] == "bowl"
+        held = doc["data"][s.index]["samples"][1]
+        vertices = np.reshape(held["vertices"], (24, 6))
+        assert np.allclose(vertices[:, :3], np.column_stack([x.ravel(), y.ravel(), z.ravel()]))
+        assert np.allclose(np.linalg.norm(vertices[:, 3:], axis=1), 1)
+        assert (len(held["indices"]), max(held["indices"])) == (5 * 3 * 2 * 3, 23)
+    with pytest.warns(UserWarning, match="cmap and edges"):
+        sp.surf(x, y, z, cmap="viridis", edges=True)
+    z[2, 2] = np.nan   # its four faces are left out
+    s = sp.surf(x, y, z)
+    held = _doc(easy._session, s.figure_id)["data"][s.index]["samples"][1]
+    assert len(held["indices"]) == (15 - 4) * 2 * 3 and 2 * 4 + 2 not in held["indices"]
+
+
+def test_loose_points_are_no_surface(easy):
+    np = pytest.importorskip("numpy")
+    v = np.random.default_rng(1).random(60)
+    before = sp.plot([0, 1], [0, 1])
+    for points in ((v, v[::-1], 5 + v), (v.tolist(),) * 3):
+        with pytest.raises(ValueError, match="scatter3"):
+            sp.surf(*points)
+    with pytest.raises(ValueError, match="same shape"):
+        sp.surf(np.zeros((3, 4)), np.zeros((3, 4)), np.zeros((4, 3)))
+    doc = _doc(easy._session, before.figure_id)
+    assert (len(doc["axes"]), len(doc["series"])) == (1, 1)
+    # A grid with a few points left out has holes there, not zeros.
+    x, y = (g.ravel()[:-1] for g in np.meshgrid([0, 1, 2], [0, 1, 2]))
+    s = sp.surf(x, y, x + 1)
+    z = _doc(easy._session, s.figure_id)["data"][s.index]["samples"][1]["z"]
+    assert z[:8] == [1, 2, 3, 1, 2, 3, 1, 2] and np.isnan(z[8])
+
+
 def test_new_values_of_an_image_in_place(easy):
     def samples(series):
         return _doc(easy._session, series.figure_id)["data"][series.index]["samples"][1]

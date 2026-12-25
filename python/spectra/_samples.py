@@ -188,6 +188,26 @@ def surface(x_grid, y_grid, z, x_offset: float = 0.0, y_offset: float = 0.0) -> 
     return _xyz(15, 3, (x_grid, y_grid, z), x_offset, y_offset)
 
 
+def mesh(vertices, indices) -> bytes:
+    """MeshData {vertices, indices, vertices64} (union type 16).  vertices holds
+    x, y, z, nx, ny, nz of each vertex, indices three vertices of each triangle."""
+    builder = _builder(vertices, indices)
+    v_off = _vec(builder, vertices)
+    v64_off = 0 if fits_float32(vertices) else vec64(builder, vertices)
+    try:
+        import numpy as np
+    except ImportError:
+        builder.StartVector(4, len(indices), 4)
+        for k in reversed(indices):
+            builder.PrependUint32(k)
+        i_off = builder.EndVector()
+    else:
+        i_off = builder.CreateNumpyVector(np.asarray(indices, dtype=np.uint32))
+    builder.StartObject(3)
+    _add_offsets(builder, 0, (v_off, i_off, v64_off))
+    return _finish(builder, 16, builder.EndObject(), 0.0, 0.0)
+
+
 def bar(positions, heights, x_offset: float = 0.0, y_offset: float = 0.0) -> bytes:
     """BarData {positions, heights} (union type 10)."""
     builder = flatbuffers.Builder(64)

@@ -221,49 +221,89 @@ def _shift(values, origin: float):
     return [v - origin for v in vals] if origin != 0.0 else vals
 
 
-def _sorted_unique(values) -> List[float]:
-    """Sorted values with near-duplicates removed: a value is dropped when
-    it is within 1e-6 of the last kept one."""
+def _grid_lines(values, tolerance: float) -> List[float]:
+    """The distinct values in order; a value that is at most @p tolerance above
+    the one before it is dropped."""
+    np = _numpy()
+    if np is not None:
+        lines = np.unique(np.asarray(values, dtype=np.float64))
+        return lines[np.append([True] * bool(lines.size), np.diff(lines) > tolerance)].tolist()
     out: List[float] = []
-    for v in sorted(float(v) for v in values):
-        if not out or abs(v - out[-1]) >= 1e-6:
+    last = 0.0
+    for v in sorted(map(float, values)):
+        if not out or v - last > tolerance:
             out.append(v)
+        last = v
     return out
+
+
+def _surface_grid(x, y):
+    """The x of the columns and the y of the rows of the grid that raveled points
+    form: their distinct values.  Where those give more cells than there are
+    points, values that differ by a rounding error (1e-9 of the span) are one."""
+    ux, uy = _grid_lines(x, 0.0), _grid_lines(y, 0.0)
+    if len(ux) * len(uy) > len(x):
+        ux, uy = (_grid_lines(v, 1e-9 * (u[-1] - u[0])) for v, u in ((x, ux), (y, uy)))
+    return ux, uy
+
+
+def _refuse_loose_points(ux, uy, count: int) -> None:
+    """ValueError when @p count points fill half of the cells of a grid at most."""
+    if len(ux) * len(uy) > 1 and len(ux) * len(uy) >= 2 * count:
+        raise ValueError(
+            f"a surface needs points on a grid of x columns and y rows; these {count} have "
+            f"{len(ux)} different x and {len(uy)} different y values (pass the 2-D arrays of a "
+            "curved grid, and loose points to scatter3(x, y, z))")
 
 
 def _surface_samples(x, y, z) -> bytes:
     """A raveled meshgrid (all X, all Y, all Z) as SurfaceData grids.
 
-    ux / uy hold the unique sorted coordinate values (cols / rows); each
-    z[k] lands at row-major z[row * ncols + col], where col / row are the
-    first ux / uy value >= x[k] - 1e-6 / y[k] - 1e-6 (clamped to the grid).
+    Each z[k] lands at row-major z[row * ncols + col] of the lines it is on; a
+    cell without a point is NaN, a hole in the surface.
     """
     np = _numpy()
-    ux = _sorted_unique(x)
-    uy = _sorted_unique(y)
+    ux, uy = _surface_grid(x, y)
     ncols, nrows = len(ux), len(uy)
-    n = min(len(x), len(y), len(z))
-    if np is not None and isinstance(x, np.ndarray):
-        ux_a = np.asarray(ux, dtype=np.float64)
-        uy_a = np.asarray(uy, dtype=np.float64)
-        xa = np.asarray(x, dtype=np.float64)[:n]
-        ya = np.asarray(y, dtype=np.float64)[:n]
-        ci = np.minimum(np.searchsorted(ux_a, xa - 1e-6), ncols - 1)
-        ri = np.minimum(np.searchsorted(uy_a, ya - 1e-6), nrows - 1)
-        z_grid = np.zeros(nrows * ncols)
-        z_grid[ri * ncols + ci] = np.asarray(z, dtype=np.float64)[:n]
+    _refuse_loose_points(ux, uy, len(x))
+    if np is not None:
+        ci = np.searchsorted(ux, x, side="right") - 1
+        ri = np.searchsorted(uy, y, side="right") - 1
+        z_grid = np.full(nrows * ncols, np.nan)
+        z_grid[ri * ncols + ci] = np.asarray(z, dtype=np.float64)
         return _samples.surface(ux, uy, z_grid)
     import bisect
 
-    xf = _to_float_list(x)
-    yf = _to_float_list(y)
-    zf = _to_float_list(z)
-    z_grid = [0.0] * (nrows * ncols)
-    for k in range(n):
-        ci = min(bisect.bisect_left(ux, xf[k] - 1e-6), ncols - 1)
-        ri = min(bisect.bisect_left(uy, yf[k] - 1e-6), nrows - 1)
-        z_grid[ri * ncols + ci] = zf[k]
+    z_grid = [math.nan] * (nrows * ncols)
+    for xk, yk, zk in zip(x, y, z):
+        ci, ri = bisect.bisect_right(ux, xk) - 1, bisect.bisect_right(uy, yk) - 1
+        z_grid[ri * ncols + ci] = zk
     return _samples.surface(ux, uy, z_grid)
+
+
+def _surface_mesh(x, y, z, rows: int, cols: int) -> bytes:
+    """The raveled points of a curved grid (polar, rotated) as MeshData: two
+    triangles for each of its faces, but for faces with a point that is not finite."""
+    np = _numpy()
+    if np is None:   # without normals, the faces are shaded flat
+        points = list(zip(x, y, z))
+        faces = ((k, k + cols, k + 1, k + 1, k + cols, k + cols + 1)
+                 for r in range(rows - 1) for k in range(r * cols, (r + 1) * cols - 1))
+        return _samples.mesh(
+            [v for p in points for v in (*p, 0.0, 0.0, 0.0)],
+            [k for face in faces if all(math.isfinite(v) for k in face for v in points[k])
+             for k in face])
+    points = np.stack([np.asarray(v, dtype=np.float64).reshape(rows, cols) for v in (x, y, z)], -1)
+    with np.errstate(invalid="ignore"):
+        normals = np.cross(np.gradient(points, axis=1), np.gradient(points, axis=0))
+        size = np.linalg.norm(normals, axis=-1, keepdims=True)
+        normals = np.divide(normals, size, out=np.zeros_like(normals), where=size > 0)
+    k = np.arange(rows * cols).reshape(rows, cols)
+    a, b, c, d = k[:-1, :-1], k[:-1, 1:], k[1:, :-1], k[1:, 1:]
+    faces = np.stack([a, c, b, b, c, d], -1).reshape(-1, 6)
+    finite = np.isfinite(points).all(-1).ravel()
+    return _samples.mesh(np.concatenate([points, normals], -1).ravel(),
+                         faces[finite[faces].all(1)].ravel())
 
 
 # matplotlib drawstyle names -> spectra::DrawStyle (Default, StepsPre, StepsMid, StepsPost).

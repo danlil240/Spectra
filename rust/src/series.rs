@@ -123,14 +123,14 @@ fn shifted(values: &[f64], origin: f64) -> Vec<f64> {
     values.iter().map(|&v| v - origin).collect()
 }
 
-/// `values` sorted ascending, with values within 1e-6 of the last kept one
-/// dropped (a meshgrid's repeated coordinate collapses to one).
-fn dedupe_sorted(values: &[f64]) -> Vec<f64> {
+/// The distinct `values` ascending; one that is at most `tolerance` above the
+/// value before it is dropped.
+fn grid_lines(values: &[f64], tolerance: f64) -> Vec<f64> {
     let mut sorted = values.to_vec();
     sorted.sort_by(f64::total_cmp);
-    let mut out: Vec<f64> = Vec::with_capacity(sorted.len());
-    for &v in &sorted {
-        if out.last().map_or(true, |&last| (v - last).abs() >= 1e-6) {
+    let mut out: Vec<f64> = Vec::new();
+    for (k, &v) in sorted.iter().enumerate() {
+        if k == 0 || v - sorted[k - 1] > tolerance {
             out.push(v);
         }
     }
@@ -138,25 +138,32 @@ fn dedupe_sorted(values: &[f64]) -> Vec<f64> {
 }
 
 /// A raveled meshgrid (all x, all y, row-major z — the `surface_mesh` form)
-/// as the grids `samples::surface` sends: the unique x values ascending
-/// (`cols`), the unique y values ascending (`rows`), and z row-major. A point
-/// within 1e-6 of an already kept coordinate lands in that coordinate's cell;
-/// cells no point lands in stay 0.
-fn surface_grid(x: &[f64], y: &[f64], z: &[f64]) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
-    let ux = dedupe_sorted(x);
-    let uy = dedupe_sorted(y);
+/// as the grids `samples::surface` sends: the distinct x values ascending
+/// (`cols`), the distinct y values ascending (`rows`), and z row-major, NaN in
+/// a cell without a point. Where they give more cells than there are points,
+/// values that differ by a rounding error (1e-9 of the span) are one. Points
+/// that fill less than half of the cells are no grid.
+fn surface_grid(x: &[f64], y: &[f64], z: &[f64]) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+    let (mut ux, mut uy) = (grid_lines(x, 0.0), grid_lines(y, 0.0));
+    if ux.len() * uy.len() > z.len() {
+        ux = grid_lines(x, 1e-9 * (ux[ux.len() - 1] - ux[0]));
+        uy = grid_lines(y, 1e-9 * (uy[uy.len() - 1] - uy[0]));
+    }
     let (ncols, nrows) = (ux.len(), uy.len());
-    let mut zg = vec![0.0f64; nrows * ncols];
+    if ncols * nrows > 1 && ncols * nrows >= 2 * z.len() {
+        return Err(Error::invalid(format!(
+            "a surface needs points on a grid of x columns and y rows; these {} have {ncols} \
+             different x and {nrows} different y values (scatter3d takes loose points)",
+            z.len()
+        )));
+    }
+    let mut zg = vec![f64::NAN; nrows * ncols];
     for k in 0..z.len() {
-        let ci = ux
-            .partition_point(|&v| v < x[k] - 1e-6)
-            .min(ncols.saturating_sub(1));
-        let ri = uy
-            .partition_point(|&v| v < y[k] - 1e-6)
-            .min(nrows.saturating_sub(1));
+        let ci = ux.partition_point(|&v| v <= x[k]).saturating_sub(1);
+        let ri = uy.partition_point(|&v| v <= y[k]).saturating_sub(1);
         zg[ri * ncols + ci] = z[k];
     }
-    (ux, uy, zg)
+    Ok((ux, uy, zg))
 }
 
 /// The grid of an image or contour series, for [`Series::set_grid`].
@@ -527,7 +534,7 @@ impl Series {
         let buf = match self.kind() {
             SeriesKind::Scatter3d => samples::scatter3d(&x, &y, &z, 0.0, 0.0),
             SeriesKind::Surface => {
-                let (ux, uy, zg) = surface_grid(&x, &y, &z);
+                let (ux, uy, zg) = surface_grid(&x, &y, &z)?;
                 samples::surface(&ux, &uy, &zg, 0.0, 0.0)
             }
             _ => samples::line3d(&x, &y, &z, 0.0, 0.0),
@@ -829,23 +836,30 @@ mod tests {
             order.iter().map(|&k| y[k]).collect::<Vec<_>>(),
             order.iter().map(|&k| z[k]).collect::<Vec<_>>(),
         );
-        let (ux, uy, zg) = surface_grid(&x, &y, &z);
+        let (ux, uy, zg) = surface_grid(&x, &y, &z).unwrap();
         assert_eq!(ux, xg);
         assert_eq!(uy, yg);
         assert_eq!(zg, (1..=12).map(|v| v as f64).collect::<Vec<_>>());
     }
 
     #[test]
-    fn surface_grid_dedupes_near_coordinates() {
-        // Five points; x's 1e-7 and 2.0000005 collapse into 0 and 2, and the
-        // cell no point lands in stays 0.
+    fn surface_grid_keeps_fine_lines_and_leaves_holes() {
+        // Lines 1e-9 apart stay apart; 0.1 + 0.2 and 0.3 are one line.
         let (ux, uy, zg) = surface_grid(
-            &[0.0, 1e-7, 1.0, 2.0, 2.0 + 5e-7],
-            &[0.0, 1.0, 0.0, 1.0, 0.0],
-            &[7.0, 8.0, 9.0, 10.0, 11.0],
-        );
-        assert_eq!(ux, vec![0.0, 1.0, 2.0]);
-        assert_eq!(uy, vec![0.0, 1.0]);
-        assert_eq!(zg, vec![7.0, 9.0, 11.0, 8.0, 0.0, 10.0]);
+            &[0.0, 1e-9, 0.0, 1e-9],
+            &[0.0, 0.0, 1.0, 1.0],
+            &[1.0, 2.0, 3.0, 4.0],
+        )
+        .unwrap();
+        assert_eq!((ux, uy), (vec![0.0, 1e-9], vec![0.0, 1.0]));
+        assert_eq!(zg, vec![1.0, 2.0, 3.0, 4.0]);
+        let x = [0.0, 0.3, 0.0, 0.1 + 0.2, 0.0];
+        let (ux, uy, zg) =
+            surface_grid(&x, &[0.0, 0.0, 1.0, 1.0, 2.0], &[1.0, 2.0, 3.0, 4.0, 5.0]).unwrap();
+        assert_eq!((ux.len(), uy.len()), (2, 3));
+        assert_eq!(zg[..5], [1.0, 2.0, 3.0, 4.0, 5.0]);
+        assert!(zg[5].is_nan()); // the cell without a point
+        assert!(surface_grid(&[0.0, 1.0, 2.0], &[2.0, 0.0, 1.0], &[0.0; 3]).is_err());
+        assert_eq!(surface_grid(&[], &[], &[]).unwrap().2.len(), 0);
     }
 }

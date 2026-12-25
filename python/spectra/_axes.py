@@ -481,6 +481,20 @@ class Axes:
 
         return series
 
+    def _add_mesh(self, samples: bytes, label: str) -> Series:
+        """Add a 3D mesh from the MeshData buffer @p samples."""
+        from ._series import Series
+
+        payload = codec.encode_req_add_series(
+            figure_id=self._figure_id, axes_index=self._index, series_type="mesh", label=label)
+        resp = self._session._request(P.REQ_ADD_SERIES, payload)
+        _, series_index = codec.decode_resp_series_added(resp["payload"])
+        series = Series(self._session, self._figure_id, series_index, "mesh", label)
+        self._series_list.append(series)
+        series._set_samples(samples)
+        series._has_data = True
+        return series
+
     @property
     def series(self) -> List[Series]:
         return list(self._series_list)

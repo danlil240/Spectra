@@ -73,7 +73,8 @@ from typing import (
 
 from . import _colors
 from ._protocol import DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH
-from ._series import _unmasked, _validate_1d_lengths
+from ._series import (
+    _refuse_loose_points, _surface_grid, _surface_mesh, _unmasked, _validate_1d_lengths)
 
 # Type alias for data that can be list, tuple, or numpy array
 ArrayLike = Union[List[float], Tuple[float, ...], Sequence[float], Any]
@@ -2326,6 +2327,14 @@ def _flat(data: Any) -> Any:
     return data
 
 
+def _shape_2d(data: Any) -> Optional[Tuple[int, int]]:
+    """(rows, columns) of a 2-D array or of nested lists, else None."""
+    shape = getattr(data, "shape", None)
+    if shape is None and _flat(data) is not data:
+        shape = len(data), len(data[0])
+    return tuple(shape) if shape is not None and len(shape) == 2 else None
+
+
 def _surface_lists(x: ArrayLike, y: ArrayLike, z: ArrayLike):
     """x, y and z of every point of a surface, from meshgrids or from the x of
     each column and the y of each row."""
@@ -2423,6 +2432,11 @@ def surf(
     colormap (a name such as "viridis" or "RdBu_r", or a list of colours);
     ``vmin`` / ``vmax`` fix the heights mapped onto its ends.
 
+    ``x`` and ``y`` are the 2-D arrays of a meshgrid, their raveled values, or
+    the x of each column and the y of each row.  2-D arrays of a curved grid
+    (polar, rotated, parametric) give a mesh in one colour, without ``edges``,
+    ``contours`` and ``cmap``.  Loose points are refused: see :func:`scatter3`.
+
     Usage::
 
         x = y = np.linspace(-3, 3, 50)
@@ -2437,8 +2451,31 @@ def surf(
     if (vmin is None) != (vmax is None):
         raise ValueError("give both vmin and vmax, or neither")
     xv, yv, zv = _surface_lists(x, y, z)
-    ax = _state._ensure_axes3d()
-    series = ax._add_series_3d("surface", xv, yv, zv, label=label or "surface")
+    shapes = [_shape_2d(v) for v in (x, y, z)]
+    if None not in shapes and shapes[0] == shapes[1] != shapes[2]:
+        raise ValueError(f"surf(x, y, z): x, y and z must have the same shape, got {shapes[0]}, "
+                         f"{shapes[1]} and {shapes[2]}")
+    label = label or "surface"
+    cols, rows = _surface_grid(xv, yv)
+    if shapes[0] and shapes[0] == shapes[1] and min(shapes[0]) > 1 \
+            and len(cols) * len(rows) != len(zv):
+        refused = [name for name, given in (("cmap", cmap is not None), ("edges", edges),
+                                            ("contours", contours is not False
+                                             and contours is not None)) if given]
+        samples = _surface_mesh(xv, yv, zv, *shapes[0])
+        if refused:
+            import warnings
+
+            warnings.warn(
+                f"surf: {' and '.join(refused)} not drawn: a surface over a curved grid has "
+                "one colour", UserWarning, stacklevel=2)
+        ax = _state._ensure_axes3d()
+        series = ax._add_mesh(samples, label)
+        edges, contours, cmap, vmin = False, False, None, None
+    else:
+        _refuse_loose_points(cols, rows, len(zv))
+        ax = _state._ensure_axes3d()
+        series = ax._add_series_3d("surface", xv, yv, zv, label=label)
     _apply_color(series, color)
     if edges:
         series.set_show_edges(True)

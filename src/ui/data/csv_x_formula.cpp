@@ -232,6 +232,7 @@ CsvData csv_with_x_formula(CsvData            data,
     const size_t        column = file_columns(data);
     std::vector<double> x;
     bool                dates = false;
+    CsvDateOrder        order = CsvDateOrder::None;   // of dates that read both ways
     {
         CsvFormula computed(data, formula);
         if (error)
@@ -240,6 +241,9 @@ CsvData csv_with_x_formula(CsvData            data,
             return data;
         x     = computed.values();
         dates = computed.is_datetime();
+        for (size_t c : computed.columns())
+            if (order == CsvDateOrder::None && data.ambiguous_date(c))
+                order = data.date_order(c);
     }
     data.num_cols = column + 1;
     data.headers.resize(column);
@@ -249,9 +253,9 @@ CsvData csv_with_x_formula(CsvData            data,
     data.column_is_datetime.resize(column);
     data.column_is_datetime.push_back(dates ? 1 : 0);
     data.column_date_order.resize(column);
-    data.column_date_order.push_back(CsvDateOrder::None);
+    data.column_date_order.push_back(order);
     data.column_date_ambiguous.resize(column);
-    data.column_date_ambiguous.push_back(0);
+    data.column_date_ambiguous.push_back(order != CsvDateOrder::None ? 1 : 0);
     data.column_is_text.resize(column);
     data.column_is_text.push_back(0);
     data.x_formula = formula;

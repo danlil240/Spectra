@@ -154,8 +154,8 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
             return fail(error, "CSV binding has an empty column name");
         b.source = std::move(*file);
         b.field  = std::move(*column);
-        // Query: key=value pairs separated by '&'.  "x", "dates", "read" and
-        // "steps" are defined; unknown keys are ignored so newer files still open.
+        // Query: key=value pairs separated by '&'.  "x", "xformula", "dates", "read"
+        // and "steps" are defined; unknown keys are ignored so newer files still open.
         while (!query.empty())
         {
             const auto       amp  = query.find('&');
@@ -164,12 +164,12 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
             const auto eq = pair.find('=');
             if (eq == std::string_view::npos)
                 continue;
-            if (pair.substr(0, eq) == "x")
+            if (pair.substr(0, eq) == "x" || pair.substr(0, eq) == "xformula")
             {
                 auto x = decode_component(pair.substr(eq + 1));
                 if (!x)
                     return fail(error, "bad percent-encoding in CSV x column");
-                b.x_field = std::move(*x);
+                (pair.substr(0, eq) == "x" ? b.x_field : b.x_formula) = std::move(*x);
             }
             else if (const auto dates = pair.substr(eq + 1);
                      pair.substr(0, eq) == "dates" && (dates == "dmy" || dates == "mdy"))
@@ -243,7 +243,8 @@ std::string format_data_binding(const DataBinding& b)
                 before = '&';
             };
             add("x=", b.x_field);
-            if (!b.x_field.empty())
+            add("xformula=", b.x_formula);
+            if (!b.x_field.empty() || !b.x_formula.empty())
                 add("dates=", b.x_dates);
             add("read=", b.read);
             add("steps=", b.steps);

@@ -30,6 +30,7 @@
 #include "ui/commands/transform_steps.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_plot.hpp"
+#include "ui/data/csv_x_formula.hpp"
 #include "ui/data/time_axis.hpp"
 #include "ui/workspace/binding_resolver.hpp"
 #include "core/data_binding.hpp"
@@ -215,6 +216,22 @@ TEST(DataBindingUri, CsvWithAndWithoutXColumn)
     auto extra = parse_data_binding("csv://d.csv?unit=m&x=t#y");
     ASSERT_TRUE(extra);
     EXPECT_EQ(extra->x_field, "t");
+}
+
+TEST(DataBindingUri, AnXFormulaRoundTrips)
+{
+    DataBinding b;
+    b.scheme    = BindingScheme::Csv;
+    b.source    = "imu.csv";
+    b.field     = "ax";
+    b.x_formula = "sec + nanosec / 1e9";
+    EXPECT_EQ(format_data_binding(b), "csv://imu.csv?xformula=sec + nanosec / 1e9#ax");
+    EXPECT_EQ(parse_data_binding(format_data_binding(b)), b);
+
+    b.x_formula = "a >= 1 ? a % 2 : b == 3";
+    b.x_dates   = "dmy";
+    b.read      = "separator:tab";
+    EXPECT_EQ(parse_data_binding(format_data_binding(b)), b) << format_data_binding(b);
 }
 
 TEST(DataBindingUri, SpecialCharactersArePercentEncoded)
@@ -1848,6 +1865,83 @@ TEST(ReloadCsv, MillisecondsStaySecondsOnADateAxis)
     ASSERT_EQ(reload_csv(nullptr, figures, file.string(), data).series, 1u);
     EXPECT_NEAR(x_of(1), 1.0, 1e-5);
     fs::remove_all(root);
+}
+
+// Seconds in one column, nanoseconds in another.
+TEST(LayoutSession, AnXFormulaIsSavedAndComputedAgain)
+{
+    const fs::path root = temp_path("xformula");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path file = root / "imu.csv";
+    write_text(file, "stamp.sec,stamp.nanosec,ax\n100,250000000,1\n100,750000000,2\n");
+    const std::string formula = "stamp_sec + stamp_nanosec / 1e9";
+
+    OpenedLayout plotted;
+    plotted.figure =
+        plotted.registry.get(plotted.registry.register_figure(std::make_unique<Figure>()));
+    std::string   error;
+    const CsvData data = csv_with_x_formula(parse_csv(file.string()), formula, "Time (s)", &error);
+    ASSERT_EQ(error, "");
+    Axes& ax = plotted.figure->subplot(1, 1, 1);
+    ASSERT_NE(plot_csv_column(ax, data, file.string(), 3, 2), nullptr);
+    const auto x_of = [](OpenedLayout& in, size_t i)
+    { return in.line(0).x_offset() + in.line(0).x_at(i); };
+    EXPECT_DOUBLE_EQ(x_of(plotted, 1), 100.75);
+    EXPECT_EQ(ax.xlabel(), "Time (s)");
+    const auto binding = parse_data_binding(plotted.series(0).data_binding());
+    ASSERT_TRUE(binding);
+    EXPECT_EQ(binding->x_formula, formula);
+    EXPECT_EQ(binding->x_field, "");
+    // The computed column is not in the file: nothing to find it by.
+    EXPECT_EQ(csv_column_binding(data, file.string(), 0, 3), "");
+
+    plotted.export_to((root / "imu.spectra").string());
+    OpenedLayout opened((root / "imu.spectra").string());
+    ASSERT_EQ(opened.session.unresolved_count(), 0u);
+    EXPECT_DOUBLE_EQ(x_of(opened, 0), 100.25);
+    EXPECT_DOUBLE_EQ(x_of(opened, 1), 100.75);
+    EXPECT_DOUBLE_EQ(opened.first_y(0), 1.0);
+
+    // The file has more rows now.
+    write_text(file, "stamp.sec,stamp.nanosec,ax\n5,500000000,1\n6,0,2\n7,0,3\n");
+    Figure* const figures[] = {plotted.figure};
+    const auto    again     = std::make_shared<const CsvData>(parse_csv(file.string()));
+    EXPECT_EQ(reload_csv(nullptr, figures, file.string(), again).series, 1u);
+    ASSERT_EQ(plotted.line(0).point_count(), 3u);
+    EXPECT_DOUBLE_EQ(x_of(plotted, 0), 5.5);
+
+    // Another recording, without one of the columns.
+    write_text(root / "imu.csv", "stamp.sec,ax\n5,1\n");
+    OpenedLayout other((root / "imu.spectra").string());
+    ASSERT_EQ(other.session.unresolved_count(), 1u);
+    EXPECT_NE(other.session.slots().at(0).result.message.find("stamp_nanosec"), std::string::npos)
+        << other.session.slots().at(0).result.message;
+    fs::remove_all(root);
+}
+
+TEST(LayoutResolve, AnXFormulaReadsDatesAsTheyWereRead)
+{
+    FakeCsv csv;
+    csv.files["log.csv"] = parse_csv_text("day,ms,v\n01/02/2024,500,1\n02/02/2024,0,2\n");
+    const CsvData& data  = csv.files["log.csv"];
+    ASSERT_TRUE(data.ambiguous_date(0));
+    ASSERT_EQ(data.date_order(0), CsvDateOrder::MonthFirst);
+    std::string   error;
+    const CsvData day_first =
+        csv_with_x_formula(csv_with_date_order(data, 0, CsvDateOrder::DayFirst),
+                           "day + ms / 1e3",
+                           "",
+                           &error);
+    ASSERT_EQ(error, "");
+    const std::string uri = csv_column_binding(day_first, "log.csv", 3, 2);
+    EXPECT_EQ(uri, "csv://log.csv?xformula=day + ms / 1e3&dates=dmy#v");
+
+    const BindingResolver resolver(nullptr, &csv);
+    LineSeries            line;
+    ASSERT_EQ(resolver.resolve(uri, line, 1, 0).status, BindingStatus::Bound);
+    EXPECT_DOUBLE_EQ(line.x_offset() + line.x_at(0), day_first.columns[3][0]);
+    EXPECT_DOUBLE_EQ(line.x_offset() + line.x_at(0), 1706745600.5) << "1 February";
 }
 
 // The file is written again while its columns are plotted.

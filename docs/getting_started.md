@@ -296,6 +296,29 @@ edits. Neither are empty figures, nor a data file, saved figure, workspace or la
 A workspace remembers the data files that were open. When you open it again, the Data panel lists them as
 *not loaded*; click one to read it and plot more from it.
 
+### Comparing Several CSV Files
+
+Files with the same columns, such as the runs of one test, are plotted together. Drop them on the window at
+once, or name them on the command line:
+
+```bash
+spectra run1.csv run2.csv run3.csv
+```
+
+One column picker opens, with **Apply to all 3 files with these columns** ticked. Choose the columns and press
+**Plot**: each column gets a subplot with one line per file, named after it (`speed (run2)`). A file has the
+same colour in every subplot. A single column goes on one plot. The X axis, sorting and import options that you
+choose are used for all files, and one Ctrl+Z takes the whole plot back.
+
+- Clear the box to be asked for each file on its own. Files with other columns always are.
+- A file that cannot be read, or in which a column is text, is named in a message. The others are plotted.
+- To add a file to a comparison later, open it and choose **Plot into > Plots with the same columns**.
+- To hide a file, right-click one of its curves or its legend entry and choose **Hide run2.csv in all plots**.
+  This is not offered for bars and histograms. A click on the legend entry hides only that curve.
+- Files are drawn at the times that are in them: runs that were recorded one after another do not start at the
+  same point. Plot them against a column that counts from their own start.
+- 3D plots show one file at a time.
+
 ### An X Axis from Several CSV Columns
 
 When you open a CSV file, **X axis** in the column picker offers, besides the columns:

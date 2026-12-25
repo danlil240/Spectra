@@ -55,6 +55,10 @@
     #include <atomic>
     #include <future>
 
+// Smaller files parse faster than a thread starts; larger ones (a 2M-row file takes
+// seconds) go to a worker so the window stays responsive.
+inline constexpr std::uintmax_t CSV_ASYNC_BYTES = 4u * 1024u * 1024u;
+
 // A CSV file being parsed on a worker thread (ImGuiIntegration::csv_load_).
 struct spectra::ImGuiIntegration::CsvLoadJob
 {

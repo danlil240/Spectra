@@ -35,6 +35,12 @@ summarise the main changes rather than listing every commit.
   (`sec + nanosec / 1e9`). Layouts save the formula, and the Data panel plots more columns against the same x.
 - **Replace File...** on a CSV file in the Data panel loads another file into every plot that used it. Styles,
   transforms and x formulas stay, and one Ctrl+Z takes it back.
+- CSV files with the same columns are plotted together: drop `run1.csv` ... `run5.csv`, or start
+  `spectra run1.csv run2.csv`, and one column picker is for all of them (**Apply to all 5 files**). Each column gets
+  a subplot with a line per file, and a file has the same colour in every subplot. One Ctrl+Z takes them back.
+- The column picker adds a file to the plots that show its columns already: **Plot into > Plots with the same
+  columns**.
+- **Hide run2.csv in all plots** in the right-click menu of a curve or legend entry hides a file in every subplot.
 - `spectra --layout dashboard.spectra today.csv` opens the layout with the data of `today.csv`. The column picker
   opens only for a file that has none of the layout's columns.
 - The Data Bindings window also lists curves plotted from CSV files without a layout, and the Data panel lists

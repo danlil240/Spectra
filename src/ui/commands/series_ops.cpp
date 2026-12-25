@@ -652,6 +652,31 @@ bool change_visibility(const Host&                  host,
                 [&]() { ui::change_visibility_refit(owner, change); });
 }
 
+bool set_visible(const Host&                 host,
+                 Figure&                     fig,
+                 const std::vector<Series*>& series,
+                 bool                        visible,
+                 std::string                 label)
+{
+    std::vector<AxesBase*> axes;
+    fig.for_each_axes(
+        [&](AxesBase* ax)
+        {
+            if (std::ranges::any_of(series, [&](Series* s) { return axes_owns_series(*ax, s); }))
+                axes.push_back(ax);
+        });
+    const auto change = [&]
+    {
+        ui::change_visibility_refit(axes,
+                                    [&]
+                                    {
+                                        for (Series* s : series)
+                                            s->visible(visible);
+                                    });
+    };
+    return edit(host.undo, fig, std::move(label), change);
+}
+
 std::vector<Series*> replace_series(const Host&                     host,
                                     const std::vector<Replacement>& replacements,
                                     const std::string&              description)

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <optional>
@@ -47,18 +46,7 @@ std::vector<Source> csv_sources_of(const std::vector<std::string>& bindings)
 class CsvHead
 {
    public:
-    explicit CsvHead(const std::string& path)
-    {
-        static constexpr std::size_t HEAD_BYTES = 256 * 1024;
-        std::ifstream                in(path, std::ios::binary);
-        text_.resize(HEAD_BYTES);
-        in.read(text_.data(), static_cast<std::streamsize>(text_.size()));
-        const bool cut = static_cast<std::size_t>(in.gcount()) == text_.size();
-        text_.resize(static_cast<std::size_t>(in.gcount()));
-        // The last row may be half of one.
-        if (const std::size_t end = text_.find_last_of("\r\n"); cut && end != std::string::npos)
-            text_.resize(end + 1);
-    }
+    explicit CsvHead(const std::string& path) : text_(read_csv_head(path)) {}
 
     const CsvData& read(const std::string& options)
     {

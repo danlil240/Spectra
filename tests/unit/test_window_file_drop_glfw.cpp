@@ -89,6 +89,32 @@ bool glfw_drop(GLFWwindow* win, const std::vector<std::string>& paths)
     return true;
 }
 
+// The pointer at (x, y), and a click there, through the callbacks installed on `win`.
+void move_pointer(App& app, GLFWwindow* win, double x, double y)
+{
+    GLFWcursorenterfun enter = glfwSetCursorEnterCallback(win, nullptr);
+    glfwSetCursorEnterCallback(win, enter);
+    GLFWcursorposfun move = glfwSetCursorPosCallback(win, nullptr);
+    glfwSetCursorPosCallback(win, move);
+    if (enter)
+        enter(win, GLFW_TRUE);
+    if (move)
+        move(win, x, y);
+    step(app, 2);
+}
+
+void click_pointer(App& app, GLFWwindow* win, int button)
+{
+    GLFWmousebuttonfun press = glfwSetMouseButtonCallback(win, nullptr);
+    glfwSetMouseButtonCallback(win, press);
+    if (!press)
+        return;
+    press(win, button, GLFW_PRESS, 0);
+    step(app, 2);
+    press(win, button, GLFW_RELEASE, 0);
+    step(app, 3);
+}
+
 // Lines of all figures, as (label, y values).
 std::vector<const LineSeries*> all_lines(App& app)
 {
@@ -591,6 +617,236 @@ TEST_F(GlfwFileDropTest, AWorkspaceOpensWithTheLargeFileGivenWithIt)
     EXPECT_NE(line->data_binding().find("run2.csv"), std::string::npos);
     EXPECT_FALSE(ui->imgui_ui->csv_dialog_open());
     EXPECT_TRUE(ui->undo_mgr.can_undo());
+    app.shutdown_runtime();
+}
+
+// Runs of one test: one picker, one plot, one undo step.
+TEST_F(GlfwFileDropTest, FilesWithTheSameColumnsArePlottedTogether)
+{
+    const fs::path one   = write("run1.csv", "t,speed,alt\n0,1,10\n1,2,20\n");
+    const fs::path two   = write("run2.csv", "t,speed,alt\n0,3,30\n1,4,40\n2,5,50\n");
+    const fs::path other = write("other.csv", "a,b\n0,1\n1,2\n");
+    const fs::path three = write("run3.csv", "t,speed,alt\n0,6,60\n1,7,70\n");
+
+    App app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    app.figure({.width = 640, .height = 480});
+    app.init_runtime();
+    auto* wm = app.window_manager();
+    auto* ui = app.ui_context();
+    if (!wm || wm->windows().empty() || !ui || !ui->imgui_ui)
+        GTEST_SKIP() << "No window";
+    auto* win = static_cast<GLFWwindow*>(wm->windows()[0]->glfw_window);
+    step(app, 2);
+    ImGuiIntegration& imgui = *ui->imgui_ui;
+    ASSERT_TRUE(glfw_drop(win, {one.string(), two.string(), other.string(), three.string()}));
+    step(app, 3);
+    capture(app, "runs_picker");
+    ASSERT_TRUE(imgui.csv_dialog_open());
+    EXPECT_EQ(imgui.csv_runs(), (std::vector<std::string>{two.string(), three.string()}));
+    EXPECT_EQ(imgui.csv_more_files(), 2u);
+    EXPECT_EQ(imgui.csv_dialog_title(), "Plot columns from run1.csv + 2 files");
+
+    // 3D, and one by one, are for one file.
+    imgui.csv_picker().set_z_col(2);
+    EXPECT_EQ(imgui.csv_more_files(), 0u);
+    imgui.csv_picker().set_z_col(-1);
+    imgui.csv_picker().click(2, false);
+    imgui.set_csv_apply_to_all(false);
+    EXPECT_EQ(imgui.csv_dialog_title(), "Plot columns from run1.csv (1 of 4)");
+    imgui.set_csv_apply_to_all(true);
+
+    ASSERT_TRUE(imgui.plot_csv_selection());
+    step(app, 3);
+    capture(app, "runs_plotted_then_the_other_file");
+    const FigureId id  = ui->fig_mgr->active_index();
+    Figure*        fig = app.figure_registry().get(id);
+    ASSERT_NE(fig, nullptr);
+    ASSERT_EQ(fig->axes().size(), 2u);
+    for (const auto& ax : fig->axes())
+    {
+        ASSERT_EQ(ax->series().size(), 3u);
+        for (size_t i = 0; i < 3; ++i)
+            EXPECT_EQ(ax->series()[i]->auto_color_index(),
+                      fig->axes()[0]->series()[i]->auto_color_index());
+    }
+    EXPECT_EQ(ui->fig_mgr->get_title(id), "run1 + 2 more");
+    EXPECT_EQ(ui->data_sidebar.files().size(), 4u);
+    EXPECT_EQ(ui->undo_mgr.undo_description(), "Plot CSV columns");
+
+    // The file with other columns has a picker of its own.
+    ASSERT_TRUE(imgui.csv_dialog_open());
+    EXPECT_EQ(imgui.csv_file_path(), other.string());
+    EXPECT_EQ(imgui.csv_dialog_title(), "Plot columns from other.csv (4 of 4)");
+    EXPECT_EQ(imgui.pending_csv_load_count(), 0u);
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiKey_Escape, true);
+    step(app, 2);
+    io.AddKeyEvent(ImGuiKey_Escape, false);
+    step(app, 2);
+    ASSERT_FALSE(imgui.csv_dialog_open());
+    capture(app, "runs_plotted");
+
+    // The menu of a curve hides its file in both plots.
+    const Rect& vp = fig->axes()[0]->viewport();
+    // On run2, in the middle of its line.
+    const AxisLimits yl = fig->axes()[0]->y_limits();
+    const float      up = static_cast<float>((yl.max - 4.0) / (yl.max - yl.min));
+    move_pointer(app, win, vp.x + vp.w * 0.5f, vp.y + vp.h * up);
+    click_pointer(app, win, GLFW_MOUSE_BUTTON_RIGHT);
+    capture(app, "runs_curve_menu");
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    ASSERT_GT(g.OpenPopupStack.Size, 0) << "no menu";
+    ImGuiWindow* const menu = g.OpenPopupStack[0].Window;
+    ASSERT_NE(menu, nullptr);
+    const ImGuiID item  = menu->GetID("Hide run2.csv in all plots##series_ctx_file_visible");
+    bool          found = false;
+    for (float y = menu->Pos.y + 4.0f; y < menu->Pos.y + menu->Size.y && !found; y += 8.0f)
+    {
+        move_pointer(app, win, menu->Pos.x + 40.0f, y);
+        found = g.HoveredIdPreviousFrame == item || g.HoveredId == item;
+    }
+    ASSERT_TRUE(found) << "the menu has no entry for the file";
+    click_pointer(app, win, GLFW_MOUSE_BUTTON_LEFT);
+    EXPECT_EQ(ui->undo_mgr.undo_description(), "Hide run2.csv");
+    for (const auto& ax : fig->axes())
+    {
+        EXPECT_TRUE(ax->series()[0]->visible());
+        EXPECT_FALSE(ax->series()[1]->visible());
+        EXPECT_TRUE(ax->series()[2]->visible());
+    }
+    capture(app, "runs_one_hidden");
+    ASSERT_TRUE(ui->undo_mgr.undo());
+    step(app, 2);
+
+    // A later run goes on the same plots when asked to; a new figure is the default.
+    const fs::path four = write("run4.csv", "t,speed,alt\n0,2,15\n1,3,25\n");
+    imgui.request_csv_load(four.string());
+    step(app, 3);
+    ASSERT_TRUE(imgui.csv_dialog_open());
+    EXPECT_EQ(imgui.csv_picker().layout(true), CsvPlotLayout::NewFigure);
+    imgui.csv_picker().choose_layout(CsvPlotLayout::MatchByName);
+    EXPECT_EQ(imgui.csv_plot_problem(), "");
+    imgui.csv_picker().set_x_col(CSV_ROW_INDEX);
+    EXPECT_EQ(imgui.csv_plot_problem(), "No plot shows speed against the row number");
+    step(app, 2);
+    capture(app, "runs_no_such_plot");
+    EXPECT_FALSE(imgui.plot_csv_selection());
+    imgui.csv_picker().set_x_col(0);
+    ASSERT_TRUE(imgui.plot_csv_selection());
+    step(app, 3);
+    capture(app, "runs_one_added");
+    ASSERT_EQ(fig->axes().size(), 2u);
+    for (const auto& ax : fig->axes())
+        ASSERT_EQ(ax->series().size(), 4u);
+    EXPECT_EQ(fig->axes()[0]->series()[3]->auto_color_index(),
+              fig->axes()[1]->series()[3]->auto_color_index());
+    ASSERT_TRUE(ui->undo_mgr.undo());
+    step(app, 2);
+    for (const auto& ax : fig->axes())
+        ASSERT_EQ(ax->series().size(), 3u);
+
+    // A replaced file keeps the rest of the name.
+    const fs::path nine = write("run9.csv", "t,speed,alt\n0,9,90\n1,9,90\n");
+    imgui.replace_csv_file(one.string(), nine.string());
+    step(app, 3);
+    EXPECT_EQ(ui->fig_mgr->get_title(id), "run9 + 2 more");
+    ASSERT_TRUE(ui->undo_mgr.undo());
+    step(app, 2);
+
+    // One undo takes all of them away.
+    ASSERT_TRUE(ui->undo_mgr.undo());
+    step(app, 2);
+    EXPECT_TRUE(all_lines(app).empty());
+    app.shutdown_runtime();
+}
+
+// `spectra run1.csv run2.csv other.csv run3.csv`.
+TEST_F(GlfwFileDropTest, FilesOfTheCommandLineArePlottedTogether)
+{
+    AppConfig config{.headless = false, .socket_path = ""};
+    for (const char* name : {"run1.csv", "run2.csv", "other.csv", "run3.csv"})
+        config.open_files.push_back(
+            write(name, name[0] == 'o' ? "a,b\n0,1\n1,2\n" : "t,v\n0,1\n1,2\n").string());
+    App app(config);
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    app.init_runtime();
+    auto* ui = app.ui_context();
+    if (!ui || !ui->imgui_ui)
+        GTEST_SKIP() << "No window";
+    step(app, 4);
+    ImGuiIntegration& imgui = *ui->imgui_ui;
+    ASSERT_TRUE(imgui.csv_dialog_open());
+    EXPECT_EQ(imgui.csv_more_files(), 2u);
+    ASSERT_TRUE(imgui.plot_csv_selection());
+    step(app, 3);
+    const auto lines = all_lines(app);
+    ASSERT_EQ(lines.size(), 3u);
+    EXPECT_EQ(lines[2]->label(), "v (run3)");
+    EXPECT_TRUE(imgui.csv_dialog_open()) << "other.csv is asked for";
+    app.shutdown_runtime();
+}
+
+// The import options of the picker are for all files, a file whose columns turn out
+// different is asked for, and large files are read on a worker.
+TEST_F(GlfwFileDropTest, LargeRunsAreReadWithTheOptionsOfThePicker)
+{
+    const fs::path one   = write("run1.csv", "made by,x\nt,v\n0,1\n1,2\n");
+    std::string    rows  = "made by,y\nt,v\n";
+    size_t         count = 0;
+    while (rows.size() < 5u * 1024u * 1024u)
+    {
+        rows += std::to_string(count) + "," + std::to_string(3 * count) + "\n";
+        ++count;
+    }
+    const fs::path two    = write("run2.csv", rows);
+    const fs::path broken = write("run3.csv", "made by,z\nt,v\na,1\nb,2\n");
+
+    App app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    app.figure({.width = 640, .height = 480});
+    app.init_runtime();
+    auto* ui = app.ui_context();
+    if (!ui || !ui->imgui_ui)
+        GTEST_SKIP() << "No window";
+    step(app, 2);
+    ImGuiIntegration& imgui = *ui->imgui_ui;
+    CsvOptions        second_line;
+    second_line.header_line = 2;
+    for (const auto& file : {one, two, broken})
+        imgui.request_csv_load(file.string());
+    step(app, 2);
+    ASSERT_TRUE(imgui.csv_dialog_open());
+    imgui.read_csv_again(second_line);
+    step(app, 2);
+    ASSERT_TRUE(imgui.csv_dialog_open());
+    ASSERT_EQ(imgui.csv_data().headers, (std::vector<std::string>{"t", "v"}));
+    ASSERT_EQ(imgui.csv_more_files(), 2u);
+    ASSERT_TRUE(imgui.plot_csv_selection());
+    EXPECT_FALSE(imgui.csv_dialog_open());
+    EXPECT_TRUE(all_lines(app).empty()) << "all at once, when the last one is read";
+    for (int i = 0; i < 2000 && all_lines(app).empty(); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        step(app, 1);
+    }
+    step(app, 2);
+    capture(app, "runs_with_a_problem");
+    const auto lines = all_lines(app);
+    ASSERT_EQ(lines.size(), 2u);
+    EXPECT_EQ(lines[0]->label(), "v (run1)");
+    EXPECT_EQ(lines[1]->label(), "v (run2)");
+    EXPECT_EQ(lines[1]->point_count(), count);
+    EXPECT_NE(lines[1]->data_binding().find("read=header:2"), std::string::npos)
+        << lines[1]->data_binding();
+    ASSERT_NE(imgui.toast_queue(), nullptr);
+    bool said = false;
+    for (const auto& toast : imgui.toast_queue()->toasts())
+        said = said || toast.detail.find("run3.csv: t is a text column") != std::string::npos;
+    EXPECT_TRUE(said);
     app.shutdown_runtime();
 }
 

@@ -181,7 +181,7 @@ void ImGuiIntegration::draw_csv_import_options(const CsvData& data)
     signs("Separator", chosen.separator, SEPARATORS);
     signs("Decimal", chosen.decimal, DECIMALS);
     if (chosen != data.options)
-        csv_read_again_ = chosen;
+        read_csv_again(chosen);
 }
 
 std::string ImGuiIntegration::csv_computed_x_text(size_t row)
@@ -373,6 +373,7 @@ void ImGuiIntegration::draw_csv_dialog()
     const std::shared_ptr<const CsvData> shown = csv_picker_.shared_data();
     const CsvData*                       data  = shown.get();
     ImGuiIO&                             io    = ImGui::GetIO();
+    csv_picker_.set_more_files(csv_more_files());
 
     const ImVec4 text_secondary = ui::to_imvec4(colors.text_secondary, 1.0f);
     const ImVec4 text_tertiary  = ui::to_imvec4(colors.text_tertiary, 1.0f);
@@ -384,13 +385,14 @@ void ImGuiIntegration::draw_csv_dialog()
     const float dialog_w = std::min(600.0f * ui_s, std::max(360.0f, io.DisplaySize.x - 48.0f));
     const float row_h    = ImGui::GetFrameHeightWithSpacing();
     // The rows of draw_csv_computed_x().
-    const CsvXSource x_from   = csv_picker_.x_source();
-    const float      x_rows_h = x_from == CsvXSource::Column
-                                    ? 0.0f
-                                    : row_h * (x_from == CsvXSource::SecondsFraction ? 2.0f : 1.0f)
+    const CsvXSource x_from    = csv_picker_.x_source();
+    const float      x_rows_h  = x_from == CsvXSource::Column
+                                     ? 0.0f
+                                     : row_h * (x_from == CsvXSource::SecondsFraction ? 2.0f : 1.0f)
                                      + ImGui::GetTextLineHeightWithSpacing();
-    const float      options_h =
-        (csv_import_options_ ? row_h : 0.0f) + (csv_reload_count_ > 0 ? row_h : 0.0f) + x_rows_h;
+    const float      options_h = (csv_import_options_ ? row_h : 0.0f)
+                            + (csv_reload_count_ > 0 ? row_h : 0.0f)
+                            + (csv_runs_.empty() ? 0.0f : row_h) + x_rows_h;
     const float dialog_h  = std::min(std::max(io.DisplaySize.y * 0.6f, 560.0f * ui_s) + options_h,
                                     std::max(360.0f, io.DisplaySize.y - 32.0f));
     const bool  appearing = csv_dialog_appearing_;
@@ -518,6 +520,37 @@ void ImGuiIntegration::draw_csv_dialog()
                 {
                     csv_import_options_   = true;
                     csv_dialog_display_h_ = 0.0f;   // the picker gets taller
+                }
+            }
+
+            // ── The other files with these columns ─────────────────────
+            if (!csv_runs_.empty())
+            {
+                const bool is_3d = csv_picker_.z_col() >= 0;
+                bool       all   = csv_more_files() > 0;
+                ImGui::BeginDisabled(is_3d);
+                if (ui::widgets::checkbox_field(
+                        ("Apply to all " + std::to_string(csv_runs_.size() + 1)
+                         + " files with these columns##csv_runs")
+                            .c_str(),
+                        all))
+                {
+                    csv_apply_to_all_ = all;
+                    csv_picker_.set_more_files(csv_more_files());
+                }
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                {
+                    static constexpr size_t MOST_NAMED = 12;
+                    std::string             tip =
+                        is_3d ? "3D plots show one file"
+                                          : "One plot for all: a line per file, in one colour in every "
+                                            "subplot.\nOff: each file is asked for on its own.\n";
+                    for (size_t i = 0; !is_3d && i < std::min(csv_runs_.size(), MOST_NAMED); ++i)
+                        tip += "\n" + std::filesystem::path(csv_runs_[i]).filename().string();
+                    if (!is_3d && csv_runs_.size() > MOST_NAMED)
+                        tip += "\n+" + std::to_string(csv_runs_.size() - MOST_NAMED) + " more";
+                    ImGui::SetTooltip("%s", visual_order(tip).c_str());
                 }
             }
 
@@ -858,9 +891,13 @@ void ImGuiIntegration::draw_csv_dialog()
                 "Same axes",
                 "One subplot per column (shared, linked X)",
                 "New figure",
+                "Plots with the same columns",
             };
-            static constexpr const char* LAYOUT_SHORT[] = {"Same axes", "Subplots", "New figure"};
-            const std::string            reason         = csv_picker_.blocked_reason();
+            static constexpr const char* LAYOUT_SHORT[] = {"Same axes",
+                                                           "Subplots",
+                                                           "New figure",
+                                                           "Same columns"};
+            const std::string            reason         = csv_plot_problem();
             const bool                   can_plot       = reason.empty();
             draw_csv_plot_as_combo(is_3d);
             {
@@ -893,10 +930,23 @@ void ImGuiIntegration::draw_csv_dialog()
             if (ImGui::BeginCombo("##csv_layout",
                                   is_3d ? "3D axes" : LAYOUT_SHORT[static_cast<int>(layout)]))
             {
-                for (int i = 0; i < 3; ++i)
+                const std::string no_match = csv_match_problem();
+                for (int i = 0; i < IM_ARRAYSIZE(LAYOUT_NAMES); ++i)
                 {
-                    if (ImGui::Selectable(LAYOUT_NAMES[i], static_cast<int>(layout) == i))
-                        csv_picker_.choose_layout(static_cast<CsvPlotLayout>(i));
+                    const auto to      = static_cast<CsvPlotLayout>(i);
+                    const bool blocked = to == CsvPlotLayout::MatchByName && !no_match.empty();
+                    ImGui::BeginDisabled(blocked);
+                    if (ImGui::Selectable(LAYOUT_NAMES[i], layout == to))
+                        csv_picker_.choose_layout(to);
+                    ImGui::EndDisabled();
+                    if (to == CsvPlotLayout::MatchByName
+                        && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip(
+                            "%s",
+                            visual_order(blocked ? no_match
+                                                 : "Each column on the plot of this figure that "
+                                                   "shows it already, to compare the files")
+                                .c_str());
                 }
                 ImGui::EndCombo();
             }
@@ -918,7 +968,7 @@ void ImGuiIntegration::draw_csv_dialog()
                                       ui::to_imvec4(colors.accent_hover, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.text_inverse, 1.0f));
             }
-            const size_t      n_sel = csv_picker_.selected().size();
+            const size_t      n_sel = csv_picker_.selected().size() * (csv_more_files() + 1);
             const std::string plot_label =
                 (n_sel > 1 ? "Plot " + std::to_string(n_sel) + " series" : std::string("Plot"))
                 + "###csv_plot";
@@ -951,7 +1001,7 @@ void ImGuiIntegration::draw_csv_dialog()
     else if (plot)
         plot_csv_selection();
     else if (!open)
-        csv_dialog_open_ = false;
+        leave_csv_picker();
     else if (read_again)
     {
         csv_dialog_open_ = false;   // while a large file is read
@@ -1099,8 +1149,10 @@ void ImGuiIntegration::finish_csv_replacement(const std::string&             fro
 bool ImGuiIntegration::plot_csv_selection()
 {
     csv_picker_.finish_x_formula();   // it may still be in the field
-    if (!csv_data_loaded_ || !csv_picker_.can_plot())
+    csv_picker_.set_more_files(csv_more_files());
+    if (!csv_data_loaded_ || !csv_plot_problem().empty())
         return false;
+    csv_dialog_open_ = false;
     if (csv_plot_cb_)
     {
         CsvPlotRequest request =
@@ -1119,30 +1171,54 @@ bool ImGuiIntegration::plot_csv_selection()
             csv->replace_data(csv_file_path_, request.data);
             csv->set_x_column(csv->file_id(csv_file_path_), request.x_col);
         }
-        // Everything the callback creates is one undo step: the series, and
-        // the subplots or the figure it made for them.
-        if (request.z_col < 0)
+        if (csv_more_files() == 0)
         {
-            plot_as_one_step(series_ops_host_,
-                             close_figure_fn_,
-                             "Plot CSV columns",
-                             [&]() { csv_plot_cb_(request); });
+            plot_csv_request(request);
+            return true;
         }
-        else
+        // The others first: all of them are one plot, and one undo step.
+        CsvRunsPlot    runs{std::move(request), {csv_runs_.begin(), csv_runs_.end()}};
+        std::uintmax_t bytes = 0;
+        for (const std::string& file : csv_runs_)
         {
-            const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot CSV columns");
-            csv_plot_cb_(request);
+            std::error_code ec;
+            if (const std::uintmax_t size = std::filesystem::file_size(file, ec); !ec)
+                bytes += size;
+            csv_drop_points_.erase(file);
+            std::erase(pending_csv_loads_, file);
         }
-        // The Data panel has the columns with the computed x now: a large file
-        // is not kept twice.
-        if (request.data != csv_picker_.shared_data())
-        {
-            csv_picker_.reset(nullptr);
-            csv_data_loaded_ = false;
-        }
+        runs.large = bytes >= CSV_ASYNC_BYTES;
+        csv_batch_index_ += csv_runs_.size();
+        csv_runs_.clear();
+        csv_runs_plot_ = std::move(runs);
+        read_csv_runs();
     }
-    csv_dialog_open_ = false;
     return true;
+}
+
+void ImGuiIntegration::plot_csv_request(const CsvPlotRequest& request)
+{
+    // Everything the callback creates is one undo step: the series, and
+    // the subplots or the figure it made for them.
+    if (request.z_col < 0)
+    {
+        plot_as_one_step(series_ops_host_,
+                         close_figure_fn_,
+                         "Plot CSV columns",
+                         [&]() { csv_plot_cb_(request); });
+    }
+    else
+    {
+        const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot CSV columns");
+        csv_plot_cb_(request);
+    }
+    // The Data panel has the columns with the computed x now: a large file
+    // is not kept twice.
+    if (request.data != csv_picker_.shared_data())
+    {
+        csv_picker_.reset(nullptr);
+        csv_data_loaded_ = false;
+    }
 }
 
 void ImGuiIntegration::draw_custom_transform_dialog()
@@ -2138,6 +2214,21 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                                               series_owner,
                                               std::move(label),
                                               [&]() { target->visible(!target->visible()); });
+            }
+            // A file compared with others in this figure: all of its curves at once.
+            std::string file;
+            if (const auto curves = csv_curves_of_file(figure, *target, &file); curves.size() >= 2)
+            {
+                const bool        show = !target->visible();
+                const std::string verb = show ? "Show " : "Hide ";
+                const std::string name = fit_name(file);
+                if (series_item((verb + visual_order(name) + " in all plots").c_str(),
+                                "file_visible",
+                                false))
+                {
+                    ui::log_ui_action("axes_context_menu", "file_visibility", "ok");
+                    series_ops::set_visible(series_ops_host_, figure, curves, show, verb + file);
+                }
             }
             if (series_item("Rename...", "rename", false))
             {

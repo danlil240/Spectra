@@ -2,7 +2,9 @@
 // plot_csv_column(), so offsets, datetime axes and labels cannot diverge.
 
 #include <cmath>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -15,7 +17,10 @@
 
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_picker_model.hpp"
+#include "ui/commands/plot_kind.hpp"
+#include "ui/commands/series_ops.hpp"
 #include "ui/data/csv_plot.hpp"
+#include "ui/data/csv_runs.hpp"
 #include "ui/data/time_axis.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "core/data_binding.hpp"
@@ -1035,4 +1040,259 @@ TEST(CsvPicker, TheUserSeesAndChangesAnAmbiguousDateOrder)
 
     m.reset(parse("day,v\n01/02/2024,1\n13/02/2024,2\n"));
     EXPECT_FALSE(m.x_date_ambiguous());
+}
+
+// ─── Several files with the same columns ────────────────────────────────────
+
+namespace
+{
+
+// Three runs, their columns not the same length; `kind` and `layout` as asked.
+CsvPlotRequest three_runs(CsvPlotLayout layout)
+{
+    CsvPlotRequest r;
+    r.path   = "/data/run1.csv";
+    r.data   = parse("t,speed,alt\n0,1,10\n1,2,20\n");
+    r.y_cols = {1, 2};
+    r.layout = layout;
+    r.more   = {{"/data/run2.csv", parse("t,speed,alt\n0,3,30\n1,4,40\n2,5,50\n")},
+                {"/data/run3.csv", parse("t,speed,alt\n0,6,60\n1,7,70\n")}};
+    return r;
+}
+
+std::vector<std::string> labels(const Axes& ax)
+{
+    std::vector<std::string> out;
+    for (const auto& s : ax.series())
+        out.push_back(s->label());
+    return out;
+}
+
+}   // namespace
+
+TEST(CsvRuns, OneSubplotPerColumnWithALinePerFile)
+{
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, three_runs(CsvPlotLayout::Subplots)), 6u);
+    ASSERT_EQ(fig.axes().size(), 2u);
+    const Axes& speed = *fig.axes()[0];
+    const Axes& alt   = *fig.axes()[1];
+    EXPECT_EQ(labels(speed),
+              (std::vector<std::string>{"speed (run1)", "speed (run2)", "speed (run3)"}));
+    EXPECT_EQ(labels(alt), (std::vector<std::string>{"alt (run1)", "alt (run2)", "alt (run3)"}));
+    EXPECT_EQ(speed.ylabel(), "speed");
+    EXPECT_EQ(alt.ylabel(), "alt");
+    for (size_t i = 0; i < 3; ++i)
+        EXPECT_EQ(speed.series()[i]->auto_color_index(), alt.series()[i]->auto_color_index());
+    EXPECT_NE(speed.series()[0]->auto_color_index(), speed.series()[1]->auto_color_index());
+    // The longest file is in view.
+    EXPECT_GE(alt.x_limits().max, 2.0);
+    EXPECT_GE(alt.y_limits().max, 70.0);
+    const auto binding = parse_data_binding(alt.series()[1]->data_binding());
+    ASSERT_TRUE(binding);
+    EXPECT_EQ(binding->source, "/data/run2.csv");
+    EXPECT_EQ(binding->field, "alt");
+}
+
+TEST(CsvRuns, AColumnThatIsTextInOneFileLeavesTheColoursAlone)
+{
+    CsvPlotRequest r = three_runs(CsvPlotLayout::Subplots);
+    r.more[0].data   = parse("t,speed,alt\n0,3,high\n1,4,low\n");
+    EXPECT_EQ(csv_run_problems(r, r.more[0]), "alt is a text column");
+    EXPECT_EQ(csv_run_problems(r, r.more[1]), "");
+
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, r), 5u);
+    const Axes& speed = *fig.axes()[0];
+    const Axes& alt   = *fig.axes()[1];
+    EXPECT_EQ(labels(alt), (std::vector<std::string>{"alt (run1)", "alt (run3)"}));
+    EXPECT_EQ(alt.series()[1]->auto_color_index(), speed.series()[2]->auto_color_index());
+}
+
+TEST(CsvRuns, OneColumnGoesOnOneAxes)
+{
+    CsvPlotRequest r = three_runs(CsvPlotLayout::SameAxes);
+    r.y_cols         = {2};
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, r), 3u);
+    ASSERT_EQ(fig.axes().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->ylabel(), "alt");
+    EXPECT_EQ(labels(*fig.axes()[0]),
+              (std::vector<std::string>{"alt (run1)", "alt (run2)", "alt (run3)"}));
+}
+
+TEST(CsvRuns, HistogramsOfTheFilesShareTheirBins)
+{
+    CsvPlotRequest r = three_runs(CsvPlotLayout::Subplots);
+    r.kind           = PlotKind::Histogram;
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, r), 6u);
+    ASSERT_EQ(fig.axes().size(), 2u);
+    const Axes& alt = *fig.axes()[1];
+    ASSERT_EQ(labels(alt), (std::vector<std::string>{"alt (run1)", "alt (run2)", "alt (run3)"}));
+    EXPECT_EQ(alt.xlabel(), "alt");
+    EXPECT_EQ(alt.series()[2]->auto_color_index(), fig.axes()[0]->series()[2]->auto_color_index());
+    EXPECT_NE(alt.series()[0]->auto_color_index(), alt.series()[2]->auto_color_index());
+}
+
+TEST(CsvRuns, ALaterFileGoesOnThePlotsWithItsColumns)
+{
+    CsvPlotRequest first = three_runs(CsvPlotLayout::Subplots);
+    first.more.clear();
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, first), 2u);
+    // speed was zoomed by the user, alt was not.
+    fig.axes_mut()[0]->ylim(0.0, 1.0);
+
+    CsvPlotRequest later = three_runs(CsvPlotLayout::MatchByName);
+    later.path           = "/data/run4.csv";
+    later.data           = parse("t,alt,speed\n0,100,8\n5,200,9\n");
+    later.more.clear();
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, later), 2u);
+    ASSERT_EQ(fig.axes().size(), 2u);
+    const Axes& speed = *fig.axes()[0];
+    const Axes& alt   = *fig.axes()[1];
+    EXPECT_EQ(labels(speed), (std::vector<std::string>{"speed (run1)", "speed (run4)"}));
+    EXPECT_EQ(labels(alt), (std::vector<std::string>{"alt (run1)", "alt (run4)"}));
+    EXPECT_EQ(speed.series()[1]->auto_color_index(), alt.series()[1]->auto_color_index());
+    EXPECT_NE(speed.series()[1]->auto_color_index(), speed.series()[0]->auto_color_index());
+    EXPECT_NE(alt.series()[1]->auto_color_index(), alt.series()[0]->auto_color_index());
+    EXPECT_DOUBLE_EQ(speed.y_limits().max, 1.0);
+    EXPECT_GE(alt.y_limits().max, 200.0);
+
+    // Against another x, or without a plot for one of the columns: not at all.
+    later.x_col  = 2;
+    later.y_cols = {1};
+    EXPECT_EQ(csv_axes_with_columns(fig, later), std::vector<Axes*>{nullptr});
+    EXPECT_EQ(plot_csv_selection(fig, nullptr, later), 0u);
+    later.data    = parse("t,alt,rpm\n0,1,2\n1,2,3\n");
+    later.x_col   = 0;
+    later.y_cols  = {1, 2};
+    const auto on = csv_axes_with_columns(fig, later);
+    ASSERT_EQ(on.size(), 2u);
+    EXPECT_EQ(on[0], fig.axes()[1].get());
+    EXPECT_EQ(on[1], nullptr);
+    EXPECT_EQ(plot_csv_selection(fig, nullptr, later), 0u);
+}
+
+TEST(CsvRuns, XIsMadeAsInTheFirstFile)
+{
+    // By the same formula.
+    CsvPickerModel m;
+    m.reset(parse("sec,nanosec,ax\n5,500000000,1\n6,0,2\n"));
+    m.use_seconds_fraction();
+    const auto  first = m.plot_data();
+    const int   x     = m.plot_x_col();
+    std::string error;
+    auto        run = csv_with_x_like(*first, x, parse("sec,nanosec,ax\n8,250000000,1\n"), &error);
+    ASSERT_TRUE(run) << error;
+    ASSERT_EQ(run->num_cols, 4u);
+    EXPECT_DOUBLE_EQ(run->columns[3][0], 8.25);
+    EXPECT_EQ(run->x_formula, first->x_formula);
+
+    // Dates that read both ways are read in the order chosen for the first.
+    CsvPickerModel dates;
+    dates.reset(parse("day,v\n01/02/2024,1\n03/04/2024,2\n"));
+    dates.set_x_date_order(CsvDateOrder::MonthFirst);
+    const auto other = parse("day,v\n05/06/2024,1\n07/08/2024,2\n");
+    run              = csv_with_x_like(*dates.plot_data(), 0, other, &error);
+    ASSERT_TRUE(run);
+    EXPECT_EQ(run->date_order(0), CsvDateOrder::MonthFirst);
+    dates.set_x_date_order(CsvDateOrder::DayFirst);
+    run = csv_with_x_like(*dates.plot_data(), 0, other, &error);
+    ASSERT_TRUE(run);
+    EXPECT_EQ(run->date_order(0), CsvDateOrder::DayFirst);
+
+    // No numbers to plot against.
+    EXPECT_FALSE(csv_with_x_like(*parse("t,v\n0,1\n1,2\n"), 0, parse("t,v\na,1\nb,2\n"), &error));
+    EXPECT_EQ(error, "t is a text column");
+}
+
+TEST(CsvRuns, RowsAreSortedInEveryFile)
+{
+    CsvPlotRequest r;
+    r.path   = "/data/run1.csv";
+    r.data   = parse("t,v\n0,1\n1,2\n");
+    r.y_cols = {1};
+    r.more   = {{"/data/run2.csv", parse("t,v\n2,5\n0,3\n1,4\n")}};
+    EXPECT_EQ(csv_run_problems(r, r.more[0]), "t is not in increasing order");
+    r.sort_by_x = true;
+    EXPECT_EQ(csv_run_problems(r, r.more[0]), "");
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, r), 2u);
+    const auto& line = dynamic_cast<const LineSeries&>(*fig.axes()[0]->series()[1]);
+    EXPECT_DOUBLE_EQ(abs_y(line, 0), 3.0);
+    EXPECT_DOUBLE_EQ(abs_x(line, 2), 2.0);
+}
+
+TEST(CsvRuns, ColumnsOfAFileComeFromItsFirstRows)
+{
+    const auto path = std::filesystem::temp_directory_path() / "spectra_csv_runs_head.csv";
+    {
+        std::ofstream out(path);
+        out << "units;in SI\nt;v\n";
+        for (int i = 0; i < 60000; ++i)
+            out << i << ";" << i << "\n";
+    }
+    CsvOptions options;
+    options.header_line = 2;
+    EXPECT_EQ(csv_file_columns(path.string(), options), (std::vector<std::string>{"t", "v"}));
+    std::filesystem::remove(path);
+    EXPECT_TRUE(csv_file_columns(path.string(), options).empty());
+}
+
+TEST(CsvRuns, AFileIsHiddenInEveryPlotAsOneStep)
+{
+    Figure fig;
+    plot_csv_selection(fig, nullptr, three_runs(CsvPlotLayout::Subplots));
+    UndoManager      undo;
+    series_ops::Host host;
+    host.undo = &undo;
+    std::string name;
+    const auto  run3 = csv_curves_of_file(fig, *fig.axes()[0]->series()[2], &name);
+    EXPECT_EQ(name, "run3.csv");
+    ASSERT_EQ(run3.size(), 2u);
+    const double before = fig.axes()[1]->y_limits().max;
+    series_ops::set_visible(host, fig, run3, false, "Hide run3.csv");
+    for (const auto& ax : fig.axes())
+    {
+        EXPECT_TRUE(ax->series()[0]->visible());
+        EXPECT_TRUE(ax->series()[1]->visible());
+        EXPECT_FALSE(ax->series()[2]->visible());
+    }
+    EXPECT_LT(fig.axes()[1]->y_limits().max, before) << "the other plot fits what is left, too";
+    ASSERT_TRUE(undo.undo());
+    EXPECT_FALSE(undo.can_undo());
+    EXPECT_TRUE(fig.axes()[0]->series()[2]->visible());
+    EXPECT_TRUE(fig.axes()[1]->series()[2]->visible());
+
+    // Files of one name in folders of their own.
+    CsvPlotRequest folders = three_runs(CsvPlotLayout::Subplots);
+    folders.path           = "/run1/imu.csv";
+    folders.more[0].path   = "/run2/imu.csv";
+    folders.more[1].path   = "/run3/imu.csv";
+    Figure same_name;
+    plot_csv_selection(same_name, nullptr, folders);
+    EXPECT_EQ(same_name.axes()[0]->series()[1]->label(), "speed (run2/imu.csv)");
+    csv_curves_of_file(same_name, *same_name.axes()[0]->series()[1], &name);
+    EXPECT_EQ(name, "run2/imu.csv");
+
+    // One file alone is compared with nothing.
+    CsvPlotRequest alone = three_runs(CsvPlotLayout::Subplots);
+    alone.more.clear();
+    Figure single;
+    plot_csv_selection(single, nullptr, alone);
+    EXPECT_TRUE(csv_curves_of_file(single, *single.axes()[0]->series()[0]).empty());
+}
+
+TEST(CsvPickerModel, SuggestsALayoutForSeveralFiles)
+{
+    CsvPickerModel m;
+    m.reset(parse("t,a,b\n0,1,2\n1,2,3\n"));
+    EXPECT_EQ(m.layout(false), CsvPlotLayout::SameAxes);
+    m.set_more_files(4);
+    EXPECT_EQ(m.layout(false), CsvPlotLayout::Subplots);
+    EXPECT_EQ(m.layout(true), CsvPlotLayout::NewFigure);
+    m.toggle(2);
+    EXPECT_EQ(m.layout(false), CsvPlotLayout::SameAxes);
 }

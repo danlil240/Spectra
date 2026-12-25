@@ -8,6 +8,7 @@
     #include <cmath>
     #include <cstdio>
     #include <format>
+    #include <span>
 
     #define GLFW_INCLUDE_NONE
     #define GLFW_INCLUDE_VULKAN
@@ -36,6 +37,7 @@
     #include "spectra_icon_embedded.hpp"
 
     #include "ui/figures/subplot_ops.hpp"
+    #include "ui/data/csv_runs.hpp"
     #include "ui/imgui/nav_request.hpp"
     #include "ui/imgui/platform_windows.hpp"
     #include "ui/imgui/popup_keys.hpp"
@@ -612,7 +614,7 @@ bool ImGuiIntegration::has_active_chrome_animations() const
         return true;
     // A CSV file parsing on the worker thread: the progress bar moves and the
     // result is picked up on a frame.
-    if (csv_load_ || !pending_csv_replacements_.empty())
+    if (csv_load_ || csv_runs_plot_ || !pending_csv_replacements_.empty())
         return true;
     // The same for a large file of a layout, and for a large log.
     if (layout_session_ && layout_session_->loading())
@@ -2343,12 +2345,10 @@ void ImGuiIntegration::process_pending_opens()
             const std::string path     = csv_load_->path;
             const std::string replaces = csv_load_->replaces;
             csv_load_.reset();
-            if (replaces.empty())
-                finish_csv_load(path, std::move(data));
-            else
-                finish_csv_replacement(replaces, path, std::move(data));
+            csv_loaded(path, replaces, std::move(data));
         }
     }
+    read_csv_runs();
     if (!csv_load_ && !pending_csv_replacements_.empty())
     {
         const auto [from, to] = std::move(pending_csv_replacements_.front());
@@ -2370,7 +2370,7 @@ void ImGuiIntegration::process_pending_opens()
         if (!csv_load_)
             draw_log_loading();
     }
-    if (!csv_dialog_open_ && !csv_load_ && !pending_csv_loads_.empty())
+    if (!csv_dialog_open_ && !csv_load_ && !csv_runs_plot_ && !pending_csv_loads_.empty())
     {
         std::string path = std::move(pending_csv_loads_.front());
         pending_csv_loads_.pop_front();
@@ -2399,13 +2399,133 @@ void ImGuiIntegration::run_welcome_action(const std::string& id)
 void ImGuiIntegration::request_csv_load(const std::string& path)
 {
     // A new batch starts when nothing is open, loading or waiting.
-    if (!csv_dialog_open_ && !csv_load_ && pending_csv_loads_.empty())
+    if (!csv_dialog_open_ && !csv_load_ && !csv_runs_plot_ && pending_csv_loads_.empty())
     {
         csv_batch_total_ = 0;
         csv_batch_index_ = 0;
     }
     ++csv_batch_total_;
     pending_csv_loads_.push_back(path);
+    if (csv_dialog_open_)
+        find_csv_runs({path});
+}
+
+// "imu.csv" of the command line: series remember their file by its path.
+static std::string absolute_path(const std::string& file)
+{
+    std::error_code ec;
+    return std::filesystem::path(file).is_relative()
+               ? std::filesystem::absolute(file, ec).lexically_normal().string()
+               : file;
+}
+
+void ImGuiIntegration::find_csv_runs(const std::deque<std::string>& files)
+{
+    const CsvData* first = csv_picker_.data();
+    if (!csv_data_loaded_ || !first)
+        return;
+    for (const std::string& file : files)
+    {
+        // The same file again is no other run.
+        const std::string path = absolute_path(file);
+        const auto        is   = [&](const std::string& f) { return absolute_path(f) == path; };
+        if (path != csv_file_path_ && std::ranges::none_of(csv_runs_, is)
+            && csv_file_columns(path, first->options) == first->headers)
+            csv_runs_.push_back(file);
+    }
+}
+
+void ImGuiIntegration::leave_csv_picker()
+{
+    csv_dialog_open_ = false;
+    // Cancelled for all of them.
+    if (csv_more_files() == 0)
+        return;
+    csv_batch_index_ += csv_runs_.size();
+    for (const std::string& file : csv_runs_)
+        std::erase(pending_csv_loads_, file);
+    csv_runs_.clear();
+}
+
+void ImGuiIntegration::read_csv_runs()
+{
+    while (csv_runs_plot_ && !csv_load_)
+    {
+        if (!csv_runs_plot_->files.empty())
+        {
+            const std::string path = absolute_path(csv_runs_plot_->files.front());
+            csv_runs_plot_->files.pop_front();
+            const CsvOptions options = csv_runs_plot_->request.data->options;
+            start_csv_load(path, options, {}, csv_runs_plot_->large);
+            continue;
+        }
+        CsvRunsPlot done = std::move(*csv_runs_plot_);
+        csv_runs_plot_.reset();
+        // The plots may have changed while the files were read.
+        if (done.request.layout == CsvPlotLayout::MatchByName)
+        {
+            const auto on = current_figure_ ? csv_axes_with_columns(*current_figure_, done.request)
+                                            : std::vector<Axes*>{nullptr};
+            if (std::find(on.begin(), on.end(), nullptr) != on.end())
+                done.request.layout = CsvPlotLayout::NewFigure;
+        }
+        plot_csv_request(done.request);
+        // Those with other columns than their first rows showed get a picker.
+        for (auto it = done.other_columns.rbegin(); it != done.other_columns.rend(); ++it)
+            pending_csv_loads_.push_front(*it);
+        csv_batch_index_ -= std::min(csv_batch_index_, done.other_columns.size());
+        if (toasts_ && done.with_problems > 0)
+            toasts_->warning(done.with_problems == 1
+                                 ? std::string("One of the files has a problem")
+                                 : std::to_string(done.with_problems) + " files have problems",
+                             done.problems);
+    }
+}
+
+void ImGuiIntegration::add_csv_run(const std::string& path, std::shared_ptr<const CsvData> data)
+{
+    CsvRunsPlot&            plot      = *csv_runs_plot_;
+    const CsvData&          first     = *plot.request.data;
+    static constexpr size_t MOST_SAID = 3;
+    const auto              problem   = [&](const std::string& text)
+    {
+        if (++plot.with_problems <= MOST_SAID)
+            plot.problems += (plot.problems.empty() ? "" : "\n")
+                             + std::filesystem::path(path).filename().string() + ": " + text;
+        else if (plot.with_problems == MOST_SAID + 1)
+            plot.problems += "\n...";
+    };
+    if (!data || !data->error.empty())
+    {
+        problem(data ? data->error : "could not read the file");
+        return;
+    }
+    // A computed x is a column more.
+    const size_t in_file = first.num_cols - (first.x_formula.empty() ? 0 : 1);
+    if (!std::ranges::equal(data->headers, std::span(first.headers).first(in_file)))
+    {
+        plot.other_columns.push_back(path);
+        return;
+    }
+    std::string error;
+    data = csv_with_x_like(first, plot.request.x_col, std::move(data), &error);
+    if (!data)
+    {
+        problem(error);
+        return;
+    }
+    plot.request.more.push_back({path, data});
+    if (const std::string text = csv_run_problems(plot.request, plot.request.more.back());
+        !text.empty())
+        problem(text);
+    if (settings_store_)
+        settings_store_->add_recent_file(path);
+    if (auto* csv = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr)
+    {
+        csv->add_file(path, data);
+        csv->replace_data(path, data);
+        csv->set_x_column(csv->file_id(path), plot.request.x_col);
+    }
 }
 
 const CsvData& ImGuiIntegration::csv_data() const
@@ -2420,7 +2540,9 @@ std::string ImGuiIntegration::csv_dialog_title() const
     std::string  title =
         "Plot columns from "
         + (slash == std::string::npos ? csv_file_path_ : csv_file_path_.substr(slash + 1));
-    if (csv_batch_total_ > 1 && csv_batch_index_ >= 1)
+    if (const size_t more = csv_more_files())
+        title += " + " + std::to_string(more) + (more == 1 ? " file" : " files");
+    else if (csv_batch_total_ > 1 && csv_batch_index_ >= 1)
         title += " (" + std::to_string(csv_batch_index_) + " of " + std::to_string(csv_batch_total_)
                  + ")";
     return visual_order(title);
@@ -2428,11 +2550,13 @@ std::string ImGuiIntegration::csv_dialog_title() const
 
 void ImGuiIntegration::load_csv_into_dialog(const std::string& file)
 {
-    // "imu.csv" of the command line: series remember their file by its path.
-    std::error_code   ec;
-    const std::string path = std::filesystem::path(file).is_relative()
-                                 ? std::filesystem::absolute(file, ec).lexically_normal().string()
-                                 : file;
+    // Chosen in the file dialog while the files of a plot are read: after them.
+    if (csv_runs_plot_)
+    {
+        request_csv_load(file);
+        return;
+    }
+    const std::string path = absolute_path(file);
     // Opened directly (file dialog, automation) rather than from the queue.
     if (csv_batch_total_ == 0 || csv_batch_index_ >= csv_batch_total_)
     {
@@ -2444,26 +2568,35 @@ void ImGuiIntegration::load_csv_into_dialog(const std::string& file)
     csv_data_loaded_    = false;
     csv_import_options_ = false;
     csv_reload_count_   = 0;
+    csv_apply_to_all_   = true;
     csv_error_.clear();
     start_csv_load(path, {});
 }
 
+void ImGuiIntegration::csv_loaded(const std::string&             path,
+                                  const std::string&             replaces,
+                                  std::shared_ptr<const CsvData> data)
+{
+    if (!replaces.empty())
+        finish_csv_replacement(replaces, path, std::move(data));
+    else if (csv_runs_plot_)
+        add_csv_run(path, std::move(data));
+    else
+        finish_csv_load(path, std::move(data));
+}
+
 void ImGuiIntegration::start_csv_load(const std::string& path,
                                       const CsvOptions&  options,
-                                      const std::string& replaces)
+                                      const std::string& replaces,
+                                      bool               on_worker)
 {
-    // Small files parse faster than a thread starts; large ones (a 2M-row
-    // file takes seconds) go to a worker so the window stays responsive.
-    static constexpr std::uintmax_t ASYNC_THRESHOLD_BYTES = 4u * 1024u * 1024u;
-    std::error_code                 ec;
-    const std::uintmax_t            size = std::filesystem::file_size(path, ec);
-    if (ec || size < ASYNC_THRESHOLD_BYTES)
+    std::error_code      ec;
+    const std::uintmax_t size = std::filesystem::file_size(path, ec);
+    if (ec || (size < CSV_ASYNC_BYTES && !on_worker))
     {
-        auto data = std::make_shared<const CsvData>(parse_csv(path, nullptr, nullptr, options));
-        if (replaces.empty())
-            finish_csv_load(path, std::move(data));
-        else
-            finish_csv_replacement(replaces, path, std::move(data));
+        csv_loaded(path,
+                   replaces,
+                   std::make_shared<const CsvData>(parse_csv(path, nullptr, nullptr, options)));
         return;
     }
     csv_load_           = std::make_unique<CsvLoadJob>();
@@ -2495,6 +2628,8 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
     csv_error_       = data ? data->error : "Could not read the file";
     csv_data_loaded_ = csv_error_.empty();
     csv_picker_.reset(csv_data_loaded_ ? data : nullptr);
+    csv_runs_.clear();
+    find_csv_runs(pending_csv_loads_);
     if (!csv_data_loaded_)
     {
         // Nothing to pick from: say why and move on to the next queued file.
@@ -2517,6 +2652,36 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
     // Loaded files stay browsable in the Data sidebar (same data, not a copy).
     if (data_sidebar_ && data_sidebar_->csv_provider())
         data_sidebar_->csv_provider()->add_file(csv_file_path_, std::move(data));
+}
+
+std::string ImGuiIntegration::csv_match_problem() const
+{
+    const CsvData* data = csv_picker_.data();
+    if (!data || !current_figure_)
+        return "There is no plot yet";
+    if (csv_picker_.kind() == PlotKind::Histogram)
+        return "Histograms get plots of their own";
+    const std::vector<int> columns   = csv_picker_.selected_in_column_order();
+    const bool             by_column = csv_picker_.x_source() == CsvXSource::Column;
+    const auto             on        = csv_axes_with_columns(*current_figure_,
+                                          *data,
+                                          csv_picker_.x_col(),
+                                          by_column ? std::string() : csv_picker_.x_formula(),
+                                          columns);
+    for (size_t i = 0; i < on.size(); ++i)
+        if (!on[i])
+            return "No plot shows " + data->header(static_cast<size_t>(columns[i])) + " against "
+                   + csv_picker_.x_name();
+    return {};
+}
+
+std::string ImGuiIntegration::csv_plot_problem() const
+{
+    std::string problem = csv_picker_.blocked_reason();
+    if (problem.empty() && csv_picker_.z_col() < 0
+        && csv_picker_.layout(csv_target_has_other_data()) == CsvPlotLayout::MatchByName)
+        problem = csv_match_problem();
+    return problem;
 }
 
 bool ImGuiIntegration::csv_target_has_other_data() const

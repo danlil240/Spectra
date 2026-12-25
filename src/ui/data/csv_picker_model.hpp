@@ -119,8 +119,13 @@ class CsvPickerModel
     bool          layout_chosen() const { return layout_chosen_; }
     CsvPlotLayout layout(bool figure_has_other_data) const;
     // New figure when the target already shows other data; subplots when the
-    // selected columns' ranges differ by more than 10x; else the same axes.
+    // selected columns' ranges differ by more than 10x, or for several columns of
+    // several files; else the same axes.
     CsvPlotLayout suggested_layout(bool figure_has_other_data) const;
+
+    // How many other files are plotted with this one.
+    void   set_more_files(size_t count) { more_files_ = count; }
+    size_t more_files() const { return more_files_; }
 
     CsvPlotRequest make_request(const std::string& path, bool figure_has_other_data) const;
 
@@ -146,6 +151,7 @@ class CsvPickerModel
     mutable bool ranges_differ_       = false;
     mutable bool ranges_differ_valid_ = false;
     bool         sort_by_x_           = false;
+    size_t       more_files_          = 0;
     PlotKind     kind_                = PlotKind::Line;
     // x_in_order() scans the x column: cached per column.  A computed x is
     // scanned when its formula is complete.

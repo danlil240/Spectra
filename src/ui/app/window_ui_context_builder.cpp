@@ -139,7 +139,7 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
             plot_csv_selection(*fig, target, request);
             if (was_empty)
             {
-                fig_mgr.name_after_file(active_id, request.path);
+                fig_mgr.name_after_file(active_id, request.path, request.more.size());
                 document.data_file_plotted(active_id);
             }
         });
@@ -149,22 +149,32 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
     ui.imgui_ui->set_csv_replaced_callback(
         [&fig_mgr, &registry, undo = &ui.undo_mgr](const std::string& from, const std::string& to)
         {
-            const std::string     old_title = std::filesystem::path(from).stem().string();
-            const std::string     new_title = std::filesystem::path(to).stem().string();
-            std::vector<FigureId> renamed;
+            const std::string old_title = std::filesystem::path(from).stem().string();
+            const std::string new_title = std::filesystem::path(to).stem().string();
+            // "run1", or "run1 + 4 more": what follows the name of the file stays.
+            struct Tab
+            {
+                FigureId    id;
+                std::string rest;
+            };
+            std::vector<Tab> renamed;
             for (const FigureId id : fig_mgr.figure_ids())
             {
-                Figure* fig = registry.get(id);
-                if (fig && old_title != new_title && fig_mgr.get_title(id) == old_title
-                    && count_csv_series(std::span(&fig, 1), to) > 0)
-                    renamed.push_back(id);
+                Figure*           fig   = registry.get(id);
+                const std::string title = fig_mgr.get_title(id);
+                if (!fig || old_title == new_title || !title.starts_with(old_title)
+                    || count_csv_series(std::span(&fig, 1), to) == 0)
+                    continue;
+                std::string rest = title.substr(old_title.size());
+                if (rest.empty() || (rest.starts_with(" + ") && rest.ends_with(" more")))
+                    renamed.push_back({id, std::move(rest)});
             }
             const auto rename =
                 [&fig_mgr, renamed](const std::string& title, const std::string& other)
             {
-                for (const FigureId id : renamed)
-                    if (fig_mgr.get_title(id) == title)
-                        fig_mgr.set_title(id, other);
+                for (const Tab& tab : renamed)
+                    if (fig_mgr.get_title(tab.id) == title + tab.rest)
+                        fig_mgr.set_title(tab.id, other + tab.rest);
             };
             if (renamed.empty())
                 return;

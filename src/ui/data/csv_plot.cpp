@@ -6,6 +6,9 @@
 #include <filesystem>
 #include <format>
 #include <limits>
+#include <list>
+#include <optional>
+#include <set>
 #include <span>
 
 #include <spectra/axes.hpp>
@@ -412,6 +415,86 @@ LineSeries* plot_csv_column(Axes&              ax,
     return &line;
 }
 
+std::vector<Axes*> csv_axes_with_columns(Figure&                 fig,
+                                         const CsvData&          data,
+                                         int                     x_col,
+                                         const std::string&      x_formula,
+                                         const std::vector<int>& columns)
+{
+    std::vector<Axes*> out;
+    for (const int c : columns)
+    {
+        Axes* found = nullptr;
+        if (valid_column(data, c))
+        {
+            const size_t      y       = static_cast<size_t>(c);
+            const std::string field   = data.header(y);
+            const std::string x_field = x_formula.empty() && !plots_against_row(data, x_col, y)
+                                            ? data.header(static_cast<size_t>(x_col))
+                                            : std::string();
+            fig.for_each_axes(
+                [&](AxesBase* base)
+                {
+                    Axes* ax = dynamic_cast<Axes*>(base);
+                    if (found || !ax)
+                        return;
+                    for (const auto& s : ax->series())
+                    {
+                        const auto has = s ? parse_data_binding(s->data_binding())
+                                           : std::optional<DataBinding>{};
+                        if (has && has->scheme == BindingScheme::Csv && has->field == field
+                            && has->x_field == x_field && has->x_formula == x_formula
+                            && has->steps.empty())
+                            found = ax;
+                    }
+                });
+        }
+        out.push_back(found);
+    }
+    return out;
+}
+
+std::vector<Axes*> csv_axes_with_columns(Figure& fig, const CsvPlotRequest& request)
+{
+    const CsvData& data = *request.data;
+    const bool     computed =
+        valid_column(data, request.x_col) && data.is_computed(static_cast<size_t>(request.x_col));
+    return csv_axes_with_columns(fig,
+                                 data,
+                                 request.x_col,
+                                 computed ? data.x_formula : std::string(),
+                                 request.y_cols);
+}
+
+std::vector<Series*> csv_curves_of_file(const Figure& fig, const Series& series, std::string* name)
+{
+    const auto of = parse_data_binding(series.data_binding());
+    if (!of || of->scheme != BindingScheme::Csv)
+        return {};
+    std::vector<Series*>     out;
+    std::vector<std::string> others;
+    fig.for_each_axes(
+        [&](AxesBase* ax)
+        {
+            for (auto& s : ax->series_mut())
+            {
+                const auto binding =
+                    s ? parse_data_binding(s->data_binding()) : std::optional<DataBinding>{};
+                if (!binding || binding->scheme != BindingScheme::Csv)
+                    continue;
+                if (same_csv_source(binding->source, of->source))
+                    out.push_back(s.get());
+                else
+                    others.push_back(binding->source);
+            }
+        });
+    if (others.empty())
+        return {};
+    if (name)
+        *name = csv_short_name(of->source, others);
+    return out;
+}
+
 Axes* csv_axes_at(Figure& fig, float x, float y)
 {
     for (const auto& ax : fig.axes())
@@ -446,6 +529,26 @@ Axes* draw_as(Figure& fig, Axes& ax, LineSeries& line, PlotKind kind)
                 if (sp.get() == made)
                     return a.get();
     return &ax;
+}
+
+// Palette slots for `count` files, a slot no curve on any of `axes` has for each.
+std::vector<int> free_color_slots(const std::vector<Axes*>& axes, size_t count)
+{
+    std::set<int> used;
+    for (const Axes* ax : axes)
+    {
+        const Axes* const other = ax->is_twin() ? ax->twin_host() : ax->twin();
+        for (const Axes* a : {ax, other})
+            if (a)
+                for (const auto& s : a->series())
+                    if (s)
+                        used.insert(s->auto_color_index());
+    }
+    std::vector<int> out;
+    for (int slot = 0; out.size() < count; ++slot)
+        if (!used.contains(slot))
+            out.push_back(slot);
+    return out;
 }
 
 }   // namespace
@@ -506,28 +609,85 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
         return added;
     }
 
+    // The files: this one and those plotted with it.
+    struct Run
+    {
+        const std::string* path;
+        const CsvData*     data;
+        const LineSeries*  same_x = nullptr;
+    };
+    std::vector<Run>         runs{{&file, &data}};
+    std::list<CsvData>       more_sorted;
+    std::vector<std::string> sources{std::filesystem::path(file).generic_string()};
+    for (const CsvPlotRun& run : request.more)
+    {
+        if (!run.data || run.data->num_rows == 0)
+            continue;
+        const CsvData* rows = run.data.get();
+        if (request.sort_by_x && valid_column(*rows, request.x_col))
+            rows =
+                &more_sorted.emplace_back(csv_sorted_by(*rows, static_cast<size_t>(request.x_col)));
+        runs.push_back({&run.path, rows});
+        sources.push_back(std::filesystem::path(run.path).generic_string());
+    }
+    const bool several = runs.size() > 1;
+
     // The lines share the samples of the x column; x itself is plotted against
     // the row number.
-    const LineSeries* same_x = nullptr;
-    const auto        plot   = [&](Axes& ax, int column)
+    const auto plot = [&](Axes& ax, int column, size_t r)
     {
-        const bool  is_x = column == request.x_col;
-        LineSeries* line = plot_csv_column(ax,
-                                           data,
-                                           file,
+        Run&         run  = runs[r];
+        const bool   is_x = column == request.x_col;
+        const size_t y    = static_cast<size_t>(column);
+        LineSeries*  line = plot_csv_column(ax,
+                                           *run.data,
+                                           *run.path,
                                            request.x_col,
-                                           static_cast<size_t>(column),
+                                           y,
                                            nullptr,
-                                           is_x ? nullptr : same_x);
+                                           is_x ? nullptr : run.same_x);
         if (line && !is_x && request.kind == PlotKind::Line)
-            same_x = line;
+            run.same_x = line;
+        // Named after its file from the start: a bar or a histogram does not
+        // remember which one it is from, for the next one to rename it.
+        if (line && several && line->label() == run.data->header(y))
+            line->label(label_with_file(line->label(), sources[r], sources));
         return line;
     };
 
-    size_t     added = 0;
-    const bool subplots =
-        request.layout == CsvPlotLayout::Subplots
-        || (request.layout == CsvPlotLayout::NewFigure && csv_ranges_differ(data, y_cols));
+    size_t added = 0;
+    if (request.layout == CsvPlotLayout::MatchByName)
+    {
+        const std::vector<Axes*> on = csv_axes_with_columns(fig, request);
+        if (on.size() != y_cols.size() || std::find(on.begin(), on.end(), nullptr) != on.end())
+            return 0;
+        const std::vector<int> slots = free_color_slots(on, runs.size());
+        // The views that show all of their data go on doing so.  Asked before the
+        // first curve: subplots that share x change together.
+        std::vector<Axes*> fitted;
+        for (Axes* ax : on)
+            if (!view_differs_from_fit(*ax))
+                fitted.push_back(ax);
+        for (size_t k = 0; k < y_cols.size(); ++k)
+        {
+            for (size_t r = 0; r < runs.size(); ++r)
+            {
+                if (LineSeries* line = plot(*on[k], y_cols[k], r))
+                {
+                    line->set_auto_color_index(slots[r]);
+                    draw_as(fig, *on[k], *line, request.kind);
+                    ++added;
+                }
+            }
+        }
+        for (Axes* ax : fitted)
+            ax->auto_fit();
+        return added;
+    }
+
+    const bool subplots = request.layout == CsvPlotLayout::Subplots
+                          || (request.layout == CsvPlotLayout::NewFigure
+                              && (several || csv_ranges_differ(data, y_cols)));
     if (subplots && y_cols.size() >= 2 && fig.grid_cols() <= 1)
     {
         // Subplots that already hold data stay; the new ones go below them.
@@ -541,18 +701,36 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
         std::vector<Axes*> made;
         for (size_t k = 0; k < y_cols.size(); ++k)
         {
-            Axes& ax = fig.subplot(rows, 1, static_cast<int>(used + k + 1));
-            if (LineSeries* line = plot(ax, y_cols[k]))
+            Axes&             ax     = fig.subplot(rows, 1, static_cast<int>(used + k + 1));
+            const std::string y_name = axis_label(data, static_cast<size_t>(y_cols[k]));
+            bool              any    = false;
+            for (size_t r = 0; r < runs.size(); ++r)
             {
+                LineSeries* line = plot(ax, y_cols[k], r);
+                if (!line)
+                    continue;
                 if (ax.ylabel().empty())
-                    ax.ylabel(axis_label(data, static_cast<size_t>(y_cols[k])));
+                    ax.ylabel(y_name);
+                // A file has the same colour in every subplot, also below one that
+                // it has no curve in.
+                if (several)
+                    line->set_auto_color_index(static_cast<int>(r));
                 // Each column's histogram is alone on its subplot: the next
                 // palette colour per column, as lines on one axes get.
-                if (request.kind == PlotKind::Histogram && line->has_auto_color())
+                else if (request.kind == PlotKind::Histogram && line->has_auto_color())
                     line->set_auto_color_index(static_cast<int>(k));
                 draw_as(fig, ax, *line, request.kind);
-                made.push_back(&ax);
+                any = true;
                 ++added;
+            }
+            if (!any)
+                continue;
+            made.push_back(&ax);
+            if (several && request.kind == PlotKind::Histogram)
+            {
+                align_histograms(ax);
+                ax.xlabel(y_name);
+                ax.auto_fit();
             }
         }
         // Histograms: each subplot keeps its own values axis.
@@ -578,12 +756,15 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
     Axes* col_ax = ax;
     for (int c : y_cols)
     {
-        if (LineSeries* line = plot(*col_ax, c))
+        for (size_t r = 0; r < runs.size(); ++r)
         {
-            Axes* on = draw_as(fig, *col_ax, *line, request.kind);
-            if (request.kind == PlotKind::Histogram)
-                col_ax = on;
-            ++added;
+            if (LineSeries* line = plot(*col_ax, c, r))
+            {
+                Axes* on = draw_as(fig, *col_ax, *line, request.kind);
+                if (request.kind == PlotKind::Histogram)
+                    col_ax = on;
+                ++added;
+            }
         }
     }
     if (request.kind == PlotKind::Histogram && col_ax->series().size() > 1)

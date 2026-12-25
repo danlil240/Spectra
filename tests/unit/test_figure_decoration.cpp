@@ -850,3 +850,104 @@ TEST(FigureDecoration, ExportsDoNotHaveTheScaleOfTheDisplay)
         EXPECT_EQ(d.pixel_scale, 1.0f);
     EXPECT_EQ(frame.renderer.stroke_scale(), 2.0f) << "the window's next frame";
 }
+
+namespace
+{
+
+size_t text_vertices(const GpuFrame& frame)
+{
+    size_t n = 0;
+    for (const LoggedDraw& d : frame.backend.draws)
+        if (d.pipeline == PipelineType::Text)
+            n += d.vertices;
+    return n;
+}
+
+void titled(Axes& ax)
+{
+    ax.line(kX, kY);
+    name_axes(ax, "speed test");
+}
+
+}   // namespace
+
+TEST(FigureDecoration, HiddenAxesLeaveOnlyTheTitleAndTheData)
+{
+    Figure fig({.width = 600, .height = 400});
+    auto&  ax = fig.subplot(1, 1, 1);
+    titled(ax);
+    ax.minor_ticks(true);
+    {
+        GpuFrame          frame(fig);
+        const std::string svg = SvgExporter::to_string(fig);
+        ASSERT_NE(frame.backend.geometry_of(PipelineType::Grid), "");
+        for (const char* part : {"class=\"axis\"", "class=\"grid", "time (s)", "speed (m/s)"})
+            ASSERT_NE(svg.find(part), std::string::npos) << part;
+    }
+
+    ax.show_axes(false);
+    GpuFrame          frame(fig);
+    const std::string svg = SvgExporter::to_string(fig);
+    EXPECT_EQ(frame.backend.geometry_of(PipelineType::Grid), "");
+    for (const char* part : {"class=\"axis\"", "class=\"grid", "time (s)", "speed (m/s)"})
+        EXPECT_EQ(svg.find(part), std::string::npos) << part;
+    EXPECT_NE(svg.find("speed test"), std::string::npos);
+    EXPECT_FALSE(frame.backend.series_draws().empty());
+
+    // The text left is the title's.
+    Figure plain({.width = 600, .height = 400});
+    auto&  bare = plain.subplot(1, 1, 1);
+    bare.line(kX, kY);
+    bare.title("speed test");
+    bare.xticks({});
+    bare.yticks({});
+    EXPECT_EQ(text_vertices(frame), text_vertices(GpuFrame(plain)));
+
+    ax.show_axes(true);
+    EXPECT_NE(GpuFrame(fig).backend.geometry_of(PipelineType::Grid), "");
+}
+
+// The labels of hidden axes take no room: the plot can fill the figure.
+TEST(FigureDecoration, HiddenAxesReserveNoRoom)
+{
+    Figure fig({.width = 600, .height = 400});
+    auto&  st      = fig.style();
+    st.margin_left = st.margin_right = st.margin_top = st.margin_bottom = 0.0f;
+    auto& ax                                                            = fig.subplot(1, 1, 1);
+    titled(ax);
+    ax.title("");
+    fig.compute_layout();
+    ASSERT_GT(ax.viewport().x, 0.0f);
+
+    ax.show_axes(false);
+    fig.compute_layout();
+    EXPECT_EQ(ax.viewport().x, 0.0f);
+    EXPECT_EQ(ax.viewport().y, 0.0f);
+    EXPECT_EQ(ax.viewport().w, 600.0f);
+    EXPECT_EQ(ax.viewport().h, 400.0f);
+}
+
+// A twin shares the plot of its host: hiding the host's axes hides both,
+// hiding the twin's leaves the host's.
+TEST(FigureDecoration, HidingTheHostHidesItsTwin)
+{
+    auto drawn = [](bool host_visible, bool twin_visible)
+    {
+        Figure fig({.width = 600, .height = 400});
+        auto&  host = fig.subplot(1, 1, 1);
+        host.line(kX, kY);
+        host.ylabel("left");
+        auto& twin = host.twinx();
+        twin.line(kX, kY);
+        twin.ylabel("right");
+        host.show_axes(host_visible);
+        twin.show_axes(twin_visible);
+        fig.compute_layout();
+        const std::string svg = SvgExporter::to_string(fig);
+        return std::pair{svg.find("left<") != std::string::npos,
+                         svg.find("right<") != std::string::npos};
+    };
+    EXPECT_EQ(drawn(true, true), (std::pair{true, true}));
+    EXPECT_EQ(drawn(true, false), (std::pair{true, false}));
+    EXPECT_EQ(drawn(false, true), (std::pair{false, false}));
+}

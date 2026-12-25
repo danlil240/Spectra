@@ -81,6 +81,7 @@ void capture_generated(const spectra::Axes3D& obj, spectra::doc::fb::Axes3DState
     s.label_size = obj.axis_style().label_size;
     s.title_size = obj.axis_style().title_size;
     s.tick_size = obj.axis_style().tick_size;
+    s.axes_visible = obj.axes_visible();
 }
 
 void apply_generated(const spectra::doc::fb::Axes3DStateT& s, spectra::Axes3D& obj)
@@ -126,6 +127,7 @@ void apply_generated(const spectra::doc::fb::Axes3DStateT& s, spectra::Axes3D& o
     obj.axis_style().label_size = s.label_size;
     obj.axis_style().title_size = s.title_size;
     obj.axis_style().tick_size = s.tick_size;
+    obj.show_axes(s.axes_visible);
 }
 
 // ─── AxesState (spectra::Axes) ──────────────────────────────────────
@@ -157,6 +159,7 @@ void capture_generated(const spectra::Axes& obj, spectra::doc::fb::AxesStateT& s
     s.title_size = obj.axis_style().title_size;
     s.grid_width = obj.axis_style().grid_width;
     s.tick_size = obj.axis_style().tick_size;
+    s.axes_visible = obj.axes_visible();
 }
 
 void apply_generated(const spectra::doc::fb::AxesStateT& s, spectra::Axes& obj)
@@ -186,6 +189,7 @@ void apply_generated(const spectra::doc::fb::AxesStateT& s, spectra::Axes& obj)
     obj.axis_style().title_size = s.title_size;
     obj.axis_style().grid_width = s.grid_width;
     obj.axis_style().tick_size = s.tick_size;
+    obj.show_axes(s.axes_visible);
 }
 
 // ─── BandState (spectra::BandSeries) ────────────────────────────────

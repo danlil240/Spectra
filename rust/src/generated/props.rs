@@ -138,6 +138,8 @@ pub enum Axes3dProp {
     DefaultLineWidth(f32),
     /// `default_marker_size`, default `6`. Of series added later.
     DefaultMarkerSize(f32),
+    /// `axes_visible`, default `true`. The grid, border or box, ticks, labels and arrows; not the title or the data.
+    AxesVisible(bool),
 }
 
 impl Prop for Axes3dProp {
@@ -179,6 +181,7 @@ impl Prop for Axes3dProp {
             Self::TickSize(v) => Field::new("tick_size", doc::Axes3DState::VT_TICK_SIZE, Value::Float(*v), None),
             Self::DefaultLineWidth(v) => Field::new("default_line_width", doc::Axes3DState::VT_DEFAULT_LINE_WIDTH, Value::Float(*v), None),
             Self::DefaultMarkerSize(v) => Field::new("default_marker_size", doc::Axes3DState::VT_DEFAULT_MARKER_SIZE, Value::Float(*v), None),
+            Self::AxesVisible(v) => Field::new("axes_visible", doc::Axes3DState::VT_AXES_VISIBLE, Value::Bool(*v), None),
         }
     }
 }
@@ -265,6 +268,8 @@ pub enum AxesProp {
     LiveWindow(f32),
     /// `live_window_edge`, default `None`. The live window's pinned right edge. `None` = the latest sample.
     LiveWindowEdge(Option<f64>),
+    /// `axes_visible`, default `true`. The grid, border or box, ticks, labels and arrows; not the title or the data.
+    AxesVisible(bool),
 }
 
 impl Prop for AxesProp {
@@ -310,6 +315,7 @@ impl Prop for AxesProp {
             Self::ReadoutSlope(v) => Field::new("readout_slope", doc::AxesState::VT_READOUT_SLOPE, Value::Bool(*v), None),
             Self::LiveWindow(v) => Field::new("live_window", doc::AxesState::VT_LIVE_WINDOW, Value::Float(*v), Some((0.0, 1e+30))),
             Self::LiveWindowEdge(v) => Field::new("live_window_edge", doc::AxesState::VT_LIVE_WINDOW_EDGE, Value::Coordinate(*v), None),
+            Self::AxesVisible(v) => Field::new("axes_visible", doc::AxesState::VT_AXES_VISIBLE, Value::Bool(*v), None),
         }
     }
 }

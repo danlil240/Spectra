@@ -176,6 +176,10 @@ TEST(FigureFingerprint, AxisAndMaterialSettingsAreEdits)
     edits("log scale");
     ax.show_border(false);
     edits("border");
+    ax.show_axes(false);
+    edits("hidden axes");
+    a3.show_axes(false);
+    edits("hidden 3D axes");
     ax.axis_style().grid_width = 3.0f;
     edits("grid width");
     ax.annotations()[0]->rotation(45.0f);

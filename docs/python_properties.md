@@ -91,6 +91,7 @@ ax.properties()    # {name: type}, for the object at hand
 | `readout_slope` | bool | `True` |  |
 | `live_window` | number | `0.0` | 0 to 1e+30. Show the latest seconds of x data and follow new data; 0 = none. |
 | `live_window_edge` | number or None | `None` | The live window's pinned right edge. Absent = the latest sample. |
+| `axes_visible` | bool | `True` | The grid, border or box, ticks, labels and arrows; not the title or the data. |
 
 ## 3D axes
 
@@ -131,6 +132,7 @@ ax.properties()    # {name: type}, for the object at hand
 | `tick_size` | number | `0.0` | 0 = the theme's. |
 | `default_line_width` | number | `2.0` | Of series added later. |
 | `default_marker_size` | number | `6.0` | Of series added later. |
+| `axes_visible` | bool | `True` | The grid, border or box, ticks, labels and arrows; not the title or the data. |
 
 ## Text annotation
 

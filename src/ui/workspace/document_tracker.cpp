@@ -213,7 +213,7 @@ void hash_ticks(Hasher& h, const TickResult* t)
 
 void hash_axes(Hasher& h, const AxesBase& ax)
 {
-    h.values(ax.get_title(), ax.grid_enabled());
+    h.values(ax.get_title(), ax.grid_enabled(), ax.axes_visible());
     const auto& st = ax.axis_style();
     h.values(st.tick_color, st.label_color, st.grid_color, st.tick_length, st.label_size);
     h.values(st.title_size, st.grid_width, st.tick_size);

@@ -19,6 +19,8 @@ vec3 to_vec3(const double p[3])
 
 Axes3DTicks axes3d_ticks(const Axes3D& axes)
 {
+    if (!axes.axes_visible())
+        return {};
     return {axes.compute_x_ticks(), axes.compute_y_ticks(), axes.compute_z_ticks()};
 }
 
@@ -65,7 +67,9 @@ std::vector<Line3D> grid_lines(const Axes3D& axes, const Axes3DView& view, const
 std::vector<Line3D> box_lines(const Axes3D& axes, const Axes3DView& view)
 {
     std::vector<Line3D> out;
-    const uint16_t      edges = axes3d_box::edge_mask(axes.box_style(), view.faces);
+    if (!axes.axes_visible())
+        return out;
+    const uint16_t edges = axes3d_box::edge_mask(axes.box_style(), view.faces);
     for (int e = 0; e < axes3d_box::EDGE_COUNT; ++e)
     {
         if (!(edges & (1u << e)))
@@ -103,8 +107,10 @@ std::vector<Line3D> tick_marks(const Axes3DView& view, const Axes3DTicks& ticks)
     return out;
 }
 
-std::array<AxisArrow, 3> axis_arrows(const Axes3D& axes, const Axes3DView& view, const Rect& cell)
+std::vector<AxisArrow> axis_arrows(const Axes3D& axes, const Axes3DView& view, const Rect& cell)
 {
+    if (!axes.axes_visible())
+        return {};
     constexpr double LENGTH    = 0.18;   // of the range of the axis
     constexpr double SHORTEST  = 0.2;    // of LENGTH
     constexpr Color  COLORS[3] = {
@@ -124,7 +130,7 @@ std::array<AxisArrow, 3> axis_arrows(const Axes3D& axes, const Axes3DView& view,
         const auto s = view.project(p);
         return s && s->x >= r.x && s->x <= r.x + r.w && s->y >= r.y && s->y <= r.y + r.h;
     };
-    std::array<AxisArrow, 3> out;
+    std::vector<AxisArrow> out;
     for (int a = 0; a < 3; ++a)
     {
         double p[3]     = {view.lo[0], view.lo[1], view.lo[2]};
@@ -146,7 +152,7 @@ std::array<AxisArrow, 3> axis_arrows(const Axes3D& axes, const Axes3DView& view,
             }
             length = std::max(fits, SHORTEST);
         }
-        out[static_cast<size_t>(a)] = {{from, tip(length)}, COLORS[a]};
+        out.push_back({{from, tip(length)}, COLORS[a]});
     }
     return out;
 }

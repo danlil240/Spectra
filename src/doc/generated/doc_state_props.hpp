@@ -273,9 +273,10 @@ enum class Axes3DProp : uint16_t
     TickSize = 32,
     DefaultLineWidth = 33,
     DefaultMarkerSize = 34,
+    AxesVisible = 35,
 };
 
-inline constexpr std::array<PropInfo, 35> AXES3_D_PROPS = {{
+inline constexpr std::array<PropInfo, 36> AXES3_D_PROPS = {{
     {0, "title", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {1, "xlabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {2, "ylabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
@@ -311,6 +312,7 @@ inline constexpr std::array<PropInfo, 35> AXES3_D_PROPS = {{
     {32, "tick_size", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {33, "default_line_width", PROP_SAVE | PROP_UNDO, Affects::None},
     {34, "default_marker_size", PROP_SAVE | PROP_UNDO, Affects::None},
+    {35, "axes_visible", PROP_SAVE | PROP_UNDO, Affects::Layout},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -387,6 +389,8 @@ inline std::vector<Axes3DProp> diff(const spectra::doc::fb::Axes3DStateT& a, con
         out.push_back(Axes3DProp::DefaultLineWidth);
     if (!detail::same_value(a.default_marker_size, b.default_marker_size))
         out.push_back(Axes3DProp::DefaultMarkerSize);
+    if (!detail::same_value(a.axes_visible, b.axes_visible))
+        out.push_back(Axes3DProp::AxesVisible);
     return out;
 }
 
@@ -503,6 +507,9 @@ inline void copy_props(spectra::doc::fb::Axes3DStateT& dst, const spectra::doc::
         case Axes3DProp::DefaultMarkerSize:
             detail::copy_value(dst.default_marker_size, src.default_marker_size);
             break;
+        case Axes3DProp::AxesVisible:
+            detail::copy_value(dst.axes_visible, src.axes_visible);
+            break;
         }
     }
 }
@@ -558,9 +565,10 @@ enum class AxesProp : uint16_t
     ReadoutSlope = 36,
     LiveWindow = 37,
     LiveWindowEdge = 38,
+    AxesVisible = 39,
 };
 
-inline constexpr std::array<PropInfo, 39> AXES_PROPS = {{
+inline constexpr std::array<PropInfo, 40> AXES_PROPS = {{
     {0, "title", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {1, "xlabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {2, "ylabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
@@ -600,6 +608,7 @@ inline constexpr std::array<PropInfo, 39> AXES_PROPS = {{
     {36, "readout_slope", PROP_SAVE | PROP_UNDO, Affects::None},
     {37, "live_window", PROP_SAVE | PROP_UNDO, Affects::View},
     {38, "live_window_edge", PROP_SAVE | PROP_UNDO, Affects::View},
+    {39, "axes_visible", PROP_SAVE | PROP_UNDO, Affects::Layout},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -684,6 +693,8 @@ inline std::vector<AxesProp> diff(const spectra::doc::fb::AxesStateT& a, const s
         out.push_back(AxesProp::LiveWindow);
     if (!detail::same_value(a.live_window_edge, b.live_window_edge))
         out.push_back(AxesProp::LiveWindowEdge);
+    if (!detail::same_value(a.axes_visible, b.axes_visible))
+        out.push_back(AxesProp::AxesVisible);
     return out;
 }
 
@@ -811,6 +822,9 @@ inline void copy_props(spectra::doc::fb::AxesStateT& dst, const spectra::doc::fb
             break;
         case AxesProp::LiveWindowEdge:
             detail::copy_value(dst.live_window_edge, src.live_window_edge);
+            break;
+        case AxesProp::AxesVisible:
+            detail::copy_value(dst.axes_visible, src.axes_visible);
             break;
         }
     }

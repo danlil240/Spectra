@@ -184,6 +184,7 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
             os << "          \"minor_grid\": " << (ax.minor_grid ? "true" : "false") << ",\n";
             os << "          \"minor_ticks\": " << (ax.minor_ticks ? "true" : "false") << ",\n";
             os << "          \"despine\": " << (ax.despine ? "true" : "false") << ",\n";
+            os << "          \"axes_shown\": " << (ax.axes_shown ? "true" : "false") << ",\n";
             os << "          \"ticks_in\": " << (ax.ticks_in ? "true" : "false") << ",\n";
             os << "          \"bar_mode\": " << ax.bar_mode << "\n";
             os << "        }";
@@ -840,6 +841,7 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
             ax.minor_grid  = read_bool_value(ax_json, "minor_grid", true);
             ax.minor_ticks = read_bool_value(ax_json, "minor_ticks", false);
             ax.despine     = read_bool_value(ax_json, "despine", false);
+            ax.axes_shown  = read_bool_value(ax_json, "axes_shown", true);
             ax.ticks_in    = read_bool_value(ax_json, "ticks_in", false);
             ax.bar_mode    = static_cast<int>(read_number_value(ax_json, "bar_mode", 0));
             fig.axes.push_back(std::move(ax));
@@ -1221,6 +1223,7 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
             as.minor_grid  = ax_base->minor_grid_enabled();
             as.minor_ticks = ax_base->minor_ticks_enabled();
             as.despine     = ax_base->despined();
+            as.axes_shown  = ax_base->axes_visible();
             as.ticks_in    = ax_base->tick_direction() == TickDirection::In;
 
             if (auto* ax3d = dynamic_cast<const Axes3D*>(ax_base))
@@ -1673,6 +1676,7 @@ bool Workspace::apply(const WorkspaceData& data, std::vector<Figure*>& figures)
             ax_base->minor_grid(as.minor_grid);
             ax_base->minor_ticks(as.minor_ticks);
             ax_base->despine(as.despine);
+            ax_base->show_axes(as.axes_shown);
             ax_base->tick_direction(as.ticks_in ? TickDirection::In : TickDirection::Out);
 
             if (as.is_3d)

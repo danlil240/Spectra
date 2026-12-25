@@ -42,11 +42,12 @@ std::vector<Line3D> tick_marks(const Axes3DView& view, const Axes3DTicks& ticks)
 // The arrows of the x, y and z axis, each going on where its axis ends.  They
 // are shortened to end inside `cell` (axes3d_cell_rect()) and below the title,
 // with room for the name at the tip, as long as their axis ends in there.
+// None when the axes are hidden (AxesBase::show_axes), like the lines above.
 struct AxisArrow
 {
     Line3D line;
     Color  color;
 };
-std::array<AxisArrow, 3> axis_arrows(const Axes3D& axes, const Axes3DView& view, const Rect& cell);
+std::vector<AxisArrow> axis_arrows(const Axes3D& axes, const Axes3DView& view, const Rect& cell);
 
 }   // namespace spectra

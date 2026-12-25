@@ -94,18 +94,42 @@ def test_get_limits_follow_what_was_set(monkeypatch, fake_plt):
     assert ax.limits[0] == (4.0, 0.0)
 
 
-def test_aspect_axis_off_tick_params_warn_once(fake_plt):
+def test_axis_off_hides_the_axes(fake_plt):
+    ax, _ = fake_plt
+    wrapped = plt.gca()
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        for hide, show in ((lambda: plt.axis("off"), lambda: plt.axis("on")),
+                           (lambda: plt.axis(False), lambda: plt.axis(True)),
+                           (wrapped.set_axis_off, wrapped.set_axis_on),
+                           (lambda: wrapped.axis("off"), lambda: wrapped.axis("on"))):
+            hide()
+            assert ax.axes_on is False
+            show()
+            assert ax.axes_on is True
+    assert not w
+
+
+def test_axis_on_and_off_keep_the_limits(fake_plt):
+    ax, _ = fake_plt
+    plt.plot([0, 100], [0, 100])
+    plt.axis([0, 1, 2, 3])
+    plt.axis("off")
+    plt.axis("on")
+    assert ax.limits == [(0.0, 1.0), (2.0, 3.0)]
+
+
+def test_aspect_tick_params_warn_once(fake_plt):
     wrapped = plt.gca()
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         wrapped.set_aspect("auto")
         wrapped.set_aspect("equal")
         wrapped.set_aspect("equal")
-        plt.axis("off")
         wrapped.tick_params(axis="x", labelsize=8)
         assert wrapped.margins() == (0.05, 0.05)
         plt.subplots_adjust(left=0.2)
-    assert len(w) == 3
+    assert len(w) == 2
 
 
 def test_hlines_vlines_are_one_series_with_gaps(fake_plt):

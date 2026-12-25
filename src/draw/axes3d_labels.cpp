@@ -204,17 +204,99 @@ std::vector<long long> tick_numbers(const std::vector<double>& positions)
     return out;
 }
 
-void place_ticks(const Axes3DView&  view,
-                 const Axes3DTicks& ticks,
-                 float              pad,
-                 float              spacing,
-                 const Axes3DFonts& fonts,
-                 Placer&            placer,
-                 Axes3DLabels&      out)
+// Where the grid line of `value` on axis `a` leaves `area` (figure pixels): at the
+// bottom, for the vertical axis on the left.  Nothing where it is not in there.
+std::optional<Axes3DView::ScreenPoint> grid_line_end(const Axes3D&     axes,
+                                                     const Axes3DView& view,
+                                                     int               a,
+                                                     double            value,
+                                                     const Rect&       area)
+{
+    using Plane = Axes3D::GridPlane;
+    if (!axes.grid_enabled() || !(area.w > 0.0f) || !(area.h > 0.0f))
+        return std::nullopt;
+    constexpr Plane PLANES[3] = {Plane::YZ, Plane::XZ, Plane::XY};   // by their normal
+
+    const int   up  = view.faces.up_axis;
+    const Rect& vp  = view.viewport;
+    const auto  ndc = [](float p, float start, float size)
+    { return 2.0 * (p - start) / size - 1.0; };
+    const double bounds[4] = {ndc(area.x, vp.x, vp.w),
+                              ndc(area.x + area.w, vp.x, vp.w),
+                              ndc(area.y, vp.y, vp.h),
+                              ndc(area.y + area.h, vp.y, vp.h)};
+
+    std::optional<Axes3DView::ScreenPoint> best;
+    for (const int normal : {up, up == 2 ? 1 : 2, 0})
+    {
+        if (normal == a || (axes.grid_planes() & PLANES[normal]) == Plane::None)
+            continue;
+        const int along = 3 - a - normal;
+        double    p[3];
+        p[a]          = value;
+        p[normal]     = axes3d_box::back_plane(view.faces, normal, view.lo, view.hi);
+        p[along]      = view.lo[along];
+        const vec3 p0 = {p[0], p[1], p[2]};
+        p[along]      = view.hi[along];
+        const vec3 p1 = {p[0], p[1], p[2]};
+
+        // The part of the line inside: every bound is linear in clip space.
+        const vec4 c0    = mat4_mul_vec4(view.data_to_clip, vec4{p0 - view.origin, 1.0});
+        const vec4 c1    = mat4_mul_vec4(view.data_to_clip, vec4{p1 - view.origin, 1.0});
+        double     start = 0.0;
+        double     end   = 1.0;
+        const auto clip  = [&](double d0, double d1)
+        {
+            if (d0 < 0.0 && d1 < 0.0)
+                end = -1.0;
+            else if (d0 < 0.0)
+                start = std::max(start, d0 / (d0 - d1));
+            else if (d1 < 0.0)
+                end = std::min(end, d0 / (d0 - d1));
+        };
+        clip(c0.w - 0.01, c1.w - 0.01);
+        clip(c0.x - bounds[0] * c0.w, c1.x - bounds[0] * c1.w);
+        clip(bounds[1] * c0.w - c0.x, bounds[1] * c1.w - c1.x);
+        clip(c0.y - bounds[2] * c0.w, c1.y - bounds[2] * c1.w);
+        clip(bounds[3] * c0.w - c0.y, bounds[3] * c1.w - c1.y);
+        if (!(start < end))
+            continue;
+        for (const double t : {start, end})
+        {
+            const auto at = view.project(p0 + (p1 - p0) * t);
+            if (at && (!best || (a == up ? at->x < best->x : at->y > best->y)))
+                best = at;
+        }
+        if (best && normal == up)   // on the floor, like the numbers at the edge
+            break;
+    }
+    return best;
+}
+
+Color axis_text_color(const AxisArrow& arrow)
+{
+    Color c = arrow.color;
+    c.a     = 220.0f / 255.0f;
+    return c;
+}
+
+// For each axis whose edge is out of sight, its numbers on the grid.
+using GridNumbers = std::array<std::vector<PlacedText3D>, 3>;
+
+GridNumbers place_ticks(const Axes3D&                   axes,
+                        const Axes3DView&               view,
+                        const Axes3DTicks&              ticks,
+                        const std::array<AxisArrow, 3>& arrows,
+                        float                           pad,
+                        float                           spacing,
+                        const Axes3DFonts&              fonts,
+                        Placer&                         placer,
+                        Axes3DLabels&                   out)
 {
     const int up     = view.faces.up_axis;
     const int second = up == 2 ? 1 : 2;   // horizontal axis (the first is x)
 
+    GridNumbers on_grid;
     for (int a = 0; a < 3; ++a)
     {
         if (seen_end_on(view, a))
@@ -225,21 +307,23 @@ void place_ticks(const Axes3DView&  view,
 
         struct Candidate
         {
-            PlacedText3D label;
-            Box          box;
-            long long    number = 0;
+            Axes3DLabels::TickLabel label;
+            Box                     box;
+            long long               number = 0;
         };
         std::vector<Candidate>       candidates;
         const TickResult&            t       = ticks[ai];
         const std::vector<long long> numbers = tick_numbers(t.positions);
+        size_t                       seen    = 0;
         for (size_t i = 0; i < std::min(t.positions.size(), t.labels.size()); ++i)
         {
+            const auto at = anchor(view, tick_label_point(view, a, t.positions[i]));
+            if (!at)
+                continue;
+            seen += placer.in_cell({at->x, at->y, at->x, at->y}) ? 1 : 0;
             // The horizontal axes meet at the front corner, where both may label
             // their end ("2" next to "-2" reads as "-2 2"): it is the first one's.
             if (a == second && std::abs(t.positions[i] - corner) <= std::abs(range) * 0.1)
-                continue;
-            const auto at = anchor(view, tick_label_point(view, a, t.positions[i]));
-            if (!at)
                 continue;
             Candidate& c   = candidates.emplace_back();
             c.label.text   = t.labels[i];
@@ -250,6 +334,40 @@ void place_ticks(const Axes3DView&  view,
             c.label.depth  = at->depth;
             c.box          = box_of(c.label, fonts.tick(c.label.text));
             c.number       = numbers[i];
+        }
+
+        // Zoomed in, the edge is out of sight: the numbers go to the grid lines,
+        // where these leave the plot.  In the colour of the axis, as those of two
+        // axes can stand in one row there.
+        if (seen < std::min<size_t>(t.positions.size(), 2))
+        {
+            std::vector<Candidate> lines;
+            for (size_t i = 0; i < std::min(t.positions.size(), t.labels.size()); ++i)
+            {
+                const TextSize size = fonts.tick(t.labels[i]);
+                const Rect&    vp   = view.viewport;
+                const float    in_x = size.w * 0.5f + pad;
+                const float    in_y = size.h * 0.5f + pad;
+                const auto     at   = grid_line_end(
+                    axes,
+                    view,
+                    a,
+                    t.positions[i],
+                    {vp.x + in_x, vp.y + in_y, vp.w - 2.0f * in_x, vp.h - 2.0f * in_y});
+                if (!at)
+                    continue;
+                Candidate& c   = lines.emplace_back();
+                c.label.text   = t.labels[i];
+                c.label.x      = at->x;
+                c.label.y      = at->y;
+                c.label.halign = HAlign::Center;
+                c.label.valign = VAlign::Middle;   // depth 0: in front of the data
+                c.label.color  = axis_text_color(arrows[ai]);
+                c.box          = box_of(c.label, size);
+                c.number       = numbers[i];
+            }
+            if (!lines.empty())
+                candidates = std::move(lines);
         }
 
         // All of them, or every 2nd, 5th, ... where they are too close: an even
@@ -301,9 +419,12 @@ void place_ticks(const Axes3DView&  view,
             if (std::abs(shift) > most || !placer.in_cell(b))
                 continue;
             placer.add(b);
+            if (c.label.color)
+                on_grid[ai].push_back(c.label);
             out.ticks.push_back(std::move(c.label));
         }
     }
+    return on_grid;
 }
 
 // The name of a horizontal axis, outside its own tick labels and halfway along
@@ -363,6 +484,39 @@ bool place_name(const Axes3DView&  view,
     return false;
 }
 
+// The name of an axis whose edge is out of sight: beside one of its numbers on
+// the grid, the middle one if there is room.
+bool place_name_on_grid(const std::vector<PlacedText3D>& numbers,
+                        bool                             vertical,
+                        const std::string&               text,
+                        const Color&                     color,
+                        float                            pad,
+                        const Axes3DFonts&               fonts,
+                        Placer&                          placer,
+                        Axes3DLabels&                    out)
+{
+    const TextSize size = fonts.arrow(text);
+    for (size_t i = 0; i < numbers.size(); ++i)
+    {
+        const PlacedText3D&           number = numbers[(numbers.size() / 2 + i) % numbers.size()];
+        const TextSize                own    = fonts.tick(number.text);
+        const Axes3DView::ScreenPoint at{number.x, number.y, number.depth};
+
+        Axes3DLabels::ArrowLabel label =
+            vertical ? label_past(at, 1.0f, 0.0f, own.w * 0.5f + pad, size)
+                     : label_past(at, 0.0f, -1.0f, own.h * 0.5f + pad, size);
+        const Box b = box_of(label, size);
+        if (!placer.is_free(b) || !placer.in_cell(b))
+            continue;
+        label.text  = text;
+        label.color = color;
+        placer.add(b);
+        out.arrows.push_back(std::move(label));
+        return true;
+    }
+    return false;
+}
+
 // The names of the axes: beside their own tick labels.  The vertical axis has
 // its arrow there; the arrows of the others get the letter if that is not
 // already the name.
@@ -370,6 +524,7 @@ void place_names(const Axes3D&                   axes,
                  const Axes3DView&               view,
                  const Axes3DTicks&              ticks,
                  const std::array<AxisArrow, 3>& arrows,
+                 const GridNumbers&              on_grid,
                  float                           pad,
                  const Axes3DFonts&              fonts,
                  Placer&                         placer,
@@ -381,9 +536,17 @@ void place_names(const Axes3D&                   axes,
     for (int a = 0; a < 3; ++a)
     {
         const auto  ai    = static_cast<size_t>(a);
-        Color       color = arrows[ai].color;
+        const Color color = axis_text_color(arrows[ai]);
         std::string text  = axes3d_arrow_label(*names[a], letters[a], ticks[ai].offset_label);
-        color.a           = 220.0f / 255.0f;
+        if (place_name_on_grid(on_grid[ai],
+                               a == view.faces.up_axis,
+                               text,
+                               color,
+                               pad,
+                               fonts,
+                               placer,
+                               out))
+            continue;
         if (a != view.faces.up_axis && place_name(view, a, text, color, pad, fonts, placer, out))
         {
             if (names[a]->empty())
@@ -441,11 +604,17 @@ Axes3DLabels axes3d_labels(const Axes3D&      axes,
     {
         const auto from = anchor(view, arrow.line.from);
         const auto tip  = anchor(view, arrow.line.to);
-        if (from && tip)
-            placer.add_arrow(*from, *tip, pad);
+        if (!from || !tip)
+            continue;
+        // The head is as large as the renderer draws it: larger when zoomed in.
+        const float px     = std::hypot(tip->x - from->x, tip->y - from->y);
+        const auto  length = vec3_length(view.to_box(arrow.line.to) - view.to_box(arrow.line.from));
+        const float head   = px * 0.048f * Axes3D::box_half_size() / static_cast<float>(length);
+        placer.add_arrow(*from, *tip, std::clamp(head, pad, pad * 10.0f));
     }
-    place_ticks(view, ticks, pad, metrics.px(18.0f), fonts, placer, out);
-    place_names(axes, view, ticks, arrows, pad, fonts, placer, out);
+    const GridNumbers on_grid =
+        place_ticks(axes, view, ticks, arrows, pad, metrics.px(18.0f), fonts, placer, out);
+    place_names(axes, view, ticks, arrows, on_grid, pad, fonts, placer, out);
     return out;
 }
 

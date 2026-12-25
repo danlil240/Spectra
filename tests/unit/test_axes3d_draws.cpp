@@ -1067,7 +1067,7 @@ TEST(Axes3DDraws, ArrowsLeaveTheLabelsFree)
             const Rect         cell = axes3d_cell_rect(ax.viewport(), fig.style(), 900.0f, 700.0f);
             const auto         arrows = axis_arrows(ax, view, cell);
 
-            std::vector<PlacedText3D> all = text.ticks;
+            std::vector<PlacedText3D> all(text.ticks.begin(), text.ticks.end());
             all.insert(all.end(), text.arrows.begin(), text.arrows.end());
             for (const AxisArrow& arrow : arrows)
             {
@@ -1139,6 +1139,57 @@ TEST(Axes3DDraws, TickLabelsHaveAnEvenStep)
                 }
             }
     EXPECT_TRUE(thinned);
+}
+
+// Zoomed in until no edge of the box is in sight: every axis still has numbers,
+// each on its grid line, and its name.
+TEST(Axes3DDraws, NumbersAreShownHoweverFarTheViewIsZoomedIn)
+{
+    for (const float azimuth : {45.0f, 130.0f, 300.0f})
+        for (const float zoom : {3.0f, 5.0f, 8.0f})
+        {
+            SCOPED_TRACE(std::to_string(azimuth) + " x" + std::to_string(zoom));
+            Figure fig({.width = 900, .height = 700});
+            auto&  ax = fig.subplot3d(1, 1, 1);
+            ax.xlim(0.0, 1.0);
+            ax.ylim(100.0, 300.0);
+            ax.zlim(1000.0, 2000.0);
+            ax.xlabel("lon");
+            ax.ylabel("lat");
+            ax.zlabel("alt");
+            ax.camera().set_azimuth(azimuth).set_elevation(30.0f);
+            ax.camera().set_distance(ax.camera().distance / zoom);
+            fig.compute_layout();
+            const Axes3DView   view  = axes3d_view(ax);
+            const Axes3DLabels text  = labels_of(fig, ax, view);
+            const auto         lines = grid_lines(ax, view, axes3d_ticks(ax));
+            std::set<int>      shown;
+            for (const auto& t : text.ticks)
+            {
+                const double value = std::stod(t.text);
+                const int    axis  = value <= 1.0 ? 0 : value <= 300.0 ? 1 : 2;
+                shown.insert(axis);
+                if (!t.color)   // at the edge
+                    continue;
+                float nearest = 1e9f;
+                for (const Line3D& l : lines)
+                {
+                    const double at[3]  = {l.from.x, l.from.y, l.from.z};
+                    const double end[3] = {l.to.x, l.to.y, l.to.z};
+                    if (at[axis] != end[axis] || std::abs(at[axis] - value) > 1e-6 * value)
+                        continue;
+                    for (int i = 0; i <= 4000; ++i)
+                        if (const auto p = view.project(l.from + (l.to - l.from) * (i / 4000.0)))
+                            nearest = std::min(nearest, std::hypot(p->x - t.x, p->y - t.y));
+                }
+                EXPECT_LT(nearest, 14.0f) << t.text;   // a line of text at most
+            }
+            EXPECT_EQ(shown.size(), 3u);
+            for (const char* name : {"lon", "lat", "alt"})
+                EXPECT_NE(std::ranges::find(text.arrows, name, &PlacedText::text),
+                          text.arrows.end())
+                    << name;
+        }
 }
 
 // Tick labels are placed first; an arrow label gives way to them, not they to it.

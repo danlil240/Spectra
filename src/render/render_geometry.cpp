@@ -565,16 +565,15 @@ void Renderer::render_plot_text(Figure& figure)
                                            static_cast<TextVAlign>(t.valign),
                                            f.scale);
         };
-        for (const PlacedText3D& t : text.ticks)
-            draw_depth(t, tf3, tick_col3);
-        for (const auto& t : text.arrows)
+        const auto axis_color = [](const Color& c)
         {
             auto byte = [](float v) { return static_cast<uint32_t>(v * 255.0f + 0.5f); };
-            draw_depth(t,
-                       lf3,
-                       byte(t.color.r) | byte(t.color.g) << 8 | byte(t.color.b) << 16
-                           | byte(t.color.a) << 24);
-        }
+            return byte(c.r) | byte(c.g) << 8 | byte(c.b) << 16 | byte(c.a) << 24;
+        };
+        for (const auto& t : text.ticks)
+            draw_depth(t, tf3, t.color ? axis_color(*t.color) : tick_col3);
+        for (const auto& t : text.arrows)
+            draw_depth(t, lf3, axis_color(t.color));
 
         if (!text.title.text.empty())
         {

@@ -3273,8 +3273,15 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
     for (const auto& t : text.arrows)
         emit_text(c.w, t.text, t.x, t.y, tm.label_px, t.color, anchor_name(t.halign), t.valign);
     c.w.begin_group(named_group(4, "tick-labels"));
-    for (const PlacedText3D& t : text.ticks)
-        emit_text(c.w, t.text, t.x, t.y, tm.tick_px, tick_col, anchor_name(t.halign), t.valign);
+    for (const auto& t : text.ticks)
+        emit_text(c.w,
+                  t.text,
+                  t.x,
+                  t.y,
+                  tm.tick_px,
+                  t.color.value_or(tick_col),
+                  anchor_name(t.halign),
+                  t.valign);
     c.w.end_group();
 
     emit_legend(c, axes, figure.legend());

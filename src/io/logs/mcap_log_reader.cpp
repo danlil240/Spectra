@@ -197,6 +197,7 @@ struct ChannelState
     ros2msg::Schema                         schema;
     std::vector<FieldColumn>                columns;   // first-seen order
     std::unordered_map<std::string, size_t> by_path;
+    size_t                                  next = 0;         // where the next value goes, probably
     std::vector<double>                     times;            // one per message
     std::vector<std::string>                skipped_arrays;   // paths of those too long to list
     size_t                                  decode_failures = 0;
@@ -204,15 +205,24 @@ struct ChannelState
 
     FieldColumn& column(std::string_view path, std::string_view type)
     {
-        auto it = by_path.find(std::string(path));
-        if (it != by_path.end())
-            return columns[it->second];
-        by_path.emplace(std::string(path), columns.size());
-        columns.push_back(FieldColumn{std::string(path), std::string(type), {}});
-        return columns.back();
+        // Messages of a topic list their fields in the same order, as a rule.
+        if (next >= columns.size() || columns[next].path != path)
+        {
+            const auto [it, added] = by_path.try_emplace(std::string(path), columns.size());
+            if (added)
+                columns.push_back(FieldColumn{std::string(path), std::string(type), {}});
+            next = it->second;
+        }
+        return columns[next++];
     }
 
-    // A value of the message whose time was added to `times` last.
+    void begin_message(double time)
+    {
+        times.push_back(time);
+        next = 0;
+    }
+
+    // A value of the message that began last.
     void append(std::string_view path, std::string_view type, double v)
     {
         column(path, type).data.append(static_cast<uint32_t>(times.size() - 1), v);
@@ -280,10 +290,10 @@ bool flatten_json(const nlohmann::json& j,
 }
 
 // Base type of a ros2msg field for display: "float64[3]" → "float64".
-std::string base_type_name(const ros2msg::FieldDef& f)
+std::string_view base_type_name(const ros2msg::FieldDef& f)
 {
-    auto lb = f.type_name.find('[');
-    return lb == std::string::npos ? f.type_name : f.type_name.substr(0, lb);
+    const std::string_view name = f.type_name;
+    return name.substr(0, name.find('['));
 }
 
 // A chunk codec this build cannot read ("unsupported compression: zstd"):
@@ -444,7 +454,7 @@ bool McapLogReader::open(const std::string& path)
         if (s.kind == ChannelState::Kind::Skip)
             continue;
 
-        s.times.push_back(static_cast<double>(mv.message.logTime) * 1e-9);
+        s.begin_message(static_cast<double>(mv.message.logTime) * 1e-9);
         const auto*  bytes = mv.message.data;
         const size_t size  = static_cast<size_t>(mv.message.dataSize);
 

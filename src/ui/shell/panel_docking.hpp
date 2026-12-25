@@ -88,12 +88,23 @@ class PanelDocking
         float w = 0.0f;
         float h = 0.0f;
     };
+    // The panels of a docked header when the mouse button went down on it.
+    struct Pressed
+    {
+        std::vector<std::string> titles;
+        DockSlot                 slot   = DockSlot::Left;
+        float                    share  = 0.0f;
+        unsigned int             header = 0;   // the node, pressed beside its tabs
+    };
 
     unsigned int side_node(DockSlot slot, float share);
-    void         settle();
-    void         track_drag();
-    bool         header_actions(Panel& panel, ImGuiWindow* window);
-    Size         floating_size(const std::string& title) const;
+    // `share` of the workspace, as a part of the canvas, which is what is split.
+    float canvas_share(DockSlot slot, float share) const;
+    void  remember_press(const ImGuiWindow& window);
+    void  settle();
+    void  track_drag();
+    bool  header_actions(Panel& panel, ImGuiWindow* window);
+    Size  floating_size(const ImGuiWindow& window) const;
 
     unsigned int                          dockspace_id_ = 0;
     Rect                                  workspace_{};
@@ -103,6 +114,7 @@ class PanelDocking
     std::unordered_map<std::string, Size> floating_sizes_;
     int                                   settled_at_ = 0;   // ImGui frame
     int                                   shown_      = 0;
+    Pressed                               pressed_;
 
     // The panel that is dragged, and where it would dock.
     unsigned int            dragged_ = 0;

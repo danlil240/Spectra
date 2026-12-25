@@ -9,6 +9,7 @@
     #include <memory>
 
     #include "ui/imgui/platform_windows.hpp"
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/shell/dock_slot.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/shell/panel_docking.hpp"
@@ -126,6 +127,21 @@ class PanelDockingTest : public ::testing::Test
         }
     }
 
+    // Presses the left button at `from` and moves to `to`; the button stays down.
+    void drag(ImVec2 from, ImVec2 to)
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(from.x, from.y);
+        frames(2);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frames(2);
+        for (const float t : {0.2f, 0.5f, 1.0f})
+        {
+            io.AddMousePosEvent(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+            frames(2);
+        }
+    }
+
     ui::ThemeManager       themes_;
     PanelDocking           docking_;
     CanvasRoom             room_;
@@ -209,8 +225,9 @@ TEST_F(PanelDockingTest, DocksAtItsSideAndLeavesItAgain)
     docking_.undock("Test");
     frames(6);
     EXPECT_FALSE(docking_.is_docked("Test"));
-    // Not the height of the side it was docked at.
+    // Not the height of the side it was docked at, but not much less.
     EXPECT_LT(window->Size.y, WORKSPACE.h - 50.0f);
+    EXPECT_GT(window->Size.y, WORKSPACE.h * 0.8f);
     EXPECT_GT(window->Size.x, 200.0f);
 }
 
@@ -309,6 +326,95 @@ TEST_F(PanelDockingTest, APanelThatMustStayDockedCannotBeTakenOut)
     io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
     frames(6);
     EXPECT_TRUE(docking_.is_docked("Test")) << "after Open in Own Window";
+}
+
+// Only the label of the tab took a docked panel out, though the whole header
+// looks and, once it floats, works the same.
+TEST_F(PanelDockingTest, ADockedPanelIsTakenOutByTheFreePartOfItsHeader)
+{
+    docking_.dock("Test", DockSlot::Left, 0.3f);
+    frames(6);
+    ASSERT_TRUE(docking_.is_docked("Test"));
+    const ImGuiWindow* window = ImGui::FindWindowByName("Test");
+    const ImRect       tab    = window->DC.DockTabItemRect;
+    const ImVec2       press(tab.Max.x + 60.0f, tab.GetCenter().y);
+    drag(press, ImVec2(600.0f, 300.0f));
+    EXPECT_FALSE(docking_.is_docked("Test"));
+    ImGui::GetIO().AddMousePosEvent(620.0f, 310.0f);
+    frames(2);
+    // It hangs on the pointer by the place where it was taken.
+    EXPECT_TRUE(window->DockNode->HostWindow->Rect().Contains(ImVec2(620.0f, 310.0f)));
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    frames(4);
+    EXPECT_FALSE(docking_.is_docked("Test"));
+}
+
+TEST_F(PanelDockingTest, EscapeDuringADragPutsThePanelBack)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    for (const DockSlot slot : {DockSlot::Left, DockSlot::Right, DockSlot::Bottom})
+    {
+        docking_.dock("Test", slot, 0.4f);
+        frames(6);
+        ASSERT_TRUE(docking_.is_docked("Test"));
+        const ImGuiWindow* window = ImGui::FindWindowByName("Test");
+        const ImRect       before = window->Rect();
+        drag(window->DC.DockTabItemRect.GetCenter(), ImVec2(600.0f, 200.0f));
+        ASSERT_FALSE(docking_.is_docked("Test"));
+        io.AddKeyEvent(ImGuiKey_Escape, true);
+        frames(1);
+        io.AddKeyEvent(ImGuiKey_Escape, false);
+        frames(6);
+        EXPECT_TRUE(docking_.is_docked("Test"));
+        EXPECT_NEAR(window->Pos.x, before.Min.x, 3.0f);
+        EXPECT_NEAR(window->Pos.y, before.Min.y, 3.0f);
+        EXPECT_NEAR(window->Size.x, before.GetWidth(), 3.0f);
+        EXPECT_NEAR(window->Size.y, before.GetHeight(), 3.0f);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        frames(4);
+        EXPECT_TRUE(docking_.is_docked("Test"));
+        docking_.undock("Test");
+        frames(6);
+    }
+}
+
+// With another panel at the left, the highlight spanned the whole window but
+// the panel got the part beside that one.
+TEST_F(PanelDockingTest, ThePanelTakesTheHighlightedPlaceBesideOthers)
+{
+    PanelInfo info;
+    info.id              = "test.two";
+    info.title           = "Test";
+    info.default_visible = true;
+    panel_               = std::make_unique<CallbackPanel>(info,
+                                             [](bool* open)
+                                             {
+                                                 const ImGuiWindowClass c =
+                                                     PanelDocking::window_class();
+                                                 ImGui::Begin("Test", open);
+                                                 ImGui::End();
+                                                 ImGui::SetNextWindowClass(&c);
+                                                 ImGui::Begin("Another");
+                                                 ImGui::End();
+                                             });
+    docking_.dock("Another", DockSlot::Left, 0.3f);
+    docking_.dock("Test", DockSlot::Right, 0.3f);
+    frames(6);
+    const ImGuiWindow* window = ImGui::FindWindowByName("Test");
+    drag(window->DC.DockTabItemRect.GetCenter(), ImVec2(700.0f, 400.0f));
+    ImGui::GetIO().AddMousePosEvent(700.0f, 645.0f);
+    frames(20);
+    ImRect mark(ImVec2(FLT_MAX, FLT_MAX), ImVec2(-FLT_MAX, -FLT_MAX));
+    for (const ImDrawVert& v : ui::canvas_overlay_draw_list()->VtxBuffer)
+        mark.Add(v.pos);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    frames(8);
+    ASSERT_TRUE(docking_.is_docked("Test"));
+    EXPECT_NEAR(mark.Min.x, window->Pos.x, 10.0f);
+    EXPECT_NEAR(mark.Max.x, window->Pos.x + window->Size.x, 10.0f);
+    EXPECT_NEAR(mark.Min.y, window->DockNode->Pos.y, 10.0f);
+    EXPECT_NEAR(mark.Max.y, window->DockNode->Pos.y + window->DockNode->Size.y, 10.0f);
 }
 
 // Native Wayland: a panel dropped past the edge was as good as lost.

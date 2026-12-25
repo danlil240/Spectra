@@ -1186,15 +1186,31 @@ class Colorbar:
         self.ax.colorbar(False)
 
 
+def _axes_of(series):
+    """The :class:`spectra.Axes` that ``series`` was drawn on, or None."""
+    for fig in _sp._state._figures:
+        for ax in getattr(fig, "axes", ()):
+            if any(s is series for s in getattr(ax, "series", ())):
+                return ax
+    return None
+
+
 def colorbar(mappable=None, cax=None, ax=None, **kwargs) -> Colorbar:
-    """Colorbar for the colormapped series of ``ax`` (default: the current axes)."""
+    """Colorbar for ``mappable`` (what ``imshow``, ``scatter(c=...)``, ``contourf`` ...
+    return) beside the axes it is on; without it for ``ax``, default the current axes."""
     if cax is not None:
         _ignore("colorbar", {"cax": True})
     label = kwargs.pop("label", None)
     _ignore("colorbar", kwargs)
-    if isinstance(ax, (list, tuple)):
-        ax = ax[0] if ax else None
-    target = ax._ax if isinstance(ax, Axes) else _sp._current_axes_any()
+    kind = getattr(mappable, "_type", None)
+    if kind is not None and (kind not in ("image", "contour", "scatter", "scatter3d", "surface")
+                             or kind == "scatter" and mappable._color_values is None):
+        raise TypeError(f"colorbar(): this {kind} series has no colour scale "
+                        "(pass a picture, a contour plot or a scatter(c=values))")
+    if ax is not None and not isinstance(ax, Axes):   # a list or an array of axes
+        ax = next(iter(getattr(ax, "flat", ax)), None)
+    target = _axes_of(mappable) or (
+        ax._ax if isinstance(ax, Axes) else _sp._current_axes_any())
     target.colorbar(True)
     if label:
         target.set_colorbar_label(str(label))

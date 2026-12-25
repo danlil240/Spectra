@@ -479,6 +479,30 @@ def test_loose_points_are_no_surface(easy):
     assert z[:8] == [1, 2, 3, 1, 2, 3, 1, 2] and np.isnan(z[8])
 
 
+def test_a_colorbar_belongs_to_the_axes_of_its_picture(easy):
+    np = pytest.importorskip("numpy")
+
+    def shown():
+        return [a["axes"][1].get("colorbar_visible", False)
+                for a in _doc(easy._session, easy._current_fig.id)["axes"]]
+
+    fig, axs = plt.subplots(1, 2)
+    image = axs[0].imshow(np.arange(12).reshape(3, 4))
+    axs[1].imshow(np.arange(12).reshape(3, 4) * 10)
+    fig.colorbar(image)   # axs[1] is the current axes
+    assert shown() == [True, False]
+    fig, axs = plt.subplots(1, 3)
+    points = axs[1].scatter([0, 1], [0, 1], c=[1, 2])
+    fig.colorbar(points, ax=axs, label="K").set_label("mK")
+    assert shown() == [False, True, False]
+    fig.colorbar(ax=axs[2:])   # no picture: the axes that are given
+    assert shown() == [False, True, True]
+    line, = axs[0].plot([0, 1], [0, 1])
+    for plain in (line, axs[0].scatter([0, 1], [0, 1])):
+        with pytest.raises(TypeError, match="has no colour scale"):
+            fig.colorbar(plain)
+
+
 def test_new_values_of_an_image_in_place(easy):
     def samples(series):
         return _doc(easy._session, series.figure_id)["data"][series.index]["samples"][1]

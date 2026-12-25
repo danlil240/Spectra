@@ -225,3 +225,27 @@ def test_publish_takes_numpy_numbers():
     pub = _bare_publisher()
     assert pub._flatten((np.float32(1), np.int64(2))) == [1.0, 2.0]
     assert pub._flatten(([np.int32(1), np.float32(2)],)) == [1.0, 2.0]
+
+
+def test_a_refused_publisher_says_why(monkeypatch):
+    class RefusingBroker(FakeTransport):
+        def send(self, msg_type, payload=b"", request_id=0, session_id=0, window_id=0):
+            self.sent.append(msg_type)
+            if msg_type == P.REQ_DECLARE_TOPIC:
+                enc = PayloadEncoder()
+                enc.put_u64(P.TAG_REQUEST_ID, request_id)
+                enc.put_u32(P.TAG_ERROR_CODE, 409)
+                enc.put_string(P.TAG_ERROR_MESSAGE, "Topic 'demo/twice' is already published")
+                self._responses.append(
+                    {
+                        "header": {"type": P.RESP_ERR, "request_id": request_id},
+                        "payload": enc.take(),
+                    }
+                )
+
+    monkeypatch.setattr(topic_mod, "resolve_socket_candidates", lambda explicit=None: ["a.sock"])
+    monkeypatch.setattr(topic_mod.Transport, "connect", staticmethod(RefusingBroker))
+
+    with pytest.raises(SpectraConnectionError, match="demo/twice.*is already published") as e:
+        topic_mod.Publisher("demo/twice", auto_launch=False)
+    assert e.value.__cause__.code == 409

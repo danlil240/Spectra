@@ -164,7 +164,7 @@ HandleResult handle_req_declare_topic(DaemonContext& ctx, ClientSlot& slot, cons
                       ctx.graph.session_id(),
                       msg.header.request_id,
                       409,
-                      "Topic already owned by another live publisher");
+                      "Topic '" + req->name + "' is already published by another program");
         return HandleResult::Continue;
     }
 
@@ -199,6 +199,15 @@ HandleResult handle_req_publish_topic_samples(DaemonContext&      ctx,
                       msg.header.request_id,
                       404,
                       "Topic not declared");
+        return HandleResult::Continue;
+    }
+    if (!ctx.topics.is_owner(req->name, slot.client_id))
+    {
+        send_resp_err(*slot.conn,
+                      ctx.graph.session_id(),
+                      msg.header.request_id,
+                      409,
+                      "Topic '" + req->name + "' was declared by another client");
         return HandleResult::Continue;
     }
     if (req->samples.size() % TopicRegistry::stride_for(*declared_kind) != 0)

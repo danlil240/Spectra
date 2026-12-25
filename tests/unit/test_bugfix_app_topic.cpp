@@ -331,6 +331,35 @@ TEST_F(InprocTopicServerTest, UndoOfADeletedSeriesGetsItsSamplesBackAndNoOthers)
     EXPECT_FLOAT_EQ(b->y_data()[0], 50.0f);
 }
 
+// A second program with the same topic name is told so, and neither it nor a
+// client that declared nothing gets samples into the plot of the first.
+TEST_F(InprocTopicServerTest, OnlyThePublisherThatDeclaredATopicPublishesToIt)
+{
+    ASSERT_TRUE(pub_.declare("a"));
+    ASSERT_TRUE(panel_->submit_subscribe("a", fig_id_, 0));
+    RawPublisher second;
+    ASSERT_TRUE(second.connect(path_));
+    EXPECT_FALSE(second.declare("a"));
+    EXPECT_EQ(second.last_error().code, 409u);
+    EXPECT_NE(second.last_error().message.find("'a'"), std::string::npos)
+        << second.last_error().message;
+    EXPECT_FALSE(second.publish("a", {9.0, 9.0}));
+    EXPECT_EQ(second.last_error().code, 409u);
+
+    ASSERT_TRUE(pub_.publish("a", {1.0, 10.0}));
+    drain_and_commit(server_, *ax_);
+    EXPECT_EQ(line_at(*ax_, 0)->point_count(), 1u);
+
+    // Free again once the first one is gone.
+    pub_.close();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    bool       taken    = false;
+    while (!(taken = second.declare("a")) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    EXPECT_TRUE(taken);
+    EXPECT_TRUE(second.publish("a", {2.0, 20.0}));
+}
+
 // A client that does not read its answers, or stops in the middle of a message,
 // holds up neither the other publishers nor stop().
 TEST_F(InprocTopicServerTest, ASilentClientHoldsNobodyUp)

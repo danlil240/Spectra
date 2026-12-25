@@ -698,6 +698,34 @@ TEST(DaemonEndedScript, ALostConnectionCanBeMadeAgain)
     EXPECT_FALSE(b.model.has_figure(lost));
 }
 
+// Samples come only from the client that declared the topic.
+TEST(DaemonTopics, SamplesOfAnotherClientAreRefused)
+{
+    FakeBackend b;
+    b.clients[0].client_id = 7;
+    const auto publish     = [&b](std::string* why = nullptr)
+    {
+        ipc::ReqPublishTopicSamplesPayload p;
+        p.name    = "t";
+        p.samples = {0.0, 1.0};
+        daemon::handle_req_publish_topic_samples(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_PUBLISH_TOPIC_SAMPLES,
+                      ipc::encode_req_publish_topic_samples(p)));
+        return b.answer(why);
+    };
+    b.topics.declare("t", ipc::TopicKind::Scalar2D, "", 16, 8);
+    std::string why;
+    EXPECT_EQ(publish(&why), 409u);
+    EXPECT_NE(why.find("another client"), std::string::npos) << why;
+    EXPECT_EQ(b.topics.snapshot().at(0).total_samples, 0u);
+
+    b.topics.on_client_disconnect(8);
+    b.topics.declare("t", ipc::TopicKind::Scalar2D, "", 16, 7);
+    EXPECT_EQ(publish(), 0u);
+}
+
 // A client that is newer than the backend gets an answer to what the backend
 // does not know, instead of waiting for its time limit.
 TEST(DaemonRequests, AnUnknownOneIsAnswered)

@@ -81,6 +81,10 @@ class TopicRegistry
                  std::vector<TopicSubscription>* subs_out,
                  uint64_t                        publish_ns = 0);
 
+    // Whether 'client_id' is the publisher that declared the topic: nobody
+    // else may publish to it.
+    bool is_owner(const std::string& name, uint64_t client_id) const;
+
     enum class EnsureResult
     {
         AlreadyDeclared,   // owner already holds the topic online; nothing changed

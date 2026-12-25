@@ -322,9 +322,11 @@ Publisher reconnects, declares again
 ## Semantics
 
 - **Ownership**: first publisher to declare a name owns it. A second
-  declare from a different live publisher returns `Conflict` (HTTP 409
-  semantics). If the original publisher has disconnected, any client may
-  reclaim the topic.
+  declare from a different live publisher is refused with error 409 and the
+  reason: Python raises `ConnectionError`, C++ logs a warning and drops the
+  samples, Rust returns an error. Samples from a client that did not declare
+  the topic are refused too. If the original publisher has disconnected, any
+  client may reclaim the topic.
 - **Backpressure**: lossy. Ring overflow drops oldest samples. Publishers
   never block.
 - **Hz estimator**: EWMA over inter-publish-call intervals (not per

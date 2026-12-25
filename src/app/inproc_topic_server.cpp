@@ -247,9 +247,22 @@ void InprocTopicServer::handle_message(int /*fd*/,
                 send_err(conn, msg.header.request_id, "Bad payload");
                 return;
             }
+            auto declared = daemon::TopicRegistry::DeclareResult::Conflict;
             {
                 std::lock_guard lock(reg_mu_);
-                registry_.declare(req->name, req->kind, req->unit, req->ring_capacity, client_id);
+                declared = registry_.declare(req->name,
+                                             req->kind,
+                                             req->unit,
+                                             req->ring_capacity,
+                                             client_id);
+            }
+            if (declared == daemon::TopicRegistry::DeclareResult::Conflict)
+            {
+                const std::string why =
+                    "Topic '" + req->name + "' is already published by another program";
+                SPECTRA_LOG_WARN("topics", "Refused a publisher: {}", why);
+                send_err(conn, msg.header.request_id, why, 409);
+                return;
             }
             SPECTRA_LOG_DEBUG("topics", "Topic declared: {}", req->name);
             send_ok(conn, msg.header.request_id);
@@ -275,6 +288,14 @@ void InprocTopicServer::handle_message(int /*fd*/,
                 if (!declared_kind)
                 {
                     send_err(conn, msg.header.request_id, "Topic not declared");
+                    return;
+                }
+                if (!registry_.is_owner(req->name, client_id))
+                {
+                    send_err(conn,
+                             msg.header.request_id,
+                             "Topic '" + req->name + "' was declared by another client",
+                             409);
                     return;
                 }
                 if (req->samples.size() % daemon::TopicRegistry::stride_for(*declared_kind) != 0)

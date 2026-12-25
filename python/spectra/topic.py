@@ -100,6 +100,7 @@ class Publisher:
         self._closed = False
         self._dropped = 0
         self._unanswered = 0   # id of a request that was not answered in time
+        self._refusal: Optional[BackendError] = None   # why the topic was refused
         self._transport: Optional[Transport] = None
 
         # Initial connection must succeed — otherwise the user's program can't
@@ -107,9 +108,10 @@ class Publisher:
         # handled silently by `_maybe_reconnect()` so publish loops keep
         # running across UI restarts.
         if not self._connect_and_declare():
+            reason = f": {self._refusal}" if self._refusal else ""
             raise ConnectionError(
-                f"Publisher failed to connect / declare topic '{name}'"
-            )
+                f"Publisher failed to connect / declare topic '{name}'{reason}"
+            ) from self._refusal
 
     # ── Public API ───────────────────────────────────────────────────────
 
@@ -257,6 +259,7 @@ class Publisher:
         publish() call will trigger another rate-limited reconnect attempt.
         """
         self._drop_transport()
+        self._refusal = None
 
         # Re-resolve every reconnect when the user didn't pin a path, so we
         # follow broker PID changes across UI restarts. Try every discovered
@@ -332,6 +335,8 @@ class Publisher:
             )
         except (ConnectionError, BrokenPipeError, OSError, BackendError) as e:
             log.debug("DECLARE failed during reconnect: %s", e)
+            if isinstance(e, BackendError):
+                self._refusal = e
             self._drop_transport()
             return False
         return True

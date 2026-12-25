@@ -152,6 +152,13 @@ bool TopicRegistry::publish(const std::string&              name,
     return true;
 }
 
+bool TopicRegistry::is_owner(const std::string& name, uint64_t client_id) const
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+    auto                        it = topics_.find(name);
+    return it != topics_.end() && it->second.owner_client_id == client_id;
+}
+
 void TopicRegistry::on_client_disconnect(uint64_t client_id)
 {
     std::lock_guard<std::mutex> lk(mutex_);

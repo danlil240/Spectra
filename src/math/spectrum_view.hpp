@@ -9,8 +9,8 @@
 //   SpectrogramImage X = time [s], Y = frequency [Hz], colour = PSD [dB], as a
 //                    regular image for Axes::imshow (gaps in the data stay gaps)
 //
-// The sample rate comes from the median time step (see welch_psd()), so a
-// series with a jittery rate still gets a correct frequency axis.
+// The times decide where a sample is (see welch_psd()), so rounded times,
+// missing samples and pauses keep the frequency axis correct.
 
 #include "math/data_transform.hpp"
 
@@ -25,7 +25,8 @@ namespace spectra
 
 struct SpectrumOptions
 {
-    size_t         nperseg{0};   // 0 = pick from the series length (see default_spectrum_segment)
+    size_t nperseg{0};   // 0 = pick from the series length (see default_spectrum_segment),
+                         // shorter when pauses leave no room for that
     double         overlap{0.5};
     SpectralWindow window{SpectralWindow::Hann};
 };
@@ -34,6 +35,10 @@ struct SpectrumOptions
 // (about seven averaged segments at 50 % overlap), at most 8192.  Returns 0
 // when the series is too short (fewer than 64 samples).
 size_t default_spectrum_segment(size_t n);
+
+// How the samples were read, for a title: "9.2 of 34.0 s used, 9 pauses; uneven
+// sampling, resampled at 222 Hz".  Empty for even samples without a pause.
+std::string sampling_note(const SpectralSampling& sampling);
 
 // PSD of a series sampled at `t_s` (seconds).  On too-short input the result
 // has ok() == false and a message in `error`.
@@ -59,7 +64,7 @@ struct SpectrumSeries
     std::vector<double> psd;          // the PSD itself, units^2/Hz
     size_t              nperseg{0};   // segment length used
     std::string         error;        // empty on success
-    bool                irregular_sampling{false};
+    SpectralSampling    sampling;
 
     bool ok() const noexcept { return error.empty() && !db.empty(); }
 };
@@ -88,8 +93,10 @@ struct SpectrogramImage
     double             f1{0.0};
     float              db_min{0.0f};   // colour range
     float              db_max{0.0f};
-    size_t             nperseg{0};   // segment length used
-    std::string        error;        // empty on success
+    size_t             nperseg{0};    // segment length used
+    size_t             segments{0};   // more than `cols`: a column has the most of several
+    SpectralSampling   sampling;
+    std::string        error;   // empty on success
 
     bool ok() const noexcept { return error.empty() && !db.empty(); }
 };
@@ -103,12 +110,6 @@ inline constexpr float kSpectrogramRangeDb = 100.0f;
 // axis is too coarse (the Welch default has long segments and only about seven columns).
 // 0 when the series is too short (fewer than 64 samples).
 size_t spectrogram_nperseg(size_t n);
-
-// The samples with one NaN inside every pause longer than `samples` sample periods.  Segments
-// with a NaN are skipped, so no segment joins the data before and after such a pause.
-std::pair<std::vector<double>, std::vector<float>> mark_gaps(std::span<const double> t,
-                                                             std::span<const float>  v,
-                                                             double                  samples);
 
 // `opts.nperseg` 0 picks spectrogram_nperseg().
 [[nodiscard]] SpectrogramImage spectrogram_image(std::span<const double> t_seconds,

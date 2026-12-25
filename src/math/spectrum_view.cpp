@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <format>
 #include <limits>
 
 namespace spectra
@@ -42,7 +43,7 @@ PsdResult series_psd(std::span<const double> t_s,
                   + std::to_string(values.size()) + ")";
         return r;
     }
-    return welch_psd(t_s, values, nperseg, opts.overlap, opts.window);
+    return welch_psd(t_s, values, nperseg, opts.overlap, opts.window, opts.nperseg == 0);
 }
 
 SpectrogramResult series_spectrogram(std::span<const double> t_s,
@@ -57,7 +58,23 @@ SpectrogramResult series_spectrogram(std::span<const double> t_s,
                   + std::to_string(values.size()) + ")";
         return r;
     }
-    return spectrogram(t_s, values, nperseg, opts.overlap, opts.window);
+    return spectrogram(t_s, values, nperseg, opts.overlap, opts.window, opts.nperseg == 0);
+}
+
+std::string sampling_note(const SpectralSampling& sampling)
+{
+    std::string note;
+    if (sampling.pauses > 0)
+        note = std::format("{:.1f} of {:.1f} s used, {} pause{}",
+                           sampling.used_s,
+                           sampling.total_s,
+                           sampling.pauses,
+                           sampling.pauses == 1 ? "" : "s");
+    if (sampling.uneven)
+        note += std::format("{}uneven sampling, resampled at {:.4g} Hz",
+                            note.empty() ? "" : "; ",
+                            sampling.rate_hz);
+    return note;
 }
 
 // ---------------------------------------------------------------------------
@@ -75,10 +92,10 @@ SpectrumSeries spectrum_series(std::span<const double> t_seconds,
         out.error = psd.error.empty() ? std::string("no spectrum") : psd.error;
         return out;
     }
-    out.irregular_sampling = psd.irregular_sampling;
-    out.frequency_hz       = psd.frequency_hz;
-    out.psd                = psd.psd;
-    out.nperseg            = psd.nperseg;
+    out.sampling     = psd.sampling;
+    out.frequency_hz = psd.frequency_hz;
+    out.psd          = psd.psd;
+    out.nperseg      = psd.nperseg;
     out.db.resize(psd.psd.size());
     for (size_t i = 0; i < psd.psd.size(); ++i)
     {
@@ -105,38 +122,6 @@ size_t spectrogram_nperseg(size_t n)
     return p;
 }
 
-std::pair<std::vector<double>, std::vector<float>> mark_gaps(std::span<const double> t,
-                                                             std::span<const float>  v,
-                                                             double                  samples)
-{
-    const size_t        n = std::min(t.size(), v.size());
-    std::vector<double> steps;
-    for (size_t i = 1; i < n; ++i)
-        if (t[i] > t[i - 1])
-            steps.push_back(t[i] - t[i - 1]);
-    double longest = std::numeric_limits<double>::infinity();
-    if (!steps.empty())
-    {
-        const auto mid = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
-        std::nth_element(steps.begin(), mid, steps.end());
-        longest = *mid * samples;
-    }
-    std::pair<std::vector<double>, std::vector<float>> out;
-    out.first.reserve(n);
-    out.second.reserve(n);
-    for (size_t i = 0; i < n; ++i)
-    {
-        if (i > 0 && t[i] - t[i - 1] > longest)
-        {
-            out.first.push_back(0.5 * (t[i - 1] + t[i]));
-            out.second.push_back(std::numeric_limits<float>::quiet_NaN());
-        }
-        out.first.push_back(t[i]);
-        out.second.push_back(v[i]);
-    }
-    return out;
-}
-
 SpectrogramImage spectrogram_image(std::span<const double> t_seconds,
                                    std::span<const float>  values,
                                    const SpectrumOptions&  options)
@@ -145,9 +130,14 @@ SpectrogramImage spectrogram_image(std::span<const double> t_seconds,
     SpectrumOptions  opts = options;
     if (opts.nperseg == 0)
         opts.nperseg = spectrogram_nperseg(values.size());
-    const auto [gap_t, gap_v] =
-        mark_gaps(t_seconds, values, 0.5 * static_cast<double>(opts.nperseg));
-    const SpectrogramResult r = series_spectrogram(gap_t, gap_v, opts);
+    const SpectrogramResult r =
+        opts.nperseg == 0 ? series_spectrogram(t_seconds, values, opts)   // too short: the error
+                          : spectrogram(t_seconds,
+                                        values,
+                                        opts.nperseg,
+                                        opts.overlap,
+                                        opts.window,
+                                        options.nperseg == 0);
     if (!r.ok())
     {
         out.error = r.error.empty() ? std::string("no spectrogram") : r.error;
@@ -165,6 +155,8 @@ SpectrogramImage spectrogram_image(std::span<const double> t_seconds,
     const double width = out.cols > 1 ? span / static_cast<double>(out.cols - 1) : step;
     out.rows           = r.rows;
     out.nperseg        = r.nperseg;
+    out.segments       = r.cols;
+    out.sampling       = r.sampling;
     out.t0             = first - 0.5 * width;
     out.t1             = first + (static_cast<double>(out.cols) - 0.5) * width;
     const double df    = r.sample_rate_hz / static_cast<double>(r.nfft);
@@ -182,6 +174,21 @@ SpectrogramImage spectrogram_image(std::span<const double> t_seconds,
             continue;
         for (size_t row = 0; row < out.rows; ++row)
             out.db[row * out.cols + c] = r.db[row * r.cols + src];
+    }
+
+    // More segments than columns: a column shows the most of all its segments,
+    // so that a short event is not lost.
+    for (size_t s = 0; r.cols > out.cols && s < r.cols; ++s)
+    {
+        const double at = std::round((r.time_s[s] - first) / width);
+        const size_t c  = std::min(out.cols - 1, static_cast<size_t>(std::max(0.0, at)));
+        for (size_t row = 0; row < out.rows; ++row)
+        {
+            float& cell = out.db[row * out.cols + c];
+            // Also when the cell is still empty (NaN).
+            if (const float v = r.db[row * r.cols + s]; !(cell >= v))
+                cell = v;
+        }
     }
 
     // Colours from the 5th percentile to the maximum: a constant stretch is at the -300 dB

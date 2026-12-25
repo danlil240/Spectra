@@ -71,7 +71,6 @@ inline SubplotKind subplot_kind_from_name(std::string_view name)
 using spectra::kSpectrogramMaxColumns;
 using spectra::kSpectrogramRangeDb;
 using spectra::kSpectrumFloorDb;
-using spectra::mark_gaps;
 using spectra::spectrogram_image;
 using spectra::spectrogram_nperseg;
 using spectra::SpectrogramImage;

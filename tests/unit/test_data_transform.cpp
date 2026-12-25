@@ -5,6 +5,7 @@
 #include <limits>
 #include <numeric>
 #include <random>
+#include <string>
 #include <vector>
 
 #include "math/data_transform.hpp"
@@ -1305,7 +1306,207 @@ TEST(WelchPsd, SampleRateIsTheMedianStep)
     const PsdResult r = welch_psd(s.t, s.y, 128);
     ASSERT_TRUE(r.ok()) << r.error;
     EXPECT_NEAR(r.sample_rate_hz, 250.0, 1e-6);
-    EXPECT_TRUE(r.irregular_sampling);
+    EXPECT_FALSE(r.sampling.uneven);
+    EXPECT_EQ(r.sampling.pauses, 11u);
+}
+
+namespace
+{
+
+// The frequency of the highest value, DC left out.
+double peak_hz(const std::vector<double>& hz, const std::vector<double>& power)
+{
+    size_t best = 1;
+    for (size_t k = 2; k < power.size(); ++k)
+        if (power[k] > power[best])
+            best = k;
+    return hz[best];
+}
+
+double fft_peak_hz(const Sampled& s)
+{
+    const std::vector<double> y(s.y.begin(), s.y.end());
+    std::vector<double>       hz, magnitude;
+    DataTransform(TransformType::FFT)
+        .apply_y(std::span<const double>(s.t), std::span<const double>(y), hz, magnitude);
+    return peak_hz(hz, magnitude);
+}
+
+// Keeps the samples `keep(i)` is true for.
+template <class Keep>
+Sampled some_of(const Sampled& s, Keep keep)
+{
+    Sampled out;
+    for (size_t i = 0; i < s.t.size(); ++i)
+    {
+        if (!keep(i))
+            continue;
+        out.t.push_back(s.t[i]);
+        out.y.push_back(s.y[i]);
+    }
+    return out;
+}
+
+}   // namespace
+
+// Loggers write times in whole milliseconds: 400 Hz has steps of 2 and 3 ms.
+TEST(SpectralSampling, TimesInWholeMillisecondsKeepTheFrequency)
+{
+    for (const double fs : {60.0, 75.0, 120.0, 240.0, 300.0, 400.0, 800.0, 3000.0})
+    {
+        SCOPED_TRACE(fs);
+        const double f0 = fs / 8.0 + 0.37;
+        Sampled      s  = sample_signal(fs,
+                                  static_cast<size_t>(fs * 60.0),
+                                  [&](double x) { return std::sin(2.0 * M_PI * f0 * x); });
+        for (double& t : s.t)
+            t = std::round(t * 1000.0) / 1000.0;
+
+        const PsdResult psd = welch_psd(s.t, s.y, 1024);
+        ASSERT_TRUE(psd.ok()) << psd.error;
+        EXPECT_NEAR(psd.sample_rate_hz, fs, fs * 1e-4);
+        EXPECT_NEAR(peak_hz(psd.frequency_hz, psd.psd), f0, fs / 1024.0);
+
+        const SpectrogramResult g = spectrogram(s.t, s.y, 1024);
+        ASSERT_TRUE(g.ok()) << g.error;
+        EXPECT_NEAR(g.frequency_hz.front(), fs / 2.0, fs * 1e-4);
+
+        EXPECT_NEAR(fft_peak_hz(s), f0, 0.05);
+    }
+}
+
+// A log that lost every tenth sample or so: the rest are where their times say.
+TEST(SpectralSampling, MissingSamplesKeepTheFrequency)
+{
+    const auto whole =
+        sample_signal(200.0, 12000, [](double x) { return std::sin(2.0 * M_PI * 13.8 * x); });
+    std::mt19937 rng(7);
+    const auto   s = some_of(whole, [&](size_t) { return rng() % 10 != 0; });
+
+    const PsdResult r = welch_psd(s.t, s.y, 1024);
+    ASSERT_TRUE(r.ok()) << r.error;
+    EXPECT_NEAR(r.sample_rate_hz, 200.0, 0.01);
+    EXPECT_NEAR(peak_hz(r.frequency_hz, r.psd), 13.8, 0.2);
+    EXPECT_NEAR(integrated_power(r), 0.5, 0.05);
+    EXPECT_NEAR(fft_peak_hz(s), 13.8, 0.05);
+}
+
+// Steps of any length between half and one and a half of the usual one.
+TEST(SpectralSampling, UnevenStepsKeepTheFrequency)
+{
+    std::mt19937                           rng(11);
+    std::uniform_real_distribution<double> step(0.0025, 0.0075);
+    Sampled                                s;
+    double                                 t = 5.0;
+    for (int i = 0; i < 12000; ++i, t += step(rng))
+    {
+        s.t.push_back(t);
+        s.y.push_back(static_cast<float>(std::sin(2.0 * M_PI * 13.8 * t)));
+    }
+    const PsdResult r = welch_psd(s.t, s.y, 1024);
+    ASSERT_TRUE(r.ok()) << r.error;
+    EXPECT_NEAR(peak_hz(r.frequency_hz, r.psd), 13.8, 0.2);
+    EXPECT_NEAR(fft_peak_hz(s), 13.8, 0.05);
+}
+
+// Hundreds of short pauses, as in a log on a slow card: 20 samples, then 10
+// that are missing.
+TEST(SpectralSampling, ManyShortPausesKeepTheFrequency)
+{
+    const auto whole =
+        sample_signal(170.0, 6000, [](double x) { return std::sin(2.0 * M_PI * 33.0 * x); });
+    const auto s = some_of(whole, [](size_t i) { return i % 30 < 20; });
+
+    const PsdResult r = welch_psd(s.t, s.y, 512);
+    ASSERT_TRUE(r.ok()) << r.error;
+    EXPECT_NEAR(r.sample_rate_hz, 170.0, 0.01);
+    EXPECT_NEAR(peak_hz(r.frequency_hz, r.psd), 33.0, 0.34);
+    EXPECT_EQ(r.sampling.pauses, 199u);
+}
+
+// A flight log: 34 s at 222 Hz with nine pauses of 18 to 202 ms.  Each has one
+// sample without a value in the middle, as the line drawn from it.
+TEST(SpectralSampling, AShortPauseDoesNotCostAWholeSegment)
+{
+    std::mt19937                     rng(3);
+    std::normal_distribution<double> noise(0.0, 0.3);
+    const auto                       whole =
+        sample_signal(222.0,
+                      7548,
+                      [&](double x) { return std::sin(2.0 * M_PI * 38.0 * x) + noise(rng); });
+    Sampled s;
+    for (size_t i = 0; i < whole.t.size(); ++i)
+    {
+        const size_t pause = i / 800;   // number of the pause this sample may be in
+        const size_t in    = i % 800;
+        const size_t steps = 4 + 5 * pause;
+        if (pause >= 1 && in < steps)
+        {
+            if (in == steps / 2)
+            {
+                s.t.push_back(whole.t[i]);
+                s.y.push_back(std::numeric_limits<float>::quiet_NaN());
+            }
+            continue;
+        }
+        s.t.push_back(whole.t[i]);
+        s.y.push_back(whole.y[i]);
+    }
+
+    const PsdResult r = welch_psd(s.t, s.y, 1024);
+    ASSERT_TRUE(r.ok()) << r.error;
+    EXPECT_EQ(r.segments, 13u) << "as without the pauses";
+    EXPECT_EQ(r.sampling.pauses, 9u);
+    EXPECT_NEAR(r.sampling.total_s, 34.0, 0.01);
+    EXPECT_GT(r.sampling.used_s, 32.0);
+    EXPECT_NEAR(peak_hz(r.frequency_hz, r.psd), 38.0, 0.22);
+    const PsdResult all = welch_psd(whole.t, whole.y, 1024);
+    EXPECT_NEAR(integrated_power(r), integrated_power(all), 0.05 * integrated_power(all));
+}
+
+// After a longer pause the segments start anew: nothing joins the data before
+// it with the data after it.
+TEST(SpectralSampling, SegmentsStartAnewAfterALongPause)
+{
+    Sampled s =
+        sample_signal(100.0, 3000, [](double x) { return std::sin(2.0 * M_PI * 20.0 * x); });
+    for (size_t i = 1700; i < s.t.size(); ++i)
+        s.t[i] += 30.003;
+    const PsdResult r = welch_psd(s.t, s.y, 256);
+    ASSERT_TRUE(r.ok()) << r.error;
+    // 1700 samples: 12 at 128 apart and one up to the pause; 1300: 9 and one.
+    EXPECT_EQ(r.segments, 23u);
+    EXPECT_EQ(r.sampling.pauses, 1u);
+    EXPECT_NEAR(r.sampling.used_s, 30.0, 0.01);
+    EXPECT_NEAR(r.sampling.total_s, 59.993, 0.01);
+    // Leakage at 5 Hz would tell of a joint.
+    EXPECT_LT(r.psd[13], 1e-6 * *std::max_element(r.psd.begin(), r.psd.end()));
+}
+
+// Ten runs of 300 samples: 1024-sample segments fit nowhere.
+TEST(SpectralSampling, ShorterSegmentsWhenPausesLeaveNoRoom)
+{
+    Sampled s =
+        sample_signal(100.0, 3000, [](double x) { return std::sin(2.0 * M_PI * 20.0 * x); });
+    for (size_t i = 0; i < s.t.size(); ++i)
+        s.t[i] += 60.0 * static_cast<double>(i / 300);
+
+    const PsdResult asked = welch_psd(s.t, s.y, 1024);
+    EXPECT_FALSE(asked.ok());
+    EXPECT_NE(asked.error.find("300 samples"), std::string::npos) << asked.error;
+
+    const PsdResult r = welch_psd(s.t, s.y, 1024, 0.5, SpectralWindow::Hann, true);
+    ASSERT_TRUE(r.ok()) << r.error;
+    EXPECT_EQ(r.nperseg, 256u);
+    EXPECT_NEAR(peak_hz(r.frequency_hz, r.psd), 20.0, 0.4);
+    EXPECT_NEAR(r.sampling.used_s, 30.0, 0.01);
+
+    // Times that come ten at once have no rate.
+    for (size_t i = 0; i < s.t.size(); ++i)
+        s.t[i] = 0.1 * static_cast<double>(i / 10) + 1e-5 * static_cast<double>(i % 10);
+    const PsdResult bursts = welch_psd(s.t, s.y, 256, 0.5, SpectralWindow::Hann, true);
+    EXPECT_FALSE(bursts.ok());
+    EXPECT_NE(bursts.error.find("10 samples"), std::string::npos) << bursts.error;
 }
 
 TEST(WelchPsd, RefusesShortOrBadInput)
@@ -1330,14 +1531,21 @@ TEST(WelchPsd, RefusesShortOrBadInput)
     EXPECT_FALSE(spectrogram(s.t, s.y, 256).ok());
 }
 
-TEST(WelchPsd, SkipsSegmentsWithNonFiniteSamples)
+TEST(WelchPsd, SkipsStretchesWithoutValues)
 {
     Sampled s =
         sample_signal(100.0, 2048, [](double x) { return std::sin(2.0 * M_PI * 10.0 * x); });
-    s.y[300]          = std::numeric_limits<float>::quiet_NaN();
-    const PsdResult r = welch_psd(s.t, s.y, 128, 0.0);
+    // One sample is filled in, a whole segment of them is not.
+    s.y[300]    = std::numeric_limits<float>::quiet_NaN();
+    PsdResult r = welch_psd(s.t, s.y, 128, 0.0);
     ASSERT_TRUE(r.ok()) << r.error;
-    EXPECT_EQ(r.segments, 15u);   // 16 segments, one holds the NaN
+    EXPECT_EQ(r.segments, 16u);
+    EXPECT_EQ(r.sampling.pauses, 0u);
+    std::fill_n(s.y.begin() + 512, 256, std::numeric_limits<float>::quiet_NaN());
+    r = welch_psd(s.t, s.y, 128, 0.0);
+    ASSERT_TRUE(r.ok()) << r.error;
+    EXPECT_EQ(r.segments, 14u);
+    EXPECT_EQ(r.sampling.pauses, 1u);
     for (double v : r.psd)
         EXPECT_TRUE(std::isfinite(v));
 

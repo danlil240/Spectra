@@ -423,10 +423,27 @@ enum class SpectralWindow
 // spectrum and does not change the integrated power.  Frequency resolution
 // (bin spacing) is sample_rate_hz / nfft.
 //
-// The sample rate is 1 / median(dt) of the timestamps `t` (seconds), computed
-// in double.  The samples are assumed evenly spaced; irregular_sampling is set
-// when some dt deviates from the median by more than 20 %.  Segments holding a
-// non-finite sample are skipped.
+// The timestamps `t` (seconds) decide where a sample is, not its number:
+//   - Evenly spaced samples have the rate of the best straight line through the
+//     times, so times rounded to milliseconds do not change it.
+//   - Uneven samples, or an even rate with some missing, are put on an even
+//     grid at the usual rate, with values in between read off the line that
+//     joins the samples.
+//   - A segment reaches over a hole (a pause in the times, or samples without a
+//     value) of up to a quarter of its length, filled in the same way, when at
+//     least half of the segment is measured; power is per measured sample.
+//     After a longer hole the segments start anew.
+// `may_shorten` allows shorter segments, down to 16 samples, when the pauses
+// leave no room for `nperseg` in three quarters of the samples.
+struct SpectralSampling
+{
+    double rate_hz{0.0};
+    bool   uneven{false};   // more than 1 % of the steps are 20 % off the usual one
+    size_t pauses{0};       // holes of more than 5 steps
+    double used_s{0.0};     // the time the segments cover, ...
+    double total_s{0.0};    // ... of the time from the first sample to the last
+};
+
 struct PsdResult
 {
     std::vector<double> frequency_hz;   // nfft / 2 + 1 bins, DC to Nyquist
@@ -435,7 +452,7 @@ struct PsdResult
     size_t              nperseg{0};    // window length used
     size_t              nfft{0};       // FFT length (next power of two >= nperseg)
     size_t              segments{0};   // segments averaged
-    bool                irregular_sampling{false};
+    SpectralSampling    sampling;
     std::string         error;   // empty on success
 
     bool ok() const noexcept { return error.empty() && !psd.empty(); }
@@ -447,8 +464,9 @@ inline constexpr size_t kMinSpectralSegment = 8;
 [[nodiscard]] PsdResult welch_psd(std::span<const double> t,
                                   std::span<const float>  y,
                                   size_t                  nperseg,
-                                  double                  overlap = 0.5,
-                                  SpectralWindow          window  = SpectralWindow::Hann);
+                                  double                  overlap     = 0.5,
+                                  SpectralWindow          window      = SpectralWindow::Hann,
+                                  bool                    may_shorten = false);
 
 // Short-time PSD in dB (10 log10(PSD), floored at -300 dB) laid out for
 // Axes::imshow(db, cols, rows): row-major, `cols` = time_s.size() segments,
@@ -467,7 +485,7 @@ struct SpectrogramResult
     double              sample_rate_hz{0.0};
     size_t              nperseg{0};
     size_t              nfft{0};
-    bool                irregular_sampling{false};
+    SpectralSampling    sampling;
     std::string         error;
 
     bool ok() const noexcept { return error.empty() && !db.empty(); }
@@ -477,6 +495,7 @@ struct SpectrogramResult
                                             std::span<const float>  y,
                                             size_t                  nperseg,
                                             double                  overlap = 0.5,
-                                            SpectralWindow          window  = SpectralWindow::Hann);
+                                            SpectralWindow          window  = SpectralWindow::Hann,
+                                            bool                    may_shorten = false);
 
 }   // namespace spectra

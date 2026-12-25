@@ -132,6 +132,40 @@ TEST(Px4PlotKindsTest, SpectrogramSizeStaysBounded)
     EXPECT_LE(img.cols, kSpectrogramMaxColumns);
 }
 
+// Bursts of 0.1 s in 2000 s: with short segments there are eight for every
+// column of the image, and each burst must be in one.
+TEST(Px4PlotKindsTest, SpectrogramWithMoreSegmentsThanColumnsShowsEveryBurst)
+{
+    std::vector<double> t(2'000'000);
+    std::vector<float>  v(t.size());
+    for (size_t i = 0; i < t.size(); ++i)
+    {
+        t[i] = static_cast<double>(i) * 1e-3;
+        v[i] = (i % 7 < 3 ? 0.01f : -0.01f);
+        if (i % 20'000 < 100)
+            v[i] += static_cast<float>(std::sin(2.0 * kPi * 200.0 * t[i]));
+    }
+    spectra::SpectrumOptions options;
+    options.nperseg            = 128;
+    const SpectrogramImage img = spectrogram_image(t, v, options);
+    ASSERT_TRUE(img.ok()) << img.error;
+    EXPECT_EQ(img.cols, kSpectrogramMaxColumns);
+    EXPECT_GT(img.segments, 31'000u);
+    const auto row =
+        static_cast<size_t>((img.f1 - 200.0) / (img.f1 - img.f0) * static_cast<double>(img.rows));
+    int seen = 0;
+    for (size_t burst = 0; burst < 100; ++burst)
+    {
+        const double at = (static_cast<double>(burst) * 20.0 + 0.05 - img.t0) / (img.t1 - img.t0)
+                          * static_cast<double>(img.cols);
+        bool loud = false;
+        for (double c = std::max(0.0, at - 1.0); c <= at + 1.0; ++c)
+            loud = loud || img.db[row * img.cols + static_cast<size_t>(c)] > -40.0f;
+        seen += loud ? 1 : 0;
+    }
+    EXPECT_EQ(seen, 100);
+}
+
 TEST(Px4PlotKindsTest, SpectrogramOfAConstantOrShortSeries)
 {
     std::vector<double> t(1000);

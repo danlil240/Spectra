@@ -1525,7 +1525,7 @@ class EmbedAxes:
 class EmbedFigure:
     """Proxy for a figure in an embedded plot."""
 
-    __slots__ = ("_pointer", "_lib", "surface")
+    __slots__ = ("_pointer", "_lib", "surface", "_subplots")
 
     _handle = _handle_of_open_surface("surface")
 
@@ -1534,12 +1534,13 @@ class EmbedFigure:
         self._lib = _load_lib()
         # The surface that owns this figure (used by spectra.notebook.show()).
         self.surface = surface
+        self._subplots: dict = {}   # the 2D axes handed out, by their C handle
 
     def subplot(self, rows: int = 1, cols: int = 1, index: int = 1) -> EmbedAxes:
         h = self._lib.spectra_figure_subplot(self._handle, rows, cols, index)
         if not h:
             raise RuntimeError("Failed to create subplot")
-        return EmbedAxes(h, self.surface)
+        return self._subplots.setdefault(h, EmbedAxes(h, self.surface))
 
     def subplot3d(self, rows: int = 1, cols: int = 1, index: int = 1) -> EmbedAxes:
         h = self._lib.spectra_figure_subplot3d(self._handle, rows, cols, index)

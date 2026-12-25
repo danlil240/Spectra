@@ -442,6 +442,16 @@ class Session:
         """Create a new figure. Returns a Figure proxy."""
         from ._figure import Figure
 
+        title = "" if title is None else title
+        if not isinstance(title, str):
+            raise TypeError(f"the first argument is the title of the figure, a string, not {title!r}; "
+                            "give the size in pixels as width=700, height=450")
+        try:
+            width, height = int(width), int(height)
+        except (TypeError, ValueError):
+            width = height = 0
+        if width < 1 or height < 1:
+            raise ValueError("width and height of a figure must be whole numbers of pixels above 0")
         payload = codec.encode_req_create_figure(title=title, width=width, height=height)
         resp = self._request(P.REQ_CREATE_FIGURE, payload)
 

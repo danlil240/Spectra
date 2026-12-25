@@ -157,9 +157,10 @@ def _all_names():
     return sorted(names)
 
 
-def _suggest(name: str) -> str:
-    matches = difflib.get_close_matches(name.lower(), [n.lower() for n in _all_names()], n=3,
-                                        cutoff=0.6)
+def _suggest(name: str, names=None) -> str:
+    """"; did you mean ...?" with the nearest of @p names (default: the colours)."""
+    names = [n.lower() for n in names or _all_names()]
+    matches = difflib.get_close_matches(name.lower(), names, n=3, cutoff=0.6)
     if not matches:
         return ""
     return "; did you mean " + " or ".join(repr(m) for m in matches) + "?"

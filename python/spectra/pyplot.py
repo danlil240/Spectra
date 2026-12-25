@@ -373,6 +373,14 @@ def figure(num=None, figsize: Optional[Tuple[float, float]] = None, dpi: Optiona
         return known
     title = num if isinstance(num, str) else ""
     figsize = rcParams.get("figure.figsize") if figsize is None else figsize
+    if figsize is not None:
+        try:
+            w, h = (float(v) for v in figsize)
+        except (TypeError, ValueError):
+            w = h = 0.0
+        if not (0 < w < math.inf and 0 < h < math.inf):
+            raise ValueError(f"figsize is (width, height) in inches, both above 0, not {figsize!r}")
+        figsize = (w, h)
     dpi = dpi or rcParams.get("figure.dpi")
     width, height = _sp.DEFAULT_WINDOW_WIDTH, _sp.DEFAULT_WINDOW_HEIGHT
     if figsize is not None:
@@ -380,7 +388,7 @@ def figure(num=None, figsize: Optional[Tuple[float, float]] = None, dpi: Optiona
         width, height = int(round(figsize[0] * d)), int(round(figsize[1] * d))
     fig = _sp.figure(title=title, width=width, height=height)
     w = _wrap(fig)
-    w.figsize = tuple(figsize) if figsize is not None else None
+    w.figsize = figsize
     if isinstance(num, str):
         w._label = num
     elif num is not None:
@@ -447,6 +455,8 @@ def subplots(nrows: int = 1, ncols: int = 1, figsize=None, dpi=None, squeeze: bo
     outer axes only; ``layout="constrained"`` / ``constrained_layout`` choose
     whether the spacing is fitted to the labels (on by default).
     """
+    if nrows < 1 or ncols < 1:
+        raise ValueError(f"subplots: a grid of {nrows} x {ncols} has no cells")
     layout = kwargs.pop("layout", None)
     constrained = kwargs.pop("constrained_layout", None)
     num, clear = kwargs.pop("num", None), kwargs.pop("clear", False)
@@ -663,7 +673,7 @@ def grid(visible: Optional[bool] = True, **kwargs) -> None:
 
 def _limits(args, kwargs, lo_key: str, hi_key: str, current):
     if len(args) == 1:
-        lo, hi = args[0]
+        lo, hi = args[0] if hasattr(args[0], "__len__") else (args[0], None)
     elif len(args) == 2:
         lo, hi = args
     else:

@@ -394,7 +394,12 @@ def colormap_source(cmap):
             base, reversed_ = base[:-2], True
         kind = _COLORMAP_TYPES.get(base.lower())
         if kind is None:
-            raise ValueError(f"unknown colormap {name!r}")
+            from ._colors import _suggest
+
+            names = sorted({k for k, v in _COLORMAP_TYPES.items() if k == v.lower()})
+            raise ValueError(
+                f"unknown colormap {name!r}{_suggest(base, names) or '.'} Use one of: "
+                f"{', '.join(names)} (with '_r' for the reverse), or a list of colours")
         source = ("BuiltinColormap", {"type": kind})
     return source, reversed_
 

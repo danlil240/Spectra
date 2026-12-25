@@ -2885,16 +2885,16 @@ def ylabel(text: str):
     _current_axes_any().set_ylabel(text)
 
 
-def xlim(xmin: float, xmax: float):
-    """Set x-axis limits.  They stay until :func:`clear` (later plot calls on
+def xlim(xmin: float, xmax: Optional[float] = None):
+    """Set x-axis limits: ``xlim(0, 5)`` or ``xlim((0, 5))``.  They stay until :func:`clear` (later plot calls on
     this axes no longer refit the x axis to the data)."""
     ax = _current_axes_any()
     ax.set_xlim(xmin, xmax)
     _mark_manual_limits(ax, "x")
 
 
-def ylim(ymin: float, ymax: float):
-    """Set y-axis limits.  They stay until :func:`clear` (later plot calls on
+def ylim(ymin: float, ymax: Optional[float] = None):
+    """Set y-axis limits: ``ylim(0, 5)`` or ``ylim((0, 5))``.  They stay until :func:`clear` (later plot calls on
     this axes no longer refit the y axis to the data)."""
     ax = _current_axes_any()
     ax.set_ylim(ymin, ymax)
@@ -3504,6 +3504,8 @@ def subplots(rows: int, cols: int, sharex=False, sharey=False):
         axes = sp.subplots(2, 2, sharex="col")
         # axes[0], axes[1], axes[2], axes[3]
     """
+    if rows < 1 or cols < 1:
+        raise ValueError(f"subplots: a grid of {rows} x {cols} has no cells")
     fig = _state._ensure_figure()
     axes_list = []
     for i in range(1, rows * cols + 1):

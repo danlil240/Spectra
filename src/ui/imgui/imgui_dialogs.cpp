@@ -1356,12 +1356,13 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
     const auto& colors = ui::theme();
 
     // Popup styling
+    const float scale = ui::overlay_scale();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_2));
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, ui::tokens::RADIUS_LG);
+                        ImVec2(ui::tokens::SPACE_2 * scale, ui::tokens::SPACE_2 * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, ui::tokens::RADIUS_LG * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.5f);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
-                        ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_1));
+                        ImVec2(ui::tokens::SPACE_2 * scale, ui::tokens::SPACE_1 * scale));
     ImGui::PushStyleColor(
         ImGuiCol_PopupBg,
         ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f));
@@ -1437,16 +1438,22 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         if (selection_ctx_.type == ui::SelectionType::Series && selection_ctx_.figure == &figure
             && (!context_menu_series_ || selection_ctx_.is_selected(context_menu_series_)))
             menu_state.selected_series = selection_ctx_.selected_series.size();
-        if (menu_state.selected_series == 1)
+        const auto offer_spectrum = [&](const Series* s, const Axes* axes)
         {
-            const auto&   entry = selection_ctx_.selected_series.front();
-            const Series* s     = entry.series;
             menu_state.spectrum_views =
                 dynamic_cast<const LineSeries*>(s) || dynamic_cast<const ScatterSeries*>(s);
             menu_state.spectrum_time_unit = static_cast<int>(spectrum_time_unit_);
             menu_state.spectrum_auto_unit = spectrum_time_unit_symbol(
-                guess_spectrum_time_unit(entry.axes ? entry.axes->xlabel() : std::string()));
+                guess_spectrum_time_unit(axes ? axes->xlabel() : std::string()));
+        };
+        if (menu_state.selected_series == 1)
+        {
+            const auto& entry = selection_ctx_.selected_series.front();
+            offer_spectrum(entry.series, entry.axes);
         }
+        // The clicked series' own spectrum, also when it is one of several selected.
+        if (context_menu_series_)
+            offer_spectrum(context_menu_series_, dynamic_cast<const Axes*>(series_owner));
         menu_state.spectrum_figure = spectrum_is_active_ && spectrum_is_active_();
         if (series_clipboard_ && series_clipboard_->has_data())
             menu_state.clipboard_series = series_clipboard_->count();
@@ -1493,16 +1500,17 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         auto fit_name = [](const std::string& text)
         {
             return fit_label_middle(text,
-                                    300.0f,
+                                    300.0f * ui::overlay_scale(),
                                     LabelFont::Label,
                                     [](const std::string& t, LabelFont)
                                     { return ImGui::CalcTextSize(t.c_str()).x; })
                 .text;
         };
+        const float item_h = ImGui::GetTextLineHeight() + 10.0f * scale;
         // Lists `pickable`; choosing one keeps the menu open on that series.
         auto draw_series_picker = [&](const char* label)
         {
-            if (!ImGui::BeginMenu(label))
+            if (!ui::begin_row_menu(label, item_h))
                 return;
             for (size_t k = 0; k < pickable.size(); ++k)
             {
@@ -1518,7 +1526,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                     select_only_series(figure, s);
                 }
             }
-            ImGui::EndMenu();
+            ui::end_row_menu(item_h);
         };
         ImGui::PushFont(font_heading_);
         if (context_menu_series_)
@@ -1544,9 +1552,9 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         if (context_menu_series_)   // the picker may have changed it
             series_owner = find_series_owner(figure, context_menu_series_);
 
-        auto draw_separator = [&colors]()
+        auto draw_separator = [&colors, scale]()
         {
-            ImGui::Dummy(ImVec2(0, 2));
+            ImGui::Dummy(ImVec2(0, 2.0f * scale));
             ImGui::PushStyleColor(ImGuiCol_Separator,
                                   ImVec4(colors.border_subtle.r,
                                          colors.border_subtle.g,
@@ -1554,17 +1562,17 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                                          0.3f));
             ImGui::Separator();
             ImGui::PopStyleColor();
-            ImGui::Dummy(ImVec2(0, 2));
+            ImGui::Dummy(ImVec2(0, 2.0f * scale));
         };
         draw_separator();
 
         // Width: widest label + shortcut column
-        constexpr float kShortcutGap = 32.0f;
-        constexpr float kItemPadX    = 16.0f;
+        const float kShortcutGap = 32.0f * scale;
+        const float kItemPadX    = 16.0f * scale;
         // A check mark goes to the right of the shortcuts, as ImGui::MenuItem() puts it in
         // the submenus.
         const float check_w = ImGui::GetTextLineHeight() * 1.2f;
-        float       item_w  = 200.0f;
+        float       item_w  = 200.0f * scale;
         for (const auto& it : items)
         {
             float w = ImGui::CalcTextSize(it.label.c_str()).x + kItemPadX + check_w;
@@ -1572,7 +1580,6 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 w += ImGui::CalcTextSize(it.shortcut.c_str()).x + kShortcutGap;
             item_w = std::max(item_w, w);
         }
-        const float item_h = ImGui::GetTextLineHeight() + 10.0f;
 
         // Style for menu items
         ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
@@ -1692,14 +1699,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 auto transfer_menu = [&](const char* label, bool copy)
                 {
                     const bool any = !targets.empty() || can_new_fig || can_new_sub;
-                    // Same row height as the Selectable items around it.
-                    const float pad = std::max(0.0f, (item_h - ImGui::GetTextLineHeight()) * 0.5f);
-                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                                        ImVec2(ImGui::GetStyle().FramePadding.x, pad));
-                    ImGui::AlignTextToFramePadding();
-                    const bool open = ImGui::BeginMenu(label, any);
-                    ImGui::PopStyleVar();
-                    if (!open)
+                    if (!ui::begin_row_menu(label, item_h, any))
                     {
                         if (!any && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                             ImGui::SetTooltip("No other plot to %s", copy ? "copy to" : "move to");
@@ -1777,7 +1777,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                             ImGui::CloseCurrentPopup();
                         }
                     }
-                    ImGui::EndMenu();
+                    ui::end_row_menu(item_h);
                 };
                 transfer_menu("Move to", false);
                 transfer_menu("Copy to", true);
@@ -1794,15 +1794,11 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                     ImGui::CloseCurrentPopup();
                 }
             }
-            // Plot as > Line / Scatter / Bar / Histogram (S2-38).
-            draw_series_plot_as_menu(figure, series_owner, target, item_h);
             // Style of the clicked series, without a trip to the inspector.
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
-                                ImVec2(ui::tokens::SPACE_2, 10.0f + ui::tokens::SPACE_1));
             ImGui::PushStyleColor(
                 ImGuiCol_Text,
                 ImVec4(colors.text_primary.r, colors.text_primary.g, colors.text_primary.b, 1.0f));
-            if (theme_mgr_ && ImGui::BeginMenu("Colour##series_ctx_colour"))
+            if (theme_mgr_ && ui::begin_row_menu("Color##series_ctx_color", item_h))
             {
                 const ui::DataPalette palette =
                     theme_mgr_->displayed_data_palette(figure.style().palette);
@@ -1835,11 +1831,11 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 }
                 if (ImGui::MenuItem("More..."))
                     show_series_in_inspector(figure, target);
-                ImGui::EndMenu();
+                ui::end_row_menu(item_h);
             }
             if (auto* line = dynamic_cast<LineSeries*>(target))
             {
-                if (ImGui::BeginMenu("Width##series_ctx_width"))
+                if (ui::begin_row_menu("Width##series_ctx_width", item_h))
                 {
                     static constexpr float WIDTHS[] = {0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f};
                     for (float w : WIDTHS)
@@ -1858,37 +1854,17 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                                                        ui::capture_series_style(*target));
                         }
                     }
-                    ImGui::EndMenu();
+                    ui::end_row_menu(item_h);
                 }
             }
             ImGui::PopStyleColor();
-            ImGui::PopStyleVar();
             if (menu_state.has_inspector && series_item("Style...", "style", false))
             {
                 ui::log_ui_action("axes_context_menu", "series_style", "ok");
                 show_series_in_inspector(figure, target);
             }
-            // Spectrum of the clicked line (S5-14): selects it, as the command
-            // acts on the selection, and opens the new figure.
-            if (command_registry_
-                && (dynamic_cast<const LineSeries*>(target)
-                    || dynamic_cast<const ScatterSeries*>(target)))
-            {
-                static constexpr const char* SPECTRUM_IDS[] = {"data.show_spectrum",
-                                                               "data.show_spectrogram"};
-                for (const char* id : SPECTRUM_IDS)
-                {
-                    const Command* cmd = command_registry_->find(id);
-                    if (cmd && series_item(cmd->label.c_str(), id, false))
-                    {
-                        ui::log_ui_action("axes_context_menu", "series_spectrum", "ok");
-                        if (select_only_series(figure, target))
-                            command_registry_->execute(id);
-                        context_menu_series_ = nullptr;
-                        ImGui::CloseCurrentPopup();
-                    }
-                }
-            }
+            // Plot as > Line / Scatter / Bar / Histogram (S2-38).
+            draw_series_plot_as_menu(figure, series_owner, target, item_h);
             // The selection's Delete below already removes it.
             const bool offers_delete =
                 menu_state.has_series_clipboard && menu_state.selected_series > 0;
@@ -1956,6 +1932,10 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                         // axes that was right-clicked.
                         if (input_handler_)
                             input_handler_->set_active_axes_base(ax_base);
+                        // The spectrum commands act on the selection: the clicked series.
+                        if (context_menu_series_ && it.command_id.starts_with("data.show_spectr")
+                            && !select_only_series(figure, context_menu_series_))
+                            break;
                         command_registry_->execute(it.command_id);
                     }
                     break;
@@ -2114,22 +2094,18 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
 
             if (it.kind == AxesMenuItemKind::Submenu)
             {
-                // Same row pitch as the Selectable items around it.
-                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
-                                    ImVec2(ui::tokens::SPACE_2, 10.0f + ui::tokens::SPACE_1));
                 ImGui::PushStyleColor(ImGuiCol_Text,
                                       ImVec4(colors.text_primary.r,
                                              colors.text_primary.g,
                                              colors.text_primary.b,
                                              1.0f));
                 const std::string menu_id = it.label + "##axes_ctx_" + std::to_string(i);
-                if (ImGui::BeginMenu(menu_id.c_str()))
+                if (ui::begin_row_menu(menu_id.c_str(), item_h))
                 {
                     draw_submenu_items(draw_submenu_items, it.children);
-                    ImGui::EndMenu();
+                    ui::end_row_menu(item_h);
                 }
                 ImGui::PopStyleColor();
-                ImGui::PopStyleVar();
                 continue;
             }
 

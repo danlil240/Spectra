@@ -2,6 +2,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <algorithm>
     #include <cstring>
 
     #include <imgui.h>
@@ -9,6 +10,39 @@
 
 namespace spectra::ui
 {
+
+namespace
+{
+// After BeginMenu(), or EndMenu() of an open one: the next row follows a row that is @p extra
+// higher than the text.  Not SetCursorPos(): ImGui reports that as an error after a last row.
+void end_menu_row(float extra)
+{
+    ImGui::PopStyleVar();
+    ImGuiWindowTempData& dc = ImGui::GetCurrentWindow()->DC;
+    dc.CursorPos.y -= 0.5f * extra;
+    dc.CursorMaxPos.y =
+        std::max(dc.CursorMaxPos.y, dc.CursorPos.y - ImGui::GetStyle().ItemSpacing.y);
+}
+}   // namespace
+
+bool begin_row_menu(const char* label, float row_h, bool enabled)
+{
+    const float  extra   = row_h - ImGui::GetTextLineHeight();
+    const ImVec2 spacing = ImGui::GetStyle().ItemSpacing;
+    ImGui::GetCurrentWindow()->DC.CursorPos.y += 0.5f * extra;
+    // A row reaches half the item spacing beyond its text on both sides.
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing.x, spacing.y + extra));
+    if (ImGui::BeginMenu(label, enabled))
+        return true;
+    end_menu_row(extra);
+    return false;
+}
+
+void end_row_menu(float row_h)
+{
+    ImGui::EndMenu();
+    end_menu_row(row_h - ImGui::GetTextLineHeight());
+}
 
 void keep_submenus_above_parents()
 {

@@ -154,9 +154,9 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
                                                   const CommandRegistry*      registry)
 {
     MenuBuilder m(registry);
-    // On a series, the spectrum and selection items stay at the top level
-    // (spectrum first, under the series' own Show Spectrum) and the subplot's
-    // items (m) fold into one submenu (QA round 2 smoke test).
+    // On a series, the selection items stay at the top level, under one row for
+    // its spectrum, and the subplot's items (m) fold into one submenu (QA round 2
+    // smoke test).
     const bool   on_series = !state.subplot_submenu.empty();
     MenuBuilder  selection(registry);
     MenuBuilder  spectrum(registry);
@@ -200,12 +200,8 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
     }
     if (state.spectrum_views)
     {
-        // On a series, the series items already offer its spectrum (S5-14).
-        if (!on_series)
-        {
-            spec.command("data.show_spectrum");
-            spec.command("data.show_spectrogram");
-        }
+        spec.command("data.show_spectrum");
+        spec.command("data.show_spectrogram");
         if (registry && registry->find("data.show_spectrum"))
             spec.submenu("Spectrum Time Unit", time_unit_choices(state));
         spec.command("data.spectrum_options");
@@ -317,7 +313,16 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
                      std::make_move_iterator(part.begin()),
                      std::make_move_iterator(part.end()));
     };
-    append(spectrum.finish());
+    std::vector<AxesMenuItem> spectra = spectrum.finish();
+    if (spectra.size() > 1)
+    {
+        AxesMenuItem row;
+        row.kind     = AxesMenuItemKind::Submenu;
+        row.label    = "Spectrum";
+        row.children = std::move(spectra);
+        spectra      = {std::move(row)};
+    }
+    append(std::move(spectra));
     append(selection.finish());
     AxesMenuItem subplot;
     subplot.kind     = AxesMenuItemKind::Submenu;

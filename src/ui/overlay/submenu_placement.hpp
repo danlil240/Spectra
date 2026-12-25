@@ -34,6 +34,12 @@ class SubmenusBesideScrollbar
     float        scrollbar_w_ = 0.0f;
 };
 
+// ImGui::BeginMenu() / EndMenu() for a menu whose other rows are Selectables
+// @p row_h high: the submenu's row is as high (BeginMenu() makes it as high as
+// its text), and so are the plain rows in the submenu.
+bool begin_row_menu(const char* label, float row_h, bool enabled = true);
+void end_row_menu(float row_h);
+
 }   // namespace spectra::ui
 
 #endif   // SPECTRA_USE_IMGUI

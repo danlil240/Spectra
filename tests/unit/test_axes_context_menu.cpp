@@ -461,25 +461,25 @@ TEST(AxesContextMenu, OnASeriesTheSubplotItemsFoldIntoOneSubmenu)
     const auto items   = build_axes_context_menu(st, &reg);
     expect_well_formed_separators(items);
 
-    // Top level: the selection actions, the spectrum options, one subplot row.
+    // Top level: one spectrum row, the selection actions, one subplot row.
     ASSERT_EQ(items.back().kind, AxesMenuItemKind::Submenu);
     EXPECT_EQ(items.back().label, "Subplot 1");
-    EXPECT_NE(find_submenu(items, "Spectrum Time Unit"), nullptr);
     for (const auto& it : items)
     {
         EXPECT_NE(it.kind, AxesMenuItemKind::AxesProperties);
         EXPECT_FALSE(it.kind == AxesMenuItemKind::Command && it.command_id.rfind("view.", 0) == 0)
             << it.label;
     }
-    // Spectrum options first, under the series' own Show Spectrum, then the selection.
+    // Everything about the spectrum is in one row, then the selection.
     EXPECT_EQ(items.front().kind, AxesMenuItemKind::Submenu);
-    EXPECT_EQ(items.front().label, "Spectrum Time Unit");
+    EXPECT_EQ(items.front().label, "Spectrum");
+    EXPECT_NE(find_command(items.front().children, "data.show_spectrum"), nullptr);
+    EXPECT_NE(find_command(items.front().children, "data.show_spectrogram"), nullptr);
+    EXPECT_NE(find_submenu(items.front().children, "Spectrum Time Unit"), nullptr);
+    EXPECT_NE(find_command(items.front().children, "data.spectrum_options"), nullptr);
+    expect_well_formed_separators(items.front().children);
     EXPECT_NE(find_kind(items, AxesMenuItemKind::CopySeries), nullptr);
-    // The series items above the list already offer its spectrum.
-    EXPECT_EQ(find_command(items, "data.show_spectrum"), nullptr);
-    EXPECT_EQ(find_command(items, "data.show_spectrogram"), nullptr);
-    EXPECT_NE(find_command(items, "data.spectrum_options"), nullptr);
-    EXPECT_LE(count_actions(items), 7u);
+    EXPECT_LE(count_actions(items), 5u);
 
     // Everything of the subplot menu is still there, in the submenu.
     const auto& sub = items.back().children;

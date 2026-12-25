@@ -725,6 +725,25 @@ TEST(LayoutResolve, FileCsvProviderSearchesDirsAndPickedFiles)
 }
 
 // Wide values with small changes: a 0.01 Pa step on 101325 Pa, 7 decimals of
+// df.to_csv() of pandas writes no name for the index: ",temp,volt".  A layout
+// calls that column what the app shows, "Column 1".
+TEST(LayoutResolve, AColumnWithoutAHeaderIsFound)
+{
+    FakeCsv csv;
+    csv.files["log.csv"] = parse_csv_text(",temp,Column 5,\n0,20,1,7\n1,21,2,8\n");
+    BindingResolver resolver(nullptr, &csv);
+    LineSeries      s;
+    ASSERT_EQ(resolver.resolve("csv://log.csv?x=Column 1#temp", s, 1, 0).status,
+              BindingStatus::Bound);
+    EXPECT_EQ(s.x_at(1) + s.x_offset(), 1.0);
+    EXPECT_EQ(resolver.resolve("csv://log.csv#Column 4", s, 1, 0).status, BindingStatus::Bound);
+    // A column of that name comes first; a named one is not "Column 2".
+    ASSERT_EQ(resolver.resolve("csv://log.csv#Column 5", s, 1, 0).status, BindingStatus::Bound);
+    EXPECT_EQ(s.y_at(1) + s.y_offset(), 2.0);
+    EXPECT_EQ(resolver.resolve("csv://log.csv#Column 2", s, 1, 0).status,
+              BindingStatus::Unresolved);
+}
+
 // latitude.  Neither the values nor their derivative may come out as stairs.
 TEST(LayoutResolve, CsvValuesKeepTheirDigitsAlsoThroughATransform)
 {

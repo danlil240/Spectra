@@ -159,6 +159,12 @@ int find_column(const CsvData& data, const std::string& name)
         if (data.headers[c] == name)
             return static_cast<int>(c);
     }
+    // "Column 1" is what a column without a header is called.
+    for (size_t c = 0; c < data.columns.size(); ++c)
+    {
+        if (data.header(c) == name)
+            return static_cast<int>(c);
+    }
     return -1;
 }
 

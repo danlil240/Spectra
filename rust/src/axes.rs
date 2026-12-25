@@ -9,7 +9,7 @@ use crate::annotation::{
 use crate::codec;
 use crate::color::Color;
 use crate::data::{self, Values};
-use crate::doc_state::{change_fields, NodeChange};
+use crate::doc_state::{self, change_fields, NodeChange};
 use crate::error::{Error, Result};
 use crate::figure::Figure;
 use crate::generated::fb::PropertyNode;
@@ -2015,9 +2015,9 @@ impl Axes {
     /// Show or hide the legend. A figure has one switch for the legends of all
     /// its axes.
     pub fn legend(&self, visible: bool) -> Result<&Self> {
+        let figure = self.figure_id();
         let change = doc_state::change(&[FigureProp::LegendVisible(visible)]);
-        self.session()
-            .set_properties(self.figure_id(), 0, &change)?;
+        self.session().set_properties(figure, 0, &change)?;
         Ok(self)
     }
 

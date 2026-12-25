@@ -114,8 +114,13 @@ def _numpy_to_list(np: Any, arr: Any) -> List[float]:
 def _scalar_to_float(v: Any) -> float:
     if v is None:
         return float("nan")
-    if isinstance(v, datetime.date) and not isinstance(v, datetime.datetime):
-        v = datetime.datetime(v.year, v.month, v.day)
+    if isinstance(v, datetime.date):
+        if not isinstance(v, datetime.datetime):
+            v = datetime.datetime(v.year, v.month, v.day)
+        if v.tzinfo is None:
+            # Shown as given, like a datetime64: timestamp() would take it as
+            # the local time of this PC, and the axis is in UTC.
+            v = v.replace(tzinfo=datetime.timezone.utc)
     ts = getattr(v, "timestamp", None)
     if callable(ts):  # datetime / pandas.Timestamp
         try:
@@ -136,6 +141,11 @@ def _scalar_to_float(v: Any) -> float:
         if str(v) in ("<NA>", "NaT", "nan"):
             return float("nan")
         raise
+
+
+def _coord(v: Any) -> float:
+    """One position on an axis: a number, or a date as in the data (Unix seconds)."""
+    return float(v) if v is None else _scalar_to_float(v)   # None is a TypeError
 
 
 def _list_to_floats(values: list) -> List[float]:
@@ -248,9 +258,10 @@ def _is_datetime_like(data: Any) -> bool:
     if data is None or isinstance(data, (str, bytes, int, float)):
         return False
     dtype = getattr(data, "dtype", None)
-    if dtype is not None:
+    objects = getattr(dtype, "kind", "") == "O" and getattr(data, "ndim", 1) == 1
+    if dtype is not None and not objects:
         return getattr(dtype, "kind", "") == "M"
-    if isinstance(data, (list, tuple)):
+    if objects or isinstance(data, (list, tuple)):
         import datetime as _dt
 
         for v in data:
@@ -2460,7 +2471,7 @@ def imshow(values: Any, cmap: Any = None, vmin: Optional[float] = None,
                        interpolation=interpolation, label=label, alpha=alpha)
     rows, cols, _, _ = series._grid
     x0, x1, y0, y1 = extent if extent is not None else (-0.5, cols - 0.5, -0.5, rows - 0.5)
-    _fit_grid(ax, float(x0), float(x1), float(y0), float(y1))
+    _fit_grid(ax, _coord(x0), _coord(x1), _coord(y0), _coord(y1))
     _state._show_if_pending()
     return series
 
@@ -2980,12 +2991,12 @@ def append(series, x_or_y, y=None):
         sp.append(line, [1.0], [2.0])    # append x, y
         sp.append(line, 2.0)             # append single y (x auto-incremented)
     """
-    is_real = lambda v: isinstance(v, numbers.Real) and not isinstance(v, bool)
+    is_real = lambda v: isinstance(v, (numbers.Real, datetime.date)) and not isinstance(v, bool)
     if y is None:
         # Single value mode — auto-increment x per series
         next_x = float(getattr(series, "_easy_auto_x", 0.0))
         if is_real(x_or_y):
-            series.append([next_x], [float(x_or_y)])
+            series.append([next_x], [_coord(x_or_y)])
             try:
                 setattr(series, "_easy_auto_x", next_x + 1.0)
             except Exception:
@@ -3000,8 +3011,8 @@ def append(series, x_or_y, y=None):
                 pass
     else:
         if is_real(x_or_y) and is_real(y):
-            xf = float(x_or_y)
-            series.append([xf], [float(y)])
+            xf = _coord(x_or_y)
+            series.append([xf], [_coord(y)])
             try:
                 setattr(series, "_easy_auto_x", xf + 1.0)
             except Exception:

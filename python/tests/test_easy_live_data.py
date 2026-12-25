@@ -252,7 +252,7 @@ def test_dates_without_a_time(easy):
     line = sp.plot(days, [1, 2, 3])
     data = _doc(easy._session, line.figure_id)["data"][line.index]
     assert data["x_offset"] + _samples_x(easy, line)[0] == (
-        datetime.datetime(2026, 3, 1).timestamp())
+        datetime.datetime(2026, 3, 1, tzinfo=datetime.timezone.utc).timestamp())
     assert _doc(easy._session, line.figure_id)["axes"][0]["axes"][1]["x_datetime"]
 
 

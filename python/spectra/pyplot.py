@@ -551,7 +551,7 @@ def _limits(args, kwargs, lo_key: str, hi_key: str, current):
         cur = current()
         lo = cur[0] if lo is None else lo
         hi = cur[1] if hi is None else hi
-    return float(lo), float(hi)
+    return _sp._coord(lo), _sp._coord(hi)
 
 
 def _bounds(which: int):
@@ -1008,7 +1008,7 @@ def _ref_line(func: str, draw, value, lo, hi, kwargs: Dict[str, Any]):
         _ignore(func, {"xmin/xmax" if func == "axhline" else "ymin/ymax": True})
     kwargs.pop("zorder", None)
     _ignore(func, kwargs)
-    series = draw(float(value), color=style.get("color"), label=style["label"])
+    series = draw(_sp._coord(value), color=style.get("color"), label=style["label"])
     if ls is not None:
         series.set_line_style(ls)
     if width is not None:
@@ -1234,7 +1234,7 @@ def axis(arg=None, **kwargs):
         if not arg:
             _ignore("axis", {"False (hidden axes)": True})
         return _current_limits(0) + _current_limits(1)
-    xmin, xmax, ymin, ymax = (float(v) for v in arg)
+    xmin, xmax, ymin, ymax = (_sp._coord(v) for v in arg)
     _sp.xlim(xmin, xmax)
     _sp.ylim(ymin, ymax)
     return xmin, xmax, ymin, ymax
@@ -1367,7 +1367,7 @@ def _segments(func: str, fixed, lo, hi, horizontal: bool, kwargs: Dict[str, Any]
         try:
             out = _sp._to_list(v)
         except TypeError:
-            out = [float(v)]
+            out = [_sp._coord(v)]
         return out * n if len(out) == 1 else out
 
     pos = seq(fixed, 1)
@@ -1406,7 +1406,7 @@ def _span(func: str, lo, hi, across, horizontal: bool, kwargs: Dict[str, Any]):
     if across != (0, 1):
         _ignore(func, {"xmin/xmax" if horizontal else "ymin/ymax": True})
     _ignore(func, kwargs)
-    lo, hi = sorted((float(lo), float(hi)))
+    lo, hi = sorted((_sp._coord(lo), _sp._coord(hi)))
     ax = _sp._state._ensure_axes()
     big = _sp._REF_SPAN
     if horizontal:

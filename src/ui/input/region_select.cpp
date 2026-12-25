@@ -9,6 +9,7 @@
     #include <spectra/axes.hpp>
     #include <spectra/series.hpp>
 
+    #include "core/series_content_key.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/series_probe.hpp"
     #include "ui/theme/design_tokens.hpp"
@@ -192,7 +193,7 @@ void RegionSelect::finish(const Axes* axes)
 
 bool RegionSelect::animating() const
 {
-    return opacity_ != target_ && drawn_ == ImGui::GetFrameCount();
+    return (opacity_ != target_ || stats_old_) && drawn_ == ImGui::GetFrameCount();
 }
 
 void RegionSelect::dismiss()
@@ -200,6 +201,7 @@ void RegionSelect::dismiss()
     dragging_      = false;
     has_selection_ = false;
     stats_         = {};
+    stats_old_     = false;
     opacity_       = 0.0f;
 }
 
@@ -257,9 +259,52 @@ struct RunningStats
 };
 }   // namespace
 
+AxisLimits RegionSelect::right_box(const Axes& axes) const
+{
+    if (!axes.twin())
+        return {};
+    const AxisMapping left(axes);
+    const AxisMapping right(*axes.twin());
+    const double      y0 = right.to_data_y(left.to_screen_y(data_y0_));
+    const double      y1 = right.to_data_y(left.to_screen_y(data_y1_));
+    return {std::min(y0, y1), std::max(y0, y1)};
+}
+
+bool RegionSelect::up_to_date(const Axes& axes) const
+{
+    if (!detail::series_content_key_matches(stats_of_, axes.series()))
+        return false;
+    const Axes* right = axes.twin();
+    if (!right)
+        return stats_of_right_.empty();
+    // The right axis moves along with the left one, up to rounding.
+    const AxisLimits now = right_box(axes);
+    const double     tol = 1e-6 * (now.max - now.min);
+    return detail::series_content_key_matches(stats_of_right_, right->series())
+           && std::abs(now.min - stats_box_right_.min) <= tol
+           && std::abs(now.max - stats_box_right_.max) <= tol;
+}
+
+void RegionSelect::refresh(const Axes& axes, double now)
+{
+    constexpr double INTERVAL = 0.25;
+    stats_old_                = has_selection_ && !up_to_date(axes);
+    if (!stats_old_ || now - stats_time_ < INTERVAL)
+        return;
+    compute_statistics(axes);
+    stats_time_ = now;
+    stats_old_  = false;
+}
+
 void RegionSelect::compute_statistics(const Axes& axes)
 {
-    stats_ = {};
+    const Axes* tw = axes.twin();
+    stats_         = {};
+    stats_of_      = detail::make_series_content_key(axes.series());
+    stats_of_right_.clear();
+    if (tw)
+        stats_of_right_ = detail::make_series_content_key(tw->series());
+    stats_box_right_ = right_box(axes);
     RunningStats all;
     const double x0 = data_x_min();
     const double x1 = data_x_max();
@@ -297,13 +342,8 @@ void RegionSelect::compute_statistics(const Axes& axes)
     add_axes(axes, data_y_min(), data_y_max());
     // The right Y axis (twinx) shares the plot area: its series inside the
     // same box, read on its own y scale.
-    if (const Axes* tw = axes.twin())
-    {
-        const AxisMapping map(*tw);
-        const double      y0 = map.to_data_y(screen_start_y_);
-        const double      y1 = map.to_data_y(screen_end_y_);
-        add_axes(*tw, std::min(y0, y1), std::max(y0, y1));
-    }
+    if (tw)
+        add_axes(*tw, stats_box_right_.min, stats_box_right_.max);
 
     if (all.count == 0)
         return;
@@ -329,6 +369,9 @@ void RegionSelect::draw(const AxisMapping& map, float window_width, float window
             return;
         }
     }
+
+    if (axes)
+        refresh(*axes, ImGui::GetTime());
 
     const Rect& viewport = map.viewport();
     bool        visible  = dragging_ || has_selection_;

@@ -188,9 +188,11 @@ class Px4LogView
     std::vector<Axes*> time_axes(Figure& figure) const;
 
     // Brings `t` (log time, seconds) into view on the time axes of `figure` and marks it
-    // with a line (one of the events, so Events off hides it).  False when `figure` has
-    // none.
-    bool center_on(Figure& figure, double t);
+    // with a line (one of the events, so Events off hides it).  With `half_width`, shows that
+    // many seconds on each side of it.  False when `figure` has none.
+    bool center_on(Figure& figure, double t, double half_width = 0.0);
+    // The marked time, while it is shown.
+    std::optional<double> marked_time() const { return show_events_ ? mark_ : std::nullopt; }
 
     // Moves the time axes of `figure` just enough to show `t`: half a view on when it is not in
     // view.

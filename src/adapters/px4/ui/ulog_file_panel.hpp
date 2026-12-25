@@ -83,8 +83,9 @@ class ULogFilePanel
     const std::string& load_error() const { return load_error_; }
 
     // Called with the log time (seconds) of a clicked Log-tab row that has a
-    // timestamp; the shell centres its plots on it.
-    using SeekCallback = std::function<void(double)>;
+    // timestamp; the shell brings it into view on its plots, and with `zoom` (a
+    // double-click) shows the seconds around it.
+    using SeekCallback = std::function<void(double t, bool zoom)>;
     void set_seek_callback(SeekCallback cb) { seek_cb_ = std::move(cb); }
     // Seconds subtracted from the times in the Log tab (the plots' time
     // origin).  The seek callback still receives the logged boot time.

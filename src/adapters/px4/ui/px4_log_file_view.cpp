@@ -36,6 +36,12 @@
 namespace spectra::px4
 {
 
+namespace
+{
+// Seconds on each side of a message the plots are zoomed to.
+constexpr double kZoomHalfWidth = 10.0;
+}   // namespace
+
 Px4LogFileView::Px4LogFileView(ui::logs::LogBrowserPanel& panel,
                                const logs::ULogLogReader& reader,
                                uint32_t                   file_id,
@@ -76,10 +82,10 @@ Px4LogFileView::Px4LogFileView(ui::logs::LogBrowserPanel& panel,
         });
     ulog.set_new_subplot_supported(true);
     ulog.set_seek_callback(
-        [this](double t)
+        [this](double t, bool zoom)
         {
             if (draw_figure_)
-                center_on(*draw_figure_, t);
+                center_on(*draw_figure_, t, zoom ? kZoomHalfWidth : 0.0);
         });
 }
 
@@ -907,9 +913,9 @@ bool Px4LogFileView::export_csv(const Figure& figure, const std::string& path)
     return true;
 }
 
-bool Px4LogFileView::center_on(Figure& figure, double t)
+bool Px4LogFileView::center_on(Figure& figure, double t, double half_width)
 {
-    if (!view_.center_on(figure, t))
+    if (!view_.center_on(figure, t, half_width))
     {
         browser_.set_status("No plot of " + name_ + " in the current figure", true);
         return false;
@@ -982,6 +988,8 @@ void Px4LogFileView::draw_loading_notes(const Figure&) const {}
 
 void Px4LogFileView::draw_playhead(Figure&, double) const {}
 
+void Px4LogFileView::draw_time_mark(Figure&) const {}
+
 #else
 
 void Px4LogFileView::draw_mode_names(const Figure& figure) const
@@ -1045,6 +1053,43 @@ void Px4LogFileView::draw_playhead(Figure& figure, double t) const
             static_cast<float>(crosshair_mapping::data_to_screen_x(*ax, t - view_.time_offset()));
         if (x >= seen.x && x <= seen.x + seen.w && seen.h > 0.0f)
             dl->AddLine(ImVec2(x, seen.y), ImVec2(x, seen.y + seen.h), color, 1.5f);
+    }
+}
+
+void Px4LogFileView::draw_time_mark(Figure& figure) const
+{
+    const std::optional<double> t  = view_.marked_time();
+    ImDrawList*                 dl = t ? ui::canvas_overlay_draw_list() : nullptr;
+    if (!dl)
+        return;
+    const Rect        area   = ui::figure_area(&figure);
+    const auto&       colors = ui::theme();
+    const ImU32       color  = ImGui::ColorConvertFloat4ToU32(ui::to_imvec4(colors.accent));
+    const std::string label  = plot_time_text(*t - view_.time_offset(), origin_ == TimeOrigin::Utc);
+    const ImVec2      size   = ImGui::CalcTextSize(label.c_str());
+    const float       pad    = 0.25f * ImGui::GetFontSize();
+    bool              labeled = false;
+    for (const Axes* ax : view_.time_axes(figure))
+    {
+        const Rect seen = ui::intersect(ax->viewport(), area);
+        const auto x =
+            static_cast<float>(crosshair_mapping::data_to_screen_x(*ax, *t - view_.time_offset()));
+        if (!(x >= seen.x && x <= seen.x + seen.w) || seen.h < 3.0f * size.y)
+            continue;
+        dl->AddLine(ImVec2(x, seen.y), ImVec2(x, seen.y + seen.h), color, 3.0f);
+        if (std::exchange(labeled, true))
+            continue;
+        // On the side with room, in the first plot only.
+        const bool   left = x + size.x + 4.0f * pad > seen.x + seen.w;
+        const ImVec2 at(left ? x - size.x - 3.0f * pad : x + 3.0f * pad,
+                        seen.y + seen.h - size.y - 3.0f * pad);
+        dl->AddRectFilled(ImVec2(at.x - pad, at.y - pad),
+                          ImVec2(at.x + size.x + pad, at.y + size.y + pad),
+                          ImGui::ColorConvertFloat4ToU32(ui::to_imvec4(colors.bg_elevated, 0.9f)),
+                          pad);
+        dl->AddText(at,
+                    ImGui::ColorConvertFloat4ToU32(ui::to_imvec4(colors.text_primary)),
+                    label.c_str());
     }
 }
 

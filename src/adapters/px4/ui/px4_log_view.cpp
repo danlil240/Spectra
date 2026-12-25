@@ -720,7 +720,7 @@ std::vector<Axes*> Px4LogView::time_axes(Figure& figure) const
     return out;
 }
 
-bool Px4LogView::center_on(Figure& figure, double t)
+bool Px4LogView::center_on(Figure& figure, double t, double half_width)
 {
     const std::vector<Axes*> axes = time_axes(figure);
     if (axes.empty())
@@ -729,7 +729,11 @@ bool Px4LogView::center_on(Figure& figure, double t)
     AxisLimits data{t - offset_, t - offset_};
     if (span)
         data = {span->first_s - offset_, span->last_s - offset_};
-    show_time_on(axes, data, t - offset_);
+    if (half_width > 0.0)
+        for (Axes* ax : axes)
+            ax->xlim(t - offset_ - half_width, t - offset_ + half_width);
+    else
+        show_time_on(axes, data, t - offset_);
     mark_ = t;
     return true;
 }

@@ -971,16 +971,21 @@ void ULogFilePanel::draw_log_messages()
                               t - time_offset_s_,
                               static_cast<const void*>(&log));
             // A row with a timestamp seeks the plots when clicked.
-            if (ImGui::Selectable(label, false, ImGuiSelectableFlags_SpanAllColumns)
-                && log.timestamp_us > 0 && seek_cb_)
-                seek_cb_(t);
+            const bool can_seek = log.timestamp_us > 0 && seek_cb_;
+            if (ImGui::Selectable(
+                    label,
+                    false,
+                    ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)
+                && can_seek)
+                seek_cb_(t, ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left));
             if (ImGui::IsItemHovered())
             {
                 ImGui::BeginTooltip();
                 ImGui::PushTextWrapPos(420.0f);
                 ImGui::TextUnformatted(log.message.c_str());
-                if (log.timestamp_us > 0 && seek_cb_)
-                    ImGui::TextDisabled("Click to seek plots · Right-click to copy");
+                if (can_seek)
+                    ImGui::TextDisabled(
+                        "Click: mark on the plots · Double-click: zoom to it · Right-click: copy");
                 ImGui::PopTextWrapPos();
                 ImGui::EndTooltip();
             }
@@ -988,8 +993,10 @@ void ULogFilePanel::draw_log_messages()
             {
                 if (ImGui::MenuItem("Copy Message"))
                     ImGui::SetClipboardText(log.message.c_str());
-                if (log.timestamp_us > 0 && seek_cb_ && ImGui::MenuItem("Seek Plots Here"))
-                    seek_cb_(t);
+                if (can_seek && ImGui::MenuItem("Seek Plots Here"))
+                    seek_cb_(t, false);
+                if (can_seek && ImGui::MenuItem("Zoom Plots Here"))
+                    seek_cb_(t, true);
                 ImGui::EndPopup();
             }
             const spectra::ui::Color* tone = nullptr;

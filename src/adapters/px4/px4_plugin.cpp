@@ -760,11 +760,12 @@ class Px4Window
         const auto* logs = host_.log_browser();
         if (!logs || logs->files().empty())
             return;
-        for (const Figure* figure : host_.shown_figures())
+        for (Figure* figure : host_.shown_figures())
             for (const auto& f : logs->files())
                 if (const Px4LogFileView* view = find_px4_file_view(*logs, f.id); view && figure)
                 {
                     view->draw_mode_names(*figure);
+                    view->draw_time_mark(*figure);
                     view->draw_loading_notes(*figure);
                 }
     }

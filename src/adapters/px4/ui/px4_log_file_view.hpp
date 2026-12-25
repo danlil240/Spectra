@@ -142,6 +142,8 @@ class Px4LogFileView final : public ui::logs::LogFileView
     void draw_mode_names(const Figure& figure) const;
     // The Timeline's playhead, a line at log time `t` over every time axis of `figure`.
     void draw_playhead(Figure& figure, double t) const;
+    // The time of the message clicked last, over the line that marks it, in the accent colour.
+    void draw_time_mark(Figure& figure) const;
 
     // ─── Derived plots ───────────────────────────────────────────────────
 
@@ -157,8 +159,9 @@ class Px4LogFileView final : public ui::logs::LogFileView
     // Writes the fields of this log plotted in `figure` to `path` as CSV.
     bool export_csv(const Figure& figure, const std::string& path);
 
-    // Moves the time axes of `figure` that show this log so `t` is centred.
-    bool center_on(Figure& figure, double t);
+    // Brings `t` into view on the time axes of `figure` that show this log, or shows `half_width`
+    // seconds on each side of it.
+    bool center_on(Figure& figure, double t, double half_width = 0.0);
 
     // ─── LogFileView ─────────────────────────────────────────────────────
 

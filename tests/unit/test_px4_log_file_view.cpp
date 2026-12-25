@@ -510,6 +510,12 @@ TEST_F(Px4LogFileViewTest, SeekShowsAndMarksTheTime)
     EXPECT_DOUBLE_EQ(ax.x_limits().min, 1.0);
     panel_.update_figure(fig);
     EXPECT_EQ(event_line_count(ax), events + 1);
+    // A double-click shows the seconds around it.
+    ASSERT_TRUE(view_->center_on(fig, 3.0, 0.5));
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 2.5);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 3.5);
+    ASSERT_TRUE(view_->center_on(fig, 1.8));
+    ax.xlim(1.0, 2.0);
     ASSERT_TRUE(view_->center_on(fig, 4.0));   // not past the end of the log
     EXPECT_DOUBLE_EQ(ax.x_limits().min, 3.0);
     EXPECT_DOUBLE_EQ(ax.x_limits().max, 4.0);

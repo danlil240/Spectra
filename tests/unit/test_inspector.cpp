@@ -1292,6 +1292,56 @@ TEST_F(RangeFieldTest, NarrowBoxDropsDigitsNotTheExponent)
     }
 }
 
+// Number fields, lists and buttons had an edge of 1.04 to 1.6:1 on the panel;
+// in High Contrast "Range" read as plain text next to "Title".
+TEST_F(InspectorImGui, EveryInputHasAVisibleOutline)
+{
+    for (const char* name : {"dark", "night", "light", "high_contrast"})
+    {
+        tm_.set_theme(name);
+        const ImU32 outline = to_imu32(checkbox_border_color(tm_.colors()));
+        const char* items[] = {"Linear", "Log"};
+        int         item = 0, count = 3;
+        float       f = 1.0f;
+        double      a = 0.0, b = 1.0;
+        const auto  no_sample = [](ImDrawList*, const ImVec2&, const ImVec2&, int, ImU32) {};
+        const std::vector<std::pair<const char*, std::function<void()>>> fields = {
+            {"drag_field", [&] { widgets::drag_field("Top", f); }},
+            {"int_drag_field", [&] { widgets::int_drag_field("Bins", count); }},
+            {"range_field", [&] { widgets::range_field("Range", a, b); }},
+            {"drag_field2", [&] { widgets::drag_field2("Range", a, b); }},
+            {"combo_field", [&] { widgets::combo_field("Scale", item, items, 2); }},
+            {"combo_field_with_samples",
+             [&] { widgets::combo_field_with_samples("Line", item, items, 2, no_sample); }},
+            {"slider_field", [&] { widgets::slider_field("Width", f, 0.0f, 2.0f); }},
+            {"button_field", [&] { widgets::button_field("Fit Now"); }},
+        };
+        for (const auto& [field, draw_field] : fields)
+        {
+            SCOPED_TRACE(std::string(name) + " " + field);
+            bool found = false;
+            for (int i = 0; i < 2; ++i)
+            {
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(0, 0));
+                ImGui::SetNextWindowSize(ImVec2(400, 200));
+                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));   // as the Inspector
+                ImGui::Begin("outline_test",
+                             nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav);
+                draw_field();
+                found = false;
+                for (const ImDrawVert& v : ImGui::GetWindowDrawList()->VtxBuffer)
+                    found |= v.col == outline;
+                ImGui::End();
+                ImGui::PopStyleColor();
+                ImGui::Render();
+            }
+            EXPECT_TRUE(found);
+        }
+    }
+}
+
 // Types `text` into a drag field (Ctrl+click turns it into a text box, the
 // same text box a double-click opens) and presses Enter.  `draw_field` draws
 // the field once per frame.

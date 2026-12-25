@@ -724,8 +724,10 @@ bool slider_field(const char* label, float& value, float min, float max, const c
         ImGui::SetCursorPos(ImVec2(row_x_end, row_y));
         ImGui::SetNextItemWidth(box_w);
         float typed = value;
-        if (ImGui::InputFloat("##value", &typed, 0.0f, 0.0f, fmt)
-            && ImGui::IsItemDeactivatedAfterEdit() == false)
+        push_input_outline();
+        const bool typing = ImGui::InputFloat("##value", &typed, 0.0f, 0.0f, fmt);
+        pop_input_outline();
+        if (typing && ImGui::IsItemDeactivatedAfterEdit() == false)
         {
             // Applied while typing only when in range; the final value is
             // clamped when the box loses focus (below).
@@ -774,8 +776,10 @@ bool drag_field(const char* label, float& value, float speed, float min, float m
     // A typed value (double-click or Ctrl+click) is clamped to [min, max]
     // like a dragged one; ImGui leaves typed values unclamped by default.
     filter_typed_number_input();
+    push_input_outline();
     bool changed =
         ImGui::DragFloat("##drag", &value, speed, min, max, fmt, ImGuiSliderFlags_ClampOnInput);
+    pop_input_outline();
 
     update_widget_hover(wid, ImGui::IsItemHovered());
     draw_focus_ring_if_needed();
@@ -1136,7 +1140,9 @@ bool combo_field(const char* label, int& current, const char* const* items, int 
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(hr, hg, hb, c.bg_tertiary.a));
     ImGui::PushItemWidth(-1);
 
+    push_input_outline();
     bool changed = ImGui::Combo("##combo", &current, items, count);
+    pop_input_outline();
 
     update_widget_hover(wid, ImGui::IsItemHovered());
     draw_focus_ring_if_needed();
@@ -1205,7 +1211,9 @@ bool combo_field_with_samples(const char*          label,
     const ImVec2 box_max  = ImVec2(box_min.x + ImGui::CalcItemWidth() - ImGui::GetFrameHeight(),
                                   box_min.y + ImGui::GetFrameHeight());
     const ImVec2 box_text = ImVec2(box_min.x + st.FramePadding.x, box_min.y + st.FramePadding.y);
-    const bool   open     = ImGui::BeginCombo("##combo", "");
+    push_input_outline();
+    const bool open = ImGui::BeginCombo("##combo", "");
+    pop_input_outline();
     if (!open)
     {
         update_widget_hover(wid, ImGui::IsItemHovered());
@@ -1263,10 +1271,8 @@ bool text_field(const char* label, std::string& value, const char* hint)
     float   hb  = c.bg_tertiary.b + 0.03f * ht;
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(hr, hg, hb, c.bg_tertiary.a));
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(hr, hg, hb, c.bg_tertiary.a));
-    // The fill is ~1.1:1 on the panel: an empty field showed as nothing but a
-    // faint rectangle (QA S4-29).  Outline it like a checkbox (3:1).
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-    ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(checkbox_border_color(c)));
+    // An empty field showed as nothing but a faint rectangle (QA S4-29).
+    push_input_outline();
     ImGui::PushItemWidth(-1);
 
     char buf[256];
@@ -1284,8 +1290,9 @@ bool text_field(const char* label, std::string& value, const char* hint)
     draw_focus_ring_if_needed();
 
     ImGui::PopItemWidth();
-    ImGui::PopStyleColor(3);
-    ImGui::PopStyleVar(2);
+    pop_input_outline();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar();
     ImGui::PopID();
     return changed;
 }
@@ -1307,7 +1314,9 @@ bool button_field(const char* label)
         ImGuiCol_Text,
         ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, c.text_primary.a));
 
+    push_input_outline();
     bool clicked = ImGui::Button(label, ImVec2(-1, 0));
+    pop_input_outline();
     if (clicked)
         log_ui_action("widget", label, "ok", "button");
 
@@ -2091,8 +2100,10 @@ bool int_drag_field(const char* label, int& value, int speed, int min, int max, 
     auto fspeed = static_cast<float>(speed);
     // Typed values are clamped like dragged ones (see drag_field).
     filter_typed_number_input();
+    push_input_outline();
     bool changed =
         ImGui::DragInt("##idrag", &value, fspeed, min, max, fmt, ImGuiSliderFlags_ClampOnInput);
+    pop_input_outline();
 
     update_widget_hover(wid, ImGui::IsItemHovered());
     draw_focus_ring_if_needed();

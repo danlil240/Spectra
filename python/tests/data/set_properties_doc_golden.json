@@ -59,6 +59,8 @@
     ],
     "cell": 0,
     "id": 1,
+    "share_x": -1,
+    "share_y": -1,
     "twin_of": -1
    }
   ],
@@ -297,6 +299,8 @@
     ],
     "cell": 0,
     "id": 1,
+    "share_x": -1,
+    "share_y": -1,
     "twin_of": -1
    }
   ],
@@ -534,6 +538,8 @@
     ],
     "cell": 0,
     "id": 1,
+    "share_x": -1,
+    "share_y": -1,
     "twin_of": -1
    }
   ],

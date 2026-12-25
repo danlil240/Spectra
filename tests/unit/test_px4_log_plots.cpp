@@ -308,6 +308,20 @@ TEST_F(Px4LogPlotsTest, RefitNeverTouchesASeriesTheAxesNoLongerHold)
     EXPECT_LE(static_cast<double>(band->lower_values()[0]), -500.0);
 }
 
+// The warnings stay behind arming, failsafes and errors.
+TEST_F(Px4LogPlotsTest, WarningsAreFainterThanTheOtherEvents)
+{
+    Px4Timeline timeline;
+    timeline.events = {{1.0, 1.0, Px4EventKind::Armed, "Armed"},
+                       {2.0, 2.0, Px4EventKind::Message, "a warning", 4},
+                       {3.0, 3.0, Px4EventKind::Message, "an error", 3}};
+    Figure     fig;
+    const auto lines = add_timeline(fig.subplot(1, 1, 1), timeline, false, true);
+    ASSERT_EQ(lines.size(), 3u);
+    EXPECT_LT(lines[1]->opacity(), 0.5f * lines[0]->opacity());
+    EXPECT_FLOAT_EQ(lines[2]->opacity(), lines[0]->opacity());
+}
+
 TEST_F(Px4LogPlotsTest, PresetFigureHasOneSubplotPerGroupThatTheLogHolds)
 {
     const Px4LogFields   log(reader_);

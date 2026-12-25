@@ -41,9 +41,10 @@ namespace spectra::px4
 
 // ─── Timeline decorations ────────────────────────────────────────────────
 
-inline constexpr float kModeBandOpacity  = 0.14f;
-inline constexpr float kDropoutOpacity   = 0.30f;
-inline constexpr float kEventLineOpacity = 0.75f;
+inline constexpr float kModeBandOpacity    = 0.14f;
+inline constexpr float kDropoutOpacity     = 0.30f;
+inline constexpr float kEventLineOpacity   = 0.75f;
+inline constexpr float kWarningLineOpacity = 0.35f;
 
 // Samples of `log` into `line`, broken where the log has a gap and, with `full_turn`
 // (one turn in the unit of the values), where an angle wraps.

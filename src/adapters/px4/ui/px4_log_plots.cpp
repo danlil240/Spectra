@@ -83,8 +83,13 @@ std::vector<Series*> add_timeline(Axes&              ax,
                                           kDropoutOpacity));
     if (events)
         for (const Px4Event& ev : timeline.events)
-            added.push_back(
-                add_event_line(ax, ev.t - offset, px4_event_color_slot(ev.kind), ev.text));
+        {
+            Series* line =
+                add_event_line(ax, ev.t - offset, px4_event_color_slot(ev.kind), ev.text);
+            if (ev.kind == Px4EventKind::Message && ev.level >= kPx4MessageMaxLevel)
+                line->opacity(kWarningLineOpacity);   // behind arming, failsafes and errors
+            added.push_back(line);
+        }
     return added;
 }
 

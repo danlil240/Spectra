@@ -12,10 +12,12 @@
 #include <spectra/axes3d.hpp>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
+#include <cmath>
 #include <string>
 #include <vector>
 
 #include "core/axis_text_style.hpp"
+#include "core/text_metrics.hpp"
 #include "core/figure_layout.hpp"
 #include "core/layout.hpp"
 #include "ui/commands/undo_manager.hpp"
@@ -39,14 +41,15 @@ Axes& plot_axes(Figure& fig, int rows = 1, int cols = 1, int index = 1)
     return ax;
 }
 
-// font-size of the first <text> element whose content is `text`.
+// Size of the first <text> element whose content is `text`, as the renderer
+// counts it (the font-size there is the em size).
 float svg_font_size(const std::string& svg, const std::string& text)
 {
     const std::regex re("<text[^>]*font-size=\"([0-9.]+)\"[^>]*>" + text + "</text>");
     std::smatch      m;
     if (!std::regex_search(svg, m, re))
         return -1.0f;
-    return std::stof(m[1].str());
+    return std::round(std::stof(m[1].str()) / inter_em_px(1.0f) * 10.0f) / 10.0f;
 }
 
 // fill of the first <text> element whose content is `text`.
@@ -378,7 +381,7 @@ TEST(AxisTextStyleSvg, ThreeDTickSizeAndColour)
     fig.compute_layout();
     const std::string svg = SvgExporter::to_string(fig);
     EXPECT_FLOAT_EQ(svg_font_size(svg, "Cube"), 30.0f);
-    EXPECT_NE(svg.find("font-size=\"22\" fill=\"#00ff00\""), std::string::npos);
+    EXPECT_NE(svg.find("font-size=\"18.18\" fill=\"#00ff00\""), std::string::npos);   // 22 px
 }
 
 // ─── Persistence ────────────────────────────────────────────────────────────

@@ -249,12 +249,12 @@ float clamp01(float v)
     return std::clamp(std::isfinite(v) ? v : 0.0f, 0.0f, 1.0f);
 }
 
-// Advance width of a UTF-8 string set at font-size `font_px`, measured with
-// the embedded Inter font's real metrics (the exporter's first font-family
-// choice).  Drives every layout decision (legend box, label fitting, overlap).
+// Advance width of a UTF-8 string at the renderer's font size `font_px`,
+// measured with the embedded Inter font's real metrics (the exporter's first
+// font-family choice).  Drives every layout decision (legend box, label fitting, overlap).
 float measure_text_width(std::string_view s, float font_px)
 {
-    return inter_mathtext_width(s, font_px);
+    return inter_mathtext_width(s, inter_em_px(font_px));
 }
 
 // Renderer font sizes (text_renderer.cpp FONT_PIXEL_SIZES).  Axis labels use
@@ -284,6 +284,8 @@ float label_width(const std::string& text, LabelFont f)
     return measure_text_width(text, label_font_px(f));
 }
 
+// From the anchor to the baseline of a line of text font_px high, which has
+// 0.8 of its height above the baseline (Inter), as in the renderer.
 float baseline_offset(VAlign v, float font_px)
 {
     switch (v)
@@ -291,10 +293,10 @@ float baseline_offset(VAlign v, float font_px)
         case VAlign::Top:
             return 0.80f * font_px;
         case VAlign::Middle:
-            return 0.36f * font_px;
+            return 0.30f * font_px;
         case VAlign::Bottom:
         default:
-            return -0.22f * font_px;
+            return -0.20f * font_px;
     }
 }
 
@@ -1907,14 +1909,17 @@ void emit_legend(SceneContext& c, const AxesBase& axes, const LegendConfig& cfg)
         labels.push_back(entries.back().label);
     }
 
-    const float       font_px = cfg.font_size > 0.0f ? cfg.font_size : 12.5f;
-    const TextMeasure font{[font_px](const std::string& t)
-                           { return measure_text_width(t, font_px); },
-                           font_px};
-    const auto        legend =
-        layout_static_legend(axes, cfg, labels, std::span(&font, 1), LegendPosition::None);
+    // The renderer's sizes: the smaller one only where it shows more entries.
+    std::vector<float> sizes{cfg.font_size};
+    if (!(cfg.font_size > 0.0f))
+        sizes = {LABEL_FONT_PX, TICK_FONT_PX};
+    std::vector<TextMeasure> fonts;
+    for (const float px : sizes)
+        fonts.push_back({[px](const std::string& t) { return measure_text_width(t, px); }, px});
+    const auto legend = layout_static_legend(axes, cfg, labels, fonts, LegendPosition::None);
     if (!legend)
         return;
+    const float font_px    = sizes[legend->font];
     const Rect& r          = legend->box;
     const auto& grid       = legend->grid;
     const bool  cut_middle = legend_layout::labels_start_alike(labels);
@@ -2122,8 +2127,7 @@ void emit_annotations(SceneContext& c, const Axes& axes, const DataToSvg& m, int
         const Color col = ann->color().value_or(c.style.text_primary);
         const float fs  = ann->font_size() > 0.0f ? ann->font_size() : LABEL_FONT_PX;
         const float w   = measure_text_width(ann->text(), fs);
-        const float h   = 1.2f * fs;
-        const auto  box = annotation_layout::text_box(ax, ay, w, h, ann->halign(), ann->valign());
+        const auto  box = annotation_layout::text_box(ax, ay, w, fs, ann->halign(), ann->valign());
 
         // Background box (rotated with the text), as in the renderer.
         if (ann->bbox())
@@ -2156,7 +2160,7 @@ void emit_annotations(SceneContext& c, const Axes& axes, const DataToSvg& m, int
             const auto               ty = static_cast<float>(m.map_y(ann->arrow_y()));
             if (std::isfinite(tx) && std::isfinite(ty)
                 && annotation_layout::arrow_geometry(
-                    annotation_layout::annotation_extent(*ann, ax, ay, w, h),
+                    annotation_layout::annotation_extent(*ann, ax, ay, w, fs),
                     tx,
                     ty,
                     g))
@@ -2169,13 +2173,12 @@ void emit_annotations(SceneContext& c, const Axes& axes, const DataToSvg& m, int
             }
         }
 
-        // Baseline sits ~0.25 em above the bottom of the 1.2 em line box.
         VectorText t;
         t.indent  = 6;
         t.cls     = "annotation";
         t.text    = ann->text();
         t.x       = ax;
-        t.y       = box.y1 - 0.25f * fs;
+        t.y       = box.y1 + baseline_offset(VAlign::Bottom, fs);
         t.font_px = fs;
         t.color   = col;
         t.anchor  = static_cast<VectorAnchor>(std::clamp(static_cast<int>(ann->halign()), 0, 2));
@@ -3305,7 +3308,7 @@ float svg_plot_label_width(const std::string& text, LabelFont font)
 
 float svg_plot_label_font_px(LabelFont font)
 {
-    return label_font_px(font);
+    return inter_em_px(label_font_px(font));
 }
 
 }   // namespace spectra

@@ -22,6 +22,7 @@
 #include "render/renderer.hpp"
 #include "render/text_renderer.hpp"
 #include "core/legend_layout.hpp"
+#include "core/text_metrics.hpp"
 #include "ui/theme/theme.hpp"
 
 #if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)
@@ -267,7 +268,7 @@ SvgLegend svg(float font_size)
         out.h = std::stof(m[2]);
     }
     if (std::regex_search(legend, m, std::regex("font-size=\"([0-9.]+)")))
-        out.font_px = std::stof(m[1]);
+        out.font_px = std::stof(m[1]) / inter_em_px(1.0f);
     return out;
 }
 
@@ -308,14 +309,14 @@ TEST_F(LegendFontFixture, RequestedSizeMatchesSvgBoxAndText)
     // Box height: both paths lay out two rows of 30 + 6 px.
     EXPECT_NEAR(r30.box.h(), expected_height(30.0f, 2), 1.0f);
     EXPECT_NEAR(r30.box.h(), s30.h, 1.0f);
-    EXPECT_FLOAT_EQ(s30.font_px, 30.0f);
+    EXPECT_NEAR(s30.font_px, 30.0f, 0.01f);
 
-    // Box width: the SVG exporter sizes the box from a per-character width
-    // estimate (estimate_text_width), which runs ~15-20% wider than Inter's
-    // real advances, so only a loose bound is possible here; snapping to
-    // 18 px used to make the raster box ~37% narrower than the SVG one.  The
-    // raster label width is checked against real Inter metrics (ImGui) below.
-    EXPECT_NEAR(r30.box.w(), s30.w, 0.2f * s30.w);
+    // Box width: both measure the labels at the same size.
+    EXPECT_NEAR(r30.box.w(), s30.w, 1.0f);
+    const RasterLegend r0 = raster(0.0f);
+    const SvgLegend    s0 = svg(0.0f);
+    EXPECT_NEAR(r0.box.w(), s0.w, 1.0f);
+    EXPECT_NEAR(r0.box.h(), s0.h, 1.0f);
 
     // Text size: glyphs are drawn at 30/18 of the 18 px preset, i.e. a 30 px
     // font (cap height ~0.73 em for Inter), not clamped to 18 px.

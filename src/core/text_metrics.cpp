@@ -213,6 +213,16 @@ InterFontMetrics inter_font_metrics()
     return out;
 }
 
+float inter_em_px(float pixel_height)
+{
+    static const float em_per_px = []
+    {
+        const InterFontMetrics m = inter_font_metrics();
+        return m.ok && m.ascent > m.descent ? 1.0f / (m.ascent - m.descent) : 1.0f;
+    }();
+    return pixel_height * em_per_px;
+}
+
 std::vector<uint32_t> utf8_codepoints(std::string_view text)
 {
     std::vector<uint32_t> out;

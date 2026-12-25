@@ -332,18 +332,18 @@ class SvgWriter final : public VectorWriter
 
     void plain_text(const VectorText& t)
     {
+        const float em = inter_em_px(t.font_px);
         indent(t.indent);
         body_ += "<text";
         class_attr(t.cls);
-        body_ +=
-            " x=\"" + num(t.x) + "\" y=\"" + num(t.y) + "\" font-size=\"" + num(t.font_px) + "\"";
+        body_ += " x=\"" + num(t.x) + "\" y=\"" + num(t.y) + "\" font-size=\"" + num(em) + "\"";
         // Annotation text always names its anchor, before the fill.
         if (!t.cls.empty())
             body_ += std::string(" text-anchor=\"") + anchor_name(t.anchor) + "\"";
         body_ += " fill=\"" + hex(t.color) + "\"" + opacity_attr("fill-opacity", t.color.a);
         if (t.cls.empty() && t.anchor != VectorAnchor::Start)
             body_ += std::string(" text-anchor=\"") + anchor_name(t.anchor) + "\"";
-        text_length_attr(t.text, t.font_px);
+        text_length_attr(t.text, em);
         if (t.medium_weight)
             body_ += " font-weight=\"500\"";
         halo_attrs(t);
@@ -368,8 +368,9 @@ class SvgWriter final : public VectorWriter
     // (absolute x, so anchoring is resolved here) with its own size and baseline.
     void math_text(const VectorText& t)
     {
+        const float                em = inter_em_px(t.font_px);
         std::vector<mathtext::Run> runs;
-        const float                width = inter_mathtext_layout(t.text, t.font_px, runs);
+        const float                width = inter_mathtext_layout(t.text, em, runs);
         if (runs.empty())
             return;
         if (runs.size() == 1 && runs[0].scale == 1.0f && runs[0].shift == 0.0f)
@@ -386,8 +387,7 @@ class SvgWriter final : public VectorWriter
         indent(t.indent);
         body_ += "<text";
         class_attr(t.cls);
-        body_ +=
-            " x=\"" + num(x0) + "\" y=\"" + num(t.y) + "\" font-size=\"" + num(t.font_px) + "\"";
+        body_ += " x=\"" + num(x0) + "\" y=\"" + num(t.y) + "\" font-size=\"" + num(em) + "\"";
         body_ += " fill=\"" + hex(t.color) + "\"" + opacity_attr("fill-opacity", t.color.a);
         if (t.medium_weight)
             body_ += " font-weight=\"500\"";
@@ -400,7 +400,7 @@ class SvgWriter final : public VectorWriter
         {
             if (r.kind != mathtext::Run::Kind::Text || r.text.empty())
                 continue;
-            const float px = t.font_px * r.scale;
+            const float px = em * r.scale;
             body_ += "<tspan x=\"" + num(x0 + r.x) + "\" y=\""
                      + num(t.y - static_cast<double>(r.shift) * t.font_px) + "\"";
             if (r.scale != 1.0f)
@@ -549,12 +549,12 @@ class SvgWriter final : public VectorWriter
     // ` textLength=".." lengthAdjust="spacingAndGlyphs"` pinning `text` to the Inter
     // advance the layout used, so fallback fonts cannot overflow fitted space.
     // Nothing for text Inter does not fully cover: its width is only an estimate.
-    void text_length_attr(std::string_view text, float font_px)
+    void text_length_attr(std::string_view text, float em_px)
     {
         note_text(text);
         if (!style_.fit_text_length || !inter_covers(text))
             return;
-        const float w = inter_text_width(text, font_px);
+        const float w = inter_text_width(text, em_px);
         if (w > 0.0f)
             body_ += " textLength=\"" + num(w) + "\" lengthAdjust=\"spacingAndGlyphs\"";
     }

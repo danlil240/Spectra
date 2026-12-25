@@ -108,6 +108,11 @@ constexpr float NOTE_PAD_Y   = 5.0f;
 constexpr float NOTE_WRAP_W  = 400.0f;   // as in the window
 constexpr float TIP_DISTANCE = 20.0f;    // from the point to the box
 
+float note_width(std::string_view text)
+{
+    return inter_mathtext_width(text, inter_em_px(NOTE_FONT_PX));
+}
+
 // Words of `text` in lines of at most max_w pixels, `$` as it is.
 std::vector<std::string> note_lines(std::string_view text, float max_w)
 {
@@ -117,7 +122,7 @@ std::vector<std::string> note_lines(std::string_view text, float max_w)
     {
         std::string& line   = lines.back();
         std::string  longer = line.empty() ? word : line + " " + word;
-        if (line.empty() || inter_mathtext_width(longer, NOTE_FONT_PX) <= max_w)
+        if (line.empty() || note_width(longer) <= max_w)
             line = std::move(longer);
         else
             lines.push_back(word);
@@ -237,7 +242,7 @@ class NoteDrawer
     {
         float w = 0.0f;
         for (const std::string& l : lines)
-            w = std::max(w, inter_mathtext_width(l, NOTE_FONT_PX));
+            w = std::max(w, note_width(l));
         return {0.0f,
                 0.0f,
                 w + 2.0f * NOTE_PAD_X,
@@ -284,7 +289,7 @@ class NoteDrawer
         TextAnnotation::Box background;
         background.pad        = (box.h - NOTE_LINE_H) * 0.5f;
         background.edge       = edge;
-        const float     gap   = std::max(0.1f, inter_mathtext_width(" ", NOTE_FONT_PX));
+        const float     gap   = std::max(0.1f, note_width(" "));
         const float     w     = std::max(gap, box.w - 2.0f * background.pad);
         const auto      n     = static_cast<size_t>(std::ceil(w / gap));
         TextAnnotation& frame = text_at(cx, cy, std::string(n, ' '));

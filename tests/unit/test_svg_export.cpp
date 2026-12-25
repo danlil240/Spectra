@@ -1059,8 +1059,9 @@ TEST(SvgExport, LongLabelsStayInsideTheirSubplot)
             EXPECT_NE(svg.find("<title>" + long_text(tag + kind) + "</title>"), std::string::npos);
         }
         // Long titles step down to the label size before being ellipsized (GPU rule).
-        EXPECT_FLOAT_EQ(find_prefixed(labels, tag + " title")->font_px,
-                        svg_plot_label_font_px(LabelFont::Label));
+        EXPECT_NEAR(find_prefixed(labels, tag + " title")->font_px,
+                    svg_plot_label_font_px(LabelFont::Label),
+                    0.01f);
 
         const SvgLabel* yl = find_prefixed(labels, tag + " ylabel");
         ASSERT_NE(yl, nullptr);
@@ -1095,7 +1096,7 @@ TEST(SvgExport, ShortLabelsAreNotShortened)
         if (t.content == "Response")
         {
             ++title;
-            EXPECT_FLOAT_EQ(t.font_px, svg_plot_label_font_px(LabelFont::Title));
+            EXPECT_NEAR(t.font_px, svg_plot_label_font_px(LabelFont::Title), 0.01f);
         }
         xl += t.content == "Time (s)";
         yl += t.content == "Amplitude";
@@ -1281,10 +1282,11 @@ TEST(SvgExport, LegendBoxGrowsByMeasuredLabelWidth)
         return attr(svg, g, "width");
     };
     const std::string narrow(24, 'i'), wide(24, 'W');
-    // The box is exactly as much wider as the measured label (font 12.5 px).
-    EXPECT_NEAR(legend_width(wide) - legend_width(narrow),
-                inter_text_width(wide, 12.5f) - inter_text_width(narrow, 12.5f),
-                0.05f);
+    // The box is exactly as much wider as the measured label (font 14 px).
+    EXPECT_NEAR(
+        legend_width(wide) - legend_width(narrow),
+        inter_text_width(wide, inter_em_px(14.0f)) - inter_text_width(narrow, inter_em_px(14.0f)),
+        0.05f);
 }
 
 TEST(SvgExport, MarkerSizeIsADiameterLikeTheRenderer)
@@ -1554,7 +1556,8 @@ TEST(SvgExport, FittedLabelsPinTheirLayoutWidthWithTextLength)
         ASSERT_FALSE(std::isnan(tl)) << tag;   // ticks and legend too, not only fitted labels
         EXPECT_NE(tag.find(" lengthAdjust=\"spacingAndGlyphs\""), std::string::npos);
         const float font_px = attr_or_nan(tag, "font-size");
-        EXPECT_NEAR(tl, inter_text_width(content, font_px), 0.01f);
+        // The font size is rounded to 0.01 px.
+        EXPECT_NEAR(tl, inter_text_width(content, font_px), 0.001f * tl + 0.01f);
         if (content.rfind("P0 ", 0) == 0)
         {
             const SvgLabel l{0, 0, font_px, "", content, false};
@@ -1878,7 +1881,7 @@ TEST(SvgExport, MathtextBecomesTspans)
     // Literal markup is gone: Greek glyph, a minus sign, scripts at 70% size.
     EXPECT_EQ(svg.find("\\alpha"), std::string::npos);
     EXPECT_NE(svg.find(">\xCE\xB1</tspan>"), std::string::npos);
-    EXPECT_NE(svg.find("font-size=\"12.6\""), std::string::npos);
+    EXPECT_NE(svg.find("font-size=\"10.41\""), std::string::npos);
     EXPECT_NE(svg.find(">\xE2\x88\x92"
                        "3</tspan>"),
               std::string::npos);

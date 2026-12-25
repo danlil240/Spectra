@@ -622,6 +622,85 @@ TEST(DaemonKnobs, AnOpenWindowIsToldAboutANewKnob)
 namespace
 {
 
+// A figure made by client @p slot (REQ_CREATE_FIGURE).
+uint64_t create_figure(FakeBackend& b, daemon::ClientSlot& slot)
+{
+    const auto before = b.model.all_figure_ids();
+    daemon::handle_req_create_figure(
+        b.ctx,
+        slot,
+        b.request(ipc::MessageType::REQ_CREATE_FIGURE, ipc::encode_req_create_figure({})));
+    b.python->recv();
+    for (const uint64_t id : b.model.all_figure_ids())
+        if (std::find(before.begin(), before.end(), id) == before.end())
+            return id;
+    ADD_FAILURE() << "no figure was made";
+    return 0;
+}
+
+void end_client(FakeBackend& b, bool says_goodbye)
+{
+    if (says_goodbye)
+        daemon::handle_req_disconnect(b.ctx,
+                                      b.clients[0],
+                                      b.request(ipc::MessageType::REQ_DISCONNECT, {}));
+    daemon::release_client_slot(b.ctx, b.clients[0], "disconnected");
+    daemon::drop_ended_figures(b.ctx);
+}
+
+}   // namespace
+
+// The figures of a script that ended go when no window shows them: nobody could
+// show them again, and their data stayed until the backend ended.
+TEST(DaemonEndedScript, ItsFiguresGoWithTheirWindow)
+{
+    FakeBackend    b;
+    const uint64_t hidden = create_figure(b, b.clients[0]);
+    const uint64_t shown  = create_figure(b, b.clients[0]);
+    ipc::WindowId  wid    = ipc::INVALID_WINDOW;
+    auto           window = open_window(b, wid, {shown});
+    end_client(b, true);
+    EXPECT_FALSE(b.model.has_figure(hidden));
+    EXPECT_TRUE(b.model.has_figure(shown)) << "its window still shows it";
+    EXPECT_TRUE(b.model.has_figure(b.app_figure));
+
+    daemon::release_client_slot(b.ctx, b.clients[1], "user_close");
+    daemon::drop_ended_figures(b.ctx);
+    EXPECT_FALSE(b.model.has_figure(shown));
+}
+
+// A script whose connection was lost can come back for them (REQ_RECONNECT).
+TEST(DaemonEndedScript, ALostConnectionCanBeMadeAgain)
+{
+    FakeBackend    b;
+    const uint64_t id = create_figure(b, b.clients[0]);
+    end_client(b, false);
+    ASSERT_TRUE(b.model.has_figure(id));
+    ASSERT_EQ(b.ctx.ended_figures.size(), 1u);
+    EXPECT_GT(b.ctx.ended_figures[0].keep_until, std::chrono::steady_clock::now());
+
+    b.clients[0].client_id = 2;   // connected again
+    daemon::handle_req_reconnect(
+        b.ctx,
+        b.clients[0],
+        b.request(ipc::MessageType::REQ_RECONNECT, ipc::encode_req_reconnect({})));
+    EXPECT_TRUE(b.ctx.ended_figures.empty());
+    end_client(b, true);
+    EXPECT_FALSE(b.model.has_figure(id));
+
+    // Not for ever.
+    b.clients[0].finished = false;
+    const uint64_t lost   = create_figure(b, b.clients[0]);
+    end_client(b, false);
+    ASSERT_EQ(b.ctx.ended_figures.size(), 1u);
+    b.ctx.ended_figures[0].keep_until = std::chrono::steady_clock::now();
+    daemon::drop_ended_figures(b.ctx);
+    EXPECT_FALSE(b.model.has_figure(lost));
+}
+
+namespace
+{
+
 // The bytes of a table whose field @p slot (a union's type) is 1 and that has
 // no other field: a union that names a type and has no value.
 std::vector<uint8_t> union_without_value(flatbuffers::voffset_t slot)

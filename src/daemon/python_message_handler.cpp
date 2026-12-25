@@ -77,6 +77,7 @@ HandleResult handle_req_create_figure(DaemonContext& ctx, ClientSlot& slot, cons
         req->title.empty() ? default_figure_title(ctx.store.figure_count() + 1) : req->title;
     auto fid = ctx.store.create_figure(title, req->width, req->height);
     ctx.graph.register_figure(fid, title);
+    slot.client_figures.insert(fid);
 
     SPECTRA_LOG_DEBUG("daemon", "Python: created figure {} title={}", fid, req->title);
 
@@ -883,6 +884,8 @@ HandleResult handle_req_destroy_figure(DaemonContext&      ctx,
 
     ctx.store.remove_figure(req->figure_id);
     ctx.graph.remove_figure(req->figure_id);
+    for (auto& c : ctx.clients)
+        c.client_figures.erase(req->figure_id);
 
     for (auto wid : windows)
         close_or_go_on(ctx, wid, "figure destroyed");
@@ -931,6 +934,13 @@ HandleResult handle_req_reconnect(DaemonContext& ctx, ClientSlot& slot, const ip
         return HandleResult::Continue;
     }
 
+    // The figures that scripts made are this client's too from now on.
+    for (const uint64_t id : ctx.store.all_figure_ids())
+        if (ctx.store.accepts_requests(id))
+            slot.client_figures.insert(id);
+    std::erase_if(ctx.ended_figures,
+                  [&](const EndedFigure& f) { return slot.client_figures.contains(f.id); });
+
     // Send full snapshot so the reconnecting client can rebuild state
     auto snap = ctx.store.snapshot();
     send_python_response(*slot.conn,
@@ -946,6 +956,7 @@ HandleResult handle_req_disconnect(DaemonContext& /*ctx*/,
                                    const ipc::Message& /*msg*/)
 {
     SPECTRA_LOG_DEBUG("daemon", "Python client disconnected gracefully");
+    slot.finished = true;
     slot.conn->close();
     return HandleResult::EraseAndContinue;
 }

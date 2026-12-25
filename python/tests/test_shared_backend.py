@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from spectra import Session  # noqa: E402
 from spectra import _codec as codec  # noqa: E402
 from spectra import _protocol as P  # noqa: E402
+from spectra._errors import BackendError  # noqa: E402
 from spectra._transport import Transport  # noqa: E402
 from tests.test_ipc_roundtrip import _backend_binary  # noqa: E402
 
@@ -127,3 +128,12 @@ def test_a_window_that_does_not_read_stops_nobody(backend):
     assert slowest < 1.0
     # It gets all of it when it reads again.
     assert P.STATE_SAMPLES in [t for t, _ in window.read()]
+
+def test_the_figures_of_an_ended_script_go(backend):
+    stays = backend.session()
+    kept = stays.figure("kept")
+    ended = Session(socket=backend.path, auto_launch=False)
+    ended.figure("ended").subplot(1, 1, 1).line([0.0, 1.0], [1.0, 2.0])
+    assert len(stays.list_figures()) == 2
+    ended.close()
+    backend.wait(lambda: stays.list_figures() == [kept.id], "the figure stayed")

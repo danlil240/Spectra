@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 
 namespace spectra
 {
@@ -35,6 +36,10 @@ void CsvPickerModel::reset(std::shared_ptr<const CsvData> data)
     sort_by_x_           = false;
     kind_                = PlotKind::Line;
     x_order_col_         = -2;
+    x_source_            = CsvXSource::Column;
+    computed_.reset();
+    x_formula_.clear();
+    x_error_.clear();
     if (!data_)
         return;
 
@@ -56,15 +61,150 @@ void CsvPickerModel::reset(std::shared_ptr<const CsvData> data)
 
 void CsvPickerModel::set_x_col(int column)
 {
-    x_col_ = column;
+    x_col_    = column;
+    x_source_ = CsvXSource::Column;
+    computed_.reset();
+    x_error_.clear();
     selected_.erase(std::remove(selected_.begin(), selected_.end(), column), selected_.end());
     if (z_col_ == column)
         z_col_ = -1;
     ranges_differ_valid_ = false;
 }
 
+void CsvPickerModel::compute_x()
+{
+    x_error_.clear();
+    computed_.reset();
+    if (!data_)
+        return;
+    computed_ = std::make_unique<CsvFormula>(*data_, x_formula_);
+    x_error_  = computed_->error();
+}
+
+void CsvPickerModel::use_seconds_fraction()
+{
+    if (!has_two_numbers())
+        return;
+    if (const auto named = find_seconds_fraction(*data_))
+    {
+        set_seconds_fraction(*named);
+        return;
+    }
+    // The column that is x now, and the one after it.
+    const auto next = [&](int from)
+    {
+        const int n = static_cast<int>(data_->num_cols);
+        for (int i = 0; i < n; ++i)
+            if (const int c = (from + i) % n; data_->plottable(static_cast<size_t>(c)))
+                return c;
+        return 0;
+    };
+    CsvSecondsFraction columns;
+    columns.seconds  = next(std::max(x_col_, 0));
+    columns.fraction = next(columns.seconds + 1);
+    columns.unit     = guess_fraction_unit(*data_, static_cast<size_t>(columns.fraction));
+    set_seconds_fraction(columns);
+}
+
+void CsvPickerModel::set_seconds_fraction(const CsvSecondsFraction& columns)
+{
+    if (!data_)
+        return;
+    if (x_source_ == CsvXSource::Column)
+        x_reads_.clear();
+    x_source_         = CsvXSource::SecondsFraction;
+    x_col_            = CSV_ROW_INDEX;
+    seconds_fraction_ = columns;
+    x_formula_        = seconds_fraction_formula(*data_, columns);
+    compute_x();
+    finish_x_formula();
+}
+
+void CsvPickerModel::use_x_formula()
+{
+    if (!data_ || x_source_ == CsvXSource::Formula)
+        return;
+    if (x_source_ == CsvXSource::Column)
+    {
+        x_reads_.clear();
+        x_formula_.clear();
+        if (const auto named = find_seconds_fraction(*data_))
+            x_formula_ = seconds_fraction_formula(*data_, *named);
+        else if (x_col_ >= 0)
+            x_formula_ = csv_formula_names(*data_)[static_cast<size_t>(x_col_)];
+    }
+    x_source_ = CsvXSource::Formula;
+    x_col_    = CSV_ROW_INDEX;
+    compute_x();
+    finish_x_formula();
+}
+
+void CsvPickerModel::edit_x_formula(std::string formula)
+{
+    if (x_source_ != CsvXSource::Formula || formula == x_formula_)
+        return;
+    x_formula_ = std::move(formula);
+    compute_x();
+}
+
+void CsvPickerModel::finish_x_formula()
+{
+    if (!computed_ || !computed_->error().empty())
+        return;
+    for (const size_t c : computed_->columns())
+    {
+        if (std::find(x_reads_.begin(), x_reads_.end(), c) != x_reads_.end())
+            continue;
+        const int column = static_cast<int>(c);
+        selected_.erase(std::remove(selected_.begin(), selected_.end(), column), selected_.end());
+        if (z_col_ == column)
+            z_col_ = -1;
+    }
+    x_reads_             = computed_->columns();
+    ranges_differ_valid_ = false;
+
+    const std::vector<double> x = computed_->values();
+    x_in_order_                 = csv_values_increasing(x);
+    x_error_ = std::any_of(x.begin(), x.end(), [](double v) { return !std::isnan(v); })
+                   ? ""
+                   : "No row has a number in every column of X";
+}
+
+double CsvPickerModel::x_at(size_t row)
+{
+    return computed_ ? computed_->at(row) : std::nan("");
+}
+
+std::string CsvPickerModel::x_name() const
+{
+    switch (x_source_)
+    {
+        case CsvXSource::SecondsFraction:
+            return x_is_datetime() ? "Time" : "Time (s)";
+        case CsvXSource::Formula:
+            return x_formula_;
+        case CsvXSource::Column:
+            break;
+    }
+    return data_ && x_col_ >= 0 ? data_->header(static_cast<size_t>(x_col_)) : "the row number";
+}
+
+std::shared_ptr<const CsvData> CsvPickerModel::plot_data() const
+{
+    if (!computed_ || !x_error_.empty())
+        return data_;
+    return std::make_shared<const CsvData>(csv_with_x_formula(*data_, x_formula_, x_name()));
+}
+
+int CsvPickerModel::plot_x_col() const
+{
+    return computed_ && x_error_.empty() ? static_cast<int>(data_->num_cols) : x_col_;
+}
+
 bool CsvPickerModel::x_in_order() const
 {
+    if (computed_)
+        return !x_error_.empty() || x_in_order_;
     if (!data_ || x_col_ < 0)
         return true;
     if (x_order_col_ != x_col_)
@@ -75,13 +215,27 @@ bool CsvPickerModel::x_in_order() const
     return x_in_order_;
 }
 
-bool CsvPickerModel::x_date_ambiguous() const
+std::vector<size_t> CsvPickerModel::ambiguous_x_dates() const
 {
-    return data_ && x_col_ >= 0 && data_->ambiguous_date(static_cast<size_t>(x_col_));
+    std::vector<size_t> out;
+    if (computed_)
+        out = computed_->columns();
+    else if (x_col_ >= 0)
+        out.push_back(static_cast<size_t>(x_col_));
+    std::erase_if(out, [&](size_t c) { return !data_ || !data_->ambiguous_date(c); });
+    return out;
+}
+
+int CsvPickerModel::x_date_column() const
+{
+    const std::vector<size_t> dates = ambiguous_x_dates();
+    return dates.empty() ? -1 : static_cast<int>(dates.front());
 }
 
 CsvDateOrder CsvPickerModel::x_date_order() const
 {
+    if (const int c = x_date_column(); c >= 0)
+        return data_->date_order(static_cast<size_t>(c));
     return data_ && x_col_ >= 0 ? data_->date_order(static_cast<size_t>(x_col_))
                                 : CsvDateOrder::None;
 }
@@ -90,9 +244,16 @@ void CsvPickerModel::set_x_date_order(CsvDateOrder order)
 {
     if (!x_date_ambiguous() || order == x_date_order())
         return;
-    data_ = std::make_shared<const CsvData>(
-        csv_with_date_order(*data_, static_cast<size_t>(x_col_), order));
+    CsvData data = *data_;
+    for (const size_t c : ambiguous_x_dates())
+        data = csv_with_date_order(std::move(data), c, order);
+    data_        = std::make_shared<const CsvData>(std::move(data));
     x_order_col_ = -2;
+    if (computed_)
+    {
+        compute_x();
+        finish_x_formula();
+    }
 }
 
 void CsvPickerModel::set_z_col(int column)
@@ -234,6 +395,8 @@ std::string CsvPickerModel::blocked_reason() const
         return "The file has no data rows";
     if (plottable_count() == 0)
         return "The file has no numeric columns";
+    if (!x_error_.empty())
+        return "The X axis has no values yet";
     if (selected_.empty())
         return "Select at least one column to plot";
     if (kind_ == PlotKind::Bar && z_col_ < 0 && data_->num_rows > BAR_MAX_POINTS)
@@ -270,8 +433,8 @@ CsvPlotRequest CsvPickerModel::make_request(const std::string& path,
 {
     CsvPlotRequest r;
     r.path      = path;
-    r.data      = data_;
-    r.x_col     = x_col_;
+    r.data      = plot_data();
+    r.x_col     = plot_x_col();
     r.y_cols    = selected_in_column_order();
     r.z_col     = z_col_;
     r.layout    = layout(figure_has_other_data);

@@ -1578,6 +1578,11 @@ class ImGuiIntegration
     CsvPickerModel          csv_picker_;   // data + X / Y / Z selection, filter, layout
     bool                    csv_data_loaded_      = false;
     bool                    csv_dialog_appearing_ = false;   // focus filter, reset scroll
+    // The formula of x: the cursor or selection in its field, and whether the
+    // field takes the focus, with the cursor there.
+    size_t csv_formula_begin_ = 0;
+    size_t csv_formula_end_   = 0;
+    bool   csv_formula_focus_ = false;
     // Window size the picker was last placed for: a resize centres it again.
     float csv_dialog_display_w_ = 0.0f;
     float csv_dialog_display_h_ = 0.0f;
@@ -1666,11 +1671,15 @@ class ImGuiIntegration
     void load_csv_into_dialog(const std::string& file);
     void start_csv_load(const std::string& path, const CsvOptions& options);
     void draw_csv_import_options(const CsvData& data);
-    void finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data);
-    void draw_csv_loading();
-    void finish_log_open(const std::string& path, bool in_sidebar);
-    void draw_log_loading();
-    bool csv_target_has_other_data() const;
+    // The rows below "X axis" when x is made from several columns.  True while
+    // the formula has the keys.
+    bool        draw_csv_computed_x(const CsvData& data);
+    std::string csv_computed_x_text(size_t row);
+    void        finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data);
+    void        draw_csv_loading();
+    void        finish_log_open(const std::string& path, bool in_sidebar);
+    void        draw_log_loading();
+    bool        csv_target_has_other_data() const;
 };
 
 // Helper factory to construct an ImGuiIntegration instance from translation units

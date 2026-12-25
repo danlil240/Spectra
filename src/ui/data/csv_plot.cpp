@@ -237,11 +237,14 @@ bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi
 
 bool csv_column_increasing(const CsvData& data, size_t column)
 {
-    if (column >= data.columns.size())
-        return true;
+    return column >= data.columns.size() || csv_values_increasing(data.columns[column]);
+}
+
+bool csv_values_increasing(const std::vector<double>& values)
+{
     bool   have = false;
     double prev = 0.0;
-    for (double v : data.columns[column])
+    for (double v : values)
     {
         if (!std::isfinite(v))
             continue;

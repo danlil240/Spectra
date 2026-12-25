@@ -3,14 +3,24 @@
 // csv_picker_model.hpp — state and rules of the CSV Column Picker, without
 // any drawing, so the selection behaviour can be unit tested.
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "ui/data/csv_plot.hpp"
+#include "ui/data/csv_x_formula.hpp"
 
 namespace spectra
 {
+
+// What the picker makes x from.
+enum class CsvXSource : uint8_t
+{
+    Column,   // one column, or the row number
+    SecondsFraction,
+    Formula,
+};
 
 class CsvPickerModel
 {
@@ -28,6 +38,34 @@ class CsvPickerModel
 
     int  x_col() const { return x_col_; }   // CSV_ROW_INDEX for the row number
     void set_x_col(int column);             // also deselects it as y
+
+    // x can also be made from several columns: the seconds in one and their
+    // fraction in another, or any formula (csv_x_formula.hpp).  x_col() is
+    // CSV_ROW_INDEX then.  The first starts with the columns whose names tell,
+    // the second with what x was before.  Columns that x is made from are
+    // deselected as y; the user can select them again.
+    CsvXSource                x_source() const { return x_source_; }
+    bool                      has_two_numbers() const { return plottable_count() >= 2; }
+    void                      use_seconds_fraction();
+    const CsvSecondsFraction& seconds_fraction() const { return seconds_fraction_; }
+    void                      set_seconds_fraction(const CsvSecondsFraction& columns);
+    void                      use_x_formula();
+    const std::string&        x_formula() const { return x_formula_; }
+    // The text while it is typed, and when it is complete.
+    void edit_x_formula(std::string formula);
+    void finish_x_formula();
+    // Why there is no x, "" when there is.
+    const std::string& x_error() const { return x_error_; }
+    // The computed x in one row.
+    double x_at(size_t row);
+    bool   x_is_datetime() const { return computed_ && computed_->is_datetime(); }
+    // As the axis is called: "Time (s)", the formula, or the column.
+    std::string x_name() const;
+    // The file's data with the computed x, when there is one, as its last column,
+    // and the index of the x column in it.
+    std::shared_ptr<const CsvData> plot_data() const;
+    int                            plot_x_col() const;
+
     // False when the x column is not in increasing order: the picker then
     // offers to sort the rows by x (sort_by_x()).
     bool x_in_order() const;
@@ -36,7 +74,8 @@ class CsvPickerModel
     // The x column holds dates that can be read day first or month first
     // (03/04/2024): the picker shows which one it took and lets the user
     // change it.  Changing it gives shared_data() the new times.
-    bool         x_date_ambiguous() const;
+    bool         x_date_ambiguous() const { return x_date_column() >= 0; }
+    int          x_date_column() const;   // the column with those dates, or -1
     CsvDateOrder x_date_order() const;
     void         set_x_date_order(CsvDateOrder order);
     int          z_col() const { return z_col_; }   // -1: 2D
@@ -85,8 +124,17 @@ class CsvPickerModel
     CsvPlotRequest make_request(const std::string& path, bool figure_has_other_data) const;
 
    private:
+    void                compute_x();
+    std::vector<size_t> ambiguous_x_dates() const;   // the columns of x that read both ways
+
     std::shared_ptr<const CsvData> data_;
-    int                            x_col_ = 0;
+    int                            x_col_    = 0;
+    CsvXSource                     x_source_ = CsvXSource::Column;
+    CsvSecondsFraction             seconds_fraction_;
+    std::string                    x_formula_;
+    std::string                    x_error_;
+    std::unique_ptr<CsvFormula>    computed_;   // x_formula_ over data_
+    std::vector<size_t>            x_reads_;    // its columns when it was last complete
     int                            z_col_ = -1;
     std::vector<int>               selected_;
     std::string                    filter_;
@@ -98,7 +146,8 @@ class CsvPickerModel
     mutable bool ranges_differ_valid_ = false;
     bool         sort_by_x_           = false;
     PlotKind     kind_                = PlotKind::Line;
-    // x_in_order() scans the x column: cached per column.
+    // x_in_order() scans the x column: cached per column.  A computed x is
+    // scanned when its formula is complete.
     mutable int  x_order_col_ = -2;
     mutable bool x_in_order_  = true;
 };

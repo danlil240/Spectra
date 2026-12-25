@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <string_view>
+#include <unordered_map>
 
 #include "math/expression_points.hpp"
 
@@ -130,6 +131,32 @@ std::optional<CsvFractionUnit> named_unit(std::string_view word)
     return std::nullopt;
 }
 
+double largest_value(const CsvData& data, size_t column)
+{
+    double largest = 0.0;
+    if (column < data.columns.size())
+        for (const double v : data.columns[column])
+            if (std::isfinite(v))
+                largest = std::max(largest, std::abs(v));
+    return largest;
+}
+
+double per_second(CsvFractionUnit unit)
+{
+    switch (unit)
+    {
+        case CsvFractionUnit::Seconds:
+            break;
+        case CsvFractionUnit::Milliseconds:
+            return 1e3;
+        case CsvFractionUnit::Microseconds:
+            return 1e6;
+        case CsvFractionUnit::Nanoseconds:
+            return 1e9;
+    }
+    return 1.0;
+}
+
 }   // namespace
 
 std::vector<std::string> csv_formula_names(const CsvData& data)
@@ -138,10 +165,13 @@ std::vector<std::string> csv_formula_names(const CsvData& data)
     for (size_t c = 0; c < headers.size(); ++c)
         headers[c] = header_name(data, c);
 
+    std::unordered_map<std::string_view, size_t> uses;
+    for (const std::string& name : headers)
+        ++uses[name];
     const auto usable = [&](const std::string& name)
     {
         return !name.empty() && name != "pi" && name != "e" && name != "inf" && name != "nan"
-               && std::count(headers.begin(), headers.end(), name) == 1;
+               && uses[name] == 1;
     };
     std::vector<std::string> names = headers;
     for (size_t c = 0; c < names.size(); ++c)
@@ -149,7 +179,7 @@ std::vector<std::string> csv_formula_names(const CsvData& data)
         if (usable(headers[c]))
             continue;
         names[c] = "col" + std::to_string(c + 1);
-        while (std::find(headers.begin(), headers.end(), names[c]) != headers.end())
+        while (uses.contains(names[c]))
             names[c] += '_';
     }
     return names;
@@ -272,7 +302,8 @@ std::optional<CsvSecondsFraction> find_seconds_fraction(const CsvData& data)
     for (size_t f = 0; f < n; ++f)
     {
         const auto unit = named_unit(names[f].word);
-        if (!unit)
+        // A second or more is no fraction: "t_ms" can be all of the time.
+        if (!unit || largest_value(data, f) >= per_second(*unit))
             continue;
         // The seconds of the same stamp, else the only ones there are.
         size_t same  = n;
@@ -302,11 +333,7 @@ CsvFractionUnit guess_fraction_unit(const CsvData& data, size_t column)
 {
     if (const auto unit = named_unit(time_name(data, column).word))
         return *unit;
-    double largest = 0.0;
-    if (column < data.columns.size())
-        for (double v : data.columns[column])
-            if (std::isfinite(v))
-                largest = std::max(largest, std::abs(v));
+    const double largest = largest_value(data, column);
     if (largest > 0.0 && largest < 1.0)
         return CsvFractionUnit::Seconds;
     if (largest > 0.0 && largest < 1e3)

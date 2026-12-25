@@ -178,6 +178,12 @@ TEST(CsvXFormula, FindsSecondsAndTheirFraction)
     EXPECT_EQ(found("nanosec,ax", "1,2"), std::nullopt) << "no seconds";
 }
 
+TEST(CsvXFormula, AllOfTheTimeIsNoFraction)
+{
+    EXPECT_FALSE(find_seconds_fraction(parse_csv_text("t_s,t_ms\n1,1000\n2,2000\n")));
+    EXPECT_TRUE(find_seconds_fraction(parse_csv_text("t_s,t_ms\n1,0\n2,999\n")));
+}
+
 TEST(CsvXFormula, TheUnitOfAFraction)
 {
     const CsvData data =

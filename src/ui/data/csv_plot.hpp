@@ -70,6 +70,7 @@ bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi
 // True when the column's values never decrease from one row to the next
 // (empty cells skipped).  A line then reads left to right.
 bool csv_column_increasing(const CsvData& data, size_t column);
+bool csv_values_increasing(const std::vector<double>& values);
 
 // A copy of `data` with its rows sorted by `column` (stable, empty cells
 // last).  The preview rows are not reordered.

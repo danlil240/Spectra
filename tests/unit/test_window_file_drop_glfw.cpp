@@ -189,6 +189,74 @@ TEST_F(GlfwFileDropTest, DroppedCsvOpensAndPlotsItsValues)
     app.shutdown_runtime();
 }
 
+// Seconds in one column and nanoseconds in another, as ROS writes its stamps.
+TEST_F(GlfwFileDropTest, ACsvPlotsAgainstSecondsAndNanoseconds)
+{
+    const fs::path a = write("imu.csv",
+                             "stamp.sec,stamp.nanosec,ax\n"
+                             "1767000000,250000000,1\n1767000000,750000000,2\n1767000001,0,3\n");
+
+    App app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    app.figure({.width = 640, .height = 480});
+    app.init_runtime();
+    auto* wm = app.window_manager();
+    auto* ui = app.ui_context();
+    if (!wm || wm->windows().empty() || !ui || !ui->imgui_ui)
+        GTEST_SKIP() << "No window";
+    auto* win = static_cast<GLFWwindow*>(wm->windows()[0]->glfw_window);
+    step(app, 2);
+    ImGuiIntegration& imgui  = *ui->imgui_ui;
+    const auto        dialog = [&]() -> float
+    {
+        const ImGuiWindow* w = ImGui::FindWindowByName("###csv_dialog");
+        return w ? w->Size.y : 0.0f;
+    };
+    const auto plotted = [&]() -> const LineSeries&
+    {
+        const LineSeries* last = nullptr;
+        for (const auto* l : all_lines(app))
+            if (l->label() == "ax")
+                last = l;
+        EXPECT_NE(last, nullptr);
+        return *last;
+    };
+
+    ASSERT_TRUE(glfw_drop(win, {a.string()}));
+    step(app, 3);
+    ASSERT_TRUE(imgui.csv_dialog_open());
+    const float plain = dialog();
+    imgui.csv_picker().use_seconds_fraction();
+    step(app, 3);
+    capture(app, "csv_x_seconds_fraction");
+    EXPECT_GE(dialog(), plain);
+    ASSERT_TRUE(imgui.plot_csv_selection());
+    step(app, 2);
+    EXPECT_DOUBLE_EQ(plotted().x_offset() + plotted().x_at(1), 1767000000.75);
+    EXPECT_NE(plotted().data_binding().find("xformula=stamp_sec + stamp_nanosec / 1e9"),
+              std::string::npos)
+        << plotted().data_binding();
+
+    // A formula, plotted while it is still in the field.
+    ASSERT_TRUE(glfw_drop(win, {a.string()}));
+    step(app, 3);
+    ASSERT_TRUE(imgui.csv_dialog_open());
+    imgui.csv_picker().use_x_formula();
+    imgui.csv_picker().edit_x_formula("stamp.sec");
+    step(app, 3);
+    capture(app, "csv_x_formula_error");
+    EXPECT_FALSE(imgui.plot_csv_selection());
+    ASSERT_TRUE(imgui.csv_dialog_open());
+    imgui.csv_picker().edit_x_formula("stamp_sec - 1767000000 + stamp_nanosec / 1e9");
+    step(app, 3);
+    capture(app, "csv_x_formula");
+    ASSERT_TRUE(imgui.plot_csv_selection());
+    step(app, 2);
+    EXPECT_DOUBLE_EQ(plotted().x_offset() + plotted().x_at(1), 0.75);
+    app.shutdown_runtime();
+}
+
 // Undo of a CSV import left its empty subplots behind.
 TEST_F(GlfwFileDropTest, UndoOfACsvImportTakesItsSubplotsAway)
 {

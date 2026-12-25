@@ -11,6 +11,7 @@
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
 
+#include "core/label_layout.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data_sidebar/builtin_providers.hpp"
 #include "ui/layout/layout_manager.hpp"
@@ -708,10 +709,28 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
         }
         dl->PopClipRect();
 
+        // The end of a long name often holds the difference: cut the middle.
         const float label_max = p.x + avail - ui::tokens::SPACE_2 - right_w;
+        const auto  label     = fit_label_middle(r.label,
+                                            std::max(0.0f, label_max - x),
+                                            LabelFont::Label,
+                                            [](const std::string& text, LabelFont)
+                                            { return ImGui::CalcTextSize(text.c_str()).x; });
         dl->PushClipRect(p, ImVec2(std::max(x, label_max), p.y + row_h), true);
-        dl->AddText(ImVec2(x, ty), label_col, visual_order(r.label).c_str());
+        dl->AddText(ImVec2(x, ty), label_col, visual_order(label.text).c_str());
         dl->PopClipRect();
+
+        // Fields have a tooltip of their own.
+        if (r.kind != RowKind::Field && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        {
+            const bool        file = r.kind == RowKind::Source && src;
+            const std::string more = file ? src->tooltip : std::string();
+            if (label.truncated || !more.empty())
+                ImGui::SetTooltip(
+                    "%s\n%s",
+                    r.label.c_str(),
+                    more.empty() ? (std::to_string(r.count) + " fields").c_str() : more.c_str());
+        }
 
         ImGui::PopID();
     };

@@ -407,7 +407,11 @@ void WindowManager::process_sdl3_events()
                                     {
                                         auto* pfig = registry_->get(pane->figure_index());
                                         if (pfig)
+                                        {
                                             input_handler.set_figure(pfig);
+                                            input_handler.set_visible_height(
+                                                pane->content_bounds().h);
+                                        }
                                     }
                                 }
                             }

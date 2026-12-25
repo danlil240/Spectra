@@ -979,7 +979,7 @@ class ImGuiIntegration
     void draw_nav_rail();
     void draw_canvas(Figure& figure);
     void draw_inspector(Figure& figure);
-    void draw_inspector_toggle();
+    void draw_inspector_toggle(const Figure& figure);
     void draw_status_bar();
     void draw_split_view_splitters();
     void draw_splitter_menu();
@@ -1589,6 +1589,7 @@ class ImGuiIntegration
     void show_topics_panel();
     // In-canvas "drop a file" hint over each empty axes of @p figure.
     void draw_empty_axes_hints(Figure& figure);
+    void draw_page_scrollbar(Figure& figure);
     // Opens the deferred CSV dialog request and queued CSV files (drops,
     // command line).  Called from build_ui() and build_empty_ui().
     void process_pending_opens();

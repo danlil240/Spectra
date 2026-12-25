@@ -59,7 +59,7 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
     if (empty_axes.empty())
         return;
 
-    const Rect        canvas       = layout_manager_->canvas_rect();
+    const Rect        area         = ui::figure_area(&figure);
     const bool        has_open_cmd = command_registry_ && command_registry_->find("file.open");
     const std::string shortcut =
         welcome_command_shortcut(command_registry_, shortcut_manager_, "file.open");
@@ -91,8 +91,7 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
         const Rect& vp    = empty_axes[i]->viewport();
         const float mid_x = vp.x + vp.w * 0.5f;
         const float mid_y = vp.y + vp.h * 0.5f;
-        if (mid_x < canvas.x || mid_x > canvas.x + canvas.w || mid_y < canvas.y
-            || mid_y > canvas.y + canvas.h)
+        if (mid_x < area.x || mid_x > area.x + area.w || mid_y < area.y || mid_y > area.y + area.h)
             continue;   // scrolled out of view
         // Just wider than the subtitle so empty_state()'s left-aligned wrap
         // reads centred; tall enough for icon, title, two subtitle lines and
@@ -142,6 +141,7 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
                 with_button ? std::span<const ui::widgets::EmptyStateAction>(actions)
                             : std::span<const ui::widgets::EmptyStateAction>());
         measured_h[width_key] = ImGui::GetCursorPosY() + (with_button ? 0.0f : button_h);
+        ui::clip_current_window(area);
         ImGui::End();
         ImGui::PopStyleVar(2);
         if (clicked == 0)
@@ -335,6 +335,12 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
                                              glow,
                                              master);
 
+    draw_page_scrollbar(figure);
+}
+
+void ImGuiIntegration::draw_page_scrollbar(Figure& figure)
+{
+    const Rect bounds = ui::figure_area(&figure);
     // Draw interactive page scrollbar when subplots overflow the visible canvas area
     if (figure.needs_scroll(bounds.h))
     {
@@ -342,8 +348,8 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
         float scroll_off = figure.scroll_offset_y();
         float max_scroll = std::max(0.0f, content_h - bounds.h);
 
-        constexpr float SCROLLBAR_WIDTH = 12.0f;
-        constexpr float SCROLLBAR_PAD   = 2.0f;
+        constexpr float SCROLLBAR_WIDTH = LayoutManager::PAGE_SCROLLBAR_WIDTH;
+        constexpr float SCROLLBAR_PAD   = LayoutManager::PAGE_SCROLLBAR_PAD;
         constexpr float MIN_THUMB_H     = 20.0f;
 
         float sb_x = bounds.x + bounds.w - SCROLLBAR_WIDTH - SCROLLBAR_PAD;
@@ -364,8 +370,11 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
             | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground
             | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing
             | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+        // Unique per figure: each pane of a split view scrolls its own.
+        const std::string name =
+            "##page_scrollbar" + std::to_string(reinterpret_cast<uintptr_t>(&figure));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-        if (ImGui::Begin("##page_scrollbar", nullptr, sb_flags))
+        if (ImGui::Begin(name.c_str(), nullptr, sb_flags))
         {
             ImGui::SetCursorScreenPos(ImVec2(sb_x, sb_y));
             ImGui::InvisibleButton("##sb_track", ImVec2(SCROLLBAR_WIDTH, sb_h));
@@ -761,7 +770,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
     ImGui::PopStyleVar(3);
 }
 
-void ImGuiIntegration::draw_inspector_toggle()
+void ImGuiIntegration::draw_inspector_toggle(const Figure& figure)
 {
     if (!layout_manager_)
         return;
@@ -786,6 +795,20 @@ void ImGuiIntegration::draw_inspector_toggle()
         vis_x     = insp.x - VIS_W;
     }
     const float vis_y = canvas.y + (canvas.h - VIS_H) * 0.5f;
+    // Beside the scrollbar of a page that ends at the same edge.
+    const auto scrolls_here = [&](const Figure* shown)
+    {
+        const Rect area = ui::figure_area(shown);
+        return shown->needs_scroll(area.h) && area.x + area.w > canvas.x + canvas.w - VIS_W
+               && area.y < vis_y + VIS_H && area.y + area.h > vis_y;
+    };
+    bool beside_scrollbar = scrolls_here(&figure);
+    if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
+        for (const auto& pane : dock_system_->get_pane_infos())
+            if (const Figure* shown = get_figure_ptr_(pane.figure_index))
+                beside_scrollbar = beside_scrollbar || scrolls_here(shown);
+    if (beside_scrollbar)
+        vis_x -= LayoutManager::PAGE_SCROLLBAR_WIDTH + LayoutManager::PAGE_SCROLLBAR_PAD;
     const float win_x = vis_x - HIT_EXTRA_LEFT;
     const float win_y = vis_y - HIT_EXTRA_VERT;
 

@@ -7,6 +7,7 @@
     #include <unordered_set>
 
     #include "core/bidi.hpp"
+    #include "core/figure_layout.hpp"
     #include "ui/figures/subplot_ops.hpp"
     #include "ui/figures/tab_title_fit.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
@@ -1397,6 +1398,12 @@ void ImGuiIntegration::draw_live_pill(Figure& figure, Axes& axes, size_t live_in
     float pill_y = anchor.y - pill_sz.y - 8.0f;
     if (pill_y < 4.0f)
         pill_y = 4.0f;
+    const Rect area = ui::figure_area(&figure);
+    if (pill_y + pill_sz.y <= area.y || pill_y >= area.y + area.h)
+    {
+        ImGui::PopFont();
+        return;   // scrolled out of view
+    }
 
     const std::string window_id =
         std::format("##live_overlay_{}_{}", static_cast<void*>(&figure), live_index);
@@ -1462,6 +1469,7 @@ void ImGuiIntegration::draw_live_pill(Figure& figure, Axes& axes, size_t live_in
             ImGui::EndTooltip();
         }
     }
+    ui::clip_current_window(area);
     ImGui::End();
     ImGui::PopStyleVar(2);
     ImGui::PopFont();
@@ -1474,16 +1482,14 @@ void ImGuiIntegration::draw_plot_overlays(Figure& figure)
 
     ImDrawList* dl     = ImGui::GetBackgroundDrawList();
     const auto& colors = theme_mgr_->colors();
+    const Rect  area   = ui::figure_area(&figure);
+    dl->PushClipRect(ImVec2(area.x, area.y), ImVec2(area.x + area.w, area.y + area.h));
 
     // ── Subplot separation: draw subtle divider lines between subplot cells ──
     int rows = figure.grid_rows();
     int cols = figure.grid_cols();
     if (rows > 1 || cols > 1)
     {
-        Rect  canvas = layout_manager_->canvas_rect();
-        float cell_w = canvas.w / static_cast<float>(cols);
-        float cell_h = canvas.h / static_cast<float>(rows);
-
         ImU32 sep_col       = IM_COL32(static_cast<uint8_t>(colors.border_subtle.r * 255),
                                  static_cast<uint8_t>(colors.border_subtle.g * 255),
                                  static_cast<uint8_t>(colors.border_subtle.b * 255),
@@ -1492,23 +1498,18 @@ void ImGuiIntegration::draw_plot_overlays(Figure& figure)
         float inset         = 12.0f;
 
         // Vertical dividers between columns
-        for (int c = 1; c < cols; ++c)
-        {
-            float x = canvas.x + static_cast<float>(c) * cell_w;
-            dl->AddLine(ImVec2(x, canvas.y + inset),
-                        ImVec2(x, canvas.y + canvas.h - inset),
+        const GridDividers dividers = grid_dividers(figure);
+        for (const float x : dividers.cols)
+            dl->AddLine(ImVec2(x, area.y + inset),
+                        ImVec2(x, area.y + area.h - inset),
                         sep_col,
                         sep_thickness);
-        }
         // Horizontal dividers between rows
-        for (int r = 1; r < rows; ++r)
-        {
-            float y = canvas.y + static_cast<float>(r) * cell_h;
-            dl->AddLine(ImVec2(canvas.x + inset, y),
-                        ImVec2(canvas.x + canvas.w - inset, y),
+        for (const float y : dividers.rows)
+            dl->AddLine(ImVec2(area.x + inset, y),
+                        ImVec2(area.x + area.w - inset, y),
                         sep_col,
                         sep_thickness);
-        }
     }
 
     // ── Live pill per live axes (top-right of its viewport) ──────────────
@@ -1576,6 +1577,7 @@ void ImGuiIntegration::draw_plot_overlays(Figure& figure)
         for (size_t i = 0; i < figure.all_axes().size(); ++i)
             draw_for(figure.all_axes()[i].get(), i);
     }
+    dl->PopClipRect();
 }
 
 }   // namespace spectra

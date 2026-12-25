@@ -455,7 +455,10 @@ void WindowManager::glfw_scroll_callback(GLFWwindow* window, double x_offset, do
                 {
                     Figure* pfig = mgr->registry_->get(fi);
                     if (pfig)
+                    {
                         input_handler.set_figure(pfig);
+                        input_handler.set_visible_height(pane->content_bounds().h);
+                    }
                 }
             }
         }

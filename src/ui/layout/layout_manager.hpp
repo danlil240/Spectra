@@ -165,6 +165,9 @@ class LayoutManager
     static constexpr float INSPECTOR_TAB_HEIGHT = 52.0f;
     // Smallest right figure margin that keeps plots clear of the inspector tab.
     static constexpr float INSPECTOR_TAB_CLEARANCE = INSPECTOR_TAB_WIDTH + 10.0f;
+    // Scrollbar of a page of subplots and its distance from the right edge.
+    static constexpr float PAGE_SCROLLBAR_WIDTH = 12.0f;
+    static constexpr float PAGE_SCROLLBAR_PAD   = 2.0f;
 
     // Right margin to use for subplot layout in a canvas that shows the inspector tab:
     // the figure's own margin (at ui_scale), widened so the tab never sits on the plot area.

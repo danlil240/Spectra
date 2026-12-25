@@ -152,6 +152,16 @@ float layout_figure(Figure&                               fig,
                     float                                 text_scale,
                     std::chrono::steady_clock::time_point now);
 
+/// Where lines between the subplots of the laid out @p fig can be drawn: the
+/// middle of what neighbouring rows (y) and columns (x) leave free between
+/// their plots, labels and titles.  A gap without free room has none.
+struct GridDividers
+{
+    std::vector<float> rows;
+    std::vector<float> cols;
+};
+GridDividers grid_dividers(const Figure& fig);
+
 /// True when a view of @p fig has come to rest but its layout still holds the
 /// room of the motion: the next layout_figure() releases it, so draw a frame.
 bool layout_hold_due(const Figure&                         fig,

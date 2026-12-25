@@ -1106,6 +1106,18 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
             if (fn)
                 fn(figure);
     }
+    // Where each figure is visible, as in the layout of the plots.
+    if (layout_manager_)
+    {
+        const SplitPane* root = dock_system_ ? dock_system_->split_view().root() : nullptr;
+        ui::set_figure_area(
+            &figure,
+            root && root->is_leaf() ? root->content_bounds() : layout_manager_->canvas_rect());
+        if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
+            for (const auto& pane : dock_system_->get_pane_infos())
+                if (const Figure* shown = get_figure_ptr_(pane.figure_index))
+                    ui::set_figure_area(shown, pane.bounds);
+    }
     draw_canvas(figure);
     draw_plot_overlays(figure);
     draw_axis_link_indicators(figure);
@@ -1120,7 +1132,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         app_shell_->draw_registered_panels();
     else if (layout_manager_->inspector_animated_width() >= 1.0f)
         draw_inspector(figure);
-    draw_inspector_toggle();
+    draw_inspector_toggle(figure);
     // An edit made in the inspector is recorded when the inspector draws
     // after its widget was released; hidden (or showing the data editor) it
     // does not draw, so record it here.
@@ -1253,18 +1265,6 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         ImGui::End();
         ImGui::PopStyleVar(2);
     }
-    // Where each figure is visible, as in the layout of the plots.
-    if (layout_manager_)
-    {
-        const SplitPane* root = dock_system_ ? dock_system_->split_view().root() : nullptr;
-        ui::set_figure_area(
-            &figure,
-            root && root->is_leaf() ? root->content_bounds() : layout_manager_->canvas_rect());
-        if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
-            for (const auto& pane : dock_system_->get_pane_infos())
-                if (const Figure* shown = get_figure_ptr_(pane.figure_index))
-                    ui::set_figure_area(shown, pane.bounds);
-    }
     if (data_interaction_)
     {
         ImGuiIO& io = ImGui::GetIO();
@@ -1308,6 +1308,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                                     theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f);
                     // An empty figure keeps its "No data yet" hint in any pane.
                     draw_empty_axes_hints(*fig);
+                    draw_page_scrollbar(*fig);
                 }
             }
         }

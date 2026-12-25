@@ -631,6 +631,10 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             // Keep the plot clear of the inspector tab on the canvas' right edge.
             fig_margins.right =
                 LayoutManager::plot_margin_right(af_style.margin_right * plot_scale, plot_scale);
+            // The tab is beside the scrollbar of a page that scrolls.
+            if (active_figure->needs_scroll(cb.h))
+                fig_margins.right +=
+                    LayoutManager::PAGE_SCROLLBAR_WIDTH + LayoutManager::PAGE_SCROLLBAR_PAD;
             fig_margins.top    = af_style.margin_top * plot_scale;
             fig_margins.bottom = af_style.margin_bottom * plot_scale;
 
@@ -980,12 +984,17 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             if (imgui_ui)
             {
                 const Rect canvas = imgui_ui->get_layout_manager().canvas_rect();
-                ui_ctx.input_handler.set_visible_height(canvas.h);
-
-                SplitPane* root = dock_system.split_view().root();
+                SplitPane* root   = dock_system.split_view().root();
                 const Rect interaction =
                     (root && root->is_leaf()) ? root->content_bounds() : canvas;
                 ui_ctx.input_handler.set_interaction_rect(interaction);
+
+                float visible_h = interaction.h;
+                if (dock_system.is_split())
+                    for (const auto& pane : dock_system.get_pane_infos())
+                        if (registry_.get(pane.figure_index) == ui_ctx.input_handler.figure())
+                            visible_h = pane.bounds.h;
+                ui_ctx.input_handler.set_visible_height(visible_h);
             }
     #endif
         }
@@ -1228,6 +1237,7 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
                     FigureViewModel* pane_vm = nullptr;
                     if (ui_ctx.fig_mgr)
                         pane_vm = &ui_ctx.fig_mgr->state(pinfo.figure_index);
+                    backend_.set_clip(pinfo.bounds);
                     renderer_.render_figure_content(*pfig, pane_vm);
                     // Flush text per-figure so that each pane's title, tick
                     // labels, and axis labels are drawn immediately after its
@@ -1238,6 +1248,7 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
                     // combined text draw.
                     renderer_.render_text(static_cast<float>(pfig->width()),
                                           static_cast<float>(pfig->height()));
+                    backend_.clear_clip();
                 }
             }
         }

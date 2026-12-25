@@ -1638,13 +1638,9 @@ void WebGPUBackend::set_scissor(int32_t x, int32_t y, uint32_t width, uint32_t h
         return;
     // WebGPU rejects a scissor that extends past the render target, so clip
     // it after scaling to framebuffer pixels.
-    const PixelRect r = scale_scissor_rect(x,
-                                           y,
-                                           width,
-                                           height,
-                                           pixel_scale_,
-                                           swapchain_width(),
-                                           swapchain_height());
+    const PixelRect c = clip_scissor(x, y, width, height);
+    const PixelRect r =
+        scale_scissor_rect(c.x, c.y, c.w, c.h, pixel_scale_, swapchain_width(), swapchain_height());
     wgpuRenderPassEncoderSetScissorRect(pass_encoder_,
                                         static_cast<uint32_t>(r.x),
                                         static_cast<uint32_t>(r.y),

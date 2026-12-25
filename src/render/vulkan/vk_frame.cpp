@@ -531,21 +531,20 @@ void VulkanBackend::set_viewport(float x, float y, float width, float height)
 
 void VulkanBackend::set_scissor(int32_t x, int32_t y, uint32_t width, uint32_t height)
 {
-    VkRect2D scissor{};
+    const PixelRect r = clip_scissor(x, y, width, height);
+    VkRect2D        scissor{};
     if (pixel_scale_ == 1.0f)
     {
-        scissor.offset = {x, y};
-        scissor.extent = {width, height};
+        scissor.offset = {r.x, r.y};
+        scissor.extent = {r.w, r.h};
     }
     else
     {
         // Cover every framebuffer pixel the scaled logical rect touches.
-        const float x0 = std::floor(static_cast<float>(x) * pixel_scale_);
-        const float y0 = std::floor(static_cast<float>(y) * pixel_scale_);
-        const float x1 =
-            std::ceil(static_cast<float>(x + static_cast<int64_t>(width)) * pixel_scale_);
-        const float y1 =
-            std::ceil(static_cast<float>(y + static_cast<int64_t>(height)) * pixel_scale_);
+        const float x0 = std::floor(static_cast<float>(r.x) * pixel_scale_);
+        const float y0 = std::floor(static_cast<float>(r.y) * pixel_scale_);
+        const float x1 = std::ceil(static_cast<float>(int64_t{r.x} + r.w) * pixel_scale_);
+        const float y1 = std::ceil(static_cast<float>(int64_t{r.y} + r.h) * pixel_scale_);
         scissor.offset = {static_cast<int32_t>(x0), static_cast<int32_t>(y0)};
         scissor.extent = {static_cast<uint32_t>(std::max(0.0f, x1 - x0)),
                           static_cast<uint32_t>(std::max(0.0f, y1 - y0))};

@@ -21,6 +21,7 @@
 #include <spectra/app.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series_shapes.hpp>
 
 #include <algorithm>
 #include <cstdlib>
@@ -36,6 +37,7 @@
 #include "ui/layout/layout_manager.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/window/window_manager.hpp"
+#include "render/vulkan/vk_backend.hpp"
 #include "render/vulkan/window_context.hpp"
 
 using namespace spectra;
@@ -240,5 +242,102 @@ TEST(WindowedAutomation, ClickOnAMenuOverThePlotDoesNotReachThePlot)
     run_input(app, "mouse_click", at(mx, my));
     step(app, 4);
     EXPECT_EQ(deselected, 1) << "the click on the menu reached the plot and deselected";
+    app.shutdown_runtime();
+}
+
+// Split view: the rows that do not fit a pane were painted over the figure in
+// the other pane, and neither the wheel nor a scrollbar reached them.
+TEST(WindowedSplit, AFigureIsDrawnAndScrolledInItsOwnPane)
+{
+    if (!std::getenv("DISPLAY"))
+        GTEST_SKIP() << "No X display";
+    App app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    auto& rows = app.figure({.width = 900, .height = 700});
+    for (int i = 1; i <= 5; ++i)
+    {
+        auto& ax = rows.subplot(5, 1, i);
+        ax.shapes().color(rgb(1.0f, 0.0f, 0.0f)).rect(0.0, 0.0, 1.0, 1.0);
+        ax.xlim(0.0, 1.0);
+        ax.ylim(0.0, 1.0);
+    }
+    app.init_runtime();
+    auto* ui = app.ui_context();
+    auto* vk = dynamic_cast<VulkanBackend*>(app.backend());
+    if (!ui || !ui->imgui_ui || !vk)
+        GTEST_SKIP() << "No window UI";
+    step(app, 3);
+
+    const FigureId first  = app.figure_registry().all_ids().front();
+    const FigureId second = ui->fig_mgr->create_figure({.width = 900, .height = 700});
+    ASSERT_NE(ui->dock_system.split_figure_down(first, second), nullptr);
+    ui->fig_mgr->queue_switch(second);
+    step(app, 5);
+    const auto pane = [&](FigureId id)
+    {
+        for (const auto& info : ui->dock_system.get_pane_infos())
+            if (info.figure_index == id)
+                return info.bounds;
+        return Rect{};
+    };
+    const Rect upper = pane(first);
+    ASSERT_GT(rows.content_height(), upper.h + 50.0f) << "the rows should not fit the pane";
+
+    // Red pixels in the window, and those of them outside the pane.
+    const auto count = [&]()
+    {
+        const uint32_t       w = vk->swapchain_width();
+        const uint32_t       h = vk->swapchain_height();
+        std::vector<uint8_t> px(size_t{w} * h * 4);
+        vk->request_framebuffer_capture(px.data(), w, h, vk->active_window());
+        step(app, 2);
+        size_t inside  = 0;
+        size_t outside = 0;
+        for (uint32_t y = 0; y < h; ++y)
+            for (uint32_t x = 0; x < w; ++x)
+            {
+                const uint8_t* p = &px[(size_t{y} * w + x) * 4];
+                if (p[0] < 200 || p[1] > 60 || p[2] > 60)
+                    continue;
+                const float fy = static_cast<float>(y);
+                (fy >= upper.y && fy < upper.y + upper.h ? inside : outside)++;
+            }
+        return std::pair{inside, outside};
+    };
+    auto [inside, outside] = count();
+    EXPECT_GT(inside, 1000u);
+    EXPECT_EQ(outside, 0u);
+
+    // The wheel over the pane's left margin scrolls its page to the end.
+    ui->fig_mgr->queue_switch(first);
+    step(app, 2);
+    for (int i = 0; i < 60; ++i)
+    {
+        step(app, 1);
+        run_input(app,
+                  "scroll",
+                  "{\"x\":" + std::to_string(upper.x + 4.0f)
+                      + ",\"y\":" + std::to_string(upper.y + 4.0f) + ",\"dy\":-1}");
+    }
+    step(app, 2);
+    EXPECT_NEAR(rows.scroll_offset_y(), rows.content_height() - upper.h, 0.5f);
+    std::tie(inside, outside) = count();
+    EXPECT_GT(inside, 1000u);
+    EXPECT_EQ(outside, 0u);
+
+    // Its scrollbar is in its pane.
+    ImGuiContext* prev = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(ui->imgui_ui->imgui_context());
+    int bars = 0;
+    for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+        if (std::string(w->Name).starts_with("##page_scrollbar") && w->Active)
+        {
+            ++bars;
+            EXPECT_GE(w->Pos.y, upper.y);
+            EXPECT_LE(w->Pos.y + w->Size.y, upper.y + upper.h);
+        }
+    ImGui::SetCurrentContext(prev);
+    EXPECT_EQ(bars, 1);
     app.shutdown_runtime();
 }

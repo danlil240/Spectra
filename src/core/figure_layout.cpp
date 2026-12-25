@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <spectra/figure.hpp>
 
 #include "core/axis_scale.hpp"
 #include "core/axis_text_style.hpp"
+#include "core/colorbar_layout.hpp"
 #include "core/text_metrics.hpp"
 #include "core/legend_layout.hpp"
 
@@ -115,6 +117,56 @@ bool layout_hold_due(const Figure& fig, std::chrono::steady_clock::time_point no
                            const Axes::LayoutHold& h = axes->layout_hold();
                            return h.moving && now - h.last_change >= HOLD_SETTLE;
                        });
+}
+
+GridDividers grid_dividers(const Figure& fig)
+{
+    const size_t rows = static_cast<size_t>(std::max(1, fig.grid_rows()));
+    const size_t cols = static_cast<size_t>(std::max(1, fig.grid_cols()));
+    // What each row and column covers with its labels.
+    struct Span
+    {
+        float lo = std::numeric_limits<float>::max();
+        float hi = std::numeric_limits<float>::lowest();
+    };
+    std::vector<Span> row_span(rows);
+    std::vector<Span> col_span(cols);
+    const auto        cover = [&](size_t slot, const AxesBase& axes, AxesDecorations d)
+    {
+        const Rect& vp = axes.viewport();
+        // A right y axis, colorbar or legend beside the plot.
+        if (const auto* a2 = dynamic_cast<const Axes*>(&axes); a2 && a2->twin())
+            d.right += left_label_extent(*a2->twin());
+        if (colorbar_layout::wants_colorbar(axes))
+            d.right += colorbar_layout::reserved_width(vp.w,
+                                                       !axes.colorbar_label().empty(),
+                                                       axes.text_scale());
+        if (const Rect& legend = axes.outside_legend_area(); legend.w > 0.0f)
+            d.right = std::max(d.right, legend.x + legend.w - vp.x - vp.w);
+        Span& row = row_span[slot / cols];
+        Span& col = col_span[slot % cols];
+        row.lo    = std::min(row.lo, vp.y - d.top);
+        row.hi    = std::max(row.hi, vp.y + vp.h + d.bottom);
+        col.lo    = std::min(col.lo, vp.x - d.left);
+        col.hi    = std::max(col.hi, vp.x + vp.w + d.right);
+    };
+    for (size_t i = 0; i < rows * cols; ++i)
+    {
+        if (i < fig.axes().size() && fig.axes()[i])
+            cover(i, *fig.axes()[i], measure_decorations(*fig.axes()[i]));
+        if (i < fig.all_axes().size() && fig.all_axes()[i])
+            cover(i, *fig.all_axes()[i], {});
+    }
+    const auto middles = [](const std::vector<Span>& spans)
+    {
+        std::vector<float> out;
+        for (size_t i = 0; i + 1 < spans.size(); ++i)
+            if (spans[i].hi >= spans[i].lo && spans[i + 1].hi >= spans[i + 1].lo
+                && spans[i].hi <= spans[i + 1].lo)
+                out.push_back((spans[i].hi + spans[i + 1].lo) * 0.5f);
+        return out;
+    };
+    return {middles(row_span), middles(col_span)};
 }
 
 std::vector<Axes*> axes_with_twins(const Figure& fig)

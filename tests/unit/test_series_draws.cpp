@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <new>
 #include <numeric>
 #include <set>
@@ -1299,6 +1300,7 @@ struct StreamBackend : DrawLogBackend
     BufferHandle create_buffer(BufferUsage usage, size_t bytes) override
     {
         const BufferHandle h = DrawLogBackend::create_buffer(usage, bytes);
+        sizes[h.id]          = bytes;
         if (usage == BufferUsage::Storage)
             storage_.insert(h.id);
         return h;
@@ -1316,6 +1318,7 @@ struct StreamBackend : DrawLogBackend
     }
 
     std::vector<std::pair<size_t, size_t>> written;   // first point, points
+    std::map<uint64_t, size_t>             sizes;     // of the buffers, in bytes
     std::vector<uint8_t>                   image;     // the last texture
 
    private:
@@ -1435,9 +1438,29 @@ TYPED_TEST_SUITE(StreamedSeries, StreamedTypes);
 
 }   // namespace
 
+// Room for more is made when the data grows, not for every plot.
+TYPED_TEST(StreamedSeries, ABufferHasRoomOnlyForDataThatGrows)
+{
+    const auto points = [&]
+    { return this->backend.sizes.at(this->backend.series_draws().at(0).buffer) / 8; };
+    this->draw("first");
+    EXPECT_EQ(points(), 100u);
+    this->draw("again");
+    EXPECT_EQ(points(), 100u);
+    this->grow(1);
+    this->draw("one more");
+    EXPECT_EQ(points(), 202u);
+    this->grow(101);
+    this->draw("up to the end");
+    EXPECT_EQ(points(), 202u);
+}
+
 TYPED_TEST(StreamedSeries, AppendsUploadOnlyTheNewPoints)
 {
     this->draw("first");
+    this->expect_all_written();
+    this->grow(1);
+    this->draw("the first growth makes room");
     this->expect_all_written();
     for (int i = 0; i < 5; ++i)
     {
@@ -1557,6 +1580,8 @@ TEST(SeriesDraws, StreamedLinesAndMarkersFollowTheirStyle)
             s.marker_style(MarkerStyle::Circle);
             draw("line and markers");
             ASSERT_EQ(backend.series_draws().size(), 2u);
+            grow(1);
+            draw("the first growth makes room");
             grow(3);
             s.erase_before(5.0f);
             draw("line and markers, append");

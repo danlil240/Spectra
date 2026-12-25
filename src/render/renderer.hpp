@@ -944,6 +944,11 @@ class Renderer
     // Reusable scratch buffer for interleaving series data before GPU upload.
     // Avoids per-frame heap allocations for animated/streaming series.
     std::vector<float> upload_scratch_;
+    uint32_t           upload_scratch_idle_ = 0;   // frames since much of it was used
+    // At least `floats` of it.
+    float* upload_scratch(size_t floats);
+    // Gives large scratch memory back that no frame has needed for a while.
+    void release_idle_scratch();
     // Line geometry scratch (M4 indices, gathered points, step vertices).
     std::vector<uint32_t> line_keep_scratch_;
     std::vector<double>   line_x_scratch_;

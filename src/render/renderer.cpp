@@ -552,6 +552,8 @@ void Renderer::flush_pending_deletions()
         backend_.destroy_pipeline(pipeline);
     pipeline_slot.clear();
 
+    release_idle_scratch();
+
     // Advance write pointer to the slot we just freed.
     deletion_ring_write_ = destroy_slot;
 

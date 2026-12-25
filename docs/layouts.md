@@ -68,7 +68,7 @@ options that are on. The result of a custom formula or of a combination of
 several series has no binding, and neither has an x computed with `xformula` when
 it is drawn as a curve itself.
 
-`xformula` is new after Spectra 0.8.1: older versions draw such a curve against the
+`xformula` is new in Spectra 0.9.0: older versions draw such a curve against the
 row number.
 
 Import options chosen when the CSV file was opened are in the binding too:

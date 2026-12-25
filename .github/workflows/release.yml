@@ -800,7 +800,7 @@ jobs:
             index($0, "## [" ver "]") == 1 { on = 1; next }
             on && /^## \[/ { exit }
             on { print }
-          ' CHANGELOG.md | sed -e 's/^### /#### /')"
+          ' CHANGELOG.md | sed -E 's/^(###+ )/#\1/')"
           if [ -z "$(printf '%s' "$notes" | tr -d '[:space:]')" ]; then
             echo "::warning::No CHANGELOG.md section for $VERSION"
             notes="See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md)."

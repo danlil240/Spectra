@@ -81,7 +81,7 @@ fn main() -> spectra_plot::Result<()> {
 `Lighting`, `EqualAspect` and `BoxStyle`. What the values do is in the table in
 [python.md](python.md#3d-view-light-and-transparency).
 
-`ax.show_axes(false)?` leaves only the data, title and legend. It is newer than 0.8.1.
+`ax.show_axes(false)?` leaves only the data, title and legend. It is new in 0.9.0.
 
 ## Files without a window
 

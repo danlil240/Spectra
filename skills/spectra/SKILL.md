@@ -9,7 +9,7 @@ Spectra draws 2D and 3D plots on the GPU with Vulkan. It ships as a desktop app 
 and as libraries for Python, C++20 and Rust. This skill covers using Spectra in the user's own
 code and data work. It does not cover developing Spectra itself.
 
-Written for Spectra 0.8.1. If `spectra --version` prints something newer, check
+Written for Spectra 0.9.0. If `spectra --version` prints something newer, check
 https://github.com/danlil240/Spectra/blob/main/CHANGELOG.md for renamed calls.
 
 ## Pick the route first
@@ -70,7 +70,7 @@ from source with the steps in the README.
 Spectra. The crate starts `spectra-backend` from `PATH`, which the pip package provides:
 
 ```bash
-cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.8.1
+cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.9.0
 ```
 
 ## Python
@@ -312,7 +312,7 @@ dialogs.
 | `import spectra` works but `sp.plot` is missing | Broken install: Python found an empty `spectra` folder. Check `spectra.__file__` (it must not be `None`), then `pip install --force-reinstall spectra-plot`. |
 | A few spikes flatten the rest of the plot | Set `ylim` from the data that matters and tell the user what is cut off. |
 | "Restore unsaved changes …?" covers the app | Earlier unsaved work, maybe the user's. Press Escape and tell them; see [app-control.md](references/app-control.md#quitting-and-work-that-was-not-saved). |
-| `show_axes` or `axes_visible` is unknown | It is newer than 0.8.1. |
+| `show_axes` or `axes_visible` is unknown | It is new in 0.9.0: update Spectra. |
 | An empty 2D plot appears on a 3D figure | Python 0.8.1 and older: `sp.gca()` made it. Use the axes from `sp.subplot3d()`. |
 | Session plot shows only 0..1 | `ax.line` / `set_data` do not fit limits; use `ax.plot` or set limits. |
 

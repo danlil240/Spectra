@@ -174,21 +174,19 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
         if (!imgui || !ui_ctx.fig_mgr)
             return;
         hook_redraw(*imgui);
-        const auto&   sel    = imgui->selection_context();
-        const Series* series = !sel.selected_series.empty() ? sel.selected_series.front().series
-                               : sel.type == ui::SelectionType::Series ? sel.series
-                                                                       : nullptr;
-        const char*   what   = view == SpectrumView::Spectrum ? "spectrum" : "spectrogram";
-        if (!series)
+        // The target of the transforms: of several selected series the first.
+        const SeriesTransformTargets targets = imgui->transform_targets();
+        const char* what = view == SpectrumView::Spectrum ? "spectrum" : "spectrogram";
+        if (targets.targets.empty() || targets.needs_selection())
         {
             // A hint, not a failure: an info toast that goes away by itself.
             ui_ctx.toasts.info(std::string("No ") + what, "Select a line or scatter series first");
             return;
         }
         // x in the unit picked in the axes menu, else the one its axis label names.
-        const Axes* src_axes =
-            !sel.selected_series.empty() ? sel.selected_series.front().axes : sel.axes;
-        const SpectrumTimeUnit unit = x_time_unit(src_axes, imgui->spectrum_time_unit());
+        const Series*          series   = targets.targets.front().series;
+        const Axes*            src_axes = targets.targets.front().axes;
+        const SpectrumTimeUnit unit     = x_time_unit(src_axes, imgui->spectrum_time_unit());
         std::string            error;
         SpectrumSource         source;
         if (!spectrum_source(*series, view, unit, source, error))

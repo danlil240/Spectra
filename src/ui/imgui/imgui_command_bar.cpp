@@ -1264,10 +1264,10 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
     xform_items.emplace_back("", nullptr);
     xform_items.emplace_back("Custom Formula...", [this]() { open_transform_dialog(); });
 
-    // Spectrum / spectrogram of the selected series in a new figure (S5-14).
+    // Spectrum / spectrogram of the one target in a new figure (S5-14).
     if (command_registry_ && command_registry_->find("data.show_spectrum"))
     {
-        const bool one_selected = targets.from_selection && targets.targets.size() == 1;
+        const bool one_target = targets.targets.size() == 1;
         xform_items.emplace_back("", nullptr);
         static constexpr const char* SPECTRUM_IDS[] = {"data.show_spectrum",
                                                        "data.show_spectrogram"};
@@ -1277,11 +1277,11 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
             if (!cmd)
                 continue;
             MenuItem item(cmd->label,
-                          one_selected
+                          one_target
                               ? std::function<void()>([this, cmd_id = std::string(id)]()
                                                       { command_registry_->execute(cmd_id); })
                               : nullptr);
-            if (!one_selected)
+            if (!one_target)
                 item.tooltip = []() -> std::string
                 { return "Select one line or scatter series first (click a line)"; };
             xform_items.push_back(std::move(item));
@@ -1326,6 +1326,11 @@ void ImGuiIntegration::set_transform_output(SeriesTransformMode mode)
         settings_store_->data_mut().transform_output = mode;
         settings_store_->notify_change();
     }
+}
+
+SeriesTransformTargets ImGuiIntegration::transform_targets() const
+{
+    return resolve_transform_targets(selection_ctx_, current_figure_, transform_current_plot());
 }
 
 Axes* ImGuiIntegration::transform_current_plot() const

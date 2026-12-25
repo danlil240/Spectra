@@ -313,8 +313,10 @@ class ImGuiIntegration
     SeriesTransformHooks  series_transform_hooks();
     // Plot the Transforms menu targets when nothing is selected.
     Axes* transform_current_plot() const;
-    void  close_transform_dialog() { custom_transform_dialog_.close(); }
-    bool  is_plot_overlay_dialog_open() const { return plot_overlay_dialog_.is_open(); }
+    // What the Transforms menu acts on: see resolve_transform_targets().
+    SeriesTransformTargets transform_targets() const;
+    void                   close_transform_dialog() { custom_transform_dialog_.close(); }
+    bool is_plot_overlay_dialog_open() const { return plot_overlay_dialog_.is_open(); }
     ui::PlotOverlayDialog&       plot_overlay_dialog() { return plot_overlay_dialog_; }
     const ui::PlotOverlayDialog& plot_overlay_dialog() const { return plot_overlay_dialog_; }
 

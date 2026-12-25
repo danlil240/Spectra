@@ -1067,8 +1067,9 @@ TEST(UiShellWelcomeGpu, TransformsMenuCombinesAndPlotsInANewSubplot)
     backend.shutdown();
 }
 
-// Show Spectrum / Show Spectrogram are in the Transforms menu, enabled only
-// with exactly one series selected, and run the command (S5-14).
+// Show Spectrum / Show Spectrogram are in the Transforms menu, enabled with
+// exactly one target (the selected series, else the only one of the plot), and
+// run the command (S5-14).
 TEST(UiShellWelcomeGpu, TransformsMenuOffersShowSpectrumForTheSelectedSeries)
 {
     VulkanBackend backend;
@@ -1132,6 +1133,25 @@ TEST(UiShellWelcomeGpu, TransformsMenuOffersShowSpectrumForTheSelectedSeries)
         ASSERT_TRUE(spectrum->callback);
         spectrum->callback();
         EXPECT_EQ(spectra_run, 1);
+
+        // The only series of a plot needs no selection, as for the transforms.
+        Figure  one(FigureConfig{.width = 800, .height = 600});
+        Series& only = one.subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f},
+                                                 std::vector<float>{0.0f, 1.0f});
+        ui.selection_context().clear();
+        ImGuiIntegration::HeadlessFrameInput fi{};
+        fi.display_w = 800.0f;
+        fi.display_h = 600.0f;
+        ui.new_frame_headless(fi);
+        ui.build_ui(one);
+        ImGui::EndFrame();
+        items    = ui.transforms_menu_items();
+        spectrum = find(items, "Show Spectrum");
+        ASSERT_NE(spectrum, nullptr);
+        ASSERT_TRUE(spectrum->callback);
+        const auto targets = ui.transform_targets();
+        ASSERT_EQ(targets.targets.size(), 1u);
+        EXPECT_EQ(targets.targets.front().series, &only);
     }
 
     ui::ThemeManager::set_current(nullptr);

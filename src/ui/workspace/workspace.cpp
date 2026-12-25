@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <limits>
 #include <unordered_set>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -21,6 +22,7 @@
 #include "ipc/annotation_state.hpp"
 #include "ipc/axes_format_state.hpp"
 #include "series_color_source.hpp"
+#include "ui/data/csv_plot.hpp"
 #include "workspace_document.hpp"
 
 namespace spectra
@@ -167,10 +169,13 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
         {
             const auto& ax = fig.axes[ai];
             os << "        {\n";
+            // All digits: seconds since 1970 need them.
+            const auto digits = os.precision(std::numeric_limits<double>::max_digits10);
             os << "          \"x_min\": " << ax.x_min << ",\n";
             os << "          \"x_max\": " << ax.x_max << ",\n";
             os << "          \"y_min\": " << ax.y_min << ",\n";
             os << "          \"y_max\": " << ax.y_max << ",\n";
+            os.precision(digits);
             os << "          \"auto_fit\": " << (ax.auto_fit ? "true" : "false") << ",\n";
             os << "          \"grid_visible\": " << (ax.grid_visible ? "true" : "false") << ",\n";
             os << R"(          "x_label": ")" << escape_json(ax.x_label) << "\",\n";
@@ -818,10 +823,10 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
         for (const auto& ax_json : ax_objects)
         {
             WorkspaceData::AxisState ax;
-            ax.x_min        = static_cast<float>(read_number_value(ax_json, "x_min", 0));
-            ax.x_max        = static_cast<float>(read_number_value(ax_json, "x_max", 1));
-            ax.y_min        = static_cast<float>(read_number_value(ax_json, "y_min", 0));
-            ax.y_max        = static_cast<float>(read_number_value(ax_json, "y_max", 1));
+            ax.x_min        = read_number_value(ax_json, "x_min", 0);
+            ax.x_max        = read_number_value(ax_json, "x_max", 1);
+            ax.y_min        = read_number_value(ax_json, "y_min", 0);
+            ax.y_max        = read_number_value(ax_json, "y_max", 1);
             ax.auto_fit     = read_bool_value(ax_json, "auto_fit", true);
             ax.grid_visible = read_bool_value(ax_json, "grid_visible", true);
             ax.x_label      = read_string_value(ax_json, "x_label");
@@ -1266,7 +1271,7 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
                 as.x_max        = xlim.max;
                 as.y_min        = ylim.min;
                 as.y_max        = ylim.max;
-                as.auto_fit     = false;
+                as.auto_fit     = !view_differs_from_fit(*ax2d);
                 as.grid_visible = ax2d->grid_enabled();
                 as.x_label      = ax2d->get_xlabel();
                 as.y_label      = ax2d->get_ylabel();

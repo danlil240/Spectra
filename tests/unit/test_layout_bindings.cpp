@@ -1099,6 +1099,99 @@ TEST(LayoutSession, TwoCsvFilesOfOneNameStayTwo)
     fs::remove_all(root);
 }
 
+// A layout opened with a file of another time: the plots show its data.
+TEST(LayoutSession, TheViewFollowsAnotherFile)
+{
+    const fs::path root = temp_path("view");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const auto write_log = [&](const char* name, int t0, double scale)
+    {
+        std::string csv = "t,a,b,c\n";
+        for (int i = 0; i < 100; ++i)
+        {
+            const std::string v = "," + std::to_string(scale * i);
+            csv += std::to_string(t0 + i) + v + v + v + "\n";
+        }
+        write_text(root / name, csv);
+    };
+    write_log("run.csv", 1700000000, 1.0);
+    write_log("later.csv", 1700005000, 1.0);
+    write_log("volts.csv", 1700000000, 1000.0);
+
+    OpenedLayout plotted;
+    plotted.figure =
+        plotted.registry.get(plotted.registry.register_figure(std::make_unique<Figure>()));
+    CsvPlotRequest request;
+    request.path   = (root / "run.csv").string();
+    request.data   = std::make_shared<const CsvData>(parse_csv(request.path));
+    request.y_cols = {1, 2, 3};
+    request.layout = CsvPlotLayout::Subplots;
+    ASSERT_EQ(plot_csv_selection(*plotted.figure, nullptr, request), 3u);
+    const std::string fitted = (root / "fitted.spectra").string();
+    const std::string zoomed = (root / "zoomed.spectra").string();
+    plotted.export_to(fitted);
+    plotted.figure->axes()[1]->xlim(1700000010.25, 1700000020.5);
+    for (auto& ax : plotted.figure->axes())
+        ax->ylim(5.0, 25.0);
+    plotted.export_to(zoomed);
+    using Limits    = std::vector<std::array<double, 4>>;
+    const auto view = [](const OpenedLayout& l)
+    {
+        Limits out;
+        for (const auto& ax : l.figure->axes())
+        {
+            const auto x = ax->x_limits();
+            const auto y = ax->y_limits();
+            out.push_back({x.min, x.max, y.min, y.max});
+        }
+        return out;
+    };
+    const auto shows = [&](const OpenedLayout& l, double x0, double x1, double y1)
+    {
+        for (const auto& [x_min, x_max, y_min, y_max] : view(l))
+        {
+            EXPECT_TRUE(x_min <= x0 && x_min > x0 - 10 && x_max >= x1 && x_max < x1 + 10)
+                << std::fixed << x_min << " " << x_max;
+            EXPECT_TRUE(y_min <= 0 && y_max >= y1 && y_max < y1 * 1.2) << y_min << " " << y_max;
+        }
+    };
+
+    // Saved with all data in view: all of it again, also from another file.
+    OpenedLayout opened(fitted);
+    shows(opened, 1700000000, 1700000099, 99);
+    ASSERT_EQ(opened.session.use_csv_file("run.csv", (root / "later.csv").string()), 3u);
+    shows(opened, 1700005000, 1700005099, 99);
+
+    // A zoomed view stays as it was, to the digit, while it shows something.
+    const Limits zoom = {{1700000010.25, 1700000020.5, 5.0, 25.0},
+                         {1700000010.25, 1700000020.5, 5.0, 25.0},
+                         {1700000010.25, 1700000020.5, 5.0, 25.0}};
+    OpenedLayout detail(zoomed);
+    EXPECT_EQ(view(detail), zoom);
+    // The same time in other units: only the values are fitted.
+    ASSERT_EQ(detail.session.use_csv_file("run.csv", (root / "volts.csv").string()), 3u);
+    for (const auto& [x_min, x_max, y_min, y_max] : view(detail))
+    {
+        EXPECT_EQ(x_min, 1700000010.25);
+        EXPECT_EQ(x_max, 1700000020.5);
+        EXPECT_GE(y_max, 99000.0);
+    }
+    ASSERT_EQ(detail.session.use_csv_file("volts.csv", (root / "later.csv").string()), 3u);
+    shows(detail, 1700005000, 1700005099, 99);
+
+    // The file of the layout is gone and another one is picked.
+    fs::remove(root / "run.csv");
+    for (const std::string& layout : {fitted, zoomed})
+    {
+        OpenedLayout empty(layout);
+        ASSERT_EQ(empty.session.unresolved_count(), 3u);
+        ASSERT_EQ(empty.session.use_csv_file("run.csv", (root / "later.csv").string()), 3u);
+        shows(empty, 1700005000, 1700005099, 99);
+    }
+    fs::remove_all(root);
+}
+
 // Transforms > Scale and the like: the layout applies them to the file again.
 TEST(LayoutSession, TransformedSeriesAreTransformedAgain)
 {

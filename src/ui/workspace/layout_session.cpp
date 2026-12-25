@@ -47,13 +47,16 @@ void LayoutSession::poll()
         return;
     const auto fill = [this]()
     {
+        std::vector<const LayoutBindingSlot*> filled;
         for (auto& slot : slots_)
         {
             const auto b = parse_data_binding(slot.uri);
-            if (slot.result.status == BindingStatus::Waiting && b
-                && b->scheme == BindingScheme::Csv)
-                refill_slot(slot, *registry_, resolver());
+            if (slot.result.status == BindingStatus::Waiting && b && b->scheme == BindingScheme::Csv
+                && refill_slot(slot, *registry_, resolver()))
+                filled.push_back(&slot);
         }
+        for (const LayoutBindingSlot* slot : filled)
+            show_data(*slot, *registry_);
     };
     if (fill_guard_)
         fill_guard_(fill);
@@ -92,7 +95,9 @@ bool LayoutSession::rebind(size_t index, const std::string& uri)
 {
     if (index >= slots_.size() || !registry_)
         return false;
+    note_view(slots_[index], *registry_);
     const bool found = rebind_slot(slots_[index], uri, *registry_, resolver());
+    show_data(slots_[index], *registry_);
     release_files();
     return found;
 }
@@ -142,20 +147,29 @@ size_t LayoutSession::use_csv_file(const std::string& file_name, const std::stri
     csv_.set_file(source, path);
     if (!registry_)
         return 0;
-    size_t bound = 0;
+    std::vector<size_t> replaced;
     for (size_t i = 0; i < slots_.size(); ++i)
+    {
+        const auto b = parse_data_binding(slots_[i].uri);
+        if (!b || b->scheme != BindingScheme::Csv || b->source != file_name)
+            continue;
+        replaced.push_back(i);
+        note_view(slots_[i], *registry_);
+    }
+    size_t bound = 0;
+    for (const size_t i : replaced)
     {
         auto& slot = slots_[i];
         auto  b    = parse_data_binding(slot.uri);
-        if (!b || b->scheme != BindingScheme::Csv || b->source != file_name)
-            continue;
-        b->source = source;
+        b->source  = source;
         if (rebind_slot(slot, format_data_binding(*b), *registry_, resolver())
             && slot.result.status == BindingStatus::Bound)
             ++bound;
         if (selected_ == static_cast<int>(i))
             std::snprintf(edit_buf_, sizeof(edit_buf_), "%s", slot.uri.c_str());
     }
+    for (const size_t i : replaced)
+        show_data(slots_[i], *registry_);
     release_files();
     return bound;
 }

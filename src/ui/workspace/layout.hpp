@@ -37,6 +37,7 @@ struct LayoutBindingSlot
     std::string                      label;   // saved series label
     BindingResult                    result;
     std::vector<LayoutTransformStep> steps;   // the axes' saved transform steps
+    bool fit_view = false;   // the axes showed all its data before this one was bound
 };
 
 struct LayoutOpenResult
@@ -62,6 +63,13 @@ bool rebind_slot(LayoutBindingSlot&     slot,
                  const std::string&     uri,
                  FigureRegistry&        registry,
                  const BindingResolver& resolver);
+
+// Data from another file may lie outside of the view.  Call note_view() for the
+// slots that are about to be bound again and show_data() once all of them are:
+// an axes that showed all its data does so again, and one that shows none of
+// the new data is fitted.  Another view stays.
+void note_view(LayoutBindingSlot& slot, const FigureRegistry& registry);
+void show_data(const LayoutBindingSlot& slot, const FigureRegistry& registry);
 
 // Resolve a slot again that waited for the file it was found in.  Returns false
 // when the slot's series no longer exists.

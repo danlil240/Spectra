@@ -28,9 +28,9 @@ struct WorkspaceData
 
     struct AxisState
     {
-        float       x_min = 0.0f, x_max = 1.0f;
-        float       y_min = 0.0f, y_max = 1.0f;
-        bool        auto_fit     = true;
+        double      x_min = 0.0, x_max = 1.0;
+        double      y_min = 0.0, y_max = 1.0;
+        bool        auto_fit     = true;   // the limits are the ones that show all data
         bool        grid_visible = true;
         std::string x_label;
         std::string y_label;

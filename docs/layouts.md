@@ -103,6 +103,10 @@ resolved:
   steps of the binding are applied to the loaded data.
 - **ulog://** — reported as unresolved for now.
 
+A plot that showed all its data when the layout was saved shows all of the data
+that it gets now. A zoomed plot keeps its view, unless the new data is outside
+of it.
+
 A series whose binding cannot be resolved stays empty and its legend shows
 `<label> [unresolved: <uri>]`. The **Data Bindings** window opens and lists
 every binding with its status; select one to type a replacement URI, pick a

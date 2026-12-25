@@ -15,6 +15,8 @@
 #include "core/config_paths.hpp"
 #include "core/data_binding.hpp"
 #include "core/figure_lookup.hpp"
+#include "ui/data/csv_plot.hpp"
+#include "ui/overlay/offview_hint.hpp"
 
 namespace spectra
 {
@@ -80,7 +82,48 @@ void resolve_slot(LayoutBindingSlot&     slot,
                      : slot.label);
 }
 
+// The axes of @p slot when it shows curves that can be out of its view.
+Axes* axes_with_data(const LayoutBindingSlot& slot, const FigureRegistry& registry)
+{
+    const Figure* fig = registry.get(slot.figure_id);
+    if (!fig || slot.axes_index >= fig->axes().size())
+        return nullptr;
+    Axes* ax = fig->axes()[slot.axes_index].get();
+    return ax && offview::find(*ax).any_series ? ax : nullptr;
+}
+
 }   // namespace
+
+void note_view(LayoutBindingSlot& slot, const FigureRegistry& registry)
+{
+    if (const Axes* ax = axes_with_data(slot, registry))
+        slot.fit_view = !view_differs_from_fit(*ax);
+}
+
+void show_data(const LayoutBindingSlot& slot, const FigureRegistry& registry)
+{
+    Axes* ax = axes_with_data(slot, registry);
+    if (!ax || ax->autoscale_mode() == AutoscaleMode::Manual)
+        return;
+    if (slot.fit_view)
+    {
+        ax->auto_fit();
+        return;
+    }
+    const auto in_view = [](const Axes* a) { return offview::find(*a).any_in_view; };
+    if (in_view(ax))
+        return;
+    std::vector<Axes*> linked = ax->shared_x_axes();
+    const bool         keep_x = std::ranges::any_of(linked, in_view);
+    if (keep_x)
+        linked.clear();
+    linked.push_back(ax);
+    // Other values at the same time: the time range stays.
+    for (Axes* a : linked)
+        a->clear_ylim();
+    if (!keep_x && std::ranges::none_of(linked, in_view))
+        ax->clear_xlim();
+}
 
 LayoutOpenResult instantiate_layout(const WorkspaceData&   data,
                                     FigureRegistry&        registry,
@@ -104,11 +147,13 @@ LayoutOpenResult instantiate_layout(const WorkspaceData&   data,
         Figure* fig = figs[fi];
         if (!fig)
             continue;
+        const size_t first_slot = out.slots.size();
         for (size_t ai = 0; ai < fig->axes().size(); ++ai)
         {
             Axes* ax = fig->axes()[ai].get();
             if (!ax)
                 continue;
+            const auto&                      saved = data.figures[fi].axes;
             std::vector<LayoutTransformStep> steps;
             for (const auto& t : data.transforms)
             {
@@ -126,10 +171,13 @@ LayoutOpenResult instantiate_layout(const WorkspaceData&   data,
                 slot.uri        = s->data_binding();
                 slot.label      = s->label();
                 slot.steps      = steps;
+                slot.fit_view   = ai < saved.size() && saved[ai].auto_fit;
                 resolve_slot(slot, *s, resolver);
                 out.slots.push_back(std::move(slot));
             }
         }
+        for (size_t i = first_slot; i < out.slots.size(); ++i)
+            show_data(out.slots[i], registry);
     }
     return out;
 }

@@ -81,13 +81,15 @@ bool BagReader::open(const std::string& bag_path)
     catch (const std::exception& ex)
     {
         last_error_ = std::string("BagReader::open failed: ") + ex.what();
-        reset_rosbag2_reader(reader_);   // reset to clean state
-        unpacked_.reset();
-        return false;
     }
     catch (...)
     {
         last_error_ = "BagReader::open failed: unknown exception";
+    }
+    if (!last_error_.empty())
+    {
+        // Not in the handlers: this unloads the storage plugin, and with it the class that an
+        // exception of the plugin has.
         reset_rosbag2_reader(reader_);
         unpacked_.reset();
         return false;

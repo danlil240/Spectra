@@ -779,6 +779,7 @@ void BagRecorder::write_message(const QueuedMessage& m)
 
     const uint64_t msg_bytes = m.bytes.size();
 
+    std::string problem;
     try
     {
         // The first message of a topic that had no publisher when the recording started.
@@ -789,8 +790,14 @@ void BagRecorder::write_message(const QueuedMessage& m)
     }
     catch (const std::exception& e)
     {
+        // Closing the writer unloads the storage plugin, and the exception can be of a class
+        // of the plugin: it has to be gone first.
+        problem = std::string("write error: ") + e.what();
+    }
+    if (!problem.empty())
+    {
         ++dropped_;
-        fail(std::string("write error: ") + e.what());
+        fail(problem);
         return;
     }
 
@@ -905,9 +912,9 @@ bool BagRecorder::open_writer(const std::string& path, const std::string& sid)
     catch (const std::exception& e)
     {
         set_error(std::string("failed to open bag '") + path + "': " + e.what());
-        writer_.reset();
-        return false;
     }
+    writer_.reset();   // after the exception is gone, as in write_message()
+    return false;
 }
 
 // ---------------------------------------------------------------------------

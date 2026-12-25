@@ -886,6 +886,36 @@ TEST_F(BagReaderTest, DetectStorageId_Db3Extension)
 }
 
 // ---------------------------------------------------------------------------
+// Suite: Damaged bags
+// ---------------------------------------------------------------------------
+
+TEST_F(BagReaderTest, AStorageFileWithoutItsEndIsNamed)
+{
+    for (const char* storage : {"sqlite3", "mcap"})
+    {
+        const std::string bag = alloc_temp_dir("CutOff");
+        try
+        {
+            write_float64_bag(bag, "/v", 500, 1'000'000'000LL, 1'000'000LL, 0.0, 1.0, storage);
+        }
+        catch (const std::exception& e)
+        {
+            GTEST_SKIP() << "no " << storage << " storage plugin: " << e.what();
+        }
+        EXPECT_EQ(cut_off_text(bag), "");
+        for (const std::string& name : names_in(bag))
+        {
+            if (name == "metadata.yaml")
+                continue;
+            const fs::path file = fs::path(bag) / name;
+            fs::resize_file(file, fs::file_size(file) * 6 / 10);
+            EXPECT_TRUE(cut_off_text(bag).starts_with(name + " has no end")) << cut_off_text(bag);
+            EXPECT_EQ(cut_off_text(file.string()), cut_off_text(bag));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Suite: Compressed bags
 // ---------------------------------------------------------------------------
 

@@ -2,6 +2,7 @@
 
 #ifdef SPECTRA_ROS2_BAG
 
+    #include <algorithm>
     #include <filesystem>
     #include <mutex>
     #include <stdexcept>
@@ -169,6 +170,26 @@ bool BagReader::has_topic(const std::string& topic_name) const
 size_t BagReader::topic_count() const noexcept
 {
     return metadata_.topics.size();
+}
+
+void BagReader::check_types()
+{
+    if (!open_)
+        return;
+    std::unordered_map<std::string, std::string> installed;
+    for (const auto& topic : reader_->get_metadata().topics_with_message_count)
+    {
+        const std::string& type     = topic.topic_metadata.type;
+        const std::string  recorded = bag_compat::recorded_type_hash(topic.topic_metadata);
+        const auto         info =
+            std::ranges::find(metadata_.topics, topic.topic_metadata.name, &BagTopicInfo::name);
+        if (recorded.empty() || info == metadata_.topics.end())
+            continue;
+        const auto [known, added] = installed.try_emplace(type);
+        if (added)
+            known->second = bag_compat::installed_type_hash(type);
+        info->other_definition = !known->second.empty() && known->second != recorded;
+    }
 }
 
 // ---------------------------------------------------------------------------

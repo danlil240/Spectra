@@ -14,9 +14,12 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <limits>
 #include <memory>
+#include <regex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -218,11 +221,70 @@ TEST_F(BagSeriesLoaderTest, UndecodableMessageIsSkippedAndCounted)
     ASSERT_EQ(results.size(), 1u);
     ASSERT_TRUE(results[0].ok()) << results[0].error;
     EXPECT_EQ(loader.decode_failures(), 1u);
+    EXPECT_EQ(results[0].warning, "1 of 8 messages of /p could not be decoded");
     std::vector<double> want;
     for (int i = 0; i < kMessages; ++i)
         if (i != kTruncated)
             want.push_back(10.0 + i);
     EXPECT_EQ(std::vector<double>(results[0].y.begin(), results[0].y.end()), want);
+}
+
+// Bytes that are no Float64, as after a change of the message type.
+TEST_F(BagSeriesLoaderTest, ATopicThatCannotBeDecodedAtAllIsAnError)
+{
+    const std::string dir = new_bag_dir("other_type");
+    {
+        rosbag2_storage::StorageOptions opts;
+        opts.uri        = dir;
+        opts.storage_id = "sqlite3";
+        rosbag2_cpp::Writer writer;
+        writer.open(opts);
+
+        rosbag2_storage::TopicMetadata meta;
+        meta.serialization_format = "cdr";
+        meta.name                 = "/b";
+        meta.type                 = "std_msgs/msg/Float64";
+        writer.create_topic(meta);
+        for (int i = 0; i < 4; ++i)
+            write_message(writer, "/b", kStartNs + i * kStepNs, std_msgs::msg::Float64(), 2);
+    }
+    BagSeriesLoader loader(intr_);
+    loader.request(dir, {{"/b", "data", TimeSource::Receive}});
+    loader.wait_idle();
+    const auto      results = loader.take_results();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    ASSERT_EQ(results.size(), 1u);
+    EXPECT_EQ(results[0].error,
+              "its messages do not fit the installed definition of std_msgs/msg/Float64");
+}
+
+// A bag that lost messages: metadata.yaml still counts them.
+TEST_F(BagSeriesLoaderTest, MessagesThatAreMissingInTheFileAreReported)
+{
+    BagSeriesLoader loader(intr_);
+    loader.request(bag_dir_, {{"/a", "data", TimeSource::Receive}});
+    loader.wait_idle();
+    auto results = loader.take_results();
+    ASSERT_EQ(results.size(), 1u);
+    EXPECT_EQ(results[0].warning, "");
+
+    const fs::path    metadata = fs::path(bag_dir_) / "metadata.yaml";
+    std::stringstream text;
+    text << std::ifstream(metadata).rdbuf();
+    const std::string count = "message_count: " + std::to_string(kCount) + "\n";
+    ASSERT_NE(text.str().find(count), std::string::npos) << text.str();
+    const std::string more =
+        std::regex_replace(text.str(), std::regex(count), "message_count: 5000\n");
+    std::ofstream(metadata) << more;
+    loader.request(bag_dir_, {{"/a", "data", TimeSource::Receive}});
+    loader.wait_idle();
+    results = loader.take_results();
+    ASSERT_EQ(results.size(), 1u);
+    EXPECT_EQ(results[0].y.size(), kCount);
+    EXPECT_EQ(results[0].warning,
+              "Only " + std::to_string(kCount)
+                  + " of 5000 messages of /a could be read: the bag is damaged");
 }
 
 // NaN is a sensor that was invalid: one is kept for each run, and the plot breaks there.

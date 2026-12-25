@@ -79,7 +79,8 @@ class RosBagPlots
 
     // Once per main-loop pass: fills the lines whose field was read, in
     // `figures`.  True when a line was filled (it needs a redraw).  A field
-    // the loader could not read is reported in `error` when given.
+    // the loader could not read is reported in `error` when given; the first line that lacks
+    // messages of the bag, in RosPluginBag::warn().
     bool tick(std::span<Figure* const> figures, std::string* error = nullptr);
 
     // `ax` has a line of the open bag: its X is time in the recording.
@@ -118,6 +119,7 @@ class RosBagPlots
     std::vector<Pending>             pending_;
     std::vector<BagSeriesRequest>    unsent_;   // for the loader, all at once in tick()
     uint64_t                         bag_generation_ = 0;
+    bool                             warned_         = false;   // of the open bag
 };
 
 }   // namespace spectra::adapters::ros2

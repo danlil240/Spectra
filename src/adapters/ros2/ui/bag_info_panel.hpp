@@ -42,9 +42,10 @@ namespace spectra::adapters::ros2
 
 struct BagTopicRow
 {
-    std::string name;            // fully qualified topic name
-    std::string type;            // message type string
-    uint64_t    message_count;   // total messages for this topic in the bag
+    std::string name;                      // fully qualified topic name
+    std::string type;                      // message type string
+    uint64_t    message_count;             // total messages for this topic in the bag
+    bool        other_definition{false};   // than the installed one of its type
 };
 
 // ---------------------------------------------------------------------------

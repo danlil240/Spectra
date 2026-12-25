@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <system_error>
 #include <utility>
 
@@ -53,6 +54,8 @@ struct RosPluginBag::Loaded
     BagReader   scene;
     uint64_t    bytes = 0;
     std::string error;   // empty: both readers are open
+
+    std::vector<std::string> warnings;
 };
 
 std::unique_ptr<RosPluginBag::Loaded> RosPluginBag::load(const std::string& path)
@@ -75,6 +78,23 @@ std::unique_ptr<RosPluginBag::Loaded> RosPluginBag::load(const std::string& path
         return loaded;
     }
     loaded->bytes = bag_size_on_disk(path);
+#ifdef SPECTRA_ROS2_BAG
+    if (std::string text = cut_off_text(path); !text.empty())
+        loaded->warnings.push_back(std::move(text));
+#endif
+    loaded->player.check_types();
+    std::set<std::string> types;
+    for (const BagTopicInfo& topic : loaded->player.topics())
+    {
+        if (topic.other_definition)
+            types.insert(topic.type);
+    }
+    if (!types.empty())
+        loaded->warnings.push_back(std::format(
+            "Recorded with another definition of {}{} than the installed one. Its values can be "
+            "wrong.",
+            *types.begin(),
+            types.size() > 1 ? std::format(" and {} other types", types.size() - 1) : ""));
     return loaded;
 }
 
@@ -163,6 +183,7 @@ bool RosPluginBag::install(Loaded& loaded, std::string& error)
     ++generation_;
     lines_.clear();
     unread_.clear();
+    warnings_.assign(loaded.warnings.begin(), loaded.warnings.end());
 
     // The TF tree shows the bag's frames, not the live graph's.
     core_.tf().stop();
@@ -172,6 +193,15 @@ bool RosPluginBag::install(Loaded& loaded, std::string& error)
     for (RosPanels* panels : windows_)
         show_in(*panels);
     return true;
+}
+
+std::string RosPluginBag::take_warning()
+{
+    if (warnings_.empty())
+        return {};
+    std::string text = std::move(warnings_.front());
+    warnings_.pop_front();
+    return text;
 }
 
 std::string RosPluginBag::topic_type(const std::string& topic) const
@@ -208,6 +238,7 @@ void RosPluginBag::close()
     ++generation_;
     lines_.clear();
     unread_.clear();
+    warnings_.clear();
 
     for (RosPanels* panels : windows_)
     {

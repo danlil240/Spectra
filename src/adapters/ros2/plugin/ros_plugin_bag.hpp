@@ -68,6 +68,11 @@ class RosPluginBag
     // The type of `topic` in the open bag; empty when none is open or it
     // does not have the topic.
     std::string topic_type(const std::string& topic) const;
+    // What is wrong with the open bag, once: a storage file is cut off, a type has another
+    // definition here, messages of a plot are missing.  Empty when there is nothing (more).
+    std::string take_warning();
+    // To be handed out by take_warning().
+    void warn(std::string text) { warnings_.push_back(std::move(text)); }
     // Changes whenever a bag is opened or closed.
     uint64_t generation() const { return generation_; }
     // What the lines of the open bag show, by Series::instance_id().  One list
@@ -111,6 +116,8 @@ class RosPluginBag
     Opened                                opened_;
     std::deque<std::function<void()>>     when_opened_;
     std::vector<Opening>                  dropped_;   // cancelled, not through yet
+
+    std::deque<std::string> warnings_;
 
     std::map<uint64_t, RosPlotSpec> lines_;
     std::set<uint64_t>              unread_;

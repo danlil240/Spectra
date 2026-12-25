@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <memory>
 #include <span>
 #include <unordered_map>
@@ -30,7 +31,31 @@ struct TopicWork
     std::vector<double>                  values;         // scratch, one per accessor
     int                                  stamp_sec_index{-1};
     int                                  stamp_nsec_index{-1};
+    uint64_t                             count{0};   // messages the bag should have
+    uint64_t                             read{0};
+    uint64_t                             failed{0};   // could not be decoded
 };
+
+// What is wrong when messages are missing: `error` when all are, else `warning`.
+void report_missing(const TopicWork& work, const std::string& type, BagSeriesResult& result)
+{
+    const std::string& topic = result.request.topic;
+    if (work.read == 0 && work.count > 0)
+        result.error = "none of its messages could be read: the bag is damaged";
+    else if (work.read > 0 && work.failed == work.read)
+        result.error = "its messages do not fit the installed definition of " + type;
+    else if (work.read < work.count)
+        result.warning =
+            std::format("Only {} of {} messages of {} could be read: the bag is damaged",
+                        work.read,
+                        work.count,
+                        topic);
+    else if (work.failed > 0)
+        result.warning = std::format("{} of {} messages of {} could not be decoded",
+                                     work.failed,
+                                     work.read,
+                                     topic);
+}
 
 }   // namespace
 
@@ -278,6 +303,7 @@ bool BagSeriesLoader::run_job(const Job& job, std::vector<BagSeriesResult>& resu
                 continue;
             }
             tw.decodable = cdr_decodable_paths(*tw.schema);
+            tw.count     = info->message_count;
             it           = work.emplace(res.request.topic, std::move(tw)).first;
             topics.push_back(res.request.topic);
             total_messages += info->message_count;
@@ -352,10 +378,12 @@ bool BagSeriesLoader::run_job(const Job& job, std::vector<BagSeriesResult>& resu
         if (it == work.end() || it->second.result_index.empty())
             continue;
         TopicWork& tw = it->second;
+        ++tw.read;
 
         if (!decode_cdr_fields(*tw.decoder, msg.serialized_data, tw.accessors, tw.values))
         {
             decode_failures_.fetch_add(1);
+            ++tw.failed;
             continue;
         }
 
@@ -388,6 +416,11 @@ bool BagSeriesLoader::run_job(const Job& job, std::vector<BagSeriesResult>& resu
         }
     }
 
+    for (const auto& [topic, tw] : work)
+    {
+        for (const size_t index : tw.result_index)
+            report_missing(tw, reader.topic_info(topic)->type, results[index]);
+    }
     return !cancel_.load();
 }
 

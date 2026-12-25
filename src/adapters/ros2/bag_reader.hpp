@@ -67,6 +67,9 @@ struct BagTopicInfo
     std::string serialization_fmt;      // usually "cdr"
     uint64_t    message_count{0};       // total messages for this topic in the bag
     int         offered_qos_count{0};   // number of QoS profiles recorded
+    // The bag names another definition of the type than the installed one: decoded with that,
+    // the values can be wrong.  Set by check_types().
+    bool other_definition{false};
 };
 
 // ---------------------------------------------------------------------------
@@ -159,6 +162,10 @@ class BagReader
 
     // Number of distinct topics in the bag.
     size_t topic_count() const noexcept;
+
+    // Compares the types with the installed ones (BagTopicInfo::other_definition).  Loads the
+    // library of every type.
+    void check_types();
 
     // ------------------------------------------------------------------
     // Topic filter (applied before reading)
@@ -278,6 +285,7 @@ struct BagTopicInfo
     std::string serialization_fmt;
     uint64_t    message_count{0};
     int         offered_qos_count{0};
+    bool        other_definition{false};
 };
 
 struct BagMetadata
@@ -317,6 +325,7 @@ class BagReader
     std::optional<BagTopicInfo>      topic_info(const std::string&) const { return std::nullopt; }
     bool                             has_topic(const std::string&) const { return false; }
     size_t                           topic_count() const noexcept { return 0; }
+    void                             check_types() {}
     void                             set_topic_filter(const std::vector<std::string>&) {}
     const std::vector<std::string>&  topic_filter() const noexcept { return filter_; }
     bool                             read_next(BagMessage&) { return false; }

@@ -795,6 +795,16 @@ bool RosPluginWindow::background_tick()
         if (!error.empty())
             set_status(error, true);
     }
+    if (RosPluginBag* bag = plugin_.bag())
+    {
+        if (std::string warning = bag->take_warning(); !warning.empty())
+        {
+            // A sentence, and shown just once: longer than a short note.
+            spectra::ui::ToastQueue& toasts = host_.toasts();
+            toasts.set_lifetime(toasts.warning("ROS bag", std::move(warning)),
+                                spectra::ui::ToastQueue::ERROR_LIFETIME);
+        }
+    }
 
     // What this frame showed, for the next process tick.
     // The inspector shows the scene's objects, also from a tab that covers it.

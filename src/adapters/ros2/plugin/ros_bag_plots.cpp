@@ -117,6 +117,7 @@ void RosBagPlots::forget_old_bag()
         loader_->cancel();
     pending_.clear();
     unsent_.clear();
+    warned_ = false;
 }
 
 bool RosBagPlots::check(const std::string& topic, std::string& field, std::string& error)
@@ -373,6 +374,8 @@ bool RosBagPlots::tick(std::span<Figure* const> figures, std::string* error)
         if (wanted && !result.ok() && error)
             *error = "Could not read " + result.request.topic + "/" + result.request.field_path
                      + " from the bag: " + result.error;
+        if (wanted && !result.warning.empty() && !std::exchange(warned_, true))
+            bag_.warn(result.warning);
     }
     return filled;
 }

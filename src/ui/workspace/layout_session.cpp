@@ -226,7 +226,7 @@ void LayoutSession::draw()
     prune();
 
     ImGui::SetNextWindowSize(ImVec2(680.0f, 420.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Data Bindings", &visible_))
+    if (!ImGui::Begin(TITLE, &visible_))
     {
         ImGui::End();
         return;

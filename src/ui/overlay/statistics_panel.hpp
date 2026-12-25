@@ -54,8 +54,10 @@ class StatisticsPanel
     // The rows as the Copy as TSV button puts them on the clipboard.
     std::string tsv() const { return statistics_tsv(rows_); }
 
-    // The window (inside an ImGui frame); refreshes first.
-    void draw(const Figure* fig, std::span<const Series* const> selection);
+    static constexpr const char* TITLE = "Statistics";
+    // The window (inside an ImGui frame); refreshes first.  True when the table was
+    // copied to the clipboard.
+    bool draw(const Figure* fig, std::span<const Series* const> selection);
 
    private:
     bool open_           = false;

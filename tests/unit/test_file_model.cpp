@@ -3131,6 +3131,8 @@ TEST_F(FileModelFixture, ACommandThatCannotWorkSaysWhy)
     EXPECT_EQ(reason("file.export_png"), "No figure is open");
     EXPECT_EQ(reason("file.save"), "No figure is open");
     EXPECT_EQ(reason("view.toggle_grid"), "No figure is open");
+    EXPECT_EQ(reason("file.data_bindings"), "No layout is open");
+    EXPECT_FALSE(ui.layout_session.is_visible());
     EXPECT_EQ(ui.cmd_registry.find("view.toggle_grid")->unavailable_reason(), "No figure is open");
 
     const FigureId id = registry_.register_figure(figure_with_line());

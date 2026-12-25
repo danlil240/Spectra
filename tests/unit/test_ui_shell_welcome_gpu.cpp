@@ -1374,6 +1374,30 @@ TEST(UiShellWelcomeGpu, EscLeavesZoomWhileTheInspectorIsOpen)
         EXPECT_TRUE(ui_ctx->cmd_registry.execute("app.cancel"));
         EXPECT_EQ(input.tool_mode(), ToolMode::Pan);
 
+        // The Statistics window closes when it has the focus, before the tool changes.
+        input.set_tool_mode(ToolMode::BoxZoom);
+        ui.open_statistics();
+        ImGuiIntegration::HeadlessFrameInput in{};
+        in.display_w     = 800.0f;
+        in.display_h     = 600.0f;
+        const auto frame = [&]
+        {
+            ui.new_frame_headless(in);
+            ui.build_ui(*fig);
+            ImGui::EndFrame();
+        };
+        frame();
+        ImGui::SetWindowFocus("Statistics");
+        EXPECT_TRUE(ui_ctx->cmd_registry.execute("app.cancel"));
+        EXPECT_FALSE(ui.statistics_panel().is_open());
+        EXPECT_EQ(input.tool_mode(), ToolMode::BoxZoom);
+        ui.open_statistics();
+        frame();
+        ImGui::SetWindowFocus(nullptr);
+        EXPECT_TRUE(ui_ctx->cmd_registry.execute("app.cancel"));
+        EXPECT_TRUE(ui.statistics_panel().is_open());
+        EXPECT_EQ(input.tool_mode(), ToolMode::Pan);
+
         ui_ctx.reset();
     }
 

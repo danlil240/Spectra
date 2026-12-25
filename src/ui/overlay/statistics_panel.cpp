@@ -125,33 +125,41 @@ bool StatisticsPanel::refresh(const Figure*                  fig,
     return true;
 }
 
-void StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> selection)
+bool StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> selection)
 {
     if (!open_)
-        return;
+        return false;
     refresh(fig, selection);
 
     ImGui::SetNextWindowSize(ImVec2(900.0f, 260.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Statistics", &open_))
+    if (!ImGui::Begin(TITLE, &open_))
     {
         ImGui::End();
-        return;
+        return false;
     }
 
     const auto&  th    = ui::theme();
     const ImVec4 muted = ui::to_imvec4(th.text_secondary);
 
+    // The choices are lower than the button in their row.
+    const float row_y    = ImGui::GetCursorPosY();
+    const float choice_y = row_y + (ImGui::GetFrameHeight() - widgets::check_box_size()) * 0.5f;
+    ImGui::SetCursorPosY(choice_y);
     if (widgets::radio_field("Visible range", visible_range_))
         visible_range_ = true;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Only the samples inside the x range each plot shows");
     ImGui::SameLine();
+    ImGui::SetCursorPosY(choice_y);
     if (widgets::radio_field("All data", !visible_range_))
         visible_range_ = false;
     ImGui::SameLine();
-    if (ImGui::Button("Copy as TSV"))
+    ImGui::SetCursorPosY(row_y);
+    const bool copied = ImGui::Button("Copy as TSV");
+    if (copied)
         ImGui::SetClipboardText(tsv().c_str());
     ImGui::SameLine();
+    ImGui::SetCursorPosY(row_y);
     ImGui::TextColored(muted,
                        "%zu series%s",
                        rows_.size(),
@@ -161,7 +169,7 @@ void StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> sel
     {
         ImGui::TextColored(muted, "No visible series in this figure.");
         ImGui::End();
-        return;
+        return copied;
     }
 
     static constexpr const char* HEADERS[] = {"Series",
@@ -231,6 +239,7 @@ void StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> sel
         ImGui::EndTable();
     }
     ImGui::End();
+    return copied;
 }
 
 }   // namespace spectra::ui

@@ -93,12 +93,13 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
     //   1. the gesture in progress (box zoom / ROI / select drag, measurement
     //      being placed, annotation drag or pending annotation);
     //   2. the command palette, the shortcut sheet, or an ImGui popup / menu;
-    //   3. finished tool results left on screen (measurement, ROI selection);
-    //   4. the series selection;
-    //   5. the active tool, back to Pan.
-    // Only a series selection counts in step 4: the Inspector keeps a figure,
+    //   3. the Statistics or Data Bindings window, if it has the focus;
+    //   4. finished tool results left on screen (measurement, ROI selection);
+    //   5. the series selection;
+    //   6. the active tool, back to Pan.
+    // Only a series selection counts in step 5: the Inspector keeps a figure,
     // axes or series-browser context selected while it is open, and Esc can't
-    // clear that, so it must not stop Esc from reaching step 5.
+    // clear that, so it must not stop Esc from reaching step 6.
     cmds.push_back({"app.cancel",
                     "Cancel / Close",
                     "Escape",
@@ -136,6 +137,8 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                                 ImGui::ClosePopupToLevel(g.OpenPopupStack.Size - 1, true);
                                 return;
                             }
+                            if (ui_ctx.imgui_ui && ui_ctx.imgui_ui->close_focused_tool_window())
+                                return;
                         }
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
                         if (ui_ctx.input_handler.dismiss_tool_results())

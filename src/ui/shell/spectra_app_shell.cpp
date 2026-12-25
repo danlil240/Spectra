@@ -1291,7 +1291,16 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
                                 { return imgui->current_figure_ != nullptr; }));
     file.add(figure_command("Copy as Image", "file.copy_to_clipboard"));
     file.add_separator();
-    file.add(command("Data Bindings", "file.data_bindings"));
+    MenuAction bindings = command("Data Bindings", "file.data_bindings");
+    bindings.tooltip    = [imgui]() -> std::string
+    {
+        const Command* c = imgui->command_registry_
+                               ? imgui->command_registry_->find("file.data_bindings")
+                               : nullptr;
+        return c ? c->unavailable_reason() : std::string();
+    };
+    bindings.enabled = [reason = bindings.tooltip]() { return reason().empty(); };
+    file.add(std::move(bindings));
     file.add_separator();
     file.add(figure_command("Close Figure", "figure.close"));
     file.add(command("Close Window", "app.close_window"));

@@ -803,10 +803,15 @@ class ImGuiIntegration
     // series, or the selection.
     void                 open_statistics() { statistics_panel_.set_open(true); }
     ui::StatisticsPanel& statistics_panel() { return statistics_panel_; }
-    void                 set_spectrum_redraw_handler(
-                        std::function<bool(const SpectrumSettings&)>     redraw,
-                        std::function<bool()>                            active_is_spectrum,
-                        std::function<std::optional<SpectrumSettings>()> active_settings = {})
+    // Closes the Statistics or the Data Bindings window if it has the focus (Esc).
+    bool close_focused_tool_window();
+    // The next window opens at the top left of the plot area for the first time.
+    void place_tool_window() const;
+    void draw_layout_session();
+    void set_spectrum_redraw_handler(
+        std::function<bool(const SpectrumSettings&)>     redraw,
+        std::function<bool()>                            active_is_spectrum,
+        std::function<std::optional<SpectrumSettings>()> active_settings = {})
     {
         spectrum_redraw_          = std::move(redraw);
         spectrum_is_active_       = std::move(active_is_spectrum);

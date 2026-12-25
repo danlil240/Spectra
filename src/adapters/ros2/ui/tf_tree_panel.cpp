@@ -226,6 +226,15 @@ void draw_tree_node(const std::string&                      frame_id,
         ImGui::SameLine();
         ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().warning), "STALE");
     }
+    if (!stats->refused.empty())
+    {
+        ImGui::SameLine();
+        ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().error),
+                           "%s",
+                           stats->refused.c_str());
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s: refused, the last good transform stays", stats->refused.c_str());
+    }
 
     if (has_children && opened)
     {

@@ -713,7 +713,7 @@ def test_pyplot_unknown_kwargs_warn_once(fake_plt):
 
 def test_pyplot_hist_returns_counts_and_edges(fake_plt):
     counts, edges, series = plt.hist([0.0, 1.0, 1.0, 2.0], bins=2)
-    assert counts == [1.0, 3.0] and edges == [0.0, 1.0, 2.0]
+    assert list(counts) == [1.0, 3.0] and list(edges) == [0.0, 1.0, 2.0]
     assert series.kind == "histogram" and series.kw["bins"] == 2
 
 

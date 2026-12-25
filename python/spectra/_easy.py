@@ -395,6 +395,7 @@ class _EasyState:
         self._live_threads: List[threading.Thread] = []
         self._live_stop_events: List[threading.Event] = []
         self._shutting_down = False
+        self._axes_made = lambda ax: None   # pyplot's rcParams for a new axes
         self._axes_bounds: dict = {}  # id(axes) -> [xmin, xmax, ymin, ymax]
         # (figure_id, axes_index, "x" | "y") whose limits the user set with
         # xlim() / ylim(): plot calls no longer refit that axis (like matplotlib).
@@ -488,6 +489,7 @@ class _EasyState:
             fig = self._ensure_figure()
             r, c, i = self._current_axes_key
             self._current_axes = fig.subplot(r, c, i)
+            self._axes_made(self._current_axes)
         return self._current_axes
 
     def _ensure_axes3d(self):
@@ -495,6 +497,7 @@ class _EasyState:
         if self._current_axes3d is None:
             fig = self._ensure_figure()
             self._current_axes3d = fig.subplot3d(1, 1, 1)
+            self._axes_made(self._current_axes3d)
         return self._current_axes3d
 
     def _flush_pending_knobs(self) -> None:
@@ -708,6 +711,7 @@ def subplot(rows: int, cols: Optional[int] = None, index: Optional[int] = None):
         _state._current_axes3d = None
         return cached
     _state._current_axes = fig.subplot(rows, cols, index)
+    _state._axes_made(_state._current_axes)
     _state._current_axes_key = (rows, cols, index)
     _state._current_axes3d = None
     _state._subplot_cache[cache_key] = _state._current_axes
@@ -727,6 +731,7 @@ def subplot3d(rows: int = 1, cols: int = 1, index: int = 1):
         _state._current_axes = None
         return cached
     _state._current_axes3d = fig.subplot3d(rows, cols, index)
+    _state._axes_made(_state._current_axes3d)
     _state._current_axes = None
     _state._subplot_cache[cache_key] = _state._current_axes3d
     return _state._current_axes3d

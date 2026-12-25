@@ -42,8 +42,8 @@ def test_package_ships_py_typed():
 
 
 def test_unsupported_features_raise_not_implemented():
-    assert not hasattr(plt, "rcParams")           # feature tests stay simple
-    for name in ("rcParams", "pie", "quiver", "polar", "figtext", "cm"):
+    assert not hasattr(plt, "ginput")           # feature tests stay simple
+    for name in ("pie", "quiver", "polar", "figtext", "ginput"):
         with pytest.raises(NotImplementedError, match="not supported yet"):
             getattr(plt, name)
     with pytest.raises(AttributeError):
@@ -55,8 +55,8 @@ def test_unsupported_features_raise_not_implemented():
             call()
     with pytest.raises(NotImplementedError):
         plt.Figure(object()).add_axes([0, 0, 1, 1])
-    with pytest.raises(NotImplementedError):
-        plt.get_cmap("viridis")(0.5)
+    with pytest.raises(NotImplementedError, match="viridis"):
+        plt.cm.tab10
 
 
 def test_axes_set_and_limits(fake_plt):
@@ -298,3 +298,122 @@ def test_relim_refits_to_current_series_data(fake_plt):
     assert easy._state._axes_bounds[key][:4] == [0, 2, 0, 20]   # the reference line is ignored
     assert ax.limits[0][1] < 3 and ax.limits[1][1] < 25
     plt.gca().autoscale_view()
+
+
+# ─── Small calls of typical matplotlib scripts ───────────────────────────────
+
+def test_a_colour_name_is_a_format(fake_plt):
+    s, = plt.plot([0, 1], [0, 1], "tab:red")
+    assert s.kind == "line" and s.rgb == pytest.approx((0xD6 / 255, 0x27 / 255, 0x28 / 255, 1))
+    s, = plt.plot([0, 1], [0, 1], "red")
+    assert s.letter == "r"
+    with pytest.raises(ValueError, match="format string"):
+        plt.plot([0, 1], [0, 1], "reddish")
+
+
+def test_hist_returns_arrays_and_takes_a_facecolor(fake_plt):
+    np = pytest.importorskip("numpy")
+    counts, edges, series = plt.hist([0, 1, 1, 2], bins=2, density=True, facecolor="g")
+    assert isinstance(counts, np.ndarray) and isinstance(edges, np.ndarray)
+    assert list(edges - 1) == [-1, 0, 1] and series.letter == "g"
+
+
+def test_colormaps_give_colours():
+    cmap = plt.cm.viridis
+    assert cmap(0.0) == cmap(-3.0) == cmap(0) == pytest.approx((68 / 255, 1 / 255, 84 / 255, 1))
+    assert cmap(1.0) == cmap(255) == plt.cm.viridis_r(0.0)
+    assert cmap(0.5, alpha=0.3)[3] == 0.3 and cmap(float("nan")) == (0, 0, 0, 0)
+    assert plt.get_cmap("RdBu")(0.5) == plt.cm.RdBu(128) and cmap.N == 256
+    np = pytest.importorskip("numpy")
+    rgba = cmap(np.array([[0.0, 0.5], [1.0, np.nan]]))
+    assert rgba.shape == (2, 2, 4)
+    assert tuple(rgba[0, 1]) == cmap(0.5) and tuple(rgba[1, 1]) == (0, 0, 0, 0)
+    assert tuple(cmap(np.array([3]))[0]) == cmap(3)
+
+
+def test_colormap_tables_are_those_of_the_renderer():
+    import re
+
+    from spectra._colormap_tables import TABLES
+
+    header = os.path.join(os.path.dirname(__file__), "../../src/core/colormap_tables.hpp")
+    if not os.path.exists(header):
+        pytest.skip("no source tree")
+    with open(header, encoding="utf-8") as f:
+        text = f.read()
+    found = dict(re.findall(r"// matplotlib '(\w+)'\n[^\n]*\{\{\n(.*?)\n\}\};", text, re.S))
+    assert {n.lower() for n in found} == set(TABLES)
+    for name, body in found.items():
+        assert bytes(int(v) for v in re.findall(r"\d+", body)).hex() == TABLES[name.lower()]
+
+
+def test_bar_label_writes_the_heights(fake_plt, monkeypatch):
+    texts = []
+    monkeypatch.setattr(easy, "text", lambda x, y, s, **kw: texts.append((x, y, s, kw["ha"],
+                                                                         kw["va"])))
+    bars = plt.bar([1, 2], [3, -4.5])
+    bars._bars = ([1.0, 2.0], [3.0, -4.5], [0.0, 1.0], False)   # as Axes.bar()
+    assert len(plt.bar_label(bars)) == 2
+    assert texts == [(1, 3, "3", "center", "bottom"), (2, -3.5, "-4.5", "center", "top")]
+    texts.clear()
+    bars._bars = ([1.0], [3.0], [0.0], True)
+    plt.gca().bar_label(bars, fmt="{:.1f}", label_type="center")
+    plt.bar_label(bars, labels=["three"])
+    assert texts == [(1.5, 1, "3.0", "center", "center"), (3, 1, "three", "left", "center")]
+    with pytest.raises(TypeError, match="bar"):
+        plt.bar_label(plt.plot([1, 2])[0])
+
+
+def test_stackplot_stacks_the_areas(fake_plt):
+    a, b = plt.stackplot([0, 1], [1, 2], [3, 1], labels=["a", "b"], colors=["r", "g"])
+    assert a.kw["lower"] == [0, 0] and a.kw["upper"] == [1, 2] == b.kw["lower"]
+    assert b.kw["upper"] == [4, 3] and b.kw["label"] == "b" and b.letter == "g"
+    assert len(plt.stackplot([0, 1], [[1, 2], [3, 1], [1, 1]])) == 3
+
+
+def test_calls_that_only_arrange_labels_are_accepted(fake_plt):
+    fig = plt.gcf()
+    fig.autofmt_xdate(rotation=30)
+    fig.align_ylabels()
+    plt.gca().label_outer()
+    with pytest.warns(UserWarning, match="contour lines"):
+        assert plt.gca().clabel(None) == []
+
+
+def test_rc_params(fake_plt, monkeypatch):
+    made = []
+    monkeypatch.setattr(easy, "figure", lambda **kw: made.append(kw) or object())
+    try:
+        plt.rcParams["figure.figsize"] = (8, 5)
+        plt.rcParams.update({"font.size": 12, "savefig.dpi": 200})
+        plt.rc("lines", lw=3)
+        plt.figure()
+        assert (made[0]["width"], made[0]["height"]) == (800, 500)
+        plt.figure(figsize=(2, 1))
+        assert (made[1]["width"], made[1]["height"]) == (200, 100)
+
+        class NewAxes:
+            def set(self, **values):
+                self.values = values
+
+        ax = NewAxes()
+        easy._state._axes_made(ax)
+        assert ax.values == {"default_line_width": 3.0, "label_size": 18.0,
+                             "title_size": pytest.approx(21.6), "tick_size": pytest.approx(15.6)}
+        with plt.rc_context({"lines.linewidth": 1}):
+            assert plt.rcParams["lines.linewidth"] == 1
+        assert plt.rcParams["lines.linewidth"] == 3
+        with pytest.warns(UserWarning, match="axes.titleweight"):
+            plt.rcParams["axes.titleweight"] = "bold"
+    finally:
+        plt.rcdefaults()
+    assert plt.rcParams["font.size"] == 10.0
+    with pytest.raises(KeyError):
+        plt.rcParams["no.such.setting"]
+
+
+def test_matplotlib_styles_are_ignored_with_a_warning():
+    for name in ("ggplot", "seaborn-v0_8-whitegrid"):
+        with pytest.warns(UserWarning, match="paper"):
+            plt.style.use(name)
+        assert plt.style.current() is None

@@ -144,8 +144,11 @@ class Axes:
             kind_values["bottoms"] = starts
             origin = _choose_data_origin(starts)
         offsets = {"x_offset" if horizontal else "y_offset": origin}
-        return self._add_stats_series(
+        series = self._add_stats_series(
             "bar", label, "BarState", kind_values, _samples.bar(xv, hv, **offsets))
+        series._bars = (xv, hv, [float(bottom)] * len(xv) if bottoms is None else starts,
+                        horizontal)
+        return series
 
     def histogram(
         self,

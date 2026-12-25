@@ -422,6 +422,7 @@ class Series:
         "_fitted_axes",
         "_max_points",
         "_grid",
+        "_bars",
     )
 
     def __init__(
@@ -446,6 +447,7 @@ class Series:
         # floats) or None; the scatter writer carries them when the count
         # still matches the new point count.
         self._color_values = None
+        self._bars = None   # Axes.bar(): (positions, lengths, starts, horizontal)
         # Line draw style / dense mode (spectra::DrawStyle / DenseLineMode).
         self._draw_style = 0
         self._dense_mode = 0

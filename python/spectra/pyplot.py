@@ -12,8 +12,8 @@ Lets common matplotlib scripts run on Spectra by changing one import::
     plt.savefig("out.png")
     plt.show()
 
-Covered: plot, scatter, bar, barh, hist, hist2d, errorbar, fill_between, fill,
-stem, step, stairs, boxplot, violinplot, imshow, pcolormesh (regular grids),
+Covered: plot, scatter, bar, barh, bar_label, hist, hist2d, errorbar,
+fill_between, fill, stackplot, stem, step, stairs, boxplot, violinplot, imshow, pcolormesh (regular grids),
 contour, contourf, hlines/vlines, axhline/axvline, axhspan/axvspan,
 semilogx/semilogy/loglog, figure, subplot, subplots, xlabel/ylabel/title,
 legend, xlim/ylim, axis, xscale/yscale, grid, text, annotate, cla/clf,
@@ -23,8 +23,9 @@ and the matching ``Axes`` methods (``ax.set(...)``, ``ax.get_xlim()``,
 ``linestyle=`` and ``marker=`` are honoured.  Keyword arguments Spectra
 cannot honour (dash tuples, per-point colours, ``bbox_inches`` ...) are
 ignored with one ``UserWarning`` per function and argument.  Whole features
-Spectra does not have yet (``pie``, ``quiver``, ``rcParams``, ``spines``,
-polar axes ...) raise ``NotImplementedError("not supported yet: ...")``.
+Spectra does not have yet (``pie``, ``quiver``, ``spines``, polar axes ...)
+raise ``NotImplementedError("not supported yet: ...")``.  Of ``rcParams`` the
+figure size and dpi, line width, marker size and font size have an effect.
 
 Windows open like matplotlib's: plot calls only build the figure, and
 ``show()`` (or ``draw()`` / ``pause()``, or any plot call after ``ion()``)
@@ -42,6 +43,7 @@ ignored.  ``subplots(sharex=..., sharey=...)`` links axis limits and
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import inspect
 import math
@@ -62,6 +64,7 @@ __all__ = [
     "axhspan", "axvspan", "hlines", "vlines", "boxplot", "violinplot", "imshow",
     "pcolormesh", "contour", "contourf", "cla", "clf", "ion", "ioff", "isinteractive",
     "draw", "pause", "colorbar", "xticks", "yticks", "tick_params", "margins", "get_cmap",
+    "bar_label", "stackplot", "clabel", "cm", "rcParams", "rc", "rc_context", "rcdefaults",
     "Axes", "Figure", "Colorbar", "Colormap",
 ]
 
@@ -166,10 +169,6 @@ _UNSUPPORTED = {
     "table": "",
     "figtext": "use suptitle() or text()",
     "imsave": "use imshow() and savefig()",
-    "rcParams": "use spectra.pyplot.style.use(...) or per-call keywords",
-    "rc": "use spectra.pyplot.style.use(...) or per-call keywords",
-    "rc_context": "use spectra.pyplot.style.context(...)",
-    "cm": "pass colormap names, e.g. cmap=\"viridis\", or get_cmap(\"viridis\")",
     "subplot_mosaic": "use subplots()",
     "subplot2grid": "use subplots()",
     "axes": "use subplot() / subplots()",
@@ -213,6 +212,14 @@ class Figure:
         """Fit the subplot spacing to the labels (constrained layout)."""
         _ignore("tight_layout", kwargs)
         self._fig.tight_layout()
+
+    def autofmt_xdate(self, *args, **kwargs) -> None:
+        """Accepted and ignored: the date labels never overlap."""
+
+    def align_labels(self, *args, **kwargs) -> None:
+        """Accepted and ignored: the axis labels follow the layout."""
+
+    align_xlabels = align_ylabels = align_labels
 
     def show(self, *args, **kwargs) -> None:
         show(*args, **kwargs)
@@ -319,6 +326,8 @@ def figure(num=None, figsize: Optional[Tuple[float, float]] = None, dpi: Optiona
     """Start a new figure.  ``figsize`` is in inches (at ``dpi``, default 100)."""
     _ignore("figure", {k: v for k, v in kwargs.items() if k not in ("facecolor", "clear")})
     title = num if isinstance(num, str) else ""
+    figsize = rcParams.get("figure.figsize") if figsize is None else figsize
+    dpi = dpi or rcParams.get("figure.dpi")
     width, height = _sp.DEFAULT_WINDOW_WIDTH, _sp.DEFAULT_WINDOW_HEIGHT
     if figsize is not None:
         d = float(dpi) if dpi else _DEFAULT_DPI
@@ -482,6 +491,7 @@ def savefig(fname, dpi=None, format=None, **kwargs):
     vectors_only = bool(kwargs.pop("vectors_only", False))
     kwargs.pop("bbox_inches", None)  # layout is always tight
     _ignore("savefig", kwargs)
+    dpi = rcParams.get("savefig.dpi") if dpi is None else dpi
     if dpi is not None and dpi != "figure" and not (width or height):
         w = _figures.get(id(_sp._state._current_fig))
         if w is not None and w.figsize is not None:
@@ -896,6 +906,12 @@ def contourf(*args, levels=None, cmap=None, vmin=None, vmax=None, **kwargs):
     return series
 
 
+def clabel(CS, levels=None, **kwargs) -> List[Any]:
+    """Labels on contour lines are not drawn: warns once (a colorbar shows the levels)."""
+    _ignore("clabel", {"labels on contour lines": True})
+    return []
+
+
 def _contour_levels(args, levels):
     """matplotlib allows the levels as a trailing positional argument."""
     if len(args) in (2, 4) and levels is None:
@@ -916,8 +932,11 @@ def _bar_bottoms(bottom, lengths):
 
 
 def _fill_style(kwargs: Dict[str, Any]) -> Dict[str, Any]:
-    """Pop matplotlib's patch style keywords (edgecolor, linewidth, alpha)."""
+    """Pop matplotlib's patch style keywords (facecolor, edgecolor, linewidth, alpha)."""
     out: Dict[str, Any] = {}
+    face = _pop_alias(kwargs, "facecolor", "fc")
+    if face is not None:
+        out["color"] = face
     edge = _pop_alias(kwargs, "edgecolor", "ec")
     if edge is not None and str(edge).lower() != "none":
         out["edge_color"] = edge
@@ -962,6 +981,43 @@ def barh(y, width, height=0.8, left=None, align="center", **kwargs):
                    horizontal=True, **style)
 
 
+def bar_label(container, labels=None, *, fmt="%g", label_type="edge", padding=0, **kwargs):
+    """Write the height of each bar of ``container`` (what :func:`bar` returned) at its end.
+
+    ``labels`` replaces the numbers, ``fmt`` is a ``"%.1f"`` or ``"{:.1f}"`` format or a
+    function, and ``label_type="center"`` puts the text in the middle of the bar.
+    """
+    bars = getattr(container, "_bars", None)
+    if bars is None:
+        raise TypeError("bar_label() takes what bar() or barh() returned")
+    if padding:
+        _ignore("bar_label", {"padding": padding})
+    ax = _axes_of(container)
+    if ax is not None and ax is not _sp._state._current_axes:
+        _sp._state._current_axes, _sp._state._current_axes3d = ax, None
+    positions, lengths, starts, horizontal = bars
+    out = []
+    for i, (pos, length, start) in enumerate(zip(positions, lengths, starts)):
+        if labels is not None:
+            label = str(labels[i]) if i < len(labels) else ""
+        elif callable(fmt):
+            label = fmt(length)
+        else:
+            label = fmt.format(length) if "{" in fmt else fmt % length
+        end = start + (length / 2.0 if label_type == "center" else length)
+        inner = label_type == "center"
+        if horizontal:
+            align = {"ha": "center" if inner else "left" if length >= 0 else "right",
+                     "va": "center"}
+        else:
+            align = {"ha": "center",
+                     "va": "center" if inner else "bottom" if length >= 0 else "top"}
+        xy = (end, pos) if horizontal else (pos, end)
+        if label and math.isfinite(length):
+            out.append(text(*xy, label, **{**align, **kwargs}))
+    return out
+
+
 def hist(x, bins=10, density=False, cumulative=False, **kwargs):
     """Histogram; returns ``(counts, bin_edges, series)`` like matplotlib.
 
@@ -990,7 +1046,12 @@ def hist(x, bins=10, density=False, cumulative=False, **kwargs):
                           width=style.get("edge_width"), opacity=style.get("fill_alpha"),
                           label=style["label"])
         _sp._auto_fit_axes(_sp._state._ensure_axes(), xs, ys, sticky_y=[0.0])
-    return counts, edges, series
+    try:
+        import numpy as np
+
+        return np.array(counts), np.array(edges), series
+    except ImportError:
+        return counts, edges, series
 
 
 def errorbar(x, y, yerr=None, xerr=None, fmt="", **kwargs):
@@ -1041,6 +1102,28 @@ def fill_between(x, y1, y2=0, alpha=None, **kwargs):
     _ignore("fill_between", kwargs)  # step=, ...
     return _sp.fill_between(x, y1, y2, alpha=0.25 if alpha is None else float(alpha), where=where,
                             interpolate=interpolate, edges=edges, edge_width=width, **style)
+
+
+def stackplot(x, *args, labels=(), colors=None, baseline="zero", **kwargs):
+    """Areas stacked on each other: ``stackplot(x, y1, y2, ...)`` or ``stackplot(x, Y)``
+    with one row of ``Y`` per area.  Returns a list with the band series."""
+    if baseline != "zero":
+        _ignore("stackplot", {"baseline": baseline})
+    rows = args[0] if len(args) == 1 and hasattr(args[0][0], "__len__") else args
+    alpha = kwargs.pop("alpha", None)
+    out = []
+    below = None
+    for i, row in enumerate(rows):
+        ys = _sp._to_list(row)
+        below = [0.0] * len(ys) if below is None else below
+        top = [a + b for a, b in zip(below, ys)]
+        style = {"color": colors[i % len(colors)]} if colors else {}
+        if i < len(labels):
+            style["label"] = labels[i]
+        out.append(fill_between(x, below, top, alpha=1.0 if alpha is None else alpha,
+                                **style, **kwargs))
+        below = top
+    return out
 
 
 def _band_edges(func: str, kwargs: Dict[str, Any], face) -> Tuple[bool, float]:
@@ -1760,7 +1843,10 @@ def fill(*args, **kwargs):
 # ─── Colormaps ───────────────────────────────────────────────────────────────
 
 class Colormap:
-    """A colormap name, as returned by :func:`get_cmap`; pass it as ``cmap=``."""
+    """A built-in colormap, as returned by :func:`get_cmap`: pass it as ``cmap=``,
+    or call it for colours, ``plt.cm.viridis(0.5)``."""
+
+    N = 256
 
     def __init__(self, name: str) -> None:
         self.name = str(name)
@@ -1769,9 +1855,46 @@ class Colormap:
         name = self.name
         return Colormap(name[:-2] if name.endswith("_r") else name + "_r")
 
-    def __call__(self, *args, **kwargs):
-        raise _unsupported("calling a colormap for RGBA values",
-                           "the window does the colour mapping; pass cmap= and values")
+    def __call__(self, X, alpha=None):
+        """RGBA colours for values in 0..1 (or for integers: entries 0..255 of the map).
+
+        A number gives a tuple; an array gives an array with four columns (without
+        NumPy: a list of tuples).  NaN is transparent.
+        """
+        entries = self._entries(1.0 if alpha is None else float(alpha))
+        last = self.N - 1
+
+        def color(v):
+            if v != v:
+                return (0.0, 0.0, 0.0, 0.0)
+            i = v if isinstance(v, int) else math.floor(min(max(v, -1.0), 2.0) * self.N)
+            return entries[min(max(int(i), 0), last)]
+
+        try:
+            import numpy as np
+        except ImportError:
+            return color(X) if isinstance(X, (int, float)) else [color(v) for v in X]
+        x = np.asarray(X)
+        if x.ndim == 0:
+            return color(x.item())
+        table = np.array(entries + [(0.0, 0.0, 0.0, 0.0)])
+        if x.dtype.kind in "iub":
+            return table[np.clip(x.astype(np.int64), 0, last)]
+        x = x.astype(np.float64)
+        index = np.where(np.isnan(x), 0.0, np.clip(x, -1.0, 2.0) * self.N)
+        return table[np.where(np.isnan(x), last + 1,
+                              np.clip(np.floor(index), 0, last)).astype(np.int64)]
+
+    def _entries(self, alpha: float) -> List[Tuple[float, float, float, float]]:
+        from ._colormap_tables import TABLES
+
+        name = self.name.lower()
+        flipped = name.endswith("_r")
+        name = name[:-2] if flipped else name
+        rgb = bytes.fromhex(TABLES["gray" if name in ("grey", "grayscale", "greyscale") else name])
+        out = [(rgb[i] / 255.0, rgb[i + 1] / 255.0, rgb[i + 2] / 255.0, alpha)
+               for i in builtins_range(0, len(rgb), 3)]
+        return out[::-1] if flipped else out
 
     def __repr__(self) -> str:
         return f"Colormap({self.name!r})"
@@ -1779,9 +1902,104 @@ class Colormap:
 
 def get_cmap(name=None, lut=None) -> Colormap:
     """The colormap ``name`` (default "viridis") as an object to pass as ``cmap=``."""
+    if lut is not None:
+        _ignore("get_cmap", {"lut": lut})
     if isinstance(name, Colormap):
         return name
     return Colormap("viridis" if name is None else getattr(name, "name", name))
+
+
+class _Colormaps:
+    """``plt.cm``: the built-in colormaps by name, ``plt.cm.viridis``."""
+
+    get_cmap = staticmethod(get_cmap)
+
+    def __getattr__(self, name: str) -> Colormap:
+        from ._colormap_tables import TABLES
+
+        if name.lower().removesuffix("_r") not in TABLES:
+            raise _unsupported(f"pyplot.cm.{name}", "there are " + ", ".join(sorted(TABLES)))
+        return Colormap(name)
+
+
+cm = _Colormaps()
+
+
+# ─── Settings ────────────────────────────────────────────────────────────────
+
+class _RcParams(dict):
+    """matplotlib's settings.  Those in ``_DEFAULTS`` have an effect on what is drawn
+    afterwards; any other warns once and is only stored."""
+
+    _DEFAULTS = {
+        "figure.figsize": (_sp.DEFAULT_WINDOW_WIDTH / _DEFAULT_DPI,
+                           _sp.DEFAULT_WINDOW_HEIGHT / _DEFAULT_DPI),
+        "figure.dpi": _DEFAULT_DPI,
+        "savefig.dpi": "figure",
+        "lines.linewidth": 2.0,
+        "lines.markersize": 6.0,
+        "font.size": 10.0,
+    }
+
+    def __missing__(self, key: str):
+        return self._DEFAULTS[key]
+
+    def __setitem__(self, key: str, value) -> None:
+        if key not in self._DEFAULTS:
+            _ignore("rcParams", {key: value})
+        super().__setitem__(key, value)
+
+    def update(self, *args, **kwargs) -> None:
+        for key, value in dict(*args, **kwargs).items():
+            self[key] = value
+
+
+rcParams = _RcParams()
+
+_RC_ALIASES = {"lw": "linewidth", "ms": "markersize"}
+
+
+def rc(group, **kwargs) -> None:
+    """Set several rcParams of a group: ``rc("lines", linewidth=2)``."""
+    for name in (group,) if isinstance(group, str) else group:
+        rcParams.update({f"{name}.{_RC_ALIASES.get(k, k)}": v for k, v in kwargs.items()})
+
+
+def rcdefaults() -> None:
+    """Forget the rcParams that were set."""
+    rcParams.clear()
+
+
+@contextlib.contextmanager
+def rc_context(rc=None, fname=None):
+    """rcParams that hold inside a ``with`` block."""
+    if fname is not None:
+        _ignore("rc_context", {"fname": fname})
+    before = dict(rcParams)
+    try:
+        rcParams.update(rc or {})
+        yield
+    finally:
+        rcParams.clear()
+        dict.update(rcParams, before)
+
+
+def _apply_rc(ax) -> None:
+    """The rcParams in the look of a new axes."""
+    values: Dict[str, Any] = {}
+    if "lines.linewidth" in rcParams:
+        values["default_line_width"] = float(rcParams["lines.linewidth"])
+    if "lines.markersize" in rcParams:
+        values["default_marker_size"] = float(rcParams["lines.markersize"])
+    if "font.size" in rcParams:
+        # Spectra's own sizes stand for matplotlib's default of 10.
+        scale = float(rcParams["font.size"]) / 10.0
+        values.update(label_size=15.0 * scale, title_size=18.0 * scale, tick_size=13.0 * scale)
+    if values:
+        ax.set(**values)
+
+
+_sp._state._axes_made = _apply_rc
 
 
 # ─── Window policy ───────────────────────────────────────────────────────────
@@ -1807,7 +2025,8 @@ def _deferring(fn: _F) -> _F:
     return call  # type: ignore[return-value]
 
 
-_EAGER = {"show", "draw", "pause", "ion", "ioff", "isinteractive", "close", "get_cmap"}
+_EAGER = {"show", "draw", "pause", "ion", "ioff", "isinteractive", "close", "get_cmap",
+          "rc", "rc_context", "rcdefaults"}
 
 for _name in __all__:
     _obj = globals().get(_name)
@@ -1888,6 +2107,9 @@ class Axes:
     stem = _method(stem)
     boxplot = _method(boxplot)
     violinplot = _method(violinplot)
+    bar_label = _method(bar_label)
+    stackplot = _method(stackplot)
+    clabel = _method(clabel)
     imshow = _method(imshow)
     pcolormesh = _method(pcolormesh)
     contour = _method(contour)
@@ -1959,6 +2181,10 @@ class Axes:
                 _ignore("Axes.set", {key: value})
             else:
                 setter(value)
+
+    def label_outer(self, *args, **kwargs) -> None:
+        """Accepted and ignored: ``subplots(sharex=True, sharey=True)`` keeps the tick
+        labels on the outer axes only."""
 
     def twinx(self) -> "Axes":
         """A second y axis on the right, sharing this axes' x axis (matplotlib's twinx)."""

@@ -904,6 +904,88 @@ TEST(CsvLoader, HeaderSeparatorAndDecimalSignCanBeChosen)
     EXPECT_EQ(spectra::csv_options_from_text("header:x;foo;separator:dot;:;decimal"), CsvOptions{});
 }
 
+// A file of some MB is read in pieces at once.  Nothing may depend on where it
+// is cut.
+TEST(CsvLoader, ALargeFileReadsLikeASmallOne)
+{
+    constexpr int       ROWS = 300'000;
+    std::string         text = "t,v,day,clock,stamp,note\n";
+    std::vector<double> t;
+    std::vector<double> v;
+    std::vector<double> day;
+    std::vector<double> clock;
+    std::vector<double> stamp;
+    const double        nan = std::numeric_limits<double>::quiet_NaN();
+    for (int i = 0; i < ROWS; ++i)
+    {
+        if (i % 1000 == 7)
+            text += "\n# a comment\n";
+        t.push_back(i * 0.25);
+        v.push_back(i % 5 == 3 ? nan : -i / 1000.0);
+        // Both ways, but for the last one.
+        const int d = i == ROWS - 1 ? 13 : i % 12 + 1;
+        day.push_back(at_2024(3, d));
+        const int s = i % 86400;
+        clock.push_back(i);
+        // Digits that a number in the last row makes numbers.
+        stamp.push_back(i == ROWS - 1 ? 5.0 : 20240101000000.0 + s % 60);
+        text += std::format("{},{},{}/03/2024,{:02}:{:02}:{:02},{:.0f},{}\n",
+                            t.back(),
+                            i % 5 == 3 ? "NA" : std::format("{:.3f}", v.back()),
+                            d,
+                            s / 3600,
+                            s / 60 % 60,
+                            s % 60,
+                            stamp.back(),
+                            i == 200'000 ? "x,too,many" : "ok");
+    }
+    const auto same = [](const std::vector<double>& a, const std::vector<double>& b)
+    {
+        for (size_t i = 0; i < std::min(a.size(), b.size()); ++i)
+            if (a[i] != b[i] && !(std::isnan(a[i]) && std::isnan(b[i])))
+                return "row " + std::to_string(i) + ": " + std::to_string(a[i]) + " and "
+                       + std::to_string(b[i]);
+        return a.size() == b.size() ? std::string{} : "other number of rows";
+    };
+    const auto d = spectra::parse_csv_text(text);
+    ASSERT_EQ(d.error, "");
+    EXPECT_EQ(d.num_rows, static_cast<size_t>(ROWS));
+    EXPECT_EQ(same(d.columns[0], t), "");
+    EXPECT_EQ(same(d.columns[1], v), "");
+    EXPECT_EQ(same(d.columns[2], day), "");
+    EXPECT_EQ(d.date_order(2), spectra::CsvDateOrder::DayFirst);
+    EXPECT_FALSE(d.ambiguous_date(2));
+    EXPECT_EQ(same(d.columns[3], clock), "");
+    EXPECT_FALSE(d.is_datetime(4));
+    EXPECT_EQ(same(d.columns[4], stamp), "");
+    EXPECT_FALSE(d.plottable(5));
+    EXPECT_EQ(d.preview.size(), 8u);
+    EXPECT_EQ(d.long_rows, 1u);
+    EXPECT_EQ(d.first_long_line, 1u + 200'001u + 2 * 200u);
+    EXPECT_EQ(d.unreadable_cells, 0u);
+
+    // A field with many lines, wherever the cut is.
+    std::string notes = "v,note\n";
+    for (int i = 0; i < 100; ++i)
+    {
+        notes += std::to_string(i) + ",\"";
+        for (int line = 0; line < 3000; ++line)
+            notes += "1,2 of the text\n";
+        notes += "\"\n";
+    }
+    const auto quoted = spectra::parse_csv_text(notes);
+    EXPECT_EQ(quoted.num_rows, 100u);
+    EXPECT_EQ(quoted.columns[0].back(), 99.0);
+
+    // The first row decides that digits are no date, and so what a time is.
+    std::string digits = "a,b\n7,1\n";
+    for (int i = 0; i < 200'000; ++i)
+        digits += i % 2 == 0 ? "20240101000000,1\n" : "10:30,1\n";
+    const auto mixed = spectra::parse_csv_text(digits);
+    EXPECT_EQ(mixed.columns[0][1], 20240101000000.0);
+    EXPECT_EQ(mixed.columns[0].back(), 37800.0);
+}
+
 TEST(CsvLoader, NumbersDoNotDependOnTheLocale)
 {
     const std::string before = std::setlocale(LC_NUMERIC, nullptr);

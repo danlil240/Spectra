@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <clocale>
 #include <cmath>
@@ -12,9 +13,13 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <limits>
+#include <memory>
 #include <span>
 #include <string_view>
+#include <system_error>
+#include <thread>
 #include <tuple>
 #include <unordered_set>
 
@@ -24,13 +29,20 @@ namespace spectra
 namespace
 {
 
+bool is_set(const std::atomic<bool>* flag)
+{
+    return flag && flag->load(std::memory_order_relaxed);
+}
+
 std::string_view trim_view(std::string_view s)
 {
-    size_t begin = 0;
-    while (begin < s.size() && std::isspace(static_cast<unsigned char>(s[begin])))
+    // Not std::isspace(): this runs for every cell.
+    const auto is_space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+    size_t     begin    = 0;
+    while (begin < s.size() && is_space(s[begin]))
         ++begin;
     size_t end = s.size();
-    while (end > begin && std::isspace(static_cast<unsigned char>(s[end - 1])))
+    while (end > begin && is_space(s[end - 1]))
         --end;
     return s.substr(begin, end - begin);
 }
@@ -41,6 +53,13 @@ bool try_parse_double(std::string_view s, double& out)
 {
     if (s.empty())
         return false;
+#ifdef __cpp_lib_to_chars
+    // Several times faster than strtod, with the same result.  What it does not
+    // take ("+5", "0x1F", "1e999") goes on below.  Apple's libc++ has none.
+    if (const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), out);
+        error == std::errc{} && end == s.data() + s.size())
+        return true;
+#endif
     char        stack[64];
     std::string heap;
     char*       text = nullptr;
@@ -58,7 +77,6 @@ bool try_parse_double(std::string_view s, double& out)
     char*  end = nullptr;
     double val = std::strtod(text, &end);
     // The host program may have set a locale with another decimal point.
-    // (No std::from_chars: Apple's libc++ lacks it for floating point.)
     if (*end == '.')
     {
         const std::lconv* locale = std::localeconv();
@@ -665,6 +683,24 @@ struct DateColumn
     bool   has_numbers = false;
     size_t bare_dates  = 0;
     size_t bare_end    = 0;   // position in the text after the last of them
+
+    bool read_too_soon() const { return has_numbers && bare_dates > 0; }
+    bool agrees_with(const DateColumn& other) const
+    {
+        return form == Form::None || other.form == Form::None || form == other.form;
+    }
+    // `later`: of the rows below.
+    void add(const DateColumn& later)
+    {
+        if (later.form == Form::Short)
+            separator = later.separator;
+        if (form == Form::None)
+            form = later.form;
+        day_first_only += later.day_first_only;
+        month_first_only += later.month_first_only;
+        has_numbers = has_numbers || later.has_numbers;
+        bare_dates += later.bare_dates;
+    }
 };
 
 // 1900 to 2199: digits that make a date of another year are just a number.
@@ -1156,6 +1192,301 @@ TableStart find_table(const std::vector<SampleRow>& rows, bool complete, const F
     return table;
 }
 
+// What was counted while the cells of one column were read.
+struct ColumnCounts
+{
+    DateColumn dates;
+    size_t     numeric          = 0;   // dates and times too
+    size_t     datetime         = 0;
+    size_t     text             = 0;
+    size_t     unreadable       = 0;   // text that is not "NA"
+    size_t     first_unreadable = 0;   // position in the text
+
+    // `later`: of the rows below.
+    void add(const ColumnCounts& later)
+    {
+        dates.add(later.dates);
+        if (unreadable == 0)
+            first_unreadable = later.first_unreadable;
+        numeric += later.numeric;
+        datetime += later.datetime;
+        text += later.text;
+        unreadable += later.unreadable;
+    }
+};
+
+constexpr size_t PREVIEW_ROWS = 8;
+
+// Some of the rows of a file, and what was read there.
+struct Piece
+{
+    size_t begin     = 0;   // positions in the text
+    size_t end       = 0;
+    size_t max_rows  = 0;   // lines
+    size_t first_row = 0;   // where its rows go in the columns
+
+    size_t                                rows           = 0;
+    size_t                                long_rows      = 0;
+    size_t                                first_long_row = 0;   // position in the text
+    bool                                  crosses_end    = false;
+    std::vector<ColumnCounts>             columns{};
+    std::vector<std::vector<std::string>> preview{};
+};
+
+// Calls fn(item) for every item, on up to `threads` threads.
+template <typename Items, typename Fn>
+void for_each_at_once(Items& items, size_t threads, const Fn& fn)
+{
+    const size_t n     = std::clamp<size_t>(threads, 1, std::max<size_t>(items.size(), 1));
+    const auto   share = [&](size_t first)
+    {
+        for (size_t i = first; i < items.size(); i += n)
+            fn(items[i]);
+    };
+    std::vector<std::future<void>> others;
+    for (size_t t = 1; t < n; ++t)
+    {
+        try
+        {
+            others.push_back(std::async(std::launch::async, share, t));
+        }
+        catch (const std::system_error&)   // no more threads
+        {
+            share(t);
+        }
+    }
+    share(0);
+    for (auto& other : others)
+        other.get();
+}
+
+// The rows of `text` from `begin` on, cut at line ends.
+std::vector<Piece> cut_into_pieces(std::string_view text, size_t begin)
+{
+    static constexpr size_t MIN_PIECE  = 1024 * 1024;
+    static constexpr size_t MAX_PIECES = 8;
+    const size_t            cores      = std::max(1u, std::thread::hardware_concurrency());
+    const size_t            n =
+        std::clamp<size_t>((text.size() - begin) / MIN_PIECE, 1, std::min(cores, MAX_PIECES));
+    const size_t       step = (text.size() - begin) / n;
+    std::vector<Piece> pieces;
+    for (size_t i = 0; i < n && begin < text.size(); ++i)
+    {
+        Piece& piece = pieces.emplace_back();
+        piece.begin  = begin;
+        piece.end    = text.size();
+        if (i + 1 < n)
+            piece.end = std::min(text.find('\n', begin + step), text.size() - 1) + 1;
+        begin = piece.end;
+    }
+    if (pieces.empty())
+        pieces.push_back({.begin = begin, .end = begin});
+    for_each_at_once(pieces,
+                     pieces.size(),
+                     [text](Piece& piece)
+                     {
+                         const auto rows = text.substr(piece.begin, piece.end - piece.begin);
+                         piece.max_rows =
+                             static_cast<size_t>(std::count(rows.begin(), rows.end(), '\n')) + 1;
+                     });
+    return pieces;
+}
+
+// Reads the rows of a piece into the columns.
+struct RowReader
+{
+    std::string_view                  text;
+    Format                            format;
+    size_t                            ncols;
+    std::vector<std::vector<double>>& columns;
+    const std::atomic<bool>*          cancel;
+    std::atomic<float>*               progress;
+    std::atomic<size_t>&              bytes_read;   // by all pieces
+
+    void read(Piece& piece) const;
+    void read_digits_again(const Piece& piece, const std::vector<ColumnCounts>& counts) const;
+
+    // A date that starts with the year or has a month name.  Bare digits only
+    // come here while the column may still be one of dates.
+    bool parse_year_first(DateColumn&      col,
+                          std::string_view field,
+                          size_t           row_end,
+                          double&          value) const
+    {
+        if (!looks_like_datetime_candidate(field) || !try_parse_datetime(field, value))
+            return false;
+        const bool bare = std::isdigit(static_cast<unsigned char>(field[4])) != 0
+                          && std::all_of(field.begin() + 5,
+                                         field.end(),
+                                         [this](char ch) {
+                                             return (ch >= '0' && ch <= '9') || ch == '.'
+                                                    || (ch == ',' && format.delim != ',');
+                                         });
+        if ((bare && !in_plausible_year(value)) || !col.accept(DateColumn::Form::YearFirst))
+            return false;
+        if (bare)
+        {
+            ++col.bare_dates;
+            col.bare_end = row_end;
+        }
+        return true;
+    }
+
+    // A date that ends with the year, or a time alone.
+    static bool parse_other_date(DateColumn& col, std::string_view field, double& value)
+    {
+        using enum CsvDateOrder;
+        ShortDate date;
+        if (parse_clock(field, 0, 999, value))
+            return col.accept(DateColumn::Form::Clock);
+        if (!try_parse_short_date(field, date))
+            return false;
+        const bool day_first = short_date_value(date, DayFirst, value);
+        if ((!day_first && !short_date_value(date, MonthFirst, value))
+            || !col.accept(DateColumn::Form::Short))
+            return false;
+        col.separator = date.separator;
+        if (!day_first)
+            ++col.month_first_only;
+        else if (date.first > 12)
+            ++col.day_first_only;
+        return true;
+    }
+
+    // NaN for a cell that is no number: a gap in the line, never a zero.
+    double read_cell(ColumnCounts&    column,
+                     std::string_view field,
+                     size_t           row_start,
+                     size_t           row_end) const
+    {
+        static constexpr double NOTHING = std::numeric_limits<double>::quiet_NaN();
+        if (field.empty())
+            return NOTHING;
+        double value = 0.0;
+        // In a column of numbers digits are no date.
+        const bool is_number = column.dates.has_numbers && parse_number_cell(field, format, value);
+        if (!is_number && parse_year_first(column.dates, field, row_end, value))
+        {
+            ++column.numeric;
+            ++column.datetime;
+            return value;
+        }
+        if (is_number || parse_number_cell(field, format, value))
+        {
+            ++column.numeric;
+            if (!std::isnan(value))
+                column.dates.has_numbers = true;
+            return value;
+        }
+        if (parse_other_date(column.dates, field, value))
+        {
+            ++column.numeric;
+            ++column.datetime;
+            return value;
+        }
+        ++column.text;
+        if (!says_no_value(field) && column.unreadable++ == 0)
+            column.first_unreadable = row_start;
+        return NOTHING;
+    }
+};
+
+void RowReader::read(Piece& piece) const
+{
+    piece.columns.assign(ncols, {});
+    std::vector<std::string_view> fields;
+    std::string                   scratch;
+    size_t                        reported = piece.begin;
+    size_t                        pos      = piece.begin;
+    while (pos < piece.end)
+    {
+        const size_t           row_start = pos;
+        const std::string_view line      = next_line(text, pos);
+        if (is_skippable_line(line))
+            continue;
+        split_line(line, format.delim, fields, scratch);
+        // A delimiter at the end of a row makes one empty cell more.
+        if (fields.size() > ncols
+            && std::any_of(fields.begin() + static_cast<std::ptrdiff_t>(ncols),
+                           fields.end(),
+                           [](const auto& f) { return !f.empty(); })
+            && piece.long_rows++ == 0)
+            piece.first_long_row = row_start;
+        if (piece.rows < PREVIEW_ROWS)
+        {
+            auto& row = piece.preview.emplace_back(ncols);
+            for (size_t c = 0; c < ncols && c < fields.size(); ++c)
+                row[c] = single_line(fields[c]);
+        }
+        for (size_t c = 0; c < ncols; ++c)
+            columns[c][piece.first_row + piece.rows] =
+                read_cell(piece.columns[c],
+                          c < fields.size() ? fields[c] : std::string_view{},
+                          row_start,
+                          pos);
+        ++piece.rows;
+        if ((piece.rows & 0xFFF) != 0)
+            continue;
+        if (is_set(cancel))
+            return;
+        const size_t all = bytes_read.fetch_add(pos - reported) + pos - reported;
+        if (progress)
+            progress->store(
+                std::min(1.0f, static_cast<float>(all) / static_cast<float>(text.size())),
+                std::memory_order_relaxed);
+        reported = pos;
+    }
+    piece.crosses_end = pos > piece.end;
+}
+
+void RowReader::read_digits_again(const Piece& piece, const std::vector<ColumnCounts>& counts) const
+{
+    size_t end = 0;
+    for (size_t c = 0; c < ncols; ++c)
+        if (counts[c].dates.read_too_soon())
+            end = std::max(end, piece.columns[c].dates.bare_end);
+    std::vector<std::string_view> fields;
+    std::string                   scratch;
+    size_t                        pos = piece.begin;
+    for (size_t row = piece.first_row; pos < end;)
+    {
+        const std::string_view line = next_line(text, pos);
+        if (is_skippable_line(line))
+            continue;
+        split_line(line, format.delim, fields, scratch);
+        for (size_t c = 0; c < ncols && c < fields.size(); ++c)
+            if (counts[c].dates.read_too_soon())
+                parse_number_cell(fields[c], format, columns[c][row]);
+        if ((++row & 0xFFF) == 0 && is_set(cancel))
+            return;
+    }
+}
+
+// True when the pieces read the file as one reader does from top to bottom.
+bool fit_together(const std::vector<Piece>& pieces)
+{
+    std::vector<ColumnCounts> above = pieces[0].columns;
+    for (size_t i = 0; i < pieces.size(); ++i)
+    {
+        if (pieces[i].crosses_end)
+            return false;
+        for (size_t c = 0; i > 0 && c < above.size(); ++c)
+        {
+            const ColumnCounts& here = pieces[i].columns[c];
+            // Dates of another form are none, once the column has some.
+            if (!above[c].dates.agrees_with(here.dates))
+                return false;
+            // After a number, digits make no column of dates: they may not have
+            // kept out what came after them.
+            if (above[c].dates.has_numbers && here.dates.bare_dates > 0
+                && (here.unreadable > 0 || here.datetime != here.dates.bare_dates))
+                return false;
+            above[c].add(here);
+        }
+    }
+    return true;
+}
+
 }   // namespace
 
 std::string csv_options_text(const CsvOptions& options)
@@ -1238,11 +1569,6 @@ static void disambiguate_headers(std::vector<std::string>& headers)
     }
 }
 
-static bool is_set(const std::atomic<bool>* flag)
-{
-    return flag && flag->load(std::memory_order_relaxed);
-}
-
 static CsvData cancelled_csv()
 {
     CsvData result;
@@ -1262,32 +1588,30 @@ CsvData parse_csv(const std::string&       path,
         result.error = "Cannot open file: " + path;
         return result;
     }
-    std::string text;
     file.seekg(0, std::ios::end);
     const std::streamoff size = file.tellg();
     file.seekg(0, std::ios::beg);
-    if (size > 0)
-    {
-        // In pieces, so that a cancel does not wait for a slow disk.
-        static constexpr std::streamoff PIECE = 16 * 1024 * 1024;
-        text.resize(static_cast<size_t>(size));
-        std::streamoff read = 0;
-        while (read < size && file.read(text.data() + read, std::min(PIECE, size - read)))
-        {
-            read += file.gcount();
-            if (is_set(cancel))
-                return cancelled_csv();
-        }
-        if (!file)
-            read += file.gcount();
-        text.resize(static_cast<size_t>(read));
-    }
-    else
+    if (size <= 0)
     {
         // Pipes and special files report no size: read to the end.
-        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        const std::string text{std::istreambuf_iterator<char>(file),
+                               std::istreambuf_iterator<char>()};
+        return parse_csv_text(text, progress, cancel, options);
     }
-    return parse_csv_text(text, progress, cancel, options);
+    // Read, not mapped: a program may write the file again while it is parsed.
+    // In pieces, so that a cancel does not wait for a slow disk.
+    static constexpr std::streamoff PIECE = 16 * 1024 * 1024;
+    const std::unique_ptr<char[]>   text(new char[static_cast<size_t>(size)]);
+    std::streamoff                  read = 0;
+    while (read < size && file.read(text.get() + read, std::min(PIECE, size - read)))
+    {
+        read += file.gcount();
+        if (is_set(cancel))
+            return cancelled_csv();
+    }
+    if (!file)
+        read += file.gcount();
+    return parse_csv_text({text.get(), static_cast<size_t>(read)}, progress, cancel, options);
 }
 
 CsvData parse_csv_text(std::string_view         text,
@@ -1456,162 +1780,68 @@ CsvData parse_csv_text(std::string_view         text,
     }
     const size_t ncols = result.num_cols;
 
-    // Rows are parsed straight from the buffer into the columns.
-    pos = data_start;
-    const size_t row_estimate =
-        static_cast<size_t>(
-            std::count(text.begin() + static_cast<std::ptrdiff_t>(pos), text.end(), '\n'))
-        + 1;
-    result.columns.resize(ncols);
-    for (auto& col : result.columns)
-        col.reserve(row_estimate);
-
-    std::vector<DateColumn> dates(ncols);
-    std::vector<size_t>     numeric_cells(ncols, 0);
-    std::vector<size_t>     datetime_cells(ncols, 0);
-    std::vector<size_t>     text_cells(ncols, 0);
-    std::vector<size_t>     unreadable_cells(ncols, 0);
-    std::vector<size_t>     first_unreadable(ncols, 0);   // position in the text
-    size_t                  first_long_row = 0;
-    const double            nan            = std::numeric_limits<double>::quiet_NaN();
-
-    // A date that starts with the year.  Bare digits only come here while the
-    // column may still be one of dates.
-    auto parse_year_first = [&](DateColumn& col, std::string_view field, double& value)
+    // Rows are parsed straight from the buffer into the columns, a large file in
+    // several pieces at once.
+    std::vector<Piece> pieces   = cut_into_pieces(text, data_start);
+    size_t             max_rows = 0;
+    for (Piece& piece : pieces)
     {
-        if (!looks_like_datetime_candidate(field) || !try_parse_datetime(field, value))
-            return false;
-        const bool bare = std::isdigit(static_cast<unsigned char>(field[4])) != 0
-                          && std::all_of(field.begin() + 5,
-                                         field.end(),
-                                         [delim](char ch) {
-                                             return (ch >= '0' && ch <= '9') || ch == '.'
-                                                    || (ch == ',' && delim != ',');
-                                         });
-        if ((bare && !in_plausible_year(value)) || !col.accept(DateColumn::Form::YearFirst))
-            return false;
-        if (bare)
-        {
-            ++col.bare_dates;
-            col.bare_end = pos;
-        }
-        return true;
-    };
-
-    // A date that ends with the year, or a time alone.
-    auto parse_other_date = [&](DateColumn& col, std::string_view field, double& value)
-    {
-        using enum CsvDateOrder;
-        ShortDate date;
-        if (parse_clock(field, 0, 999, value))
-            return col.accept(DateColumn::Form::Clock);
-        if (!try_parse_short_date(field, date))
-            return false;
-        const bool day_first = short_date_value(date, DayFirst, value);
-        if ((!day_first && !short_date_value(date, MonthFirst, value))
-            || !col.accept(DateColumn::Form::Short))
-            return false;
-        col.separator = date.separator;
-        if (!day_first)
-            ++col.month_first_only;
-        else if (date.first > 12)
-            ++col.day_first_only;
-        return true;
-    };
-
-    static constexpr size_t PREVIEW_ROWS = 8;
-    size_t                  rows         = 0;
-    while (pos < text.size())
-    {
-        const size_t           line_start = pos;
-        const std::string_view line       = next_line(text, pos);
-        if (is_skippable_line(line))
-            continue;
-        split_line(line, delim, fields, scratch);
-        // A delimiter at the end of a row makes one empty cell more.
-        if (fields.size() > ncols
-            && std::any_of(fields.begin() + static_cast<std::ptrdiff_t>(ncols),
-                           fields.end(),
-                           [](const auto& f) { return !f.empty(); })
-            && result.long_rows++ == 0)
-            first_long_row = line_start;
-        if (rows < PREVIEW_ROWS)
-        {
-            auto& row = result.preview.emplace_back(ncols);
-            for (size_t c = 0; c < ncols && c < fields.size(); ++c)
-                row[c] = single_line(fields[c]);
-        }
-        for (size_t c = 0; c < ncols; ++c)
-        {
-            const std::string_view field = c < fields.size() ? fields[c] : std::string_view{};
-            double                 value = 0.0;
-            // In a column of numbers digits are no date.
-            const bool is_number = dates[c].has_numbers && parse_number_cell(field, format, value);
-            if (field.empty())
-            {
-                // Missing cell: a gap in the line, never a zero.
-                result.columns[c].push_back(nan);
-            }
-            else if (!is_number && parse_year_first(dates[c], field, value))
-            {
-                ++numeric_cells[c];
-                ++datetime_cells[c];
-                result.columns[c].push_back(value);
-            }
-            else if (is_number || parse_number_cell(field, format, value))
-            {
-                ++numeric_cells[c];
-                if (!std::isnan(value))
-                    dates[c].has_numbers = true;
-                result.columns[c].push_back(value);
-            }
-            else if (parse_other_date(dates[c], field, value))
-            {
-                ++numeric_cells[c];
-                ++datetime_cells[c];
-                result.columns[c].push_back(value);
-            }
-            else
-            {
-                ++text_cells[c];
-                if (!says_no_value(field) && unreadable_cells[c]++ == 0)
-                    first_unreadable[c] = line_start;
-                result.columns[c].push_back(nan);
-            }
-        }
-        ++rows;
-        if ((rows & 0xFFF) != 0)
-            continue;
-        if (is_set(cancel))
-            return cancelled_csv();
-        if (progress)
-            progress->store(static_cast<float>(pos) / static_cast<float>(text.size()),
-                            std::memory_order_relaxed);
+        piece.first_row = max_rows;
+        max_rows += piece.max_rows;
     }
+    result.columns.resize(ncols);
+    for_each_at_once(result.columns,
+                     pieces.size(),
+                     [max_rows](std::vector<double>& column) { column.resize(max_rows); });
+
+    std::atomic<size_t> bytes_read{0};
+    const RowReader     reader{text, format, ncols, result.columns, cancel, progress, bytes_read};
+    const auto          read = [&](Piece& piece) { reader.read(piece); };
+    for_each_at_once(pieces, pieces.size(), read);
+    if (pieces.size() > 1 && !is_set(cancel) && !fit_together(pieces))
+    {
+        // A field over the cut, or dates that the rows before decide.
+        pieces.resize(1);
+        pieces[0] = Piece{.begin = data_start, .end = text.size(), .max_rows = max_rows};
+        pieces[0].columns.resize(ncols);
+        bytes_read = 0;
+        reader.read(pieces[0]);
+    }
+    std::vector<ColumnCounts> counts = pieces[0].columns;
+    for (size_t i = 1; i < pieces.size(); ++i)
+        for (size_t c = 0; c < ncols; ++c)
+            counts[c].add(pieces[i].columns[c]);
 
     // Digits read as dates before their column turned out to hold numbers.
-    auto   read_too_soon = [](const DateColumn& d) { return d.has_numbers && d.bare_dates > 0; };
-    size_t reread_end    = 0;
     for (size_t c = 0; c < ncols; ++c)
+        if (counts[c].dates.read_too_soon())
+            counts[c].datetime -= counts[c].dates.bare_dates;
+    for_each_at_once(pieces,
+                     pieces.size(),
+                     [&](const Piece& piece) { reader.read_digits_again(piece, counts); });
+    if (is_set(cancel))
+        return cancelled_csv();
+
+    // Blank lines and comments left room between the pieces.
+    size_t rows           = 0;
+    size_t first_long_row = 0;
+    for (const Piece& piece : pieces)
     {
-        if (!read_too_soon(dates[c]))
-            continue;
-        datetime_cells[c] -= dates[c].bare_dates;
-        reread_end = std::max(reread_end, dates[c].bare_end);
+        if (piece.first_row != rows)
+            for (auto& column : result.columns)
+                std::copy_n(column.begin() + static_cast<std::ptrdiff_t>(piece.first_row),
+                            piece.rows,
+                            column.begin() + static_cast<std::ptrdiff_t>(rows));
+        rows += piece.rows;
+        if (result.long_rows == 0)
+            first_long_row = piece.first_long_row;
+        result.long_rows += piece.long_rows;
+        for (const auto& row : piece.preview)
+            if (result.preview.size() < PREVIEW_ROWS)
+                result.preview.push_back(row);
     }
-    pos = data_start;
-    for (size_t row = 0; pos < reread_end;)
-    {
-        const std::string_view line = next_line(text, pos);
-        if (is_skippable_line(line))
-            continue;
-        split_line(line, delim, fields, scratch);
-        for (size_t c = 0; c < ncols && c < fields.size(); ++c)
-            if (read_too_soon(dates[c]))
-                parse_number_cell(fields[c], format, result.columns[c][row]);
-        if ((++row & 0xFFF) == 0 && is_set(cancel))
-            return cancelled_csv();
-    }
+    for (auto& column : result.columns)
+        column.resize(rows);
 
     result.num_rows = rows;
     result.column_date_order.resize(ncols, CsvDateOrder::None);
@@ -1622,25 +1852,26 @@ CsvData parse_csv_text(std::string_view         text,
     size_t first_unreadable_at = 0;
     for (size_t c = 0; c < ncols; ++c)
     {
-        total_numeric += numeric_cells[c];
+        total_numeric += counts[c].numeric;
         // Mostly words (or nothing at all): a text column, not plottable.
-        result.column_is_text[c]     = (numeric_cells[c] == 0 || text_cells[c] > numeric_cells[c]);
-        result.column_is_datetime[c] = (datetime_cells[c] * 2 > numeric_cells[c]);
-        if (result.column_is_text[c] == 0 && unreadable_cells[c] > 0)
+        result.column_is_text[c] = (counts[c].numeric == 0 || counts[c].text > counts[c].numeric);
+        result.column_is_datetime[c] = (counts[c].datetime * 2 > counts[c].numeric);
+        if (result.column_is_text[c] == 0 && counts[c].unreadable > 0)
         {
-            if (result.unreadable_cells == 0 || first_unreadable[c] < first_unreadable_at)
-                first_unreadable_at = first_unreadable[c];
-            result.unreadable_cells += unreadable_cells[c];
+            if (result.unreadable_cells == 0 || counts[c].first_unreadable < first_unreadable_at)
+                first_unreadable_at = counts[c].first_unreadable;
+            result.unreadable_cells += counts[c].unreadable;
         }
         if (result.column_is_datetime[c] == 0)
             continue;
-        if (dates[c].form == DateColumn::Form::Short)
+        if (counts[c].dates.form == DateColumn::Form::Short)
         {
-            bool ambiguous              = false;
-            result.column_date_order[c] = settle_date_order(dates[c], result.columns[c], ambiguous);
+            bool ambiguous = false;
+            result.column_date_order[c] =
+                settle_date_order(counts[c].dates, result.columns[c], ambiguous);
             result.column_date_ambiguous[c] = ambiguous ? 1 : 0;
         }
-        else if (dates[c].form == DateColumn::Form::Clock)
+        else if (counts[c].dates.form == DateColumn::Form::Clock)
         {
             unroll_midnights(result.columns[c]);
         }

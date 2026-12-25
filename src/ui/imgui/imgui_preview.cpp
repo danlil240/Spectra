@@ -2,7 +2,6 @@
 
     #include "imgui_integration_internal.hpp"
     #include "core/axis_scale.hpp"
-    #include "ui/theme/theme_imgui.hpp"
     #include "ui/window/window_placement.hpp"
 
 namespace spectra
@@ -42,33 +41,6 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
                 0,
                 2.0f * scale);
 
-    // The first plot with points that this card can draw.
-    const auto points_of = [](const Series& s) -> size_t
-    {
-        if (!s.visible())
-            return 0;
-        if (const auto* line = dynamic_cast<const LineSeries*>(&s))
-            return line->point_count() >= 2 ? line->point_count() : 0;
-        const auto* scatter = dynamic_cast<const ScatterSeries*>(&s);
-        return scatter ? scatter->point_count() : 0;
-    };
-    const Axes* shown = nullptr;
-    if (figure)
-        for (const auto& ax : figure->axes())
-            if (!shown && ax
-                && std::ranges::any_of(ax->series(),
-                                       [&](const auto& s) { return s && points_of(*s) > 0; }))
-                shown = ax.get();
-
-    const ImVec2 tsz       = ImGui::CalcTextSize(title.c_str());
-    const ImU32  title_col = ui::to_imu32(theme.text_primary);
-    if (!shown)
-    {
-        // 3D, a heatmap, an empty figure: only the name.
-        dl->AddText(ImVec2((w - tsz.x) * 0.5f, (h - tsz.y) * 0.5f), title_col, title.c_str());
-        return;
-    }
-
     // Title bar
     dl->AddRectFilled(ImVec2(scale, scale),
                       ImVec2(w - scale, TB_H),
@@ -80,7 +52,13 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
                       ImDrawFlags_RoundCornersTop);
 
     // Title text centered
-    dl->AddText(ImVec2((w - tsz.x) * 0.5f, (TB_H - tsz.y) * 0.5f), title_col, title.c_str());
+    ImVec2 tsz = ImGui::CalcTextSize(title.c_str());
+    dl->AddText(ImVec2((w - tsz.x) * 0.5f, (TB_H - tsz.y) * 0.5f),
+                IM_COL32(static_cast<uint8_t>(theme.text_primary.r * 255),
+                         static_cast<uint8_t>(theme.text_primary.g * 255),
+                         static_cast<uint8_t>(theme.text_primary.b * 255),
+                         255),
+                title.c_str());
 
     // Separator line below title bar
     dl->AddLine(ImVec2(scale, TB_H),
@@ -97,7 +75,25 @@ void ImGuiIntegration::build_preview_ui(const std::string& title, Figure* figure
     float pw = w - PAD * 2.0f;
     float ph = h - TB_H - PAD * 1.5f;
 
-    if (pw <= 10.0f || ph <= 10.0f)
+    // The first plot with points that this card can draw.  None (3D, a heatmap,
+    // an empty figure): only the name.
+    const auto points_of = [](const Series& s) -> size_t
+    {
+        if (!s.visible())
+            return 0;
+        if (const auto* line = dynamic_cast<const LineSeries*>(&s))
+            return line->point_count() >= 2 ? line->point_count() : 0;
+        const auto* scatter = dynamic_cast<const ScatterSeries*>(&s);
+        return scatter ? scatter->point_count() : 0;
+    };
+    const Axes* shown = nullptr;
+    if (figure)
+        for (const auto& ax : figure->axes())
+            if (!shown && ax
+                && std::ranges::any_of(ax->series(),
+                                       [&](const auto& s) { return s && points_of(*s) > 0; }))
+                shown = ax.get();
+    if (!shown || pw <= 10.0f || ph <= 10.0f)
         return;
 
     // Plot background

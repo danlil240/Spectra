@@ -160,11 +160,13 @@ void RegionSelect::update_drag(double screen_x, double screen_y, const AxisMappi
     if (!dragging_)
         return;
 
-    screen_end_x_ = screen_x;
-    screen_end_y_ = screen_y;
+    // The box ends at the edge of the plot.
+    const Rect& vp = map.viewport();
+    screen_end_x_  = std::clamp<double>(screen_x, vp.x, static_cast<double>(vp.x) + vp.w);
+    screen_end_y_  = std::clamp<double>(screen_y, vp.y, static_cast<double>(vp.y) + vp.h);
 
-    data_x1_ = map.to_data_x(screen_x);
-    data_y1_ = map.to_data_y(screen_y);
+    data_x1_ = map.to_data_x(screen_end_x_);
+    data_y1_ = map.to_data_y(screen_end_y_);
 }
 
 void RegionSelect::finish(const Axes* axes)

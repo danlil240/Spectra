@@ -185,7 +185,7 @@ class RegionSelect
     double data_x0_ = 0.0, data_y0_ = 0.0;
     double data_x1_ = 0.0, data_y1_ = 0.0;
 
-    // Cached screen coordinates of drag start (for drawing during drag)
+    // Screen coordinates of the drag
     double screen_start_x_ = 0.0;
     double screen_start_y_ = 0.0;
     double screen_end_x_   = 0.0;

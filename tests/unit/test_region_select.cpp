@@ -497,4 +497,34 @@ TEST(RegionSelectSeriesKinds, ChunkedStemAndBarSamplesAreCounted)
         EXPECT_DOUBLE_EQ(ps.x_at_y_max, 4.0);
     }
 }
+
+// A drag past the plot ends at its edge: the box, the statistics and what the
+// buttons take are the same.
+TEST(RegionSelectBox, StopsAtTheEdgeOfThePlot)
+{
+    Axes axes;
+    axes.xlim(26.1, 60.0);
+    axes.ylim(20.0, 70.0);
+    axes.set_viewport(Rect{100.0f, 50.0f, 800.0f, 600.0f});
+    std::vector<float> v;
+    for (int i = 0; i <= 100; ++i)
+        v.push_back(static_cast<float>(i));
+    axes.line(v, v);
+
+    const AxisMapping     m(axes);
+    spectra::RegionSelect rs;
+    rs.begin(500.0, 300.0, m);
+    rs.update_drag(40.0, 900.0, m);
+    rs.finish(&axes);
+    EXPECT_NEAR(rs.data_x_min(), 26.1, 1e-9);
+    EXPECT_NEAR(rs.data_y_min(), 20.0, 1e-9);
+    EXPECT_DOUBLE_EQ(rs.statistics().x_min, 27.0);
+
+    rs.begin(500.0, 300.0, m);
+    rs.update_drag(2000.0, -10.0, m);
+    rs.finish(&axes);
+    EXPECT_NEAR(rs.data_x_max(), 60.0, 1e-9);
+    EXPECT_NEAR(rs.data_y_max(), 70.0, 1e-9);
+    EXPECT_DOUBLE_EQ(rs.statistics().x_max, 60.0);
+}
 #endif

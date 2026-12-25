@@ -13,6 +13,7 @@
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/undo_manager.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/plot/plot_annotations.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
@@ -219,6 +220,7 @@ void PlotOverlayDialog::draw()
         return;
     }
 
+    ui::take_dialog_keys();
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
         && ImGui::IsKeyPressed(ImGuiKey_Escape))
     {

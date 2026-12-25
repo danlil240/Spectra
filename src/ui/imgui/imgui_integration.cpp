@@ -2845,7 +2845,7 @@ bool ImGuiIntegration::modal_open() const
 
 bool ImGuiIntegration::popup_open() const
 {
-    return initialized_ && ui::list_or_menu_open();
+    return initialized_ && (ui::list_or_menu_open() || ui::dialog_has_keys());
 }
 
 bool ImGuiIntegration::wants_capture_keyboard() const

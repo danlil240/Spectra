@@ -10,6 +10,7 @@
     #include <filesystem>
 
     #include "ui/dialogs/file_dialog.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/theme/theme.hpp"
@@ -236,6 +237,7 @@ void CsvExportDialog::draw(Figure* figure)
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize
                          | ImGuiWindowFlags_NoSavedSettings))
     {
+        ui::take_dialog_keys();
         const size_t n_selected = host_.selected_series ? host_.selected_series().size() : 0;
         if (n_selected == 0)
             selected_only_ = false;

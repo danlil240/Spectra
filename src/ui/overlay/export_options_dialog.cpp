@@ -15,6 +15,7 @@
     #include <utility>
 
     #include "ui/dialogs/file_dialog.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/shell/floating_panel.hpp"
@@ -385,6 +386,7 @@ void ExportOptionsDialog::draw(Figure* figure)
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize
                          | ImGuiWindowFlags_NoSavedSettings))
     {
+        ui::take_dialog_keys();
         const ExportDialogSettings before = settings_;
 
         const ImVec2 size = ImGui::GetWindowSize();

@@ -2941,6 +2941,42 @@ void Inspector::draw_series_statistics(const Series& s)
 
 // ─── Series Sparkline ───────────────────────────────────────────────────────
 
+// The samples of a preview: all of a short series, else the smallest and the
+// largest of each of 100 slices in their order, so that a single spike shows.
+static std::vector<float> sparkline_samples(const data::SampleView& y)
+{
+    constexpr size_t   SLICES = 100;
+    std::vector<float> out;
+    const size_t       n = y.size();
+    if (n <= SLICES * 2)
+    {
+        for (size_t i = 0; i < n; ++i)
+            out.push_back(static_cast<float>(y[i]));
+        return out;
+    }
+    out.reserve(SLICES * 2);
+    for (size_t slice = 0; slice < SLICES; ++slice)
+    {
+        const size_t end = (slice + 1) * n / SLICES;
+        size_t       lo  = end;
+        size_t       hi  = end;
+        for (size_t i = slice * n / SLICES; i < end; ++i)
+        {
+            if (!std::isfinite(y[i]))
+                continue;
+            if (lo == end || y[i] < y[lo])
+                lo = i;
+            if (hi == end || y[i] > y[hi])
+                hi = i;
+        }
+        if (lo == end)
+            continue;
+        out.push_back(static_cast<float>(y[std::min(lo, hi)]));
+        out.push_back(static_cast<float>(y[std::max(lo, hi)]));
+    }
+    return out;
+}
+
 void Inspector::draw_series_sparkline(const Series& s)
 {
     data::SampleView x_data;
@@ -2954,27 +2990,18 @@ void Inspector::draw_series_sparkline(const Series& s)
         return;
     }
 
-    // Downsample to max ~200 points for the sparkline
-    constexpr size_t   MAX_SPARKLINE = 200;
-    std::vector<float> downsampled;
-    if (count <= MAX_SPARKLINE)
-    {
-        for (size_t i = 0; i < y_data.size(); ++i)
-            downsampled.push_back(static_cast<float>(y_data[i]));
-    }
-    else
-    {
-        downsampled.reserve(MAX_SPARKLINE);
-        for (size_t i = 0; i < MAX_SPARKLINE; ++i)
-        {
-            size_t src = i * count / MAX_SPARKLINE;
-            downsampled.push_back(static_cast<float>(y_data[src]));
-        }
-    }
+    // Every sample is read: only when the series or its data changed.
+    if (cached_sparkline_.series_id != s.instance_id()
+        || cached_sparkline_.generation != s.change_generation())
+        cached_sparkline_ = {s.instance_id(), s.change_generation(), sparkline_samples(y_data)};
 
     const auto&    sc = s.color();
     spectra::Color line_col{sc.r, sc.g, sc.b, sc.a};
-    widgets::sparkline("##series_spark", downsampled, -1.0f, 40.0f, line_col);
+    widgets::sparkline("##series_spark",
+                       cached_sparkline_.samples,
+                       -1.0f,
+                       40.0f * overlay_scale(),
+                       line_col);
 }
 
 // ─── Axes Statistics ────────────────────────────────────────────────────────

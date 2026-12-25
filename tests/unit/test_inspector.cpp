@@ -1762,6 +1762,55 @@ TEST_F(InspectorImGui, StemPlotHasADotsSwitchInsteadOfMarkers)
     EXPECT_EQ(out.find("None"), std::string::npos) << out;
 }
 
+// The preview took every n-th sample: a single spike was not in the curve.
+TEST_F(InspectorImGui, PreviewShowsASingleSpike)
+{
+    // A flat line with one spike, at a sample that n * i / 200 never hits.
+    std::vector<float> x(6000), y(6000, 0.0f);
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = static_cast<float>(i);
+    auto highest_point = [&](size_t spike)
+    {
+        std::vector<float> values = y;
+        if (spike < values.size())
+            values[spike] = 7.0f;
+        Figure fig;
+        auto&  ax = fig.subplot(1, 1, 1);
+        auto&  s  = ax.line(x, values).color(spectra::Color{0.11f, 0.22f, 0.33f, 1.0f});
+
+        SelectionContext ctx;
+        ctx.select_series(&fig, &ax, 0, &s, 0);
+        Inspector insp;
+        insp.set_context(ctx);
+        const ImU32 line = ImGui::ColorConvertFloat4ToU32(ImVec4(0.11f, 0.22f, 0.33f, 1.0f));
+        // Height the curve covers (the swatches of the page are squares).
+        float lo = FLT_MAX, hi = 0.0f;
+        for (int i = 0; i < 40; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(400, 2000));
+            ImGui::Begin("spike_test");
+            insp.draw(fig);
+            ImGui::End();
+            ImGui::Render();
+            lo = FLT_MAX;
+            hi = 0.0f;
+            for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+                if (std::string(w->Name).find("PREVIEW") != std::string::npos)
+                    for (const ImDrawVert& v : w->DrawList->VtxBuffer)
+                        if (v.col == line)
+                        {
+                            lo = std::min(lo, v.pos.y);
+                            hi = std::max(hi, v.pos.y);
+                        }
+        }
+        return hi - lo;
+    };
+    EXPECT_LT(highest_point(6000), 5.0f) << "a flat line is flat";
+    EXPECT_GT(highest_point(3001), 30.0f) << "the spike must reach the top of the 40 px curve";
+}
+
 // Azimuth, Elevation and Field of View wrote to the camera without an undo
 // step: Ctrl+Z took back an older edit.
 TEST_F(InspectorImGui, CameraAngleIsOneUndoStep)

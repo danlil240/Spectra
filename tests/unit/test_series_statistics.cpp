@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -353,5 +354,62 @@ TEST(StatisticsPanelRefresh, RecomputesWhenDataViewOrSelectionChange)
     EXPECT_EQ(panel.rows()[0].series, &other);
 
     EXPECT_NE(panel.tsv().find("Series 2\tleft\t100"), std::string::npos) << panel.tsv();
+}
+
+// Millions of samples are not read for every frame of a pan.
+TEST(StatisticsPanelRefresh, WaitsForTheViewToRestWhenThereAreManySamples)
+{
+    using namespace std::chrono_literals;
+    constexpr size_t N = 400'000;
+    Figure           fig({.width = 400, .height = 300});
+    auto&            ax = fig.subplot(1, 1, 1);
+    const auto       x  = ramp(N);
+    auto&            s  = ax.line(x, x);
+    ax.xlim(0.0, static_cast<double>(N));
+
+    ui::StatisticsPanel panel;
+    auto                now = ui::StatisticsPanel::Clock::time_point{} + 1h;
+    const auto          pan = [&](double by)
+    {
+        const AxisLimits lim = ax.x_limits();
+        ax.xlim(lim.min + by, lim.max + by);
+    };
+    EXPECT_TRUE(panel.refresh(&fig, {}, now));
+    EXPECT_FALSE(panel.waiting());
+    for (int frame = 0; frame < 20; ++frame)
+    {
+        pan(1.0);
+        now += 16ms;
+        EXPECT_FALSE(panel.refresh(&fig, {}, now)) << frame;
+        EXPECT_TRUE(panel.waiting());   // asks for frames until it is done
+    }
+    EXPECT_FALSE(panel.refresh(&fig, {}, now + 50ms));
+    now += 100ms;
+    EXPECT_TRUE(panel.refresh(&fig, {}, now));
+    EXPECT_FALSE(panel.waiting());
+    EXPECT_DOUBLE_EQ(panel.rows()[0].stats.ymin, 20.0);
+
+    // A stream: twice a second, also while the view follows it.
+    int computed = 0;
+    for (int frame = 0; frame < 125; ++frame)
+    {
+        s.append(static_cast<float>(N + static_cast<size_t>(frame)), 0.0f);
+        pan(1.0);
+        now += 16ms;
+        computed += panel.refresh(&fig, {}, now) ? 1 : 0;
+    }
+    EXPECT_GE(computed, 3);
+    EXPECT_LE(computed, 5);
+
+    // What was asked for is shown at once.
+    panel.set_visible_range(false);
+    EXPECT_TRUE(panel.refresh(&fig, {}, now));
+
+    // Few samples in the view of a long series cost nothing.
+    panel.set_visible_range(true);
+    ax.xlim(10.0, 20.0);
+    EXPECT_TRUE(panel.refresh(&fig, {}, now));
+    pan(1.0);
+    EXPECT_TRUE(panel.refresh(&fig, {}, now));
 }
 #endif

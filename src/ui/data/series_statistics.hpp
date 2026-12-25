@@ -53,6 +53,7 @@ struct SeriesStatistics
     size_t x_finite    = 0;
     size_t y_finite    = 0;
     size_t y_nonfinite = 0;   // NaN / Inf y, skipped
+    size_t read        = 0;   // samples read to find them
     double xmin        = 0.0;
     double xmax        = 0.0;
     double ymin        = 0.0;

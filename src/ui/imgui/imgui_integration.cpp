@@ -564,6 +564,9 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // picked up on a frame, so keep frames coming until the preview lands.
     if (export_dialog_ && export_dialog_->wants_frames())
         return true;
+    // Its numbers follow once the view rests.
+    if (statistics_panel_.is_open() && statistics_panel_.waiting())
+        return true;
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
         return true;

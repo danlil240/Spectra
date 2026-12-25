@@ -220,6 +220,7 @@ SeriesStatistics column_statistics(const SampleColumn*   x,
             --end;
     }
 
+    st.read = end - begin;
     Extent              xs;
     Extent              ys;
     double              y_sq = 0.0;

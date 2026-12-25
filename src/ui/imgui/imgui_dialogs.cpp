@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include <cstdio>
+    #include <format>
     #include <ranges>
     #include <string>
     #include <unordered_map>
@@ -265,7 +266,7 @@ void ImGuiIntegration::draw_csv_dialog()
                 auto               choice = [&](const char* text, CsvDateOrder to)
                 {
                     ImGui::SameLine();
-                    if (!ImGui::RadioButton(text, order == to) || order == to)
+                    if (!ui::widgets::radio_field(text, order == to) || order == to)
                         return;
                     csv_picker_.set_x_date_order(to);
                     if (data_sidebar_ && data_sidebar_->csv_provider())
@@ -286,7 +287,8 @@ void ImGuiIntegration::draw_csv_dialog()
                                    x_name.c_str());
                 ImGui::SameLine();
                 bool sort = csv_picker_.sort_by_x();
-                if (ImGui::Checkbox(("Sort rows by " + x_name + "##csv_sort_x").c_str(), &sort))
+                if (ui::widgets::checkbox_field(("Sort rows by " + x_name + "##csv_sort_x").c_str(),
+                                                sort))
                     csv_picker_.set_sort_by_x(sort);
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("Off: the line joins the rows in file order (right for a "
@@ -322,7 +324,7 @@ void ImGuiIntegration::draw_csv_dialog()
 
             // ── Fixed rows below the list ──────────────────────────────
             static constexpr int PREVIEW_ROWS = 3;
-            const float          ROW_H        = 24.0f * ui_s;
+            const float          ROW_H        = ui::widgets::check_box_size() + 6.0f * ui_s;
             const float          cell_pad_y   = 2.0f;
             // The button row is as tall as the "Plot into" combo next to it.
             const float button_h  = std::max(32.0f * ui_s, frame_h);
@@ -381,26 +383,11 @@ void ImGuiIntegration::draw_csv_dialog()
                             ImGui::SetTooltip("Text column: most of its cells are not numbers");
 
                         // Checkbox, name, and a tag for datetime / text columns.
-                        const float  box = 14.0f * ui_s;
+                        const float  box = ui::widgets::check_box_size();
                         const float  mid = pos.y + (ROW_H - spacing_y) * 0.5f;
                         const ImVec2 b0(pos.x + 6.0f * ui_s, mid - box * 0.5f);
                         const ImVec2 b1(b0.x + box, b0.y + box);
-                        if (selected)
-                        {
-                            dl->AddRectFilled(b0, b1, ui::to_imu32(colors.accent), 3.0f);
-                            ImGui::RenderCheckMark(dl,
-                                                   ImVec2(b0.x + 2.5f, b0.y + 2.5f),
-                                                   ui::to_imu32(colors.text_inverse),
-                                                   box - 5.0f);
-                        }
-                        else
-                        {
-                            dl->AddRect(b0,
-                                        b1,
-                                        ui::to_imu32(plottable ? colors.border_strong
-                                                               : colors.border_subtle),
-                                        3.0f);
-                        }
+                        ui::widgets::draw_check_box(dl, b0, selected, plottable);
                         const ImU32 name_col =
                             ui::to_imu32(plottable ? colors.text_primary : colors.text_tertiary);
                         dl->AddText(ImVec2(b1.x + 8.0f * ui_s, mid - line_h * 0.5f),
@@ -690,14 +677,28 @@ namespace
 // A parameter field that applies on Enter.  The value follows what is typed
 // (with EnterReturnsTrue a typed value reached it only on Enter, so typing 2
 // and clicking Apply used the old value), and only Enter in the field applies:
-// InputFloat also returns true when its -/+ step buttons change the value, so
+// InputDouble also returns true when its -/+ step buttons change the value, so
 // a step click applied the transform and closed the dialog.
-bool input_float_until_enter(const char* label, float* v)
+bool enter_pressed()
 {
-    ImGui::InputFloat(label, v, 0.1f, 1.0f, "%.6g");
-    return ImGui::IsItemDeactivated()
-           && (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
-               || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+    return ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+           || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+}
+
+bool input_until_enter(const char* label, double* v, double step = 0.1, double step_fast = 1.0)
+{
+    ImGui::InputDouble(label, v, step, step_fast, "%.15g");
+    return ImGui::IsItemDeactivated() && enter_pressed();
+}
+
+// Enter presses Apply when no field is edited and no list is open.  Call it
+// before the widgets, which close a list on Enter.  Not in the first frame: the
+// Enter that opened the dialog (command palette) is still down then.
+bool enter_applies()
+{
+    return ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
+           && !ImGui::IsWindowAppearing() && !ImGui::IsAnyItemActive()
+           && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && enter_pressed();
 }
 }   // namespace
 
@@ -728,13 +729,14 @@ void ImGuiIntegration::draw_transform_params_dialog()
         return;
     }
 
-    bool submit = false;
+    bool        submit  = enter_applies();
+    const char* problem = nullptr;   // why it cannot apply
     if (xform_param_name_ == "Scale")
     {
         ImGui::TextUnformatted("Multiply Y values by a constant factor.");
         if (ImGui::IsWindowAppearing())
             ImGui::SetKeyboardFocusHere();
-        if (input_float_until_enter("Factor", &xform_param_scale_))
+        if (input_until_enter("Factor", &xform_param_scale_))
             submit = true;
     }
     else if (xform_param_name_ == "Offset")
@@ -742,7 +744,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
         ImGui::TextUnformatted("Add a constant offset to Y values.");
         if (ImGui::IsWindowAppearing())
             ImGui::SetKeyboardFocusHere();
-        if (input_float_until_enter("Offset", &xform_param_offset_))
+        if (input_until_enter("Offset", &xform_param_offset_))
             submit = true;
     }
     else if (xform_param_name_ == "Clamp")
@@ -750,11 +752,13 @@ void ImGuiIntegration::draw_transform_params_dialog()
         ImGui::TextUnformatted("Clamp Y values to [min, max].");
         if (ImGui::IsWindowAppearing())
             ImGui::SetKeyboardFocusHere();
-        ImGui::InputFloat("Min", &xform_param_clamp_min_, 0.1f, 1.0f, "%.6g");
-        if (input_float_until_enter("Max", &xform_param_clamp_max_))
+        input_until_enter("Min", &xform_param_clamp_min_);   // Enter: Max is next
+        if (input_until_enter("Max", &xform_param_clamp_max_))
             submit = true;
-        if (xform_param_clamp_max_ < xform_param_clamp_min_)
-            xform_param_clamp_max_ = xform_param_clamp_min_;
+        if (!(xform_param_clamp_min_ < xform_param_clamp_max_))
+            problem = "Min must be below Max";
+        // Always one line, so the dialog keeps its size when it appears.
+        ImGui::TextColored(ui::to_imvec4(ui::theme().error), "%s", problem ? problem : " ");
     }
     else if (xform_param_name_ == "FFT")
     {
@@ -763,12 +767,22 @@ void ImGuiIntegration::draw_transform_params_dialog()
         ImGui::TextUnformatted("One-sided FFT magnitude of the whole series,\n"
                                "in a new subplot with a Frequency (Hz) axis.");
         ImGui::TextDisabled("For a Welch PSD in a new figure, use Show Spectrum.");
-        ImGui::Checkbox("Magnitude in dB (20 log10)", &xform_param_fft_db_);
-        ImGui::Checkbox("Hann window", &xform_param_fft_hann_);
-        ImGui::Checkbox("Remove DC offset", &xform_param_fft_rm_dc_);
-        ImGui::InputFloat("Sample rate Hz (0 = auto)", &xform_param_fft_fs_, 0.0f, 0.0f, "%.6g");
-        if (xform_param_fft_fs_ < 0.0f)
-            xform_param_fft_fs_ = 0.0f;
+        ui::widgets::checkbox_field("Magnitude in dB (20 log10)", xform_param_fft_db_);
+        ui::widgets::checkbox_field("Hann window", xform_param_fft_hann_);
+        ui::widgets::checkbox_field("Remove DC offset", xform_param_fft_rm_dc_);
+        if (input_until_enter("Sample rate Hz (0 = auto)", &xform_param_fft_fs_, 0.0, 0.0))
+            submit = true;
+        if (xform_param_fft_fs_ < 0.0)
+            xform_param_fft_fs_ = 0.0;
+        // The rate comes from x, so its unit matters.
+        if (xform_param_fft_fs_ == 0.0)
+        {
+            const auto t = resolve_transform_targets(selection_ctx_,
+                                                     current_figure_,
+                                                     transform_current_plot());
+            ui::draw_time_unit_choice(spectrum_time_unit_,
+                                      t.targets.empty() ? nullptr : t.targets.front().axes);
+        }
     }
 
     if (xform_param_name_ != "FFT")
@@ -785,13 +799,15 @@ void ImGuiIntegration::draw_transform_params_dialog()
     ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(colors.accent));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(colors.accent_hover));
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.text_inverse));
+    ImGui::BeginDisabled(problem != nullptr);
     const bool clicked_apply = ImGui::Button("Apply", ImVec2(100.0f, 0.0f));
+    ImGui::EndDisabled();
     ImGui::PopStyleColor(3);
     ImGui::SameLine();
     if (ImGui::Button("Cancel", ImVec2(100.0f, 0.0f)))
         xform_param_open_ = false;
 
-    if (clicked_apply || submit)
+    if ((clicked_apply || submit) && !problem)
     {
         TransformParams params;
         TransformType   type = TransformType::Identity;
@@ -835,6 +851,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
                               std::vector<double>&    y_out)
             { xform.apply_y(x_in, y_in, x_out, y_out); };
             spec.suffix      = xform.description();
+            spec.formula     = xform.description();   // "y * 2"; a clamp has no y
             spec.description = "Transform: " + xform.description();
             auto mode        = transform_output_;
             if (type == TransformType::FFT)
@@ -845,6 +862,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
                 spec.suffix        = "FFT";
                 spec.description   = "Transform: FFT";
                 spec.x_absolute    = true;
+                spec.x_in_seconds  = true;
                 spec.x_label       = "Frequency (Hz)";
                 spec.y_label       = params.fft_db ? "Magnitude (dB)" : "Magnitude";
             }
@@ -890,7 +908,8 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
         return;
     }
 
-    SpectrumSettings& e = spectrum_options_edit_;
+    SpectrumSettings& e      = spectrum_options_edit_;
+    const bool        submit = enter_applies();
     ImGui::PushItemWidth(200.0f);
     static constexpr SpectralWindow WINDOWS[] = {SpectralWindow::Hann,
                                                  SpectralWindow::Hamming,
@@ -920,7 +939,9 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
         ImGui::SetTooltip("Longer segments: finer frequency resolution, less averaging "
                           "(spectrum) or coarser time steps (spectrogram)");
     int overlap_pct = static_cast<int>(std::lround(e.overlap * 100.0));
-    if (ImGui::SliderInt("Overlap", &overlap_pct, 0, 90, "%d %%"))
+    // The number is in the label: on the track the grab would cover it.
+    const std::string overlap_label = std::format("Overlap: {} %###overlap", overlap_pct);
+    if (ImGui::SliderInt(overlap_label.c_str(), &overlap_pct, 0, 90, ""))
         e.overlap = static_cast<double>(overlap_pct) / 100.0;
     int scale = e.linear ? 1 : 0;
     ImGui::Combo("Spectrum scale", &scale, "PSD in dB\0PSD linear (unit\xC2\xB2/Hz)\0");
@@ -935,7 +956,7 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
     ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(colors.accent));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(colors.accent_hover));
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.text_inverse));
-    const bool apply = ImGui::Button("Apply", ImVec2(100.0f, 0.0f));
+    const bool apply = ImGui::Button("Apply", ImVec2(100.0f, 0.0f)) || submit;
     ImGui::PopStyleColor(3);
     ImGui::SameLine();
     if (ImGui::Button("Defaults", ImVec2(100.0f, 0.0f)))
@@ -1419,8 +1440,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             menu_state.spectrum_views =
                 dynamic_cast<const LineSeries*>(s) || dynamic_cast<const ScatterSeries*>(s);
             menu_state.spectrum_time_unit = static_cast<int>(spectrum_time_unit_);
-            menu_state.spectrum_auto_unit = spectrum_time_unit_symbol(
-                guess_spectrum_time_unit(entry.axes ? entry.axes->xlabel() : std::string()));
+            menu_state.spectrum_auto_unit = spectrum_time_unit_symbol(x_time_unit(entry.axes));
         }
         menu_state.spectrum_figure = spectrum_is_active_ && spectrum_is_active_();
         if (series_clipboard_ && series_clipboard_->has_data())

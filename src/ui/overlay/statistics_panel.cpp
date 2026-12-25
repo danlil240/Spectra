@@ -5,13 +5,14 @@
 #include <spectra/series.hpp>
 
 #include <bit>
+#include <cmath>
 #include <cstdint>
-#include <format>
 #include <functional>
 #include <iterator>
 
 #include <imgui.h>
 
+#include "ui/imgui/widgets.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/theme/theme_imgui.hpp"
 
@@ -26,63 +27,91 @@ uint64_t ptr_key(const void* p)
     return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(p));
 }
 
-void add_axes_key(std::vector<uint64_t>& key, const Axes& ax, bool visible_range)
+struct Keys
 {
-    key.push_back(ptr_key(&ax));
+    std::vector<uint64_t> asked;   // the figure, its series, the selection, the range mode
+    std::vector<uint64_t> data;
+    std::vector<uint64_t> views;
+};
+
+void add_axes_keys(Keys& keys, const Axes& ax, bool visible_range)
+{
+    keys.asked.push_back(ptr_key(&ax));
     if (visible_range)
     {
         const AxisLimits lim = ax.x_limits();
-        key.push_back(std::bit_cast<uint64_t>(lim.min));
-        key.push_back(std::bit_cast<uint64_t>(lim.max));
+        keys.views.push_back(std::bit_cast<uint64_t>(lim.min));
+        keys.views.push_back(std::bit_cast<uint64_t>(lim.max));
     }
-    key.push_back(ax.series().size());
+    keys.asked.push_back(ax.series().size());
     for (const auto& s : ax.series())
     {
-        key.push_back(ptr_key(s.get()));
+        keys.asked.push_back(ptr_key(s.get()));
         if (!s)
             continue;
-        key.push_back(s->instance_id());
-        key.push_back(s->change_generation());
-        key.push_back(s->visible() ? 1u : 0u);
-        key.push_back(std::hash<std::string>{}(s->label()));
+        keys.asked.push_back(s->instance_id());
+        keys.data.push_back(s->change_generation());
+        keys.asked.push_back(s->visible() ? 1u : 0u);
+        keys.asked.push_back(std::hash<std::string>{}(s->label()));
     }
 }
 
-std::string num(double v)
+Keys make_keys(const Figure* fig, std::span<const Series* const> selection, bool visible_range)
 {
-    return std::format("{:.6g}", v);
-}
-
-}   // namespace
-
-std::vector<uint64_t> StatisticsPanel::make_key(const Figure*                  fig,
-                                                std::span<const Series* const> selection) const
-{
-    std::vector<uint64_t> key;
-    key.push_back(ptr_key(fig));
-    key.push_back(visible_range_ ? 1u : 0u);
-    key.push_back(selection.size());
+    Keys keys;
+    keys.asked.push_back(ptr_key(fig));
+    keys.asked.push_back(visible_range ? 1u : 0u);
+    keys.asked.push_back(selection.size());
     for (const Series* s : selection)
-        key.push_back(ptr_key(s));
+        keys.asked.push_back(ptr_key(s));
     if (!fig)
-        return key;
+        return keys;
     for (const auto& ap : fig->axes())
     {
         if (!ap)
             continue;
-        add_axes_key(key, *ap, visible_range_);
+        add_axes_keys(keys, *ap, visible_range);
         if (const Axes* twin = ap->twin())
-            add_axes_key(key, *twin, visible_range_);
+            add_axes_keys(keys, *twin, visible_range);
     }
-    return key;
+    return keys;
 }
 
-bool StatisticsPanel::refresh(const Figure* fig, std::span<const Series* const> selection)
+}   // namespace
+
+bool StatisticsPanel::refresh(const Figure*                  fig,
+                              std::span<const Series* const> selection,
+                              Clock::time_point              now)
 {
-    std::vector<uint64_t> key = make_key(fig, selection);
-    if (key == key_ && !key_.empty())
-        return false;
-    key_ = std::move(key);
+    using namespace std::chrono_literals;
+    constexpr size_t MANY_SAMPLES = 200'000;   // some milliseconds
+    constexpr auto   VIEW_RESTS   = 100ms;
+    constexpr auto   NEXT_DATA    = 500ms;   // a stream has new samples in every frame
+
+    Keys keys = make_keys(fig, selection, visible_range_);
+    if (keys.views != seen_views_)
+    {
+        seen_views_ = keys.views;
+        moved_at_   = now;
+    }
+    waiting_ = false;
+    if (keys.asked == asked_)
+    {
+        const bool new_data = keys.data != data_;
+        if (!new_data && keys.views == views_)
+            return false;
+        size_t read = 0;
+        for (const StatisticsRow& row : rows_)
+            read += row.stats.read;
+        waiting_ = read >= MANY_SAMPLES
+                   && (new_data ? now - computed_at_ < NEXT_DATA : now - moved_at_ < VIEW_RESTS);
+        if (waiting_)
+            return false;
+    }
+    asked_       = std::move(keys.asked);
+    data_        = std::move(keys.data);
+    views_       = std::move(keys.views);
+    computed_at_ = now;
     rows_.clear();
     from_selection_ = false;
     if (!fig)
@@ -96,33 +125,41 @@ bool StatisticsPanel::refresh(const Figure* fig, std::span<const Series* const> 
     return true;
 }
 
-void StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> selection)
+bool StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> selection)
 {
     if (!open_)
-        return;
+        return false;
     refresh(fig, selection);
 
     ImGui::SetNextWindowSize(ImVec2(900.0f, 260.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Statistics", &open_))
+    if (!ImGui::Begin(TITLE, &open_))
     {
         ImGui::End();
-        return;
+        return false;
     }
 
     const auto&  th    = ui::theme();
     const ImVec4 muted = ui::to_imvec4(th.text_secondary);
 
-    if (ImGui::RadioButton("Visible range", visible_range_))
+    // The choices are lower than the button in their row.
+    const float row_y    = ImGui::GetCursorPosY();
+    const float choice_y = row_y + (ImGui::GetFrameHeight() - widgets::check_box_size()) * 0.5f;
+    ImGui::SetCursorPosY(choice_y);
+    if (widgets::radio_field("Visible range", visible_range_))
         visible_range_ = true;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Only the samples inside the x range each plot shows");
     ImGui::SameLine();
-    if (ImGui::RadioButton("All data", !visible_range_))
+    ImGui::SetCursorPosY(choice_y);
+    if (widgets::radio_field("All data", !visible_range_))
         visible_range_ = false;
     ImGui::SameLine();
-    if (ImGui::Button("Copy as TSV"))
+    ImGui::SetCursorPosY(row_y);
+    const bool copied = ImGui::Button("Copy as TSV");
+    if (copied)
         ImGui::SetClipboardText(tsv().c_str());
     ImGui::SameLine();
+    ImGui::SetCursorPosY(row_y);
     ImGui::TextColored(muted,
                        "%zu series%s",
                        rows_.size(),
@@ -132,7 +169,7 @@ void StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> sel
     {
         ImGui::TextColored(muted, "No visible series in this figure.");
         ImGui::End();
-        return;
+        return copied;
     }
 
     static constexpr const char* HEADERS[] = {"Series",
@@ -180,13 +217,21 @@ void StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> sel
             for (size_t k = 0; k < std::size(vals); ++k)
             {
                 ImGui::TableNextColumn();
-                const bool shown = any && (k < 6 || pct);
-                ImGui::TextUnformatted(shown ? num(vals[k]).c_str() : "-");
+                const bool shown = any && (k < 6 || pct) && !std::isnan(vals[k]);
+                // The deviation is a difference: no date, its own digits.
+                const bool        deviation = k == 4;
+                const XRange      range     = deviation ? XRange{} : XRange{s.ymin, s.ymax};
+                const std::string text =
+                    shown ? statistics_text(r.axes, deviation ? 0 : 'y', vals[k], range) : "-";
+                ImGui::TextUnformatted(text.c_str());
             }
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(s.x_finite > 0 ? num(s.xmin).c_str() : "-");
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(s.x_finite > 0 ? num(s.xmax).c_str() : "-");
+            for (const double x : {s.xmin, s.xmax})
+            {
+                ImGui::TableNextColumn();
+                const std::string text =
+                    s.x_finite > 0 ? statistics_text(r.axes, 'x', x, {s.xmin, s.xmax}) : "-";
+                ImGui::TextUnformatted(text.c_str());
+            }
             ImGui::TableNextColumn();
             ImGui::Text("%zu", s.y_nonfinite);
             ImGui::PopID();
@@ -194,6 +239,7 @@ void StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> sel
         ImGui::EndTable();
     }
     ImGui::End();
+    return copied;
 }
 
 }   // namespace spectra::ui

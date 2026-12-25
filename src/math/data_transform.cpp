@@ -9,6 +9,7 @@
     #define M_PI 3.14159265358979323846
 #endif
 #include <complex>
+#include <format>
 #include <limits>
 #include <numeric>
 #include <sstream>
@@ -79,35 +80,303 @@ void fft_radix2(std::vector<std::complex<double>>& buf)
     }
 }
 
-// The usual step of increasing times, or 0 when there is none.  Pauses do not
-// count, and the mean of the steps near the median evens out times that were
-// rounded to float.
-double typical_step(std::span<const double> x)
+// ─── Samples on an even grid of times ───────────────────────────────────────
+
+// Longer than this many steps, a hole in the times is a pause.
+constexpr double PAUSE_STEPS = 5.0;
+// The place after times that go back: further than any segment reaches.
+constexpr double NEVER_JOINED = 1e6;
+
+// What the FFT, the spectrum and the spectrogram need: which sample is where,
+// counted in steps of one length.
+struct SampleGrid
 {
-    std::vector<double> steps;
-    steps.reserve(x.size());
-    for (size_t i = 1; i < x.size(); ++i)
-    {
-        const double d = x[i] - x[i - 1];
-        if (std::isfinite(d) && d > 0.0)
-            steps.push_back(d);
-    }
-    if (steps.empty())
-        return 0.0;
-    const auto mid = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
-    std::nth_element(steps.begin(), mid, steps.end());
-    const double median = *mid;
-    double       sum    = 0.0;
-    size_t       count  = 0;
+    double              step{0.0};    // in the unit of the times; 0 when they do not increase
+    std::vector<size_t> sample;       // the samples that have a time and a value, ...
+    std::vector<double> at;           // ... and their places, ascending
+    double              total{0.0};   // the time of all samples
+    size_t              pauses{0};
+    bool                even{false};     // the times are those of an even rate, rounded or not
+    bool                uneven{false};   // more than 1 % of the steps are 20 % off the usual one
+};
+
+struct UsualStep
+{
+    double median{0.0};   // 0 when no step is positive
+    double mean{0.0};     // of the steps near the median: evens out rounded times
+    double shortest{0.0};
+};
+
+UsualStep usual_step(const std::vector<double>& steps)
+{
+    UsualStep           out;
+    std::vector<double> up;
+    up.reserve(steps.size());
     for (double d : steps)
+        if (d > 0.0)
+            up.push_back(d);
+    if (up.empty())
+        return out;
+    out.shortest   = *std::min_element(up.begin(), up.end());
+    const auto mid = up.begin() + static_cast<std::ptrdiff_t>(up.size() / 2);
+    std::nth_element(up.begin(), mid, up.end());
+    out.median   = *mid;
+    double sum   = 0.0;
+    size_t count = 0;
+    for (double d : up)
     {
-        if (d >= 0.5 * median && d <= 1.5 * median)
+        if (d >= 0.5 * out.median && d <= 1.5 * out.median)
         {
             sum += d;
             ++count;
         }
     }
-    return sum / static_cast<double>(count);
+    out.mean = sum / static_cast<double>(count);
+    return out;
+}
+
+// Times written in whole milliseconds, say, are multiples of a unit: returns
+// it, or 0.
+double unit_of_times(const std::vector<double>& steps, const UsualStep& usual)
+{
+    const auto counts = [&](double d) { return d >= 0.0 && d <= PAUSE_STEPS * usual.median; };
+    double     sum = 0.0, units = 0.0;
+    for (double d : steps)
+    {
+        if (counts(d))
+        {
+            sum += d;
+            units += std::round(d / usual.shortest);
+        }
+    }
+    const double unit = sum / units;
+    for (double d : steps)
+        if (counts(d) && std::abs(d - std::round(d / unit) * unit) > 0.15 * unit)
+            return 0.0;
+    return unit;
+}
+
+// The step of samples that follow each other evenly, or 0 when they do not.
+// The best straight line through the times has the rate, whatever they are
+// rounded to; the line starts anew after a pause.
+double even_step(const std::vector<double>& steps, const UsualStep& usual)
+{
+    const auto pause = [&](size_t i)
+    { return steps[i] < 0.0 || steps[i] > PAUSE_STEPS * usual.median; };
+    // Calls fn(first, last) with the steps of each stretch without a pause.
+    const auto stretches = [&](auto&& fn)
+    {
+        size_t first = 0;
+        for (size_t i = 0; i <= steps.size(); ++i)
+        {
+            if (i < steps.size() && !pause(i))
+                continue;
+            if (i > first)
+                fn(first, i);
+            first = i + 1;
+        }
+    };
+    double sxy = 0.0, sxx = 0.0;
+    stretches(
+        [&](size_t first, size_t last)
+        {
+            const auto n    = static_cast<double>(last - first);
+            double     t    = 0.0;
+            double     mean = 0.0;
+            for (size_t i = first; i < last; ++i)
+                mean += (t += steps[i]);
+            mean /= n + 1.0;
+            t = 0.0;
+            for (size_t i = first; i <= last; ++i)
+            {
+                const double x = static_cast<double>(i - first) - 0.5 * n;
+                sxy += x * (t - mean);
+                sxx += x * x;
+                if (i < last)
+                    t += steps[i];
+            }
+        });
+    if (!(sxx > 0.0) || !(sxy > 0.0))
+        return 0.0;
+    const double step  = sxy / sxx;
+    double       worst = 0.0;   // half the width of the band the times are in
+    stretches(
+        [&](size_t first, size_t last)
+        {
+            double off = 0.0, low = 0.0, high = 0.0;
+            for (size_t i = first; i < last; ++i)
+            {
+                off += steps[i] - step;
+                low  = std::min(low, off);
+                high = std::max(high, off);
+            }
+            worst = std::max(worst, 0.5 * (high - low));
+        });
+    if (worst <= 0.25 * step)
+        return step;
+    // Rounded times.  Steps of one and two units can also be an even rate with
+    // missing samples: only a unit such as 1 ms is taken for that of a clock.
+    const double unit = unit_of_times(steps, usual);
+    if (!(unit > 0.0) || worst > 0.6 * unit)
+        return 0.0;
+    const double power = std::log10(unit);
+    return step > 1.9 * unit || std::abs(power - std::round(power)) < 0.005 ? step : 0.0;
+}
+
+template <class T>
+SampleGrid sample_grid(std::span<const double> t, std::span<const T> y)
+{
+    SampleGrid   grid;
+    const size_t n = std::min(t.size(), y.size());
+
+    std::vector<size_t> timed;
+    timed.reserve(n);
+    for (size_t i = 0; i < n; ++i)
+        if (std::isfinite(t[i]))
+            timed.push_back(i);
+    std::vector<double> steps;
+    steps.reserve(timed.size());
+    for (size_t i = 1; i < timed.size(); ++i)
+    {
+        steps.push_back(t[timed[i]] - t[timed[i - 1]]);
+        grid.total += std::max(0.0, steps.back());
+    }
+    const UsualStep usual = usual_step(steps);
+    if (!(usual.median > 0.0))
+        return grid;
+    const auto pause = [&](double d) { return d < 0.0 || d > PAUSE_STEPS * usual.median; };
+    const auto jump  = [&](double d, double step)
+    { return d < 0.0 ? NEVER_JOINED : std::max(1.0, std::round(d / step)); };
+
+    std::vector<double> at(timed.size(), 0.0);   // NaN: not used
+    if (const double step = even_step(steps, usual); step > 0.0)
+    {
+        // One place after the other.
+        grid.even = true;
+        grid.step = step;
+        for (size_t i = 0; i < steps.size(); ++i)
+            at[i + 1] = at[i] + (pause(steps[i]) ? jump(steps[i], step) : 1.0);
+    }
+    else
+    {
+        size_t counted = 0, off = 0, odd = 0;
+        for (double d : steps)
+        {
+            if (pause(d))
+                continue;
+            ++counted;
+            odd += std::abs(d - usual.median) > 0.2 * usual.median ? 1 : 0;
+        }
+        grid.uneven = static_cast<double>(odd) > 0.01 * static_cast<double>(counted);
+
+        // An even rate with missing samples: every step is a whole number of
+        // usual ones.  What a time is off by is carried on, and forgotten in
+        // some ten samples: a clock may drift.
+        double place = 0.0, carried = 0.0, time = 0.0, places = 0.0;
+        for (size_t i = 0; i < steps.size(); ++i)
+        {
+            const double d = steps[i];
+            if (pause(d))
+            {
+                place += jump(d, usual.mean);
+                carried   = 0.0;
+                at[i + 1] = place;
+                continue;
+            }
+            const double want  = carried + d / usual.mean;
+            const double whole = std::max(0.0, std::round(want));
+            carried            = want - whole;
+            off += std::abs(carried) > 0.3 ? 1 : 0;
+            carried *= 0.9;
+            place += whole;
+            time += d;
+            places += whole;
+            // Two samples at one place: the first stays.
+            at[i + 1] = whole > 0.0 ? place : std::numeric_limits<double>::quiet_NaN();
+        }
+        grid.step = places > 0.0 ? time / places : usual.mean;
+        if (static_cast<double>(off) > 0.05 * static_cast<double>(counted))
+        {
+            // Any other times: the values between the samples are read off the
+            // line that joins them.
+            grid.step = usual.mean;
+            for (size_t i = 0; i < steps.size(); ++i)
+                at[i + 1] = at[i] + (steps[i] < 0.0 ? NEVER_JOINED : steps[i] / grid.step);
+        }
+    }
+
+    grid.sample.reserve(timed.size());
+    grid.at.reserve(timed.size());
+    for (size_t i = 0; i < timed.size(); ++i)
+    {
+        if (std::isnan(at[i]) || !std::isfinite(static_cast<double>(y[timed[i]])))
+            continue;
+        if (!grid.at.empty() && at[i] - grid.at.back() > PAUSE_STEPS)
+            ++grid.pauses;
+        grid.sample.push_back(timed[i]);
+        grid.at.push_back(at[i]);
+    }
+    return grid;
+}
+
+// A stretch of the grid, from one sample to another.
+struct GridRun
+{
+    size_t first{0}, last{0};   // of SampleGrid::sample
+    double begin{0.0};          // the first place
+    size_t length{0};           // the places
+};
+
+// The stretches with no hole longer than `longest` steps.
+std::vector<GridRun> grid_runs(const SampleGrid& grid, double longest)
+{
+    std::vector<GridRun> runs;
+    for (size_t i = 0, first = 0; i < grid.at.size(); ++i)
+    {
+        if (i + 1 < grid.at.size() && grid.at[i + 1] - grid.at[i] <= longest)
+            continue;
+        GridRun      run{first, i, std::ceil(grid.at[first] - 1e-6), 0};
+        const double end = std::floor(grid.at[i] + 1e-6);
+        if (end >= run.begin)
+        {
+            run.length = static_cast<size_t>(end - run.begin) + 1;
+            runs.push_back(run);
+        }
+        first = i + 1;
+    }
+    return runs;
+}
+
+// The values at the places of `run`: those of the samples, and between two
+// samples the line that joins them.  `measured` tells which are in no hole.
+template <class T>
+void grid_values(const SampleGrid&    grid,
+                 const GridRun&       run,
+                 std::span<const T>   y,
+                 std::vector<double>& values,
+                 std::vector<char>&   measured)
+{
+    values.resize(run.length);
+    measured.resize(run.length);
+    size_t i = run.first;
+    for (size_t k = 0; k < run.length; ++k)
+    {
+        const double place = run.begin + static_cast<double>(k);
+        while (i < run.last && grid.at[i + 1] <= place)
+            ++i;
+        const double a    = static_cast<double>(y[grid.sample[i]]);
+        const double past = place - grid.at[i];
+        if (i == run.last || past <= 0.0)
+        {
+            values[k]   = a;
+            measured[k] = 1;
+            continue;
+        }
+        const double b    = static_cast<double>(y[grid.sample[i + 1]]);
+        const double hole = grid.at[i + 1] - grid.at[i];
+        values[k]         = a + (b - a) * (past / hole);
+        measured[k]       = hole < 2.0 ? 1 : 0;
+    }
 }
 
 template <class LogFn>
@@ -326,7 +595,8 @@ void DataTransform::apply_y(std::span<const double> x_in,
                 y_out.resize(n);
                 for (size_t i = 0; i < n; ++i)
                 {
-                    y_out[i] = custom_->func(static_cast<float>(y_in[i]));
+                    y_out[i] = custom_->exact ? custom_->exact(y_in[i])
+                                              : custom_->func(static_cast<float>(y_in[i]));
                 }
             }
             else
@@ -356,11 +626,12 @@ float DataTransform::apply_scalar(float value) const
         case TransformType::Negate:
             return -value;
         case TransformType::Scale:
-            return value * params_.scale_factor;
+            return static_cast<float>(value * params_.scale_factor);
         case TransformType::Offset:
-            return value + params_.offset_value;
+            return static_cast<float>(value + params_.offset_value);
         case TransformType::Clamp:
-            return std::clamp(value, params_.clamp_min, params_.clamp_max);
+            return static_cast<float>(
+                std::clamp(static_cast<double>(value), params_.clamp_min, params_.clamp_max));
         case TransformType::Custom:
         {
             if (!custom_)
@@ -435,23 +706,12 @@ std::string DataTransform::description() const
         case TransformType::Diff:
             return "First difference";
         case TransformType::Scale:
-        {
-            std::ostringstream ss;
-            ss << "y * " << params_.scale_factor;
-            return ss.str();
-        }
+            return std::format("y * {}", params_.scale_factor);
         case TransformType::Offset:
-        {
-            std::ostringstream ss;
-            ss << "y + " << params_.offset_value;
-            return ss.str();
-        }
+            return params_.offset_value < 0.0 ? std::format("y - {}", -params_.offset_value)
+                                              : std::format("y + {}", params_.offset_value);
         case TransformType::Clamp:
-        {
-            std::ostringstream ss;
-            ss << "Clamp [" << params_.clamp_min << ", " << params_.clamp_max << "]";
-            return ss.str();
-        }
+            return std::format("Clamp [{}, {}]", params_.clamp_min, params_.clamp_max);
         case TransformType::FFT:
         {
             std::ostringstream ss;
@@ -632,18 +892,26 @@ void DataTransform::apply_derivative(std::span<const double> x_in,
 
     // The slope of each step between neighbouring samples, (y[i+1] - y[i]) /
     // (x[i+1] - x[i]), placed at the step's midpoint x: n - 1 points.  This is
-    // numpy's diff(y) / diff(x) at the midpoints.  A step with no x change
-    // gives 0.
-    const size_t out_n = n - 1;
-    x_out.resize(out_n);
-    y_out.resize(out_n);
-
-    for (size_t i = 0; i < out_n; ++i)
+    // numpy's diff(y) / diff(x) at the midpoints.  Of samples with one x the
+    // first counts, as in deriv(): the slope to the next x holds all that
+    // happened since.
+    x_out.clear();
+    y_out.clear();
+    x_out.reserve(n - 1);
+    y_out.reserve(n - 1);
+    size_t from = 0;
+    for (size_t i = 1; i < n; ++i)
     {
-        double dx = x_in[i + 1] - x_in[i];
-        double dy = y_in[i + 1] - y_in[i];
-        x_out[i]  = (x_in[i] + x_in[i + 1]) * 0.5;
-        y_out[i]  = (dx != 0.0) ? (dy / dx) : 0.0;
+        const double dx = x_in[i] - x_in[from];
+        if (dx == 0.0)
+        {
+            if (!std::isfinite(y_in[from]))
+                from = i;
+            continue;
+        }
+        x_out.push_back((x_in[from] + x_in[i]) * 0.5);
+        y_out.push_back((y_in[i] - y_in[from]) / dx);
+        from = i;
     }
 }
 
@@ -744,6 +1012,27 @@ void DataTransform::apply_fft(std::span<const double> x_in,
                               std::vector<double>&    x_out,
                               std::vector<double>&    y_out) const
 {
+    // Samples that are not evenly spaced are put on an even grid; where the
+    // times pause, the samples before and after follow each other.
+    double              step = 0.0;
+    std::vector<double> evened;
+    if (!(params_.fft_sample_rate > 0.0 && std::isfinite(params_.fft_sample_rate)))
+    {
+        const SampleGrid grid = sample_grid(x_in, y_in);
+        step                  = grid.step;
+        if (step > 0.0 && !grid.even)
+        {
+            std::vector<double> values;
+            std::vector<char>   measured;
+            for (const GridRun& run : grid_runs(grid, PAUSE_STEPS))
+            {
+                grid_values(grid, run, y_in, values, measured);
+                evened.insert(evened.end(), values.begin(), values.end());
+            }
+            y_in = evened;
+        }
+    }
+
     const size_t n = y_in.size();
     if (n == 0)
     {
@@ -800,9 +1089,9 @@ void DataTransform::apply_fft(std::span<const double> x_in,
     {
         sample_rate = static_cast<double>(params_.fft_sample_rate);
     }
-    else if (const double dt = typical_step(x_in); dt > 0.0)
+    else if (step > 0.0)
     {
-        sample_rate = 1.0 / dt;
+        sample_rate = 1.0 / step;
     }
 
     const double freq_step = sample_rate / static_cast<double>(N);
@@ -1268,19 +1557,18 @@ void TransformRegistry::register_builtins()
 {
     // Built-in convenience transforms registered as custom entries
     // so they can be looked up by name
-    register_transform("square", [](float v) { return v * v; }, "y²");
-    register_transform(
-        "sqrt",
-        [](float v)
-        { return (v >= 0.0f) ? std::sqrt(v) : std::numeric_limits<float>::quiet_NaN(); },
-        "√y");
-    register_transform(
-        "reciprocal",
-        [](float v) { return (v != 0.0f) ? (1.0f / v) : std::numeric_limits<float>::quiet_NaN(); },
-        "1/y");
-    register_transform("exp", [](float v) { return std::exp(v); }, "e^y");
-    register_transform("sin", [](float v) { return std::sin(v); }, "sin(y)");
-    register_transform("cos", [](float v) { return std::cos(v); }, "cos(y)");
+    const auto add = [this](const char* name, double (*fn)(double), const char* desc)
+    {
+        register_transform(name, [fn](float v) { return static_cast<float>(fn(v)); }, desc);
+        custom_transforms_[name].transform.custom_->exact = fn;
+    };
+    static constexpr double NONE = std::numeric_limits<double>::quiet_NaN();
+    add("square", [](double v) { return v * v; }, "y²");
+    add("sqrt", [](double v) { return v >= 0.0 ? std::sqrt(v) : NONE; }, "√y");
+    add("reciprocal", [](double v) { return v != 0.0 ? 1.0 / v : NONE; }, "1/y");
+    add("exp", [](double v) { return std::exp(v); }, "e^y");
+    add("sin", [](double v) { return std::sin(v); }, "sin(y)");
+    add("cos", [](double v) { return std::cos(v); }, "cos(y)");
 }
 
 // ─── Free functions ─────────────────────────────────────────────────────────
@@ -1356,22 +1644,39 @@ namespace
 
 struct SpectralPlan
 {
-    double              fs{0.0};
-    bool                irregular{false};
-    size_t              seg{0};
-    size_t              nfft{0};
-    size_t              step{1};
-    size_t              count{0};
-    double              window_power{0.0};   // sum(w^2)
-    std::vector<double> window;
-    std::string         error;
+    SampleGrid           grid;
+    std::vector<GridRun> runs;   // long enough for a segment
+    double               fs{0.0};
+    size_t               seg{0};
+    size_t               nfft{0};
+    size_t               step{1};
+    size_t               count{0};   // segments, at most
+    std::vector<double>  window;
+    std::string          error;
 };
+
+// The stretches that segments of `seg` samples are taken from.  A segment
+// reaches over a hole of up to a quarter of its length.
+std::vector<GridRun> segment_runs(const SampleGrid& grid, size_t seg)
+{
+    std::vector<GridRun> runs =
+        grid_runs(grid, std::max(PAUSE_STEPS, 0.25 * static_cast<double>(seg)));
+    double places = 0.0;
+    for (const GridRun& run : runs)
+        places += static_cast<double>(run.length);
+    // Mostly holes: do not fill them.
+    if (places > 8.0 * static_cast<double>(grid.at.size()))
+        runs = grid_runs(grid, PAUSE_STEPS);
+    std::erase_if(runs, [&](const GridRun& run) { return run.length < seg; });
+    return runs;
+}
 
 SpectralPlan make_spectral_plan(std::span<const double> t,
                                 std::span<const float>  y,
                                 size_t                  nperseg,
                                 double                  overlap,
-                                SpectralWindow          window)
+                                SpectralWindow          window,
+                                bool                    may_shorten)
 {
     SpectralPlan plan;
     if (t.size() != y.size())
@@ -1391,32 +1696,49 @@ SpectralPlan make_spectral_plan(std::span<const double> t,
         return plan;
     }
 
-    // Sample rate from the median time step.
-    std::vector<double> dts;
-    dts.reserve(t.size() - 1);
-    for (size_t i = 1; i < t.size(); ++i)
-    {
-        const double dt = t[i] - t[i - 1];
-        if (std::isfinite(dt) && dt > 0.0)
-            dts.push_back(dt);
-    }
-    if (dts.empty())
+    plan.grid = sample_grid(t, y);
+    if (!(plan.grid.step > 0.0))
     {
         plan.error = "timestamps are not increasing";
         return plan;
     }
-    const size_t mid = dts.size() / 2;
-    std::nth_element(dts.begin(), dts.begin() + static_cast<std::ptrdiff_t>(mid), dts.end());
-    const double median_dt = dts[mid];
-    plan.fs                = 1.0 / median_dt;
-    for (size_t i = 1; i < t.size(); ++i)
+    plan.fs   = 1.0 / plan.grid.step;
+    plan.runs = segment_runs(plan.grid, nperseg);
+    if (may_shorten)
     {
-        const double dt = t[i] - t[i - 1];
-        if (!std::isfinite(dt) || std::abs(dt - median_dt) > 0.2 * median_dt)
+        // Pauses can leave no room for the length asked for: the longest one
+        // that has room in three quarters of the samples, else the one with
+        // room in most of them.
+        const auto room = [](const std::vector<GridRun>& runs)
         {
-            plan.irregular = true;
-            break;
+            size_t samples = 0;
+            for (const GridRun& run : runs)
+                samples += run.last - run.first + 1;
+            return samples;
+        };
+        const size_t enough = plan.grid.at.size() - plan.grid.at.size() / 4;
+        size_t       best   = room(plan.runs);
+        for (size_t seg = nperseg / 2; best < enough && seg >= 2 * kMinSpectralSegment; seg /= 2)
+        {
+            std::vector<GridRun> runs = segment_runs(plan.grid, seg);
+            if (const size_t samples = room(runs); samples > best)
+            {
+                best      = samples;
+                nperseg   = seg;
+                plan.runs = std::move(runs);
+            }
         }
+    }
+    if (plan.runs.empty())
+    {
+        size_t longest = 0;
+        for (const GridRun& run : grid_runs(plan.grid, PAUSE_STEPS))
+            longest = std::max(longest, run.length);
+        plan.error = longest == 0 ? std::string("no sample has a value")
+                                  : "the longest stretch without a pause has "
+                                        + std::to_string(longest) + " samples, fewer than the "
+                                        + std::to_string(nperseg) + " of one segment";
+        return plan;
     }
 
     if (!(overlap >= 0.0))
@@ -1426,7 +1748,8 @@ SpectralPlan make_spectral_plan(std::span<const double> t,
     plan.nfft       = next_power_of_two(nperseg);
     const size_t ov = static_cast<size_t>(std::floor(overlap * static_cast<double>(nperseg)));
     plan.step       = std::max<size_t>(1, nperseg - ov);
-    plan.count      = 1 + (y.size() - nperseg) / plan.step;
+    for (const GridRun& run : plan.runs)
+        plan.count += 2 + (run.length - nperseg) / plan.step;
 
     plan.window.resize(nperseg);
     for (size_t i = 0; i < nperseg; ++i)
@@ -1444,37 +1767,41 @@ SpectralPlan make_spectral_plan(std::span<const double> t,
                 plan.window[i] = 1.0;
                 break;
         }
-        plan.window_power += plan.window[i] * plan.window[i];
     }
     return plan;
 }
 
-// One-sided periodogram of the segment starting at `first`; false when the
-// segment holds a non-finite sample.  `out` gets nfft / 2 + 1 values.
+// One-sided periodogram of the segment starting at `first` of `values`; false
+// when more than half of it are holes.  `out` gets nfft / 2 + 1 values.
 bool segment_periodogram(const SpectralPlan&                plan,
-                         std::span<const float>             y,
+                         const std::vector<double>&         values,
+                         const std::vector<char>&           measured,
                          size_t                             first,
                          std::vector<std::complex<double>>& buf,
                          std::vector<double>&               out)
 {
-    double mean = 0.0;
+    double mean         = 0.0;
+    double window_power = 0.0;   // sum(w^2) of what was measured
+    size_t count        = 0;
     for (size_t i = 0; i < plan.seg; ++i)
     {
-        const double v = static_cast<double>(y[first + i]);
-        if (!std::isfinite(v))
-            return false;
-        mean += v;
+        mean += values[first + i];
+        if (!measured[first + i])
+            continue;
+        window_power += plan.window[i] * plan.window[i];
+        ++count;
     }
+    if (2 * count < plan.seg || !(window_power > 0.0))
+        return false;
     mean /= static_cast<double>(plan.seg);
 
     buf.assign(plan.nfft, std::complex<double>(0.0, 0.0));
     for (size_t i = 0; i < plan.seg; ++i)
-        buf[i] =
-            std::complex<double>((static_cast<double>(y[first + i]) - mean) * plan.window[i], 0.0);
+        buf[i] = std::complex<double>((values[first + i] - mean) * plan.window[i], 0.0);
     fft_radix2(buf);
 
     const size_t half  = plan.nfft / 2;
-    const double scale = 1.0 / (plan.fs * plan.window_power);
+    const double scale = 1.0 / (plan.fs * window_power);
     out.resize(half + 1);
     for (size_t k = 0; k <= half; ++k)
     {
@@ -1486,42 +1813,79 @@ bool segment_periodogram(const SpectralPlan&                plan,
     return true;
 }
 
+// Calls fn(run, first place in the run, periodogram) for every segment, in the
+// order of time, and tells how much of the samples they cover.
+template <class Fn>
+SpectralSampling for_each_segment(const SpectralPlan& plan, std::span<const float> y, Fn&& fn)
+{
+    size_t                            covered = 0;
+    std::vector<double>               values, one;
+    std::vector<char>                 measured;
+    std::vector<std::complex<double>> buf;
+    for (const GridRun& run : plan.runs)
+    {
+        grid_values(plan.grid, run, y, values, measured);
+        const size_t last = run.length - plan.seg;
+        size_t       end  = 0;   // of the places covered in this run
+        for (size_t first = 0;;)
+        {
+            if (segment_periodogram(plan, values, measured, first, buf, one))
+            {
+                covered += first + plan.seg - std::max(first, end);
+                end = first + plan.seg;
+                fn(run, first, one);
+            }
+            if (first + plan.step <= last)
+                first += plan.step;
+            else if (first < last && plan.runs.size() > 1)
+                first = last;   // up to the pause
+            else
+                break;
+        }
+    }
+    SpectralSampling out;
+    out.rate_hz = plan.fs;
+    out.uneven  = plan.grid.uneven;
+    out.pauses  = plan.grid.pauses;
+    out.used_s  = std::min(static_cast<double>(covered) * plan.grid.step, plan.grid.total);
+    out.total_s = plan.grid.total;
+    return out;
+}
+
 }   // namespace
 
 PsdResult welch_psd(std::span<const double> t,
                     std::span<const float>  y,
                     size_t                  nperseg,
                     double                  overlap,
-                    SpectralWindow          window)
+                    SpectralWindow          window,
+                    bool                    may_shorten)
 {
     PsdResult          res;
-    const SpectralPlan plan = make_spectral_plan(t, y, nperseg, overlap, window);
+    const SpectralPlan plan = make_spectral_plan(t, y, nperseg, overlap, window, may_shorten);
     if (!plan.error.empty())
     {
         res.error = plan.error;
         return res;
     }
-    res.sample_rate_hz     = plan.fs;
-    res.nperseg            = plan.seg;
-    res.nfft               = plan.nfft;
-    res.irregular_sampling = plan.irregular;
+    res.sample_rate_hz = plan.fs;
+    res.nperseg        = plan.seg;
+    res.nfft           = plan.nfft;
 
-    const size_t                      bins = plan.nfft / 2 + 1;
-    std::vector<double>               acc(bins, 0.0);
-    std::vector<double>               one;
-    std::vector<std::complex<double>> buf;
-    size_t                            used = 0;
-    for (size_t s = 0; s < plan.count; ++s)
-    {
-        if (!segment_periodogram(plan, y, s * plan.step, buf, one))
-            continue;
-        for (size_t k = 0; k < bins; ++k)
-            acc[k] += one[k];
-        ++used;
-    }
+    const size_t        bins = plan.nfft / 2 + 1;
+    std::vector<double> acc(bins, 0.0);
+    size_t              used = 0;
+    res.sampling             = for_each_segment(plan,
+                                    y,
+                                    [&](const GridRun&, size_t, const std::vector<double>& one)
+                                    {
+                                        for (size_t k = 0; k < bins; ++k)
+                                            acc[k] += one[k];
+                                        ++used;
+                                    });
     if (used == 0)
     {
-        res.error = "every segment contains a non-finite sample";
+        res.error = "every segment is mostly pauses";
         return res;
     }
     res.segments = used;
@@ -1539,10 +1903,11 @@ SpectrogramResult spectrogram(std::span<const double> t,
                               std::span<const float>  y,
                               size_t                  nperseg,
                               double                  overlap,
-                              SpectralWindow          window)
+                              SpectralWindow          window,
+                              bool                    may_shorten)
 {
     SpectrogramResult  res;
-    const SpectralPlan plan = make_spectral_plan(t, y, nperseg, overlap, window);
+    const SpectralPlan plan = make_spectral_plan(t, y, nperseg, overlap, window, may_shorten);
     if (!plan.error.empty())
     {
         res.error = plan.error;
@@ -1555,26 +1920,37 @@ SpectrogramResult spectrogram(std::span<const double> t,
         res.error = "spectrogram too large: use a longer segment or less overlap";
         return res;
     }
-    res.sample_rate_hz     = plan.fs;
-    res.nperseg            = plan.seg;
-    res.nfft               = plan.nfft;
-    res.irregular_sampling = plan.irregular;
+    res.sample_rate_hz = plan.fs;
+    res.nperseg        = plan.seg;
+    res.nfft           = plan.nfft;
 
-    std::vector<std::vector<double>>  columns;
-    std::vector<double>               centres;
-    std::vector<double>               one;
-    std::vector<std::complex<double>> buf;
-    for (size_t s = 0; s < plan.count; ++s)
+    // The time at a place of the grid.
+    const auto time_at = [&](double place)
     {
-        const size_t first = s * plan.step;
-        if (!segment_periodogram(plan, y, first, buf, one))
-            continue;
-        columns.push_back(one);
-        centres.push_back(0.5 * (t[first] + t[first + plan.seg - 1]));
-    }
+        const std::vector<double>& at   = plan.grid.at;
+        const auto                 next = std::upper_bound(at.begin(), at.end(), place + 1e-6);
+        const auto   i  = static_cast<size_t>(std::max<std::ptrdiff_t>(1, next - at.begin())) - 1;
+        const double t0 = t[plan.grid.sample[i]];
+        if (i + 1 >= at.size() || at[i] >= place)
+            return t0;
+        const double t1 = t[plan.grid.sample[i + 1]];
+        return t0 + (t1 - t0) * (place - at[i]) / (at[i + 1] - at[i]);
+    };
+    std::vector<std::vector<double>> columns;
+    std::vector<double>              centres;
+    res.sampling =
+        for_each_segment(plan,
+                         y,
+                         [&](const GridRun& run, size_t first, const std::vector<double>& one)
+                         {
+                             const double place = run.begin + static_cast<double>(first);
+                             const double end   = place + static_cast<double>(plan.seg - 1);
+                             columns.push_back(one);
+                             centres.push_back(0.5 * (time_at(place) + time_at(end)));
+                         });
     if (columns.empty())
     {
-        res.error = "every segment contains a non-finite sample";
+        res.error = "every segment is mostly pauses";
         return res;
     }
 

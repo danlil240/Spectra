@@ -25,6 +25,7 @@
     #include <vector>
 
     #include "core/axis_text_style.hpp"
+    #include "core/figure_layout.hpp"
     #include "ipc/figure_document.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/commands/command_registry.hpp"
@@ -2688,8 +2689,10 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
 
     track_series_edit(s, style_before);
 
-    // ── Data Preview (sparkline)
-    if (widgets::section_header("PREVIEW", &sec_preview_, font_heading_))
+    // ── Data Preview (sparkline); boxes and violins have no line of values
+    const SeriesDescription& d = description_of(s);
+    if ((!d.preview.empty() || d.points == 0)
+        && widgets::section_header("PREVIEW", &sec_preview_, font_heading_))
     {
         if (widgets::begin_animated_section("PREVIEW"))
         {
@@ -2729,16 +2732,6 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
     }
 }
 
-// Series data and statistics: ui/data/series_statistics.hpp, shared with the
-// Statistics table.
-static void get_series_data(const Series&     s,
-                            data::SampleView& x_data,
-                            data::SampleView& y_data,
-                            size_t&           count)
-{
-    series_xy_data(s, x_data, y_data, count);
-}
-
 // ─── Series Statistics ──────────────────────────────────────────────────────
 
 // Line <-> Scatter <-> Bar: same data, label, colour and axes (S2-38).
@@ -2758,12 +2751,38 @@ void Inspector::draw_series_type_field(Series& s)
     }
 }
 
+// The axes that shows `s`, if it is a 2D one.
+static const Axes* axes_of(const Figure* fig, const Series& s)
+{
+    if (!fig)
+        return nullptr;
+    for (const Axes* ax : axes_with_twins(*fig))
+        for (const auto& sp : ax->series())
+            if (sp.get() == &s)
+                return ax;
+    return nullptr;
+}
+
 void Inspector::draw_histogram_bins_field(HistogramSeries& hist)
 {
     int bins = hist.bins();
     if (widgets::int_drag_field("Bins", bins, 1, 1, HISTOGRAM_MAX_BINS) && bins != hist.bins())
         hist.bins(std::clamp(bins, 1, HISTOGRAM_MAX_BINS));
-    const int auto_bins = histogram_auto_bins(hist.raw_values());
+    // Of the histogram alone, or of all in the plot when they share their bins.
+    // Counted again only when one of them changes.
+    const Axes* axes        = hist.bin_range() ? axes_of(ctx_.figure, hist) : nullptr;
+    uint64_t    generations = hist.change_generation();
+    if (axes)
+        for (const auto& sp : axes->series())
+            generations += sp->change_generation();
+    if (auto_bins_series_ != hist.instance_id() || auto_bins_generations_ != generations)
+    {
+        const auto common      = axes ? common_histogram_bins(*axes) : std::nullopt;
+        auto_bins_             = common ? common->count : histogram_auto_bins(hist.raw_values());
+        auto_bins_series_      = hist.instance_id();
+        auto_bins_generations_ = generations;
+    }
+    const int auto_bins = auto_bins_;
     if (auto_bins != hist.bins())
     {
         const std::string label = std::format("Automatic Bins ({})", auto_bins);
@@ -2776,118 +2795,57 @@ void Inspector::draw_histogram_bins_field(HistogramSeries& hist)
     }
 }
 
+// Computed again only when the series or its data changes.
+const SeriesDescription& Inspector::description_of(const Series& s)
+{
+    if (described_series_ != s.instance_id() || described_generation_ != s.change_generation())
+    {
+        description_          = describe_series(s);
+        described_series_     = s.instance_id();
+        described_generation_ = s.change_generation();
+    }
+    return description_;
+}
+
 void Inspector::draw_series_statistics(const Series& s)
 {
-    data::SampleView x_data;
-    data::SampleView y_data;
-    size_t           count = 0;
-    get_series_data(s, x_data, y_data, count);
+    const SeriesDescription& d    = description_of(s);
+    const Axes*              axes = axes_of(ctx_.figure, s);   // for its dates
+    widgets::stat_row("Points", std::format("{}", d.points).c_str());
+    if (d.nonfinite > 0)
+        widgets::stat_row("NaN / Inf", std::format("{}", d.nonfinite).c_str());
 
-    // Point count with badge
-    widgets::stat_row("Points", std::format("{}", count).c_str());
-
-    if (count == 0)
+    for (const StatSection& section : d.sections)
+    {
+        widgets::small_spacing();
+        widgets::separator_label(section.title.c_str(), font_heading_);
+        widgets::small_spacing();
+        for (const StatValue& v : section.values)
+            widgets::stat_row(v.label, stat_value_text(axes, section, v).c_str());
+    }
+    if (d.sections.empty())
         return;
 
-    // Recompute only when series identity or data generation changes.
-    const uint64_t sid = s.instance_id();
-    const uint64_t gen = s.change_generation();
-    if (cached_series_stats_.series_id != sid || cached_series_stats_.generation != gen)
+    widgets::small_spacing();
+    if (ImGui::SmallButton("Copy Stats##series_stats"))
     {
-        const SeriesStatistics r = compute_series_statistics(s);
-        CachedSeriesStats      st;
-        st.series_id   = sid;
-        st.generation  = gen;
-        st.count       = count;
-        st.x_finite    = r.x_finite;
-        st.y_finite    = r.y_finite;
-        st.y_nonfinite = r.y_nonfinite;
-        st.xmin        = r.xmin;
-        st.xmax        = r.xmax;
-        st.x_mean      = r.x_mean;
-        st.ymin        = r.ymin;
-        st.ymax        = r.ymax;
-        st.y_mean      = r.y_mean;
-        st.y_median    = r.y_median;
-        st.y_std       = r.y_std;
-        st.y_rms       = r.y_rms;
-        st.p05         = r.p05;
-        st.p25         = r.p25;
-        st.p75         = r.p75;
-        st.p95         = r.p95;
-
-        cached_series_stats_ = st;
-    }
-
-    const auto& st = cached_series_stats_;
-    if (st.y_nonfinite > 0)
-        widgets::stat_row("NaN / Inf", std::format("{}", st.y_nonfinite).c_str());
-
-    widgets::small_spacing();
-    widgets::separator_label("X Axis", font_heading_);
-    widgets::small_spacing();
-
-    if (st.x_finite > 0)
-    {
-        widgets::stat_row("Min", std::format("{:.6g}", st.xmin).c_str());
-        widgets::stat_row("Max", std::format("{:.6g}", st.xmax).c_str());
-        widgets::stat_row("Range", std::format("{:.6g}", st.xmax - st.xmin).c_str());
-        widgets::stat_row("Mean", std::format("{:.6g}", st.x_mean).c_str());
-    }
-
-    widgets::small_spacing();
-    widgets::separator_label("Y Axis", font_heading_);
-    widgets::small_spacing();
-
-    if (st.y_finite > 0)
-    {
-        widgets::stat_row("Min", std::format("{:.6g}", st.ymin).c_str());
-        widgets::stat_row("Max", std::format("{:.6g}", st.ymax).c_str());
-        widgets::stat_row("Range", std::format("{:.6g}", st.ymax - st.ymin).c_str());
-        widgets::stat_row("Mean", std::format("{:.6g}", st.y_mean).c_str());
-        widgets::stat_row("Median", std::format("{:.6g}", st.y_median).c_str());
-        widgets::stat_row("Std (sample)", std::format("{:.6g}", st.y_std).c_str());
-        widgets::stat_row("RMS", std::format("{:.6g}", st.y_rms).c_str());
-
-        if (st.y_finite >= 4)
+        std::string text = std::format("Series: {}\nPoints: {} (NaN / Inf: {})\n",
+                                       s.label().empty() ? "Unnamed" : s.label(),
+                                       d.points,
+                                       d.nonfinite);
+        for (const StatSection& section : d.sections)
         {
-            widgets::small_spacing();
-            widgets::separator_label("Percentiles", font_heading_);
-            widgets::small_spacing();
-
-            widgets::stat_row("P5", std::format("{:.6g}", st.p05).c_str());
-            widgets::stat_row("P25 (Q1)", std::format("{:.6g}", st.p25).c_str());
-            widgets::stat_row("P50 (Med)", std::format("{:.6g}", st.y_median).c_str());
-            widgets::stat_row("P75 (Q3)", std::format("{:.6g}", st.p75).c_str());
-            widgets::stat_row("P95", std::format("{:.6g}", st.p95).c_str());
-            widgets::stat_row("IQR", std::format("{:.6g}", st.p75 - st.p25).c_str());
+            text += section.title + ":";
+            const char* separator = " ";
+            for (const StatValue& v : section.values)
+            {
+                text += separator + std::string(v.label) + "="
+                        + stat_value_text(axes, section, v, true);
+                separator = ", ";
+            }
+            text += '\n';
         }
-
-        widgets::small_spacing();
-        if (ImGui::SmallButton("Copy Stats##series_stats"))
-        {
-            const std::string text =
-                std::format("Series: {}\nPoints: {} (finite Y: {}, non-finite Y: {})\n"
-                            "X: min={:.8g}, max={:.8g}, range={:.8g}, mean={:.8g}\n"
-                            "Y: min={:.8g}, max={:.8g}, range={:.8g}, mean={:.8g}, median={:.8g}, "
-                            "std(sample)={:.8g}, rms={:.8g}\n",
-                            s.label().empty() ? "Unnamed" : s.label(),
-                            st.count,
-                            st.y_finite,
-                            st.y_nonfinite,
-                            st.xmin,
-                            st.xmax,
-                            st.xmax - st.xmin,
-                            st.x_mean,
-                            st.ymin,
-                            st.ymax,
-                            st.ymax - st.ymin,
-                            st.y_mean,
-                            st.y_median,
-                            st.y_std,
-                            st.y_rms);
-            ImGui::SetClipboardText(text.c_str());
-        }
+        ImGui::SetClipboardText(text.c_str());
     }
 }
 
@@ -2895,38 +2853,15 @@ void Inspector::draw_series_statistics(const Series& s)
 
 void Inspector::draw_series_sparkline(const Series& s)
 {
-    data::SampleView x_data;
-    data::SampleView y_data;
-    size_t           count = 0;
-    get_series_data(s, x_data, y_data, count);
-
-    if (y_data.empty())
+    const std::vector<float>& preview = description_of(s).preview;
+    if (preview.empty())
     {
         widgets::info_row("Preview", "No data");
         return;
     }
-
-    // Downsample to max ~200 points for the sparkline
-    constexpr size_t   MAX_SPARKLINE = 200;
-    std::vector<float> downsampled;
-    if (count <= MAX_SPARKLINE)
-    {
-        for (size_t i = 0; i < y_data.size(); ++i)
-            downsampled.push_back(static_cast<float>(y_data[i]));
-    }
-    else
-    {
-        downsampled.reserve(MAX_SPARKLINE);
-        for (size_t i = 0; i < MAX_SPARKLINE; ++i)
-        {
-            size_t src = i * count / MAX_SPARKLINE;
-            downsampled.push_back(static_cast<float>(y_data[src]));
-        }
-    }
-
     const auto&    sc = s.color();
     spectra::Color line_col{sc.r, sc.g, sc.b, sc.a};
-    widgets::sparkline("##series_spark", downsampled, -1.0f, 40.0f, line_col);
+    widgets::sparkline("##series_spark", preview, -1.0f, 40.0f, line_col);
 }
 
 // ─── Axes Statistics ────────────────────────────────────────────────────────
@@ -2945,16 +2880,19 @@ void Inspector::draw_axes_statistics(const Axes& ax)
     if (extent.points > 0)
     {
         widgets::small_spacing();
+        const auto text = [&ax](char axis, const XRange& range)
+        {
+            return "[" + statistics_text(&ax, axis, range.lo, range) + ", "
+                   + statistics_text(&ax, axis, range.hi, range) + "]";
+        };
 
         if (extent.x.lo <= extent.x.hi)
         {
-            widgets::stat_row("X Extent",
-                              std::format("[{:.4g}, {:.4g}]", extent.x.lo, extent.x.hi).c_str());
+            widgets::stat_row("X Extent", text('x', extent.x).c_str());
         }
         if (extent.y.lo <= extent.y.hi)
         {
-            widgets::stat_row("Y Extent",
-                              std::format("[{:.4g}, {:.4g}]", extent.y.lo, extent.y.hi).c_str());
+            widgets::stat_row("Y Extent", text('y', extent.y).c_str());
         }
     }
 }

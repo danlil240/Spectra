@@ -82,8 +82,9 @@ class LayoutSession
     void with_saved_labels(const std::function<void()>& fn);
 
     // ─── UI ──────────────────────────────────────────────────────────────
-    bool is_visible() const { return visible_; }
-    void set_visible(bool v) { visible_ = v; }
+    bool                         is_visible() const { return visible_; }
+    void                         set_visible(bool v) { visible_ = v; }
+    static constexpr const char* TITLE = "Data Bindings";
     // Draws the Data Bindings window.  No-op unless visible.
     void draw();
 

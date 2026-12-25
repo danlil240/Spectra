@@ -827,6 +827,25 @@ TEST(HoverHit, HistogramReportsBinRangeAndCount)
     EXPECT_EQ(row_value(rows, "Count"), "3");
 }
 
+// Narrow bins far from zero: both edges with the digits that tell them apart.
+TEST(HoverHit, HistogramEdgesHaveTheDigitsOfTheBinWidth)
+{
+    Figure             fig({.width = 1000, .height = 500});
+    auto&              ax = make_axes(fig, 47.3977, 47.39774, 0.0, 4.0);
+    std::vector<float> v  = {0.0f, 1.2e-5f, 1.4e-5f, 1.6e-5f, 4e-5f};
+    ax.histogram(v, 4).x_offset(47.3977);
+
+    const auto np = hover_pick(fig, 375.0, 400.0);
+    ASSERT_TRUE(np.found);
+    ASSERT_EQ(np.kind, HoverHitKind::Bin);
+    EXPECT_EQ(row_value(tooltip_rows(np), "Bin"), "[47.39771, 47.39772)");
+    ax.series_mut()[0]->x_offset(1e7 + 0.5);
+    ax.xlim(1e7 + 0.5, 1e7 + 0.50004);
+    const auto far = hover_pick(fig, 375.0, 400.0);
+    ASSERT_TRUE(far.found);
+    EXPECT_EQ(row_value(tooltip_rows(far), "Bin"), "[10000000.50001, 10000000.50002)");
+}
+
 TEST(HoverHit, ImageReportsCellValue)
 {
     Figure fig({.width = 1000, .height = 500});

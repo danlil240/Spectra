@@ -8,6 +8,7 @@
 #include <spectra/fwd.hpp>
 #include <spectra/series.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace spectra
@@ -476,6 +477,28 @@ class HistogramSeries : public Series
     }
     int bins() const { return bins_; }
 
+    /// The bins cover at least lo..hi, in the units of the values, so that
+    /// histograms with the same range and number of bins have the same edges.
+    /// Values outside widen it.  Default (std::nullopt): from the smallest to
+    /// the largest value.  Ignored unless both are finite and lo < hi.
+    HistogramSeries& bin_range(double lo, double hi)
+    {
+        if (!std::isfinite(lo) || !std::isfinite(hi) || !(lo < hi))
+            return *this;
+        bin_range_ = {lo, hi};
+        dirty_.restyle();
+        rebuild_geometry();
+        return *this;
+    }
+    HistogramSeries& clear_bin_range()
+    {
+        bin_range_.reset();
+        dirty_.restyle();
+        rebuild_geometry();
+        return *this;
+    }
+    const std::optional<std::pair<double, double>>& bin_range() const { return bin_range_; }
+
     // Cumulative histogram
     HistogramSeries& cumulative(bool c)
     {
@@ -580,6 +603,8 @@ class HistogramSeries : public Series
     void rebuild_geometry();
 
    private:
+    std::optional<std::pair<double, double>> bin_range_;
+
     std::vector<float> raw_values_;
     int                bins_       = 30;
     bool               cumulative_ = false;

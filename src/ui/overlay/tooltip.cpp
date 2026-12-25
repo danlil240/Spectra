@@ -102,8 +102,20 @@ std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
                 label = hist->density() ? "Cum. fraction" : "Cum. count";
             else if (hist && hist->density())
                 label = "Density";
+            // With the digits that tell the edges apart.
+            const double width  = nearest.range_hi - nearest.range_lo;
+            const double digits = std::ceil(std::log10(
+                std::max(std::abs(nearest.range_lo), std::abs(nearest.range_hi)) / width));
+            const auto   edge   = [&](double v)
+            {
+                constexpr int DIGITS = 6;   // of x_str
+                const int     needed = std::isfinite(digits) ? static_cast<int>(digits) + 2 : 0;
+                return needed <= DIGITS || ui::axis_is_datetime(ax, ReadoutAxis::X)
+                           ? x_str(v)
+                           : std::format("{:.{}g}", v, std::min(needed, 15));
+            };
             rows.push_back({"Bin",
-                            "[" + x_str(nearest.range_lo) + ", " + x_str(nearest.range_hi)
+                            "[" + edge(nearest.range_lo) + ", " + edge(nearest.range_hi)
                                 + (last ? "]" : ")")});
             rows.push_back({label, ui::format_readout_value(nearest.value, 6)});
             break;

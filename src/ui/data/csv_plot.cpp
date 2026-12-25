@@ -481,6 +481,13 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
             ++added;
         }
     }
+    if (request.kind == PlotKind::Histogram && col_ax->series().size() > 1)
+    {
+        align_histograms(*col_ax);
+        if (added == col_ax->series().size())
+            col_ax->xlabel(shared_y_label(data, y_cols));
+        col_ax->auto_fit();
+    }
     if (was_empty && ax->ylabel().empty() && request.kind != PlotKind::Histogram)
         ax->ylabel(shared_y_label(data, y_cols));
     return added;

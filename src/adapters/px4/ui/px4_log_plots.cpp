@@ -396,6 +396,7 @@ Px4GroupData read_px4_group(const SubplotGroup&          group,
         std::vector<double> times, values;
     };
     std::vector<Track> tracks;   // of a Trajectory
+    bool               noted = false;
     for (size_t i = 0; i < group.fields.size(); ++i)
     {
         if (stop && stop())
@@ -434,6 +435,12 @@ Px4GroupData read_px4_group(const SubplotGroup&          group,
                 drop_non_finite(times, values);
                 const std::vector<float> samples(values.begin(), values.end());
                 SpectrumSeries           sp = spectrum_series(times, samples);
+                // Once: the fields of a group mostly are of one topic.
+                if (sp.ok() && sp.sampling.uneven && !noted)
+                {
+                    out.warnings.push_back(group.title + ": " + sampling_note(sp.sampling));
+                    noted = true;
+                }
                 if (sp.ok())
                     out.lines.push_back(
                         {i, std::move(sp.frequency_hz), {sp.db.begin(), sp.db.end()}});

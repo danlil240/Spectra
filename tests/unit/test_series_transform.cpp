@@ -158,6 +158,73 @@ TEST(SeriesTransformTargets, ReferenceLinesAndEmptySeriesAreSkipped)
     EXPECT_EQ(t.targets[0].series, p.temp);
 }
 
+// A series on the right Y axis is a target like the others: with it selected
+// the menu took the only series of the left axis instead.
+TEST(SeriesTransformTargets, ASeriesOnTheRightYAxisIsATarget)
+{
+    TwoPlots p;
+    Axes&    right = p.bottom->twinx();
+    auto&    volts = add_line(right, "volts", {0, 1, 2, 3}, {12, 12, 11, 11});
+
+    ui::SelectionContext sel;
+    sel.select_series(&p.fig, &right, 1, &volts, 0);
+    auto t = resolve_transform_targets(sel, &p.fig, p.bottom);
+    EXPECT_TRUE(t.from_selection);
+    ASSERT_EQ(t.targets.size(), 1u);
+    EXPECT_EQ(t.targets[0].series, &volts);
+    EXPECT_EQ(t.targets[0].axes, &right);
+
+    // Nothing selected: the plot has two series, one on each side.
+    sel.clear();
+    t = resolve_transform_targets(sel, &p.fig, p.bottom);
+    EXPECT_EQ(t.targets.size(), 2u);
+    EXPECT_TRUE(t.needs_selection());
+}
+
+// The copy goes next to its source on the right axis, in a colour that no
+// series of the plot has, on either side.
+TEST(SeriesTransformApply, ACopyOnTheRightYAxisHasItsOwnColour)
+{
+    TwoPlots p;
+    Axes&    right = p.top->twinx();
+    auto&    volts = add_line(right, "volts", {0, 1, 2, 3}, {12, 12, 11, 11});
+
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        OpsUndo::Figures{[] { return std::vector<FigureId>{1}; },
+                         [&](FigureId id) -> Figure* { return id == 1 ? &p.fig : nullptr; }});
+    SeriesTransformHooks hooks;
+    hooks.figure_of = [&](Axes*) -> Figure* { return &p.fig; };
+    const auto r    = apply_series_transform({{&right, &volts}},
+                                          registry_spec("Negate"),
+                                          SeriesTransformMode::Copy,
+                                          &undo,
+                                          hooks);
+    ASSERT_EQ(right.series().size(), 2u);
+    ASSERT_EQ(r.created.size(), 1u);
+    for (const Axes* ax : {p.top, &right})
+        for (const auto& s : ax->series())
+            if (s.get() != r.created[0])
+            {
+                EXPECT_NE(s->auto_color_index(), r.created[0]->auto_color_index()) << s->label();
+            }
+    // A copy of a left series does not take a colour of the right ones.
+    const auto l = apply_series_transform({{p.top, p.speed}},
+                                          registry_spec("Negate"),
+                                          SeriesTransformMode::Copy,
+                                          &undo,
+                                          hooks);
+    ASSERT_EQ(l.created.size(), 1u);
+    for (const auto& s : right.series())
+        EXPECT_NE(s->auto_color_index(), l.created[0]->auto_color_index()) << s->label();
+
+    ASSERT_TRUE(undo.undo());
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(right.series().size(), 1u);
+    EXPECT_EQ(p.top->series().size(), 2u);
+}
+
 TEST(SeriesTransformTargets, FallsBackToFirstAxesAndIgnoresForeignSelection)
 {
     TwoPlots             p;
@@ -235,6 +302,31 @@ TEST(SeriesTransformApply, UnnamedSeriesGetsPositionalName)
 {
     EXPECT_EQ(transformed_series_name("", "FFT", 2), "series 3" + kDot + "FFT");
     EXPECT_EQ(transformed_series_name("speed", "d/dt", 0), "speed" + kDot + "d/dt");
+
+    // A formula of y names the result with the source in the place of y.
+    const auto named = [](const std::string& name, const std::string& formula)
+    { return transformed_series_name(name, "S", 0, formula); };
+    EXPECT_EQ(named("a", "y * -3"), "a * -3");
+    EXPECT_EQ(named("a * -3", "y + 10.5"), "a * -3 + 10.5");
+    EXPECT_EQ(named("a + 10.5", "y * 2"), "(a + 10.5) * 2");
+    EXPECT_EQ(named("a" + kDot + "neg", "y * 2"), "(a" + kDot + "neg) * 2");
+    EXPECT_EQ(named("a - b", "2 * y"), "2 * (a - b)");
+    EXPECT_EQ(named("a - b", "lowpass(y, 5)"), "lowpass(a - b, 5)");
+    EXPECT_EQ(named("Temp [degC]", "y * 1.8 + 32"), "Temp [degC] * 1.8 + 32");
+    EXPECT_EQ(named("", "y * 2"), "series 1 * 2");
+    // No single y to replace, or too long: the formula's own name as before.
+    EXPECT_EQ(named("a", "y * y"), "a" + kDot + "S");
+    EXPECT_EQ(named("a", "s0_y * 2"), "a" + kDot + "S");
+    EXPECT_EQ(named("a", "clamp(y, -1.23456789, 1.23456789) * 1000000"), "a" + kDot + "S");
+
+    // A long chain keeps its source and its last step.
+    std::string chain = "a * -3 + 10.5";
+    for (const char* step : {"Clamp [5, 5]", "neg", "|y|", "d/dt"})
+        chain = transformed_series_name(chain, step, 0);
+    EXPECT_EQ(chain, "a * -3 + 10.5" + kDot + "\xE2\x80\xA6" + kDot + "d/dt");
+    // The user's own long name is not cut.
+    const std::string own(60, 'x');
+    EXPECT_EQ(transformed_series_name(own, "neg", 0), own + kDot + "neg");
     EXPECT_EQ(transform_suffix("Derivative"), "d/dt");
     EXPECT_EQ(transform_suffix("my_custom"), "my_custom");
 }
@@ -374,6 +466,57 @@ TEST(SeriesTransformApply, AutoscalesOnlyWhenRangeChangesALot)
                                nullptr);
     EXPECT_TRUE(r.rescaled.empty());
     EXPECT_DOUBLE_EQ(p.bottom->y_limits().max, 7.0);
+}
+
+// While zoomed in, the samples outside the view are no reason to leave it.
+TEST(SeriesTransformApply, AZoomedViewStaysWhereItIs)
+{
+    Figure             fig;
+    Axes&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x(1000);
+    std::vector<float> y(1000);
+    std::vector<float> small(1000);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i]     = 0.01f * static_cast<float>(i);
+        y[i]     = std::sin(x[i]);
+        small[i] = 0.01f * y[i];
+    }
+    auto& s = add_line(ax, "b", x, y);
+    ax.xlim(1.0, 2.0);
+    ax.ylim(0.5, 1.1);
+
+    // |b| is b here: the view shows it as it is.
+    auto r = apply_series_transform({{&ax, &s}},
+                                    registry_spec("Abs"),
+                                    SeriesTransformMode::Copy,
+                                    nullptr);
+    EXPECT_TRUE(r.rescaled.empty());
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 1.0);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 2.0);
+    EXPECT_DOUBLE_EQ(ax.y_limits().min, 0.5);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 1.1);
+
+    // -b is below the view: y shows it too, x stays.
+    r = apply_series_transform({{&ax, &s}},
+                               registry_spec("Negate"),
+                               SeriesTransformMode::Copy,
+                               nullptr);
+    EXPECT_EQ(r.rescaled.size(), 1u);
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 1.0);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 2.0);
+    EXPECT_LT(ax.y_limits().min, -1.0);
+    EXPECT_GT(ax.y_limits().max, 1.0);
+
+    // A line that was as flat before keeps the view of the others.
+    auto& flat = add_line(ax, "small", x, small);
+    ax.ylim(-1.0, 1.0);
+    r = apply_series_transform({{&ax, &flat}},
+                               registry_spec("Abs"),
+                               SeriesTransformMode::Copy,
+                               nullptr);
+    EXPECT_TRUE(r.rescaled.empty());
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 1.0);
 }
 
 // ─── Undo / redo ────────────────────────────────────────────────────────────
@@ -1116,7 +1259,7 @@ TEST(SeriesTransformDialog, FormulaAppliesToPreselectedSeriesWithUndo)
     ASSERT_TRUE(dlg.formula_valid());
     ASSERT_TRUE(dlg.apply());   // copy mode
     ASSERT_EQ(p.bottom->series().size(), 2u);
-    EXPECT_EQ(p.bottom->series()[1]->label(), "temp" + kDot + "y * 2");
+    EXPECT_EQ(p.bottom->series()[1]->label(), "temp * 2");
     EXPECT_EQ(to_vec(p.temp->y_data()), (std::vector<float>{5, 5, 6, 6}));
     ASSERT_TRUE(undo.undo());
     EXPECT_EQ(p.bottom->series().size(), 1u);
@@ -1318,6 +1461,147 @@ TEST(SeriesTransformDialog, AFormulaOfYRunsOnEachChosenSeries)
     EXPECT_FALSE(dlg.gives_one_result()) << "names no series";
 }
 
+// The series of the right Y axis can be named and chosen like the others.
+TEST(SeriesTransformDialog, OffersTheSeriesOnTheRightYAxis)
+{
+    TwoPlots                  p;
+    Axes&                     right = p.top->twinx();
+    auto&                     volts = add_line(right, "volts", {0, 1, 2, 3}, {12, 12, 11, 11});
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+
+    ui::SelectionContext sel;
+    sel.select_series(&p.fig, &right, 1, &volts, 0);
+    dlg.preselect(resolve_transform_targets(sel, &p.fig, nullptr));
+    ASSERT_EQ(dlg.current_targets().size(), 1u);
+    EXPECT_EQ(dlg.current_targets()[0].series, &volts);
+    EXPECT_EQ(dlg.current_targets()[0].axes, &right);
+    dlg.set_formula("y * 2");
+    ASSERT_TRUE(dlg.apply());
+    ASSERT_EQ(right.series().size(), 2u);
+    EXPECT_EQ(y_of(*right.series()[1]), (std::vector<float>{24, 24, 22, 22}));
+
+    dlg.set_formula("speed - volts");
+    ASSERT_TRUE(dlg.formula_valid()) << dlg.validation_error();
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_EQ(y_of(*p.top->series().back()), (std::vector<float>{-12, -10, -7, -5}));
+}
+
+// x in milliseconds, as its axis label says: deriv, integ and lowpass read
+// seconds.  The cutoff of 5 Hz let everything through.
+TEST(SeriesTransformDialog, FunctionsOfTimeReadTheUnitOfTheXAxis)
+{
+    Figure              fig;
+    Axes&               ax = fig.subplot(1, 1, 1);
+    std::vector<double> ms(400);
+    std::vector<double> y(400);
+    for (size_t i = 0; i < ms.size(); ++i)
+    {
+        ms[i] = 5.0 * static_cast<double>(i);   // 200 Hz
+        y[i]  = std::sin(2.0 * 3.14159265358979 * 40.0 * 1e-3 * ms[i]);
+    }
+    ax.line(ms, y).label("sig");
+    ax.xlabel("t_ms");
+    const auto range = [&](const char* formula)
+    {
+        ui::CustomTransformDialog dlg;
+        dlg.open(&fig);
+        dlg.set_formula(formula);
+        EXPECT_TRUE(dlg.formula_valid()) << dlg.validation_error();
+        const auto p = dlg.preview();
+        EXPECT_TRUE(dlg.apply());
+        double lo = 0.0;
+        double hi = 0.0;
+        for (const float v : y_of(*ax.series().back()))
+        {
+            lo = std::min(lo, static_cast<double>(v));
+            hi = std::max(hi, static_cast<double>(v));
+        }
+        EXPECT_NEAR(p.hi, hi, 1e-3 * std::abs(hi)) << "the preview";
+        ax.remove_series(ax.series().size() - 1);
+        return hi - lo;
+    };
+    EXPECT_LT(range("lowpass(y, 5)"), 0.6);
+    EXPECT_LT(range("integ(y)"), 0.02);    // 2 / (2 pi 40), in seconds
+    EXPECT_GT(range("deriv(y)"), 300.0);   // 2 pi 40 per second
+    ax.xlabel("Time [s]");
+    EXPECT_GT(range("lowpass(y, 5)"), 1.8);
+}
+
+TEST(SeriesTransformApply, FftReadsTheUnitOfTheXAxis)
+{
+    Figure              fig;
+    Axes&               ax = fig.subplot(1, 1, 1);
+    std::vector<double> ms(400);
+    std::vector<double> y(400);
+    for (size_t i = 0; i < ms.size(); ++i)
+    {
+        ms[i] = 1.7e12 + 5.0 * static_cast<double>(i);   // 200 Hz
+        y[i]  = std::sin(2.0 * 3.14159265358979 * 12.5 * 5e-3 * static_cast<double>(i));
+    }
+    auto& s = ax.line(ms, y);
+    ax.xlabel("Time (ms)");
+    const auto r = apply_series_transform({{&ax, &s}},
+                                          registry_spec("FFT"),
+                                          SeriesTransformMode::NewSubplot,
+                                          nullptr,
+                                          hooks_for(fig));
+    ASSERT_EQ(r.created.size(), 1u);
+    const auto*  out  = dynamic_cast<const LineSeries*>(r.created[0]);
+    const auto   mag  = out->y_data();
+    const auto   peak = std::max_element(mag.begin(), mag.end()) - mag.begin();
+    const double hz   = out->x_offset() + detail::stored_x(*out)[static_cast<size_t>(peak)];
+    EXPECT_NEAR(hz, 12.5, 0.5);
+}
+
+// x in a formula is the x of the sample, not one relative to an origin the
+// series is stored with (dates, any large x).
+TEST(SeriesTransformDialog, XIsTheXOfTheSample)
+{
+    Figure                    fig;
+    Axes&                     ax   = fig.subplot(1, 1, 1);
+    const std::vector<double> time = {1735776000.0, 1735862400.0, 1735948800.0};
+    auto&                     s    = ax.line(time, std::vector<double>{10, 20, 30});
+    s.label("price");
+    ASSERT_NE(s.x_offset(), 0.0) << "stored as it is: this tests nothing";
+    ui::CustomTransformDialog dlg;
+    dlg.open(&fig);
+    for (const char* formula : {"y * 0 + x", "y * 0 + s0_x"})
+    {
+        dlg.set_formula(formula);
+        ASSERT_TRUE(dlg.apply()) << formula;
+        const Series& out = *ax.series()[1];
+        ASSERT_EQ(detail::stored_y(out).size(), 3u);
+        for (size_t i = 0; i < 3; ++i)
+            EXPECT_DOUBLE_EQ(out.y_offset() + detail::stored_y(out)[i], time[i]) << formula;
+        ax.remove_series(1);
+    }
+
+    // A formula that computes x: one hour later.
+    dlg.set_formula("x + 3600");
+    dlg.set_computes_x(true);
+    ASSERT_TRUE(dlg.apply());
+    const Series& later = *ax.series()[1];
+    for (size_t i = 0; i < 3; ++i)
+        EXPECT_DOUBLE_EQ(later.x_offset() + detail::stored_x(later)[i], time[i] + 3600.0);
+}
+
+// A result too large for a float is no gap.
+TEST(SeriesTransformApply, ALargeResultOfFloatsKeepsItsValue)
+{
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    auto&      s  = add_line(ax, "a", {0, 1, 2}, {1, 50, 100});
+    const auto r  = apply_series_transform({{&ax, &s}},
+                                          registry_spec("exp"),
+                                          SeriesTransformMode::Copy,
+                                          nullptr);
+    EXPECT_EQ(r.gaps, 0u);
+    ASSERT_EQ(r.created.size(), 1u);
+    const Series& out = *r.created[0];
+    EXPECT_DOUBLE_EQ(out.y_offset() + detail::stored_y(out)[2], std::exp(100.0));
+}
+
 // Two of three selected: the dialog used to fall back to the whole plot.
 TEST(SeriesTransformDialog, PreselectKeepsExactlyTheSelectedSeries)
 {
@@ -1403,11 +1687,12 @@ TEST(SeriesTransformDialog, PreviewIsWhatApplyGives)
     EXPECT_EQ(preview.samples, 4u);
     EXPECT_EQ(preview.gaps, 1u);
     ASSERT_TRUE(dlg.apply());
-    const auto applied = y_of(*p.top->series()[1]);
+    const Series& out     = *p.top->series()[1];
+    const auto    applied = detail::stored_y(out);
     ASSERT_EQ(applied.size(), preview.y.size());
     EXPECT_TRUE(std::isnan(applied[0]) && std::isnan(preview.y[0]));
     for (size_t i = 1; i < applied.size(); ++i)
-        EXPECT_EQ(applied[i], static_cast<float>(preview.y[i]));
+        EXPECT_NEAR(out.y_offset() + applied[i], preview.y[i], 1e-6);
 }
 
 // A formula of named series has the times of all of them, in the preview and

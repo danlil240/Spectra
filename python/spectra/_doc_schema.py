@@ -260,6 +260,7 @@ OBJECTS = {
         ("fill_alpha", 4, 12, "Float", None, None),
         ("edge_width", 5, 14, "Float", None, None),
         ("edge_color", 6, 16, "Obj", None, 'Color'),
+        ("bin_range", 7, 18, "Obj", None, 'Limits'),
     )),
     "ImageData": (False, 1, 0, (
         ("cols", 0, 4, "UInt", None, None),
@@ -775,6 +776,7 @@ PROPERTIES = {
         "fill_alpha": ('number', 0.88, (0.0, 1.0), ''),
         "edge_width": ('number', 1.0, None, ''),
         "edge_color": ('colour or None', None, None, 'Absent = a shade of the fill.'),
+        "bin_range": ('(lower, upper) or None', None, None, 'What the bins cover at least, in the units of the values. Absent = the range of the values.'),
     },
     "ImageState": {
         "extent": ('(x0, x1, y0, y1) or None', None, None, 'Outer cell edges in data space. Absent = follows the grid size.'),

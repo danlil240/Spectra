@@ -1156,7 +1156,8 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
                                     int ax_idx = 0;
                                     int s_idx  = 0;
                                     for (size_t a = 0; a < current_figure_->axes().size(); ++a)
-                                        if (current_figure_->axes()[a].get() == t.axes)
+                                        if (const Axes* own = current_figure_->axes()[a].get();
+                                            own && (own == t.axes || own->twin() == t.axes))
                                             ax_idx = static_cast<int>(a);
                                     for (size_t k = 0; k < t.axes->series().size(); ++k)
                                         if (t.axes->series()[k].get() == t.series)
@@ -1263,10 +1264,10 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
     xform_items.emplace_back("", nullptr);
     xform_items.emplace_back("Custom Formula...", [this]() { open_transform_dialog(); });
 
-    // Spectrum / spectrogram of the selected series in a new figure (S5-14).
+    // Spectrum / spectrogram of the one target in a new figure (S5-14).
     if (command_registry_ && command_registry_->find("data.show_spectrum"))
     {
-        const bool one_selected = targets.from_selection && targets.targets.size() == 1;
+        const bool one_target = targets.targets.size() == 1;
         xform_items.emplace_back("", nullptr);
         static constexpr const char* SPECTRUM_IDS[] = {"data.show_spectrum",
                                                        "data.show_spectrogram"};
@@ -1276,11 +1277,11 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
             if (!cmd)
                 continue;
             MenuItem item(cmd->label,
-                          one_selected
+                          one_target
                               ? std::function<void()>([this, cmd_id = std::string(id)]()
                                                       { command_registry_->execute(cmd_id); })
                               : nullptr);
-            if (!one_selected)
+            if (!one_target)
                 item.tooltip = []() -> std::string
                 { return "Select one line or scatter series first (click a line)"; };
             xform_items.push_back(std::move(item));
@@ -1327,6 +1328,11 @@ void ImGuiIntegration::set_transform_output(SeriesTransformMode mode)
     }
 }
 
+SeriesTransformTargets ImGuiIntegration::transform_targets() const
+{
+    return resolve_transform_targets(selection_ctx_, current_figure_, transform_current_plot());
+}
+
 Axes* ImGuiIntegration::transform_current_plot() const
 {
     if (!input_handler_)
@@ -1353,7 +1359,7 @@ SeriesTransformHooks ImGuiIntegration::series_transform_hooks()
         // A host without a figure registry (headless): the figure on screen.
         if (current_figure_)
             for (const auto& own : current_figure_->axes())
-                if (own && own.get() == ax)
+                if (own && (own.get() == ax || own->twin() == ax))
                     return current_figure_;
         return nullptr;
     };
@@ -1361,10 +1367,11 @@ SeriesTransformHooks ImGuiIntegration::series_transform_hooks()
 }
 
 void ImGuiIntegration::run_transform(const std::vector<SeriesTransformTarget>& targets,
-                                     const SeriesTransformSpec&                spec,
+                                     SeriesTransformSpec                       spec,
                                      SeriesTransformMode                       mode,
                                      const std::string&                        name)
 {
+    spec.x_unit = spectrum_time_unit_;
     const auto result =
         apply_series_transform(targets, spec, mode, undo_manager_, series_transform_hooks());
     SPECTRA_LOG_INFO("transform", "{}: applied to {} series", spec.description, result.applied);
@@ -1374,6 +1381,19 @@ void ImGuiIntegration::run_transform(const std::vector<SeriesTransformTarget>& t
         toasts_->warning(
             "No subplot added",
             "The result has no samples, or the figure has 3D plots, which take no subplot");
+    // The view the user chose is kept, and cuts off a part of the result.
+    if (!result.outside_view.empty() && input_handler_)
+    {
+        const auto id =
+            toasts_->info("Part of the result is outside the view", "The zoom was kept");
+        toasts_->set_action(id,
+                            "Fit",
+                            [this, ax = LivePtr<Axes>(result.outside_view.front())]()
+                            {
+                                if (input_handler_ && ax)
+                                    input_handler_->fit_axes_with_links(ax, "Auto-fit axes");
+                            });
+    }
     // Samples without a value (Log10 of values <= 0) are gaps: say so (S5-22).
     if (const auto gaps = transform_gaps_message(result, name); !gaps.empty())
         toasts_->warning(
@@ -1422,6 +1442,9 @@ void ImGuiIntegration::open_transform_dialog()
     custom_transform_dialog_.set_output_binding([this]() { return transform_output_; },
                                                 [this](SeriesTransformMode m)
                                                 { set_transform_output(m); });
+    custom_transform_dialog_.set_time_unit_binding([this]() { return spectrum_time_unit_; },
+                                                   [this](SpectrumTimeUnit u)
+                                                   { spectrum_time_unit_ = u; });
     custom_transform_dialog_.set_series_transform_hooks(series_transform_hooks());
     custom_transform_dialog_.set_settings_store(settings_store_);
     custom_transform_dialog_.set_toast_queue(toasts_);
@@ -1626,7 +1649,7 @@ void ImGuiIntegration::draw_plugins_panel()
                     // Off: detached from every window now, not loaded on the
                     // next start.
                     bool enabled = native[i].enabled;
-                    if (ImGui::Checkbox("##native_enabled", &enabled))
+                    if (ui::widgets::checkbox_field("##native_enabled", enabled))
                         native_enable_handler_(native[i].name, enabled);
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s",
@@ -1688,7 +1711,7 @@ void ImGuiIntegration::draw_plugins_panel()
         }
 
         bool enabled = plugin.enabled;
-        if (ImGui::Checkbox("Enabled", &enabled))
+        if (ui::widgets::checkbox_field("Enabled", enabled))
             plugin_manager_->set_plugin_enabled(plugin.name, enabled);
 
         ImGui::SameLine();

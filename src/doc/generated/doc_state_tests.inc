@@ -1878,6 +1878,13 @@ TEST(DocStateHistogram, EdgeColor)
     check_property(s, HistogramProp::EdgeColor);
 }
 
+TEST(DocStateHistogram, BinRange)
+{
+    spectra::doc::fb::HistogramStateT s;
+    s.bin_range = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
+    check_property(s, HistogramProp::BinRange);
+}
+
 TEST(DocStateHistogram, AllProperties)
 {
     spectra::doc::fb::HistogramStateT s;
@@ -1888,6 +1895,7 @@ TEST(DocStateHistogram, AllProperties)
     s.fill_alpha = 0.5f;
     s.edge_width = 2.5f;
     s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.bin_range = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
     check_state(s);
 }
 
@@ -1901,6 +1909,7 @@ TEST(DocStateHistogram, ResetsToDefaults)
     s.fill_alpha = 0.5f;
     s.edge_width = 2.5f;
     s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.bin_range = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
     check_reset(s);
 }
 

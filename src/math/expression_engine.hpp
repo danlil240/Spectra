@@ -24,7 +24,9 @@
 //                   norm(a, b, ...)                    Euclidean length
 //                   roll/pitch/yaw(qx, qy, qz, qw)     radians, ROS quaternion order
 //   With memory   : deriv(x)             per second, from the time of the samples
-//                   integ(x)             trapezoid rule, starts at 0
+//                                        starts anew after a missing sample
+//                   integ(x)             trapezoid rule, starts at 0; a straight
+//                                        line over missing samples
 //                   lowpass(x, cutoff)   first order, cutoff in Hz
 //                   Each call keeps its own history; it needs the time of the
 //                   sample (evaluate_values / set_time) and is forgotten by
@@ -34,7 +36,9 @@
 //   Constants     : pi e inf nan
 //
 // Invalid input gives NaN: division or modulo by zero, the log of a value that
-// is not positive, the square root of a negative value.
+// is not positive, the square root of a negative value.  A missing value (NaN)
+// gives NaN too, in min, max and clamp whichever argument it is; only a
+// comparison with one is 0, so "x == x ? x : 0" fills gaps.
 //
 // Typical usage:
 //   ExpressionEngine eng;
@@ -250,12 +254,18 @@ class ExpressionEngine
         std::string error;
         int         error_col{-1};
         bool        plain_names{false};
+        int         depth{0};   // calls of the parser in each other
 
         char peek() const;
         char peek_at(size_t offset) const;
         void advance();
         void skip_whitespace();
         bool at_end() const;
+        // False, with the error set, when a formula would use up the stack:
+        // nested too deeply, or too many terms in a row (each is a step deeper
+        // to evaluate).
+        bool room_for_depth();
+        bool room_for_terms(size_t terms);
     };
 
     // Recursive-descent parsing methods (each returns nullptr on error).

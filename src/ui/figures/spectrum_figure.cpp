@@ -64,6 +64,11 @@ std::string unit_note(SpectrumTimeUnit unit)
     return std::string(" (x in ") + spectrum_time_unit_symbol(unit) + ")";
 }
 
+std::string in_brackets(const std::string& note)
+{
+    return note.empty() ? note : " (" + note + ")";
+}
+
 std::string lower(std::string_view s)
 {
     std::string out(s);
@@ -152,6 +157,35 @@ double spectrum_seconds_per_unit(SpectrumTimeUnit unit)
         default:
             return 1.0;
     }
+}
+
+const char* spectrum_time_unit_name(SpectrumTimeUnit unit)
+{
+    switch (unit)
+    {
+        case SpectrumTimeUnit::Seconds:
+            return "Seconds (s)";
+        case SpectrumTimeUnit::Milliseconds:
+            return "Milliseconds (ms)";
+        case SpectrumTimeUnit::Microseconds:
+            return "Microseconds (\xC2\xB5s)";
+        case SpectrumTimeUnit::Nanoseconds:
+            return "Nanoseconds (ns)";
+        case SpectrumTimeUnit::Auto:
+            break;
+    }
+    return "Auto";
+}
+
+SpectrumTimeUnit x_time_unit(const Axes* axes, SpectrumTimeUnit picked)
+{
+    if (picked != SpectrumTimeUnit::Auto)
+        return picked;
+    if (axes && axes->is_twin())
+        axes = axes->twin_host();
+    if (!axes || axes->xaxis_datetime())
+        return SpectrumTimeUnit::Seconds;
+    return guess_spectrum_time_unit(axes->xlabel());
 }
 
 SpectrumTimeUnit guess_spectrum_time_unit(std::string_view x_label)
@@ -327,8 +361,7 @@ bool build_spectrum_figure(Figure&                 figure,
             line.set_y(std::span<const float>(sp.db));
         line.label(name);
         ax.title("Spectrum of " + name + unit_note(source.unit) + settings_note(sp.nperseg)
-                 + (sp.irregular_sampling ? " (irregular sampling: rate from the median step)" : "")
-                 + spectrum_snapshot_note(source));
+                 + in_brackets(sampling_note(sp.sampling)) + spectrum_snapshot_note(source));
         ax.xlabel("Frequency [Hz]");
         ax.ylabel(settings.linear ? std::string("PSD [") + PSD_UNIT + "]" : psd_db_label());
         // Hover and data tips: "f [Hz]" / "PSD [dB]", no dy/dx (S5-15).
@@ -354,8 +387,12 @@ bool build_spectrum_figure(Figure&                 figure,
     image.set_show_in_legend(false);   // the colorbar says what the colours mean
     ax.show_colorbar(true);
     ax.set_colorbar_label(psd_db_label());
+    std::string note = sampling_note(img.sampling);
+    if (img.segments > img.cols)
+        note += (note.empty() ? "" : "; ") + std::to_string(img.segments) + " segments in "
+                + std::to_string(img.cols) + " columns";
     ax.title("Spectrogram of " + name + unit_note(source.unit) + settings_note(img.nperseg)
-             + spectrum_snapshot_note(source));
+             + in_brackets(note) + spectrum_snapshot_note(source));
     ax.xlabel("Time [s]");
     ax.ylabel("Frequency [Hz]");
     ax.auto_fit();

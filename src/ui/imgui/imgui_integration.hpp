@@ -313,8 +313,10 @@ class ImGuiIntegration
     SeriesTransformHooks  series_transform_hooks();
     // Plot the Transforms menu targets when nothing is selected.
     Axes* transform_current_plot() const;
-    void  close_transform_dialog() { custom_transform_dialog_.close(); }
-    bool  is_plot_overlay_dialog_open() const { return plot_overlay_dialog_.is_open(); }
+    // What the Transforms menu acts on: see resolve_transform_targets().
+    SeriesTransformTargets transform_targets() const;
+    void                   close_transform_dialog() { custom_transform_dialog_.close(); }
+    bool is_plot_overlay_dialog_open() const { return plot_overlay_dialog_.is_open(); }
     ui::PlotOverlayDialog&       plot_overlay_dialog() { return plot_overlay_dialog_; }
     const ui::PlotOverlayDialog& plot_overlay_dialog() const { return plot_overlay_dialog_; }
 
@@ -801,10 +803,15 @@ class ImGuiIntegration
     // series, or the selection.
     void                 open_statistics() { statistics_panel_.set_open(true); }
     ui::StatisticsPanel& statistics_panel() { return statistics_panel_; }
-    void                 set_spectrum_redraw_handler(
-                        std::function<bool(const SpectrumSettings&)>     redraw,
-                        std::function<bool()>                            active_is_spectrum,
-                        std::function<std::optional<SpectrumSettings>()> active_settings = {})
+    // Closes the Statistics or the Data Bindings window if it has the focus (Esc).
+    bool close_focused_tool_window();
+    // The next window opens at the top left of the plot area for the first time.
+    void place_tool_window() const;
+    void draw_layout_session();
+    void set_spectrum_redraw_handler(
+        std::function<bool(const SpectrumSettings&)>     redraw,
+        std::function<bool()>                            active_is_spectrum,
+        std::function<std::optional<SpectrumSettings>()> active_settings = {})
     {
         spectrum_redraw_          = std::move(redraw);
         spectrum_is_active_       = std::move(active_is_spectrum);
@@ -995,7 +1002,7 @@ class ImGuiIntegration
     // apply_series_transform() with the output choice, and what the user is
     // told about it (gaps, no subplot).  `name`: see transform_gaps_message().
     void run_transform(const std::vector<SeriesTransformTarget>& targets,
-                       const SeriesTransformSpec&                spec,
+                       SeriesTransformSpec                       spec,
                        SeriesTransformMode                       mode,
                        const std::string&                        name);
     // Pill at the top of the canvas naming the active CVD preview, with "Off".
@@ -1063,14 +1070,14 @@ class ImGuiIntegration
     // Lightweight parameter dialog for Scale / Offset / Clamp / FFT transforms
     bool        xform_param_open_ = false;
     std::string xform_param_name_;
-    float       xform_param_scale_     = 2.0f;
-    float       xform_param_offset_    = 0.0f;
-    float       xform_param_clamp_min_ = 0.0f;
-    float       xform_param_clamp_max_ = 1.0f;
+    double      xform_param_scale_     = 2.0;
+    double      xform_param_offset_    = 0.0;
+    double      xform_param_clamp_min_ = 0.0;
+    double      xform_param_clamp_max_ = 1.0;
     bool        xform_param_fft_db_    = true;
     bool        xform_param_fft_hann_  = true;
     bool        xform_param_fft_rm_dc_ = true;
-    float       xform_param_fft_fs_    = 0.0f;
+    double      xform_param_fft_fs_    = 0.0;
     void        draw_transform_params_dialog();
     void        draw_spectrum_options_dialog();
 

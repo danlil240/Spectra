@@ -3,6 +3,7 @@
 #include <iterator>
 
 #include "ui/commands/command_registry.hpp"
+#include "ui/figures/spectrum_figure.hpp"
 
 namespace spectra
 {
@@ -135,15 +136,11 @@ std::vector<AxesMenuItem> time_unit_choices(const AxesContextMenuState& state)
                            0,
                            state.spectrum_time_unit == 0));
     items.push_back(AxesMenuItem{});
-    static constexpr const char* UNITS[] = {"Seconds (s)",
-                                            "Milliseconds (ms)",
-                                            "Microseconds (\xC2\xB5s)",
-                                            "Nanoseconds (ns)"};
-    for (int k = 0; k < 4; ++k)
+    for (int k = 1; k <= 4; ++k)
         items.push_back(choice(AxesMenuItemKind::SpectrumTimeUnit,
-                               UNITS[k],
-                               k + 1,
-                               state.spectrum_time_unit == k + 1));
+                               spectrum_time_unit_name(static_cast<SpectrumTimeUnit>(k)),
+                               k,
+                               state.spectrum_time_unit == k));
     return items;
 }
 

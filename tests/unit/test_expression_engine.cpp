@@ -623,6 +623,39 @@ TEST(ExpressionEngineEdge, ZeroVariable)
     EXPECT_NEAR(eng.evaluate(), 0.0, 1e-12);
 }
 
+// Pasted text or a formula from a file must not use up the stack.
+TEST(ExpressionEngineEdge, DeepNestingIsAnError)
+{
+    const auto repeat = [](const std::string& part, int count)
+    {
+        std::string out;
+        for (int i = 0; i < count; ++i)
+            out += part;
+        return out;
+    };
+    ExpressionEngine  eng;
+    const std::string too_deep[] = {repeat("(", 10'000) + "1" + repeat(")", 10'000),
+                                    repeat("-", 1'000'000) + "1",
+                                    repeat("+", 1'000'000) + "1",
+                                    repeat("2^", 100'000) + "1",
+                                    repeat("abs(", 10'000) + "1" + repeat(")", 10'000),
+                                    repeat("1 ? 1 : ", 100'000) + "1",
+                                    repeat("1 + ", 1'000'000) + "1",
+                                    repeat("2 * ", 1'000'000) + "1",
+                                    repeat("1 < ", 1'000'000) + "1"};
+    for (const std::string& formula : too_deep)
+    {
+        const auto result = eng.compile(formula);
+        EXPECT_FALSE(result.ok) << formula.substr(0, 20);
+        EXPECT_NE(result.error.find("too"), std::string::npos) << result.error;
+    }
+
+    ASSERT_TRUE(eng.compile(repeat("(", 100) + "1" + repeat(")", 100)).ok);
+    EXPECT_DOUBLE_EQ(eng.evaluate(), 1.0);
+    ASSERT_TRUE(eng.compile(repeat("1 + ", 500) + "1").ok);
+    EXPECT_DOUBLE_EQ(eng.evaluate(), 501.0);
+}
+
 TEST(ExpressionEngineEdge, EvaluateBeforeCompileIsNaN)
 {
     ExpressionEngine eng;

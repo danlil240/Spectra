@@ -86,6 +86,14 @@ bool drag_field2(const char* label,
 // Checkbox with theme styling
 bool checkbox_field(const char* label, bool& value);
 
+// The radio button that goes with it: true when it is clicked.
+bool radio_field(const char* label, bool active);
+
+// The box of checkbox_field() alone, for a row that draws its own label:
+// check_box_size() wide and high, at @p min.  The caller handles the click.
+float check_box_size();
+void  draw_check_box(ImDrawList* dl, const ImVec2& min, bool checked, bool enabled = true);
+
 // Toggle switch (visual alternative to checkbox)
 bool toggle_field(const char* label, bool& value);
 
@@ -219,8 +227,9 @@ bool int_drag_field(const char* label,
 void stat_row(const char* label, const char* value, const char* unit = nullptr);
 
 // Draw a keyboard focus ring around the last item if it is keyboard-focused.
-// Call immediately after the widget you want to decorate.
-void draw_focus_ring_if_needed();
+// Call immediately after the widget you want to decorate.  @p pad_right: more
+// room on the right, for a widget that ends in its label.
+void draw_focus_ring_if_needed(float pad_right = 0.0f);
 
 // ─── Hover Animation System ─────────────────────────────────────────────────
 // Tracks per-widget hover state for smooth 80ms transitions (see theme.hpp

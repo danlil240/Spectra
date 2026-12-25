@@ -45,6 +45,11 @@ bool register_formula_preset(const std::string& name,
 // disables the last one.  True when `mode` was changed.
 bool draw_transform_output_choice(SeriesTransformMode& mode, bool can_replace = true);
 
+// A combo box for the unit that x is read in by what works with time (the FFT,
+// lowpass, deriv, integ).  "Auto" says which one x_time_unit() finds on `axes`.
+// True when `unit` was changed.
+bool draw_time_unit_choice(SpectrumTimeUnit& unit, const Axes* axes);
+
 // Puts `text` into `formula` at [begin, end) (a selection, or the cursor when
 // they are equal), with " + " where it would otherwise touch an operand.
 // Returns the cursor position after the inserted text.
@@ -106,6 +111,13 @@ class CustomTransformDialog
         get_output_ = std::move(get);
         set_output_ = std::move(set);
     }
+    // The unit of x, shared with the spectra (Spectrum Time Unit).
+    void set_time_unit_binding(std::function<SpectrumTimeUnit()>     get,
+                               std::function<void(SpectrumTimeUnit)> set)
+    {
+        get_time_unit_ = std::move(get);
+        set_time_unit_ = std::move(set);
+    }
     void set_series_transform_hooks(SeriesTransformHooks hooks) { hooks_ = std::move(hooks); }
     // Where Save Preset keeps presets across restarts (may be null: session only).
     void set_settings_store(settings::SettingsStore* store) { settings_ = store; }
@@ -128,6 +140,7 @@ class CustomTransformDialog
     std::string        formula() const { return formula_buf_; }
     bool               formula_valid() const { return formula_valid_; }
     const std::string& validation_error() const { return validation_error_; }   // why not valid
+    void               set_computes_x(bool x);   // the formula computes x instead of y
     // The formula reads other series and not y: one result, see above.
     bool gives_one_result() const { return one_result_; }
 
@@ -176,6 +189,7 @@ class CustomTransformDialog
     // Series k with its axes, or nulls when it is gone or has no x-y data.
     SeriesTransformTarget target(size_t k) const;
     SeriesTransformMode   output() const;
+    SpectrumTimeUnit      time_unit() const { return get_time_unit_ ? get_time_unit_() : unit_; }
 
     bool    open_         = false;
     bool    reset_scroll_ = false;   // start the body at the top on (re)open
@@ -192,6 +206,7 @@ class CustomTransformDialog
     bool        formula_valid_         = false;
     bool        formula_changed_       = true;
     bool        one_result_            = false;
+    bool        reads_seconds_         = false;   // it uses deriv, integ or lowpass
     size_t      base_series_           = 0;   // when one_result_: whose plot and x offset it has
     std::string result_times_;                // when one_result_: "speed and target"
     std::string starter_;                     // the starter the formula was set to
@@ -228,7 +243,10 @@ class CustomTransformDialog
     UndoManager*                             undo_manager_ = nullptr;
     std::function<SeriesTransformMode()>     get_output_;
     std::function<void(SeriesTransformMode)> set_output_;
+    std::function<SpectrumTimeUnit()>        get_time_unit_;
+    std::function<void(SpectrumTimeUnit)>    set_time_unit_;
     SeriesTransformMode      local_output_ = SeriesTransformMode::Copy;   // when no binding is set
+    SpectrumTimeUnit         unit_         = SpectrumTimeUnit::Auto;      // the same
     SeriesTransformHooks     hooks_;
     settings::SettingsStore* settings_ = nullptr;
 

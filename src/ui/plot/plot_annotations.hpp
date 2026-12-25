@@ -29,6 +29,16 @@ LineSeries& add_function_plot(Axes&             ax,
                               std::string_view  label = {},
                               std::string_view  fmt   = "g-");
 
+// True when `n` samples show the function as it is: all but a few of the points
+// between them are within a hundredth of its height from the line.  Always true for
+// a formula that reads i or n, whose values depend on the number of samples.
+bool function_samples_suffice(ExpressionEngine& expr, double xmin, double xmax, int n);
+
+// How many samples a line needs to show the function also when it is enlarged:
+// 2000 or more, FUNCTION_SAMPLES_MAX at most.  200 for a formula that reads i or n.
+inline constexpr int FUNCTION_SAMPLES_MAX = 100000;
+int                  function_sample_count(ExpressionEngine& expr, double xmin, double xmax);
+
 // The x range [lo, hi] of the visible line and scatter data of `ax` (x
 // offsets included; reference lines and non-finite values skipped).  The
 // default range of Plot > Plot Function (QA S2-41): the padded view range

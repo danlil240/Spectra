@@ -40,6 +40,11 @@ inline std::unique_ptr<fb::Limits> limits_state(const std::optional<AxisLimits>&
     return l ? std::make_unique<fb::Limits>(l->min, l->max) : nullptr;
 }
 
+inline std::unique_ptr<fb::Limits> limits_state(const std::optional<std::pair<double, double>>& l)
+{
+    return l ? std::make_unique<fb::Limits>(l->first, l->second) : nullptr;
+}
+
 inline fb::Vec3 vec3_state(const vec3& v)
 {
     return fb::Vec3(v.x, v.y, v.z);

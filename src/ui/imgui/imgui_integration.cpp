@@ -536,6 +536,42 @@ void ImGuiIntegration::update_layout(float window_width, float window_height, fl
     }
 }
 
+bool ImGuiIntegration::close_focused_tool_window()
+{
+    const ImGuiContext* g = ImGui::GetCurrentContext();
+    if (!g || !g->NavWindow)
+        return false;
+    const std::string_view name = g->NavWindow->RootWindow->Name;
+    if (statistics_panel_.is_open() && name == ui::StatisticsPanel::TITLE)
+        statistics_panel_.set_open(false);
+    else if (layout_session_ && layout_session_->is_visible() && name == LayoutSession::TITLE)
+        layout_session_->set_visible(false);
+    else
+        return false;
+    return true;
+}
+
+void ImGuiIntegration::place_tool_window() const
+{
+    if (!layout_manager_)
+        return;
+    const Rect  canvas = layout_manager_->canvas_rect();
+    const float tabs   = SplitPane::PANE_TAB_HEIGHT * (theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f);
+    ImGui::SetNextWindowPos(
+        ImVec2(canvas.x + ui::tokens::SPACE_3, canvas.y + tabs + ui::tokens::SPACE_3),
+        ImGuiCond_FirstUseEver);
+}
+
+void ImGuiIntegration::draw_layout_session()
+{
+    if (!layout_session_)
+        return;
+    layout_session_->poll();
+    if (layout_session_->is_visible())
+        place_tool_window();
+    layout_session_->draw();
+}
+
 bool ImGuiIntegration::has_active_chrome_animations() const
 {
     if (layout_manager_ && layout_manager_->is_animating())
@@ -563,6 +599,9 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // Export dialog: the preview debounce and the background render are only
     // picked up on a frame, so keep frames coming until the preview lands.
     if (export_dialog_ && export_dialog_->wants_frames())
+        return true;
+    // Its numbers follow once the view rests.
+    if (statistics_panel_.is_open() && statistics_panel_.waiting())
         return true;
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
@@ -1361,11 +1400,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
 
     // Requested layout opens (startup --layout, File > Recent Layouts) and
     // the Data Bindings window.
-    if (layout_session_)
-    {
-        layout_session_->poll();
-        layout_session_->draw();
-    }
+    draw_layout_session();
 
     // Draw custom transform dialog if open
     if (custom_transform_dialog_.is_open())
@@ -1405,7 +1440,14 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                 && selection_ctx_.series)
                 selected.push_back(selection_ctx_.series);
         }
-        statistics_panel_.draw(current_figure_, selected);
+        place_tool_window();
+        if (statistics_panel_.draw(current_figure_, selected) && toasts_)
+        {
+            const size_t rows = statistics_panel_.rows().size();
+            toasts_->success(
+                "Copied statistics",
+                std::to_string(rows) + (rows == 1 ? " row" : " rows") + ", tab-separated");
+        }
     }
 
     if (shortcut_sheet_open_)
@@ -1906,11 +1948,7 @@ void ImGuiIntegration::build_empty_ui()
         draw_csv_dialog();
 
     // A layout may be opened from the welcome screen too (startup --layout).
-    if (layout_session_)
-    {
-        layout_session_->poll();
-        layout_session_->draw();
-    }
+    draw_layout_session();
 
     // Panels can be opened while no figure exists: open a log, then drop a field
     // to create one.

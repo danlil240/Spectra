@@ -1473,9 +1473,10 @@ enum class HistogramProp : uint16_t
     FillAlpha = 4,
     EdgeWidth = 5,
     EdgeColor = 6,
+    BinRange = 7,
 };
 
-inline constexpr std::array<PropInfo, 7> HISTOGRAM_PROPS = {{
+inline constexpr std::array<PropInfo, 8> HISTOGRAM_PROPS = {{
     {0, "bins", PROP_SAVE | PROP_UNDO, Affects::View},
     {1, "cumulative", PROP_SAVE | PROP_UNDO, Affects::View},
     {2, "density", PROP_SAVE | PROP_UNDO, Affects::View},
@@ -1483,6 +1484,7 @@ inline constexpr std::array<PropInfo, 7> HISTOGRAM_PROPS = {{
     {4, "fill_alpha", PROP_SAVE | PROP_UNDO, Affects::Style},
     {5, "edge_width", PROP_SAVE | PROP_UNDO, Affects::Style},
     {6, "edge_color", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {7, "bin_range", PROP_SAVE | PROP_UNDO, Affects::View},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -1503,6 +1505,8 @@ inline std::vector<HistogramProp> diff(const spectra::doc::fb::HistogramStateT& 
         out.push_back(HistogramProp::EdgeWidth);
     if (!detail::same_value(a.edge_color, b.edge_color))
         out.push_back(HistogramProp::EdgeColor);
+    if (!detail::same_value(a.bin_range, b.bin_range))
+        out.push_back(HistogramProp::BinRange);
     return out;
 }
 
@@ -1534,6 +1538,9 @@ inline void copy_props(spectra::doc::fb::HistogramStateT& dst, const spectra::do
             break;
         case HistogramProp::EdgeColor:
             detail::copy_value(dst.edge_color, src.edge_color);
+            break;
+        case HistogramProp::BinRange:
+            detail::copy_value(dst.bin_range, src.bin_range);
             break;
         }
     }

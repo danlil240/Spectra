@@ -71,9 +71,23 @@ std::optional<PlotKind> plot_kind_of(const Series& s);
 // two values or a single distinct value.
 int histogram_auto_bins(std::span<const float> values);
 
+// The bins of all histograms on `ax` with the same edges: the automatic count
+// for their values taken together, from the smallest to the largest.
+struct HistogramBins
+{
+    int    count = 1;
+    double lo    = 0.0;   // on the x axis
+    double hi    = 0.0;
+};
+std::optional<HistogramBins> common_histogram_bins(const Axes& ax);   // nullopt: no values
+
+// Gives several histograms on `ax` these bins, so that their bars can be
+// compared, and drops an x label that names only one of them.
+void align_histograms(Axes& ax);
+
 // Finite y values of a line, scatter or bar series with its y offset applied,
-// in sample order; a histogram's raw values.  Empty for other types.
-std::vector<float> finite_values(const Series& s);
+// in sample order; a histogram's values.  Empty for other types.
+std::vector<double> finite_values(const Series& s);
 // !finite_values(s).empty(), without copying: stops at the first one.
 bool has_finite_value(const Series& s);
 
@@ -101,7 +115,7 @@ bool                 figure_has_room_for_subplot(const Figure& fig);
 Axes*                histogram_axes(Figure& fig, Axes* near, const Series* ignore = nullptr);
 
 // Make `ax` read as a histogram of `values_label`: plain (not date/time) x
-// axis labelled with it, y labelled "Count", unless labels are set already.
+// axis labelled with it, y labelled "Count", its histograms aligned.
 void prepare_histogram_axes(Axes& ax, const std::string& values_label);
 
 // Replace `s` (on `ax`) by itself drawn as `kind`, at once and without undo:

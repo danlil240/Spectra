@@ -12,6 +12,8 @@
 #include <memory>
 #include <utility>
 
+#include "core/data_origin.hpp"
+#include "core/series_columns.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/figures/subplot_ops.hpp"
@@ -168,28 +170,58 @@ int histogram_auto_bins(std::span<const float> values)
     return clamp_bins(std::max(std::ceil(std::sqrt(nd)), sturges));
 }
 
-std::vector<float> finite_values(const Series& s)
+std::optional<HistogramBins> common_histogram_bins(const Axes& ax)
 {
-    std::vector<float> out;
-    if (const auto* hist = dynamic_cast<const HistogramSeries*>(&s))
+    std::vector<double> all;
+    for (const auto& sp : ax.series())
+        if (dynamic_cast<const HistogramSeries*>(sp.get()))
+        {
+            const std::vector<double> values = finite_values(*sp);
+            all.insert(all.end(), values.begin(), values.end());
+        }
+    if (all.empty())
+        return std::nullopt;
+    const auto [lo, hi] = std::ranges::minmax(all);
+    return HistogramBins{
+        histogram_auto_bins(detail::to_float_offsets(all, detail::choose_data_origin(all))),
+        lo,
+        hi};
+}
+
+void align_histograms(Axes& ax)
+{
+    std::vector<HistogramSeries*> histograms;
+    for (auto& sp : ax.series_mut())
+        if (auto* h = dynamic_cast<HistogramSeries*>(sp.get()))
+            histograms.push_back(h);
+    if (histograms.size() < 2)
+        return;
+    if (const auto bins = common_histogram_bins(ax))
+        for (HistogramSeries* h : histograms)
+            h->bins(bins->count).bin_range(bins->lo - h->x_offset(), bins->hi - h->x_offset());
+    const auto names_one = [&ax](const HistogramSeries* h) { return h->label() == ax.xlabel(); };
+    if (std::ranges::any_of(histograms, names_one))
+        ax.xlabel("");
+}
+
+std::vector<double> finite_values(const Series& s)
+{
+    std::vector<double> out;
+    const auto          add = [&out](const auto& stored, double offset)
     {
-        for (float v : hist->raw_values())
-            if (std::isfinite(v))
+        out.reserve(stored.size());
+        for (size_t i = 0; i < stored.size(); ++i)
+            if (const double v = static_cast<double>(stored[i]) + offset; std::isfinite(v))
                 out.push_back(v);
-        return out;
-    }
-    std::span<const float> x;
-    std::span<const float> y;
-    if (!samples_of(s, x, y))
-        return out;
-    const double y_off = s.y_offset();
-    out.reserve(y.size());
-    for (float v : y)
-    {
-        const double logical = static_cast<double>(v) + y_off;
-        if (std::isfinite(v) && std::isfinite(logical))
-            out.push_back(static_cast<float>(logical));
-    }
+    };
+    if (const auto* hist = dynamic_cast<const HistogramSeries*>(&s))
+        add(hist->raw_values(), s.x_offset());
+    else if (const auto* line = dynamic_cast<const LineSeries*>(&s))
+        add(y_samples(*line), s.y_offset());
+    else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
+        add(y_samples(*scatter), s.y_offset());
+    else if (const auto* bars = dynamic_cast<const BarSeries*>(&s))
+        add(bars->bar_heights(), s.y_offset());
     return out;
 }
 
@@ -315,17 +347,23 @@ std::optional<SeriesSnapshot> snapshot_as(const Series& s, PlotKind kind)
             break;
         }
         case PlotKind::Histogram:
-            snap.type   = SeriesSnapshot::Type::Histogram;
-            snap.y_data = finite_values(s);
+        {
+            // Values that are close together but far from zero stay relative to
+            // an origin: floats would round them into a few steps.
+            const std::vector<double> values = finite_values(s);
+            const double              origin = detail::choose_data_origin(values);
+            snap.type                        = SeriesSnapshot::Type::Histogram;
+            snap.y_data                      = detail::to_float_offsets(values, origin);
             snap.x_data.clear();
             snap.x_doubles.clear();
             snap.y_doubles.clear();
-            snap.x_offset        = 0.0;
+            snap.x_offset        = origin;
             snap.y_offset        = 0.0;
             snap.hist_bins       = histogram_auto_bins(snap.y_data);
             snap.hist_cumulative = false;
             snap.hist_density    = false;
             break;
+        }
     }
     return snap;
 }
@@ -368,6 +406,7 @@ void prepare_histogram_axes(Axes& ax, const std::string& values_label)
     ax.xaxis_datetime(false);
     ax.xlabel(values_label);
     ax.ylabel("Count");
+    align_histograms(ax);
 }
 
 Series* convert_series_now(Axes& ax, Series& s, PlotKind kind)
@@ -450,7 +489,17 @@ std::vector<Series*> add_histograms(const series_ops::Host&     host,
     if (snaps.size() > 1 || !fresh)
         for (auto& snap : snaps)
             snap.fill.fill_alpha = 0.5f;
-    auto made = series_ops::add_series(host, {figure, &ax}, snaps, description);
+    std::vector<Series*> made;
+    const auto           add = [&](StructureChange&)
+    {
+        made = series_ops::add_series(host, {figure, &ax}, snaps, description);
+        if (!made.empty() && !fresh)
+            align_histograms(ax);
+    };
+    Figure* const fig = host.figure ? host.figure(figure) : nullptr;
+    if (!fig)
+        return made;
+    edit_structure(host.undo, *fig, description, add);
     if (!made.empty() && fresh)
     {
         prepare_histogram_axes(ax, values_label);

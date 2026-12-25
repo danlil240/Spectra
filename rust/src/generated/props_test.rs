@@ -458,6 +458,7 @@ impl Sampled for HistogramProp {
             (4, Self::FillAlpha(0.5)),
             (5, Self::EdgeWidth(2.5)),
             (6, Self::EdgeColor(Some(Color::rgba(0.25, 0.5, 0.75, 1.0)))),
+            (7, Self::BinRange(Some((0.25, 0.5)))),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -469,6 +470,7 @@ impl Sampled for HistogramProp {
             Self::FillAlpha(v) => v.same(s.fill_alpha()),
             Self::EdgeWidth(v) => v.same(s.edge_width()),
             Self::EdgeColor(v) => v.same(s.edge_color()),
+            Self::BinRange(v) => v.same(s.bin_range()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {

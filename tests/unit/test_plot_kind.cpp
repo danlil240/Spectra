@@ -83,6 +83,30 @@ std::vector<float> ramp(size_t n, float step = 1.0f)
     return v;
 }
 
+// The edges of @p h on the axis.
+std::vector<double> edges_of(const Series& h)
+{
+    std::vector<double> edges;
+    for (float e : dynamic_cast<const HistogramSeries&>(h).bin_edges())
+        edges.push_back(h.x_offset() + static_cast<double>(e));
+    return edges;
+}
+
+void expect_equal_edges(const Axes& ax, double lo, double hi)
+{
+    ASSERT_FALSE(ax.series().empty());
+    const auto first = edges_of(*ax.series()[0]);
+    EXPECT_NEAR(first.front(), lo, 1e-6);
+    EXPECT_NEAR(first.back(), hi, 1e-6);
+    for (const auto& s : ax.series())
+    {
+        const auto edges = edges_of(*s);
+        ASSERT_EQ(edges.size(), first.size()) << s->label();
+        for (size_t i = 0; i < edges.size(); ++i)
+            EXPECT_NEAR(edges[i], first[i], 1e-6) << s->label();
+    }
+}
+
 }   // namespace
 
 // ─── Bin count ──────────────────────────────────────────────────────────────
@@ -207,6 +231,29 @@ TEST(PlotKindConvert, HistogramCountsFiniteValuesWithAutoBins)
         total += c;
     EXPECT_FLOAT_EQ(total, 999.0f);
     EXPECT_FLOAT_EQ(hist->bin_edges().front(), 100.0f);
+}
+
+// Values close together far from zero (a latitude): floats would round them to a
+// few steps and fill the bins unevenly.
+TEST(PlotKindConvert, HistogramOfValuesFarFromZeroHasEvenBins)
+{
+    Fixture             f;
+    std::vector<double> x(1000);
+    std::vector<double> y(1000);
+    for (size_t i = 0; i < y.size(); ++i)
+    {
+        x[i] = static_cast<double>(i);
+        y[i] = 47.3977419 + 1e-7 * static_cast<double>(i);
+    }
+    const auto snap = snapshot_as(f.ax().line(x, y), PlotKind::Histogram);
+    ASSERT_TRUE(snap.has_value());
+    auto* hist = dynamic_cast<HistogramSeries*>(SeriesClipboard::paste_to(f.ax(), *snap));
+    ASSERT_NE(hist, nullptr);
+    ASSERT_EQ(hist->bin_counts().size(), 11u);
+    for (float count : hist->bin_counts())
+        EXPECT_NEAR(count, 91.0f, 1.0f);
+    EXPECT_NEAR(hist->x_offset() + hist->bin_edges().front(), y.front(), 1e-10);
+    EXPECT_NEAR(hist->x_offset() + hist->bin_edges().back(), y.back(), 1e-10);
 }
 
 TEST(PlotKindConvert, BlockedCases)
@@ -419,6 +466,43 @@ TEST(PlotKindHistogramUndo, OntoHistogramAxesUndoRemovesOnlyTheSeries)
     ASSERT_TRUE(f.undo.undo());
     EXPECT_EQ(f.ax().series().size(), 1u);
     EXPECT_EQ(live_axes(f.fig()), 1u);
+}
+
+// A second histogram on the axes: both get the same bins, undo gives the first
+// its own back.
+TEST(PlotKindHistogramUndo, HistogramsOnOneAxesGetTheSameBins)
+{
+    Fixture f;
+    auto&   first = f.ax().histogram(ramp(100, 0.1f), 7);
+    first.label("first");
+    f.ax().xlabel("first");
+    Figure     other;
+    auto&      line = other.subplot(1, 1, 1).line(ramp(100), ramp(100));
+    const auto r    = plot_histograms(f.host,
+                                   1,
+                                   &f.ax(),
+                                      {*snapshot_as(line, PlotKind::Histogram)},
+                                   "second",
+                                      {},
+                                      {},
+                                   "Plot as Histogram");
+    ASSERT_EQ(r.made.size(), 1u);
+    ASSERT_EQ(f.ax().series().size(), 2u);
+    expect_equal_edges(f.ax(), 0.0, 99.0);
+    EXPECT_EQ(f.ax().xlabel(), "");
+
+    // The bins go along with a copy.
+    const auto copy = SeriesClipboard::snapshot(*f.ax().series()[0]);
+    EXPECT_EQ(edges_of(*SeriesClipboard::paste_to(*other.axes_mut()[0], copy)),
+              edges_of(*f.ax().series()[0]));
+
+    ASSERT_TRUE(f.undo.undo());
+    ASSERT_EQ(f.ax().series().size(), 1u);
+    EXPECT_EQ(dynamic_cast<const HistogramSeries&>(*f.ax().series()[0]).bins(), 7);
+    expect_equal_edges(f.ax(), 0.0, 9.9);
+    EXPECT_EQ(f.ax().xlabel(), "first");
+    ASSERT_TRUE(f.undo.redo());
+    expect_equal_edges(f.ax(), 0.0, 99.0);
 }
 
 TEST(PlotKindHistogramUndo, NoRoomOpensAFigureThatUndoCloses)
@@ -676,6 +760,31 @@ TEST(PlotKindCsv, HistogramsOverlayOnPlainCountAxes)
     EXPECT_FLOAT_EQ(a->fill_alpha(), 0.5f);
     EXPECT_EQ(ax.ylabel(), "Count");
     EXPECT_FALSE(ax.xaxis_datetime());
+}
+
+// Bars of different widths cannot be compared by their height.
+TEST(PlotKindCsv, HistogramsInOnePlotHaveTheSameBins)
+{
+    std::string text = "t,north,south,far [m]\n";
+    for (int i = 0; i < 200; ++i)
+        text += std::to_string(i) + "," + std::to_string(10.0 + 0.01 * i) + ","
+                + std::to_string(5.0 + 0.1 * i) + "," + std::to_string(20.0 + 1e-5 * i) + "\n";
+    const auto data = csv(text);
+    Figure     fig;
+    plot_csv_selection(fig, nullptr, request_for(data, {1, 2, 3}, PlotKind::Histogram));
+    ASSERT_EQ(fig.axes().size(), 1u);
+    const Axes& ax = *fig.axes()[0];
+    ASSERT_EQ(ax.series().size(), 3u);
+    expect_equal_edges(ax, 5.0, 24.9);
+    EXPECT_EQ(ax.xlabel(), "");   // not "north"
+    EXPECT_LE(ax.x_limits().min, 5.0);
+    EXPECT_GE(ax.x_limits().max, 24.9);
+
+    // One column alone keeps its name and its own bins.
+    Figure alone;
+    plot_csv_selection(alone, nullptr, request_for(data, {1}, PlotKind::Histogram));
+    EXPECT_EQ(alone.axes()[0]->xlabel(), "north");
+    expect_equal_edges(*alone.axes()[0], 10.0, 11.99);
 }
 
 TEST(PlotKindCsv, HistogramSubplotsDoNotShareX)

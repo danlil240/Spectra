@@ -212,9 +212,9 @@ struct WorkspaceData
         size_t   axes_index   = 0;
         struct Step
         {
-            int   type    = 0;      // DataTransform::Type enum value
-            float param   = 0.0f;   // Scale/offset/clamp parameter
-            bool  enabled = true;
+            int    type    = 0;     // DataTransform::Type enum value
+            double param   = 0.0;   // Scale/offset/clamp parameter
+            bool   enabled = true;
         };
         std::vector<Step> steps;
     };

@@ -89,6 +89,13 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
          "accessibility.sonify_series"},
         [figure]() { return figure() ? Reason() : Reason("No figure is open"); });
 
+    set({"file.data_bindings"},
+        [ui]()
+        {
+            const LayoutSession& layouts = ui->layout_session;
+            return layouts.is_visible() || !layouts.slots().empty() ? Reason()
+                                                                    : Reason("No layout is open");
+        });
     set({"file.save_layout"},
         [figure]() { return figure() ? Reason() : Reason("Nothing to export"); });
 

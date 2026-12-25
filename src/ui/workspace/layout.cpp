@@ -178,12 +178,19 @@ std::string remap_dock_figures(const std::string&                               
 {
     std::string out;
     out.reserve(dock_state.size());
-    size_t pos = 0;
+    size_t pos     = 0;
+    bool   in_list = false;   // after a number of "figures":[1,2]
     while (pos < dock_state.size())
     {
         size_t next = std::string::npos;
         size_t klen = 0;
-        for (const char* key : {"\"figure\":", "\"active\":"})
+        in_list     = in_list && dock_state[pos] == ',';
+        if (in_list)
+        {
+            next = pos;
+            klen = 1;
+        }
+        for (const char* key : {"\"figure\":", "\"figures\":[", "\"active\":"})
         {
             const size_t p = dock_state.find(key, pos);
             if (p < next)
@@ -198,7 +205,8 @@ std::string remap_dock_figures(const std::string&                               
             break;
         }
         const size_t num_start = next + klen;
-        size_t       num_end   = num_start;
+        in_list                = in_list || dock_state[num_start - 1] == '[';
+        size_t num_end         = num_start;
         while (num_end < dock_state.size()
                && std::isdigit(static_cast<unsigned char>(dock_state[num_end])))
             ++num_end;

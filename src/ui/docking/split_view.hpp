@@ -53,6 +53,7 @@ class SplitPane
 
     // Unsplit: collapse this internal node back to a leaf, keeping the
     // child identified by keep_first (true = first child, false = second).
+    // This node becomes that child, id included; the other ids are gone.
     // Returns true on success, false if already a leaf.
     bool unsplit(bool keep_first = true);
 
@@ -250,8 +251,8 @@ class SplitViewManager
     void       begin_splitter_drag(SplitPane* splitter_pane, float mouse_pos);
     void       update_splitter_drag(float mouse_pos);
     void       end_splitter_drag();
-    bool       is_dragging_splitter() const { return dragging_splitter_ != nullptr; }
-    SplitPane* dragging_splitter() const { return dragging_splitter_; }
+    bool       is_dragging_splitter() const { return dragging_splitter() != nullptr; }
+    SplitPane* dragging_splitter() const;   // nullptr also when it is gone since
 
     // ── Root access ─────────────────────────────────────────────────────
 
@@ -280,10 +281,11 @@ class SplitViewManager
     Rect                       canvas_bounds_{};
     mutable std::mutex         mutex_;
 
-    // Splitter drag state
-    SplitPane* dragging_splitter_ = nullptr;
-    float      drag_start_pos_    = 0.0f;
-    float      drag_start_ratio_  = 0.5f;
+    // Splitter drag state.  The id, not the node: undo or closing a pane can
+    // replace the tree during the drag.
+    SplitPane::PaneId dragging_splitter_ = 0;   // 0 = none
+    float             drag_start_pos_    = 0.0f;
+    float             drag_start_ratio_  = 0.5f;
 
     // Callbacks
     SplitCallback      on_split_;

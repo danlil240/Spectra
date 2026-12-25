@@ -181,18 +181,24 @@ class RosPanels
     struct PanelSpec
     {
         const char*                  id;
-        const char*                  title;
+        const char*                  title;   // also of its window: that is how it is docked
         const char*                  category;
         spectra::ui::Icon            icon;
         spectra::ui::shell::DockSlot slot;
         bool                         default_visible;
         void (RosPanels::*draw)(bool* p_open);
+        void (RosPanels::*set_title)(const char* title);
     };
     static const std::vector<PanelSpec>& panel_specs();
 
 #endif
 
    private:
+    template <auto Member>
+    void set_title(const char* title)
+    {
+        (this->*Member)->set_title(title);
+    }
     void wire_callbacks();
     void update_topic_monitors(double now_s);
     void update_echo_subscription(double now_s);

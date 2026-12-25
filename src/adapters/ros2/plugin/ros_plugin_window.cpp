@@ -41,6 +41,7 @@
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/shell/menu_bar.hpp"
     #include "ui/shell/panel.hpp"
+    #include "ui/shell/panel_docking.hpp"
     #include "ui/shell/panel_registry.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -430,7 +431,8 @@ void RosPluginWindow::register_panels()
                              {
                                  if (scene)
                                  {
-                                     ImGuiWindowClass docked_only;
+                                     ImGuiWindowClass docked_only =
+                                         spectra::ui::shell::PanelDocking::window_class();
                                      docked_only.DockNodeFlagsOverrideSet =
                                          ImGuiDockNodeFlags_NoUndocking;
                                      ImGui::SetNextWindowClass(&docked_only);

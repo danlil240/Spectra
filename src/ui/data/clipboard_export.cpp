@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/mathtext.hpp"
 #include "core/series_columns.hpp"
 
 namespace spectra
@@ -445,7 +446,7 @@ std::string figure_series_table(const Figure&           figure,
             series.push_back(s);
             owners.emplace_back(s, ax.get());
             if (x_header.empty())
-                x_header = ax->xlabel();
+                x_header = mathtext::to_plain_text(ax->xlabel());
         }
     }
     if (series.empty())

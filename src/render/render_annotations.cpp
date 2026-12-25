@@ -306,7 +306,7 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
     std::vector<std::string> labels;
     labels.reserve(entries.size());
     for (const Series* s : entries)
-        labels.push_back(legend_layout::entry_label(axes, *s));
+        labels.push_back(legend_text(axes, *s));
 
     // Only the automatic size may fall back to the smaller tick font before
     // entries are summarised; an explicit font_size is always honoured.

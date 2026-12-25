@@ -588,6 +588,20 @@ std::string to_plain_text(std::string_view text)
     return out;
 }
 
+std::string literal(std::string_view name)
+{
+    if (!has_markup(name) || to_plain_text(name) == name)
+        return std::string(name);
+    std::string out;
+    for (const char c : name)
+    {
+        if (c == '$')
+            out += '\\';
+        out += c;
+    }
+    return out;
+}
+
 float layout(std::vector<Run>& runs, const AdvanceFn& advance)
 {
     struct Stack

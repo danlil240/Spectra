@@ -1996,7 +1996,7 @@ struct LegendEntry
 
 LegendEntry legend_entry_for(const AxesBase& axes, const Series& s, const SvgStyle& st)
 {
-    return {legend_layout::entry_label(axes, s),
+    return {legend_text(axes, s),
             legend_swatch(s),
             legend_layout::swatch_colormap_color(s).value_or(theme_series_color(s, st)),
             series_alpha(s)};

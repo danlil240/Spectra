@@ -15,6 +15,7 @@
 
     #include "axis_readout.hpp"
     #include "core/bidi.hpp"
+    #include "core/mathtext.hpp"
     #include "core/series_columns.hpp"
     #include "overlay_text_fit.hpp"
     #include "readout_format.hpp"
@@ -563,17 +564,17 @@ void Tooltip::draw_3d(const NearestPointResult& nearest,
     if (nearest.series)
         series_color = nearest.series->color();
 
-    const char* lbl_x = "X";
-    const char* lbl_y = "Y";
-    const char* lbl_z = "Z";
+    std::string lbl_x = "X";
+    std::string lbl_y = "Y";
+    std::string lbl_z = "Z";
     if (nearest.axes3d)
     {
         if (!nearest.axes3d->xlabel().empty())
-            lbl_x = nearest.axes3d->xlabel().c_str();
+            lbl_x = mathtext::to_plain_text(nearest.axes3d->xlabel());
         if (!nearest.axes3d->ylabel().empty())
-            lbl_y = nearest.axes3d->ylabel().c_str();
+            lbl_y = mathtext::to_plain_text(nearest.axes3d->ylabel());
         if (!nearest.axes3d->zlabel().empty())
-            lbl_z = nearest.axes3d->zlabel().c_str();
+            lbl_z = mathtext::to_plain_text(nearest.axes3d->zlabel());
     }
 
     const float scale     = ui::overlay_scale();

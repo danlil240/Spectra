@@ -8,6 +8,9 @@
 #include <spectra/series3d.hpp>
 #include <spectra/series_stats.hpp>
 
+#include "core/data_binding.hpp"
+#include "core/mathtext.hpp"
+
 namespace spectra
 {
 
@@ -98,6 +101,16 @@ DashPattern legend_dash_pattern(LineStyle style, float length)
             break;
     }
     return p;
+}
+
+std::string legend_text(const AxesBase& axes, const Series& s)
+{
+    std::string text    = legend_layout::entry_label(axes, s);
+    const auto  binding = parse_data_binding(s.data_binding());
+    // Also "column (file)", for a column that two files have.
+    if (binding && !binding->field.empty() && s.label().starts_with(binding->field))
+        return mathtext::literal(text);
+    return text;
 }
 
 float legend_line_width(const LegendSwatch& swatch)

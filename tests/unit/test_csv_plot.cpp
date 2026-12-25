@@ -19,6 +19,8 @@
 #include "ui/data/time_axis.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "core/data_binding.hpp"
+#include "core/mathtext.hpp"
+#include "draw/legend.hpp"
 
 using namespace spectra;
 
@@ -597,6 +599,35 @@ TEST(CsvPlot, AddingAColumnRefitsAnUnzoomedView)
 
 // QA S1-36 / S5-19: the same column name from two files was shown as "alt"
 // twice in the legend, with nothing to tell which file each came from.
+// The axis labels and the legends of pictures read "$...$" as math; the name of a
+// column is none.  The user's own text is.
+TEST(CsvPlot, DollarSignsInColumnNamesAreDrawn)
+{
+    const std::string names[] =
+        {"cost_$ vs rev_$", "$A_open - $B_close", "Price ($); Fee ($)", "$x$", "Price ($)", "a\\$"};
+    for (const std::string& name : names)
+    {
+        SCOPED_TRACE(name);
+        const auto  data = parse(name + ",y_1\n0,1\n1,2\n");
+        const auto  same = parse("t," + name + "\n0,1\n1,2\n");
+        Figure      fig;
+        Axes&       ax   = fig.subplot(1, 1, 1);
+        LineSeries* line = plot_csv_column(ax, *data, "a.csv", 0, 1);
+        ASSERT_NE(line, nullptr);
+        EXPECT_EQ(mathtext::to_plain_text(ax.xlabel()), name);
+        LineSeries* first  = plot_csv_column(ax, *same, "a$.csv", 0, 1);
+        const auto  legend = [&](const Series& s)
+        { return mathtext::to_plain_text(legend_text(ax, s)); };
+        EXPECT_EQ(first->label(), name);
+        EXPECT_EQ(legend(*first), name);
+        LineSeries* second = plot_csv_column(ax, *same, "b$.csv", 0, 1);
+        EXPECT_EQ(legend(*first), name + " (a$)");
+        EXPECT_EQ(legend(*second), name + " (b$)");
+        first->label("$\\alpha$");
+        EXPECT_EQ(legend(*first), "\xce\xb1");
+    }
+}
+
 TEST(CsvPlot, SameColumnFromTwoFilesIsNamedByFile)
 {
     const auto  a = parse("t,alt,speed\n0,1,5\n1,2,6\n");

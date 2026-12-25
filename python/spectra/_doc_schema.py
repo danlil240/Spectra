@@ -73,6 +73,8 @@ OBJECTS = {
         ("twin_of", 3, 10, "Int", None, None),
         ("annotations", 4, 12, "Vector", 'Obj', 'AnnotationState'),
         ("id", 5, 14, "ULong", None, None),
+        ("share_x", 6, 16, "Int", None, None),
+        ("share_y", 7, 18, "Int", None, None),
     )),
     "AxesState": (False, 1, 0, (
         ("title", 0, 4, "String", None, None),

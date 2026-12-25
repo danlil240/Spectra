@@ -29,12 +29,15 @@ struct Bag
 };
 
 // Writes `values` on `topic`, one message every `step_ns` from `start_ns`, into
-// a new folder under the temp directory named after `name`.
+// a new folder under the temp directory named after `name`.  Nothing is recorded for
+// `silence_ns` before the message `silence_before`.
 inline Bag write(const std::string&         name,
                  const std::string&         topic,
                  const std::vector<double>& values,
-                 int64_t                    start_ns = 1000LL * 1000000000LL,
-                 int64_t                    step_ns  = 100000000LL)
+                 int64_t                    start_ns       = 1000LL * 1000000000LL,
+                 int64_t                    step_ns        = 100000000LL,
+                 int64_t                    silence_ns     = 0,
+                 size_t                     silence_before = 0)
 {
     namespace fs = std::filesystem;
     Bag        bag;
@@ -68,7 +71,8 @@ inline Bag write(const std::string&         name,
                 bag_msg->topic_name = topic;
                 spectra::adapters::ros2::bag_compat::set_bag_message_timestamp(
                     *bag_msg,
-                    start_ns + static_cast<int64_t>(i) * step_ns);
+                    start_ns + static_cast<int64_t>(i) * step_ns
+                        + (i >= silence_before ? silence_ns : 0));
                 bag_msg->serialized_data =
                     std::shared_ptr<rcutils_uint8_array_t>(new rcutils_uint8_array_t,
                                                            [](rcutils_uint8_array_t* a)

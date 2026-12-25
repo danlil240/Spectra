@@ -13,6 +13,8 @@
 #include <spectra/series.hpp>
 
 #include <chrono>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/float64.hpp>
@@ -162,6 +164,45 @@ TEST_F(RosBagPlotsTest, ExpressionAndXyReadTheirFieldsFromTheBag)
         bag_plots_->plot({.topic = "/bag_plots/s", .field = "nope"}, fig.subplot(1, 2, 1), error),
         nullptr);
     EXPECT_EQ(fig.subplot(1, 2, 1).series().size(), 1u);
+}
+
+// As a live line: nothing was measured there.
+TEST_F(RosBagPlotsTest, NanAndSilenceBreakTheLine)
+{
+    constexpr double    nan = std::numeric_limits<double>::quiet_NaN();
+    std::vector<double> values;
+    for (int i = 0; i < 30; ++i)
+        values.push_back(i >= 5 && i < 10 ? nan : i);
+    open_bag(float64_test_bag::write("bag_plots_gaps",
+                                     "/bag_plots/g",
+                                     values,
+                                     1000LL * 1000000000LL,
+                                     100000000LL,
+                                     /*silence_ns=*/5000000000LL,
+                                     /*silence_before=*/20));
+    Figure            fig;
+    std::string       error;
+    const RosPlotSpec plain{.topic = "/bag_plots/g", .field = "data"};
+    const RosPlotSpec doubled{.expression = "2 * $a",
+                              .inputs     = {{"$a", "/bag_plots/g", "data", ""}}};
+    for (const RosPlotSpec& spec : {plain, doubled})
+    {
+        LineSeries* line = bag_plots_->plot(spec, fig.subplot(1, 1, 1), error);
+        ASSERT_NE(line, nullptr) << error;
+        ASSERT_TRUE(load({&fig}));
+        const std::vector<double> x = xs(*line);
+        const std::vector<double> y = ys(*line);
+        std::vector<double>       breaks;
+        for (size_t i = 0; i < y.size(); ++i)
+        {
+            if (std::isnan(y[i]))
+                breaks.push_back(x[i]);
+        }
+        ASSERT_EQ(breaks.size(), 2u);
+        EXPECT_NEAR(breaks[0], 0.5, 1e-6);
+        EXPECT_NEAR(breaks[1], 0.5 * (1.9 + 7.0), 1e-6);
+        EXPECT_EQ(y.size(), 25u + 2u);
+    }
 }
 
 // Bag Info's Plot sends the topic alone (its type is only in the bag): the

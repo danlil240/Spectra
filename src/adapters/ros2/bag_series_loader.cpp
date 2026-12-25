@@ -370,11 +370,18 @@ bool BagSeriesLoader::run_job(const Job& job, std::vector<BagSeriesResult>& resu
 
         for (size_t k = 0; k < tw.result_index.size(); ++k)
         {
-            const double value = tw.values[k];
+            const double     value = tw.values[k];
+            BagSeriesResult& res   = results[tw.result_index[k]];
             if (std::isnan(value))
-                continue;
-            BagSeriesResult& res = results[tw.result_index[k]];
-            const int64_t    t_ns =
+            {
+                // One NaN breaks the line.  An element that this message does not have, as
+                // when two nodes publish the topic with arrays of their own, is no sample.
+                double element = 0.0;
+                if (res.y.empty() || std::isnan(res.y.back())
+                    || !tw.accessors[k].extract(tw.decoder->message(), element))
+                    continue;
+            }
+            const int64_t t_ns =
                 choose_sample_time_ns(res.request.time_source, stamp_ns, msg.timestamp_ns);
             res.x.push_back(static_cast<double>(t_ns - start_ns) * 1e-9);
             res.y.push_back(value);

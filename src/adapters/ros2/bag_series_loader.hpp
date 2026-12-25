@@ -60,7 +60,7 @@ struct BagSeriesResult
 {
     BagSeriesRequest    request;
     std::vector<double> x;   // seconds from the bag start
-    std::vector<double> y;   // raw field values (no scale or offset)
+    std::vector<double> y;   // raw field values (no scale or offset); one NaN per run of them
     std::string         error;
 
     bool ok() const { return error.empty(); }

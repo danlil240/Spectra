@@ -5,8 +5,12 @@
 #include <spectra/series.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
 #include <utility>
 
+#include "data/live_gap.hpp"
 #include "figure_lines.hpp"
 #include "message_introspector.hpp"
 #include "ros_core.hpp"
@@ -15,6 +19,42 @@
 
 namespace spectra::adapters::ros2
 {
+
+namespace
+{
+
+// A NaN where nothing was recorded for a while, as a live line gets one.
+void break_at_silences(std::vector<double>& x, std::vector<double>& y)
+{
+    LiveGapDetector     gap;
+    std::vector<double> with_x;
+    std::vector<double> with_y;
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const bool silent = gap.gap_before(x[i]);
+        if (!silent && with_x.empty())
+            continue;
+        if (with_x.empty())   // most lines have none, and no copy
+        {
+            with_x.assign(x.begin(), x.begin() + static_cast<std::ptrdiff_t>(i));
+            with_y.assign(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        if (silent && !std::isnan(with_y.back()))
+        {
+            with_x.push_back(0.5 * (x[i - 1] + x[i]));
+            with_y.push_back(std::numeric_limits<double>::quiet_NaN());
+        }
+        with_x.push_back(x[i]);
+        with_y.push_back(y[i]);
+    }
+    if (!with_x.empty())
+    {
+        x.swap(with_x);
+        y.swap(with_y);
+    }
+}
+
+}   // namespace
 
 RosBagPlots::RosBagPlots(RosCore& core, RosPluginBag& bag)
     : core_(core), bag_(bag), bag_generation_(bag.generation())
@@ -255,6 +295,8 @@ void RosBagPlots::show(LineSeries& line, Axes& ax, const Pending& read)
     }
     for (double& v : y)
         v = v * spec.scale + spec.offset;
+    if (!spec.is_xy())
+        break_at_silences(x, y);
     line.set_data_binding(plot_binding(spec));
     line.set_x(std::span<const double>(x));
     line.set_y(std::span<const double>(y));

@@ -10,6 +10,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 
+#include "core/figure_layout.hpp"
 #include "render/renderer.hpp"
 #include "render/series_type_registry.hpp"
 
@@ -338,6 +339,28 @@ TEST(FigureBackgroundRegion, FollowsCanvasOffsetAndClamps)
     EXPECT_FLOAT_EQ(r.x, 0.0f);
     EXPECT_FLOAT_EQ(r.y, 0.0f);
     EXPECT_FLOAT_EQ(r.h, 600.0f + st.margin_bottom);
+}
+
+// The window lays the axes out with more room at the right than the figure's own margin.
+TEST(FigureBackgroundRegion, FillsThePageOfTheLayout)
+{
+    Figure fig({1000, 800});
+    fig.subplot(2, 1, 1);
+    fig.subplot(2, 1, 2);
+    const auto&   st = fig.style();
+    const Margins wide{st.margin_left, st.margin_right + 40.0f, st.margin_bottom, st.margin_top};
+    layout_figure(fig, Rect{100.0f, 50.0f, 600.0f, 400.0f}, wide);
+    Rect r = Renderer::figure_background_region(fig);
+    EXPECT_FLOAT_EQ(r.x, 100.0f);
+    EXPECT_FLOAT_EQ(r.y, 50.0f);
+    EXPECT_FLOAT_EQ(r.w, 600.0f);
+    EXPECT_FLOAT_EQ(r.h, 400.0f);
+
+    // Higher than the window and scrolled: down to the end of what shows.
+    layout_figure(fig, Rect{100.0f, -200.0f, 600.0f, 400.0f}, wide, 600.0f);
+    r = Renderer::figure_background_region(fig);
+    EXPECT_FLOAT_EQ(r.y, 0.0f);
+    EXPECT_FLOAT_EQ(r.h, 800.0f);
 }
 
 TEST(FigureBackgroundRegion, NoAxesCoversWholeFigure)

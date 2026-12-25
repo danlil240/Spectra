@@ -333,7 +333,8 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
                                              16.0f,
                                              theme_colors(),
                                              glow,
-                                             master);
+                                             master,
+                                             figure.style().background_override);
 
     // Draw interactive page scrollbar when subplots overflow the visible canvas area
     if (figure.needs_scroll(bounds.h))

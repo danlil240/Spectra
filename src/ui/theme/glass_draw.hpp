@@ -363,7 +363,8 @@ inline void draw_vision_canvas_frame(ImDrawList*        dl,
                                      float              rounding,
                                      const ThemeColors& colors,
                                      float              glow_strength,
-                                     float              master_intensity)
+                                     float              master_intensity,
+                                     bool               own_page = false)
 {
     const float glow   = std::clamp(glow_strength, 0.0f, 1.0f);
     const float master = std::clamp(master_intensity, 0.0f, 1.0f);
@@ -403,6 +404,20 @@ inline void draw_vision_canvas_frame(ImDrawList*        dl,
                       kPi * 2.0f,
                       16);
         dl->PathFillConvex(chrome_col);
+
+        // A figure with a page colour of its own paints square bottom corners too.
+        if (own_page)
+        {
+            const ImU32 canvas_col = color_u32(colors.bg_canvas);
+            dl->PathLineTo(ImVec2(p0.x, p1.y));
+            dl->PathLineTo(ImVec2(p0.x, p1.y - rounding));
+            dl->PathArcTo(ImVec2(p0.x + rounding, p1.y - rounding), rounding, kPi, kPi * 0.5f, 16);
+            dl->PathFillConvex(canvas_col);
+            dl->PathLineTo(ImVec2(p1.x, p1.y));
+            dl->PathLineTo(ImVec2(p1.x, p1.y - rounding));
+            dl->PathArcTo(ImVec2(p1.x - rounding, p1.y - rounding), rounding, 0.0f, kPi * 0.5f, 16);
+            dl->PathFillConvex(canvas_col);
+        }
     }
 
     // Soft shadow drop (grounds the canvas).
@@ -451,11 +466,11 @@ inline void draw_vision_canvas_frame(ImDrawList*        dl,
                 corner_flags,
                 1.0f);
 
-    // Subtle inner shadow / vignette on dark themes only (black vignette muddies light white
-    // canvases).
+    // Subtle inner shadow / vignette on dark themes only: it muddies light canvases and the
+    // page of a figure with its own colour.
     const float bg_luma =
         0.2126f * colors.bg_canvas.r + 0.7152f * colors.bg_canvas.g + 0.0722f * colors.bg_canvas.b;
-    if (bg_luma < 0.5f)
+    if (bg_luma < 0.5f && !own_page)
     {
         const float vignette_band = std::min(24.0f, (p1.y - p0.y) * 0.10f);
         const int   vignette_a    = static_cast<int>(ui::tokens::CANVAS_VIGNETTE_ALPHA * 255.0f

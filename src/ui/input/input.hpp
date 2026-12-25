@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -561,6 +562,9 @@ class InputHandler
 
     // Visible canvas height for page scroll
     float visible_height_ = 0.0f;
+    // Where the wheel scrolled the page last.  It goes on until the pointer moves,
+    // also over the plots that come under it.
+    std::optional<std::pair<double, double>> page_wheel_at_;
 
     // Plot interaction bounds (set each frame from LayoutManager / dock content_bounds).
     Rect interaction_rect_{};

@@ -2259,8 +2259,12 @@ AxisGutter InputHandler::hit_test_gutter(double screen_x, double screen_y, Axes*
         // As wide as the tick labels, which grow with the text.
         const float      x_band = AXIS_GUTTER_X_BAND * ax->text_scale();
         const float      y_band = AXIS_GUTTER_Y_BAND * ax->text_scale();
-        const AxisGutter g =
-            hit_test_axis_gutter(ax->viewport(), screen_x, screen_y, x_band, y_band);
+        const AxisGutter g      = hit_test_axis_gutter(ax->viewport(),
+                                                  screen_x,
+                                                  screen_y,
+                                                  // None between plots that share an axis.
+                                                  ax->x_tick_labels_visible() ? x_band : 0.0f,
+                                                  ax->y_tick_labels_visible() ? y_band : 0.0f);
         if (g != AxisGutter::None)
         {
             if (out_axes)

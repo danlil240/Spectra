@@ -817,6 +817,20 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     cmds.push_back(
         {"view.pan_down", "Pan Down", "Down", "View", 0, [pan_view]() { pan_view(0.0, -0.1); }});
 
+    // ─── Page of subplots ────────────────────────────────────────────────
+    const auto page = [&](float pages)
+    {
+        const float visible = input_handler.visible_height();
+        if (active_figure)
+            scroll_page(*active_figure, visible, pages * visible);
+    };
+    cmds.push_back({"view.page_up", "Scroll Page Up", "PageUp", "View", 0, [page]() {
+                        page(-PAGE_KEY_STEP);
+                    }});
+    cmds.push_back({"view.page_down", "Scroll Page Down", "PageDown", "View", 0, [page]() {
+                        page(PAGE_KEY_STEP);
+                    }});
+
     // ─── 3D camera views ─────────────────────────────────────────────────
     // Apply `fn` to the 3D axes under the cursor, or else to every 3D axes
     // of the active figure, as one undo step.  `fn` gets the figure that owns

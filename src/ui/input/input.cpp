@@ -1092,14 +1092,32 @@ void InputHandler::on_scroll(double x_offset,
     AxisGutter gutter      = AxisGutter::None;
     if (!hit_base)
         gutter = hit_test_gutter(cursor_x, cursor_y, &gutter_axes);
-    if (gutter != AxisGutter::None && gutter_axes)
+    const bool pages = figure_ && visible_height_ > 0.0f && figure_->needs_scroll(visible_height_);
+    const bool on_page =
+        pages && page_wheel_at_
+        && std::hypot(cursor_x - page_wheel_at_->first, cursor_y - page_wheel_at_->second)
+               < click_distance();
+    if (!on_page)
+        page_wheel_at_.reset();
+    if (on_page || (!hit_base && !gutter_axes))
+    {
+        // Cursor is not over any axes: scroll a page of subplots instead of zooming.
+        if (pages)
+        {
+            scroll_page(*figure_, visible_height_, -static_cast<float>(y_offset) * PAGE_WHEEL_STEP);
+            if (!on_page)
+                page_wheel_at_ = {cursor_x, cursor_y};
+        }
+        return;
+    }
+    if (gutter_axes)
     {
         // Over the tick labels: zoom / pan that axis only.
         active_axes_base_ = gutter_axes;
         active_axes_      = gutter_axes;
         wheel_axes        = gutter == AxisGutter::X ? ViewAxes::X : ViewAxes::Y;
     }
-    else if (hit_base)
+    else
     {
         active_axes_base_ = hit_base;
         active_axes_      = nullptr;
@@ -1114,21 +1132,6 @@ void InputHandler::on_scroll(double x_offset,
                 }
             }
         }
-    }
-    else if (figure_ && figure_->needs_scroll(visible_height_) && visible_height_ > 0.0f)
-    {
-        // Cursor is not over any axes and the figure has scrollable overflow.
-        // Scroll the page instead of zooming.
-        constexpr float SCROLL_SPEED = 40.0f;
-        float new_offset = figure_->scroll_offset_y() - static_cast<float>(y_offset) * SCROLL_SPEED;
-        float max_scroll = std::max(0.0f, figure_->content_height() - visible_height_);
-        new_offset       = std::clamp(new_offset, 0.0f, max_scroll);
-        figure_->set_scroll_offset_y(new_offset);
-        return;
-    }
-    else
-    {
-        return;
     }
 
     // 3D: the camera zooms toward the cursor; Shift+wheel scales the ranges.

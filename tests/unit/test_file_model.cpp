@@ -3147,6 +3147,16 @@ TEST_F(FileModelFixture, ACommandThatCannotWorkSaysWhy)
 
     EXPECT_EQ(reason("tool.measure"), "");
 
+    ui.input_handler.set_visible_height(600.0f);
+    active_figure_->set_content_height(600.0f);
+    EXPECT_EQ(reason("view.page_down"), "All plots of the figure are in view");
+    active_figure_->set_content_height(1000.0f);
+    EXPECT_EQ(reason("view.page_down"), "");
+    ASSERT_TRUE(ui.cmd_registry.execute("view.page_down"));
+    EXPECT_FLOAT_EQ(active_figure_->scroll_offset_y(), 400.0f);
+    ASSERT_TRUE(ui.cmd_registry.execute("view.page_up"));
+    EXPECT_FLOAT_EQ(active_figure_->scroll_offset_y(), 0.0f);
+
     Axes& ax = *active_figure_->axes()[0];
     ui.imgui_ui->select_series(active_figure_, &ax, 0, ax.series()[0].get(), 0);
     EXPECT_EQ(reason("series.copy"), "");

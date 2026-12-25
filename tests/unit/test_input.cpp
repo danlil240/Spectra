@@ -756,6 +756,39 @@ TEST_F(MultiAxesInputTest, SelectBoxCanStartBesideThePlots)
     EXPECT_FALSE(handler_.is_select_rect_active());
 }
 
+// In the gap below a plot without X tick labels the wheel scrolls the page of subplots.
+TEST_F(MultiAxesInputTest, TheWheelScrollsThePageBetweenPlotsThatShareX)
+{
+    auto&        ax = *fig_->axes()[0];
+    const auto&  vp = ax.viewport();
+    const double x = vp.x + 40.0, y = vp.y + vp.h + 8.0;
+    fig_->set_content_height(1000.0f);
+    handler_.set_visible_height(600.0f);
+    const auto width = [&] { return ax.x_limits().max - ax.x_limits().min; };
+
+    handler_.on_scroll(0.0, -1.0, x, y);   // over tick labels: zooms X
+    EXPECT_GT(width(), 10.5);
+    EXPECT_FLOAT_EQ(fig_->scroll_offset_y(), 0.0f);
+
+    ax.set_tick_labels_visible(false, true);
+    const double before = width();
+    handler_.on_scroll(0.0, -1.0, x, y);
+    EXPECT_DOUBLE_EQ(width(), before);
+    EXPECT_FLOAT_EQ(fig_->scroll_offset_y(), 40.0f);
+
+    // It goes on when a plot comes under the pointer, until the pointer moves.
+    const double in_plot = vp.y + vp.h - 8.0;
+    fig_->set_scroll_offset_y(0.0f);
+    handler_.on_scroll(0.0, -1.0, x + 20.0, y);
+    ax.set_viewport({vp.x, vp.y + 40.0f, vp.w, vp.h});
+    handler_.on_scroll(0.0, -100.0, x + 20.0, y);
+    EXPECT_FLOAT_EQ(fig_->scroll_offset_y(), 400.0f);
+    EXPECT_DOUBLE_EQ(width(), before);
+    handler_.on_scroll(0.0, -1.0, x + 20.0, in_plot - 20.0);
+    EXPECT_GT(width(), before);
+    EXPECT_FLOAT_EQ(fig_->scroll_offset_y(), 400.0f);
+}
+
 TEST_F(MultiAxesInputTest, FocusLostCancelsActiveDrag)
 {
     auto& ax1 = *fig_->axes()[0];

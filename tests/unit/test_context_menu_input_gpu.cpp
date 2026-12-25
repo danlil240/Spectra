@@ -382,6 +382,21 @@ TEST_F(ContextMenuInputGpu, ALegendDoubleClickIsOneUndoStep)
     EXPECT_EQ(shown(), "abc");
 }
 
+TEST_F(ContextMenuInputGpu, TheWheelScrollsThePageOverItsScrollbar)
+{
+    frame(1.0f, 1.0f);   // the layout
+    const Rect canvas = ui_->get_layout_manager().canvas_rect();
+    fig_.set_content_height(canvas.h + 300.0f);
+    const float x = canvas.x + canvas.w - 8.0f, y = canvas.y + canvas.h * 0.25f;
+    for (int i = 0; i < 3; ++i)
+        frame(x, y);
+    ASSERT_FLOAT_EQ(fig_.scroll_offset_y(), 0.0f);
+    frame(x, y, false, -2.0f);
+    EXPECT_FLOAT_EQ(fig_.scroll_offset_y(), 80.0f);
+    frame(canvas.x + canvas.w * 0.5f, y, false, -2.0f);
+    EXPECT_FLOAT_EQ(fig_.scroll_offset_y(), 80.0f);
+}
+
 // Shift and a box add to the selection, as Shift and a click do.
 TEST_F(ContextMenuInputGpu, AShiftBoxAddsToTheSelection)
 {

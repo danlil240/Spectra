@@ -570,6 +570,10 @@ void ShortcutManager::register_defaults()
     bind({KEY_D, KeyMod::None}, "view.add_data_tip");
     bind({KEY_DOWN, KeyMod::None}, "view.pan_down");
 
+    // A page of subplots taller than the window
+    bind({KEY_PAGE_UP, KeyMod::None}, "view.page_up");
+    bind({KEY_PAGE_DOWN, KeyMod::None}, "view.page_down");
+
     // Command palette
     bind({KEY_K, KeyMod::Control}, "app.command_palette");
 

@@ -382,6 +382,10 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
                 scroll_off = new_scroll;
                 thumb_y    = sb_y + rel * track_h;
             }
+            else if (track_hovered)
+            {
+                scroll_page(figure, bounds.h, -ImGui::GetIO().MouseWheel * PAGE_WHEEL_STEP);
+            }
 
             // Determine thumb visual state
             bool thumb_hovered = track_hovered && ImGui::GetIO().MousePos.y >= thumb_y

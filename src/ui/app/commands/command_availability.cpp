@@ -94,6 +94,17 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
     set({"file.save_layout"},
         [figure]() { return figure() ? Reason() : Reason("Nothing to export"); });
 
+    set({"view.page_up", "view.page_down"},
+        [ui, figure]()
+        {
+            const Figure* fig = figure();
+            if (!fig)
+                return Reason("No figure is open");
+            return fig->needs_scroll(ui->input_handler.visible_height())
+                       ? Reason()
+                       : Reason("All plots of the figure are in view");
+        });
+
     set({"tool.box_zoom", "tool.select", "tool.measure", "tool.annotate", "tool.roi"},
         [figure]()
         {

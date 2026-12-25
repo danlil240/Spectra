@@ -1,12 +1,12 @@
 #include "service_caller_panel.hpp"
 
 #include "ui/floating_window_placement.hpp"
+#include "ui/input_text_string.hpp"
 #include "ui/toolbar_wrap.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
-#include <cstring>
 #include <format>
 #include <iomanip>
 #include <ranges>
@@ -500,19 +500,13 @@ void ServiceCallerPanel::draw_field_row(ServiceFieldValue& fv, int idx)
     }
     else if (fv.is_array)
     {
-        char buf[1024]{};
-        std::strncpy(buf, fv.value_str.c_str(), sizeof(buf) - 1);
         const char* hint =
             fv.type == FieldType::Message ? "list: {\"field\": value}, ..." : "list: a, b, ...";
-        if (ImGui::InputTextWithHint(widget_id.c_str(), hint, buf, sizeof(buf)))
-            fv.value_str = buf;
+        input_text(widget_id.c_str(), fv.value_str, hint);
     }
     else if (fv.type == FieldType::String || fv.type == FieldType::WString)
     {
-        char buf[256]{};
-        std::strncpy(buf, fv.value_str.c_str(), sizeof(buf) - 1);
-        if (ImGui::InputText(widget_id.c_str(), buf, sizeof(buf)))
-            fv.value_str = buf;
+        input_text(widget_id.c_str(), fv.value_str);
     }
     else if (fv.type == FieldType::Int8 || fv.type == FieldType::Int16
              || fv.type == FieldType::Int32 || fv.type == FieldType::Int64)

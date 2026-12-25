@@ -2543,6 +2543,10 @@ if(SPECTRA_USE_ROS2)
             ${CMAKE_SOURCE_DIR}/src/adapters/ros2
             ${CMAKE_CURRENT_SOURCE_DIR}/util
         )
+        # The test that draws a text field needs imgui.h.
+        if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+            target_include_directories(unit_test_service_caller SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+        endif()
         target_compile_definitions(unit_test_service_caller PRIVATE
             SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         )

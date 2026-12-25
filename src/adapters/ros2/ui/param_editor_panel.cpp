@@ -2,6 +2,7 @@
 
 #include "ui/param_editor_panel.hpp"
 #include "ui/floating_window_placement.hpp"
+#include "ui/input_text_string.hpp"
 #include "ui/toolbar_wrap.hpp"
 
 #include <algorithm>
@@ -2158,18 +2159,6 @@ void ParamEditorPanel::draw_param_row(ParamEntry& entry)
 namespace
 {
 
-// InputText callback: lets the text of any length grow in its std::string.
-int resize_string(ImGuiInputTextCallbackData* data)
-{
-    if (data->EventFlag == ImGuiInputTextFlags_CallbackResize)
-    {
-        auto* text = static_cast<std::string*>(data->UserData);
-        text->resize(static_cast<size_t>(data->BufTextLen));
-        data->Buf = text->data();
-    }
-    return 0;
-}
-
 // Shows all of the value: the text of a field is read back when its edit is taken back.
 std::string double_format(double v)
 {
@@ -2307,12 +2296,7 @@ ParamEditorPanel::Edit ParamEditorPanel::draw_string_widget(ParamEntry& entry)
     }
     std::string text = entry.staged.string_val;
     ImGui::SetNextItemWidth(-1);
-    const bool changed      = ImGui::InputText("##v",
-                                          text.data(),
-                                          text.capacity() + 1,
-                                          ImGuiInputTextFlags_CallbackResize,
-                                          resize_string,
-                                          &text);
+    const bool changed      = input_text("##v", text);
     entry.staged.string_val = std::move(text);
     // Enter ends the edit, and so does a click elsewhere.
     if (ImGui::IsItemDeactivatedAfterEdit())
@@ -2342,12 +2326,7 @@ ParamEditorPanel::Edit ParamEditorPanel::draw_array_widget(ParamEntry& entry)
     const bool  marked = mine && array_invalid_;
     const float mark_w = ImGui::CalcTextSize("[!]").x + ImGui::GetStyle().ItemSpacing.x;
     ImGui::SetNextItemWidth(marked ? -mark_w : -1.0f);
-    if (ImGui::InputText("##v",
-                         text.data(),
-                         text.capacity() + 1,
-                         ImGuiInputTextFlags_CallbackResize,
-                         resize_string,
-                         &text))
+    if (input_text("##v", text))
     {
         array_name_    = key;
         array_text_    = text;

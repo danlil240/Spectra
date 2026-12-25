@@ -565,6 +565,8 @@ summarise the main changes rather than listing every commit.
 
 #### Python and Rust
 
+- Python: `sp.gca()` after a 3D plot returns its 3D axes. It added an empty 2D plot to the figure, and the
+  next calls went there.
 - Python: `pyplot.bar(bottom=[...])` and `barh(left=[...])` start each bar at its own value, so waterfall and
   Gantt charts are right (also with dates).
 - Python and Rust: `surf()` draws surfaces over polar, rotated and parametric grids (Python), keeps every line

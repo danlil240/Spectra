@@ -632,3 +632,16 @@ def test_2d_data_elsewhere_name_their_shape(easy):
             call()
     assert len(_series(easy)) == before
     assert len(_xy(easy, sp.scatter(table, table))[0]) == 30   # as matplotlib
+
+
+def test_gca_after_a_3d_plot_is_the_3d_axes(easy):
+    """It made an empty 2D axes on top of the plot, and that one became current."""
+    sp.surf([0, 1], [0, 1], [[0, 1], [1, 2]])
+    ax = sp.gca()
+    assert ax.is_3d
+    assert len(easy._current_fig.axes) == 1
+    ax.set(camera_azimuth=120)
+
+    assert sp.subplot3d(1, 1, 1) is sp.gca()
+    flat = sp.subplot(1, 2, 2)
+    assert sp.gca() is flat

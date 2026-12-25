@@ -791,8 +791,8 @@ def gcf():
 
 
 def gca():
-    """Get current axes."""
-    return _state._ensure_axes()
+    """Get current axes: the 3D axes after a 3D plot or ``subplot3d()``."""
+    return _current_axes_any()
 
 
 def twinx(ax=None):

@@ -1340,17 +1340,24 @@ void InputHandler::ease_3d_views_from(const ViewState& before)
     if (!anim_ctrl_)
         return;
     ViewGlide glide;
+    // Every end first: putting one plot back moves the ones linked to it.
+    ViewState starts;
     for (const AxesView& from : before)
     {
         Axes3D* ax = from.axes3d;
         if (!ax)
             continue;
-        const AxesView end = capture_view_3d(ax).front();
-        Camera&        cam = ax->camera();
+        const Camera& cam = ax->camera();
         if (same_ranges(*ax, from) && same_place(cam, from.camera) && same_angles(cam, from.camera))
             continue;
-        if (anim_ctrl_)
-            anim_ctrl_->cancel_for_camera(&cam);
+        glide.end.push_back(capture_view_3d(ax).front());
+        starts.push_back(from);
+    }
+    for (const AxesView& from : starts)
+    {
+        Axes3D* ax  = from.axes3d;
+        Camera& cam = ax->camera();
+        anim_ctrl_->cancel_for_camera(&cam);
         if (!same_ranges(*ax, from))
             set_ranges(*ax, from.x, from.y, from.z);
         cam.distance   = from.camera.distance;
@@ -1360,7 +1367,6 @@ void InputHandler::ease_3d_views_from(const ViewState& before)
         cam.elevation  = from.camera.elevation;
         cam.update_position_from_orbit();
         glide.axes = ax;
-        glide.end.push_back(end);
     }
     for (const AxesView& v : glide.end)   // linked ranges may have moved it since
         glide.now.push_back(capture_view_3d(v.axes3d).front());

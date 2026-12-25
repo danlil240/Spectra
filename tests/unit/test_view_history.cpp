@@ -1728,6 +1728,34 @@ TEST_F(ViewInputFixture, Linked3DPlotsGoBackTogether)
     }
 }
 
+// Home and Fit of linked 3D plots end at the fit, also when the second plot is
+// turned back at the same time.
+TEST_F(ViewInputFixture, AFitOfLinked3DPlotsGetsThere)
+{
+    AnimationController anim;
+    handler_.set_animation_controller(&anim);
+    fig_ = std::make_unique<Figure>(FigureConfig{800, 600});
+    Linked3D p(*fig_, links_);
+    handler_.set_figure(fig_.get());
+    const float azimuth = p.b.camera().azimuth;
+
+    p.b.camera().azimuth += 20.0f;
+    p.a.xlim(5.0, 7.0);
+    links_.propagate_from_3d(&p.a);
+    const ViewState before = handler_.capture_figure_view_3d(*fig_);
+    for (Axes3D* ax : {&p.a, &p.b})
+        ax->auto_fit();
+    p.b.camera().azimuth = azimuth;
+    handler_.ease_3d_views_from(before);
+    for (int i = 0; i < 60; ++i)
+        handler_.update(1.0f / 60.0f);
+    EXPECT_DOUBLE_EQ(p.a.x_limits().min, p.fit.min);
+    EXPECT_DOUBLE_EQ(p.a.x_limits().max, p.fit.max);
+    EXPECT_DOUBLE_EQ(p.b.x_limits().min, p.fit.min);
+    EXPECT_DOUBLE_EQ(p.b.x_limits().max, p.fit.max);
+    EXPECT_FLOAT_EQ(p.b.camera().azimuth, azimuth);
+}
+
 TEST_F(ViewInputFixture, ClosingTheFigureDropsItsHistory)
 {
     handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));

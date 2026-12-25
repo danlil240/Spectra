@@ -1003,6 +1003,20 @@ static float constant_value(std::span<const float> v)
     return value;
 }
 
+// The edges of an image along one axis, and its first cell edge above 0: a log axis
+// starts there (a spectrogram from 0 Hz) rather than at the far edge.
+static void consume_cell_edges(double from, double to, size_t cells, AxisExtent& extent)
+{
+    extent.consume(from);
+    extent.consume(to);
+    const double lo   = std::min(from, to);
+    const double hi   = std::max(from, to);
+    const double step = (hi - lo) / static_cast<double>(cells);
+    const double edge = lo + (std::floor(-lo / step) + 1.0) * step;
+    if (lo <= 0.0 && edge > 0.0 && edge < hi)
+        extent.consume(edge);
+}
+
 // Sticky edges of a series, matplotlib-style: autoscale padding never grows
 // the limits past them when they are also the edge of all the data (see
 // data_extent_with_mode).  ImageSeries contribute their extent and
@@ -1017,10 +1031,9 @@ static bool consume_sticky_extent(const Series& s, AxisExtent& x, AxisExtent& y)
     {
         if (img->empty())
             return false;
-        x.consume(img->x0());
-        x.consume(img->x1());
-        y.consume(img->y0());
-        y.consume(img->y1());
+        const size_t nodes = img->node_aligned() ? 1 : 0;
+        consume_cell_edges(img->x0(), img->x1(), std::max(img->cols() - nodes, size_t{1}), x);
+        consume_cell_edges(img->y0(), img->y1(), std::max(img->rows() - nodes, size_t{1}), y);
         return true;
     }
     if (const auto* ct = dynamic_cast<const ContourSeries*>(&s))

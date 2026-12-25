@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -1675,15 +1676,85 @@ void emit_text(VectorWriter&    w,
 
 // ─── Image and contour series ───────────────────────────────────────────────
 
-// RGBA8 pixels (top row first) of @p img drawn into a w x h rectangle whose
-// left/top edges are the image's x0/y1 corners (flip_x / flip_y when the
-// extent is reversed on screen).  CPU mirror of src/gpu/shaders/image2d.frag.
-std::vector<uint8_t> rasterize_image(const ImageSeries& img,
-                                     uint32_t           w,
-                                     uint32_t           h,
-                                     bool               flip_x,
-                                     bool               flip_y)
+// The part of an image drawn along one axis and the pixels of its raster there.
+struct ImageSpan
 {
+    double   from = 0.0;   // screen, left or top edge
+    double   size = 0.0;
+    uint32_t px   = 0;
+    // Fraction of the extent (0 at x0 / y0) at a place in the raster, in pixels.
+    std::function<double(double)> fraction = {};
+    // The samples that the pixels cover, [lo, hi) in cells, where they lie unevenly
+    // along a log or sqrt axis: several to a pixel at one end, so the pixel shows
+    // their mean.
+    std::vector<std::array<double, 2>> cells = {};
+};
+
+// Along x when `horizontal`.  `cell_pixels`: one pixel per cell where the cells
+// are even.
+ImageSpan image_span(const ImageSeries& img, const DataToSvg& m, bool horizontal, bool cell_pixels)
+{
+    constexpr double MAX_RASTER = 2048.0;
+    const ScaleType  scale      = horizontal ? m.xscale : m.yscale;
+    const double     v0         = horizontal ? img.x0() : img.y0();
+    const double     v1         = horizontal ? img.x1() : img.y1();
+    const double     s0         = horizontal ? m.map_x(v0) : m.map_y(v0);
+    const double     s1         = horizontal ? m.map_x(v1) : m.map_y(v1);
+    const auto       cells      = static_cast<double>(horizontal ? img.cols() : img.rows());
+
+    ImageSpan out{.from = std::min(s0, s1), .size = std::abs(s1 - s0)};
+    if (!std::isfinite(s0) || !std::isfinite(s1))
+        out.size = 0.0;
+    if (!is_nonlinear_scale(scale))
+    {
+        out.px = static_cast<uint32_t>(
+            cell_pixels ? cells : std::clamp(std::ceil(out.size), 1.0, MAX_RASTER));
+        const bool reversed = s1 < s0;
+        out.fraction        = [n = static_cast<double>(out.px), reversed](double px)
+        { return reversed ? 1.0 - px / n : px / n; };
+        return out;
+    }
+    // Resampled evenly along the axis, at twice the screen resolution, and only
+    // what is in view: from 0 up a log axis has no end.
+    const double lo = horizontal ? m.vp_x : m.vp_y;
+    const double hi = lo + (horizontal ? m.vp_w : m.vp_h);
+    const double a  = std::clamp(out.from, lo, hi);
+    out.size        = std::clamp(out.from + out.size, lo, hi) - a;
+    out.from        = a;
+    out.px          = static_cast<uint32_t>(std::clamp(std::ceil(out.size * 2.0), 1.0, MAX_RASTER));
+    out.fraction = [&m, horizontal, scale, v0, v1, lo, hi, a, step = out.size / out.px](double px)
+    {
+        const double t = (a + px * step - lo) / (hi - lo);
+        const double at =
+            horizontal ? m.x_min + (m.x_max - m.x_min) * t : m.y_max + (m.y_min - m.y_max) * t;
+        return (from_axis_space(scale, at) - v0) / (v1 - v0);
+    };
+    const double per  = img.node_aligned() ? cells - 1.0 : cells;
+    const double edge = img.node_aligned() ? 0.5 : 0.0;
+    const bool   flip = !horizontal && img.origin() == ImageOrigin::Upper;
+    const auto   cell = [&](double px)
+    {
+        const double f = out.fraction(px);
+        return std::clamp((flip ? 1.0 - f : f) * per + edge, 0.0, cells);
+    };
+    out.cells.resize(out.px);
+    for (uint32_t i = 0; i < out.px; ++i)
+    {
+        const double p = cell(i);
+        const double q = cell(i + 1.0);
+        out.cells[i]   = {std::min(p, q), std::max(p, q)};
+    }
+    return out;
+}
+
+// RGBA8 pixels (top row first) of @p img.  CPU mirror of
+// src/gpu/shaders/image2d.frag.
+std::vector<uint8_t> rasterize_image(const ImageSeries& img,
+                                     const ImageSpan&   across,
+                                     const ImageSpan&   down)
+{
+    const uint32_t       w = across.px;
+    const uint32_t       h = down.px;
     std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4, 0);
     const auto           cols = static_cast<int64_t>(img.cols());
     const auto           rows = static_cast<int64_t>(img.rows());
@@ -1704,16 +1775,43 @@ std::vector<uint8_t> rasterize_image(const ImageSeries& img,
     };
     auto to8 = [](float f)
     { return static_cast<uint8_t>(std::lround(std::clamp(f, 0.0f, 1.0f) * 255.0f)); };
+    // Mean of the samples in a pixel, each by its part of it (pixel_mean()).  False
+    // when none has a value.
+    auto mean = [&](std::array<double, 2> cx, std::array<double, 2> cy, float(&s)[4])
+    {
+        double     sum[4] = {};
+        double     weight = 0.0;
+        const auto last   = [](const std::array<double, 2>& c, int64_t n)
+        { return std::min(static_cast<int64_t>(std::ceil(c[1])), n); };
+        for (auto y = static_cast<int64_t>(cy[0]); y < last(cy, rows); ++y)
+        {
+            const double part = std::min(cy[1], y + 1.0) - std::max(cy[0], y + 0.0);
+            for (auto x = static_cast<int64_t>(cx[0]); x < last(cx, cols); ++x)
+            {
+                const double k = part * (std::min(cx[1], x + 1.0) - std::max(cx[0], x + 0.0));
+                const double a = rgba ? sample(x, y, 3) : 1.0;
+                if (!rgba && !std::isfinite(sample(x, y, 0)))
+                    continue;
+                for (int ch = 0; ch < (rgba ? 3 : 1); ++ch)
+                    sum[ch] += sample(x, y, ch) * a * k;
+                sum[3] += a * k;
+                weight += k;
+            }
+        }
+        if (!(weight > 0.0) || !(sum[3] > 0.0))
+            return false;
+        for (int ch = 0; ch < 3; ++ch)
+            s[ch] = static_cast<float>(sum[ch] / sum[3]);
+        s[3] = static_cast<float>(sum[3] / weight);
+        return true;
+    };
     for (uint32_t j = 0; j < h; ++j)
     {
+        const double v_down = down.fraction(static_cast<double>(j) + 0.5);
         for (uint32_t i = 0; i < w; ++i)
         {
-            double u = (static_cast<double>(i) + 0.5) / w;
-            double v = 1.0 - (static_cast<double>(j) + 0.5) / h;   // 0 at y0
-            if (flip_x)
-                u = 1.0 - u;
-            if (flip_y)
-                v = 1.0 - v;
+            const double u = across.fraction(static_cast<double>(i) + 0.5);
+            double       v = v_down;
             if (img.origin() == ImageOrigin::Upper)
                 v = 1.0 - v;
             const double px  = nodes ? u * static_cast<double>(cols - 1) : u * cols - 0.5;
@@ -1746,6 +1844,15 @@ std::vector<uint8_t> rasterize_image(const ImageSeries& img,
                 }
                 s[ch] = static_cast<float>(val);
             }
+            if (!across.cells.empty() || !down.cells.empty())
+            {
+                const std::array<double, 2> cx =
+                    across.cells.empty() ? std::array{nx + 0.0, nx + 1.0} : across.cells[i];
+                const std::array<double, 2> cy =
+                    down.cells.empty() ? std::array{ny + 0.0, ny + 1.0} : down.cells[j];
+                if (cx[1] - cx[0] > 1.01 || cy[1] - cy[0] > 1.01)
+                    mean(cx, cy, s);
+            }
             Color col;
             if (rgba)
             {
@@ -1776,40 +1883,37 @@ void emit_image_series(SceneContext& c, const ImageSeries& img, const DataToSvg&
 {
     if (img.empty())
         return;
-    const double sx0 = m.map_x(img.x0());
-    const double sx1 = m.map_x(img.x1());
-    const double sy0 = m.map_y(img.y0());
-    const double sy1 = m.map_y(img.y1());
-    if (!std::isfinite(sx0) || !std::isfinite(sx1) || !std::isfinite(sy0) || !std::isfinite(sy1))
-        return;
-    const double left = std::min(sx0, sx1);
-    const double top  = std::min(sy0, sy1);
-    const double sw   = std::abs(sx1 - sx0);
-    const double sh   = std::abs(sy1 - sy0);
-    if (!(sw > 0.0) || !(sh > 0.0))
-        return;
-
     // Flat cells: one PNG pixel per cell, scaled up without smoothing.
     // Interpolated or node-aligned grids: rasterised at about screen
     // resolution (capped) so the export matches the GPU sampling.
     const bool cell_pixels =
         img.interpolation() == ImageInterpolation::Nearest && !img.node_aligned();
-    constexpr double MAX_RASTER = 2048.0;
-    const auto       w      = static_cast<uint32_t>(cell_pixels ? static_cast<double>(img.cols())
-                                                     : std::clamp(std::ceil(sw), 1.0, MAX_RASTER));
-    const auto       h      = static_cast<uint32_t>(cell_pixels ? static_cast<double>(img.rows())
-                                                     : std::clamp(std::ceil(sh), 1.0, MAX_RASTER));
-    const auto       pixels = rasterize_image(img, w, h, (sx1 < sx0), (sy1 > sy0));
-    c.w.image(6, left, top, sw, sh, pixels, w, h, cell_pixels, alpha, "image");
+    const ImageSpan across = image_span(img, m, true, cell_pixels);
+    const ImageSpan down   = image_span(img, m, false, cell_pixels);
+    if (!(across.size > 0.0) || !(down.size > 0.0))
+        return;
+    const auto pixels = rasterize_image(img, across, down);
+    c.w.image(6,
+              across.from,
+              down.from,
+              across.size,
+              down.size,
+              pixels,
+              across.px,
+              down.px,
+              cell_pixels,
+              alpha,
+              "image");
 
     // Heatmap cell values (render_geometry.cpp: same contrast rule).
     const TextMeasure font{[](const std::string& t)
                            { return static_cast<float>(measure_text_width(t, TICK_FONT_PX)); },
                            static_cast<float>(TICK_FONT_PX)};
-    if (!image_cell_labels_fit(img,
-                               static_cast<float>(sw / static_cast<double>(img.cols())),
-                               static_cast<float>(sh / static_cast<double>(img.rows())),
-                               font))
+    if (!image_cell_labels_fit(
+            img,
+            image_cell_px(img.x0(), img.x1(), img.cols(), [&](double v) { return m.map_x(v); }),
+            image_cell_px(img.y0(), img.y1(), img.rows(), [&](double v) { return m.map_y(v); }),
+            font))
         return;
     const auto lut  = image_colormap::build_lut(img.cmap(), img.levels());
     const auto vals = img.data();

@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include <algorithm>
+#include <array>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
 #include <spectra/chunked_series.hpp>
@@ -86,6 +87,51 @@ void set_line_dash(SeriesPushConstants& pc, LineStyle style, float width)
         pc.dash_pattern[i] = dp.segments[i];
     pc.dash_total = dp.total;
     pc.dash_count = dp.count;
+}
+
+// The corners of an image along one axis, and for a log or sqrt axis what
+// image2d.frag needs to find the samples between them (extent_fraction()).
+struct ImageAxis
+{
+    double               a0 = 0.0;   // axis space
+    double               a1 = 0.0;
+    std::array<float, 4> inverse{};
+};
+
+ImageAxis image_axis(ScaleType scale, double v0, double v1, AxisLimits view)
+{
+    ImageAxis out{.a0 = to_axis_space(scale, v0), .a1 = to_axis_space(scale, v1)};
+    if (!is_nonlinear_scale(scale))
+        return out;
+    // The part near the view: an image from 0 up has no end on a log axis.
+    view = axis_space_limits(scale, view);
+    if (view.min > view.max)
+        std::swap(view.min, view.max);
+    const double margin = view.max - view.min;
+    out.a0              = std::clamp(out.a0, view.min - margin, view.max + margin);
+    out.a1              = std::clamp(out.a1, view.min - margin, view.max + margin);
+
+    const double width = v1 - v0;
+    const auto   set   = [&](double from, double gain, double c, double d)
+    {
+        out.inverse = {static_cast<float>(from),
+                       static_cast<float>(gain),
+                       static_cast<float>(c),
+                       static_cast<float>(d)};
+    };
+    if (is_log_scale(scale))
+    {
+        const double ref   = std::max(out.a0, out.a1);
+        const double value = from_axis_space(scale, ref);
+        const double ln    = std::log(log_scale_base(scale));
+        set((value - v0) / width, value / width, (out.a0 - ref) * ln, (out.a1 - ref) * ln);
+    }
+    else
+    {
+        const double value = from_axis_space(scale, out.a0);
+        set((value - v0) / width, 1.0 / width, out.a0, out.a1 - out.a0);
+    }
+    return out;
 }
 
 }   // namespace
@@ -338,12 +384,15 @@ void Renderer::draw_series_image(const ImageSeries& image,
     if (!gpu.image_texture || !lut)
         return;   // e.g. grid larger than the device texture limit
     // Quad corners in axis space relative to the view centre (the
-    // projection is centred there, see render_axes).  On a log axis
-    // the corners are mapped; the grid is stretched linearly between.
-    const double ax0 = to_axis_space(gpu.upload_xscale, image.x0()) - view_cx;
-    const double ax1 = to_axis_space(gpu.upload_xscale, image.x1()) - view_cx;
-    const double ay0 = to_axis_space(gpu.upload_yscale, image.y0()) - view_cy;
-    const double ay1 = to_axis_space(gpu.upload_yscale, image.y1()) - view_cy;
+    // projection is centred there, see render_axes).
+    const ImageAxis x =
+        image_axis(gpu.upload_xscale, image.x0(), image.x1(), {line_view_.x_min, line_view_.x_max});
+    const ImageAxis y =
+        image_axis(gpu.upload_yscale, image.y0(), image.y1(), {line_view_.y_min, line_view_.y_max});
+    const double ax0 = x.a0 - view_cx;
+    const double ax1 = x.a1 - view_cx;
+    const double ay0 = y.a0 - view_cy;
+    const double ay1 = y.a1 - view_cy;
     if (!std::isfinite(ax0) || !std::isfinite(ax1) || !std::isfinite(ay0) || !std::isfinite(ay1))
         return;
     SeriesPushConstants ipc{};
@@ -367,7 +416,25 @@ void Renderer::draw_series_image(const ImageSeries& image,
         flags |= 8;
     if (image.origin() == ImageOrigin::Upper)
         flags |= 16;
+    if (is_nonlinear_scale(gpu.upload_xscale))
+        flags |= is_log_scale(gpu.upload_xscale) ? 32 : 64;
+    if (is_nonlinear_scale(gpu.upload_yscale))
+        flags |= is_log_scale(gpu.upload_yscale) ? 128 : 256;
     ipc.dash_count = flags;
+    if (flags & (32 | 64))
+    {
+        ipc.line_width    = x.inverse[0];
+        ipc.point_size    = x.inverse[1];
+        ipc.data_offset_x = x.inverse[2];
+        ipc.data_offset_y = x.inverse[3];
+    }
+    if (flags & (128 | 256))
+    {
+        ipc.dash_pattern[6] = y.inverse[0];
+        ipc.dash_pattern[7] = y.inverse[1];
+        ipc._pad2[0]        = y.inverse[2];
+        ipc._pad2[1]        = y.inverse[3];
+    }
     cmd().bind_pipeline(image2d_pipeline_);
     cmd().push_constants(ipc);
     cmd().bind_texture(gpu.image_texture, 0);

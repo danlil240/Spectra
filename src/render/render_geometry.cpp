@@ -358,10 +358,8 @@ void Renderer::render_plot_text(Figure& figure)
                 const auto* img = dynamic_cast<const ImageSeries*>(sp.get());
                 if (!img || !img->visible())
                     continue;
-                const float cell_w = std::abs(data_to_px_x(img->x1()) - data_to_px_x(img->x0()))
-                                     / static_cast<float>(img->cols());
-                const float cell_h = std::abs(data_to_px_y(img->y1()) - data_to_px_y(img->y0()))
-                                     / static_cast<float>(img->rows());
+                const float cell_w = image_cell_px(img->x0(), img->x1(), img->cols(), data_to_px_x);
+                const float cell_h = image_cell_px(img->y0(), img->y1(), img->rows(), data_to_px_y);
                 if (!image_cell_labels_fit(*img, cell_w, cell_h, font))
                     continue;
                 if (!clipped)

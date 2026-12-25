@@ -521,6 +521,19 @@ TEST(ImageAxes, ImshowFitsTightlyToTheExtent)
     EXPECT_GT(xl2.max, 10.0);          // padded beyond the line
 }
 
+// A spectrogram has a row around 0 Hz: a log axis starts at the row above it.
+TEST(ImageAxes, ALogAxisStartsAtTheFirstPositiveCell)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> v(33 * 2, 1.0f);
+    ax.imshow(v, 2, 33).extent(0.0, 1.0, -1.5625, 101.5625);
+    ax.yscale(ScaleType::Log10);
+    EXPECT_GT(ax.y_limits().min, 1.0);
+    EXPECT_LE(ax.y_limits().min, 1.5625);
+    EXPECT_LT(ax.y_limits().max, 150.0);
+}
+
 TEST(ImageAxes, HeatmapCategoriesBecomeTicks)
 {
     Axes                     ax;
@@ -692,6 +705,68 @@ TEST(ImageSvg, ImshowEmbedsOnePixelPerCell)
         }
     }
     stbi_image_free(px);
+}
+
+// On a log axis the rows are not evenly spaced: the picture is resampled, so that
+// each row is where the axis has its values, and an image from 0 up ends at the plot.
+TEST(ImageSvg, RowsOnALogAxisAreAtTheirValues)
+{
+    for (const double from : {1.0, 0.0})
+    {
+        SCOPED_TRACE(from);
+        Figure             fig({.width = 400, .height = 300});
+        auto&              ax = fig.subplot(1, 1, 1);
+        std::vector<float> v(100 * 2, 0.0f);
+        v[20] = v[21] = 1.0f;   // row 10
+        ax.imshow(v, 2, 100).origin(ImageOrigin::Lower).extent(0.0, 1.0, from, from + 1000.0);
+        ax.yscale(ScaleType::Log10);
+        ax.ylim(1.0, 1000.0);
+        fig.compute_layout();
+        const std::string svg = SvgExporter::to_string(fig);
+        const auto        tag = svg.find("<image class=\"image\"");
+        ASSERT_NE(tag, std::string::npos);
+        const auto number = [&](const char* name)
+        {
+            const std::string key = std::string(" ") + name + "=\"";
+            return std::stod(svg.substr(svg.find(key, tag) + key.size()));
+        };
+        const double top    = number("y");
+        const double height = number("height");
+        const Rect   vp     = ax.viewport();
+        EXPECT_NEAR(top, vp.y, 0.1);
+        EXPECT_NEAR(height, vp.h, 0.1);
+
+        const std::string key = "xlink:href=\"data:image/png;base64,";
+        const auto        at  = svg.find(key, tag);
+        ASSERT_NE(at, std::string::npos);
+        const auto end = svg.find('"', at + key.size());
+        const auto png =
+            base64_decode(std::string_view(svg).substr(at + key.size(), end - at - key.size()));
+        int      w = 0, h = 0, ch = 0;
+        uint8_t* px =
+            stbi_load_from_memory(png.data(), static_cast<int>(png.size()), &w, &h, &ch, 4);
+        ASSERT_NE(px, nullptr);
+        const auto screen = [&](double value)
+        { return vp.y + (1.0 - std::log10(value) / 3.0) * vp.h; };
+        int lit = 0;
+        for (int row = 0; row < h; ++row)
+        {
+            // Viridis: the bright end is yellow, the dark one has no such green.
+            const bool bright = px[static_cast<size_t>(row) * static_cast<size_t>(w) * 4 + 1] > 200;
+            const double y    = top + (row + 0.5) * height / h;
+            if (y > screen(from + 110.0) + 1.0 && y < screen(from + 100.0) - 1.0)
+            {
+                EXPECT_TRUE(bright) << y;
+            }
+            else if (y < screen(from + 110.0) - 1.0 || y > screen(from + 100.0) + 1.0)
+            {
+                EXPECT_FALSE(bright) << y;
+            }
+            lit += bright ? 1 : 0;
+        }
+        EXPECT_GT(lit, 2);
+        stbi_image_free(px);
+    }
 }
 
 // A font whose "1" is 4 px wide and every other character 8 px.

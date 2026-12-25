@@ -20,6 +20,7 @@
     #include <algorithm>
     #include <array>
     #include <cmath>
+    #include <functional>
     #include <utility>
     #include <vector>
 
@@ -29,7 +30,9 @@
     #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/inspector.hpp"
     #include "ui/overlay/toast_queue.hpp"
+    #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/theme/theme_imgui.hpp"
 #endif
 
 using namespace spectra;
@@ -1057,6 +1060,236 @@ TEST_F(InspectorImGui, NarrowPanelStacksFieldRows)
     const auto narrow = slider_row(180.0f);
     EXPECT_TRUE(narrow.below) << "label and slider must not share a squeezed row";
     EXPECT_NEAR(narrow.dx, 0.0f, 1.0f) << "stacked slider takes the full width";
+}
+
+// The two boxes of a range field, drawn once per frame; `v0` / `v1` take what it
+// reports, as an axis does.
+class RangeFieldTest : public InspectorImGui
+{
+   protected:
+    void frame()
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(width_, 200));
+        ImGui::Begin("range_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        reports_ += widgets::range_field("Range", v0_, v1_) ? 1 : 0;
+        min_box_ = ImVec2(start.x + spectra::ui::tokens::INSPECTOR_LABEL_WIDTH + 10.0f,
+                          start.y + ImGui::GetFrameHeight() * 0.5f);
+        max_box_ = ImVec2(width_ - 30.0f, min_box_.y);
+        colors_.clear();
+        for (const ImDrawVert& v : ImGui::GetWindowDrawList()->VtxBuffer)
+            colors_.push_back(v.col);
+        ImGui::End();
+        ImGui::Render();
+    }
+    void click(ImVec2 at)
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(at.x, at.y);
+        frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+    }
+    void type(const char* text)
+    {
+        for (const char* c = text; *c; ++c)
+        {
+            ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(*c));
+            frame();
+        }
+    }
+    void key(ImGuiKey k)
+    {
+        ImGui::GetIO().AddKeyEvent(k, true);
+        frame();
+        ImGui::GetIO().AddKeyEvent(k, false);
+        frame();
+        frame();
+    }
+    bool drawn_in_error_color() const
+    {
+        const ImU32 error = to_imu32(tm_.colors().error, 1.0f);
+        return std::find(colors_.begin(), colors_.end(), error) != colors_.end();
+    }
+
+    double             v0_      = 0.0;
+    double             v1_      = 100.0;
+    float              width_   = 400.0f;
+    int                reports_ = 0;
+    ImVec2             min_box_{};
+    ImVec2             max_box_{};
+    std::vector<ImU32> colors_;
+};
+
+// Every digit was applied at once, so "200" (above the old maximum) was
+// dropped after "20" and 200..300 ended as 20..300.
+TEST_F(RangeFieldTest, TakesBothNumbersTogether)
+{
+    frame();
+    click(min_box_);
+    type("200");
+    EXPECT_EQ(reports_, 0) << "the plot must not move while a number is typed";
+    key(ImGuiKey_Tab);
+    EXPECT_EQ(reports_, 0) << "the maximum is still to come";
+    type("300");
+    key(ImGuiKey_Enter);
+    EXPECT_EQ(reports_, 1);
+    EXPECT_DOUBLE_EQ(v0_, 200.0);
+    EXPECT_DOUBLE_EQ(v1_, 300.0);
+    EXPECT_FALSE(drawn_in_error_color());
+}
+
+TEST_F(RangeFieldTest, ImpossibleRangeIsMarkedUntilItIsCorrected)
+{
+    frame();
+    click(min_box_);
+    type("200");
+    key(ImGuiKey_Enter);
+    EXPECT_EQ(reports_, 0);
+    EXPECT_DOUBLE_EQ(v0_, 0.0);
+    EXPECT_TRUE(drawn_in_error_color());
+
+    // The typed minimum is kept, so only the maximum is missing.
+    click(max_box_);
+    type("300");
+    key(ImGuiKey_Enter);
+    EXPECT_DOUBLE_EQ(v0_, 200.0);
+    EXPECT_DOUBLE_EQ(v1_, 300.0);
+    EXPECT_FALSE(drawn_in_error_color());
+
+    // The mark goes when the axis moves by other means.
+    click(min_box_);
+    type("900");
+    key(ImGuiKey_Enter);
+    ASSERT_TRUE(drawn_in_error_color());
+    v0_ = 10.0;
+    v1_ = 20.0;
+    frame();
+    EXPECT_FALSE(drawn_in_error_color());
+    EXPECT_DOUBLE_EQ(v0_, 10.0);
+}
+
+TEST_F(RangeFieldTest, EscapeKeepsTheExactLimit)
+{
+    v0_ = 1.23456789;
+    frame();
+    click(min_box_);
+    type("5");
+    key(ImGuiKey_Escape);
+    EXPECT_EQ(reports_, 0);
+    EXPECT_EQ(v0_, 1.23456789);
+}
+
+// The page was closed with a number half typed: it is not applied when the
+// page comes back.
+TEST_F(RangeFieldTest, NumberLeftBehindIsDropped)
+{
+    frame();
+    click(min_box_);
+    type("50");
+    ImGui::NewFrame();   // the field is gone
+    ImGui::Render();
+    ImGui::NewFrame();
+    ImGui::Render();
+    frame();
+    frame();
+    EXPECT_EQ(reports_, 0);
+    EXPECT_DOUBLE_EQ(v0_, 0.0);
+}
+
+// Selecting another plot while a limit is typed must not move that plot.
+TEST_F(InspectorImGui, HalfTypedLimitStaysWithItsPlot)
+{
+    Figure fig;
+    auto&  a = fig.subplot(1, 2, 1);
+    auto&  b = fig.subplot(1, 2, 2);
+    a.xlim(0.0, 100.0);
+    b.xlim(0.0, 100.0);
+    SelectionContext ctx;
+    select_axes_slot(ctx, fig, figure_axes_slots(fig)[0]);
+    Inspector insp;
+    insp.set_context(ctx);
+    draw(insp, fig);
+
+    // The first text box of the page after the title is the minimum of X.
+    ImGuiIO& io    = ImGui::GetIO();
+    bool     typed = false;
+    for (float y = 100.0f; y < 900.0f && !typed; y += 6.0f)
+    {
+        io.AddMousePosEvent(170.0f, y);
+        draw(insp, fig, 1);
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        if (g.HoveredId == 0 || !g.HoveredWindow)
+            continue;
+        const ImGuiID group = ImHashStr("xaxis", 0, g.HoveredWindow->ID);
+        const void*   ptr   = &a;
+        const ImGuiID field = ImHashStr("Range", 0, ImHashData(&ptr, sizeof(ptr), group));
+        if (g.HoveredId != ImHashStr("##min", 0, field))
+            continue;
+        io.AddMouseButtonEvent(0, true);
+        draw(insp, fig, 1);
+        io.AddMouseButtonEvent(0, false);
+        draw(insp, fig, 1);
+        io.AddInputCharacter('5');
+        draw(insp, fig, 1);
+        typed = true;
+    }
+    ASSERT_TRUE(typed) << "minimum of the X range not found";
+    select_axes_slot(ctx, fig, figure_axes_slots(fig)[1]);
+    insp.set_context(ctx);
+    draw(insp, fig);
+    EXPECT_DOUBLE_EQ(b.x_limits().min, 0.0);
+}
+
+TEST_F(RangeFieldTest, ReversedAxisKeepsItsDirection)
+{
+    v0_ = 100.0;
+    v1_ = 0.0;
+    frame();
+    click(min_box_);
+    type("50");
+    key(ImGuiKey_Enter);
+    EXPECT_DOUBLE_EQ(v0_, 50.0);
+    EXPECT_DOUBLE_EQ(v1_, 0.0);
+}
+
+// "5.38027e-05" ended as "5.38027e-(" in a narrow box: the size of the number
+// was lost.
+TEST_F(RangeFieldTest, NarrowBoxDropsDigitsNotTheExponent)
+{
+    v0_ = 5.38027e-05;
+    v1_ = 1.0;
+    for (const float width : {260.0f, 300.0f, 400.0f})
+    {
+        SCOPED_TRACE(width);
+        width_ = width;
+        frame();
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(width_, 200));
+        ImGui::Begin("range_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        ImGui::LogToBuffer();
+        widgets::range_field("Range", v0_, v1_);
+        const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::End();
+        ImGui::Render();
+        EXPECT_NE(text.find("e-05"), std::string::npos) << text;
+        const size_t at = text.find("5");
+        const float  box_w =
+            (width - spectra::ui::tokens::INSPECTOR_LABEL_WIDTH
+             - ImGui::GetStyle().WindowPadding.x * 2.0f - ImGui::GetStyle().ItemInnerSpacing.x)
+            * 0.5f;
+        ASSERT_NE(at, std::string::npos) << text;
+        const std::string number = text.substr(at, text.find("e-05") + 4 - at);
+        EXPECT_LE(ImGui::CalcTextSize(number.c_str()).x,
+                  box_w - ImGui::GetStyle().FramePadding.x * 2.0f + 1.0f)
+            << number;
+    }
 }
 
 // Types `text` into a drag field (Ctrl+click turns it into a text box, the

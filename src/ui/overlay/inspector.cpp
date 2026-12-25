@@ -368,7 +368,7 @@ void Inspector::draw_right_y_axis_section(Axes& host)
         return;
     const AxesPropsState before = capture_axes_props(tw);
     widgets::begin_group("yaxis2");
-    ImGui::PushID("y2");
+    ImGui::PushID(&tw);
     const AxisLimits ylim          = tw.y_limits();
     double           ymin_d        = ylim.min;
     double           ymax_d        = ylim.max;
@@ -1518,7 +1518,11 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             double xmin_d        = xlim.min;
             double xmax_d        = xlim.max;
             bool   xrange_active = false;
-            if (widgets::range_field("Range", xmin_d, xmax_d, &xrange_active))
+            ImGui::PushID(&ax);   // a number half typed for another plot is not for this one
+            const bool xrange_edited =
+                widgets::range_field("Range", xmin_d, xmax_d, &xrange_active);
+            ImGui::PopID();
+            if (xrange_edited)
             {
                 const AxisLimits old_x = ax.x_limits();
                 const AxisLimits old_y = ax.y_limits();
@@ -1565,7 +1569,11 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             double ymin_d        = ylim.min;
             double ymax_d        = ylim.max;
             bool   yrange_active = false;
-            if (widgets::range_field("Range", ymin_d, ymax_d, &yrange_active))
+            ImGui::PushID(&ax);   // a number half typed for another plot is not for this one
+            const bool yrange_edited =
+                widgets::range_field("Range", ymin_d, ymax_d, &yrange_active);
+            ImGui::PopID();
+            if (yrange_edited)
             {
                 const AxisLimits old_x = ax.x_limits();
                 const AxisLimits old_y = ax.y_limits();

@@ -6,10 +6,12 @@
     #include <cctype>
     #include <cmath>
     #include <cstdio>
+    #include <cstdlib>
     #include <cstring>
     #include <format>
     #include <imgui.h>
     #include <imgui_internal.h>
+    #include <iterator>
     #include <span>
     #include <unordered_map>
     #include <vector>
@@ -409,6 +411,23 @@ static void field_label(const char* label)
     ImGui::SetCursorScreenPos(ImVec2(start_x + row.value_x, ImGui::GetCursorScreenPos().y));
 }
 
+// ─── Outline of an input ────────────────────────────────────────────────────
+
+// The fill of a field, list or button is ~1.1:1 on the panel: without an edge
+// a number reads as plain text.  The same 3:1 outline as a checkbox's, also
+// inside panels that clear ImGuiCol_Border for their window (the Inspector).
+static void push_input_outline()
+{
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(checkbox_border_color(theme())));
+}
+
+static void pop_input_outline()
+{
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+}
+
 // ─── Color Field ────────────────────────────────────────────────────────────
 
 bool color_field(const char* label, spectra::Color& color)
@@ -768,9 +787,43 @@ bool drag_field(const char* label, float& value, float speed, float min, float m
     return changed;
 }
 
-// ─── Drag Field 2 ───────────────────────────────────────────────────────────
-
 // ─── Range Field ────────────────────────────────────────────────────────────
+
+// "%g" with as many digits as fit @p width, at most @p digits: a number that
+// is too long for its box lost its exponent at the right edge.
+static const char* number_format_fitting(double value, int digits, float width)
+{
+    static constexpr const char* formats[] =
+        {"%.1g", "%.2g", "%.3g", "%.4g", "%.5g", "%.6g", "%.7g", "%.8g"};
+    int  i = std::clamp(digits - 1, 0, static_cast<int>(std::size(formats)) - 1);
+    char buf[64];
+    for (; i > 0; --i)
+    {
+        std::snprintf(buf, sizeof(buf), formats[i], value);
+        if (ImGui::CalcTextSize(buf).x <= width)
+            break;
+    }
+    return formats[i];
+}
+
+// The pair being typed in.  Both numbers are kept until the focus leaves the
+// pair: applied one by one, "200" and "300" could not replace 0..100 (200 is
+// above the old maximum), and the plot jumped with every digit.
+struct RangeEdit
+{
+    ImGuiID owner     = 0;
+    double  value[2]  = {0.0, 0.0};
+    bool    edited[2] = {false, false};
+    bool    refused   = false;        // left with a minimum that is not below the maximum
+    double  shown[2]  = {0.0, 0.0};   // the range it was refused for
+    int     frame     = 0;            // last frame the pair was drawn in
+};
+
+static RangeEdit& range_edit()
+{
+    static RangeEdit edit;
+    return edit;
+}
 
 bool range_field(const char* label, double& v0, double& v1, bool* active)
 {
@@ -778,40 +831,107 @@ bool range_field(const char* label, double& v0, double& v1, bool* active)
     ImGui::PushID(label);
     field_label(label);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
     ImGui::PushStyleColor(
         ImGuiCol_FrameBg,
         ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, c.bg_tertiary.a));
 
+    RangeEdit&    edit = range_edit();
+    const ImGuiID id   = ImGui::GetID("##range");
+    // The axis was moved by other means (pan, zoom): the refused numbers are
+    // not about this range.  Nor are numbers left behind when the page closed.
+    if (edit.owner == id
+        && ((edit.refused && (edit.shown[0] != v0 || edit.shown[1] != v1))
+            || edit.frame < ImGui::GetFrameCount() - 1))
+        edit = {};
+    if (edit.owner == id)
+        edit.frame = ImGui::GetFrameCount();
+    const bool refused = edit.owner == id && edit.refused;
+
     const float gap        = ImGui::GetStyle().ItemInnerSpacing.x;
     const float box_w      = std::max(1.0f, (ImGui::GetContentRegionAvail().x - gap) * 0.5f);
+    const float text_w     = box_w - ImGui::GetStyle().FramePadding.x * 2.0f;
+    const float row_x      = ImGui::GetCursorPosX();
     double      v[2]       = {v0, v1};
-    bool        edited[2]  = {false, false};
     bool        any_active = false;
+    push_input_outline();
+    if (refused)
+        ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(c.error, 1.0f));
     for (int i = 0; i < 2; ++i)
     {
         if (i == 1)
             ImGui::SameLine(0.0f, gap);
+        if (edit.owner == id && edit.edited[i])
+            v[i] = edit.value[i];
+        const char* fmt = number_format_fitting(v[i], 6, text_w);
         ImGui::SetNextItemWidth(box_w);
-        edited[i] = ImGui::InputDouble(i == 0 ? "##min" : "##max", &v[i], 0.0, 0.0, "%.6g");
+        // (ImGui also reports the text of a field that vanished while active,
+        // when it is drawn again.)
+        if (ImGui::InputDouble(i == 0 ? "##min" : "##max", &v[i], 0.0, 0.0, fmt)
+            && (ImGui::IsItemActive() || edit.owner == id))
+        {
+            if (edit.owner != id)
+                edit = {};
+            // Esc, or the same digits typed again: the axis keeps its exact limit.
+            const double limit = i == 0 ? v0 : v1;
+            char         same[64];
+            std::snprintf(same, sizeof(same), number_format_fitting(limit, 6, text_w), limit);
+            edit.owner     = id;
+            edit.frame     = ImGui::GetFrameCount();
+            edit.value[i]  = v[i];
+            edit.edited[i] = v[i] != std::strtod(same, nullptr);
+            if (!edit.edited[i])
+                v[i] = limit;
+        }
+        if (std::strcmp(fmt, "%.6g") != 0 && !ImGui::IsItemActive()
+            && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            ImGui::SetTooltip("%.10g", v[i]);
         any_active |= ImGui::IsItemActive();
         draw_focus_ring_if_needed();
     }
+    if (refused)
+        ImGui::PopStyleColor();
+    pop_input_outline();
 
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     ImGui::PopID();
     if (active)
         *active = any_active;
-    // Half-typed numbers pass through invalid ranges ("1" on the way to
-    // "100"): only a proper range is reported.
-    if ((edited[0] || edited[1]) && std::isfinite(v[0]) && std::isfinite(v[1]) && v[0] < v[1])
+    bool changed = false;
+    if (!any_active && edit.owner == id && !refused)
     {
-        v0 = v[0];
-        v1 = v[1];
-        return true;
+        // Enter, or a click or Tab out of the pair.  A reversed axis (minimum
+        // above maximum) keeps its direction.
+        const bool reversed = v0 > v1;
+        if (std::isfinite(v[0]) && std::isfinite(v[1]) && (reversed ? v[0] != v[1] : v[0] < v[1]))
+        {
+            changed = v[0] != v0 || v[1] != v1;
+            v0      = v[0];
+            v1      = v[1];
+            edit    = {};
+        }
+        else
+        {
+            edit.refused  = true;
+            edit.shown[0] = v0;
+            edit.shown[1] = v1;
+        }
     }
-    return false;
+    else if (any_active && refused)
+    {
+        edit.refused = false;   // being corrected
+    }
+    if (refused)
+    {
+        ImGui::SetCursorPosX(row_x);
+        ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(c.error, 1.0f));
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted("The minimum must be below the maximum");
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+    }
+    return changed;
 }
 
 bool drag_field2(const char* label, double& v0, double& v1, float speed, const char* fmt)
@@ -821,7 +941,7 @@ bool drag_field2(const char* label, double& v0, double& v1, float speed, const c
 
     field_label(label);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
 
     ImGuiID wid = ImGui::GetID("##drag2d");
     float   ht  = widget_hover_t(wid);
@@ -841,16 +961,34 @@ bool drag_field2(const char* label, double& v0, double& v1, float speed, const c
                                 : 0.01f;
     }
 
+    // Fewer digits when a number does not fit its half of the row.  Dragging
+    // must not round to them.
+    const float text_w =
+        (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemInnerSpacing.x) * 0.5f
+        - ImGui::GetStyle().FramePadding.x * 2.0f;
+    const char* shown_fmt = fmt;
+    char        buf[64];
+    for (const double value : {v0, v1})
+    {
+        std::snprintf(buf, sizeof(buf), shown_fmt, value);
+        if (ImGui::CalcTextSize(buf).x > text_w)
+            shown_fmt = number_format_fitting(value, 7, text_w);
+    }
+
     filter_typed_number_input();
-    double v[2]    = {v0, v1};
-    bool   changed = ImGui::DragScalarN("##drag2d",
-                                      ImGuiDataType_Double,
-                                      v,
-                                      2,
-                                      eff_speed,
-                                      nullptr,
-                                      nullptr,
-                                      fmt);
+    double v[2] = {v0, v1};
+    push_input_outline();
+    bool changed = ImGui::DragScalarN(
+        "##drag2d",
+        ImGuiDataType_Double,
+        v,
+        2,
+        eff_speed,
+        nullptr,
+        nullptr,
+        shown_fmt,
+        shown_fmt == fmt ? ImGuiSliderFlags_None : ImGuiSliderFlags_NoRoundToFormat);
+    pop_input_outline();
     if (changed)
     {
         v0 = v[0];

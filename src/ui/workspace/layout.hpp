@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "binding_resolver.hpp"
+#include "core/live_objects.hpp"
 #include "workspace.hpp"
 
 namespace spectra
@@ -31,9 +32,9 @@ struct LayoutBindingSlot
 {
     FigureId                         figure_id  = INVALID_FIGURE_ID;
     uint32_t                         axes_index = 0;
-    const Series*                    series     = nullptr;   // identity only: see find_series()
-    std::string                      uri;                    // "" = no binding saved
-    std::string                      label;                  // saved series label
+    SeriesRef<const Series>          series;
+    std::string                      uri;     // "" = no binding saved
+    std::string                      label;   // saved series label
     BindingResult                    result;
     std::vector<LayoutTransformStep> steps;   // the axes' saved transform steps
 };
@@ -74,9 +75,10 @@ void keep_csv_files(WorkspaceData&                            data,
 std::string unresolved_label(const std::string& label, const std::string& uri);
 
 // The live series @p series of figure @p figure_id, or nullptr if the figure or
-// series is gone.  Only pointer identity is compared, so a stale pointer is
-// never dereferenced.
-Series* find_series(const FigureRegistry& registry, FigureId figure_id, const Series* series);
+// series is gone.
+Series* find_series(const FigureRegistry&          registry,
+                    FigureId                       figure_id,
+                    const SeriesRef<const Series>& series);
 
 // Rewrites the figure ids in a DockSystem state string ("figure" and
 // "figures" of each leaf pane and "active").  @p map returns the replacement

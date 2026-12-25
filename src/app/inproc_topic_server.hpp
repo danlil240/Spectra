@@ -99,7 +99,7 @@ class InprocTopicServer final : public daemon::TopicSink, public TopicBindingPro
     // Must be called on the thread that owns the figures (the main / app
     // thread), typically once per frame before pending series data is
     // committed.  Subscriptions whose figure, axes or series no longer exist
-    // are dropped.
+    // are dropped, also when no samples wait.
     void drain_pending();
 
     // Number of interleaved (x, y) points waiting for drain_pending().
@@ -157,16 +157,20 @@ class InprocTopicServer final : public daemon::TopicSink, public TopicBindingPro
     // Subscriptions created through the panel.  Main thread only.  The
     // registry key's series_index is a unique subscription id (not a
     // positional index), so it stays valid when series are added or removed;
-    // the target is identified by object identity and re-validated against
-    // the live figure before every append.
+    // the target is identified by instance_id() (a new series can be at a
+    // deleted one's address) and looked up in the live figure before every
+    // append.
     struct Binding
     {
         daemon::TopicSubscription sub;
         uint64_t                  figure_id = 0;
-        AxesBase*                 axes      = nullptr;
-        const Series*             series    = nullptr;
+        uint64_t                  axes      = 0;   // AxesBase::instance_id()
+        uint64_t                  series    = 0;   // Series::instance_id()
     };
     std::unordered_map<uint32_t /*sub id*/, Binding> bindings_;
+
+    // Unsubscribes the bindings whose series is destroyed.
+    void drop_dead_bindings();
 
     // daemon::keep_newest_in_view() with the topics of @p ax and of the axes
     // that share its x.  Main thread.

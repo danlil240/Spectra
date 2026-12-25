@@ -13,6 +13,7 @@
 
 #include "core/config_paths.hpp"
 #include "core/data_binding.hpp"
+#include "core/figure_lookup.hpp"
 
 namespace spectra
 {
@@ -31,29 +32,12 @@ std::string unresolved_label(const std::string& label, const std::string& uri)
     return label.empty() ? "[unresolved: " + what + "]" : label + " [unresolved: " + what + "]";
 }
 
-Series* find_series(const FigureRegistry& registry, FigureId figure_id, const Series* series)
+Series* find_series(const FigureRegistry&          registry,
+                    FigureId                       figure_id,
+                    const SeriesRef<const Series>& series)
 {
-    if (!series)
-        return nullptr;
-    Figure* fig = registry.get(figure_id);
-    if (!fig)
-        return nullptr;
-    Series* found = nullptr;
-    fig->for_each_axes(
-        [&](AxesBase* ax)
-        {
-            if (found)
-                return;
-            for (auto& s : ax->series_mut())
-            {
-                if (s.get() == series)
-                {
-                    found = s.get();
-                    return;
-                }
-            }
-        });
-    return found;
+    const Figure* fig = registry.get(figure_id);
+    return fig ? find_series(*fig, series.id()) : nullptr;
 }
 
 namespace

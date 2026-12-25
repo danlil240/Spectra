@@ -730,7 +730,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         // are in (absolute and relative to the layout) so the layout finds
         // them when it is saved somewhere else than next to its data.
         {
-            std::vector<std::string> dirs;
+            std::vector<std::string>           dirs;
+            std::map<std::string, std::string> files;
             for (const auto& f : data.figures)
                 for (const auto& ss : f.series)
                 {
@@ -747,9 +748,13 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                                 break;
                             }
                     if (!found.empty())
+                    {
                         dirs.push_back(std::filesystem::path(found).parent_path().string());
+                        files[binding->source] = found;
+                    }
                 }
             Workspace::set_layout_data_dirs(data, dirs, path);
+            keep_csv_files(data, path, files);
         }
 
         if (!Workspace::save(path, data))

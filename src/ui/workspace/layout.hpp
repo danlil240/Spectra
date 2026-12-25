@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <optional>
 #include <spectra/fwd.hpp>
 #include <string>
@@ -60,6 +61,14 @@ bool rebind_slot(LayoutBindingSlot&     slot,
                  const std::string&     uri,
                  FigureRegistry&        registry,
                  const BindingResolver& resolver);
+
+// CSV bindings name a file without its folder, and opening the layout searches
+// for it (Workspace::layout_search_dirs()).  Where that would find another file
+// of the same name, the binding gets the path from the layout's folder.  @p files:
+// path of the file behind each name.  Call after Workspace::set_layout_data_dirs().
+void keep_csv_files(WorkspaceData&                            data,
+                    const std::string&                        layout_path,
+                    const std::map<std::string, std::string>& files);
 
 // Legend label of a series whose binding could not be resolved.
 std::string unresolved_label(const std::string& label, const std::string& uri);

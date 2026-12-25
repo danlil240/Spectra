@@ -956,7 +956,11 @@ bool apply_one(const fb::SeriesData& d, Series& s, bool check_only)
 bool verify_samples(std::span<const uint8_t> bytes)
 {
     flatbuffers::Verifier verifier(bytes.data(), bytes.size());
-    return verifier.VerifyBuffer<fb::SeriesData>(nullptr);
+    if (!verifier.VerifyBuffer<fb::SeriesData>(nullptr))
+        return false;
+    // The verifier accepts a type of samples without the samples.
+    const auto* d = flatbuffers::GetRoot<fb::SeriesData>(bytes.data());
+    return d->samples_type() == fb::SeriesSamples::NONE || d->samples() != nullptr;
 }
 
 bool client_samples_ok(std::span<const uint8_t> bytes)
@@ -995,8 +999,7 @@ bool client_samples_ok(std::span<const uint8_t> bytes)
 
 bool apply_samples(std::span<const uint8_t> bytes, Series& series, bool check_only)
 {
-    flatbuffers::Verifier verifier(bytes.data(), bytes.size());
-    if (!verifier.VerifyBuffer<fb::SeriesData>(nullptr))
+    if (!verify_samples(bytes))
         return false;
     const fb::SeriesData* d = flatbuffers::GetRoot<fb::SeriesData>(bytes.data());
     if (!apply_one(*d, series, check_only))

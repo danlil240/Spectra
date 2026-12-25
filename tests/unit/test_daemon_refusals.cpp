@@ -5,7 +5,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <spectra/axes.hpp>
@@ -574,4 +576,53 @@ TEST(DaemonKnobs, AnOpenWindowIsToldAboutANewKnob)
         EXPECT_EQ(op.f2, -2.0);
         EXPECT_EQ(op.f3, 2.0);
     }
+}
+
+namespace
+{
+
+// The bytes of a table whose field @p slot (a union's type) is 1 and that has
+// no other field: a union that names a type and has no value.
+std::vector<uint8_t> union_without_value(flatbuffers::voffset_t slot)
+{
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto                     start = fbb.StartTable();
+    fbb.AddElement<uint8_t>(slot, 1, 0);
+    fbb.Finish(flatbuffers::Offset<void>(fbb.EndTable(start)));
+    return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+}   // namespace
+
+// FlatBuffers' verifier accepts a union that names a type and has no value;
+// reading it went through a null pointer and ended the backend.
+TEST(DaemonRefusals, AUnionWithoutItsValue)
+{
+    FakeBackend b;
+    {
+        ipc::ReqSetSamplesPayload p;
+        p.figure_id = b.backend_figure;
+        p.samples   = union_without_value(doc::fb::SeriesData::VT_SAMPLES_TYPE);
+        daemon::handle_req_set_samples(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_SET_SAMPLES, ipc::encode_req_set_samples(p)));
+        EXPECT_EQ(b.answer(), 400u);
+    }
+    {
+        ipc::PropertyChange c;
+        c.figure_id = b.backend_figure;
+        c.node      = ipc::PropertyNode::Series;
+        c.props     = {static_cast<uint16_t>(doc::SeriesProp::Color)};
+        c.state     = union_without_value(doc::fb::SeriesState::VT_COLOR_TYPE);
+        ipc::ReqSetPropertiesPayload p;
+        p.changes.push_back(c);
+        daemon::handle_req_set_properties(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_SET_PROPERTIES, ipc::encode_req_set_properties(p)));
+        EXPECT_NE(b.answer(), 0u);
+    }
+    EXPECT_FALSE(doc::decode<doc::fb::ScatterStateT>(
+        union_without_value(doc::fb::ScatterState::VT_COLORMAP_TYPE)));
 }

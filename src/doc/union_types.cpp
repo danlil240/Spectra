@@ -86,7 +86,12 @@ class EmptyUnionScan
                     // without its value is what the fix-up removes.
                     const reflection::Field* value = field_with_id(object, field->id() + 1);
                     if (entry != 0 && (value == nullptr || entry_at(value->offset()) == 0))
+                    {
                         candidates_.push_back({vt, field->offset()});
+                        uint8_t kind = 0;
+                        lacks_value_ =
+                            lacks_value_ || !read_at(buf_, size_, pos + entry, &kind) || kind != 0;
+                    }
                     break;
                 }
                 case reflection::Obj:
@@ -151,6 +156,8 @@ class EmptyUnionScan
 
     const auto& users() const { return users_; }
     const auto& candidates() const { return candidates_; }
+    // Whether a union names a type (not NONE) and has no value.
+    bool lacks_value() const { return lacks_value_; }
 
    private:
     void visit_offset(size_t data, const reflection::Object* child)
@@ -177,16 +184,34 @@ class EmptyUnionScan
     std::unordered_set<size_t>                                                visited_;
     std::unordered_map<size_t, std::unordered_set<const reflection::Object*>> users_;
     std::vector<std::pair<size_t, size_t>> candidates_;   // (vtable, voffset) to zero
+    bool                                   lacks_value_ = false;
 };
+
+// The schema of doc_state.fbs, embedded by the build; parsed once.
+const reflection::Schema* doc_schema()
+{
+    static const reflection::Schema* schema =
+        reflection::GetSchema(fb::FigureDocBinarySchema::data());
+    return schema;
+}
 
 }   // namespace
 
+bool unions_have_values(std::span<const uint8_t> buf, std::string_view root_table)
+{
+    const std::string         name(root_table);
+    const reflection::Object* root = doc_schema()->objects()->LookupByKey(name.c_str());
+    flatbuffers::uoffset_t    pos  = 0;
+    if (root == nullptr || !read_at(buf.data(), buf.size(), 0, &pos))
+        return false;
+    EmptyUnionScan scan(buf.data(), buf.size(), doc_schema());
+    scan.visit(pos, root);
+    return !scan.lacks_value();
+}
+
 bool drop_empty_union_types(std::span<uint8_t> buf, std::string_view root_table)
 {
-    // The schema of doc_state.fbs, embedded by the build; parsed once.
-    static const reflection::Schema* schema =
-        reflection::GetSchema(fb::FigureDocBinarySchema::data());
-
+    const reflection::Schema* schema = doc_schema();
     const std::string         name(root_table);   // the key is compared with strcmp
     const reflection::Object* root = schema->objects()->LookupByKey(name.c_str());
     if (root == nullptr)

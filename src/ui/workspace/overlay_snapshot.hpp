@@ -31,7 +31,7 @@ struct OverlaySnapshot
         double      data_z       = 0.0;
         bool        is_3d        = false;
         int         series_index = -1;   // -1 = fall back to series_label match
-        std::string readout;             // what the tip shows below the name; not saved
+        std::string readout{};           // what the tip shows below the name; not saved
     };
     std::vector<MarkerEntry> markers;
 

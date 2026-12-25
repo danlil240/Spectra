@@ -2358,27 +2358,25 @@ def _auto_fit_axes(ax, x: Any, y: Any,
 
 
 def _auto_fit_axes3d(ax, x: List[float], y: List[float], z: List[float]) -> None:
-    """Set 3D axis limits to fit data with 5% padding, ignoring NaN values."""
-    def _fit(vals):
-        b = _finite_bounds(vals)
+    """Fit the 3D limits to what the axes shows and this data, with 5% padding,
+    ignoring NaN values.  Limits set by hand stay."""
+    key = (ax._figure_id, ax._index)
+    bounds = _state._axes_bounds.setdefault(key, [None] * 6)
+    for i, (name, values) in enumerate((("x", x), ("y", y), ("z", z))):
+        b = _finite_bounds(values)
         if b is None:
-            return None, None
+            continue
         lo, hi = b[0], b[1]
+        if bounds[2 * i] is not None:
+            lo, hi = min(lo, bounds[2 * i]), max(hi, bounds[2 * i + 1])
+        bounds[2 * i:2 * i + 2] = lo, hi
+        if key + (name,) in _state._manual_limits:
+            continue
         pad = (hi - lo) * 0.05 if hi != lo else 0.5
-        return lo - pad, hi + pad
-
-    xl, xh = _fit(x)
-    yl, yh = _fit(y)
-    zl, zh = _fit(z)
-    try:
-        if xl is not None:
-            ax.set_xlim(xl, xh)
-        if yl is not None:
-            ax.set_ylim(yl, yh)
-        if zl is not None:
-            ax.set_zlim(zl, zh)
-    except Exception:
-        pass
+        try:
+            getattr(ax, f"set_{name}lim")(lo - pad, hi + pad)
+        except Exception:
+            pass
 
 
 # ─── 3D Plotting ─────────────────────────────────────────────────────────────
@@ -2764,7 +2762,7 @@ def _mark_manual_limits(ax, axis: str) -> None:
 def _auto_limits(ax, axis: str = "both") -> None:
     """Let plot calls fit the limits of ``ax`` to the data again."""
     key = (getattr(ax, "_figure_id", 0), getattr(ax, "_index", 0))
-    for a in ("x", "y"):
+    for a in ("x", "y", "z"):
         if axis in (a, "both"):
             _state._manual_limits.discard(key + (a,))
 
@@ -3295,7 +3293,7 @@ def clear():
     The axes forgets the data extent it fitted its limits to, so the next
     plot fits its own data only.
     """
-    ax = _state._ensure_axes()
+    ax = _current_axes_any()
     ax.clear()
     _forget_axes_extent(ax)
 

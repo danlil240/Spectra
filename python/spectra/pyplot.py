@@ -26,6 +26,7 @@ ignored with one ``UserWarning`` per function and argument.  Whole features
 Spectra does not have yet (``pie``, ``quiver``, ``spines``, polar axes ...)
 raise ``NotImplementedError("not supported yet: ...")``.  Of ``rcParams`` the
 figure size and dpi, line width, marker size and font size have an effect.
+Axes with ``projection="3d"`` have plot, scatter and plot_surface.
 
 Windows open like matplotlib's: plot calls only build the figure, and
 ``show()`` (or ``draw()`` / ``pause()``, or any plot call after ``ion()``)
@@ -65,7 +66,7 @@ __all__ = [
     "pcolormesh", "contour", "contourf", "cla", "clf", "ion", "ioff", "isinteractive",
     "draw", "pause", "colorbar", "xticks", "yticks", "tick_params", "margins", "get_cmap",
     "bar_label", "stackplot", "clabel", "cm", "rcParams", "rc", "rc_context", "rcdefaults",
-    "Axes", "Figure", "Colorbar", "Colormap",
+    "axes", "Axes", "Axes3D", "Figure", "Colorbar", "Colormap",
 ]
 
 builtins_range = range  # hist2d() has a ``range`` parameter, like matplotlib
@@ -171,7 +172,6 @@ _UNSUPPORTED = {
     "imsave": "use imshow() and savefig()",
     "subplot_mosaic": "use subplots()",
     "subplot2grid": "use subplots()",
-    "axes": "use subplot() / subplots()",
     "twiny": "only twinx() exists",
     "ginput": "",
     "switch_backend": "set SPECTRA_DISPLAY=inline for headless use",
@@ -226,10 +226,6 @@ class Figure:
 
     def add_subplot(self, *args, **kwargs) -> "Axes":
         """add_subplot(nrows, ncols, index) or add_subplot(221); default (1, 1, 1)."""
-        projection = kwargs.pop("projection", None)
-        if projection not in (None, "rectilinear"):
-            raise _unsupported(f"add_subplot(projection={projection!r})",
-                               "for 3D use spectra.subplot3d()")
         prev = _sp._state._current_fig
         _sp._state._current_fig = self._fig
         if prev is not self._fig:
@@ -338,20 +334,35 @@ def figure(num=None, figsize: Optional[Tuple[float, float]] = None, dpi: Optiona
     return w
 
 
-def subplot(*args, **kwargs) -> Axes:
-    """subplot(nrows, ncols, index) or subplot(221)."""
+def _new_axes(fig: Figure, key: Tuple[int, int, int], projection=None) -> Axes:
+    """The axes in cell ``key`` of the current figure, flat or 3D."""
+    if projection in (None, "rectilinear"):
+        return Axes(fig, _sp.subplot(*key), key)
+    if projection != "3d":
+        raise _unsupported(f"projection={projection!r}", "there is \"3d\"")
+    return Axes3D(fig, _sp.subplot3d(*key), key)
+
+
+def subplot(*args, projection=None, **kwargs) -> Axes:
+    """subplot(nrows, ncols, index) or subplot(221); ``projection="3d"`` gives an
+    :class:`Axes3D`."""
     _ignore("subplot", kwargs)
     if len(args) == 1 and isinstance(args[0], int) and args[0] >= 111:
         n = args[0]
         args = (n // 100, (n // 10) % 10, n % 10)
     if len(args) != 3:
         raise TypeError("subplot() takes (nrows, ncols, index) or a 3-digit integer")
-    rows, cols, index = (int(a) for a in args)
-    ax = _sp.subplot(rows, cols, index)
     fig = _wrap_current_figure()
-    w = Axes(fig, ax, (rows, cols, index))
+    w = _new_axes(fig, tuple(int(a) for a in args), projection)
     fig.axes.append(w)
     return w
+
+
+def axes(arg=None, **kwargs) -> Axes:
+    """axes() or axes(projection="3d"): one axes that fills the figure."""
+    if arg is not None:
+        raise _unsupported("axes(rect)", "axes sit on a subplot grid; use subplot()")
+    return subplot(1, 1, 1, **kwargs)
 
 
 def subplots(nrows: int = 1, ncols: int = 1, figsize=None, dpi=None, squeeze: bool = True,
@@ -367,14 +378,16 @@ def subplots(nrows: int = 1, ncols: int = 1, figsize=None, dpi=None, squeeze: bo
     """
     layout = kwargs.pop("layout", None)
     constrained = kwargs.pop("constrained_layout", None)
-    _ignore("subplots", kwargs)
+    subplot_kw = dict(kwargs.pop("subplot_kw", None) or {})
+    projection = subplot_kw.pop("projection", None)
+    _ignore("subplots", {**kwargs, **subplot_kw})
     fig = figure(figsize=figsize, dpi=dpi)
     grid = []
     for r in range(nrows):
         row = []
         for c in range(ncols):
             index = r * ncols + c + 1
-            row.append(Axes(fig, _sp.subplot(nrows, ncols, index), (nrows, ncols, index)))
+            row.append(_new_axes(fig, (nrows, ncols, index), projection))
         grid.append(row)
     fig.axes = [a for row in grid for a in row]
     if sharex or sharey:
@@ -433,11 +446,12 @@ def twinx(ax: Optional[Axes] = None) -> Axes:
 def gca() -> Axes:
     """The current axes (created if there is none)."""
     fig = _wrap_current_figure()
-    ax = _sp._state._ensure_axes()
+    ax = _sp._current_axes_any()
     for w in fig.axes:
         if w._ax is ax:
             return w
-    w = Axes(fig, ax, _sp._state._current_axes_key)
+    kind = Axes3D if getattr(ax, "is_3d", False) else Axes
+    w = kind(fig, ax, _sp._state._current_axes_key)
     fig.axes.append(w)
     return w
 
@@ -545,7 +559,7 @@ def legend(*args, **kwargs) -> None:
         if isinstance(labels, str):
             labels = [labels]
         if handles is None:
-            handles = _sp._state._ensure_axes().series
+            handles = _sp._current_axes_any().series
         for handle, text_ in zip(handles, labels):
             if isinstance(handle, (list, tuple)) and handle:
                 handle = handle[0]
@@ -578,7 +592,7 @@ def _limits(args, kwargs, lo_key: str, hi_key: str, current):
 
 
 def _bounds(which: int):
-    ax = _sp._state._ensure_axes()
+    ax = _sp._current_axes_any()
     b = _sp._state._axes_bounds.get((ax._figure_id, ax._index))
     if b is None:
         return (0.0, 1.0)
@@ -1359,7 +1373,7 @@ def colorbar(mappable=None, cax=None, ax=None, **kwargs) -> Colorbar:
 
 def _current_limits(which: int) -> Tuple[float, float]:
     """The limits last sent to the current axes (x: 0, y: 1); data bounds before that."""
-    ax = _sp._state._ensure_axes()
+    ax = _sp._current_axes_any()
     if which == 0 and getattr(ax, "_twin_host", None) is not None:
         ax = ax._twin_host
     lim = getattr(ax, "_xlim" if which == 0 else "_ylim", None)
@@ -1494,7 +1508,7 @@ def autoscale(enable: bool = True, axis: str = "both", tight=None) -> None:
 
 def _legend_handles_labels():
     """``(series, labels)`` of the labelled series of the axes."""
-    handles = [s for s in _sp._state._ensure_axes().series if s.label]
+    handles = [s for s in _sp._current_axes_any().series if s.label]
     return handles, [s.label for s in handles]
 
 
@@ -2215,3 +2229,144 @@ class Axes:
     def spectra_axes(self):
         """The underlying :class:`spectra.Axes`."""
         return self._ax
+
+
+# ─── 3D axes ─────────────────────────────────────────────────────────────────
+
+class Axes3D(Axes):
+    """The axes of ``subplots(subplot_kw={"projection": "3d"})``."""
+
+    def _activate(self) -> None:
+        super()._activate()
+        _sp._state._current_axes = None
+        _sp._state._current_axes3d = self._ax
+
+    @_method
+    def plot(xs, ys, zs=0, *fmt, **kwargs):  # noqa: N805 (_method adds self)
+        """plot(x, y, z, [fmt]): a line, or markers only with a format such as "o"."""
+        style = _style(kwargs)
+        width = _pop_alias(kwargs, "linewidth", "lw")
+        size = _pop_alias(kwargs, "markersize", "ms")
+        linestyle = _pop_alias(kwargs, "linestyle", "ls")
+        marker = kwargs.pop("marker", None)
+        alpha = kwargs.pop("alpha", None)
+        _ignore("Axes3D.plot", kwargs)
+        color, fmarker, line = _parse_fmt(fmt[0]) if fmt else (None, None, None)
+        style.setdefault("color", color)
+        marker = _style_token("Axes3D.plot", "marker", fmarker if marker is None else marker)
+        zs = _spread(zs, xs)
+        if fmarker is not None and line is None and linestyle is None:
+            series = _sp.scatter3(xs, ys, zs, size=6.0 if size is None else size, **style)
+        else:
+            line = _style_token("Axes3D.plot", "linestyle", linestyle or line or "-")
+            if line != "-":
+                _ignore("Axes3D.plot", {f"linestyle {line!r}": True})   # drawn solid
+            if marker is not None:
+                _ignore("Axes3D.plot", {"marker (on a line)": True})
+                marker = None
+            series = _sp.plot3(xs, ys, zs, width=width, **style)
+        _sp._apply_series_style(series, opacity=alpha, marker=marker)
+        return [series]
+
+    plot3D = plot
+
+    @_method
+    def scatter(xs, ys, zs=0, zdir="z", s=20, c=None, depthshade=True, **kwargs):  # noqa: N805
+        """scatter(x, y, z): markers; ``c`` is a colour or one number per point."""
+        style = _style(kwargs)
+        cmap, vmin, vmax = (kwargs.pop(k, None) for k in ("cmap", "vmin", "vmax"))
+        marker = _style_token("Axes3D.scatter", "marker", kwargs.pop("marker", None))
+        alpha = kwargs.pop("alpha", None)
+        if zdir != "z":
+            _ignore("Axes3D.scatter", {"zdir": zdir})
+        if not isinstance(s, (int, float)):
+            _ignore("Axes3D.scatter", {"s (per-point sizes)": True})
+            s = 20
+        _ignore("Axes3D.scatter", kwargs)
+        values = None if c is None or isinstance(c, (str, tuple)) else _color_values(c)
+        if values is None and c is not None:
+            style.setdefault("color", c)
+        series = _sp.scatter3(xs, ys, _spread(zs, xs), size=max(1.0, math.sqrt(float(s))),
+                              depthshade=bool(depthshade), **style)
+        _sp._apply_series_style(series, opacity=alpha, marker=marker)
+        if values is not None:
+            series.set_color_values(values)
+            series.set_colormap("viridis" if cmap is None else cmap)
+            if vmin is not None and vmax is not None:
+                series.set_colormap_range(vmin, vmax)
+        return series
+
+    scatter3D = scatter
+
+    @_method
+    def plot_surface(X, Y, Z, cmap=None, vmin=None, vmax=None, **kwargs):  # noqa: N805
+        """plot_surface(X, Y, Z): a surface, coloured by height with ``cmap=``."""
+        style = _style(kwargs)
+        alpha = kwargs.pop("alpha", None)
+        edges = _band_edges("Axes3D.plot_surface", kwargs, "k")[0]
+        for k in ("antialiased", "rstride", "cstride", "rcount", "ccount", "shade"):
+            kwargs.pop(k, None)   # the surface is drawn with every point
+        _ignore("Axes3D.plot_surface", kwargs)
+        if (vmin is None) != (vmax is None):
+            values = _sp._finite_bounds(_sp._to_list(_sp._flat(Z))) or (0.0, 1.0)
+            vmin, vmax = (values[0] if vmin is None else vmin), (values[1] if vmax is None else vmax)
+        series = _sp.surf(X, Y, Z, cmap=cmap, vmin=vmin, vmax=vmax, edges=edges, **style)
+        if not style.get("label"):
+            series.set_label("")   # surf() calls it "surface"
+        if alpha is not None:
+            series.set_opacity(float(alpha))
+        return series
+
+    def set_zlabel(self, label: str, **kwargs) -> None:
+        """Set the z axis label."""
+        _ignore("Axes3D.set_zlabel", kwargs)
+        self._ax.set(zlabel=str(label))
+
+    def set_zlim(self, *args, **kwargs):
+        """Set the z limits of the axes."""
+        self._activate()
+        lo, hi = _limits(args, kwargs, "bottom", "top", self.get_zlim)
+        _ignore("Axes3D.set_zlim", kwargs)
+        self._ax.set_zlim(lo, hi)
+        _sp._mark_manual_limits(self._ax, "z")
+        self._zlim = (lo, hi)
+        return lo, hi
+
+    def get_zlim(self) -> Tuple[float, float]:
+        """The z limits set with ``set_zlim``, or the range of the data."""
+        if getattr(self, "_zlim", None) is not None:
+            return self._zlim
+        b = _sp._state._axes_bounds.get((self._ax._figure_id, self._ax._index))
+        return (0.0, 1.0) if b is None or b[4] is None else (b[4], b[5])
+
+    def view_init(self, elev=None, azim=None, roll=None) -> None:
+        """Turn the camera: ``elev`` and ``azim`` in degrees, as in matplotlib."""
+        if roll:
+            _ignore("Axes3D.view_init", {"roll": roll})
+        self._ax.set(camera_elevation=30.0 if elev is None else float(elev),
+                     camera_azimuth=-60.0 if azim is None else float(azim))
+
+    def set_box_aspect(self, *args, **kwargs) -> None:
+        """The box is always a cube: warns once and changes nothing."""
+        _ignore("Axes3D.set_box_aspect", {"aspect": args})
+
+    plot_wireframe = _missing("plot_wireframe", "use plot_surface(edgecolor=\"k\")")
+    plot_trisurf = _missing("plot_trisurf")
+    bar3d = _missing("bar3d")
+
+
+def _spread(zs, xs):
+    """``zs`` for each point of ``xs`` (one number stands for all)."""
+    return [float(zs)] * len(xs) if isinstance(zs, (int, float)) else zs
+
+
+# What only a flat axes has must not add one on top of the 3D axes.
+for _name in ("step", "stairs", "bar", "barh", "hist", "hist2d", "errorbar", "fill_between",
+              "fill", "stem", "boxplot", "violinplot", "bar_label", "stackplot", "clabel",
+              "imshow", "pcolormesh", "contour", "contourf", "semilogx", "semilogy", "loglog",
+              "axhline", "axvline", "axhspan", "axvspan", "hlines", "vlines", "text",
+              "annotate", "set_xscale", "set_yscale", "set_xticks", "set_yticks",
+              "set_xticklabels", "set_yticklabels", "relim", "autoscale", "autoscale_view",
+              "twinx"):
+    setattr(Axes3D, _name, _missing(f"{_name}", "on 3D axes"))
+del _name

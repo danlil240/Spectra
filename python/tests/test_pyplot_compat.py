@@ -417,3 +417,98 @@ def test_matplotlib_styles_are_ignored_with_a_warning():
         with pytest.warns(UserWarning, match="paper"):
             plt.style.use(name)
         assert plt.style.current() is None
+
+
+# ─── 3D axes ─────────────────────────────────────────────────────────────────
+
+class _Series3D:
+    label = ""
+
+    def __init__(self, kind, args, kw):
+        self.series_type, self.args, self.kw, self.calls = kind, args, kw, []
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return lambda *a: self.calls.append((name, *a))
+
+
+class _Ax3D:
+    _figure_id, _index, is_3d = 1, 0, True
+    _twin_host = _xlim = _ylim = None
+
+    def __init__(self):
+        self.calls, self.series, self._series_list = [], [], []
+
+    def __getattr__(self, name):
+        if name.startswith("_") or name == "values":
+            raise AttributeError(name)
+        return lambda *a, **k: self.calls.append((name, a, k))
+
+
+@pytest.fixture
+def fake_3d(fake_plt, monkeypatch):
+    raw = _Ax3D()
+
+    def subplot3d(r, c, i):
+        easy._state._current_axes, easy._state._current_axes3d = None, raw
+        return raw
+
+    def add(kind):
+        return lambda *args, **kw: (made.append(_Series3D(kind, args, kw)), made[-1])[1]
+
+    made = []
+    monkeypatch.setattr(easy, "subplot3d", subplot3d)
+    for name, kind in (("plot3", "line3d"), ("scatter3", "scatter3d"), ("surf", "surface")):
+        monkeypatch.setattr(easy, name, add(kind))
+    monkeypatch.setattr(easy, "_apply_series_style", lambda series, **kw: series.kw.update(
+        {k: v for k, v in kw.items() if v is not None}))
+    yield raw, made
+    easy._state._current_axes3d = None
+
+
+def test_projection_3d(fake_3d):
+    raw, made = fake_3d
+    fig = plt.gcf()
+    ax = fig.add_subplot(1, 2, 1, projection="3d")
+    assert isinstance(ax, plt.Axes3D) and plt.gca() is ax
+    assert isinstance(plt.subplot(111, projection="3d"), plt.Axes3D)
+    assert isinstance(plt.axes(projection="3d"), plt.Axes3D)
+    with pytest.raises(NotImplementedError, match="polar"):
+        plt.subplot(111, projection="polar")
+
+    line, = ax.plot([0, 1], [0, 1], [2, 3], "r", lw=3)
+    assert line.series_type == "line3d" and line.kw["color"] == "r" and line.kw["width"] == 3
+    dots, = ax.plot([0, 1], [0, 1], 5, "go")
+    assert dots.series_type == "scatter3d" and dots.args[2] == [5.0, 5.0]
+    with pytest.warns(UserWarning, match="'--'"):
+        ax.plot([0, 1], [0, 1], [2, 3], "--")
+    points = ax.scatter([0, 1], [0, 1], [2, 3], c=[1, 2], cmap="plasma", s=36)
+    assert points.kw["size"] == 6.0
+    assert points.calls == [("set_color_values", [1.0, 2.0]), ("set_colormap", "plasma")]
+    surface = ax.plot_surface([[0, 1]] * 2, [[0, 0], [1, 1]], [[1, 2], [3, 4]], cmap="viridis",
+                              vmax=3, linewidth=0, antialiased=False)
+    assert surface.kw["vmin"] == 1.0 and surface.kw["vmax"] == 3 and not surface.kw["edges"]
+
+    assert ax.set_zlim(-1, 1) == (-1.0, 1.0) == ax.get_zlim()
+    ax.set_zlabel("height")
+    ax.view_init(20, -30)
+    assert ("set_zlim", (-1.0, 1.0), {}) in raw.calls
+    assert ("set", (), {"zlabel": "height"}) in raw.calls
+    assert ("set", (), {"camera_elevation": 20.0, "camera_azimuth": -30.0}) in raw.calls
+    with pytest.raises(NotImplementedError, match="Axes.*bar"):
+        ax.bar([1], [2])
+
+
+def test_3d_limits_hold_every_plot():
+    raw = _Ax3D()
+    easy._state._axes_bounds.clear()
+    try:
+        easy._auto_fit_axes3d(raw, [0, 10], [0, 10], [0, 10])
+        easy._mark_manual_limits(raw, "z")
+        raw.calls.clear()
+        easy._auto_fit_axes3d(raw, [4, 20], [4, 5], [40, 50])
+        assert raw.calls == [("set_xlim", (-1.0, 21.0), {}), ("set_ylim", (-0.5, 10.5), {})]
+    finally:
+        easy._state._axes_bounds.clear()
+        easy._state._manual_limits.clear()

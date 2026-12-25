@@ -359,6 +359,11 @@ ax.set_xlabel("x")
 fig.savefig("quadratic.png")              # no window is opened
 ```
 
+`plt.subplots(subplot_kw={"projection": "3d"})` gives axes with `plot`, `scatter`, `plot_surface`,
+`set_zlabel` and `view_init`. Of `plt.rcParams` the figure size and dpi, `lines.linewidth`,
+`lines.markersize` and `font.size` have an effect. Arguments that Spectra ignores give one
+`UserWarning`, and whole features it lacks (`pie`, `quiver`, polar axes) `NotImplementedError`.
+
 The matplotlib names are the canonical ones in every language (`hist`, `boxplot`, `violinplot`,
 `savefig`, `errorbar`, `fill_between`, `step`); the older spellings (`histogram`, `box_plot`,
 `violin` / `violin_plot`, `save_png`) remain as aliases. A `spectra.Axes` from a session has the

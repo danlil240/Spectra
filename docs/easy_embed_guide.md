@@ -333,17 +333,12 @@ void render_minimap() {
 
 ## Performance
 
-The Easy Embed API is optimized for throughput:
+One call takes about 0.2 seconds, whatever the number of points: it starts a
+Vulkan device of its own, draws, and copies the pixels back (about 6 MB for a
+1600x900 RGBA image). It is thread-safe, as each call has its own surface.
 
-- **GPU-accelerated** rendering via Vulkan
-- **Zero-copy** when possible (direct GPU memory)
-- **Batch-friendly** for large datasets
-- **Thread-safe** (each render creates its own surface)
-
-Benchmark results (RTX 3080, 50k points):
-- **Render time**: ~0.2 seconds
-- **Throughput**: ~250k points/second
-- **Memory**: ~6 MB for 1600x900 RGBA image
+For more than one picture make an `EmbedSurface` and keep it: a picture then
+takes about 1 ms, also for lines of millions of points.
 
 ## Limitations
 

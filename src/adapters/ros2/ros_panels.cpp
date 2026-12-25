@@ -163,7 +163,7 @@ void RosPanels::wire_callbacks()
         {
             Ros2Bridge* bridge = core_.bridge();
             // Nobody publishes the topics of a bag.
-            if (!bridge || bag_topic_names_.contains(topic))
+            if (!bridge || recorded_.contains(topic))
                 return nullptr;
             return std::make_unique<TopicEchoPanel>(bridge->node(),
                                                     *core_.introspector(),
@@ -192,6 +192,12 @@ void RosPanels::wire_callbacks()
     topic_stats_->set_rate_state_callback(
         [this](const std::string& topic)
         { return topic_rate_state(topic, core_.topic_type(topic)); });
+    topic_stats_->set_recorded_callback(
+        [this](const std::string& topic) -> std::optional<RecordedRate>
+        {
+            const auto it = recorded_.find(topic);
+            return it == recorded_.end() ? std::nullopt : std::optional(it->second);
+        });
     topic_stats_->set_measure_callback([this](const std::string& topic)
                                        { monitor_policy_.set_requested(topic, true); });
 
@@ -232,7 +238,7 @@ void RosPanels::wire_callbacks()
 
 TopicRateState RosPanels::topic_rate_state(const std::string& topic, const std::string& type) const
 {
-    if (bag_topic_names_.contains(topic))
+    if (recorded_.contains(topic))
         return TopicRateState::Measured;   // as recorded
     const Ros2Bridge*           bridge = core_.bridge();
     const TopicSubscriptionHub* hub    = bridge ? bridge->hub() : nullptr;
@@ -269,8 +275,7 @@ void RosPanels::update_topic_monitors(double now_s)
 
     std::vector<MonitoredTopic> shown = topic_list_->take_shown_topics();
     // Bag topics show the rate they were recorded with.
-    std::erase_if(shown,
-                  [this](const MonitoredTopic& t) { return bag_topic_names_.contains(t.topic); });
+    std::erase_if(shown, [this](const MonitoredTopic& t) { return recorded_.contains(t.topic); });
     if (topic_stats_->take_shown())
     {
         // The selected topic is the one being looked at most closely.
@@ -278,7 +283,7 @@ void RosPanels::update_topic_monitors(double now_s)
         const TopicDiscovery* discovery = core_.discovery();
         const TopicInfo       info =
             (topic.empty() || !discovery) ? TopicInfo{} : discovery->topic(topic);
-        if (!info.types.empty())
+        if (!info.types.empty() && !recorded_.contains(topic))
             shown.insert(shown.begin(), MonitoredTopic{topic, info.types.front()});
     }
 
@@ -317,9 +322,8 @@ void RosPanels::show_topic(const std::string& topic, const std::string& type)
 void RosPanels::set_bag_mode(bool on)
 {
     // The Topic Monitor lists the open bag's topics beside the live ones.
-    std::vector<TopicInfo>                  bag_topics;
-    std::unordered_map<std::string, double> rates;
-    bag_topic_names_.clear();
+    std::vector<TopicInfo> bag_topics;
+    recorded_.clear();
     const BagPlayer* player = core_.bag_player();
     if (on && player && player->is_open())
     {
@@ -329,13 +333,11 @@ void RosPanels::set_bag_mode(bool on)
             topic.name  = info.name;
             topic.types = {info.type};
             bag_topics.push_back(std::move(topic));
-            bag_topic_names_.insert(info.name);
-            const double seconds = player->metadata().duration_sec();
-            rates[info.name] =
-                seconds > 0.0 ? static_cast<double>(info.message_count) / seconds : 0.0;
+            recorded_[info.name] =
+                recorded_rate(info.message_count, player->metadata().duration_sec());
         }
     }
-    topic_list_->set_bag_topics(bag_topics, std::move(rates));
+    topic_list_->set_bag_topics(bag_topics, recorded_);
     raise_playback_ = on ? 3 : 0;
 
     if (!topic_echo_)

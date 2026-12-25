@@ -9,8 +9,8 @@
 // A topic's state is the live plots' (Stopped / Running / Faulted); starting
 // it from the sidebar subscribes without plotting.
 //
-// While a bag is open, a topic the bag has is plotted from the recording
-// (RosBagPlots), every other topic live.
+// While a bag is open, its topics are listed as well.  They are plotted from
+// the recording (RosBagPlots), every other topic live.
 //
 // Threading: app thread.
 
@@ -78,14 +78,23 @@ class RosTopicProvider final : public ui::data_sidebar::DataProvider
         std::vector<std::string> fields;
     };
 
-    void   add_topic(const std::string& name, const std::string& type);
-    Topic* find(uint64_t key, std::string* name);
+    using Topics = std::map<std::string, Topic>;
 
-    RosCore&                     core_;
-    RosLivePlots&                plots_;
-    RosBagPlots*                 bag_plots_ = nullptr;
-    std::map<std::string, Topic> topics_;
-    uint64_t                     listener_ = 0;
+    static void add_topic(Topics& topics, const std::string& name, const std::string& type);
+    // The topics of the open bag, when it is another one than last time.
+    void take_bag_topics();
+    // `name` in the open bag, else in the live graph; null when neither has it.
+    Topic*                          find(const std::string& name);
+    Topic*                          find(uint64_t key, std::string* name);
+    const std::vector<std::string>& fields(Topic& topic);
+
+    RosCore&      core_;
+    RosLivePlots& plots_;
+    RosBagPlots*  bag_plots_ = nullptr;
+    Topics        topics_;       // of the live graph
+    Topics        bag_topics_;   // of the open bag
+    uint64_t      bag_generation_ = 0;
+    uint64_t      listener_       = 0;
 };
 
 }   // namespace spectra::adapters::ros2

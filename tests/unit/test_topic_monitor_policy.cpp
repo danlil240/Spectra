@@ -264,3 +264,13 @@ TEST(SubscriptionQos, MadeAgainOnlyWhenMessagesWouldBeMissed)
     EXPECT_TRUE(subscription_qos_outdated(reliable, std::vector{best_effort}));
     EXPECT_TRUE(subscription_qos_outdated(latched, std::vector{reliable}));
 }
+
+// 25 messages in 4.8 s have 24 intervals: as `ros2 topic hz` counts.
+TEST(RecordedRate, RateIsThatOfTheIntervals)
+{
+    EXPECT_DOUBLE_EQ(recorded_rate(25, 4.8).hz, 5.0);
+    EXPECT_EQ(recorded_rate(25, 4.8).messages, 25u);
+    EXPECT_EQ(recorded_rate(1, 4.8).hz, 0.0);
+    EXPECT_EQ(recorded_rate(0, 4.8).hz, 0.0);
+    EXPECT_EQ(recorded_rate(25, 0.0).hz, 0.0);
+}

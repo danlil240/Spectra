@@ -241,7 +241,14 @@ TopicStatsOverlay::StatsSnapshot TopicStatsOverlay::snapshot()
     }
 
     StatsSnapshot snap;
-    snap.topic          = current_topic_;
+    snap.topic = current_topic_;
+    if (const auto recorded = recorded_cb_ ? recorded_cb_(current_topic_) : std::nullopt)
+    {
+        snap.recorded       = true;
+        snap.hz_avg         = recorded->hz;
+        snap.total_messages = recorded->messages;
+        return snap;
+    }
     snap.hz_avg         = stats_.hz_avg;
     snap.hz_min         = stats_.hz_min;
     snap.hz_max         = stats_.hz_max;
@@ -371,8 +378,14 @@ void TopicStatsOverlay::draw_inline()
 
     const TopicRateState rate =
         rate_state_cb_ ? rate_state_cb_(snap.topic) : TopicRateState::Measured;
-    const bool measured = rate == TopicRateState::Measured;
-    if (!measured)
+    const bool measured = rate == TopicRateState::Measured && !snap.recorded;
+    if (snap.recorded)
+    {
+        ImGui::TextWrapped(
+            "Recorded in the open bag. A bag does not tell the sizes and delays of a topic.");
+        ImGui::Spacing();
+    }
+    else if (!measured)
     {
         ImGui::TextWrapped("%s", TopicListPanel::rate_state_reason(rate));
         if (rate == TopicRateState::LargeType && measure_cb_ && ImGui::Button("Measure"))
@@ -434,14 +447,15 @@ void TopicStatsOverlay::draw_inline()
                                         std::format("{}", snap.total_messages).c_str(),
                                         nullptr);
         ImGui::TableNextColumn();
-        spectra::ui::widgets::stat_card("Total bytes",
-                                        format_bytes(snap.total_bytes).c_str(),
-                                        nullptr);
+        spectra::ui::widgets::stat_card(
+            "Total bytes",
+            snap.recorded ? "-" : format_bytes(snap.total_bytes).c_str(),
+            nullptr);
         ImGui::TableNextColumn();
         spectra::ui::widgets::stat_card(
             "Latency",
             snap.latency_avg_us >= 0.0 ? format_latency(snap.latency_avg_us).c_str() : "-",
-            snap.latency_avg_us >= 0.0 ? "avg" : "no stamp");
+            snap.latency_avg_us >= 0.0 ? "avg" : (snap.recorded ? "" : "no stamp"));
         ImGui::TableNextColumn();
         spectra::ui::widgets::stat_card("Last message", age_text().c_str(), age_unit());
         ImGui::EndTable();
@@ -454,14 +468,17 @@ void TopicStatsOverlay::draw_inline()
         ImGui::Separator();
         ImGui::TextWrapped("Use inline echo in Topic Monitor to inspect fields and drag numeric "
                            "paths onto plots.");
-        const std::string hz_range =
-            std::format("Hz range: {} - {}", format_hz(snap.hz_min), format_hz(snap.hz_max));
-        ImGui::TextDisabled("%s", hz_range.c_str());
-        const std::string gap_str =
-            snap.last_gap_ns > 0
-                ? std::format("Last gap: {:.1f} ms", static_cast<double>(snap.last_gap_ns) * 1e-6)
-                : "Last gap: -";
-        ImGui::TextDisabled("%s", gap_str.c_str());
+        if (!snap.recorded)
+        {
+            const std::string hz_range =
+                std::format("Hz range: {} - {}", format_hz(snap.hz_min), format_hz(snap.hz_max));
+            ImGui::TextDisabled("%s", hz_range.c_str());
+            const std::string gap_str =
+                snap.last_gap_ns > 0 ? std::format("Last gap: {:.1f} ms",
+                                                   static_cast<double>(snap.last_gap_ns) * 1e-6)
+                                     : "Last gap: -";
+            ImGui::TextDisabled("%s", gap_str.c_str());
+        }
     }
     spectra::ui::widgets::end_card();
 }

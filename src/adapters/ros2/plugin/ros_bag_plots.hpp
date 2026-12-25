@@ -56,6 +56,11 @@ class RosBagPlots
     // bag does not have it.
     std::string topic_type(const std::string& topic) const;
 
+    // The topics of the open bag; none when no bag is open.
+    std::vector<BagTopicInfo> topics() const;
+    // Changes whenever a bag is opened or closed.
+    uint64_t generation() const;
+
     // The open bag has every topic `spec` reads.
     bool has(const RosPlotSpec& spec) const;
 

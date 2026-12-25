@@ -73,6 +73,17 @@ std::string RosBagPlots::topic_type(const std::string& topic) const
     return bag_.topic_type(topic);
 }
 
+std::vector<BagTopicInfo> RosBagPlots::topics() const
+{
+    const BagPlayer* player = core_.bag_player();
+    return player && player->is_open() ? player->metadata().topics : std::vector<BagTopicInfo>();
+}
+
+uint64_t RosBagPlots::generation() const
+{
+    return bag_.generation();
+}
+
 bool RosBagPlots::busy() const
 {
     return !unsent_.empty() || (loader_ && loader_->busy());

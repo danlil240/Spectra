@@ -12,12 +12,14 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <rclcpp/rclcpp.hpp>
 #include <regex>
 #include <sstream>
@@ -168,6 +170,37 @@ TEST_F(RosBagPlotsTest, ExpressionAndXyReadTheirFieldsFromTheBag)
         bag_plots_->plot({.topic = "/bag_plots/s", .field = "nope"}, fig.subplot(1, 2, 1), error),
         nullptr);
     EXPECT_EQ(fig.subplot(1, 2, 1).series().size(), 1u);
+}
+
+// The Data panel offers what the open bag has, also when nobody publishes it.
+TEST_F(RosBagPlotsTest, TheDataPanelListsTheTopicsOfTheBag)
+{
+    const auto listed = [&](const std::string& name)
+    {
+        std::vector<ui::data_sidebar::DataSource> sources;
+        provider_->list_sources(sources);
+        const auto it = std::ranges::find(sources, name, &ui::data_sidebar::DataSource::name);
+        return it == sources.end() ? std::nullopt : std::optional(*it);
+    };
+    EXPECT_FALSE(listed("/bag_plots/listed"));
+    EXPECT_TRUE(provider_->fields("/bag_plots/listed").empty());
+
+    open_bag(float64_test_bag::write("bag_plots_listed", "/bag_plots/listed", {4, 5}));
+    const auto source = listed("/bag_plots/listed");
+    ASSERT_TRUE(source);
+    EXPECT_EQ(source->detail, "std_msgs/msg/Float64 in the open bag");
+    EXPECT_EQ(source->state, ui::data_sidebar::DataSource::State::Static);
+    ASSERT_EQ(source->fields.size(), 1u);
+    Figure     fig;
+    const auto plotted =
+        provider_->plot_field(source->key, source->fields[0].key, {.axes = &fig.subplot(1, 1, 1)});
+    EXPECT_TRUE(plotted.ok) << plotted.message;
+    ASSERT_TRUE(load({&fig}));
+    EXPECT_EQ(ys(dynamic_cast<LineSeries&>(*fig.subplot(1, 1, 1).series()[0])),
+              (std::vector<double>{4, 5}));
+
+    bag_->close();
+    EXPECT_FALSE(listed("/bag_plots/listed"));
 }
 
 // Once for the bag, not for every line of it.

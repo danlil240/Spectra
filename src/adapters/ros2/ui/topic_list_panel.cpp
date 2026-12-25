@@ -326,12 +326,12 @@ std::vector<TopicInfo> TopicListPanel::topics() const
     return topics_;
 }
 
-void TopicListPanel::set_bag_topics(const std::vector<TopicInfo>&           topics,
-                                    std::unordered_map<std::string, double> hz)
+void TopicListPanel::set_bag_topics(const std::vector<TopicInfo>&                 topics,
+                                    std::unordered_map<std::string, RecordedRate> recorded)
 {
     std::lock_guard<std::mutex> lk(topics_mutex_);
     bag_topics_ = topics;
-    bag_hz_     = std::move(hz);
+    recorded_   = std::move(recorded);
     for (TopicInfo& info : bag_topics_)
         info.details_known = true;   // nobody publishes them
     topics_ = merge_bag_topics(live_topics_, bag_topics_);
@@ -447,10 +447,10 @@ void TopicListPanel::update_rates(bool compute)
     {
         const bool measured = rate_state(topics_[i]) == TopicRateState::Measured;
         RowStats&  row      = row_stats_[i];
-        if (const auto recorded = bag_hz_.find(topics_[i].name); recorded != bag_hz_.end())
+        if (const auto recorded = recorded_.find(topics_[i].name); recorded != recorded_.end())
         {
-            row.displayed_hz = recorded->second;
-            row.active       = recorded->second > 0.0;
+            row.displayed_hz = recorded->second.hz;
+            row.active       = recorded->second.messages > 0;
         }
         else
         {
@@ -1547,7 +1547,9 @@ void TopicListPanel::draw_topic_row(size_t index)
     if (col_plan_.hz)
     {
         ImGui::TableSetColumnIndex(next_col++);
-        const std::string hz_str  = rate_text(rate, stats.displayed_hz);
+        const std::string hz_str  = recorded_.contains(info.name)
+                                        ? format_hz(stats.displayed_hz)
+                                        : rate_text(rate, stats.displayed_hz);
         const float       col_w   = ImGui::GetContentRegionAvail().x;
         const float       spare_w = col_w - ImGui::CalcTextSize(hz_str.c_str()).x;
         const float       spark_w = std::min(spare_w - 4.0f, 36.0f);

@@ -415,9 +415,9 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
     if (!keep_view)
         ax->auto_fit();
 
-    set_status(
-        "Plotted " + field.full_name() + " (" + std::to_string(data.time.size()) + " samples)",
-        false);
+    set_status("Plotted " + field.full_name() + " (" + std::to_string(data.time.size())
+                   + " samples)" + (ax->title().empty() ? std::string() : " in " + ax->title()),
+               false);
     return &line;
 }
 

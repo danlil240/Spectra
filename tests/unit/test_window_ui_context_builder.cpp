@@ -418,6 +418,41 @@ TEST_F(WindowUIContextBuilderTest, FileHistogramNextToA3DPlotGetsANewFigure)
     }
 }
 
+// A double-click on a field of the Log Browser adds it to the plot that was clicked last, not
+// always to the first one.
+TEST_F(WindowUIContextBuilderTest, FieldFromTheLogBrowserGoesToThePlotClickedLast)
+{
+    WindowUIContextBuildOptions options;
+    options.registry                 = &registry_;
+    options.theme_mgr                = &theme_mgr_;
+    options.initial_figure_id        = secondary_id_;
+    options.create_imgui_integration = true;
+    auto ui_ctx                      = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    auto& logs = ui_ctx->log_browser_panel;
+    ASSERT_TRUE(
+        logs.open_file(std::string(SPECTRA_SOURCE_DIR) + "/tests/data/ulog/px4_fixture.ulg"));
+    const uint32_t file = logs.files().front().id;
+
+    Figure& figure = *registry_.get(secondary_id_);
+    Axes&   first  = figure.subplot(2, 1, 1);
+    Axes&   second = figure.subplot(2, 1, 2);
+    first.set_viewport({50.0f, 20.0f, 300.0f, 100.0f});
+    second.set_viewport({50.0f, 150.0f, 300.0f, 100.0f});
+    second.title("Below");
+    ASSERT_NE(logs.plot_payload({file, 0}), nullptr);
+    EXPECT_EQ(first.series().size(), 1u);
+
+    auto& input = ui_ctx->input_handler;
+    input.set_figure(&figure);
+    input.on_mouse_button(0, 1, 0, 200.0, 200.0);
+    input.on_mouse_button(0, 0, 0, 200.0, 200.0);
+    ASSERT_NE(logs.plot_payload({file, 1}), nullptr);
+    EXPECT_EQ(first.series().size(), 1u);
+    EXPECT_EQ(second.series().size(), 1u);
+    EXPECT_NE(logs.status().find("in Below"), std::string::npos) << logs.status();
+}
+
 // A field of the Log Browser is one undo step, in a plot that is there and in the one made for
 // it when no figure is open.
 TEST_F(WindowUIContextBuilderTest, FieldFromTheLogBrowserIsOneUndoStep)

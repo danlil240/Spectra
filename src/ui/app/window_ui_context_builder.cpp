@@ -135,11 +135,12 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
                 fig_mgr.name_after_file(active_id, request.path);
         });
 
-    // Log browser: double-click / welcome-screen drops plot into the
-    // active figure's first axes, creating a figure when there is none.
+    // Log browser: double-click / welcome-screen drops plot into the plot of the
+    // active figure that was clicked last, else its first, creating a figure when
+    // there is none.
     auto& log_panel = ui.log_browser_panel;
     log_panel.set_axes_provider(
-        [&fig_mgr, &registry, undo = &ui.undo_mgr]() -> Axes*
+        [&fig_mgr, &registry, undo = &ui.undo_mgr, input = &ui.input_handler]() -> Axes*
         {
             FigureId active_id = fig_mgr.active_index();
             Figure*  fig       = registry.get(active_id);
@@ -150,6 +151,9 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
                 if (!fig)
                     return nullptr;
             }
+            if (Axes* clicked = input->last_pressed_axes();
+                clicked && series_ops::figure_owns_axes(*fig, clicked))
+                return clicked;
             if (!fig->axes().empty() && fig->axes().front())
                 return fig->axes().front().get();
             return &first_plot_or_new(undo, *fig);

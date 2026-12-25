@@ -127,7 +127,8 @@ LineSeries* Px4LogFileView::plot_field(const std::string& topic,
     const auto samples = std::count_if(line->y_data().begin(),
                                        line->y_data().end(),
                                        [](float y) { return !std::isnan(y); });
-    browser_.set_status("Plotted " + line->label() + " (" + std::to_string(samples) + " samples)",
+    browser_.set_status("Plotted " + line->label() + " (" + std::to_string(samples) + " samples)"
+                            + (ax->title().empty() ? std::string() : " in " + ax->title()),
                         false);
     return line;
 }

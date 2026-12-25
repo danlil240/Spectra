@@ -787,6 +787,7 @@ void App::init_runtime()
     if (init_active && !init_active->export_req_.video_path.empty())
     {
         SPECTRA_LOG_WARN("app", "Video recording requested but SPECTRA_USE_FFMPEG is not enabled");
+        recording_failed_ = true;
     }
 #endif
 
@@ -794,21 +795,31 @@ void App::init_runtime()
     if (rt.is_recording)
     {
         VideoExporter::Config vcfg;
-        vcfg.output_path  = init_active->export_req_.video_path;
-        vcfg.width        = init_active->width();
-        vcfg.height       = init_active->height();
-        vcfg.fps          = init_active->anim_.fps;
-        rt.video_exporter = std::make_unique<VideoExporter>(vcfg);
+        vcfg.output_path = init_active->export_req_.video_path;
+        vcfg.width       = init_active->width();
+        vcfg.height      = init_active->height();
+        vcfg.fps         = init_active->anim_.fps;
+        try
+        {
+            rt.video_exporter = std::make_unique<VideoExporter>(vcfg);
+        }
+        catch (const std::exception& e)
+        {
+            SPECTRA_LOG_ERROR("app", "The video is not recorded: {}", e.what());
+        }
         // Offline recording: drive animation time from the frame counter so the
         // file has exactly duration * fps frames regardless of render speed.
         rt.scheduler.set_target_fps(init_active->anim_.fps);
         rt.scheduler.set_mode(FrameScheduler::Mode::Offline);
-        if (!rt.video_exporter->is_open())
+        if (!rt.video_exporter || !rt.video_exporter->is_open())
         {
-            SPECTRA_LOG_ERROR("app",
-                              "Failed to open video exporter for: {}",
-                              init_active->export_req_.video_path);
+            if (rt.video_exporter)
+                SPECTRA_LOG_ERROR("app",
+                                  "Failed to open video exporter for: {}",
+                                  init_active->export_req_.video_path);
             rt.video_exporter.reset();
+            recording_failed_ = true;
+            rt.session.request_exit();   // writes the other exports
         }
         else
         {
@@ -1376,7 +1387,10 @@ void App::write_pending_exports_offscreen()
                 render_figure_copy(*fig, req.pdf_path, "pdf", o);
             }
             if (!req.video_path.empty())
+            {
+                recording_failed_ = true;
                 SPECTRA_LOG_ERROR("app", "Video '{}' was not recorded (no window)", req.video_path);
+            }
         }
     }
 }
@@ -1721,10 +1735,13 @@ void App::shutdown_runtime()
     if (rt.video_exporter)
     {
         if (!rt.video_exporter->finish())
+        {
+            recording_failed_ = true;
             SPECTRA_LOG_ERROR("app",
                               "The video is missing or broken: ffmpeg failed or is not installed "
                               "({} frames written)",
                               rt.video_frames_written);
+        }
         rt.video_exporter.reset();
     }
 #endif

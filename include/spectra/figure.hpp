@@ -128,7 +128,9 @@ class AnimationBuilder
 
     /// @brief Start the animation in an interactive window.
     void play();
-    /// @brief Render the animation offscreen and encode it to @p output_path (e.g. MP4).
+    /// @brief Render the animation offscreen and encode it with ffmpeg to
+    /// @p output_path: .mp4, .mov, .mkv, .webm or .gif.  App::recording_failed()
+    /// tells whether it worked.
     void record(const std::string& output_path);
 
    private:

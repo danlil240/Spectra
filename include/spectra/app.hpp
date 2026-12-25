@@ -129,6 +129,12 @@ class App
     /// programs that are meant to run without a display.
     bool window_failed() const { return window_failed_; }
 
+    /// @brief True when AnimationBuilder::record() left no usable video.
+    ///
+    /// Ask after run(), which logs the reason (the folder or the ending of the
+    /// file, ffmpeg not installed, a full disk, ...).
+    bool recording_failed() const { return recording_failed_; }
+
     /// @brief Create a new figure shown in its own window.
     Figure& figure(const FigureConfig& config = {});
     /// @brief Create a new figure shown as a tab next to @p sibling.
@@ -241,8 +247,9 @@ class App
     void write_pending_exports_offscreen();
 
     AppConfig                         config_;
-    bool                              initialized_   = false;
-    bool                              window_failed_ = false;
+    bool                              initialized_      = false;
+    bool                              window_failed_    = false;
+    bool                              recording_failed_ = false;
     FigureRegistry                    registry_;
     std::unique_ptr<ui::ThemeManager> theme_mgr_;
     std::unique_ptr<Backend>          backend_;

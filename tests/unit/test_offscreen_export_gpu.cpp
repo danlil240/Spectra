@@ -421,6 +421,38 @@ TEST_F(OffscreenExportGpu, ManyPictureSizesLeaveSharpTextForTheNextOne)
     EXPECT_LE(most, 16);   // the letters are at other places in the texture
 }
 
+#ifdef SPECTRA_USE_FFMPEG
+// It ended the program with an exception, or left an empty file behind.
+TEST_F(OffscreenExportGpu, ARecordingThatCannotStartIsReportedAfterTheRun)
+{
+    AppConfig cfg;
+    cfg.headless = true;
+    std::ofstream(dir_ / "file") << "not a folder";
+    for (const char* name : {"file/video.mp4", "video", "video.txt"})
+    {
+        SCOPED_TRACE(name);
+        App app(cfg);
+        if (!app.ok())
+            GTEST_SKIP() << "no Vulkan device";
+        auto& fig = app.figure({.width = 200, .height = 200});
+        fig.subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+        ASSERT_TRUE(fig.save_png((dir_ / "beside.png").string()));
+        int frames = 0;
+        fig.animate()
+            .fps(20.0f)
+            .duration(1.0f)
+            .on_frame([&](Frame&) { ++frames; })
+            .record((dir_ / name).string());
+        EXPECT_FALSE(app.recording_failed());
+        app.run();
+        EXPECT_TRUE(app.recording_failed());
+        EXPECT_LE(frames, 1);
+        EXPECT_FALSE(fs::exists(dir_ / "video"));
+        EXPECT_TRUE(fs::remove(dir_ / "beside.png"));
+    }
+}
+#endif
+
 // A picture with more pixels shows the same figure: lines were thinner in it, and
 // markers kept an edge as wide as on screen.
 TEST_F(OffscreenExportGpu, LinesAndMarkersLookTheSameAtEveryPictureSize)

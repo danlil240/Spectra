@@ -643,13 +643,6 @@ bool RecordingSession::prepare_output()
         case RecordingFormat::MP4:
         {
 #ifdef SPECTRA_USE_FFMPEG
-            std::string error;
-            if (!detail::ensure_ffmpeg_output_parent(config_.output_path, &error))
-            {
-                set_error(error);
-                return false;
-            }
-
             const detail::FfmpegCommandConfig ffmpeg_config{
                 .output_path = config_.output_path,
                 .width       = config_.width,
@@ -659,6 +652,13 @@ bool RecordingSession::prepare_output()
                 .pix_fmt     = config_.pix_fmt,
                 .crf         = config_.crf,
             };
+            std::string error;
+            if (!detail::check_video_file_type(ffmpeg_config, &error)
+                || !detail::ensure_ffmpeg_output_parent(config_.output_path, &error))
+            {
+                set_error(error);
+                return false;
+            }
 
             const std::string cmd = detail::build_ffmpeg_command(ffmpeg_config);
             ffmpeg_pipe_          = popen(cmd.c_str(), detail::ffmpeg_pipe_mode());

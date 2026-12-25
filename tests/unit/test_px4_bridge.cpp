@@ -861,6 +861,46 @@ TEST(Px4BridgeSources, RatePerChannel)
     EXPECT_EQ(bridge.channel_infos()[0].rate_hz, 0.0);
 }
 
+// When a lost link comes back, the rate counts the new messages only, not all since the
+// start.
+TEST(Px4BridgeSources, TheRateStartsAfreshAfterALostLink)
+{
+    double    now = 0.0;
+    Px4Bridge bridge;
+    bridge.set_clock([&now]() { return now; });
+    bridge.begin_session();
+    bridge.begin_listening();
+    const auto run = [&](double from, double seconds, double& highest_channel, double& highest)
+    {
+        for (int i = 0; i < static_cast<int>(seconds * 50.0); ++i)
+        {
+            now = from + 0.02 * i;
+            feed(bridge, attitude_of(1, 1, 0.0f, static_cast<uint8_t>(i)));
+            bridge.tick();
+            highest_channel = std::max(highest_channel, bridge.channel_infos().at(0).rate_hz);
+            highest         = std::max(highest, bridge.message_rate());
+        }
+    };
+    double channel = 0.0;
+    double total   = 0.0;
+    run(0.0, 20.0, channel, total);
+    EXPECT_NEAR(bridge.channel_infos().at(0).rate_hz, 50.0, 1.0);
+
+    for (int i = 0; i < 100; ++i)   // 10 s of silence
+    {
+        now += 0.1;
+        bridge.tick();
+    }
+    ASSERT_EQ(bridge.state(), BridgeState::LinkLost);
+    EXPECT_EQ(bridge.channel_infos().at(0).rate_hz, 0.0);
+
+    channel = total = 0.0;
+    run(now, 3.0, channel, total);
+    EXPECT_LT(channel, 60.0);
+    EXPECT_LT(total, 60.0);
+    EXPECT_NEAR(bridge.channel_infos().at(0).rate_hz, 50.0, 2.0);
+}
+
 TEST(Px4BridgeSources, ALostLinkSaysHowLongItIsSilent)
 {
     double    now = 10.0;

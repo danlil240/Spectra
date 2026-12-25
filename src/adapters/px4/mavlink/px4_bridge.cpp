@@ -689,7 +689,9 @@ void Px4Bridge::tick()
 
     // Message rate and channel capacity, once per second of (injected) time.
     const double dt = now - last_rate_s_;
-    if (dt >= 1.0)
+    if (dt >= 1.0 && state() == BridgeState::LinkLost)
+        restart_rates(now);   // the silence is no part of the rate afterwards
+    else if (dt >= 1.0)
     {
         const uint64_t total = total_msg_count_.load(std::memory_order_relaxed);
         msg_rate_.store(static_cast<double>(total - rate_prev_total_) / dt,
@@ -735,16 +737,24 @@ void Px4Bridge::tick()
     if (state() == BridgeState::Receiving
         && now - last_frame_s_.load(std::memory_order_relaxed) >= kLinkTimeoutS)
     {
-        msg_rate_.store(0.0, std::memory_order_relaxed);
-        {
-            const std::lock_guard lock(channels_mutex_);
-            for (auto& entry : channels_)
-            {
-                entry.second->rate_hz.store(0.0, std::memory_order_relaxed);
-                entry.second->rate_sample_count = 0;
-            }
-        }
+        restart_rates(now);
         set_state(BridgeState::LinkLost);
+    }
+}
+
+void Px4Bridge::restart_rates(double now)
+{
+    msg_rate_.store(0.0, std::memory_order_relaxed);
+    rate_prev_total_ = total_msg_count_.load(std::memory_order_relaxed);
+    last_rate_s_     = now;
+
+    const std::lock_guard lock(channels_mutex_);
+    for (auto& entry : channels_)
+    {
+        TelemetryChannel& ch = *entry.second;
+        ch.rate_hz.store(0.0, std::memory_order_relaxed);
+        ch.rate_samples[0]   = {now, ch.sequence()};
+        ch.rate_sample_count = 1;
     }
 }
 

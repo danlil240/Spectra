@@ -393,6 +393,9 @@ class Px4Bridge
     void   handle_message(TelemetryMessage msg, double now);
     void   handle_command_ack(const TelemetryMessage& msg);
 
+    // All rates are 0 and count only what comes after `now`.
+    void restart_rates(double now);
+
     // Get or create the channel of a message.
     TelemetryChannel& get_channel(const TelemetryMessage& msg);
 

@@ -15,7 +15,8 @@
 namespace spectra::doc
 {
 
-// AnnotationState; manual: x, y, text, color, arrow_to, box, halo, halo_color
+// AnnotationState; manual: x, y, text, color, arrow_to, box, halo, halo_color, x64, y64,
+// arrow_x64, arrow_y64
 void capture_generated(const spectra::TextAnnotation& obj, spectra::doc::fb::AnnotationStateT& s);
 void apply_generated(const spectra::doc::fb::AnnotationStateT& s, spectra::TextAnnotation& obj);
 

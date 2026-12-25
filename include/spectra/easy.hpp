@@ -673,12 +673,10 @@ inline BarSeries& bar(std::initializer_list<float> positions, std::initializer_l
                std::span<const float>(heights.begin(), heights.size()));
 }
 
-/// Bar chart from double positions and heights (stored as float).
+/// Bar chart from double positions (time stamps keep their seconds) and heights.
 inline BarSeries& bar(std::span<const double> positions, std::span<const double> heights)
 {
-    const std::vector<float> p = detail::to_floats(positions);
-    const std::vector<float> h = detail::to_floats(heights);
-    return bar(std::span<const float>(p), std::span<const float>(h));
+    return detail::easy_state().ensure_axes().bar(positions, heights);
 }
 
 /// Bar chart of named categories: bar i at x = i, one x tick per category name.
@@ -703,6 +701,14 @@ inline BarSeries& bar(const std::vector<std::string>& categories,
 inline BandSeries& band(std::span<const float> x,
                         std::span<const float> lower,
                         std::span<const float> upper)
+{
+    return detail::easy_state().ensure_axes().band(x, lower, upper);
+}
+
+/// Band from doubles (time stamps keep their seconds).
+inline BandSeries& band(std::span<const double> x,
+                        std::span<const double> lower,
+                        std::span<const double> upper)
 {
     return detail::easy_state().ensure_axes().band(x, lower, upper);
 }

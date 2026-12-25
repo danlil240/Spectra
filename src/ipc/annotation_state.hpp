@@ -83,8 +83,8 @@ inline void unpack_annotation_style(std::span<const float> d, SnapshotAnnotation
 
 inline std::vector<float> pack_annotation(const SnapshotAnnotationState& a)
 {
-    std::vector<float> out{a.x,
-                           a.y,
+    std::vector<float> out{static_cast<float>(a.x),
+                           static_cast<float>(a.y),
                            a.has_color ? 1.0f : 0.0f,
                            a.color_r,
                            a.color_g,
@@ -94,8 +94,8 @@ inline std::vector<float> pack_annotation(const SnapshotAnnotationState& a)
                            static_cast<float>(a.halign),
                            static_cast<float>(a.valign),
                            a.has_arrow ? 1.0f : 0.0f,
-                           a.arrow_x,
-                           a.arrow_y,
+                           static_cast<float>(a.arrow_x),
+                           static_cast<float>(a.arrow_y),
                            a.visible ? 1.0f : 0.0f};
     if (has_annotation_style(a))
     {

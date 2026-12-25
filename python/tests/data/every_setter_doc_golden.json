@@ -8,6 +8,8 @@
        "x": 1.5,
        "y": 0.5
       },
+      "arrow_x64": 0.0,
+      "arrow_y64": 0.0,
       "box": {
        "edge": {
         "a": 1.0,
@@ -39,9 +41,13 @@
       "valign": "Bottom",
       "visible": true,
       "x": 1.0,
-      "y": 2.0
+      "x64": 0.0,
+      "y": 2.0,
+      "y64": 0.0
      },
      {
+      "arrow_x64": 0.0,
+      "arrow_y64": 0.0,
       "font_size": 14.0,
       "halign": "Left",
       "halo": true,
@@ -51,7 +57,9 @@
       "valign": "Bottom",
       "visible": false,
       "x": 0.5,
-      "y": 0.5
+      "x64": 0.0,
+      "y": 0.5,
+      "y64": 0.0
      }
     ],
     "axes": [
@@ -123,6 +131,8 @@
    {
     "annotations": [
      {
+      "arrow_x64": 0.0,
+      "arrow_y64": 0.0,
       "font_size": 0.0,
       "halign": "Left",
       "halo": false,
@@ -132,7 +142,9 @@
       "valign": "Bottom",
       "visible": true,
       "x": 0.20000000298023224,
-      "y": 0.30000001192092896
+      "x64": 0.2,
+      "y": 0.30000001192092896,
+      "y64": 0.3
      }
     ],
     "axes": [

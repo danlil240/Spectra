@@ -2,6 +2,7 @@
 // (see doc_state.hpp): the fields the schema marks manual;
 // generated/doc_state_mapping.cpp does the rest.
 
+#include <cmath>
 #include <spectra/annotation.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/style.hpp>
@@ -109,12 +110,23 @@ fb::AnnotationStateT capture(const TextAnnotation& ann)
 {
     fb::AnnotationStateT s;
     capture_generated(ann, s);
-    s.x     = ann.x();
-    s.y     = ann.y();
+    // The double goes along only where the float rounds it.
+    const auto split = [](double v, double& v64)
+    {
+        const auto f = static_cast<float>(v);
+        v64          = std::isfinite(v) && f != v ? v : 0.0;
+        return f;
+    };
+    s.x     = split(ann.x(), s.x64);
+    s.y     = split(ann.y(), s.y64);
     s.text  = ann.text();
     s.color = color_state(ann.color());
     if (ann.has_arrow())
-        s.arrow_to = std::make_unique<fb::Vec2>(ann.arrow_x(), ann.arrow_y());
+    {
+        const float x = split(ann.arrow_x(), s.arrow_x64);
+        const float y = split(ann.arrow_y(), s.arrow_y64);
+        s.arrow_to    = std::make_unique<fb::Vec2>(x, y);
+    }
     if (const auto& box = ann.bbox())
     {
         s.box             = std::make_unique<fb::TextBoxT>();
@@ -131,12 +143,13 @@ fb::AnnotationStateT capture(const TextAnnotation& ann)
 void apply(const fb::AnnotationStateT& s, TextAnnotation& ann)
 {
     // Rebuilt in place: an unset colour, arrow or box has no setter of its own.
-    ann = TextAnnotation(s.x, s.y, s.text);
+    const auto exact = [](float v, double v64) { return static_cast<float>(v64) == v ? v64 : v; };
+    ann              = TextAnnotation(exact(s.x, s.x64), exact(s.y, s.y64), s.text);
     apply_generated(s, ann);
     if (s.color)
         ann.color(color_of(*s.color));
     if (s.arrow_to)
-        ann.arrow_to(s.arrow_to->x(), s.arrow_to->y());
+        ann.arrow_to(exact(s.arrow_to->x(), s.arrow_x64), exact(s.arrow_to->y(), s.arrow_y64));
     if (s.box)
         ann.bbox(TextAnnotation::Box{s.box->pad,
                                      color_of(s.box->fill),

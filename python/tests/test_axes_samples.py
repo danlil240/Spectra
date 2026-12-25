@@ -104,6 +104,24 @@ def test_histogram_properties_and_samples():
     assert _vec(m, 0) == [1.0, 3.0, 2.0]          # NaN dropped
 
 
+def test_time_stamps_keep_their_seconds():
+    t0 = 1734000000.0  # floats are 128 s apart here
+    t = [t0 + 60 * i for i in range(10)]
+    ones = [1.0] * 10
+    sess = _Session()
+    ax = Axes(sess, 5, 0)
+    ax.bar(t, ones)
+    ax.bar(t, ones, horizontal=True)
+    ax.band(t, ones, ones)
+    ax.stem(t, ones)
+    ax.histogram(t)
+    for i, buf in enumerate(_samples(sess)):
+        xoff, yoff, _t, m = read_series(buf)
+        offset, other = (yoff, xoff) if i == 1 else (xoff, yoff)
+        assert [offset + v for v in _vec(m, 0)] == t
+        assert other == 0.0
+
+
 def test_band_properties_and_samples():
     sess = _Session()
     ax = Axes(sess, 5, 0)

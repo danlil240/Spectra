@@ -353,6 +353,25 @@ class Axes : public AxesBase
         return ref;
     }
 
+    /// The same for bar(), band() and stem(): a time stamp keeps its seconds.
+    template <typename = void>
+    BarSeries& bar(std::span<const double> positions, std::span<const double> heights)
+    {
+        return bar_f64(positions, heights);
+    }
+    template <typename = void>
+    BandSeries& band(std::span<const double> x,
+                     std::span<const double> lower,
+                     std::span<const double> upper)
+    {
+        return band_f64(x, lower, upper);
+    }
+    template <typename = void>
+    StemSeries& stem(std::span<const double> x, std::span<const double> y)
+    {
+        return stem_f64(x, y);
+    }
+
     /// Step plot, like matplotlib's step(): a line with the given format whose
     /// value changes in steps at each x.  `where` picks where the step sits
     /// (StepsPre, the matplotlib default, StepsMid or StepsPost).
@@ -428,9 +447,13 @@ class Axes : public AxesBase
     // Text annotations (drawn on top of the series, clipped to the plot area)
     /// @brief Place @p text with its anchor at data coordinates (x, y).
     /// Defaults: left-aligned, text sitting just above the anchor, theme text colour.
-    TextAnnotation& text(float x, float y, std::string_view text);
+    TextAnnotation& text(double x, double y, std::string_view text);
     /// @brief Place @p text centred at (text_x, text_y) with an arrow pointing to (x, y).
-    TextAnnotation& annotate(std::string_view text, float x, float y, float text_x, float text_y);
+    TextAnnotation& annotate(std::string_view text,
+                             double           x,
+                             double           y,
+                             double           text_x,
+                             double           text_y);
     /// @brief Annotations in draw order. They do not take part in auto_fit().
     const std::vector<std::unique_ptr<TextAnnotation>>& annotations() const { return annotations_; }
     /// @brief Remove all annotations (invalidates references returned by text()/annotate()).
@@ -729,6 +752,11 @@ class Axes : public AxesBase
 
     LineSeries&    line_f64(std::span<const double> x, std::span<const double> y);
     ScatterSeries& scatter_f64(std::span<const double> x, std::span<const double> y);
+    BarSeries&     bar_f64(std::span<const double> positions, std::span<const double> heights);
+    BandSeries&    band_f64(std::span<const double> x,
+                            std::span<const double> lower,
+                            std::span<const double> upper);
+    StemSeries&    stem_f64(std::span<const double> x, std::span<const double> y);
 
     // Internal helper: construct T(args...), assign default cycle color, push to series_
     template <typename T, typename... Args>

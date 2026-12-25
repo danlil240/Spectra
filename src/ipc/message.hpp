@@ -284,7 +284,7 @@ struct CmdCloseWindowPayload
 // Serialized 2D text annotation (spectra::TextAnnotation) within an axis state.
 struct SnapshotAnnotationState
 {
-    float       x = 0.0f, y = 0.0f;   // anchor, data coordinates
+    double      x = 0.0, y = 0.0;   // anchor, data coordinates
     std::string text;
     bool        has_color = false;   // false = theme text colour
     float       color_r = 0.0f, color_g = 0.0f, color_b = 0.0f, color_a = 1.0f;
@@ -292,7 +292,7 @@ struct SnapshotAnnotationState
     uint8_t     halign    = 0;      // TextAnnotation::HAlign (0=Left,1=Center,2=Right)
     uint8_t     valign    = 2;      // TextAnnotation::VAlign (0=Top,1=Middle,2=Bottom)
     bool        has_arrow = false;
-    float       arrow_x = 0.0f, arrow_y = 0.0f;
+    double      arrow_x = 0.0, arrow_y = 0.0;
     bool        visible = true;
     // Background box, halo and rotation (TextAnnotation::bbox / halo /
     // rotation); carried as the optional tail of pack_annotation().

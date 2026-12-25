@@ -27,7 +27,8 @@
 //   are clamped or ignored); the generated tests pick samples inside it.
 //   sample: "..." on a string is the value the tests set when the C++ side
 //   accepts only some strings (a style name).
-//   sample: "none" leaves a field out of them: hand code fills it when needed.
+//   sample: "none" leaves a field out of them and of the clients' properties:
+//   hand code fills it when needed.
 // - A /// comment on a node field is what a user of the property has to know
 //   (units, what 0 or absent means).  It is printed in docs/python_properties.md;
 //   notes on the mapping stay // comments.
@@ -529,6 +530,12 @@ table AnnotationState (node: "spectra::TextAnnotation")
     halo_width: float = 2 (save, undo, affects: "style");
     /// Degrees, counter-clockwise.
     rotation: float = 0 (save, undo, affects: "style");
+    // x, y and arrow_to where their floats round the number, such as a time stamp, else 0.
+    // Each counts only while it rounds to its float.
+    x64: double = 0 (save, undo, affects: "style", map: "manual", sample: "none");
+    y64: double = 0 (save, undo, affects: "style", map: "manual", sample: "none");
+    arrow_x64: double = 0 (save, undo, affects: "style", map: "manual", sample: "none");
+    arrow_y64: double = 0 (save, undo, affects: "style", map: "manual", sample: "none");
 }
 
 // ─── Series ──────────────────────────────────────────────────────────────────

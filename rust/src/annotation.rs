@@ -4,9 +4,11 @@ use std::sync::{Arc, Mutex};
 
 use crate::axes::Axes;
 use crate::color::{Color, IntoColor};
-use crate::doc_state;
+use crate::data::beside_f32;
+use crate::doc_state::{self, NodeChange};
 use crate::error::{Error, Result};
-use crate::props::{check, AnnotationProp, Prop};
+use crate::generated::doc;
+use crate::props::{check, AnnotationProp, Field, Prop, Value};
 use crate::session::lock;
 use crate::style::{HAlign, VAlign};
 
@@ -159,9 +161,18 @@ impl TextAnnotation {
     /// # Ok(()) }
     /// ```
     pub fn set(&self, props: impl IntoIterator<Item = AnnotationProp>) -> Result<&Self> {
+        self.set_with(props, &[])
+    }
+
+    /// `set()` with the doubles beside its coordinates (see [`beside`]).
+    fn set_with(
+        &self,
+        props: impl IntoIterator<Item = AnnotationProp>,
+        doubles: &[Field<'static>],
+    ) -> Result<&Self> {
         let props: Vec<AnnotationProp> = props.into_iter().collect();
         check(props.iter().map(Prop::field))?;
-        let mut change = doc_state::change(&props);
+        let mut change = change_with(&props, doubles);
         change.annotation = u32::try_from(self.index())
             .map_err(|_| Error::invalid("annotation was removed by clear_annotations()"))?;
         if !props.is_empty() {
@@ -205,7 +216,10 @@ impl TextAnnotation {
 
     /// Move the anchor.
     pub fn set_position(&self, x: f64, y: f64) -> Result<&Self> {
-        self.set([AnnotationProp::X(x as f32), AnnotationProp::Y(y as f32)])?;
+        self.set_with(
+            [AnnotationProp::X(x as f32), AnnotationProp::Y(y as f32)],
+            &beside((x, y)),
+        )?;
         let mut s = lock(&self.state);
         (s.x, s.y) = (x, y); // as given, not as the backend's floats
         drop(s);
@@ -233,7 +247,7 @@ impl TextAnnotation {
 
     /// Point an arrow from the text to `(x, y)`; `None` removes it.
     pub fn set_arrow(&self, target: Option<(f64, f64)>) -> Result<&Self> {
-        self.set([arrow_to(target)])
+        self.set_with([arrow_to(target)], &beside_arrow(target))
     }
 
     /// Show or hide the annotation.
@@ -259,4 +273,31 @@ impl TextAnnotation {
 
 pub(crate) fn arrow_to(target: Option<(f64, f64)>) -> AnnotationProp {
     AnnotationProp::ArrowTo(target.map(|(x, y)| (x as f32, y as f32)))
+}
+
+/// The change setting `props` and the doubles beside them.
+pub(crate) fn change_with(props: &[AnnotationProp], doubles: &[Field<'static>]) -> NodeChange {
+    let fields = props.iter().map(Prop::field);
+    doc_state::change_fields(AnnotationProp::NODE, fields.chain(doubles.iter().copied()))
+}
+
+/// What goes beside the anchor's floats: the doubles, where a float rounds one.
+pub(crate) fn beside((x, y): (f64, f64)) -> [Field<'static>; 2] {
+    [
+        double("x64", doc::AnnotationState::VT_X64, x),
+        double("y64", doc::AnnotationState::VT_Y64, y),
+    ]
+}
+
+/// The same for the point of the arrow.
+pub(crate) fn beside_arrow(target: Option<(f64, f64)>) -> [Field<'static>; 2] {
+    let (x, y) = target.unwrap_or_default();
+    [
+        double("arrow_x64", doc::AnnotationState::VT_ARROW_X64, x),
+        double("arrow_y64", doc::AnnotationState::VT_ARROW_Y64, y),
+    ]
+}
+
+fn double(name: &'static str, vt: flatbuffers::VOffsetT, v: f64) -> Field<'static> {
+    Field::new(name, vt, Value::Double(beside_f32(v)), None)
 }

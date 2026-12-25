@@ -1063,3 +1063,91 @@ TEST(BarSeries, VerticalGradientRunsAcrossBarWidth)
         }
     }
 }
+
+// ─── Time stamps ────────────────────────────────────────────────────────────
+// Floats are 128 s apart in 2024.
+
+namespace
+{
+
+constexpr double T0 = 1734000000.0;
+
+const std::vector<double> MINUTES = {T0, T0 + 60.0, T0 + 120.0, T0 + 180.0};
+const std::vector<double> FOUR    = {1.0, 2.0, 3.0, 4.0};
+
+void expect_minutes(std::span<const float> stored, double offset)
+{
+    ASSERT_EQ(stored.size(), MINUTES.size());
+    for (size_t i = 0; i < stored.size(); ++i)
+        EXPECT_NEAR(stored[i] + offset, MINUTES[i], 1e-3) << i;
+}
+
+}   // namespace
+
+TEST(StatsTimeStamps, BarsBandsAndStemsKeepTheirSeconds)
+{
+    Axes  ax;
+    auto& bars = ax.bar(MINUTES, FOUR);
+    expect_minutes(bars.bar_positions(), bars.x_offset());
+    EXPECT_FLOAT_EQ(bars.bar_heights()[3], 4.0f);
+    // The positions of horizontal bars are along y.
+    bars.orientation(BarOrientation::Horizontal);
+    expect_minutes(bars.bar_positions(), bars.y_offset());
+    EXPECT_EQ(bars.x_offset(), 0.0);
+
+    auto& band = ax.band(MINUTES, FOUR, FOUR);
+    expect_minutes(band.x_values(), band.x_offset());
+    EXPECT_EQ(band.y_offset(), 0.0);
+
+    auto& stem = ax.stem(MINUTES, FOUR);
+    expect_minutes(stem.stem_x(), stem.x_offset());
+}
+
+TEST(StatsTimeStamps, OrdinaryValuesHaveNoOffset)
+{
+    Axes  ax;
+    auto& bars = ax.bar(FOUR, FOUR);
+    EXPECT_EQ(bars.x_offset(), 0.0);
+    EXPECT_FLOAT_EQ(bars.bar_positions()[1], 2.0f);
+    ax.stem({}, {});   // as before: the overload for floats
+    BoxPlotSeries            box;
+    const std::vector<float> v = {1.0f, 2.0f, 3.0f};
+    box.add_box(2024, v).add_box(2024.5, v).add_box(0.1, v);
+    EXPECT_EQ(box.x_offset(), 0.0);
+    EXPECT_FLOAT_EQ(box.positions()[1], 2024.5f);
+}
+
+TEST(StatsTimeStamps, BoxesAndViolinsKeepTheirSeconds)
+{
+    const std::vector<float> v = {1.0f, 2.0f, 3.0f, 4.0f};
+    BoxPlotSeries            box;
+    ViolinSeries             violin;
+    for (const double t : MINUTES)
+    {
+        box.add_box(t, v);
+        violin.add_violin(t, v);
+    }
+    expect_minutes(box.positions(), box.x_offset());
+    std::vector<float> at;
+    for (const auto& one : violin.violins())
+        at.push_back(one.x_position);
+    expect_minutes(at, violin.x_offset());
+
+    // An offset of the caller's own stays: positions are relative to it.
+    BoxPlotSeries own;
+    own.x_offset(T0);
+    own.add_box(60.0, v);
+    EXPECT_EQ(own.x_offset(), T0);
+    EXPECT_FLOAT_EQ(own.positions()[0], 60.0f);
+}
+
+TEST(StatsTimeStamps, CategoryTicksAreAtTheBars)
+{
+    Axes ax;
+    ax.bar(std::vector<double>{1e8 + 1.0, 1e8 + 2.0, 1e8 + 3.0},
+           std::vector<double>{1.0, 2.0, 3.0});
+    const auto ticks = ax.compute_x_ticks();
+    ASSERT_FALSE(ticks.positions.empty());
+    for (const double t : ticks.positions)
+        EXPECT_NEAR(t, 1e8 + 2.0, 2.0);
+}

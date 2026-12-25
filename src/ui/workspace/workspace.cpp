@@ -290,8 +290,8 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
             const auto& t = fig.text_annotations[ti];
             os << "        {\n";
             os << "          \"axes_index\": " << t.axes_index << ",\n";
-            os << "          \"x\": " << t.x << ",\n";
-            os << "          \"y\": " << t.y << ",\n";
+            os << std::format("          \"x\": {},\n", t.x);
+            os << std::format("          \"y\": {},\n", t.y);
             os << R"(          "text": ")" << escape_json_text(t.text) << "\",\n";
             os << "          \"has_color\": " << (t.has_color ? "true" : "false") << ",\n";
             os << "          \"color_r\": " << t.color_r << ",\n";
@@ -302,8 +302,8 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
             os << "          \"halign\": " << t.halign << ",\n";
             os << "          \"valign\": " << t.valign << ",\n";
             os << "          \"has_arrow\": " << (t.has_arrow ? "true" : "false") << ",\n";
-            os << "          \"arrow_x\": " << t.arrow_x << ",\n";
-            os << "          \"arrow_y\": " << t.arrow_y << ",\n";
+            os << std::format("          \"arrow_x\": {},\n", t.arrow_x);
+            os << std::format("          \"arrow_y\": {},\n", t.arrow_y);
             if (!t.style.empty())
             {
                 os << "          \"style\": [";
@@ -947,8 +947,8 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
         {
             WorkspaceData::TextAnnotationState t;
             t.axes_index = static_cast<size_t>(read_number_value(t_json, "axes_index", 0));
-            t.x          = static_cast<float>(read_number_value(t_json, "x", 0));
-            t.y          = static_cast<float>(read_number_value(t_json, "y", 0));
+            t.x          = read_number_value(t_json, "x", 0);
+            t.y          = read_number_value(t_json, "y", 0);
             t.text       = read_string_value(t_json, "text");
             t.has_color  = read_bool_value(t_json, "has_color", false);
             t.color_r    = static_cast<float>(read_number_value(t_json, "color_r", 0));
@@ -959,8 +959,8 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
             t.halign     = static_cast<int>(read_number_value(t_json, "halign", 0));
             t.valign     = static_cast<int>(read_number_value(t_json, "valign", 2));
             t.has_arrow  = read_bool_value(t_json, "has_arrow", false);
-            t.arrow_x    = static_cast<float>(read_number_value(t_json, "arrow_x", 0));
-            t.arrow_y    = static_cast<float>(read_number_value(t_json, "arrow_y", 0));
+            t.arrow_x    = read_number_value(t_json, "arrow_x", 0);
+            t.arrow_y    = read_number_value(t_json, "arrow_y", 0);
             t.visible    = read_bool_value(t_json, "visible", true);
             t.style      = parse_json_number_array(t_json, "style");
             fig.text_annotations.push_back(std::move(t));

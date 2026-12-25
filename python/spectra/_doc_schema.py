@@ -28,6 +28,10 @@ OBJECTS = {
         ("halo_color", 11, 26, "Obj", None, 'Color'),
         ("halo_width", 12, 28, "Float", None, None),
         ("rotation", 13, 30, "Float", None, None),
+        ("x64", 14, 32, "Double", None, None),
+        ("y64", 15, 34, "Double", None, None),
+        ("arrow_x64", 16, 36, "Double", None, None),
+        ("arrow_y64", 17, 38, "Double", None, None),
     )),
     "Axes3DState": (False, 1, 0, (
         ("title", 0, 4, "String", None, None),

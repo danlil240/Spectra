@@ -300,6 +300,23 @@ LineSeries& Axes::fplot(std::function<double(double)> func,
 
 // --- Statistical series creation ---
 
+BarSeries& Axes::bar_f64(std::span<const double> positions, std::span<const double> heights)
+{
+    return add_series<BarSeries>().set_data(positions, heights);
+}
+
+BandSeries& Axes::band_f64(std::span<const double> x,
+                           std::span<const double> lower,
+                           std::span<const double> upper)
+{
+    return add_series<BandSeries>().set_data(x, lower, upper);
+}
+
+StemSeries& Axes::stem_f64(std::span<const double> x, std::span<const double> y)
+{
+    return add_series<StemSeries>().set_data(x, y);
+}
+
 BoxPlotSeries& Axes::box_plot()
 {
     return add_series<BoxPlotSeries>();
@@ -402,13 +419,17 @@ ImageSeries& Axes::contourf(std::span<const float> z, size_t cols, size_t rows, 
 
 // --- Text annotations ---
 
-TextAnnotation& Axes::text(float x, float y, std::string_view text)
+TextAnnotation& Axes::text(double x, double y, std::string_view text)
 {
     annotations_.push_back(std::make_unique<TextAnnotation>(x, y, text));
     return *annotations_.back();
 }
 
-TextAnnotation& Axes::annotate(std::string_view text, float x, float y, float text_x, float text_y)
+TextAnnotation& Axes::annotate(std::string_view text,
+                               double           x,
+                               double           y,
+                               double           text_x,
+                               double           text_y)
 {
     auto& a = this->text(text_x, text_y, text);
     a.halign(TextAnnotation::HAlign::Center).valign(TextAnnotation::VAlign::Middle).arrow_to(x, y);
@@ -2216,18 +2237,20 @@ static std::vector<double> category_positions(const std::vector<std::unique_ptr<
     {
         if (!s || !s->visible())
             continue;
+        const double offset = along_x ? s->x_offset() : s->y_offset();
         if (along_x)
         {
             if (const auto* box = dynamic_cast<const BoxPlotSeries*>(s.get()))
             {
                 any = true;
-                out.insert(out.end(), box->positions().begin(), box->positions().end());
+                for (const float p : box->positions())
+                    out.push_back(p + offset);
             }
             else if (const auto* vio = dynamic_cast<const ViolinSeries*>(s.get()))
             {
                 any = true;
                 for (const auto& v : vio->violins())
-                    out.push_back(v.x_position);
+                    out.push_back(v.x_position + offset);
             }
         }
         if (const auto* bar = dynamic_cast<const BarSeries*>(s.get()))
@@ -2235,7 +2258,8 @@ static std::vector<double> category_positions(const std::vector<std::unique_ptr<
             if ((bar->orientation() == BarOrientation::Vertical) == along_x)
             {
                 any = true;
-                out.insert(out.end(), bar->bar_positions().begin(), bar->bar_positions().end());
+                for (const float p : bar->bar_positions())
+                    out.push_back(p + offset);
             }
         }
     }

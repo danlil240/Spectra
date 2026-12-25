@@ -45,7 +45,7 @@ class TextAnnotation
         float                edge_width = 1.0f;   ///< Border width in pixels; 0 = no border
     };
 
-    TextAnnotation(float x, float y, std::string_view text) : x_(x), y_(y), text_(text) {}
+    TextAnnotation(double x, double y, std::string_view text) : x_(x), y_(y), text_(text) {}
 
     /// @brief Text content.
     const std::string& text() const { return text_; }
@@ -56,9 +56,9 @@ class TextAnnotation
     }
 
     /// @brief Anchor position in data coordinates.
-    float           x() const { return x_; }
-    float           y() const { return y_; }
-    TextAnnotation& position(float x, float y)
+    double          x() const { return x_; }
+    double          y() const { return y_; }
+    TextAnnotation& position(double x, double y)
     {
         x_ = x;
         y_ = y;
@@ -98,7 +98,7 @@ class TextAnnotation
     }
 
     /// @brief Draw an arrow from the text to (x, y) in data coordinates.
-    TextAnnotation& arrow_to(float x, float y)
+    TextAnnotation& arrow_to(double x, double y)
     {
         has_arrow_ = true;
         arrow_x_   = x;
@@ -110,9 +110,9 @@ class TextAnnotation
         has_arrow_ = false;
         return *this;
     }
-    bool  has_arrow() const { return has_arrow_; }
-    float arrow_x() const { return arrow_x_; }
-    float arrow_y() const { return arrow_y_; }
+    bool   has_arrow() const { return has_arrow_; }
+    double arrow_x() const { return arrow_x_; }
+    double arrow_y() const { return arrow_y_; }
 
     /// @brief Draw a box behind the text so it stays readable over data.
     const std::optional<Box>& bbox() const { return bbox_; }
@@ -172,16 +172,16 @@ class TextAnnotation
     }
 
    private:
-    float                x_ = 0.0f;
-    float                y_ = 0.0f;
+    double               x_ = 0.0;
+    double               y_ = 0.0;
     std::string          text_;
     std::optional<Color> color_;
     float                font_size_ = 0.0f;
     HAlign               halign_    = HAlign::Left;
     VAlign               valign_    = VAlign::Bottom;
     bool                 has_arrow_ = false;
-    float                arrow_x_   = 0.0f;
-    float                arrow_y_   = 0.0f;
+    double               arrow_x_   = 0.0;
+    double               arrow_y_   = 0.0;
     bool                 visible_   = true;
     std::optional<Box>   bbox_;
     bool                 halo_ = false;

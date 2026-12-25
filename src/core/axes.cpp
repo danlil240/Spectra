@@ -24,6 +24,7 @@
 #include "core/axes_data_extent.hpp"
 #include "core/axis_scale.hpp"
 #include "core/axis_ticks.hpp"
+#include "core/color_slot.hpp"
 #include "core/datetime_ticks.hpp"
 #include "core/series_columns.hpp"
 #include "core/series_content_key.hpp"
@@ -140,11 +141,7 @@ T& Axes::add_series(Args&&... args)
     auto  s   = std::make_unique<T>(std::forward<Args>(args)...);
     auto& ref = *s;
     // Auto colour: the renderer resolves the slot from the theme's data palette.
-    // A twin continues its host's colour cycle (and the host counts its twin's
-    // series), so the two sets of lines never start on the same colour.
-    const size_t other =
-        twin_host_ ? twin_host_->series_.size() : (twin_ ? twin_->series_.size() : 0);
-    ref.set_auto_color_index(static_cast<int>(series_.size() + other));
+    ref.set_auto_color_index(detail::next_color_slot(*this));
     // Plot style defaults (AxesBase::apply_style).
     if constexpr (std::is_base_of_v<LineSeries, T>)
         ref.width(default_line_width_);

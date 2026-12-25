@@ -189,7 +189,8 @@ bool counts_as_edit(P prop)
     if constexpr (std::is_same_v<S, fb::FigureStateT>)
         return name != "width" && name != "height";
     if constexpr (std::is_same_v<S, fb::AxesStateT>)
-        return name != "x_limits" && name != "y_limits" && name != "live_window_edge";
+        return name != "x_limits" && name != "y_limits" && name != "live_window_edge"
+               && name != "x_tick_labels_visible" && name != "y_tick_labels_visible";
     if constexpr (std::is_same_v<S, fb::Axes3DStateT>)
         return name.find("_limits") == std::string::npos && name.find("camera_") != 0;
     return name != "shapes";

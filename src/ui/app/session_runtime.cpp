@@ -982,6 +982,10 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                         document.adopt_restored(pd.file, pd.file_stamp, pd.autosave);
                     else
                         document.adopt_file(pd.file, pd.file_stamp);
+                    // Its figures can take more from the data files listed here.
+                    if (src_wctx->ui_ctx)
+                        new_wctx->ui_ctx->data_sidebar.add_unloaded_files(
+                            src_wctx->ui_ctx->data_sidebar.files());
                 }
                 if (src_wctx->assigned_figures.empty() && !src_wctx->should_close)
                     window_mgr->retire_window(*src_wctx);

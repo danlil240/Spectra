@@ -271,6 +271,9 @@ stop editing (at most once a minute while you keep editing); if Spectra did not 
 program (animation callbacks, data streamed from Python) are not counted as unsaved
 edits. Neither are empty figures, nor a data file, saved figure, workspace or layout that you only opened.
 
+A workspace remembers the data files that were open. When you open it again, the Data panel lists them as
+*not loaded*; click one to read it and plot more from it.
+
 ## Python API
 
 Spectra provides a Python client that communicates with the C++ backend via IPC

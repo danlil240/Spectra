@@ -100,21 +100,25 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
     std::ostringstream os;
     os << "{\n";
     os << "  \"version\": " << data.version << ",\n";
+    auto write_dirs = [&os](const char* key, const std::vector<std::string>& dirs)
+    {
+        if (dirs.empty())
+            return;
+        os << "  \"" << key << "\": [";
+        for (size_t i = 0; i < dirs.size(); ++i)
+            os << (i ? ", " : "") << '"' << escape_json(dirs[i]) << '"';
+        os << "],\n";
+    };
     if (data.layout_only)
     {
         os << "  \"layout_only\": true,\n";
         os << "  \"layout_version\": " << WorkspaceData::LAYOUT_VERSION << ",\n";
-        auto write_dirs = [&os](const char* key, const std::vector<std::string>& dirs)
-        {
-            if (dirs.empty())
-                return;
-            os << "  \"" << key << "\": [";
-            for (size_t i = 0; i < dirs.size(); ++i)
-                os << (i ? ", " : "") << '"' << escape_json(dirs[i]) << '"';
-            os << "],\n";
-        };
         write_dirs("data_dirs", data.data_dirs);
         write_dirs("data_dirs_rel", data.data_dirs_rel);
+    }
+    else
+    {
+        write_dirs("source_files", data.source_files);
     }
     os << R"(  "theme_name": ")" << escape_json(data.theme_name) << "\",\n";
     os << "  \"active_figure_index\": " << data.active_figure_index << ",\n";
@@ -758,6 +762,10 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
     {
         data.data_dirs     = parse_json_string_array(json, "data_dirs");
         data.data_dirs_rel = parse_json_string_array(json, "data_dirs_rel");
+    }
+    else
+    {
+        data.source_files = parse_json_string_array(json, "source_files");
     }
 
     data.theme_name = read_string_value(json, "theme_name");
@@ -1463,6 +1471,26 @@ std::unique_ptr<Figure> Workspace::build_figure(const WorkspaceData::FigureState
             fig->subplot(rows, cols, index);
     }
     return fig;
+}
+
+std::string Workspace::find_source_file(const std::string& saved, const std::string& workspace_path)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (fs::exists(saved, ec))
+        return saved;
+    const fs::path folder = fs::absolute(workspace_path, ec).parent_path();
+    // /old/project/data/a.csv: project/data/a.csv, data/a.csv, a.csv.
+    const fs::path relative = fs::path(saved).relative_path();
+    for (auto from = relative.begin(); from != relative.end(); ++from)
+    {
+        fs::path candidate = folder;
+        for (auto part = from; part != relative.end(); ++part)
+            candidate /= *part;
+        if (fs::is_regular_file(candidate, ec))
+            return candidate.string();
+    }
+    return saved;
 }
 
 void Workspace::set_layout_data_dirs(WorkspaceData&                  data,

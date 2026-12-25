@@ -742,7 +742,9 @@ TEST_F(WindowRecovery, EachWorkspaceGetsItsWindowAndItsFile)
     WindowManager*   wm  = app_->window_manager();
     WindowUIContext& one = *wm->windows().front()->ui_ctx;
     ASSERT_EQ(one.document.recovery_files().size(), 2u);
-    const std::string second_file = one.document.recovery_files()[1];
+    const std::string              second_file = one.document.recovery_files()[1];
+    const std::vector<std::string> data{fs::absolute("imu.csv").lexically_normal().string()};
+    one.data_sidebar.add_unloaded_files(data);
     ASSERT_EQ(one.document.restore_recovery(), 2u);
     steps(4);
     ASSERT_EQ(wm->window_count(), 2u);
@@ -758,6 +760,7 @@ TEST_F(WindowRecovery, EachWorkspaceGetsItsWindowAndItsFile)
         EXPECT_TRUE(ui->document.is_modified());
         EXPECT_EQ(ui->fig_mgr->count(), 1u);
         EXPECT_NE(ui->fig_mgr->get_figure(ui->fig_mgr->active_index()), nullptr);
+        EXPECT_EQ(ui->data_sidebar.files(), data);
     }
     // The copy belongs to the new window now, until its autosave has the work.
     const auto left = []

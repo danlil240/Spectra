@@ -194,6 +194,8 @@ struct WorkspaceData
     // machine (absolute) or in a moved / shared project folder (relative).
     std::vector<std::string> data_dirs;
     std::vector<std::string> data_dirs_rel;
+    // Workspaces: the data files that were open, absolute (optional key).
+    std::vector<std::string> source_files;
 
     // Undo history metadata (not the actual actions — just count for UI display)
     size_t undo_count = 0;
@@ -295,6 +297,12 @@ class Workspace
 
     // Records @p abs_dirs (deduplicated) as the layout's data folders, with
     // their paths relative to the folder of @p layout_path.
+    // Where the data file @p saved (WorkspaceData::source_files) is now: there,
+    // or below the folder of @p workspace_path when both were moved together.
+    // @p saved itself when it is nowhere.
+    static std::string find_source_file(const std::string& saved,
+                                        const std::string& workspace_path);
+
     static void set_layout_data_dirs(WorkspaceData&                  data,
                                      const std::vector<std::string>& abs_dirs,
                                      const std::string&              layout_path);

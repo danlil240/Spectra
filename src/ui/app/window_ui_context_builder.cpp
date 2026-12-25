@@ -591,6 +591,8 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             { imgui->open_log_with_dialog(); };
             hooks.open_csv_dialog = [imgui = ui->imgui_ui.get()]()
             { imgui->request_open_csv_dialog(); };
+            hooks.open_file = [imgui = ui->imgui_ui.get()](const std::string& path)
+            { imgui->open_path(path); };
             ui->data_sidebar.set_csv_provider(
                 ui::data_sidebar::install_builtin_providers(ui->data_sidebar.model(), hooks));
             // Every window (inproc, detached, multiproc agent) plots into its

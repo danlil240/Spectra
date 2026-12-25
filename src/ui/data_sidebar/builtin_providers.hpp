@@ -41,14 +41,39 @@ namespace spectra::ui::data_sidebar
 
 class DataSidebarModel;
 
+// Opens a file the way File > Open does.
+using OpenFileFn = std::function<void(const std::string& path)>;
+
+// Files of an opened workspace that are not read yet (DataSource::NotLoaded).
+class UnloadedFiles
+{
+   public:
+    explicit UnloadedFiles(OpenFileFn open) : open_(std::move(open)) {}
+
+    void add(const std::string& path);
+    void remove(const std::string& path);
+    // The source of a file: false when @p key is none of these.
+    bool open(uint64_t key) const;
+    bool close(uint64_t key);
+
+    void                            list_sources(std::vector<DataSource>& out) const;
+    const std::vector<std::string>& paths() const { return paths_; }
+
+   private:
+    std::vector<std::string> paths_;
+    OpenFileFn               open_;
+};
+
 // ─── Log files ──────────────────────────────────────────────────────────────
 
 class LogFileProvider final : public DataProvider
 {
    public:
     // `open_dialog` shows the host's "Open Log" file dialog (may be empty).
-    explicit LogFileProvider(logs::LogBrowserPanel* panel, std::function<void()> open_dialog = {})
-        : panel_(panel), open_dialog_(std::move(open_dialog))
+    explicit LogFileProvider(logs::LogBrowserPanel* panel,
+                             std::function<void()>  open_dialog = {},
+                             OpenFileFn             open_file   = {})
+        : panel_(panel), open_dialog_(std::move(open_dialog)), unloaded_(std::move(open_file))
     {
     }
 
@@ -64,6 +89,9 @@ class LogFileProvider final : public DataProvider
 
     std::string open_label() const override { return open_dialog_ ? "Open Log..." : ""; }
     void        open() override;
+    void        list_files(std::vector<std::string>& out) const override;
+    bool        add_unloaded(const std::string& path) override;
+    bool        set_source_running(uint64_t source_key, bool run) override;
     std::string details_label() const override { return "Show Log Browser"; }
     void        open_details() override;
     std::string empty_hint() const override;
@@ -71,6 +99,7 @@ class LogFileProvider final : public DataProvider
    private:
     logs::LogBrowserPanel* panel_ = nullptr;
     std::function<void()>  open_dialog_;
+    UnloadedFiles          unloaded_;
 };
 
 // ─── Live topics ────────────────────────────────────────────────────────────
@@ -120,8 +149,8 @@ class CsvProvider final : public DataProvider
     };
 
     // `open_dialog` shows the host's CSV file dialog (may be empty).
-    explicit CsvProvider(std::function<void()> open_dialog = {})
-        : open_dialog_(std::move(open_dialog))
+    explicit CsvProvider(std::function<void()> open_dialog = {}, OpenFileFn open_file = {})
+        : open_dialog_(std::move(open_dialog)), unloaded_(std::move(open_file))
     {
     }
 
@@ -134,6 +163,9 @@ class CsvProvider final : public DataProvider
     std::string field_binding(uint64_t source_key, uint64_t field_key) const override;
     bool        supports_close() const override { return true; }
     bool        close_source(uint64_t source_key) override;
+    void        list_files(std::vector<std::string>& out) const override;
+    bool        add_unloaded(const std::string& path) override;
+    bool        set_source_running(uint64_t source_key, bool run) override;
     // Bring back a file close_source() closed, with its id and x column
     // (undo of Close).  False when it was not closed, or when the same path
     // has been opened again since.
@@ -175,6 +207,7 @@ class CsvProvider final : public DataProvider
     std::vector<File>     closed_;   // kept for reopen_source()
     uint64_t              next_id_ = 1;
     std::function<void()> open_dialog_;
+    UnloadedFiles         unloaded_;
 };
 
 // Hooks the host supplies to install_builtin_providers().
@@ -184,6 +217,7 @@ struct BuiltinProviderHooks
     topics::TopicsPanel*   topics_panel = nullptr;
     std::function<void()>  open_log_dialog;
     std::function<void()>  open_csv_dialog;
+    OpenFileFn             open_file;
 };
 
 // Register the providers above (CSV always; logs / topics when their panel is

@@ -37,6 +37,7 @@
     #include "render/renderer.hpp"
     #include "ui/data/axis_link_state.hpp"
     #include "ui/app/session_runtime.hpp"
+    #include "ui/data_sidebar/builtin_providers.hpp"
     #include "ui/docking/dock_arrange.hpp"
     #include "ui/app/window_runtime.hpp"
     #include "ui/app/window_ui_context.hpp"
@@ -2433,6 +2434,40 @@ TEST_F(FileModelFixture, SaveThenOpenRestoresFiguresWithData)
     // Opening a missing file fails with an error toast.
     EXPECT_FALSE(ui2.open_file_fn((dir / "gone.spectra").string()));
     EXPECT_EQ(ui2.toasts.toasts().back().kind, ui::ToastKind::Error);
+    fs::remove_all(dir);
+}
+
+// One more column can be plotted after the workspace was opened again, also
+// when it moved together with its data.
+TEST_F(FileModelFixture, AReopenedWorkspaceListsItsDataFiles)
+{
+    const fs::path dir     = fresh_dir("sources");
+    const fs::path project = dir / "project";
+    const fs::path moved   = dir / "moved";
+    fs::create_directories(project / "data");
+    std::ofstream(project / "data" / "imu.csv") << "t,ax\n0,1\n1,2\n";
+    {
+        auto& ui = build(registry_.register_figure(figure_with_line()), true);
+        ASSERT_NE(ui.data_sidebar.csv_provider(), nullptr);
+        ASSERT_NE(
+            ui.data_sidebar.csv_provider()->open_file((project / "data" / "imu.csv").string()),
+            0u);
+        ui.document.adopt_opened((project / "run.spectra").string());
+        ASSERT_TRUE(ui.cmd_registry.execute("file.save"));
+        ui_ctx_.reset();
+    }
+    fs::rename(project, moved);
+
+    auto& ui = build(INVALID_FIGURE_ID, true);
+    ASSERT_TRUE(ui.open_file_fn((moved / "run.spectra").string()));
+    EXPECT_EQ(ui.data_sidebar.files(),
+              std::vector<std::string>{(moved / "data" / "imu.csv").string()});
+    std::vector<ui::data_sidebar::DataSource> sources;
+    ui.data_sidebar.csv_provider()->list_sources(sources);
+    ASSERT_EQ(sources.size(), 1u);
+    EXPECT_EQ(sources[0].name, "imu.csv");
+    EXPECT_EQ(sources[0].state, ui::data_sidebar::DataSource::State::NotLoaded);
+    ui_ctx_.reset();
     fs::remove_all(dir);
 }
 

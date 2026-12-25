@@ -578,6 +578,51 @@ TEST(DataSidebarProviders, CsvColumnsPlotAgainstFirstColumn)
     std::filesystem::remove(path);
 }
 
+// A reopened workspace: its data files are listed, and read once clicked.
+TEST(DataSidebarProviders, FilesOfAWorkspaceAreListedUntilTheyAreOpened)
+{
+    const std::string path = temp_path("unloaded.csv");
+    {
+        std::ofstream out(path);
+        out << "time,speed\n0,1\n1,2\n";
+    }
+    DataSidebar                        sidebar;
+    std::vector<std::string>           opened;
+    spectra::ui::logs::LogBrowserPanel panel;
+    BuiltinProviderHooks               hooks;
+    hooks.log_panel  = &panel;
+    hooks.open_file  = [&](const std::string& p) { opened.push_back(p); };
+    CsvProvider* csv = install_builtin_providers(sidebar.model(), hooks);
+    sidebar.set_csv_provider(csv);
+    sidebar.add_unloaded_files({path, "/gone/flight.ulg", "/gone/notes.pdf"});
+    sidebar.model().refresh();
+
+    const auto& logs = sidebar.model().sources(0);
+    ASSERT_EQ(logs.size(), 1u);
+    EXPECT_EQ(logs[0].name, "flight.ulg");
+    const auto& files = sidebar.model().sources(1);
+    ASSERT_EQ(files.size(), 1u);
+    EXPECT_EQ(files[0].name, "spectra_data_sidebar_unloaded.csv");
+    EXPECT_EQ(files[0].detail, "not loaded");
+    EXPECT_EQ(files[0].state, DataSource::State::NotLoaded);
+    const std::vector<std::string> all{"/gone/flight.ulg", path};
+    EXPECT_EQ(sidebar.files(), all) << "saved again although they were not read";
+
+    EXPECT_TRUE(csv->set_source_running(files[0].key, true));
+    EXPECT_EQ(opened, std::vector<std::string>{path});
+    ASSERT_NE(csv->open_file(path), 0u);
+    sidebar.model().refresh();
+    ASSERT_EQ(sidebar.model().sources(1).size(), 1u);
+    EXPECT_EQ(sidebar.model().sources(1)[0].state, DataSource::State::Static);
+    EXPECT_EQ(sidebar.files(), all);
+
+    // Close takes one off the list.
+    EXPECT_TRUE(sidebar.model().provider(0)->close_source(logs[0].key));
+    sidebar.model().refresh();
+    EXPECT_TRUE(sidebar.model().sources(0).empty());
+    std::filesystem::remove(path);
+}
+
 TEST(DataSidebarProviders, CsvColumnsPlotAgainstChosenXColumn)
 {
     // QA S1-02: the X picked in the Column Picker (time_s) was ignored by the

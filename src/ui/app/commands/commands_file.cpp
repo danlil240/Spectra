@@ -590,6 +590,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     {
         WorkspaceData data      = capture_workspace();
         data.data_palette_name  = tm.current_data_palette_name();
+        data.source_files       = ui_ctx.data_sidebar.files();
         const auto& ids         = fig_mgr.figure_ids();
         auto        position_of = [&ids](FigureId id) -> std::optional<FigureId>
         {
@@ -1022,6 +1023,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 }
             }
         }
+        for (std::string& file : data.source_files)
+            file = Workspace::find_source_file(file, path);
+        ui_ctx.data_sidebar.add_unloaded_files(data.source_files);
         const size_t   last   = saved_ids.size() - 1;
         const FigureId active = saved_ids[std::min<size_t>(data.active_figure_index, last)];
         fig_mgr.queue_switch(active != INVALID_FIGURE_ID ? active : new_ids.front());

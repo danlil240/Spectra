@@ -1215,6 +1215,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             }
         });
     document.set_open_fn(open_workspace_document);
+    #ifdef SPECTRA_USE_GLFW
     if (session && ctx.window_mgr)
         document.set_open_restored_fn(
             [&, open_workspace_document, queue_own_window](
@@ -1239,6 +1240,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                                  std::move(move));
                 return true;
             });
+    #endif
     layout_session.set_fill_guard(
         [&](const std::function<void()>& fill)
         {

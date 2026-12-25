@@ -165,7 +165,7 @@ TEST(SceneManager, PickArrowEntityByBounds)
     EXPECT_EQ(*picked, 0u);
 }
 
-TEST(SceneManager, PickPointSetEntityByBounds)
+TEST(SceneManager, PickPointSetEntityByItsPoints)
 {
     SceneManager scene;
     SceneEntity  ps_ent;
@@ -176,9 +176,172 @@ TEST(SceneManager, PickPointSetEntityByBounds)
     ps_ent.point_set->data = make_scene_points({{-0.5f, 0.0f, 0.0f, ~0u}, {0.5f, 0.0f, 0.0f, ~0u}});
     scene.add_entity(std::move(ps_ent));
 
-    const auto picked = scene.pick(spectra::Ray{{0.0, 0.0, 0.0}, {0.0, 0.0, -1.0}});
-    ASSERT_TRUE(picked.has_value());
-    EXPECT_EQ(*picked, 0u);
+    EXPECT_EQ(scene.pick(spectra::Ray{{0.5, 0.0, 0.0}, {0.0, 0.0, -1.0}}), 0u);
+    // Between the points there is nothing.
+    EXPECT_EQ(scene.pick(spectra::Ray{{0.0, 0.0, 0.0}, {0.0, 0.0, -1.0}}), std::nullopt);
+}
+
+namespace
+{
+const spectra::Ray kDown{{0.0, 0.0, 10.0}, {0.0, 0.0, -1.0}};
+
+spectra::Ray down_at(double x, double y)
+{
+    return {{x, y, 10.0}, {0.0, 0.0, -1.0}};
+}
+
+SceneEntity shape(ScenePrimitive primitive, spectra::vec3 at, spectra::vec3 scale)
+{
+    SceneEntity entity;
+    entity.type                  = "marker";
+    entity.primitive             = primitive;
+    entity.transform.translation = at;
+    entity.scale                 = scale;
+    return entity;
+}
+
+// 41 x 41 points on the ground and as many 3 m above it, half a metre apart.
+SceneEntity cloud_around()
+{
+    std::vector<spectra::ScenePointGpu> points;
+    for (int x = -20; x <= 20; ++x)
+    {
+        for (int y = -20; y <= 20; ++y)
+        {
+            for (const float z : {0.0f, 3.0f})
+                points.push_back({x * 0.5f + 0.25f, y * 0.5f + 0.25f, z, ~0u});
+        }
+    }
+    SceneEntity cloud;
+    cloud.type = "pointcloud";
+    cloud.point_set.emplace();
+    cloud.point_set->data = make_scene_points(std::move(points));
+    return cloud;
+}
+
+SceneEntity map_10x8()
+{
+    SceneEntity map;
+    map.type       = "occupancy_grid";
+    map.scale      = {10.0, 8.0, 1.0};
+    map.billboard  = SceneBillboard{10.0, 8.0};
+    auto pixels    = std::make_shared<SceneImageData>();
+    pixels->width  = 2;
+    pixels->height = 1;
+    pixels->rgba   = {255, 255, 255, 255, 0, 0, 0, 0};   // the right half is empty
+    map.image      = SceneImage{{next_scene_key(), 1}, pixels, true};
+    return map;
+}
+}   // namespace
+
+// The box around a cloud or a map holds everything that stands in it.
+TEST(SceneManager, PickFindsWhatStandsInACloudOnAMap)
+{
+    SceneManager scene;
+    scene.add_entity(map_10x8());
+    scene.add_entity(cloud_around());
+    scene.add_entity(shape(ScenePrimitive::Cube, {0.0, 0.0, 0.5}, {0.4, 0.4, 1.0}));
+
+    EXPECT_EQ(scene.pick(kDown), 2u);                         // the robot
+    EXPECT_EQ(scene.pick(down_at(-1.25, 0.25)), 1u);          // a point
+    EXPECT_EQ(scene.pick(down_at(-1.0, 0.0)), 0u);            // the map between the points
+    EXPECT_EQ(scene.pick(down_at(1.0, 0.0)), std::nullopt);   // nothing drawn there
+    // From inside the cloud, looking away from the ground.
+    EXPECT_EQ(scene.pick(spectra::Ray{{0.0, 0.0, 2.0}, {0.0, 0.0, 1.0}}), std::nullopt);
+}
+
+TEST(SceneManager, PickTakesWhatLiesOnTheMapNotWhatIsUnderIt)
+{
+    SceneManager scene;
+    SceneEntity  grid;
+    grid.type = "grid";
+    grid.polyline.emplace();
+    grid.polyline->segments = true;
+    grid.polyline->data = make_scene_segments({{-9.0f, 0.0f, 0.0f, ~0u}, {9.0f, 0.0f, 0.0f, ~0u}});
+    scene.add_entity(grid);
+    scene.add_entity(map_10x8());
+    SceneEntity path    = grid;
+    path.type           = "path";
+    path.polyline->data = make_scene_points({{-3.0f, 1.0f, 0.0f, ~0u}, {-1.0f, 1.0f, 0.0f, ~0u}});
+    scene.add_entity(path);
+    scene.add_entity(shape(ScenePrimitive::Sphere, {-2.0, -2.0, -3.0}, {1.0, 1.0, 1.0}));
+
+    EXPECT_EQ(scene.pick(down_at(-2.0, 0.0)), 1u);
+    EXPECT_EQ(scene.pick(down_at(-2.0, 1.02)), 2u);
+    EXPECT_EQ(scene.pick(down_at(-2.0, -2.0)), 1u);
+    EXPECT_EQ(scene.pick(down_at(7.0, 0.0)), 0u);   // beside the map only the grid
+}
+
+// The corner of the box is not the shape.
+TEST(SceneManager, PickTestsTheShape)
+{
+    using enum ScenePrimitive;
+    const auto hit = [](SceneEntity entity, double x, double y)
+    {
+        SceneManager scene;
+        scene.add_entity(std::move(entity));
+        return scene.pick(down_at(x, y)).has_value();
+    };
+    for (const auto primitive : {Cube, Sphere, Cylinder, Cone})
+    {
+        const auto entity = shape(primitive, {1.0, 2.0, 0.0}, {2.0, 2.0, 2.0});
+        EXPECT_TRUE(hit(entity, 1.0, 2.0)) << static_cast<int>(primitive);
+        EXPECT_TRUE(hit(entity, 1.9, 2.0)) << static_cast<int>(primitive);
+        EXPECT_EQ(hit(entity, 1.9, 2.9), primitive == Cube) << static_cast<int>(primitive);
+        EXPECT_FALSE(hit(entity, 2.2, 2.0)) << static_cast<int>(primitive);
+        // Flat, as many markers are.
+        EXPECT_TRUE(hit(shape(primitive, {1.0, 2.0, 0.0}, {2.0, 2.0, 0.0}), 1.1, 2.0))
+            << static_cast<int>(primitive);
+    }
+
+    // Seen from the side a cone is a triangle with its tip up.
+    SceneManager scene;
+    scene.add_entity(shape(Cone, {0.0, 0.0, 0.0}, {2.0, 2.0, 2.0}));
+    EXPECT_TRUE(scene.pick(spectra::Ray{{0.8, -9.0, -0.9}, {0.0, 1.0, 0.0}}).has_value());
+    EXPECT_FALSE(scene.pick(spectra::Ray{{0.8, -9.0, 0.9}, {0.0, 1.0, 0.0}}).has_value());
+
+    // A quarter turn about Z: long along Y.
+    SceneEntity turned        = shape(Cube, {0.0, 0.0, 0.0}, {4.0, 0.2, 0.2});
+    turned.transform.rotation = {0.0f, 0.0f, 0.70710678f, 0.70710678f};
+    EXPECT_TRUE(hit(turned, 0.0, 1.9));
+    EXPECT_FALSE(hit(turned, 1.9, 0.0));
+
+    SceneEntity spheres = shape(Sphere, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0});
+    spheres.instances   = SceneInstances{
+          {next_scene_key(), 1},
+        make_scene_instances({{-3.0, 0.0, 0.0}, {3.0, 0.0, 0.0}}, {}, {}, {1.0, 1.0, 1.0})};
+    EXPECT_TRUE(hit(spheres, 3.2, 0.0));
+    EXPECT_FALSE(hit(spheres, 0.0, 0.0));
+
+    SceneEntity mesh;
+    mesh.scale = {2.0, 2.0, 2.0};
+    mesh.mesh  = SceneMesh{{next_scene_key(), 1},
+                          make_scene_triangles({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {})};
+    EXPECT_TRUE(hit(mesh, 0.9, 0.9));
+    EXPECT_FALSE(hit(mesh, 1.2, 1.2));
+}
+
+// A line of two pixels is hit from five pixels beside it, near or far.
+TEST(SceneManager, PickCountsPixelsNotMetres)
+{
+    SceneManager scene;
+    SceneEntity  line;
+    line.type = "path";
+    line.polyline.emplace();
+    line.polyline->width = 2.0f;
+    line.polyline->data  = make_scene_points({{0.0f, -1.0f, 0.0f, ~0u}, {0.0f, 1.0f, 0.0f, ~0u}});
+    scene.add_entity(line);
+    const ScenePixel pixel{0.0, 0.001};
+    for (const double height : {1.0, 100.0})
+    {
+        const auto at = [&](double pixels)
+        {
+            const spectra::Ray ray{{pixels * 0.001 * height, 0.0, height}, {0.0, 0.0, -1.0}};
+            return scene.pick(ray, pixel).has_value();
+        };
+        EXPECT_TRUE(at(5.5)) << height;
+        EXPECT_FALSE(at(6.5)) << height;
+    }
 }
 
 TEST(SceneManager, PickBillboardEntityByBounds)

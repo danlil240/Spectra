@@ -239,6 +239,14 @@ spectra::Ray build_pick_ray(const spectra::Camera& camera,
     return {camera.position + origin_offset, basis.forward};
 }
 
+ScenePixel pixel_size(const spectra::Camera& camera, const ImVec2& size)
+{
+    const double height = std::max(size.y, 1.0f);
+    if (camera.projection_mode == spectra::Camera::ProjectionMode::Perspective)
+        return {0.0, 2.0 * std::tan(spectra::deg_to_rad(camera.fov) * 0.5) / height};
+    return {2.0 * camera.ortho_size / height, 0.0};
+}
+
 std::optional<spectra::vec3> intersect_ground_plane(const spectra::Ray& ray, double z = 0.0)
 {
     if (std::abs(ray.direction.z) < 1e-9)
@@ -511,8 +519,9 @@ SceneCanvasResult draw_scene_canvas(SceneManager&               scene,
         return result;
     }
 
-    const ImVec2 mouse  = ImGui::GetIO().MousePos;
-    result.picked_index = scene.pick(build_pick_ray(camera, mouse, origin, size));
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    result.picked_index =
+        scene.pick(build_pick_ray(camera, mouse, origin, size), pixel_size(camera, size));
     draw_list->PopClipRect();
     return result;
 }

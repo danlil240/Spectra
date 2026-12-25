@@ -222,6 +222,7 @@ set(SPECTRA_ROS_CORE_SOURCES
     scene/covariance_ellipsoid.cpp
     scene/scene_geometry.cpp
     scene/scene_manager.cpp
+    scene/scene_pick.cpp
     scene/scene_draw_list.cpp
     scene/scene_gpu_cache.cpp
     scene/mesh_primitives.cpp

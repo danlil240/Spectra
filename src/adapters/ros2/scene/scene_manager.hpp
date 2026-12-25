@@ -138,6 +138,15 @@ struct SceneEntity
 // the geometry, so the cost does not depend on the number of points.
 SceneBounds scene_entity_bounds(const SceneEntity& entity);
 
+// The size of a screen pixel at a distance from the eye, in metres.
+struct ScenePixel
+{
+    double base{0.01};
+    double per_metre{0.0};   // 0 without perspective
+
+    double at(double distance) const { return base + per_metre * distance; }
+};
+
 class SceneManager
 {
    public:
@@ -199,9 +208,12 @@ class SceneManager
     size_t add_entity(SceneEntity entity);
     size_t add_entity(std::shared_ptr<const SceneEntity> entity);
 
-    size_t                entity_count() const { return entities_.size(); }
-    const EntityList&     entities() const { return entities_; }
-    std::optional<size_t> pick(const spectra::Ray& ray) const;
+    size_t            entity_count() const { return entities_.size(); }
+    const EntityList& entities() const { return entities_; }
+    // The entity that is drawn where the ray, whose direction is a unit vector, meets the
+    // scene.  Lines, points and tiny things count from a few pixels away; a map or the grid
+    // only where nothing lies on it.
+    std::optional<size_t> pick(const spectra::Ray& ray, const ScenePixel& pixel = {}) const;
     void                  set_selected_index(std::optional<size_t> index);
     void                  clear_selection();
     std::optional<size_t> selected_index() const { return selected_index_; }

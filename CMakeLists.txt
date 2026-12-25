@@ -118,16 +118,14 @@ else()
     )
 endif()
 
-# Embed Spectra logo icon into C array for the welcome screen
-if(EXISTS ${CMAKE_CURRENT_BINARY_DIR}/generated/spectra_icon_embedded.hpp)
-    message("Icon file spectra_icon.png already embedded, skipping")
-else()
-    embed_binary_file(
-        INPUT  ${CMAKE_CURRENT_SOURCE_DIR}/icons/spectra_icon.png
-        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/spectra_icon_embedded.hpp
-        VARIABLE SpectraIcon_png
-    )
-endif()
+# Embed Spectra logo icon into C array for the start page and the window icon.
+# They show it at 256 pixels at most: spectra_icon_256.png is spectra_icon.png in
+# that size (made with cmake/generate_hicolor_icons.py).
+embed_binary_file(
+    INPUT  ${CMAKE_CURRENT_SOURCE_DIR}/icons/spectra_icon_256.png
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/spectra_icon_embedded.hpp
+    VARIABLE SpectraIcon_png
+)
 
 
 # Built-in plot presets of PX4 logs (src/adapters/px4/logs/presets/*.json).  Editing

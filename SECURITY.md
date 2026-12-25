@@ -97,7 +97,11 @@ curl -s -X POST http://127.0.0.1:8765/mcp \
 image files, so only your own account may: the socket file is created owner-only. On Windows
 it gets an access list for your account alone before anybody can connect, and the C++, Python
 and Rust clients refuse a socket file that belongs to another account (other than the system
-or the administrators). Nothing listens on the network.
+or the administrators). On Linux and macOS the socket is in `$XDG_RUNTIME_DIR`, which only you
+can write to, or, when that is not set, in the temporary directory (`$TMPDIR`, `/tmp`). Others
+may put files there, so a client that looks for a backend in such a directory takes only
+sockets of its own account. It does use the socket that you name in `SPECTRA_SOCKET` or in the
+call, whoever it belongs to. Nothing listens on the network.
 
 ## UDP topic bridge
 

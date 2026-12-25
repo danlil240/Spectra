@@ -386,6 +386,20 @@ ssize_t fd_write_now(int fd, const void* buf, size_t len)
     return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : n;
 }
 
+// Whether others can put files into @p dir, such as /tmp: one there may pose as
+// a backend.  (On Windows Client::connect() asks whose a socket is.)
+bool is_shared(const std::string& dir)
+{
+    struct stat st = {};
+    return ::stat(dir.c_str(), &st) != 0 || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0;
+}
+
+bool is_own(const std::string& path)
+{
+    struct stat st = {};
+    return ::lstat(path.c_str(), &st) == 0 && st.st_uid == ::geteuid();
+}
+
 // std::nullopt: could not tell.
 std::optional<FileId> file_at(const std::string& path)
 {
@@ -931,7 +945,11 @@ std::vector<std::string> broker_sockets()
     namespace fs = std::filesystem;
     std::vector<std::pair<int64_t, std::string>> found;
     std::error_code                              ec;
-    for (auto it = fs::directory_iterator(path_from_utf8(runtime_dir()), ec);
+    const std::string                            dir = runtime_dir();
+#ifndef _WIN32
+    const bool shared = is_shared(dir);
+#endif
+    for (auto it = fs::directory_iterator(path_from_utf8(dir), ec);
          !ec && it != fs::directory_iterator{};
          it.increment(ec))
     {
@@ -939,6 +957,15 @@ std::vector<std::string> broker_sockets()
         if (!name.starts_with("spectra-") || !name.ends_with(".sock")
             || name.starts_with("spectra-auto-"))
             continue;
+#ifndef _WIN32
+        if (shared && !is_own(it->path().string()))
+        {
+            SPECTRA_LOG_DEBUG("ipc",
+                              "Ignoring {}: it belongs to another account",
+                              it->path().string());
+            continue;
+        }
+#endif
         if (const auto time = modified_at(it->path()))
             found.emplace_back(*time, path_to_utf8(it->path()));
     }

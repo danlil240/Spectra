@@ -264,33 +264,38 @@ class Publisher:
         # candidate through the full protocol handshake; a connect probe alone
         # is not enough to trust a leftover shallow socket.
         candidates = resolve_socket_candidates(self._explicit_socket)
-        if self._auto_launch:
-            pinned = self._explicit_socket is not None or bool(
-                os.environ.get("SPECTRA_SOCKET")
-            )
-            if pinned or not candidates:
-                path = candidates[0] if candidates else resolve_socket_path(self._explicit_socket)
-                try:
-                    ensured = ensure_backend(path)
-                except Exception as e:
-                    log.debug("ensure_backend failed during reconnect: %s", e)
-                    return False
-                candidates = [ensured] if ensured else candidates
+        pinned = self._explicit_socket is not None or bool(
+            os.environ.get("SPECTRA_SOCKET")
+        )
+        if not (pinned and self._auto_launch):
+            answers = []
+            for path in candidates:
+                answers.append(self._connect_and_declare_path(path))
+                if answers[-1]:
+                    return True
+            if not self._auto_launch or False in answers:
+                return False
 
-        for path in candidates:
-            if self._connect_and_declare_path(path):
-                return True
-        return False
-
-    def _connect_and_declare_path(self, path: str) -> bool:
-        if not path:
+        # Nobody is there, or only a backend that is just ending: start one.
+        path = (candidates[0] if pinned and candidates
+                else resolve_socket_path(self._explicit_socket))
+        try:
+            path = ensure_backend(path) or path
+        except Exception as e:
+            log.debug("ensure_backend failed during reconnect: %s", e)
             return False
+        return bool(self._connect_and_declare_path(path))
+
+    def _connect_and_declare_path(self, path: str) -> Optional[bool]:
+        """None when nobody answers at @p path, False when somebody refuses."""
+        if not path:
+            return None
 
         try:
             transport = Transport.connect(path)
         except ConnectionError as e:
             log.debug("Transport.connect failed during reconnect: %s", e)
-            return False
+            return None
 
         try:
             hello = codec.encode_hello(
@@ -304,7 +309,7 @@ class Publisher:
                             message, code)
             if msg is None or msg["header"]["type"] != P.WELCOME:
                 transport.close()
-                return False
+                return None if msg is None else False
             welcome = codec.decode_welcome(msg["payload"])
         except (ConnectionError, BrokenPipeError, OSError) as e:
             log.debug("HELLO/WELCOME failed during reconnect: %s", e)
@@ -312,7 +317,7 @@ class Publisher:
                 transport.close()
             except Exception:
                 pass
-            return False
+            return False if isinstance(e, TimeoutError) else None
 
         # Adopt the new connection before issuing DECLARE so `_request()`
         # uses it.

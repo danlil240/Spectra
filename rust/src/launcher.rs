@@ -67,10 +67,37 @@ pub(crate) fn can_connect(path: &str) -> bool {
     !matches!(s.read(&mut b), Ok(0))
 }
 
-fn broker_sockets(dir: &Path) -> Vec<(SystemTime, String)> {
+/// Whether others can put files into `dir`, such as /tmp: one there may pose as a backend.
+#[cfg(unix)]
+fn is_shared(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(dir).map_or(true, |m| m.mode() & 0o022 != 0)
+}
+
+#[cfg(unix)]
+fn is_own(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid() has no preconditions and cannot fail.
+    fs::symlink_metadata(path).is_ok_and(|m| m.uid() == unsafe { libc::geteuid() })
+}
+
+// On Windows `transport::open_stream()` asks whose the socket is.
+#[cfg(not(unix))]
+fn is_shared(_: &Path) -> bool {
+    false
+}
+
+#[cfg(not(unix))]
+fn is_own(_: &Path) -> bool {
+    true
+}
+
+/// The broker sockets in `dir`, live or not, newest first.
+fn broker_sockets(dir: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
+    let shared = is_shared(dir);
     let mut out = Vec::new();
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -80,31 +107,33 @@ fn broker_sockets(dir: &Path) -> Vec<(SystemTime, String)> {
         if name.starts_with("spectra-auto-") {
             continue; // UI automation socket, not the broker
         }
+        if shared && !is_own(&e.path()) {
+            continue;
+        }
         let mtime = e
             .metadata()
             .and_then(|m| m.modified())
             .unwrap_or(SystemTime::UNIX_EPOCH);
         out.push((mtime, e.path().to_string_lossy().into_owned()));
     }
-    out
+    out.sort_by_key(|s: &(SystemTime, String)| std::cmp::Reverse(s.0));
+    out.into_iter().map(|(_, p)| p).collect()
 }
 
 /// Live broker sockets in `dir` that are not in `exclude`, newest first. Each is
 /// probed when it is asked for: the probe of a live one takes a moment.
 fn live_brokers<'a>(dir: &Path, exclude: &'a HashSet<String>) -> impl Iterator<Item = String> + 'a {
-    let mut socks = broker_sockets(dir);
-    socks.sort_by_key(|s| std::cmp::Reverse(s.0));
-    socks
+    broker_sockets(dir)
         .into_iter()
-        .map(|(_, p)| p)
         .filter(|p| !exclude.contains(p) && can_connect(p))
 }
 
-/// Candidate socket paths in order of preference.
+/// Candidate socket paths in order of preference. They are not probed: the
+/// handshake that the publisher does with a candidate tells whether it lives.
 pub(crate) fn socket_candidates(explicit: Option<&str>) -> Vec<String> {
     match pinned_socket(explicit) {
         Some(p) => vec![p],
-        None => live_brokers(&runtime_socket_dir(), &HashSet::new()).collect(),
+        None => broker_sockets(&runtime_socket_dir()),
     }
 }
 
@@ -228,10 +257,7 @@ fn read_tail(path: &Path, max: u64) -> String {
 }
 
 pub(crate) fn current_brokers() -> HashSet<String> {
-    broker_sockets(&runtime_socket_dir())
-        .into_iter()
-        .map(|(_, p)| p)
-        .collect()
+    broker_sockets(&runtime_socket_dir()).into_iter().collect()
 }
 
 /// Make sure a backend is listening. Returns the socket path in use.
@@ -433,6 +459,27 @@ mod tests {
         let rest: Vec<_> = live_brokers(&dir, &HashSet::from([first.clone()])).collect();
         assert_eq!(rest.len(), 1);
         assert_ne!(rest[0], first);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Only as root can a test make a file of another account.
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_of_another_account_is_ignored_in_a_shared_directory() {
+        use std::os::unix::fs::{lchown, PermissionsExt};
+        use std::os::unix::net::UnixListener;
+        let dir = env::temp_dir().join(format!("spectra-rust-owner-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("spectra-1.sock");
+        let _listener = UnixListener::bind(&path).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o1777)).unwrap();
+        assert_eq!(broker_sockets(&dir).len(), 1);
+        if lchown(&path, Some(1), None).is_ok() {
+            assert!(broker_sockets(&dir).is_empty());
+            // Nobody else can write to this one: whoever set it up is trusted.
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(broker_sockets(&dir).len(), 1);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

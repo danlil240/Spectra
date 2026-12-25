@@ -1,7 +1,9 @@
 """Tests for the Python topic publisher reconnect path."""
 
 import os
+import shutil
 import sys
+import tempfile
 
 import pytest
 
@@ -88,6 +90,44 @@ def test_publisher_retries_next_candidate_when_newest_socket_fails(monkeypatch):
     assert pub._socket_path == "good.sock"
     assert transports["bad.sock"].closed
     pub.close()
+
+
+def test_publisher_starts_a_backend_when_the_only_one_is_ending(monkeypatch):
+    """The backend of the script before may still accept, and close at once."""
+    started = []
+    monkeypatch.delenv("SPECTRA_SOCKET", raising=False)
+    monkeypatch.setattr(topic_mod, "resolve_socket_candidates", lambda explicit=None: ["old.sock"])
+    monkeypatch.setattr(topic_mod, "resolve_socket_path", lambda explicit=None: "")
+    monkeypatch.setattr(topic_mod, "ensure_backend",
+                        lambda path: started.append(path) or "new.sock")
+    monkeypatch.setattr(topic_mod.Transport, "connect", staticmethod(
+        lambda path: FakeTransport(path, welcome=path == "new.sock")))
+    pub = topic_mod.Publisher("demo/restart")
+    assert pub._socket_path == "new.sock" and started == [""]
+    pub.close()
+
+
+def test_many_publishers_start_quickly(monkeypatch):
+    """Finding the backend took 50 ms for each of them."""
+    import time
+
+    from spectra import _launcher
+    from tests.unix_server import unix_server
+
+    base = tempfile.mkdtemp(prefix="spx")
+    monkeypatch.setattr(_launcher, "_runtime_socket_dir", lambda: base)
+    monkeypatch.delenv("SPECTRA_SOCKET", raising=False)
+    connected = []
+    monkeypatch.setattr(topic_mod.Transport, "connect", staticmethod(
+        lambda path: connected.append(path) or FakeTransport(path)))
+    path = os.path.join(base, "spectra-7.sock")
+    with unix_server(path):
+        start = time.monotonic()
+        for i in range(40):
+            topic_mod.Publisher(f"motor/{i}").close()
+        assert time.monotonic() - start < 1.0
+    assert connected == [path] * 40
+    shutil.rmtree(base, ignore_errors=True)
 
 
 def test_publisher_checks_cached_transport_liveness_before_publish(monkeypatch):

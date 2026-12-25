@@ -120,6 +120,9 @@ class ToastQueue
 
     // Short detail line for a file toast: the folder that holds `path`.
     static std::string folder_detail(const std::string& path);
+    // "<intro>a, b, c and 4 more" for a list of names; "" when it is empty.
+    static std::string names_detail(const std::string&              intro,
+                                    const std::vector<std::string>& names);
 
     // Exports are written a frame or two after the request (PNG readback,
     // SVG/PDF on the render loop).  Watching the file turns the outcome into

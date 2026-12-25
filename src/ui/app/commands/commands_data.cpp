@@ -27,11 +27,9 @@
     #include "ui/theme/icons.hpp"
 #endif
 
-#include <algorithm>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
-#include <format>
 #include <limits>
 #include <map>
 #include <memory>
@@ -359,16 +357,10 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                      {
                          SPECTRA_LOG_INFO("accessibility", "HTML table exported to '{}'", path);
                          ui_ctx.remember_export_dir(path);
-                         std::string detail = ui::ToastQueue::folder_detail(path);
-                         if (!left_out.empty())
-                         {
-                             detail += ". No table for: " + left_out[0];
-                             for (size_t i = 1; i < std::min<size_t>(left_out.size(), 3); ++i)
-                                 detail += ", " + left_out[i];
-                             if (left_out.size() > 3)
-                                 detail += std::format(" and {} more", left_out.size() - 3);
-                         }
-                         toasts.success("Exported " + name, detail);
+                         toasts.success(
+                             "Exported " + name,
+                             ui::ToastQueue::folder_detail(path)
+                                 + ui::ToastQueue::names_detail(". No table for: ", left_out));
                      }
                      else
                      {

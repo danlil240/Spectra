@@ -9,8 +9,11 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include <spectra/axes.hpp>
+    #include <spectra/axes3d.hpp>
     #include <spectra/figure.hpp>
     #include <spectra/series.hpp>
+    #include <spectra/series3d.hpp>
+    #include <spectra/series_stats.hpp>
 
     #include <filesystem>
     #include <fstream>
@@ -23,6 +26,7 @@
     #include "io/export_registry.hpp"
     #include "ui/app/commands/plugin_export_commands.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/overlay/toast_queue.hpp"
     #include "ui/workspace/plugin_api.hpp"
 
 using namespace spectra;
@@ -176,6 +180,68 @@ TEST_F(PluginExportCommandTest, FollowsRegistrationAndUnregistration)
     EXPECT_EQ(registry_.find("file.export_plugin.Late Format"), nullptr);
     EXPECT_FALSE(registry_.execute("file.export_plugin.Late Format"));
     EXPECT_EQ(calls_, 1);
+}
+
+TEST(PluginExportJson, HoldsTheRightAxisAndNamesWhatIsLeftOut)
+{
+    using V = std::vector<float>;
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.xlabel("t");
+    ax.line(V{0.0f, 1.0f}, V{1.0f, 2.0f}).label("a");
+    ax.bar(V{0.0f, 1.0f}, V{1.0f, 2.0f}).label("bars");
+    Axes& right = ax.twinx();
+    right.ylabel("height");
+    right.scatter(V{0.0f, 1.0f}, V{50.0f, 60.0f}).label("b");
+    fig.subplot3d(2, 1, 2).line3d(V{0.0f}, V{0.0f}, V{0.0f});
+
+    std::vector<std::string> left_out;
+    const std::string        json = figure_to_export_json(fig, &left_out);
+    const std::string        expected =
+        R"({"axes":[{"index":0,"title":"","xlabel":"t","ylabel":"","series":[)"
+        R"({"label":"a","type":"line","x":[0,1],"y":[1,2]}]},)"
+        R"({"index":0,"title":"","xlabel":"t","ylabel":"height","right_axis":true,"series":[)"
+        R"({"label":"b","type":"scatter","x":[0,1],"y":[50,60]}]}]})";
+    EXPECT_EQ(json, expected);
+    EXPECT_EQ(left_out, (std::vector<std::string>{"bars", "3D line"}));
+}
+
+// The dialog closed in the same way whether the file was written or not.
+TEST_F(PluginExportCommandTest, SaysWhetherTheFileWasWritten)
+{
+    register_echo_format("Echo");
+    formats_.register_format("Broken", "txt", [](const ExportContext&) { return false; });
+    figure_.axes()[0]->bar(std::vector<float>{1.0f}, std::vector<float>{2.0f}).label("bars");
+    ui::ToastQueue                toasts;
+    std::vector<std::string>      exported;
+    PluginExportCommands::Options opts;
+    opts.formats       = &formats_;
+    opts.commands      = &registry_;
+    opts.active_figure = &active_;
+    opts.toasts        = &toasts;
+    opts.on_exported   = [&](const std::string& path) { exported.push_back(path); };
+    opts.ask_path      = [&](const ExportFormatInfo&) -> std::optional<std::string>
+    { return out_path_.string(); };
+    opts.is_plotted_file = [](const std::string&) { return false; };
+    cmds_.attach(opts);
+
+    ASSERT_TRUE(registry_.execute("file.export_plugin.Echo"));
+    ASSERT_EQ(toasts.toasts().size(), 1u);
+    EXPECT_EQ(toasts.toasts().back().kind, ui::ToastKind::Success);
+    EXPECT_NE(toasts.toasts().back().detail.find("Left out: bars"), std::string::npos);
+    EXPECT_EQ(exported, std::vector<std::string>{out_path_.string()});
+
+    ASSERT_TRUE(registry_.execute("file.export_plugin.Broken"));
+    EXPECT_EQ(toasts.toasts().back().kind, ui::ToastKind::Error);
+    EXPECT_EQ(toasts.toasts().back().detail, "Cannot write " + out_path_.string());
+    EXPECT_EQ(exported.size(), 1u);
+
+    opts.is_plotted_file = [](const std::string&) { return true; };
+    cmds_.attach(opts);
+    const int calls = calls_;
+    ASSERT_TRUE(registry_.execute("file.export_plugin.Echo"));
+    EXPECT_EQ(calls_, calls);
+    EXPECT_EQ(toasts.toasts().back().kind, ui::ToastKind::Error);
 }
 
 TEST_F(PluginExportCommandTest, CancelledPathOrNoFigureSkipsExport)

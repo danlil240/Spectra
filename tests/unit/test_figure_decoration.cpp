@@ -907,6 +907,26 @@ TEST(FigureDecoration, HiddenAxesLeaveOnlyTheTitleAndTheData)
     EXPECT_NE(GpuFrame(fig).backend.geometry_of(PipelineType::Grid), "");
 }
 
+// The minor lines and ticks of a log axis follow from its limits, not from the
+// major ticks: they go too.
+TEST(FigureDecoration, HiddenLogAxesDrawNoMinorLines)
+{
+    Figure fig({.width = 600, .height = 400});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.line(kX, kY);
+    ax.xlim(1.0, 100.0);
+    ax.ylim(1.0, 100.0);
+    ax.xscale(ScaleType::Log10);
+    ax.yscale(ScaleType::Log10);
+    ax.minor_ticks(true);
+    ASSERT_NE(GpuFrame(fig).backend.geometry_of(PipelineType::Grid), "");
+    ASSERT_NE(SvgExporter::to_string(fig).find("class=\"grid"), std::string::npos);
+
+    ax.show_axes(false);
+    EXPECT_EQ(GpuFrame(fig).backend.geometry_of(PipelineType::Grid), "");
+    EXPECT_EQ(SvgExporter::to_string(fig).find("class=\"grid"), std::string::npos);
+}
+
 // The labels of hidden axes take no room: the plot can fill the figure.
 TEST(FigureDecoration, HiddenAxesReserveNoRoom)
 {

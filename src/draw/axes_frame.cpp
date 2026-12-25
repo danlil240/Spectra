@@ -76,7 +76,7 @@ AxesTicks axes_ticks(const Axes& axes)
 GridLines grid_lines(const Axes& axes, const DataMap2D& map, const AxesTicks& ticks)
 {
     GridLines out;
-    if (!axes.grid_enabled())
+    if (!axes.grid_enabled() || !axes_shown(axes))
         return out;
     const FramePixels px{map};
     auto              add = [&px](std::vector<FrameLine>&    lines,

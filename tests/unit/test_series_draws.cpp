@@ -391,6 +391,33 @@ TEST(SeriesDraws, EverySceneDrawsAndExports)
         }
 }
 
+// The series whose legend entry is hovered is drawn over the faded ones, which are
+// fainter when there are many.
+TEST(SeriesDraws, DimmedSeriesLieUnderTheOthers)
+{
+    Figure fig({.width = 1200, .height = 800});
+    auto&  ax = fig.subplot(1, 1, 1);
+    for (int i = 0; i < 41; ++i)
+        ax.line(kX, kY).color(Color{static_cast<float>(i) / 100.0f, 0.5f, 0.5f});
+    fig.compute_layout();
+    GpuFrame                   frame;
+    std::vector<const Series*> dimmed;
+    for (auto& s : ax.series())
+        if (s != ax.series()[3])
+            dimmed.push_back(s.get());
+    frame.renderer.set_dimmed_series(dimmed);
+    frame.draw(fig);
+    const auto d = frame.backend.series_draws();
+    ASSERT_EQ(d.size(), 41u);
+    EXPECT_FLOAT_EQ(d.back().pc.color[3], 1.0f);
+    EXPECT_FLOAT_EQ(d.front().pc.color[3], Renderer::DIMMED_SERIES_ALPHA / 4.0f);
+
+    frame.renderer.set_dimmed_series({dimmed.back()});
+    frame.draw(fig);
+    EXPECT_FLOAT_EQ(frame.backend.series_draws().front().pc.color[3],
+                    Renderer::DIMMED_SERIES_ALPHA);
+}
+
 TEST(SeriesDraws, StatTypesDrawFillThenOutline)
 {
     EXPECT_EQ(pipelines(draws_of([](Axes& ax) { ax.bar(kX, kY); })), "fill line");

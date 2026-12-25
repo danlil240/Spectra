@@ -1522,15 +1522,21 @@ void Renderer::render_axes(AxesBase&   axes,
         // directly.
         series_cmds_.clear();
         cmd_sink_ = &series_cmds_;
-        for (auto& series_ptr : axes.series())
+        std::vector<Series*> order;
+        order.reserve(axes.series().size());
+        for (auto& s : axes.series())
+            if (s)
+                order.push_back(s.get());
+        if (!dimmed_series_.empty())
+            std::stable_partition(order.begin(),
+                                  order.end(),
+                                  [&](const Series* s) { return is_dimmed(*s); });
+        for (Series* series_ptr : order)
         {
-            if (!series_ptr)
-                continue;
-
             if (!look_of(*series_ptr).visible)
                 continue;
 
-            auto& gpu = series_gpu_data_[series_ptr.get()];
+            auto& gpu = series_gpu_data_[series_ptr];
 
             // Determine if camera-relative re-upload is needed
             bool need_upload = series_ptr->is_dirty()
@@ -1558,7 +1564,7 @@ void Renderer::render_axes(AxesBase&   axes,
             // view changes, and switch between full and decimated geometry.
             if (!need_upload && gpu.module == &LINE_MODULE && LINE_MODULE.matches(*series_ptr))
             {
-                const auto* line = static_cast<const LineSeries*>(series_ptr.get());
+                const auto* line = static_cast<const LineSeries*>(series_ptr);
                 const bool  m4   = line_wants_m4(*line, line_view_);
                 if (m4 != gpu.line_decimated
                     || (m4
@@ -1595,7 +1601,7 @@ void Renderer::render_axes(AxesBase&   axes,
             }
 
             // Selection halo under the series, so its own style stays visible.
-            if (!selected_series_.empty() && is_series_selected(series_ptr.get()))
+            if (!selected_series_.empty() && is_series_selected(series_ptr))
                 render_selection_halo(axes, *series_ptr);
 
             render_series(*series_ptr, viewport, vis_ptr, view_cx, view_cy);
@@ -1633,6 +1639,12 @@ void Renderer::clear_selected_series()
 void Renderer::set_dimmed_series(std::vector<const Series*> dimmed)
 {
     dimmed_series_ = std::move(dimmed);
+}
+
+bool Renderer::is_dimmed(const Series& series) const
+{
+    return !dimmed_series_.empty()
+           && std::ranges::find(dimmed_series_, &series) != dimmed_series_.end();
 }
 
 void Renderer::build_ortho_projection(double left,

@@ -381,9 +381,11 @@ Color Renderer::drawn_color(Series& series, float& opacity) const
     opacity               = look.opacity;
     // 'k' / 'w' follow the theme foreground so they stay visible (see plot_colors.hpp).
     Color color = series_view_color(ui::adapt_series_color_to_theme(look.color, plot_colors()));
-    if (!dimmed_series_.empty()
-        && std::find(dimmed_series_.begin(), dimmed_series_.end(), &series) != dimmed_series_.end())
-        opacity *= DIMMED_SERIES_ALPHA;
+    if (is_dimmed(series))
+        opacity *= std::clamp(
+            DIMMED_SERIES_ALPHA * DIMMED_SERIES_FEW / static_cast<float>(dimmed_series_.size()),
+            DIMMED_SERIES_MIN_ALPHA,
+            DIMMED_SERIES_ALPHA);
     color.a *= opacity;
     return color;
 }

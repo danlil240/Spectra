@@ -303,11 +303,14 @@ class Renderer
     void set_selected_series(const std::vector<const Series*>& selected);
     void clear_selected_series();
 
-    // Series drawn faded (alpha × DIMMED_SERIES_ALPHA) so another one stands
-    // out, e.g. while its legend entry is hovered.  Empty: none.  Interactive
+    // Series drawn faded (alpha × DIMMED_SERIES_ALPHA) under the others, so another
+    // one stands out, e.g. while its legend entry is hovered.  More than
+    // DIMMED_SERIES_FEW are fainter, as they add up.  Empty: none.  Interactive
     // only; exports do not set it.
     void                   set_dimmed_series(std::vector<const Series*> dimmed);
-    static constexpr float DIMMED_SERIES_ALPHA = 0.2f;
+    static constexpr float DIMMED_SERIES_ALPHA     = 0.2f;
+    static constexpr float DIMMED_SERIES_MIN_ALPHA = 0.05f;
+    static constexpr float DIMMED_SERIES_FEW       = 10.0f;
 
     // Set the series type registry for custom plugin series types.
     // The Renderer subscribes to the registry's unregister notifications so a
@@ -919,6 +922,7 @@ class Renderer
     std::vector<const Series*> selected_series_;
     // Series faded behind an emphasised one (legend hover).
     std::vector<const Series*> dimmed_series_;
+    bool                       is_dimmed(const Series& series) const;
 
     // Reusable scratch buffer for interleaving series data before GPU upload.
     // Avoids per-frame heap allocations for animated/streaming series.

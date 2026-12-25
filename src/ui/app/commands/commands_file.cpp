@@ -997,8 +997,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 lm.set_inspector_visible(data.panels.inspector_visible);
                 lm.set_nav_rail_expanded(data.panels.nav_rail_expanded);
             }
-            if (!data.dock_state.empty() && new_ids.size() == contents.figure_blobs.size())
-                dock_arrange::restore_saved(dock_system, data.dock_state, new_ids);
+            if (!data.dock_state.empty())
+                dock_arrange::restore_saved(dock_system, data.dock_state, saved_ids);
             if (data_interaction)
             {
                 data_interaction->set_crosshair(data.interaction.crosshair_enabled);
@@ -1020,9 +1020,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 }
             }
         }
-        const size_t active =
-            std::min(static_cast<size_t>(data.active_figure_index), new_ids.size() - 1);
-        fig_mgr.queue_switch(new_ids[active]);
+        const size_t   last   = saved_ids.size() - 1;
+        const FigureId active = saved_ids[std::min<size_t>(data.active_figure_index, last)];
+        fig_mgr.queue_switch(active != INVALID_FIGURE_ID ? active : new_ids.front());
         SPECTRA_LOG_INFO("document", "Opened {} ({} figure(s))", path, new_ids.size());
         return true;
     };

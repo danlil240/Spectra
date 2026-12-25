@@ -169,6 +169,16 @@ TEST(DockArrange, SavedPanesComeBackWithTheFiguresOfThisWindow)
     EXPECT_EQ(dock.active_figure_index(), 4u);
     EXPECT_NEAR(dock.split_view().root()->split_ratio(), 0.3f, 1e-4f);
 
+    // A figure that could not be loaded leaves the other panes as they were.
+    ASSERT_TRUE(dock_arrange::restore_saved(dock, saved, {INVALID_FIGURE_ID, 4, 9}));
+    ASSERT_EQ(leaves(dock).size(), 2u);
+    EXPECT_EQ(leaves(dock)[0]->figure_indices(), (std::vector<FigureId>{4}));
+    EXPECT_EQ(leaves(dock)[1]->figure_indices(), (std::vector<FigureId>{9}));
+    ASSERT_TRUE(dock_arrange::restore_saved(dock, saved, {7, 4, INVALID_FIGURE_ID}));
+    EXPECT_FALSE(dock.is_split());
+    EXPECT_EQ(leaves(dock)[0]->figure_indices(), (std::vector<FigureId>{7, 4}));
+    ASSERT_TRUE(dock_arrange::restore_saved(dock, saved, {7, 4, 9}));
+
     EXPECT_FALSE(dock_arrange::restore_saved(dock, "", {7, 4, 9}));
     EXPECT_EQ(leaves(dock).size(), 2u);
 }

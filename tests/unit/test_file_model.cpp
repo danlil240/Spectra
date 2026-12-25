@@ -37,6 +37,7 @@
     #include "render/renderer.hpp"
     #include "ui/data/axis_link_state.hpp"
     #include "ui/app/session_runtime.hpp"
+    #include "ui/docking/dock_arrange.hpp"
     #include "ui/app/window_runtime.hpp"
     #include "ui/app/window_ui_context.hpp"
     #include "ui/app/window_ui_context_builder.hpp"
@@ -2703,6 +2704,42 @@ TEST_F(FileModelFixture, LinksSurviveADamagedFigure)
     ASSERT_TRUE(fig && fig->axes().size() == 2u);
     EXPECT_EQ(ui.axis_link_mgr.linked_peers(fig->axes()[0].get()),
               std::vector<Axes*>{fig->axes_mut()[1].get()});
+    fs::remove_all(dir);
+}
+
+// ... nor their panes.
+TEST_F(FileModelFixture, PanesSurviveADamagedFigure)
+{
+    const fs::path        dir  = fresh_dir("panes_damaged");
+    const auto            path = (dir / "panes.spectra").string();
+    std::vector<FigureId> ids;
+    for (int i = 0; i < 3; ++i)
+        ids.push_back(registry_.register_figure(figure_with_line()));
+    {
+        auto& ui = build(ids[0]);
+        for (FigureId id : ids)
+            if (std::ranges::count(ui.fig_mgr->figure_ids(), id) == 0)
+                ui.fig_mgr->add_figure(id, FigureState{});
+        ASSERT_EQ(ui.fig_mgr->figure_ids(), ids);
+        dock_arrange::arrange(ui.dock_system, ids, dock_arrange::Mode::SideBySide, ids[2]);
+        ui.fig_mgr->switch_to(ids[2]);
+        ASSERT_TRUE(ui.document.save_to(path));
+    }
+    ui_ctx_.reset();
+    std::string               bytes;
+    WorkspaceDocumentContents c;
+    ASSERT_TRUE(WorkspaceDocument::read_file(path, bytes));
+    ASSERT_TRUE(WorkspaceDocument::decode(bytes, c));
+    ASSERT_EQ(c.figure_blobs.size(), 3u);
+    c.figure_blobs[0].resize(c.figure_blobs[0].size() / 2);
+    ASSERT_TRUE(WorkspaceDocument::write_file(path, WorkspaceDocument::encode(c)));
+
+    auto& ui = build(INVALID_FIGURE_ID);
+    ASSERT_TRUE(ui.open_file_fn(path));
+    ASSERT_EQ(ui.fig_mgr->count(), 2u);
+    EXPECT_EQ(ui.dock_system.split_view().all_panes().size(), 2u);
+    ui.fig_mgr->process_pending();
+    EXPECT_EQ(ui.fig_mgr->active_index(), ui.fig_mgr->figure_ids()[1]);
     fs::remove_all(dir);
 }
 

@@ -5,10 +5,28 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
+#include <locale>
 #include <sstream>
+#include <string_view>
 
 namespace spectra
 {
+
+namespace
+{
+// The whole of @p text as a number; false when it is anything else.
+template <typename T>
+bool parse_number(std::string_view text, T& out)
+{
+    while (!text.empty() && text.front() == ' ')
+        text.remove_prefix(1);
+    while (!text.empty() && text.back() == ' ')
+        text.remove_suffix(1);
+    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), out);
+    return ec == std::errc{} && end == text.data() + text.size();
+}
+}   // namespace
 
 // ─── SplitPane ───────────────────────────────────────────────────────────────
 
@@ -515,10 +533,10 @@ std::string SplitPane::serialize() const
     return ss.str();
 }
 
-std::unique_ptr<SplitPane> SplitPane::deserialize(const std::string& data)
+std::unique_ptr<SplitPane> SplitPane::deserialize(const std::string& data, int depth)
 {
     // Minimal JSON parser for our known format
-    if (data.empty() || data[0] != '{')
+    if (data.empty() || data[0] != '{' || depth > MAX_DEPTH)
         return nullptr;
 
     auto find_value = [&](const std::string& key) -> std::string
@@ -591,10 +609,8 @@ std::unique_ptr<SplitPane> SplitPane::deserialize(const std::string& data)
     {
         FigureId    fig_idx = 0;
         std::string fig_str = find_value("figure");
-        if (!fig_str.empty())
-        {
-            fig_idx = static_cast<FigureId>(std::stoul(fig_str));
-        }
+        if (!fig_str.empty() && !parse_number(fig_str, fig_idx))
+            return nullptr;
         auto        pane     = std::make_unique<SplitPane>(fig_idx);
         std::string figs_str = find_value("figures");
         if (figs_str.size() >= 2 && figs_str.front() == '[' && figs_str.back() == ']')
@@ -604,8 +620,10 @@ std::unique_ptr<SplitPane> SplitPane::deserialize(const std::string& data)
             std::string           item;
             while (std::getline(iss, item, ','))
             {
-                if (!item.empty())
-                    parsed_figs.push_back(static_cast<FigureId>(std::stoul(item)));
+                if (item.empty())
+                    continue;
+                if (!parse_number(item, parsed_figs.emplace_back()))
+                    return nullptr;
             }
             if (!parsed_figs.empty())
             {
@@ -615,8 +633,8 @@ std::unique_ptr<SplitPane> SplitPane::deserialize(const std::string& data)
                 std::string active_str = find_value("active_local");
                 if (!active_str.empty())
                 {
-                    size_t active_idx = static_cast<size_t>(std::stoul(active_str));
-                    if (active_idx < pane->figure_count())
+                    size_t active_idx = 0;
+                    if (parse_number(active_str, active_idx) && active_idx < pane->figure_count())
                         pane->set_active_local_index(active_idx);
                 }
                 // The same figure, except in files up to 0.8.1: see
@@ -636,14 +654,19 @@ std::unique_ptr<SplitPane> SplitPane::deserialize(const std::string& data)
     std::string ratio_str = find_value("ratio");
     if (!ratio_str.empty())
     {
-        ratio = std::stof(ratio_str);
+        // Not std::from_chars(): libc++ has none for float.
+        std::istringstream in(ratio_str);
+        in.imbue(std::locale::classic());
+        if (!(in >> ratio) || !std::isfinite(ratio))
+            return nullptr;
+        ratio = std::clamp(ratio, MIN_RATIO, MAX_RATIO);
     }
 
     std::string first_str  = find_value("first");
     std::string second_str = find_value("second");
 
-    auto first_child  = deserialize(first_str);
-    auto second_child = deserialize(second_str);
+    auto first_child  = deserialize(first_str, depth + 1);
+    auto second_child = deserialize(second_str, depth + 1);
 
     if (!first_child || !second_child)
         return nullptr;
@@ -1059,9 +1082,8 @@ bool SplitViewManager::deserialize(const std::string& data)
         auto end = data.find_first_of(",}", active_pos);
         if (end != std::string::npos)
         {
-            parsed_active =
-                static_cast<FigureId>(std::stoul(data.substr(active_pos, end - active_pos)));
-            has_active = true;
+            has_active = parse_number(std::string_view(data).substr(active_pos, end - active_pos),
+                                      parsed_active);
         }
     }
 

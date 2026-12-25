@@ -141,8 +141,9 @@ class SplitPane
 
     // ── Serialization ───────────────────────────────────────────────────
 
-    std::string                       serialize() const;
-    static std::unique_ptr<SplitPane> deserialize(const std::string& data);
+    std::string serialize() const;
+    // Null when anything in @p data is damaged.  @p depth: splits around it.
+    static std::unique_ptr<SplitPane> deserialize(const std::string& data, int depth = 0);
 
     // ── Constants ────────────────────────────────────────────────────────
 
@@ -150,6 +151,7 @@ class SplitPane
     static constexpr float MIN_PANE_SIZE  = 100.0f;
     static constexpr float MIN_RATIO      = 0.1f;
     static constexpr float MAX_RATIO      = 0.9f;
+    static constexpr int   MAX_DEPTH      = 16;   // of a layout read from a file
 
    private:
     PaneId                id_;

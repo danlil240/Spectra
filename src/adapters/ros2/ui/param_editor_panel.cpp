@@ -2402,7 +2402,8 @@ void ParamEditorPanel::draw_preset_popup()
         for (size_t i = 0; i < plist.size(); ++i)
         {
             ImGui::PushID(static_cast<int>(i));
-            if (ImGui::Selectable(plist[i].name.c_str()))
+            const float remove_x = row_end_x(plist[i].name.c_str(), button_width("X"));
+            if (ImGui::Selectable(plist[i].name.c_str(), false, ImGuiSelectableFlags_AllowOverlap))
             {
                 std::string error;
                 if (plan_preset(plist[i].yaml_path, preset_plan_, error))
@@ -2420,7 +2421,7 @@ void ParamEditorPanel::draw_preset_popup()
                 ImGui::SetTooltip("%s\nNode: %s",
                                   plist[i].yaml_path.c_str(),
                                   plist[i].node_name.c_str());
-            ImGui::SameLine();
+            ImGui::SameLine(remove_x);
             if (ImGui::SmallButton("X"))
             {
                 remove_preset(i);

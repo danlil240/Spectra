@@ -9,8 +9,10 @@
     #include <cstring>
     #include <spectra/logger.hpp>
     #include <stb_image.h>
+    #include <string>
     #include <vector>
 
+    #include "app_identity.hpp"
     #include "glfw_platform_policy.hpp"
     #include "window_placement.hpp"
 
@@ -142,14 +144,20 @@ inline ScreenWorkArea work_area_in_window_units(ScreenWorkArea area, GLFWmonitor
     return area;
 }
 
-// Set the Wayland app_id hint before window creation.
-// On GNOME/Wayland, the title bar icon comes from the .desktop file
-// matching this app_id, not from glfwSetWindowIcon().
+// Name the app of the windows created from now on (also those of panels: the
+// hints stay).  On GNOME/Wayland, the title bar icon comes from the .desktop
+// file matching this app_id, not from glfwSetWindowIcon().  Without a class GLFW
+// takes the window title, and each window is an app of its own for the desktop.
 // Must be called BEFORE glfwCreateWindow().
-inline void set_wayland_app_id()
+inline void set_app_id_hints()
 {
-    #ifdef GLFW_WAYLAND_APP_ID
-    glfwWindowHintString(GLFW_WAYLAND_APP_ID, "spectra");
+    #ifndef __EMSCRIPTEN__
+    static const std::string app_id = this_desktop_app_id();
+    glfwWindowHintString(GLFW_X11_CLASS_NAME, window_class(app_id).c_str());
+    glfwWindowHintString(GLFW_X11_INSTANCE_NAME, app_id.c_str());
+        #ifdef GLFW_WAYLAND_APP_ID
+    glfwWindowHintString(GLFW_WAYLAND_APP_ID, app_id.c_str());
+        #endif
     #endif
 }
 

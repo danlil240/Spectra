@@ -9,3 +9,4 @@ Terminal=false
 Categories=Science;DataVisualization;Engineering;
 MimeType=application/x-ulog;
 Keywords=PX4;ULog;MAVLink;drone;flight log;telemetry;
+StartupWMClass=spectra-px4

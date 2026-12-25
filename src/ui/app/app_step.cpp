@@ -46,6 +46,7 @@
 #include "ui/workspace/host_build_id.hpp"
 #include "ui/app/file_open_handlers.hpp"
 #include "ui/app/window_host.hpp"
+#include "ui/window/app_identity.hpp"
 #include "ui/app/app_native_plugin_host.hpp"
 #include "ui/app/launch_files.hpp"
 #include "core/config_paths.hpp"
@@ -126,6 +127,8 @@ App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(conf
     // creation and requires the SDL video subsystem to be running.
     if (!config_.headless)
     {
+        // Desktops list the windows of an app under this name.
+        SDL_SetHint(SDL_HINT_APP_ID, window_class(this_desktop_app_id()).c_str());
         if (!SDL_Init(SDL_INIT_VIDEO))
         {
             SPECTRA_LOG_ERROR("app",

@@ -388,7 +388,7 @@ cmake --build build-asan &amp;&amp; cd build-asan &amp;&amp; ctest --output-on-f
         <div class="container">
           <h2>12. CI/CD</h2>
           <h3>Continuous Integration</h3>
-          <p>Every push and PR triggers (<code>.github/workflows/ci.yml</code>):</p>
+          <p>Every push to <code>main</code> and every PR triggers (<code>.github/workflows/ci.yml</code>); PRs skip some of the variants:</p>
           <table>
             <thead><tr><th>Job</th><th>Platform</th><th>Description</th></tr></thead>
             <tbody>
@@ -396,7 +396,7 @@ cmake --build build-asan &amp;&amp; cd build-asan &amp;&amp; ctest --output-on-f
               <tr><td><strong>build-macos</strong></td><td>macOS 14/15 (ARM)</td><td>Apple Clang, unit tests (no GPU)</td></tr>
               <tr><td><strong>build-windows</strong></td><td>Windows 2022</td><td>MSVC, Vulkan SDK install, unit tests</td></tr>
               <tr><td><strong>golden-tests</strong></td><td>Ubuntu 24.04</td><td>Headless golden tests with lavapipe</td></tr>
-              <tr><td><strong>sanitizers</strong></td><td>Ubuntu 24.04</td><td>ASan + UBSan with leak detection</td></tr>
+              <tr><td><strong>sanitizers</strong></td><td>Ubuntu 24.04</td><td>ASan with leak detection; UBSan and TSan on <code>main</code></td></tr>
             </tbody>
           </table>
 

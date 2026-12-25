@@ -706,8 +706,12 @@ first frames, a new window or swapchain size) are counted as warm-up, not report
 
 ### CI
 The CI workflow (`.github/workflows/ci.yml`) mirrors this document exactly. The `build-linux`
-job uses GCC 13 and Clang 17 on Ubuntu 24.04. The `build-ros2` job uses `ros:humble-ros-base`.
+job uses GCC 13 and Clang 17 on Ubuntu 24.04. The `build-ros2` job uses `ros:jazzy-ros-base`.
 The `golden-tests` job uses lavapipe + xvfb.
+
+Pushes to `main` and manual runs (`gh workflow run ci.yml --ref <branch>`) also build on Ubuntu 22.04
+and 26.04, with SDL3, with UBSan and TSan, and on `ros:humble-ros-base`; pull requests skip those.
+Only `main` saves compiler caches (ccache), and pull requests read them.
 
 ---
 

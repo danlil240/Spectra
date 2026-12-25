@@ -7,6 +7,12 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Pull requests run one job per platform and compiler family. The jobs that
+# mostly repeat those (Ubuntu 22.04 and 26.04, SDL3, UBSan, TSan, ROS 2 Humble)
+# run on main and with "Run workflow", which always runs everything:
+#   gh workflow run ci.yml --ref <branch>
+# The release gate (release.yml) accepts only such a full run.
+
 permissions:
   contents: read
 
@@ -19,6 +25,9 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
   # Golden image tests fail (instead of skipping) when a baseline is missing.
   SPECTRA_GOLDEN_STRICT: "1"
+  # Only main saves compiler caches: every branch can read main's, and nothing
+  # else can read a branch's. The repository has 10 GB for all of them.
+  SAVE_CCACHE: ${{ github.ref == 'refs/heads/main' }}
 
 jobs:
   # ─── clang-format (whole tree) ──────────────────────────────────────────
@@ -108,51 +117,8 @@ jobs:
             golden: "ON"
             gpu_tests: true
             package: false
-          # Mirrors the release package-linux ubuntu-22.04 job exactly (gcc-13 from
-          # the toolchain PPA, static libstdc++/libgcc, jammy codename) but with tests
-          # ON, so release-only breakages show up before tagging.
-          - os: ubuntu-22.04
-            compiler: gcc
-            cc: gcc-13
-            cxx: g++-13
-            cxxflags: ""
-            linker_flags: "-static-libstdc++ -static-libgcc"
-            toolchain_ppa: "true"
-            examples: "OFF"
-            golden: "OFF"
-            gpu_tests: false
-            package: true
-            codename: jammy
-            docker_tag: "22.04"
-          # Newest Ubuntu LTS: default GCC/Clang (26.04 no longer carries gcc-13
-          # or clang-17), so new compiler warnings surface under -Werror. Also
-          # smoke-tests the release packaging for the 26.04 .deb.
-          - os: ubuntu-26.04
-            compiler: gcc
-            cc: gcc
-            cxx: g++
-            cxxflags: "-Wall -Wextra -Werror"
-            linker_flags: "-static-libstdc++ -static-libgcc"
-            toolchain_ppa: "false"
-            examples: "ON"
-            golden: "OFF"
-            gpu_tests: true
-            package: true
-            codename: resolute
-            docker_tag: "26.04"
-          - os: ubuntu-26.04
-            compiler: clang
-            cc: clang
-            cxx: clang++
-            cxxflags: "-Wall -Wextra -Werror"
-            linker_flags: ""
-            toolchain_ppa: "false"
-            examples: "ON"
-            golden: "OFF"
-            gpu_tests: true
-            package: false
 
-    steps:
+    steps: &build-linux-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install dependencies
@@ -168,7 +134,8 @@ jobs:
         with:
           key: build-linux-${{ matrix.os }}-${{ matrix.compiler }}
           max-size: 1G
-          save: ${{ github.event_name != 'pull_request' }}
+          save: ${{ env.SAVE_CCACHE }}
+          evict-old-files: job   # save only what this build used
 
       - name: Configure CMake
         env:
@@ -244,12 +211,70 @@ jobs:
           docker run --rm -v "$PWD:/w:ro" "ubuntu:$DOCKER_TAG" \
             bash /w/packaging/px4/smoke-test.sh /w/build /w/tests/data/ulog/px4_fixture.ulg
 
+  # The other Ubuntu releases, with the same steps. Not on pull requests.
+  build-linux-more:
+    name: build-linux (${{ matrix.os }}, ${{ matrix.compiler }})
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Mirrors the release package-linux ubuntu-22.04 job exactly (gcc-13 from
+          # the toolchain PPA, static libstdc++/libgcc, jammy codename) but with tests
+          # ON, so release-only breakages show up before tagging.
+          - os: ubuntu-22.04
+            compiler: gcc
+            cc: gcc-13
+            cxx: g++-13
+            cxxflags: ""
+            linker_flags: "-static-libstdc++ -static-libgcc"
+            toolchain_ppa: "true"
+            examples: "OFF"
+            golden: "OFF"
+            gpu_tests: false
+            package: true
+            codename: jammy
+            docker_tag: "22.04"
+          # Newest Ubuntu LTS: default GCC/Clang (26.04 no longer carries gcc-13
+          # or clang-17), so new compiler warnings surface under -Werror. Also
+          # smoke-tests the release packaging for the 26.04 .deb.
+          - os: ubuntu-26.04
+            compiler: gcc
+            cc: gcc
+            cxx: g++
+            cxxflags: "-Wall -Wextra -Werror"
+            linker_flags: "-static-libstdc++ -static-libgcc"
+            toolchain_ppa: "false"
+            examples: "ON"
+            golden: "OFF"
+            gpu_tests: true
+            package: true
+            codename: resolute
+            docker_tag: "26.04"
+          - os: ubuntu-26.04
+            compiler: clang
+            cc: clang
+            cxx: clang++
+            cxxflags: "-Wall -Wextra -Werror"
+            linker_flags: ""
+            toolchain_ppa: "false"
+            examples: "ON"
+            golden: "OFF"
+            gpu_tests: true
+            package: false
+
+    steps: *build-linux-steps
+
   # ─── SDL3 windowing build (instead of GLFW) ─────────────────────────────
   # SDL3 is mutually exclusive with GLFW, so the matrix above never compiles
   # it. Build-only + non-GPU unit tests keep the SDL3 paths from regressing.
   # Built without the PX4 add-on, so core Spectra is checked to stand alone.
+  # Not on pull requests.
   build-linux-sdl3:
     name: build-linux-sdl3 (ubuntu-24.04, gcc)
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -263,7 +288,8 @@ jobs:
         with:
           key: build-linux-sdl3-ubuntu-24.04-gcc
           max-size: 1G
-          save: ${{ github.event_name != 'pull_request' }}
+          save: ${{ env.SAVE_CCACHE }}
+          evict-old-files: job   # save only what this build used
 
       - name: Configure CMake
         run: |
@@ -312,7 +338,8 @@ jobs:
         with:
           key: build-linux-qt-ubuntu-24.04-gcc
           max-size: 1G
-          save: ${{ github.event_name != 'pull_request' }}
+          save: ${{ env.SAVE_CCACHE }}
+          evict-old-files: job   # save only what this build used
 
       - name: Configure CMake
         run: |
@@ -401,7 +428,8 @@ jobs:
         with:
           key: python-tests-ubuntu-24.04
           max-size: 500M
-          save: ${{ github.event_name != 'pull_request' }}
+          save: ${{ env.SAVE_CCACHE }}
+          evict-old-files: job   # save only what this build used
 
       # Build only what the Python tests talk to: the multiproc backend + window
       # agent, and libspectra_embed.so for the ctypes embed API.
@@ -480,7 +508,8 @@ jobs:
         with:
           key: rust-ubuntu-24.04
           max-size: 500M
-          save: ${{ github.event_name != 'pull_request' }}
+          save: ${{ env.SAVE_CCACHE }}
+          evict-old-files: job   # save only what this build used
 
       - name: Build backend + window agent
         run: |
@@ -552,7 +581,8 @@ jobs:
         with:
           key: build-macos-${{ matrix.os }}
           max-size: 1G
-          save: ${{ github.event_name != 'pull_request' }}
+          save: ${{ env.SAVE_CCACHE }}
+          evict-old-files: job   # save only what this build used
 
       - name: Configure CMake
         run: |
@@ -626,7 +656,8 @@ jobs:
         with:
           key: build-windows-2022-msvc
           max-size: 1G
-          save: ${{ github.event_name != 'pull_request' }}
+          save: ${{ env.SAVE_CCACHE }}
+          evict-old-files: job   # save only what this build used
 
       # Exports what vcvars64 adds or changes. PATH is not overwritten (that
       # dropped the runner's own tools, e.g. unzip); its new entries go to
@@ -751,7 +782,8 @@ jobs:
         with:
           key: golden-tests-ubuntu-24.04
           max-size: 500M
-          save: ${{ github.event_name != 'pull_request' }}
+          save: ${{ env.SAVE_CCACHE }}
+          evict-old-files: job   # save only what this build used
 
       - name: Configure + Build
         run: |
@@ -799,20 +831,8 @@ jobs:
           - sanitizer: address
             cflags: ""
             test_filter: ""
-          - sanitizer: undefined
-            cflags: ""
-            test_filter: ""
-          - sanitizer: thread
-            # Instrument C code too (vendored C libs), otherwise TSan reports
-            # false positives through uninstrumented synchronisation.
-            cflags: "-fsanitize=thread -fno-omit-frame-pointer -g -O1"
-            # Excluded (not data races): PluginGuard.CatchSegfault and the
-            # diagnostics tests raise SIGSEGV on purpose; plugin_guard_invoke()
-            # siglongjmps out of the handler and then allocates, which TSan
-            # reports as "signal-unsafe call inside of a signal".
-            test_filter: "unit_test_plugin_guard|unit_test_plugin_diagnostics"
 
-    steps:
+    steps: &sanitizer-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install dependencies
@@ -830,8 +850,11 @@ jobs:
         with:
           key: sanitizers-${{ matrix.sanitizer }}
           max-size: 1G
-          save: ${{ github.event_name != 'pull_request' }}
+          save: ${{ env.SAVE_CCACHE }}
+          evict-old-files: job   # save only what this build used
 
+      # -g1 keeps function names and line numbers in the reports; full debug
+      # info made each of these caches 1 GB.
       - name: Configure with sanitizer
         env:
           SAN_CFLAGS: ${{ matrix.cflags }}
@@ -841,7 +864,9 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_C_FLAGS="$SAN_CFLAGS" \
-            -DCMAKE_CXX_FLAGS="-fsanitize=${{ matrix.sanitizer }} -fno-omit-frame-pointer -g" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=${{ matrix.sanitizer }} -fno-omit-frame-pointer" \
+            -DCMAKE_C_FLAGS_DEBUG="-g1" \
+            -DCMAKE_CXX_FLAGS_DEBUG="-g1" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=${{ matrix.sanitizer }}" \
             -DSPECTRA_BUILD_TESTS=ON \
             -DSPECTRA_BUILD_GOLDEN_TESTS=OFF \
@@ -865,6 +890,31 @@ jobs:
           fi
           ctest --test-dir build --output-on-failure -LE gpu -j"$(nproc)" "${filter[@]}"
 
+  # UBSan and TSan, with the same steps. Not on pull requests.
+  sanitizers-more:
+    name: sanitizers (${{ matrix.sanitizer }})
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sanitizer: undefined
+            cflags: ""
+            test_filter: ""
+          - sanitizer: thread
+            # Instrument C code too (vendored C libs), otherwise TSan reports
+            # false positives through uninstrumented synchronisation.
+            cflags: "-fsanitize=thread -fno-omit-frame-pointer -O1"
+            # Excluded (not data races): PluginGuard.CatchSegfault and the
+            # diagnostics tests raise SIGSEGV on purpose; plugin_guard_invoke()
+            # siglongjmps out of the handler and then allocates, which TSan
+            # reports as "signal-unsafe call inside of a signal".
+            test_filter: "unit_test_plugin_guard|unit_test_plugin_diagnostics"
+
+    steps: *sanitizer-steps
+
   # ─── ROS2 Adapter Build (Humble + Jazzy) ───────────────────────────────────
   build-ros2:
     runs-on: ubuntu-24.04
@@ -872,7 +922,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ros_distro: [humble, jazzy]
+        # Jazzy only on pull requests.
+        ros_distro: ${{ fromJSON(github.event_name == 'pull_request' && '["jazzy"]' || '["humble", "jazzy"]') }}
     container:
       image: ros:${{ matrix.ros_distro }}-ros-base
 
@@ -934,7 +985,8 @@ jobs:
         with:
           key: build-ros2-${{ matrix.ros_distro }}
           max-size: 1G
-          save: ${{ github.event_name != 'pull_request' }}
+          save: ${{ env.SAVE_CCACHE }}
+          evict-old-files: job   # save only what this build used
 
       - name: Configure CMake with ROS2
         run: |
@@ -996,3 +1048,46 @@ jobs:
 
       # The end-to-end QA of spectra-ros (tests/qa/ros_qa.py) runs locally with
       # Xvfb: lavapipe CI runners cannot complete it in reasonable time.
+
+  # ─── Delete replaced compiler caches ─────────────────────────────────────
+  # Every run on main saves each cache under a new name. Without this the old
+  # copies fill the 10 GB and GitHub deletes caches that are still in use, so
+  # jobs build from nothing. Keeps the newest of each; CodeQL's are not touched.
+  prune-caches:
+    needs:
+      - build-linux
+      - build-linux-more
+      - build-linux-sdl3
+      - build-linux-qt
+      - python-tests
+      - rust
+      - build-macos
+      - build-windows
+      - golden-tests
+      - sanitizers
+      - sanitizers-more
+      - build-ros2
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Delete all but the newest copy of each ccache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Names end in the time of saving: ccache-<job>-2026-12-25T10:49:19.464Z
+          gh api --paginate "repos/$REPO/actions/caches?per_page=100&ref=refs/heads/main&key=ccache-" \
+            --jq '.actions_caches[] | {id, key, created_at}' > caches.jsonl
+          jq -rs '
+            map(select(.key | test("^ccache-.*-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$")))
+            | group_by(.key | sub("-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"; ""))[]
+            | sort_by(.created_at) | .[:-1][] | "\(.id) \(.key)"' caches.jsonl > old.txt
+          while read -r id key; do
+            echo "Deleting $key"
+            gh api -X DELETE "repos/$REPO/actions/caches/$id" \
+              || echo "::warning::could not delete $key"
+          done < old.txt

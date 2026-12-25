@@ -28,6 +28,11 @@ std::string header_name(const CsvData& data, size_t column)
     return column < data.headers.size() ? series_formula_name(data.headers[column]) : std::string{};
 }
 
+bool is_constant(std::string_view name)
+{
+    return name == "pi" || name == "e" || name == "inf" || name == "nan";
+}
+
 // "col3" is 3, anything else 0.
 size_t column_number(std::string_view name)
 {
@@ -82,6 +87,54 @@ std::string header_as_written(const CsvData&                  data,
     return longest == names.size()
                ? std::string{}
                : "Write " + names[longest] + " for the column " + data.headers[longest];
+}
+
+// "e" is 2.718 in a formula, also when a column is called so: that column is
+// not meant to be left out without a word.
+std::string constant_for_column(const CsvData&                  data,
+                                const std::vector<std::string>& names,
+                                const std::string&              formula)
+{
+    const auto digit = [&](size_t i)
+    { return i < formula.size() && std::isdigit(static_cast<unsigned char>(formula[i])) != 0; };
+    const auto letter = [&](size_t i)
+    {
+        return i < formula.size()
+               && (std::isalpha(static_cast<unsigned char>(formula[i])) != 0 || formula[i] == '_');
+    };
+    for (size_t i = 0; i < formula.size();)
+    {
+        const size_t begin = i;
+        if (digit(i) || formula[i] == '.')   // a number, such as 1e9
+        {
+            while (digit(i) || (i < formula.size() && formula[i] == '.'))
+                ++i;
+            if (i < formula.size() && (formula[i] == 'e' || formula[i] == 'E'))
+            {
+                const bool sign =
+                    i + 1 < formula.size() && (formula[i + 1] == '+' || formula[i + 1] == '-');
+                if (digit(i + (sign ? 2 : 1)))
+                    for (i += sign ? 2 : 1; digit(i);)
+                        ++i;
+            }
+            continue;
+        }
+        if (!letter(i))
+        {
+            ++i;
+            continue;
+        }
+        while (letter(i) || digit(i))
+            ++i;
+        const std::string word = formula.substr(begin, i - begin);
+        if (!is_constant(word))
+            continue;
+        for (size_t c = 0; c < names.size(); ++c)
+            if (header_name(data, c) == word)
+                return word + " is a number in formulas: write " + names[c] + " for the column "
+                       + data.header(c);
+    }
+    return {};
 }
 
 // ─── Names of time columns ──────────────────────────────────────────────────
@@ -169,10 +222,7 @@ std::vector<std::string> csv_formula_names(const CsvData& data)
     for (const std::string& name : headers)
         ++uses[name];
     const auto usable = [&](const std::string& name)
-    {
-        return !name.empty() && name != "pi" && name != "e" && name != "inf" && name != "nan"
-               && uses[name] == 1;
-    };
+    { return !name.empty() && !is_constant(name) && uses[name] == 1; };
     std::vector<std::string> names = headers;
     for (size_t c = 0; c < names.size(); ++c)
     {
@@ -209,7 +259,9 @@ CsvFormula::CsvFormula(const CsvData& data, const std::string& formula) : data_(
         }
         if (error_.empty() && columns_.empty())
             error_ = "The formula names no column";
-        else if (error_.empty() && engine_.is_stateful())
+        else if (error_.empty())
+            error_ = constant_for_column(data, names, formula);
+        if (error_.empty() && engine_.is_stateful())
             error_ = "deriv, integ and lowpass need a time, which X is";
     }
     if (error_.empty())
@@ -231,7 +283,9 @@ bool CsvFormula::gives_dates()
             dates.push_back(c);
     if (dates.empty())
         return false;
-    // Told by the first row that has an x: a date stays near the latest one read.
+    // Told by the first row that has an x: it is a date when it moves with the
+    // dates that are read, and is near the latest of them.
+    static constexpr double HOUR = 3600.0;
     static constexpr double DAY  = 86400.0;
     const size_t            rows = std::min<size_t>(data_->num_rows, 10'000);
     for (size_t row = 0; row < rows; ++row)
@@ -239,10 +293,18 @@ bool CsvFormula::gives_dates()
         const double x = at(row);
         if (std::isnan(x))
             continue;
-        double date = data_->columns[dates.front()][row];
+        double latest = data_->columns[dates.front()][row];
         for (const size_t c : dates)
-            date = std::max(date, data_->columns[c][row]);
-        return std::abs(x - date) <= std::max(std::abs(date) / 2.0, DAY);
+            latest = std::max(latest, data_->columns[c][row]);
+        // A time of day is less than a day: next to a date it is added to it.
+        const bool   only_times = latest < DAY;
+        const double step       = only_times ? HOUR : DAY;
+        for (size_t i = 0; i < columns_.size(); ++i)
+            if (data_->is_datetime(columns_[i]) && (only_times || cells_[i] >= DAY))
+                cells_[i] += step;
+        const double moved = engine_.evaluate_values(cells_, 0.0) - x;
+        return std::abs(moved - step) < 1e-3
+               && std::abs(x - latest) <= std::max(std::abs(latest) / 2.0, DAY);
     }
     return true;
 }
@@ -272,11 +334,29 @@ std::vector<double> CsvFormula::values()
     return out;
 }
 
+CsvData csv_with_formula_dates(CsvData data, const std::string& formula, CsvDateOrder order)
+{
+    std::vector<size_t> dates = CsvFormula(data, formula).columns();
+    std::erase_if(dates, [&](size_t c) { return !data.ambiguous_date(c); });
+    if (order == CsvDateOrder::None)
+    {
+        const bool day_first =
+            std::any_of(dates.begin(),
+                        dates.end(),
+                        [&](size_t c) { return data.date_order(c) == CsvDateOrder::DayFirst; });
+        order = day_first ? CsvDateOrder::DayFirst : CsvDateOrder::MonthFirst;
+    }
+    for (const size_t c : dates)
+        data = csv_with_date_order(std::move(data), c, order);
+    return data;
+}
+
 CsvData csv_with_x_formula(CsvData            data,
                            const std::string& formula,
                            const std::string& label,
                            std::string*       error)
 {
+    data                       = csv_with_formula_dates(std::move(data), formula);
     const size_t        column = file_columns(data);
     std::vector<double> x;
     bool                dates = false;

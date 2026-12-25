@@ -1060,6 +1060,13 @@ bool ImGuiIntegration::plot_csv_selection()
             const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot CSV columns");
             csv_plot_cb_(request);
         }
+        // The Data panel has the columns with the computed x now: a large file
+        // is not kept twice.
+        if (request.data != csv_picker_.shared_data())
+        {
+            csv_picker_.reset(nullptr);
+            csv_data_loaded_ = false;
+        }
     }
     csv_dialog_open_ = false;
     return true;

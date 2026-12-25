@@ -77,8 +77,16 @@ void CsvPickerModel::compute_x()
     computed_.reset();
     if (!data_)
         return;
-    computed_ = std::make_unique<CsvFormula>(*data_, x_formula_);
-    x_error_  = computed_->error();
+    computed_                       = std::make_unique<CsvFormula>(*data_, x_formula_);
+    const std::vector<size_t> dates = ambiguous_x_dates();
+    if (std::any_of(dates.begin(),
+                    dates.end(),
+                    [&](size_t c) { return data_->date_order(c) != data_->date_order(dates[0]); }))
+    {
+        data_     = std::make_shared<const CsvData>(csv_with_formula_dates(*data_, x_formula_));
+        computed_ = std::make_unique<CsvFormula>(*data_, x_formula_);
+    }
+    x_error_ = computed_->error();
 }
 
 void CsvPickerModel::use_seconds_fraction()

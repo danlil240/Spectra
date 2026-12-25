@@ -63,7 +63,11 @@ loads: `csv://flight.csv?x=time&steps=Scale:2;Abs#alt`,
 their parameters: `Scale:<factor>`, `Offset:<value>`, `Clamp:<min>:<max>`,
 `FFT:<sample rate, 0 = automatic>` followed by `:db`, `:hann` and `:dc` for the
 options that are on. The result of a custom formula or of a combination of
-several series has no binding.
+several series has no binding, and neither has an x computed with `xformula` when
+it is drawn as a curve itself.
+
+`xformula` is new after Spectra 0.8.1: older versions draw such a curve against the
+row number.
 
 Import options chosen when the CSV file was opened are in the binding too:
 `csv://scope.csv?x=TIME&read=header:6;separator:tab;decimal:comma#CH1`. The

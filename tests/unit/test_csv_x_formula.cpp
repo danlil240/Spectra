@@ -142,6 +142,36 @@ TEST(CsvXFormula, TheTimeBetweenDatesIsNoDate)
     EXPECT_FALSE(CsvFormula(data, "end - 1710000000").is_datetime());
     EXPECT_TRUE(CsvFormula(data, "(start + end) / 2").is_datetime());
     EXPECT_TRUE(CsvFormula(data, "start + ms / 1e3").is_datetime());
+
+    const CsvData clock = parse_csv_text("time,ms\n09:30:00,250\n09:30:01,0\n");
+    ASSERT_TRUE(clock.is_datetime(0));
+    EXPECT_TRUE(CsvFormula(clock, "time + ms / 1e3").is_datetime());
+    EXPECT_FALSE(CsvFormula(clock, "time / 3600").is_datetime()) << "hours";
+}
+
+// "e" is 2.718 in every formula: the column of that name needs its number.
+TEST(CsvXFormula, AColumnNamedLikeAConstantIsNotMissed)
+{
+    const CsvData     data  = parse_csv_text("n,e,d\n3,4,1\n");
+    const std::string error = CsvFormula(data, "sqrt(n^2 + e^2)").error();
+    EXPECT_NE(error.find("col2"), std::string::npos) << error;
+    CsvFormula formula(data, "sqrt(n^2 + col2^2) * 1e0 + 2.e0 * 0");
+    ASSERT_EQ(formula.error(), "");
+    EXPECT_DOUBLE_EQ(formula.at(0), 5.0);
+    EXPECT_EQ(CsvFormula(parse_csv_text("n,d\n3,4\n"), "n * e").error(), "");
+    EXPECT_EQ(CsvFormula(parse_csv_text("pi,PI\n3,4\n"), "PI").error(), "");
+}
+
+// 01/02 is not January in one column and February in the other.
+TEST(CsvXFormula, DatesAreReadInOneOrder)
+{
+    const CsvData data = parse_csv_text("start,end,v\n01/02/2024,02/02/2024,1\n"
+                                        "02/02/2024,02/02/2024,2\n01/03/2024,02/03/2024,3\n");
+    ASSERT_TRUE(data.ambiguous_date(0) && data.ambiguous_date(1));
+    ASSERT_NE(data.date_order(0), data.date_order(1));
+    const CsvData with = csv_with_x_formula(data, "end - start", "");
+    EXPECT_EQ(with.date_order(0), with.date_order(1));
+    EXPECT_EQ(with.columns[3], (std::vector<double>{86400.0, 0.0, 86400.0}));
 }
 
 TEST(CsvXFormula, TheResultIsOneMoreColumn)

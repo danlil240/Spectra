@@ -208,16 +208,13 @@ std::vector<double> computed_x(const CsvData&     data,
                                std::string&       error)
 {
     CsvFormula as_read(data, formula);
-    error                     = as_read.error();
-    const auto in_other_order = [&](size_t c) {
-        return data.ambiguous_date(c) && order != CsvDateOrder::None && order != data.date_order(c);
-    };
-    if (std::none_of(as_read.columns().begin(), as_read.columns().end(), in_other_order))
+    error = as_read.error();
+    if (std::none_of(as_read.columns().begin(),
+                     as_read.columns().end(),
+                     [&](size_t c) { return data.ambiguous_date(c); }))
         return as_read.values();
-    CsvData other = data;
-    for (size_t c : as_read.columns())
-        other = csv_with_date_order(std::move(other), c, order);
-    return CsvFormula(other, formula).values();
+    const CsvData in_order = csv_with_formula_dates(data, formula, order);
+    return CsvFormula(in_order, formula).values();
 }
 
 // Of a line or scatter series.

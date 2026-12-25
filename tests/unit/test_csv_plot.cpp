@@ -944,6 +944,21 @@ TEST(CsvPickerModel, DatesInAFormula)
                      1706745600.5);
 }
 
+TEST(CsvPickerModel, DatesInAFormulaHaveOneOrder)
+{
+    CsvPickerModel m;
+    m.reset(parse("start,end,v\n01/02/2024,02/02/2024,1\n"
+                  "02/02/2024,02/02/2024,2\n01/03/2024,02/03/2024,3\n"));
+    m.use_x_formula();
+    m.edit_x_formula("end - start");
+    m.finish_x_formula();
+    EXPECT_EQ(m.x_date_order(), CsvDateOrder::DayFirst);
+    EXPECT_DOUBLE_EQ(m.x_at(2), 86400.0);
+    m.set_x_date_order(CsvDateOrder::MonthFirst);
+    EXPECT_EQ(m.data()->date_order(0), CsvDateOrder::MonthFirst);
+    EXPECT_EQ(m.data()->date_order(1), CsvDateOrder::MonthFirst);
+}
+
 TEST(CsvPickerModel, AComputedXIn3D)
 {
     CsvPickerModel m;

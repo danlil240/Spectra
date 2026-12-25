@@ -307,7 +307,8 @@ When you open a CSV file, **X axis** in the column picker offers, besides the co
   Type it, or put columns in with **Insert column**. The first values show below it while you type.
 
 In a formula, characters that are not letters, digits or `_` become `_`: the column
-`header.stamp.sec` is `header_stamp_sec`. `col3` is the third column, unless a column has that name.
+`header.stamp.sec` is `header_stamp_sec`, and `400` is `_400`. `col3` is the third column, unless a
+column has that name. `e`, `pi`, `inf` and `nan` are numbers: use `col3` for a column called so.
 A row where one of the columns is empty has no x. The formula is saved in layouts, and computed again
 when the file is reloaded.
 

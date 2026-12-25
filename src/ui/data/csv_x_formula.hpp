@@ -53,6 +53,12 @@ class CsvFormula
     bool                is_datetime_ = false;
 };
 
+// `data` with the dates that `formula` reads and that read both ways (03/04/2024)
+// all in one order: in `order`, or, for None, day first when one of them is.
+CsvData csv_with_formula_dates(CsvData            data,
+                               const std::string& formula,
+                               CsvDateOrder       order = CsvDateOrder::None);
+
 // `data` with the result as its last column, called `label` ("": as the formula).
 // It takes the place of an earlier one.  `error`: why `data` stayed as it was.
 CsvData csv_with_x_formula(CsvData            data,

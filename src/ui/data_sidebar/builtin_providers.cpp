@@ -407,14 +407,18 @@ int CsvProvider::x_column(const CsvData& data)
     return data.num_cols >= 2 && data.plottable(0) ? 0 : -1;
 }
 
-// `data`, read again from the file of `old`, with the x that was computed for it.
+// `data` of the file of `old`, with the x that was computed for it.  `order`: of its dates.
 static std::shared_ptr<const CsvData> with_computed_x(const CsvData&                 old,
-                                                      std::shared_ptr<const CsvData> data)
+                                                      std::shared_ptr<const CsvData> data,
+                                                      CsvDateOrder order = CsvDateOrder::None)
 {
     if (old.x_formula.empty() || !data->x_formula.empty())
         return data;
     std::string error;
-    CsvData     with = csv_with_x_formula(*data, old.x_formula, old.headers.back(), &error);
+    CsvData     with = csv_with_x_formula(csv_with_formula_dates(*data, old.x_formula, order),
+                                      old.x_formula,
+                                      old.headers.back(),
+                                      &error);
     return error.empty() ? std::make_shared<const CsvData>(std::move(with)) : data;
 }
 
@@ -425,7 +429,11 @@ uint64_t CsvProvider::add_file(const std::string& path, std::shared_ptr<const Cs
     const auto old =
         std::find_if(files_.begin(), files_.end(), [&](const File& f) { return f.path == path; });
     if (old != files_.end())
-        data = with_computed_x(*old->data, std::move(data));
+    {
+        // Read again: the user may have chosen how its dates are read.
+        const CsvData& had = *old->data;
+        data = with_computed_x(had, std::move(data), had.date_order(had.num_cols - 1));
+    }
     File f;
     f.path     = path;
     f.name     = std::filesystem::path(path).filename().string();

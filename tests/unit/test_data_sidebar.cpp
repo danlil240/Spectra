@@ -757,6 +757,27 @@ TEST(DataSidebarProviders, CsvColumnsPlotAgainstChosenXColumn)
     std::filesystem::remove(path);
 }
 
+// The user chose how the dates are read: that holds when the file is read again.
+TEST(DataSidebarProviders, AComputedXKeepsItsDateOrder)
+{
+    const std::string path = temp_path("two_dates.csv");
+    std::ofstream(path) << "day,ms,v\n01/02/2024,500,1\n02/02/2024,0,2\n";
+    DataSidebarModel model;
+    CsvProvider*     csv = install_builtin_providers(model, {});
+    const uint64_t   id  = csv->open_file(path);
+    auto             data =
+        spectra::csv_with_date_order(spectra::parse_csv(path), 0, spectra::CsvDateOrder::DayFirst);
+    csv->replace_data(path,
+                      std::make_shared<const spectra::CsvData>(
+                          spectra::csv_with_x_formula(data, "day + ms / 1e3", "Time")));
+    ASSERT_TRUE(csv->set_x_column(id, 3));
+    const std::string before = csv->field_binding(id, 2);
+    EXPECT_NE(before.find("dates=dmy"), std::string::npos) << before;
+    ASSERT_EQ(csv->open_file(path), id);
+    EXPECT_EQ(csv->field_binding(id, 2), before);
+    std::filesystem::remove(path);
+}
+
 // The Column Picker made x from two columns.
 TEST(DataSidebarProviders, CsvColumnsPlotAgainstAComputedX)
 {

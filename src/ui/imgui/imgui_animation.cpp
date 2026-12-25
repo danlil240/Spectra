@@ -411,7 +411,7 @@ void ImGuiIntegration::draw_timeline_panel()
         ImGui::SetCursorPos(ImVec2(left, row_y + btn_sz + ImGui::GetStyle().ItemSpacing.y));
         ImGui::Spacing();
         // The room that is left goes to the ruler.
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, ui::tokens::SPACE_1));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, ui::tokens::SPACE_1 * s));
         {
             ImVec2 p  = ImGui::GetCursorScreenPos();
             float  py = std::floor(p.y);

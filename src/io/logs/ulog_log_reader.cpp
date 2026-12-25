@@ -154,7 +154,8 @@ void ULogLogReader::add_fields(const std::string&       topic,
         if (f.base_type == ULogFieldType::Nested)
         {
             const ULogMessageFormat* nested = source_->format(f.nested_type);
-            if (!nested || depth >= MAX_NESTING)
+            // One without a byte has no fields either, however long the array.
+            if (!nested || nested->byte_size == 0 || depth >= MAX_NESTING)
                 continue;
             for (int i = 0; i < count; ++i)
             {

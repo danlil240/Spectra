@@ -431,6 +431,68 @@ TEST(ULogLogReader, NestedTypesPaddingAndMultiInstance)
 
 // Positions and counters have more digits than a float: 47.3977419 degrees
 // would move in steps of 0.4 m, and microseconds since 1970 in steps of minutes.
+// Formats that no record can have: damage, not a reason to fill the memory.
+TEST(ULogLogReader, ImpossibleFormatsAreReportedAndTheRestIsRead)
+{
+    ULogBuilder builder;
+    builder.add_format("big:uint64_t timestamp;uint8_t[2147483647] a;float v;");
+    builder.add_format("wide:uint64_t timestamp;float[99999999999] a;");
+    builder.add_format("self:uint64_t timestamp;self again;float v;");
+    builder.add_format("nothing:");
+    builder.add_format("empty:uint64_t timestamp;nothing[2147483647] a;float v;");
+    builder.add_format("good:uint64_t timestamp;float[2] v;");
+    const std::vector<std::string> names = {"big", "wide", "self", "empty", "good"};
+    for (size_t i = 0; i < names.size(); ++i)
+        builder.add_subscription(0, static_cast<uint16_t>(i), names[i]);
+    const float v[2] = {1.5f, 2.5f};
+    for (uint64_t t = 1; t <= 40; ++t)
+        for (size_t i = 0; i < names.size(); ++i)
+            builder.add_data(static_cast<uint16_t>(i),
+                             t * 1000,
+                             reinterpret_cast<const uint8_t*>(v),
+                             sizeof(v));
+    const std::string path = builder.write_to_file(temp_path("impossible.ulg"));
+
+    ULogLogReader reader;
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    ASSERT_EQ(reader.fields().size(), 3u);
+    EXPECT_EQ(reader.fields()[0].full_name(), "empty/v");
+    EXPECT_EQ(reader.fields()[2].full_name(), "good/v[1]");
+    LogSeries s;
+    ASSERT_TRUE(reader.read(2, s));
+    ASSERT_EQ(s.values.size(), 40u);
+    EXPECT_EQ(s.values[39], 2.5);
+    ASSERT_EQ(reader.warnings().size(), 1u);
+    EXPECT_EQ(reader.warnings()[0],
+              "This log is damaged: the fields of big, self, wide are larger than a record can "
+              "be");
+    std::filesystem::remove(path);
+}
+
+// Each of these types holds six of the next: sized again for every field, the
+// last one was sized 6^14 times.
+TEST(ULogLogReader, NestedFormatsAreSizedOnce)
+{
+    ULogBuilder builder;
+    for (int i = 0; i < 14; ++i)
+    {
+        std::string format = "n" + std::to_string(i) + ":uint64_t timestamp;";
+        for (int f = 0; f < 6; ++f)
+            format += "n" + std::to_string(i + 1) + " f" + std::to_string(f) + ";";
+        builder.add_format(format);
+    }
+    builder.add_format("n14:float v;");
+    builder.add_subscription(0, 1, "n11");
+    const std::vector<uint8_t> record(1000, 0);
+    builder.add_data(1, 1000, record.data(), record.size());
+    const std::string path = builder.write_to_file(temp_path("nested.ulg"));
+
+    ULogLogReader reader;
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    EXPECT_GE(reader.fields().size(), 6u * 6u * 6u);
+    std::filesystem::remove(path);
+}
+
 TEST(ULogLogReader, WideNumbersKeepEveryDigit)
 {
     ULogBuilder b;

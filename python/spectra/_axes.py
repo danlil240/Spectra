@@ -290,19 +290,23 @@ class Axes:
         if rows < 2 or cols < 2:
             raise ValueError("contour needs a grid of at least 2 x 2 values")
         xs, ys = _node_coords(x, y, cols, rows)
+        offsets = {}
+        if xs is not None:
+            xs, offsets["x_offset"] = _from_origin(xs)
+            ys, offsets["y_offset"] = _from_origin(ys)
         count, explicit = _levels_arg(levels)
         kind_values = {"width": float(linewidth), "level_count": count}
         if explicit:
             kind_values["levels"] = explicit
         series = self._add_stats_series(
             "contour", label, "ContourState", kind_values,
-            _samples.contour(cols, rows, flat, xs, ys))
+            _samples.contour(cols, rows, flat, xs, ys, **offsets))
         _apply_cmap(series, cmap, vmin, vmax, flat)
 
         def replace(new) -> None:
             if (vmin is None) != (vmax is None):
                 _apply_cmap(series, None, vmin, vmax, new)
-            series._set_samples(_samples.contour(cols, rows, new, xs, ys))
+            series._set_samples(_samples.contour(cols, rows, new, xs, ys, **offsets))
 
         series._grid = (rows, cols, 1, replace)
         return series

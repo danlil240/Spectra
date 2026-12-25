@@ -485,6 +485,58 @@ TEST(ContourSeries, AutoLevelsExtentAndCoordinates)
     EXPECT_THROW(ct.set_coordinates(bad, ys), std::invalid_argument);
 }
 
+// Ten minutes of today, and a few metres of a map: the lines are where they are for
+// the same grid at zero.
+TEST(ContourSeries, LinesFarFromZeroAreAsExact)
+{
+    const size_t                    n        = 101;
+    const auto                      z        = radial_grid(n);
+    const std::pair<double, double> places[] = {{1.7e9, 600.0}, {5540000.0, 5.0}};
+    for (const auto& [at, size] : places)
+    {
+        SCOPED_TRACE(at);
+        ContourSeries near(z, n, n);
+        ContourSeries far(z, n, n);
+        near.levels(std::vector<float>{30.0f});
+        far.levels(std::vector<float>{30.0f});
+        const auto same = [&]
+        {
+            ASSERT_GT(near.point_count(), 50u);
+            ASSERT_EQ(near.point_count(), far.point_count());
+            for (size_t i = 0; i < near.point_count(); ++i)
+            {
+                if (std::isnan(near.x_data()[i]))
+                    continue;
+                const double cell = size / double(n - 1);
+                ASSERT_NEAR(far.x_origin() + far.x_data()[i] - at,
+                            near.x_origin() + near.x_data()[i],
+                            cell * 0.01);
+                ASSERT_NEAR(far.y_origin() + far.y_data()[i] - at,
+                            near.y_origin() + near.y_data()[i],
+                            cell * 0.01);
+            }
+        };
+        near.extent(0.0, size, 0.0, size);
+        far.extent(at, at + size, at, at + size);
+        same();
+        std::vector<double> nodes;
+        for (size_t i = 0; i < n; ++i)
+            nodes.push_back(size * double(i) / double(n - 1));
+        near.set_coordinates(nodes, nodes);
+        for (double& v : nodes)
+            v += at;
+        far.set_coordinates(nodes, nodes);
+        same();
+
+        // An image over the same extent fills the plot, and so do its contours.
+        Figure fig({.width = 400, .height = 300});
+        auto&  ax = fig.subplot(1, 1, 1);
+        ax.contour(z, n, n).set_coordinates(nodes, nodes);
+        EXPECT_NEAR(ax.x_limits().min, at, size * 1e-3);
+        EXPECT_NEAR(ax.x_limits().max, at + size, size * 1e-3);
+    }
+}
+
 TEST(ContourSeries, ClearingTheExtentAsksForARedraw)
 {
     const size_t  n = 11;

@@ -170,6 +170,19 @@ def test_contour_with_coords_and_explicit_levels():
     assert _vec(m, 4) == [100.0, 200.0]           # y_coords
 
 
+def test_contour_coords_keep_their_seconds():
+    t0 = 1734000000.0
+    sess = _Session()
+    ax = Axes(sess, 5, 0)
+    x, y = [t0, t0 + 10.0], [t0 + 1.0, t0 + 3.0]
+    s = ax.contour([[0.0, 1.0], [2.0, 3.0]], x=x, y=y)
+    s.set_data([[4.0, 5.0], [6.0, 7.0]])
+    for buf in _samples(sess):
+        xoff, yoff, _t, m = read_series(buf)
+        assert [xoff + v for v in _vec(m, 3)] == x
+        assert [yoff + v for v in _vec(m, 4)] == y
+
+
 def test_contour_without_coords_or_explicit_levels():
     sess = _Session()
     ax = Axes(sess, 5, 0)

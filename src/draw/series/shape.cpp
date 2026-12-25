@@ -11,6 +11,15 @@ namespace
 constexpr float FILL_ALPHA       = 0.50f;
 constexpr float OUTLINE_WIDTH_PX = 1.5f;
 
+SeriesGeometry geometry(const Series& s)
+{
+    const auto&    shapes = static_cast<const ShapeSeries&>(s);
+    SeriesGeometry g      = series_module::outline_and_fill<ShapeSeries>(s);
+    g.x_shift             = shapes.x_origin();
+    g.y_shift             = shapes.y_origin();
+    return g;
+}
+
 void build(const SeriesView& view, SeriesDraws& out)
 {
     const auto&  s     = series_module::as<ShapeSeries>(view);
@@ -45,7 +54,7 @@ bool set_pixel_scale(Series& s, float data_per_px_x, float data_per_px_y, float 
 const SeriesModule SHAPE_MODULE = {
     .name            = "shape",
     .matches         = series_module::matches<ShapeSeries>,
-    .geometry        = series_module::outline_and_fill<ShapeSeries>,
+    .geometry        = geometry,
     .build           = build,
     .rebuild         = series_module::rebuild<ShapeSeries>,
     .rebuilt_copy    = rebuilt_copy,

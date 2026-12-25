@@ -1143,11 +1143,12 @@ impl Axes {
         if !explicit.is_empty() {
             props.push(ContourProp::Levels(explicit));
         }
-        let coord_f32: Option<(Vec<f32>, Vec<f32>)> = coords.as_ref().map(|(xs, ys)| {
-            (
-                xs.iter().map(|&v| v as f32).collect(),
-                ys.iter().map(|&v| v as f32).collect(),
-            )
+        let mut origin = (0.0, 0.0);
+        let coord_f32 = coords.as_ref().map(|(xs, ys)| {
+            let (x, x0) = data::offsets_f32(xs);
+            let (y, y0) = data::offsets_f32(ys);
+            origin = (x0, y0);
+            (x, y)
         });
         let data = samples::contour(
             cols as u32,
@@ -1156,8 +1157,8 @@ impl Axes {
             coord_f32
                 .as_ref()
                 .map(|(xs, ys)| (xs.as_slice(), ys.as_slice())),
-            0.0,
-            0.0,
+            origin.0,
+            origin.1,
         );
         let s = self.stats_series(SeriesKind::Contour, &opts.label, props, data)?;
         *lock(&s.state.grid) = Some(Grid {
@@ -1165,6 +1166,7 @@ impl Axes {
             rows,
             channels: 1,
             coords: coord_f32,
+            origin,
             level_count: None,
         });
         let (x0, x1, y0, y1) = match &coords {
@@ -1296,6 +1298,7 @@ impl Axes {
             rows,
             channels,
             coords: None,
+            origin: (0.0, 0.0),
             level_count,
         });
         let [x0, x1, y0, y1] = match opts.extent {

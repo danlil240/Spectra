@@ -416,7 +416,13 @@ Encoder lent_encoder(const Series& s, size_t bytes)
         const bool given = ct->explicit_coordinates();
         const auto copy  = [](std::span<const float> v)
         { return std::vector<float>(v.begin(), v.end()); };
-        return [offsets,
+        Offsets at = offsets;
+        if (given)
+        {
+            at.x += ct->x_origin();
+            at.y += ct->y_origin();
+        }
+        return [at,
                 bytes,
                 given,
                 values = Stored::values(*ct),
@@ -426,7 +432,7 @@ Encoder lent_encoder(const Series& s, size_t bytes)
                 rows   = static_cast<uint32_t>(ct->rows())]
         {
             return one<fb::ContourData>(
-                offsets,
+                at,
                 [&](Builder& b)
                 {
                     const auto z  = floats(b, *values);

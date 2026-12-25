@@ -455,10 +455,13 @@ static bool read_shape(BinaryReader& r, ShapeDef& d, std::streampos end)
     d.fill_opacity               = r.read_f32();
     d.line_width                 = r.read_f32();
     d.corner_radius              = r.read_f32();
-    for (float& p : d.params)
+    for (double& p : d.params)
         p = r.read_f32();
-    if (!r.read_floats_within(d.poly_x, rec_end) || !r.read_floats_within(d.poly_y, rec_end))
+    std::vector<float> x, y;
+    if (!r.read_floats_within(x, rec_end) || !r.read_floats_within(y, rec_end))
         return false;
+    d.poly_x.assign(x.begin(), x.end());
+    d.poly_y.assign(y.begin(), y.end());
     d.rotation          = r.read_f32();
     d.segments          = std::clamp(r.read_i32(), SHAPE_MIN_SEGMENTS, SHAPE_MAX_SEGMENTS);
     d.arrow_head_frac   = r.read_f32();

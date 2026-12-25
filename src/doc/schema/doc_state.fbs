@@ -261,6 +261,10 @@ table ShapeDef
     text_font_size: float = 0;
     text_align: int = 0;                 // 0 left, 1 centre, 2 right
     text_valign: int = 1;                // 0 top, 1 middle, 2 bottom
+    // In double precision where floats round one value, else absent.
+    params64: [double] (sample: "none");
+    poly_x64: [double] (sample: "none");
+    poly_y64: [double] (sample: "none");
 }
 
 // One shape of a ShapeSeries3D (spectra::ShapeDef3D).

@@ -165,8 +165,9 @@ pub(crate) struct Grid {
     pub rows: usize,
     /// Values per cell: 1, or 4 (RGBA).
     pub channels: usize,
-    /// Node coordinates of contour lines.
+    /// Node coordinates of contour lines, relative to `origin`.
     pub coords: Option<(Vec<f32>, Vec<f32>)>,
+    pub origin: (f64, f64),
     /// Filled contours with about this many levels over the range of the data.
     pub level_count: Option<f32>,
 }
@@ -398,7 +399,7 @@ impl Series {
             SeriesKind::Contour => {
                 let coords = g.coords.as_ref();
                 let coords = coords.map(|(xs, ys)| (xs.as_slice(), ys.as_slice()));
-                samples::contour(cols, rows, &v, coords, 0.0, 0.0)
+                samples::contour(cols, rows, &v, coords, g.origin.0, g.origin.1)
             }
             _ => {
                 if let Some(count) = g.level_count {

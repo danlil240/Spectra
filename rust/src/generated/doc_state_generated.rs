@@ -4953,6 +4953,9 @@ impl<'a> ShapeDef<'a> {
   pub const VT_TEXT_FONT_SIZE: flatbuffers::VOffsetT = 34;
   pub const VT_TEXT_ALIGN: flatbuffers::VOffsetT = 36;
   pub const VT_TEXT_VALIGN: flatbuffers::VOffsetT = 38;
+  pub const VT_PARAMS64: flatbuffers::VOffsetT = 40;
+  pub const VT_POLY_X64: flatbuffers::VOffsetT = 42;
+  pub const VT_POLY_Y64: flatbuffers::VOffsetT = 44;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -4964,6 +4967,9 @@ impl<'a> ShapeDef<'a> {
     args: &'args ShapeDefArgs<'args>
   ) -> flatbuffers::WIPOffset<ShapeDef<'bldr>> {
     let mut builder = ShapeDefBuilder::new(_fbb);
+    if let Some(x) = args.poly_y64 { builder.add_poly_y64(x); }
+    if let Some(x) = args.poly_x64 { builder.add_poly_x64(x); }
+    if let Some(x) = args.params64 { builder.add_params64(x); }
     builder.add_text_valign(args.text_valign);
     builder.add_text_align(args.text_align);
     builder.add_text_font_size(args.text_font_size);
@@ -5112,6 +5118,27 @@ impl<'a> ShapeDef<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<i32>(ShapeDef::VT_TEXT_VALIGN, Some(1)).unwrap()}
   }
+  #[inline]
+  pub fn params64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ShapeDef::VT_PARAMS64, None)}
+  }
+  #[inline]
+  pub fn poly_x64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ShapeDef::VT_POLY_X64, None)}
+  }
+  #[inline]
+  pub fn poly_y64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ShapeDef::VT_POLY_Y64, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for ShapeDef<'_> {
@@ -5139,6 +5166,9 @@ impl flatbuffers::Verifiable for ShapeDef<'_> {
      .visit_field::<f32>("text_font_size", Self::VT_TEXT_FONT_SIZE, false)?
      .visit_field::<i32>("text_align", Self::VT_TEXT_ALIGN, false)?
      .visit_field::<i32>("text_valign", Self::VT_TEXT_VALIGN, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("params64", Self::VT_PARAMS64, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("poly_x64", Self::VT_POLY_X64, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("poly_y64", Self::VT_POLY_Y64, false)?
      .finish();
     Ok(())
   }
@@ -5162,6 +5192,9 @@ pub struct ShapeDefArgs<'a> {
     pub text_font_size: f32,
     pub text_align: i32,
     pub text_valign: i32,
+    pub params64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
+    pub poly_x64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
+    pub poly_y64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
 }
 impl<'a> Default for ShapeDefArgs<'a> {
   #[inline]
@@ -5185,6 +5218,9 @@ impl<'a> Default for ShapeDefArgs<'a> {
       text_font_size: 0.0,
       text_align: 0,
       text_valign: 1,
+      params64: None,
+      poly_x64: None,
+      poly_y64: None,
     }
   }
 }
@@ -5267,6 +5303,18 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ShapeDefBuilder<'a, 'b, A> {
     self.fbb_.push_slot::<i32>(ShapeDef::VT_TEXT_VALIGN, text_valign, 1);
   }
   #[inline]
+  pub fn add_params64(&mut self, params64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ShapeDef::VT_PARAMS64, params64);
+  }
+  #[inline]
+  pub fn add_poly_x64(&mut self, poly_x64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ShapeDef::VT_POLY_X64, poly_x64);
+  }
+  #[inline]
+  pub fn add_poly_y64(&mut self, poly_y64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ShapeDef::VT_POLY_Y64, poly_y64);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ShapeDefBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     ShapeDefBuilder {
@@ -5302,6 +5350,9 @@ impl core::fmt::Debug for ShapeDef<'_> {
       ds.field("text_font_size", &self.text_font_size());
       ds.field("text_align", &self.text_align());
       ds.field("text_valign", &self.text_valign());
+      ds.field("params64", &self.params64());
+      ds.field("poly_x64", &self.poly_x64());
+      ds.field("poly_y64", &self.poly_y64());
       ds.finish()
   }
 }

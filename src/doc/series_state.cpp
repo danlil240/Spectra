@@ -212,16 +212,33 @@ fb::ShapesStateT capture(const ShapeSeries& series)
     fb::ShapesStateT s;
     for (const ShapeDef& d : series.shapes())
     {
-        auto o               = std::make_unique<fb::ShapeDefT>();
-        o->type              = static_cast<fb::ShapeType>(d.type);
-        o->fill_color        = color_state(d.fill_color);
-        o->line_color        = color_state(d.line_color);
-        o->fill_opacity      = d.fill_opacity;
-        o->line_width        = d.line_width;
-        o->corner_radius     = d.corner_radius;
-        o->params            = fb::Params4(d.params[0], d.params[1], d.params[2], d.params[3]);
-        o->poly_x            = d.poly_x;
-        o->poly_y            = d.poly_y;
+        auto o            = std::make_unique<fb::ShapeDefT>();
+        o->type           = static_cast<fb::ShapeType>(d.type);
+        o->fill_color     = color_state(d.fill_color);
+        o->line_color     = color_state(d.line_color);
+        o->fill_opacity   = d.fill_opacity;
+        o->line_width     = d.line_width;
+        o->corner_radius  = d.corner_radius;
+        o->params         = fb::Params4(static_cast<float>(d.params[0]),
+                                static_cast<float>(d.params[1]),
+                                static_cast<float>(d.params[2]),
+                                static_cast<float>(d.params[3]));
+        const auto floats = [](const std::vector<double>& v)
+        {
+            std::vector<float> out;
+            for (const double x : v)
+                out.push_back(static_cast<float>(x));
+            return out;
+        };
+        const auto exact = [](double v) { return data::fits_float(v); };
+        o->poly_x        = floats(d.poly_x);
+        o->poly_y        = floats(d.poly_y);
+        if (!std::all_of(std::begin(d.params), std::end(d.params), exact))
+            o->params64.assign(std::begin(d.params), std::end(d.params));
+        if (!std::all_of(d.poly_x.begin(), d.poly_x.end(), exact))
+            o->poly_x64 = d.poly_x;
+        if (!std::all_of(d.poly_y.begin(), d.poly_y.end(), exact))
+            o->poly_y64 = d.poly_y;
         o->rotation          = d.rotation;
         o->segments          = d.segments;
         o->arrow_head_frac   = d.arrow_head_frac;
@@ -244,18 +261,24 @@ void apply(const fb::ShapesStateT& s, ShapeSeries& series)
         if (!o)
             continue;
         ShapeDef d;
-        d.type              = static_cast<ShapeDef::Type>(o->type);
-        d.fill_color        = color_of(o->fill_color);
-        d.line_color        = color_of(o->line_color);
-        d.fill_opacity      = o->fill_opacity;
-        d.line_width        = o->line_width;
-        d.corner_radius     = o->corner_radius;
-        d.params[0]         = o->params.p0();
-        d.params[1]         = o->params.p1();
-        d.params[2]         = o->params.p2();
-        d.params[3]         = o->params.p3();
-        d.poly_x            = o->poly_x;
-        d.poly_y            = o->poly_y;
+        d.type          = static_cast<ShapeDef::Type>(o->type);
+        d.fill_color    = color_of(o->fill_color);
+        d.line_color    = color_of(o->line_color);
+        d.fill_opacity  = o->fill_opacity;
+        d.line_width    = o->line_width;
+        d.corner_radius = o->corner_radius;
+        d.params[0]     = o->params.p0();
+        d.params[1]     = o->params.p1();
+        d.params[2]     = o->params.p2();
+        d.params[3]     = o->params.p3();
+        d.poly_x.assign(o->poly_x.begin(), o->poly_x.end());
+        d.poly_y.assign(o->poly_y.begin(), o->poly_y.end());
+        if (o->params64.size() == std::size(d.params))
+            std::copy(o->params64.begin(), o->params64.end(), std::begin(d.params));
+        if (o->poly_x64.size() == d.poly_x.size())
+            d.poly_x = o->poly_x64;
+        if (o->poly_y64.size() == d.poly_y.size())
+            d.poly_y = o->poly_y64;
         d.rotation          = o->rotation;
         d.segments          = std::clamp(o->segments, 3, 65536);
         d.arrow_head_frac   = o->arrow_head_frac;

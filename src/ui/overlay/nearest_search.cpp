@@ -70,8 +70,10 @@ NearestSource source_of(const Series& series)
     }
     else if (const auto* contour = dynamic_cast<const ContourSeries*>(&series))
     {
-        s.x        = contour->x_data();
-        s.y        = contour->y_data();
+        s.x = contour->x_data();
+        s.y = contour->y_data();
+        s.x_offset += contour->x_origin();
+        s.y_offset += contour->y_origin();
         s.vertices = false;
         s.segments = true;
         count      = std::min(s.x.size(), s.y.size());

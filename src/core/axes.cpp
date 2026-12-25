@@ -1058,8 +1058,8 @@ static bool consume_sticky_extent(const Series& s, AxisExtent& x, AxisExtent& y)
     {
         if (ct->cols() < 2 || ct->rows() < 2)
             return false;
-        consume_finite_extent(ct->x_coords(), x, 0.0);
-        consume_finite_extent(ct->y_coords(), y, 0.0);
+        consume_finite_extent(ct->x_coords(), x, s.x_offset() + ct->x_origin());
+        consume_finite_extent(ct->y_coords(), y, s.y_offset() + ct->y_origin());
         return true;
     }
 
@@ -1137,10 +1137,13 @@ static void data_extent_raw(const std::vector<std::unique_ptr<Series>>& series,
         const double xoff = s->x_offset();
         const double yoff = s->y_offset();
 
-        auto try_xy = [&](std::span<const float> xd, std::span<const float> yd)
+        auto try_xy = [&](std::span<const float> xd,
+                          std::span<const float> yd,
+                          double                 x_origin = 0.0,
+                          double                 y_origin = 0.0)
         {
-            consume_finite_extent(xd, x, xoff);
-            consume_finite_extent(yd, y, yoff);
+            consume_finite_extent(xd, x, xoff + x_origin);
+            consume_finite_extent(yd, y, yoff + y_origin);
         };
 
         if (const auto kept = kept_extent(*s))
@@ -1173,7 +1176,7 @@ static void data_extent_raw(const std::vector<std::unique_ptr<Series>>& series,
             consume_finite_value(stem->baseline(), y, yoff);
         }
         if (auto* sh = dynamic_cast<const ShapeSeries*>(s.get()))
-            try_xy(sh->x_data(), sh->y_data());
+            try_xy(sh->x_data(), sh->y_data(), sh->x_origin(), sh->y_origin());
         consume_sticky_extent(*s, x, y);
         if (zoom_center)
         {
@@ -1378,13 +1381,16 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
     double current_xoff = 0.0;
     double current_yoff = 0.0;
 
-    auto consume_xy = [&](const data::SampleView& xd, const data::SampleView& yd)
+    auto consume_xy = [&](const data::SampleView& xd,
+                          const data::SampleView& yd,
+                          double                  x_origin = 0.0,
+                          double                  y_origin = 0.0)
     {
         const size_t n = std::min(xd.size(), yd.size());
         for (size_t i = 0; i < n; ++i)
         {
-            const double x = xd[i] + current_xoff;
-            const double y = yd[i] + current_yoff;
+            const double x = xd[i] + x_origin + current_xoff;
+            const double y = yd[i] + y_origin + current_yoff;
             if (!std::isfinite(x) || !std::isfinite(y) || x < window_min || x > window_max)
                 continue;
             y_ext.consume(y);
@@ -1475,7 +1481,7 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
         if (auto* stem = dynamic_cast<const StemSeries*>(s.get()))
             consume_stems(*stem);
         if (auto* sh = dynamic_cast<const ShapeSeries*>(s.get()))
-            consume_xy(sh->x_data(), sh->y_data());
+            consume_xy(sh->x_data(), sh->y_data(), sh->x_origin(), sh->y_origin());
         if (auto* cs = dynamic_cast<const ChunkedLineSeries*>(s.get()))
         {
             using detail::StoredSamples;

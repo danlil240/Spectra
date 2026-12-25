@@ -6,6 +6,7 @@
 #include <stdexcept>
 
 #include "contour.hpp"
+#include "data_origin.hpp"
 #include "image_colormap.hpp"
 
 namespace spectra
@@ -343,22 +344,23 @@ void ContourSeries::reset_coordinates()
 {
     if (explicit_coords_)
         return;
-    auto fill = [](std::vector<float>& out, size_t n, double a, double b)
+    auto fill = [](std::vector<float>& out, double& origin, size_t n, double a, double b)
     {
-        out.resize(n);
-        for (size_t i = 0; i < n; ++i)
-            out[i] = static_cast<float>(
-                n > 1 ? a + (b - a) * static_cast<double>(i) / static_cast<double>(n - 1) : a);
+        std::vector<double> nodes(n, a);
+        for (size_t i = 1; i < n; ++i)
+            nodes[i] = a + (b - a) * static_cast<double>(i) / static_cast<double>(n - 1);
+        origin = detail::choose_data_origin(nodes);
+        out    = detail::to_float_offsets(nodes, origin);
     };
     if (extent_set_)
     {
-        fill(xs_, cols_, ex0_, ex1_);
-        fill(ys_, rows_, ey0_, ey1_);
+        fill(xs_, x_origin_, cols_, ex0_, ex1_);
+        fill(ys_, y_origin_, rows_, ey0_, ey1_);
     }
     else
     {
-        fill(xs_, cols_, 0.0, cols_ > 0 ? static_cast<double>(cols_) - 1.0 : 0.0);
-        fill(ys_, rows_, 0.0, rows_ > 0 ? static_cast<double>(rows_) - 1.0 : 0.0);
+        fill(xs_, x_origin_, cols_, 0.0, cols_ > 0 ? static_cast<double>(cols_) - 1.0 : 0.0);
+        fill(ys_, y_origin_, rows_, 0.0, rows_ > 0 ? static_cast<double>(rows_) - 1.0 : 0.0);
     }
 }
 
@@ -378,11 +380,28 @@ ContourSeries& ContourSeries::extent(double x0, double x1, double y0, double y1)
 
 ContourSeries& ContourSeries::set_coordinates(std::span<const float> x, std::span<const float> y)
 {
+    return set_nodes({x.begin(), x.end()}, {y.begin(), y.end()}, 0.0, 0.0);
+}
+
+ContourSeries& ContourSeries::set_coordinates(std::span<const double> x, std::span<const double> y)
+{
+    const double x0 = detail::choose_data_origin(x);
+    const double y0 = detail::choose_data_origin(y);
+    return set_nodes(detail::to_float_offsets(x, x0), detail::to_float_offsets(y, y0), x0, y0);
+}
+
+ContourSeries& ContourSeries::set_nodes(std::vector<float> x,
+                                        std::vector<float> y,
+                                        double             x_origin,
+                                        double             y_origin)
+{
     if (x.size() != cols_ || y.size() != rows_)
         throw std::invalid_argument(
             "ContourSeries::set_coordinates: sizes must match the grid (cols, rows)");
-    xs_.assign(x.begin(), x.end());
-    ys_.assign(y.begin(), y.end());
+    xs_              = std::move(x);
+    ys_              = std::move(y);
+    x_origin_        = x_origin;
+    y_origin_        = y_origin;
     explicit_coords_ = true;
     rebuild_geometry();
     dirty_ = true;

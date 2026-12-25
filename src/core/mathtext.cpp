@@ -241,7 +241,20 @@ class MathParser
    private:
     std::string_view  s_;
     std::vector<Run>& out_;
-    size_t            pos_ = 0;
+    size_t            pos_   = 0;
+    int               depth_ = 0;   // of nested groups and commands
+
+    // What is nested deeper is taken literally: the stack is not endless.
+    static constexpr int MAX_DEPTH = 100;
+
+    struct Nested
+    {
+        int& depth;
+        explicit Nested(int& d) : depth(d) { ++depth; }
+        ~Nested() { --depth; }
+        Nested(const Nested&)            = delete;
+        Nested& operator=(const Nested&) = delete;
+    };
 
     void emit(std::string_view text, float scale, float shift)
     {
@@ -274,6 +287,12 @@ class MathParser
     // (or the end of the segment when it is unbalanced).
     void parse_group(float scale, float shift)
     {
+        if (depth_ >= MAX_DEPTH)
+        {
+            emit("{", scale, shift);
+            return;
+        }
+        const Nested nested(depth_);
         while (pos_ < s_.size())
         {
             if (s_[pos_] == '}')
@@ -419,7 +438,11 @@ class MathParser
                 parse_text_group(scale, shift);
                 return;
             }
-            parse_atom(scale, shift);
+            if (depth_ < MAX_DEPTH)
+            {
+                const Nested nested(depth_);
+                parse_atom(scale, shift);
+            }
             return;
         }
         if (const Symbol* sym = find_symbol(name))
@@ -562,6 +585,20 @@ std::string to_plain_text(std::string_view text)
     std::string out;
     for (const Run& r : parse(text))
         out += r.text;
+    return out;
+}
+
+std::string literal(std::string_view name)
+{
+    if (!has_markup(name) || to_plain_text(name) == name)
+        return std::string(name);
+    std::string out;
+    for (const char c : name)
+    {
+        if (c == '$')
+            out += '\\';
+        out += c;
+    }
     return out;
 }
 

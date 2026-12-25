@@ -100,6 +100,16 @@ LineDrawRange Renderer::line_points_in_view(const LineSeries& line, const LineVi
 namespace
 {
 
+// Elements to make a buffer for: those there are, or twice as many once the data
+// has `outgrown` a buffer, so that a stream does not need a new one in every frame.
+size_t room_for(size_t count, bool outgrown)
+{
+    return outgrown ? count * 2 : count;
+}
+
+// Memory for uploads that is kept for the next one.
+constexpr size_t SCRATCH_KEEP_BYTES = 16 * 1024 * 1024;
+
 // Lines whose drawn vertices may be fewer than their points.
 bool may_reduce_line(const LineSeries& line)
 {
@@ -115,6 +125,38 @@ constexpr size_t LINE_WINDOW_MIN_POINTS = size_t{1} << 17;
 constexpr size_t LINE_WINDOW_MIN_MARGIN = 4096;
 
 }   // namespace
+
+float* Renderer::upload_scratch(size_t floats)
+{
+    // The arrays grow by doubling, and those of a line hold as much as this one.
+    if (floats * sizeof(float) > SCRATCH_KEEP_BYTES / 2)
+        upload_scratch_idle_ = 0;
+    if (upload_scratch_.size() < floats)
+        upload_scratch_.resize(floats);
+    return upload_scratch_.data();
+}
+
+void Renderer::release_idle_scratch()
+{
+    constexpr uint32_t IDLE_FRAMES = 60;
+    if (upload_scratch_idle_ < IDLE_FRAMES && ++upload_scratch_idle_ < IDLE_FRAMES)
+        return;
+    const auto release = [](auto&... scratch)
+    {
+        const auto one = [](auto& v)
+        {
+            if (v.capacity() * sizeof(v[0]) > SCRATCH_KEEP_BYTES)
+                std::decay_t<decltype(v)>().swap(v);
+        };
+        (one(scratch), ...);
+    };
+    release(upload_scratch_,
+            line_keep_scratch_,
+            line_x_scratch_,
+            line_y_scratch_,
+            step_x_scratch_,
+            step_y_scratch_);
+}
 
 bool Renderer::line_wants_m4(const LineSeries& line, const LineView& view)
 {
@@ -242,19 +284,17 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
     {
         if (gpu.ssbo)
             backend_.destroy_buffer(gpu.ssbo);
-        const size_t alloc_count = total * 2;
+        const size_t alloc_count = room_for(total, gpu.ssbo && gpu.ssbo_capacity < total);
         gpu.ssbo =
             backend_.create_buffer(BufferUsage::Storage, alloc_count * stride * sizeof(float));
         gpu.ssbo_capacity      = alloc_count;
         gpu.ssbo_stride_floats = stride;
     }
-    if (upload_scratch_.size() < total * stride)
-        upload_scratch_.resize(total * stride);
-    auto put = [&](size_t slot, double x, double y)
+    float* const scratch = upload_scratch(total * stride);
+    auto         put     = [&](size_t slot, double x, double y)
     {
-        upload_scratch_[slot * 2] = static_cast<float>(to_axis_space(xscale, x + xoff) - origin_x);
-        upload_scratch_[slot * 2 + 1] =
-            static_cast<float>(to_axis_space(yscale, y + yoff) - origin_y);
+        scratch[slot * 2]     = static_cast<float>(to_axis_space(xscale, x + xoff) - origin_x);
+        scratch[slot * 2 + 1] = static_cast<float>(to_axis_space(yscale, y + yoff) - origin_y);
     };
     for (size_t i = 0; i < line_count; ++i)
         put(i, px[i], py[i]);
@@ -263,9 +303,9 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
         for (size_t i = 0; i < n; ++i)
             put(line_count + i, xs[i], ys[i]);
     }
-    backend_.upload_buffer(gpu.ssbo, upload_scratch_.data(), total * stride * sizeof(float));
+    backend_.upload_buffer(gpu.ssbo, scratch, total * stride * sizeof(float));
     // Dash phases follow the drawn vertices (step corners), not the markers.
-    store_line_points(gpu, line, upload_scratch_.data(), line_count);
+    store_line_points(gpu, line, scratch, line_count);
 
     gpu.uploaded_count    = total;
     gpu.stream            = {};
@@ -355,6 +395,7 @@ void Renderer::upload_series3d(Series& series, SeriesGpuData& gpu)
             backend_.upload_buffer(buffer, data.data(), bytes);
     };
 
+    ++gpu.geometry_serial;   // invalidates the sorted triangles and the dashes
     gpu.uploaded_count = 0;
     if (!g.x.empty())
     {
@@ -365,20 +406,19 @@ void Renderer::upload_series3d(Series& series, SeriesGpuData& gpu)
         const size_t stride    = per_point ? 8 : 4;
         if (!gpu.ssbo || gpu.ssbo_capacity < count || gpu.ssbo_stride_floats != stride)
         {
+            const size_t room = room_for(count, gpu.ssbo && gpu.ssbo_capacity < count);
             if (gpu.ssbo)
                 backend_.destroy_buffer(gpu.ssbo);
-            gpu.ssbo =
-                backend_.create_buffer(BufferUsage::Storage, count * 2 * stride * sizeof(float));
-            gpu.ssbo_capacity      = count * 2;
+            gpu.ssbo = backend_.create_buffer(BufferUsage::Storage, room * stride * sizeof(float));
+            gpu.ssbo_capacity      = room;
             gpu.ssbo_stride_floats = stride;
         }
-        if (upload_scratch_.size() < count * stride)
-            upload_scratch_.resize(count * stride);
-        const float size =
+        float* const scratch = upload_scratch(count * stride);
+        const float  size =
             per_point && g.point_size.empty() ? static_cast<ScatterSeries3D&>(series).size() : 0.0f;
         for (size_t i = 0; i < count; ++i)
         {
-            float* p = &upload_scratch_[i * stride];
+            float* p = &scratch[i * stride];
             p[0]     = g.x[i];
             p[1]     = g.y[i];
             p[2]     = g.z[i];
@@ -393,7 +433,7 @@ void Renderer::upload_series3d(Series& series, SeriesGpuData& gpu)
                 p[7] = c.a;
             }
         }
-        backend_.upload_buffer(gpu.ssbo, upload_scratch_.data(), count * stride * sizeof(float));
+        backend_.upload_buffer(gpu.ssbo, scratch, count * stride * sizeof(float));
         gpu.uploaded_count = count;
     }
     else
@@ -409,7 +449,6 @@ void Renderer::upload_series3d(Series& series, SeriesGpuData& gpu)
         gpu.index_count      = drawn && gpu.index_buffer ? g.triangles.size() : 0;
         gpu.aux_index_count  = drawn && gpu.aux_index_buffer ? g.edges.size() : 0;
         gpu.aux_vertex_count = gpu.aux_vertex_buffer ? floor.size() / 6 : 0;
-        ++gpu.geometry_serial;   // invalidates the translucent triangle sort
     }
     series.clear_dirty();
 }
@@ -551,15 +590,17 @@ void Renderer::upload_series_data(Series&   series,
 
         // A stream whose earlier points are in the buffer: add the new ones.
         // (The phases of a dashed line need all points on the CPU.)
-        const LineStyle      dash = series.plot_style().line_style;
-        const StreamPosition at   = geometry.stream;
-        const bool           append =
-            keep_origin && gpu.ssbo && at.edition != 0 && at.edition == gpu.stream.edition
-            && stride_floats == 2 && gpu.ssbo_stride_floats == 2 && gpu.upload_xscale == xscale
-            && gpu.upload_yscale == yscale && gpu.stream_xoff == xoff && gpu.stream_yoff == yoff
-            && (dash == LineStyle::Solid || dash == LineStyle::None) && at.first >= gpu.stream.first
-            && at.first <= gpu.stream_end && at.first + count >= gpu.stream_end
-            && at.first + count - gpu.stream.first <= gpu.ssbo_capacity;
+        const LineStyle      dash  = series.plot_style().line_style;
+        const StreamPosition at    = geometry.stream;
+        const bool           grown = gpu.ssbo && at.edition != 0 && at.edition == gpu.stream.edition
+                           && stride_floats == 2 && gpu.ssbo_stride_floats == 2
+                           && at.first >= gpu.stream.first && at.first <= gpu.stream_end
+                           && at.first + count >= gpu.stream_end;
+        const bool full   = grown && at.first + count - gpu.stream.first > gpu.ssbo_capacity;
+        const bool append = keep_origin && grown && !full && gpu.upload_xscale == xscale
+                            && gpu.upload_yscale == yscale && gpu.stream_xoff == xoff
+                            && gpu.stream_yoff == yoff
+                            && (dash == LineStyle::Solid || dash == LineStyle::None);
         if (append)
         {
             origin_x = gpu.origin_x;
@@ -578,24 +619,24 @@ void Renderer::upload_series_data(Series&   series,
         gpu.first_slot    = append ? static_cast<uint32_t>(at.first - gpu.stream.first) : 0;
         gpu.stream_end    = at.first + count;
 
-        if (!gpu.ssbo || gpu.ssbo_capacity < count || gpu.ssbo_stride_floats != stride_floats)
+        // A stream of the latest points needs room too: a full buffer is written anew.
+        const bool outgrown = gpu.ssbo && (gpu.ssbo_capacity < count || full);
+        if (!gpu.ssbo || gpu.ssbo_stride_floats != stride_floats
+            || (outgrown && gpu.ssbo_capacity < room_for(count, full)))
         {
             if (gpu.ssbo)
                 backend_.destroy_buffer(gpu.ssbo);
-            // Over-allocate (2x) so streaming series with steadily growing point
-            // counts don't reallocate the GPU buffer every frame. The guard
-            // compares against ssbo_capacity (element capacity), not uploaded_count,
-            // so the headroom is actually used.
-            size_t alloc_count     = count * 2;
-            gpu.ssbo               = backend_.create_buffer(BufferUsage::Storage,
+            // The guard compares against ssbo_capacity (element capacity), not
+            // uploaded_count, so the headroom is actually used.
+            const size_t alloc_count = room_for(count, outgrown);
+            gpu.ssbo                 = backend_.create_buffer(BufferUsage::Storage,
                                               alloc_count * stride_floats * sizeof(float));
-            gpu.ssbo_capacity      = alloc_count;
-            gpu.ssbo_stride_floats = stride_floats;
+            gpu.ssbo_capacity        = alloc_count;
+            gpu.ssbo_stride_floats   = stride_floats;
         }
 
         const size_t floats_needed = (count - done) * stride_floats;
-        if (upload_scratch_.size() < floats_needed)
-            upload_scratch_.resize(floats_needed);
+        float* const scratch       = upload_scratch(floats_needed);
         // Camera-relative upload: subtract origin in double precision
         // before converting to float.  Keeps GPU floats small, eliminating
         // catastrophic cancellation at deep zoom.
@@ -607,8 +648,8 @@ void Renderer::upload_series_data(Series&   series,
                                  count,
                                  [&](auto run, size_t first)
                                  {
-                                     float* out = upload_scratch_.data()
-                                                  + (first - done) * stride_floats + component;
+                                     float* out =
+                                         scratch + (first - done) * stride_floats + component;
                                      for (size_t i = 0; i < run.size(); ++i)
                                          out[i * stride_floats] = map(static_cast<double>(run[i]));
                                  });
@@ -619,14 +660,14 @@ void Renderer::upload_series_data(Series&   series,
         {
             for (size_t i = 0; i < count; ++i)
             {
-                upload_scratch_[i * stride_floats + 2] = geometry.values[i];
-                upload_scratch_[i * stride_floats + 3] = 0.0f;
+                scratch[i * stride_floats + 2] = geometry.values[i];
+                scratch[i * stride_floats + 3] = 0.0f;
             }
         }
 
         if (floats_needed > 0)
             backend_.upload_buffer(gpu.ssbo,
-                                   upload_scratch_.data(),
+                                   scratch,
                                    floats_needed * sizeof(float),
                                    slot * stride_floats * sizeof(float));
         gpu.uploaded_count = count;
@@ -637,7 +678,7 @@ void Renderer::upload_series_data(Series&   series,
         if (append)
             std::vector<float>().swap(gpu.line_points);   // of a dashed line before
         else if (stride_floats == 2)
-            store_line_points(gpu, series, upload_scratch_.data(), count);
+            store_line_points(gpu, series, scratch, count);
 
         // Upload fill geometry for statistical series (interleaved {x,y,alpha} vertex buffer)
         const std::span<const float> fill_verts = geometry.fill;
@@ -649,9 +690,9 @@ void Renderer::upload_series_data(Series&   series,
             size_t fill_floats = fill_count * 3;
             if (!gpu.fill_buffer || gpu.fill_vertex_capacity < fill_count)
             {
+                const size_t fill_alloc = room_for(fill_count, bool(gpu.fill_buffer));
                 if (gpu.fill_buffer)
                     backend_.destroy_buffer(gpu.fill_buffer);
-                size_t fill_alloc = fill_count * 2;
                 gpu.fill_buffer =
                     backend_.create_buffer(BufferUsage::Vertex, fill_alloc * 3 * sizeof(float));
                 gpu.fill_vertex_capacity = fill_alloc;
@@ -661,16 +702,15 @@ void Renderer::upload_series_data(Series&   series,
                 || is_nonlinear_scale(yscale))
             {
                 // Re-center fill vertices (stride=3: x, y, alpha)
-                if (upload_scratch_.size() < fill_floats)
-                    upload_scratch_.resize(fill_floats);
-                const float* fv = fill_verts.data();
+                float* const centred = upload_scratch(fill_floats);
+                const float* fv      = fill_verts.data();
                 for (size_t i = 0; i < fill_count; ++i)
                 {
-                    upload_scratch_[i * 3]     = map_x(static_cast<double>(fv[i * 3]) + xoff);
-                    upload_scratch_[i * 3 + 1] = map_y(static_cast<double>(fv[i * 3 + 1]) + yoff);
-                    upload_scratch_[i * 3 + 2] = fv[i * 3 + 2];   // alpha unchanged
+                    centred[i * 3]     = map_x(static_cast<double>(fv[i * 3]) + xoff);
+                    centred[i * 3 + 1] = map_y(static_cast<double>(fv[i * 3 + 1]) + yoff);
+                    centred[i * 3 + 2] = fv[i * 3 + 2];   // alpha unchanged
                 }
-                backend_.upload_buffer(gpu.fill_buffer, upload_scratch_.data(), fill_bytes);
+                backend_.upload_buffer(gpu.fill_buffer, centred, fill_bytes);
             }
             else
             {
@@ -691,24 +731,22 @@ void Renderer::upload_series_data(Series&   series,
             size_t out_byte_size = out_count * 2 * sizeof(float);
             if (!gpu.outlier_buffer || gpu.outlier_capacity < out_count)
             {
+                const size_t out_alloc = room_for(out_count, bool(gpu.outlier_buffer));
                 if (gpu.outlier_buffer)
                     backend_.destroy_buffer(gpu.outlier_buffer);
-                size_t out_alloc = out_count * 2;
                 gpu.outlier_buffer =
                     backend_.create_buffer(BufferUsage::Storage, out_alloc * 2 * sizeof(float));
                 gpu.outlier_capacity = out_alloc;
             }
-            size_t out_floats = out_count * 2;
-            if (upload_scratch_.size() < out_floats)
-                upload_scratch_.resize(out_floats);
-            const float* ox = geometry.outlier_x.data();
-            const float* oy = geometry.outlier_y.data();
+            float* const points = upload_scratch(out_count * 2);
+            const float* ox     = geometry.outlier_x.data();
+            const float* oy     = geometry.outlier_y.data();
             for (size_t i = 0; i < out_count; ++i)
             {
-                upload_scratch_[i * 2]     = map_x(static_cast<double>(ox[i]) + xoff);
-                upload_scratch_[i * 2 + 1] = map_y(static_cast<double>(oy[i]) + yoff);
+                points[i * 2]     = map_x(static_cast<double>(ox[i]) + xoff);
+                points[i * 2 + 1] = map_y(static_cast<double>(oy[i]) + yoff);
             }
-            backend_.upload_buffer(gpu.outlier_buffer, upload_scratch_.data(), out_byte_size);
+            backend_.upload_buffer(gpu.outlier_buffer, points, out_byte_size);
             gpu.outlier_count = out_count;
         }
         else

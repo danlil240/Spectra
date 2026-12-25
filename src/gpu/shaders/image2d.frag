@@ -28,10 +28,41 @@ const uint FLAG_RGBA         = 2u;    // colour grid: no lookup table
 const uint FLAG_BANDED       = 4u;    // filled contours: drop values outside the levels
 const uint FLAG_NODES        = 8u;    // samples sit on the extent edges (not cell centres)
 const uint FLAG_ORIGIN_UPPER = 16u;   // row 0 at the top
+const uint FLAG_X_LOG        = 32u;   // uneven axes: see extent_fraction()
+const uint FLAG_X_SQRT       = 64u;
+const uint FLAG_Y_LOG        = 128u;
+const uint FLAG_Y_SQRT       = 256u;
 const float BAND_EPS = 1e-6;          // image_colormap::BAND_EPS
 
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 out_color;
+
+// v_uv runs evenly along the axes, the samples lie evenly in the data.  On a log
+// or sqrt axis this turns the place t across the quad into the fraction of the
+// extent there.  `inv` comes from image_axis() in render_2d.cpp.
+// Log:  fraction inv.x at a reference value, inv.y = that value over the width of
+//       the extent, inv.zw = ln(value / reference) at t = 0 and 1.
+// Sqrt: fraction inv.x at t = 0, inv.y = 1 / width of the extent, inv.z = the
+//       signed root at t = 0, inv.w = how much it grows up to t = 1.
+float extent_fraction(float t, vec4 inv, bool log_axis) {
+    if (log_axis) {
+        float d = mix(inv.z, inv.w, t);
+        float e = abs(d) < 0.01 ? d * (1.0 + d * (0.5 + d / 6.0)) : exp(d) - 1.0;
+        return inv.x + inv.y * e;
+    }
+    float d = inv.w * t;
+    float r = inv.z + d;
+    float s = r * inv.z >= 0.0 ? d * (abs(r) + abs(inv.z)) : r * abs(r) - inv.z * abs(inv.z);
+    return inv.x + inv.y * s;
+}
+
+// Colours are mixed premultiplied: what an invisible texel holds must not show.
+vec4 premultiplied(vec4 s, bool rgba) {
+    return rgba ? vec4(s.rgb * s.a, s.a) : s;
+}
+vec4 straight(vec4 s, bool rgba) {
+    return rgba && s.a > 0.0 ? vec4(s.rgb / s.a, s.a) : s;
+}
 
 bool usable(vec4 s, bool rgba) {
     return rgba || !(isnan(s.r) || isinf(s.r));
@@ -63,20 +94,28 @@ vec4 pixel_mean(vec2 p, vec2 cells, ivec2 size, bool rgba, vec4 centre) {
         vec4 s    = texelFetch(values_tex, clamp(ivec2(at), ivec2(0), size - 1), 0);
         if (usable(s, rgba)) {
             float w = max(part.x, 0.0) * max(part.y, 0.0);
-            sum += rgba ? vec4(s.rgb * s.a, s.a) * w : s * w;
+            sum += premultiplied(s, rgba) * w;
             weight += w;
         }
     }
     if (weight <= 0.0)
         return centre;
-    sum /= weight;
-    return rgba && sum.a > 0.0 ? vec4(sum.rgb / sum.a, sum.a) : sum;
+    return straight(sum / weight, rgba);
 }
 
 void main() {
     uint  flags = uint(dash_count);
     ivec2 size  = textureSize(values_tex, 0);
-    vec2  uv    = v_uv;
+    vec2  at    = v_uv;   // fraction of the extent
+    if ((flags & (FLAG_X_LOG | FLAG_X_SQRT)) != 0u)
+        at.x = extent_fraction(v_uv.x,
+                               vec4(line_width, point_size, data_offset_x, data_offset_y),
+                               (flags & FLAG_X_LOG) != 0u);
+    if ((flags & (FLAG_Y_LOG | FLAG_Y_SQRT)) != 0u)
+        at.y = extent_fraction(v_uv.y,
+                               vec4(dash_pattern[6], dash_pattern[7], _pad2[0], _pad2[1]),
+                               (flags & FLAG_Y_LOG) != 0u);
+    vec2  uv    = at;
     if ((flags & FLAG_ORIGIN_UPPER) != 0u)
         uv.y = 1.0 - uv.y;
 
@@ -86,26 +125,24 @@ void main() {
     vec2  pc      = clamp(p, vec2(0.0), vec2(size - 1));
     ivec2 nearest = clamp(ivec2(floor(pc + 0.5)), ivec2(0), size - 1);
 
+    bool rgba = (flags & FLAG_RGBA) != 0u;
+
     // Samples per pixel along the grid's columns and rows.  One to a pixel, but
     // for rounding, is shown as it is.
-    vec2 cells = fwidth(v_uv) * vec2(size);
+    vec2 cells = fwidth(at) * vec2(size);
 
     vec4 s;
     if (any(greaterThan(cells, vec2(1.01)))) {
-        s = pixel_mean(pc,
-                       cells,
-                       size,
-                       (flags & FLAG_RGBA) != 0u,
-                       texelFetch(values_tex, nearest, 0));
+        s = pixel_mean(pc, cells, size, rgba, texelFetch(values_tex, nearest, 0));
     } else if ((flags & FLAG_BILINEAR) != 0u) {
         ivec2 i0 = ivec2(floor(pc));
         ivec2 i1 = min(i0 + 1, size - 1);
         vec2  f  = pc - vec2(i0);
-        vec4  a  = texelFetch(values_tex, i0, 0);
-        vec4  b  = texelFetch(values_tex, ivec2(i1.x, i0.y), 0);
-        vec4  c  = texelFetch(values_tex, ivec2(i0.x, i1.y), 0);
-        vec4  d  = texelFetch(values_tex, i1, 0);
-        s = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        vec4  a  = premultiplied(texelFetch(values_tex, i0, 0), rgba);
+        vec4  b  = premultiplied(texelFetch(values_tex, ivec2(i1.x, i0.y), 0), rgba);
+        vec4  c  = premultiplied(texelFetch(values_tex, ivec2(i0.x, i1.y), 0), rgba);
+        vec4  d  = premultiplied(texelFetch(values_tex, i1, 0), rgba);
+        s = straight(mix(mix(a, b, f.x), mix(c, d, f.x), f.y), rgba);
         // A NaN neighbour poisons the blend: fall back to the nearest sample.
         if (isnan(s.r))
             s = texelFetch(values_tex, nearest, 0);
@@ -113,7 +150,7 @@ void main() {
         s = texelFetch(values_tex, nearest, 0);
     }
 
-    if ((flags & FLAG_RGBA) != 0u) {
+    if (rgba) {
         float a = s.a * color.a;
         if (a <= 0.0)
             discard;

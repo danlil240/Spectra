@@ -359,10 +359,8 @@ void Renderer::render_plot_text(Figure& figure)
                 const auto* img = dynamic_cast<const ImageSeries*>(sp.get());
                 if (!img || !img->visible())
                     continue;
-                const float cell_w = std::abs(data_to_px_x(img->x1()) - data_to_px_x(img->x0()))
-                                     / static_cast<float>(img->cols());
-                const float cell_h = std::abs(data_to_px_y(img->y1()) - data_to_px_y(img->y0()))
-                                     / static_cast<float>(img->rows());
+                const float cell_w = image_cell_px(img->x0(), img->x1(), img->cols(), data_to_px_x);
+                const float cell_h = image_cell_px(img->y0(), img->y1(), img->rows(), data_to_px_y);
                 if (!image_cell_labels_fit(*img, cell_w, cell_h, font))
                     continue;
                 if (!clipped)
@@ -409,11 +407,16 @@ void Renderer::render_plot_text(Figure& figure)
                 text_renderer_.clear_clip_rect();
         }
 
+        // Texts at a place in the data end at the plot's edge.
+        const bool shows_data = vp.w > 0.0f && vp.h > 0.0f;
+        if (shows_data)
+            text_renderer_.set_clip_rect(vp.x, vp.y, vp.x + vp.w, vp.y + vp.h);
+
         // ── ShapeSeries text annotations (data-space text labels) ──
         for (const auto& sp : axes.series())
         {
             auto* shape = dynamic_cast<const ShapeSeries*>(sp.get());
-            if (!shape || !shape->visible() || shape->text_annotations().empty())
+            if (!shows_data || !shape || !shape->visible() || shape->text_annotations().empty())
                 continue;
 
             const auto& sc = shape->color();
@@ -421,6 +424,8 @@ void Renderer::render_plot_text(Figure& figure)
             {
                 float px = data_to_px_x(shape->x_offset() + ann.x);
                 float py = data_to_px_y(shape->y_offset() + ann.y);
+                if (!std::isfinite(px) || !std::isfinite(py))
+                    continue;
 
                 // Determine text color: use annotation color if set, else series color
                 Color    tc        = (ann.text_color.a > 0.01f) ? ann.text_color : sc;
@@ -448,11 +453,10 @@ void Renderer::render_plot_text(Figure& figure)
             }
         }
 
-        // ── Axes text annotations (Axes::text / Axes::annotate), clipped to the plot area ──
-        if (!axes.annotations().empty() && vp.w > 0.0f && vp.h > 0.0f)
+        // ── Axes text annotations (Axes::text / Axes::annotate) ──
+        if (!axes.annotations().empty() && shows_data)
         {
             const uint32_t default_rgba = color_to_rgba(colors.text_primary);
-            text_renderer_.set_clip_rect(vp.x, vp.y, vp.x + vp.w, vp.y + vp.h);
             for (const auto& ann : axes.annotations())
             {
                 if (!ann || !ann->visible())
@@ -514,8 +518,8 @@ void Renderer::render_plot_text(Figure& figure)
                 }
                 draw(px, py, rgba);
             }
-            text_renderer_.clear_clip_rect();
         }
+        text_renderer_.clear_clip_rect();
     }
 
     // ── 3D Axes: billboarded tick labels, axis labels, title ──
@@ -571,16 +575,15 @@ void Renderer::render_plot_text(Figure& figure)
                                            static_cast<TextVAlign>(t.valign),
                                            f.scale);
         };
-        for (const PlacedText3D& t : text.ticks)
-            draw_depth(t, tf3, tick_col3);
-        for (const auto& t : text.arrows)
+        const auto axis_color = [](const Color& c)
         {
             auto byte = [](float v) { return static_cast<uint32_t>(v * 255.0f + 0.5f); };
-            draw_depth(t,
-                       lf3,
-                       byte(t.color.r) | byte(t.color.g) << 8 | byte(t.color.b) << 16
-                           | byte(t.color.a) << 24);
-        }
+            return byte(c.r) | byte(c.g) << 8 | byte(c.b) << 16 | byte(c.a) << 24;
+        };
+        for (const auto& t : text.ticks)
+            draw_depth(t, tf3, t.color ? axis_color(*t.color) : tick_col3);
+        for (const auto& t : text.arrows)
+            draw_depth(t, lf3, axis_color(t.color));
 
         if (!text.title.text.empty())
         {

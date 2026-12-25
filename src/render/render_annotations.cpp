@@ -312,7 +312,7 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
     std::vector<std::string> labels;
     labels.reserve(entries.size());
     for (const Series* s : entries)
-        labels.push_back(legend_layout::entry_label(axes, *s));
+        labels.push_back(legend_text(axes, *s));
 
     // Only the automatic size may fall back to the smaller tick font before
     // entries are summarised; an explicit font_size is always honoured.
@@ -363,10 +363,10 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
     { annotation_draws_.push_back({k, first, count, pc}); };
 
     // ── Box: background + border ──
+    // LegendConfig::uses_*_color: black RGB without the has_* flag = theme colour.
+    const Color bg =
+        config.uses_bg_color() ? config.bg_color : theme_color(tc.tooltip_bg, theme_, 0.9f);
     {
-        // LegendConfig::uses_*_color: black RGB without the has_* flag = theme colour.
-        const Color bg =
-            config.uses_bg_color() ? config.bg_color : theme_color(tc.tooltip_bg, theme_, 0.9f);
         const Color         border = config.uses_border_color() ? config.border_color
                                                                 : theme_color(tc.border_subtle, theme_);
         SeriesPushConstants pc{};
@@ -411,6 +411,13 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
             mpc.marker_type = static_cast<uint32_t>(style);
             mpc.point_size  = size;
             mpc.marker_size = size;
+            if (swatch.kind == SwatchKind::Line)   // clear of the line, as in the plot
+            {
+                mpc.dash_pattern[4] = bg.r;
+                mpc.dash_pattern[5] = bg.g;
+                mpc.dash_pattern[6] = bg.b;
+                mpc.dash_pattern[7] = 1.0f;
+            }
             add(AnnotationDraw::Kind::Marker, b.point(cx, my), 1, mpc);
         };
 
@@ -418,18 +425,13 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
         {
             case SwatchKind::Line:
             {
-                const float lw = std::clamp(swatch.line_width, 1.0f, 4.0f);
-                pc.line_width  = lw;
-                pc.line_style  = static_cast<uint32_t>(swatch.line_style);
-                if (swatch.line_style != LineStyle::Solid && swatch.line_style != LineStyle::None)
-                {
-                    // Shorter-than-usual dashes so a pattern repeat fits the swatch.
-                    const DashPattern dp = get_dash_pattern(swatch.line_style, lw * 0.6f);
-                    for (int k = 0; k < dp.count && k < 8; ++k)
-                        pc.dash_pattern[k] = dp.segments[k];
-                    pc.dash_total = dp.total;
-                    pc.dash_count = dp.count;
-                }
+                pc.line_width        = legend_line_width(swatch);
+                pc.line_style        = static_cast<uint32_t>(swatch.line_style);
+                const DashPattern dp = legend_dash_pattern(swatch.line_style, WIDTH);
+                for (int k = 0; k < dp.count && k < 8; ++k)
+                    pc.dash_pattern[k] = dp.segments[k];
+                pc.dash_total = dp.total;
+                pc.dash_count = dp.count;
                 add(AnnotationDraw::Kind::Segment, b.segment(x, cy, x + WIDTH, cy), 2, pc);
                 if (swatch.marker != MarkerStyle::None)
                     marker(swatch.marker, cy, std::clamp(swatch.marker_size, 4.0f, 10.0f));

@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -420,6 +421,11 @@ TEST(FigureDecoration, LegendSwatchShowsHowTheSeriesIsDrawn)
     EXPECT_EQ(legend_swatch(ax.chunked_line().width(5.0f)).line_width, 5.0f);
     EXPECT_EQ(legend_swatch(ax.scatter(kX, kY).size(9.0f)).marker_size, 9.0f);
     EXPECT_EQ(legend_swatch(ax.scatter(kX, kY)).marker, MarkerStyle::FilledCircle);
+    EXPECT_EQ(
+        legend_swatch(
+            LineSeries3D(kX, kX, kX).line_style(LineStyle::None).marker_style(MarkerStyle::Square))
+            .kind,
+        SwatchKind::Marker);
     EXPECT_EQ(legend_swatch(ax.stem(kX, kY)).kind, SwatchKind::Stem);
     EXPECT_EQ(legend_swatch(ax.stem(kX, kY)).marker, MarkerStyle::FilledCircle);
     EXPECT_EQ(legend_swatch(ax.stem(kX, kY).show_heads(false)).marker, MarkerStyle::None);
@@ -473,6 +479,65 @@ TEST(FigureDecoration, ColormappedScatterShowsTheMiddleOfItsColormapInTheLegend)
         return rgba;
     };
     EXPECT_EQ(swatch(true), swatch(false));
+}
+
+// Whatever the width of the line, on screen, in PNG and in SVG.
+TEST(FigureDecoration, LegendTellsTheDashStylesApart)
+{
+    constexpr LineStyle STYLES[] = {LineStyle::Dashed,
+                                    LineStyle::Dotted,
+                                    LineStyle::DashDot,
+                                    LineStyle::DashDotDot};
+    for (const float width : {1.0f, 2.0f, 3.0f, 4.0f, 10.0f})
+    {
+        SCOPED_TRACE(width);
+        std::set<std::string>        exported;
+        std::set<std::vector<float>> drawn;
+        for (const LineStyle style : STYLES)
+        {
+            SCOPED_TRACE(static_cast<int>(style));
+            Figure fig({.width = 600, .height = 400});
+            fig.subplot(1, 1, 1).line(kX, kY).line_style(style).width(width).label("a");
+            fig.compute_layout();
+
+            // The sample is the last dashed line of the picture.
+            const std::string svg  = SvgExporter::to_string(fig);
+            const size_t      dash = svg.rfind("stroke-dasharray=\"");
+            ASSERT_NE(dash, std::string::npos);
+            const size_t      first = dash + 18;
+            const std::string array = svg.substr(first, svg.find('"', first) - first);
+            exported.insert(array);
+            const std::string tag = svg.substr(svg.rfind('<', dash), 600);
+            EXPECT_EQ(tag.rfind("<line", 0), 0u) << tag;
+            const size_t       at     = tag.find("stroke-width=\"");
+            const float        stroke = std::stof(tag.substr(at + 14));
+            std::istringstream in(array);
+            float              on = 0, off = 0, period = 0;
+            char               comma = 0;
+            while (in >> on >> comma >> off)
+            {
+                EXPECT_GE(off - stroke, 1.0f) << array;   // the caps leave a gap
+                period += on + off;
+                in >> comma;
+            }
+            EXPECT_GT(period, 0.0f) << array;
+            EXPECT_LE(period, legend_swatch_size::WIDTH) << array;
+
+            GpuFrame   gpu(fig);
+            const auto sample =
+                std::find_if(gpu.backend.draws.rbegin(),
+                             gpu.backend.draws.rend(),
+                             [](const LoggedDraw& d) { return d.pipeline == PipelineType::Line; });
+            ASSERT_NE(sample, gpu.backend.draws.rend());
+            EXPECT_GT(sample->pc.dash_total, 0.0f);
+            EXPECT_LE(sample->pc.dash_total, legend_swatch_size::WIDTH);
+            EXPECT_LE(sample->pc.line_width, 2.0f);
+            drawn.insert(std::vector<float>(sample->pc.dash_pattern,
+                                            sample->pc.dash_pattern + sample->pc.dash_count));
+        }
+        EXPECT_EQ(exported.size(), 4u);
+        EXPECT_EQ(drawn.size(), 4u);
+    }
 }
 
 TEST(FigureDecoration, ExportedFillSwatchIsASmallSquare)
@@ -572,6 +637,61 @@ TEST(FigureDecoration, ScreenShapeTextFollowsItsSeries)
     const std::string shown = text(0.0, 5.0f, true);
     EXPECT_EQ(text(3.0, 2.0f, true), shown);
     EXPECT_LT(text(0.0, 5.0f, false).size(), shown.size());
+}
+
+// A text at a place in the data is not drawn over the plot next to it.
+TEST(FigureDecoration, TextsInTheDataEndAtTheEdgeOfTheirPlot)
+{
+    for (const float turned : {0.0f, 30.0f, 135.0f})
+    {
+        SCOPED_TRACE(turned);
+        Figure fig({.width = 900, .height = 400});
+        auto&  ax = fig.subplot(1, 2, 1);
+        fig.subplot(1, 2, 2);
+        ax.xlim(0.0, 3.0);
+        ax.ylim(0.0, 3.0);
+        ax.shapes()
+            .text(2.8, 1.5, "over the edge")
+            .line_color(Color{1.0f, 0.0f, 0.0f, 1.0f})
+            .text(3.4, 1.5, "right of the plot")
+            .line_color(Color{1.0f, 0.0f, 0.0f, 1.0f});
+        ax.text(2.8, 2.8, "over the corner").rotation(turned).color(Color{1.0f, 0.0f, 0.0f, 1.0f});
+        fig.compute_layout();
+        const Rect vp = ax.viewport();
+
+        int                corners = 0;
+        float              right   = 0.0f;
+        std::istringstream drawn(GpuFrame(fig).backend.geometry_of(PipelineType::Text));
+        for (std::string vertex; drawn >> vertex;)
+        {
+            float    x = 0, y = 0, u = 0, v = 0;
+            unsigned rgba = 0;
+            if (std::sscanf(vertex.c_str(), "%f,%f,%f,%f,%x", &x, &y, &u, &v, &rgba) != 5
+                || rgba != 0xFF0000FFu)
+                continue;
+            ++corners;
+            right = std::max(right, x);
+            EXPECT_GE(x, vp.x - 0.01f);
+            EXPECT_LE(x, vp.x + vp.w + 0.01f);
+            EXPECT_GE(y, vp.y - 0.01f);
+            EXPECT_LE(y, vp.y + vp.h + 0.01f);
+        }
+        EXPECT_EQ(corners % 3, 0);
+        EXPECT_GT(corners, 24);
+        EXPECT_NEAR(right, vp.x + vp.w, 0.01f);   // cut, not left out
+
+        const std::string svg = SvgExporter::to_string(fig);
+        for (const char* text : {"over the edge", "over the corner"})
+        {
+            // Of the groups around it, one has the clip path of the plot.
+            const size_t at = svg.find(text);
+            ASSERT_NE(at, std::string::npos) << text;
+            const size_t group = svg.rfind("<g ", at);
+            EXPECT_NE(svg.substr(group, svg.find('>', group) - group).find("clip-path="),
+                      std::string::npos)
+                << text;
+        }
+    }
 }
 
 // ── Displays scaled where a window unit is a pixel (X11, Windows) ───────────

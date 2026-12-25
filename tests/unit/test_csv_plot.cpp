@@ -20,6 +20,8 @@
 #include "ui/figures/subplot_ops.hpp"
 #include "core/data_binding.hpp"
 #include "core/stored_samples.hpp"
+#include "core/mathtext.hpp"
+#include "draw/legend.hpp"
 
 using namespace spectra;
 
@@ -421,6 +423,42 @@ TEST(TimeAxis, SmallTimesOnlyChangeTheirLabels)
     EXPECT_DOUBLE_EQ(ax.xaxis_time_origin(), 0.0);
 }
 
+// Milli-, micro- and nanoseconds since 1970, as pandas, ROS and most loggers write.
+TEST(TimeAxis, UnixTimesInSmallerUnitsBecomeTheSameDates)
+{
+    for (const int zeros : {0, 3, 6, 9})
+    {
+        const std::string z(static_cast<size_t>(zeros), '0');
+        Figure            fig;
+        Axes&             ax   = fig.subplot(1, 1, 1);
+        const auto        data = parse("t,v,w\n1704326760" + z + ",1,4\n1704326761" + z
+                                + ",2,5\n1704326762" + z + ",3,6\n");
+        const LineSeries* line = plot_csv_column(ax, *data, "f.csv", 0, 1);
+        ASSERT_NE(line, nullptr);
+        ax.vline(1704326761.0 * std::pow(10.0, zeros));
+        ax.hline(2.0);
+        ax.xlim(1704326760.0 * std::pow(10.0, zeros), 1704326761.0 * std::pow(10.0, zeros));
+
+        set_x_axis_datetime(ax, true);
+        EXPECT_NEAR(abs_x(*line, 0), 1704326760.0, 1e-5) << zeros;
+        EXPECT_NEAR(abs_x(*line, 2), 1704326762.0, 1e-5) << zeros;
+        EXPECT_NEAR(ax.x_limits().min, 1704326760.0, 1e-5) << zeros;
+        EXPECT_NEAR(ax.x_limits().max, 1704326761.0, 1e-5) << zeros;
+        const auto& vline = dynamic_cast<const LineSeries&>(*ax.series()[1]);
+        EXPECT_NEAR(abs_x(vline, 0), 1704326761.0, 1e-5) << zeros;
+        const auto& hline = dynamic_cast<const LineSeries&>(*ax.series()[2]);
+        EXPECT_LT(abs_x(hline, 0), 0.0) << zeros;
+
+        // Another column of the file goes to the same times.
+        const LineSeries* later = plot_csv_column(ax, *data, "f.csv", 0, 2);
+        ASSERT_NE(later, nullptr);
+        EXPECT_NEAR(abs_x(*later, 2), 1704326762.0, 1e-5) << zeros;
+
+        set_x_axis_datetime(ax, false);
+        EXPECT_NEAR(abs_x(*line, 2), 2.0, 1e-5) << zeros;
+    }
+}
+
 TEST(TimeAxis, LogTimeStartsAtZeroAndLaterSeriesShareTheOrigin)
 {
     Figure fig;
@@ -606,6 +644,35 @@ TEST(CsvPlot, AddingAColumnRefitsAnUnzoomedView)
 
 // QA S1-36 / S5-19: the same column name from two files was shown as "alt"
 // twice in the legend, with nothing to tell which file each came from.
+// The axis labels and the legends of pictures read "$...$" as math; the name of a
+// column is none.  The user's own text is.
+TEST(CsvPlot, DollarSignsInColumnNamesAreDrawn)
+{
+    const std::string names[] =
+        {"cost_$ vs rev_$", "$A_open - $B_close", "Price ($); Fee ($)", "$x$", "Price ($)", "a\\$"};
+    for (const std::string& name : names)
+    {
+        SCOPED_TRACE(name);
+        const auto  data = parse(name + ",y_1\n0,1\n1,2\n");
+        const auto  same = parse("t," + name + "\n0,1\n1,2\n");
+        Figure      fig;
+        Axes&       ax   = fig.subplot(1, 1, 1);
+        LineSeries* line = plot_csv_column(ax, *data, "a.csv", 0, 1);
+        ASSERT_NE(line, nullptr);
+        EXPECT_EQ(mathtext::to_plain_text(ax.xlabel()), name);
+        LineSeries* first  = plot_csv_column(ax, *same, "a$.csv", 0, 1);
+        const auto  legend = [&](const Series& s)
+        { return mathtext::to_plain_text(legend_text(ax, s)); };
+        EXPECT_EQ(first->label(), name);
+        EXPECT_EQ(legend(*first), name);
+        LineSeries* second = plot_csv_column(ax, *same, "b$.csv", 0, 1);
+        EXPECT_EQ(legend(*first), name + " (a$)");
+        EXPECT_EQ(legend(*second), name + " (b$)");
+        first->label("$\\alpha$");
+        EXPECT_EQ(legend(*first), "\xce\xb1");
+    }
+}
+
 TEST(CsvPlot, SameColumnFromTwoFilesIsNamedByFile)
 {
     const auto  a = parse("t,alt,speed\n0,1,5\n1,2,6\n");

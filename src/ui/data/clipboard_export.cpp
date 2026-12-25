@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "core/datetime_ticks.hpp"
+#include "core/mathtext.hpp"
 #include "core/series_columns.hpp"
 #include "core/data_binding.hpp"
 #include "core/stored_samples.hpp"
@@ -502,7 +503,7 @@ std::string build_figure_table(const Figure&           figure,
             series.push_back(&s);
             owners.emplace_back(&s, &ax);
             if (x_header.empty())
-                x_header = ax.xlabel();
+                x_header = mathtext::to_plain_text(ax.xlabel());
         });
     if (series.empty())
         return {};

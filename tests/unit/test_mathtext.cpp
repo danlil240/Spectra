@@ -291,3 +291,23 @@ TEST(MathText, InterMathtextWidth)
     // Greek command measured as its glyph, not as the source.
     EXPECT_FLOAT_EQ(inter_mathtext_width("$\\alpha$", 14.0f), inter_text_width("α", 14.0f));
 }
+
+// Names come from files: however deep they nest, they are drawn.
+TEST(MathText, DeepNestingIsTakenLiterally)
+{
+    const auto repeat = [](std::string_view part, int n)
+    {
+        std::string out;
+        for (int i = 0; i < n; ++i)
+            out += part;
+        return out;
+    };
+    constexpr int N = 200'000;
+    EXPECT_EQ(mathtext::to_plain_text("$" + repeat("{", 50) + "x$"), "x");
+    const std::string deep =
+        mathtext::to_plain_text("$" + repeat("{", N) + "x" + repeat("}", N) + "$");
+    EXPECT_NE(deep.find("{{{"), std::string::npos);
+    EXPECT_NE(deep.find('x'), std::string::npos);
+    EXPECT_FALSE(mathtext::parse("$" + repeat("\\mathrm", N) + "x$").empty());
+    EXPECT_FALSE(mathtext::parse("$" + repeat("x^{", N) + "y$").empty());
+}

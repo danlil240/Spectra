@@ -781,7 +781,16 @@ class InputHandler
         float             duration    = WHEEL_ANIM_DURATION;
         bool              running() const { return axes.id() != 0; }
     };
-    ViewGlide                                  glide_;
+    ViewGlide glide_;
+    struct WheelAnchor   // what the last 2D wheel step zoomed about
+    {
+        LivePtr<AxesBase> axes;
+        double            cursor_x = 0.0;
+        double            cursor_y = 0.0;
+        double            data_x   = 0.0;
+        double            data_y   = 0.0;
+    };
+    WheelAnchor                                wheel_anchor_;
     bool                                       smooth_wheel_   = false;
     bool                                       reduced_motion_ = false;
     Clock::time_point                          fine_scroll_{};   // last touchpad-like step

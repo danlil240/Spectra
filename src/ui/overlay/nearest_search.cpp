@@ -42,6 +42,8 @@ NearestSource source_of(const Series& series)
         s.y        = y_samples(*line);
         s.sorted   = line->x_is_sorted();
         s.segments = line->line_style() != LineStyle::None;
+        s.endless  = endless_axis(*line);
+        s.vertices = s.endless == Endless::No;
         count      = line->point_count();
     }
     else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&series))
@@ -68,8 +70,10 @@ NearestSource source_of(const Series& series)
     }
     else if (const auto* contour = dynamic_cast<const ContourSeries*>(&series))
     {
-        s.x        = contour->x_data();
-        s.y        = contour->y_data();
+        s.x = contour->x_data();
+        s.y = contour->y_data();
+        s.x_offset += contour->x_origin();
+        s.y_offset += contour->y_origin();
         s.vertices = false;
         s.segments = true;
         count      = std::min(s.x.size(), s.y.size());
@@ -352,7 +356,7 @@ class SampleSearch
         hit.found        = true;
         hit.axes         = axes_->index;
         hit.series_index = s.series_index;
-        hit.contour      = !s.vertices;
+        hit.contour      = !s.vertices && s.endless == Endless::No;
         hit.point_index  = index;
         hit.distance2    = dist2;
         return hit;
@@ -362,6 +366,9 @@ class SampleSearch
     void scan(const NearestSource& s, std::size_t begin, std::size_t end)
     {
         const AxisMapping& map = axes_->map;
+        // A line without ends goes from one side of the plot to the other.
+        const Rect&  vp   = map.viewport();
+        const double left = vp.x, right = left + vp.w, top = vp.y, bottom = top + vp.h;
         out_.samples_examined += end - begin;
         bool   prev = false;   // the sample before can be drawn, at:
         float  px = 0.0f, py = 0.0f;
@@ -370,8 +377,10 @@ class SampleSearch
         {
             // Projected in axis space, exactly like the renderer: the sample found
             // is the one drawn under the pointer.
-            const double x     = s.x[i] + s.x_offset;
-            const double y     = s.y[i] + s.y_offset;
+            const double x     = s.endless == Endless::AlongX ? map.to_data_x(i == 0 ? left : right)
+                                                              : s.x[i] + s.x_offset;
+            const double y     = s.endless == Endless::AlongY ? map.to_data_y(i == 0 ? top : bottom)
+                                                              : s.y[i] + s.y_offset;
             const bool   has_x = std::isfinite(x) && map.x_drawable(x);
             const bool   drawn = has_x && std::isfinite(y) && map.y_drawable(y);
             const float  sx    = has_x ? static_cast<float>(map.to_screen_x(x)) : 0.0f;

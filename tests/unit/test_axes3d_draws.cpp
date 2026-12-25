@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string>
@@ -28,6 +29,7 @@
 #include <spectra/series_shapes3d.hpp>
 
 #include "core/axes3d.hpp"
+#include "draw/axes3d_labels.hpp"
 #include "draw/axes3d_view.hpp"
 #include "draw/series3d_module.hpp"
 #include "render/renderer.hpp"
@@ -461,6 +463,44 @@ TEST(Axes3DDraws, ExportSortsTheArrowsWithTheSeries)
     EXPECT_EQ(group.find("fill=\"#000000\""), std::string::npos) << group;
 }
 
+// A marker is painted after the segments that meet in it, as in the window.
+TEST(Axes3DDraws, ExportPaintsMarkersOverTheirLine)
+{
+    const std::vector<float> x{-0.6f, -0.2f, 0.3f, 0.7f};
+    const std::vector<float> y{0.6f, -0.3f, 0.1f, -0.6f};
+    const std::vector<float> flat(4, 0.0f);
+    for (const float azimuth : {20.0f, 110.0f, 200.0f, 290.0f})
+    {
+        SCOPED_TRACE(azimuth);
+        Figure fig({.width = 600, .height = 500});
+        auto&  ax = fig.subplot3d(1, 1, 1);
+        ax.scatter3d(x, y, flat).size(14.0f);
+        ax.line3d(x, y, flat).width(3.0f);
+        ax.camera().set_azimuth(azimuth).set_elevation(35.0f);
+        ax.zlim(-1.0, 1.0);
+        fig.compute_layout();
+        const std::string svg     = SvgExporter::to_string(fig);
+        size_t            markers = 0;
+        for (size_t at = svg.find("<use"); at != std::string::npos; at = svg.find("<use", at + 1))
+        {
+            const std::string tag = svg.substr(at, svg.find("/>", at) - at);
+            const auto        end = [&](const char* axis) {
+                return tag.substr(tag.find(axis) + 1,
+                                  tag.find('"', tag.find(axis) + 4) - tag.find(axis));
+            };
+            // As the end of a segment: x1="..." y1="..." or x2="..." y2="...".
+            const std::string at_x = end(" x=\"").substr(2);
+            const std::string at_y = end(" y=\"").substr(2);
+            ++markers;
+            for (const char* k : {"1", "2"})
+                EXPECT_EQ(svg.find(std::string("x") + k + "=" + at_x + " y" + k + "=" + at_y, at),
+                          std::string::npos)
+                    << tag;
+        }
+        EXPECT_EQ(markers, x.size());
+    }
+}
+
 // The colour a shader is given carries the opacity, so the push constant that
 // multiplies it must not hold it again: 0.5 used to be drawn as 0.25.
 TEST(Axes3DDraws, OpacityIsAppliedOnce)
@@ -497,6 +537,42 @@ TEST(Axes3DDraws, OpacityIsAppliedOnce)
     EXPECT_NEAR(alphas[0], 0.3f, 1e-6f);   // the sphere: its own alpha times the opacity
     for (size_t i = 1; i < alphas.size(); ++i)
         EXPECT_NEAR(alphas[i], 0.5f, 1e-6f);
+}
+
+// AxisStyle's colours, as on 2D axes.
+TEST(Axes3DDraws, GridAndNamesTakeTheColoursOfTheStyle)
+{
+    const Color grid{1.0f, 0.0f, 0.0f, 0.8f};
+    const Color name{1.0f, 0.0f, 1.0f, 1.0f};
+    Figure      fig({.width = 800, .height = 600});
+    auto&       ax = fig.subplot3d(1, 1, 1);
+    ax.line3d(kX, kY, kZ);
+    ax.xlabel("X label");
+    const auto grid_colour = [&]
+    {
+        GpuFrame frame(fig);
+        for (const LoggedDraw& d : frame.backend.draws)
+            if (d.pipeline == PipelineType::GridOverlay3D)
+                return Color{d.pc.color[0], d.pc.color[1], d.pc.color[2], d.pc.color[3]};
+        return Color{};
+    };
+    const auto exported = [&](const char* colour)
+    {
+        const std::string svg = SvgExporter::to_string(fig);
+        size_t            n   = 0;
+        for (size_t at = 0; (at = svg.find(colour, at)) != std::string::npos; ++at)
+            ++n;
+        return n;
+    };
+    EXPECT_NE(grid_colour().r, 1.0f);
+    EXPECT_EQ(exported("#ff0000"), 0u);
+    ax.axis_style().grid_color  = grid;
+    ax.axis_style().label_color = name;
+    EXPECT_FLOAT_EQ(grid_colour().r, grid.r);
+    EXPECT_FLOAT_EQ(grid_colour().g, grid.g);
+    EXPECT_FLOAT_EQ(grid_colour().a, grid.a);
+    EXPECT_EQ(exported("#ff0000"), 1u);   // one path
+    EXPECT_GE(exported("#ff00ff"), 3u);   // the names
 }
 
 TEST(Axes3DDraws, EveryTypeIsFoundAndListsWhatItDraws)
@@ -930,9 +1006,19 @@ TEST(Axes3DDraws, ExportClipsSeriesToTheLimits)
     const std::string svg  = SvgExporter::to_string(fig);
 
     const auto line = parts_of(svg, "line3d");
-    ASSERT_EQ(line.size(), 1u);
-    EXPECT_TRUE(has_corner(line[0], *view.project({0.0, 0.0, -1.0}))) << line[0].text;
-    EXPECT_TRUE(has_corner(line[0], *view.project({0.0, 0.0, 1.0}))) << line[0].text;
+    ASSERT_FALSE(line.empty());
+    const auto low  = *view.project({0.0, 0.0, -1.0});
+    const auto high = *view.project({0.0, 0.0, 1.0});
+    const auto ends = [&](const Axes3DView::ScreenPoint& p)
+    { return std::ranges::any_of(line, [&](const SvgPart& part) { return has_corner(part, p); }); };
+    EXPECT_TRUE(ends(low));
+    EXPECT_TRUE(ends(high));
+    for (const SvgPart& part : line)
+        for (size_t i = 1; i < part.xy.size(); i += 2)
+        {
+            EXPECT_GE(part.xy[i], std::min(low.y, high.y) - 0.1f) << part.text;
+            EXPECT_LE(part.xy[i], std::max(low.y, high.y) + 0.1f) << part.text;
+        }
 
     EXPECT_EQ(parts_of(svg, "scatter3d").size(), 1u);
 
@@ -987,6 +1073,209 @@ TEST(Axes3DDraws, ArrowsAtTheFrontCornerKeepTheirNames)
     }
 }
 
+namespace
+{
+// Labels with the text sizes of a 13 px font, about.
+Axes3DLabels labels_of(const Figure& fig, const Axes3D& ax, const Axes3DView& view)
+{
+    const auto size = [](const std::string& t)
+    { return TextSize{7.0f * static_cast<float>(t.size()), 13.0f}; };
+    const Rect cell = axes3d_cell_rect(ax.viewport(),
+                                       fig.style(),
+                                       static_cast<float>(fig.width()),
+                                       static_cast<float>(fig.height()));
+    return axes3d_labels(ax,
+                         view,
+                         axes3d_ticks(ax),
+                         cell,
+                         {size, size, [&](const std::string& t, LabelFont) { return size(t); }});
+}
+}   // namespace
+
+// The numbers of x run from 0 to 1, those of y from 100 to 300: a name beside
+// the wrong ones is read as the other axis.
+TEST(Axes3DDraws, NamesOfTheAxesAreBesideTheirOwnNumbers)
+{
+    for (const float azimuth : {45.0f, 130.0f, 200.0f, 300.0f})
+        for (const float elevation : {15.0f, 30.0f, 60.0f})
+        {
+            SCOPED_TRACE(std::to_string(azimuth) + "/" + std::to_string(elevation));
+            Figure fig({.width = 900, .height = 700});
+            auto&  ax = fig.subplot3d(1, 1, 1);
+            ax.xlim(0.0, 1.0);
+            ax.ylim(100.0, 300.0);
+            ax.zlim(1000.0, 2000.0);
+            ax.xlabel("lon");
+            ax.ylabel("lat");
+            ax.camera().set_azimuth(azimuth).set_elevation(elevation);
+            fig.compute_layout();
+            const Axes3DView   view = axes3d_view(ax);
+            const Axes3DLabels text = labels_of(fig, ax, view);
+            for (const char* name : {"lon", "lat"})
+            {
+                const auto label = std::ranges::find(text.arrows, name, &PlacedText::text);
+                ASSERT_NE(label, text.arrows.end()) << name;
+                std::map<int, float> nearest;   // by axis: 0 (lon), 1 (lat), 2
+                for (const PlacedText3D& t : text.ticks)
+                {
+                    const double value = std::stod(t.text);
+                    const int    axis  = value <= 1.0 ? 0 : value <= 300.0 ? 1 : 2;
+                    const float  d     = std::hypot(t.x - label->x, t.y - label->y);
+                    nearest.try_emplace(axis, d);
+                    nearest[axis] = std::min(nearest[axis], d);
+                }
+                const bool lon = label->text == "lon";
+                EXPECT_LT(nearest[lon ? 0 : 1], nearest[lon ? 1 : 0]) << name;
+            }
+        }
+}
+
+// No text under an arrow, and the vertical arrow goes on from an edge that is drawn.
+TEST(Axes3DDraws, ArrowsLeaveTheLabelsFree)
+{
+    for (const float azimuth : {20.0f, 45.0f, 135.0f, 215.0f, 300.0f})
+        for (const float elevation : {-25.0f, 10.0f, 30.0f, 70.0f})
+        {
+            SCOPED_TRACE(std::to_string(azimuth) + "/" + std::to_string(elevation));
+            Figure fig({.width = 900, .height = 700});
+            auto&  ax = fig.subplot3d(1, 1, 1);
+            ax.xlim(0.0, 1.0);
+            ax.ylim(100.0, 300.0);
+            ax.zlim(1000.0, 2000.0);
+            ax.xlabel("longitude");
+            ax.ylabel("latitude");
+            ax.camera().set_azimuth(azimuth).set_elevation(elevation);
+            fig.compute_layout();
+            const Axes3DView   view = axes3d_view(ax);
+            const Axes3DLabels text = labels_of(fig, ax, view);
+            const Rect         cell = axes3d_cell_rect(ax.viewport(), fig.style(), 900.0f, 700.0f);
+            const auto         arrows = axis_arrows(ax, view, cell);
+
+            std::vector<PlacedText3D> all(text.ticks.begin(), text.ticks.end());
+            all.insert(all.end(), text.arrows.begin(), text.arrows.end());
+            for (const AxisArrow& arrow : arrows)
+            {
+                const auto from = view.project(arrow.line.from);
+                const auto to   = view.project(arrow.line.to);
+                ASSERT_TRUE(from && to);
+                for (const PlacedText3D& t : all)
+                {
+                    const float w  = 7.0f * static_cast<float>(t.text.size());
+                    const float x0 = t.halign == HAlign::Right    ? t.x - w
+                                     : t.halign == HAlign::Center ? t.x - w * 0.5f
+                                                                  : t.x;
+                    const float y0 = t.valign == VAlign::Middle ? t.y - 6.5f : t.y;
+                    for (int i = 0; i <= 50; ++i)
+                    {
+                        const float k = static_cast<float>(i) / 50.0f;
+                        const float x = from->x + (to->x - from->x) * k;
+                        const float y = from->y + (to->y - from->y) * k;
+                        EXPECT_FALSE(x > x0 && x < x0 + w && y > y0 && y < y0 + 13.0f) << t.text;
+                    }
+                }
+            }
+
+            const auto edges = box_lines(ax, view);
+            const vec3 base  = arrows[2].line.from;
+            EXPECT_TRUE(std::ranges::any_of(edges,
+                                            [&](const Line3D& e)
+                                            {
+                                                return e.from.x == base.x && e.to.x == base.x
+                                                       && e.from.y == base.y && e.to.y == base.y
+                                                       && e.to.z == base.z;
+                                            }));
+        }
+}
+
+// "-10, -5, 0, 2.5, 5": where the labels do not fit, every second one goes, not
+// the ones that happen to be in the way.
+TEST(Axes3DDraws, TickLabelsHaveAnEvenStep)
+{
+    bool thinned = false;
+    for (const float azimuth : {20.0f, 45.0f, 70.0f, 135.0f, 200.0f, 290.0f})
+        for (const float elevation : {8.0f, 20.0f, 45.0f})
+            for (const float text_scale : {1.0f, 2.0f})
+            {
+                SCOPED_TRACE(std::to_string(azimuth) + "/" + std::to_string(elevation) + " "
+                             + std::to_string(text_scale));
+                Figure fig({.width = 640, .height = 480});
+                auto&  ax = fig.subplot3d(1, 1, 1);
+                ax.xlim(-10.0, 5.0);
+                ax.ylim(100.0, 112.0);
+                ax.zlim(1000.0, 1010.0);
+                ax.camera().set_azimuth(azimuth).set_elevation(elevation);
+                fig.compute_layout();
+                ax.set_text_scale(text_scale);
+                std::map<int, std::vector<double>> shown;
+                for (const PlacedText3D& t : labels_of(fig, ax, axes3d_view(ax)).ticks)
+                {
+                    const double value = std::stod(t.text);
+                    shown[value < 50.0 ? 0 : value < 500.0 ? 1 : 2].push_back(value);
+                }
+                const Axes3DTicks all = axes3d_ticks(ax);
+                for (const auto& [axis, values] : shown)
+                {
+                    thinned =
+                        thinned || values.size() < all[static_cast<size_t>(axis)].labels.size() - 1;
+                    for (size_t i = 2; i < values.size(); ++i)
+                        EXPECT_NEAR(values[i] - values[i - 1], values[1] - values[0], 1e-9)
+                            << values[i];
+                }
+            }
+    EXPECT_TRUE(thinned);
+}
+
+// Zoomed in until no edge of the box is in sight: every axis still has numbers,
+// each on its grid line, and its name.
+TEST(Axes3DDraws, NumbersAreShownHoweverFarTheViewIsZoomedIn)
+{
+    for (const float azimuth : {45.0f, 130.0f, 300.0f})
+        for (const float zoom : {3.0f, 5.0f, 8.0f})
+        {
+            SCOPED_TRACE(std::to_string(azimuth) + " x" + std::to_string(zoom));
+            Figure fig({.width = 900, .height = 700});
+            auto&  ax = fig.subplot3d(1, 1, 1);
+            ax.xlim(0.0, 1.0);
+            ax.ylim(100.0, 300.0);
+            ax.zlim(1000.0, 2000.0);
+            ax.xlabel("lon");
+            ax.ylabel("lat");
+            ax.zlabel("alt");
+            ax.camera().set_azimuth(azimuth).set_elevation(30.0f);
+            ax.camera().set_distance(ax.camera().distance / zoom);
+            fig.compute_layout();
+            const Axes3DView   view  = axes3d_view(ax);
+            const Axes3DLabels text  = labels_of(fig, ax, view);
+            const auto         lines = grid_lines(ax, view, axes3d_ticks(ax));
+            std::set<int>      shown;
+            for (const auto& t : text.ticks)
+            {
+                const double value = std::stod(t.text);
+                const int    axis  = value <= 1.0 ? 0 : value <= 300.0 ? 1 : 2;
+                shown.insert(axis);
+                if (!t.color)   // at the edge
+                    continue;
+                float nearest = 1e9f;
+                for (const Line3D& l : lines)
+                {
+                    const double at[3]  = {l.from.x, l.from.y, l.from.z};
+                    const double end[3] = {l.to.x, l.to.y, l.to.z};
+                    if (at[axis] != end[axis] || std::abs(at[axis] - value) > 1e-6 * value)
+                        continue;
+                    for (int i = 0; i <= 4000; ++i)
+                        if (const auto p = view.project(l.from + (l.to - l.from) * (i / 4000.0)))
+                            nearest = std::min(nearest, std::hypot(p->x - t.x, p->y - t.y));
+                }
+                EXPECT_LT(nearest, 14.0f) << t.text;   // a line of text at most
+            }
+            EXPECT_EQ(shown.size(), 3u);
+            for (const char* name : {"lon", "lat", "alt"})
+                EXPECT_NE(std::ranges::find(text.arrows, name, &PlacedText::text),
+                          text.arrows.end())
+                    << name;
+        }
+}
+
 // Tick labels are placed first; an arrow label gives way to them, not they to it.
 TEST(Axes3DDraws, ExportKeepsTheTickLabelsOfTheWindow)
 {
@@ -1017,4 +1306,48 @@ TEST(Axes3DDraws, ExportKeepsTheTickLabelsOfTheWindow)
             };
             EXPECT_EQ(ticks(named), ticks(fig));
         }
+}
+
+// Dashes, markers and lone samples are in the export too.
+TEST(Axes3DDraws, ExportKeepsTheStyleOfALine)
+{
+    const float  gap = std::numeric_limits<float>::quiet_NaN();
+    const size_t n   = 2000;
+    Figure       fig({.width = 600, .height = 500});
+    auto&        ax = fig.subplot3d(1, 1, 1);
+    // Straight, of many samples.
+    std::vector<float> t(n);
+    for (size_t i = 0; i < n; ++i)
+        t[i] = static_cast<float>(i) / (n - 1);
+    const std::vector<float> zero(n, 0.0f);
+    auto& line = ax.line3d(t, zero, zero).width(3.0f).line_style(LineStyle::Dashed);
+    ax.xlim(0.0, 1.0);
+    ax.ylim(0.0, 1.0);
+    ax.zlim(0.0, 1.0);
+    fig.compute_layout();
+    const Axes3DView view = axes3d_view(ax);
+    const auto       a    = *view.project({0.0, 0.0, 0.0});
+    const auto       b    = *view.project({1.0, 0.0, 0.0});
+    const double     len  = std::hypot(b.x - a.x, b.y - a.y);
+    // How much of the line is drawn: dashes of 24 px, of which 3 are its round ends,
+    // and gaps of 12.
+    const auto drawn = [&]
+    {
+        double sum = 0.0;
+        for (const SvgPart& p : parts_of(SvgExporter::to_string(fig), "line3d"))
+            sum += std::hypot(p.xy.at(2) - p.xy.at(0), p.xy.at(3) - p.xy.at(1));
+        return sum;
+    };
+    EXPECT_NEAR(drawn(), len * 21.0 / 36.0, 24.0);
+    line.line_style(LineStyle::Solid);
+    EXPECT_NEAR(drawn(), len, 3.0);
+    line.line_style(LineStyle::None);
+    EXPECT_EQ(drawn(), 0.0);
+    line.marker_style(MarkerStyle::FilledCircle);
+    EXPECT_EQ(count_of(SvgExporter::to_string(fig), "<use"), n);
+
+    ax.clear_series();
+    const std::vector<float> lone{0.2f, gap, 0.5f, gap, 0.8f};
+    ax.line3d(lone, lone, lone);
+    EXPECT_EQ(parts_of(SvgExporter::to_string(fig), "line3d").size(), 3u);
 }

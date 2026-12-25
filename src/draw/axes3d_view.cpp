@@ -1,5 +1,6 @@
 #include "draw/axes3d_view.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace spectra
@@ -13,6 +14,53 @@ std::optional<Axes3DView::ScreenPoint> Axes3DView::project(const vec3& data) con
     return ScreenPoint{static_cast<float>(viewport.x + (c.x / c.w + 1.0) * 0.5 * viewport.w),
                        static_cast<float>(viewport.y + (c.y / c.w + 1.0) * 0.5 * viewport.h),
                        static_cast<float>(c.z / c.w)};
+}
+
+float Axes3DView::lifted_depth(const vec3& data, float px) const
+{
+    const vec4   c    = mat4_mul_vec4(data_to_clip, vec4{data - origin, 1.0});
+    const double span = viewport.h * std::abs(static_cast<double>(projection.m[5]));
+    const double lift = std::min(2.0 * px / span, 0.5) * c.w;
+    return static_cast<float>(
+        std::max((c.z + projection.m[10] * lift) / (c.w + projection.m[11] * lift), 0.0));
+}
+
+std::vector<float> Axes3DView::dash_phases(std::span<const float> x,
+                                           std::span<const float> y,
+                                           std::span<const float> z,
+                                           double                 period) const
+{
+    std::vector<float> out(x.size());
+    const auto         clip_of = [&](size_t i)
+    { return mat4_mul_vec4(data_to_clip, vec4{vec3{x[i], y[i], z[i]}, 1.0}); };
+    const auto finite = [](const vec4& c)
+    { return std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.w); };
+
+    double phase = 0.0;
+    vec4   last  = out.empty() ? vec4{} : clip_of(0);
+    for (size_t i = 1; i < out.size(); ++i)
+    {
+        const vec4 at = clip_of(i);
+        if (!finite(at) || !finite(last))
+            phase = 0.0;
+        else if (at.z >= 0.0 || last.z >= 0.0)
+        {
+            // Cut at the near plane, as line3d.vert does.
+            vec4 a = last;
+            vec4 b = at;
+            if (a.z < 0.0)
+                a = a + (b - a) * (a.z / (a.z - b.z));
+            else if (b.z < 0.0)
+                b = b + (a - b) * (b.z / (b.z - a.z));
+            const double length = std::hypot((b.x / b.w - a.x / a.w) * 0.5 * viewport.w,
+                                             (b.y / b.w - a.y / a.w) * 0.5 * viewport.h);
+            if (a.w > 0.0 && b.w > 0.0 && std::isfinite(length))
+                phase = std::fmod(phase + length, period);
+        }
+        out[i] = static_cast<float>(phase);
+        last   = at;
+    }
+    return out;
 }
 
 Axes3DView axes3d_view(const Axes3D& axes)

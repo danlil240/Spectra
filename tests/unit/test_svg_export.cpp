@@ -169,6 +169,29 @@ TEST(SvgExport, ContainsPathForLineSeries)
     EXPECT_NE(svg.find("stroke=\"#ff0000\""), std::string::npos);
 }
 
+// A sample between two gaps is a line without length, which its round caps make
+// a dot, and no dash pattern may leave it out.
+TEST(SvgExport, SampleBetweenTwoGapsIsADot)
+{
+    const float              gap = std::nanf("");
+    const std::vector<float> x   = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f};
+    const std::vector<float> y   = {1.0f, gap, 3.0f, gap, 2.0f};
+    for (const LineStyle style : {LineStyle::Solid, LineStyle::Dashed})
+    {
+        Figure fig({.width = 800, .height = 600});
+        fig.subplot(1, 1, 1).line(x, y).line_style(style);
+        fig.compute_layout();
+        const std::string svg = SvgExporter::to_string(fig);
+        ASSERT_NE(svg.find("class=\"axes\""), std::string::npos);
+        const size_t start = svg.find("<path class=\"line\"");
+        ASSERT_NE(start, std::string::npos);
+        const std::string path = svg.substr(start, svg.find('>', start) - start);
+        EXPECT_EQ(count_of(path, "M"), 3) << path;
+        EXPECT_NE(path.find("stroke-linecap=\"round\""), std::string::npos) << path;
+        EXPECT_EQ(path.find("stroke-dasharray"), std::string::npos) << path;
+    }
+}
+
 TEST(SvgExport, ContainsCirclesForScatterSeries)
 {
     auto        fig = make_scatter_figure();
@@ -489,6 +512,48 @@ TEST(SvgExport, ReferenceLinesAreClippedToSaneCoordinates)
     // hline spans +-1e12 in data space; no coordinate may explode.
     EXPECT_EQ(svg.find("00000000"), std::string::npos);
     EXPECT_NE(svg.find("stroke-dasharray"), std::string::npos);
+}
+
+// They cross the plot wherever the axes are: times in ms, y in ns, a narrow view.
+TEST(SvgExport, ReferenceLinesCrossThePlotAnywhere)
+{
+    const std::pair<double, double> views[] = {{0.0, 1.0},
+                                               {1.7e12, 100'000.0},
+                                               {1.7e18, 1e11},
+                                               {0.0, 1e-9},
+                                               {-3e13, 5.0}};
+    for (const auto& [at, span] : views)
+    {
+        SCOPED_TRACE(at);
+        Figure fig({.width = 640, .height = 480});
+        auto&  ax = fig.subplot(1, 1, 1);
+        ax.xlim(at, at + span);
+        ax.ylim(at, at + span);
+        ax.hline(at + 0.5 * span).color(rgb(1.0f, 0.0f, 1.0f));
+        ax.vline(at + 0.5 * span).color(rgb(0.0f, 1.0f, 1.0f));
+        fig.compute_layout();
+        const Rect        vp  = ax.viewport();
+        const std::string svg = SvgExporter::to_string(fig);
+        for (const bool across : {true, false})
+        {
+            SCOPED_TRACE(across);
+            const std::string stroke = across ? "stroke=\"#ff00ff\"" : "stroke=\"#00ffff\"";
+            const size_t      at_    = svg.find(stroke);
+            ASSERT_NE(at_, std::string::npos);
+            const size_t start = svg.rfind('<', at_);
+            const size_t d     = svg.find(" d=\"M", start) + 5;
+            ASSERT_LT(d, svg.find('>', start));
+            float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+            ASSERT_EQ(std::sscanf(svg.c_str() + d, "%f %f %f %f", &x0, &y0, &x1, &y1), 4);
+            const float cx = vp.x + vp.w / 2;
+            const float cy = vp.y + vp.h / 2;
+            EXPECT_NEAR(across ? y0 : x0, across ? cy : cx, 0.6f);
+            EXPECT_NEAR(across ? y1 : x1, across ? cy : cx, 0.6f);
+            EXPECT_LE(across ? std::min(x0, x1) : std::min(y0, y1), (across ? vp.x : vp.y) + 0.1f);
+            EXPECT_GE(across ? std::max(x0, x1) : std::max(y0, y1),
+                      (across ? vp.x + vp.w : vp.y + vp.h) - 0.1f);
+        }
+    }
 }
 
 TEST(SvgExport, EveryMarkerStyleBecomesOneSymbol)

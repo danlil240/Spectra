@@ -104,6 +104,24 @@ def test_histogram_properties_and_samples():
     assert _vec(m, 0) == [1.0, 3.0, 2.0]          # NaN dropped
 
 
+def test_time_stamps_keep_their_seconds():
+    t0 = 1734000000.0  # floats are 128 s apart here
+    t = [t0 + 60 * i for i in range(10)]
+    ones = [1.0] * 10
+    sess = _Session()
+    ax = Axes(sess, 5, 0)
+    ax.bar(t, ones)
+    ax.bar(t, ones, horizontal=True)
+    ax.band(t, ones, ones)
+    ax.stem(t, ones)
+    ax.histogram(t)
+    for i, buf in enumerate(_samples(sess)):
+        xoff, yoff, _t, m = read_series(buf)
+        offset, other = (yoff, xoff) if i == 1 else (xoff, yoff)
+        assert [offset + v for v in _vec(m, 0)] == t
+        assert other == 0.0
+
+
 def test_band_properties_and_samples():
     sess = _Session()
     ax = Axes(sess, 5, 0)
@@ -150,6 +168,19 @@ def test_contour_with_coords_and_explicit_levels():
     assert _vec(m, 2) == [0.0, 1.0, 2.0, 3.0]     # z
     assert _vec(m, 3) == [10.0, 20.0]             # x_coords
     assert _vec(m, 4) == [100.0, 200.0]           # y_coords
+
+
+def test_contour_coords_keep_their_seconds():
+    t0 = 1734000000.0
+    sess = _Session()
+    ax = Axes(sess, 5, 0)
+    x, y = [t0, t0 + 10.0], [t0 + 1.0, t0 + 3.0]
+    s = ax.contour([[0.0, 1.0], [2.0, 3.0]], x=x, y=y)
+    s.set_data([[4.0, 5.0], [6.0, 7.0]])
+    for buf in _samples(sess):
+        xoff, yoff, _t, m = read_series(buf)
+        assert [xoff + v for v in _vec(m, 3)] == x
+        assert [yoff + v for v in _vec(m, 4)] == y
 
 
 def test_contour_without_coords_or_explicit_levels():

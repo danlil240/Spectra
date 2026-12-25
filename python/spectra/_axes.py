@@ -11,7 +11,7 @@ from . import _protocol as P
 from . import _codec as codec
 from . import _samples
 from ._doc_schema import ENUMS
-from ._series import _choose_data_origin, _unmasked
+from ._series import _choose_data_origin, _float32_exact, _shift, _unmasked
 
 if TYPE_CHECKING:
     from ._session import Session
@@ -156,20 +156,21 @@ class Axes:
         kind_values.update(_fill_style(fill_alpha, edge_width, edge_color))
         if names is not None:
             kind_values["categories"] = [n.replace("\x1f", " ") for n in names]
-        origin = 0.0   # of the value axis: dates need one, see Series.set_data
+        offsets = {}
+        starts = [float(bottom)] * len(xv)
         if bottoms is not None:
             starts = _floats(bottoms)
             if len(starts) != len(hv):
                 raise ValueError(f"bottoms has {len(starts)} values but heights has {len(hv)}")
             kind_values["bottoms"] = starts
-            origin = _choose_data_origin(starts)
-        offsets = {"x_offset" if horizontal else "y_offset": origin}
-        samples = _samples.bar(xv, hv, **offsets)
+            # Of the value axis: dates need one, see Series.set_data.
+            offsets["x_offset" if horizontal else "y_offset"] = _choose_data_origin(starts)
+        places, offsets["y_offset" if horizontal else "x_offset"] = _from_origin(xv)
+        samples = _samples.bar(places, hv, **offsets)
         if stacked is not None:
             self.set_bar_mode("stacked" if stacked else "grouped")
         series = self._add_stats_series("bar", label, "BarState", kind_values, samples)
-        series._bars = (xv, hv, [float(bottom)] * len(xv) if bottoms is None else starts,
-                        horizontal)
+        series._bars = (xv, hv, starts, horizontal)
         return series
 
     def histogram(
@@ -195,8 +196,10 @@ class Axes:
         kind_values = {"bins": nbins, "cumulative": bool(cumulative),
                        "density": bool(density)}
         kind_values.update(_fill_style(fill_alpha, edge_width, edge_color))
+        vals, origin = _from_origin(vals)
         return self._add_stats_series(
-            "histogram", label, "HistogramState", kind_values, _samples.histogram(vals))
+            "histogram", label, "HistogramState", kind_values,
+            _samples.histogram(vals, x_offset=origin))
 
     def band(
         self,
@@ -218,8 +221,9 @@ class Axes:
             )
         kind_values = {"fill_opacity": float(fill_opacity), "edge_width": float(edge_width),
                        "show_edges": bool(show_edges)}
+        xv, origin = _from_origin(xv)
         return self._add_stats_series(
-            "band", label, "BandState", kind_values, _samples.band(xv, lo, hi))
+            "band", label, "BandState", kind_values, _samples.band(xv, lo, hi, x_offset=origin))
 
     def stem(
         self,
@@ -236,8 +240,9 @@ class Axes:
             raise ValueError(f"x has {len(xv)} values but y has {len(yv)}")
         kind_values = {"baseline": float(baseline), "stem_width": float(stem_width),
                        "show_heads": bool(show_heads)}
+        xv, origin = _from_origin(xv)
         return self._add_stats_series(
-            "stem", label, "StemState", kind_values, _samples.stem(xv, yv))
+            "stem", label, "StemState", kind_values, _samples.stem(xv, yv, x_offset=origin))
 
     # ─── Grid series: images, heatmaps, contours ────────────────────────
     # Same add / properties / samples path as the statistical series above.
@@ -322,20 +327,24 @@ class Axes:
         if rows < 2 or cols < 2:
             raise ValueError("contour needs a grid of at least 2 x 2 values")
         xs, ys = _node_coords(x, y, cols, rows)
+        offsets = {}
+        if xs is not None:
+            xs, offsets["x_offset"] = _from_origin(xs)
+            ys, offsets["y_offset"] = _from_origin(ys)
         count, explicit = _levels_arg(levels)
         kind_values = {"width": float(linewidth), "level_count": count}
         if explicit:
             kind_values["levels"] = explicit
         series = self._add_stats_series(
             "contour", label, "ContourState", kind_values,
-            _samples.contour(cols, rows, flat, xs, ys))
+            _samples.contour(cols, rows, flat, xs, ys, **offsets))
         with _removed_on_error(self, series):
             _apply_cmap(series, cmap, vmin, vmax, flat)
 
         def replace(new) -> None:
             if (vmin is None) != (vmax is None):
                 _apply_cmap(series, None, vmin, vmax, new)
-            series._set_samples(_samples.contour(cols, rows, new, xs, ys))
+            series._set_samples(_samples.contour(cols, rows, new, xs, ys, **offsets))
 
         series._grid = (rows, cols, 1, replace)
         return series
@@ -1146,6 +1155,27 @@ def _floats(data) -> List[float]:
     return _to_list(data)
 
 
+def _from_origin(values) -> Tuple["object", float]:
+    """``(offsets, origin)`` of positions that go as float32: time stamps keep their seconds."""
+    origin = _choose_data_origin(values)
+    return (_shift(values, origin) if origin else values), origin
+
+
+def _with_doubles(values: dict) -> dict:
+    """@p values of an AnnotationState with the doubles beside the coordinates in it (see
+    the schema), 0 where float32 holds the number."""
+    out = dict(values)
+    arrow = values.get("arrow_to")
+    if arrow is not None:
+        ax, ay = arrow.values() if isinstance(arrow, dict) else arrow
+        values = {**values, "arrow_x": ax, "arrow_y": ay}
+    for name in ("x", "y", "arrow_x", "arrow_y"):
+        if name in values:
+            v = values[name]
+            out[name + "64"] = 0.0 if _float32_exact(v) or v != v else v
+    return out
+
+
 def _coord(v) -> float:
     """One position on an axis: a number, or a date as in the data (Unix seconds)."""
     from . import _easy
@@ -1364,7 +1394,7 @@ class TextAnnotation:
                 values["halo_color"] = rgba(15)
             values["halo_width"] = num(style[19], 2.0, 0.0, 1000.0)
             values["rotation"] = num(style[20], 0.0, -1.0e6, 1.0e6)
-        return values
+        return _with_doubles(values)
 
     def _send(self, append: bool = False) -> None:
         if self._index < 0:
@@ -1400,8 +1430,12 @@ class TextAnnotation:
         if not values:
             return self
         ax = self._axes
+        # A 0 only where it takes the place of a double.
+        before = _with_doubles({"x": self._x, "y": self._y, "arrow_to": self._arrow})
+        sent = {name: v for name, v in _with_doubles(values).items()
+                if name in values or v != 0.0 or before.get(name)}
         ax._session._set_properties(ax._figure_id, P.NODE_ANNOTATION, ax._index,
-                                    "AnnotationState", values, annotation=self._index)
+                                    "AnnotationState", sent, annotation=self._index)
         # The other setters send the whole annotation again.
         for name, value in values.items():
             if name == "box" and value is not None:

@@ -8,6 +8,8 @@
 #include <limits>
 #include <stdexcept>
 
+#include "data_origin.hpp"
+
 namespace spectra
 {
 
@@ -31,6 +33,21 @@ BandSeries& BandSeries::set_data(std::span<const float> x,
     rebuild_geometry();
     dirty_ = true;
     return *this;
+}
+
+void BandSeries::set_data_f64(std::span<const double> x,
+                              std::span<const double> lower,
+                              std::span<const double> upper)
+{
+    std::vector<double> bounds(lower.begin(), lower.end());
+    bounds.insert(bounds.end(), upper.begin(), upper.end());
+    const double x_origin = detail::choose_data_origin(x);
+    const double y_origin = detail::choose_data_origin(bounds);
+    set_data(std::span<const float>(detail::to_float_offsets(x, x_origin)),
+             std::span<const float>(detail::to_float_offsets(lower, y_origin)),
+             std::span<const float>(detail::to_float_offsets(upper, y_origin)));
+    x_offset_ = x_origin;
+    y_offset_ = y_origin;
 }
 
 void BandSeries::rebuild_geometry()
@@ -268,17 +285,28 @@ BoxPlotStats BoxPlotSeries::compute_stats(std::span<const float> values)
     return result;
 }
 
-BoxPlotSeries& BoxPlotSeries::add_box(float x_position, std::span<const float> values)
+// The stored form of the position `x` of a new box or violin.  The first one that
+// float rounds visibly becomes the series' x_offset; move(x) then moves the stored ones.
+template <typename Move>
+static float stored_position(double x, double& x_offset, bool& own_origin, const Move& move)
 {
-    auto s = compute_stats(values);
-    positions_.push_back(x_position);
-    stats_.push_back(std::move(s));
-    dirty_ = true;
-    rebuild_geometry();
-    return *this;
+    constexpr double VISIBLE_ERROR = 1e-3;
+    if (x_offset == 0.0 && std::isfinite(x)
+        && std::abs(static_cast<double>(static_cast<float>(x)) - x) > VISIBLE_ERROR)
+    {
+        x_offset   = x;
+        own_origin = true;
+        move(x);
+    }
+    return static_cast<float>(own_origin ? x - x_offset : x);
 }
 
-BoxPlotSeries& BoxPlotSeries::add_box(float                  x_position,
+BoxPlotSeries& BoxPlotSeries::add_box(double x_position, std::span<const float> values)
+{
+    return add_box(x_position, compute_stats(values));
+}
+
+BoxPlotSeries& BoxPlotSeries::add_box(double                 x_position,
                                       float                  median,
                                       float                  q1,
                                       float                  q3,
@@ -293,17 +321,19 @@ BoxPlotSeries& BoxPlotSeries::add_box(float                  x_position,
     s.whisker_low  = whisker_low;
     s.whisker_high = whisker_high;
     s.outliers.assign(outliers.begin(), outliers.end());
-
-    positions_.push_back(x_position);
-    stats_.push_back(std::move(s));
-    dirty_ = true;
-    rebuild_geometry();
-    return *this;
+    return add_box(x_position, std::move(s));
 }
 
-BoxPlotSeries& BoxPlotSeries::add_box(float x_position, BoxPlotStats stats)
+BoxPlotSeries& BoxPlotSeries::add_box(double x_position, BoxPlotStats stats)
 {
-    positions_.push_back(x_position);
+    positions_.push_back(stored_position(x_position,
+                                         x_offset_,
+                                         own_origin_,
+                                         [this](double origin)
+                                         {
+                                             for (float& p : positions_)
+                                                 p = static_cast<float>(p - origin);
+                                         }));
     stats_.push_back(std::move(stats));
     dirty_ = true;
     rebuild_geometry();
@@ -500,10 +530,18 @@ void BoxPlotSeries::rebuild_geometry()
 // ViolinSeries
 // ═══════════════════════════════════════════════════════════════════════════
 
-ViolinSeries& ViolinSeries::add_violin(float x_position, std::span<const float> values)
+ViolinSeries& ViolinSeries::add_violin(double x_position, std::span<const float> values)
 {
     ViolinData vd;
-    vd.x_position = x_position;
+    vd.x_position = stored_position(x_position,
+                                    x_offset_,
+                                    own_origin_,
+                                    [this](double origin)
+                                    {
+                                        for (ViolinData& v : violins_)
+                                            v.x_position =
+                                                static_cast<float>(v.x_position - origin);
+                                    });
     vd.values.assign(values.begin(), values.end());
     // Remove non-finite samples (NaN and +/-inf); a single inf would poison the KDE.
     vd.values.erase(std::remove_if(vd.values.begin(),
@@ -851,6 +889,14 @@ BarSeries& BarSeries::set_data(std::span<const float> positions, std::span<const
     return *this;
 }
 
+void BarSeries::set_data_f64(std::span<const double> positions, std::span<const double> heights)
+{
+    position_origin_ = detail::choose_data_origin(positions);
+    set_data(std::span<const float>(detail::to_float_offsets(positions, position_origin_)),
+             std::span<const float>(detail::to_float_offsets(heights, 0.0)));
+    (orientation_ == BarOrientation::Vertical ? x_offset_ : y_offset_) = position_origin_;
+}
+
 float BarSeries::bar_base(size_t i) const
 {
     return i < layout_bases_.size() ? layout_bases_[i] : baseline_;
@@ -948,6 +994,14 @@ StemSeries& StemSeries::set_data(std::span<const float> x, std::span<const float
     dirty_ = true;
     rebuild_geometry();
     return *this;
+}
+
+void StemSeries::set_data_f64(std::span<const double> x, std::span<const double> y)
+{
+    const double origin = detail::choose_data_origin(x);
+    set_data(std::span<const float>(detail::to_float_offsets(x, origin)),
+             std::span<const float>(detail::to_float_offsets(y, 0.0)));
+    x_offset_ = origin;
 }
 
 void StemSeries::rebuild_geometry()

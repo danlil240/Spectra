@@ -21,7 +21,8 @@ layout(set = 0, binding = 0) uniform FrameUBO {
 // Image use of the fields (see Renderer::draw_series_image):
 //   dash_pattern[0..1] = quad x0, x1; dash_pattern[2..3] = y0, y1 (relative
 //   to the view centre, like every other 2D vertex); dash_pattern[4..5] =
-//   vmin, vmax; dash_count = flags; color.a = opacity.
+//   vmin, vmax; dash_count = flags; color.a = opacity.  The fragment shader
+//   reads what it needs for log and sqrt axes from the other fields.
 layout(push_constant) uniform SeriesPC {
     vec4  color;
     float line_width;

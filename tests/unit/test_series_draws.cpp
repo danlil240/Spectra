@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <new>
 #include <numeric>
 #include <set>
@@ -791,6 +792,80 @@ std::vector<double> svg_values(const std::string& svg,
 
 }   // namespace
 
+// The default edge of a bar one pixel wide would be all there is to see of it.
+TEST(SeriesDraws, NarrowBarsLoseTheirDefaultEdge)
+{
+    const auto edge = [](double bars, bool horizontal, std::optional<Color> color)
+    {
+        const auto fill = [=](Axes& ax)
+        {
+            ax.bar(kX, kY).edge_color(color).orientation(horizontal ? BarOrientation::Horizontal
+                                                                    : BarOrientation::Vertical);
+            ax.xlim(0.0, horizontal ? 10.0 : bars);
+            ax.ylim(0.0, horizontal ? bars : 10.0);
+        };
+        const auto        d       = draws_of(fill);
+        const float       alpha   = d.size() > 1 ? d[1].pc.color[3] : 0.0f;
+        const std::string svg     = svg_of(fill);
+        const auto        opacity = svg_values(svg, "bar", "stroke-opacity");   // unless 1
+        EXPECT_EQ(svg_values(svg, "bar", "stroke-width").size(), d.size() - 1);
+        if (alpha > 0.0f)
+        {
+            EXPECT_NEAR(opacity.empty() ? 1.0 : opacity[0], alpha, 0.01);
+        }
+        return alpha;
+    };
+    for (const bool horizontal : {false, true})
+    {
+        SCOPED_TRACE(horizontal);
+        EXPECT_FLOAT_EQ(edge(10.0, horizontal, {}), 1.0f);
+        const float some = edge(horizontal ? 70.0 : 90.0, horizontal, {});
+        EXPECT_GT(some, 0.0f);
+        EXPECT_LT(some, 1.0f);
+        EXPECT_FLOAT_EQ(edge(1000.0, horizontal, {}), 0.0f);
+        // An edge that was asked for stays.
+        EXPECT_FLOAT_EQ(edge(1000.0, horizontal, colors::red), 1.0f);
+    }
+    std::vector<float> many(5000);
+    for (size_t i = 0; i < many.size(); ++i)
+        many[i] = static_cast<float>(i % 997);
+    EXPECT_EQ(pipelines(draws_of([&](Axes& ax) { ax.histogram(many, 900); })), "fill");
+}
+
+// A line does not run through its outlined markers: they are filled with the canvas.
+TEST(SeriesDraws, OutlinedMarkersOnALineAreClear)
+{
+    const std::vector<float> x{0.0f, 1.0f, 2.0f};
+    const auto               fill_of = [&](const char* format)
+    {
+        const auto draws = draws_of([&](Axes& ax) { ax.plot(x, x, format); }, /*dark=*/false);
+        for (const LoggedDraw& d : draws)
+            if (d.pipeline == PipelineType::Scatter)
+                return std::vector<float>(d.pc.dash_pattern + 4, d.pc.dash_pattern + 8);
+        return std::vector<float>{};
+    };
+    const std::vector<float> none(4, 0.0f);
+    for (const char* format : {"-o", "--s", ":^"})
+    {
+        SCOPED_TRACE(format);
+        const auto fill = fill_of(format);
+        ASSERT_EQ(fill.size(), 4u);
+        EXPECT_GT(fill[0], 0.9f);   // a light canvas
+        EXPECT_EQ(fill[3], 1.0f);
+    }
+    EXPECT_EQ(fill_of("o"), none);
+
+    const auto parts = [&](const char* format)
+    {
+        const std::string svg = svg_of([&](Axes& ax) { ax.plot(x, x, format); });
+        const size_t      at  = svg.find("<symbol");
+        return at == std::string::npos ? svg : svg.substr(at, svg.find("</symbol>", at) - at);
+    };
+    EXPECT_NE(parts("-o").find("fill=\"#"), std::string::npos) << parts("-o");
+    EXPECT_EQ(parts("o").find("fill=\"#"), std::string::npos) << parts("o");
+    EXPECT_EQ(parts("-O").find("fill=\"#"), std::string::npos) << parts("-O");
+}
+
 TEST(SeriesDraws, SvgOutlineAlphaMatchesTheRenderer)
 {
     auto       fill = [](Axes& ax) { ax.bar(kX, kY).color(Color{0.2f, 0.4f, 0.6f, 0.5f}); };
@@ -1252,6 +1327,7 @@ struct StreamBackend : DrawLogBackend
     BufferHandle create_buffer(BufferUsage usage, size_t bytes) override
     {
         const BufferHandle h = DrawLogBackend::create_buffer(usage, bytes);
+        sizes[h.id]          = bytes;
         if (usage == BufferUsage::Storage)
             storage_.insert(h.id);
         return h;
@@ -1269,6 +1345,7 @@ struct StreamBackend : DrawLogBackend
     }
 
     std::vector<std::pair<size_t, size_t>> written;   // first point, points
+    std::map<uint64_t, size_t>             sizes;     // of the buffers, in bytes
     std::vector<uint8_t>                   image;     // the last texture
 
    private:
@@ -1388,9 +1465,29 @@ TYPED_TEST_SUITE(StreamedSeries, StreamedTypes);
 
 }   // namespace
 
+// Room for more is made when the data grows, not for every plot.
+TYPED_TEST(StreamedSeries, ABufferHasRoomOnlyForDataThatGrows)
+{
+    const auto points = [&]
+    { return this->backend.sizes.at(this->backend.series_draws().at(0).buffer) / 8; };
+    this->draw("first");
+    EXPECT_EQ(points(), 100u);
+    this->draw("again");
+    EXPECT_EQ(points(), 100u);
+    this->grow(1);
+    this->draw("one more");
+    EXPECT_EQ(points(), 202u);
+    this->grow(101);
+    this->draw("up to the end");
+    EXPECT_EQ(points(), 202u);
+}
+
 TYPED_TEST(StreamedSeries, AppendsUploadOnlyTheNewPoints)
 {
     this->draw("first");
+    this->expect_all_written();
+    this->grow(1);
+    this->draw("the first growth makes room");
     this->expect_all_written();
     for (int i = 0; i < 5; ++i)
     {
@@ -1510,6 +1607,8 @@ TEST(SeriesDraws, StreamedLinesAndMarkersFollowTheirStyle)
             s.marker_style(MarkerStyle::Circle);
             draw("line and markers");
             ASSERT_EQ(backend.series_draws().size(), 2u);
+            grow(1);
+            draw("the first growth makes room");
             grow(3);
             s.erase_before(5.0f);
             draw("line and markers, append");

@@ -148,10 +148,9 @@ struct ChunkedLineSeries::Impl
     // The first point may pick the offsets of the series.
     void append_absolute(double px, double py, double& x_offset, double& y_offset)
     {
-        const bool   empty = x.empty();
-        const double xoff  = x_offset;
-        const double yoff  = y_offset;
-        detail::pick_stream_origins(px, py, empty, empty, x_offset, y_offset);
+        const double xoff = x_offset;
+        const double yoff = y_offset;
+        detail::pick_stream_origins(px, py, x.has_values(), y.has_values(), x_offset, y_offset);
         if (x_offset != xoff)
             picked_x = x_offset;
         if (y_offset != yoff)

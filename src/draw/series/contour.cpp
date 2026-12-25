@@ -12,8 +12,10 @@ SeriesGeometry geometry(const Series& s)
 {
     const auto&    contour = static_cast<const ContourSeries&>(s);
     SeriesGeometry g;
-    g.x = contour.x_data();
-    g.y = contour.y_data();
+    g.x       = contour.x_data();
+    g.y       = contour.y_data();
+    g.x_shift = contour.x_origin();
+    g.y_shift = contour.y_origin();
     return g;
 }
 

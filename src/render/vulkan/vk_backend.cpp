@@ -1540,9 +1540,23 @@ void VulkanBackend::destroy_buffer(BufferHandle handle)
         // be freed once a later submission has completed, guaranteeing
         // every in-flight command buffer has completed.
         // VUID-vkDestroyBuffer-buffer-00922 / VUID-vkFreeDescriptorSets-00309
-        pending_buffer_frees_.push_back({std::move(it->second), frame_counter_});
+        defer_free(std::move(it->second));
         buffers_.erase(it);
     }
+}
+
+void VulkanBackend::defer_free(BufferEntry&& entry)
+{
+    pending_buffer_bytes_ += bytes_of(entry);
+    pending_buffer_frees_.push_back({std::move(entry), frame_counter_});
+}
+
+VkDeviceSize VulkanBackend::bytes_of(const BufferEntry& entry)
+{
+    VkDeviceSize bytes = entry.gpu_buffer.size();
+    for (const BufferMemory& spare : entry.spares)
+        bytes += spare.gpu_buffer.size();
+    return bytes + (entry.device_copy ? entry.device_copy->gpu_buffer.size() : 0);
 }
 
 void VulkanBackend::flush_pending_buffer_frees(bool force_all)
@@ -1558,6 +1572,7 @@ void VulkanBackend::flush_pending_buffer_frees(bool force_all)
             if (force_all || vk::deferred_free_is_safe(d.frame_destroyed, completed_submit_))
             {
                 // Destroy the buffer now; the slot may be overwritten later.
+                pending_buffer_bytes_ -= bytes_of(d.entry);
                 free_buffer_memory(d.entry);
                 for (auto& spare : d.entry.spares)
                     free_buffer_memory(spare);
@@ -1693,7 +1708,7 @@ void VulkanBackend::drop_device_copy(BufferEntry& entry)
     BufferEntry gone;
     static_cast<BufferMemory&>(gone) = std::move(*entry.device_copy);
     entry.device_copy.reset();
-    pending_buffer_frees_.push_back({std::move(gone), frame_counter_});
+    defer_free(std::move(gone));
 }
 
 VulkanBackend::BufferMemory& VulkanBackend::memory_for_draw(BufferEntry& entry)
@@ -1705,8 +1720,7 @@ VulkanBackend::BufferMemory& VulkanBackend::memory_for_draw(BufferEntry& entry)
     constexpr VkDeviceSize MIN_BYTES        = 64 * 1024;
     if (!entry.device_copy && entry.written >= MIN_BYTES
         && frame_counter_ - entry.unchanged_since >= UNCHANGED_FRAMES
-        && device_copy_bytes_ + entry.gpu_buffer.size() <= device_copy_budget_
-        && !copy_to_device(entry))
+        && device_copy_bytes_ + entry.written <= device_copy_budget_ && !copy_to_device(entry))
         entry.unchanged_since = frame_counter_;   // try again later
     return entry.device_copy ? *entry.device_copy : entry;
 }
@@ -1716,7 +1730,7 @@ bool VulkanBackend::copy_to_device(BufferEntry& entry)
     BufferMemory copy;
     try
     {
-        copy = create_buffer_memory(entry.usage, entry.gpu_buffer.size(), true);
+        copy = create_buffer_memory(entry.usage, entry.written, true);
     }
     catch (const std::exception&)
     {
@@ -1780,6 +1794,14 @@ bool VulkanBackend::copy_to_device(BufferEntry& entry)
     }
     pending_upload_frees_.push_back({cmd, {}, frame_counter_});
     entry.device_copy = std::move(copy);
+    // The writes that needed copies of the host memory are over.
+    for (BufferMemory& spare : entry.spares)
+    {
+        BufferEntry gone;
+        static_cast<BufferMemory&>(gone) = std::move(spare);
+        defer_free(std::move(gone));
+    }
+    entry.spares.clear();
     return true;
 }
 

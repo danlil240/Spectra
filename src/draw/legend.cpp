@@ -1,11 +1,15 @@
 #include "draw/legend.hpp"
 
 #include <algorithm>
+#include <initializer_list>
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_stats.hpp>
+
+#include "core/data_binding.hpp"
+#include "core/mathtext.hpp"
 
 namespace spectra
 {
@@ -33,10 +37,7 @@ LegendSwatch legend_swatch(const Series& s)
     else if (const auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&s))
         line(chunked->width());
     else if (const auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
-    {
-        out.kind       = SwatchKind::Line;
-        out.line_width = l3->width();
-    }
+        line(l3->width());
     else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
     {
         out.kind        = SwatchKind::Marker;
@@ -67,6 +68,55 @@ LegendSwatch legend_swatch(const Series& s)
     if (out.kind == SwatchKind::Marker && out.marker == MarkerStyle::None)
         out.marker = MarkerStyle::FilledCircle;
     return out;
+}
+
+DashPattern legend_dash_pattern(LineStyle style, float length)
+{
+    // Of a sample legend_swatch_size::WIDTH long; the last gap does not show.
+    DashPattern p;
+    const auto  set = [&](std::initializer_list<float> segments)
+    {
+        for (const float s : segments)
+        {
+            p.segments[p.count] = s * length / legend_swatch_size::WIDTH;
+            p.total += p.segments[p.count++];
+        }
+    };
+    switch (style)
+    {
+        case LineStyle::Dashed:
+            set({5.4f, 2.9f});
+            break;
+        case LineStyle::Dotted:
+            set({2.0f, 3.0f});
+            break;
+        case LineStyle::DashDot:
+            set({7.0f, 3.0f, 2.0f, 3.0f});
+            break;
+        case LineStyle::DashDotDot:
+            set({5.25f, 2.5f, 2.0f, 2.5f, 2.0f, 2.5f});
+            break;
+        case LineStyle::None:
+        case LineStyle::Solid:
+            break;
+    }
+    return p;
+}
+
+std::string legend_text(const AxesBase& axes, const Series& s)
+{
+    std::string text    = legend_layout::entry_label(axes, s);
+    const auto  binding = parse_data_binding(s.data_binding());
+    // Also "column (file)", for a column that two files have.
+    if (binding && !binding->field.empty() && s.label().starts_with(binding->field))
+        return mathtext::literal(text);
+    return text;
+}
+
+float legend_line_width(const LegendSwatch& swatch)
+{
+    const bool dashed = legend_dash_pattern(swatch.line_style, 1.0f).count > 0;
+    return std::clamp(swatch.line_width, 1.0f, dashed ? 2.0f : 4.0f);
 }
 
 StaticLegend::Cell StaticLegend::cell(int index) const

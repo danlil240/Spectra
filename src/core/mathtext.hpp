@@ -77,6 +77,10 @@ std::vector<Run> parse(std::string_view text);
 // The concatenated text of all runs (what a reader would see, without sizes).
 std::string to_plain_text(std::string_view text);
 
+// The text that is drawn as `name` is written, for a name that nobody typed as math
+// (a column of a file): its '$' are escaped where they would be read as math.
+std::string literal(std::string_view name);
+
 // Advance width in pixels of `text` drawn at `scale` times the base font size.
 using AdvanceFn = std::function<float(std::string_view text, float scale)>;
 

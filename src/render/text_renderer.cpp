@@ -763,6 +763,47 @@ void TextRenderer::shutdown(Backend& backend)
     initialized_ = false;
 }
 
+void TextRenderer::append_clipped_quad(std::vector<TextVertex>&         target,
+                                       const std::array<TextVertex, 4>& quad) const
+{
+    // One edge of the rectangle after the other; each adds a corner at most.
+    std::array<TextVertex, 8> shape{};
+    size_t                    count = quad.size();
+    std::copy(quad.begin(), quad.end(), shape.begin());
+    const auto cut = [&](float TextVertex::*axis, float edge, float inside)
+    {
+        std::array<TextVertex, 8> out{};
+        size_t                    n = 0;
+        for (size_t i = 0; i < count; ++i)
+        {
+            const TextVertex& a  = shape[i];
+            const TextVertex& b  = shape[(i + 1) % count];
+            const float       da = (a.*axis - edge) * inside;
+            const float       db = (b.*axis - edge) * inside;
+            if (da >= 0.0f)
+                out[n++] = a;
+            if ((da >= 0.0f) != (db >= 0.0f))
+            {
+                const float t = da / (da - db);
+                out[n++]      = {a.x + (b.x - a.x) * t,
+                                 a.y + (b.y - a.y) * t,
+                                 a.z,
+                                 a.u + (b.u - a.u) * t,
+                                 a.v + (b.v - a.v) * t,
+                                 a.col};
+            }
+        }
+        shape = out;
+        count = n;
+    };
+    cut(&TextVertex::x, clip_x0_, 1.0f);
+    cut(&TextVertex::x, clip_x1_, -1.0f);
+    cut(&TextVertex::y, clip_y0_, 1.0f);
+    cut(&TextVertex::y, clip_y1_, -1.0f);
+    for (size_t i = 1; i + 1 < count; ++i)
+        target.insert(target.end(), {shape[0], shape[i], shape[i + 1]});
+}
+
 void TextRenderer::append_glyph(std::vector<TextVertex>& target,
                                 const GlyphInfo&         g,
                                 float                    cursor_x,
@@ -827,6 +868,15 @@ void TextRenderer::append_glyph(std::vector<TextVertex>& target,
         rotate(x1, y0, rx1, ry1);
         rotate(x1, y1, rx2, ry2);
         rotate(x0, y1, rx3, ry3);
+        if (clip_enabled_)
+        {
+            append_clipped_quad(target,
+                                {{{rx0, ry0, z, u0, v0, color},
+                                  {rx1, ry1, z, u1, v0, color},
+                                  {rx2, ry2, z, u1, v1, color},
+                                  {rx3, ry3, z, u0, v1, color}}});
+            return;
+        }
     }
     else
     {

@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include <algorithm>
+#include <array>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
 #include <spectra/chunked_series.hpp>
@@ -77,15 +78,49 @@ size_t line_draw_point_limit(size_t point_count, size_t uploaded_count, bool par
 namespace
 {
 
-void set_line_dash(SeriesPushConstants& pc, LineStyle style, float width)
+// The corners of an image along one axis, and for a log or sqrt axis what
+// image2d.frag needs to find the samples between them (extent_fraction()).
+struct ImageAxis
 {
-    if (style == LineStyle::Solid || style == LineStyle::None)
-        return;
-    const DashPattern dp = get_dash_pattern(style, width);
-    for (int i = 0; i < dp.count && i < 8; ++i)
-        pc.dash_pattern[i] = dp.segments[i];
-    pc.dash_total = dp.total;
-    pc.dash_count = dp.count;
+    double               a0 = 0.0;   // axis space
+    double               a1 = 0.0;
+    std::array<float, 4> inverse{};
+};
+
+ImageAxis image_axis(ScaleType scale, double v0, double v1, AxisLimits view)
+{
+    ImageAxis out{.a0 = to_axis_space(scale, v0), .a1 = to_axis_space(scale, v1)};
+    if (!is_nonlinear_scale(scale))
+        return out;
+    // The part near the view: an image from 0 up has no end on a log axis.
+    view = axis_space_limits(scale, view);
+    if (view.min > view.max)
+        std::swap(view.min, view.max);
+    const double margin = view.max - view.min;
+    out.a0              = std::clamp(out.a0, view.min - margin, view.max + margin);
+    out.a1              = std::clamp(out.a1, view.min - margin, view.max + margin);
+
+    const double width = v1 - v0;
+    const auto   set   = [&](double from, double gain, double c, double d)
+    {
+        out.inverse = {static_cast<float>(from),
+                       static_cast<float>(gain),
+                       static_cast<float>(c),
+                       static_cast<float>(d)};
+    };
+    if (is_log_scale(scale))
+    {
+        const double ref   = std::max(out.a0, out.a1);
+        const double value = from_axis_space(scale, ref);
+        const double ln    = std::log(log_scale_base(scale));
+        set((value - v0) / width, value / width, (out.a0 - ref) * ln, (out.a1 - ref) * ln);
+    }
+    else
+    {
+        const double value = from_axis_space(scale, out.a0);
+        set((value - v0) / width, 1.0 / width, out.a0, out.a1 - out.a0);
+    }
+    return out;
 }
 
 }   // namespace
@@ -309,6 +344,13 @@ void Renderer::draw_series_markers(SeriesGpuData&         gpu,
     pc.marker_type = marker.marker_type;
     pc._pad2[1]    = marker.edge_mix;
     pc.point_size  = p.size;
+    if (p.marker_fill && !colormapped && !transparent_background_)
+    {
+        pc.dash_pattern[4] = p.marker_fill->r;
+        pc.dash_pattern[5] = p.marker_fill->g;
+        pc.dash_pattern[6] = p.marker_fill->b;
+        pc.dash_pattern[7] = 1.0f;
+    }
     // Points apart in the buffer: scatter.vert reads every stride-th one.
     const uint32_t stride = with_values ? 1 : p.stride;
     pc.line_style         = stride == 1 ? 0 : (first % stride) << 16 | stride;
@@ -338,12 +380,15 @@ void Renderer::draw_series_image(const ImageSeries& image,
     if (!gpu.image_texture || !lut)
         return;   // e.g. grid larger than the device texture limit
     // Quad corners in axis space relative to the view centre (the
-    // projection is centred there, see render_axes).  On a log axis
-    // the corners are mapped; the grid is stretched linearly between.
-    const double ax0 = to_axis_space(gpu.upload_xscale, image.x0()) - view_cx;
-    const double ax1 = to_axis_space(gpu.upload_xscale, image.x1()) - view_cx;
-    const double ay0 = to_axis_space(gpu.upload_yscale, image.y0()) - view_cy;
-    const double ay1 = to_axis_space(gpu.upload_yscale, image.y1()) - view_cy;
+    // projection is centred there, see render_axes).
+    const ImageAxis x =
+        image_axis(gpu.upload_xscale, image.x0(), image.x1(), {line_view_.x_min, line_view_.x_max});
+    const ImageAxis y =
+        image_axis(gpu.upload_yscale, image.y0(), image.y1(), {line_view_.y_min, line_view_.y_max});
+    const double ax0 = x.a0 - view_cx;
+    const double ax1 = x.a1 - view_cx;
+    const double ay0 = y.a0 - view_cy;
+    const double ay1 = y.a1 - view_cy;
     if (!std::isfinite(ax0) || !std::isfinite(ax1) || !std::isfinite(ay0) || !std::isfinite(ay1))
         return;
     SeriesPushConstants ipc{};
@@ -367,7 +412,25 @@ void Renderer::draw_series_image(const ImageSeries& image,
         flags |= 8;
     if (image.origin() == ImageOrigin::Upper)
         flags |= 16;
+    if (is_nonlinear_scale(gpu.upload_xscale))
+        flags |= is_log_scale(gpu.upload_xscale) ? 32 : 64;
+    if (is_nonlinear_scale(gpu.upload_yscale))
+        flags |= is_log_scale(gpu.upload_yscale) ? 128 : 256;
     ipc.dash_count = flags;
+    if (flags & (32 | 64))
+    {
+        ipc.line_width    = x.inverse[0];
+        ipc.point_size    = x.inverse[1];
+        ipc.data_offset_x = x.inverse[2];
+        ipc.data_offset_y = x.inverse[3];
+    }
+    if (flags & (128 | 256))
+    {
+        ipc.dash_pattern[6] = y.inverse[0];
+        ipc.dash_pattern[7] = y.inverse[1];
+        ipc._pad2[0]        = y.inverse[2];
+        ipc._pad2[1]        = y.inverse[3];
+    }
     cmd().bind_pipeline(image2d_pipeline_);
     cmd().push_constants(ipc);
     cmd().bind_texture(gpu.image_texture, 0);
@@ -458,16 +521,25 @@ bool Renderer::draw_density_line(const Series&              line,
         density_grid_.reset(v.columns, v.rows);
         if (first_pt < end)
         {
-            double x_prev = px(first_pt);
-            double y_prev = py(first_pt);
+            double     x_prev = px(first_pt);
+            double     y_prev = py(first_pt);
+            const auto finite = [](double x, double y)
+            { return std::isfinite(x) && std::isfinite(y); };
+            bool lone = finite(x_prev, y_prev);   // the first after a gap: no segment yet
             for (size_t i = static_cast<size_t>(first_pt) + 1; i < end; ++i)
             {
-                const double x = px(i);
-                const double y = py(i);
+                const double x  = px(i);
+                const double y  = py(i);
+                const bool   ok = finite(x, y);
+                if (lone && !ok)   // a dot, as line.vert draws it
+                    density_grid_.add_segment(x_prev, y_prev, x_prev, y_prev, key.half_width);
                 density_grid_.add_segment(x_prev, y_prev, x, y, key.half_width);
+                lone   = ok && !finite(x_prev, y_prev);
                 x_prev = x;
                 y_prev = y;
             }
+            if (lone)
+                density_grid_.add_segment(x_prev, y_prev, x_prev, y_prev, key.half_width);
         }
         density_grid_.to_rgba(pc.color[0], pc.color[1], pc.color[2], pc.color[3], density_rgba_);
 
@@ -554,7 +626,12 @@ void Renderer::render_series(Series&             series,
         case SeriesType::Module:
         {
             series_draws_.clear();
-            gpu.module->build(series_view(series, color, opacity), series_draws_);
+            SeriesView view = series_view(series, color, opacity);
+            if (!is_nonlinear_scale(gpu.upload_xscale))
+                view.px_per_x = line_px_per_unit_x_;
+            if (!is_nonlinear_scale(gpu.upload_yscale))
+                view.px_per_y = line_px_per_unit_y_;
+            gpu.module->build(view, series_draws_);
             const bool drew_density = draw_series_primitives(series,
                                                              gpu,
                                                              pc,

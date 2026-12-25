@@ -463,6 +463,48 @@ TEST(M4DecimationSorted, KeepsThePointsOfTheGeneralPass)
     }
 }
 
+// Values that a float cannot tell apart, in columns with a gap.
+TEST(M4Decimation, ComparesDoublesAcrossGaps)
+{
+    constexpr size_t                       PER_COLUMN = 200;
+    constexpr size_t                       COLUMNS    = 100;
+    std::mt19937                           rng(3);
+    std::uniform_real_distribution<double> noise(-10.0, 10.0);
+    std::vector<double>                    y(COLUMNS * PER_COLUMN);
+    for (size_t i = 0; i < y.size(); ++i)
+        y[i] = i % PER_COLUMN == 50 ? std::nan("") : 1.7e9 + noise(rng);
+
+    data::Column column;
+    column.append(std::span<const double>(y));
+    std::vector<uint32_t> kept;
+    data::m4_decimate_sorted(
+        column,
+        0,
+        y.size(),
+        COLUMNS,
+        [](size_t i) { return (static_cast<double>(i) + 0.5) / PER_COLUMN; },
+        kept);
+    for (size_t c = 0; c < COLUMNS; ++c)
+    {
+        double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+        double kept_lo = lo, kept_hi = hi;
+        for (size_t i = c * PER_COLUMN; i < (c + 1) * PER_COLUMN; ++i)
+        {
+            lo = std::fmin(lo, y[i]);
+            hi = std::fmax(hi, y[i]);
+        }
+        for (const uint32_t i : kept)
+        {
+            if (i / PER_COLUMN != c)
+                continue;
+            kept_lo = std::fmin(kept_lo, y[i]);
+            kept_hi = std::fmax(kept_hi, y[i]);
+        }
+        EXPECT_EQ(kept_lo, lo) << c;
+        EXPECT_EQ(kept_hi, hi) << c;
+    }
+}
+
 TEST(M4Decimation, Threshold)
 {
     EXPECT_FALSE(data::should_m4_decimate(1000, 0));

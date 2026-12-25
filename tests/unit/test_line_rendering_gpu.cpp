@@ -7,7 +7,8 @@
 //     (no darker overlap where segment quads meet);
 //   * an opaque thick polyline has a round join (no V-notch) at a sharp turn;
 //   * the edge of a line is as sharp in an export at twice the size;
-//   * a segment whose ends are far outside the view stays on its line.
+//   * a segment whose ends are far outside the view stays on its line;
+//   * a sample between two gaps is a dot as wide as the line.
 
 #include <gtest/gtest.h>
 
@@ -338,6 +339,33 @@ TEST(LineRenderingGpu, FarZoomedDashesCountFromTheFirstPoint)
     EXPECT_GT(gaps, 10);
 }
 
+// A reference line has no ends to count its dashes from.
+TEST(LineRenderingGpu, DashesOfAReferenceLineAreEven)
+{
+    constexpr float kWidth = 2.0f;
+    Image           img;
+    spectra::Rect   vp{};
+    ASSERT_TRUE(render(
+        "reference_dash.png",
+        [&](spectra::Axes& ax) { ax.hline(0.5, "--").color(spectra::colors::black).width(kWidth); },
+        img,
+        vp));
+    const int        row = to_px_y(vp, 0.5);
+    const int        bgy = to_px_y(vp, 0.8);
+    std::vector<int> edges;   // where a dash starts or ends
+    bool             ink = false;
+    for (int x = to_px_x(vp, 0.05); x < to_px_x(vp, 0.95); ++x)
+        if (const bool now = img.diff(x, row, x, bgy) > 200; now != ink)
+        {
+            ink = now;
+            edges.push_back(x);
+        }
+    const double period = 12.0 * kWidth;
+    ASSERT_GT(edges.size(), 2.0 * 0.9 * vp.w / period - 3.0);
+    for (size_t i = 3; i < edges.size(); ++i)
+        EXPECT_NEAR(edges[i] - edges[i - 2], period, 1.5) << "at x=" << edges[i];
+}
+
 // Zoomed into a long line only the points near the view are uploaded.  The
 // picture is the same as with all of them.
 TEST(LineRenderingGpu, LongLineLooksTheSameWithPartOfItsPoints)
@@ -370,5 +398,48 @@ TEST(LineRenderingGpu, LongLineLooksTheSameWithPartOfItsPoints)
         ASSERT_TRUE(draw(spectra::DenseLineMode::Auto, img[0]));
         ASSERT_TRUE(draw(spectra::DenseLineMode::Exact, img[1]));
         EXPECT_TRUE(img[0].rgba == img[1].rgba);
+    }
+}
+
+// Samples between two gaps have no segment.  They were not drawn at all, so a
+// column with values in every other row of a file gave an empty plot.
+TEST(LineRenderingGpu, SampleBetweenTwoGapsIsADot)
+{
+    const float              gap = std::nanf("");
+    const std::vector<float> x   = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f};
+    const std::vector<float> y   = {0.5f, gap, 0.7f, gap, 0.2f, 0.2f, gap, gap, 0.6f};
+    for (const auto style : {spectra::LineStyle::Solid, spectra::LineStyle::Dashed})
+    {
+        for (const float alpha : {1.0f, 0.5f})
+        {
+            SCOPED_TRACE(alpha);
+            Image         img;
+            spectra::Rect vp{};
+            ASSERT_TRUE(render(
+                "lone_samples.png",
+                [&](spectra::Axes& ax) {
+                    ax.line(x, y).width(12.0f).line_style(style).color(
+                        spectra::rgba(0.0f, 0.0f, 0.0f, alpha));
+                },
+                img,
+                vp));
+            const int bx   = to_px_x(vp, 0.15);
+            const int by   = to_px_y(vp, 0.9);
+            const int full = img.diff(to_px_x(vp, 0.51), to_px_y(vp, 0.2), bx, by);
+            ASSERT_GT(full, 100);
+            for (const size_t i : {size_t{0}, size_t{2}, size_t{8}})
+            {
+                const int px = to_px_x(vp, x[i]);
+                const int py = to_px_y(vp, y[i]);
+                for (const auto& [dx, dy] : {std::pair{0, 0}, {4, 0}, {-4, 0}, {0, 4}, {0, -4}})
+                {
+                    EXPECT_NEAR(img.diff(px + dx, py + dy, bx, by), full, 4) << "sample " << i;
+                }
+                for (const auto& [dx, dy] : {std::pair{9, 0}, {-9, 0}, {0, 9}, {0, -9}, {6, 6}})
+                {
+                    EXPECT_LT(img.diff(px + dx, py + dy, bx, by), 10) << "sample " << i;
+                }
+            }
+        }
     }
 }

@@ -17,6 +17,7 @@
 #include "ipc/codec_fb.hpp"
 #include "ipc/message.hpp"
 #include "model_edits.hpp"
+#include "ui/plot/plot_annotations.hpp"
 #include "ui/theme/theme.hpp"
 
 using spectra::Color;
@@ -71,6 +72,53 @@ class ThemePaletteTest : public ::testing::Test
 }   // namespace
 
 // ─── Series auto-colour state ───────────────────────────────────────────────
+
+TEST(PaletteResolution, ReferenceLinesOfTheUiFollowTheBackground)
+{
+    spectra::Figure   fig;
+    spectra::Axes&    ax     = fig.subplot(1, 1, 1);
+    spectra::Series&  across = spectra::ui::add_horizontal_reference_line(ax, 2.5);
+    spectra::Series&  up     = spectra::ui::add_vertical_reference_line(ax, 1.0);
+    const DataPalette palette;
+    const auto        brightness = [](const Color& c) { return (c.r + c.g + c.b) / 3.0f; };
+    for (spectra::Series* line : {&across, &up})
+    {
+        spectra::ui::resolve_auto_series_colors(fig, palette, false);
+        EXPECT_GT(brightness(line->color()), 0.7f);
+        spectra::ui::resolve_auto_series_colors(fig, palette, true);
+        EXPECT_LT(brightness(line->color()), 0.3f);
+    }
+}
+
+TEST(PaletteResolution, ANewSeriesGetsAColourNoOtherHas)
+{
+    spectra::Axes ax;
+    ax.line(kX, kY);
+    ax.line(kX, kY);
+    ASSERT_TRUE(ax.remove_series(0));
+    EXPECT_EQ(ax.line(kX, kY).auto_color_index(), 0);   // not 1 again
+    EXPECT_EQ(ax.line(kX, kY).auto_color_index(), 2);
+
+    // The mode bands and event lines of a flight log go round the palette.
+    spectra::Axes log;
+    log.line(kX, kY);
+    for (int i = 0; i < 39; ++i)
+        log.vline(i);
+    EXPECT_EQ(log.line(kX, kY).auto_color_index(), 1);
+
+    // More series than colours: shades of the palette, as before.
+    spectra::Axes many;
+    for (int i = 0; i < 12; ++i)
+        EXPECT_EQ(many.line(kX, kY).auto_color_index(), i);
+    ASSERT_TRUE(many.remove_series(10));
+    EXPECT_EQ(many.line(kX, kY).auto_color_index(), 10);
+
+    spectra::Axes3D box;
+    box.line3d(kX, kY, kZ);
+    box.scatter3d(kX, kY, kZ);
+    ASSERT_TRUE(box.remove_series(0));
+    EXPECT_EQ(box.line3d(kX, kY, kZ).auto_color_index(), 0);
+}
 
 TEST(PaletteResolution, AxesAssignsAutoColorSlots)
 {

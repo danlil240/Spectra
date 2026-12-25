@@ -1,5 +1,6 @@
 // The shape of 3D lines on the screen: the same width near and far, filled
-// joints, and translucent joints that are not darker than the rest.
+// joints, and translucent joints that are not darker than the rest; dashes,
+// markers and the dots of lone samples.
 
 #include <gtest/gtest.h>
 
@@ -59,7 +60,8 @@ struct Picture
 Picture draw_line(const std::vector<vec3>& points,
                   float                    width,
                   const Color&             color,
-                  float                    distance = 0.0f)
+                  float                    distance = 0.0f,
+                  const PlotStyle&         style    = {})
 {
     App app({.headless = true, .socket_path = ""});
     if (!app.ok())
@@ -83,7 +85,12 @@ Picture draw_line(const std::vector<vec3>& points,
         y.push_back(static_cast<float>(p.y));
         z.push_back(static_cast<float>(p.z));
     }
-    ax.line3d(x, y, z).width(width).color(color);
+    ax.line3d(x, y, z)
+        .width(width)
+        .color(color)
+        .line_style(style.line_style)
+        .marker_style(style.marker_style)
+        .marker_size(style.marker_size);
     app.run();
 
     Picture out;
@@ -179,5 +186,73 @@ TEST(Line3DGpu, TranslucentJointsBlendOnce)
                     worst =
                         std::max(worst, p.diff(p.at[i].x + dx, p.at[i].y + dy, middle.x, middle.y));
         EXPECT_LE(worst, 4) << "joint " << i;
+    }
+}
+
+// The dashes are counted in pixels along the whole line, whatever its samples.
+TEST(Line3DGpu, DashesAreTheSameForFewAndManyPoints)
+{
+    const vec3 from{0.9, -0.8, -0.6};
+    const vec3 to{-0.8, 0.9, 0.7};
+    PlotStyle  dashed;
+    dashed.line_style = LineStyle::Dashed;
+    for (const size_t segments : {size_t{1}, size_t{3}, size_t{5000}})
+    {
+        SCOPED_TRACE(segments);
+        std::vector<vec3> points;
+        for (size_t i = 0; i <= segments; ++i)
+            points.push_back(from + (to - from) * (double(i) / double(segments)));
+        const Picture p = draw_line(points, 4.0f, rgb(0.0f, 0.0f, 1.0f), 0.0f, dashed);
+        if (p.rgba.empty())
+            GTEST_SKIP() << "No Vulkan device";
+        // Dashes of 32 px and gaps of 16 px from the first point on.
+        const Px     a   = p.at.front();
+        const Px     b   = p.at.back();
+        const double len = std::hypot(b.x - a.x, b.y - a.y);
+        ASSERT_GT(len, 150.0);
+        for (double at = 0.0; at + 48.0 < len; at += 48.0)
+        {
+            SCOPED_TRACE(at);
+            for (const double px : {4.0, 16.0, 28.0})
+                EXPECT_GT(p.ink(towards(a, b, at + px).x, towards(a, b, at + px).y), 150) << px;
+            for (const double px : {37.0, 40.0, 43.0})
+                EXPECT_LT(p.ink(towards(a, b, at + px).x, towards(a, b, at + px).y), 20) << px;
+        }
+    }
+}
+
+TEST(Line3DGpu, MarkersAndLoneSamplesAreDrawn)
+{
+    const Color blue = rgb(0.0f, 0.0f, 1.0f);
+    PlotStyle   markers;
+    markers.line_style   = LineStyle::None;
+    markers.marker_style = MarkerStyle::FilledCircle;
+    markers.marker_size  = 12.0f;
+    const Picture dots   = draw_line(ZIGZAG, 3.0f, blue, 0.0f, markers);
+    if (dots.rgba.empty())
+        GTEST_SKIP() << "No Vulkan device";
+    for (size_t i = 0; i < ZIGZAG.size(); ++i)
+    {
+        EXPECT_GT(dots.ink(dots.at[i].x, dots.at[i].y), 100) << i;
+        EXPECT_GT(dots.ink(dots.at[i].x + 4.0, dots.at[i].y), 100) << i;
+        if (i > 0)
+        {
+            EXPECT_LT(dots.ink((dots.at[i].x + dots.at[i - 1].x) / 2,
+                               (dots.at[i].y + dots.at[i - 1].y) / 2),
+                      20)
+                << i;
+        }
+    }
+
+    // Samples between two gaps, and at either end of the line beside one.
+    const double            n = std::nan("");
+    const std::vector<vec3> points{ZIGZAG[0], {n, n, n}, ZIGZAG[1], {n, n, n}, ZIGZAG[3]};
+    for (const LineStyle style : {LineStyle::Solid, LineStyle::Dashed})
+    {
+        PlotStyle line;
+        line.line_style = style;
+        const Picture p = draw_line(points, 8.0f, blue, 0.0f, line);
+        for (const size_t i : {size_t{0}, size_t{2}, size_t{4}})
+            EXPECT_GT(p.ink(p.at[i].x, p.at[i].y), 150) << i;
     }
 }

@@ -27,7 +27,8 @@
 //   are clamped or ignored); the generated tests pick samples inside it.
 //   sample: "..." on a string is the value the tests set when the C++ side
 //   accepts only some strings (a style name).
-//   sample: "none" leaves a field out of them: hand code fills it when needed.
+//   sample: "none" leaves a field out of them and of the clients' properties:
+//   hand code fills it when needed.
 // - A /// comment on a node field is what a user of the property has to know
 //   (units, what 0 or absent means).  It is printed in docs/python_properties.md;
 //   notes on the mapping stay // comments.
@@ -260,6 +261,10 @@ table ShapeDef
     text_font_size: float = 0;
     text_align: int = 0;                 // 0 left, 1 centre, 2 right
     text_valign: int = 1;                // 0 top, 1 middle, 2 bottom
+    // In double precision where floats round one value, else absent.
+    params64: [double] (sample: "none");
+    poly_x64: [double] (sample: "none");
+    poly_y64: [double] (sample: "none");
 }
 
 // One shape of a ShapeSeries3D (spectra::ShapeDef3D).
@@ -529,6 +534,12 @@ table AnnotationState (node: "spectra::TextAnnotation")
     halo_width: float = 2 (save, undo, affects: "style");
     /// Degrees, counter-clockwise.
     rotation: float = 0 (save, undo, affects: "style");
+    // x, y and arrow_to where their floats round the number, such as a time stamp, else 0.
+    // Each counts only while it rounds to its float.
+    x64: double = 0 (save, undo, affects: "style", map: "manual", sample: "none");
+    y64: double = 0 (save, undo, affects: "style", map: "manual", sample: "none");
+    arrow_x64: double = 0 (save, undo, affects: "style", map: "manual", sample: "none");
+    arrow_y64: double = 0 (save, undo, affects: "style", map: "manual", sample: "none");
 }
 
 // ─── Series ──────────────────────────────────────────────────────────────────

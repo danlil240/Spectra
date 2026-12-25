@@ -5,6 +5,8 @@
 #include "core/stored_samples.hpp"
 #include "io/write_file.hpp"
 #include "ui/accessibility/accessible_summary.hpp"
+#include "core/mathtext.hpp"
+#include "core/series_columns.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -340,8 +342,8 @@ std::string figure_to_html_table(const Figure& fig, std::vector<std::string>* le
         ++ax_idx;
 
         const std::string ax_title = ax_ptr->title();
-        const std::string xlabel   = ax_ptr->xlabel();
-        const std::string ylabel   = ax_ptr->ylabel();
+        const std::string xlabel   = mathtext::to_plain_text(ax_ptr->xlabel());
+        const std::string ylabel   = mathtext::to_plain_text(ax_ptr->ylabel());
 
         o << "<section aria-label=\"Axes " << ax_idx << "\">\n";
         if (!ax_title.empty())

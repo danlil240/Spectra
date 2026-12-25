@@ -116,6 +116,14 @@ TEST(AxisScale, LogLimitsAreSanitized)
     EXPECT_DOUBLE_EQ(l.min, 1.0);
     EXPECT_DOUBLE_EQ(l.max, 10.0);
 
+    // Reversed limits: the same range, still reversed.
+    l = sanitize_log_limits(ScaleType::Log10, {100.0, 0.0}, 0.5);
+    EXPECT_DOUBLE_EQ(l.min, 100.0);
+    EXPECT_DOUBLE_EQ(l.max, 0.5);
+    l = sanitize_log_limits(ScaleType::Log10, {100.0, -5.0});
+    EXPECT_DOUBLE_EQ(l.min, 100.0);
+    EXPECT_DOUBLE_EQ(l.max, 0.1);
+
     const AxisLimits a = axis_space_limits(ScaleType::Log10, {0.001, 1000.0});
     EXPECT_NEAR(a.min, -3.0, 1e-12);
     EXPECT_NEAR(a.max, 3.0, 1e-12);
@@ -158,6 +166,9 @@ TEST(AxisScale, ExplicitNonPositiveLogLimitClampsToData)
     const AxisLimits xl = ax.x_limits();
     EXPECT_NEAR(xl.min, 0.001, 1e-6);
     EXPECT_DOUBLE_EQ(xl.max, 100.0);
+    ax.ylim(100.0, 0.0);
+    EXPECT_DOUBLE_EQ(ax.y_limits().min, 100.0);
+    EXPECT_NEAR(ax.y_limits().max, 1e-6, 1e-9);
 
     // A linear axis keeps whatever the user set.
     ax.xscale(ScaleType::Linear);

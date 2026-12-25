@@ -189,10 +189,7 @@ bool counts_as_edit(P prop)
     if constexpr (std::is_same_v<S, fb::FigureStateT>)
         return name != "width" && name != "height";
     if constexpr (std::is_same_v<S, fb::AxesStateT>)
-        return name != "x_limits" && name != "y_limits"
-               && name != "live_window_edge"
-               // Set by the layout of subplots that share an axis.
-               && name != "x_tick_labels_visible" && name != "y_tick_labels_visible";
+        return name != "x_limits" && name != "y_limits" && name != "live_window_edge";
     if constexpr (std::is_same_v<S, fb::Axes3DStateT>)
         return name.find("_limits") == std::string::npos && name.find("camera_") != 0;
     return name != "shapes";
@@ -587,6 +584,30 @@ TEST(DocDocument, SkipsSeriesOfUnknownType)
     Figure dst;
     ASSERT_TRUE(apply_document(doc, dst));
     EXPECT_EQ(capture_document(dst).series.size(), doc.series.size() - 1);
+}
+
+TEST(DocDocument, ShapesKeepTheirSeconds)
+{
+    constexpr double  T = 1'734'000'000.0;
+    ShapeSeries       made;
+    const std::vector px{T, T + 4.0, T + 2.0};
+    const std::vector py{0.0, 0.0, 3.0};
+    fb::ShapesStateT  state;
+    ShapeSeries       read;
+    made.rect(T + 1.0, 2.0, 10.0, 3.0).polygon(px, py).rect(1.0, 2.0, 10.0, 3.0);
+    state = capture(made);
+    ASSERT_EQ(state.shapes.size(), 3u);
+    // Written twice only where floats are not enough.
+    EXPECT_EQ(state.shapes[0]->params64.size(), 4u);
+    EXPECT_EQ(state.shapes[1]->poly_x64, px);
+    EXPECT_TRUE(state.shapes[1]->poly_y64.empty());
+    EXPECT_TRUE(state.shapes[2]->params64.empty());
+    apply(state, read);
+    ASSERT_EQ(read.shapes().size(), 3u);
+    EXPECT_EQ(read.shapes()[0].params[0], T + 1.0);
+    EXPECT_EQ(read.shapes()[1].poly_x, px);
+    EXPECT_EQ(read.shapes()[1].poly_y, py);
+    EXPECT_EQ(read.shapes()[2].params[0], 1.0);
 }
 
 TEST(DocDocument, BoundsCountsFromOutside)

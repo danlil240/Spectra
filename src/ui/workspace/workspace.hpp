@@ -115,7 +115,7 @@ struct WorkspaceData
     struct TextAnnotationState
     {
         size_t      axes_index = 0;
-        float       x = 0.0f, y = 0.0f;
+        double      x = 0.0, y = 0.0;
         std::string text;
         bool        has_color = false;   // false = theme text colour
         float       color_r = 0.0f, color_g = 0.0f, color_b = 0.0f, color_a = 1.0f;
@@ -123,7 +123,7 @@ struct WorkspaceData
         int         halign    = 0;   // TextAnnotation::HAlign
         int         valign    = 2;   // TextAnnotation::VAlign
         bool        has_arrow = false;
-        float       arrow_x = 0.0f, arrow_y = 0.0f;
+        double      arrow_x = 0.0, arrow_y = 0.0;
         bool        visible = true;
         // Box / halo / rotation (ipc::pack_annotation_style() layout;
         // optional "style" key, empty = plain text).

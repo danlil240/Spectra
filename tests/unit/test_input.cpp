@@ -158,6 +158,34 @@ TEST_F(InputHandlerTest, ScrollZoomIn)
     EXPECT_LT(range_after, range_before);
 }
 
+// Wider tick labels narrow the plot after a step.  The next ones must not
+// multiply those pixels: the event zoomed in on would leave the view.
+TEST_F(InputHandlerTest, ScrollStaysAboutTheSamePointWhenThePlotGetsNarrower)
+{
+    const Rect vp = axes().viewport();
+    const auto cx = vp.x + vp.w * 0.25;
+    const auto cy = vp.y + vp.h * 0.5;
+    double     at_x, at_y;
+    handler_.screen_to_data(cx, cy, at_x, at_y);
+
+    handler_.on_scroll(0.0, 1.0, cx, cy);
+    axes().set_viewport(Rect{vp.x + 4.0f, vp.y, vp.w - 4.0f, vp.h});
+    handler_.set_viewport(vp.x + 4.0f, vp.y, vp.w - 4.0f, vp.h);
+    for (int step = 0; step < 14; ++step)
+        handler_.on_scroll(0.0, 1.0, cx, cy);
+    double x, y;
+    handler_.screen_to_data(cx, cy, x, y);
+    const AxisLimits l = axes().x_limits();
+    EXPECT_LT(std::abs(x - at_x) / (l.max - l.min) * vp.w, 4.0);
+
+    // The view was moved: about what is there now.
+    axes().xlim(100.0, 110.0);
+    handler_.screen_to_data(cx, cy, at_x, at_y);
+    handler_.on_scroll(0.0, 1.0, cx, cy);
+    handler_.screen_to_data(cx, cy, x, y);
+    EXPECT_NEAR(x, at_x, 1e-6);
+}
+
 TEST_F(InputHandlerTest, ScrollZoomOut)
 {
     auto& vp = axes().viewport();

@@ -147,3 +147,37 @@ TEST_F(Lighting3DTest, LightingEnabledShadesSurface)
     EXPECT_LT(s.full, s.pixels / 2) << s.full << " of " << s.pixels;
     EXPECT_GE(s.levels.size(), 20u);
 }
+
+// A mirrored axis does not move the light: these look the same either way up.
+TEST_F(Lighting3DTest, ReversedAxisIsStillLitFromAbove)
+{
+    const std::vector<float> edge{-1.0f, 1.0f};
+    const std::vector<float> flat(4, 0.0f);
+    for (const LightMode mode : {LightMode::Fixed, LightMode::Headlight})
+        for (const bool surface : {true, false})
+        {
+            SCOPED_TRACE(surface ? "surface" : "mesh");
+            RedStats up;
+            for (const double top : {1.5, -1.5})
+            {
+                SetUp();
+                auto& ax = new_axes();
+                if (surface)
+                    ax.surface(edge, edge, flat).color(Color{1.0f, 0.0f, 0.0f, 1.0f});
+                else
+                    add_octahedron(ax);
+                ax.light_mode(mode);
+                ax.xlim(-1.5, 1.5);
+                ax.ylim(-1.5, 1.5);
+                ax.zlim(-top, top);
+                const RedStats s = render();
+                ASSERT_GT(s.pixels, 2000);
+                if (top > 0.0)
+                    up = s;
+                else
+                {
+                    EXPECT_EQ(*s.levels.rbegin(), *up.levels.rbegin());
+                }
+            }
+        }
+}

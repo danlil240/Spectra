@@ -223,6 +223,28 @@ TEST(DateTimeTicks, MidnightNamesTheDay)
     EXPECT_NE(std::find(t.labels.begin(), t.labels.end(), "Mar 06"), t.labels.end());
 }
 
+// The date in the corner stands under the last tick: it is that tick's.
+TEST(DateTimeTicks, TheCornerNamesTheDayOfTheLastTick)
+{
+    // 30 Mar 16:01 .. 31 Mar 11:19.
+    const double     mar30 = days_from_civil(2026, 3, 30) * 86400.0;
+    const double     lo    = mar30 + 16 * 3600.0 + 60.0;
+    const double     hi    = mar30 + (24 + 11) * 3600.0 + 19 * 60.0;
+    const TickResult t     = generate_datetime_ticks(lo, hi, x_opts());
+    EXPECT_EQ(t.offset_label, "2026-03-31");
+    EXPECT_EQ(generate_datetime_ticks(hi, lo, x_opts()).offset_label, "2026-03-30");
+
+    // Ticks a few seconds apart: midnight names the new day there too.
+    const double     midnight = mar30 + 86400.0;
+    const TickResult s        = generate_datetime_ticks(midnight - 20.0, midnight + 20.0, x_opts());
+    EXPECT_NE(std::find(s.labels.begin(), s.labels.end(), "Mar 31"), s.labels.end());
+    EXPECT_EQ(s.offset_label, "2026-03-31");
+
+    // Below a second the corner has the minute too.
+    const TickResult f = generate_datetime_ticks(midnight - 0.25, midnight + 0.25, x_opts());
+    EXPECT_EQ(f.offset_label, "2026-03-31 00:00");
+}
+
 TEST(DateTimeTicks, DaysMonthsAndYears)
 {
     // Two weeks: day ticks at midnight labelled "Mon DD", year in the corner.

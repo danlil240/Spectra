@@ -382,6 +382,9 @@ class Node:
                     f"{self.name}.{f['name']}: affects must be one of {', '.join(AFFECTS)}"
                 )
             sample_statements("s", f, schema)   # fail early on unsupported types
+        # What a client sets by name and the tests try one by one: not a field that
+        # only completes another one (sample: "none").
+        self.public = [f for f in self.fields if attrs(f).get("sample") != "none"]
         # Field name -> (capture statements, apply statements), None when manual.
         self.maps = {f["name"]: field_mapping(self, f, schema) for f in self.fields}
         self.manual = [f["name"] for f in self.fields if self.maps[f["name"]] is None]
@@ -610,7 +613,7 @@ def gen_tests(nodes: list[Node], schema: dict) -> str:
             o.append(f"TEST({suite}, PropertyIdsIncrease)\n{{\n"
                      f"    for (size_t i = 1; i < {n.table}.size(); ++i)\n"
                      f"        EXPECT_LT({n.table}[i - 1].id, {n.table}[i].id) << {n.table}[i].name;\n}}\n")
-        for f in n.fields:
+        for f in n.public:
             # A union gets one test per member type.
             cases = [("", sample_statements("s", f, schema))]
             if f["type"]["base_type"] == "Union":
@@ -748,7 +751,7 @@ def gen_python(nodes: list[Node], schema: dict) -> str:
     o += ["}", "", "PROPERTIES = {"]
     for n in nodes:
         o.append(f'    "{n.name}": {{')
-        for f in n.fields:
+        for f in n.public:
             o.append(f'        "{f["name"]}": {py_property(f, schema)!r},')
         o.append("    },")
     o.append("}")
@@ -861,7 +864,7 @@ def gen_python_page(nodes: list[Node], schema: dict) -> str:
     for title, table, text in sections:
         o += [f"## {title}", ""] + ([text, ""] if text else [])
         o += ["| Property | Type | Default | Notes |", "|---|---|---|---|"]
-        for f in by_name[table].fields:
+        for f in by_name[table].public:
             kind, default, bounds, note = py_property(f, schema)
             if bounds:
                 note = f"{bounds[0]:.8g} to {bounds[1]:.8g}. {note}".strip()
@@ -985,7 +988,7 @@ def gen_rust(nodes: list[Node], schema: dict) -> str:
     tables = rust_tables(nodes)
     enums = {}   # the new ones, in the order their properties come
     for n in tables:
-        for f in n.fields:
+        for f in n.public:
             t = f["type"]
             if t["base_type"] in INTS and t.get("index", -1) >= 0:
                 enum = schema["enums"][t["index"]]
@@ -1019,7 +1022,7 @@ def gen_rust(nodes: list[Node], schema: dict) -> str:
             f"pub enum {name} {{",
         ]
         fields = []
-        for f in n.fields:
+        for f in n.public:
             rust, value = rust_type(f, schema)
             variant = pascal(f["name"])
             o += [f"    /// {rust_doc(f, schema)}", f"    {variant}({rust}),"]
@@ -1183,13 +1186,13 @@ def gen_rust_test(nodes: list[Node], schema: dict) -> str:
               f"    type State<'a> = doc::{n.name}<'a>;",
               "    fn samples() -> Vec<(u16, Self)> {",
               "        vec!["]
-        for f in n.fields:
+        for f in n.public:
             o.append(f"            ({f.get('id', 0)}, Self::{pascal(f['name'])}"
                      f"({rust_sample(f, schema)})),")
         o += ["        ]", "    }",
               "    fn is_in(&self, s: &Self::State<'_>) -> bool {",
               "        match self {"]
-        for f in n.fields:
+        for f in n.public:
             t, name = f["type"], f["name"]
             got = f"s.{name}{'_' if name in ('box', 'type') else ''}()"
             value = "v"

@@ -4961,6 +4961,9 @@ impl<'a> ShapeDef<'a> {
   pub const VT_TEXT_FONT_SIZE: flatbuffers::VOffsetT = 34;
   pub const VT_TEXT_ALIGN: flatbuffers::VOffsetT = 36;
   pub const VT_TEXT_VALIGN: flatbuffers::VOffsetT = 38;
+  pub const VT_PARAMS64: flatbuffers::VOffsetT = 40;
+  pub const VT_POLY_X64: flatbuffers::VOffsetT = 42;
+  pub const VT_POLY_Y64: flatbuffers::VOffsetT = 44;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -4972,6 +4975,9 @@ impl<'a> ShapeDef<'a> {
     args: &'args ShapeDefArgs<'args>
   ) -> flatbuffers::WIPOffset<ShapeDef<'bldr>> {
     let mut builder = ShapeDefBuilder::new(_fbb);
+    if let Some(x) = args.poly_y64 { builder.add_poly_y64(x); }
+    if let Some(x) = args.poly_x64 { builder.add_poly_x64(x); }
+    if let Some(x) = args.params64 { builder.add_params64(x); }
     builder.add_text_valign(args.text_valign);
     builder.add_text_align(args.text_align);
     builder.add_text_font_size(args.text_font_size);
@@ -5120,6 +5126,27 @@ impl<'a> ShapeDef<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<i32>(ShapeDef::VT_TEXT_VALIGN, Some(1)).unwrap()}
   }
+  #[inline]
+  pub fn params64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ShapeDef::VT_PARAMS64, None)}
+  }
+  #[inline]
+  pub fn poly_x64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ShapeDef::VT_POLY_X64, None)}
+  }
+  #[inline]
+  pub fn poly_y64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ShapeDef::VT_POLY_Y64, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for ShapeDef<'_> {
@@ -5147,6 +5174,9 @@ impl flatbuffers::Verifiable for ShapeDef<'_> {
      .visit_field::<f32>("text_font_size", Self::VT_TEXT_FONT_SIZE, false)?
      .visit_field::<i32>("text_align", Self::VT_TEXT_ALIGN, false)?
      .visit_field::<i32>("text_valign", Self::VT_TEXT_VALIGN, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("params64", Self::VT_PARAMS64, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("poly_x64", Self::VT_POLY_X64, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("poly_y64", Self::VT_POLY_Y64, false)?
      .finish();
     Ok(())
   }
@@ -5170,6 +5200,9 @@ pub struct ShapeDefArgs<'a> {
     pub text_font_size: f32,
     pub text_align: i32,
     pub text_valign: i32,
+    pub params64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
+    pub poly_x64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
+    pub poly_y64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
 }
 impl<'a> Default for ShapeDefArgs<'a> {
   #[inline]
@@ -5193,6 +5226,9 @@ impl<'a> Default for ShapeDefArgs<'a> {
       text_font_size: 0.0,
       text_align: 0,
       text_valign: 1,
+      params64: None,
+      poly_x64: None,
+      poly_y64: None,
     }
   }
 }
@@ -5275,6 +5311,18 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ShapeDefBuilder<'a, 'b, A> {
     self.fbb_.push_slot::<i32>(ShapeDef::VT_TEXT_VALIGN, text_valign, 1);
   }
   #[inline]
+  pub fn add_params64(&mut self, params64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ShapeDef::VT_PARAMS64, params64);
+  }
+  #[inline]
+  pub fn add_poly_x64(&mut self, poly_x64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ShapeDef::VT_POLY_X64, poly_x64);
+  }
+  #[inline]
+  pub fn add_poly_y64(&mut self, poly_y64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ShapeDef::VT_POLY_Y64, poly_y64);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ShapeDefBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     ShapeDefBuilder {
@@ -5310,6 +5358,9 @@ impl core::fmt::Debug for ShapeDef<'_> {
       ds.field("text_font_size", &self.text_font_size());
       ds.field("text_align", &self.text_align());
       ds.field("text_valign", &self.text_valign());
+      ds.field("params64", &self.params64());
+      ds.field("poly_x64", &self.poly_x64());
+      ds.field("poly_y64", &self.poly_y64());
       ds.finish()
   }
 }
@@ -7878,6 +7929,10 @@ impl<'a> AnnotationState<'a> {
   pub const VT_HALO_COLOR: flatbuffers::VOffsetT = 26;
   pub const VT_HALO_WIDTH: flatbuffers::VOffsetT = 28;
   pub const VT_ROTATION: flatbuffers::VOffsetT = 30;
+  pub const VT_X64: flatbuffers::VOffsetT = 32;
+  pub const VT_Y64: flatbuffers::VOffsetT = 34;
+  pub const VT_ARROW_X64: flatbuffers::VOffsetT = 36;
+  pub const VT_ARROW_Y64: flatbuffers::VOffsetT = 38;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -7889,6 +7944,10 @@ impl<'a> AnnotationState<'a> {
     args: &'args AnnotationStateArgs<'args>
   ) -> flatbuffers::WIPOffset<AnnotationState<'bldr>> {
     let mut builder = AnnotationStateBuilder::new(_fbb);
+    builder.add_arrow_y64(args.arrow_y64);
+    builder.add_arrow_x64(args.arrow_x64);
+    builder.add_y64(args.y64);
+    builder.add_x64(args.x64);
     builder.add_rotation(args.rotation);
     builder.add_halo_width(args.halo_width);
     if let Some(x) = args.halo_color { builder.add_halo_color(x); }
@@ -8013,6 +8072,34 @@ impl<'a> AnnotationState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(AnnotationState::VT_ROTATION, Some(0.0)).unwrap()}
   }
+  #[inline]
+  pub fn x64(&self) -> f64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f64>(AnnotationState::VT_X64, Some(0.0)).unwrap()}
+  }
+  #[inline]
+  pub fn y64(&self) -> f64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f64>(AnnotationState::VT_Y64, Some(0.0)).unwrap()}
+  }
+  #[inline]
+  pub fn arrow_x64(&self) -> f64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f64>(AnnotationState::VT_ARROW_X64, Some(0.0)).unwrap()}
+  }
+  #[inline]
+  pub fn arrow_y64(&self) -> f64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f64>(AnnotationState::VT_ARROW_Y64, Some(0.0)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for AnnotationState<'_> {
@@ -8036,6 +8123,10 @@ impl flatbuffers::Verifiable for AnnotationState<'_> {
      .visit_field::<Color>("halo_color", Self::VT_HALO_COLOR, false)?
      .visit_field::<f32>("halo_width", Self::VT_HALO_WIDTH, false)?
      .visit_field::<f32>("rotation", Self::VT_ROTATION, false)?
+     .visit_field::<f64>("x64", Self::VT_X64, false)?
+     .visit_field::<f64>("y64", Self::VT_Y64, false)?
+     .visit_field::<f64>("arrow_x64", Self::VT_ARROW_X64, false)?
+     .visit_field::<f64>("arrow_y64", Self::VT_ARROW_Y64, false)?
      .finish();
     Ok(())
   }
@@ -8055,6 +8146,10 @@ pub struct AnnotationStateArgs<'a> {
     pub halo_color: Option<&'a Color>,
     pub halo_width: f32,
     pub rotation: f32,
+    pub x64: f64,
+    pub y64: f64,
+    pub arrow_x64: f64,
+    pub arrow_y64: f64,
 }
 impl<'a> Default for AnnotationStateArgs<'a> {
   #[inline]
@@ -8074,6 +8169,10 @@ impl<'a> Default for AnnotationStateArgs<'a> {
       halo_color: None,
       halo_width: 2.0,
       rotation: 0.0,
+      x64: 0.0,
+      y64: 0.0,
+      arrow_x64: 0.0,
+      arrow_y64: 0.0,
     }
   }
 }
@@ -8140,6 +8239,22 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> AnnotationStateBuilder<'a, 'b, 
     self.fbb_.push_slot::<f32>(AnnotationState::VT_ROTATION, rotation, 0.0);
   }
   #[inline]
+  pub fn add_x64(&mut self, x64: f64) {
+    self.fbb_.push_slot::<f64>(AnnotationState::VT_X64, x64, 0.0);
+  }
+  #[inline]
+  pub fn add_y64(&mut self, y64: f64) {
+    self.fbb_.push_slot::<f64>(AnnotationState::VT_Y64, y64, 0.0);
+  }
+  #[inline]
+  pub fn add_arrow_x64(&mut self, arrow_x64: f64) {
+    self.fbb_.push_slot::<f64>(AnnotationState::VT_ARROW_X64, arrow_x64, 0.0);
+  }
+  #[inline]
+  pub fn add_arrow_y64(&mut self, arrow_y64: f64) {
+    self.fbb_.push_slot::<f64>(AnnotationState::VT_ARROW_Y64, arrow_y64, 0.0);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> AnnotationStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     AnnotationStateBuilder {
@@ -8171,6 +8286,10 @@ impl core::fmt::Debug for AnnotationState<'_> {
       ds.field("halo_color", &self.halo_color());
       ds.field("halo_width", &self.halo_width());
       ds.field("rotation", &self.rotation());
+      ds.field("x64", &self.x64());
+      ds.field("y64", &self.y64());
+      ds.field("arrow_x64", &self.arrow_x64());
+      ds.field("arrow_y64", &self.arrow_y64());
       ds.finish()
   }
 }

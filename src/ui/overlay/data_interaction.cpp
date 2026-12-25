@@ -2469,7 +2469,7 @@ NearestPointResult DataInteraction::nearest_of(const NearestFound&  found,
         best.is_3d        = true;
         best.axes3d       = axes3d;
         best.axes         = nullptr;
-        best.kind         = HoverHitKind::Vertex;
+        best.kind         = pick.interpolated ? HoverHitKind::Segment : HoverHitKind::Vertex;
         best.has_value    = false;
         best.dy_dx_valid  = false;
         best.dy_dx        = 0.0f;

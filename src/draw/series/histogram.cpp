@@ -10,13 +10,16 @@ namespace
 
 void build(const SeriesView& view, SeriesDraws& out)
 {
-    const auto& s = series_module::as<HistogramSeries>(view);
+    const auto&  s     = series_module::as<HistogramSeries>(view);
+    const auto&  edges = s.bin_edges();
+    const double bin   = edges.size() > 1 ? edges[1] - edges[0] : 0.0;
     series_module::stat_fill(out,
                              "histogram",
                              view,
                              s.fill_style(),
                              s.fill_vertex_count(),
-                             s.point_count());
+                             s.point_count(),
+                             bin * view.px_per_x);
 }
 
 }   // namespace

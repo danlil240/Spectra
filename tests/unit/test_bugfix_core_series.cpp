@@ -7,6 +7,7 @@
 #include <limits>
 #include <mutex>
 #include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
@@ -506,4 +507,36 @@ TEST(BugfixCoreSeries, Shape3DSegmentsClampedNoNaN)
     EXPECT_LE(mn.x, mx.x);
     EXPECT_LE(mn.y, mx.y);
     EXPECT_LE(mn.z, mx.z);
+}
+
+// Shapes at a time stamp keep their size: the geometry counts from an origin.
+TEST(BugfixCoreSeries, ShapesFarFromZeroKeepTheirSize)
+{
+    constexpr double T    = 1'734'000'000.0;
+    const auto       draw = [](ShapeSeries& s, double at)
+    {
+        s.rect(at + 1.0, 2.0, 10.0, 3.0).rotation(0.3f);
+        s.circle(at + 5.0, 2.0, 2.0);
+        s.arrow(at + 1.0, 0.0, at + 9.0, 4.0);
+        s.polygon(std::vector<double>{at, at + 4.0, at + 2.0}, std::vector<double>{0.0, 0.0, 3.0});
+        s.text(at + 3.0, 1.0, "here");
+    };
+    ShapeSeries near, far;
+    draw(near, 0.0);
+    draw(far, T);
+    ASSERT_EQ(far.point_count(), near.point_count());
+    for (size_t i = 0; i < far.point_count(); ++i)
+    {
+        if (std::isnan(near.x_data()[i]))
+            continue;
+        ASSERT_NEAR(far.x_origin() + far.x_data()[i] - T, near.x_origin() + near.x_data()[i], 1e-5);
+        ASSERT_NEAR(far.y_origin() + far.y_data()[i], near.y_origin() + near.y_data()[i], 1e-5);
+    }
+    ASSERT_EQ(far.fill_vertex_count(), near.fill_vertex_count());
+    EXPECT_EQ(far.text_annotations().at(0).x, T + 3.0);
+
+    Figure fig({.width = 400, .height = 300});
+    auto&  ax = fig.subplot(1, 1, 1);
+    draw(ax.shapes(), T);
+    EXPECT_LT(ax.x_limits().max - ax.x_limits().min, 20.0);
 }

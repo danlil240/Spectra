@@ -118,9 +118,13 @@ enum class AnnotationProp : uint16_t
     HaloColor = 11,
     HaloWidth = 12,
     Rotation = 13,
+    X64 = 14,
+    Y64 = 15,
+    ArrowX64 = 16,
+    ArrowY64 = 17,
 };
 
-inline constexpr std::array<PropInfo, 14> ANNOTATION_PROPS = {{
+inline constexpr std::array<PropInfo, 18> ANNOTATION_PROPS = {{
     {0, "x", PROP_SAVE | PROP_UNDO, Affects::Style},
     {1, "y", PROP_SAVE | PROP_UNDO, Affects::Style},
     {2, "text", PROP_SAVE | PROP_UNDO, Affects::Style},
@@ -135,6 +139,10 @@ inline constexpr std::array<PropInfo, 14> ANNOTATION_PROPS = {{
     {11, "halo_color", PROP_SAVE | PROP_UNDO, Affects::Style},
     {12, "halo_width", PROP_SAVE | PROP_UNDO, Affects::Style},
     {13, "rotation", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {14, "x64", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {15, "y64", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {16, "arrow_x64", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {17, "arrow_y64", PROP_SAVE | PROP_UNDO, Affects::Style},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -169,6 +177,14 @@ inline std::vector<AnnotationProp> diff(const spectra::doc::fb::AnnotationStateT
         out.push_back(AnnotationProp::HaloWidth);
     if (!detail::same_value(a.rotation, b.rotation))
         out.push_back(AnnotationProp::Rotation);
+    if (!detail::same_value(a.x64, b.x64))
+        out.push_back(AnnotationProp::X64);
+    if (!detail::same_value(a.y64, b.y64))
+        out.push_back(AnnotationProp::Y64);
+    if (!detail::same_value(a.arrow_x64, b.arrow_x64))
+        out.push_back(AnnotationProp::ArrowX64);
+    if (!detail::same_value(a.arrow_y64, b.arrow_y64))
+        out.push_back(AnnotationProp::ArrowY64);
     return out;
 }
 
@@ -221,6 +237,18 @@ inline void copy_props(spectra::doc::fb::AnnotationStateT& dst, const spectra::d
             break;
         case AnnotationProp::Rotation:
             detail::copy_value(dst.rotation, src.rotation);
+            break;
+        case AnnotationProp::X64:
+            detail::copy_value(dst.x64, src.x64);
+            break;
+        case AnnotationProp::Y64:
+            detail::copy_value(dst.y64, src.y64);
+            break;
+        case AnnotationProp::ArrowX64:
+            detail::copy_value(dst.arrow_x64, src.arrow_x64);
+            break;
+        case AnnotationProp::ArrowY64:
+            detail::copy_value(dst.arrow_y64, src.arrow_y64);
             break;
         }
     }

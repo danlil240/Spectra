@@ -24,6 +24,13 @@ struct ScatterMarkerParams
     float    edge_mix    = 0.0f;   // value for SeriesPushConstants::_pad2[1]
 };
 
+// Whether a marker is the outline of a shape, with what is under it inside.
+inline bool is_outlined(MarkerStyle style)
+{
+    return style == MarkerStyle::Circle
+           || (style >= MarkerStyle::Square && style < MarkerStyle::FilledCircle);
+}
+
 // Resolve the marker drawn for a scatter series. An explicit marker style is
 // returned unchanged (no edge); MarkerStyle::None selects the default dot.
 // `bg_luma` is the relative luminance (0..1) of the plot canvas.

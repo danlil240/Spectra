@@ -661,6 +661,14 @@ TEST_F(Regression3DTest, AxisArrowPickAndAlignView)
     EXPECT_EQ(pick_axes3d_axis_arrow(ax, mid_x, mid_y, 32.0f), Axis3DArrowPick::X);
     EXPECT_EQ(pick_axes3d_axis_arrow(ax, mid_x + 200.0f, mid_y, 32.0f), Axis3DArrowPick::None);
 
+    // The vertical arrow stands on the leftmost edge, with the numbers of its axis.
+    vec3 top{0.0, 0.0, 1.0};
+    for (const vec3& p : {vec3{1.0, 0.0, 1.0}, vec3{0.0, 1.0, 1.0}, vec3{1.0, 1.0, 1.0}})
+        if (project_axes3d_data_point(ax, p).screen_x < project_axes3d_data_point(ax, top).screen_x)
+            top = p;
+    const Projected3DPoint pz = project_axes3d_data_point(ax, {top.x, top.y, 1.09});
+    EXPECT_EQ(pick_axes3d_axis_arrow(ax, pz.screen_x, pz.screen_y, 8.0f), Axis3DArrowPick::Z);
+
     // Z-up default: +Z is the near-top-down view, +Y a side view.
     ax.camera().align_view_to_axis(Camera::AxisView::PositiveZ);
     EXPECT_NEAR(ax.camera().elevation, 75.0f, 0.1f);

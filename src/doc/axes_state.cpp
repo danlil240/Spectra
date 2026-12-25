@@ -33,8 +33,8 @@ fb::AxesStateT capture(const Axes& axes)
     s.x_limits              = limits_state(axes.explicit_xlim());
     s.y_limits              = limits_state(axes.explicit_ylim());
     s.autoscale_mode        = static_cast<fb::AutoscaleMode>(axes.autoscale_mode());
-    s.x_tick_labels_visible = axes.x_tick_labels_visible();
-    s.y_tick_labels_visible = axes.y_tick_labels_visible();
+    s.x_tick_labels_visible = axes.x_tick_labels_enabled();
+    s.y_tick_labels_visible = axes.y_tick_labels_enabled();
     s.xticks                = ticks_state(axes.manual_xticks());
     s.yticks                = ticks_state(axes.manual_yticks());
     s.default_line_width    = axes.default_line_width();

@@ -70,6 +70,19 @@ def test_annotate_sets_arrow_and_centres_text():
     assert arrow["x"] == pytest.approx(3.0) and arrow["y"] == pytest.approx(0.9)
 
 
+def test_time_stamps_keep_their_seconds():
+    t0 = 1734000000.0  # floats are 128 s apart here
+    session, ax = _axes()
+    ann = ax.annotate("event", xy=(t0 + 60, 0.5), xytext=(t0 + 90.5, 2.0))
+    v = session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]
+    assert (v["x64"], v["y64"]) == (t0 + 90.5, 0.0)
+    assert (v["arrow_x64"], v["arrow_y64"]) == (t0 + 60, 0.0)
+    ann.set(x=t0 + 30)
+    assert session.changes[-1]["values"]["x64"] == t0 + 30
+    ann.set_position(t0, 1)  # a float holds it: the old double must not stay
+    assert session.changes[-1]["values"]["x64"] == 0.0
+
+
 def test_clear_annotations_invalidates_proxies():
     session, ax = _axes()
     ann = ax.text(0, 0, "x")

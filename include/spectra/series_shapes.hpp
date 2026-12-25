@@ -64,11 +64,11 @@ struct ShapeDef
     //   Arrow:   x1, y1, x2, y2  (with arrowhead)
     //   Ring:    cx, cy, outer_r, inner_r
     //   Polygon: stored in poly_x / poly_y
-    float params[4] = {};
+    double params[4] = {};
 
     // Polygon vertices (only used when type == Polygon)
-    std::vector<float> poly_x;
-    std::vector<float> poly_y;
+    std::vector<double> poly_x;
+    std::vector<double> poly_y;
 
     // Rotation in radians (around shape center)
     float rotation = 0.0f;
@@ -98,28 +98,29 @@ class ShapeSeries : public Series
     // ── Shape creation (fluent, returns *this for chaining) ──
 
     // Add a rectangle at (x, y) with size (w, h).
-    ShapeSeries& rect(float x, float y, float w, float h);
+    ShapeSeries& rect(double x, double y, double w, double h);
 
     // Add a circle at (cx, cy) with radius r.
-    ShapeSeries& circle(float cx, float cy, float r);
+    ShapeSeries& circle(double cx, double cy, double r);
 
     // Add an ellipse at (cx, cy) with radii (rx, ry).
-    ShapeSeries& ellipse(float cx, float cy, float rx, float ry);
+    ShapeSeries& ellipse(double cx, double cy, double rx, double ry);
 
     // Add a line from (x1, y1) to (x2, y2).
-    ShapeSeries& line(float x1, float y1, float x2, float y2);
+    ShapeSeries& line(double x1, double y1, double x2, double y2);
 
     // Add an arrow from (x1, y1) to (x2, y2).
-    ShapeSeries& arrow(float x1, float y1, float x2, float y2);
+    ShapeSeries& arrow(double x1, double y1, double x2, double y2);
 
     // Add a ring (annulus) at (cx, cy) with outer/inner radii.
-    ShapeSeries& ring(float cx, float cy, float outer_r, float inner_r);
+    ShapeSeries& ring(double cx, double cy, double outer_r, double inner_r);
 
     // Add a polygon from vertex arrays.
     ShapeSeries& polygon(std::span<const float> x, std::span<const float> y);
+    ShapeSeries& polygon(std::span<const double> x, std::span<const double> y);
 
     // Add a text annotation at data-space coordinates (x, y).
-    ShapeSeries& text(float x, float y, const std::string& content);
+    ShapeSeries& text(double x, double y, const std::string& content);
 
     // Add a complete shape definition (e.g. one read back from shapes()).
     ShapeSeries& add_shape(ShapeDef def);
@@ -152,8 +153,8 @@ class ShapeSeries : public Series
     // Each entry: {data_x, data_y, content, font_size, align, valign, color}.
     struct TextAnnotation
     {
-        float       x;
-        float       y;
+        double      x;
+        double      y;
         std::string content;
         float       font_size;    // 0 = auto
         int         align;        // 0=Left, 1=Center, 2=Right
@@ -170,6 +171,19 @@ class ShapeSeries : public Series
     //
     // Geometry is generated lazily from the shape definitions on first access after a change,
     // so these are always current (bounds and autoscale are correct before any render).
+
+    // What the coordinates of the geometry count from: 0 unless floats would round the
+    // shapes, as at a time stamp.
+    double x_origin() const
+    {
+        ensure_geometry();
+        return x_origin_;
+    }
+    double y_origin() const
+    {
+        ensure_geometry();
+        return y_origin_;
+    }
 
     // Access outline geometry (line segments with NaN breaks)
     std::span<const float> x_data() const
@@ -252,6 +266,8 @@ class ShapeSeries : public Series
     std::vector<float> fill_verts_;         // interleaved {x, y, alpha} per vertex
     std::vector<float> solid_fill_verts_;   // arrowheads; appended to fill_verts_ on rebuild
     size_t             solid_fill_first_vertex_ = 0;
+    double             x_origin_                = 0.0;
+    double             y_origin_                = 0.0;
 
     // True when shapes_ (or the pixel scale) changed since geometry was last generated.
     mutable bool geometry_stale_ = false;
@@ -267,7 +283,10 @@ class ShapeSeries : public Series
     // Pixel-sized arrowheads changed size: rebuild if there are any (returned).
     bool resize_arrow_heads();
 
-    // Geometry generation helpers
+    // Choose x_origin_ and y_origin_.
+    void place_origin();
+
+    // Geometry generation helpers; positions of `def` are relative to the origin.
     void generate_rect(const ShapeDef& def);
     void generate_circle(const ShapeDef& def);
     void generate_ellipse(const ShapeDef& def);

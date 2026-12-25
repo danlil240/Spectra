@@ -672,6 +672,83 @@ TEST(Axes3DPickTest, PointInFrontOfSurfaceWins)
     EXPECT_FLOAT_EQ(pick.data_z, 4.5f);
 }
 
+// The hover reads the samples of a 3D line, as a 2D one; far from them it says that
+// its values are none.
+TEST(Axes3DPickTest, LineSnapsToItsSamples)
+{
+    Axes3D axes;
+    axes.xlim(0.0, 1.0);
+    axes.ylim(0.0, 1.0);
+    axes.zlim(0.0, 1.0);
+    axes.set_viewport(Rect{0.0f, 0.0f, 800.0f, 600.0f});
+    std::vector<float> t;
+    for (int i = 0; i <= 200; ++i)
+        t.push_back(static_cast<float>(i) / 200.0f);
+    const std::vector<float> zero(t.size(), 0.5f);
+    axes.line3d(t, zero, t);
+    const auto at = [&](float f) { return project_axes3d_data_point(axes, {f, 0.5f, f}); };
+    for (int i = 0; i <= 20; ++i)
+    {
+        const Projected3DPoint p    = at(0.4f + static_cast<float>(i) * 0.001f);
+        const auto             pick = find_nearest_3d_in_axes(axes, p.screen_x, p.screen_y);
+        ASSERT_TRUE(pick.found);
+        EXPECT_FALSE(pick.interpolated);
+        EXPECT_FLOAT_EQ(static_cast<float>(pick.data_z), t[pick.point_index]);
+    }
+
+    axes.clear_series();
+    const std::vector<float> ends{0.0f, 1.0f}, half{0.5f, 0.5f};
+    auto&                    line = axes.line3d(ends, half, ends);
+    const Projected3DPoint   mid  = at(0.4f);
+    auto                     pick = find_nearest_3d_in_axes(axes, mid.screen_x, mid.screen_y);
+    ASSERT_TRUE(pick.found);
+    EXPECT_TRUE(pick.interpolated);
+    EXPECT_NEAR(pick.data_z, 0.4, 0.01);
+    const Projected3DPoint end = at(1.0f);
+    pick = find_nearest_3d_in_axes(axes, end.screen_x + 1.0f, end.screen_y + 2.0f);
+    EXPECT_FALSE(pick.interpolated);
+    EXPECT_EQ(pick.point_index, 1u);
+
+    // Markers only: nothing is drawn between them.
+    line.line_style(LineStyle::None).marker_style(MarkerStyle::Circle);
+    pick = find_nearest_3d_in_axes(axes, mid.screen_x, mid.screen_y);
+    EXPECT_FALSE(pick.interpolated);
+    EXPECT_EQ(pick.point_index, 0u);
+}
+
+// A marker on a surface is drawn over it, so the hover reads the marker.
+TEST(Axes3DPickTest, PointOnASurfaceWins)
+{
+    Axes3D axes;
+    axes.xlim(-2.0, 2.0);
+    axes.ylim(-2.0, 2.0);
+    axes.zlim(-2.0, 2.0);
+    axes.set_viewport(Rect{0.0f, 0.0f, 800.0f, 600.0f});
+    const std::vector<float> grid{-1.7f, 0.1f, 1.9f};
+    std::vector<float>       z;
+    for (const float y : grid)
+        for (const float x : grid)
+            z.push_back(0.3f * x + 0.7f * y);
+    axes.surface(grid, grid, z);
+    std::vector<float> px, py, pz;
+    for (int i = 0; i < 9; ++i)
+    {
+        px.push_back(-1.5f + 0.37f * static_cast<float>(i));
+        py.push_back(1.7f - 0.4f * static_cast<float>(i % 7));
+        pz.push_back(0.3f * px.back() + 0.7f * py.back() + 0.005f);   // a little behind it
+    }
+    const auto& points = axes.scatter3d(px, py, pz).size(6.0f);
+    for (size_t i = 0; i < px.size(); ++i)
+    {
+        SCOPED_TRACE(i);
+        const auto p    = project_axes3d_data_point(axes, {px[i], py[i], pz[i]});
+        const auto pick = find_nearest_3d_in_axes(axes, p.screen_x, p.screen_y);
+        ASSERT_TRUE(pick.found);
+        EXPECT_EQ(pick.series, &points);
+        EXPECT_EQ(pick.point_index, i);
+    }
+}
+
 // QA S3-25: 3D readouts carry the digits the axis span resolves, not six
 // significant digits (0.0512822 / -0.153846 on a -1..1 surface).
 TEST(StatusCursorFormat, ThreeDDigitsFollowTheAxisSpan)

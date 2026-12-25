@@ -153,3 +153,38 @@ TEST(TextAnnotationPersist, FigureFileRoundTrip)
     ASSERT_EQ(dst.axes().size(), 1u);
     expect_sample_annotations(*dst.axes()[0]);
 }
+
+TEST(TextAnnotationPersist, TimeStampsKeepTheirSeconds)
+{
+    constexpr double T0 = 1734000000.0;   // floats are 128 s apart here
+    Figure           src;
+    src.subplot(1, 1, 1).annotate("event", T0 + 60.0, 1.0, T0 + 90.5, 2.0);
+    const auto check = [&](const Figure& fig, const char* what)
+    {
+        ASSERT_EQ(fig.axes()[0]->annotations().size(), 1u) << what;
+        const auto& a = *fig.axes()[0]->annotations()[0];
+        EXPECT_EQ(a.x(), T0 + 90.5) << what;
+        EXPECT_EQ(a.y(), 2.0) << what;
+        EXPECT_EQ(a.arrow_x(), T0 + 60.0) << what;
+        EXPECT_EQ(a.arrow_y(), 1.0) << what;
+    };
+    check(src, "drawn");
+
+    const auto path = temp_path("spectra_test_text_time.spectra");
+    ASSERT_TRUE(FigureSerializer::save(path, src));
+    Figure figure;
+    ASSERT_TRUE(FigureSerializer::load(path, figure));
+    std::remove(path.c_str());
+    check(figure, "figure file");
+
+    WorkspaceData data = Workspace::capture({&src}, 0, "dark", true, 320.0f, false);
+    ASSERT_TRUE(Workspace::save(path, data));
+    WorkspaceData loaded;
+    ASSERT_TRUE(Workspace::load(path, loaded));
+    std::remove(path.c_str());
+    Figure layout;
+    layout.subplot(1, 1, 1);
+    std::vector<Figure*> figs = {&layout};
+    ASSERT_TRUE(Workspace::apply(loaded, figs));
+    check(layout, "workspace");
+}

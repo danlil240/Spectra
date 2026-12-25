@@ -1,12 +1,52 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace spectra::detail
 {
+
+// Smallest and largest finite value; {inf, -inf} if there is none.
+inline std::pair<double, double> finite_range(std::span<const double> values)
+{
+    constexpr double INF = std::numeric_limits<double>::infinity();
+
+    // In lanes, so that the loop can be vectorised.  NaN compares false.
+    constexpr size_t          LANES = 8;
+    std::array<double, LANES> lo;
+    std::array<double, LANES> hi;
+    lo.fill(INF);
+    hi.fill(-INF);
+    size_t i = 0;
+    for (; i + LANES <= values.size(); i += LANES)
+        for (size_t k = 0; k < LANES; ++k)
+        {
+            const double v = values[i + k];
+            lo[k]          = v < lo[k] ? v : lo[k];
+            hi[k]          = v > hi[k] ? v : hi[k];
+        }
+    for (; i < values.size(); ++i)
+    {
+        lo[0] = values[i] < lo[0] ? values[i] : lo[0];
+        hi[0] = values[i] > hi[0] ? values[i] : hi[0];
+    }
+    std::pair<double, double> range = {*std::min_element(lo.begin(), lo.end()),
+                                       *std::max_element(hi.begin(), hi.end())};
+    if (range.first != -INF && range.second != INF)
+        return range;
+
+    // There are infinities: leave them out.
+    range = {INF, -INF};
+    for (double v : values)
+        if (std::isfinite(v))
+            range = {std::min(range.first, v), std::max(range.second, v)};
+    return range;
+}
 
 // Pick the double-precision origin that the double data setters subtract
 // before storing the values (logical value = origin + stored value).
@@ -18,18 +58,8 @@ namespace spectra::detail
 // and keep ~24 bits of precision relative to the spread.
 inline double choose_data_origin(std::span<const double> values)
 {
-    double lo    = 0.0;
-    double hi    = 0.0;
-    bool   found = false;
-    for (double v : values)
-    {
-        if (!std::isfinite(v))
-            continue;
-        lo    = found ? std::min(lo, v) : v;
-        hi    = found ? std::max(hi, v) : v;
-        found = true;
-    }
-    if (!found)
+    const auto [lo, hi] = finite_range(values);
+    if (lo > hi)
         return 0.0;
 
     const double range   = hi - lo;
@@ -44,8 +74,8 @@ inline double choose_data_origin(std::span<const double> values)
     return lo + 0.5 * range;
 }
 
-// Pick the origin for the first point streamed into an empty series through
-// the double-precision append(), when the series has no origin yet.
+// Pick the origin for the first value streamed into a series through the
+// double-precision append(), when the series has no origin yet.
 //
 // One value says nothing about the spread of the data to come, so this rule
 // only looks at magnitude: values of 1000 or more (where float spacing reaches
@@ -60,18 +90,18 @@ inline double choose_stream_origin(double first_value)
     return first_value;
 }
 
-// The first absolute (double) point streamed into an empty axis without an
-// origin picks one (choose_stream_origin).
+// The first absolute (double) value streamed into an axis that has none yet and
+// no origin picks one (choose_stream_origin).  Gaps before it are no values.
 inline void pick_stream_origins(double  x,
                                 double  y,
-                                bool    x_empty,
-                                bool    y_empty,
+                                bool    x_has_values,
+                                bool    y_has_values,
                                 double& x_offset,
                                 double& y_offset)
 {
-    if (x_empty && x_offset == 0.0)
+    if (!x_has_values && x_offset == 0.0)
         x_offset = choose_stream_origin(x);
-    if (y_empty && y_offset == 0.0)
+    if (!y_has_values && y_offset == 0.0)
         y_offset = choose_stream_origin(y);
 }
 

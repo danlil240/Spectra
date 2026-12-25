@@ -50,11 +50,35 @@ void SeriesColumns::changed(Axis& axis)
     edition_ = new_edition();
 }
 
-template <typename T>
-void SeriesColumns::replace_x(std::span<const T> x)
+void SeriesColumns::set_x(std::span<const float> x)
 {
     x_.column.clear();
     x_.column.append(x);
+    x_replaced(x);
+}
+
+void SeriesColumns::set_x(std::span<const double> x, double origin)
+{
+    x_.column.assign(x, origin);
+    x_replaced(x);
+}
+
+void SeriesColumns::set_y(std::span<const float> y)
+{
+    y_.column.clear();
+    y_.column.append(y);
+    y_replaced();
+}
+
+void SeriesColumns::set_y(std::span<const double> y, double origin)
+{
+    y_.column.assign(y, origin);
+    y_replaced();
+}
+
+template <typename T>
+void SeriesColumns::x_replaced(std::span<const T> x)
+{
     x_.picked = 0.0;
     changed(x_);
     // x and y stay in step, chunk by chunk.
@@ -79,11 +103,8 @@ void SeriesColumns::share_x(const SeriesColumns& from)
     y_.column.align_front();
 }
 
-template <typename T>
-void SeriesColumns::replace_y(std::span<const T> y)
+void SeriesColumns::y_replaced()
 {
-    y_.column.clear();
-    y_.column.append(y);
     y_.picked = 0.0;
     changed(y_);
     x_.column.align_front();
@@ -101,10 +122,6 @@ void SeriesColumns::push(T x, T y)
     y_.column.push_back(y);
 }
 
-template void SeriesColumns::replace_x(std::span<const float>);
-template void SeriesColumns::replace_x(std::span<const double>);
-template void SeriesColumns::replace_y(std::span<const float>);
-template void SeriesColumns::replace_y(std::span<const double>);
 template void SeriesColumns::push(float, float);
 template void SeriesColumns::push(double, double);
 
@@ -112,7 +129,7 @@ void SeriesColumns::append_absolute(double x, double y, double& x_offset, double
 {
     const double x_before = x_offset;
     const double y_before = y_offset;
-    pick_stream_origins(x, y, x_.column.empty(), y_.column.empty(), x_offset, y_offset);
+    pick_stream_origins(x, y, x_.column.has_values(), y_.column.has_values(), x_offset, y_offset);
     if (x_offset != x_before)
         x_.picked = x_offset;
     if (y_offset != y_before)
@@ -309,6 +326,17 @@ StreamPosition stream_position(const LineSeries& s)
 StreamPosition stream_position(const ScatterSeries& s)
 {
     return position(s.columns());
+}
+
+Endless endless_axis(const LineSeries& s)
+{
+    if (!s.is_reference_line() || s.point_count() != 2)
+        return Endless::No;
+    const data::SampleView x = x_samples(s);
+    const data::SampleView y = y_samples(s);
+    if (x[0] != x[1] && y[0] == y[1])
+        return Endless::AlongX;
+    return x[0] == x[1] && y[0] != y[1] ? Endless::AlongY : Endless::No;
 }
 
 }   // namespace spectra

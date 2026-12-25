@@ -145,14 +145,16 @@ void main() {
     float specular_strength = _pad2[1] > 0.001 ? _pad2[1] : 0.12;
 
     // Primary (key) light direction from UBO (never zero here, see above).
-    // Transform from data space into model space to match normals.
-    vec3 L = normalize(mat3(model) * light_dir);
+    // Scaled like the data to match the normals, but not mirrored: a surface over
+    // a reversed axis is still lit from above.
+    vec3 light_scale = abs(vec3(model[0][0], model[1][1], model[2][2]));
+    vec3 L = normalize(light_scale * light_dir);
 
     // Diffuse (Lambertian) from the key light
     float diffuse = max(dot(N, L), 0.0) * 0.55;
 
     // Soft fill light from the opposite side so shadowed faces are not crushed
-    vec3 L2 = normalize(mat3(model) * vec3(-0.3, -0.5, 0.4));
+    vec3 L2 = normalize(light_scale * vec3(-0.3, -0.5, 0.4));
     float fill = max(dot(N, L2), 0.0) * 0.25;
 
     // Shading only scales the base colour (hue and chroma ratios are preserved)

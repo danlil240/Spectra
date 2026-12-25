@@ -1790,7 +1790,9 @@ void SettingsPanel::draw_plot_defaults_section()
     if (widgets::checkbox_field("Show grid", p.grid))
         changed = true;
 
-    // Tick numbers: an app preference that applies to every plot at once.
+    // An app preference that applies to every plot at once.
+    ImGui::Spacing();
+    draw_section_heading("Numbers on Axes (All Figures)");
     static constexpr const char* k_number_formats[] = {"Auto",
                                                        "Plain (no exponent)",
                                                        "Scientific (exponent)"};

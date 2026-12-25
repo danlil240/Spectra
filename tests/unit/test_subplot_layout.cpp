@@ -439,6 +439,30 @@ TEST(SharedAxes, InnerTickLabelsAreHidden)
     EXPECT_LE(vgap, ax[2]->viewport().y - bottom(ax[0]->viewport()) + 0.01f);
 }
 
+// The layout decides about the inner axes of a shared grid only.
+TEST(SharedAxes, HiddenTickLabelsStayHidden)
+{
+    Figure fig({.width = 900, .height = 700});
+    for (int i = 1; i <= 2; ++i)
+        fig.subplot(2, 1, i).plot(X, Y);
+    const auto& ax = fig.axes();
+    ax[1]->set_tick_labels_visible(false, false);
+    fig.compute_layout();
+    EXPECT_FALSE(ax[1]->x_tick_labels_visible());
+    EXPECT_FALSE(ax[1]->y_tick_labels_visible());
+
+    ax[1]->set_tick_labels_visible(true, true);
+    fig.share_x(ShareAxes::All);
+    fig.compute_layout();
+    EXPECT_FALSE(ax[0]->x_tick_labels_visible());
+    EXPECT_TRUE(ax[0]->x_tick_labels_enabled());
+    ax[0]->set_tick_labels_visible(false, true);
+    fig.share_x(ShareAxes::None);
+    fig.compute_layout();
+    EXPECT_FALSE(ax[0]->x_tick_labels_visible());
+    EXPECT_TRUE(ax[0]->y_tick_labels_visible());
+}
+
 // ─── Persistence and IPC ────────────────────────────────────────────────────
 
 namespace

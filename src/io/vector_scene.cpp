@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -315,7 +316,7 @@ struct SceneContext
     const SvgStyle& style;
     VectorWriter&   w;
     // (marker style, size in 1/100 px, edge mix in 1/1000) -> marker id
-    std::map<std::tuple<int, int, int>, int> marker_ids;
+    std::map<std::tuple<int, int, int, int>, int> marker_ids;
 
     // Plugin series export (SvgExportHost::custom_series); null exports none.
     const SvgExportHost*  host = nullptr;
@@ -325,7 +326,11 @@ struct SceneContext
 
     // `edge_mix` != 0 selects the renderer's default scatter dot: a filled
     // circle whose ~1 px rim is tinted towards white (> 0) or black (< 0).
-    int marker_symbol(MarkerStyle ms, float size, float edge_mix = 0.0f);
+    // `fill` is the inside of an outlined marker.
+    int marker_symbol(MarkerStyle                 ms,
+                      float                       size,
+                      float                       edge_mix = 0.0f,
+                      const std::optional<Color>& fill     = {});
 };
 
 VectorStyle fill_style(const Color& col, float opacity)
@@ -571,18 +576,33 @@ std::vector<MarkerPart> marker_parts(MarkerStyle ms, float size, float edge_mix)
     }
 }
 
-int SceneContext::marker_symbol(MarkerStyle ms, float size, float edge_mix)
+int SceneContext::marker_symbol(MarkerStyle                 ms,
+                                float                       size,
+                                float                       edge_mix,
+                                const std::optional<Color>& fill)
 {
+    const bool filled = fill && is_outlined(ms);
+    const auto level  = [](float v) { return static_cast<int>(std::lround(clamp01(v) * 255.0f)); };
     if (!(size > 0.0f) || !std::isfinite(size))
         size = 6.0f;
-    const auto key = std::make_tuple(static_cast<int>(ms),
-                                     static_cast<int>(std::lround(size * 100.0f)),
-                                     static_cast<int>(std::lround(edge_mix * 1000.0f)));
-    auto       it  = marker_ids.find(key);
+    const auto key =
+        std::make_tuple(static_cast<int>(ms),
+                        static_cast<int>(std::lround(size * 100.0f)),
+                        static_cast<int>(std::lround(edge_mix * 1000.0f)),
+                        filled ? level(fill->r) << 16 | level(fill->g) << 8 | level(fill->b) : -1);
+    auto it = marker_ids.find(key);
     if (it != marker_ids.end())
         return it->second;
-    const int id = static_cast<int>(marker_ids.size());
-    w.define_marker(id, marker_parts(ms, size, edge_mix));
+    const int               id    = static_cast<int>(marker_ids.size());
+    std::vector<MarkerPart> parts = marker_parts(ms, size, edge_mix);
+    if (filled)
+    {
+        MarkerPart inside = parts[0];
+        inside.filled     = true;
+        inside.color      = *fill;
+        parts.insert(parts.begin(), std::move(inside));
+    }
+    w.define_marker(id, parts);
     marker_ids.emplace(key, id);
     return id;
 }
@@ -743,11 +763,14 @@ bool clip_segment(double       ax,
 // Path data for a polyline, broken at non-finite samples (NaN gaps).  Segments
 // are clipped to the plot area plus a generous margin so reference lines
 // spanning +-1e12 (hline/vline) or far-off data keep sane coordinates.
+// A sample between two gaps goes to `dots` as a line of no length, which the
+// round caps make a dot (as line.vert).
 std::string polyline_path(std::span<const float> x,
                           std::span<const float> y,
                           const DataToSvg&       m,
                           double                 x_offset,
-                          double                 y_offset)
+                          double                 y_offset,
+                          std::string&           dots)
 {
     const double margin  = std::max(m.vp_w, m.vp_h) + 50.0;
     const double rect[4] = {m.vp_x - margin,
@@ -758,32 +781,43 @@ std::string polyline_path(std::span<const float> x,
     const size_t n    = std::min(x.size(), y.size());
     bool         pen  = false;   // path currently ends exactly at the previous sample
     bool         have = false;   // previous sample is valid
+    bool         lone = false;   // and the first after a gap
     double       px = 0, py = 0;
-    auto         put_pt = [&](char cmd, double ux, double uy)
+    auto         put_pt = [](std::string& out, char cmd, double ux, double uy)
     {
-        d += cmd;
-        put_num(d, ux);
-        d += ' ';
-        put_num(d, uy);
+        out += cmd;
+        put_num(out, ux);
+        out += ' ';
+        put_num(out, uy);
+    };
+    auto put_dot = [&]()
+    {
+        if (!lone || px < rect[0] || px > rect[1] || py < rect[2] || py > rect[3])
+            return;
+        put_pt(dots, 'M', px, py);
+        put_pt(dots, ' ', px, py);
     };
     for (size_t i = 0; i < n; ++i)
     {
         if (!std::isfinite(x[i]) || !std::isfinite(y[i]))
         {
+            put_dot();
             pen  = false;
             have = false;
+            lone = false;
             continue;
         }
         const double cx = m.map_x(x_offset + x[i]);
         const double cy = m.map_y(y_offset + y[i]);
+        lone            = !have;
         if (have)
         {
             double t0 = 0, t1 = 1;
             if (clip_segment(px, py, cx, cy, rect, t0, t1))
             {
                 if (!pen || t0 > 0.0)
-                    put_pt('M', px + (cx - px) * t0, py + (cy - py) * t0);
-                put_pt(' ', px + (cx - px) * t1, py + (cy - py) * t1);
+                    put_pt(d, 'M', px + (cx - px) * t0, py + (cy - py) * t0);
+                put_pt(d, ' ', px + (cx - px) * t1, py + (cy - py) * t1);
                 pen = t1 >= 1.0;
             }
             else
@@ -793,6 +827,8 @@ std::string polyline_path(std::span<const float> x,
         py   = cy;
         have = true;
     }
+    if (n > 1)
+        put_dot();
     return d;
 }
 
@@ -800,11 +836,8 @@ std::string polyline_path(std::span<const float> x,
 // line.frag draws it: pattern lengths are visual, the round caps (one width
 // across) sit inside each dash, so every dash shrinks by one width and every
 // gap grows by as much.  A dash no longer than the width becomes a dot.
-std::vector<float> dash_array(LineStyle ls, float width)
+std::vector<float> dash_array(const DashPattern& dp, float width)
 {
-    if (ls == LineStyle::Solid || ls == LineStyle::None)
-        return {};
-    const DashPattern  dp = get_dash_pattern(ls, width);
     std::vector<float> out;
     for (int i = 0; i + 1 < dp.count && i < 8; i += 2)
     {
@@ -814,6 +847,11 @@ std::vector<float> dash_array(LineStyle ls, float width)
         out.push_back(dp.segments[i + 1] + (dp.segments[i] - on));
     }
     return out;
+}
+
+std::vector<float> dash_array(LineStyle ls, float width)
+{
+    return dash_array(get_dash_pattern(ls, width), width);
 }
 
 // line.frag keeps full coverage out to width/2 and feathers over one more
@@ -837,6 +875,28 @@ void emit_stroke_path(SceneContext&      c,
     s.dash        = dash_array(ls, width);
     s.cap         = VectorLineCap::Round;
     c.w.path(6, d, s);
+}
+
+// The line through the points, see polyline_path().
+void emit_polyline(SceneContext&          c,
+                   std::span<const float> x,
+                   std::span<const float> y,
+                   const DataToSvg&       m,
+                   double                 x_offset,
+                   double                 y_offset,
+                   const char*            cls,
+                   const Color&           col,
+                   float                  alpha,
+                   float                  width,
+                   LineStyle              ls)
+{
+    std::string dots;
+    std::string d = polyline_path(x, y, m, x_offset, y_offset, dots);
+    if (ls == LineStyle::Solid)
+        d += dots;
+    else   // the dashes are not for them
+        emit_stroke_path(c, dots, cls, col, alpha, width);
+    emit_stroke_path(c, d, cls, col, alpha, width, ls);
 }
 
 // Above this many points an export leaves out what cannot be seen.
@@ -923,24 +983,25 @@ std::vector<uint32_t> distinct_vertices(std::span<const float> x,
 // `borrow` false: x/y point at storage that dies before the list is replayed
 // (rebuilt geometry, derived head tips), so the points are copied through
 // use_marker() instead of borrowed by the series command.
-void emit_markers(SceneContext&             c,
-                  std::span<const float>    x,
-                  std::span<const float>    y,
-                  const DataToSvg&          m,
-                  double                    x_offset,
-                  double                    y_offset,
-                  MarkerStyle               ms,
-                  float                     size,
-                  const Color&              col,
-                  float                     alpha,
-                  const std::vector<Color>& colors   = {},
-                  float                     edge_mix = 0.0f,
-                  bool                      borrow   = true)
+void emit_markers(SceneContext&               c,
+                  std::span<const float>      x,
+                  std::span<const float>      y,
+                  const DataToSvg&            m,
+                  double                      x_offset,
+                  double                      y_offset,
+                  MarkerStyle                 ms,
+                  float                       size,
+                  const Color&                col,
+                  float                       alpha,
+                  const std::vector<Color>&   colors   = {},
+                  float                       edge_mix = 0.0f,
+                  bool                        borrow   = true,
+                  const std::optional<Color>& fill     = {})
 {
     const size_t n = std::min(x.size(), y.size());
     if (n == 0 || ms == MarkerStyle::None)
         return;
-    const int   id         = c.marker_symbol(ms, size, edge_mix);
+    const int   id         = c.marker_symbol(ms, size, edge_mix, fill);
     const float margin     = size + 2.0f;
     VectorGroup g          = named_group(6, "markers");
     g.style.color          = col;
@@ -1268,26 +1329,24 @@ void emit_line_path(SceneContext&          c,
             lx = kx;
             ly = ky;
         }
-        emit_stroke_path(c,
-                         polyline_path(lx, ly, m, xoff, yoff),
-                         p.name,
-                         p.color,
-                         p.color.a,
-                         p.size,
-                         p.line);
+        emit_polyline(c, lx, ly, m, xoff, yoff, p.name, p.color, p.color.a, p.size, p.line);
         return;
     }
     constexpr size_t PIECE_SEGMENTS = 8;
     for (size_t i = 0; i + 1 < lx.size(); i += PIECE_SEGMENTS)
     {
         const size_t len = std::min(PIECE_SEGMENTS + 1, lx.size() - i);
-        emit_stroke_path(c,
-                         polyline_path(lx.subspan(i, len), ly.subspan(i, len), m, xoff, yoff),
-                         p.name,
-                         p.color,
-                         p.color.a * density,
-                         p.size,
-                         p.line);
+        emit_polyline(c,
+                      lx.subspan(i, len),
+                      ly.subspan(i, len),
+                      m,
+                      xoff,
+                      yoff,
+                      p.name,
+                      p.color,
+                      p.color.a * density,
+                      p.size,
+                      p.line);
     }
 }
 
@@ -1344,13 +1403,17 @@ void emit_module_series(SceneContext&       c,
     const std::unique_ptr<Series> copy = module.rebuilt_copy ? module.rebuilt_copy(s) : nullptr;
     const Series&                 src  = copy ? *copy : s;
 
-    Color color = theme_series_color(s, c.style);
-    color.a     = series_alpha(s);
+    Color color            = theme_series_color(s, c.style);
+    color.a                = series_alpha(s);
+    const auto px_per_unit = [](ScaleType scale, float px, double range)
+    { return is_nonlinear_scale(scale) || range == 0.0 ? 0.0 : px / std::abs(range); };
     SeriesDraws draws;
     module.build(SeriesView{.series     = src,
                             .color      = color,
                             .background = c.style.background,
-                            .opacity    = s.opacity()},
+                            .opacity    = s.opacity(),
+                            .px_per_x   = px_per_unit(m.xscale, m.vp_w, m.x_max - m.x_min),
+                            .px_per_y   = px_per_unit(m.yscale, m.vp_h, m.y_max - m.y_min)},
                  draws);
 
     const double         x0   = from_axis_space(m.xscale, m.x_min);
@@ -1361,13 +1424,22 @@ void emit_module_series(SceneContext&       c,
     // Only types without fills and outliers have points that move the offsets.
     std::vector<float> owned_x;
     std::vector<float> owned_y;
-    const auto         gx       = floats_for_view(g.x, x0 - xoff, x1 - xoff, owned_x, xoff);
-    const auto         gy       = floats_for_view(g.y,
-                                    from_axis_space(m.yscale, m.y_min) - yoff,
-                                    from_axis_space(m.yscale, m.y_max) - yoff,
-                                    owned_y,
-                                    yoff);
-    const bool         borrowed = !copy && g.owned[0].empty() && owned_x.empty() && owned_y.empty();
+    const double       y0 = from_axis_space(m.yscale, m.y_min);
+    const double       y1 = from_axis_space(m.yscale, m.y_max);
+    auto               gx = floats_for_view(g.x, x0 - xoff, x1 - xoff, owned_x, xoff);
+    auto               gy = floats_for_view(g.y, y0 - yoff, y1 - yoff, owned_y, yoff);
+    // A line without ends goes from one side of the plot to the other.
+    const auto* line  = dynamic_cast<const LineSeries*>(&src);
+    const auto  along = line ? endless_axis(*line) : Endless::No;
+    if (along != Endless::No)
+    {
+        const bool          x    = along == Endless::AlongX;
+        std::vector<float>& ends = x ? owned_x : owned_y;
+        (x ? xoff : yoff)        = x ? x0 : y0;
+        ends                     = {0.0f, static_cast<float>(x ? x1 - x0 : y1 - y0)};
+        (x ? gx : gy)            = ends;
+    }
+    const bool borrowed = !copy && g.owned[0].empty() && owned_x.empty() && owned_y.empty();
     for (const SeriesPrimitive& p : draws.items())
     {
         const bool outliers = p.points == SeriesPrimitive::Points::Outliers;
@@ -1394,17 +1466,17 @@ void emit_module_series(SceneContext&       c,
                         emit_line_path(c, p, xs.first(samples), ys.first(samples), m, xoff, yoff);
                     break;
                 }
-                emit_stroke_path(c,
-                                 polyline_path(xs.subspan(p.first, p.count),
-                                               ys.subspan(p.first, p.count),
-                                               m,
-                                               xoff,
-                                               yoff),
-                                 p.name,
-                                 p.color,
-                                 p.color.a,
-                                 p.size,
-                                 p.line);
+                emit_polyline(c,
+                              xs.subspan(p.first, p.count),
+                              ys.subspan(p.first, p.count),
+                              m,
+                              xoff,
+                              yoff,
+                              p.name,
+                              p.color,
+                              p.color.a,
+                              p.size,
+                              p.line);
                 break;
             case SeriesPrimitive::Kind::Markers:
             {
@@ -1435,7 +1507,8 @@ void emit_module_series(SceneContext&       c,
                              p.color.a * density,
                              colors,
                              mk.edge_mix,
-                             /*borrow=*/every_point && borrowed);
+                             /*borrow=*/every_point && borrowed,
+                             c.style.transparent_background ? std::nullopt : p.marker_fill);
                 break;
             }
             case SeriesPrimitive::Kind::Image:
@@ -1656,24 +1729,112 @@ void emit_text(VectorWriter&    w,
 
 // ─── Image and contour series ───────────────────────────────────────────────
 
-// A part of an image as fractions of its width and height, from its left / top
-// edge on screen.
-struct ImagePart
+// The part of an image drawn along one axis and the pixels of its raster there.
+struct ImageSpan
 {
-    double u0 = 0.0, u1 = 1.0;
-    double v0 = 0.0, v1 = 1.0;
+    double   from = 0.0;   // screen, left or top edge
+    double   size = 0.0;
+    uint32_t px   = 0;
+    // Fraction of the extent (0 at x0 / y0) at a place in the raster, in pixels.
+    std::function<double(double)> fraction = {};
+    // The samples that the pixels cover, [lo, hi) in cells, where they lie unevenly
+    // along a log or sqrt axis: several to a pixel at one end, so the pixel shows
+    // their mean.
+    std::vector<std::array<double, 2>> cells = {};
 };
 
-// RGBA8 pixels (top row first) of @p part of @p img drawn into a w x h rectangle.
-// Its left/top edges are the image's x0/y1 corners (flip_x / flip_y when the
-// extent is reversed on screen).  CPU mirror of src/gpu/shaders/image2d.frag.
-std::vector<uint8_t> rasterize_image(const ImageSeries& img,
-                                     const ImagePart&   part,
-                                     uint32_t           w,
-                                     uint32_t           h,
-                                     bool               flip_x,
-                                     bool               flip_y)
+// What is in view along x when `horizontal`, else along y.  `cell_pixels`: one
+// pixel per cell where the cells are even; else `scale` pixels per screen pixel.
+ImageSpan image_span(const ImageSeries& img,
+                     const DataToSvg&   m,
+                     bool               horizontal,
+                     bool               cell_pixels,
+                     double             scale)
 {
+    const ScaleType axis  = horizontal ? m.xscale : m.yscale;
+    const double    v0    = horizontal ? img.x0() : img.y0();
+    const double    v1    = horizontal ? img.x1() : img.y1();
+    const double    s0    = horizontal ? m.map_x(v0) : m.map_y(v0);
+    const double    s1    = horizontal ? m.map_x(v1) : m.map_y(v1);
+    const auto      cells = static_cast<double>(horizontal ? img.cols() : img.rows());
+
+    ImageSpan out{.from = std::min(s0, s1), .size = std::abs(s1 - s0)};
+    if (!std::isfinite(s0) || !std::isfinite(s1))
+        out.size = 0.0;
+    const double lo = horizontal ? m.vp_x : m.vp_y;
+    const double hi = lo + (horizontal ? m.vp_w : m.vp_h);
+    if (!is_nonlinear_scale(axis))
+    {
+        // Only what is in view, with a pixel to spare for smooth edges.
+        double begin = std::clamp((lo - 1.0 - out.from) / out.size, 0.0, 1.0);
+        double end   = std::clamp((hi + 1.0 - out.from) / out.size, 0.0, 1.0);
+        if (!(end > begin))
+        {
+            out.size = 0.0;
+            return out;
+        }
+        if (cell_pixels)
+        {
+            const double first = std::floor(begin * cells);
+            const double last  = std::max(std::ceil(end * cells), first + 1.0);
+            out.px             = static_cast<uint32_t>(last - first);
+            begin              = first / cells;
+            end                = last / cells;
+        }
+        else
+        {
+            out.px =
+                static_cast<uint32_t>(std::max(std::ceil((end - begin) * out.size * scale), 1.0));
+        }
+        out.from += begin * out.size;
+        out.size *= end - begin;
+        out.fraction = [begin, step = (end - begin) / out.px, reversed = s1 < s0](double px)
+        {
+            const double at = begin + px * step;
+            return reversed ? 1.0 - at : at;
+        };
+        return out;
+    }
+    // Resampled evenly along the axis, at twice the screen resolution, and only
+    // what is in view: from 0 up a log axis has no end.
+    const double a = std::clamp(out.from, lo, hi);
+    out.size       = std::clamp(out.from + out.size, lo, hi) - a;
+    out.from       = a;
+    out.px         = static_cast<uint32_t>(
+        std::max(std::ceil(out.size * std::min(2.0, PICTURE_SCALE * scale)), 1.0));
+    out.fraction = [&m, horizontal, axis, v0, v1, lo, hi, a, step = out.size / out.px](double px)
+    {
+        const double t = (a + px * step - lo) / (hi - lo);
+        const double at =
+            horizontal ? m.x_min + (m.x_max - m.x_min) * t : m.y_max + (m.y_min - m.y_max) * t;
+        return (from_axis_space(axis, at) - v0) / (v1 - v0);
+    };
+    const double per  = img.node_aligned() ? cells - 1.0 : cells;
+    const double edge = img.node_aligned() ? 0.5 : 0.0;
+    const bool   flip = !horizontal && img.origin() == ImageOrigin::Upper;
+    const auto   cell = [&](double px)
+    {
+        const double f = out.fraction(px);
+        return std::clamp((flip ? 1.0 - f : f) * per + edge, 0.0, cells);
+    };
+    out.cells.resize(out.px);
+    for (uint32_t i = 0; i < out.px; ++i)
+    {
+        const double p = cell(i);
+        const double q = cell(i + 1.0);
+        out.cells[i]   = {std::min(p, q), std::max(p, q)};
+    }
+    return out;
+}
+
+// RGBA8 pixels (top row first) of @p img.  CPU mirror of
+// src/gpu/shaders/image2d.frag.
+std::vector<uint8_t> rasterize_image(const ImageSeries& img,
+                                     const ImageSpan&   across,
+                                     const ImageSpan&   down)
+{
+    const uint32_t       w = across.px;
+    const uint32_t       h = down.px;
     std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4, 0);
     const auto           cols = static_cast<int64_t>(img.cols());
     const auto           rows = static_cast<int64_t>(img.rows());
@@ -1694,17 +1855,43 @@ std::vector<uint8_t> rasterize_image(const ImageSeries& img,
     };
     auto to8 = [](float f)
     { return static_cast<uint8_t>(std::lround(std::clamp(f, 0.0f, 1.0f) * 255.0f)); };
+    // Mean of the samples in a pixel, each by its part of it (pixel_mean()).  False
+    // when none has a value.
+    auto mean = [&](std::array<double, 2> cx, std::array<double, 2> cy, float(&s)[4])
+    {
+        double     sum[4] = {};
+        double     weight = 0.0;
+        const auto last   = [](const std::array<double, 2>& c, int64_t n)
+        { return std::min(static_cast<int64_t>(std::ceil(c[1])), n); };
+        for (auto y = static_cast<int64_t>(cy[0]); y < last(cy, rows); ++y)
+        {
+            const double part = std::min(cy[1], y + 1.0) - std::max(cy[0], y + 0.0);
+            for (auto x = static_cast<int64_t>(cx[0]); x < last(cx, cols); ++x)
+            {
+                const double k = part * (std::min(cx[1], x + 1.0) - std::max(cx[0], x + 0.0));
+                const double a = rgba ? sample(x, y, 3) : 1.0;
+                if (!rgba && !std::isfinite(sample(x, y, 0)))
+                    continue;
+                for (int ch = 0; ch < (rgba ? 3 : 1); ++ch)
+                    sum[ch] += sample(x, y, ch) * a * k;
+                sum[3] += a * k;
+                weight += k;
+            }
+        }
+        if (!(weight > 0.0) || !(sum[3] > 0.0))
+            return false;
+        for (int ch = 0; ch < 3; ++ch)
+            s[ch] = static_cast<float>(sum[ch] / sum[3]);
+        s[3] = static_cast<float>(sum[3] / weight);
+        return true;
+    };
     for (uint32_t j = 0; j < h; ++j)
     {
+        const double v_down = down.fraction(static_cast<double>(j) + 0.5);
         for (uint32_t i = 0; i < w; ++i)
         {
-            double u = part.u0 + (part.u1 - part.u0) * (static_cast<double>(i) + 0.5) / w;
-            double v =   // 0 at y0
-                1.0 - (part.v0 + (part.v1 - part.v0) * (static_cast<double>(j) + 0.5) / h);
-            if (flip_x)
-                u = 1.0 - u;
-            if (flip_y)
-                v = 1.0 - v;
+            const double u = across.fraction(static_cast<double>(i) + 0.5);
+            double       v = v_down;
             if (img.origin() == ImageOrigin::Upper)
                 v = 1.0 - v;
             const double px  = nodes ? u * static_cast<double>(cols - 1) : u * cols - 0.5;
@@ -1716,9 +1903,12 @@ std::vector<uint8_t> rasterize_image(const ImageSeries& img,
             const auto ny =
                 std::clamp(static_cast<int64_t>(std::floor(pcy + 0.5)), int64_t{0}, rows - 1);
             float s[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            // Colours are mixed premultiplied: what an invisible cell holds must not show.
+            const auto weighted = [&](int64_t cx, int64_t cy, int ch)
+            { return sample(cx, cy, ch) * (rgba && bilin && ch < 3 ? sample(cx, cy, 3) : 1.0); };
             for (int ch = 0; ch < (rgba ? 4 : 1); ++ch)
             {
-                double val = sample(nx, ny, ch);
+                double val = weighted(nx, ny, ch);
                 if (bilin)
                 {
                     const auto   x0 = static_cast<int64_t>(std::floor(pcx));
@@ -1727,15 +1917,24 @@ std::vector<uint8_t> rasterize_image(const ImageSeries& img,
                     const auto   y1 = std::min(y0 + 1, rows - 1);
                     const double fx = pcx - static_cast<double>(x0);
                     const double fy = pcy - static_cast<double>(y0);
-                    const double a =
-                        sample(x0, y0, ch) + (sample(x1, y0, ch) - sample(x0, y0, ch)) * fx;
-                    const double b =
-                        sample(x0, y1, ch) + (sample(x1, y1, ch) - sample(x0, y1, ch)) * fx;
+                    const double a  = std::lerp(weighted(x0, y0, ch), weighted(x1, y0, ch), fx);
+                    const double b  = std::lerp(weighted(x0, y1, ch), weighted(x1, y1, ch), fx);
                     const double bl = a + (b - a) * fy;
                     if (std::isfinite(bl))
                         val = bl;   // a NaN neighbour falls back to the nearest sample
                 }
                 s[ch] = static_cast<float>(val);
+            }
+            for (int ch = 0; ch < 3 && rgba && bilin && s[3] > 0.0f; ++ch)
+                s[ch] /= s[3];
+            if (!across.cells.empty() || !down.cells.empty())
+            {
+                const std::array<double, 2> cx =
+                    across.cells.empty() ? std::array{nx + 0.0, nx + 1.0} : across.cells[i];
+                const std::array<double, 2> cy =
+                    down.cells.empty() ? std::array{ny + 0.0, ny + 1.0} : down.cells[j];
+                if (cx[1] - cx[0] > 1.01 || cy[1] - cy[0] > 1.01)
+                    mean(cx, cy, s);
             }
             Color col;
             if (rgba)
@@ -1767,72 +1966,28 @@ void emit_image_series(SceneContext& c, const ImageSeries& img, const DataToSvg&
 {
     if (img.empty())
         return;
-    const double sx0 = m.map_x(img.x0());
-    const double sx1 = m.map_x(img.x1());
-    const double sy0 = m.map_y(img.y0());
-    const double sy1 = m.map_y(img.y1());
-    if (!std::isfinite(sx0) || !std::isfinite(sx1) || !std::isfinite(sy0) || !std::isfinite(sy1))
-        return;
-    const double left = std::min(sx0, sx1);
-    const double top  = std::min(sy0, sy1);
-    const double sw   = std::abs(sx1 - sx0);
-    const double sh   = std::abs(sy1 - sy0);
-    if (!(sw > 0.0) || !(sh > 0.0))
-        return;
-
-    // Only what is in view, with a pixel to spare for smooth edges.
-    ImagePart part;
-    part.u0 = std::clamp((m.vp_x - 1.0 - left) / sw, 0.0, 1.0);
-    part.u1 = std::clamp((m.vp_x + m.vp_w + 1.0 - left) / sw, 0.0, 1.0);
-    part.v0 = std::clamp((m.vp_y - 1.0 - top) / sh, 0.0, 1.0);
-    part.v1 = std::clamp((m.vp_y + m.vp_h + 1.0 - top) / sh, 0.0, 1.0);
-    if (!(part.u1 > part.u0) || !(part.v1 > part.v0))
-        return;
-
     // Flat cells: one PNG pixel per cell, scaled up without smoothing.
     // Interpolated or node-aligned grids: rasterised so that the export matches the
     // GPU sampling, finer than the screen where colours change at sharp edges.
     const bool cell_pixels =
         img.interpolation() == ImageInterpolation::Nearest && !img.node_aligned();
-    double w = 0.0;
-    double h = 0.0;
-    if (cell_pixels)
-    {
-        const auto whole = [](double& from, double& to, double cells)
-        {
-            const double first = std::floor(from * cells);
-            const double last  = std::max(std::ceil(to * cells), first + 1.0);
-            from               = first / cells;
-            to                 = last / cells;
-            return last - first;
-        };
-        w = whole(part.u0, part.u1, static_cast<double>(img.cols()));
-        h = whole(part.v0, part.v1, static_cast<double>(img.rows()));
-    }
-    else
-    {
-        const double view_w = (part.u1 - part.u0) * sw;
-        const double view_h = (part.v1 - part.v0) * sh;
-        const bool   smooth =
-            img.interpolation() == ImageInterpolation::Bilinear && img.levels().empty();
-        const double scale = std::min(smooth ? 1.0 : PICTURE_SCALE,
-                                      std::sqrt(PICTURE_MAX_PIXELS / (view_w * view_h)));
-        w = std::max(std::ceil(view_w * scale), 1.0);
-        h = std::max(std::ceil(view_h * scale), 1.0);
-    }
-    const auto pixels = rasterize_image(img,
-                                        part,
-                                        static_cast<uint32_t>(w),
-                                        static_cast<uint32_t>(h),
-                                        sx1<sx0, sy1> sy0);
+    const bool smooth = img.interpolation() == ImageInterpolation::Bilinear && img.levels().empty();
+    const double scale =
+        std::min(smooth ? 1.0 : PICTURE_SCALE,
+                 std::sqrt(PICTURE_MAX_PIXELS / std::max((m.vp_w + 2.0) * (m.vp_h + 2.0), 1.0)));
+    const ImageSpan across = image_span(img, m, true, cell_pixels, scale);
+    const ImageSpan down   = image_span(img, m, false, cell_pixels, scale);
+    if (!(across.size > 0.0) || !(down.size > 0.0))
+        return;
+    const auto pixels = rasterize_image(img, across, down);
     c.w.image(6,
-              left + part.u0 * sw,
-              top + part.v0 * sh,
-              (part.u1 - part.u0) * sw,
-              (part.v1 - part.v0) * sh,
+              across.from,
+              down.from,
+              across.size,
+              down.size,
               pixels,
-              static_cast<uint32_t>(w),
-              static_cast<uint32_t>(h),
+              across.px,
+              down.px,
               cell_pixels,
               alpha,
               "image");
@@ -1841,10 +1996,11 @@ void emit_image_series(SceneContext& c, const ImageSeries& img, const DataToSvg&
     const TextMeasure font{[](const std::string& t)
                            { return static_cast<float>(measure_text_width(t, TICK_FONT_PX)); },
                            static_cast<float>(TICK_FONT_PX)};
-    if (!image_cell_labels_fit(img,
-                               static_cast<float>(sw / static_cast<double>(img.cols())),
-                               static_cast<float>(sh / static_cast<double>(img.rows())),
-                               font))
+    if (!image_cell_labels_fit(
+            img,
+            image_cell_px(img.x0(), img.x1(), img.cols(), [&](double v) { return m.map_x(v); }),
+            image_cell_px(img.y0(), img.y1(), img.rows(), [&](double v) { return m.map_y(v); }),
+            font))
         return;
     const auto lut  = image_colormap::build_lut(img.cmap(), img.levels());
     const auto vals = img.data();
@@ -1913,7 +2069,7 @@ struct LegendEntry
 
 LegendEntry legend_entry_for(const AxesBase& axes, const Series& s, const SvgStyle& st)
 {
-    return {legend_layout::entry_label(axes, s),
+    return {legend_text(axes, s),
             legend_swatch(s),
             legend_layout::swatch_colormap_color(s).value_or(theme_series_color(s, st)),
             series_alpha(s)};
@@ -2024,16 +2180,19 @@ void emit_legend(SceneContext& c, const AxesBase& axes, const LegendConfig& cfg)
             VectorStyle s;
             s.color   = e.color;
             s.opacity = e.alpha;
-            c.w.use_marker(6, c.marker_symbol(style, size), cx, y, s);
+            // Clear of the line, as in the plot.
+            const auto inside =
+                swatch.kind == SwatchKind::Line ? std::optional<Color>(bg) : std::nullopt;
+            c.w.use_marker(6, c.marker_symbol(style, size, 0.0f, inside), cx, y, s);
         };
 
         switch (swatch.kind)
         {
             case SwatchKind::Line:
             {
-                const float lw = std::clamp(swatch.line_width, 1.0f, 4.0f);
+                const float lw = legend_line_width(swatch);
                 VectorStyle s  = stroke_style(e.color, lw + LINE_AA_EXTRA_PX, e.alpha);
-                s.dash         = dash_array(swatch.line_style, std::min(lw, 1.5f));
+                s.dash         = dash_array(legend_dash_pattern(swatch.line_style, WIDTH), lw);
                 s.cap          = VectorLineCap::Round;
                 c.w.line(6, ex, ey, ex + WIDTH, ey, s);
                 if (swatch.marker != MarkerStyle::None)
@@ -2270,6 +2429,45 @@ void emit_annotations(SceneContext& c, const Axes& axes, const DataToSvg& m, int
     c.w.end_group();
 }
 
+// The texts of ShapeSeries (data-space labels), clipped to the plot area.
+void emit_shape_texts(SceneContext& c, const Axes& axes, const DataToSvg& m, int clip)
+{
+    static constexpr const char* anchors[] = {"start", "middle", "end"};
+    static constexpr VAlign      valigns[] = {VAlign::Top, VAlign::Middle, VAlign::Bottom};
+    for (const auto& sp : axes.series())
+    {
+        auto* shape_src = dynamic_cast<const ShapeSeries*>(sp.get());
+        if (!shape_src || !shape_src->visible())
+            continue;
+        ShapeSeries shape = *shape_src;   // its text is generated with the geometry
+        shape.rebuild_geometry();
+        if (shape.text_annotations().empty())
+            continue;
+        VectorGroup g = named_group(4, "shape-texts");
+        g.clip        = clip;
+        c.w.begin_group(g);
+        const Color sc = theme_series_color(shape, c.style);
+        for (const auto& ann : shape.text_annotations())
+        {
+            const auto x = m.map_x(shape.x_offset() + ann.x);
+            const auto y = m.map_y(shape.y_offset() + ann.y);
+            if (!std::isfinite(x) || !std::isfinite(y))
+                continue;
+            Color tc = ann.text_color.a > 0.01f ? ann.text_color : sc;
+            tc.a *= shape.opacity();
+            emit_text(c.w,
+                      ann.content,
+                      x,
+                      y,
+                      ann.font_size > 0.0f ? ann.font_size : LABEL_FONT_PX,
+                      tc,
+                      anchors[std::clamp(ann.align, 0, 2)],
+                      valigns[std::clamp(ann.valign, 0, 2)]);
+        }
+        c.w.end_group();
+    }
+}
+
 void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
 {
     const Rect vp = axes.viewport();
@@ -2305,6 +2503,7 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
 
     // Text annotations (above the series, clipped to the plot area).
     emit_annotations(c, axes, m, clip);
+    emit_shape_texts(c, axes, m, clip);
 
     // Border and tick marks (axis_line colour, render_geometry.cpp).  Text
     // sizes / colours from the AxisStyle (unset → theme), as in the renderer.
@@ -2426,32 +2625,6 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
             "middle",
             VAlign::Top,
             TextExtra{true});
-    }
-
-    // ShapeSeries text annotations (data-space labels).
-    static constexpr const char* anchors[] = {"start", "middle", "end"};
-    static constexpr VAlign      valigns[] = {VAlign::Top, VAlign::Middle, VAlign::Bottom};
-    for (const auto& sp : axes.series())
-    {
-        auto* shape_src = dynamic_cast<const ShapeSeries*>(sp.get());
-        if (!shape_src || !shape_src->visible())
-            continue;
-        ShapeSeries shape = *shape_src;   // its text is generated with the geometry
-        shape.rebuild_geometry();
-        const Color sc = theme_series_color(shape, st);
-        for (const auto& ann : shape.text_annotations())
-        {
-            Color tc = ann.text_color.a > 0.01f ? ann.text_color : sc;
-            tc.a *= shape.opacity();
-            emit_text(c.w,
-                      ann.content,
-                      m.map_x(shape.x_offset() + ann.x),
-                      m.map_y(shape.y_offset() + ann.y),
-                      ann.font_size > 0.0f ? ann.font_size : LABEL_FONT_PX,
-                      tc,
-                      anchors[std::clamp(ann.align, 0, 2)],
-                      valigns[std::clamp(ann.valign, 0, 2)]);
-        }
     }
 
     if (const Axes* twin = axes.twin())
@@ -2626,8 +2799,12 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
             append_command(d, 'M', {a->x, a->y});
             append_command(d, 'L', {b->x, b->y});
         }
-        const Color& g       = st.grid_major;
-        const Color  blended = {g.r * 0.7f + 0.3f, g.g * 0.7f + 0.3f, g.b * 0.7f + 0.3f, 0.35f};
+        const Color& g   = st.grid_major;
+        const Color& own = axes.axis_style().grid_color;
+        const Color  blended =
+            axis_color_is_set(own)
+                 ? own
+                 : Color{g.r * 0.7f + 0.3f, g.g * 0.7f + 0.3f, g.b * 0.7f + 0.3f, 0.35f};
         if (!d.empty())
             c.w.path(6, d, stroke_group_style("grid", blended, 1.0f, blended.a));
     }
@@ -2734,7 +2911,12 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
     const Camera& cam       = view.camera;
     auto          to_world  = [&](const vec3& p) { return view.to_box(p); };
     auto          model_dir = [&](const vec3& d)
-    { return vec3_normalize(mat4_mul_vec4(view.model, vec4{d, 0.0}).xyz()); };
+    {
+        const auto& m = view.model.m;   // as in the shaders: scaled, not mirrored
+        return vec3_normalize(vec3{d.x * std::fabs(static_cast<double>(m[0])),
+                                   d.y * std::fabs(static_cast<double>(m[5])),
+                                   d.z * std::fabs(static_cast<double>(m[10]))});
+    };
     vec3 ld = axes.lighting_enabled() ? axes.light_dir() : vec3{0, 0, 0};
     if (vec3_dot(ld, ld) < 0.001)
         ld = {0.5, 0.7, 1.0};
@@ -2916,17 +3098,107 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
                         stroke_group_style(p.name, p.color, p.size + LINE_AA_EXTRA_PX, alpha);
                     ls.cap = VectorLineCap::Round;
                     groups.push_back({std::move(ls), -1, false});
-                    for (size_t i = p.first; i + 1 < size_t{p.first} + p.count; ++i)
+                    constexpr double END_PX    = 8.0;
+                    const float      lift      = p.size + 2.0f * LINE_AA_EXTRA_PX + p.lift;
+                    auto             add_piece = [&](const vec3& from, const vec3& to)
                     {
-                        if (!finite3(point(i)) || !finite3(point(i + 1)))
+                        const Color cc =
+                            fades ? cue(p.color, (from + to) * 0.5, p.depth_shade) : p.color;
+                        const size_t n0 = prims.size();
+                        add_segment(gi, from, to, fades ? &cc : nullptr);
+                        if (prims.size() > n0)
+                            prims.back().depth =
+                                0.5f
+                                * (view.lifted_depth(from, lift) + view.lifted_depth(to, lift));
+                    };
+                    const DashPattern        dashes = get_dash_pattern(p.line, p.size);
+                    const std::vector<float> phase =
+                        dashes.count > 0 ? view.dash_phases(geo.x, geo.y, geo.z, dashes.total)
+                                         : std::vector<float>{};
+                    const size_t end    = size_t{p.first} + p.count;
+                    const auto   clip_w = [&](const vec3& at)
+                    { return mat4_mul_vec4(view.data_to_clip, vec4{at - view.origin, 1.0}).w; };
+                    const auto sample = [&](size_t i)
+                    { return i >= p.first && i < end && finite3(point(i)); };
+                    for (size_t i = p.first; i < end; ++i)
+                    {
+                        if (!sample(i))
                             continue;
-                        Corner a = corner(point(i));
-                        Corner b = corner(point(i + 1));
+                        Corner     a    = corner(point(i));
+                        const bool lone = !sample(i + 1);
+                        if (lone && sample(i - 1))
+                            continue;
+                        Corner b = lone ? a : corner(point(i + 1));
                         if (!clip_segment(a, b))
                             continue;
-                        const Color cc =
-                            fades ? cue(p.color, (a.data + b.data) * 0.5, p.depth_shade) : p.color;
-                        add_segment(gi, a.data, b.data, fades ? &cc : nullptr);
+                        const auto pa = view.project(a.data);
+                        const auto pb = view.project(b.data);
+                        if (!pa || !pb)
+                            continue;
+                        const double len = std::hypot(pb->x - pa->x, pb->y - pa->y);
+                        if (lone || !(len > 0.0))
+                        {
+                            add_piece(a.data, b.data);   // a dot
+                            continue;
+                        }
+                        // From one place on the screen to another, in pixels from a.
+                        const double wa   = clip_w(a.data);
+                        const double wb   = clip_w(b.data);
+                        const auto   draw = [&](double from, double to)
+                        {
+                            const auto at = [&](double px)
+                            {
+                                const double t = px / len;
+                                return px <= 0.0 ? a.data
+                                       : px >= len
+                                           ? b.data
+                                           : between(a, b, t * wa / (wb + t * (wa - wb))).data;
+                            };
+                            add_piece(at(from), at(to));
+                        };
+                        if (dashes.count == 0)
+                        {
+                            // Painted in the order of their middles, a long segment that
+                            // comes nearer would cover the marker at its far end: the
+                            // ends are pieces of their own.
+                            const double cut = len > 3.0 * END_PX && alpha >= 0.99f ? END_PX : 0.0;
+                            if (cut > 0.0)
+                                draw(0.0, cut);
+                            draw(cut, len - cut);
+                            if (cut > 0.0)
+                                draw(len - cut, len);
+                            continue;
+                        }
+                        // The dashes as pieces with round ends (dash_core_dist in
+                        // line3d.frag), those that can be in the plot.
+                        const auto   start = view.project(point(i));
+                        const double at_a =
+                            phase[i]
+                            + (start ? std::hypot(pa->x - start->x, pa->y - start->y) : 0.0);
+                        const Rect&  vp    = view.viewport;
+                        const double reach = std::hypot(vp.w, vp.h);
+                        const double mid   = ((vp.x + vp.w / 2 - pa->x) * (pb->x - pa->x)
+                                            + (vp.y + vp.h / 2 - pa->y) * (pb->y - pa->y))
+                                           / len;
+                        const double lo = std::max(0.0, mid - reach);
+                        const double hi = std::min(len, mid + reach);
+                        for (double base =
+                                 std::floor((at_a + lo) / dashes.total) * dashes.total - at_a;
+                             base < hi;
+                             base += dashes.total)
+                        {
+                            double acc = base;
+                            for (int k = 0; k + 1 < dashes.count; k += 2)
+                            {
+                                const double on   = dashes.segments[k];
+                                const double cap  = std::min(on, double{p.size}) / 2;
+                                const double from = std::max(acc + cap, lo);
+                                const double to   = std::min(acc + on - cap, hi);
+                                if (from <= to)
+                                    draw(from, to);
+                                acc += on + dashes.segments[k + 1];
+                            }
+                        }
                     }
                     break;
                 }
@@ -2955,7 +3227,9 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
                         Prim3D m;
                         m.p[0]  = screen->x;
                         m.p[1]  = screen->y;
-                        m.depth = screen->depth;
+                        m.depth = view.lifted_depth(
+                            data,
+                            (geo.point_size.empty() ? p.size : geo.point_size[i]) + p.lift);
                         m.group = gi;
                         m.kind  = Prim3D::Marker;
                         m.color = p.color;
@@ -3202,8 +3476,15 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
     for (const auto& t : text.arrows)
         emit_text(c.w, t.text, t.x, t.y, tm.label_px, t.color, anchor_name(t.halign), t.valign);
     c.w.begin_group(named_group(4, "tick-labels"));
-    for (const PlacedText3D& t : text.ticks)
-        emit_text(c.w, t.text, t.x, t.y, tm.tick_px, tick_col, anchor_name(t.halign), t.valign);
+    for (const auto& t : text.ticks)
+        emit_text(c.w,
+                  t.text,
+                  t.x,
+                  t.y,
+                  tm.tick_px,
+                  t.color.value_or(tick_col),
+                  anchor_name(t.halign),
+                  t.valign);
     c.w.end_group();
 
     emit_legend(c, axes, figure.legend());

@@ -6,6 +6,8 @@
 #include <vector>
 #include <spectra/series_shapes.hpp>
 
+#include "data_origin.hpp"
+
 namespace spectra
 {
 
@@ -134,7 +136,7 @@ void triangulate_polygon(const std::vector<float>& x,
 
 // ── Shape creation ──────────────────────────────────────────────────────────
 
-ShapeSeries& ShapeSeries::rect(float x, float y, float w, float h)
+ShapeSeries& ShapeSeries::rect(double x, double y, double w, double h)
 {
     ShapeDef def;
     def.type      = ShapeDef::Type::Rect;
@@ -148,7 +150,7 @@ ShapeSeries& ShapeSeries::rect(float x, float y, float w, float h)
     return *this;
 }
 
-ShapeSeries& ShapeSeries::circle(float cx, float cy, float r)
+ShapeSeries& ShapeSeries::circle(double cx, double cy, double r)
 {
     ShapeDef def;
     def.type      = ShapeDef::Type::Circle;
@@ -161,7 +163,7 @@ ShapeSeries& ShapeSeries::circle(float cx, float cy, float r)
     return *this;
 }
 
-ShapeSeries& ShapeSeries::ellipse(float cx, float cy, float rx, float ry)
+ShapeSeries& ShapeSeries::ellipse(double cx, double cy, double rx, double ry)
 {
     ShapeDef def;
     def.type      = ShapeDef::Type::Ellipse;
@@ -175,7 +177,7 @@ ShapeSeries& ShapeSeries::ellipse(float cx, float cy, float rx, float ry)
     return *this;
 }
 
-ShapeSeries& ShapeSeries::line(float x1, float y1, float x2, float y2)
+ShapeSeries& ShapeSeries::line(double x1, double y1, double x2, double y2)
 {
     ShapeDef def;
     def.type      = ShapeDef::Type::Line;
@@ -189,7 +191,7 @@ ShapeSeries& ShapeSeries::line(float x1, float y1, float x2, float y2)
     return *this;
 }
 
-ShapeSeries& ShapeSeries::arrow(float x1, float y1, float x2, float y2)
+ShapeSeries& ShapeSeries::arrow(double x1, double y1, double x2, double y2)
 {
     ShapeDef def;
     def.type      = ShapeDef::Type::Arrow;
@@ -203,7 +205,7 @@ ShapeSeries& ShapeSeries::arrow(float x1, float y1, float x2, float y2)
     return *this;
 }
 
-ShapeSeries& ShapeSeries::ring(float cx, float cy, float outer_r, float inner_r)
+ShapeSeries& ShapeSeries::ring(double cx, double cy, double outer_r, double inner_r)
 {
     ShapeDef def;
     def.type      = ShapeDef::Type::Ring;
@@ -221,15 +223,21 @@ ShapeSeries& ShapeSeries::polygon(std::span<const float> x, std::span<const floa
 {
     ShapeDef def;
     def.type   = ShapeDef::Type::Polygon;
-    def.poly_x = std::vector<float>(x.begin(), x.end());
-    def.poly_y = std::vector<float>(y.begin(), y.end());
-    shapes_.push_back(std::move(def));
-    dirty_          = true;
-    geometry_stale_ = true;
-    return *this;
+    def.poly_x = {x.begin(), x.end()};
+    def.poly_y = {y.begin(), y.end()};
+    return add_shape(std::move(def));
 }
 
-ShapeSeries& ShapeSeries::text(float x, float y, const std::string& content)
+ShapeSeries& ShapeSeries::polygon(std::span<const double> x, std::span<const double> y)
+{
+    ShapeDef def;
+    def.type   = ShapeDef::Type::Polygon;
+    def.poly_x = {x.begin(), x.end()};
+    def.poly_y = {y.begin(), y.end()};
+    return add_shape(std::move(def));
+}
+
+ShapeSeries& ShapeSeries::text(double x, double y, const std::string& content)
 {
     ShapeDef def;
     def.type         = ShapeDef::Type::Text;
@@ -374,6 +382,8 @@ ShapeSeries& ShapeSeries::clear_shapes()
     fill_verts_.clear();
     solid_fill_verts_.clear();
     solid_fill_first_vertex_ = 0;
+    x_origin_                = 0.0;
+    y_origin_                = 0.0;
     text_annotations_.clear();
     dirty_          = true;
     geometry_stale_ = false;
@@ -427,14 +437,70 @@ void ShapeSeries::push_outline_seg(float x0, float y0, float x1, float y1)
     line_y_.push_back(y1);
 }
 
+// Adds (dx, dy) to a position.
+static void move_shape(ShapeDef& def, double dx, double dy)
+{
+    def.params[0] += dx;
+    def.params[1] += dy;
+    if (def.type == ShapeDef::Type::Line || def.type == ShapeDef::Type::Arrow)
+    {
+        def.params[2] += dx;
+        def.params[3] += dy;
+    }
+    for (double& x : def.poly_x)
+        x += dx;
+    for (double& y : def.poly_y)
+        y += dy;
+}
+
+// Far from zero, floats would lose the size of a shape in its position.
+void ShapeSeries::place_origin()
+{
+    std::vector<double> x;
+    std::vector<double> y;
+    for (const ShapeDef& def : shapes_)
+    {
+        const auto& p = def.params;
+        switch (def.type)
+        {
+            case ShapeDef::Type::Rect:
+                x.insert(x.end(), {p[0], p[0] + p[2]});
+                y.insert(y.end(), {p[1], p[1] + p[3]});
+                break;
+            case ShapeDef::Type::Circle:
+            case ShapeDef::Type::Ring:
+                x.insert(x.end(), {p[0] - p[2], p[0] + p[2]});
+                y.insert(y.end(), {p[1] - p[2], p[1] + p[2]});
+                break;
+            case ShapeDef::Type::Ellipse:
+                x.insert(x.end(), {p[0] - p[2], p[0] + p[2]});
+                y.insert(y.end(), {p[1] - p[3], p[1] + p[3]});
+                break;
+            case ShapeDef::Type::Line:
+            case ShapeDef::Type::Arrow:
+                x.insert(x.end(), {p[0], p[2]});
+                y.insert(y.end(), {p[1], p[3]});
+                break;
+            case ShapeDef::Type::Polygon:
+                x.insert(x.end(), def.poly_x.begin(), def.poly_x.end());
+                y.insert(y.end(), def.poly_y.begin(), def.poly_y.end());
+                break;
+            case ShapeDef::Type::Text:   // its position stays a double
+                break;
+        }
+    }
+    x_origin_ = detail::choose_data_origin(x);
+    y_origin_ = detail::choose_data_origin(y);
+}
+
 // ── Geometry generation ─────────────────────────────────────────────────────
 
 void ShapeSeries::generate_rect(const ShapeDef& def)
 {
-    float x = def.params[0];
-    float y = def.params[1];
-    float w = def.params[2];
-    float h = def.params[3];
+    float x = static_cast<float>(def.params[0]);
+    float y = static_cast<float>(def.params[1]);
+    float w = static_cast<float>(def.params[2]);
+    float h = static_cast<float>(def.params[3]);
 
     // Normalize negative extents to a flipped rect so the rounded-corner radius
     // below stays non-negative (the center, and thus rotation, is unchanged).
@@ -553,9 +619,9 @@ void ShapeSeries::generate_rect(const ShapeDef& def)
 
 void ShapeSeries::generate_circle(const ShapeDef& def)
 {
-    float cx   = def.params[0];
-    float cy   = def.params[1];
-    float r    = def.params[2];
+    float cx   = static_cast<float>(def.params[0]);
+    float cy   = static_cast<float>(def.params[1]);
+    float r    = static_cast<float>(def.params[2]);
     int   segs = def.segments;
 
     // Fill: fan from center
@@ -595,10 +661,10 @@ void ShapeSeries::generate_circle(const ShapeDef& def)
 
 void ShapeSeries::generate_ellipse(const ShapeDef& def)
 {
-    float cx   = def.params[0];
-    float cy   = def.params[1];
-    float rx   = def.params[2];
-    float ry   = def.params[3];
+    float cx   = static_cast<float>(def.params[0]);
+    float cy   = static_cast<float>(def.params[1]);
+    float rx   = static_cast<float>(def.params[2]);
+    float ry   = static_cast<float>(def.params[3]);
     int   segs = def.segments;
 
     // Fill: fan from center
@@ -652,10 +718,10 @@ void ShapeSeries::generate_ellipse(const ShapeDef& def)
 
 void ShapeSeries::generate_line(const ShapeDef& def)
 {
-    float x1 = def.params[0];
-    float y1 = def.params[1];
-    float x2 = def.params[2];
-    float y2 = def.params[3];
+    float x1 = static_cast<float>(def.params[0]);
+    float y1 = static_cast<float>(def.params[1]);
+    float x2 = static_cast<float>(def.params[2]);
+    float y2 = static_cast<float>(def.params[3]);
 
     if (def.rotation != 0.0f)
     {
@@ -673,10 +739,10 @@ void ShapeSeries::generate_line(const ShapeDef& def)
 
 void ShapeSeries::generate_arrow(const ShapeDef& def)
 {
-    float x1 = def.params[0];
-    float y1 = def.params[1];
-    float x2 = def.params[2];
-    float y2 = def.params[3];
+    float x1 = static_cast<float>(def.params[0]);
+    float y1 = static_cast<float>(def.params[1]);
+    float x2 = static_cast<float>(def.params[2]);
+    float y2 = static_cast<float>(def.params[3]);
 
     if (def.rotation != 0.0f)
     {
@@ -753,10 +819,10 @@ void ShapeSeries::generate_arrow(const ShapeDef& def)
 
 void ShapeSeries::generate_ring(const ShapeDef& def)
 {
-    float cx      = def.params[0];
-    float cy      = def.params[1];
-    float outer_r = def.params[2];
-    float inner_r = def.params[3];
+    float cx      = static_cast<float>(def.params[0]);
+    float cy      = static_cast<float>(def.params[1]);
+    float outer_r = static_cast<float>(def.params[2]);
+    float inner_r = static_cast<float>(def.params[3]);
     int   segs    = def.segments;
 
     // Fill: ring as a series of quads (two triangles each)
@@ -829,19 +895,24 @@ void ShapeSeries::generate_polygon(const ShapeDef& def)
         return;
 
     // Rotation pivot: vertex average.
-    float cx = 0.0f;
-    float cy = 0.0f;
+    double sum_x = 0.0;
+    double sum_y = 0.0;
     for (size_t i = 0; i < n; ++i)
     {
-        cx += px[i];
-        cy += py[i];
+        sum_x += px[i];
+        sum_y += py[i];
     }
-    cx /= static_cast<float>(n);
-    cy /= static_cast<float>(n);
+    const auto cx = static_cast<float>(sum_x / static_cast<double>(n));
+    const auto cy = static_cast<float>(sum_y / static_cast<double>(n));
 
     // Transformed vertices (rotation applied once).
-    std::vector<float> vx(px.begin(), px.begin() + static_cast<ptrdiff_t>(n));
-    std::vector<float> vy(py.begin(), py.begin() + static_cast<ptrdiff_t>(n));
+    std::vector<float> vx;
+    std::vector<float> vy;
+    for (size_t i = 0; i < n; ++i)
+    {
+        vx.push_back(static_cast<float>(px[i]));
+        vy.push_back(static_cast<float>(py[i]));
+    }
     if (def.rotation != 0.0f)
     {
         for (size_t i = 0; i < n; ++i)
@@ -896,9 +967,12 @@ void ShapeSeries::rebuild_geometry()
     fill_verts_.clear();
     solid_fill_verts_.clear();
     text_annotations_.clear();
+    place_origin();
 
-    for (const auto& def : shapes_)
+    for (ShapeDef def : shapes_)
     {
+        if (def.type != ShapeDef::Type::Text)
+            move_shape(def, -x_origin_, -y_origin_);
         switch (def.type)
         {
             case ShapeDef::Type::Rect:

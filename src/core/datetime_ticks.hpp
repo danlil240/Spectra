@@ -45,12 +45,13 @@ constexpr bool is_time_of_day(double t)
 }
 
 /// Date-time ticks for epoch-second limits [@p lo, @p hi].  Uses axis_px,
-/// target_px and labels_side_by_side from @p opt.
+/// target_px and labels_side_by_side from @p opt.  @p lo > @p hi is a reversed
+/// axis: offset_label (the date) is that of the tick at its end.
 TickResult generate_datetime_ticks(double lo, double hi, const LinearTickOptions& opt = {});
 
 /// Labels for ticks at given times, written as generate_datetime_ticks() does:
 /// with the coarsest unit that shows every time exactly.
-TickResult label_datetime_ticks(std::vector<double> positions);
+TickResult label_datetime_ticks(std::vector<double> positions, bool reversed = false);
 
 /// One epoch-second value as a UTC date-time for cursor readouts (tooltips,
 /// data tips, crosshair labels, status bar): "2024-03-05 14:30:12".

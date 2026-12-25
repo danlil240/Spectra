@@ -17,6 +17,8 @@
 #include "core/data_origin.hpp"
 #include "core/data_binding.hpp"
 #include "core/stored_samples.hpp"
+#include "core/mathtext.hpp"
+#include "ui/data/time_axis.hpp"
 #include "ui/figures/subplot_ops.hpp"
 
 namespace spectra
@@ -39,6 +41,12 @@ std::vector<double> row_index(size_t n)
     return index;
 }
 
+// A column's name as an axis label: "Price ($), Fee ($)" is no math.
+std::string axis_label(const CsvData& data, size_t column)
+{
+    return mathtext::literal(data.header(column));
+}
+
 // The y label for `columns` on one axes: the header of a single column, the
 // common unit of several, "" when they do not share one.
 std::string shared_y_label(const CsvData& data, const std::vector<int>& columns)
@@ -46,7 +54,7 @@ std::string shared_y_label(const CsvData& data, const std::vector<int>& columns)
     if (columns.empty())
         return {};
     if (columns.size() == 1)
-        return data.header(static_cast<size_t>(columns.front()));
+        return axis_label(data, static_cast<size_t>(columns.front()));
     const std::string unit = csv_header_unit(data.header(static_cast<size_t>(columns.front())));
     if (unit.empty())
         return {};
@@ -335,8 +343,20 @@ LineSeries* plot_csv_column(Axes&              ax,
     std::vector<double>        index;
     if (use_index)
         index = row_index(y.size());
-    const std::vector<double>& x = use_index ? index : data.columns[x_idx];
-    const size_t               n = std::min(x.size(), y.size());
+    std::span<const double> x = use_index ? index : data.columns[x_idx];
+    const size_t            n = std::min(x.size(), y.size());
+    // On a date axis x is in seconds: see set_x_axis_datetime().
+    const auto   first = std::ranges::find_if(x, [](double v) { return std::isfinite(v); });
+    const double unit =
+        ax.xaxis_datetime() && !use_index && first != x.end() ? epoch_unit(*first) : 1.0;
+    std::vector<double> seconds;
+    if (unit != 1.0)
+    {
+        seconds.assign(x.begin(), x.end());
+        for (double& v : seconds)
+            v *= unit;
+        x = seconds;
+    }
 
     const bool first_series = ax.series().empty();
     // A view the user zoomed or panned stays: only an axes still showing its
@@ -358,7 +378,7 @@ LineSeries* plot_csv_column(Axes&              ax,
         if (first_series)
         {
             if (ax.xlabel().empty())
-                ax.xlabel(data.header(x_idx));
+                ax.xlabel(axis_label(data, x_idx));
             ax.xaxis_datetime(data.is_datetime(x_idx));
         }
     }
@@ -457,9 +477,10 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
                 .label(data.header(yc));
             ++added;
         }
-        ax.xlabel(has_x ? data.header(static_cast<size_t>(request.x_col)) : std::string("row"));
+        ax.xlabel(has_x ? axis_label(data, static_cast<size_t>(request.x_col))
+                        : std::string("row"));
         ax.ylabel(shared_y_label(data, y_cols));
-        ax.zlabel(data.header(z_idx));
+        ax.zlabel(axis_label(data, z_idx));
         ax.auto_fit();
         return added;
     }
@@ -503,7 +524,7 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
             if (LineSeries* line = plot(ax, y_cols[k]))
             {
                 if (ax.ylabel().empty())
-                    ax.ylabel(data.header(static_cast<size_t>(y_cols[k])));
+                    ax.ylabel(axis_label(data, static_cast<size_t>(y_cols[k])));
                 // Each column's histogram is alone on its subplot: the next
                 // palette colour per column, as lines on one axes get.
                 if (request.kind == PlotKind::Histogram && line->has_auto_color())

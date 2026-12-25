@@ -238,6 +238,7 @@ class ContourSeries : public Series
     ContourSeries& clear_extent();
     /// @brief Explicit (rectilinear) node coordinates; sizes must match cols / rows.
     ContourSeries& set_coordinates(std::span<const float> x, std::span<const float> y);
+    ContourSeries& set_coordinates(std::span<const double> x, std::span<const double> y);
     /// @brief About @p n "nice" levels inside the data range (default 8).
     ContourSeries& levels(int n);
     /// @brief Explicit levels (any order; drawn sorted ascending).
@@ -286,6 +287,10 @@ class ContourSeries : public Series
     size_t                 cols() const { return cols_; }
     size_t                 rows() const { return rows_; }
     std::span<const float> z_data() const { return z_.span(); }
+    /// @brief What x_coords() and x_data() (y_coords(), y_data()) count from: 0
+    /// unless floats would round the nodes, as for time stamps.
+    double x_origin() const { return x_origin_; }
+    double y_origin() const { return y_origin_; }
     /// @brief Node x coordinates (cols values).
     std::span<const float> x_coords() const { return xs_; }
     /// @brief Node y coordinates (rows values).
@@ -328,13 +333,19 @@ class ContourSeries : public Series
    private:
     friend struct detail::StoredSamples;
 
-    void reset_coordinates();
+    void           reset_coordinates();
+    ContourSeries& set_nodes(std::vector<float> x,
+                             std::vector<float> y,
+                             double             x_origin,
+                             double             y_origin);
 
     detail::SharedValues<float> z_;
     size_t                      cols_ = 0;
     size_t                      rows_ = 0;
     std::vector<float>          xs_;
     std::vector<float>          ys_;
+    double                      x_origin_        = 0.0;
+    double                      y_origin_        = 0.0;
     bool                        explicit_coords_ = false;
     double                      ex0_ = 0.0, ex1_ = 0.0, ey0_ = 0.0, ey1_ = 0.0;
     bool                        extent_set_  = false;

@@ -673,12 +673,10 @@ inline BarSeries& bar(std::initializer_list<float> positions, std::initializer_l
                std::span<const float>(heights.begin(), heights.size()));
 }
 
-/// Bar chart from double positions and heights (stored as float).
+/// Bar chart from double positions (time stamps keep their seconds) and heights.
 inline BarSeries& bar(std::span<const double> positions, std::span<const double> heights)
 {
-    const std::vector<float> p = detail::to_floats(positions);
-    const std::vector<float> h = detail::to_floats(heights);
-    return bar(std::span<const float>(p), std::span<const float>(h));
+    return detail::easy_state().ensure_axes().bar(positions, heights);
 }
 
 /// Bar chart of named categories: bar i at x = i, one x tick per category name.
@@ -703,6 +701,14 @@ inline BarSeries& bar(const std::vector<std::string>& categories,
 inline BandSeries& band(std::span<const float> x,
                         std::span<const float> lower,
                         std::span<const float> upper)
+{
+    return detail::easy_state().ensure_axes().band(x, lower, upper);
+}
+
+/// Band from doubles (time stamps keep their seconds).
+inline BandSeries& band(std::span<const double> x,
+                        std::span<const double> lower,
+                        std::span<const double> upper)
 {
     return detail::easy_state().ensure_axes().band(x, lower, upper);
 }
@@ -780,31 +786,31 @@ inline ShapeSeries& shapes()
 //
 
 /// Add a rectangle at (x, y) with width w and height h (data coordinates).
-inline ShapeSeries& rect(float x, float y, float w, float h)
+inline ShapeSeries& rect(double x, double y, double w, double h)
 {
     return detail::easy_state().ensure_axes().shapes().rect(x, y, w, h);
 }
 
 /// Add a circle centred at (cx, cy) with radius r.
-inline ShapeSeries& circle(float cx, float cy, float r)
+inline ShapeSeries& circle(double cx, double cy, double r)
 {
     return detail::easy_state().ensure_axes().shapes().circle(cx, cy, r);
 }
 
 /// Add an ellipse centred at (cx, cy) with radii rx and ry.
-inline ShapeSeries& ellipse(float cx, float cy, float rx, float ry)
+inline ShapeSeries& ellipse(double cx, double cy, double rx, double ry)
 {
     return detail::easy_state().ensure_axes().shapes().ellipse(cx, cy, rx, ry);
 }
 
 /// Add an arrow from (x1, y1) to (x2, y2).
-inline ShapeSeries& arrow(float x1, float y1, float x2, float y2)
+inline ShapeSeries& arrow(double x1, double y1, double x2, double y2)
 {
     return detail::easy_state().ensure_axes().shapes().arrow(x1, y1, x2, y2);
 }
 
 /// Add a ring (annulus) centred at (cx, cy).
-inline ShapeSeries& ring(float cx, float cy, float outer_r, float inner_r)
+inline ShapeSeries& ring(double cx, double cy, double outer_r, double inner_r)
 {
     return detail::easy_state().ensure_axes().shapes().ring(cx, cy, outer_r, inner_r);
 }
@@ -815,14 +821,19 @@ inline ShapeSeries& polygon(std::span<const float> x, std::span<const float> y)
     return detail::easy_state().ensure_axes().shapes().polygon(x, y);
 }
 
+inline ShapeSeries& polygon(std::span<const double> x, std::span<const double> y)
+{
+    return detail::easy_state().ensure_axes().shapes().polygon(x, y);
+}
+
 /// Add a straight line segment from (x1, y1) to (x2, y2).
-inline ShapeSeries& shape_line(float x1, float y1, float x2, float y2)
+inline ShapeSeries& shape_line(double x1, double y1, double x2, double y2)
 {
     return detail::easy_state().ensure_axes().shapes().line(x1, y1, x2, y2);
 }
 
 /// Add a text label anchored at (x, y) in data coordinates.
-inline ShapeSeries& text_annotation(float x, float y, const std::string& content)
+inline ShapeSeries& text_annotation(double x, double y, const std::string& content)
 {
     return detail::easy_state().ensure_axes().shapes().text(x, y, content);
 }
@@ -939,7 +950,7 @@ inline ShapeSeries3D& shapes3d()
 // ─── Axes Configuration (applies to current axes) ───────────────────────────
 
 /// Set x-axis limits of the current axes.
-inline void xlim(float min, float max)
+inline void xlim(double min, double max)
 {
     auto& s = detail::easy_state();
     if (s.current_ax3d)
@@ -949,7 +960,7 @@ inline void xlim(float min, float max)
 }
 
 /// Set y-axis limits of the current axes.
-inline void ylim(float min, float max)
+inline void ylim(double min, double max)
 {
     auto& s = detail::easy_state();
     if (s.current_ax3d)
@@ -959,7 +970,7 @@ inline void ylim(float min, float max)
 }
 
 /// Set z-axis limits of the current 3D axes.
-inline void zlim(float min, float max)
+inline void zlim(double min, double max)
 {
     detail::easy_state().ensure_axes3d().zlim(min, max);
 }

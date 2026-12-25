@@ -89,7 +89,7 @@ TEST(ColumnEdits, MatchAVectorWhateverIsDone)
         {
             const std::size_t n     = rng() % 20;
             const double      value = rng() % 4 ? static_cast<double>(rng() % 100) : 0.1 * step;
-            switch (rng() % 8)
+            switch (rng() % 9)
             {
                 case 0:
                 case 1:
@@ -133,6 +133,24 @@ TEST(ColumnEdits, MatchAVectorWhateverIsDone)
                     erased += gone;
                     break;
                 }
+                case 7:
+                {
+                    std::vector<double> all(4 * n);
+                    for (double& v : all)
+                        v = rng() % 40 ? static_cast<double>(rng() % 100) : value;
+                    const double origin = rng() % 2 ? 0.5 : 0.0;
+                    column.assign(all, origin);
+                    want.clear();
+                    for (const double v : all)
+                        want.push_back(v - origin);
+                    erased = 0;
+                    Column anew(chunk_size);
+                    anew.append(want);
+                    ASSERT_EQ(column.has_doubles(), anew.has_doubles());
+                    ASSERT_EQ(column.has_values(), anew.has_values());
+                    ASSERT_LE(column.memory_bytes(), 3 * anew.memory_bytes());
+                    break;
+                }
                 default:
                     column.align_front();
                     ASSERT_EQ(column.front_chunk_count(), std::min(chunk_size, want.size()));
@@ -142,6 +160,43 @@ TEST(ColumnEdits, MatchAVectorWhateverIsDone)
             ASSERT_EQ(column.first_index(), erased);
         }
     }
+}
+
+TEST(ColumnEdits, NewDataGoesIntoTheMemoryThatIsThere)
+{
+    const std::vector<double> small(10'000, 0.5);
+    const std::vector<double> precise(10'000, 0.1);
+    std::vector<double>       late = small;   // needs doubles from here on
+    late[9'000]                    = 0.1;
+
+    Column column(4096);
+    column.assign(small);
+    const float* floats = column.chunk(1).floats.data();
+    column.assign(small, 0.25);
+    EXPECT_EQ(column.chunk(1).floats.data(), floats);
+    EXPECT_EQ(column[9'999], 0.25);
+
+    column.assign(late);
+    EXPECT_EQ(column.chunk(1).floats.data(), floats);
+    ASSERT_EQ(column.chunk(2).doubles.size(), 10'000u - 2 * 4096u);
+    EXPECT_EQ(read(column), late);
+
+    column.assign(precise);
+    const double* doubles = column.chunk(1).doubles.data();
+    column.assign(precise, 0.05);
+    EXPECT_EQ(column.chunk(1).doubles.data(), doubles);
+    // The new data may be part of the old.
+    column.assign(column.chunk(1).doubles.subspan(100));
+    EXPECT_EQ(read(column), std::vector<double>(3996, 0.1 - 0.05));
+
+    // Not into the memory that a copy reads.
+    const Column copy = column;
+    column.assign(small);
+    EXPECT_EQ(read(copy), std::vector<double>(3996, 0.1 - 0.05));
+    EXPECT_EQ(read(column), small);
+
+    column.assign(std::vector<double>(3, 1.0));
+    EXPECT_LE(column.memory_bytes(), 64u) << "of a short column after a long one";
 }
 
 TEST(ColumnEdits, AShortColumnStaysSmall)
@@ -435,6 +490,28 @@ TYPED_TEST(DayLongSeries, FloatsAfterAStreamAreWhereTheySay)
         s.commit_pending();
         EXPECT_EQ(s.x_offset(), 100.0);
     }
+}
+
+// Gaps at the start of a stream do not decide about its offset.
+TYPED_TEST(DayLongSeries, TheFirstValueOfAStreamPicksTheOffset)
+{
+    const double gap = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    TypeParam    s;
+    s.append(EPOCH, gap);
+    s.append(EPOCH + 1.0, inf);
+    s.append(EPOCH + 2.0, 1.7e9 + 0.125);
+    s.append(EPOCH + 3.0, 1.7e9 + 0.25);
+    EXPECT_EQ(s.y_offset(), 1.7e9 + 0.125);
+    EXPECT_EQ(s.y_data()[3], 0.125f);
+    EXPECT_TRUE(std::isnan(s.y_at(0)));
+
+    TypeParam small;
+    small.append(gap, 1.0);
+    small.append(5.0, gap);
+    small.append(EPOCH, 2000.0);
+    EXPECT_EQ(small.x_offset(), 0.0);
+    EXPECT_EQ(small.y_offset(), 0.0);
 }
 
 TYPED_TEST(DayLongSeries, AutoscaleSeesTheNewestSample)

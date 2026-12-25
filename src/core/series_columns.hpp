@@ -67,15 +67,16 @@ class SeriesColumns
     // is there: once it was trimmed from the front, x is sorted again.
     [[nodiscard]] bool x_sorted() const { return x_.column.first_index() >= x_ascends_from_; }
 
-    void set_x(std::span<const float> x) { replace_x(x); }
-    void set_x(std::span<const double> x) { replace_x(x); }
-    void set_y(std::span<const float> y) { replace_y(y); }
-    void set_y(std::span<const double> y) { replace_y(y); }
+    void set_x(std::span<const float> x);
+    void set_y(std::span<const float> y);
+    // The samples are x[i] - origin.
+    void set_x(std::span<const double> x, double origin = 0.0);
+    void set_y(std::span<const double> y, double origin = 0.0);
     // The x samples of @p from: they are shared until either series changes.
     void share_x(const SeriesColumns& from);
     void append(float x, float y) { push(x, y); }
     void append(double x, double y) { push(x, y); }
-    // Append of absolute values.  The first one may pick the series' offsets
+    // Append of absolute values.  The first finite one may pick the series' offsets
     // (pick_stream_origins).
     void append_absolute(double x, double y, double& x_offset, double& y_offset);
     // Before floats replace the samples: they are not relative to an offset that
@@ -142,9 +143,8 @@ class SeriesColumns
     void changed(Axis& axis);
 
     template <typename T>
-    void replace_x(std::span<const T> x);
-    template <typename T>
-    void replace_y(std::span<const T> y);
+    void x_replaced(std::span<const T> x);
+    void y_replaced();
     template <typename T>
     void push(T x, T y);
 
@@ -190,5 +190,15 @@ struct StreamPosition
 };
 StreamPosition stream_position(const LineSeries& s);
 StreamPosition stream_position(const ScatterSeries& s);
+
+// The axis along which a line has no ends: a reference line (Axes::hline(),
+// vline()) crosses the plot wherever the view is, its two points only say where.
+enum class Endless : std::uint8_t
+{
+    No,
+    AlongX,
+    AlongY,
+};
+Endless endless_axis(const LineSeries& s);
 
 }   // namespace spectra

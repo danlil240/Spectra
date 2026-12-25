@@ -487,6 +487,58 @@ TEST(ContourSeries, AutoLevelsExtentAndCoordinates)
     EXPECT_THROW(ct.set_coordinates(bad, ys), std::invalid_argument);
 }
 
+// Ten minutes of today, and a few metres of a map: the lines are where they are for
+// the same grid at zero.
+TEST(ContourSeries, LinesFarFromZeroAreAsExact)
+{
+    const size_t                    n        = 101;
+    const auto                      z        = radial_grid(n);
+    const std::pair<double, double> places[] = {{1.7e9, 600.0}, {5540000.0, 5.0}};
+    for (const auto& [at, size] : places)
+    {
+        SCOPED_TRACE(at);
+        ContourSeries near(z, n, n);
+        ContourSeries far(z, n, n);
+        near.levels(std::vector<float>{30.0f});
+        far.levels(std::vector<float>{30.0f});
+        const auto same = [&]
+        {
+            ASSERT_GT(near.point_count(), 50u);
+            ASSERT_EQ(near.point_count(), far.point_count());
+            for (size_t i = 0; i < near.point_count(); ++i)
+            {
+                if (std::isnan(near.x_data()[i]))
+                    continue;
+                const double cell = size / double(n - 1);
+                ASSERT_NEAR(far.x_origin() + far.x_data()[i] - at,
+                            near.x_origin() + near.x_data()[i],
+                            cell * 0.01);
+                ASSERT_NEAR(far.y_origin() + far.y_data()[i] - at,
+                            near.y_origin() + near.y_data()[i],
+                            cell * 0.01);
+            }
+        };
+        near.extent(0.0, size, 0.0, size);
+        far.extent(at, at + size, at, at + size);
+        same();
+        std::vector<double> nodes;
+        for (size_t i = 0; i < n; ++i)
+            nodes.push_back(size * double(i) / double(n - 1));
+        near.set_coordinates(nodes, nodes);
+        for (double& v : nodes)
+            v += at;
+        far.set_coordinates(nodes, nodes);
+        same();
+
+        // An image over the same extent fills the plot, and so do its contours.
+        Figure fig({.width = 400, .height = 300});
+        auto&  ax = fig.subplot(1, 1, 1);
+        ax.contour(z, n, n).set_coordinates(nodes, nodes);
+        EXPECT_NEAR(ax.x_limits().min, at, size * 1e-3);
+        EXPECT_NEAR(ax.x_limits().max, at + size, size * 1e-3);
+    }
+}
+
 TEST(ContourSeries, ClearingTheExtentAsksForARedraw)
 {
     const size_t  n = 11;
@@ -521,6 +573,19 @@ TEST(ImageAxes, ImshowFitsTightlyToTheExtent)
     const auto xl2 = ax.x_limits();
     EXPECT_DOUBLE_EQ(xl2.min, -0.5);   // still sticky on the left
     EXPECT_GT(xl2.max, 10.0);          // padded beyond the line
+}
+
+// A spectrogram has a row around 0 Hz: a log axis starts at the row above it.
+TEST(ImageAxes, ALogAxisStartsAtTheFirstPositiveCell)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> v(33 * 2, 1.0f);
+    ax.imshow(v, 2, 33).extent(0.0, 1.0, -1.5625, 101.5625);
+    ax.yscale(ScaleType::Log10);
+    EXPECT_GT(ax.y_limits().min, 1.0);
+    EXPECT_LE(ax.y_limits().min, 1.5625);
+    EXPECT_LT(ax.y_limits().max, 150.0);
 }
 
 TEST(ImageAxes, HeatmapCategoriesBecomeTicks)
@@ -779,6 +844,101 @@ TEST(ImageSvg, ImshowEmbedsOnePixelPerCell)
             expect_color_near(got, want, 1.0f / 255.0f);
         }
     }
+    stbi_image_free(px);
+}
+
+// On a log axis the rows are not evenly spaced: the picture is resampled, so that
+// each row is where the axis has its values, and an image from 0 up ends at the plot.
+TEST(ImageSvg, RowsOnALogAxisAreAtTheirValues)
+{
+    for (const double from : {1.0, 0.0})
+    {
+        SCOPED_TRACE(from);
+        Figure             fig({.width = 400, .height = 300});
+        auto&              ax = fig.subplot(1, 1, 1);
+        std::vector<float> v(100 * 2, 0.0f);
+        v[20] = v[21] = 1.0f;   // row 10
+        ax.imshow(v, 2, 100).origin(ImageOrigin::Lower).extent(0.0, 1.0, from, from + 1000.0);
+        ax.yscale(ScaleType::Log10);
+        ax.ylim(1.0, 1000.0);
+        fig.compute_layout();
+        const std::string svg = SvgExporter::to_string(fig);
+        const auto        tag = svg.find("<image class=\"image\"");
+        ASSERT_NE(tag, std::string::npos);
+        const auto number = [&](const char* name)
+        {
+            const std::string key = std::string(" ") + name + "=\"";
+            return std::stod(svg.substr(svg.find(key, tag) + key.size()));
+        };
+        const double top    = number("y");
+        const double height = number("height");
+        const Rect   vp     = ax.viewport();
+        EXPECT_NEAR(top, vp.y, 0.1);
+        EXPECT_NEAR(height, vp.h, 0.1);
+
+        const std::string key = "xlink:href=\"data:image/png;base64,";
+        const auto        at  = svg.find(key, tag);
+        ASSERT_NE(at, std::string::npos);
+        const auto end = svg.find('"', at + key.size());
+        const auto png =
+            base64_decode(std::string_view(svg).substr(at + key.size(), end - at - key.size()));
+        int      w = 0, h = 0, ch = 0;
+        uint8_t* px =
+            stbi_load_from_memory(png.data(), static_cast<int>(png.size()), &w, &h, &ch, 4);
+        ASSERT_NE(px, nullptr);
+        const auto screen = [&](double value)
+        { return vp.y + (1.0 - std::log10(value) / 3.0) * vp.h; };
+        int lit = 0;
+        for (int row = 0; row < h; ++row)
+        {
+            // Viridis: the bright end is yellow, the dark one has no such green.
+            const bool bright = px[static_cast<size_t>(row) * static_cast<size_t>(w) * 4 + 1] > 200;
+            const double y    = top + (row + 0.5) * height / h;
+            if (y > screen(from + 110.0) + 1.0 && y < screen(from + 100.0) - 1.0)
+            {
+                EXPECT_TRUE(bright) << y;
+            }
+            else if (y < screen(from + 110.0) - 1.0 || y > screen(from + 100.0) + 1.0)
+            {
+                EXPECT_FALSE(bright) << y;
+            }
+            lit += bright ? 1 : 0;
+        }
+        EXPECT_GT(lit, 2);
+        stbi_image_free(px);
+    }
+}
+
+// Between an opaque yellow and an invisible black pixel the colour stays yellow.
+TEST(ImageSvg, SmoothColoursFadeWithoutADarkEdge)
+{
+    Figure                   fig({.width = 400, .height = 300});
+    auto&                    ax     = fig.subplot(1, 1, 1);
+    const std::vector<float> pixels = {1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    ax.imshow(std::vector<float>{0.0f, 0.0f}, 2, 1)
+        .set_rgba(pixels, 2, 1)
+        .interpolation(ImageInterpolation::Bilinear);
+    fig.compute_layout();
+    const std::string svg = SvgExporter::to_string(fig);
+    const std::string key = "xlink:href=\"data:image/png;base64,";
+    const auto        at  = svg.find(key);
+    ASSERT_NE(at, std::string::npos);
+    const auto end = svg.find('"', at + key.size());
+    const auto png =
+        base64_decode(std::string_view(svg).substr(at + key.size(), end - at - key.size()));
+    int      w = 0, h = 0, ch = 0;
+    uint8_t* px = stbi_load_from_memory(png.data(), static_cast<int>(png.size()), &w, &h, &ch, 4);
+    ASSERT_NE(px, nullptr);
+    int seen = 0;
+    for (int i = 0; i < w * h; ++i)
+    {
+        if (px[i * 4 + 3] < 8)
+            continue;
+        ++seen;
+        ASSERT_GE(px[i * 4], 250) << "pixel " << i;
+        ASSERT_EQ(px[i * 4 + 2], 0) << "pixel " << i;
+    }
+    EXPECT_GT(seen, w * h / 2);
     stbi_image_free(px);
 }
 

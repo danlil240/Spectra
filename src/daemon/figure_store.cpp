@@ -23,6 +23,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "../core/color_slot.hpp"
 #include "../core/series_columns.hpp"
 #include "../core/stored_samples.hpp"
 #include "../doc/doc_state.hpp"
@@ -119,22 +120,19 @@ Series* add_typed_series(AxesBase& ax, const std::string& type)
     std::unique_ptr<Series> s = new_series_of_type(type);
     if (!s)
         return nullptr;
-    size_t other = 0;
-    if (a2 && a2->is_twin())
-        other = a2->twin_host()->series().size();
-    else if (a2 && a2->twin())
-        other = a2->twin()->series().size();
-    s->set_auto_color_index(static_cast<int>(ax.series().size() + other));
+    s->set_auto_color_index(detail::next_color_slot(ax));
     if (auto* line = dynamic_cast<LineSeries*>(s.get()))
     {
         line->width(ax.default_line_width());
-        line->marker_size(ax.default_marker_size());
+        line->marker_size(ax.default_line_marker_size());
     }
     else if (auto* sc = dynamic_cast<ScatterSeries*>(s.get()))
     {
         sc->marker_size(ax.default_marker_size());
         sc->size(ax.default_marker_size());   // scatter points are drawn at size()
     }
+    else if (dynamic_cast<ChunkedLineSeries*>(s.get()))
+        s->marker_size(ax.default_line_marker_size());
     return &ax.adopt_series(std::move(s));
 }
 

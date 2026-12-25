@@ -77,22 +77,28 @@ inline Color faded(Color c, float alpha)
 
 // Flat fill at the style's alpha, then the first `outline_points` points as a
 // thin edge in the style's edge colour (by default a shade of the fill that
-// contrasts with the canvas).
+// contrasts with the canvas).  Parts `part_px` wide (0: not known) lose the default
+// edge when it would cover them.
 inline void stat_fill(SeriesDraws&         out,
                       const char*          name,
                       const SeriesView&    view,
                       const StatFillStyle& style,
                       size_t               fill_vertices,
-                      size_t               outline_points)
+                      size_t               outline_points,
+                      double               part_px = 0.0)
 {
+    float edge_shown = 1.0f;
+    if (part_px > 0.0 && style.fill_alpha > 0.0f && !style.edge_color && style.edge_width > 0.0f)
+        edge_shown =
+            static_cast<float>(std::clamp(part_px / (2.0 * style.edge_width) - 1.0, 0.0, 1.0));
     if (style.fill_alpha > 0.0f)
         out.fill(name, 0, fill_vertices, faded(view.color, style.fill_alpha));
-    if (style.edge_width > 0.0f && outline_points > 1)
+    if (style.edge_width > 0.0f && edge_shown > 0.0f && outline_points > 1)
     {
         const Color& c = view.color;
         Color        edge =
             stat_edge_color(style, Color{c.r, c.g, c.b}, stat_relative_luminance(view.background));
-        edge.a = c.a * edge.a;
+        edge.a = c.a * edge.a * edge_shown;
         out.polyline(name, 0, outline_points, edge, style.edge_width);
     }
 }

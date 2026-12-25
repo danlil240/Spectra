@@ -1175,6 +1175,29 @@ void InputHandler::handle_scroll_2d(double   x_offset,
     vp_w_ = saved_vp_w;
     vp_h_ = saved_vp_h;
 
+    // Wider tick labels move an edge of the plot by a few pixels, and with it the
+    // data under a pointer at rest.  Its next steps stay about the same point, or
+    // every one of them would multiply that error.
+    if (wheel_anchor_.axes.is(active_axes_.get()) && wheel_anchor_.cursor_x == cursor_x
+        && wheel_anchor_.cursor_y == cursor_y)
+    {
+        constexpr double MAX_SHIFT_PX = 12.0;   // further: the view was moved
+        const auto keep = [](ScaleType sc, const AxisLimits& lim, float px, double was, double& at)
+        {
+            const AxisLimits a = axis_space_limits(sc, lim);
+            const double     d = to_axis_space(sc, was) - to_axis_space(sc, at);
+            if (std::abs(d / (a.max - a.min)) * px <= MAX_SHIFT_PX)
+                at = was;
+        };
+        keep(active_axes_->xscale(), active_axes_->x_limits(), vp.w, wheel_anchor_.data_x, data_x);
+        keep(active_axes_->yscale(), active_axes_->y_limits(), vp.h, wheel_anchor_.data_y, data_y);
+    }
+    wheel_anchor_.axes     = active_axes_.get();
+    wheel_anchor_.cursor_x = cursor_x;
+    wheel_anchor_.cursor_y = cursor_y;
+    wheel_anchor_.data_x   = data_x;
+    wheel_anchor_.data_y   = data_y;
+
     const bool zoom_x = view_axes_has_x(axes);
     const bool zoom_y = view_axes_has_y(axes);
 

@@ -483,6 +483,12 @@ TEST(ChunkedLineSeries, DoubleAppendsKeepAnOffsetThatIsSetAndSmallValues)
     EXPECT_DOUBLE_EQ(small.x_offset(), 0.0);
     EXPECT_DOUBLE_EQ(small.y_offset(), 0.0);
     EXPECT_FLOAT_EQ(small.x_range(1, 1)[0], 5000.0f);
+
+    // A gap at the start decides nothing.
+    ChunkedLineSeries late;
+    late.append(1.0, std::nan(""));
+    late.append(2.0, 1.0e9 + 0.25);
+    EXPECT_DOUBLE_EQ(late.y_offset(), 1.0e9 + 0.25);
 }
 
 TEST(ChunkedLineSeries, NewDataDropsAnOriginThatAnAppendPicked)

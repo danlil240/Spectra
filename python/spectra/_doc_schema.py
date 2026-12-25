@@ -28,6 +28,10 @@ OBJECTS = {
         ("halo_color", 11, 26, "Obj", None, 'Color'),
         ("halo_width", 12, 28, "Float", None, None),
         ("rotation", 13, 30, "Float", None, None),
+        ("x64", 14, 32, "Double", None, None),
+        ("y64", 15, 34, "Double", None, None),
+        ("arrow_x64", 16, 36, "Double", None, None),
+        ("arrow_y64", 17, 38, "Double", None, None),
     )),
     "Axes3DState": (False, 1, 0, (
         ("title", 0, 4, "String", None, None),
@@ -429,6 +433,9 @@ OBJECTS = {
         ("text_font_size", 15, 34, "Float", None, None),
         ("text_align", 16, 36, "Int", None, None),
         ("text_valign", 17, 38, "Int", None, None),
+        ("params64", 18, 40, "Vector", 'Double', None),
+        ("poly_x64", 19, 42, "Vector", 'Double', None),
+        ("poly_y64", 20, 44, "Vector", 'Double', None),
     )),
     "ShapeDef3D": (False, 1, 0, (
         ("type", 0, 4, "UByte", None, 'Shape3DType'),
@@ -844,7 +851,7 @@ PROPERTIES = {
         "shininess": ('number', 0.0, None, ''),
     },
     "ShapesState": {
-        "shapes": ('list of dict of type, fill_color, line_color, fill_opacity, line_width, corner_radius, params, poly_x, poly_y, rotation, segments, arrow_head_frac, arrow_head_width, arrow_head_custom, text, text_font_size, text_align, text_valign or None', [], None, ''),
+        "shapes": ('list of dict of type, fill_color, line_color, fill_opacity, line_width, corner_radius, params, poly_x, poly_y, rotation, segments, arrow_head_frac, arrow_head_width, arrow_head_custom, text, text_font_size, text_align, text_valign, params64, poly_x64, poly_y64 or None', [], None, ''),
     },
     "StemState": {
         "baseline": ('number', 0.0, None, ''),

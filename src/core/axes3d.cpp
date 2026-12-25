@@ -1,6 +1,7 @@
 #include "axes3d.hpp"
 
 #include "axis_ticks.hpp"
+#include "color_slot.hpp"
 #include "series_content_key.hpp"
 
 #include <cmath>
@@ -193,7 +194,7 @@ bool Axes3D::compute_auto_limits(vec3& lo, vec3& hi) const
     // to the magnitude of the data, so tiny-scale data (e.g. 1e-8 wide) is
     // still framed instead of collapsing to a dot inside a +-0.5 box.
     vec3 extent = global_max - global_min;
-    vec3 pad    = extent * 0.05f;
+    vec3 pad    = extent * 0.05;
     for (int i = 0; i < 3; ++i)
     {
         const double mag = std::max(std::abs(global_min[i]), std::abs(global_max[i]));
@@ -346,7 +347,7 @@ LineSeries3D& Axes3D::line3d(std::span<const float> x,
 {
     auto  series = std::make_unique<LineSeries3D>(x, y, z);
     auto* ptr    = series.get();
-    series->set_auto_color_index(static_cast<int>(series_.size()));
+    series->set_auto_color_index(detail::next_color_slot(*this));
     series_.push_back(std::move(series));
     return *ptr;
 }
@@ -357,7 +358,7 @@ ScatterSeries3D& Axes3D::scatter3d(std::span<const float> x,
 {
     auto  series = std::make_unique<ScatterSeries3D>(x, y, z);
     auto* ptr    = series.get();
-    series->set_auto_color_index(static_cast<int>(series_.size()));
+    series->set_auto_color_index(detail::next_color_slot(*this));
     series_.push_back(std::move(series));
     return *ptr;
 }
@@ -368,7 +369,7 @@ SurfaceSeries& Axes3D::surface(std::span<const float> x_grid,
 {
     auto  series = std::make_unique<SurfaceSeries>(x_grid, y_grid, z_values);
     auto* ptr    = series.get();
-    series->set_auto_color_index(static_cast<int>(series_.size()));
+    series->set_auto_color_index(detail::next_color_slot(*this));
     series_.push_back(std::move(series));
     return *ptr;
 }
@@ -377,7 +378,7 @@ MeshSeries& Axes3D::mesh(std::span<const float> vertices, std::span<const uint32
 {
     auto  series = std::make_unique<MeshSeries>(vertices, indices);
     auto* ptr    = series.get();
-    series->set_auto_color_index(static_cast<int>(series_.size()));
+    series->set_auto_color_index(detail::next_color_slot(*this));
     series_.push_back(std::move(series));
     return *ptr;
 }
@@ -386,7 +387,7 @@ ShapeSeries3D& Axes3D::shapes3d()
 {
     auto  series = std::make_unique<ShapeSeries3D>();
     auto* ptr    = series.get();
-    series->set_auto_color_index(static_cast<int>(series_.size()));
+    series->set_auto_color_index(detail::next_color_slot(*this));
     series_.push_back(std::move(series));
     return *ptr;
 }
@@ -461,13 +462,13 @@ mat4 Axes3D::data_to_normalized_matrix(const vec3& origin) const
 
     float hs = box_half_size();
 
-    // Scale: map each axis range to [-hs, +hs]
+    // Scale: map each axis range to [-hs, +hs] (mirrored when the limits are reversed)
     double xr = xl.max - xl.min;
     double yr = yl.max - yl.min;
     double zr = zl.max - zl.min;
-    float  sx = xr > 1e-30 ? static_cast<float>((2.0 * hs) / xr) : 1.0f;
-    float  sy = yr > 1e-30 ? static_cast<float>((2.0 * hs) / yr) : 1.0f;
-    float  sz = zr > 1e-30 ? static_cast<float>((2.0 * hs) / zr) : 1.0f;
+    float  sx = std::abs(xr) > 1e-30 ? static_cast<float>((2.0 * hs) / xr) : 1.0f;
+    float  sy = std::abs(yr) > 1e-30 ? static_cast<float>((2.0 * hs) / yr) : 1.0f;
+    float  sz = std::abs(zr) > 1e-30 ? static_cast<float>((2.0 * hs) / zr) : 1.0f;
 
     // Center of data range
     auto cx = static_cast<float>((xl.min + xl.max) * 0.5 - origin.x);
@@ -488,74 +489,46 @@ mat4 Axes3D::data_to_normalized_matrix(const vec3& origin) const
     return m;
 }
 
+// `lim` scaled about its centre.  A reversed axis (max below min) stays reversed.
+static AxisLimits zoomed_about_centre(AxisLimits lim, float factor)
+{
+    const double center     = (lim.min + lim.max) * 0.5;
+    double       half_range = (lim.max - lim.min) * 0.5 * factor;
+    const double min_half   = std::max(std::max(std::abs(lim.min), std::abs(lim.max))
+                                         * std::numeric_limits<double>::epsilon() * 16.0,
+                                     1e-300);
+    if (std::abs(half_range) < min_half)
+        half_range = std::copysign(min_half, half_range);
+    return {center - half_range, center + half_range};
+}
+
 void Axes3D::zoom_limits(float factor)
 {
-    auto xl = raw_x_limits();
-    auto yl = raw_y_limits();
-    auto zl = raw_z_limits();
-
-    auto zoom_range = [&](AxisLimits lim) -> AxisLimits
-    {
-        double center     = (lim.min + lim.max) * 0.5;
-        double half_range = (lim.max - lim.min) * 0.5 * factor;
-        double min_half   = std::max(std::abs(lim.min), std::abs(lim.max))
-                          * std::numeric_limits<double>::epsilon() * 16.0;
-        if (min_half < 1e-300)
-            min_half = 1e-300;
-        if (half_range < min_half)
-            half_range = min_half;
-        return {center - half_range, center + half_range};
-    };
-
-    auto new_xl = zoom_range(xl);
-    auto new_yl = zoom_range(yl);
-    auto new_zl = zoom_range(zl);
-
-    xlim(new_xl.min, new_xl.max);
-    ylim(new_yl.min, new_yl.max);
-    zlim(new_zl.min, new_zl.max);
+    // All three before the first is set: auto limits depend on the others.
+    const AxisLimits x = zoomed_about_centre(raw_x_limits(), factor);
+    const AxisLimits y = zoomed_about_centre(raw_y_limits(), factor);
+    const AxisLimits z = zoomed_about_centre(raw_z_limits(), factor);
+    xlim(x.min, x.max);
+    ylim(y.min, y.max);
+    zlim(z.min, z.max);
 }
 
 void Axes3D::zoom_limits_x(float factor)
 {
-    auto   xl         = raw_x_limits();
-    double center     = (xl.min + xl.max) * 0.5;
-    double half_range = (xl.max - xl.min) * 0.5 * factor;
-    double min_half   = std::max(std::abs(xl.min), std::abs(xl.max))
-                      * std::numeric_limits<double>::epsilon() * 16.0;
-    if (min_half < 1e-300)
-        min_half = 1e-300;
-    if (half_range < min_half)
-        half_range = min_half;
-    xlim(center - half_range, center + half_range);
+    const AxisLimits l = zoomed_about_centre(raw_x_limits(), factor);
+    xlim(l.min, l.max);
 }
 
 void Axes3D::zoom_limits_y(float factor)
 {
-    auto   yl         = raw_y_limits();
-    double center     = (yl.min + yl.max) * 0.5;
-    double half_range = (yl.max - yl.min) * 0.5 * factor;
-    double min_half   = std::max(std::abs(yl.min), std::abs(yl.max))
-                      * std::numeric_limits<double>::epsilon() * 16.0;
-    if (min_half < 1e-300)
-        min_half = 1e-300;
-    if (half_range < min_half)
-        half_range = min_half;
-    ylim(center - half_range, center + half_range);
+    const AxisLimits l = zoomed_about_centre(raw_y_limits(), factor);
+    ylim(l.min, l.max);
 }
 
 void Axes3D::zoom_limits_z(float factor)
 {
-    auto   zl         = raw_z_limits();
-    double center     = (zl.min + zl.max) * 0.5;
-    double half_range = (zl.max - zl.min) * 0.5 * factor;
-    double min_half   = std::max(std::abs(zl.min), std::abs(zl.max))
-                      * std::numeric_limits<double>::epsilon() * 16.0;
-    if (min_half < 1e-300)
-        min_half = 1e-300;
-    if (half_range < min_half)
-        half_range = min_half;
-    zlim(center - half_range, center + half_range);
+    const AxisLimits l = zoomed_about_centre(raw_z_limits(), factor);
+    zlim(l.min, l.max);
 }
 
 void Axes3D::pan_limits(float dx_screen, float dy_screen, float vp_w, float vp_h)
@@ -602,9 +575,9 @@ void Axes3D::pan_limits(float dx_screen, float dy_screen, float vp_w, float vp_h
     double y_range = eff_yl.max - eff_yl.min;
     double z_range = eff_zl.max - eff_zl.min;
 
-    double ddx = (x_range > 1e-30) ? world_delta.x * x_range / (2.0 * hs) : 0.0;
-    double ddy = (y_range > 1e-30) ? world_delta.y * y_range / (2.0 * hs) : 0.0;
-    double ddz = (z_range > 1e-30) ? world_delta.z * z_range / (2.0 * hs) : 0.0;
+    double ddx = (std::abs(x_range) > 1e-30) ? world_delta.x * x_range / (2.0 * hs) : 0.0;
+    double ddy = (std::abs(y_range) > 1e-30) ? world_delta.y * y_range / (2.0 * hs) : 0.0;
+    double ddz = (std::abs(z_range) > 1e-30) ? world_delta.z * z_range / (2.0 * hs) : 0.0;
 
     xlim(raw_xl.min + ddx, raw_xl.max + ddx);
     ylim(raw_yl.min + ddy, raw_yl.max + ddy);

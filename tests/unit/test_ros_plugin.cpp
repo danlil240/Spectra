@@ -375,6 +375,31 @@ class RosPluginTest : public ::testing::Test
         }
         return out;
     }
+    // Puts the mouse on `item` in the upper part of the window `title`; false when it has none.
+    bool hover(int i, const std::string& title, const char* item)
+    {
+        ImGuiWindow* window = ImGui::FindWindowByName(title.c_str());
+        if (!window)
+            return false;
+        const ImGuiID id = window->GetID(item);
+        for (float y = 30.0f; y < 160.0f; y += 8.0f)
+            for (float x = 8.0f; x < window->Size.x; x += 8.0f)
+            {
+                ImGui::GetIO().AddMousePosEvent(window->Pos.x + x, window->Pos.y + y);
+                draw(i, 1);
+                if (ImGui::GetCurrentContext()->HoveredId == id)
+                    return true;
+            }
+        return false;
+    }
+    void click(int i)
+    {
+        for (const bool down : {true, false})
+        {
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+            draw(i, 1);
+        }
+    }
     // The ROS panels window i shows, in kPanelIds order.
     std::vector<std::string> shown_panels(int i)
     {
@@ -595,6 +620,31 @@ TEST_F(RosPluginTest, EveryPanelLayoutIsDocked)
     EXPECT_EQ(scene->DockNode->VisibleWindow, scene);
     EXPECT_GT(scene->Size.x, 0.45f * kWorkspace.w);
     EXPECT_FLOAT_EQ(scene->Pos.x + scene->Size.x, kWorkspace.x + kWorkspace.w);
+}
+
+// "Live-edit" writes to the robot at once: only the user switches it on, and it stays
+// as it was left.
+TEST_F(RosPluginTest, LiveEditOfParametersIsTheUsersChoice)
+{
+    const ImGuiScope imgui;
+    for (const bool was_on : {false, true, false})
+    {
+        SCOPED_TRACE(was_on);
+        load().attach_window(window(0));
+        pass(0);
+        auto* panel = ui_[0]->app_shell->panels().find("ros.param_editor");
+        panel->set_visible(true);
+        draw(0, 6);
+        // Only staged edits can be discarded.
+        EXPECT_EQ(hover(0, panel->title(), "Discard"), !was_on);
+        ASSERT_TRUE(hover(0, panel->title(), "Live-edit"));
+        click(0);
+        EXPECT_EQ(hover(0, panel->title(), "Discard"), was_on);
+        loader_->shutdown();
+        loader_.reset();
+        hosts_[0].reset();
+        ui_[0].reset();
+    }
 }
 
 TEST_F(RosPluginTest, PlottedFieldReceivesSamples)

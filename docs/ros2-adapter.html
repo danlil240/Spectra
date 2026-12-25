@@ -533,7 +533,7 @@
               <h3>Parameter Editor</h3>
               <ul>
                 <li>Discover parameters from any running node</li>
-                <li>Type-aware widgets: checkbox / slider / drag / text</li>
+                <li>Type-aware widgets: checkbox / slider / input field</li>
                 <li>Range hints from <code>DescribeParameters</code></li>
                 <li>Live-edit or staged apply mode</li>
                 <li>Single-level undo per parameter</li>
@@ -859,15 +859,16 @@
               <h3>Editing</h3>
               <ul>
                 <li><strong>Bool</strong> → checkbox</li>
-                <li><strong>Integer</strong> → slider (if range) or drag field</li>
-                <li><strong>Double</strong> → slider (if range) or drag field</li>
+                <li><strong>Integer</strong> → slider (if range) or input field</li>
+                <li><strong>Double</strong> → slider (if range) or input field</li>
                 <li><strong>String</strong> → text input</li>
                 <li><strong>Arrays</strong> → display with expand tooltip</li>
               </ul>
               <p style="margin-top:0.75rem">
-                <strong>Live-edit mode</strong>: sends SetParameters immediately
-                on change. <strong>Apply mode</strong>: stages all edits, then
-                sends in one batch via the Apply button.
+                <strong>Apply mode</strong> (default): stages all edits, then
+                sends them via the Apply button. <strong>Live-edit mode</strong>:
+                sends each value when you finish editing it. Spectra remembers
+                your choice.
               </p>
             </article>
             <article class="card">

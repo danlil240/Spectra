@@ -285,6 +285,14 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host, const RosS
     transport_ = std::make_unique<RosBagTransport>(
         [this](const Axes& ax) { return bag_plots_ && bag_plots_->shows_bag(ax); });
     panels_ = std::make_unique<RosPanels>(plugin_.core(), *this);
+    // Remembered, and off until the user switches it on: it writes to the robot at once.
+    panels_->param_editor().set_live_edit(RosSessionManager().load_param_live_edit());
+    panels_->param_editor().set_on_live_edit(
+        [](bool on)
+        {
+            if (!RosSessionManager().save_param_live_edit(on))
+                SPECTRA_LOG_WARN("ros", "Could not save the choice of Live-edit");
+        });
     try
     {
         provider_ = static_cast<RosTopicProvider*>(host_.data_sidebar().add_provider(

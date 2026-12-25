@@ -815,6 +815,16 @@ TEST(RosPanels, ClosingAWindowForgetsItsSceneImages)
     EXPECT_EQ(rc.core.displays().front()->images(), nullptr);
 }
 
+// A robot that is running is not changed before the user says so.
+TEST(RosPanels, ParametersAreStagedAtFirst)
+{
+    RunningCore rc("ros_panels_param_staged");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions actions;
+    RosPanels        panels(rc.core, actions);
+    EXPECT_FALSE(panels.param_editor().live_edit());
+}
+
 TEST(RosPanels, RequestsGoToTheActions)
 {
     RunningCore rc("ros_panels_actions");

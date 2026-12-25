@@ -572,14 +572,7 @@ void ServiceCallerPanel::draw_field_row(ServiceFieldValue& fv, int idx)
         catch (...)
         {
         }
-        if (ImGui::DragScalar(widget_id.c_str(),
-                              ImGuiDataType_Double,
-                              &dval,
-                              0.01f,
-                              nullptr,
-                              nullptr,
-                              "%.12g",
-                              ImGuiSliderFlags_NoRoundToFormat))
+        if (ImGui::InputDouble(widget_id.c_str(), &dval, 0.0, 0.0, "%.12g"))
         {
             std::ostringstream oss;
             oss << std::setprecision(15) << dval;
@@ -597,7 +590,7 @@ void ServiceCallerPanel::draw_field_row(ServiceFieldValue& fv, int idx)
         catch (...)
         {
         }
-        if (ImGui::DragFloat(widget_id.c_str(), &fval, 0.01f, 0.0f, 0.0f, "%.7g"))
+        if (ImGui::InputFloat(widget_id.c_str(), &fval, 0.0f, 0.0f, "%.7g"))
         {
             std::ostringstream oss;
             oss << std::setprecision(9) << fval;

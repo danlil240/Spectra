@@ -53,7 +53,6 @@ RosPanels::RosPanels(RosCore& core, RosPanelActions& actions)
     tf_tree_ = std::make_unique<TfTreePanel>(core_.tf());
 
     param_editor_ = std::make_unique<ParamEditorPanel>(bridge->node());
-    param_editor_->set_live_edit(true);
     param_editor_->set_node_list(
         [this]
         {

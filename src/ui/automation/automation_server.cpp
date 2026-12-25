@@ -33,13 +33,18 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <exception>
 #include <sstream>
+#include <utility>
 
 namespace spectra
 {
 
 namespace
 {
+
+// The longest request, as in the MCP server.
+constexpr size_t kMaxRequestBytes = 64u * 1024u * 1024u;
 
 // Wakes the UI thread from WindowManager::wait_events_timeout().  Both calls
 // are documented as safe from any thread, but before glfwInit() GLFW notes an
@@ -354,6 +359,7 @@ void AutomationServer::handle_client(int client_fd)
 #ifndef _WIN32
     std::string buffer;
     char        chunk[4096];
+    size_t      searched = 0;   // up to here the buffer holds no line end
 
     while (running_.load(std::memory_order_relaxed))
     {
@@ -363,7 +369,7 @@ void AutomationServer::handle_client(int client_fd)
         buffer.append(chunk, static_cast<size_t>(n));
 
         size_t nl = 0;
-        while ((nl = buffer.find('\n')) != std::string::npos)
+        while ((nl = buffer.find('\n', std::exchange(searched, 0))) != std::string::npos)
         {
             std::string line = buffer.substr(0, nl);
             buffer.erase(0, nl + 1);
@@ -408,8 +414,20 @@ void AutomationServer::handle_client(int client_fd)
                     }
                 }
             }
+            if (!got)
+            {
+                std::lock_guard lock(pending_mutex_);
+                std::erase_if(pending_,
+                              [req_id](const AutomationRequest& r) { return r.id == req_id; });
+            }
 
             send_response(client_fd, got ? response : json_error(req_id, "Timeout"));
+        }
+        searched = buffer.size();
+        if (buffer.size() > kMaxRequestBytes)
+        {
+            send_response(client_fd, json_error(0, "Request too large"));
+            break;
         }
     }
 
@@ -484,7 +502,7 @@ void AutomationServer::poll(App& app, WindowUIContext* ui_ctx)
         {
             if (!pr.responded && pr.wait_frames <= 0 && pr.method == "wait_frames")
             {
-                int count = static_cast<int>(json_get_number(pr.params_json, "count", 1));
+                int count = json_get_int(pr.params_json, "count", 1);
                 if (count < 1)
                     count = 1;
                 if (count > 600)
@@ -525,7 +543,21 @@ void AutomationServer::execute(AutomationRequest& req, App& app, WindowUIContext
     auto it = handlers_.find(req.method);
     if (it != handlers_.end())
     {
-        it->second(req, &app, ui_ctx);
+        // A call that fails must not end the app and the user's work with it.
+        try
+        {
+            it->second(req, &app, ui_ctx);
+        }
+        catch (const std::exception& e)
+        {
+            SPECTRA_LOG_ERROR("automation", req.method + " failed: " + e.what());
+            req.response_json = json_error(req.id, req.method + " failed: " + e.what());
+        }
+        catch (...)
+        {
+            SPECTRA_LOG_ERROR("automation", req.method + " failed");
+            req.response_json = json_error(req.id, req.method + " failed");
+        }
     }
     else
     {

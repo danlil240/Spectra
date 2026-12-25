@@ -8,9 +8,17 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 
+#include <chrono>
+#include <future>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+#ifndef _WIN32
+    #include <unistd.h>
+#endif
+
+#include "ui/automation/automation_dispatch.hpp"
 #include "ui/automation/automation_handler.hpp"
 #include "ui/automation/automation_json.hpp"
 #include "ui/app/session_runtime.hpp"
@@ -31,7 +39,166 @@ const AutomationHandlerEntry* find_handler(const std::vector<AutomationHandlerEn
     return nullptr;
 }
 
+// Calls @p method as a client does, with the check of its parameters.
+std::string call(const std::vector<AutomationHandlerEntry>& handlers,
+                 const std::string&                         method,
+                 const std::string&                         params,
+                 App&                                       app,
+                 WindowUIContext*                           ui = nullptr)
+{
+    const auto* entry = find_handler(handlers, method);
+    if (!entry)
+        return "no such method";
+    AutomationRequest req;
+    req.id          = 1;
+    req.method      = method;
+    req.params_json = params;
+    wrap_automation_handler (*entry)(req, &app, ui);
+    return req.response_json;
+}
+
 }   // namespace
+
+TEST(AutomationAddSeries, WrongInputIsRefused)
+{
+    App               app({.headless = true, .socket_path = ""});
+    Figure&           fig      = app.figure({.width = 320, .height = 240});
+    const std::string id       = std::to_string(app.figure_registry().find_id(&fig));
+    const auto        handlers = make_figure_handlers();
+    const auto        add      = [&](const std::string& rest)
+    { return call(handlers, "add_series", "{\"figure_id\":" + id + rest + "}", app); };
+    const auto refused = [&](const std::string& rest, const std::string& why)
+    {
+        const std::string answer = add(rest);
+        EXPECT_NE(answer.find("\"ok\":false"), std::string::npos) << rest << " -> " << answer;
+        EXPECT_NE(answer.find(why), std::string::npos) << rest << " -> " << answer;
+    };
+
+    refused(R"(,"n_points":-5)", "n_points must be between 1 and 10000000");
+    refused(R"(,"n_points":10000001)", "n_points must be between 1 and 10000000");
+    refused(R"(,"type":"histogram","y":[1,2],"bins":0)", "bins must be between 1 and 100000");
+    refused(R"(,"type":"histogram","y":[1,2],"bins":100001)", "bins must be between");
+    refused(R"(,"type":"heatmap")", "type must be one of: line, scatter, bar, histogram");
+    refused(R"(,"x":[1,2,3],"y":[1,2])", "x and y must have the same length: 3 and 2");
+    refused(R"(,"x":["a"],"y":[1])", "x[0] is not a number");
+    refused(R"(,"x":[],"y":[])", "y is empty");
+    refused(R"(,"y":[])", "y is empty");
+    refused(R"(,"x":[1,2])", "Missing parameter: y");
+    for (const auto& ax : fig.axes())
+        EXPECT_TRUE(!ax || ax->series().empty());
+}
+
+TEST(AutomationAddSeries, WhatIsStillTaken)
+{
+    App               app({.headless = true, .socket_path = ""});
+    Figure&           fig      = app.figure({.width = 320, .height = 240});
+    const std::string id       = std::to_string(app.figure_registry().find_id(&fig));
+    const auto        handlers = make_figure_handlers();
+    const auto        line     = [&](const std::string& rest) -> const LineSeries*
+    {
+        const std::string answer =
+            call(handlers, "add_series", "{\"figure_id\":" + id + rest + "}", app);
+        EXPECT_NE(answer.find("\"ok\":true"), std::string::npos) << rest << " -> " << answer;
+        if (fig.axes().empty() || fig.axes()[0]->series().empty())
+            return nullptr;
+        return dynamic_cast<const LineSeries*>(fig.axes()[0]->series().back().get());
+    };
+    // As the MCP server sends a call with nothing but the figure.
+    const LineSeries* s = line(R"(,"type":"line","n_points":100,"label":"")");
+    ASSERT_NE(s, nullptr);
+    EXPECT_EQ(s->point_count(), 100u);
+    s = line(R"(,"n_points":7,"x":null,"y":null,"label":null)");
+    ASSERT_NE(s, nullptr);
+    EXPECT_EQ(s->point_count(), 7u);
+    EXPECT_EQ(s->label(), "");
+    // More values than the 100 of the sample: x is their index.
+    std::string y = "1";
+    for (int i = 1; i < 250; ++i)
+        y += ",2";
+    s = line(",\"y\":[" + y + "]");
+    ASSERT_NE(s, nullptr);
+    EXPECT_EQ(s->point_count(), 250u);
+    EXPECT_DOUBLE_EQ(s->x_at(249), 249.0);
+}
+
+TEST(AutomationInput, WrongNumbersAreRefused)
+{
+    App app({.headless = true, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device";
+    app.figure({.width = 320, .height = 240}).subplot(1, 1, 1);
+    app.init_runtime();
+    auto* ui = app.ui_context();
+    ASSERT_NE(ui, nullptr);
+
+    auto handlers = make_input_handlers();
+    for (auto& e : make_window_handlers())
+        handlers.push_back(std::move(e));
+    for (auto& e : make_figure_handlers())
+        handlers.push_back(std::move(e));
+    struct Call
+    {
+        const char* method;
+        const char* params;
+        const char* answer;
+    };
+    for (const Call& c :
+         {Call{"mouse_click", R"({"x":40,"y":50,"button":99})", "button must be between 0 and 4"},
+          Call{"mouse_click", R"({"x":40,"y":50,"button":-1})", "button must be between 0 and 4"},
+          Call{"mouse_click",
+               R"({"x":40,"y":50,"button":1e300})",
+               "button must be between 0 and 4"},
+          Call{"mouse_click", R"({"x":1e300,"y":50})", "x must be between"},
+          Call{"double_click", R"({"x":40,"y":50,"button":5})", "button must be between 0 and 4"},
+          Call{"mouse_drag",
+               R"({"x1":30,"y1":30,"x2":90,"y2":60,"steps":2000000000})",
+               "steps must be between 1 and 1000"},
+          Call{"resize_window", R"({"width":0,"height":0})", "width must be between 1 and 16384"},
+          Call{"resize_window",
+               R"({"width":-100,"height":-100})",
+               "width must be between 1 and 16384"},
+          Call{"create_figure",
+               R"({"width":800,"height":70000})",
+               "height must be between 1 and 16384"},
+          Call{"switch_figure", R"({"figure_id":4711})", "Figure not found"}})
+    {
+        const std::string answer = call(handlers, c.method, c.params, app, ui);
+        EXPECT_NE(answer.find("\"ok\":false"), std::string::npos) << c.params << " -> " << answer;
+        EXPECT_NE(answer.find(c.answer), std::string::npos) << c.params << " -> " << answer;
+    }
+    app.shutdown_runtime();
+}
+
+#ifndef _WIN32
+// Whatever goes wrong in a call: the caller hears of it and the app goes on.
+TEST(AutomationServer, AFailingCallIsAnswered)
+{
+    App app({.headless = true, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device";
+    app.figure({.width = 320, .height = 240}).subplot(1, 1, 1);
+    app.init_runtime();
+    auto* ui = app.ui_context();
+    ASSERT_NE(ui, nullptr);
+    ui->cmd_registry.register_command("test.fails",
+                                      "Fails",
+                                      [] { throw std::runtime_error("no such table"); });
+
+    AutomationServer  server;
+    const std::string path = "/tmp/spectra_auto_fail_" + std::to_string(::getpid()) + ".sock";
+    ASSERT_TRUE(server.start(path));
+    auto answer = std::async(
+        std::launch::async,
+        [&] { return server.invoke("execute_command", R"({"command_id":"test.fails"})"); });
+    while (answer.wait_for(std::chrono::milliseconds(2)) != std::future_status::ready)
+        server.poll(app, ui);
+    const std::string text = answer.get();
+    EXPECT_NE(text.find("\"ok\":false"), std::string::npos) << text;
+    EXPECT_NE(text.find("no such table"), std::string::npos) << text;
+    server.stop();
+    app.shutdown_runtime();
+}
+#endif
 
 TEST(AutomationAddSeries, EscapedLabelIsDecodedOnSeries)
 {

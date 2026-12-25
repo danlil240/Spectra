@@ -20,7 +20,7 @@ std::vector<AutomationHandlerEntry> make_utility_handlers()
         "pump_frames",
         "Advance the application by rendering the specified number of frames.",
         AutomationContextFlag::None,
-        {},
+        {{.name = "count", .kind = ParamKind::Int, .required = false}},
         [](AutomationRequest& req, App* /*app*/, WindowUIContext* /*ui_ctx*/)
         {
             int count = json_get_int(req.params_json, "count", 1);
@@ -35,7 +35,7 @@ std::vector<AutomationHandlerEntry> make_utility_handlers()
         automation_handler("wait_frames",
                            "Defer the response until N frames have elapsed.",
                            AutomationContextFlag::None,
-                           {},
+                           {{.name = "count", .kind = ParamKind::Int, .required = false}},
                            [](AutomationRequest& req, App* /*app*/, WindowUIContext* /*ui_ctx*/)
                            { req.response_json = json_ok(req.id, "{\"waited\":true}"); }));
 

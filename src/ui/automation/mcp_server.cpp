@@ -49,6 +49,7 @@ struct ToolSpec
     const char* automation_method;
 };
 
+// clang-format off
 constexpr std::array<ToolSpec, 28> kTools = {{
     {"ping",
      "Ping the Spectra application to verify the connection is alive.",
@@ -76,11 +77,11 @@ constexpr std::array<ToolSpec, 28> kTools = {{
      "mouse_move"},
     {"mouse_click",
      "Click at the specified position.",
-     R"json({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"button":{"type":"integer","default":0},"modifiers":{"type":"integer","default":0}},"required":["x","y"],"additionalProperties":false})json",
+     R"json({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"button":{"type":"integer","default":0,"minimum":0,"maximum":4,"description":"0 left, 1 right, 2 middle."},"modifiers":{"type":"integer","default":0}},"required":["x","y"],"additionalProperties":false})json",
      "mouse_click"},
     {"mouse_drag",
      "Drag the mouse from one position to another.",
-     R"json({"type":"object","properties":{"x1":{"type":"number"},"y1":{"type":"number"},"x2":{"type":"number"},"y2":{"type":"number"},"button":{"type":"integer","default":0},"modifiers":{"type":"integer","default":0},"steps":{"type":"integer","default":10}},"required":["x1","y1","x2","y2"],"additionalProperties":false})json",
+     R"json({"type":"object","properties":{"x1":{"type":"number"},"y1":{"type":"number"},"x2":{"type":"number"},"y2":{"type":"number"},"button":{"type":"integer","default":0,"minimum":0,"maximum":4,"description":"0 left, 1 right, 2 middle."},"modifiers":{"type":"integer","default":0},"steps":{"type":"integer","default":10,"minimum":1,"maximum":1000}},"required":["x1","y1","x2","y2"],"additionalProperties":false})json",
      "mouse_drag"},
     {"scroll",
      "Scroll at the specified position.",
@@ -92,16 +93,16 @@ constexpr std::array<ToolSpec, 28> kTools = {{
      "key_press"},
     {"create_figure",
      "Create a new figure in Spectra.",
-     R"json({"type":"object","properties":{"width":{"type":"integer","default":1280},"height":{"type":"integer","default":720}},"additionalProperties":false})json",
+     R"json({"type":"object","properties":{"width":{"type":"integer","default":1280,"minimum":1,"maximum":16384},"height":{"type":"integer","default":720,"minimum":1,"maximum":16384}},"additionalProperties":false})json",
      "create_figure"},
     {"switch_figure",
      "Switch to a specific figure by its ID.",
      R"json({"type":"object","properties":{"figure_id":{"type":"integer"}},"required":["figure_id"],"additionalProperties":false})json",
      "switch_figure"},
     {"add_series",
-     "Add a data series to a figure. Provide x/y arrays for custom data, or n_points for "
-     "auto-generated sine data.",
-     R"json({"type":"object","properties":{"figure_id":{"type":"integer"},"type":{"type":"string","default":"line","description":"Series type: line, scatter, bar, histogram"},"x":{"type":"array","items":{"type":"number"},"description":"X data values"},"y":{"type":"array","items":{"type":"number"},"description":"Y data values"},"bins":{"type":"integer","default":30,"description":"Number of bins (histogram only)"},"n_points":{"type":"integer","default":100,"description":"Points to auto-generate if x/y not provided"},"label":{"type":"string","default":""}},"required":["figure_id"],"additionalProperties":false})json",
+     "Add a data series to a figure. Provide x/y arrays for custom data; without both a sample "
+     "sine of n_points is drawn.",
+     R"json({"type":"object","properties":{"figure_id":{"type":"integer"},"type":{"type":"string","enum":["line","scatter","bar","histogram"],"default":"line"},"x":{"type":"array","items":{"type":"number"},"description":"X data values, as many as y. Without x: 0, 1, 2, ..."},"y":{"type":"array","items":{"type":"number"},"description":"Y data values. A histogram counts these."},"bins":{"type":"integer","default":30,"minimum":1,"maximum":100000,"description":"Number of bins (histogram only)"},"n_points":{"type":"integer","default":100,"minimum":1,"maximum":10000000,"description":"Points of the sample sine that is drawn when neither x nor y is given"},"label":{"type":"string","default":""}},"required":["figure_id"],"additionalProperties":false})json",
      "add_series"},
     {"pump_frames",
      "Advance the application by rendering the specified number of frames.",
@@ -119,7 +120,7 @@ constexpr std::array<ToolSpec, 28> kTools = {{
      "capture_window"},
     {"resize_window",
      "Resize the active Spectra window.",
-     R"json({"type":"object","properties":{"width":{"type":"integer"},"height":{"type":"integer"}},"required":["width","height"],"additionalProperties":false})json",
+     R"json({"type":"object","properties":{"width":{"type":"integer","minimum":1,"maximum":16384},"height":{"type":"integer","minimum":1,"maximum":16384}},"required":["width","height"],"additionalProperties":false})json",
      "resize_window"},
     {"get_screenshot_base64",
      "Capture a full-window screenshot and return it as base64-encoded PNG data inline.",
@@ -136,7 +137,7 @@ constexpr std::array<ToolSpec, 28> kTools = {{
      "text_input"},
     {"double_click",
      "Double-click at the specified position.",
-     R"json({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"button":{"type":"integer","default":0},"modifiers":{"type":"integer","default":0}},"required":["x","y"],"additionalProperties":false})json",
+     R"json({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"button":{"type":"integer","default":0,"minimum":0,"maximum":4,"description":"0 left, 1 right, 2 middle."},"modifiers":{"type":"integer","default":0}},"required":["x","y"],"additionalProperties":false})json",
      "double_click"},
     {"get_figure_info",
      "Get detailed information about a specific figure including axes, series, and limits.",
@@ -168,6 +169,7 @@ constexpr std::array<ToolSpec, 28> kTools = {{
      R"json({"type":"object","properties":{},"additionalProperties":false})json",
      "dismiss_ui_capture"},
 }};
+// clang-format on
 
 size_t skip_ws(const std::string& text, size_t pos)
 {

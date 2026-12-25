@@ -10,7 +10,10 @@
 
 #include "ui/app/window_ui_context.hpp"
 
+#include <cmath>
+#include <format>
 #include <sstream>
+#include <string_view>
 
 namespace spectra
 {
@@ -80,24 +83,116 @@ bool check_automation_context(AutomationContextFlag flags,
     return true;
 }
 
+namespace
+{
+
+// True when @p text is a number that @p spec takes.
+bool check_number(const ParamSpec& spec, const std::string& text, std::string& error)
+{
+    double v    = 0.0;
+    size_t used = 0;
+    try
+    {
+        v = std::stod(text, &used);
+    }
+    catch (...)
+    {
+        used = 0;
+    }
+    if (used == 0 || used != text.size() || !std::isfinite(v))
+    {
+        error = std::string(spec.name) + " must be a number";
+        return false;
+    }
+    if (spec.kind == ParamKind::Int && std::floor(v) != v)
+    {
+        error = std::string(spec.name) + " must be a whole number";
+        return false;
+    }
+    if (v < spec.min || v > spec.max)
+    {
+        error = std::format("{} must be between {:.0f} and {:.0f}", spec.name, spec.min, spec.max);
+        return false;
+    }
+    return true;
+}
+
+// Calls fn(choice) for each of the values of @p spec.
+template <typename Fn>
+void for_each_choice(const ParamSpec& spec, Fn&& fn)
+{
+    std::string_view rest = spec.choices ? spec.choices : "";
+    while (!rest.empty())
+    {
+        const size_t bar = std::min(rest.find('|'), rest.size());
+        fn(rest.substr(0, bar));
+        rest.remove_prefix(std::min(bar + 1, rest.size()));
+    }
+}
+
+bool check_choice(const ParamSpec& spec, const std::string& text, std::string& error)
+{
+    bool        found = false;
+    std::string all;
+    for_each_choice(spec,
+                    [&](std::string_view choice)
+                    {
+                        found = found || choice == text;
+                        all += (all.empty() ? "" : ", ") + std::string(choice);
+                    });
+    if (!found)
+        error = std::string(spec.name) + " must be one of: " + all;
+    return found;
+}
+
+}   // namespace
+
 bool validate_automation_params(const std::string&            params_json,
                                 const std::vector<ParamSpec>& params,
                                 std::string&                  error)
 {
     for (const auto& spec : params)
     {
-        if (!spec.required || !spec.name)
+        if (!spec.name)
             continue;
 
-        if (!json_has_key(params_json, spec.name))
+        // null is the same as no value.
+        const size_t pos = json_value_pos(params_json, spec.name);
+        if (pos == std::string::npos || params_json.compare(pos, 4, "null") == 0)
         {
+            if (!spec.required)
+                continue;
             error = std::string("Missing parameter: ") + spec.name;
             return false;
         }
 
-        if (spec.kind == ParamKind::String && json_get_string(params_json, spec.name).empty())
+        const char first = params_json[pos];
+        if (spec.kind == ParamKind::NumberList)
         {
-            error = std::string("Missing or empty parameter: ") + spec.name;
+            if (first == '[')
+                continue;
+            error = std::string(spec.name) + " must be a list of numbers";
+            return false;
+        }
+
+        const std::string text = json_get_string(params_json, spec.name);
+        if (spec.kind == ParamKind::String)
+        {
+            if (first == '[' || first == '{')
+            {
+                error = std::string(spec.name) + " must be text";
+                return false;
+            }
+            if (spec.required && text.empty())
+            {
+                error = std::string("Missing or empty parameter: ") + spec.name;
+                return false;
+            }
+            if (spec.choices && !text.empty() && !check_choice(spec, text, error))
+                return false;
+        }
+        else if (!check_number(spec, text, error))
+        {
             return false;
         }
     }
@@ -136,6 +231,8 @@ const char* param_kind_name(ParamKind kind)
             return "integer";
         case ParamKind::Number:
             return "number";
+        case ParamKind::NumberList:
+            return "array";
     }
     return "unknown";
 }
@@ -194,8 +291,24 @@ std::string serialize_handler_catalog(const std::vector<AutomationHandlerEntry>&
                 oss << ",";
             const auto& p = e.params[pi];
             oss << R"({"name":")" << json_escape(p.name ? p.name : "") << R"(","type":")"
-                << param_kind_name(p.kind) << R"(","required":)" << (p.required ? "true" : "false")
-                << "}";
+                << param_kind_name(p.kind) << R"(","required":)" << (p.required ? "true" : "false");
+            if (std::isfinite(p.min))
+                oss << std::format(R"(,"minimum":{:.0f})", p.min);
+            if (std::isfinite(p.max))
+                oss << std::format(R"(,"maximum":{:.0f})", p.max);
+            if (p.choices)
+            {
+                oss << R"(,"enum":[)";
+                bool first_choice = true;
+                for_each_choice(p,
+                                [&](std::string_view choice)
+                                {
+                                    oss << (first_choice ? "\"" : ",\"") << choice << '"';
+                                    first_choice = false;
+                                });
+                oss << "]";
+            }
+            oss << "}";
         }
         oss << "]}";
     }

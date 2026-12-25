@@ -76,7 +76,7 @@ print(call("capture_screenshot", path="plot.png")["path"])   # open this file an
 | `get_figure_info` | `figure_id` | Axes limits, and each series' label, type, visibility and point count |
 | `create_figure` | `width`, `height` | New figure; returns `figure_id` |
 | `switch_figure` | `figure_id` | Make a figure active |
-| `add_series` | `figure_id`, `type`, `x`, `y`, `label`, `bins` | Add `line`, `scatter`, `bar` or `histogram` data. Histograms use `y`. Always goes to the first axes, so it cannot fill subplots: use a layout for that (see [data-and-live.md](data-and-live.md#write-a-spectra-file-from-a-script)). Without `x`/`y` it plots a sample sine |
+| `add_series` | `figure_id`, `type`, `x`, `y`, `label`, `bins` | Add `line`, `scatter`, `bar` or `histogram` data. Histograms use `y`. Always goes to the first axes, so it cannot fill subplots: use a layout for that (see [data-and-live.md](data-and-live.md#write-a-spectra-file-from-a-script)). `x` and `y` need the same length, and `y` alone is plotted against 0, 1, 2, ... Without both it plots a sample sine of `n_points` |
 | `list_commands` | | Every command id with its label, shortcut and enabled flag |
 | `execute_command` | `command_id` | Run a command on the active figure |
 | `list_menus` | | Menu entries and whether they are enabled |
@@ -88,7 +88,7 @@ print(call("capture_screenshot", path="plot.png")["path"])   # open this file an
 | `get_window_size`, `resize_window` | `width`, `height` | Window size in pixels |
 | `mouse_move` | `x`, `y` | Move the pointer |
 | `mouse_click`, `double_click` | `x`, `y`, `button`, `modifiers` | Button 0 left, 1 right, 2 middle |
-| `mouse_drag` | `x1`, `y1`, `x2`, `y2`, `button`, `modifiers`, `steps` | Drag |
+| `mouse_drag` | `x1`, `y1`, `x2`, `y2`, `button`, `modifiers`, `steps` | Drag, in at most 1000 `steps` |
 | `scroll` | `x`, `y`, `dx`, `dy` | Scroll at a point |
 | `key_press` | `key`, `modifiers` | GLFW key code: letters are uppercase ASCII, 256 Escape, 257 Enter, 258 Tab, 261 Delete |
 | `text_input` | `text` | Type into the focused field |
@@ -97,6 +97,8 @@ print(call("capture_screenshot", path="plot.png")["path"])   # open this file an
 | `fuzz_step`, `fuzz_reset`, `list_fuzz_actions` | | Random QA input. Never use these on a user's work |
 
 `modifiers` adds up: 1 Shift, 2 Ctrl, 4 Alt, 8 Super.
+
+A call with a wrong argument changes nothing and says why. `tools/list` names the limits.
 
 ## How to work
 

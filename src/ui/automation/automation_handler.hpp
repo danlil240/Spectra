@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,7 @@ enum class ParamKind : uint8_t
     String,
     Int,
     Number,
+    NumberList,
 };
 
 struct ParamSpec
@@ -57,6 +59,11 @@ struct ParamSpec
     const char* name     = nullptr;
     ParamKind   kind     = ParamKind::String;
     bool        required = true;
+    // Int and Number: the smallest and the largest value that is taken.
+    double min = -std::numeric_limits<double>::infinity();
+    double max = std::numeric_limits<double>::infinity();
+    // String: the values that are taken, separated by '|'.  Null: any.
+    const char* choices = nullptr;
 };
 
 struct AutomationHandlerEntry

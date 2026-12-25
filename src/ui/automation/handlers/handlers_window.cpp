@@ -32,7 +32,8 @@ std::vector<AutomationHandlerEntry> make_window_handlers()
         "resize_window",
         "Resize the application window.",
         Ctx::UiContext | Ctx::Windowing,
-        {},
+        {{.name = "width", .kind = ParamKind::Int, .required = false, .min = 1, .max = 16384},
+         {.name = "height", .kind = ParamKind::Int, .required = false, .min = 1, .max = 16384}},
         [](AutomationRequest& req, App* /*app*/, WindowUIContext* ui_ctx)
         {
             uint32_t w = static_cast<uint32_t>(json_get_int(req.params_json, "width", 1280));

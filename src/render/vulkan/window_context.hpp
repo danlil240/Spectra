@@ -11,6 +11,7 @@
 #include <vulkan/vulkan.h>
 
 #include "../backend.hpp"
+#include "vk_buffer.hpp"
 #include "vk_swapchain.hpp"
 
 namespace spectra
@@ -90,6 +91,17 @@ struct WindowContext
     uint32_t              current_flight_frame = 0;
     // The next frame's image is there (VulkanBackend::acquire_frame).
     bool image_acquired = false;
+
+    // Copies of the frames shown last, one per frame in flight, made while
+    // somebody reads them (VulkanBackend::read_window_copy).
+    struct FrameCopy
+    {
+        vk::GpuBuffer buffer;
+        VkExtent2D    extent{};
+        uint64_t      submit = 0;   // the submission that fills it, 0 = none
+    };
+    std::vector<FrameCopy>                frame_copies;
+    std::chrono::steady_clock::time_point copy_frames_until{};
 
     // Swapchain state
     bool swapchain_dirty = false;

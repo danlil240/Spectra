@@ -342,6 +342,14 @@ class Backend : public GpuCommandSink
     // Readback (for offscreen/export)
     virtual bool readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint32_t height) = 0;
 
+    // What the active window shows, for a video or a screenshot of it.  Its
+    // frames leave a copy of themselves from the first call on, until 2 s after
+    // the last one: false until the first copy is there, which takes a frame.
+    virtual bool read_window_copy(uint8_t* out_rgba, uint32_t width, uint32_t height)
+    {
+        return readback_framebuffer(out_rgba, width, height);
+    }
+
     // MSAA configuration (must be set before creating swapchain/offscreen framebuffer)
     virtual void     set_msaa_samples(uint32_t samples) { msaa_samples_ = samples; }
     virtual uint32_t msaa_samples() const { return msaa_samples_; }

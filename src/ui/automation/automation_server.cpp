@@ -509,6 +509,9 @@ void AutomationServer::poll(App& app, WindowUIContext* ui_ctx)
         {
             if (pr.id == req.id)
             {
+                pr.calls = req.calls + 1;
+                if (req.call_again)
+                    break;
                 pr.responded     = true;
                 pr.response_json = req.response_json;
                 break;

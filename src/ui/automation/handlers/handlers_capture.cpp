@@ -13,11 +13,47 @@
 #include <spectra/logger.hpp>
 
 #include "render/backend.hpp"
+#include "ui/app/session_runtime.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/figures/figure_manager.hpp"
 
 namespace spectra
 {
+
+namespace
+{
+// The picture of the window; false with an answer, or to be called again after
+// the next frame, which leaves the copy to read.
+bool window_picture(AutomationRequest&    req,
+                    App*                  app,
+                    std::vector<uint8_t>& pixels,
+                    uint32_t&             w,
+                    uint32_t&             h)
+{
+    Backend* backend = app->backend();
+    w                = backend->swapchain_width();
+    h                = backend->swapchain_height();
+    if (w == 0 || h == 0)
+    {
+        req.response_json = json_error(req.id, "Swapchain not ready");
+        return false;
+    }
+    pixels.resize(static_cast<size_t>(w) * h * 4);
+    if (backend->read_window_copy(pixels.data(), w, h))
+        return true;
+    SessionRuntime* session = app->session();
+    if (session && req.calls < 300)
+    {
+        session->redraw_tracker().mark_dirty("window picture");
+        req.call_again = true;
+    }
+    else
+    {
+        req.response_json = json_error(req.id, "Framebuffer readback failed");
+    }
+    return false;
+}
+}   // namespace
 
 std::vector<AutomationHandlerEntry> make_capture_handlers()
 {
@@ -89,21 +125,11 @@ std::vector<AutomationHandlerEntry> make_capture_handlers()
                 return;
             }
 
-            Backend* backend = app->backend();
-            uint32_t w       = backend->swapchain_width();
-            uint32_t h       = backend->swapchain_height();
-            if (w == 0 || h == 0)
-            {
-                req.response_json = json_error(req.id, "Swapchain not ready");
+            std::vector<uint8_t> pixels;
+            uint32_t             w = 0;
+            uint32_t             h = 0;
+            if (!window_picture(req, app, pixels, w, h))
                 return;
-            }
-
-            std::vector<uint8_t> pixels(static_cast<size_t>(w) * h * 4);
-            if (!backend->readback_framebuffer(pixels.data(), w, h))
-            {
-                req.response_json = json_error(req.id, "Framebuffer readback failed");
-                return;
-            }
 
             if (!ImageExporter::write_png(path, pixels.data(), w, h))
             {
@@ -125,21 +151,11 @@ std::vector<AutomationHandlerEntry> make_capture_handlers()
         {},
         [](AutomationRequest& req, App* app, WindowUIContext* /*ui_ctx*/)
         {
-            Backend* backend = app->backend();
-            uint32_t w       = backend->swapchain_width();
-            uint32_t h       = backend->swapchain_height();
-            if (w == 0 || h == 0)
-            {
-                req.response_json = json_error(req.id, "Swapchain not ready");
+            std::vector<uint8_t> pixels;
+            uint32_t             w = 0;
+            uint32_t             h = 0;
+            if (!window_picture(req, app, pixels, w, h))
                 return;
-            }
-
-            std::vector<uint8_t> pixels(static_cast<size_t>(w) * h * 4);
-            if (!backend->readback_framebuffer(pixels.data(), w, h))
-            {
-                req.response_json = json_error(req.id, "Framebuffer readback failed");
-                return;
-            }
 
             auto png_data = ImageExporter::write_png_to_memory(pixels.data(), w, h);
             if (png_data.empty())

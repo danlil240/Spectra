@@ -34,6 +34,9 @@ struct AutomationRequest
     bool        responded = false;
     std::string response_json;     // filled by main thread after execution
     int         wait_frames = 0;   // >0 means defer response until N frames elapse
+    // Set by a handler that has no answer yet: it is called again next frame.
+    bool call_again = false;
+    int  calls      = 0;   // how often it was called before
 };
 
 class AutomationServer

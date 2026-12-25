@@ -403,6 +403,7 @@ void VulkanBackend::shutdown()
 
     if (active_window_)
     {
+        active_window_->frame_copies.clear();
         free_retired_swapchains(*active_window_, /*idle=*/true);
         vk::destroy_swapchain(ctx_.device, active_window_->swapchain);
         destroy_surface_for(*active_window_);

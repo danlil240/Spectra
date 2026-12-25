@@ -12,6 +12,7 @@
 #include <spectra/series.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -274,6 +275,35 @@ TEST_P(HiDpiWindow, SplitPanesAreDrawnWhereTheyAreLaidOut)
 
     expect_drawn_at(find(magenta), left.axes()[0]->viewport(), scale);
     expect_drawn_at(find(yellow), right.axes()[0]->viewport(), scale);
+}
+
+// A video or a screenshot of the window reads the copies that its frames leave
+// before they are shown.
+TEST_P(HiDpiWindow, AFrameLeavesACopyOfWhatTheWindowShows)
+{
+    scale_display(GetParam());
+    Backend&             backend = *app_->backend();
+    const uint32_t       w       = backend.swapchain_width();
+    const uint32_t       h       = backend.swapchain_height();
+    std::vector<uint8_t> copy(static_cast<size_t>(w) * h * 4);
+    std::vector<uint8_t> shown(copy.size());
+    EXPECT_FALSE(backend.read_window_copy(copy.data(), w, h));   // nobody asked before
+    for (const char* title : {"one", "two", "three"})
+    {
+        SCOPED_TRACE(title);
+        app_->figure_registry().get(window().active_figure_id)->axes()[0]->title(title);
+        settle();
+        ASSERT_TRUE(backend.read_window_copy(copy.data(), w, h));
+        ASSERT_TRUE(backend.readback_framebuffer(shown.data(), w, h));
+        EXPECT_TRUE(copy == shown);
+    }
+    EXPECT_FALSE(window().frame_copies.empty());
+
+    // Nobody reads any more.
+    window().copy_frames_until = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    settle();
+    EXPECT_TRUE(window().frame_copies.empty());
+    EXPECT_FALSE(backend.read_window_copy(copy.data(), w, h));
 }
 
 INSTANTIATE_TEST_SUITE_P(Scales, HiDpiWindow, ::testing::Values(1.0f, 1.5f, 2.0f));

@@ -1322,12 +1322,17 @@ def test_a_local_session_saves_under_any_name(local, tmp_path, ext, start):
 def test_an_export_leaves_ctrl_c_to_python(local, tmp_path):
     import signal
 
-    fig = local.figure(width=320, height=200)
-    fig.subplot(1, 1, 1).line([0.0, 1.0], [0.0, 1.0])
-    fig.savefig(str(tmp_path / "a.png"))
-    with pytest.raises(KeyboardInterrupt):
-        signal.raise_signal(signal.SIGINT)
-        time.sleep(1.0)
+    # A shell starts its background jobs with SIGINT ignored.
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        fig = local.figure(width=320, height=200)
+        fig.subplot(1, 1, 1).line([0.0, 1.0], [0.0, 1.0])
+        fig.savefig(str(tmp_path / "a.png"))
+        with pytest.raises(KeyboardInterrupt):
+            signal.raise_signal(signal.SIGINT)
+            time.sleep(1.0)
+    finally:
+        signal.signal(signal.SIGINT, before)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no SIGTERM to handle")

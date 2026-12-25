@@ -1,5 +1,6 @@
 #include "draw/axes3d_view.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace spectra
@@ -13,6 +14,15 @@ std::optional<Axes3DView::ScreenPoint> Axes3DView::project(const vec3& data) con
     return ScreenPoint{static_cast<float>(viewport.x + (c.x / c.w + 1.0) * 0.5 * viewport.w),
                        static_cast<float>(viewport.y + (c.y / c.w + 1.0) * 0.5 * viewport.h),
                        static_cast<float>(c.z / c.w)};
+}
+
+float Axes3DView::lifted_depth(const vec3& data, float px) const
+{
+    const vec4   c    = mat4_mul_vec4(data_to_clip, vec4{data - origin, 1.0});
+    const double span = viewport.h * std::abs(static_cast<double>(projection.m[5]));
+    const double lift = std::min(2.0 * px / span, 0.5) * c.w;
+    return static_cast<float>(
+        std::max((c.z + projection.m[10] * lift) / (c.w + projection.m[11] * lift), 0.0));
 }
 
 Axes3DView axes3d_view(const Axes3D& axes)

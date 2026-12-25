@@ -2992,6 +2992,19 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
                         stroke_group_style(p.name, p.color, p.size + LINE_AA_EXTRA_PX, alpha);
                     ls.cap = VectorLineCap::Round;
                     groups.push_back({std::move(ls), -1, false});
+                    constexpr double END_PX    = 12.0;
+                    const float      lift      = p.size + 2.0f * LINE_AA_EXTRA_PX + p.lift;
+                    auto             add_piece = [&](const vec3& from, const vec3& to)
+                    {
+                        const Color cc =
+                            fades ? cue(p.color, (from + to) * 0.5, p.depth_shade) : p.color;
+                        const size_t n0 = prims.size();
+                        add_segment(gi, from, to, fades ? &cc : nullptr);
+                        if (prims.size() > n0)
+                            prims.back().depth =
+                                0.5f
+                                * (view.lifted_depth(from, lift) + view.lifted_depth(to, lift));
+                    };
                     for (size_t i = p.first; i + 1 < size_t{p.first} + p.count; ++i)
                     {
                         if (!finite3(point(i)) || !finite3(point(i + 1)))
@@ -3000,9 +3013,19 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
                         Corner b = corner(point(i + 1));
                         if (!clip_segment(a, b))
                             continue;
-                        const Color cc =
-                            fades ? cue(p.color, (a.data + b.data) * 0.5, p.depth_shade) : p.color;
-                        add_segment(gi, a.data, b.data, fades ? &cc : nullptr);
+                        // Painted in the order of their middles, a long segment that
+                        // comes nearer would cover the marker at its far end: the
+                        // ends are pieces of their own.
+                        const auto   pa  = view.project(a.data);
+                        const auto   pb  = view.project(b.data);
+                        const double len = pa && pb ? std::hypot(pb->x - pa->x, pb->y - pa->y) : 0;
+                        const double cut = len > 3.0 * END_PX && alpha >= 0.99f ? END_PX / len : 0;
+                        const std::array<Corner, 4> ends{a,
+                                                         between(a, b, cut),
+                                                         between(a, b, 1.0 - cut),
+                                                         b};
+                        for (size_t k = cut > 0.0 ? 0 : 1; k < (cut > 0.0 ? 3 : 2); ++k)
+                            add_piece(ends[k].data, ends[k + 1].data);
                     }
                     break;
                 }
@@ -3031,7 +3054,9 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
                         Prim3D m;
                         m.p[0]  = screen->x;
                         m.p[1]  = screen->y;
-                        m.depth = screen->depth;
+                        m.depth = view.lifted_depth(
+                            data,
+                            (geo.point_size.empty() ? p.size : geo.point_size[i]) + p.lift);
                         m.group = gi;
                         m.kind  = Prim3D::Marker;
                         m.color = p.color;

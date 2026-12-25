@@ -464,6 +464,7 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                 if (count < 2 || !require_pipeline(line3d_pipeline_, "3D line"))
                     break;
                 pc.line_width  = p.size;
+                pc.marker_size = p.lift;          // line3d.vert
                 pc._pad2[0]    = p.depth_shade;   // line3d.frag
                 pc._pad2[1]    = static_cast<float>(pass);
                 pc.line_style  = p.first;   // line3d.vert: the points it joins
@@ -488,6 +489,7 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                 pc._pad2[0]          = !per_point ? 0.0f : p.flat ? 2.0f : 1.0f;
                 pc._pad2[1]          = marker.edge_mix;
                 pc.point_size        = per_point && p.flat ? p.grow : p.size + p.grow;
+                pc.marker_size       = p.lift;   // scatter3d.vert
                 pc.dash_total        = p.depth_shade;
                 pc.dash_count        = static_cast<int32_t>(pass);   // scatter3d.frag
                 cmd().bind_pipeline(blend ? scatter3d_transparent_pipeline_ : scatter3d_pipeline_);

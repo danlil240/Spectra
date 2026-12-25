@@ -31,9 +31,12 @@ void halo(const SeriesView& view, std::vector<Series3DPrimitive>& out)
     const auto& s = series_module::as<LineSeries3D>(view);
     if (s.point_count() < 2)
         return;
-    series_module::add(out, Kind::Polyline, "halo", s.point_count(), view.color).size = 1.5f;
+    auto& line = series_module::add(out, Kind::Polyline, "halo", s.point_count(), view.color);
+    line.size  = 1.5f;
+    line.lift  = s.width();   // over the line itself
     auto& dots = series_module::add(out, Kind::Markers, "halo", s.point_count(), view.color);
     dots.size  = 5.0f;
+    dots.lift  = s.width();
     dots.flat  = true;
 }
 

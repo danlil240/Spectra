@@ -463,6 +463,44 @@ TEST(Axes3DDraws, ExportSortsTheArrowsWithTheSeries)
     EXPECT_EQ(group.find("fill=\"#000000\""), std::string::npos) << group;
 }
 
+// A marker is painted after the segments that meet in it, as in the window.
+TEST(Axes3DDraws, ExportPaintsMarkersOverTheirLine)
+{
+    const std::vector<float> x{-0.6f, -0.2f, 0.3f, 0.7f};
+    const std::vector<float> y{0.6f, -0.3f, 0.1f, -0.6f};
+    const std::vector<float> flat(4, 0.0f);
+    for (const float azimuth : {20.0f, 110.0f, 200.0f, 290.0f})
+    {
+        SCOPED_TRACE(azimuth);
+        Figure fig({.width = 600, .height = 500});
+        auto&  ax = fig.subplot3d(1, 1, 1);
+        ax.scatter3d(x, y, flat).size(14.0f);
+        ax.line3d(x, y, flat).width(3.0f);
+        ax.camera().set_azimuth(azimuth).set_elevation(35.0f);
+        ax.zlim(-1.0, 1.0);
+        fig.compute_layout();
+        const std::string svg     = SvgExporter::to_string(fig);
+        size_t            markers = 0;
+        for (size_t at = svg.find("<use"); at != std::string::npos; at = svg.find("<use", at + 1))
+        {
+            const std::string tag = svg.substr(at, svg.find("/>", at) - at);
+            const auto        end = [&](const char* axis) {
+                return tag.substr(tag.find(axis) + 1,
+                                  tag.find('"', tag.find(axis) + 4) - tag.find(axis));
+            };
+            // As the end of a segment: x1="..." y1="..." or x2="..." y2="...".
+            const std::string at_x = end(" x=\"").substr(2);
+            const std::string at_y = end(" y=\"").substr(2);
+            ++markers;
+            for (const char* k : {"1", "2"})
+                EXPECT_EQ(svg.find(std::string("x") + k + "=" + at_x + " y" + k + "=" + at_y, at),
+                          std::string::npos)
+                    << tag;
+        }
+        EXPECT_EQ(markers, x.size());
+    }
+}
+
 // The colour a shader is given carries the opacity, so the push constant that
 // multiplies it must not hold it again: 0.5 used to be drawn as 0.25.
 TEST(Axes3DDraws, OpacityIsAppliedOnce)
@@ -932,9 +970,19 @@ TEST(Axes3DDraws, ExportClipsSeriesToTheLimits)
     const std::string svg  = SvgExporter::to_string(fig);
 
     const auto line = parts_of(svg, "line3d");
-    ASSERT_EQ(line.size(), 1u);
-    EXPECT_TRUE(has_corner(line[0], *view.project({0.0, 0.0, -1.0}))) << line[0].text;
-    EXPECT_TRUE(has_corner(line[0], *view.project({0.0, 0.0, 1.0}))) << line[0].text;
+    ASSERT_FALSE(line.empty());
+    const auto low  = *view.project({0.0, 0.0, -1.0});
+    const auto high = *view.project({0.0, 0.0, 1.0});
+    const auto ends = [&](const Axes3DView::ScreenPoint& p)
+    { return std::ranges::any_of(line, [&](const SvgPart& part) { return has_corner(part, p); }); };
+    EXPECT_TRUE(ends(low));
+    EXPECT_TRUE(ends(high));
+    for (const SvgPart& part : line)
+        for (size_t i = 1; i < part.xy.size(); i += 2)
+        {
+            EXPECT_GE(part.xy[i], std::min(low.y, high.y) - 0.1f) << part.text;
+            EXPECT_LE(part.xy[i], std::max(low.y, high.y) + 0.1f) << part.text;
+        }
 
     EXPECT_EQ(parts_of(svg, "scatter3d").size(), 1u);
 

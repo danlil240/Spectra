@@ -299,3 +299,64 @@ TEST(Start3DViewGpu, TheFrontCornerOfTheBoxIsDrawn)
                 drawn = std::max(drawn, std::abs(at(x, y)[c] - background[c]));
     EXPECT_GT(drawn, 25) << "nothing at the corner";
 }
+
+// What shares its place with something else: a marker at the points of a line,
+// both on a surface.  Nothing cuts the marker, nor the surface the line.
+TEST(Overlap3DGpu, AMarkerCoversTheLineAndBothLieOnTheSurface)
+{
+    const Points x{-0.6f, -0.2f, 0.3f, 0.7f};
+    const Points y{0.6f, -0.3f, 0.1f, -0.6f};
+    const Points flat(4, 0.0f);
+    const Points edge{-1.0f, 1.0f};
+    for (const bool surface : {false, true})
+        for (const float azimuth : {20.0f, 110.0f, 200.0f, 290.0f})
+        {
+            SCOPED_TRACE((surface ? "on a surface, " : "") + std::to_string(azimuth));
+            App app({.headless = true, .socket_path = ""});
+            if (!app.ok())
+                GTEST_SKIP() << "No Vulkan device";
+            auto& fig            = app.figure({.width = W, .height = H});
+            auto& ax             = fig.subplot3d(1, 1, 1);
+            fig.legend().visible = false;
+            ax.xlim(-1.0, 1.0);
+            ax.ylim(-1.0, 1.0);
+            ax.zlim(-1.0, 1.0);
+            ax.camera().set_azimuth(azimuth).set_elevation(35.0f);
+            if (surface)
+                ax.surface(edge, edge, flat).color(rgb(0.0f, 0.6f, 0.0f));
+            ax.scatter3d(x, y, flat)
+                .marker_style(MarkerStyle::FilledCircle)
+                .size(16.0f)
+                .depth_shade(false)
+                .color(rgb(0.0f, 0.0f, 1.0f));
+            ax.line3d(x, y, flat).width(4.0f).color(rgb(1.0f, 0.0f, 0.0f));
+            app.run();
+
+            std::vector<uint8_t> px(size_t{W} * H * 4);
+            ASSERT_TRUE(app.backend()->readback_framebuffer(px.data(), W, H));
+            const auto share = [&](const vec3& at, int radius, int channel)
+            {
+                const auto c    = project_axes3d_data_point(ax, at);
+                int        seen = 0;
+                int        all  = 0;
+                for (int dy = -radius; dy <= radius; ++dy)
+                    for (int dx = -radius; dx <= radius; ++dx)
+                    {
+                        if (dx * dx + dy * dy > radius * radius)
+                            continue;
+                        const size_t ix  = static_cast<size_t>(c.screen_x + static_cast<float>(dx));
+                        const size_t iy  = static_cast<size_t>(c.screen_y + static_cast<float>(dy));
+                        const uint8_t* p = &px[(iy * W + ix) * 4];
+                        ++all;
+                        seen += p[channel] > 150 && p[(channel + 1) % 3] < 100
+                                && p[(channel + 2) % 3] < 100;
+                    }
+                return static_cast<double>(seen) / all;
+            };
+            for (size_t i = 0; i < x.size(); ++i)
+                EXPECT_EQ(share({x[i], y[i], 0.0}, 5, 2), 1.0) << "marker " << i;
+            for (size_t i = 0; i + 1 < x.size(); ++i)
+                EXPECT_EQ(share({(x[i] + x[i + 1]) / 2, (y[i] + y[i + 1]) / 2, 0.0}, 1, 0), 1.0)
+                    << "line " << i;
+        }
+}

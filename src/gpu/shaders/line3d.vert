@@ -23,7 +23,7 @@ layout(push_constant) uniform SeriesPC {
     float data_offset_y;
     uint  first_point;   // line_style: range of points of this polyline
     uint  last_point;    // marker_type
-    float marker_size;
+    float lift;          // marker_size: pixels to draw it nearer, besides its own width
     float opacity;
     float dash_pattern[8];
     float dash_total;
@@ -92,6 +92,13 @@ bool project_segment(inout vec4 w0, inout vec4 w1, out vec4 clip0, out vec4 clip
     return !(any(isnan(seg)) || any(isinf(seg)));
 }
 
+// Depth of a point drawn `px` pixels nearer than it is, so that the surface it
+// lies on does not cut it (Axes3DView::lifted_depth in the exports).
+float lifted_depth(vec4 clip, float px) {
+    float lift = min(2.0 * px / (viewport_size.y * abs(projection[1][1])), 0.5) * clip.w;
+    return max((clip.z + projection[2][2] * lift) / (clip.w + projection[2][3] * lift), 0.0);
+}
+
 void main() {
     // Each line segment produces 6 vertices (2 triangles = 1 quad, triangle list).
     // gl_VertexIndex: segment_index * 6 + tri_vert (0..5)
@@ -146,8 +153,8 @@ void main() {
 
     // Past an end the line gets no nearer than that end: a marker there is hidden
     // by the segments in front of it only, not by their round ends.
-    float d0 = clip0.z / clip0.w;
-    float d1 = clip1.z / clip1.w;
+    float d0 = lifted_depth(clip0, 2.0 * half_width + lift);
+    float d1 = lifted_depth(clip1, 2.0 * half_width + lift);
     float beyond = (d0 - d1) * min(half_width / max(seg_length, 0.0001), 1.0);
     float depth = corner < 2 ? max(d0, min(d0 + beyond, 1.0)) : max(d1, min(d1 - beyond, 1.0));
     float w = mix(clip0.w, clip1.w, along);

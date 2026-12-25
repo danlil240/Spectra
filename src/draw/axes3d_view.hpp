@@ -37,7 +37,10 @@ struct Axes3DView
     };
     // Nothing for a point behind the camera.
     [[nodiscard]] std::optional<ScreenPoint> project(const vec3& data) const;
-    [[nodiscard]] vec3                       to_box(const vec3& data) const
+    // Its depth when it is drawn `px` pixels nearer (lifted_depth in line3d.vert and
+    // scatter3d.vert).
+    [[nodiscard]] float lifted_depth(const vec3& data, float px) const;
+    [[nodiscard]] vec3  to_box(const vec3& data) const
     {
         return mat4_mul_vec4(model, vec4{data - origin, 1.0}).xyz();
     }

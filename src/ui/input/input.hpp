@@ -406,6 +406,9 @@ class InputHandler
     // Apply box zoom: set limits from selection rectangle
     void apply_box_zoom();
 
+    // The box-zoom corner being dragged follows the pointer.
+    void move_box_zoom_corner(double x, double y);
+
     // Cancel box zoom
     void cancel_box_zoom();
 

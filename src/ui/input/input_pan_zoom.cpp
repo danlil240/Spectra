@@ -954,8 +954,7 @@ void InputHandler::handle_mouse_move_pan_drag(double x, double y)
     // Ctrl+drag box zoom in Pan mode: update box rect
     if (ctrl_box_zoom_active_)
     {
-        box_zoom_.x1 = x;
-        box_zoom_.y1 = y;
+        move_box_zoom_corner(x, y);
         return;
     }
 
@@ -996,9 +995,16 @@ void InputHandler::handle_mouse_move_pan_drag(double x, double y)
     else if (tool_mode_ == ToolMode::BoxZoom)
     {
         // Box zoom logic
-        box_zoom_.x1 = x;
-        box_zoom_.y1 = y;
+        move_box_zoom_corner(x, y);
     }
+}
+
+void InputHandler::move_box_zoom_corner(double x, double y)
+{
+    // The box ends at the edge of the plot: there is nothing to see past it.
+    const Rect& vp = viewport_for_axes(active_axes_);
+    box_zoom_.x1   = std::clamp<double>(x, vp.x, static_cast<double>(vp.x) + vp.w);
+    box_zoom_.y1   = std::clamp<double>(y, vp.y, static_cast<double>(vp.y) + vp.h);
 }
 
 // ─── Scroll: 3D zoom ───────────────────────────────────────────────────────

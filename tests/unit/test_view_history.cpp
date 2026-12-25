@@ -1868,6 +1868,26 @@ TEST_F(ViewInputFixture, TheGuttersGrowWithTheText)
     EXPECT_EQ(handler_.hit_test_gutter(px(0.5), vp().y + vp().h + 60.0, &hit), AxisGutter::None);
 }
 
+// A box zoom dragged past the plot ends at its edge.
+TEST_F(ViewInputFixture, ABoxZoomStaysInsideThePlot)
+{
+    for (const int mods : {0, kCtrl})
+    {
+        SCOPED_TRACE(mods);
+        handler_.set_tool_mode(mods == 0 ? ToolMode::BoxZoom : ToolMode::Pan);
+        handler_.on_mouse_button(kLeft, kPress, mods, px(0.5), py(0.5));
+        handler_.on_mouse_move(vp().x - 60.0, vp().y + vp().h + 30.0);
+        EXPECT_DOUBLE_EQ(handler_.box_zoom_rect().x1, vp().x);
+        EXPECT_DOUBLE_EQ(handler_.box_zoom_rect().y1, static_cast<double>(vp().y) + vp().h);
+        handler_.on_mouse_button(kLeft, kRelease, mods, vp().x - 60.0, vp().y + vp().h + 30.0);
+        EXPECT_NEAR(axes().x_limits().min, 0.0, 1e-9);
+        EXPECT_NEAR(axes().x_limits().max, 5.0, 1e-9);
+        EXPECT_NEAR(axes().y_limits().min, 0.0, 1e-9);
+        EXPECT_NEAR(axes().y_limits().max, 5.0, 1e-9);
+        ASSERT_TRUE(undo_.undo());
+    }
+}
+
 TEST_F(ViewInputFixture, ClosingTheFigureDropsItsHistory)
 {
     handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));

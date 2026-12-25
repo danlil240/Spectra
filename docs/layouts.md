@@ -1,8 +1,8 @@
 # Shareable layouts
 
 A **layout file** saves a dashboard — figures, subplot grid, axes limits and
-labels, series styles and colours, transform presets, the dock arrangement and
-the theme — together with **where each series' data comes from**, but not the
+labels, series styles and colours, transform presets and how the window is split
+between them — together with **where each series' data comes from**, but not the
 data itself. A teammate opens the same file against their own CSV files or
 their own live system.
 
@@ -133,8 +133,9 @@ picked, and their bindings name it, so a layout exported afterwards opens with
 it. Saving the layout again writes the original labels, not the
 `[unresolved: ...]` text.
 
-When a layout is opened in an empty window it also restores the theme, data
-palette, panel visibility and dock arrangement; opened next to existing
+When a layout is opened in an empty window it also restores the data palette,
+whether the Inspector is open, and how the window was split between figures.
+The theme and the other panels stay as they are. Opened next to existing
 figures it only adds tabs.
 
 ## Limitations

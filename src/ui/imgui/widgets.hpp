@@ -116,6 +116,16 @@ bool text_field(const char* label, std::string& value, const char* hint = nullpt
 // Button spanning full width
 bool button_field(const char* label);
 
+// The buttons that end a dialog, at its right edge: Cancel, then @p main_label
+// in the accent color.  @p main_enabled greys the main one out.
+enum class DialogButton
+{
+    None,
+    Cancel,
+    Main,
+};
+DialogButton dialog_buttons(const char* main_label, bool main_enabled = true);
+
 // Small inline icon button
 bool icon_button_small(const char* icon, const char* tooltip = nullptr, bool active = false);
 

@@ -14,6 +14,7 @@
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/imgui/popup_keys.hpp"
+    #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/plot/plot_annotations.hpp"
     #include "ui/theme/design_tokens.hpp"
@@ -285,20 +286,10 @@ void PlotOverlayDialog::draw()
         return;
     }
 
-    const auto& colors = theme();
-    if (!can_apply)
-        ImGui::BeginDisabled();
-    ImGui::PushStyleColor(ImGuiCol_Button, to_imvec4(colors.accent));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, to_imvec4(colors.accent_hover));
-    ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(colors.text_inverse));
-    const bool clicked_add = ImGui::Button("Add", ImVec2(100.0f * overlay_scale(), 0.0f));
-    ImGui::PopStyleColor(3);
-    if (clicked_add)
+    const widgets::DialogButton hit = widgets::dialog_buttons("Add", can_apply);
+    if (hit == widgets::DialogButton::Main)
         apply();
-    if (!can_apply)
-        ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel", ImVec2(100.0f * overlay_scale(), 0.0f)))
+    else if (hit == widgets::DialogButton::Cancel)
         close();
 
     ImGui::End();

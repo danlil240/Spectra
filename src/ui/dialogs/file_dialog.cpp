@@ -1105,7 +1105,7 @@ void FileDialogService::draw()
             ImGui::TextUnformatted("Tab: complete    Enter: confirm    Esc: cancel");
             ImGui::PopStyleColor();
             ImGui::SameLine();
-            const float bw    = 96.0f;
+            const float bw    = 96.0f * ui::overlay_scale();
             const float right = width - 2.0f * bw - ImGui::GetStyle().ItemSpacing.x;
             ImGui::SetCursorPosX(ImGui::GetStyle().WindowPadding.x + std::max(0.0f, right));
             if (ImGui::Button("Cancel", ImVec2(bw, 0.0f)))

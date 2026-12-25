@@ -1340,6 +1340,34 @@ bool button_field(const char* label)
     return clicked;
 }
 
+DialogButton dialog_buttons(const char* main_label, bool main_enabled)
+{
+    const auto&  c     = theme();
+    const float  s     = overlay_scale();
+    const float  gap   = tokens::SPACE_2 * s;
+    const float  pad   = 2.0f * ImGui::GetStyle().FramePadding.x;
+    const float  width = std::max({96.0f * s,
+                                   ImGui::CalcTextSize("Cancel").x + pad,
+                                   ImGui::CalcTextSize(main_label, nullptr, true).x + pad});
+    DialogButton hit   = DialogButton::None;
+
+    const float left = ImGui::GetContentRegionAvail().x - 2.0f * width - gap;
+    if (left > 0.0f)
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + left);
+    if (ImGui::Button("Cancel", ImVec2(width, 0.0f)))
+        hit = DialogButton::Cancel;
+    ImGui::SameLine(0.0f, gap);
+    ImGui::PushStyleColor(ImGuiCol_Button, to_imvec4(c.accent));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, to_imvec4(c.accent_hover));
+    ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(c.text_inverse));
+    ImGui::BeginDisabled(!main_enabled);
+    if (ImGui::Button(main_label, ImVec2(width, 0.0f)))
+        hit = DialogButton::Main;
+    ImGui::EndDisabled();
+    ImGui::PopStyleColor(3);
+    return hit;
+}
+
 // ─── Icon Button Small ──────────────────────────────────────────────────────
 
 bool icon_button_small(const char* icon, const char* tooltip, bool active)

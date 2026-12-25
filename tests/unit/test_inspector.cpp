@@ -2183,9 +2183,9 @@ TEST_F(InspectorImGui, ReferenceLineDialogTakesTheTypedValue)
                 ImGuiWindow* w = ImGui::FindWindowByName(
                     mode == Mode::HorizontalLine ? "Add Horizontal Line" : "Add Vertical Line");
                 ASSERT_NE(w, nullptr);
-                // The buttons are the last row.
+                // The buttons are the last row, Add at the right.
                 const ImGuiStyle& style = ImGui::GetStyle();
-                const float       x     = w->Pos.x + style.WindowPadding.x + 20.0f;
+                const float       x     = w->Pos.x + w->Size.x - style.WindowPadding.x - 20.0f;
                 const float       y     = w->Pos.y + w->Size.y - style.WindowPadding.y - 5.0f;
                 io.AddMousePosEvent(x, y);
                 frame();

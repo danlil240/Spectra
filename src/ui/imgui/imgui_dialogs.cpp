@@ -10,6 +10,7 @@
     #include "imgui_integration_internal.hpp"
     #include "core/bidi.hpp"
     #include "ui/imgui/popup_keys.hpp"
+    #include "ui/imgui/widgets.hpp"
     #include "ui/theme/theme_imgui.hpp"
 
     #include "../../../third_party/tinyfiledialogs.h"
@@ -802,18 +803,11 @@ void ImGuiIntegration::draw_transform_params_dialog()
     }
 
     ImGui::Separator();
-    const auto& colors = ui::theme();
-    ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(colors.accent));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(colors.accent_hover));
-    ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.text_inverse));
-    const ImVec2 button(100.0f * ui::overlay_scale(), 0.0f);
-    const bool   clicked_apply = ImGui::Button("Apply", button);
-    ImGui::PopStyleColor(3);
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel", button))
+    const ui::widgets::DialogButton hit = ui::widgets::dialog_buttons("Apply");
+    if (hit == ui::widgets::DialogButton::Cancel)
         xform_param_open_ = false;
 
-    if (clicked_apply || submit)
+    if (hit == ui::widgets::DialogButton::Main || submit)
     {
         TransformParams params;
         TransformType   type = TransformType::Identity;
@@ -2360,9 +2354,11 @@ void ImGuiIntegration::draw_series_rename_popup(Figure& figure)
                                           rename_buf_,
                                           sizeof(rename_buf_),
                                           ImGuiInputTextFlags_EnterReturnsTrue);
-    const bool apply   = ImGui::Button("OK") || entered;
-    ImGui::SameLine();
-    const bool cancel = ImGui::Button("Cancel");
+
+    using ui::widgets::DialogButton;
+    const DialogButton hit   = ui::widgets::dialog_buttons("OK");
+    const bool         apply = hit == DialogButton::Main || entered;
+    const bool cancel = hit == DialogButton::Cancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
     if (apply || cancel)
     {
         // An empty name would leave the series out of the legend: keep the old one.

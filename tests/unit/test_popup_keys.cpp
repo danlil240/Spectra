@@ -223,6 +223,44 @@ TEST_F(PopupKeysTest, EscClosesTheListOfADialogFirst)
     EXPECT_EQ(escapes, 1);
 }
 
+// Every dialog ends the same way: Cancel, then the main button, at the right edge.
+TEST_F(PopupKeysTest, DialogButtonsAreCancelThenTheMainOneAtTheRight)
+{
+    using spectra::ui::widgets::DialogButton;
+    bool         enabled = true;
+    DialogButton hit     = DialogButton::None;
+    ImVec2       min, max;
+    float        right   = 0.0f;
+    const auto   content = [&]()
+    {
+        right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        hit   = spectra::ui::widgets::dialog_buttons("Apply", enabled);
+        min   = ImGui::GetItemRectMin();
+        max   = ImGui::GetItemRectMax();
+    };
+    frame(content);   // the theme takes effect after this frame
+    frame(content);
+    EXPECT_NEAR(max.x, right, 1.0f);
+    const float y     = (min.y + max.y) * 0.5f;
+    const auto  press = [&](float x)
+    {
+        DialogButton seen = DialogButton::None;
+        click(ImVec2(x, y),
+              [&]()
+              {
+                  content();
+                  if (hit != DialogButton::None)
+                      seen = hit;
+              });
+        return seen;
+    };
+    EXPECT_EQ(press(min.x + 10.0f), DialogButton::Main);
+    EXPECT_EQ(press(min.x - 20.0f), DialogButton::Cancel);
+    enabled = false;
+    EXPECT_EQ(press(min.x + 10.0f), DialogButton::None);
+    EXPECT_EQ(press(min.x - 20.0f), DialogButton::Cancel);
+}
+
 TEST_F(PopupKeysTest, ClearButtonWorksWhileTheSearchIsEdited)
 {
     char       text[64] = "";

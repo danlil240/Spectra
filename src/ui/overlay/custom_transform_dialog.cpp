@@ -26,6 +26,7 @@
     #include "ui/settings/settings_store.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/theme/design_tokens.hpp"
+    #include "ui/theme/glass_draw.hpp"
     #include "ui/theme/theme.hpp"
 
 namespace spectra::ui
@@ -461,12 +462,16 @@ void CustomTransformDialog::draw()
     ImGui::SetNextWindowSize(ImVec2(dialog_w, dialog_h), ImGuiCond_Appearing);
     ImGui::SetNextWindowSizeConstraints(ImVec2(500.0f, 400.0f), ImVec2(900.0f, 860.0f));
 
-    // Refined floating card: elevated surface, large radius, accent hairline.
+    // Refined floating card: elevated surface, large radius.
     ImGui::PushStyleColor(
         ImGuiCol_WindowBg,
         ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f));
+    // Also the edge of the fields, so not a tint of the accent.
     ImGui::PushStyleColor(ImGuiCol_Border,
-                          ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.28f));
+                          ImVec4(colors.border_default.r,
+                                 colors.border_default.g,
+                                 colors.border_default.b,
+                                 colors.border_default.a));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, tokens::MODAL_RADIUS);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
@@ -483,7 +488,8 @@ void CustomTransformDialog::draw()
         // ── Integrated header strip ──
         float  header_h   = tokens::MODAL_HEADER_H;
         ImVec2 header_max = ImVec2(win_min.x + win_sz.x, win_min.y + header_h);
-        dl->AddRectFilledMultiColor(
+        glass_draw::add_gradient_rect(
+            dl,
             win_min,
             header_max,
             ImGui::ColorConvertFloat4ToU32(
@@ -493,14 +499,19 @@ void CustomTransformDialog::draw()
             ImGui::ColorConvertFloat4ToU32(
                 ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f)),
             ImGui::ColorConvertFloat4ToU32(
-                ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f)));
+                ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f)),
+            tokens::MODAL_RADIUS,
+            ImDrawFlags_RoundCornersTop);
         // Accent top edge + bottom hairline ground the header.
+        // Clipped, because a rectangle this low cannot have the window's round corners.
+        dl->PushClipRect(win_min, ImVec2(header_max.x, win_min.y + 2.0f), true);
         dl->AddRectFilled(win_min,
-                          ImVec2(win_min.x + win_sz.x, win_min.y + 2.0f),
+                          header_max,
                           ImGui::ColorConvertFloat4ToU32(
                               ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.7f)),
                           tokens::MODAL_RADIUS,
                           ImDrawFlags_RoundCornersTop);
+        dl->PopClipRect();
         dl->AddLine(ImVec2(win_min.x, header_max.y),
                     ImVec2(header_max.x, header_max.y),
                     ImGui::ColorConvertFloat4ToU32(ImVec4(colors.border_subtle.r,

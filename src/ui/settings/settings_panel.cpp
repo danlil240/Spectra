@@ -1352,13 +1352,9 @@ void SettingsPanel::draw_appearance_footer()
         ImGui::TextUnformatted("Theme, palette, UI scale, motion, glass, startup panels and plot\n"
                                "defaults return to their built-in values. Shortcuts are kept.");
         ImGui::Spacing();
-        if (ImGui::Button("Reset"))
-        {
-            do_reset = true;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        const widgets::DialogButton hit = widgets::dialog_buttons("Reset");
+        do_reset                        = hit == widgets::DialogButton::Main;
+        if (hit != widgets::DialogButton::None || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
@@ -1722,13 +1718,10 @@ void SettingsPanel::draw_shortcuts_footer()
     {
         ImGui::TextUnformatted("Every command gets its built-in keys again.");
         ImGui::Spacing();
-        if (ImGui::Button("Reset"))
-        {
+        const widgets::DialogButton hit = widgets::dialog_buttons("Reset");
+        if (hit == widgets::DialogButton::Main)
             edit_shortcuts([](ShortcutConfig& c) { c.reset_all(); });
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        if (hit != widgets::DialogButton::None || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }

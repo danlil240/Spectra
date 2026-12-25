@@ -41,10 +41,15 @@ struct DeviceContext
     bool wide_lines_enabled = false;
 };
 
-// Instance creation
+// Instance creation.  Give the instance back with release_instance().
 VkInstance create_instance(bool                         enable_validation,
                            bool                         headless     = false,
                            const platform::SurfaceHost* surface_host = nullptr);
+
+// Destroys the instance, but for the first one of the process, which it keeps for the rest of
+// the process.  The Vulkan loader unloads the drivers with the last instance, and NVIDIA's can
+// be loaded only about 26 times: its libnvidia-tls needs static TLS, which glibc does not reuse.
+void release_instance(VkInstance instance);
 
 // Debug messenger
 VkDebugUtilsMessengerEXT create_debug_messenger(VkInstance instance);

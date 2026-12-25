@@ -101,26 +101,11 @@ class WindowManager;
 /// The app runs in-process unless AppConfig::socket_path or the SPECTRA_SOCKET environment
 /// variable names a `spectra-backend` socket, in which case it runs in multi-process mode.
 ///
-/// @par Many Apps in one process (Linux, NVIDIA)
-/// Each in-process App creates its own VkInstance and destroys it again.  The
-/// Vulkan loader loads the drivers when an instance is created and unloads
-/// them when the last one is destroyed.  The NVIDIA driver's libnvidia-tls
-/// needs static TLS, and glibc does not reuse that space after the library is
-/// unloaded, so the driver can only be loaded a limited number of times:
-/// - with only the NVIDIA driver installed, from the 27th App created one
-///   after another, vkCreateInstance fails with VK_ERROR_INCOMPATIBLE_DRIVER
-///   (the loader logs "cannot allocate memory in static TLS block") and ok()
-///   is false;
-/// - with other Vulkan drivers installed too (Mesa), which the loader loads
-///   for every instance as well, from about the 11th App the NVIDIA driver no
-///   longer loads and the App starts on another device such as llvmpipe:
-///   ok() is true, and the log warns about a CPU (software) device.
-///
-/// Measured with NVIDIA 620.70.10: the first case on glibc 2.39 / loader
-/// 1.3.275 and on glibc 2.43 / loader 1.4.341, the second on glibc 2.39 with
-/// Ubuntu 24.04's Mesa drivers.  `GLIBC_TUNABLES=glibc.rtld.optional_static_tls=<bytes>`
-/// (default 512) raises the count but does not remove the limit.  A process
-/// that needs many figures should keep one App and create its figures in it.
+/// @par Many Apps in one process
+/// Each in-process App makes its own GPU device, which takes a few tens of milliseconds: a
+/// program that needs many figures is faster with one App that holds them all.  The first
+/// VkInstance stays until the process ends, so that the GPU drivers are loaded only once
+/// (NVIDIA's cannot be loaded more than about 26 times in one process on Linux).
 class App
 {
    public:

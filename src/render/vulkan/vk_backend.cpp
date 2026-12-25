@@ -421,7 +421,7 @@ void VulkanBackend::shutdown()
         vk::destroy_debug_messenger(ctx_.instance, ctx_.debug_messenger);
 
     if (owns_instance_ && ctx_.instance != VK_NULL_HANDLE)
-        vkDestroyInstance(ctx_.instance, nullptr);
+        vk::release_instance(ctx_.instance);
 
     ctx_                             = {};
     owns_instance_                   = true;

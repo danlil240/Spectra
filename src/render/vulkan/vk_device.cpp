@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -76,10 +77,40 @@ bool check_validation_layer_support()
     return true;
 }
 
+namespace
+{
+// The instance that keeps the drivers loaded.  Never destroyed.
+struct KeptInstance
+{
+    std::mutex mutex;
+    VkInstance instance = VK_NULL_HANDLE;
+    bool       headless = false;   // made by create_instance(false, true), so it can serve again
+    bool       in_use   = false;
+};
+
+KeptInstance& kept_instance()
+{
+    static KeptInstance kept;
+    return kept;
+}
+}   // namespace
+
 VkInstance create_instance(bool                         enable_validation,
                            bool                         headless,
                            const platform::SurfaceHost* surface_host)
 {
+    const bool plain = headless && !enable_validation;
+    if (plain)
+    {
+        KeptInstance&   kept = kept_instance();
+        std::lock_guard lock(kept.mutex);
+        if (kept.headless && !kept.in_use)
+        {
+            kept.in_use = true;
+            return kept.instance;
+        }
+    }
+
     VkApplicationInfo app_info{};
     app_info.sType              = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app_info.pApplicationName   = "Spectra";
@@ -153,7 +184,25 @@ VkInstance create_instance(bool                         enable_validation,
                                  + std::to_string(static_cast<int>(result)) + ")");
     }
 
+    KeptInstance&   kept = kept_instance();
+    std::lock_guard lock(kept.mutex);
+    if (kept.instance == VK_NULL_HANDLE)
+    {
+        kept.instance = instance;
+        kept.headless = plain;
+        kept.in_use   = true;
+    }
     return instance;
+}
+
+void release_instance(VkInstance instance)
+{
+    KeptInstance&   kept = kept_instance();
+    std::lock_guard lock(kept.mutex);
+    if (instance == kept.instance)
+        kept.in_use = false;
+    else
+        vkDestroyInstance(instance, nullptr);
 }
 
 VkDebugUtilsMessengerEXT create_debug_messenger(VkInstance instance)

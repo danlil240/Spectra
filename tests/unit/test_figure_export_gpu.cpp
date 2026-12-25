@@ -19,6 +19,10 @@
 #include "ipc/figure_document.hpp"
 #include "support/series_samples.hpp"
 
+#ifdef __linux__
+    #include <link.h>
+#endif
+
 using namespace spectra;
 using spectra::test::samples_of;
 namespace fs = std::filesystem;
@@ -292,3 +296,33 @@ TEST_F(FigureExportGpu, HeadlessRunWritesEveryQueuedRequest)
     EXPECT_EQ((h[18] << 8) | h[19], 200);
     EXPECT_EQ((h[22] << 8) | h[23], 150);
 }
+
+#ifdef __linux__
+// Every export used to load the GPU drivers again, which NVIDIA's allows only about 26 times
+// in one process: then savefig failed, or went on with another GPU.
+TEST_F(FigureExportGpu, TheDriversStayLoadedBetweenExports)
+{
+    const auto libraries = []
+    {
+        int n = 0;
+        dl_iterate_phdr(
+            [](dl_phdr_info*, size_t, void* count)
+            {
+                ++*static_cast<int*>(count);
+                return 0;
+            },
+            &n);
+        return n;
+    };
+    int while_open = 0;
+    {
+        AppConfig cfg;
+        cfg.headless = true;
+        App app(cfg);
+        if (!app.ok())
+            GTEST_SKIP() << "no Vulkan device";
+        while_open = libraries();
+    }
+    EXPECT_GE(libraries(), while_open);
+}
+#endif

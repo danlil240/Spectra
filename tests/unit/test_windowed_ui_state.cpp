@@ -588,7 +588,9 @@ TEST(WindowedTimeline, SlidesFullyOpenAndClosedInProportionToTheScale)
     {
         ui->imgui_ui->set_timeline_visible(visible);
         step(app, 3);
-        for (int i = 0; i < 300 && ui->imgui_ui->has_active_chrome_animations(); ++i)
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (ui->imgui_ui->has_active_chrome_animations()
+               && std::chrono::steady_clock::now() < end)
             step(app, 1);
         EXPECT_FALSE(ui->imgui_ui->has_active_chrome_animations());
         return layout.bottom_panel_height();
@@ -998,14 +1000,20 @@ TEST(WindowedTabs, FramesAreDrawnUntilTheTabsAreAtRest)
     TabStrip t;
     if (!t.open(3))
         GTEST_SKIP() << "No window UI";
+    // The animations take time, not a number of frames.
+    const auto comes_to_rest = [&]
+    {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (t.ui->imgui_ui->has_active_chrome_animations()
+               && std::chrono::steady_clock::now() < end)
+            step(t.app, 10);
+        return !t.ui->imgui_ui->has_active_chrome_animations();
+    };
     const auto ids = t.ui->fig_mgr->figure_ids();
     step(t.app, 60);
-    ASSERT_FALSE(t.ui->imgui_ui->has_active_chrome_animations());
+    ASSERT_TRUE(comes_to_rest());
     t.ui->fig_mgr->queue_switch(ids[t.ui->fig_mgr->active_index() == ids[0] ? 1 : 0]);
     step(t.app, 2);
     EXPECT_TRUE(t.ui->imgui_ui->has_active_chrome_animations());
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (t.ui->imgui_ui->has_active_chrome_animations() && std::chrono::steady_clock::now() < end)
-        step(t.app, 10);
-    EXPECT_FALSE(t.ui->imgui_ui->has_active_chrome_animations());
+    EXPECT_TRUE(comes_to_rest());
 }

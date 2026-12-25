@@ -2805,7 +2805,12 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
     const Camera& cam       = view.camera;
     auto          to_world  = [&](const vec3& p) { return view.to_box(p); };
     auto          model_dir = [&](const vec3& d)
-    { return vec3_normalize(mat4_mul_vec4(view.model, vec4{d, 0.0}).xyz()); };
+    {
+        const auto& m = view.model.m;   // as in the shaders: scaled, not mirrored
+        return vec3_normalize(vec3{d.x * std::fabs(static_cast<double>(m[0])),
+                                   d.y * std::fabs(static_cast<double>(m[5])),
+                                   d.z * std::fabs(static_cast<double>(m[10]))});
+    };
     vec3 ld = axes.lighting_enabled() ? axes.light_dir() : vec3{0, 0, 0};
     if (vec3_dot(ld, ld) < 0.001)
         ld = {0.5, 0.7, 1.0};

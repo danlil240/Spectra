@@ -974,15 +974,16 @@ vec3 shader_light_dir(const Axes3D& axes)
     if (axes.light_mode() == LightMode::Headlight)
     {
         // Towards the camera in box space, mapped back through the model's
-        // per-axis scale (the shaders apply mat3(model) to the direction).
+        // per-axis scale (the shaders apply it to the direction, without the sign
+        // of a reversed axis).
         Camera cam = axes.camera();
         cam.apply_orbit_changes();
         const vec3  to_cam = cam.position - cam.target;
         const mat4  model  = axes.data_to_normalized_matrix();
         const auto& m      = model.m;
-        const vec3  d{std::fabs(m[0]) > 1e-30f ? to_cam.x / m[0] : 0.0,
-                     std::fabs(m[5]) > 1e-30f ? to_cam.y / m[5] : 0.0,
-                     std::fabs(m[10]) > 1e-30f ? to_cam.z / m[10] : 0.0};
+        const vec3  d{std::fabs(m[0]) > 1e-30f ? to_cam.x / std::fabs(m[0]) : 0.0,
+                     std::fabs(m[5]) > 1e-30f ? to_cam.y / std::fabs(m[5]) : 0.0,
+                     std::fabs(m[10]) > 1e-30f ? to_cam.z / std::fabs(m[10]) : 0.0};
         if (vec3_length_sq(d) > 1e-12)
             return vec3_normalize(d);
         return {0.5f, 0.7f, 1.0f};

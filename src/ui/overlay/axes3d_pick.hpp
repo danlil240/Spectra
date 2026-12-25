@@ -130,7 +130,7 @@ inline bool axes3d_cursor_ray(const Axes3D& axes,
         {
             const double span = lim[a].max - lim[a].min;
             d[a]              = (lim[a].min + lim[a].max) * 0.5
-                   + w[a] * (span > 1e-30 ? span : 2.0 * hs) / (2.0 * hs);
+                   + w[a] * (std::fabs(span) > 1e-30 ? span : 2.0 * hs) / (2.0 * hs);
         }
         return vec3{d[0], d[1], d[2]};
     };

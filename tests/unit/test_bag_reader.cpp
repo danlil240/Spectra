@@ -930,6 +930,21 @@ class CompressedBagTest : public BagReaderTest, public ::testing::WithParamInter
         temp_ = alloc_temp_dir("Tmp");
         fs::create_directories(temp_);
         setenv("TMPDIR", temp_.c_str(), 1);
+        try
+        {
+            write_float64_bag(alloc_temp_dir("Probe"),
+                              "/v",
+                              1,
+                              1'000'000'000LL,
+                              1'000'000LL,
+                              0.0,
+                              1.0,
+                              GetParam());
+        }
+        catch (const std::exception& e)
+        {
+            GTEST_SKIP() << "no " << GetParam() << " storage plugin: " << e.what();
+        }
     }
 
     void TearDown() override
@@ -966,7 +981,17 @@ class CompressedBagTest : public BagReaderTest, public ::testing::WithParamInter
 
 TEST_P(CompressedBagTest, CompressedMessagesReadLikePlainOnes)
 {
-    const std::string bag = write_packed(rosbag2_compression::CompressionMode::MESSAGE, 5);
+    std::string bag;
+    try
+    {
+        bag = write_packed(rosbag2_compression::CompressionMode::MESSAGE, 5);
+    }
+    catch (const std::exception& e)
+    {
+        // In an MCAP file, ROS 2 Humble compresses only whole chunks.
+        ASSERT_STREQ(GetParam(), "mcap") << e.what();
+        GTEST_SKIP() << e.what();
+    }
     ASSERT_TRUE(reader_.open(bag)) << reader_.last_error();
     EXPECT_EQ(read_float64_values(reader_), (std::vector<double>{0, 1, 2, 3, 4}));
     EXPECT_EQ(reader_.last_error(), "");

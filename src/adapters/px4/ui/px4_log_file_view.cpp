@@ -1296,6 +1296,29 @@ void Px4LogFileView::draw_add_menu(Figure* figure)
     }
 }
 
+void Px4LogFileView::draw_add_button(Figure* figure)
+{
+    next_control("Add...");
+    if (ImGui::Button("Add..."))
+    {
+        popup_error_.clear();
+        open_menu_below("##px4_add");
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Plot a formula over logged fields, or the trajectory");
+    if (ImGui::BeginPopup("##px4_add"))
+    {
+        draw_add_menu(figure);
+        ImGui::EndPopup();
+    }
+}
+
+void Px4LogFileView::ask_csv_path()
+{
+    const std::string name = std::filesystem::path(name_).stem().string() + ".csv";
+    browser_.ask_save_path(name, [chosen = csv_path_](const std::string& path) { *chosen = path; });
+}
+
 void Px4LogFileView::draw(Figure* figure)
 {
     // For the callbacks the ULog panel runs while it draws (seek to a message).
@@ -1309,6 +1332,11 @@ void Px4LogFileView::draw(Figure* figure)
     sync_comparison();
     if (figure && !csv_path_->empty())
         export_csv(*figure, std::exchange(*csv_path_, {}));
+
+    // On a small window one row of buttons, the others in a menu.
+    const float  em    = ImGui::GetFontSize();
+    const ImVec2 room  = ImGui::GetContentRegionAvail();
+    const bool   small = room.x < 25.0f * em || room.y < 36.0f * em;
 
     if (ImGui::Button("Preset..."))
     {
@@ -1326,68 +1354,86 @@ void Px4LogFileView::draw(Figure* figure)
         ImGui::EndPopup();
     }
 
-    next_control("Flight modes", true);
-    bool modes = view_.show_modes();
-    if (ImGui::Checkbox("Flight modes", &modes))
-        view_.set_show_modes(modes);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Shade each flight mode on the plots of this log");
-    next_control("Events", true);
-    bool events = view_.show_events();
-    if (ImGui::Checkbox("Events", &events))
-        view_.set_show_events(events);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(
-            "Mark arming, failsafes, parameter changes, warnings and logging dropouts");
+    const std::string time       = std::string("Time: ") + time_origin_name(origin_);
+    const bool        can_export = figure != nullptr && browser_.can_ask_save_path();
+    if (small)
+    {
+        draw_add_button(figure);
+        next_control("...");
+        if (ImGui::Button("...###more"))
+            open_menu_below("##px4_more");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Flight modes, events, time, comparison and export");
+        if (ImGui::BeginPopup("##px4_more"))
+        {
+            if (ImGui::MenuItem("Flight modes", nullptr, view_.show_modes()))
+                view_.set_show_modes(!view_.show_modes());
+            if (ImGui::MenuItem("Events", nullptr, view_.show_events()))
+                view_.set_show_events(!view_.show_events());
+            if (ImGui::BeginMenu((time + "###time").c_str()))
+            {
+                draw_time_menu();
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Compare"))
+            {
+                draw_compare_menu(figure);
+                ImGui::EndMenu();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Export CSV...", nullptr, false, can_export))
+                ask_csv_path();
+            ImGui::EndPopup();
+        }
+    }
+    else
+    {
+        next_control("Flight modes", true);
+        bool modes = view_.show_modes();
+        if (ImGui::Checkbox("Flight modes", &modes))
+            view_.set_show_modes(modes);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Shade each flight mode on the plots of this log");
+        next_control("Events", true);
+        bool events = view_.show_events();
+        if (ImGui::Checkbox("Events", &events))
+            view_.set_show_events(events);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Mark arming, failsafes, parameter changes, warnings and logging dropouts");
 
-    next_control("Export CSV...");
-    ImGui::BeginDisabled(figure == nullptr || !browser_.can_ask_save_path());
-    if (ImGui::Button("Export CSV..."))
-    {
-        const std::string name = std::filesystem::path(name_).stem().string() + ".csv";
-        browser_.ask_save_path(name,
-                               [chosen = csv_path_](const std::string& path) { *chosen = path; });
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip(
-            "Write the fields of this log plotted in the current figure to a CSV file\n"
-            "as plotted (time from the time origin, converted values), one row per logged\n"
-            "timestamp. Lines of another log and live lines are left out.");
+        next_control("Export CSV...");
+        ImGui::BeginDisabled(!can_export);
+        if (ImGui::Button("Export CSV..."))
+            ask_csv_path();
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(
+                "Write the fields of this log plotted in the current figure to a CSV file\n"
+                "as plotted (time from the time origin, converted values), one row per logged\n"
+                "timestamp. Lines of another log and live lines are left out.");
 
-    const std::string time = std::string("Time: ") + time_origin_name(origin_);
-    next_control(time.c_str());
-    if (ImGui::Button((time + "###time").c_str()))
-        open_menu_below("##px4_time");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("What time 0 is on the plots of this log");
-    if (ImGui::BeginPopup("##px4_time"))
-    {
-        draw_time_menu();
-        ImGui::EndPopup();
-    }
-    next_control("Compare...");
-    if (ImGui::Button("Compare..."))
-        open_menu_below("##px4_compare");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Draw another open ULog against this one");
-    if (ImGui::BeginPopup("##px4_compare"))
-    {
-        draw_compare_menu(figure);
-        ImGui::EndPopup();
-    }
-    next_control("Add...");
-    if (ImGui::Button("Add..."))
-    {
-        popup_error_.clear();
-        open_menu_below("##px4_add");
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Plot a formula over logged fields, or the trajectory");
-    if (ImGui::BeginPopup("##px4_add"))
-    {
-        draw_add_menu(figure);
-        ImGui::EndPopup();
+        next_control(time.c_str());
+        if (ImGui::Button((time + "###time").c_str()))
+            open_menu_below("##px4_time");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("What time 0 is on the plots of this log");
+        if (ImGui::BeginPopup("##px4_time"))
+        {
+            draw_time_menu();
+            ImGui::EndPopup();
+        }
+        next_control("Compare...");
+        if (ImGui::Button("Compare..."))
+            open_menu_below("##px4_compare");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Draw another open ULog against this one");
+        if (ImGui::BeginPopup("##px4_compare"))
+        {
+            draw_compare_menu(figure);
+            ImGui::EndPopup();
+        }
+        draw_add_button(figure);
     }
 
     // The rest of the panel, without the headers of the files below this one.
@@ -1397,7 +1443,7 @@ void Px4LogFileView::draw(Figure* figure)
     const auto  below = static_cast<float>(own == files.end() ? 0 : files.end() - own - 1);
     const float height =
         ImGui::GetContentRegionAvail().y - below * ImGui::GetFrameHeightWithSpacing();
-    ImGui::BeginChild("##ulog_panel", ImVec2(0.0f, std::max(height, 14.0f * ImGui::GetFontSize())), 0);
+    ImGui::BeginChild("##ulog_panel", ImVec2(0.0f, std::max(height, 14.0f * em)), 0);
     view_.panel().draw_tabs();
     ImGui::EndChild();
 }

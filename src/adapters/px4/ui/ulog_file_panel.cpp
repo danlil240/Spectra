@@ -6,15 +6,16 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include "adapters/px4/ui/control_flow.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/theme/theme_imgui.hpp"
     #ifdef IMGUI_HAS_DOCK
         #include <imgui_internal.h>
-        #include <cmath>
     #endif
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <numeric>
@@ -147,29 +148,48 @@ void ULogFilePanel::draw_tabs()
 #ifdef SPECTRA_USE_IMGUI
     if (reader_.is_open())
     {
-        if (ImGui::BeginTabBar("ULogTabs"))
+        // All five tabs side by side also in a narrow panel: with less space around the names.
+        const ImGuiStyle& style = ImGui::GetStyle();
+        float             room  = ImGui::GetContentRegionAvail().x - 5.0f;
+        for (const char* name : {"Topics", "Metadata", "Info", "Parameters", "Log"})
+            room -= ImGui::CalcTextSize(name).x;
+        const float gap = std::min(style.ItemInnerSpacing.x, std::max(1.0f, room / 14.0f));
+        const float pad =
+            std::min(style.FramePadding.x, std::max(1.0f, std::floor((room - 4.0f * gap) / 10.0f)));
+        const auto spaced = [&](auto begin, const char* name)
         {
-            if (ImGui::BeginTabItem("Topics"))
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing,
+                                ImVec2(gap, style.ItemInnerSpacing.y));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(pad, style.FramePadding.y));
+            const bool on = begin(name);
+            ImGui::PopStyleVar(2);
+            return on;
+        };
+        const auto tab = [&](const char* name)
+        { return spaced([](const char* n) { return ImGui::BeginTabItem(n); }, name); };
+        if (spaced([](const char* n) { return ImGui::BeginTabBar(n); }, "ULogTabs"))
+        {
+            if (tab("Topics"))
             {
                 draw_topic_tree();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Metadata"))
+            if (tab("Metadata"))
             {
                 draw_metadata();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Info"))
+            if (tab("Info"))
             {
                 draw_info_table();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Parameters"))
+            if (tab("Parameters"))
             {
                 draw_params_table();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Log"))
+            if (tab("Log"))
             {
                 draw_log_messages();
                 ImGui::EndTabItem();
@@ -682,58 +702,65 @@ void ULogFilePanel::draw_params_table()
 
     const ImVec4 muted = spectra::ui::to_imvec4(spectra::ui::theme().text_secondary);
 
-    // Filters.
-    ImGui::SetNextItemWidth(180.0f);
+    const float em     = ImGui::GetFontSize();
+    const float avail  = ImGui::GetContentRegionAvail().x;
+    const bool  narrow = avail < 32.0f * em;
+
+    // Filters, and the export of the rows they leave.
+    const char* const export_label = "Export .params...";
+    const float       export_width =
+        ImGui::CalcTextSize(export_label).x + 2.0f * ImGui::GetStyle().FramePadding.x;
+    ImGui::SetNextItemWidth(
+        std::clamp(avail - export_width - ImGui::GetStyle().ItemSpacing.x, 6.0f * em, 20.0f * em));
     if (ImGui::InputTextWithHint("##ParamNameFilter",
                                  "Filter names...",
                                  param_text_buf_,
                                  sizeof(param_text_buf_)))
         param_filter_.text = param_text_buf_;
+    next_control(export_label);
+    ImGui::BeginDisabled(params.empty());
+    const std::string export_to = std::exchange(*param_export_chosen_, {});
+    if (!export_to.empty())
+        param_export_dir_ = std::filesystem::path(export_to).parent_path().string();
+    if (ImGui::Button(export_label))
+    {
+        const std::string stem = std::filesystem::path(reader_.metadata().path).stem().string();
+        spectra::ask_save_path_async("Export parameters",
+                                     (stem.empty() ? std::string("parameters") : stem) + ".params",
+                                     {"*.params"},
+                                     "QGroundControl parameters (*.params)",
+                                     param_export_dir_,
+                                     [chosen = param_export_chosen_](const std::string& path)
+                                     { *chosen = path; });
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Write the parameters listed below to a file QGroundControl can load");
+    ImGui::EndDisabled();
+
     const bool any_default = std::any_of(param_rows_.begin(),
                                          param_rows_.end(),
                                          [](const ParamRow& r) { return r.has_default; });
     ImGui::BeginDisabled(!any_default);
-    ImGui::Checkbox("Non-default only", &param_filter_.non_default_only);
+    ImGui::Checkbox("Non-default", &param_filter_.non_default_only);
     ImGui::EndDisabled();
-    if (!any_default && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("This log records no default values.");
-    ImGui::SameLine();
-    ImGui::Checkbox("Changed only", &param_filter_.changed_only);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s",
+                          any_default ? "Only parameters that differ from their default"
+                                      : "This log records no default values.");
+    next_control("Changed", true);
+    ImGui::Checkbox("Changed", &param_filter_.changed_only);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Only parameters that changed during the log");
     if (has_other)
     {
-        ImGui::SameLine();
-        ImGui::Checkbox("Differences only", &param_filter_.differences_only);
+        next_control("Differences", true);
+        ImGui::Checkbox("Differences", &param_filter_.differences_only);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Only parameters with another value in the compared log");
     }
     else
     {
         param_filter_.differences_only = false;
-    }
-
-    // Export of the shown rows.
-    ImGui::SetNextItemWidth(260.0f);
-    ImGui::InputTextWithHint("##ParamExportPath",
-                             "Path of the .params file (empty: ask)",
-                             param_export_path_,
-                             sizeof(param_export_path_));
-    ImGui::SameLine();
-    ImGui::BeginDisabled(params.empty());
-    std::string export_to = std::exchange(*param_export_chosen_, {});
-    if (!export_to.empty())
-        param_export_dir_ = std::filesystem::path(export_to).parent_path().string();
-    if (ImGui::Button("Export .params"))
-    {
-        export_to = param_export_path_;
-        if (export_to.empty())
-        {
-            const std::string stem = std::filesystem::path(reader_.metadata().path).stem().string();
-            spectra::ask_save_path_async(
-                "Export parameters",
-                (stem.empty() ? std::string("parameters") : stem) + ".params",
-                {"*.params"},
-                "QGroundControl parameters (*.params)",
-                param_export_dir_,
-                [chosen = param_export_chosen_](const std::string& path) { *chosen = path; });
-        }
     }
     if (!export_to.empty())
     {
@@ -745,7 +772,6 @@ void ULogFilePanel::draw_params_table()
                                          + export_to
                                    : "Export failed: " + error;
     }
-    ImGui::EndDisabled();
     if (!param_export_status_.empty())
     {
         ImGui::PushStyleColor(ImGuiCol_Text, muted);
@@ -765,28 +791,48 @@ void ULogFilePanel::draw_params_table()
     }
 
     const int column_count = has_other ? 6 : 5;
-    if (ImGui::BeginTable("ParamsTable",
+    // In a narrow panel the columns keep a width that shows their values and scroll sideways
+    // beside the names; the type goes.  A low panel scrolls to a table of some rows.
+    if (ImGui::BeginTable(narrow ? "ParamsTableNarrow" : "ParamsTable",
                           column_count,
                           ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg
                               | ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable
-                              | ImGuiTableFlags_ScrollY))
+                              | ImGuiTableFlags_ScrollY
+                              | (narrow ? ImGuiTableFlags_ScrollX : ImGuiTableFlags_None),
+                          ImVec2(0.0f,
+                                 std::max(ImGui::GetContentRegionAvail().y,
+                                          9.0f * ImGui::GetTextLineHeightWithSpacing()))))
     {
-        ImGui::TableSetupScrollFreeze(0, 1);
+        const ImGuiTableColumnFlags fixed =
+            narrow ? ImGuiTableColumnFlags_WidthFixed : ImGuiTableColumnFlags_None;
+        const float value_width = narrow ? ImGui::CalcTextSize("1000000").x : 0.0f;
+        ImGui::TableSetupScrollFreeze(narrow ? 1 : 0, 1);
         // Wide enough for any name (16 characters at most).
         ImGui::TableSetupColumn(
             "Name",
             ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_WidthFixed,
             ImGui::CalcTextSize("MPC_MANTHR_MIN_X").x,
             static_cast<ImGuiID>(ParamSortColumn::Name));
-        ImGui::TableSetupColumn("Type", 0, 0.0f, static_cast<ImGuiID>(ParamSortColumn::Type));
-        ImGui::TableSetupColumn("Value", 0, 0.0f, static_cast<ImGuiID>(ParamSortColumn::Value));
-        ImGui::TableSetupColumn("Default", ImGuiTableColumnFlags_NoSort);
-        ImGui::TableSetupColumn("Changed in flight", ImGuiTableColumnFlags_NoSort);
+        ImGui::TableSetupColumn(
+            "Type",
+            narrow ? ImGuiTableColumnFlags_Disabled : ImGuiTableColumnFlags_None,
+            0.0f,
+            static_cast<ImGuiID>(ParamSortColumn::Type));
+        ImGui::TableSetupColumn("Value",
+                                fixed,
+                                value_width,
+                                static_cast<ImGuiID>(ParamSortColumn::Value));
+        ImGui::TableSetupColumn("Default", fixed | ImGuiTableColumnFlags_NoSort, value_width);
+        ImGui::TableSetupColumn("Changed in flight",
+                                fixed | ImGuiTableColumnFlags_NoSort,
+                                narrow ? 12.0f * em : 0.0f);
         if (has_other)
         {
             const std::string other_label =
                 comparison_name_.empty() ? std::string("Other log") : comparison_name_;
-            ImGui::TableSetupColumn(other_label.c_str(), ImGuiTableColumnFlags_NoSort);
+            ImGui::TableSetupColumn(other_label.c_str(),
+                                    fixed | ImGuiTableColumnFlags_NoSort,
+                                    narrow ? 8.0f * em : 0.0f);
         }
         ImGui::TableHeadersRow();
 

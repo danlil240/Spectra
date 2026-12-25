@@ -253,7 +253,6 @@ class ULogFilePanel
     std::string             airframe_text_;
     std::string             utc_start_text_;
     char                    param_text_buf_[96]{};
-    char                    param_export_path_[512]{};
     std::string             param_export_status_;
     std::string             param_export_dir_;
     // Set by the save dialog, which may outlive this panel.

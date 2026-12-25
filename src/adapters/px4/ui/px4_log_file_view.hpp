@@ -225,6 +225,8 @@ class Px4LogFileView final : public ui::logs::LogFileView
     void draw_time_menu();
     void draw_compare_menu(Figure* figure);
     void draw_add_menu(Figure* figure);
+    void draw_add_button(Figure* figure);
+    void ask_csv_path();
 
     ui::logs::LogBrowserPanel&          browser_;
     Px4LogView                          view_;

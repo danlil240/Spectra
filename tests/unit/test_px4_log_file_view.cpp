@@ -736,6 +736,31 @@ TEST_F(Px4LogFileViewTest, ThePanelShowsTheLogOfTheFigureOnScreen)
     std::filesystem::remove(other_path, ec);
 }
 
+// On a small window the buttons take one row and all tabs are there.
+TEST_F(Px4LogFileViewTest, ANarrowPanelKeepsRoomForItsTables)
+{
+    const Headless imgui(1280.0f, 720.0f);
+    panel_.set_visible(true);
+    panel_.set_status({}, false);
+    Figure fig;
+    for (int i = 0; i < 4; ++i)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize(ImVec2(300.0f, 560.0f), ImGuiCond_Always);
+        panel_.draw(&fig);
+        ImGui::Render();
+    }
+    const auto shown = windows_named("##ulog_panel");
+    ASSERT_EQ(shown.size(), 1u);
+    EXPECT_GT(shown.front()->Size.y, 400.0f);
+    auto& bars = ImGui::GetCurrentContext()->TabBars;
+    ASSERT_EQ(bars.GetAliveCount(), 1);
+    const ImGuiTabBar* bar = bars.TryGetMapData(0);
+    ASSERT_NE(bar, nullptr);
+    EXPECT_EQ(bar->Tabs.Size, 5);
+    EXPECT_LE(bar->WidthAllTabsIdeal, bar->BarRect.GetWidth() + 0.5f);
+}
+
 TEST_F(Px4LogFileViewTest, OnlyULogsGetTheViewAndRemovingTheFactoryDropsIt)
 {
     // The factory declines what is not a ULog (a broken file does not open).

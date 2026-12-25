@@ -1212,23 +1212,28 @@ void SettingsPanel::draw_files_section()
                                 if (!theme_mgr_)
                                     return;
                                 const auto res      = theme_mgr_->import_user_file(path, cfg);
-                                files_status_error_ = !res.ok;
+                                files_status_error_ = !res.ok || !res.warning.empty();
                                 files_status_ =
                                     res.ok ? std::string("Imported ")
                                                  + (res.is_palette ? "palette '" : "theme '")
                                                  + res.id + "'"
                                            : "Import failed: " + res.error;
+                                if (res.ok && !res.warning.empty())
+                                    files_status_ += "\nNot read: " + res.warning;
                             });
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Copy a theme or palette .json into your user folder and add it");
     ImGui::SameLine();
     // Writes @p id with @p write to the file the user names.
-    const auto export_file =
-        [this](const char* title, const char* description, const std::string& id, auto write)
+    const auto export_file = [this](const char*        title,
+                                    const char*        description,
+                                    const std::string& id,
+                                    bool               builtin,
+                                    auto               write)
     {
         ask_save_path_async(
             title,
-            id + ".json",
+            id + (builtin ? "_custom.json" : ".json"),   // the id in the file
             {"*.json"},
             description,
             last_export_dir_,
@@ -1246,31 +1251,33 @@ void SettingsPanel::draw_files_section()
         export_file("Export Theme",
                     "Spectra theme (*.json)",
                     theme_mgr_->current_theme_name(),
+                    ui::ThemeManager::is_builtin_theme(theme_mgr_->current_theme_name()),
                     [](ui::ThemeManager& tm, const std::string& id, const std::string& path)
                     { return tm.export_theme_file(id, path); });
     ImGui::SameLine();
     if (ImGui::Button("Export Palette..."))
-        export_file("Export Palette",
-                    "Spectra palette (*.json)",
-                    theme_mgr_->current_data_palette_name(),
-                    [](ui::ThemeManager& tm, const std::string& id, const std::string& path)
-                    { return tm.export_data_palette_file(id, path); });
+        export_file(
+            "Export Palette",
+            "Spectra palette (*.json)",
+            theme_mgr_->current_data_palette_name(),
+            ui::ThemeManager::is_builtin_data_palette(theme_mgr_->current_data_palette_name()),
+            [](ui::ThemeManager& tm, const std::string& id, const std::string& path)
+            { return tm.export_data_palette_file(id, path); });
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Reload"))
     {
         const auto res      = theme_mgr_->load_user_files(cfg);
-        files_status_error_ = !res.errors.empty();
+        files_status_error_ = !res.errors.empty() || !res.warnings.empty();
         files_status_       = "Loaded " + std::to_string(res.themes.size()) + " theme(s), "
                         + std::to_string(res.palettes.size()) + " palette(s)";
         const size_t removed = res.removed_themes.size() + res.removed_palettes.size();
         if (removed > 0)
             files_status_ += ", removed " + std::to_string(removed);
-        if (!res.errors.empty())
-            files_status_ +=
-                "; skipped " + res.errors.front()
-                + (res.errors.size() > 1 ? " (+" + std::to_string(res.errors.size() - 1) + " more)"
-                                         : "");
+        for (const std::string& e : res.errors)
+            files_status_ += "\nSkipped " + e;
+        for (const std::string& w : res.warnings)
+            files_status_ += "\nNot read in " + w;
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Re-read the user theme and palette folders");

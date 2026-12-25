@@ -812,7 +812,7 @@ double Px4Bridge::map_time(const TelemetryMessage& msg, double now_rel)
             break;
         }
     }
-    if (kind == 0 || raw == 0.0)   // 0: the sender left the field empty
+    if (kind == 0 || !(raw > 0.0))   // 0 or no value: the sender left the field empty
         return now_rel;
 
     // The two stamps can have different epochs, so each gets its own offset.

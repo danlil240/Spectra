@@ -197,6 +197,8 @@ TEST(Px4PanelHelpers, LiveLabelsShowRateAndUnit)
 
     EXPECT_EQ(live_field_label("time_usec", 103720000.0, "us", /*whole=*/true),
               "time_usec = 103720000 us###time_usec");
+    EXPECT_EQ(live_field_label("voltage_battery", std::nan(""), "V"),
+              "voltage_battery = n/a###voltage_battery");
     const std::string f = live_field_label("voltage_battery", 16.2, "V");
     EXPECT_EQ(id_part(f), "voltage_battery");
     EXPECT_EQ(f.substr(0, f.find("###")), "voltage_battery = 16.2000 V");

@@ -267,10 +267,10 @@ TEST(MavlinkDecode, SysStatusOffsets)
     EXPECT_EQ(decode_mavlink_frame(f.data(), f.size(), m, &st), f.size());
     EXPECT_EQ(st, MavlinkFrameStatus::Ok);
     EXPECT_EQ(m.name, "SYS_STATUS");
-    EXPECT_DOUBLE_EQ(field(m, "load"), 450.0);
+    EXPECT_NEAR(field(m, "load"), 45.0, 1e-9);
     EXPECT_NEAR(field(m, "voltage_battery"), 12.6, 1e-9);
     EXPECT_NEAR(field(m, "current_battery"), 15.5, 1e-9);
-    EXPECT_DOUBLE_EQ(field(m, "battery_remaining"), -1.0);
+    EXPECT_TRUE(std::isnan(field(m, "battery_remaining")));
 }
 
 TEST(MavlinkDecode, RcChannelsOffsets)

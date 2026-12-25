@@ -98,6 +98,8 @@ std::string live_field_label(std::string_view field,
                              std::string_view unit,
                              bool             whole)
 {
+    if (std::isnan(value))
+        return stable_label(std::format("{} = n/a", field), field);
     return stable_label(
         std::format("{} = {:.{}f}{}{}", field, value, whole ? 0 : 4, unit.empty() ? "" : " ", unit),
         field);

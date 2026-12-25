@@ -2,9 +2,11 @@
 
 // MAVLink frames packed by pymavlink's generated Python code (an implementation
 // Spectra's decoder shares nothing with), with the values that were packed, in the
-// units Spectra shows.
+// units Spectra shows.  NO_VALUE stands for a packed value that the definition reserves
+// for "not known": 0xFFFF for a battery cell, 0 for a GPS yaw.
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,6 +15,8 @@
 
 namespace spectra::test
 {
+
+inline constexpr double NO_VALUE = std::numeric_limits<double>::quiet_NaN();
 
 struct MavlinkVector
 {
@@ -106,7 +110,7 @@ inline const std::vector<MavlinkVector>& mavlink_vectors()
              {"lon", -8.5455939}, {"alt", 488.123}, {"eph", 1.21}, {"epv", 2.05},
              {"vel", 12.34}, {"cog", 270.5}, {"satellites_visible", 17.0},
              {"alt_ellipsoid", 0.0}, {"h_acc", 0.0}, {"v_acc", 0.0}, {"vel_acc", 0.0},
-             {"hdg_acc", 0.0}, {"yaw", 0.0},
+             {"hdg_acc", 0.0}, {"yaw", NO_VALUE},
          },
          {}},
         {"ATTITUDE_QUATERNION, extension array",
@@ -138,10 +142,10 @@ inline const std::vector<MavlinkVector>& mavlink_vectors()
          {
              {"id", 1.0}, {"battery_function", 1.0}, {"type", 1.0}, {"temperature", 25.34},
              {"voltages[0]", 4.1}, {"voltages[1]", 4.101}, {"voltages[2]", 4.102},
-             {"voltages[3]", 4.103}, {"voltages[4]", 65.535}, {"voltages[5]", 65.535},
-             {"voltages[6]", 65.535}, {"voltages[7]", 65.535}, {"voltages[8]", 65.535},
-             {"voltages[9]", 65.535}, {"current_battery", -12.5},
-             {"current_consumed", 1500.0}, {"energy_consumed", -1.0},
+             {"voltages[3]", 4.103}, {"voltages[4]", NO_VALUE}, {"voltages[5]", NO_VALUE},
+             {"voltages[6]", NO_VALUE}, {"voltages[7]", NO_VALUE}, {"voltages[8]", NO_VALUE},
+             {"voltages[9]", NO_VALUE}, {"current_battery", -12.5},
+             {"current_consumed", 1500.0}, {"energy_consumed", NO_VALUE},
              {"battery_remaining", 78.0}, {"time_remaining", 600.0}, {"charge_state", 1.0},
              {"voltages_ext[0]", 0.001}, {"voltages_ext[1]", 0.002},
              {"voltages_ext[2]", 0.003}, {"voltages_ext[3]", 0.004}, {"mode", 0.0},

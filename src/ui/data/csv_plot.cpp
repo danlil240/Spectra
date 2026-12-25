@@ -161,6 +161,7 @@ std::string csv_column_binding(const CsvData&     data,
     b.scheme = BindingScheme::Csv;
     b.source = std::filesystem::path(path).generic_string();
     b.field  = data.header(y_col);
+    b.read   = csv_options_text(data.options);
     if (!plots_against_row(data, x_col, y_col))
     {
         const size_t x = static_cast<size_t>(x_col);

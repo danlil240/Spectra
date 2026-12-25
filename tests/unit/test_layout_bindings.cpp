@@ -88,7 +88,7 @@ class FakeCsv : public CsvBindingProvider
     {
         return files.count(file_name) ? "/fake/" + file_name : std::string{};
     }
-    const CsvData& load(const std::string& path) override
+    const CsvData& load(const std::string& path, const CsvOptions&) override
     {
         static const CsvData missing = []
         {
@@ -273,6 +273,13 @@ TEST(DataBindingUri, TransformStepsRoundTrip)
 
     // The same column, but other data.
     EXPECT_FALSE(same_csv_binding("csv://a.csv#alt", "csv://a.csv?steps=Abs#alt"));
+
+    // How to read the file.
+    b = *parse_data_binding("csv://scope.csv?read=header:6;separator:tab&steps=Abs#CH1");
+    EXPECT_EQ(b.read, "header:6;separator:tab");
+    EXPECT_EQ(b.steps, "Abs");
+    EXPECT_EQ(b.x_field, "");
+    EXPECT_EQ(format_data_binding(b), "csv://scope.csv?read=header:6;separator:tab&steps=Abs#CH1");
 }
 
 TEST(DataBindingUri, MalformedUrisAreRejected)
@@ -1096,6 +1103,36 @@ TEST(LayoutSession, TwoCsvFilesOfOneNameStayTwo)
     OpenedLayout one_run((root / "b/layouts/dash.spectra").string());
     EXPECT_EQ(one_run.session.unresolved_count(), 1u) << "the second run is not the first one";
     EXPECT_EQ(one_run.session.slots()[0].result.status, BindingStatus::Unresolved);
+    fs::remove_all(root);
+}
+
+// The import options that the user chose for a file are part of its series.
+TEST(LayoutSession, AFileIsReadWithItsImportOptions)
+{
+    const fs::path root = temp_path("import");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    write_text(root / "scope.csv", "a;b\n1;2\n3;1.234,5\nt;v\n7;1.234,5\n8;2,5\n");
+    const std::string path = (root / "scope.csv").string();
+    OpenedLayout      plotted;
+    plotted.figure =
+        plotted.registry.get(plotted.registry.register_figure(std::make_unique<Figure>()));
+    const CsvOptions options{.header_line = 4, .decimal = ','};
+    ASSERT_NE(plot_csv_column(plotted.figure->subplot(1, 1, 1),
+                              parse_csv(path, nullptr, nullptr, options),
+                              path,
+                              0,
+                              1),
+              nullptr);
+    plotted.export_to((root / "scope.spectra").string());
+
+    OpenedLayout opened((root / "scope.spectra").string());
+    ASSERT_EQ(opened.session.unresolved_count(), 0u);
+    EXPECT_EQ(opened.first_y(0), 1234.5);
+    EXPECT_EQ(opened.series(0).data_binding(), plotted.series(0).data_binding());
+    // The same file as it reads by itself.
+    ASSERT_TRUE(opened.session.rebind(0, "csv://scope.csv#a"));
+    EXPECT_EQ(opened.line(0).point_count(), 5u);
     fs::remove_all(root);
 }
 

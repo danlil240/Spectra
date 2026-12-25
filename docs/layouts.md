@@ -63,6 +63,11 @@ their parameters: `Scale:<factor>`, `Offset:<value>`, `Clamp:<min>:<max>`,
 options that are on. The result of a custom formula or of a combination of
 several series has no binding.
 
+Import options chosen when the CSV file was opened are in the binding too:
+`csv://scope.csv?x=TIME&read=header:6;separator:tab;decimal:comma#CH1`. The
+column names stand in line 6 (`header:0`: the file has none), and the separator is
+`comma`, `semicolon`, `tab`, `pipe` or `space`.
+
 A layout is not a saved document: **File > Save** (`Ctrl+S`) writes a
 workspace that contains the data; a layout only says where the data comes
 from. Exporting a layout warns when a figure has no data source and would

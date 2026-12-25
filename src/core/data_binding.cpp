@@ -152,8 +152,8 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
             return fail(error, "CSV binding has an empty column name");
         b.source = std::move(*file);
         b.field  = std::move(*column);
-        // Query: key=value pairs separated by '&'.  "x", "dates" and "steps" are
-        // defined; unknown keys are ignored so newer files still open.
+        // Query: key=value pairs separated by '&'.  "x", "dates", "read" and
+        // "steps" are defined; unknown keys are ignored so newer files still open.
         while (!query.empty())
         {
             const auto       amp  = query.find('&');
@@ -174,12 +174,12 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
             {
                 b.x_dates = std::string(dates);
             }
-            else if (pair.substr(0, eq) == "steps")
+            else if (pair.substr(0, eq) == "steps" || pair.substr(0, eq) == "read")
             {
-                auto steps = decode_component(pair.substr(eq + 1));
-                if (!steps)
+                auto text = decode_component(pair.substr(eq + 1));
+                if (!text)
                     return fail(error, "bad percent-encoding in CSV binding");
-                b.steps = std::move(*steps);
+                (pair.substr(0, eq) == "read" ? b.read : b.steps) = std::move(*text);
             }
         }
         return b;
@@ -225,19 +225,27 @@ std::string format_data_binding(const DataBinding& b)
             out += encode_component(b.source);
             break;
         case BindingScheme::Csv:
+        {
             out += encode_component(b.source);
-            if (!b.x_field.empty())
+            char       before = '?';
+            const auto add    = [&](const char* key, const std::string& value)
             {
-                out += "?x=";
-                out += encode_component(b.x_field);
-                if (!b.x_dates.empty())
-                    out += "&dates=" + encode_component(b.x_dates);
-            }
-            if (!b.steps.empty())
-                out += (b.x_field.empty() ? "?steps=" : "&steps=") + encode_component(b.steps);
+                if (value.empty())
+                    return;
+                out += before;
+                out += key;
+                out += encode_component(value);
+                before = '&';
+            };
+            add("x=", b.x_field);
+            if (!b.x_field.empty())
+                add("dates=", b.x_dates);
+            add("read=", b.read);
+            add("steps=", b.steps);
             out += '#';
             out += encode_component(b.field);
             break;
+        }
         case BindingScheme::Ulog:
         {
             // The first '.' separates topic and field, so a '.' in the topic

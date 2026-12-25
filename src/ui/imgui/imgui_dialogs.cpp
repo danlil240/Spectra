@@ -1,7 +1,9 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include <cstdio>
+    #include <optional>
     #include <ranges>
+    #include <span>
     #include <string>
     #include <unordered_map>
     #include <utility>
@@ -108,6 +110,70 @@ void ImGuiIntegration::draw_log_loading()
             log_browser_panel_->cancel_loading();
 }
 
+// The header line, the separator and the decimal sign, for a file for which the
+// automatic choice is wrong.
+void ImGuiIntegration::draw_csv_import_options(const CsvData& data)
+{
+    static constexpr std::pair<char, const char*> SEPARATORS[] = {{0, "Auto"},
+                                                                  {',', "Comma"},
+                                                                  {';', "Semicolon"},
+                                                                  {'\t', "Tab"},
+                                                                  {'|', "Pipe"},
+                                                                  {' ', "Spaces"}};
+    static constexpr std::pair<char, const char*> DECIMALS[]   = {{0, "Auto"},
+                                                                  {'.', "Point"},
+                                                                  {',', "Comma"}};
+    CsvOptions                                    chosen       = data.options;
+    const ImGuiStyle&                             style        = ImGui::GetStyle();
+    const auto field = [&](const char* text, const std::string& now, float w)
+    {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+        ImGui::SetNextItemWidth(w - ImGui::CalcTextSize(text).x - style.ItemInnerSpacing.x);
+        return ImGui::BeginCombo((std::string("##csv_") + text).c_str(), visual_order(now).c_str());
+    };
+    const auto choice = [&](const char* text, auto& value, auto to)
+    {
+        if (ImGui::Selectable(text, value == to))
+            value = to;
+    };
+    const float w = ImGui::GetContentRegionAvail().x - style.ItemSpacing.x * 2.0f;
+
+    const int  line = chosen.header_line;
+    const auto name = [](size_t number, const std::string& text)
+    { return "Line " + std::to_string(number) + ": " + text; };
+    std::string now = line == CsvOptions::NO_HEADER ? "None" : "Auto";
+    for (const auto& [number, text] : data.first_lines)
+        if (line > 0 && number == data.header_line)
+            now = name(number, text);
+    if (field("Header", now, w * 0.4f))
+    {
+        choice("Auto", chosen.header_line, CsvOptions::AUTO_HEADER);
+        choice("None: the first row is data", chosen.header_line, CsvOptions::NO_HEADER);
+        for (const auto& [number, text] : data.first_lines)
+            choice(visual_order(name(number, text)).c_str(),
+                   chosen.header_line,
+                   static_cast<int>(number));
+        ImGui::EndCombo();
+    }
+    const auto signs =
+        [&](const char* text, char& value, std::span<const std::pair<char, const char*>> all)
+    {
+        ImGui::SameLine();
+        const auto shown = std::ranges::find(all, value, &std::pair<char, const char*>::first);
+        if (!field(text, shown != all.end() ? shown->second : "", w * 0.3f))
+            return;
+        for (const auto& [sign, sign_name] : all)
+            choice(sign_name, value, sign);
+        ImGui::EndCombo();
+    };
+    signs("Separator", chosen.separator, SEPARATORS);
+    signs("Decimal", chosen.decimal, DECIMALS);
+    if (chosen != data.options)
+        csv_read_again_ = chosen;
+}
+
 void ImGuiIntegration::draw_csv_dialog()
 {
     const auto& colors = ui::theme();
@@ -124,7 +190,8 @@ void ImGuiIntegration::draw_csv_dialog()
     // stay inside the window.
     const float ui_s      = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
     const float dialog_w  = std::min(600.0f * ui_s, std::max(360.0f, io.DisplaySize.x - 48.0f));
-    const float dialog_h  = std::min(std::max(io.DisplaySize.y * 0.6f, 560.0f * ui_s),
+    const float options_h = csv_import_options_ ? ImGui::GetFrameHeightWithSpacing() : 0.0f;
+    const float dialog_h  = std::min(std::max(io.DisplaySize.y * 0.6f, 560.0f * ui_s) + options_h,
                                     std::max(360.0f, io.DisplaySize.y - 32.0f));
     const bool  appearing = csv_dialog_appearing_;
     csv_dialog_appearing_ = false;
@@ -188,8 +255,13 @@ void ImGuiIntegration::draw_csv_dialog()
 
             // ── File line ──────────────────────────────────────────────
             {
-                const std::string info = csv_file_path_ + "  ·  " + std::to_string(data->num_cols)
-                                         + " columns, " + std::to_string(data->num_rows) + " rows";
+                std::string info = csv_file_path_ + "  ·  " + std::to_string(data->num_cols)
+                                   + " columns, " + std::to_string(data->num_rows) + " rows";
+                // Lines above the table were skipped: say where it begins.
+                const bool names_below = !data->first_lines.empty()
+                                         && data->header_line > data->first_lines.front().first;
+                if (names_below)
+                    info += ", names in line " + std::to_string(data->header_line);
                 ImGui::PushStyleColor(ImGuiCol_Text, text_secondary);
                 ImGui::PushTextWrapPos(0.0f);
                 ImGui::TextUnformatted(visual_order(info).c_str());
@@ -201,6 +273,15 @@ void ImGuiIntegration::draw_csv_dialog()
                     ImGui::PopStyleColor();
                 }
                 ImGui::PopTextWrapPos();
+                if (csv_import_options_)
+                {
+                    draw_csv_import_options(*data);
+                }
+                else if (ImGui::SmallButton("Import options..."))
+                {
+                    csv_import_options_   = true;
+                    csv_dialog_display_h_ = 0.0f;   // the picker gets taller
+                }
             }
 
             // ── X / Z columns ──────────────────────────────────────────
@@ -586,10 +667,16 @@ void ImGuiIntegration::draw_csv_dialog()
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(3);
 
+    const std::optional<CsvOptions> read_again = std::exchange(csv_read_again_, std::nullopt);
     if (plot)
         plot_csv_selection();
     else if (!open)
         csv_dialog_open_ = false;
+    else if (read_again)
+    {
+        csv_dialog_open_ = false;   // while a large file is read
+        start_csv_load(csv_file_path_, *read_again);
+    }
 }
 
 // "Plot as" next to "Plot into" (S2-38): Line, Scatter (each column against

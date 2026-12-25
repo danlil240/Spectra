@@ -1531,6 +1531,9 @@ class ImGuiIntegration
     struct CsvLoadJob;
     std::unique_ptr<CsvLoadJob> csv_load_;
     std::string                 csv_error_;
+    bool                        csv_import_options_ = false;   // their row is shown
+    // The user chose other ones: the file is read again after the frame.
+    std::optional<CsvOptions> csv_read_again_;
 
     // Menubar hover-switch state: tracks which menu popup is currently open
     // so hovering another menu button auto-opens it
@@ -1600,6 +1603,8 @@ class ImGuiIntegration
     // parsed on a worker thread (see csv_load_); a parse error is reported as
     // a toast.
     void load_csv_into_dialog(const std::string& file);
+    void start_csv_load(const std::string& path, const CsvOptions& options);
+    void draw_csv_import_options(const CsvData& data);
     void finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data);
     void draw_csv_loading();
     void finish_log_open(const std::string& path, bool in_sidebar);

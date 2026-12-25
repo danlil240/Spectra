@@ -13,7 +13,9 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <span>
 #include <string_view>
+#include <tuple>
 #include <unordered_set>
 
 namespace spectra
@@ -953,6 +955,12 @@ void split_line(std::string_view               line,
     }
 }
 
+constexpr std::pair<char, std::string_view> SEPARATOR_NAMES[] = {{',', "comma"},
+                                                                 {';', "semicolon"},
+                                                                 {'\t', "tab"},
+                                                                 {'|', "pipe"},
+                                                                 {' ', "space"}};
+
 // Words that mean "no value here".
 bool says_no_value(std::string_view field)
 {
@@ -967,7 +975,230 @@ bool says_no_value(std::string_view field)
     return false;
 }
 
+// A number with the decimal sign `point`.  The other sign may stand between
+// groups of three digits: "1.234,5".
+bool try_parse_grouped(std::string_view s, char point, double& out)
+{
+    const char  group = point == ',' ? '.' : ',';
+    std::string text;
+    size_t      digits  = 0;   // since the start or the last group sign
+    bool        grouped = false;
+    bool        whole   = true;   // before the decimal sign
+    for (const char c : s)
+    {
+        const bool digit = std::isdigit(static_cast<unsigned char>(c)) != 0;
+        if (whole && !digit && grouped && digits != 3)
+            return false;
+        if (c == group)
+        {
+            if (!whole || digits < 1 || digits > 3)
+                return false;
+            grouped = true;
+            digits  = 0;
+            continue;
+        }
+        if (digit)
+            ++digits;
+        else if (c != '-' && c != '+')
+            whole = false;
+        text += c == point ? '.' : c;
+    }
+    return (!whole || !grouped || digits == 3) && try_parse_double(text, out);
+}
+
+// What separates the cells of a file and the digits of its numbers.
+struct Format
+{
+    char delim   = ',';
+    char decimal = 0;   // CsvOptions::decimal
+};
+
+bool parse_number_cell(std::string_view field, const Format& format, double& value)
+{
+    if (format.decimal != 0)
+        return try_parse_grouped(field, format.decimal, value);
+    return try_parse_double(field, value)
+           || (format.delim != ',' && try_parse_decimal_comma(field, value));
+}
+
+bool is_value(std::string_view field, const Format& format)
+{
+    double value = 0.0;
+    return parse_number_cell(field, format, value) || is_date_or_time(field);
+}
+
+// One of the first rows of a file.
+struct SampleRow
+{
+    std::string_view text;
+    size_t           pos         = 0;   // in the file
+    size_t           line        = 1;   // its number, from 1
+    bool             after_blank = false;
+    // By split_sample():
+    std::vector<std::string> cells;
+    size_t                   values = 0;   // numbers, dates and times
+    size_t                   words  = 0;   // other text; "NA" is neither
+};
+
+void split_sample(std::vector<SampleRow>& rows, const Format& format)
+{
+    std::vector<std::string_view> fields;
+    std::string                   scratch;
+    for (SampleRow& row : rows)
+    {
+        split_line(row.text, format.delim, fields, scratch);
+        row.cells.assign(fields.begin(), fields.end());
+        row.values = row.words = 0;
+        for (const std::string_view f : fields)
+        {
+            if (f.empty() || says_no_value(f))
+                continue;
+            ++(is_value(f, format) ? row.values : row.words);
+        }
+    }
+}
+
+// True when row `at` holds the names of the columns: it has a word.  Not so for
+// a first sample such as "0,FAIL,0.0", which starts with a number and has its
+// words above words.
+bool holds_names(const std::vector<SampleRow>& rows, size_t at, const Format& format)
+{
+    const SampleRow& row = rows[at];
+    if (row.words == 0)
+        return false;
+    if (row.cells.empty() || !is_value(row.cells[0], format))
+        return true;
+    static constexpr size_t LOOK_AT = 10;
+    const size_t            end     = std::min(rows.size(), at + 1 + LOOK_AT);
+    for (size_t c = 0; c < row.cells.size(); ++c)
+    {
+        const std::string& cell = row.cells[c];
+        if (cell.empty() || says_no_value(cell) || is_value(cell, format))
+            continue;
+        bool above_words = false;
+        for (size_t r = at + 1; r < end; ++r)
+        {
+            if (c >= rows[r].cells.size() || rows[r].cells[c].empty()
+                || says_no_value(rows[r].cells[c]))
+                continue;
+            if (is_value(rows[r].cells[c], format))
+                return true;
+            above_words = true;
+        }
+        if (!above_words)
+            return true;
+    }
+    return false;
+}
+
+// Where the table of a file begins.  Rows count from the first one that is
+// neither empty nor a comment.
+struct TableStart
+{
+    bool   found      = false;   // rows of numbers
+    bool   has_header = false;
+    size_t row        = 0;   // the names, or the first data without them
+};
+
+TableStart find_table(const std::vector<SampleRow>& rows, bool complete, const Format& format)
+{
+    // Three rows that have the same number of cells and are mostly numbers (or
+    // as many as the file has).
+    static constexpr size_t RUN     = 3;
+    const auto              numbers = [&](size_t r)
+    { return rows[r].cells.size() >= 2 && rows[r].values > rows[r].words; };
+    TableStart table;
+    size_t     start = 0;
+    for (size_t run = 0; start < rows.size(); start += std::max<size_t>(run, 1))
+    {
+        run = 0;
+        while (start + run < rows.size() && numbers(start + run)
+               && rows[start + run].cells.size() == rows[start].cells.size())
+            ++run;
+        table.found = run >= RUN || (complete && run > 0 && start + run == rows.size());
+        if (table.found)
+            break;
+    }
+    const auto first_row = [&](size_t row)
+    {
+        table.row        = row;
+        table.has_header = holds_names(rows, row, format);
+        return table;
+    };
+    // One title above the table is no header, whatever else stands there.
+    if (!table.found || start == 0 || (start == 1 && rows[0].cells.size() > 1))
+        return first_row(0);
+
+    // The names stand above the numbers, and units may be below them.  A line
+    // of this many words higher up belongs to something else.
+    const size_t cells = rows[start].cells.size();
+    const auto   names = [&](size_t r)
+    {
+        const size_t n = rows[r].cells.size();
+        // A separator at the end of the line makes an empty cell more.
+        return rows[r].values == 0 && rows[r].words >= 2 && rows[r].words + 1 >= n
+               && (n == cells || (n + 1 == cells && rows[start].cells.back().empty())
+                   || (n == cells + 1 && rows[r].cells.back().empty()));
+    };
+    size_t header = start;
+    while (header > 0 && names(header - 1) && (header == start || !rows[header].after_blank))
+        --header;
+    // Rows of mostly words can also be the start of the table.
+    size_t top = start;
+    while (top > 0 && rows[top - 1].cells.size() == cells && !rows[top].after_blank)
+        --top;
+    if (top == 0 && (header == start || cells > 2))
+        return first_row(0);
+    if (header == start)
+        return first_row(top);
+    table.row        = header;
+    table.has_header = true;
+    return table;
+}
+
 }   // namespace
+
+std::string csv_options_text(const CsvOptions& options)
+{
+    std::string out;
+    const auto  add = [&](std::string_view key, std::string_view value)
+    {
+        out += out.empty() ? "" : ";";
+        out.append(key).append(":").append(value);
+    };
+    if (options.header_line != CsvOptions::AUTO_HEADER)
+        add("header", std::to_string(options.header_line));
+    for (const auto& [sign, name] : SEPARATOR_NAMES)
+        if (options.separator == sign)
+            add("separator", name);
+    if (options.decimal != 0)
+        add("decimal", options.decimal == ',' ? "comma" : "point");
+    return out;
+}
+
+CsvOptions csv_options_from_text(std::string_view text)
+{
+    CsvOptions options;
+    while (!text.empty())
+    {
+        const size_t           end   = std::min(text.find(';'), text.size());
+        const std::string_view item  = text.substr(0, end);
+        const size_t           colon = std::min(item.find(':'), item.size());
+        const std::string_view key   = item.substr(0, colon);
+        const std::string_view value = item.substr(std::min(colon + 1, item.size()));
+        text.remove_prefix(std::min(end + 1, text.size()));
+        size_t digits = 0;
+        int    line   = 0;
+        if (key == "header" && parse_number(value, digits, 9, line) && digits == value.size())
+            options.header_line = line;
+        if (key == "decimal" && (value == "comma" || value == "point"))
+            options.decimal = value == "comma" ? ',' : '.';
+        for (const auto& [sign, name] : SEPARATOR_NAMES)
+            if (key == "separator" && value == name)
+                options.separator = sign;
+    }
+    return options;
+}
 
 bool CsvData::plottable(size_t column) const
 {
@@ -1021,7 +1252,8 @@ static CsvData cancelled_csv()
 
 CsvData parse_csv(const std::string&       path,
                   std::atomic<float>*      progress,
-                  const std::atomic<bool>* cancel)
+                  const std::atomic<bool>* cancel,
+                  const CsvOptions&        options)
 {
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open())
@@ -1055,14 +1287,16 @@ CsvData parse_csv(const std::string&       path,
         // Pipes and special files report no size: read to the end.
         text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     }
-    return parse_csv_text(text, progress, cancel);
+    return parse_csv_text(text, progress, cancel, options);
 }
 
 CsvData parse_csv_text(std::string_view         text,
                        std::atomic<float>*      progress,
-                       const std::atomic<bool>* cancel)
+                       const std::atomic<bool>* cancel,
+                       const CsvOptions&        options)
 {
     CsvData result;
+    result.options = options;
     if (progress)
         progress->store(0.0f, std::memory_order_relaxed);
 
@@ -1085,64 +1319,124 @@ CsvData parse_csv_text(std::string_view         text,
         text       = transcoded;
     }
 
-    // Leading comments and blank lines are skipped; the next line decides the
-    // header.  An Excel "sep=;" line names the separator outright.
-    size_t pos            = 0;
-    char   forced_delim   = 0;
-    size_t first_line_pos = text.size();
-    while (pos < text.size())
+    // The first rows show the separator and where the table begins.  Comments and
+    // blank lines are skipped.  An Excel "sep=;" line names the separator.
+    static constexpr size_t SAMPLE_ROWS   = 200;
+    static constexpr size_t LISTED_LINES  = 40;
+    static constexpr size_t LISTED_LENGTH = 100;
+    std::vector<SampleRow>  sample;
+    char                    forced_delim = options.separator;
+    size_t                  pos          = 0;
+    size_t                  next_number  = 1;
+    bool                    after_blank  = false;
+    while (pos < text.size() && sample.size() < SAMPLE_ROWS)
     {
-        const size_t           line_start = pos;
-        const std::string_view line       = next_line(text, pos);
-        if (is_skippable_line(line))
-            continue;
-        const std::string_view t = trim_view(line);
-        if (forced_delim == 0 && t.size() == 5 && t.substr(0, 4) == "sep=")
+        SampleRow row;
+        row.pos         = pos;
+        row.line        = next_number;
+        row.after_blank = after_blank;
+        row.text        = next_line(text, pos);
+        next_number +=
+            static_cast<size_t>(std::count(text.begin() + static_cast<std::ptrdiff_t>(row.pos),
+                                           text.begin() + static_cast<std::ptrdiff_t>(pos),
+                                           '\n'));
+        const std::string_view t = trim_view(row.text);
+        after_blank              = t.empty();
+        if (!after_blank && result.first_lines.size() < LISTED_LINES)
         {
-            forced_delim = t[4];
+            std::string shown = single_line(t.substr(0, LISTED_LENGTH));
+            while (!utf8_valid(shown))
+                shown.pop_back();
+            result.first_lines.emplace_back(row.line, std::move(shown));
+        }
+        if (is_skippable_line(row.text))
+            continue;
+        if (sample.empty() && t.size() == 5 && t.starts_with("sep="))
+        {
+            if (forced_delim == 0)
+                forced_delim = t[4];
             continue;
         }
-        first_line_pos = line_start;
-        break;
+        sample.push_back(std::move(row));
     }
-    if (first_line_pos >= text.size())
+    if (sample.empty())
     {
         result.error = "File is empty";
         return result;
     }
 
-    // Sample the first lines for the separator vote.
-    static constexpr size_t       SAMPLE_LINES = 20;
-    std::vector<std::string_view> sample;
-    for (size_t p = first_line_pos; p < text.size() && sample.size() < SAMPLE_LINES;)
+    static constexpr size_t VOTERS    = 20;
+    const bool              complete  = pos >= text.size();
+    const auto              find_with = [&](std::span<const SampleRow> voters)
     {
-        const std::string_view line = next_line(text, p);
-        if (!is_skippable_line(line))
-            sample.push_back(line);
+        std::vector<std::string_view> lines;
+        for (const SampleRow& row : voters)
+            lines.push_back(row.text);
+        const Format format{forced_delim != 0 ? forced_delim : detect_delimiter(lines),
+                            options.decimal};
+        split_sample(sample, format);
+        return std::pair(format, find_table(sample, complete, format));
+    };
+    auto [format, table] = find_with(std::span(sample).first(std::min(sample.size(), VOTERS)));
+    if (!table.found)
+    {
+        // Below a long text the first lines say nothing about the separator.
+        const auto later =
+            find_with(std::span(sample).last(std::min((sample.size() + 1) / 2, VOTERS)));
+        if (later.second.found)
+            std::tie(format, table) = later;
+        else
+            split_sample(sample, format);
     }
-    const char delim = forced_delim != 0 ? forced_delim : detect_delimiter(sample);
-    result.delimiter = delim;
+
+    // The names of the columns, then the rows.
+    std::string_view header_text;
+    size_t           data_start = sample[table.row].pos;
+    if (options.header_line > 0)
+    {
+        size_t number = 1;
+        for (pos = 0; pos < text.size() && header_text.empty();)
+        {
+            const size_t start = pos;
+            header_text        = next_line(text, pos);
+            result.header_line = number;
+            number +=
+                static_cast<size_t>(std::count(text.begin() + static_cast<std::ptrdiff_t>(start),
+                                               text.begin() + static_cast<std::ptrdiff_t>(pos),
+                                               '\n'));
+            if (number <= static_cast<size_t>(options.header_line))
+                header_text = {};
+        }
+        // "# time,value"
+        header_text = trim_view(header_text);
+        header_text.remove_prefix(
+            std::min(header_text.find_first_not_of("#/ \t"), header_text.size()));
+        if (header_text.empty())
+        {
+            result.error = "Line " + std::to_string(options.header_line) + " has no column names";
+            return result;
+        }
+        data_start = pos;
+    }
+    else if (options.header_line == CsvOptions::AUTO_HEADER && table.has_header)
+    {
+        header_text        = sample[table.row].text;
+        result.header_line = sample[table.row].line;
+        pos                = data_start;
+        next_line(text, pos);
+        data_start = pos;
+    }
+
+    result.delimiter      = format.delim;
+    const char delim      = format.delim;
+    const bool has_header = result.header_line > 0;
 
     std::vector<std::string_view> fields;
     std::string                   scratch;
-    split_line(sample.front(), delim, fields, scratch);
-
-    // Header row: at least one field that is neither a number nor a datetime.
-    bool has_header = false;
-    for (std::string_view f : fields)
-    {
-        double dummy = 0.0;
-        if (!f.empty() && !try_parse_double(f, dummy) && !is_date_or_time(f)
-            && !(delim != ',' && try_parse_decimal_comma(f, dummy)))
-        {
-            has_header = true;
-            break;
-        }
-    }
-
-    result.num_cols = fields.size();
     if (has_header)
     {
+        split_line(header_text, delim, fields, scratch);
+        result.num_cols = fields.size();
         for (std::string_view f : fields)
             result.headers.push_back(single_line(f));
         disambiguate_headers(result.headers);
@@ -1150,13 +1444,8 @@ CsvData parse_csv_text(std::string_view         text,
     else
     {
         // Without a header a short first row must not hide later columns.
-        std::vector<std::string_view> probe;
-        std::string                   probe_scratch;
-        for (std::string_view line : sample)
-        {
-            split_line(line, delim, probe, probe_scratch);
-            result.num_cols = std::max(result.num_cols, probe.size());
-        }
+        for (size_t r = table.row; r < sample.size(); ++r)
+            result.num_cols = std::max(result.num_cols, sample[r].cells.size());
         for (size_t i = 0; i < result.num_cols; ++i)
             result.headers.push_back("Column " + std::to_string(i + 1));
     }
@@ -1168,10 +1457,7 @@ CsvData parse_csv_text(std::string_view         text,
     const size_t ncols = result.num_cols;
 
     // Rows are parsed straight from the buffer into the columns.
-    pos = first_line_pos;
-    if (has_header)
-        next_line(text, pos);
-    const size_t data_start = pos;
+    pos = data_start;
     const size_t row_estimate =
         static_cast<size_t>(
             std::count(text.begin() + static_cast<std::ptrdiff_t>(pos), text.end(), '\n'))
@@ -1188,12 +1474,6 @@ CsvData parse_csv_text(std::string_view         text,
     std::vector<size_t>     first_unreadable(ncols, 0);   // position in the text
     size_t                  first_long_row = 0;
     const double            nan            = std::numeric_limits<double>::quiet_NaN();
-
-    auto parse_number_cell = [delim](std::string_view field, double& value)
-    {
-        return try_parse_double(field, value)
-               || (delim != ',' && try_parse_decimal_comma(field, value));
-    };
 
     // A date that starts with the year.  Bare digits only come here while the
     // column may still be one of dates.
@@ -1266,7 +1546,7 @@ CsvData parse_csv_text(std::string_view         text,
             const std::string_view field = c < fields.size() ? fields[c] : std::string_view{};
             double                 value = 0.0;
             // In a column of numbers digits are no date.
-            const bool is_number = dates[c].has_numbers && parse_number_cell(field, value);
+            const bool is_number = dates[c].has_numbers && parse_number_cell(field, format, value);
             if (field.empty())
             {
                 // Missing cell: a gap in the line, never a zero.
@@ -1278,7 +1558,7 @@ CsvData parse_csv_text(std::string_view         text,
                 ++datetime_cells[c];
                 result.columns[c].push_back(value);
             }
-            else if (is_number || parse_number_cell(field, value))
+            else if (is_number || parse_number_cell(field, format, value))
             {
                 ++numeric_cells[c];
                 if (!std::isnan(value))
@@ -1328,7 +1608,7 @@ CsvData parse_csv_text(std::string_view         text,
         split_line(line, delim, fields, scratch);
         for (size_t c = 0; c < ncols && c < fields.size(); ++c)
             if (read_too_soon(dates[c]))
-                parse_number_cell(fields[c], result.columns[c][row]);
+                parse_number_cell(fields[c], format, result.columns[c][row]);
         if ((++row & 0xFFF) == 0 && is_set(cancel))
             return cancelled_csv();
     }

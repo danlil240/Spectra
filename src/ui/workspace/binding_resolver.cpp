@@ -48,7 +48,8 @@ void FileCsvBindingProvider::search_first(const std::vector<std::string>& dirs)
 void FileCsvBindingProvider::set_file(const std::string& file_name, const std::string& path)
 {
     picked_[file_name] = path;
-    cache_.erase(path);   // re-read: the user may have picked an updated file
+    // Read again: the user may have picked an updated file.
+    std::erase_if(cache_, [&](const auto& entry) { return entry.first.first == path; });
 }
 
 std::string FileCsvBindingProvider::locate(const std::string& file_name)
@@ -74,29 +75,31 @@ std::string FileCsvBindingProvider::locate(const std::string& file_name)
     return {};
 }
 
-const CsvData& FileCsvBindingProvider::load(const std::string& path)
+const CsvData& FileCsvBindingProvider::load(const std::string& path, const CsvOptions& options)
 {
-    auto it = cache_.find(path);
+    const Key key(path, csv_options_text(options));
+    auto      it = cache_.find(key);
     if (it == cache_.end())
-        it = cache_.emplace(path, parse_csv(path)).first;
+        it = cache_.emplace(key, parse_csv(path, nullptr, nullptr, options)).first;
     return it->second;
 }
 
-bool FileCsvBindingProvider::ready(const std::string& path)
+bool FileCsvBindingProvider::ready(const std::string& path, const CsvOptions& options)
 {
-    if (cache_.count(path) != 0)
+    const Key key(path, csv_options_text(options));
+    if (cache_.count(key) != 0)
         return true;
-    if (jobs_.count(path) == 0)
+    if (jobs_.count(key) == 0)
     {
         std::error_code ec;
         const auto      size = fs::file_size(path, ec);
         if (ec || size < BACKGROUND_BYTES)
             return true;
-        auto job = std::make_unique<Job>();
-        job->result =
-            std::async(std::launch::async,
-                       [path, progress = &job->progress] { return parse_csv(path, progress); });
-        jobs_.emplace(path, std::move(job));
+        auto job    = std::make_unique<Job>();
+        job->result = std::async(std::launch::async,
+                                 [path, options, progress = &job->progress]
+                                 { return parse_csv(path, progress, nullptr, options); });
+        jobs_.emplace(key, std::move(job));
     }
     return false;
 }
@@ -122,8 +125,8 @@ std::optional<FileCsvBindingProvider::Loading> FileCsvBindingProvider::loading()
 {
     if (jobs_.empty())
         return std::nullopt;
-    const auto& [path, job] = *jobs_.begin();
-    return Loading{path, job->progress.load(std::memory_order_relaxed)};
+    const auto& [key, job] = *jobs_.begin();
+    return Loading{key.first, job->progress.load(std::memory_order_relaxed)};
 }
 
 // ─── Transforms ─────────────────────────────────────────────────────────────
@@ -257,9 +260,10 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
             if (path.empty())
                 return unresolved("file " + binding->source + " not found");
             const std::string name(csv_file_name(binding->source));
-            if (!csv_->ready(path))
+            const CsvOptions  options = csv_options_from_text(binding->read);
+            if (!csv_->ready(path, options))
                 return {BindingStatus::Waiting, "loading " + name, path};
-            const CsvData& data = csv_->load(path);
+            const CsvData& data = csv_->load(path, options);
             if (!data.error.empty())
                 return unresolved(name + ": " + data.error, path);
 

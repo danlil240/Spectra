@@ -67,13 +67,14 @@ class CsvBindingProvider
     // Full path of the file a binding names, or "" if it cannot be found.
     virtual std::string locate(const std::string& file_name) = 0;
 
-    // Parsed contents of @p path (CsvData::error is set on failure).  The
-    // reference stays valid until the provider is destroyed or its cache cleared.
-    virtual const CsvData& load(const std::string& path) = 0;
+    // Contents of @p path, parsed with @p options (CsvData::error is set on
+    // failure).  The reference stays valid until the provider is destroyed or
+    // its cache cleared.
+    virtual const CsvData& load(const std::string& path, const CsvOptions& options) = 0;
 
     // False while load() would take long: the file is being read in the
     // background, ask again later.
-    virtual bool ready(const std::string& /*path*/) { return true; }
+    virtual bool ready(const std::string& /*path*/, const CsvOptions& /*options*/) { return true; }
 };
 
 // CsvBindingProvider over the file system.  A file name is looked up in this
@@ -94,14 +95,14 @@ class FileCsvBindingProvider final : public CsvBindingProvider
     void set_file(const std::string& file_name, const std::string& path);
 
     std::string    locate(const std::string& file_name) override;
-    const CsvData& load(const std::string& path) override;
+    const CsvData& load(const std::string& path, const CsvOptions& options = {}) override;
 
     void clear_cache() { cache_.clear(); }
 
     // Files from this size on are parsed on a worker thread.
     static constexpr std::uintmax_t BACKGROUND_BYTES = 4u * 1024u * 1024u;
 
-    bool ready(const std::string& path) override;
+    bool ready(const std::string& path, const CsvOptions& options = {}) override;
     // Takes in the files that are parsed by now; true when there was one.
     bool poll();
     struct Loading
@@ -119,11 +120,14 @@ class FileCsvBindingProvider final : public CsvBindingProvider
         std::future<CsvData> result;
     };
 
+    // A path and csv_options_text().
+    using Key = std::pair<std::string, std::string>;
+
     std::vector<std::string>                     dirs_;
     std::unordered_map<std::string, std::string> picked_;
     std::unordered_map<std::string, std::string> picked_earlier_;   // for other layouts
-    std::unordered_map<std::string, CsvData>     cache_;
-    std::map<std::string, std::unique_ptr<Job>>  jobs_;   // by path
+    std::map<Key, CsvData>                       cache_;
+    std::map<Key, std::unique_ptr<Job>>          jobs_;
 };
 
 enum class BindingStatus

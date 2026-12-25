@@ -2313,29 +2313,45 @@ void ImGuiIntegration::load_csv_into_dialog(const std::string& file)
         csv_batch_index_ = 0;
     }
     ++csv_batch_index_;
-    csv_file_path_   = path;
-    csv_data_loaded_ = false;
+    csv_file_path_      = path;
+    csv_data_loaded_    = false;
+    csv_import_options_ = false;
     csv_error_.clear();
+    start_csv_load(path, {});
+}
 
+void ImGuiIntegration::start_csv_load(const std::string& path, const CsvOptions& options)
+{
     // Small files parse faster than a thread starts; large ones (a 2M-row
     // file takes seconds) go to a worker so the window stays responsive.
     static constexpr std::uintmax_t ASYNC_THRESHOLD_BYTES = 4u * 1024u * 1024u;
-    const std::uintmax_t            size                  = std::filesystem::file_size(path, ec);
+    std::error_code                 ec;
+    const std::uintmax_t            size = std::filesystem::file_size(path, ec);
     if (ec || size < ASYNC_THRESHOLD_BYTES)
     {
-        finish_csv_load(path, std::make_shared<const CsvData>(parse_csv(path)));
+        finish_csv_load(
+            path,
+            std::make_shared<const CsvData>(parse_csv(path, nullptr, nullptr, options)));
         return;
     }
     csv_load_       = std::make_unique<CsvLoadJob>();
     csv_load_->path = path;
     csv_load_->result =
         std::async(std::launch::async,
-                   [path, progress = &csv_load_->progress, cancel = &csv_load_->cancel]()
-                   { return parse_csv(path, progress, cancel); });
+                   [path, options, progress = &csv_load_->progress, cancel = &csv_load_->cancel]()
+                   { return parse_csv(path, progress, cancel, options); });
 }
 
 void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data)
 {
+    if (csv_data_loaded_ && data && !data->error.empty())
+    {
+        // Read again with other options, which do not fit: back to the picker.
+        if (toasts_)
+            toasts_->error("These import options do not fit the file", data->error);
+        csv_dialog_open_ = true;
+        return;
+    }
     csv_file_path_   = path;
     csv_error_       = data ? data->error : "Could not read the file";
     csv_data_loaded_ = csv_error_.empty();
@@ -2356,6 +2372,9 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
         settings_store_->add_recent_file(path);
     csv_dialog_open_      = true;
     csv_dialog_appearing_ = true;
+    // Not read as a plain table: the choices are at hand.
+    if (!csv_problems(*data).empty() || data->header_line > data->first_lines.front().first)
+        csv_import_options_ = true;
     // Loaded files stay browsable in the Data sidebar (same data, not a copy).
     if (data_sidebar_ && data_sidebar_->csv_provider())
         data_sidebar_->csv_provider()->add_file(csv_file_path_, std::move(data));

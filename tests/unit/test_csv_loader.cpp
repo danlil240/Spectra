@@ -575,6 +575,74 @@ TEST(CsvDates, TimesAloneRunPastMidnight)
     EXPECT_EQ(d.columns[0], (std::vector<double>{86399.5, 86400.5, 86460.0}));
 }
 
+// Nanoseconds of a clock that runs since boot: 14 digits, some of which could
+// be a date and time.  A column of numbers holds no dates.
+TEST(CsvDates, NumbersThatCouldBeDatesStayNumbers)
+{
+    for (const long long first : {10111210000000LL, 20240101000000LL})
+    {
+        std::string         text = "t_ns,v,back\n";
+        std::vector<double> expected;
+        for (int i = 0; i < 5000; ++i)
+        {
+            const long long t = first + i * 20LL;
+            expected.push_back(static_cast<double>(t));
+            text += std::to_string(t) + "," + std::to_string(i) + "," + std::to_string(t) + ".5\n";
+        }
+        const spectra::CsvData d = spectra::parse_csv_text(text);
+        ASSERT_EQ(d.num_rows, 5000u) << d.error;
+        EXPECT_FALSE(d.is_datetime(0)) << first;
+        EXPECT_EQ(d.columns[0], expected) << first;
+        for (double& t : expected)
+            t += 0.5;
+        EXPECT_EQ(d.columns[2], expected) << first;
+        EXPECT_EQ(spectra::csv_problems(d), "");
+    }
+
+    // The last cell decides too, and what stood between stays as it was.
+    const spectra::CsvData late = spectra::parse_csv_text(
+        "n;v\n20240101000000;1\n;2\n# note\n20240101000001,5;3\nnan;4\n7;5\n");
+    ASSERT_EQ(late.num_rows, 5u) << late.error;
+    EXPECT_FALSE(late.is_datetime(0));
+    EXPECT_EQ(late.columns[0][0], 20240101000000.0);
+    EXPECT_TRUE(std::isnan(late.columns[0][1]));
+    EXPECT_EQ(late.columns[0][2], 20240101000001.5);
+    EXPECT_TRUE(std::isnan(late.columns[0][3]));
+    EXPECT_EQ(late.columns[0][4], 7.0);
+
+    // Dates of the year 1011 are none, however well they read.
+    const spectra::CsvData old = spectra::parse_csv_text("n\n10111210000000\n10111210000001\n");
+    EXPECT_FALSE(old.is_datetime(0));
+    EXPECT_EQ(old.columns[0], (std::vector<double>{10111210000000.0, 10111210000001.0}));
+}
+
+TEST(CsvDates, CompactTimestampsAreDates)
+{
+    // With a header, a fraction, empty cells and words for "no value".
+    const spectra::CsvData d = spectra::parse_csv_text(
+        "stamp,v\n,0\n20240310093015,1\nn/a,2\n20240310093016.250,3\nNaN,4\n,5\n"
+        "20240311000000,6\n");
+    ASSERT_EQ(d.num_rows, 7u) << d.error;
+    EXPECT_TRUE(d.is_datetime(0));
+    EXPECT_FALSE(d.is_datetime(1));
+    EXPECT_EQ(d.columns[0][1], at_2024(3, 10, 9, 30, 15.0));
+    EXPECT_NEAR(d.columns[0][3], at_2024(3, 10, 9, 30, 16.25), 1e-6);
+    EXPECT_EQ(d.columns[0][6], at_2024(3, 11));
+    for (size_t row : {0u, 2u, 4u, 5u})
+        EXPECT_TRUE(std::isnan(d.columns[0][row])) << row;
+    EXPECT_EQ(spectra::csv_problems(d), "");
+
+    // Without a header, next to a column of numbers of the same length.
+    const spectra::CsvData two =
+        spectra::parse_csv_text("20240310093015,20240310093015\n20240310093016,20240310093099\n");
+    ASSERT_EQ(two.num_rows, 2u) << two.error;
+    EXPECT_TRUE(two.is_datetime(0));
+    EXPECT_FALSE(two.is_datetime(1));
+    EXPECT_EQ(two.columns[0],
+              (std::vector<double>{at_2024(3, 10, 9, 30, 15.0), at_2024(3, 10, 9, 30, 16.0)}));
+    EXPECT_EQ(two.columns[1], (std::vector<double>{20240310093015.0, 20240310093099.0}));
+}
+
 TEST(CsvLoader, ACancelledParseStopsSoonWithoutData)
 {
     std::string text = "t,v\n";

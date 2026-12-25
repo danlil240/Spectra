@@ -395,6 +395,42 @@ TEST(TimeAxis, SmallTimesOnlyChangeTheirLabels)
     EXPECT_DOUBLE_EQ(ax.xaxis_time_origin(), 0.0);
 }
 
+// Milli-, micro- and nanoseconds since 1970, as pandas, ROS and most loggers write.
+TEST(TimeAxis, UnixTimesInSmallerUnitsBecomeTheSameDates)
+{
+    for (const int zeros : {0, 3, 6, 9})
+    {
+        const std::string z(static_cast<size_t>(zeros), '0');
+        Figure            fig;
+        Axes&             ax   = fig.subplot(1, 1, 1);
+        const auto        data = parse("t,v,w\n1704326760" + z + ",1,4\n1704326761" + z
+                                + ",2,5\n1704326762" + z + ",3,6\n");
+        const LineSeries* line = plot_csv_column(ax, *data, "f.csv", 0, 1);
+        ASSERT_NE(line, nullptr);
+        ax.vline(1704326761.0 * std::pow(10.0, zeros));
+        ax.hline(2.0);
+        ax.xlim(1704326760.0 * std::pow(10.0, zeros), 1704326761.0 * std::pow(10.0, zeros));
+
+        set_x_axis_datetime(ax, true);
+        EXPECT_NEAR(abs_x(*line, 0), 1704326760.0, 1e-5) << zeros;
+        EXPECT_NEAR(abs_x(*line, 2), 1704326762.0, 1e-5) << zeros;
+        EXPECT_NEAR(ax.x_limits().min, 1704326760.0, 1e-5) << zeros;
+        EXPECT_NEAR(ax.x_limits().max, 1704326761.0, 1e-5) << zeros;
+        const auto& vline = dynamic_cast<const LineSeries&>(*ax.series()[1]);
+        EXPECT_NEAR(abs_x(vline, 0), 1704326761.0, 1e-5) << zeros;
+        const auto& hline = dynamic_cast<const LineSeries&>(*ax.series()[2]);
+        EXPECT_LT(abs_x(hline, 0), 0.0) << zeros;
+
+        // Another column of the file goes to the same times.
+        const LineSeries* later = plot_csv_column(ax, *data, "f.csv", 0, 2);
+        ASSERT_NE(later, nullptr);
+        EXPECT_NEAR(abs_x(*later, 2), 1704326762.0, 1e-5) << zeros;
+
+        set_x_axis_datetime(ax, false);
+        EXPECT_NEAR(abs_x(*line, 2), 2.0, 1e-5) << zeros;
+    }
+}
+
 TEST(TimeAxis, LogTimeStartsAtZeroAndLaterSeriesShareTheOrigin)
 {
     Figure fig;

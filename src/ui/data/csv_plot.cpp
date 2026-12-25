@@ -15,6 +15,7 @@
 
 #include "core/data_origin.hpp"
 #include "core/data_binding.hpp"
+#include "ui/data/time_axis.hpp"
 #include "ui/figures/subplot_ops.hpp"
 
 namespace spectra
@@ -287,8 +288,20 @@ LineSeries* plot_csv_column(Axes&              ax,
     std::vector<double>        index;
     if (use_index)
         index = row_index(y.size());
-    const std::vector<double>& x = use_index ? index : data.columns[x_idx];
-    const size_t               n = std::min(x.size(), y.size());
+    std::span<const double> x = use_index ? index : data.columns[x_idx];
+    const size_t            n = std::min(x.size(), y.size());
+    // On a date axis x is in seconds: see set_x_axis_datetime().
+    const auto   first = std::ranges::find_if(x, [](double v) { return std::isfinite(v); });
+    const double unit =
+        ax.xaxis_datetime() && !use_index && first != x.end() ? epoch_unit(*first) : 1.0;
+    std::vector<double> seconds;
+    if (unit != 1.0)
+    {
+        seconds.assign(x.begin(), x.end());
+        for (double& v : seconds)
+            v *= unit;
+        x = seconds;
+    }
 
     const bool first_series = ax.series().empty();
     // A view the user zoomed or panned stays: only an axes still showing its

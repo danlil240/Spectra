@@ -22,7 +22,7 @@ double min_x(const Axes& ax)
     double lo = std::numeric_limits<double>::quiet_NaN();
     for (const auto& s : ax.series())
     {
-        if (!s)
+        if (!s || s->is_reference_line())   // a horizontal one starts far to the left
             continue;
         const data::SampleView x = detail::stored_x(*s);
         for (size_t i = 0; i < x.size(); ++i)
@@ -48,7 +48,48 @@ void shift_series(Axes& ax, double delta)
     }
 }
 
+// x values of a line or scatter times `unit`.
+template <typename S>
+void scale_x(S& s, double unit)
+{
+    const data::SampleView stored = detail::stored_x(s);
+    const double           offset = s.x_offset();
+    if (s.is_reference_line() && stored.size() > 1 && stored[0] != stored[stored.size() - 1])
+        return;   // horizontal
+    std::vector<double> x(stored.size());
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = (stored[i] + offset) * unit;
+    s.set_x(std::span<const double>(x));
+}
+
+// Unix times in ms, us or ns on `ax` become seconds.  Returns the factor.
+double use_seconds(Axes& ax)
+{
+    const double unit = epoch_unit(min_x(ax));
+    if (unit == 1.0)
+        return unit;
+    for (auto& s : ax.series_mut())
+    {
+        if (auto* line = dynamic_cast<LineSeries*>(s.get()))
+            scale_x(*line, unit);
+        else if (auto* scatter = dynamic_cast<ScatterSeries*>(s.get()))
+            scale_x(*scatter, unit);
+    }
+    return unit;
+}
+
 }   // namespace
+
+double epoch_unit(double t)
+{
+    // Seconds stay below 1e11 until the year 5138; the other units pass their
+    // limit in 1973.
+    if (t >= 1e17)
+        return 1e-9;
+    if (t >= 1e14)
+        return 1e-6;
+    return t >= 1e11 ? 1e-3 : 1.0;
+}
 
 void set_x_axis_datetime(const std::vector<Axes*>& axes, bool on)
 {
@@ -56,6 +97,7 @@ void set_x_axis_datetime(const std::vector<Axes*>& axes, bool on)
     // pass a new limit on to each other.
     std::vector<Axes*>      changed;
     std::vector<AxisLimits> limits;
+    std::vector<double>     units;
     for (Axes* ax : axes)
     {
         if (ax && ax->xaxis_datetime() != on)
@@ -66,6 +108,12 @@ void set_x_axis_datetime(const std::vector<Axes*>& axes, bool on)
     }
     if (changed.empty())
         return;
+    for (size_t i = 0; i < changed.size(); ++i)
+    {
+        const double unit = on ? use_seconds(*changed[i]) : 1.0;
+        units.push_back(unit);
+        limits[i] = {limits[i].min * unit, limits[i].max * unit};
+    }
 
     // Raw epoch seconds ("1.7e9") say nothing: leaving date/time, count from
     // the first sample (one origin for all the axes, so they stay aligned).
@@ -105,7 +153,8 @@ void set_x_axis_datetime(const std::vector<Axes*>& axes, bool on)
     }
     for (size_t i = 0; i < changed.size(); ++i)
     {
-        if (deltas[i] != 0.0 && std::isfinite(limits[i].min) && std::isfinite(limits[i].max))
+        if ((deltas[i] != 0.0 || units[i] != 1.0) && std::isfinite(limits[i].min)
+            && std::isfinite(limits[i].max))
             changed[i]->xlim(limits[i].min + deltas[i], limits[i].max + deltas[i]);
     }
 }

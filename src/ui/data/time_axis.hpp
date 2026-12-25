@@ -20,9 +20,14 @@ class Axes;
 // x values at or above this are taken for Unix epoch seconds (year 2001+).
 inline constexpr double EPOCH_SECONDS_MIN = 1.0e9;
 
+// Seconds per unit of the Unix time `t`, told by its size: pandas, ROS and most
+// loggers write milli-, micro- or nanoseconds.  1 for seconds and anything smaller.
+double epoch_unit(double t);
+
 // Switch `ax` to date/time ticks (`on`) or to seconds from start.  Epoch-scale
-// data is shifted so the readout stays meaningful either way; data that is
-// already small (boot time, plain seconds) only changes its tick labels.
+// data is shifted so the readout stays meaningful either way, and turned into
+// seconds if it is in a smaller unit; data that is already small (boot time,
+// plain seconds) only changes its tick labels.
 void set_x_axis_datetime(Axes& ax, bool on);
 // Same for several axes at once (subplots that share their x axis): they get
 // one common origin and their limits move together.

@@ -1258,8 +1258,10 @@ void Renderer::render_axes(AxesBase&   axes,
         // Centered projection: maps [-half_range, +half_range] → NDC.
         // Translation term m[12] = 0 exactly, avoiding catastrophic cancellation.
         build_ortho_projection(-half_rx, half_rx, -half_ry, half_ry, ubo.projection);
-        line_px_per_unit_x_ = half_rx > 0.0 ? viewport.w / stroke_scale_ / (2.0 * half_rx) : 0.0;
-        line_px_per_unit_y_ = half_ry > 0.0 ? viewport.h / stroke_scale_ / (2.0 * half_ry) : 0.0;
+        const auto px_per_unit = [this](float px, double half_range)
+        { return half_range != 0.0 ? px / stroke_scale_ / (2.0 * std::abs(half_range)) : 0.0; };
+        line_px_per_unit_x_ = px_per_unit(viewport.w, half_rx);
+        line_px_per_unit_y_ = px_per_unit(viewport.h, half_ry);
 
         // Identity view matrix (2D)
         ubo.view[0]  = 1.0f;

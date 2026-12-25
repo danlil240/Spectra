@@ -764,6 +764,46 @@ std::vector<double> svg_values(const std::string& svg,
 
 }   // namespace
 
+// The default edge of a bar one pixel wide would be all there is to see of it.
+TEST(SeriesDraws, NarrowBarsLoseTheirDefaultEdge)
+{
+    const auto edge = [](double bars, bool horizontal, std::optional<Color> color)
+    {
+        const auto fill = [=](Axes& ax)
+        {
+            ax.bar(kX, kY).edge_color(color).orientation(horizontal ? BarOrientation::Horizontal
+                                                                    : BarOrientation::Vertical);
+            ax.xlim(0.0, horizontal ? 10.0 : bars);
+            ax.ylim(0.0, horizontal ? bars : 10.0);
+        };
+        const auto        d       = draws_of(fill);
+        const float       alpha   = d.size() > 1 ? d[1].pc.color[3] : 0.0f;
+        const std::string svg     = svg_of(fill);
+        const auto        opacity = svg_values(svg, "bar", "stroke-opacity");   // unless 1
+        EXPECT_EQ(svg_values(svg, "bar", "stroke-width").size(), d.size() - 1);
+        if (alpha > 0.0f)
+        {
+            EXPECT_NEAR(opacity.empty() ? 1.0 : opacity[0], alpha, 0.01);
+        }
+        return alpha;
+    };
+    for (const bool horizontal : {false, true})
+    {
+        SCOPED_TRACE(horizontal);
+        EXPECT_FLOAT_EQ(edge(10.0, horizontal, {}), 1.0f);
+        const float some = edge(horizontal ? 70.0 : 90.0, horizontal, {});
+        EXPECT_GT(some, 0.0f);
+        EXPECT_LT(some, 1.0f);
+        EXPECT_FLOAT_EQ(edge(1000.0, horizontal, {}), 0.0f);
+        // An edge that was asked for stays.
+        EXPECT_FLOAT_EQ(edge(1000.0, horizontal, colors::red), 1.0f);
+    }
+    std::vector<float> many(5000);
+    for (size_t i = 0; i < many.size(); ++i)
+        many[i] = static_cast<float>(i % 997);
+    EXPECT_EQ(pipelines(draws_of([&](Axes& ax) { ax.histogram(many, 900); })), "fill");
+}
+
 TEST(SeriesDraws, SvgOutlineAlphaMatchesTheRenderer)
 {
     auto       fill = [](Axes& ax) { ax.bar(kX, kY).color(Color{0.2f, 0.4f, 0.6f, 0.5f}); };

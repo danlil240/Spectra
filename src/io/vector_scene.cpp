@@ -1366,13 +1366,17 @@ void emit_module_series(SceneContext&       c,
     const std::unique_ptr<Series> copy = module.rebuilt_copy ? module.rebuilt_copy(s) : nullptr;
     const Series&                 src  = copy ? *copy : s;
 
-    Color color = theme_series_color(s, c.style);
-    color.a     = series_alpha(s);
+    Color color            = theme_series_color(s, c.style);
+    color.a                = series_alpha(s);
+    const auto px_per_unit = [](ScaleType scale, float px, double range)
+    { return is_nonlinear_scale(scale) || range == 0.0 ? 0.0 : px / std::abs(range); };
     SeriesDraws draws;
     module.build(SeriesView{.series     = src,
                             .color      = color,
                             .background = c.style.background,
-                            .opacity    = s.opacity()},
+                            .opacity    = s.opacity(),
+                            .px_per_x   = px_per_unit(m.xscale, m.vp_w, m.x_max - m.x_min),
+                            .px_per_y   = px_per_unit(m.yscale, m.vp_h, m.y_max - m.y_min)},
                  draws);
 
     const double         x0   = from_axis_space(m.xscale, m.x_min);

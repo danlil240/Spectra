@@ -617,7 +617,12 @@ void Renderer::render_series(Series&             series,
         case SeriesType::Module:
         {
             series_draws_.clear();
-            gpu.module->build(series_view(series, color, opacity), series_draws_);
+            SeriesView view = series_view(series, color, opacity);
+            if (!is_nonlinear_scale(gpu.upload_xscale))
+                view.px_per_x = line_px_per_unit_x_;
+            if (!is_nonlinear_scale(gpu.upload_yscale))
+                view.px_per_y = line_px_per_unit_y_;
+            gpu.module->build(view, series_draws_);
             const bool drew_density = draw_series_primitives(series,
                                                              gpu,
                                                              pc,

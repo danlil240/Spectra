@@ -876,52 +876,24 @@ void InputHandler::handle_mouse_move_rclick_zoom(double x, double y)
             {
                 // Zoom anchored at drag-start X position:
                 const AxisLimits from = active_axes_->x_limits();
-                const AxisLimits z    = clamp_max_span(
+                const AxisLimits z    = clamp_min_span(clamp_max_span(
                     *active_axes_,
                     ViewAxes::X,
                     from,
-                    zoom_limits_about(active_axes_->xscale(), from, anchor_x, factor_x));
-                double new_xmin = z.min;
-                double new_xmax = z.max;
-                {
-                    double abs_max   = std::max(std::abs(new_xmin), std::abs(new_xmax));
-                    double min_range = abs_max * std::numeric_limits<double>::epsilon() * 16.0;
-                    if (min_range < 1e-300)
-                        min_range = 1e-300;
-                    if (new_xmax - new_xmin < min_range)
-                    {
-                        double mid = (new_xmin + new_xmax) * 0.5;
-                        new_xmin   = mid - min_range * 0.5;
-                        new_xmax   = mid + min_range * 0.5;
-                    }
-                }
-                active_axes_->xlim(new_xmin, new_xmax);
+                    zoom_limits_about(active_axes_->xscale(), from, anchor_x, factor_x)));
+                active_axes_->xlim(z.min, z.max);
             }
 
             if (rclick_zoom_axis_ == ZoomAxis::Y || rclick_zoom_axis_ == ZoomAxis::XY)
             {
                 // Zoom anchored at drag-start Y position
                 const AxisLimits from = active_axes_->y_limits();
-                const AxisLimits z    = clamp_max_span(
+                const AxisLimits z    = clamp_min_span(clamp_max_span(
                     *active_axes_,
                     ViewAxes::Y,
                     from,
-                    zoom_limits_about(active_axes_->yscale(), from, anchor_y, factor_y));
-                double new_ymin = z.min;
-                double new_ymax = z.max;
-                {
-                    double abs_max   = std::max(std::abs(new_ymin), std::abs(new_ymax));
-                    double min_range = abs_max * std::numeric_limits<double>::epsilon() * 16.0;
-                    if (min_range < 1e-300)
-                        min_range = 1e-300;
-                    if (new_ymax - new_ymin < min_range)
-                    {
-                        double mid = (new_ymin + new_ymax) * 0.5;
-                        new_ymin   = mid - min_range * 0.5;
-                        new_ymax   = mid + min_range * 0.5;
-                    }
-                }
-                active_axes_->ylim(new_ymin, new_ymax);
+                    zoom_limits_about(active_axes_->yscale(), from, anchor_y, factor_y)));
+                active_axes_->ylim(z.min, z.max);
             }
             if (axis_link_mgr_)
                 axis_link_mgr_->propagate_limits(active_axes_,

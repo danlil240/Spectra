@@ -146,12 +146,14 @@ inline AxisLimits clamp_min_span(AxisLimits lim, bool* clamped = nullptr)
     double       min_range = abs_max * std::numeric_limits<double>::epsilon() * MIN_SPAN_ULPS;
     if (min_range < 1e-300)
         min_range = 1e-300;
-    const bool clamp = lim.max - lim.min < min_range;
+    // A reversed axis (max below min) stays reversed.
+    const bool clamp = std::abs(lim.max - lim.min) < min_range;
     if (clamp)
     {
-        const double mid = (lim.min + lim.max) * 0.5;
-        lim.min          = mid - min_range * 0.5;
-        lim.max          = mid + min_range * 0.5;
+        const double mid  = (lim.min + lim.max) * 0.5;
+        const double half = std::copysign(min_range * 0.5, lim.max - lim.min);
+        lim.min           = mid - half;
+        lim.max           = mid + half;
     }
     if (clamped)
         *clamped = clamp;
@@ -177,15 +179,15 @@ inline AxisLimits clamp_max_span(const Axes& axes,
                                  AxisLimits  zoomed,
                                  bool*       clamped = nullptr)
 {
-    const double span = zoomed.max - zoomed.min;
+    const double span = std::abs(zoomed.max - zoomed.min);   // reversed axes too
     bool         too_wide =
         !std::isfinite(zoomed.min) || !std::isfinite(zoomed.max) || !std::isfinite(span);
-    if (!too_wide && span > from.max - from.min)
+    if (!too_wide && span > std::abs(from.max - from.min))
     {
         if (is_log_scale(axis == ViewAxes::X ? axes.xscale() : axes.yscale()))
         {
-            too_wide =
-                !(zoomed.min > 0.0) || std::log10(zoomed.max / zoomed.min) > MAX_LOG_SPAN_DECADES;
+            too_wide = !(zoomed.min > 0.0) || !(zoomed.max > 0.0)
+                       || std::abs(std::log10(zoomed.max / zoomed.min)) > MAX_LOG_SPAN_DECADES;
         }
         else if (span > MAX_LINEAR_SPAN)
         {

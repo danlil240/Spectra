@@ -738,6 +738,29 @@ TEST_F(ViewInputFixture, WheelZoomOutStopsOnALinearAxis)
 #endif
 }
 
+// An axis drawn from high to low (depth, rows of a picture) zooms as any other.
+TEST_F(ViewInputFixture, TheWheelZoomsAReversedAxis)
+{
+    add_ramp(axes());
+    axes().xlim(10.0, 0.0);
+    axes().ylim(100.0, 0.0);
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));
+    EXPECT_LT(axes().x_limits().min - axes().x_limits().max, 10.0);
+    EXPECT_GT(axes().x_limits().min - axes().x_limits().max, 5.0);
+    EXPECT_LT(axes().y_limits().min - axes().y_limits().max, 100.0);
+    EXPECT_GT(axes().y_limits().min - axes().y_limits().max, 50.0);
+
+    for (int i = 0; i < 1000; ++i)
+        handler_.on_scroll(0.0, -1.0, px(0.5), py(0.5));
+    EXPECT_GT(axes().y_limits().min - axes().y_limits().max, 1e12);
+    EXPECT_LE(axes().y_limits().min - axes().y_limits().max, MAX_LINEAR_SPAN);
+
+    axes().ylim(100.0, 0.0);
+    for (int i = 0; i < 1000; ++i)
+        handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));
+    EXPECT_GT(axes().y_limits().min, axes().y_limits().max);
+}
+
 // Data of any size can be seen, and zoomed out from to well past it.
 TEST_F(ViewInputFixture, LargeValuesAreWithinReachOfTheWheel)
 {

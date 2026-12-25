@@ -306,7 +306,7 @@ pub(crate) fn encode_clear_annotations(figure_id: u64, axes_index: u32) -> Vec<u
     finish(fbb, root)
 }
 
-/// `REQ_ADD_KNOB`: an interactive knob; a name already used is ignored.
+/// `REQ_ADD_KNOB`: an interactive knob; a name the figure already uses is ignored.
 pub(crate) fn encode_add_knob(
     figure_id: u64,
     name: &str,
@@ -829,7 +829,8 @@ pub(crate) fn decode_subscribe_topic(data: &[u8]) -> Result<u32> {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SnapshotSummary {
     pub figure_ids: Vec<u64>,
-    pub knobs: Vec<(String, f32)>,
+    /// Figure id (0: an app's, for all its figures), name, value.
+    pub knobs: Vec<(u64, String, f32)>,
 }
 
 pub(crate) fn decode_snapshot_summary(data: &[u8]) -> Result<SnapshotSummary> {
@@ -852,7 +853,7 @@ pub(crate) fn decode_snapshot_summary(data: &[u8]) -> Result<SnapshotSummary> {
     if let Some(knobs) = snap.knobs() {
         for k in knobs.iter() {
             if let Some(name) = k.name() {
-                out.knobs.push((name.to_string(), k.value()));
+                out.knobs.push((k.figure_id(), name.to_string(), k.value()));
             }
         }
     }

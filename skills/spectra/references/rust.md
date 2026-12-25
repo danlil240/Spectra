@@ -16,7 +16,7 @@ options struct, such as `hist_with` and `HistOptions`.
 - Series: `set_data`, `append`, `set_color("tab:orange")`, `set_line_width`, `set_line_style`,
   `set_marker`, `set_colormap`, `set_opacity`, `set_visible`, `remove`.
 - Figure: `subplot`, `subplot3d`, `subplots`, `suptitle`, `apply_style(PlotStyle::Paper)`,
-  `show_as_tab_of`, `to_png`, `to_svg`, `add_knob`, `animate`.
+  `show_as_tab_of`, `to_png`, `to_svg`, `add_knob`, `knob`, `animate`.
 - Any other property, several in one message: `set()` on a figure, axes, series or annotation takes the
   enums of `spectra_plot::props`, which list every property with its default. A value the backend
   cannot take, or a property of another series type, is an error and nothing is sent.

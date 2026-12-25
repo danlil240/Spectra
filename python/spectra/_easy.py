@@ -74,6 +74,7 @@ from typing import (
 
 from . import _colors
 from . import _transport  # noqa: F401  (registers its fork hook first)
+from ._errors import BackendError
 from ._protocol import DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH
 from ._series import (
     _refuse_loose_points, _surface_grid, _surface_mesh, _unmasked, _validate_1d_lengths)
@@ -421,7 +422,8 @@ class _EasyState:
         self._pending_knobs: List[dict] = []
         self._interactive_bindings: List = []
         self._interactive_started = False
-        self._knob_values: dict = {}
+        self._knob_values: dict = {}   # (figure id, name) → value
+        self._knob_specs: dict = {}   # (figure id, name) → the (value, min, max) it began with
 
     def _ensure_session(self):
         """Lazily create the backend session, again when its backend has ended."""
@@ -534,15 +536,9 @@ class _EasyState:
         if not self._pending_knobs:
             return
         session = self._ensure_session()
-        for spec in self._pending_knobs:
-            try:
-                session._add_knob(
-                    spec["figure_id"], spec["name"], spec["value"], spec["min"], spec["max"]
-                )
-            except Exception:
-                pass
-            self._knob_values[spec["name"]] = spec["value"]
-        self._pending_knobs.clear()
+        pending, self._pending_knobs = self._pending_knobs, []
+        for spec in pending:
+            _send_knob(session, spec)
 
     def shutdown(self):
         """Clean shutdown — stop live threads, close session."""
@@ -562,6 +558,7 @@ class _EasyState:
         _inline._settings.pending.clear()
         _inline._settings.cell_touched = False
         self._knob_values.clear()
+        self._knob_specs.clear()
         if self._session is not None:
             try:
                 self._session.close()
@@ -1981,22 +1978,22 @@ def fplot(
 _REF_SPAN = 1e12
 
 
-def _knob_list(knobs: dict, names: List[str]) -> Optional[List[float]]:
-    """The values of the sliders ``names``; None while one is not in the backend yet."""
-    if any(n not in knobs for n in names):
+def _knob_list(knobs: dict, keys: List[Tuple[int, str]]) -> Optional[List[float]]:
+    """The values of the sliders ``keys``; None while one is not in the backend yet."""
+    if any(k not in knobs for k in keys):
         return None
-    return [float(knobs[n]) for n in names]
+    return [float(knobs[k]) for k in keys]
 
 
 class _InteractiveHLine:
-    __slots__ = ("series", "knob_name")
+    __slots__ = ("series", "knob")
 
-    def __init__(self, series, knob_name: str) -> None:
+    def __init__(self, series, knob: Tuple[int, str]) -> None:
         self.series = series
-        self.knob_name = knob_name
+        self.knob = knob
 
     def values(self, knobs: dict) -> Optional[List[float]]:
-        return _knob_list(knobs, [self.knob_name])
+        return _knob_list(knobs, [self.knob])
 
     def apply(self, values: List[float]) -> None:
         y = values[0]
@@ -2004,14 +2001,14 @@ class _InteractiveHLine:
 
 
 class _InteractiveVLine:
-    __slots__ = ("series", "knob_name")
+    __slots__ = ("series", "knob")
 
-    def __init__(self, series, knob_name: str) -> None:
+    def __init__(self, series, knob: Tuple[int, str]) -> None:
         self.series = series
-        self.knob_name = knob_name
+        self.knob = knob
 
     def values(self, knobs: dict) -> Optional[List[float]]:
-        return _knob_list(knobs, [self.knob_name])
+        return _knob_list(knobs, [self.knob])
 
     def apply(self, values: List[float]) -> None:
         x = values[0]
@@ -2019,42 +2016,72 @@ class _InteractiveVLine:
 
 
 class _InteractiveFplot:
-    __slots__ = ("series", "func", "xs", "param_names")
+    __slots__ = ("series", "func", "xs", "params")
 
-    def __init__(self, series, func, xs: List[float], param_names: List[str]) -> None:
+    def __init__(self, series, func, xs: List[float], params: List[Tuple[int, str]]) -> None:
         self.series = series
         self.func = func
         self.xs = xs
-        self.param_names = param_names
+        self.params = params
 
     def values(self, knobs: dict) -> Optional[List[float]]:
-        return _knob_list(knobs, self.param_names)
+        return _knob_list(knobs, self.params)
 
     def apply(self, values: List[float]) -> None:
         ys = [float(self.func(x, *values)) for x in self.xs]
         self.series.set_data(self.xs, ys)
 
 
-def _queue_knob(ax, name: str, value: float, vmin: float, vmax: float) -> None:
+def _send_knob(session, spec: dict) -> None:
+    try:
+        session._add_knob(spec["figure_id"], spec["name"], spec["value"], spec["min"], spec["max"])
+    except BackendError as e:   # the plot is there all the same
+        import warnings
+
+        warnings.warn(f"no slider {spec['name']!r}: {e}", UserWarning, stacklevel=2)
+
+
+def _queue_knob(
+    ax, name: str, value: float, vmin: float, vmax: float, numbered: bool = False
+) -> Tuple[int, str]:
+    """Add a slider to the figure of @p ax; its key in the backend's knob values.
+
+    A figure has one slider of a name.  Another use of the name shares it, or,
+    if @p numbered, gets the next free number: "Y line 2".
+    """
+    specs = _state._knob_specs
+    if numbered:
+        base, n = name, 1
+        while (ax._figure_id, name) in specs:
+            n += 1
+            name = f"{base} {n}"
+    key = (ax._figure_id, name)
+    wanted = (float(value), float(vmin), float(vmax))
+    if key in specs:
+        if specs[key] != wanted:
+            import warnings
+
+            warnings.warn(
+                f"this figure has a slider {name!r} already ({specs[key][1]:g} to "
+                f"{specs[key][2]:g}, from {specs[key][0]:g}): it moves this one too, and the new "
+                "value and range are ignored. Another name gives a slider of its own",
+                UserWarning, stacklevel=3)
+        return key
+    specs[key] = wanted
+    _state._knob_values[key] = wanted[0]
     spec = {
         "figure_id": ax._figure_id,
         "name": name,
-        "value": float(value),
-        "min": float(vmin),
-        "max": float(vmax),
+        "value": wanted[0],
+        "min": wanted[1],
+        "max": wanted[2],
     }
-    _state._knob_values[name] = float(value)
     fig = _state._current_fig
     if fig is not None and id(fig) not in _state._pending_show:
-        session = _state._ensure_session()
-        try:
-            session._add_knob(
-                spec["figure_id"], spec["name"], spec["value"], spec["min"], spec["max"]
-            )
-        except Exception:
-            _state._pending_knobs.append(spec)
+        _send_knob(_state._ensure_session(), spec)
     else:
         _state._pending_knobs.append(spec)
+    return key
 
 
 def _poll_knob_values(session) -> dict:
@@ -2141,11 +2168,14 @@ def ihline(
     label: str = "",
     knob_name: str = "Y line",
 ):
-    """Interactive horizontal line — drag the PARAMETERS slider to move y."""
+    """Interactive horizontal line — drag the PARAMETERS slider to move y.
+
+    Lines with the same *knob_name* in one figure share a slider.
+    """
     series = hline(y, color=color, label=label)
     ax = _state._ensure_axes()
-    _queue_knob(ax, knob_name, y, ymin, ymax)
-    _bind_knobs(_InteractiveHLine(series, knob_name))
+    knob = _queue_knob(ax, knob_name, y, ymin, ymax, numbered=knob_name == "Y line")
+    _bind_knobs(_InteractiveHLine(series, knob))
     return series
 
 
@@ -2157,11 +2187,14 @@ def ivline(
     label: str = "",
     knob_name: str = "X line",
 ):
-    """Interactive vertical line — drag the PARAMETERS slider to move x."""
+    """Interactive vertical line — drag the PARAMETERS slider to move x.
+
+    Lines with the same *knob_name* in one figure share a slider.
+    """
     series = vline(x, color=color, label=label)
     ax = _state._ensure_axes()
-    _queue_knob(ax, knob_name, x, xmin, xmax)
-    _bind_knobs(_InteractiveVLine(series, knob_name))
+    knob = _queue_knob(ax, knob_name, x, xmin, xmax, numbered=knob_name == "X line")
+    _bind_knobs(_InteractiveVLine(series, knob))
     return series
 
 
@@ -2210,12 +2243,8 @@ def ifplot(
     _apply_series_style(series, color=color, width=width, **kwargs)
     _auto_fit_axes(ax, xs, ys)
 
-    param_names: List[str] = []
-    for name, value, vmin, vmax in param_specs:
-        _queue_knob(ax, name, value, vmin, vmax)
-        param_names.append(name)
-
-    _bind_knobs(_InteractiveFplot(series, func, xs, param_names))
+    knobs = [_queue_knob(ax, name, value, vmin, vmax) for name, value, vmin, vmax in param_specs]
+    _bind_knobs(_InteractiveFplot(series, func, xs, knobs))
     return series
 
 

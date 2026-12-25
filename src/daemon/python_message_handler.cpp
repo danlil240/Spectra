@@ -845,22 +845,24 @@ HandleResult handle_req_add_knob(DaemonContext& ctx, ClientSlot& slot, const ipc
     if (!may_change(ctx, slot, msg, req->figure_id))
         return HandleResult::Continue;
     ipc::SnapshotKnobState ks;
-    ks.name    = req->name;
-    ks.type    = 0;
-    ks.value   = req->value;
-    ks.min_val = req->lower;
-    ks.max_val = req->upper;
-    // A knob of the same name stays as it was, as with the old request.
+    ks.name      = req->name;
+    ks.type      = 0;
+    ks.value     = req->value;
+    ks.min_val   = req->lower;
+    ks.max_val   = req->upper;
+    ks.figure_id = req->figure_id;
+    // A knob of the same name in the figure stays as it was, as with the old request.
     // Windows get the knobs in their first snapshot; one that is open already
     // is told about a new knob.
     if (ctx.store.add_knob(ks))
     {
         ipc::DiffOp op;
-        op.type    = ipc::DiffOp::Type::SET_KNOB_VALUE;
-        op.str_val = ks.name;
-        op.f1      = ks.value;
-        op.f2      = ks.min_val;
-        op.f3      = ks.max_val;
+        op.type      = ipc::DiffOp::Type::SET_KNOB_VALUE;
+        op.figure_id = ks.figure_id;
+        op.str_val   = ks.name;
+        op.f1        = ks.value;
+        op.f2        = ks.min_val;
+        op.f3        = ks.max_val;
         ipc::StateDiffPayload diff;
         diff.base_revision = ctx.store.revision() - 1;
         diff.new_revision  = ctx.store.revision();

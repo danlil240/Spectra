@@ -267,7 +267,7 @@ class Session:
         return _codec_fb.decode_fb_resp_document(resp["payload"])
 
     def _add_knob(self, figure_id: int, name: str, value: float, lower: float, upper: float) -> None:
-        """An interactive knob (REQ_ADD_KNOB); a name already used is ignored."""
+        """An interactive knob (REQ_ADD_KNOB); a name the figure already uses is ignored."""
         payload = codec.encode_req_add_knob(figure_id, name, value, lower, upper)
         self._request(P.REQ_ADD_KNOB, payload)
 

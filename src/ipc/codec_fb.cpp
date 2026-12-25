@@ -348,6 +348,7 @@ static flatbuffers::Offset<fb::SnapshotKnobState> build_fb_knob(flatbuffers::Fla
     b.add_max_val(k.max_val);
     b.add_step(k.step);
     b.add_choices(choices_off);
+    b.add_figure_id(k.figure_id);
     return b.Finish();
 }
 
@@ -356,11 +357,12 @@ static SnapshotKnobState read_fb_knob(const fb::SnapshotKnobState* fb)
     SnapshotKnobState k;
     if (fb->name())
         k.name = fb->name()->str();
-    k.type    = fb->knob_type();
-    k.value   = fb->value();
-    k.min_val = fb->min_val();
-    k.max_val = fb->max_val();
-    k.step    = fb->step();
+    k.type      = fb->knob_type();
+    k.value     = fb->value();
+    k.min_val   = fb->min_val();
+    k.max_val   = fb->max_val();
+    k.step      = fb->step();
+    k.figure_id = fb->figure_id();
     if (fb->choices())
     {
         for (const auto* c : *fb->choices())

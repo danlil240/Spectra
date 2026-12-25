@@ -1148,9 +1148,11 @@ def test_sliders_update_their_series(easy, session, monkeypatch):
     easy.ihline(0.5, -1, 1)
     easy.ivline(0.25, -1, 1)
     # The backend has the sliders, at their first values.
-    assert easy._poll_knob_values(session) == {"a": 1.0, "b": 0.0, "Y line": 0.5, "X line": 0.25}
+    assert easy._poll_knob_values(session) == {
+        (fig.id, "a"): 1.0, (fig.id, "b"): 0.0, (fig.id, "Y line"): 0.5, (fig.id, "X line"): 0.25}
 
-    knobs = {"a": 2.0, "b": 3.0, "Y line": -0.5, "X line": 0.75}   # the user drags them
+    knobs = {(fig.id, "a"): 2.0, (fig.id, "b"): 3.0, (fig.id, "Y line"): -0.5,
+             (fig.id, "X line"): 0.75}   # the user drags them
     monkeypatch.setattr(easy, "_poll_knob_values", lambda s: dict(knobs))
 
     def points(i):
@@ -1165,9 +1167,38 @@ def test_sliders_update_their_series(easy, session, monkeypatch):
     monkeypatch.setattr(type(curve), "set_data", lambda self, x, y: sent.append(self))
     time.sleep(0.3)
     assert sent == []
-    knobs["a"] = 4.0
+    knobs[fig.id, "a"] = 4.0
     _wait_for(lambda: sent)
     assert sent == [curve]
+
+
+def test_every_interactive_line_has_a_slider_of_its_own(easy, session):
+    # Another script, whose figure has a slider of the same name.
+    local = session._socket_path == ""   # a local session is alone
+    other = session if local else Session(socket=session._socket_path, auto_launch=False)
+    theirs = other.figure("theirs")
+    other._add_knob(theirs.id, "Y line", 1.0, 0.0, 10.0)
+    fig = easy.gcf()
+    easy.ihline(2.0, 0, 10)
+    easy.ihline(700.0, 0, 1000)
+    easy.ivline(0.25)
+    easy.ihline(3.0, 0, 10, knob_name="level")
+    with pytest.warns(UserWarning, match="'level' already .0 to 10, from 3."):
+        easy.ihline(4.0, 0, 10, knob_name="level")
+    assert easy._poll_knob_values(session) == {
+        (theirs.id, "Y line"): 1.0, (fig.id, "Y line"): 2.0, (fig.id, "Y line 2"): 700.0,
+        (fig.id, "X line"): 0.25, (fig.id, "level"): 3.0}
+
+    def heights():
+        data = _doc(session, fig.id)["data"]
+        return [_xy(data[i])[0][1] for i in range(len(data))]
+
+    _wait_for(lambda: heights()[4] == 3.0)   # one slider moves both
+    assert heights()[:2] == [2.0, 700.0]
+    theirs.close()
+    assert (theirs.id, "Y line") not in easy._poll_knob_values(session)
+    if not local:
+        other.close()
 
 
 def test_ipc_sleep_does_not_wait_for_a_message_another_thread_read(backend_session, monkeypatch):

@@ -705,7 +705,7 @@ def decode_fb_snapshot_figure_ids(data: bytes) -> list:
 
 
 def decode_fb_snapshot_knobs(data: bytes) -> dict:
-    """Extract knob name → value from a STATE_SNAPSHOT / RESP_SNAPSHOT payload."""
+    """(figure id, knob name) → value of a STATE_SNAPSHOT / RESP_SNAPSHOT payload."""
     from ._fb_generated.spectra.ipc.fb.StateSnapshotPayload import StateSnapshotPayload
 
     raw = _strip(data)
@@ -718,6 +718,6 @@ def decode_fb_snapshot_knobs(data: bytes) -> dict:
             continue
         name = k.Name()
         if name:
-            out[name.decode("utf-8")] = float(k.Value())
+            out[k.FigureId(), name.decode("utf-8")] = float(k.Value())
     return out
 

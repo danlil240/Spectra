@@ -419,6 +419,21 @@ fn knobs_read_back() {
     let fig = s.figure("knobs").unwrap();
     fig.add_knob("gain", 0.25, 0.0, 1.0).unwrap();
     assert!(fig.add_knob("bad", 0.0, 1.0, 0.0).is_err());
+    // Another program's knob of that name is another knob, and so is the
+    // one of a second figure.
+    let theirs = connect(socket().unwrap());
+    let their_fig = theirs.figure("theirs").unwrap();
+    their_fig.add_knob("gain", 0.75, 0.0, 1.0).unwrap();
+    let second = s.figure("second").unwrap();
+    second.add_knob("level", 3.0, 0.0, 5.0).unwrap();
+    fig.add_knob("level", 2.0, 0.0, 5.0).unwrap();
+    assert_eq!(theirs.knob("gain").unwrap(), Some(0.75));
+    assert_eq!(second.knob("level").unwrap(), Some(3.0));
+    assert_eq!(fig.knob("level").unwrap(), Some(2.0));
+    assert_eq!(second.knob("gain").unwrap(), None);
+    // It goes with its figure.
+    second.close().unwrap();
+    assert_eq!(second.knob("level").unwrap(), None);
     let v = s.knob("gain").unwrap();
     assert_eq!(v, Some(0.25));
 }

@@ -86,8 +86,15 @@ class SnapshotKnobState(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         return o == 0
 
+    # SnapshotKnobState
+    def FigureId(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
+        return 0
+
 def SnapshotKnobStateStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def Start(builder):
     SnapshotKnobStateStart(builder)
@@ -139,6 +146,12 @@ def SnapshotKnobStateStartChoicesVector(builder, numElems):
 
 def StartChoicesVector(builder, numElems):
     return SnapshotKnobStateStartChoicesVector(builder, numElems)
+
+def SnapshotKnobStateAddFigureId(builder, figureId):
+    builder.PrependUint64Slot(7, figureId, 0)
+
+def AddFigureId(builder, figureId):
+    SnapshotKnobStateAddFigureId(builder, figureId)
 
 def SnapshotKnobStateEnd(builder):
     return builder.EndObject()

@@ -93,9 +93,8 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
         const float mid_y = vp.y + vp.h * 0.5f;
         if (mid_x < area.x || mid_x > area.x + area.w || mid_y < area.y || mid_y > area.y + area.h)
             continue;   // scrolled out of view
-        // Just wider than the subtitle so empty_state()'s left-aligned wrap
-        // reads centred; tall enough for icon, title, two subtitle lines and
-        // the button.
+        // Wide enough for the subtitle in one line, up to the usual width; tall
+        // enough for icon, title, two subtitle lines and the button.
         const float text_w  = ImGui::CalcTextSize(subtitle.c_str()).x + ui::tokens::SPACE_2 * s;
         const float block_w = std::min({ui::tokens::EMPTY_STATE_MAX_WIDTH * s,
                                         vp.w - 32.0f * s,

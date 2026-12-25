@@ -1538,15 +1538,32 @@ int empty_state(ui::Icon                          icon,
     if (subtitle && subtitle[0] != '\0')
     {
         ImGui::Dummy(ImVec2(0.0f, tokens::SPACE_1 * s));
-        // PushTextWrapPos takes a window-local x, like start_x.
-        ImGui::PushTextWrapPos(start_x + max_w);
         ImGui::PushStyleColor(
             ImGuiCol_Text,
             ImVec4(c.text_tertiary.r, c.text_tertiary.g, c.text_tertiary.b, c.text_tertiary.a));
-        ImGui::SetCursorPosX(start_x);
-        ImGui::TextWrapped("%s", subtitle);
+        // Wrapped by hand: every line is centred, like the title.
+        ImGui::BeginGroup();
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+        const char* const end = subtitle + std::strlen(subtitle);
+        for (const char* line = subtitle; line < end;)
+        {
+            const char* stop =
+                static_cast<const char*>(std::memchr(line, '\n', static_cast<size_t>(end - line)));
+            stop = ImGui::GetFont()->CalcWordWrapPosition(ImGui::GetFontSize(),
+                                                          line,
+                                                          stop ? stop : end,
+                                                          max_w);
+            if (stop == line)
+                ++stop;
+            ImGui::SetCursorPosX(start_x + (max_w - ImGui::CalcTextSize(line, stop).x) * 0.5f);
+            ImGui::TextUnformatted(line, stop);
+            line = stop;
+            while (line < end && (*line == ' ' || *line == '\n'))
+                ++line;
+        }
+        ImGui::PopStyleVar();
+        ImGui::EndGroup();
         ImGui::PopStyleColor();
-        ImGui::PopTextWrapPos();
     }
 
     int clicked = -1;

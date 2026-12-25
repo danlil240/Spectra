@@ -5,10 +5,13 @@
     #include <algorithm>
     #include <cstring>
     #include <imgui.h>
+    #include <imgui_internal.h>
     #include <cmath>
     #include <spectra/logger.hpp>
 
     #include "command_registry.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
+    #include "ui/overlay/overlay_text_fit.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
     #include "shortcut_manager.hpp"
@@ -231,6 +234,15 @@ bool CommandPalette::draw(float window_width, float window_height)
 
     const auto& colors = ui::theme();
 
+    // Everything grows with the UI scale, as the text does.
+    const float s             = ui::overlay_scale();
+    const float row_h         = RESULT_ITEM_HEIGHT * s;
+    const float space_1       = ui::tokens::SPACE_1 * s;
+    const float space_2       = ui::tokens::SPACE_2 * s;
+    const float space_3       = ui::tokens::SPACE_3 * s;
+    const float space_4       = ui::tokens::SPACE_4 * s;
+    const float window_margin = space_4;
+
     // ─── Compute content height ────────────────────────────────────────────
     // Use measured_content_ from previous frame (actual ImGui cursor delta).
     // Fall back to constant-based estimate when no measurement exists yet.
@@ -253,43 +265,47 @@ bool CommandPalette::draw(float window_width, float window_height)
             {
                 prev_cat = group_label(result);
                 // Dummy + text + dummy, each followed by ItemSpacing
-                total_content_h += CATEGORY_HEADER_HEIGHT + sp * 2;
+                total_content_h += CATEGORY_HEADER_HEIGHT * s + sp * 2;
             }
-            total_content_h += RESULT_ITEM_HEIGHT + sp;
+            total_content_h += row_h + sp;
         }
         if (results_.empty())
-            total_content_h = RESULT_ITEM_HEIGHT + ui::tokens::SPACE_4;   // "No matching commands"
+            total_content_h = row_h + space_4;   // "No matching commands"
     }
     content_height_ = total_content_h;
 
     // Compute palette height: overhead (input + separator + padding) + content, capped at max.
     // measured_overhead_ is updated each frame from GetContentRegionAvail; use conservative
     // fallback on first frame (before we have a measurement).
-    float overhead  = (measured_overhead_ > 1.0f) ? measured_overhead_ : 80.0f;
-    float palette_h = std::min(PALETTE_MAX_HEIGHT, overhead + total_content_h);
+    float overhead  = (measured_overhead_ > 1.0f) ? measured_overhead_ : 80.0f * s;
+    float palette_y = window_height * 0.2f;
+    float palette_h =
+        std::min({PALETTE_MAX_HEIGHT * s,
+                  overhead + total_content_h,
+                  std::max(overhead + row_h, window_height - palette_y - window_margin)});
     // visible_height_ is refined later via GetContentRegionAvail; use estimate for scrollbar.
     visible_height_  = palette_h - overhead;
     float max_scroll = std::max(0.0f, content_height_ - visible_height_);
     bool  scrollable = max_scroll > 0.5f;
 
     // ─── Palette geometry (computed early for scrollbar hit-testing) ─────────
-    float palette_w = PALETTE_WIDTH * scale_;
+    float palette_w =
+        std::min(PALETTE_WIDTH * s, std::max(1.0f, window_width - window_margin * 2.0f)) * scale_;
     float palette_x = (window_width - palette_w) * 0.5f;
-    float palette_y = window_height * 0.2f;
 
     // Scrollbar geometry
-    constexpr float SB_WIDTH_THIN = 4.0f;
-    constexpr float SB_WIDTH_WIDE = 7.0f;
-    constexpr float SB_MARGIN     = 3.0f;
-    constexpr float SB_MIN_THUMB  = 28.0f;
-    constexpr float SB_HIT_PAD    = 8.0f;   // Extra hit-test padding
+    const float SB_WIDTH_THIN = 4.0f * s;
+    const float SB_WIDTH_WIDE = 7.0f * s;
+    const float SB_MARGIN     = 3.0f * s;
+    const float SB_MIN_THUMB  = 28.0f * s;
+    const float SB_HIT_PAD    = 8.0f * s;   // Extra hit-test padding
 
     // Results region screen coords
-    float results_top_y = palette_y + INPUT_HEIGHT + ui::tokens::SPACE_2;
+    float results_top_y = palette_y + INPUT_HEIGHT * s + space_2;
     float results_bot_y = results_top_y + visible_height_;
 
-    float sb_track_top = results_top_y + 4.0f;
-    float sb_track_bot = results_bot_y - 4.0f;
+    float sb_track_top = results_top_y + 4.0f * s;
+    float sb_track_bot = results_bot_y - 4.0f * s;
     float sb_track_h   = sb_track_bot - sb_track_top;
 
     float sb_thumb_h   = 0.0f;
@@ -368,9 +384,9 @@ bool CommandPalette::draw(float window_width, float window_height)
         {
             float wheel = -io.MouseWheel;
             // Direct target offset — no separate velocity accumulation that causes bounce
-            scroll_target_ += wheel * SCROLL_SPEED;
+            scroll_target_ += wheel * SCROLL_SPEED * s;
             // Give a gentle velocity for momentum (proportional to wheel, not additive)
-            scroll_velocity_ = wheel * SCROLL_SPEED * 4.0f;
+            scroll_velocity_ = wheel * SCROLL_SPEED * s * 4.0f;
             io.MouseWheel    = 0.0f;
             scrolling        = true;
         }
@@ -434,44 +450,37 @@ bool CommandPalette::draw(float window_width, float window_height)
             scrollbar_opacity_ = 0.0f;
     }
 
-    // ─── Draw overlay on FOREGROUND draw list (above all ImGui windows) ─────
-    // NOTE: the foreground draw list renders AFTER every window's own draw list
-    // (including this palette's window, drawn below via ImGui::Begin). A filled
-    // rect covering the palette bounds here would therefore darken the palette
-    // itself. Instead, dim/shadow only the margin OUTSIDE the palette's own
-    // bounding rect via 4 surrounding strips ("donut" fill), never touching the
-    // interior where the palette window renders.
-    ImDrawList* fg = ImGui::GetForegroundDrawList();
-
-    auto draw_donut = [&](ImVec2 outer_min, ImVec2 outer_max, ImU32 col)
-    {
-        // Top strip
-        fg->AddRectFilled(outer_min, ImVec2(outer_max.x, palette_y), col);
-        // Bottom strip
-        fg->AddRectFilled(ImVec2(outer_min.x, palette_y + palette_h), outer_max, col);
-        // Left strip
-        fg->AddRectFilled(ImVec2(outer_min.x, palette_y),
-                          ImVec2(palette_x, palette_y + palette_h),
-                          col);
-        // Right strip
-        fg->AddRectFilled(ImVec2(palette_x + palette_w, palette_y),
-                          ImVec2(outer_max.x, palette_y + palette_h),
-                          col);
-    };
-
+    // ─── Dimming and shadow, in a window of their own below the palette ─────
+    // (on the foreground list they would darken the palette itself, or leave
+    // out a square around its round corners).
     ImU32 overlay_col = IM_COL32(static_cast<int>(colors.bg_overlay.r * 255),
                                  static_cast<int>(colors.bg_overlay.g * 255),
                                  static_cast<int>(colors.bg_overlay.b * 255),
                                  static_cast<int>(colors.bg_overlay.a * opacity_ * 0.5f * 255));
-    draw_donut(ImVec2(0, 0), ImVec2(window_width, window_height), overlay_col);
-
-    // Layered shadow (drawn only in the margin around the palette, not over it)
-    draw_donut(ImVec2(palette_x - 4, palette_y - 2),
-               ImVec2(palette_x + palette_w + 4, palette_y + palette_h + 12),
-               IM_COL32(0, 0, 0, static_cast<int>(30 * opacity_)));
-    draw_donut(ImVec2(palette_x - 1, palette_y),
-               ImVec2(palette_x + palette_w + 1, palette_y + palette_h + 4),
-               IM_COL32(0, 0, 0, static_cast<int>(50 * opacity_)));
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(ImVec2(window_width, window_height));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::Begin("##command_palette_dim",
+                 nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs
+                     | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings
+                     | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking);
+    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    ImDrawList* dim = ImGui::GetWindowDrawList();
+    dim->AddRectFilled(ImVec2(0, 0), ImVec2(window_width, window_height), overlay_col);
+    constexpr int SHADOW_LAYERS = 6;
+    for (int i = SHADOW_LAYERS; i >= 1; --i)
+    {
+        const float spread = 2.0f * s * static_cast<float>(i);
+        dim->AddRectFilled(
+            ImVec2(palette_x - spread * 0.5f, palette_y),
+            ImVec2(palette_x + palette_w + spread * 0.5f, palette_y + palette_h + spread),
+            IM_COL32(0, 0, 0, static_cast<int>(14 * opacity_)),
+            ui::tokens::RADIUS_LG * s + spread * 0.5f);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
 
     // ─── Click outside palette to dismiss (any mouse button) ───────────────
     if (ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) || ImGui::IsMouseClicked(2))
@@ -491,9 +500,8 @@ bool CommandPalette::draw(float window_width, float window_height)
     ImGui::SetNextWindowSize(ImVec2(palette_w, palette_h));
     ImGui::SetNextWindowFocus();
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_LG);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_2));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_LG * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(space_2, space_2));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
     ImGui::PushStyleColor(
         ImGuiCol_WindowBg,
@@ -513,9 +521,8 @@ bool CommandPalette::draw(float window_width, float window_height)
     if (ImGui::Begin("##command_palette", nullptr, palette_flags))
     {
         // Search input
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_SM);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                            ImVec2(ui::tokens::SPACE_3, ui::tokens::SPACE_2));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_SM * s);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(space_3, space_2));
         ImGui::PushStyleColor(
             ImGuiCol_FrameBg,
             ImVec4(colors.bg_tertiary.r, colors.bg_tertiary.g, colors.bg_tertiary.b, 1.0f));
@@ -523,7 +530,7 @@ bool CommandPalette::draw(float window_width, float window_height)
             ImGuiCol_Text,
             ImVec4(colors.text_primary.r, colors.text_primary.g, colors.text_primary.b, 1.0f));
 
-        ImGui::SetNextItemWidth(palette_w - ui::tokens::SPACE_4);
+        ImGui::SetNextItemWidth(palette_w - space_4);
 
         if (focus_input_)
         {
@@ -603,10 +610,10 @@ bool CommandPalette::draw(float window_width, float window_height)
                         ui::ensure_contrast(colors.text_tertiary, colors.bg_elevated, 4.8f);
                     ImGui::PushStyleColor(ImGuiCol_Text,
                                           ImVec4(header_ink.r, header_ink.g, header_ink.b, 1.0f));
-                    ImGui::Dummy(ImVec2(0, ui::tokens::SPACE_1));
+                    ImGui::Dummy(ImVec2(0, space_1));
                     ImGui::TextUnformatted(current_category.data(),
                                            current_category.data() + current_category.size());
-                    ImGui::Dummy(ImVec2(0, ui::tokens::SPACE_1 * 0.5f));
+                    ImGui::Dummy(ImVec2(0, space_1 * 0.5f));
                     ImGui::PopStyleColor();
                     if (font_heading_)
                         ImGui::PopFont();
@@ -624,17 +631,17 @@ bool CommandPalette::draw(float window_width, float window_height)
                 if (is_selected)
                 {
                     ImGui::GetWindowDrawList()->AddRectFilled(
-                        ImVec2(item_pos.x + 3, item_pos.y + 1),
-                        ImVec2(item_pos.x + item_w - 3, item_pos.y + RESULT_ITEM_HEIGHT - 1),
+                        ImVec2(item_pos.x + 3 * s, item_pos.y + s),
+                        ImVec2(item_pos.x + item_w - 3 * s, item_pos.y + row_h - s),
                         IM_COL32(static_cast<int>(colors.accent_muted.r * 255),
                                  static_cast<int>(colors.accent_muted.g * 255),
                                  static_cast<int>(colors.accent_muted.b * 255),
                                  60),
-                        ui::tokens::RADIUS_MD);
+                        ui::tokens::RADIUS_MD * s);
                 }
 
                 ImGui::PushID(i);
-                if (ImGui::InvisibleButton("##item", ImVec2(item_w, RESULT_ITEM_HEIGHT)))
+                if (ImGui::InvisibleButton("##item", ImVec2(item_w, row_h)))
                 {
                     if (result.command->callback && result.command->enabled)
                     {
@@ -653,9 +660,8 @@ bool CommandPalette::draw(float window_width, float window_height)
                     selected_index_ = i;
                 }
 
-                ImVec2 text_pos(
-                    item_pos.x + ui::tokens::SPACE_3,
-                    item_pos.y + (RESULT_ITEM_HEIGHT - ImGui::GetTextLineHeight()) * 0.5f);
+                ImVec2 text_pos(item_pos.x + space_3,
+                                item_pos.y + (row_h - ImGui::GetTextLineHeight()) * 0.5f);
 
                 if (font_body_)
                     ImGui::PushFont(font_body_);
@@ -665,26 +671,18 @@ bool CommandPalette::draw(float window_width, float window_height)
                 const bool        usable     = result.command->enabled && reason.empty();
                 if (!usable)
                     label_text += reason.empty() ? " (unavailable)" : " (" + reason + ")";
-                ImGui::GetWindowDrawList()->AddText(
-                    text_pos,
-                    IM_COL32(static_cast<int>(colors.text_primary.r * 255),
-                             static_cast<int>(colors.text_primary.g * 255),
-                             static_cast<int>(colors.text_primary.b * 255),
-                             usable ? 255 : 140),
-                    label_text.c_str());
-
                 const std::string live_shortcut = shortcut_text(result.command->id);
-                float             right_edge    = item_pos.x + item_w - ui::tokens::SPACE_3;
+                float             right_edge    = item_pos.x + item_w - space_3;
                 if (!live_shortcut.empty())
                 {
                     ImVec2 shortcut_size = ImGui::CalcTextSize(live_shortcut.c_str());
-                    float  badge_x = item_pos.x + item_w - shortcut_size.x - ui::tokens::SPACE_4;
-                    float  badge_y = text_pos.y;
+                    float  badge_x       = item_pos.x + item_w - shortcut_size.x - space_4;
+                    float  badge_y       = text_pos.y;
 
-                    ImVec2 badge_min(badge_x - ui::tokens::SPACE_2, badge_y - 3);
-                    ImVec2 badge_max(badge_x + shortcut_size.x + ui::tokens::SPACE_2,
-                                     badge_y + shortcut_size.y + 3);
-                    right_edge = badge_min.x - ui::tokens::SPACE_2;
+                    ImVec2 badge_min(badge_x - space_2, badge_y - 3 * s);
+                    ImVec2 badge_max(badge_x + shortcut_size.x + space_2,
+                                     badge_y + shortcut_size.y + 3 * s);
+                    right_edge = badge_min.x - space_2;
 
                     ImGui::GetWindowDrawList()->AddRectFilled(
                         badge_min,
@@ -693,7 +691,7 @@ bool CommandPalette::draw(float window_width, float window_height)
                                  static_cast<int>(colors.bg_tertiary.g * 255),
                                  static_cast<int>(colors.bg_tertiary.b * 255),
                                  255),
-                        ui::tokens::RADIUS_SM);
+                        ui::tokens::RADIUS_SM * s);
 
                     ImGui::GetWindowDrawList()->AddRect(
                         badge_min,
@@ -702,7 +700,7 @@ bool CommandPalette::draw(float window_width, float window_height)
                                  static_cast<int>(colors.border_subtle.g * 255),
                                  static_cast<int>(colors.border_subtle.b * 255),
                                  100),
-                        ui::tokens::RADIUS_SM);
+                        ui::tokens::RADIUS_SM * s);
 
                     // Opaque fill above, so the badge ink only has to clear WCAG AA
                     // against bg_tertiary (with a little headroom for AA sampling).
@@ -717,14 +715,28 @@ bool CommandPalette::draw(float window_width, float window_height)
                         live_shortcut.c_str());
                 }
 
+                // A long reason ends before the keys instead of running below them.
+                label_text = ui::overlay_fit::ellipsize(
+                    label_text,
+                    right_edge - text_pos.x,
+                    [](std::string_view t)
+                    { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; });
+                ImGui::GetWindowDrawList()->AddText(
+                    text_pos,
+                    IM_COL32(static_cast<int>(colors.text_primary.r * 255),
+                             static_cast<int>(colors.text_primary.g * 255),
+                             static_cast<int>(colors.text_primary.b * 255),
+                             usable ? 255 : 140),
+                    label_text.c_str());
+
                 // When searching, show the command's category inline as a subtle tag
                 // rather than repeating fragmented section headers between rows.
                 if (!show_group_headers && !result.command->category.empty())
                 {
-                    ImVec2 cat_sz  = ImGui::CalcTextSize(result.command->category.c_str());
-                    float  cat_x   = right_edge - cat_sz.x;
-                    float  label_r = text_pos.x + ImGui::CalcTextSize(label_text.c_str()).x
-                                    + ui::tokens::SPACE_3;
+                    ImVec2 cat_sz = ImGui::CalcTextSize(result.command->category.c_str());
+                    float  cat_x  = right_edge - cat_sz.x;
+                    float  label_r =
+                        text_pos.x + ImGui::CalcTextSize(label_text.c_str()).x + space_3;
                     if (cat_x > label_r)
                     {
                         const ui::Color cat_ink =
@@ -749,7 +761,7 @@ bool CommandPalette::draw(float window_width, float window_height)
             {
                 scroll_to_selected_ = false;
                 float item_y        = selected_item_y;
-                float item_bottom   = item_y + RESULT_ITEM_HEIGHT;
+                float item_bottom   = item_y + row_h;
 
                 if (item_y < scroll_target_)
                 {
@@ -778,7 +790,7 @@ bool CommandPalette::draw(float window_width, float window_height)
                                          colors.text_tertiary.g,
                                          colors.text_tertiary.b,
                                          0.6f));
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ui::tokens::SPACE_4);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + space_4);
             ImGui::SetCursorPosX((palette_w - ImGui::CalcTextSize("No matching commands").x)
                                  * 0.5f);
             ImGui::TextUnformatted("No matching commands");
@@ -792,6 +804,7 @@ bool CommandPalette::draw(float window_width, float window_height)
     ImGui::PopStyleVar(3);
 
     // ─── Draw custom scrollbar on foreground (above everything) ─────────────
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
     if (scrollable && sb_thumb_h > 0.0f && scrollbar_opacity_ > 0.01f)
     {
         // Recompute thumb position with final scroll_offset_ (may have changed)

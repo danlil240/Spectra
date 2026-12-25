@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <exception>
+#include <new>
 
 namespace spectra::logs
 {
@@ -11,6 +13,22 @@ std::string LogField::full_name() const
     if (path.empty())
         return topic;
     return topic + "/" + path;
+}
+
+bool LogReader::try_open(const std::string& path)
+{
+    try
+    {
+        return open(path);
+    }
+    catch (const std::bad_alloc&)
+    {
+        return fail("Not enough memory to read this file");
+    }
+    catch (const std::exception& e)
+    {
+        return fail(e.what());
+    }
 }
 
 bool LogReader::read_range(size_t field_index, double t0, double t1, LogSeries& out) const

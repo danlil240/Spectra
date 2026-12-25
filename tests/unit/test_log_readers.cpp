@@ -23,6 +23,8 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <new>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -324,6 +326,42 @@ TEST(LogReaderRegistry, CustomFormatsCanBeRegisteredAndRemoved)
     EXPECT_TRUE(reg.unregister_format("Fake"));
     EXPECT_FALSE(reg.unregister_format("Fake"));
     EXPECT_EQ(reg.detect(path), "");
+    std::filesystem::remove(path);
+}
+
+TEST(LogReaderRegistry, AReaderThatThrowsFailsToOpen)
+{
+    class ThrowingReader final : public LogReader
+    {
+       public:
+        explicit ThrowingReader(bool memory) : memory_(memory) {}
+        std::string_view format_name() const override { return "Throwing"; }
+        bool             open(const std::string&) override
+        {
+            if (memory_)
+                throw std::bad_alloc();
+            throw std::runtime_error("a decoder gave up");
+        }
+        const std::vector<LogField>& fields() const override { return fields_; }
+        bool                         read(size_t, LogSeries&) const override { return false; }
+
+       private:
+        bool                  memory_;
+        std::vector<LogField> fields_;
+    };
+    const std::string path = temp_path("data.throws");
+    write_bytes(path, {1, 2, 3});
+    for (const bool memory : {false, true})
+    {
+        LogReaderRegistry reg;
+        reg.register_format({"Throwing", {"throws"}},
+                            [memory] { return std::make_unique<ThrowingReader>(memory); });
+        std::string error;
+        EXPECT_EQ(reg.open(path, &error), nullptr);
+        EXPECT_EQ(error,
+                  memory ? "Throwing: Not enough memory to read this file"
+                         : "Throwing: a decoder gave up");
+    }
     std::filesystem::remove(path);
 }
 
@@ -630,6 +668,34 @@ TEST(Ros2Msg, RejectsTruncatedAndUnsupportedData)
     EXPECT_NE(error.find("wstring"), std::string::npos);
 }
 
+// Nothing in a message bounds how many elements without a byte it can have.
+TEST(Ros2Msg, TypesWithoutAByteTakeNoTime)
+{
+    ros2msg::Schema schema;
+    std::string     text = "Empty[] e\nn0[4000000000] deep\nint32 after\n";
+    const auto      type = [&](const std::string& name, const std::string& fields)
+    { text += std::string(80, '=') + "\nMSG: a/" + name + "\n" + fields; };
+    type("Empty", "");
+    for (int i = 0; i < 25; ++i)
+    {
+        const std::string next = i < 24 ? "n" + std::to_string(i + 1) : "Empty";
+        type("n" + std::to_string(i), next + " a\n" + next + " b\n" + next + " c\n");
+    }
+    ASSERT_TRUE(schema.parse("a/M", text));
+    CdrWriter w;
+    w.put<uint32_t>(4294967280u).put<int32_t>(7);
+    std::vector<std::string> paths;
+    std::string              error;
+    EXPECT_TRUE(ros2msg::decode_cdr(
+        schema,
+        w.bytes(),
+        [&](std::string_view path, double, const ros2msg::FieldDef&) { paths.emplace_back(path); },
+        {},
+        &error))
+        << error;
+    EXPECT_EQ(paths, std::vector<std::string>{"after"});
+}
+
 // ─── MCAP ────────────────────────────────────────────────────────────────────
 
 #ifdef SPECTRA_HAS_MCAP
@@ -889,6 +955,111 @@ TEST(McapLogReader, NamesTheArraysItLeavesOut)
         << all;
     EXPECT_NE(all.find("fixed"), std::string::npos) << all;
     std::filesystem::remove(path);
+}
+
+namespace
+{
+struct JsonMessage
+{
+    int         channel = 0;
+    double      time    = 0.0;
+    std::string text;
+};
+
+// One JSON channel per topic; `schemas` gives each the text of its schema.
+std::string write_json_mcap(const std::string&              name,
+                            const std::vector<std::string>& topics,
+                            const std::vector<std::string>& schemas,
+                            const std::vector<JsonMessage>& messages)
+{
+    const std::string       path = temp_path(name);
+    mcap::McapWriter        writer;
+    mcap::McapWriterOptions opts("spectra-test");
+    opts.compression = mcap::Compression::None;
+    EXPECT_TRUE(writer.open(path, opts).ok());
+    std::vector<mcap::ChannelId> ids;
+    for (size_t i = 0; i < topics.size(); ++i)
+    {
+        mcap::Schema schema("Value", "jsonschema", schemas[i]);
+        writer.addSchema(schema);
+        mcap::Channel channel(topics[i], "json", schema.id);
+        writer.addChannel(channel);
+        ids.push_back(channel.id);
+    }
+    for (const JsonMessage& message : messages)
+    {
+        mcap::Message m;
+        m.channelId   = ids[static_cast<size_t>(message.channel)];
+        m.logTime     = static_cast<uint64_t>(message.time * 1e9);
+        m.publishTime = m.logTime;
+        m.data        = reinterpret_cast<const std::byte*>(message.text.data());
+        m.dataSize    = message.text.size();
+        EXPECT_TRUE(writer.write(m).ok());
+    }
+    writer.close();
+    return path;
+}
+}   // namespace
+
+TEST(McapLogReader, ADeeplyNestedMessageIsSkipped)
+{
+    constexpr size_t  DEPTH = 200'000;
+    const std::string deep =
+        R"({"v": 1, "z": )" + std::string(DEPTH, '[') + "2" + std::string(DEPTH, ']') + "}";
+    const std::string path =
+        write_json_mcap("deep.mcap", {"/a"}, {"{}"}, {{0, 1.0, deep}, {0, 2.0, R"({"v": 3})"}});
+    McapLogReader reader;
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    ASSERT_EQ(reader.fields().size(), 1u);
+    EXPECT_EQ(reader.fields()[0].sample_count, 2u);
+    ASSERT_EQ(reader.warnings().size(), 1u);
+    EXPECT_EQ(reader.warnings()[0],
+              "/a: 1 message(s) could not be fully decoded (nested too deeply)");
+    std::filesystem::remove(path);
+}
+
+// The library allocates the size a chunk says it unpacks to.
+TEST(McapLogReader, AChunkOfAnImpossibleSizeIsRefused)
+{
+    std::vector<mcap::Compression> kinds = {mcap::Compression::None};
+    #ifndef MCAP_COMPRESSION_NO_LZ4
+    kinds.push_back(mcap::Compression::Lz4);
+    #endif
+    #ifndef MCAP_COMPRESSION_NO_ZSTD
+    kinds.push_back(mcap::Compression::Zstd);
+    #endif
+    for (const auto kind : kinds)
+    {
+        for (const bool summary : {true, false})
+        {
+            const std::string path = write_mcap_fixture("bad_chunk.mcap", true, kind, summary);
+            std::string       bytes;
+            {
+                std::ifstream in(path, std::ios::binary);
+                bytes.assign(std::istreambuf_iterator<char>(in), {});
+            }
+            // Records: a byte for the type, eight for the length, the content.
+            size_t at = 8;
+            while (at < bytes.size() && bytes[at] != 6)
+            {
+                uint64_t length = 0;
+                std::memcpy(&length, bytes.data() + at + 1, sizeof(length));
+                at += 1 + 8 + static_cast<size_t>(length);
+            }
+            ASSERT_LT(at, bytes.size());
+            for (const uint64_t size : {uint64_t{2} << 30, uint64_t{1} << 40, ~uint64_t{0}})
+            {
+                std::memcpy(bytes.data() + at + 9 + 16, &size, sizeof(size));
+                write_bytes(path, {bytes.begin(), bytes.end()});
+                LogReaderRegistry reg;
+                register_builtin_log_readers(reg);
+                std::string error;
+                EXPECT_EQ(reg.open(path, &error), nullptr);
+                EXPECT_EQ(error, "MCAP: A chunk of this file is damaged");
+            }
+            std::filesystem::remove(path);
+        }
+    }
 }
 
 TEST(McapLogReader, RejectsNonMcapFiles)

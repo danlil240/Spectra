@@ -11,8 +11,9 @@
 // epoch and boot times keep full precision) and values as double (GPS degrees,
 // counters and 32-bit integers do not fit a float).
 //
-// Readers report failures through return values and last_error(); they never
-// throw.  Not thread-safe: use one reader from one thread at a time.
+// Readers report failures through return values and last_error().  Only open()
+// may throw, when memory runs out for example: try_open() does not.  Not
+// thread-safe: use one reader from one thread at a time.
 
 #include <atomic>
 #include <cstdint>
@@ -64,6 +65,9 @@ class LogReader
 
     // Open and index `path`.  Returns false and sets last_error() on failure.
     virtual bool open(const std::string& path) = 0;
+
+    // The same, and also false when open() throws.
+    bool try_open(const std::string& path);
 
     // Used by the next open().  A reader may ignore them.
     void set_load_hooks(LoadHooks hooks) { hooks_ = hooks; }

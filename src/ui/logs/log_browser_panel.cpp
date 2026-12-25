@@ -17,7 +17,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <exception>
 #include <filesystem>
 #include <future>
 #include <span>
@@ -44,8 +43,8 @@ struct LogBrowserPanel::LoadJob
     uint64_t                       size = 0;
     std::atomic<uint64_t>          bytes_read{0};
     std::atomic<bool>              cancel{false};
-    std::string                    exception;   // what() of one thrown while reading
-    std::future<bool>              result;      // last: its destructor waits for the worker
+
+    std::future<bool> result;   // last: its destructor waits for the worker
 };
 
 LogBrowserPanel::LogBrowserPanel() = default;
@@ -137,19 +136,7 @@ void LogBrowserPanel::start_next_load()
         return;
     LoadJob& job = *loads_.front();
     job.reader->set_load_hooks({&job.bytes_read, &job.cancel});
-    job.result = std::async(std::launch::async,
-                            [&job]
-                            {
-                                try
-                                {
-                                    return job.reader->open(job.path);
-                                }
-                                catch (const std::exception& e)
-                                {
-                                    job.exception = e.what();
-                                    return false;
-                                }
-                            });
+    job.result = std::async(std::launch::async, [&job] { return job.reader->try_open(job.path); });
 }
 
 bool LogBrowserPanel::is_loading(const std::string& path) const
@@ -200,8 +187,7 @@ void LogBrowserPanel::poll_loading()
     else if (!read)
     {
         state = OpenState::Failed;
-        set_status(std::string(job->reader->format_name()) + ": "
-                       + (job->exception.empty() ? job->reader->last_error() : job->exception),
+        set_status(std::string(job->reader->format_name()) + ": " + job->reader->last_error(),
                    true);
     }
     else

@@ -8,6 +8,12 @@
 #include <unordered_map>
 
 #ifdef SPECTRA_HAS_MCAP
+    #include <deque>
+    #include <fstream>
+    #include <stdexcept>
+
+    #include "core/utf8_path.hpp"
+
     #define MCAP_IMPLEMENTATION
     #include <mcap/mcap.hpp>
     #include <nlohmann/json.hpp>
@@ -116,7 +122,57 @@ bool McapLogReader::open(const std::string& path)
 namespace
 {
 
-constexpr size_t MAX_WARNINGS = 16;
+constexpr size_t MAX_WARNINGS     = 16;
+constexpr int    MAX_JSON_NESTING = 64;
+
+// The file as the library reads it, but for damaged chunks: it allocates
+// whatever size a chunk says it unpacks to.
+class LogFile final : public mcap::IReadable
+{
+   public:
+    explicit LogFile(std::ifstream& stream) : file_(stream) {}
+
+    uint64_t size() const override { return file_.size(); }
+
+    uint64_t read(std::byte** output, uint64_t offset, uint64_t size) override
+    {
+        const uint64_t n = file_.read(output, offset, size);
+        // First the type and length of a record are read, then the record.
+        if (offset == chunk_at_ && !sizes_fit({*output, static_cast<size_t>(n)}))
+            throw std::runtime_error("A chunk of this file is damaged");
+        const bool chunk = size == RECORD_HEAD && n == RECORD_HEAD
+                           && mcap::OpCode(**output) == mcap::OpCode::Chunk;
+        chunk_at_ = chunk ? offset + RECORD_HEAD : 0;
+        return n;
+    }
+
+   private:
+    static constexpr uint64_t RECORD_HEAD = 1 + 8;
+
+    static bool sizes_fit(std::span<const std::byte> chunk)
+    {
+        static constexpr size_t   SIZE_AT          = 8 + 8;             // after two times
+        static constexpr size_t   COMPRESSION_AT   = SIZE_AT + 8 + 4;   // after a checksum
+        static constexpr uint64_t ALWAYS_FINE      = 64ull << 20;
+        static constexpr uint64_t BEST_COMPRESSION = 1000;
+        const auto                number           = [&](size_t at, size_t bytes)
+        {
+            uint64_t v = 0;
+            for (size_t i = bytes; i-- > 0;)
+                v = v << 8 | std::to_integer<uint64_t>(chunk[at + i]);
+            return v;
+        };
+        if (chunk.size() < COMPRESSION_AT + 4 + 8)
+            return true;   // the library says what is wrong with it
+        const uint64_t size = number(SIZE_AT, 8);
+        if (number(COMPRESSION_AT, 4) == 0)
+            return size <= number(COMPRESSION_AT + 4, 8);
+        return size <= std::max<uint64_t>(ALWAYS_FINE, uint64_t{chunk.size()} * BEST_COMPRESSION);
+    }
+
+    mcap::FileStreamReader file_;
+    uint64_t               chunk_at_ = 0;   // the chunk whose head was read last
+};
 
 struct FieldColumn
 {
@@ -169,8 +225,16 @@ struct ChannelState
     }
 };
 
-void flatten_json(const nlohmann::json& j, std::string& path, size_t max_array, ChannelState& state)
+// False when it is nested too deeply; the values above that are listed.
+bool flatten_json(const nlohmann::json& j,
+                  std::string&          path,
+                  size_t                max_array,
+                  ChannelState&         state,
+                  int                   depth = 0)
 {
+    if (depth > MAX_JSON_NESTING)
+        return false;
+    bool ok = true;
     switch (j.type())
     {
         case nlohmann::json::value_t::number_integer:
@@ -188,7 +252,7 @@ void flatten_json(const nlohmann::json& j, std::string& path, size_t max_array, 
                 if (!path.empty())
                     path += '.';
                 path += it.key();
-                flatten_json(it.value(), path, max_array, state);
+                ok = flatten_json(it.value(), path, max_array, state, depth + 1) && ok;
                 path.resize(mark);
             }
             break;
@@ -203,13 +267,14 @@ void flatten_json(const nlohmann::json& j, std::string& path, size_t max_array, 
             {
                 const size_t mark = path.size();
                 path += '[' + std::to_string(i) + ']';
-                flatten_json(j[i], path, max_array, state);
+                ok = flatten_json(j[i], path, max_array, state, depth + 1) && ok;
                 path.resize(mark);
             }
             break;
         default:   // string, null, binary, discarded
             break;
     }
+    return ok;
 }
 
 // Base type of a ros2msg field for display: "float64[3]" → "float64".
@@ -263,8 +328,12 @@ bool McapLogReader::open(const std::string& path)
             warnings_.push_back(std::move(msg));
     };
 
+    std::ifstream stream(path_from_utf8(path), std::ios::binary);
+    if (!stream.is_open())
+        return fail("Cannot open the file");
+    LogFile          file(stream);
     mcap::McapReader reader;
-    if (auto st = reader.open(path); !st.ok())
+    if (auto st = reader.open(file); !st.ok())
         return fail(st.message);
 
     std::vector<std::string> problems;
@@ -366,7 +435,9 @@ bool McapLogReader::open(const std::string& path)
             else
             {
                 path_buf.clear();
-                flatten_json(j, path_buf, options_.max_array_elements, s);
+                ok = flatten_json(j, path_buf, options_.max_array_elements, s);
+                if (!ok)
+                    err = "nested too deeply";
             }
         }
         else

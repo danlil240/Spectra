@@ -129,6 +129,21 @@ TEST(CsvXFormula, DatesStayDates)
     EXPECT_FALSE(CsvFormula(data, "ms + v").is_datetime());
 }
 
+// The time between two dates is not a date in 1970.
+TEST(CsvXFormula, TheTimeBetweenDatesIsNoDate)
+{
+    const CsvData data = parse_csv_text(
+        "start,end,ms\n,2024-03-11 09:30:00,1\n2024-03-10 09:30:00,2024-03-11 09:30:00,2\n");
+    ASSERT_TRUE(data.is_datetime(0));
+    CsvFormula took(data, "end - start");
+    EXPECT_DOUBLE_EQ(took.at(1), 86400.0);
+    EXPECT_FALSE(took.is_datetime());
+    EXPECT_FALSE(CsvFormula(data, "end * 1000").is_datetime());
+    EXPECT_FALSE(CsvFormula(data, "end - 1710000000").is_datetime());
+    EXPECT_TRUE(CsvFormula(data, "(start + end) / 2").is_datetime());
+    EXPECT_TRUE(CsvFormula(data, "start + ms / 1e3").is_datetime());
+}
+
 TEST(CsvXFormula, TheResultIsOneMoreColumn)
 {
     const CsvData data = ros_log();

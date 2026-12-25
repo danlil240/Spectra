@@ -143,8 +143,9 @@ void CsvPickerModel::edit_x_formula(std::string formula)
 {
     if (x_source_ != CsvXSource::Formula || formula == x_formula_)
         return;
-    x_formula_  = std::move(formula);
-    x_in_order_ = true;   // not known before it is complete
+    x_formula_   = std::move(formula);
+    x_in_order_  = true;   // not known before it is complete
+    x_order_col_ = -2;
     compute_x();
 }
 
@@ -166,6 +167,7 @@ void CsvPickerModel::finish_x_formula()
 
     const std::vector<double> x = computed_->values();
     x_in_order_                 = csv_values_increasing(x);
+    x_order_col_                = -2;
     x_error_ = std::any_of(x.begin(), x.end(), [](double v) { return !std::isnan(v); })
                    ? ""
                    : "No row has a number in every column of X";

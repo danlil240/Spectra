@@ -34,8 +34,8 @@ class CsvFormula
     const std::string& error() const { return error_; }
     // The columns it reads, in the order it names them.
     const std::vector<size_t>& columns() const { return columns_; }
-    // It reads dates: so is the result.
-    bool is_datetime() const;
+    // It reads dates and gives dates.  The time between two dates is none.
+    bool is_datetime() const { return is_datetime_; }
 
     // The result in one row, NaN when there is none.
     double at(size_t row);
@@ -43,11 +43,14 @@ class CsvFormula
     std::vector<double> values();
 
    private:
+    bool gives_dates();
+
     const CsvData*      data_;
     ExpressionEngine    engine_;
     std::string         error_;
     std::vector<size_t> columns_;
     std::vector<double> cells_;   // of one row
+    bool                is_datetime_ = false;
 };
 
 // `data` with the result as its last column, called `label` ("": as the formula).

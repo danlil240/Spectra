@@ -215,6 +215,7 @@ CsvFormula::CsvFormula(const CsvData& data, const std::string& formula) : data_(
     if (error_.empty())
     {
         cells_.resize(columns_.size());
+        is_datetime_ = gives_dates();
         return;
     }
     columns_.clear();
@@ -222,11 +223,28 @@ CsvFormula::CsvFormula(const CsvData& data, const std::string& formula) : data_(
         error_ = std::move(hint);
 }
 
-bool CsvFormula::is_datetime() const
+bool CsvFormula::gives_dates()
 {
-    return std::any_of(columns_.begin(),
-                       columns_.end(),
-                       [&](size_t c) { return data_->is_datetime(c); });
+    std::vector<size_t> dates;
+    for (const size_t c : columns_)
+        if (data_->is_datetime(c))
+            dates.push_back(c);
+    if (dates.empty())
+        return false;
+    // Told by the first row that has an x: a date stays near the latest one read.
+    static constexpr double DAY  = 86400.0;
+    const size_t            rows = std::min<size_t>(data_->num_rows, 10'000);
+    for (size_t row = 0; row < rows; ++row)
+    {
+        const double x = at(row);
+        if (std::isnan(x))
+            continue;
+        double date = data_->columns[dates.front()][row];
+        for (const size_t c : dates)
+            date = std::max(date, data_->columns[c][row]);
+        return std::abs(x - date) <= std::max(std::abs(date) / 2.0, DAY);
+    }
+    return true;
 }
 
 double CsvFormula::at(size_t row)

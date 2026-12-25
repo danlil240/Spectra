@@ -904,6 +904,17 @@ TEST(CsvPickerModel, AComputedXCanBeOutOfOrder)
     m.finish_x_formula();
     EXPECT_FALSE(m.x_in_order());
 
+    // What was found for the formula does not hold for a column.
+    m.set_x_col(0);
+    EXPECT_FALSE(m.x_in_order());
+    m.use_x_formula();
+    m.edit_x_formula("-sec");
+    m.finish_x_formula();
+    EXPECT_TRUE(m.x_in_order());
+    m.set_x_col(0);
+    EXPECT_FALSE(m.x_in_order());
+    m.use_seconds_fraction();
+
     m.set_sort_by_x(true);
     Figure fig;
     ASSERT_EQ(plot_csv_selection(fig, nullptr, m.make_request("a.csv", false)), 1u);

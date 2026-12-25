@@ -441,10 +441,14 @@ Px4GroupData read_px4_group(const SubplotGroup&          group,
             out.missing.push_back(px4_default_field_label(f.topic, f.key().path(), f.multi_id));
             continue;
         }
-        // A motor the vehicle does not have is NaN for the whole flight.
         if (group.kind == SubplotKind::Time
             && std::all_of(values.begin(), values.end(), [](double v) { return std::isnan(v); }))
+        {
+            // A motor the vehicle does not have is NaN for the whole flight: nothing to tell.
+            if (!f.topic.starts_with("actuator_"))
+                out.no_values.push_back(group.title + ": " + f.label);
             continue;
+        }
         out.any = true;
         if (f.scale != 1.0)
             for (double& v : values)
@@ -497,6 +501,8 @@ Px4GroupData read_px4_group(const SubplotGroup&          group,
                                                 tracks[i + 1].values);
         if (!tr.x.empty())
             out.lines.push_back({tracks[i + 1].field, std::move(tr.x), std::move(tr.y)});
+        else
+            out.no_values.push_back(group.title + ": " + group.fields[tracks[i + 1].field].label);
     }
     return out;
 }
@@ -533,6 +539,7 @@ void draw_px4_group(Axes& ax, const SubplotGroup& group, Px4GroupData&& data, Px
     else if (data.any)
         out.time_axes.push_back(&ax);
     out.missing.insert(out.missing.end(), data.missing.begin(), data.missing.end());
+    out.no_values.insert(out.no_values.end(), data.no_values.begin(), data.no_values.end());
     out.warnings.insert(out.warnings.end(), data.warnings.begin(), data.warnings.end());
     ++out.groups;
 }

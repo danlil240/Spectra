@@ -149,6 +149,7 @@ struct Px4PresetPlot
     std::vector<Axes*>       time_axes;   // the subplots on the log's time axis
     size_t                   groups{0};   // subplots drawn
     std::vector<std::string> missing;     // preset fields this log does not hold
+    std::vector<std::string> no_values;   // "subplot: label" of lines without a value
     std::vector<std::string> warnings;    // e.g. a field too short for a spectrum
 };
 
@@ -205,6 +206,7 @@ struct Px4GroupData
     size_t                   image_field{0};
     bool                     any{false};   // some field has samples
     std::vector<std::string> missing;      // fields that could not be read
+    std::vector<std::string> no_values;    // "subplot: label" of lines without a value
     std::vector<std::string> warnings;
 };
 // Touches nothing but the logs: may run on any thread.  `stop` (optional) is asked before each

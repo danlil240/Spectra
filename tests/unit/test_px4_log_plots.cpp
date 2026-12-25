@@ -470,6 +470,39 @@ TEST_F(Px4LogPlotsTest, ATrajectoryTheComparedLogLacksIsDrawnOnce)
     std::filesystem::remove(other_path, ec);
 }
 
+// Lines the log has a topic for but not one value of are named, not dropped in silence.
+TEST_F(Px4LogPlotsTest, LinesWithoutAValueAreNamed)
+{
+    ULogBuilder builder;
+    builder.add_format("fused:uint64_t timestamp;float good;float empty");
+    builder.add_format("actuator_motors:uint64_t timestamp;float control");
+    builder.add_subscription(0, 1, "fused");
+    builder.add_subscription(0, 2, "actuator_motors");
+    const float nan = std::nanf("");
+    for (uint64_t i = 1; i <= 4; ++i)
+    {
+        const float v[2] = {static_cast<float>(i), nan};
+        builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(v), sizeof(v));
+        builder.add_data(2, i * 1000000, reinterpret_cast<const uint8_t*>(&nan), sizeof(nan));
+    }
+    const std::string   path = builder.write_to_file(path_ + ".nan.ulg");
+    logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    const Px4LogFields  log(reader);
+    Px4Session          s = parse(R"({"version":1,"groups":[{"title":"G","fields":[
+        {"topic":"fused","field":"good","label":"good"},
+        {"topic":"fused","field":"empty","label":"the empty one"},
+        {"topic":"actuator_motors","field":"control","label":"Motor 7"}]}]})");
+    Figure              fig;
+    const Px4PresetPlot out = plot_px4_preset(fig, s.groups, log);
+    EXPECT_EQ(out.no_values, std::vector<std::string>{"G: the empty one"});
+    EXPECT_TRUE(out.missing.empty());
+    ASSERT_EQ(fig.axes().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->series().size(), 1u);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 // Five plots in two columns leave a place free: the sixth goes there, the seventh into a new
 // row, from the left.
 TEST(Px4LogPlots, ANewSubplotTakesTheFreePlaceFirst)

@@ -350,6 +350,9 @@ void Px4LogFileView::report_layout(const std::string& name, const Px4PresetPlot&
         msg += ", " + std::to_string(out.missing.size())
                + (out.missing.size() == 1 ? " field" : " fields") + " not in this log"
                + px4_name_list(out.missing);
+    if (!out.no_values.empty())
+        msg += ", no values in this log for " + std::to_string(out.no_values.size())
+               + (out.no_values.size() == 1 ? " line" : " lines") + px4_name_list(out.no_values);
     if (!out.warnings.empty())
         msg += ". " + out.warnings.front();
     browser_.set_status(std::move(msg), false);
@@ -455,6 +458,7 @@ bool Px4LogFileView::draw_ready(LoadingLayout& l, Figure& figure, bool all)
             view_.add_group(*ax, group, std::move(data), other ? &other->view_ : nullptr);
         l.out.groups += out.groups;
         l.out.missing.insert(l.out.missing.end(), out.missing.begin(), out.missing.end());
+        l.out.no_values.insert(l.out.no_values.end(), out.no_values.begin(), out.no_values.end());
         l.out.warnings.insert(l.out.warnings.end(), out.warnings.begin(), out.warnings.end());
         bool live = false;
         if (live_.plot)

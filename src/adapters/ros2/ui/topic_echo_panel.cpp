@@ -952,7 +952,11 @@ void TopicEchoPanel::draw(bool* p_open)
     }
 
     note_shown();
-    draw_controls();
+    // One row above the message when it fits.
+    const bool one_row = !topic_name_.empty() && ImGui::GetContentRegionAvail().x >= 1000.0f;
+    draw_controls(!one_row);
+    if (one_row)
+        ImGui::SameLine(0.0f, spectra::ui::tokens::SPACE_4);
     draw_view_mode_bar();
 
     ImGui::Separator();
@@ -1128,7 +1132,7 @@ void TopicEchoPanel::draw_message_content(const std::shared_ptr<const EchoMessag
     ImGui::TextUnformatted(view_text_.c_str(), view_text_.c_str() + view_text_.size());
 }
 
-void TopicEchoPanel::draw_controls()
+void TopicEchoPanel::draw_controls(bool type_at_right)
 {
     const auto& th = spectra::ui::theme();
 
@@ -1179,7 +1183,10 @@ void TopicEchoPanel::draw_controls()
         const char* short_type =
             (slash != std::string::npos) ? type_name_.c_str() + slash + 1 : type_name_.c_str();
         const float type_w = ImGui::CalcTextSize(short_type).x + 8.0f;
-        ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - type_w);
+        ImGui::SameLine(0.0f, spectra::ui::tokens::SPACE_3);
+        if (type_at_right)
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x
+                                 - type_w);
         ImGui::TextDisabled("%s", short_type);
     }
 

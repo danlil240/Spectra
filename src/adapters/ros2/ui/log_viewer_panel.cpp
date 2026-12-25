@@ -266,8 +266,16 @@ void LogViewerPanel::draw(bool* p_open)
 
     maybe_refresh();
 
+    // One row above the table when it fits.
+    const bool one_row = ImGui::GetContentRegionAvail().x >= 1350.0f;
     draw_toolbar();
+    if (one_row)
+        ImGui::SameLine();
+    else
+        draw_counts();
     draw_filter_bar();
+    if (one_row)
+        draw_counts();
 
     const float detail_height = show_detail_ && selected_row_ >= 0 ? 110.0f : 0.0f;
     const float status_height = ImGui::GetTextLineHeightWithSpacing() + 4.0f;
@@ -359,7 +367,12 @@ void LogViewerPanel::draw_toolbar()
     // Detail toggle
     if (ImGui::Button(show_detail_ ? "Hide Detail" : "Show Detail"))
         show_detail_ = !show_detail_;
+#endif
+}
 
+void LogViewerPanel::draw_counts()
+{
+#ifdef SPECTRA_USE_IMGUI
     // Severity badge counts: what this panel shows. Right-align when there is room,
     // otherwise wrap onto a second line so they never paint over the toolbar buttons.
     // indices: Debug=1, Info=2, Warn=3, Error=4, Fatal=5
@@ -554,8 +567,12 @@ void LogViewerPanel::draw_table(const std::deque<LogEntry>& entries)
         | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable
         | ImGuiTableFlags_Hideable | ImGuiTableFlags_SizingFixedFit;
 
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ImGui::GetStyle().CellPadding.x, 2.0f));
     if (!ImGui::BeginTable("##logtbl", 4, tbl_flags, ImVec2(0.0f, table_height)))
+    {
+        ImGui::PopStyleVar();
         return;
+    }
 
     ImGui::TableSetupScrollFreeze(0, 1);
     // The zone in the header; the part behind ### is the identity of the column.
@@ -655,6 +672,7 @@ void LogViewerPanel::draw_table(const std::deque<LogEntry>& entries)
         auto_scroll_ = false;
 
     ImGui::EndTable();
+    ImGui::PopStyleVar();
 #else
     (void)entries;
 #endif

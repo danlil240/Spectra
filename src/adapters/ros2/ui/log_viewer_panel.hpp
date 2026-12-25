@@ -155,6 +155,7 @@ class LogViewerPanel
     // -----------------------------------------------------------------------
 
     void draw_toolbar();
+    void draw_counts();
     void draw_filter_bar();
     void draw_table(const std::deque<LogEntry>& entries);
     void draw_detail_pane(const LogEntry& e);

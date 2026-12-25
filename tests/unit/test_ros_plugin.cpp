@@ -622,6 +622,45 @@ TEST_F(RosPluginTest, EveryPanelLayoutIsDocked)
     EXPECT_FLOAT_EQ(scene->Pos.x + scene->Size.x, kWorkspace.x + kWorkspace.w);
 }
 
+// Topic Echo showed one line of a message and Log Viewer none.
+TEST_F(RosPluginTest, TopicEchoAndLogViewerOpenHighEnoughToRead)
+{
+    load().attach_window(window(0));
+    pass(0);
+    const ImGuiScope imgui;
+    auto&            panels = ui_[0]->app_shell->panels();
+    for (const char* id : {"ros.topic_echo", "ros.log_viewer"})
+    {
+        SCOPED_TRACE(id);
+        panels.set_visible(id, true);
+        draw(0, 6);
+        const ImGuiWindow* shown = ImGui::FindWindowByName(panels.find(id)->title().c_str());
+        ASSERT_NE(shown, nullptr);
+        EXPECT_GT(shown->Size.y, 0.4f * kWorkspace.h);
+        panels.set_visible(id, false);
+        draw(0, 2);
+    }
+}
+
+// The Inspector opened as a tab over the scene, which is not updated under a tab.
+TEST_F(RosPluginTest, TheInspectorLeavesTheSceneInView)
+{
+    load().attach_window(window(0));
+    pass(0);
+    const ImGuiScope imgui;
+    ASSERT_TRUE(ui_[0]->cmd_registry.execute("ros.layout.rviz"));
+    draw(0, 6);
+    auto&              panels = ui_[0]->app_shell->panels();
+    const ImGuiWindow* scene =
+        ImGui::FindWindowByName(panels.find("ros.scene_viewport")->title().c_str());
+    const ImGuiWindow* inspector =
+        ImGui::FindWindowByName(panels.find("ros.inspector")->title().c_str());
+    ASSERT_TRUE(scene && inspector && inspector->DockNode);
+    EXPECT_NE(scene->DockNode, inspector->DockNode);
+    // The core has an Inspector too.
+    EXPECT_NE(panels.find("ros.inspector")->title(), panels.find("core.inspector")->title());
+}
+
 // "Live-edit" writes to the robot at once: only the user switches it on, and it stays
 // as it was left.
 TEST_F(RosPluginTest, LiveEditOfParametersIsTheUsersChoice)

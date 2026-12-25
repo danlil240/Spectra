@@ -797,7 +797,9 @@ bool RosPluginWindow::background_tick()
     }
 
     // What this frame showed, for the next process tick.
-    scene_on_screen_ = panel_visible(kSceneId) && panels_->scene_canvas_valid();
+    // The inspector shows the scene's objects, also from a tab that covers it.
+    scene_on_screen_ = panel_visible(kSceneId)
+                       && (panels_->scene_canvas_valid() || panel_visible("ros.inspector"));
     tf_tree_visible_ = panel_visible(kTfTreeId);
 
     const BagPlayer* player = plugin_.core().bag_player();

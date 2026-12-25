@@ -64,8 +64,17 @@ void build(const SeriesView& view, SeriesDraws& out)
         out.polyline("line", 0, s.point_count(), view.color, s.width(), style.line_style).samples =
             true;
     if (style.has_marker() && s.point_count() > 0)
-        out.markers("line", 0, s.point_count(), view.color, style.marker_size, style.marker_style)
-            .samples = true;
+    {
+        auto& p = out.markers("line",
+                              0,
+                              s.point_count(),
+                              view.color,
+                              style.marker_size,
+                              style.marker_style);
+        if (style.has_line())
+            p.marker_fill = view.background;
+        p.samples = true;
+    }
 }
 
 void halo(const SeriesView& view, SeriesDraws& out)

@@ -11,6 +11,8 @@ void prepare_panel_window(void* window, void* main);
 // Keeps a shown window off the screen until its first frame is there.
 void hide_until_drawn(void* window);
 void reveal(void* window, float alpha);
+// Off the screen until the backend shows it again.
+void hide(void* window);
 // The next frame places the monitors around the main window again.
 void main_window_moved();
 }   // namespace spectra::ui::native

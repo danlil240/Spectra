@@ -98,9 +98,9 @@ struct VectorText
     int              indent = 4;
     std::string_view text;
     double           x       = 0.0;
-    double           y       = 0.0;   // baseline
-    float            font_px = 0.0f;
-    Color            color;   // fill colour; alpha = fill opacity
+    double           y       = 0.0;    // baseline
+    float            font_px = 0.0f;   // as the renderer counts it: see inter_em_px()
+    Color            color;            // fill colour; alpha = fill opacity
     VectorAnchor     anchor = VectorAnchor::Start;
     std::string_view cls;   // non-empty: annotation text (SVG attribute order differs)
     bool             medium_weight = false;   // font-weight 500 (titles)
@@ -141,6 +141,8 @@ struct MarkerPart
     bool  rim         = false;
     bool  rim_white   = true;
     float rim_opacity = 1.0f;
+    // A filled part in a colour of its own, not in that of the marker.
+    std::optional<Color> color;
 };
 
 }   // namespace spectra

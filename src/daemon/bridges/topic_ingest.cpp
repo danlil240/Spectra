@@ -42,6 +42,7 @@ void apply_ingest_batch(TopicRegistry&          registry,
                         IngestResult&           result)
 {
     std::vector<double>            sample(2);
+    std::vector<double>            gap;
     std::vector<TopicSubscription> subs;
     for (const auto& f : batch.fields)
     {
@@ -65,7 +66,7 @@ void apply_ingest_batch(TopicRegistry&          registry,
         sample[1]           = f.y;
         ipc::TopicKind kind = ipc::TopicKind::Scalar2D;
         subs.clear();
-        if (!registry.publish(f.name, sample, &kind, &subs, batch.receive_ns))
+        if (!registry.publish(f.name, sample, &kind, &subs, batch.receive_ns, &gap))
             continue;
         ++result.samples_published;
         if (subs.empty())
@@ -80,6 +81,7 @@ void apply_ingest_batch(TopicRegistry&          registry,
             result.fanout.push_back(std::move(t));
         }
         TopicFanout& t = result.fanout[idx_it->second];
+        t.samples.insert(t.samples.end(), gap.begin(), gap.end());
         t.samples.push_back(f.x);
         t.samples.push_back(f.y);
         t.subs = subs;   // latest subscriber set wins

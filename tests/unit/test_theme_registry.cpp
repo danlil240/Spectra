@@ -233,6 +233,75 @@ TEST_F(ThemeRegistryTest, MalformedFilesAreRejectedWithReasons)
     EXPECT_EQ(tm_.load_theme_file((dir_ / "missing.json").string(), &err), "");
 }
 
+// What a theme file does not say is as in Night or Light, not black.
+TEST_F(ThemeRegistryTest, AThemeFileWithAFewColorsIsReadable)
+{
+    const auto load = [&](const char* text)
+    {
+        write(dir_ / "t.json", text);
+        std::string error, warning;
+        const auto  id = tm_.load_theme_file((dir_ / "t.json").string(), &error, false, &warning);
+        EXPECT_FALSE(id.empty()) << error;
+        return std::pair(tm_.find_theme(id)->colors, warning);
+    };
+    const ThemeColors night = tm_.find_theme("night")->colors;
+    const ThemeColors light = tm_.find_theme("light")->colors;
+
+    const auto [dark, none] =
+        load(R"({"name":"part","colors":{"bg_canvas":[0.1,0.25,0.3,1],"accent":[1,0.5,0,1]}})");
+    EXPECT_EQ(none, "");
+    EXPECT_TRUE(near(dark.bg_canvas, Color(0.1f, 0.25f, 0.3f)));
+    EXPECT_TRUE(near(dark.accent, Color(1.0f, 0.5f, 0.0f)));
+    EXPECT_TRUE(near(dark.text_primary, night.text_primary));
+    EXPECT_TRUE(near(dark.bg_primary, night.bg_primary));
+    EXPECT_TRUE(near(dark.critical, night.critical));
+
+    const auto [pale, none2] =
+        load(R"({"name":"pale","colors":{"accent":"#203040","bg_canvas":"#fff","error":"#f00"}})");
+    EXPECT_EQ(none2, "");
+    EXPECT_TRUE(near(pale.accent, Color::from_hex(0x203040)));
+    EXPECT_TRUE(near(pale.text_primary, light.text_primary));
+    EXPECT_TRUE(near(pale.critical, Color(1.0f, 0.0f, 0.0f)));
+
+    // Mistakes are named and the rest is read.
+    const auto [odd, problems] = load(
+        R"({"name":"odd","colors":{"bg_canvass":"#000","accent":"blue","error":[1,0],
+            "info":"#00ff00"}})");
+    EXPECT_TRUE(near(odd.accent, night.accent));
+    EXPECT_TRUE(near(odd.error, night.error));
+    EXPECT_TRUE(near(odd.info, Color(0.0f, 1.0f, 0.0f)));
+    for (const char* key : {"\"bg_canvass\"", "\"accent\"", "\"error\""})
+        EXPECT_NE(problems.find(key), std::string::npos) << key << ": " << problems;
+
+    // Reload lists them, and the theme is there.
+    fs::create_directories(ThemeManager::user_themes_dir(dir_));
+    write(ThemeManager::user_themes_dir(dir_) / "odd.json",
+          R"({"name":"odd","colors":{"accent":"blue"}})");
+    const auto res = tm_.load_user_files(dir_);
+    EXPECT_EQ(res.themes, std::vector<std::string>{"odd"});
+    EXPECT_TRUE(res.errors.empty());
+    ASSERT_EQ(res.warnings.size(), 1u);
+    EXPECT_NE(res.warnings[0].find("odd.json"), std::string::npos);
+}
+
+// An exported built-in is a start for an own theme: put into the folder, it loads.
+TEST_F(ThemeRegistryTest, AnExportedBuiltinCanBeLoaded)
+{
+    fs::create_directories(ThemeManager::user_themes_dir(dir_));
+    fs::create_directories(ThemeManager::user_palettes_dir(dir_));
+    ASSERT_TRUE(
+        tm_.export_theme_file("night",
+                              (ThemeManager::user_themes_dir(dir_) / "mine.json").string()));
+    ASSERT_TRUE(tm_.export_data_palette_file(
+        "viridis",
+        (ThemeManager::user_palettes_dir(dir_) / "mine.json").string()));
+    const auto res = tm_.load_user_files(dir_);
+    EXPECT_TRUE(res.errors.empty()) << res.errors.front();
+    EXPECT_EQ(res.themes, std::vector<std::string>{"night_custom"});
+    EXPECT_EQ(res.palettes, std::vector<std::string>{"viridis_custom"});
+    EXPECT_EQ(tm_.display_name("night_custom"), "Night (Custom)");
+}
+
 // ─── User files in the config dir ───────────────────────────────────────────
 
 TEST_F(ThemeRegistryTest, LoadUserFilesRegistersThemesAndPalettes)

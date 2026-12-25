@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <limits>
 #include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
 
 #include "core/axis_scale.hpp"
 
@@ -49,6 +50,21 @@ constexpr ViewAxes wheel_zoom_axes(int mods)
     if (y_mod && !shift)
         return ViewAxes::Y;
     return ViewAxes::Both;
+}
+
+// A wheel step (pixels) and a PageUp / PageDown (of the height that shows) on a page
+// of subplots taller than the window.
+inline constexpr float PAGE_WHEEL_STEP = 40.0f;
+inline constexpr float PAGE_KEY_STEP   = 0.9f;
+
+// Scroll the page of subplots down by @p pixels, as far as it goes.
+inline void scroll_page(Figure& figure, float visible_height, float pixels)
+{
+    if (visible_height <= 0.0f || !figure.needs_scroll(visible_height))
+        return;
+    figure.set_scroll_offset_y(std::clamp(figure.scroll_offset_y() + pixels,
+                                          0.0f,
+                                          figure.content_height() - visible_height));
 }
 
 // The tick-label band ("gutter") of an axes: below the data area for X, left

@@ -46,7 +46,10 @@ bool flatten_json(std::string_view text, std::vector<FlatField>& out, std::strin
 bool parse_csv_line(std::string_view line, std::vector<FlatField>& out);
 
 // Decode a datagram into messages.  Returns the number of messages that failed
-// to parse.  Messages that parse but carry no numeric field are not returned.
-size_t decode_text_datagram(std::string_view datagram, std::vector<std::vector<FlatField>>& out);
+// to parse; @p error (may be null) gets why the first of them did.  Messages
+// that parse but carry no numeric field are not returned.
+size_t decode_text_datagram(std::string_view                     datagram,
+                            std::vector<std::vector<FlatField>>& out,
+                            std::string*                         error = nullptr);
 
 }   // namespace spectra::daemon

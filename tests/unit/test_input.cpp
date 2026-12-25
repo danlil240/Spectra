@@ -158,6 +158,34 @@ TEST_F(InputHandlerTest, ScrollZoomIn)
     EXPECT_LT(range_after, range_before);
 }
 
+// Wider tick labels narrow the plot after a step.  The next ones must not
+// multiply those pixels: the event zoomed in on would leave the view.
+TEST_F(InputHandlerTest, ScrollStaysAboutTheSamePointWhenThePlotGetsNarrower)
+{
+    const Rect vp = axes().viewport();
+    const auto cx = vp.x + vp.w * 0.25;
+    const auto cy = vp.y + vp.h * 0.5;
+    double     at_x, at_y;
+    handler_.screen_to_data(cx, cy, at_x, at_y);
+
+    handler_.on_scroll(0.0, 1.0, cx, cy);
+    axes().set_viewport(Rect{vp.x + 4.0f, vp.y, vp.w - 4.0f, vp.h});
+    handler_.set_viewport(vp.x + 4.0f, vp.y, vp.w - 4.0f, vp.h);
+    for (int step = 0; step < 14; ++step)
+        handler_.on_scroll(0.0, 1.0, cx, cy);
+    double x, y;
+    handler_.screen_to_data(cx, cy, x, y);
+    const AxisLimits l = axes().x_limits();
+    EXPECT_LT(std::abs(x - at_x) / (l.max - l.min) * vp.w, 4.0);
+
+    // The view was moved: about what is there now.
+    axes().xlim(100.0, 110.0);
+    handler_.screen_to_data(cx, cy, at_x, at_y);
+    handler_.on_scroll(0.0, 1.0, cx, cy);
+    handler_.screen_to_data(cx, cy, x, y);
+    EXPECT_NEAR(x, at_x, 1e-6);
+}
+
 TEST_F(InputHandlerTest, ScrollZoomOut)
 {
     auto& vp = axes().viewport();
@@ -570,6 +598,51 @@ TEST_F(InputHandlerTest, ToolChangeDuringADragEndsIt)
 
 // ─── Multi-axes hit-testing ─────────────────────────────────────────────────
 
+// The Measure tool snaps to a series on the right Y axis and reads it there; a
+// free end is read on the axis of the other one.
+TEST_F(InputHandlerTest, MeasureReadsARightAxisSeriesInItsUnits)
+{
+    Axes& left  = axes();
+    Axes& right = left.twinx();
+    left.xlim(0.0, 50.0);
+    left.ylim(0.0, 1000.0);
+    right.ylim(0.0, 1.0);
+    right.line(std::vector<float>{0.0f, 12.5f, 37.5f, 50.0f},
+               std::vector<float>{0.5f, 0.9f, 0.1f, 0.5f});
+    const Rect& vp = left.viewport();
+    const auto  sx = [&](double x) { return vp.x + vp.w * x / 50.0; };
+    const auto  sy = [&](double y) { return vp.y + vp.h * (1.0 - y); };
+
+    handler_.set_tool_mode(ToolMode::Measure);
+    handler_.on_mouse_button(0, 1, 0, sx(12.5) + 3.0, sy(0.9) + 3.0);
+    handler_.on_mouse_move(sx(37.5) + 3.0, sy(0.1) - 3.0);
+    handler_.on_mouse_button(0, 0, 0, sx(37.5) + 3.0, sy(0.1) - 3.0);
+    EXPECT_TRUE(handler_.measure_start_snapped());
+    EXPECT_TRUE(handler_.measure_end_snapped());
+    EXPECT_NEAR(handler_.measure_start_data_x(), 12.5, 1e-9);
+    EXPECT_NEAR(handler_.measure_start_data_y(), 0.9, 1e-6);
+    EXPECT_NEAR(handler_.measure_end_data_x(), 37.5, 1e-9);
+    EXPECT_NEAR(handler_.measure_end_data_y(), 0.1, 1e-6);
+
+    // From a free point to the trough, and from the peak to a free point.
+    handler_.on_mouse_button(0, 1, 0, sx(5.0), sy(0.25));
+    handler_.on_mouse_move(sx(37.5), sy(0.1));
+    handler_.on_mouse_button(0, 0, 0, sx(37.5), sy(0.1));
+    EXPECT_FALSE(handler_.measure_start_snapped());
+    EXPECT_NEAR(handler_.measure_start_data_y(), 0.25, 1e-3);
+    handler_.on_mouse_button(0, 1, 0, sx(12.5), sy(0.9));
+    handler_.on_mouse_move(sx(20.0), sy(0.95));
+    EXPECT_NEAR(handler_.measure_end_data_y(), 0.95, 1e-3);
+    handler_.on_mouse_button(0, 0, 0, sx(20.0), sy(0.95));
+
+    // Two free points: the left axis.
+    handler_.on_mouse_button(0, 1, 0, sx(5.0), sy(0.25));
+    handler_.on_mouse_move(sx(20.0), sy(0.95));
+    EXPECT_NEAR(handler_.measure_start_data_y(), 250.0, 1.0);
+    EXPECT_NEAR(handler_.measure_end_data_y(), 950.0, 1.0);
+    handler_.on_mouse_button(0, 0, 0, sx(20.0), sy(0.95));
+}
+
 class MultiAxesInputTest : public ::testing::Test
 {
    protected:
@@ -688,6 +761,60 @@ TEST_F(MultiAxesInputTest, SelectMarqueeReleaseOutsideViewportEndsDrag)
     handler_.on_mouse_button(0, 0, 0, 2.0, 2.0);
     EXPECT_FALSE(handler_.is_select_rect_active());
     EXPECT_FALSE(handler_.is_any_drag_active());
+}
+
+// The natural start of a box around everything is the margin beside the plots.
+TEST_F(MultiAxesInputTest, SelectBoxCanStartBesideThePlots)
+{
+    const auto& vp = fig_->axes()[0]->viewport();
+    handler_.set_tool_mode(ToolMode::Select);
+    handler_.on_mouse_move(vp.x + 40.0, 3.0);
+    handler_.on_mouse_button(0, 1, 0, vp.x + 40.0, 3.0);
+    ASSERT_TRUE(handler_.is_select_rect_active());
+    handler_.on_mouse_move(vp.x + 90.0, vp.y + 50.0);
+    EXPECT_DOUBLE_EQ(handler_.select_rect().y0, 3.0);
+    EXPECT_DOUBLE_EQ(handler_.select_rect().x1, vp.x + 90.0);
+    handler_.on_mouse_move(vp.x + 90.0, 4.0);
+    EXPECT_DOUBLE_EQ(handler_.select_rect().y1, 4.0);
+    handler_.on_mouse_button(0, 0, 0, vp.x + 90.0, 4.0);
+    EXPECT_FALSE(handler_.is_any_drag_active());
+
+    // Tick labels still pan their axis.
+    handler_.on_mouse_button(0, 1, 0, vp.x + 40.0, vp.y + vp.h + 8.0);
+    EXPECT_FALSE(handler_.is_select_rect_active());
+}
+
+// In the gap below a plot without X tick labels the wheel scrolls the page of subplots.
+TEST_F(MultiAxesInputTest, TheWheelScrollsThePageBetweenPlotsThatShareX)
+{
+    auto&        ax = *fig_->axes()[0];
+    const auto&  vp = ax.viewport();
+    const double x = vp.x + 40.0, y = vp.y + vp.h + 8.0;
+    fig_->set_content_height(1000.0f);
+    handler_.set_visible_height(600.0f);
+    const auto width = [&] { return ax.x_limits().max - ax.x_limits().min; };
+
+    handler_.on_scroll(0.0, -1.0, x, y);   // over tick labels: zooms X
+    EXPECT_GT(width(), 10.5);
+    EXPECT_FLOAT_EQ(fig_->scroll_offset_y(), 0.0f);
+
+    ax.set_tick_labels_visible(false, true);
+    const double before = width();
+    handler_.on_scroll(0.0, -1.0, x, y);
+    EXPECT_DOUBLE_EQ(width(), before);
+    EXPECT_FLOAT_EQ(fig_->scroll_offset_y(), 40.0f);
+
+    // It goes on when a plot comes under the pointer, until the pointer moves.
+    const double in_plot = vp.y + vp.h - 8.0;
+    fig_->set_scroll_offset_y(0.0f);
+    handler_.on_scroll(0.0, -1.0, x + 20.0, y);
+    ax.set_viewport({vp.x, vp.y + 40.0f, vp.w, vp.h});
+    handler_.on_scroll(0.0, -100.0, x + 20.0, y);
+    EXPECT_FLOAT_EQ(fig_->scroll_offset_y(), 400.0f);
+    EXPECT_DOUBLE_EQ(width(), before);
+    handler_.on_scroll(0.0, -1.0, x + 20.0, in_plot - 20.0);
+    EXPECT_GT(width(), before);
+    EXPECT_FLOAT_EQ(fig_->scroll_offset_y(), 400.0f);
 }
 
 TEST_F(MultiAxesInputTest, FocusLostCancelsActiveDrag)

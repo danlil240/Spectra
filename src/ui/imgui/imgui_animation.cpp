@@ -2,10 +2,12 @@
 
     #include "imgui_integration_internal.hpp"
 
+    #include <array>
     #include <format>
     #include <spectra/axes.hpp>
 
     #include "core/legend_layout.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
 
     #ifndef M_PI
         #define M_PI 3.14159265358979323846
@@ -65,7 +67,7 @@ static bool transport_button(const char*            icon_label,
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, bg_hover);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, bg_active);
     ImGui::PushStyleColor(ImGuiCol_Text, text_col);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD * ui::overlay_scale());
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
 
@@ -77,6 +79,15 @@ static bool transport_button(const char*            icon_label,
     return clicked;
 }
 
+float ImGuiIntegration::timeline_panel_height(float unscaled) const
+{
+    const float s = ui::overlay_scale();
+    // At least the controls and the ruler below them.
+    const float min_h = 150.0f * s + timeline_rows_h_;
+    const float max_h = std::max(min_h + 30.0f * s, ImGui::GetIO().DisplaySize.y * 0.55f);
+    return std::clamp(unscaled * s + timeline_rows_h_, min_h, max_h);
+}
+
 void ImGuiIntegration::draw_timeline_panel()
 {
     if (!timeline_editor_)
@@ -85,7 +96,8 @@ void ImGuiIntegration::draw_timeline_panel()
     const auto& colors = ui::theme();
     ImGuiIO&    io     = ImGui::GetIO();
 
-    float panel_height = layout_manager_ ? layout_manager_->bottom_panel_height() : 200.0f;
+    const float s      = ui::overlay_scale();
+    float panel_height = layout_manager_ ? layout_manager_->bottom_panel_height() : 200.0f * s;
     if (panel_height < 1.0f)
         return;   // Animating closed
 
@@ -111,11 +123,9 @@ void ImGuiIntegration::draw_timeline_panel()
         {
             if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
             {
-                const float max_h = std::max(180.0f, io.DisplaySize.y * 0.55f);
-                // At least the controls and the ruler below them.
-                const float new_h =
-                    std::clamp(io.DisplaySize.y - status_bar_h - mouse.y, 150.0f, max_h);
-                timeline_height_ = new_h;
+                const float new_h = timeline_panel_height(
+                    (io.DisplaySize.y - status_bar_h - mouse.y - timeline_rows_h_) / s);
+                timeline_height_ = (new_h - timeline_rows_h_) / s;
                 panel_height     = new_h;
                 panel_y          = io.DisplaySize.y - status_bar_h - panel_height;
                 if (layout_manager_)
@@ -153,13 +163,16 @@ void ImGuiIntegration::draw_timeline_panel()
         ImGuiCol_Border,
         ImVec4(colors.border_default.r, colors.border_default.g, colors.border_default.b, 0.3f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_4, ui::tokens::SPACE_2));
+                        ImVec2(ui::tokens::SPACE_4 * s, ui::tokens::SPACE_2 * s));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
 
     if (ImGui::Begin("##timeline_panel", nullptr, flags))
     {
-        float btn_sz  = 32.0f;
-        float btn_gap = 6.0f;
+        const float btn_sz  = 32.0f * s;
+        const float btn_gap = 6.0f * s;
+        const float left    = ImGui::GetCursorPosX();
+        const float right   = left + ImGui::GetContentRegionAvail().x;
+        const float title_y = ImGui::GetCursorPosY();
 
         // ── Panel eyebrow ──
         ImGui::PushFont(font_heading_);
@@ -167,9 +180,10 @@ void ImGuiIntegration::draw_timeline_panel()
             ImGuiCol_Text,
             ImVec4(colors.text_tertiary.r, colors.text_tertiary.g, colors.text_tertiary.b, 1.0f));
         ImGui::TextUnformatted("TIMELINE");
+        const float title_w = ImGui::GetItemRectSize().x;
         ImGui::PopStyleColor();
         ImGui::PopFont();
-        ImGui::Dummy(ImVec2(0, 4.0f));
+        ImGui::Dummy(ImVec2(0, 4.0f * s));
 
         // ── Header row: transport controls (left) + time display (right) ──
         auto pb_state   = timeline_editor_->playback_state();
@@ -179,7 +193,7 @@ void ImGuiIntegration::draw_timeline_panel()
         // Recessed container pill behind the transport cluster (4 buttons).
         {
             constexpr int cluster_btns = 4;
-            float         pad          = 5.0f;
+            const float   pad          = 5.0f * s;
             float         cluster_w =
                 static_cast<float>(cluster_btns) * btn_sz + (cluster_btns - 1) * btn_gap;
             ImVec2      cp  = ImGui::GetCursorScreenPos();
@@ -190,15 +204,18 @@ void ImGuiIntegration::draw_timeline_panel()
                                         static_cast<int>(colors.bg_primary.g * 255),
                                         static_cast<int>(colors.bg_primary.b * 255),
                                         140),
-                               ui::tokens::RADIUS_LG);
+                               ui::tokens::RADIUS_LG * s);
             tdl->AddRect(ImVec2(cp.x - pad, cp.y - pad),
                          ImVec2(cp.x + cluster_w + pad, cp.y + btn_sz + pad),
                          IM_COL32(static_cast<int>(colors.border_subtle.r * 255),
                                   static_cast<int>(colors.border_subtle.g * 255),
                                   static_cast<int>(colors.border_subtle.b * 255),
                                   120),
-                         ui::tokens::RADIUS_LG);
+                         ui::tokens::RADIUS_LG * s);
         }
+        const float first_row_y = ImGui::GetCursorPosY();
+        float       row_y       = first_row_y;
+        float       row_x       = left + (font_icon_ ? 4.0f * btn_sz + 3.0f * btn_gap : 0.0f);
 
         // Step backward
         if (font_icon_)
@@ -213,7 +230,7 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->step_backward();
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Step Frame Back ([)");
+                ui::widgets::tooltip("Step Frame Back ([)");
             ImGui::SameLine(0, btn_gap);
 
             // Stop
@@ -227,7 +244,7 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->stop();
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Stop & Reset to Start");
+                ui::widgets::tooltip("Stop & Reset to Start");
             ImGui::SameLine(0, btn_gap);
 
             // Play/Pause — accent filled when playing
@@ -238,7 +255,7 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->toggle_play();
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s (Space)", is_playing ? "Pause" : "Play");
+                ui::widgets::tooltip(is_playing ? "Pause (Space)" : "Play (Space)");
             ImGui::SameLine(0, btn_gap);
 
             // Step forward
@@ -252,16 +269,37 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->step_forward();
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Step Frame Forward (])");
+                ui::widgets::tooltip("Step Frame Forward (])");
         }
 
-        // Loop / Snap / Speed / FPS / Duration controls
-        ImGui::SameLine(0, 14.0f);
+        // Loop / Snap / Speed / FPS / Duration controls, on the centre line of
+        // the buttons.  What does not fit starts a new row.
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ui::tokens::SPACE_2 * s, 4.0f * s));
+        const float frame_h = ImGui::GetFrameHeight();
+        const auto  place   = [&](float width, float gap)
+        {
+            if (row_x + gap + width > right && row_x > left)
+            {
+                row_x = left;
+                row_y += (btn_sz + frame_h) * 0.5f + btn_gap;
+            }
+            else
+            {
+                row_x += gap;
+            }
+            ImGui::SetCursorPos(ImVec2(row_x, row_y + (btn_sz - frame_h) * 0.5f));
+            row_x += width;
+        };
+        const auto chip = [&](const char* label, float gap)
+        {
+            place(ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f, gap);
+            return ImGui::Button(label);
+        };
         {
             const LoopMode lm = timeline_editor_->loop_mode();
             const char*    loop_lbl =
                 (lm == LoopMode::Loop) ? "Loop" : (lm == LoopMode::PingPong ? "Ping-Pong" : "Once");
-            if (ImGui::SmallButton(loop_lbl))
+            if (chip(loop_lbl, 14.0f * s))
             {
                 const LoopMode next =
                     (lm == LoopMode::None)
@@ -270,14 +308,15 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->set_loop_mode(next);
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Loop mode (click to cycle Once / Loop / Ping-Pong)");
+                ui::widgets::tooltip("Loop mode (click to cycle Once / Loop / Ping-Pong)");
 
-            ImGui::SameLine(0, 6.0f);
+            // Recorded data has no frames, and its length is given.
+            const bool     frames   = !timeline_editor_->recorded();
             const SnapMode sm       = timeline_editor_->snap_mode();
             const char*    snap_lbl = (sm == SnapMode::Frame)
                                           ? "Snap:Frame"
                                           : (sm == SnapMode::Beat ? "Snap:Beat" : "Snap:Off");
-            if (ImGui::SmallButton(snap_lbl))
+            if (frames && chip(snap_lbl, btn_gap))
             {
                 const SnapMode next =
                     (sm == SnapMode::None)
@@ -285,16 +324,17 @@ void ImGuiIntegration::draw_timeline_panel()
                         : (sm == SnapMode::Frame ? SnapMode::Beat : SnapMode::None);
                 timeline_editor_->set_snap_mode(next);
             }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Scrub snap mode (hold Alt to temporarily bypass)");
+            if (frames && ImGui::IsItemHovered())
+                ui::widgets::tooltip("Scrub snap mode (hold Alt to temporarily bypass)");
 
-            ImGui::SameLine(0, 6.0f);
             const float       cur_speed = timeline_editor_->playback_speed();
             const std::string speed_lbl = std::format("{:.2g}x", cur_speed);
-            if (ImGui::SmallButton(speed_lbl.c_str()))
+            if (chip(speed_lbl.c_str(), btn_gap))
             {
-                static constexpr float kSpeeds[] = {0.25f, 0.5f, 1.0f, 2.0f};
-                float                  next_s    = 1.0f;
+                // A recording can last for hours.
+                const std::array<float, 4> kSpeeds = frames ? std::array{0.25f, 0.5f, 1.0f, 2.0f}
+                                                            : std::array{0.25f, 1.0f, 5.0f, 20.0f};
+                float                      next_s  = 1.0f;
                 for (size_t si = 0; si < 4; ++si)
                 {
                     if (std::abs(cur_speed - kSpeeds[si]) < 0.05f)
@@ -306,56 +346,72 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->set_playback_speed(next_s);
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Playback speed (click to cycle 0.25x / 0.5x / 1x / 2x)");
+                ui::widgets::tooltip(frames
+                                         ? "Playback speed (click to cycle 0.25x / 0.5x / 1x / 2x)"
+                                         : "Playback speed (click to cycle 0.25x / 1x / 5x / 20x)");
 
-            ImGui::SameLine(0, 6.0f);
             const float       cur_fps = timeline_editor_->fps();
             const std::string fps_lbl = std::format("{:.0f}fps", cur_fps);
-            if (ImGui::SmallButton(fps_lbl.c_str()))
+            if (frames && chip(fps_lbl.c_str(), btn_gap))
             {
                 const float next_fps =
                     (cur_fps < 27.0f) ? 30.0f : (cur_fps < 45.0f ? 60.0f : 24.0f);
                 timeline_editor_->set_fps(next_fps);
             }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Timeline frame rate (click to cycle 24 / 30 / 60 FPS)");
+            if (frames && ImGui::IsItemHovered())
+                ui::widgets::tooltip("Timeline frame rate (click to cycle 24 / 30 / 60 FPS)");
 
-            ImGui::SameLine(0, 6.0f);
-            ImGui::SetNextItemWidth(62.0f);
+            if (frames)
+            {
+                place(62.0f * s, btn_gap);
+                ImGui::SetNextItemWidth(62.0f * s);
+            }
             float dur = timeline_editor_->duration();
-            if (ImGui::DragFloat("##tl_dur", &dur, 0.1f, 0.5f, 3600.0f, "%.1fs"))
+            if (frames && ImGui::DragFloat("##tl_dur", &dur, 0.1f, 0.5f, 3600.0f, "%.1fs"))
                 timeline_editor_->set_duration(std::max(0.5f, dur));
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Timeline duration (seconds)");
+            if (frames && ImGui::IsItemHovered())
+                ui::widgets::tooltip("Timeline duration (seconds)");
+        }
+        ImGui::PopStyleVar();
+        if (const float rows_h = row_y - first_row_y; rows_h != timeline_rows_h_)
+        {
+            timeline_rows_h_ = rows_h;
+            if (layout_manager_)
+                layout_manager_->set_bottom_panel_target(timeline_target_height());
         }
 
-        // Time + frame readout — right-aligned
+        // Time + frame readout, right-aligned: at the end of the row, or next to
+        // the title when the row is full.
         {
-            const std::string time_buf =
-                std::format("{} / {}  (F {}/{})",
+            std::string time_buf =
+                std::format("{} / {}",
                             timeline_editor_->time_text(timeline_editor_->playhead()),
-                            timeline_editor_->time_text(timeline_editor_->duration()),
-                            timeline_editor_->current_frame(),
-                            timeline_editor_->frame_count());
-            float time_w  = ImGui::CalcTextSize(time_buf.c_str()).x;
-            float avail_x = ImGui::GetContentRegionAvail().x;
-            if (avail_x > time_w + 12.0f)
-                ImGui::SameLine(0.0f, avail_x - time_w - 8.0f);
+                            timeline_editor_->time_text(timeline_editor_->duration()));
+            if (!timeline_editor_->recorded())
+                time_buf += std::format("  (F {}/{})",
+                                        timeline_editor_->current_frame(),
+                                        timeline_editor_->frame_count());
+            const float time_w = ImGui::CalcTextSize(time_buf.c_str()).x;
+            const float time_x = right - time_w;
+            if (time_x >= row_x + 12.0f * s)
+                ImGui::SetCursorPos(
+                    ImVec2(time_x, row_y + (btn_sz - ImGui::GetTextLineHeight()) * 0.5f));
             else
-                ImGui::SameLine(0.0f, 8.0f);
-
+                ImGui::SetCursorPos(ImVec2(std::max(time_x, left + title_w + 12.0f * s), title_y));
             ImGui::PushStyleColor(ImGuiCol_Text,
                                   ImVec4(colors.text_secondary.r,
                                          colors.text_secondary.g,
                                          colors.text_secondary.b,
                                          0.85f));
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("%s", time_buf.c_str());
+            ImGui::TextUnformatted(time_buf.c_str());
             ImGui::PopStyleColor();
         }
 
         // Subtle separator
+        ImGui::SetCursorPos(ImVec2(left, row_y + btn_sz + ImGui::GetStyle().ItemSpacing.y));
         ImGui::Spacing();
+        // The room that is left goes to the ruler.
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, ui::tokens::SPACE_1 * s));
         {
             ImVec2 p  = ImGui::GetCursorScreenPos();
             float  py = std::floor(p.y);
@@ -375,6 +431,7 @@ void ImGuiIntegration::draw_timeline_panel()
         // ImGui 1.92+ requires an item after SetCursorPos when extending boundaries.
         ImGui::SetCursorPosX(0.0f);
         ImGui::Dummy(ImVec2(0.0f, 0.0f));
+        ImGui::PopStyleVar();
 
         float remaining_h = ImGui::GetContentRegionAvail().y;
         float content_w   = ImGui::GetContentRegionAvail().x;
@@ -430,10 +487,11 @@ void ImGuiIntegration::draw_knobs_panel()
     float canvas_w =
         layout_manager_ ? layout_manager_->canvas_rect().w : ImGui::GetIO().DisplaySize.x;
 
-    float panel_w = 260.0f;
-    float pad     = 12.0f;
-    float pos_x   = canvas_x + canvas_w - panel_w - pad;
-    float pos_y   = canvas_y + pad;
+    const float s       = ui::overlay_scale();
+    float       panel_w = 260.0f * s;
+    float       pad     = 12.0f * s;
+    float       pos_x   = canvas_x + canvas_w - panel_w - pad;
+    float       pos_y   = canvas_y + pad;
 
     const Axes* only_plot = nullptr;
     if (current_figure_ && current_figure_->axes().size() == 1
@@ -455,11 +513,11 @@ void ImGuiIntegration::draw_knobs_panel()
                              | ImGuiWindowFlags_NoSavedSettings
                              | ImGuiWindowFlags_NoFocusOnAppearing;
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_LG);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_LG * s);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_4, ui::tokens::SPACE_3));
+                        ImVec2(ui::tokens::SPACE_4 * s, ui::tokens::SPACE_3 * s));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
-                        ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_2));
+                        ImVec2(ui::tokens::SPACE_2 * s, ui::tokens::SPACE_2 * s));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, ImVec2(0.0f, 0.5f));
     ImGui::PushStyleColor(
         ImGuiCol_WindowBg,
@@ -573,6 +631,28 @@ void ImGuiIntegration::draw_knobs_panel()
             // Control on same line or next line depending on type
             float avail = ImGui::GetContentRegionAvail().x;
 
+            // The value of a slider stands at the end of the name's row, as the
+            // handle would cover it on the track.
+            const bool slider =
+                k.type == KnobType::Int || (k.type == KnobType::Float && k.step <= 0.0f);
+            const std::string value   = k.type == KnobType::Int ? std::to_string(k.int_value())
+                                                                : std::format("{:.6g}", k.value);
+            const float       value_x = avail - ImGui::CalcTextSize(value.c_str()).x;
+            const bool        in_row =
+                slider
+                && ImGui::CalcTextSize(k.name.c_str()).x + ImGui::GetStyle().ItemSpacing.x
+                       <= value_x;
+            if (in_row)
+            {
+                ImGui::SameLine(ImGui::GetCursorPosX() + value_x);
+                ImGui::TextUnformatted(value.c_str());
+            }
+            // Hidden on the track, not left out: typing (Ctrl+click) starts with it.
+            ImVec4 track_text = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+            if (in_row && !ImGui::TempInputIsActive(ImGui::GetID("##v")))
+                track_text.w = 0.0f;
+            ImGui::PushStyleColor(ImGuiCol_Text, track_text);
+
             switch (k.type)
             {
                 case KnobType::Float:
@@ -621,7 +701,7 @@ void ImGuiIntegration::draw_knobs_panel()
                 {
                     bool bv     = k.bool_value();
                     bool old_bv = bv;
-                    ImGui::Checkbox("##v", &bv);
+                    ui::widgets::checkbox_field("##v", bv);
                     k.value = bv ? 1.0f : 0.0f;
                     if (bv != old_bv)
                     {
@@ -665,6 +745,8 @@ void ImGuiIntegration::draw_knobs_panel()
                     break;
                 }
             }
+
+            ImGui::PopStyleColor();
 
             // Small spacing between knobs
             if (i + 1 < knobs.size())

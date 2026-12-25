@@ -240,7 +240,8 @@ std::string serialize(const SettingsData& d)
     os << "    \"export_dpi\": " << e.dpi << ",\n";
     os << "    \"export_scale\": " << e.scale << ",\n";
     os << "    \"export_transparent\": " << (e.transparent ? "true" : "false") << ",\n";
-    os << "    \"export_vectors_only\": " << (e.vectors_only ? "true" : "false") << "\n";
+    os << "    \"export_vectors_only\": " << (e.vectors_only ? "true" : "false") << ",\n";
+    os << "    \"export_notes\": " << (e.notes ? "true" : "false") << "\n";
     os << "  },\n";
     // Glass / transparency (Settings -> Appearance).  "glass_custom" is always
     // written so a reader can tell "defaults" from "file predates glass".
@@ -271,6 +272,10 @@ std::string serialize(const SettingsData& d)
     os << "  \"plugin_scan_dirs\": [";
     for (size_t i = 0; i < d.plugin_scan_dirs.size(); ++i)
         os << (i ? ", " : "") << '"' << escape_json(d.plugin_scan_dirs[i]) << '"';
+    os << "],\n";
+    os << "  \"disabled_plugins\": [";
+    for (size_t i = 0; i < d.disabled_plugins.size(); ++i)
+        os << (i ? ", " : "") << '"' << escape_json(d.disabled_plugins[i]) << '"';
     os << "],\n";
     // Formula presets as three arrays of the same length (name, formula, x/y).
     auto preset_array = [&](const char* key, auto field)
@@ -312,11 +317,13 @@ SettingsData merge_with_file(const SettingsData& file,
     take(&SettingsData::nav_rail_visible);
     take(&SettingsData::timeline_visible);
     take(&SettingsData::ui_scale);
+    take(&SettingsData::motion);
     take(&SettingsData::transform_output);
     take(&SettingsData::last_export_dir);
     take(&SettingsData::export_dialog);
     take(&SettingsData::disabled_native_plugins);
     take(&SettingsData::plugin_scan_dirs);
+    take(&SettingsData::disabled_plugins);
     take(&SettingsData::formula_presets);
     if (now.glass == before.glass && now.glass_theme == before.glass_theme)
     {
@@ -447,6 +454,7 @@ bool SettingsStore::load(const std::string& path)
         e.scale       = static_cast<float>(read_json_number(json, "export_scale", e.scale));
         e.transparent = read_json_bool(json, "export_transparent", e.transparent);
         e.vectors_only = read_json_bool(json, "export_vectors_only", e.vectors_only);
+        e.notes        = read_json_bool(json, "export_notes", e.notes);
         e              = sanitized(e);
     }
     has_saved_glass_ = json_has_key_token(json, "glass_custom");
@@ -502,6 +510,15 @@ bool SettingsStore::load(const std::string& path)
             && std::find(data_.plugin_scan_dirs.begin(), data_.plugin_scan_dirs.end(), dir)
                    == data_.plugin_scan_dirs.end())
             data_.plugin_scan_dirs.push_back(dir);
+    }
+
+    data_.disabled_plugins.clear();
+    for (const std::string& path : read_json_string_array(json, "disabled_plugins"))
+    {
+        if (!path.empty()
+            && std::find(data_.disabled_plugins.begin(), data_.disabled_plugins.end(), path)
+                   == data_.disabled_plugins.end())
+            data_.disabled_plugins.push_back(path);
     }
 
     data_.formula_presets.clear();
@@ -661,6 +678,18 @@ void apply_plot_defaults(spectra::Figure& fig, const PlotDefaults& raw)
     fig.legend().position = static_cast<spectra::LegendPosition>(p.legend_position);
 }
 
+namespace
+{
+// Glass belongs to the theme it was set for: any other theme gets its own defaults.
+void apply_glass_of_theme(ui::ThemeManager& tm, const SettingsData& d)
+{
+    if (d.glass && d.glass_theme == tm.current_theme_name())
+        tm.set_glass_settings(*d.glass, true);
+    else
+        tm.reset_glass_defaults();
+}
+}   // namespace
+
 void apply_startup_appearance(ui::ThemeManager&   tm,
                               const SettingsData* user,
                               const std::string&  theme,
@@ -679,13 +708,7 @@ void apply_startup_appearance(ui::ThemeManager&   tm,
     if (!user)
         return;
     tm.set_ui_scale(user->ui_scale);
-    // Glass belongs to the theme it was set for: another startup theme (an
-    // explicit override, or a theme made default later) gets its own defaults,
-    // exactly as picking that theme in Settings does.
-    if (user->glass && user->glass_theme == tm.current_theme_name())
-        tm.set_glass_settings(*user->glass, true);
-    else
-        tm.reset_glass_defaults();
+    apply_glass_of_theme(tm, *user);
 }
 
 AppearanceState appearance_state(const ui::ThemeManager& tm, const SettingsData& d)
@@ -701,6 +724,7 @@ bool select_theme(ui::ThemeManager& tm, SettingsStore& store, const std::string&
     tm.set_theme(theme);
     if (tm.current_theme_name() != theme)
         return false;
+    apply_glass_of_theme(tm, store.data());
     store.data_mut().default_theme    = theme;
     store.data_mut().last_dark_theme  = tm.last_dark_theme();
     store.data_mut().last_light_theme = tm.last_light_theme();
@@ -737,6 +761,8 @@ bool remember_glass(const ui::ThemeManager& tm, SettingsStore& store)
         glass       = tm.glass();
         glass_theme = tm.current_theme_name();
     }
+    else if (d.glass_theme != tm.current_theme_name())
+        return false;   // nothing to keep, and what is kept is another theme's
     if (d.glass == glass && d.glass_theme == glass_theme)
         return false;
     d.glass       = glass;

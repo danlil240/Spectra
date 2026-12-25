@@ -143,6 +143,7 @@ void AxesBase::apply_style(const StyleSheet& style)
 
     // Series that still carry the previous default follow the new one; a
     // width / size the user set explicitly is kept.
+    std::vector<LineSeries*> line_markers;
     for (auto& sp : series_)
     {
         if (!sp)
@@ -151,8 +152,8 @@ void AxesBase::apply_style(const StyleSheet& style)
         {
             if (line->width() == default_line_width_)
                 line->width(style.line_width);
-            if (line->marker_size() == default_marker_size_)
-                line->marker_size(style.marker_size);
+            if (line->marker_size() == default_line_marker_size())
+                line_markers.push_back(line);
         }
         else if (auto* scatter = dynamic_cast<ScatterSeries*>(sp.get()))
         {
@@ -166,6 +167,8 @@ void AxesBase::apply_style(const StyleSheet& style)
     }
     default_line_width_  = style.line_width;
     default_marker_size_ = style.marker_size;
+    for (LineSeries* line : line_markers)
+        line->marker_size(default_line_marker_size());
 }
 
 void Figure::apply_style(const StyleSheet& style)

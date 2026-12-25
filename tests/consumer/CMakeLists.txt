@@ -10,6 +10,17 @@ find_package(spectra CONFIG REQUIRED)
 add_executable(consumer main.cpp)
 target_link_libraries(consumer PRIVATE spectra::spectra)
 
+# A plugin, as docs/plugin_developer_guide.md shows it.
+add_library(consumer_plugin SHARED plugin.cpp)
+set_target_properties(consumer_plugin PROPERTIES PREFIX "")
+target_compile_features(consumer_plugin PRIVATE cxx_std_20)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_include_directories(consumer_plugin PRIVATE
+        $<TARGET_PROPERTY:spectra::spectra,INTERFACE_INCLUDE_DIRECTORIES>)
+else()
+    target_link_libraries(consumer_plugin PRIVATE spectra::spectra)
+endif()
+
 # -DSPECTRA_CONSUMER_INSTALLED_PACKAGE=ON when spectra_DIR is an installed
 # package: also checks that no internal build definition reaches consumers.
 option(SPECTRA_CONSUMER_INSTALLED_PACKAGE "spectra_DIR points to an installed package" OFF)

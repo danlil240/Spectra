@@ -29,6 +29,7 @@
 #ifndef _WIN32
     #include <pthread.h>
     #include <sys/wait.h>
+    #include <unistd.h>
 #endif
 
 using namespace spectra::ipc;
@@ -301,6 +302,27 @@ TEST(BugfixIpcTransport, RemoveStaleSocketsOnlyTouchesDeadOwners)
     server.close();
     fs::remove_all(dir);
 }
+
+#ifndef _WIN32
+// In a directory that others can write to, another account's socket may pose as
+// a backend.  Only root can make such a file here.
+TEST(BugfixIpcTransport, ForeignSocketsInASharedDirectoryAreIgnored)
+{
+    ScopedRuntimeDir  runtime;
+    const std::string dir  = runtime_dir();
+    const std::string path = dir + "/spectra-100.sock";
+    Server            server;
+    ASSERT_TRUE(server.listen(path));
+    fs::permissions(dir, fs::perms::all | fs::perms::sticky_bit);
+    EXPECT_EQ(broker_sockets().size(), 1u);
+    if (::lchown(path.c_str(), 1, static_cast<gid_t>(-1)) != 0)
+        GTEST_SKIP() << "needs root";
+    EXPECT_TRUE(broker_sockets().empty());
+    // Nobody else can write to this one: whoever set it up is trusted.
+    fs::permissions(dir, fs::perms::owner_all);
+    EXPECT_EQ(broker_sockets().size(), 1u);
+}
+#endif
 
 // ─── Bug #41: publisher discovery skips stale/automation sockets ────────────
 

@@ -154,14 +154,14 @@ inline void apply_series_style(Series& s, const SeriesStyleState& st)
     }
 }
 
-/// Names what differs between @p a and @p b ("Line colour", "Line width",
+/// Names what differs between @p a and @p b ("Line color", "Line width",
 /// ...); "Series style" when several fields differ and "" when none does.
 inline std::string describe_series_change(const SeriesStyleState& a, const SeriesStyleState& b)
 {
     std::vector<const char*> what;
     if (!same_color(a.color, b.color) || a.auto_color_index != b.auto_color_index
         || a.color_letter != b.color_letter)
-        what.push_back(a.is_scatter ? "Marker colour" : "Line colour");
+        what.push_back(a.is_scatter ? "Marker color" : "Line color");
     if (a.visible != b.visible)
         what.push_back(b.visible ? "Show series" : "Hide series");
     if (a.line_style != b.line_style)
@@ -365,7 +365,7 @@ inline std::string describe_figure_change(const FigurePropsState& a, const Figur
         what.push_back("Figure title");
     if (!same_color(a.style.background, b.style.background)
         || a.style.background_override != b.style.background_override)
-        what.push_back("Background colour");
+        what.push_back("Background color");
     {
         FigureStyle la         = a.style;
         la.background          = b.style.background;

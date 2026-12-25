@@ -112,6 +112,42 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     auto data_folder = [&]() -> std::string
     { return imgui_ui ? imgui_ui->data_folder() : std::string(); };
 
+    // The CSV file that bindings call @p source; "" when it is not found.
+    auto locate_csv = [&ui_ctx](const std::string& source)
+    {
+        if (std::filesystem::path(source).is_absolute())
+            return source;
+        std::string found = ui_ctx.layout_session.csv_provider().locate(source);
+        if (found.empty() && ui_ctx.settings_store)
+            for (const std::string& recent : ui_ctx.settings_store->data().recent_files)
+                if (std::filesystem::path(recent).filename().string() == source)
+                    return recent;
+        return found;
+    };
+    ui_ctx.is_plotted_file = [&registry, locate_csv](const std::string& path)
+    {
+        bool plotted = false;
+        for (FigureId id : registry.all_ids())
+        {
+            const Figure* fig = registry.get(id);
+            if (!fig)
+                continue;
+            fig->for_each_axes(
+                [&](const AxesBase* ax)
+                {
+                    for (const auto& s : ax->series())
+                    {
+                        const auto b = s ? parse_data_binding(s->data_binding()) : std::nullopt;
+                        if (plotted || !b || b->scheme != BindingScheme::Csv)
+                            continue;
+                        std::error_code ec;
+                        plotted = std::filesystem::equivalent(locate_csv(b->source), path, ec);
+                    }
+                });
+        }
+        return plotted;
+    };
+
     // File name (no extension) for an export of the active figure: its tab
     // title, or for a generic "Figure N" tab the data file its first bound
     // series came from, then the workspace file.
@@ -282,6 +318,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         host.default_stem    = default_export_stem;
         host.start_dir       = [&ui_ctx]() { return ui_ctx.export_start_dir(); };
         host.on_exported     = remember_export_dir;
+        host.is_plotted_file = ui_ctx.is_plotted_file;
         host.selected_series = [&]() -> std::vector<const Series*>
         {
             std::vector<const Series*> out;
@@ -590,6 +627,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     {
         WorkspaceData data      = capture_workspace();
         data.data_palette_name  = tm.current_data_palette_name();
+        data.source_files       = ui_ctx.data_sidebar.files();
         const auto& ids         = fig_mgr.figure_ids();
         auto        position_of = [&ids](FigureId id) -> std::optional<FigureId>
         {
@@ -666,6 +704,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     };
     document.set_view_state_fns([view_figures]() { return view_fingerprint(view_figures()); },
                                 [view_figures]() { return capture_view_state(view_figures()); });
+    document.set_suggest_name_fn([&]() { return fig_mgr.file_name_for(fig_mgr.active_index()); });
     // Save As starts next to the file, else where layouts were last saved,
     // else in the folder the data came from.  Non-blocking.
     document.set_ask_save_path_async_fn(
@@ -727,27 +766,23 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         data.active_figure_index = position_of(fig_mgr.active_index()).value_or(0);
         data.dock_state          = remap_dock_figures(data.dock_state, position_of);
 
-        // CSV bindings hold file names only: remember the folders those files
-        // are in (absolute and relative to the layout) so the layout finds
-        // them when it is saved somewhere else than next to its data.
+        // The CSV bindings of a layout hold file names only: remember the
+        // folders those files are in, so the layout finds them when it is
+        // saved somewhere else than next to its data.
         {
             std::vector<std::string>           dirs;
+            std::vector<std::string>           logs;
             std::map<std::string, std::string> files;
             for (const auto& f : data.figures)
                 for (const auto& ss : f.series)
                 {
                     const auto binding = parse_data_binding(ss.binding);
+                    if (const auto* log =
+                            binding ? ui_ctx.log_browser_panel.file_with(*binding) : nullptr)
+                        logs.push_back(log->path);
                     if (!binding || binding->scheme != BindingScheme::Csv)
                         continue;
-                    std::string found = layout_session.csv_provider().locate(binding->source);
-                    if (found.empty() && ui_ctx.settings_store)
-                        for (const std::string& recent : ui_ctx.settings_store->data().recent_files)
-                            if (std::filesystem::path(recent).filename().string()
-                                == binding->source)
-                            {
-                                found = recent;
-                                break;
-                            }
+                    const std::string found = locate_csv(binding->source);
                     if (!found.empty())
                     {
                         dirs.push_back(std::filesystem::path(found).parent_path().string());
@@ -755,6 +790,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     }
                 }
             Workspace::set_layout_data_dirs(data, dirs, path);
+            Workspace::set_layout_logs(data, logs, path);
             keep_csv_files(data, path, files);
         }
 
@@ -814,9 +850,10 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                                         "first");
                             return;
                         }
+                        const std::string name = fig_mgr.file_name_for(fig_mgr.active_index());
                         ask_save_path_async(
                             "Export Shareable Layout",
-                            "layout.spectra",
+                            name.empty() ? "layout.spectra" : name + "-layout.spectra",
                             {"*.spectra"},
                             "Spectra layout",
                             layout_session.last_dir,
@@ -842,14 +879,18 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     };
 
     // Open a layout: new figures (tabs) whose series re-resolve their bindings.
-    auto open_json_layout = [&, restore_addon_settings, figures_of](const std::string& path) -> bool
+    // Returns why it could not, or "".
+    auto open_json_layout =
+        [&, restore_addon_settings, figures_of](const std::string& path) -> const char*
     {
         WorkspaceData data;
         if (!Workspace::load(path, data))
         {
             SPECTRA_LOG_WARN("layout", "Could not open layout {}", path);
-            return false;
+            return "The layout file is damaged, cut off or from a newer Spectra";
         }
+        if (data.figures.empty())
+            return "The layout file has no figures";
         validate_workspace_data(data);
         if (!data.layout_only)
             SPECTRA_LOG_INFO("layout",
@@ -868,8 +909,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             if (ui_ctx.settings_store)
                 for (const std::string& recent : ui_ctx.settings_store->data().recent_files)
                     extra.push_back(fs::path(recent).parent_path().string());
-            for (const std::string& dir : Workspace::layout_search_dirs(data, path, extra))
-                layout_session.csv_provider().add_search_dir(dir);
+            layout_session.csv_provider().search_first(
+                Workspace::layout_search_dirs(data, path, extra));
         }
         layout_session.last_dir = abs_path.parent_path().string();
 
@@ -878,12 +919,15 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         if (fresh)
             restore_addon_settings(data);
         auto result = instantiate_layout(data, registry, layout_session.resolver());
+        result.logs = Workspace::layout_logs(data, path);
         for (size_t i = 0; i < result.figure_ids.size(); ++i)
         {
             const FigureId id = result.figure_ids[i];
             fig_mgr.add_figure(id, FigureState(id, registry.get(id)));
             if (!data.figures[i].custom_tab_title.empty())
                 fig_mgr.set_title(id, data.figures[i].custom_tab_title);
+            if (Figure* fig = registry.get(id))
+                ui_ctx.log_browser_panel.update_figure(*fig);   // a flight log's modes and events
         }
 
         restore_axis_links(ui_ctx.axis_link_mgr,
@@ -931,7 +975,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                          result.count(BindingStatus::Unresolved));
         layout_session.adopt(std::move(result));
         layout_session.recent().push(path);
-        return true;
+        return "";
     };
 
     // A workspace document (File > Save): its figures, with data, become new
@@ -997,8 +1041,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 lm.set_inspector_visible(data.panels.inspector_visible);
                 lm.set_nav_rail_expanded(data.panels.nav_rail_expanded);
             }
-            if (!data.dock_state.empty() && new_ids.size() == contents.figure_blobs.size())
-                dock_arrange::restore_saved(dock_system, data.dock_state, new_ids);
+            if (!data.dock_state.empty())
+                dock_arrange::restore_saved(dock_system, data.dock_state, saved_ids);
             if (data_interaction)
             {
                 data_interaction->set_crosshair(data.interaction.crosshair_enabled);
@@ -1020,9 +1064,12 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 }
             }
         }
-        const size_t active =
-            std::min(static_cast<size_t>(data.active_figure_index), new_ids.size() - 1);
-        fig_mgr.queue_switch(new_ids[active]);
+        for (std::string& file : data.source_files)
+            file = Workspace::find_source_file(file, path);
+        ui_ctx.data_sidebar.add_unloaded_files(data.source_files);
+        const size_t   last   = saved_ids.size() - 1;
+        const FigureId active = saved_ids[std::min<size_t>(data.active_figure_index, last)];
+        fig_mgr.queue_switch(active != INVALID_FIGURE_ID ? active : new_ids.front());
         SPECTRA_LOG_INFO("document", "Opened {} ({} figure(s))", path, new_ids.size());
         return true;
     };
@@ -1044,26 +1091,31 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
 
     // The figures of a file that was added to another one, in a window of
     // their own that has the file.
-    SessionRuntime* session = ctx.session;
-    auto            move_file_to_new_window =
-        [&, session](const std::string& path, const std::string& stamp, std::vector<FigureId> figs)
+    SessionRuntime* session          = ctx.session;
+    const auto      queue_own_window = [&, session](std::vector<FigureId> figs, PendingDetach move)
     {
         const auto ids = fig_mgr.figure_ids();   // some may be closed by now
         std::erase_if(figs, [&](FigureId id) { return std::ranges::find(ids, id) == ids.end(); });
         if (figs.empty())
             return;
         const Figure* first = registry.get(figs.front());
-        PendingDetach move;
-        move.figure_id = figs.front();
-        move.width     = first && first->width() > 0 ? first->width() : 800;
-        move.height    = first && first->height() > 0 ? first->height() : 600;
-        move.title     = fig_mgr.get_title(figs.front());
-        move.screen_x  = 80;
-        move.screen_y  = 80;
+        move.figure_id      = figs.front();
+        move.width          = first && first->width() > 0 ? first->width() : 800;
+        move.height         = first && first->height() > 0 ? first->height() : 600;
+        move.title          = fig_mgr.get_title(figs.front());
+        move.screen_x       = 80;
+        move.screen_y       = 80;
         move.more.assign(figs.begin() + 1, figs.end());
+        session->queue_detach(std::move(move));
+    };
+    const auto move_file_to_new_window = [queue_own_window](const std::string&           path,
+                                                            const std::string&           stamp,
+                                                            const std::vector<FigureId>& figs)
+    {
+        PendingDetach move;
         move.file       = path;
         move.file_stamp = stamp;
-        session->queue_detach(std::move(move));
+        queue_own_window(figs, std::move(move));
     };
 
     // Every .spectra open (File > Open, Open Recent, drag and drop, --layout)
@@ -1149,9 +1201,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     toasts.success("Opened " + name, ui::ToastQueue::folder_detail(path));
                     return true;
                 case SpectraFileKind::Json:
-                    if (!open_json_layout(path))
+                    if (const std::string error = open_json_layout(path); !error.empty())
                     {
-                        toasts.error("Could not open " + name, "Not a valid Spectra layout");
+                        toasts.error("Could not open " + name, error);
                         return false;
                     }
                     document.figures_opened();
@@ -1163,11 +1215,41 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             }
         });
     document.set_open_fn(open_workspace_document);
+    #ifdef SPECTRA_USE_GLFW
+    if (session && ctx.window_mgr)
+        document.set_open_restored_fn(
+            [&, open_workspace_document, queue_own_window](
+                const std::string&                   autosave,
+                const DocumentSession::RecoveryInfo& info,
+                size_t&                              damaged)
+            {
+                const size_t before = fig_mgr.count();
+                if (!open_workspace_document(autosave, damaged))
+                    return false;
+                const auto    ids = fig_mgr.figure_ids();
+                PendingDetach move;
+                move.restored = true;
+                // In part it is a new document, as in restore_recovery().
+                if (damaged == 0)
+                {
+                    move.file       = info.original_path;
+                    move.file_stamp = info.disk_stamp;
+                    move.autosave   = autosave;
+                }
+                queue_own_window({ids.begin() + static_cast<std::ptrdiff_t>(before), ids.end()},
+                                 std::move(move));
+                return true;
+            });
+    #endif
     layout_session.set_fill_guard(
         [&](const std::function<void()>& fill)
         {
             document.detect_changes();
             fill();
+            // The flight modes and events of a log that filled a plot.
+            for (const FigureId id : registry.all_ids())
+                if (Figure* fig = registry.get(id))
+                    ui_ctx.log_browser_panel.update_figure(*fig);
             document.absorb_external_changes();
         });
 

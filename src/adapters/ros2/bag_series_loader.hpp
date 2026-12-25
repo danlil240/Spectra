@@ -60,8 +60,9 @@ struct BagSeriesResult
 {
     BagSeriesRequest    request;
     std::vector<double> x;   // seconds from the bag start
-    std::vector<double> y;   // raw field values (no scale or offset)
+    std::vector<double> y;   // raw field values (no scale or offset); one NaN per run of them
     std::string         error;
+    std::string         warning;   // a part of the messages is missing
 
     bool ok() const { return error.empty(); }
 };
@@ -115,7 +116,7 @@ class BagSeriesLoader
     // Messages read by the worker since construction.
     uint64_t messages_read() const noexcept { return messages_read_.load(); }
 
-    // Messages skipped because their bytes could not be decoded.
+    // Messages skipped because their bytes could not be decoded; the results say so too.
     uint64_t decode_failures() const noexcept { return decode_failures_.load(); }
 
     // Fraction [0, 1] of the current (or last) job's messages that were read.

@@ -27,7 +27,7 @@ Each also takes `color=` ("red", "#1f77b4", "tab:orange" or an RGB tuple) and `l
 | `plot(y)`, `plot(x, y, "r--o")`, `plot(df)`, `plotn(y1, y2, labels=[...])` | Lines |
 | `scatter(x, y, size=, marker=, c=values, cmap=)` | Points, optionally coloured by value |
 | `step(x, y)`, `stairs(values)`, `stem(x, y)` | Steps and stems |
-| `errorbar(x, y, yerr=, xerr=, fmt=, capsize=)` | Error bars |
+| `errorbar(x, y, yerr=, xerr=, fmt=, capsize=, ecolor=)` | Error bars |
 | `fill_between(x, y1, y2)` | A band |
 | `bar(x, heights, stacked=)`, `barh(...)` | Bars. `x` may be names |
 | `hist(data, bins=, density=, cumulative=)` | Histogram |

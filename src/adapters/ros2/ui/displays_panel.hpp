@@ -14,6 +14,22 @@ namespace spectra::adapters::ros2
 // the first by name.  The default when there is none, so that it shows up once published.
 std::string initial_topic(const DisplayPlugin& display, const DisplayContext& context);
 
+// A topic and a display that can show it.
+struct TopicDisplay
+{
+    std::string topic;
+    std::string type_id;
+    std::string display_name;
+    int         shown_by{-1};   // the display that has this topic already, or -1
+};
+
+// All topics that exist and can be shown, by name.  TF is one entry, hidden topics are left
+// out, and so are texts that are no robot description.
+std::vector<TopicDisplay> displays_for_topics(
+    const DisplayRegistry&                             registry,
+    const DisplayContext&                              context,
+    const std::vector<std::unique_ptr<DisplayPlugin>>& displays);
+
 class DisplaysPanel
 {
    public:

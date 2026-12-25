@@ -43,9 +43,18 @@ const char* spectrum_time_unit_symbol(SpectrumTimeUnit unit);
 // Seconds per unit: 1, 1e-3, 1e-6, 1e-9 (Auto: 1).
 double spectrum_seconds_per_unit(SpectrumTimeUnit unit);
 
+// "Seconds (s)", "Milliseconds (ms)", ... as a menu offers it; "Auto" for Auto.
+const char* spectrum_time_unit_name(SpectrumTimeUnit unit);
+
 // The unit an x axis label names at its end: "time_ms", "Time (ms)", "t [us]",
 // "stamp_ns" ...  Seconds when it names none.
 SpectrumTimeUnit guess_spectrum_time_unit(std::string_view x_label);
+
+// The unit the x of a series on `axes` is read in by what works with time
+// (spectra, the FFT transform, deriv / integ / lowpass in a formula): `picked`,
+// or for Auto the one its x axis tells.  A right Y axis has the x axis of its
+// plot; the x of a date axis are seconds.  Never Auto.
+SpectrumTimeUnit x_time_unit(const Axes* axes, SpectrumTimeUnit picked = SpectrumTimeUnit::Auto);
 
 // Spectrum Options (S5-10): how the Welch PSD / STFT is computed and shown.
 struct SpectrumSettings

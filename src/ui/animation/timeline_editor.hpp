@@ -4,6 +4,9 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <vector>
+
+#include <spectra/color.hpp>
 
 namespace spectra
 {
@@ -153,6 +156,21 @@ class TimelineEditor
     void        set_time_text(std::function<std::string(float time)> text);
     std::string time_text(float time) const;
 
+    // Runs over recorded data (a log) instead of an animation: it has no frames, so nothing
+    // snaps to them, and the ruler's ticks stand at round values of `zero` + time.
+    void set_recorded(bool on, double zero = 0.0);
+    bool recorded() const;
+
+    // Named stretches of the recording, and instants (t1 == t0), shown below the ruler.
+    struct Mark
+    {
+        float       t0{0.0f};
+        float       t1{0.0f};
+        Color       color;
+        std::string name;
+    };
+    void set_marks(std::vector<Mark> marks);
+
     // The step between the ruler's ticks for a scale; every fifth tick has a label.
     static float tick_spacing(float pixels_per_second);
 
@@ -199,7 +217,12 @@ class TimelineEditor
 
     std::function<std::string(float)> time_text_;
 
+    bool              recorded_ = false;
+    double            zero_     = 0.0;
+    std::vector<Mark> marks_;
+
     // Internal helpers
+    void  start_playing();
     float effective_loop_out() const;
     float snapped(float time) const;
     void  clamp_playhead();

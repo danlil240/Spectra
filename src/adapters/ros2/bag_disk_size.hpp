@@ -1,6 +1,7 @@
 #pragma once
 
-// Size of a bag on disk, for bags whose metadata carries no size.
+// The storage files of a bag by their names, and their size on disk, for bags whose metadata
+// carries no size.
 //
 // A bag is either a single storage file (.db3 / .mcap) or a directory holding
 // metadata.yaml and one or more storage files.  A single storage file that sits
@@ -9,17 +10,30 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 namespace spectra::adapters::ros2
 {
 
+inline bool has_extension(const std::filesystem::path& p, std::string_view wanted)
+{
+    std::string name = p.filename().string();
+    for (auto& c : name)
+        c = static_cast<char>((c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c);
+    return name.ends_with(wanted);
+}
+
+// "x.db3.zstd" or "x.mcap.zstd", as `ros2 bag record --compression-mode file` writes them.
+inline bool is_compressed_bag_file(const std::filesystem::path& p)
+{
+    return has_extension(p, ".zstd")
+           && (has_extension(p.stem(), ".db3") || has_extension(p.stem(), ".mcap"));
+}
+
 inline bool is_bag_storage_file(const std::filesystem::path& p)
 {
-    std::string ext = p.extension().string();
-    for (auto& c : ext)
-        c = static_cast<char>((c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c);
-    return ext == ".db3" || ext == ".mcap" || ext == ".zstd";
+    return has_extension(p, ".db3") || has_extension(p, ".mcap") || is_compressed_bag_file(p);
 }
 
 // Total bytes of the bag's storage files; 0 when the path does not exist.

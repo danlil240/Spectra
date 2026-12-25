@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 
 #include "python_message_handler.hpp"
 
@@ -121,6 +122,21 @@ bool send_resp_err(ipc::Connection&   conn,
     msg.payload            = ipc::encode_resp_err({req_id, code, message});
     msg.header.payload_len = static_cast<uint32_t>(msg.payload.size());
     return conn.send(msg);
+}
+
+void refuse_unknown_request(ipc::Connection& conn, ipc::SessionId sid, const ipc::Message& msg)
+{
+    if (msg.header.request_id == ipc::INVALID_REQUEST)
+        return;
+    char type[8];
+    std::snprintf(type, sizeof(type), "0x%04X", static_cast<unsigned>(msg.header.type));
+    send_resp_err(
+        conn,
+        sid,
+        msg.header.request_id,
+        501,
+        "Unknown request " + std::string(type) + ": this Spectra backend speaks IPC protocol "
+            + std::to_string(ipc::PROTOCOL_MAJOR) + "." + std::to_string(ipc::PROTOCOL_MINOR));
 }
 
 bool send_resp_ok(ipc::Connection& conn,
@@ -532,10 +548,12 @@ void end_apps_without_windows(DaemonContext& ctx)
 
 void drop_ended_figures(DaemonContext& ctx)
 {
+    const auto now = std::chrono::steady_clock::now();
     std::erase_if(ctx.ended_figures,
-                  [&](uint64_t id)
+                  [&](const EndedFigure& f)
                   {
-                      if (ctx.graph.any_in_window({id}))
+                      const uint64_t id = f.id;
+                      if (now < f.keep_until || ctx.graph.any_in_window({id}))
                           return false;
                       ctx.store.remove_figure(id);
                       ctx.graph.remove_figure(id);
@@ -570,10 +588,20 @@ void release_client_slot(DaemonContext& ctx, ClientSlot& slot, const std::string
     slot.live_figures.clear();
     for (const auto& [app_id, id] : slot.app_ids)
     {
-        ctx.ended_figures.push_back(id);
+        ctx.ended_figures.push_back({id, {}});
         live.insert(id);
     }
     slot.app_ids.clear();
+    const auto made = std::move(slot.client_figures);
+    slot.client_figures.clear();
+    for (const uint64_t id : made)
+        if (std::none_of(ctx.clients.begin(),
+                         ctx.clients.end(),
+                         [&](const ClientSlot& c) { return c.client_figures.contains(id); }))
+            ctx.ended_figures.push_back({id,
+                                         slot.finished
+                                             ? std::chrono::steady_clock::time_point{}
+                                             : std::chrono::steady_clock::now() + RECONNECT_TIME});
     for (const uint64_t id : live)
         if (ctx.store.has_figure(id)
             && std::none_of(ctx.clients.begin(),

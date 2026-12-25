@@ -41,15 +41,15 @@ enum class TransformType
 
 struct TransformParams
 {
-    float scale_factor    = 1.0f;    // For Scale transform
-    float offset_value    = 0.0f;    // For Offset transform
-    float clamp_min       = 0.0f;    // For Clamp transform
-    float clamp_max       = 1.0f;    // For Clamp transform
-    float log_base        = 10.0f;   // For custom log base (unused by Log10/Ln)
-    bool  fft_db          = false;   // For FFT: output in dB (20*log10(mag))
-    float fft_sample_rate = 0.0f;    // For FFT: sample rate for frequency axis
-    bool  fft_hann_window = false;   // For FFT: apply Hann window (coherent-gain compensated)
-    bool  fft_remove_dc   = false;   // For FFT: subtract finite mean before FFT
+    double scale_factor    = 1.0;     // For Scale transform
+    double offset_value    = 0.0;     // For Offset transform
+    double clamp_min       = 0.0;     // For Clamp transform
+    double clamp_max       = 1.0;     // For Clamp transform
+    float  log_base        = 10.0f;   // For custom log base (unused by Log10/Ln)
+    bool   fft_db          = false;   // For FFT: output in dB (20*log10(mag))
+    double fft_sample_rate = 0.0;     // For FFT: sample rate for frequency axis
+    bool   fft_hann_window = false;   // For FFT: apply Hann window (coherent-gain compensated)
+    bool   fft_remove_dc   = false;   // For FFT: subtract finite mean before FFT
 };
 
 // ─── Single transform step ──────────────────────────────────────────────────
@@ -82,8 +82,8 @@ class DataTransform
                  std::vector<float>&    x_out,
                  std::vector<float>&    y_out) const;
 
-    // The same on exact values.  A custom transform still gets floats, which is
-    // what its callback takes.
+    // The same on exact values.  A transform registered by a plugin still gets
+    // floats, which is what its callback takes.
     void apply_y(std::span<const double> x_in,
                  std::span<const double> y_in,
                  std::vector<double>&    x_out,
@@ -114,7 +114,9 @@ class DataTransform
     // pipelines): it is unavailable while its plugin is disabled, and for good
     // once the plugin unloads or the registration is removed or replaced.  An
     // unavailable transform never calls its callback: apply_y() passes the data
-    // through unchanged (identity) and apply_scalar() returns the input.
+    // through unchanged (identity) and apply_scalar() returns the input.  A
+    // callback that throws or crashes gives the same result and makes the
+    // transform unavailable until its plugin is enabled again.
     bool is_available() const;
 
    private:
@@ -124,8 +126,9 @@ class DataTransform
     // or unloading the owner reaches every retained copy.
     struct CustomState
     {
-        CustomFunc                func;
-        CustomXYFunc              xy_func;
+        CustomFunc   func;
+        CustomXYFunc xy_func;
+        double (*exact)(double) = nullptr;   // func in double, for sin, exp, ...
         std::atomic<bool>         enabled{true};
         std::atomic<bool>         alive{true};
         mutable std::shared_mutex mutex;   // shared: apply; unique: revoke
@@ -146,6 +149,10 @@ class DataTransform
 
     // Wraps a state already holding its callback (see TransformRegistry).
     DataTransform(const std::string& name, std::shared_ptr<CustomState> state, CustomKind kind);
+
+    // Runs a callback of custom_.  False when it failed: it is switched off then.
+    template <typename Fn>
+    bool run_custom(Fn&& fn) const;
 
     // Registry-side controls of the shared custom state (no-ops otherwise).
     void set_custom_enabled(bool enabled) const;
@@ -422,10 +429,27 @@ enum class SpectralWindow
 // spectrum and does not change the integrated power.  Frequency resolution
 // (bin spacing) is sample_rate_hz / nfft.
 //
-// The sample rate is 1 / median(dt) of the timestamps `t` (seconds), computed
-// in double.  The samples are assumed evenly spaced; irregular_sampling is set
-// when some dt deviates from the median by more than 20 %.  Segments holding a
-// non-finite sample are skipped.
+// The timestamps `t` (seconds) decide where a sample is, not its number:
+//   - Evenly spaced samples have the rate of the best straight line through the
+//     times, so times rounded to milliseconds do not change it.
+//   - Uneven samples, or an even rate with some missing, are put on an even
+//     grid at the usual rate, with values in between read off the line that
+//     joins the samples.
+//   - A segment reaches over a hole (a pause in the times, or samples without a
+//     value) of up to a quarter of its length, filled in the same way, when at
+//     least half of the segment is measured; power is per measured sample.
+//     After a longer hole the segments start anew.
+// `may_shorten` allows shorter segments, down to 16 samples, when the pauses
+// leave no room for `nperseg` in three quarters of the samples.
+struct SpectralSampling
+{
+    double rate_hz{0.0};
+    bool   uneven{false};   // more than 1 % of the steps are 20 % off the usual one
+    size_t pauses{0};       // holes of more than 5 steps
+    double used_s{0.0};     // the time the segments cover, ...
+    double total_s{0.0};    // ... of the time from the first sample to the last
+};
+
 struct PsdResult
 {
     std::vector<double> frequency_hz;   // nfft / 2 + 1 bins, DC to Nyquist
@@ -434,7 +458,7 @@ struct PsdResult
     size_t              nperseg{0};    // window length used
     size_t              nfft{0};       // FFT length (next power of two >= nperseg)
     size_t              segments{0};   // segments averaged
-    bool                irregular_sampling{false};
+    SpectralSampling    sampling;
     std::string         error;   // empty on success
 
     bool ok() const noexcept { return error.empty() && !psd.empty(); }
@@ -446,8 +470,9 @@ inline constexpr size_t kMinSpectralSegment = 8;
 [[nodiscard]] PsdResult welch_psd(std::span<const double> t,
                                   std::span<const float>  y,
                                   size_t                  nperseg,
-                                  double                  overlap = 0.5,
-                                  SpectralWindow          window  = SpectralWindow::Hann);
+                                  double                  overlap     = 0.5,
+                                  SpectralWindow          window      = SpectralWindow::Hann,
+                                  bool                    may_shorten = false);
 
 // Short-time PSD in dB (10 log10(PSD), floored at -300 dB) laid out for
 // Axes::imshow(db, cols, rows): row-major, `cols` = time_s.size() segments,
@@ -466,7 +491,7 @@ struct SpectrogramResult
     double              sample_rate_hz{0.0};
     size_t              nperseg{0};
     size_t              nfft{0};
-    bool                irregular_sampling{false};
+    SpectralSampling    sampling;
     std::string         error;
 
     bool ok() const noexcept { return error.empty() && !db.empty(); }
@@ -476,6 +501,7 @@ struct SpectrogramResult
                                             std::span<const float>  y,
                                             size_t                  nperseg,
                                             double                  overlap = 0.5,
-                                            SpectralWindow          window  = SpectralWindow::Hann);
+                                            SpectralWindow          window  = SpectralWindow::Hann,
+                                            bool                    may_shorten = false);
 
 }   // namespace spectra

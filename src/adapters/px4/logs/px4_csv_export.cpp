@@ -412,6 +412,20 @@ bool px4_write_csv(std::vector<Px4CsvColumn>  cols,
     return true;
 }
 
+bool px4_close_csv(std::ofstream& file, const std::string& path, bool written, std::string& error)
+{
+    // The end of the file, or all of a small one, is only written now.
+    file.close();
+    if (written && file)
+        return true;
+    if (written)
+        error = "write failed: " + path;
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(path, ec))
+        std::filesystem::remove(path, ec);
+    return false;
+}
+
 int px4_export_csv_file(const std::string&         ulog_path,
                         const std::string&         csv_path,
                         const Px4CsvExportOptions& opts,
@@ -446,12 +460,9 @@ int px4_export_csv_file(const std::string&         ulog_path,
     Px4CsvExportStats stats;
     std::string       error;
     const bool        ok = px4_export_csv(reader, opts, origin, file, stats, error);
-    file.close();
-    if (!ok)
+    if (!px4_close_csv(file, csv_path, ok, error))
     {
         err << "spectra-px4: " << error << '\n';
-        std::error_code ec;
-        std::filesystem::remove(csv_path, ec);
         return 1;
     }
     err << "spectra-px4: wrote " << stats.rows << " rows x " << stats.columns << " fields to "

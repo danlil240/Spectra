@@ -233,6 +233,9 @@ struct WindowUIContext
             document.path(),
             settings_store ? settings_store->data().last_export_dir : std::string());
     }
+    // True for a CSV file that an open figure shows: an export must not
+    // replace it.
+    std::function<bool(const std::string& path)> is_plotted_file;
     // An export was written to @p path: its folder is where the next export
     // from this window starts, and (settings.json) the next session's fallback.
     void remember_export_dir(const std::string& path)

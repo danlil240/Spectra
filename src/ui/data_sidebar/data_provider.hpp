@@ -41,6 +41,7 @@ struct DataField
     std::string detail;             // secondary text (sample count, unit, rate, ...)
     uint64_t    key      = 0;       // provider-defined, stable while the source exists
     bool        disabled = false;   // listed but not plottable (e.g. a text column)
+    std::string reason{};           // why it is disabled ("" = it is not numeric)
 
     bool operator==(const DataField&) const = default;
 };
@@ -54,13 +55,16 @@ struct DataSource
         Stopped,   // a live source that can be started
         Running,
         Faulted,
+        NotLoaded,   // a file of the opened workspace, read once it is clicked
     };
 
     std::string            name;
     std::string            detail;
     uint64_t               key   = 0;
     State                  state = State::Static;
-    std::vector<DataField> fields;   // fields sharing a group are contiguous
+    std::vector<DataField> fields;      // fields sharing a group are contiguous
+    std::string            tooltip{};   // more about it, under its name ("" = nothing)
+    std::string            warning{};   // something is wrong with it: marked on its row
 
     bool operator==(const DataSource&) const = default;
 };
@@ -132,6 +136,12 @@ class DataProvider
 
     // Start / stop a live source.  Returns false if unsupported.
     virtual bool set_source_running(uint64_t /*source_key*/, bool /*run*/) { return false; }
+
+    // Files behind the sources, NotLoaded ones too: a workspace keeps them.
+    virtual void list_files(std::vector<std::string>& /*out*/) const {}
+    // List @p path as NotLoaded; set_source_running(key, true) opens it.
+    // False when it is not a file of this provider.
+    virtual bool add_unloaded(const std::string& /*path*/) { return false; }
 
     // Close / forget a source (e.g. a log file).  Returns false if unsupported.
     virtual bool supports_close() const { return false; }

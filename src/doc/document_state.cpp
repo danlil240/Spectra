@@ -24,8 +24,6 @@ namespace spectra::doc
 namespace
 {
 
-constexpr int MAX_GRID_SIDE = 256;
-
 void add_series_entries(fb::FigureDocT& doc, const AxesBase& axes, uint32_t axes_index)
 {
     for (const auto& s : axes.series())
@@ -98,6 +96,37 @@ void for_each_axes(const Figure& figure, Fn&& fn)
                 ++next;
             }
         }
+    }
+}
+
+// Position of the first of @p peers among @p seen (the axes of the entries so far), or -1.
+int first_shared(const std::vector<const AxesBase*>& seen, const std::vector<Axes*>& peers)
+{
+    for (size_t i = 0; i < seen.size() && !peers.empty(); ++i)
+        if (std::find(peers.begin(), peers.end(), seen[i]) != peers.end())
+            return static_cast<int>(i);
+    return -1;
+}
+
+// Joins the groups made with Axes::sharex() / sharey(), after the figure's share modes, which
+// regroup every axes.
+void link_shared_axes(const fb::FigureDocT& doc, const std::vector<AxesBase*>& axes)
+{
+    for (size_t i = 0; i < axes.size(); ++i)
+    {
+        const auto earlier = [&](int index) -> Axes*
+        {
+            return index >= 0 && static_cast<size_t>(index) < i
+                       ? dynamic_cast<Axes*>(axes[static_cast<size_t>(index)])
+                       : nullptr;
+        };
+        auto* a = dynamic_cast<Axes*>(axes[i]);
+        if (!a)
+            continue;
+        if (Axes* x = earlier(doc.axes[i]->share_x))
+            a->sharex(*x);
+        if (Axes* y = earlier(doc.axes[i]->share_y))
+            a->sharey(*y);
     }
 }
 
@@ -242,9 +271,20 @@ fb::FigureDocT capture_document(const Figure& figure)
     doc.grid_rows = figure.grid_rows();
     doc.grid_cols = figure.grid_cols();
 
+    std::vector<const AxesBase*> seen;
     for_each_axes(figure,
                   [&](const AxesBase& axes, int cell, int twin_of)
-                  { add_axes_entry(doc, axes, cell, twin_of); });
+                  {
+                      const uint32_t index = add_axes_entry(doc, axes, cell, twin_of);
+                      // A twin has the x-axis of its host anyway, and the figure's share modes
+                      // link every axes again.
+                      const auto* a = dynamic_cast<const Axes*>(&axes);
+                      if (a && twin_of < 0 && figure.share_x() == ShareAxes::None)
+                          doc.axes[index]->share_x = first_shared(seen, a->shared_x_axes());
+                      if (a && figure.share_y() == ShareAxes::None)
+                          doc.axes[index]->share_y = first_shared(seen, a->shared_y_axes());
+                      seen.push_back(&axes);
+                  });
     return doc;
 }
 
@@ -337,6 +377,7 @@ std::optional<std::vector<Series*>> build_document(const fb::FigureDocT& doc, Fi
     figure.set_grid(rows, cols);
     if (doc.figure)
         apply(*doc.figure, figure);
+    link_shared_axes(doc, axes);
     return series;
 }
 

@@ -3,7 +3,9 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, Weak};
 
-use crate::annotation::{arrow_to, AnnotationState, TextAnnotation, TextOptions};
+use crate::annotation::{
+    arrow_to, beside, beside_arrow, change_with, AnnotationState, TextAnnotation, TextOptions,
+};
 use crate::codec;
 use crate::color::Color;
 use crate::data::{self, Values};
@@ -603,7 +605,7 @@ pub struct ErrorBarOptions {
     pub style: ErrorBarStyle,
     /// Full cap width in data units (0 = no caps).
     pub capsize: f64,
-    /// Colour of points and bars (default: a theme letter per call).
+    /// Colour of points and bars (default: the next palette colour).
     pub color: Option<String>,
     /// Legend label.
     pub label: String,
@@ -642,9 +644,6 @@ impl PartialEq for Axes {
         Arc::ptr_eq(&self.state, &other.state)
     }
 }
-
-/// Matplotlib-style errorbar colours when none is given (theme-aware letters).
-const ERRORBAR_CYCLE: [&str; 6] = ["b", "r", "g", "m", "c", "y"];
 
 impl Axes {
     pub(crate) fn from_state(figure: Figure, state: Arc<AxesState>) -> Self {
@@ -823,6 +822,10 @@ impl Axes {
         let s = self.add_series(SeriesKind::Line, "")?;
         s.set_data_f64(&[-REF_SPAN, REF_SPAN], &[y, y])?;
         s.set_color("gray")?.set_line_width(1.0)?;
+        s.set([
+            SeriesProp::ReferenceLine(true),
+            SeriesProp::ExcludedFromAutoscale(true),
+        ])?;
         Ok(s)
     }
 
@@ -832,6 +835,10 @@ impl Axes {
         let s = self.add_series(SeriesKind::Line, "")?;
         s.set_data_f64(&[x, x], &[-REF_SPAN, REF_SPAN])?;
         s.set_color("gray")?.set_line_width(1.0)?;
+        s.set([
+            SeriesProp::ReferenceLine(true),
+            SeriesProp::ExcludedFromAutoscale(true),
+        ])?;
         Ok(s)
     }
 
@@ -916,8 +923,13 @@ impl Axes {
                 h.len()
             )));
         }
-        let xf: Vec<f32> = x.iter().map(|&v| v as f32).collect();
+        let (xf, origin) = data::offsets_f32(x);
         let hf: Vec<f32> = h.iter().map(|&v| v as f32).collect();
+        let (x_offset, y_offset) = if opts.horizontal {
+            (0.0, origin)
+        } else {
+            (origin, 0.0)
+        };
         let mut props = vec![
             BarProp::BarWidth(opts.width as f32),
             BarProp::Baseline(opts.bottom as f32),
@@ -933,7 +945,7 @@ impl Axes {
             SeriesKind::Bar,
             &opts.label,
             props,
-            samples::bar(&xf, &hf, 0.0, 0.0),
+            samples::bar(&xf, &hf, x_offset, y_offset),
         )?;
         lock(&self.state.fit).bars.push(BarRec {
             pos: x.to_vec(),
@@ -1128,11 +1140,12 @@ impl Axes {
         if !explicit.is_empty() {
             props.push(ContourProp::Levels(explicit));
         }
-        let coord_f32: Option<(Vec<f32>, Vec<f32>)> = coords.as_ref().map(|(xs, ys)| {
-            (
-                xs.iter().map(|&v| v as f32).collect(),
-                ys.iter().map(|&v| v as f32).collect(),
-            )
+        let mut origin = (0.0, 0.0);
+        let coord_f32 = coords.as_ref().map(|(xs, ys)| {
+            let (x, x0) = data::offsets_f32(xs);
+            let (y, y0) = data::offsets_f32(ys);
+            origin = (x0, y0);
+            (x, y)
         });
         let data = samples::contour(
             cols as u32,
@@ -1141,8 +1154,8 @@ impl Axes {
             coord_f32
                 .as_ref()
                 .map(|(xs, ys)| (xs.as_slice(), ys.as_slice())),
-            0.0,
-            0.0,
+            origin.0,
+            origin.1,
         );
         let s = self.stats_series(SeriesKind::Contour, &opts.label, props, data)?;
         *lock(&s.state.grid) = Some(Grid {
@@ -1150,6 +1163,7 @@ impl Axes {
             rows,
             channels: 1,
             coords: coord_f32,
+            origin,
             level_count: None,
         });
         let (x0, x1, y0, y1) = match &coords {
@@ -1281,6 +1295,7 @@ impl Axes {
             rows,
             channels,
             coords: None,
+            origin: (0.0, 0.0),
             level_count,
         });
         let [x0, x1, y0, y1] = match opts.extent {
@@ -1331,12 +1346,12 @@ impl Axes {
             HistogramProp::Density(opts.density),
         ];
         props.extend(fill_props!(HistogramProp, opts.fill));
-        let vf: Vec<f32> = vals.iter().map(|v| *v as f32).collect();
+        let (vf, origin) = data::offsets_f32(&vals);
         let s = self.stats_series(
             SeriesKind::Histogram,
             &opts.label,
             props,
-            samples::histogram(&vf, 0.0, 0.0),
+            samples::histogram(&vf, origin, 0.0),
         )?;
         let (lo, hi, counts) =
             histogram_counts(&vals, opts.bins as usize, opts.density, opts.cumulative);
@@ -1380,7 +1395,7 @@ impl Axes {
         }
         let lo: Vec<f64> = a.iter().zip(&b).map(|(p, q)| p.min(*q)).collect();
         let hi: Vec<f64> = a.iter().zip(&b).map(|(p, q)| p.max(*q)).collect();
-        let xf: Vec<f32> = x.iter().map(|v| *v as f32).collect();
+        let (xf, origin) = data::offsets_f32(&x);
         let lof: Vec<f32> = lo.iter().map(|v| *v as f32).collect();
         let hif: Vec<f32> = hi.iter().map(|v| *v as f32).collect();
         let props = vec![
@@ -1392,7 +1407,7 @@ impl Axes {
             SeriesKind::Band,
             &opts.label,
             props,
-            samples::band(&xf, &lof, &hif, 0.0, 0.0),
+            samples::band(&xf, &lof, &hif, origin, 0.0),
         )?;
         // A constant edge (fill down to a baseline) is sticky, like a bar baseline.
         let sticky = [&lo, &hi]
@@ -1427,7 +1442,7 @@ impl Axes {
                 y.len()
             )));
         }
-        let xf: Vec<f32> = x.iter().map(|v| *v as f32).collect();
+        let (xf, origin) = data::offsets_f32(&x);
         let yf: Vec<f32> = y.iter().map(|v| *v as f32).collect();
         let props = vec![
             StemProp::Baseline(opts.baseline as f32),
@@ -1438,7 +1453,7 @@ impl Axes {
             SeriesKind::Stem,
             &opts.label,
             props,
-            samples::stem(&xf, &yf, 0.0, 0.0),
+            samples::stem(&xf, &yf, origin, 0.0),
         )?;
         let mut yy = y.to_vec();
         yy.push(opts.baseline);
@@ -1455,13 +1470,14 @@ impl Axes {
     /// [`Axes::boxplot`] with options.
     pub fn boxplot_with<V: Values>(&self, datasets: &[V], opts: &BoxOptions) -> Result<Series> {
         let positions = positions_for(datasets.len(), opts.positions.as_deref())?;
+        let (at, origin) = data::offsets_f32(&positions);
         let mut boxes: Vec<samples::BoxStatsIn> = Vec::new();
         let (mut ys, mut xs) = (Vec::new(), Vec::new());
-        for (pos, d) in positions.iter().zip(datasets) {
+        for ((pos, at), d) in positions.iter().zip(at).zip(datasets) {
             let st = box_stats(&d.as_f64());
             let Some(st) = st else { continue };
             boxes.push(samples::BoxStatsIn {
-                position: *pos as f32,
+                position: at,
                 median: st.median as f32,
                 q1: st.q1 as f32,
                 q3: st.q3 as f32,
@@ -1486,7 +1502,7 @@ impl Axes {
             SeriesKind::Box,
             &opts.label,
             props,
-            samples::boxplot(&boxes, 0.0, 0.0),
+            samples::boxplot(&boxes, origin, 0.0),
         )?;
         self.accumulate(&xs, &ys, None, None);
         self.apply_fit()?;
@@ -1501,9 +1517,10 @@ impl Axes {
     /// [`Axes::violin`] with options.
     pub fn violin_with<V: Values>(&self, datasets: &[V], opts: &ViolinOptions) -> Result<Series> {
         let positions = positions_for(datasets.len(), opts.positions.as_deref())?;
+        let (at, origin) = data::offsets_f32(&positions);
         let mut violins: Vec<(f32, Vec<f32>)> = Vec::new();
         let (mut xs, mut ys) = (Vec::new(), Vec::new());
-        for (pos, d) in positions.iter().zip(datasets) {
+        for ((pos, at), d) in positions.iter().zip(at).zip(datasets) {
             let vals: Vec<f64> = d
                 .as_f64()
                 .iter()
@@ -1513,7 +1530,7 @@ impl Axes {
             if vals.is_empty() {
                 continue;
             }
-            violins.push((*pos as f32, vals.iter().map(|v| *v as f32).collect()));
+            violins.push((at, vals.iter().map(|v| *v as f32).collect()));
             ys.extend_from_slice(&vals);
             xs.extend([pos - opts.width as f64 / 2.0, pos + opts.width as f64 / 2.0]);
         }
@@ -1527,7 +1544,7 @@ impl Axes {
             SeriesKind::Violin,
             &opts.label,
             props,
-            samples::violin(&violins, 0.0, 0.0),
+            samples::violin(&violins, origin, 0.0),
         )?;
         self.accumulate(&xs, &ys, None, None);
         self.apply_fit()?;
@@ -1608,8 +1625,8 @@ impl Axes {
         let color = match &opts.color {
             Some(c) => c.clone(),
             None => {
-                let k = lock(&self.state.series).len();
-                ERRORBAR_CYCLE[k % ERRORBAR_CYCLE.len()].to_string()
+                // The slot that the data series gets by itself, for both.
+                format!("C{}", lock(&self.state.series).len())
             }
         };
         let data = match opts.style {
@@ -2001,9 +2018,12 @@ impl Axes {
         self.violin(datasets)
     }
 
-    /// Show or hide the legend.
-    pub fn legend(&self, _visible: bool) -> Result<&Self> {
-        // The backend has always ignored it (a window's legend is its own).
+    /// Show or hide the legend. A figure has one switch for the legends of all
+    /// its axes.
+    pub fn legend(&self, visible: bool) -> Result<&Self> {
+        let figure = self.figure_id();
+        let change = doc_state::change(&[FigureProp::LegendVisible(visible)]);
+        self.session().set_properties(figure, 0, &change)?;
         Ok(self)
     }
 
@@ -2044,9 +2064,14 @@ impl Axes {
         let mut b = AxesBatch {
             axes: self.clone(),
             props: Vec::new(),
+            legend: None,
         };
         build(&mut b);
-        self.set_props(b.props)
+        self.set_props(b.props)?;
+        match b.legend {
+            Some(visible) => self.legend(visible),
+            None => Ok(self),
+        }
     }
 
     // ─── Annotations ────────────────────────────────────────────────────
@@ -2109,7 +2134,8 @@ impl Axes {
         ]);
         check(props.iter().map(Prop::field))?;
         let mut list = lock(&self.state.annotations);
-        let change = doc_state::change(&props);
+        let doubles = [beside((x, y)), beside_arrow(arrow)].concat();
+        let change = change_with(&props, &doubles);
         let payload = codec::encode_add_annotation(self.figure_id(), self.index(), &change);
         self.session().request(p::REQ_ADD_ANNOTATION, &payload)?;
         let state = Arc::new(Mutex::new(AnnotationState {
@@ -2328,6 +2354,7 @@ impl Axes {
 pub struct AxesBatch {
     axes: Axes,
     props: Vec<AnyAxesProp>,
+    legend: Option<bool>,
 }
 
 impl AxesBatch {
@@ -2375,8 +2402,8 @@ impl AxesBatch {
         self.push(axes_prop!(self.axes, AxesVisible, visible))
     }
     /// See [`Axes::legend`].
-    pub fn legend(&mut self, _visible: bool) -> &mut Self {
-        // The backend ignores it.
+    pub fn legend(&mut self, visible: bool) -> &mut Self {
+        self.legend = Some(visible);
         self
     }
 }

@@ -1,5 +1,6 @@
 // plugin_ui_registry.cpp — panels and menu items of C plugins (API 2.3).
 
+#include "ui/overlay/overlay_scale.hpp"
 #include "ui/workspace/plugin_ui_registry.hpp"
 
 #include <algorithm>
@@ -241,6 +242,24 @@ size_t PluginUiRegistry::panel_count() const
                                              [](const PanelRecord& r) { return r.alive; }));
 }
 
+size_t PluginUiRegistry::panels_of(const void* owner) const
+{
+    size_t n = 0;
+    for (const PanelRecord& rec : panel_records_)
+        if (owner && rec.alive && rec.owner == owner)
+            ++n;
+    return n;
+}
+
+std::vector<std::string> PluginUiRegistry::menus_of(const void* owner) const
+{
+    std::vector<std::string> menus;
+    for (const ItemRecord& rec : item_records_)
+        if (owner && rec.alive && rec.owner == owner)
+            menus.push_back(rec.menu);
+    return menus;
+}
+
 #ifdef SPECTRA_USE_IMGUI
 
 namespace
@@ -343,7 +362,9 @@ bool PluginUiRegistry::sync()
                 {
                     if (!state->alive || !state->enabled || !state->draw)
                         return;
-                    ImGui::SetNextWindowSize(ImVec2(380.0f, 300.0f), ImGuiCond_FirstUseEver);
+                    ImGui::SetNextWindowSize(
+                        ImVec2(380.0f * ui::overlay_scale(), 300.0f * ui::overlay_scale()),
+                        ImGuiCond_FirstUseEver);
                     if (ImGui::Begin(state->title.c_str(), p_open))
                         draw_guarded(*state);
                     ImGui::End();

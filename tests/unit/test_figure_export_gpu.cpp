@@ -5,12 +5,17 @@
 #include <gtest/gtest.h>
 #include <spectra/app.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/logger.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_stats.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "daemon/figure_export.hpp"
@@ -18,6 +23,10 @@
 #include "env_guard.hpp"
 #include "ipc/figure_document.hpp"
 #include "support/series_samples.hpp"
+
+#ifdef __linux__
+    #include <link.h>
+#endif
 
 using namespace spectra;
 using spectra::test::samples_of;
@@ -164,6 +173,28 @@ TEST_F(FigureExportGpu, ALargeSeriesIsAPictureUnlessTheRequestAsksForShapes)
     }
 }
 
+// figsize=(640, 480), meant as pixels, took 12 GB of memory for an empty picture.
+TEST_F(FigureExportGpu, AFigureTooLargeForAPictureIsRefused)
+{
+    const auto                  large = model_.create_figure("large", 64000, 48000);
+    ipc::ReqExportFigurePayload req;
+    req.figure_id  = large;
+    req.path       = (dir_ / "large.png").string();
+    const auto doc = model_.document(large, true).value();
+    auto       res = daemon::export_figure(doc, req);
+    if (res.code == 503)
+        GTEST_SKIP() << "no Vulkan device: " << res.message;
+    EXPECT_EQ(res.code, 400u);
+    EXPECT_NE(res.message.find("64000 x 48000"), std::string::npos) << res.message;
+    EXPECT_NE(res.message.find("inches"), std::string::npos) << res.message;
+    EXPECT_FALSE(fs::exists(req.path));
+
+    req.width  = 320;
+    req.height = 240;
+    res        = daemon::export_figure(doc, req);
+    EXPECT_TRUE(res.ok()) << res.message;
+}
+
 TEST_F(FigureExportGpu, InvalidRequestLeavesExistingFile)
 {
     const fs::path existing = dir_ / "keep.png";
@@ -180,6 +211,31 @@ TEST_F(FigureExportGpu, InvalidRequestLeavesExistingFile)
     std::string   content;
     f >> content;
     EXPECT_EQ(content, "previous");
+}
+
+// The file came out in another theme, and only the backend's log said so.
+TEST_F(FigureExportGpu, AnUnknownThemeIsRefused)
+{
+    std::unique_ptr<App>        app;
+    ipc::ReqExportFigurePayload req;
+    req.figure_id = fid_;
+    req.path      = (dir_ / "themed.png").string();
+    req.theme     = "nonsense";
+    auto res      = daemon::export_figure(document(), req, app);
+    if (res.code == 503)
+        GTEST_SKIP() << "no Vulkan device: " << res.message;
+    EXPECT_EQ(res.code, 400u);
+    EXPECT_NE(res.message.find("unknown theme 'nonsense' (known: night, dark, light"),
+              std::string::npos)
+        << res.message;
+    EXPECT_FALSE(fs::exists(req.path));
+    EXPECT_EQ(temp_files_in(dir_), 0u);
+
+    // The same App draws the next file.
+    req.theme = "Dark";
+    res       = daemon::export_figure(document(), req, app);
+    EXPECT_TRUE(res.ok()) << res.message;
+    EXPECT_TRUE(fs::exists(req.path));
 }
 
 // spectra::render_to_file() (the easy API's savefig): the file is on disk when
@@ -292,3 +348,96 @@ TEST_F(FigureExportGpu, HeadlessRunWritesEveryQueuedRequest)
     EXPECT_EQ((h[18] << 8) | h[19], 200);
     EXPECT_EQ((h[22] << 8) | h[23], 150);
 }
+
+// Starting the GPU for every file took several times longer than drawing it.
+TEST_F(FigureExportGpu, TheQueueStartsOneAppForManyFiles)
+{
+    // What an App of its own writes, to compare with.
+    const auto request = [&](const std::string& name, uint32_t width, const std::string& theme)
+    {
+        ipc::ReqExportFigurePayload req;
+        req.figure_id = fid_;
+        req.path      = (dir_ / name).string();
+        req.width     = name.ends_with(".png") ? width : 0;
+        req.height    = name.ends_with(".png") ? width / 2 : 0;
+        req.theme     = theme;
+        return req;
+    };
+    const std::vector<ipc::ReqExportFigurePayload> requests = {request("a.png", 640, ""),
+                                                               request("b.png", 1500, "light"),
+                                                               request("c.svg", 0, ""),
+                                                               request("d.png", 320, "")};
+    const auto                                     bytes    = [](const std::string& path)
+    {
+        std::ifstream f(path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    };
+    std::vector<std::string> expected;
+    for (const auto& req : requests)
+    {
+        const auto res = daemon::export_figure(document(), req);
+        if (res.code == 503)
+            GTEST_SKIP() << "no Vulkan device: " << res.message;
+        ASSERT_TRUE(res.ok()) << res.message;
+        expected.push_back(bytes(req.path));
+        fs::remove(req.path);
+    }
+
+    auto       starts = std::make_shared<std::atomic<int>>(0);
+    const auto sink   = Logger::instance().add_sink(
+        [starts](const Logger::LogEntry& e)
+        {
+            if (e.message.find("Initializing Vulkan backend") != std::string::npos)
+                ++*starts;
+        });
+    {
+        daemon::ExportQueue queue;
+        for (const auto& req : requests)
+            queue.add({.document = document(), .request = req});
+        size_t done = 0;
+        for (int i = 0; i < 2000 && done < requests.size(); ++i)
+        {
+            for (const auto& d : queue.take_done())
+            {
+                EXPECT_TRUE(d.result.ok()) << d.result.message;
+                ++done;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        EXPECT_EQ(done, requests.size());
+    }
+    Logger::instance().remove_sink(sink);
+    EXPECT_EQ(starts->load(), 1);
+    for (size_t i = 0; i < requests.size(); ++i)
+        EXPECT_TRUE(bytes(requests[i].path) == expected[i]) << requests[i].path;
+}
+
+#ifdef __linux__
+// Every export used to load the GPU drivers again, which NVIDIA's allows only about 26 times
+// in one process: then savefig failed, or went on with another GPU.
+TEST_F(FigureExportGpu, TheDriversStayLoadedBetweenExports)
+{
+    const auto libraries = []
+    {
+        int n = 0;
+        dl_iterate_phdr(
+            [](dl_phdr_info*, size_t, void* count)
+            {
+                ++*static_cast<int*>(count);
+                return 0;
+            },
+            &n);
+        return n;
+    };
+    int while_open = 0;
+    {
+        AppConfig cfg;
+        cfg.headless = true;
+        App app(cfg);
+        if (!app.ok())
+            GTEST_SKIP() << "no Vulkan device";
+        while_open = libraries();
+    }
+    EXPECT_GE(libraries(), while_open);
+}
+#endif

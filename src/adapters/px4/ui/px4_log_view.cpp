@@ -7,10 +7,11 @@
 
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
 #include <format>
 #include <fstream>
+#include <locale>
 #include <numbers>
+#include <sstream>
 #include <unordered_set>
 
 #include "adapters/px4/logs/px4_csv_export.hpp"
@@ -87,20 +88,34 @@ std::vector<Series*> series_with(const Axes& ax, const std::vector<std::uint64_t
 }
 
 // Names the source of a line of the first log, so that a layout finds it again.  A formula
-// and a scaled field have no such name.
+// has no such name.
 void bind_to_log(Series&            line,
                  const std::string& topic,
                  const std::string& path,
                  uint8_t            multi_id,
                  double             scale)
 {
-    if (topic == kFormulaTopic || scale != 1.0)
+    if (topic == kFormulaTopic)
         return;
     DataBinding b;
     b.scheme = BindingScheme::Ulog;
     b.source = multi_id == 0 ? topic : topic + "/" + std::to_string(multi_id);
     b.field  = path;
+    if (scale != 1.0)
+        b.steps = std::format("Scale:{}", scale);
     line.set_data_binding(format_data_binding(b));
+}
+
+// The factor of a field that bind_to_log() named; 1 for one that was changed otherwise.
+double scale_of(const DataBinding& b)
+{
+    static constexpr std::string_view SCALE = "Scale:";
+    if (!b.steps.starts_with(SCALE) || b.steps.find(';') != std::string::npos)
+        return 1.0;
+    std::istringstream in(b.steps.substr(SCALE.size()));
+    in.imbue(std::locale::classic());
+    double scale = 1.0;
+    return in >> scale ? scale : 1.0;
 }
 
 }   // namespace
@@ -251,13 +266,37 @@ Px4PresetPlot Px4LogView::plot_group(Axes& ax, SubplotGroup group)
     return out;
 }
 
+void Px4LogView::compare_group(Axes& ax, Px4LogView* comparison)
+{
+    const SubplotGroup* shown = derived_group(ax);
+    if (!shown || shown->kind == SubplotKind::Spectrogram)
+        return;
+    SubplotGroup own = *shown;
+    std::erase_if(own.fields, [](const AutoPlotField& f) { return f.log_id != 0; });
+    const Px4PlotSources      src{&fields_, comparison ? &comparison->fields_ : nullptr, {}};
+    std::vector<std::string>  missing;
+    std::vector<SubplotGroup> groups = px4_plan_layout({std::move(own)}, src, missing);
+    if (groups.empty() || groups.front().fields.size() == shown->fields.size())
+        return;
+    Px4GroupData data = read_px4_group(groups.front(), src);
+    if (!data.any)
+        return;
+    std::vector<Series*> old;
+    for (const auto& s : ax.series())
+        old.push_back(s.get());
+    remove_series_from(ax, old);
+    add_group(ax, groups.front(), std::move(data), comparison);
+    ax.auto_fit();
+}
+
 void Px4LogView::adopt(Axes&         ax,
                        const Series& s,
                        std::string   topic,
                        std::string   path,
-                       uint8_t       multi_id)
+                       uint8_t       multi_id,
+                       double        scale)
 {
-    remember(s, {std::move(topic), std::move(path), multi_id, 1.0, 0.0, true});
+    remember(s, {std::move(topic), std::move(path), multi_id, scale, 0.0, true});
     shift_series(ax);
     if (offset_ != 0.0)
         ax.xlabel(time_label_);
@@ -280,13 +319,58 @@ void Px4LogView::remember(const Series& line, PlottedField field)
     plotted_[line.instance_id()] = std::move(field);
 }
 
+void Px4LogView::filled(const Series& s,
+                        bool          mine,
+                        std::string   topic,
+                        std::string   path,
+                        uint8_t       multi_id)
+{
+    filled_[s.instance_id()] = {mine, std::move(topic), std::move(path), multi_id};
+}
+
+bool Px4LogView::shows_line(const Axes& ax) const
+{
+    const auto mine = [this](const auto& s) { return plotted_.contains(s->instance_id()); };
+    return std::ranges::any_of(ax.series(), mine)
+           || (ax.twin() && std::ranges::any_of(ax.twin()->series(), mine));
+}
+
+void Px4LogView::undecorate(Axes& ax)
+{
+    unmarked_.erase(ax.instance_id());
+    const auto decor = decor_.extract(ax.instance_id());
+    if (!decor)
+        return;
+    std::vector<Series*> marks = series_with(ax, decor.mapped().series);
+    remove_series_from(ax, marks);
+}
+
 void Px4LogView::track_lines(Figure& figure)
 {
+    bool       lost  = false;   // a line of `ax` shows another log now
     const auto visit = [&](Axes& ax, Axes& holder)
     {
         for (const auto& sp : holder.series())
         {
             const std::uint64_t id = sp->instance_id();
+            if (auto given = filled_.extract(id))
+            {
+                Filled& line = given.mapped();
+                lost |= plotted_.erase(id) > 0;
+                foreign_.insert(id);
+                // The spectrum of a field has no flight modes.
+                const auto b = parse_data_binding(sp->data_binding());
+                if (line.mine && b && b->steps.find("FFT") == std::string::npos)
+                {
+                    foreign_.erase(id);
+                    adopt(ax,
+                          *sp,
+                          std::move(line.topic),
+                          std::move(line.path),
+                          line.multi_id,
+                          scale_of(*b));
+                }
+            }
             if (const auto f = plotted_.find(id); f != plotted_.end())
             {
                 f->second.node   = sp->node_id();
@@ -336,9 +420,12 @@ void Px4LogView::track_lines(Figure& figure)
                   [&](Axes& ax)
                   {
                       find_group(ax);
+                      lost = false;
                       visit(ax, ax);
                       if (Axes* twin = ax.twin())
                           visit(ax, *twin);
+                      if (lost && !shows_line(ax))
+                          undecorate(ax);
                       if (unmarked_.contains(ax.instance_id()))
                       {
                           if (ax.series().empty() && (!ax.twin() || ax.twin()->series().empty()))
@@ -561,25 +648,43 @@ void Px4LogView::decorate(Axes& ax)
         redecorate(ax, d);
 }
 
-Px4LogView::ModeStrip Px4LogView::mode_strip(const Figure& figure) const
+std::vector<Px4LogView::ModeBand> Px4LogView::mode_bands(const Axes& ax) const
 {
-    ModeStrip out;
-    if (!show_modes_ || timeline_.spans.empty())
+    std::vector<ModeBand> out;
+    const auto            it = decor_.find(ax.instance_id());
+    // The bands come first, one per span (see add_timeline()).
+    if (!show_modes_ || it == decor_.end() || !it->second.modes
+        || it->second.series.size() < timeline_.spans.size())
         return out;
-    for (const auto& axp : figure.axes())
-    {
-        const auto it = axp ? decor_.find(axp->instance_id()) : decor_.end();
-        // The bands come first, one per span (see add_timeline()).
-        if (it == decor_.end() || !it->second.modes
-            || it->second.series.size() < timeline_.spans.size())
-            continue;
-        out.axes = axp.get();
-        for (size_t i = 0; i < timeline_.spans.size(); ++i)
-            for (const auto& s : axp->series())
-                if (s->instance_id() == it->second.series[i])
-                    out.bands.push_back({&timeline_.spans[i], s.get()});
+    for (size_t i = 0; i < timeline_.spans.size(); ++i)
+        for (const auto& s : ax.series())
+            if (s->instance_id() == it->second.series[i])
+                out.push_back({&timeline_.spans[i], s.get()});
+    return out;
+}
+
+std::vector<Px4LogView::EventMark> Px4LogView::event_marks(const Axes& ax) const
+{
+    std::vector<EventMark> out;
+    const auto             it = decor_.find(ax.instance_id());
+    // The dropouts come before the events (see add_timeline()).
+    const size_t dropouts = timeline_.dropouts.size();
+    if (!show_events_ || it == decor_.end() || !it->second.events
+        || it->second.event_series.size() != dropouts + timeline_.events.size())
         return out;
-    }
+    std::unordered_map<std::uint64_t, const Series*> drawn;
+    for (const auto& s : ax.series())
+        drawn.emplace(s->instance_id(), s.get());
+    for (size_t i = 0; i < it->second.event_series.size(); ++i)
+        if (const auto s = drawn.find(it->second.event_series[i]); s != drawn.end())
+        {
+            if (i < dropouts)
+                out.push_back({timeline_.dropouts[i].t0, timeline_.dropouts[i].t1, s->second});
+            else
+                out.push_back({timeline_.events[i - dropouts].t,
+                               timeline_.events[i - dropouts].t,
+                               s->second});
+        }
     return out;
 }
 
@@ -698,7 +803,7 @@ std::vector<Axes*> Px4LogView::time_axes(Figure& figure) const
     return out;
 }
 
-bool Px4LogView::center_on(Figure& figure, double t)
+bool Px4LogView::center_on(Figure& figure, double t, double half_width)
 {
     const std::vector<Axes*> axes = time_axes(figure);
     if (axes.empty())
@@ -707,7 +812,11 @@ bool Px4LogView::center_on(Figure& figure, double t)
     AxisLimits data{t - offset_, t - offset_};
     if (span)
         data = {span->first_s - offset_, span->last_s - offset_};
-    show_time_on(axes, data, t - offset_);
+    if (half_width > 0.0)
+        for (Axes* ax : axes)
+            ax->xlim(t - offset_ - half_width, t - offset_ + half_width);
+    else
+        show_time_on(axes, data, t - offset_);
     mark_ = t;
     return true;
 }
@@ -804,13 +913,8 @@ bool Px4LogView::export_csv(const Figure&             figure,
     }
     Px4CsvExportStats s;
     const bool        ok = px4_write_csv(std::move(columns), {}, out, s, error);
-    out.close();
-    if (!ok)
-    {
-        std::error_code ec;
-        std::filesystem::remove(path, ec);
+    if (!px4_close_csv(out, path, ok, error))
         return false;
-    }
     if (stats)
         *stats = s;
     return true;

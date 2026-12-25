@@ -36,6 +36,12 @@
 namespace spectra::px4
 {
 
+namespace
+{
+// Seconds on each side of a message the plots are zoomed to.
+constexpr double kZoomHalfWidth = 10.0;
+}   // namespace
+
 Px4LogFileView::Px4LogFileView(ui::logs::LogBrowserPanel& panel,
                                const logs::ULogLogReader& reader,
                                uint32_t                   file_id,
@@ -76,10 +82,10 @@ Px4LogFileView::Px4LogFileView(ui::logs::LogBrowserPanel& panel,
         });
     ulog.set_new_subplot_supported(true);
     ulog.set_seek_callback(
-        [this](double t)
+        [this](double t, bool zoom)
         {
             if (draw_figure_)
-                center_on(*draw_figure_, t);
+                center_on(*draw_figure_, t, zoom ? kZoomHalfWidth : 0.0);
         });
 }
 
@@ -127,7 +133,8 @@ LineSeries* Px4LogFileView::plot_field(const std::string& topic,
     const auto samples = std::count_if(line->y_data().begin(),
                                        line->y_data().end(),
                                        [](float y) { return !std::isnan(y); });
-    browser_.set_status("Plotted " + line->label() + " (" + std::to_string(samples) + " samples)",
+    browser_.set_status("Plotted " + line->label() + " (" + std::to_string(samples) + " samples)"
+                            + (ax->title().empty() ? std::string() : " in " + ax->title()),
                         false);
     return line;
 }
@@ -151,7 +158,9 @@ Axes* Px4LogFileView::new_subplot(Figure* figure, const std::string& title)
         return nullptr;
     }
     Axes* ax = empty_subplot(*figure);
-    if (!ax)
+    if (ax)
+        new_subplot_ = ax->instance_id();
+    else
         browser_.set_status("This figure takes no further plots", true);
     return ax;
 }
@@ -232,7 +241,7 @@ Axes* axes_with_id(const Figure& figure, std::uint64_t id)
 }
 }   // namespace
 
-bool Px4LogFileView::apply_preset(const std::string& name)
+bool Px4LogFileView::apply_preset(const std::string& name, Figure* into)
 {
     // A preset saved under a built-in name (from spectra-px4) replaces it.
     Px4Session      s;
@@ -254,7 +263,7 @@ bool Px4LogFileView::apply_preset(const std::string& name)
 
     if (show_drawn(name, layout_text(s.groups)))
         return true;
-    return draw_layout(name, std::move(s.groups));
+    return draw_layout(name, std::move(s.groups), into);
 }
 
 bool Px4LogFileView::show_drawn(const std::string& name, const std::string& request)
@@ -283,7 +292,9 @@ std::string Px4LogFileView::figure_title(const std::string& what) const
     return browser_.files().size() > 1 ? what + " - " + name_ : what;
 }
 
-bool Px4LogFileView::draw_layout(const std::string& name, std::vector<SubplotGroup> groups)
+bool Px4LogFileView::draw_layout(const std::string&        name,
+                                 std::vector<SubplotGroup> groups,
+                                 Figure*                   into)
 {
     Px4LogFileView* const other = comparison();
     // Nothing to draw: say so without leaving an empty figure behind.
@@ -312,21 +323,28 @@ bool Px4LogFileView::draw_layout(const std::string& name, std::vector<SubplotGro
         }
     }
 
-    Figure* figure = browser_.new_figure(figure_title(name));
+    Figure* figure = into ? into : browser_.new_figure(figure_title(name));
     if (!figure)
     {
         browser_.set_status("No figure to draw preset " + name + " in", true);
         return false;
     }
-    drawn_[name] = {figure, layout_text(groups), {}, compare_id_};
+    drawn_[name]        = {figure, layout_text(groups), {}, compare_id_};
+    const auto new_page = [&]
+    {
+        if (!figure->axes().empty() && figure->axes().front())
+            new_pages_.push_back({figure->axes().front()->instance_id()});
+    };
     if (reads_in_background(other))
     {
         start_layout(name, *figure, std::move(groups), other);
+        new_page();
         return true;
     }
     report_layout(
         name,
         view_.plot_preset(*figure, std::move(groups), other ? &other->view_ : nullptr, live_.plot));
+    new_page();
     drawn_[name].layout = layout_text(layout_of(*figure));
     return true;
 }
@@ -338,6 +356,9 @@ void Px4LogFileView::report_layout(const std::string& name, const Px4PresetPlot&
         msg += ", " + std::to_string(out.missing.size())
                + (out.missing.size() == 1 ? " field" : " fields") + " not in this log"
                + px4_name_list(out.missing);
+    if (!out.no_values.empty())
+        msg += ", no values in this log for " + std::to_string(out.no_values.size())
+               + (out.no_values.size() == 1 ? " line" : " lines") + px4_name_list(out.no_values);
     if (!out.warnings.empty())
         msg += ". " + out.warnings.front();
     browser_.set_status(std::move(msg), false);
@@ -443,6 +464,7 @@ bool Px4LogFileView::draw_ready(LoadingLayout& l, Figure& figure, bool all)
             view_.add_group(*ax, group, std::move(data), other ? &other->view_ : nullptr);
         l.out.groups += out.groups;
         l.out.missing.insert(l.out.missing.end(), out.missing.begin(), out.missing.end());
+        l.out.no_values.insert(l.out.no_values.end(), out.no_values.begin(), out.no_values.end());
         l.out.warnings.insert(l.out.warnings.end(), out.warnings.begin(), out.warnings.end());
         bool live = false;
         if (live_.plot)
@@ -487,7 +509,7 @@ void Px4LogFileView::finish_layout(LoadingLayout& l, Figure& figure)
 bool Px4LogFileView::poll_layouts()
 {
     std::erase_if(stopped_, [](const auto& loader) { return loader->finished(); });
-    bool drew = false;
+    bool drew = std::exchange(redraw_, false);
     for (size_t i = 0; i < loading_.size();)
     {
         LoadingLayout& l      = loading_[i];
@@ -719,6 +741,10 @@ bool Px4LogFileView::set_comparison(uint32_t file_id, Figure* figure)
         }
     compare_id_           = file_id;
     Px4LogFileView* other = comparison();
+    if (figure)
+        for (auto& ax : figure->axes_mut())
+            if (ax)
+                view_.compare_group(*ax, other ? &other->view_ : nullptr);
     if (!other)
     {
         compare_id_ = 0;
@@ -887,9 +913,9 @@ bool Px4LogFileView::export_csv(const Figure& figure, const std::string& path)
     return true;
 }
 
-bool Px4LogFileView::center_on(Figure& figure, double t)
+bool Px4LogFileView::center_on(Figure& figure, double t, double half_width)
 {
-    if (!view_.center_on(figure, t))
+    if (!view_.center_on(figure, t, half_width))
     {
         browser_.set_status("No plot of " + name_ + " in the current figure", true);
         return false;
@@ -914,6 +940,72 @@ void Px4LogFileView::field_plotted(Axes& ax, LineSeries& line, const spectra::lo
     view_.adopt(ax, line, std::move(topic), field.path, multi_id);
 }
 
+void Px4LogFileView::update_figure(Figure& figure)
+{
+    view_.update(figure);
+#ifdef SPECTRA_USE_IMGUI
+    fit_columns(figure);
+    if (new_subplot_ != 0 && ImGui::GetCurrentContext()
+        && scroll_to_subplot(figure, new_subplot_, ui::figure_area(&figure)))
+    {
+        new_subplot_ = 0;
+        redraw_      = true;   // seen in the next frame
+    }
+#endif
+}
+
+void Px4LogFileView::fit_columns(Figure& figure)
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (new_pages_.empty() || figure.axes().empty() || !figure.axes().front()
+        || !ImGui::GetCurrentContext())
+        return;
+    const auto page = std::find_if(new_pages_.begin(),
+                                   new_pages_.end(),
+                                   [id = figure.axes().front()->instance_id()](const NewPage& p)
+                                   { return p.axes == id; });
+    if (page == new_pages_.end())
+        return;
+    redraw_           = true;
+    const float width = ui::figure_area(&figure).w;
+    // In the first frames of a window its panels are not in their places yet.
+    if (width != page->width)
+        *page = {page->axes, width, 0};
+    if (++page->frames < 3)
+        return;
+    fit_px4_columns(figure, width);
+    new_pages_.erase(page);
+#else
+    (void)figure;
+#endif
+}
+
+bool Px4LogFileView::shows(const Figure& figure) const
+{
+    for (const auto& f : browser_.files())
+        if (const Px4LogFileView* view = find_px4_file_view(browser_, f.id);
+            view && view != this && view->comparison() == this && view->has_plots_in(figure))
+            return false;
+    return has_plots_in(figure);
+}
+
+bool Px4LogFileView::has_plots_in(const Figure& figure) const
+{
+    if (loading_in(figure))
+        return true;
+    return std::any_of(
+        figure.axes().begin(),
+        figure.axes().end(),
+        [&](const auto& ax)
+        {
+            return ax
+                   && (view_.derived_group(*ax)
+                       || std::any_of(ax->series().begin(),
+                                      ax->series().end(),
+                                      [&](const auto& s) { return view_.plotted_field(s.get()); }));
+        });
+}
+
 #ifndef SPECTRA_USE_IMGUI
 
 void Px4LogFileView::draw(Figure*) {}
@@ -922,19 +1014,26 @@ void Px4LogFileView::draw_loading_notes(const Figure&) const {}
 
 void Px4LogFileView::draw_playhead(Figure&, double) const {}
 
+void Px4LogFileView::draw_time_mark(Figure&) const {}
+
 #else
 
 void Px4LogFileView::draw_mode_names(const Figure& figure) const
 {
-    const Px4LogView::ModeStrip strip = view_.mode_strip(figure);
-    if (!strip.axes)
-        return;
-    const Axes&      ax        = *strip.axes;
-    const Rect&      vp        = ax.viewport();
-    const AxisLimits xl        = ax.x_limits();
+    std::vector<const Axes*> with_modes;
+    for (const auto& a : figure.axes())
+        if (a && a->viewport().w >= 40.0f && !view_.mode_bands(*a).empty())
+            with_modes.push_back(a.get());
     const float      font_size = ImGui::GetFontSize() * 0.85f;
-    const float      strip_h   = std::floor(font_size + 4.0f);
-    if (vp.w < 40.0f || vp.h < strip_h * 3.0f || !(xl.max > xl.min))
+    const float      strip_h   = std::floor(font_size + 3.0f);
+    const Rect       area      = ui::figure_area(&figure);
+    const StripPlace place     = place_mode_strip(figure, with_modes, area, strip_h);
+    if (!place.axes)
+        return;
+    const Axes&      ax = *place.axes;
+    const Rect       vp{ax.viewport().x, place.y, ax.viewport().w, strip_h};
+    const AxisLimits xl = ax.x_limits();
+    if (!(xl.max > xl.min))
         return;
     ImDrawList* dl   = ui::canvas_overlay_draw_list();
     ImFont*     font = ImGui::GetFont();
@@ -943,9 +1042,9 @@ void Px4LogFileView::draw_mode_names(const Figure& figure) const
     const ImU32 text =
         ImGui::ColorConvertFloat4ToU32(ui::to_imvec4(ui::theme().text_primary, 0.9f));
     // Not over the tab strip or a panel when the page of plots is scrolled.
-    const Rect seen = ui::intersect(vp, ui::figure_area(&figure));
+    const Rect seen = ui::intersect(vp, area);
     dl->PushClipRect(ImVec2(seen.x, seen.y), ImVec2(seen.x + seen.w, seen.y + seen.h), true);
-    for (const auto& [span, band] : strip.bands)
+    for (const auto& [span, band] : view_.mode_bands(ax))
     {
         const double offset = view_.time_offset();
         const float  x0 =
@@ -966,7 +1065,7 @@ void Px4LogFileView::draw_mode_names(const Figure& figure) const
                                                 0.0f,
                                                 span->name.c_str());
         if (size.x + 8.0f <= r - l)   // too narrow for its name: the colour still marks it
-            dl->AddText(font, font_size, ImVec2(l + 4.0f, vp.y + 2.0f), text, span->name.c_str());
+            dl->AddText(font, font_size, ImVec2(l + 4.0f, vp.y + 1.5f), text, span->name.c_str());
     }
     dl->PopClipRect();
 }
@@ -985,6 +1084,43 @@ void Px4LogFileView::draw_playhead(Figure& figure, double t) const
             static_cast<float>(crosshair_mapping::data_to_screen_x(*ax, t - view_.time_offset()));
         if (x >= seen.x && x <= seen.x + seen.w && seen.h > 0.0f)
             dl->AddLine(ImVec2(x, seen.y), ImVec2(x, seen.y + seen.h), color, 1.5f);
+    }
+}
+
+void Px4LogFileView::draw_time_mark(Figure& figure) const
+{
+    const std::optional<double> t  = view_.marked_time();
+    ImDrawList*                 dl = t ? ui::canvas_overlay_draw_list() : nullptr;
+    if (!dl)
+        return;
+    const Rect        area   = ui::figure_area(&figure);
+    const auto&       colors = ui::theme();
+    const ImU32       color  = ImGui::ColorConvertFloat4ToU32(ui::to_imvec4(colors.accent));
+    const std::string label  = plot_time_text(*t - view_.time_offset(), origin_ == TimeOrigin::Utc);
+    const ImVec2      size   = ImGui::CalcTextSize(label.c_str());
+    const float       pad    = 0.25f * ImGui::GetFontSize();
+    bool              labeled = false;
+    for (const Axes* ax : view_.time_axes(figure))
+    {
+        const Rect seen = ui::intersect(ax->viewport(), area);
+        const auto x =
+            static_cast<float>(crosshair_mapping::data_to_screen_x(*ax, *t - view_.time_offset()));
+        if (!(x >= seen.x && x <= seen.x + seen.w) || seen.h < 3.0f * size.y)
+            continue;
+        dl->AddLine(ImVec2(x, seen.y), ImVec2(x, seen.y + seen.h), color, 3.0f);
+        if (std::exchange(labeled, true))
+            continue;
+        // On the side with room, in the first plot only.
+        const bool   left = x + size.x + 4.0f * pad > seen.x + seen.w;
+        const ImVec2 at(left ? x - size.x - 3.0f * pad : x + 3.0f * pad,
+                        seen.y + seen.h - size.y - 3.0f * pad);
+        dl->AddRectFilled(ImVec2(at.x - pad, at.y - pad),
+                          ImVec2(at.x + size.x + pad, at.y + size.y + pad),
+                          ImGui::ColorConvertFloat4ToU32(ui::to_imvec4(colors.bg_elevated, 0.9f)),
+                          pad);
+        dl->AddText(at,
+                    ImGui::ColorConvertFloat4ToU32(ui::to_imvec4(colors.text_primary)),
+                    label.c_str());
     }
 }
 
@@ -1123,6 +1259,11 @@ void Px4LogFileView::draw_add_menu(Figure* figure)
                                          formula_buf_,
                                          sizeof(formula_buf_),
                                          ImGuiInputTextFlags_EnterReturnsTrue);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip(
+            "One value for each sample of the first field. Fields of other topics are\n"
+            "interpolated between their samples; states, flags and counters keep the\n"
+            "value logged last.");
     ImGui::SetNextItemWidth(width);
     if (ImGui::BeginCombo("Insert field", "topic.field", ImGuiComboFlags_HeightLarge))
     {
@@ -1160,6 +1301,29 @@ void Px4LogFileView::draw_add_menu(Figure* figure)
     }
 }
 
+void Px4LogFileView::draw_add_button(Figure* figure)
+{
+    next_control("Add...");
+    if (ImGui::Button("Add..."))
+    {
+        popup_error_.clear();
+        open_menu_below("##px4_add");
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Plot a formula over logged fields, or the trajectory");
+    if (ImGui::BeginPopup("##px4_add"))
+    {
+        draw_add_menu(figure);
+        ImGui::EndPopup();
+    }
+}
+
+void Px4LogFileView::ask_csv_path()
+{
+    const std::string name = std::filesystem::path(name_).stem().string() + ".csv";
+    browser_.ask_save_path(name, [chosen = csv_path_](const std::string& path) { *chosen = path; });
+}
+
 void Px4LogFileView::draw(Figure* figure)
 {
     // For the callbacks the ULog panel runs while it draws (seek to a message).
@@ -1173,6 +1337,11 @@ void Px4LogFileView::draw(Figure* figure)
     sync_comparison();
     if (figure && !csv_path_->empty())
         export_csv(*figure, std::exchange(*csv_path_, {}));
+
+    // On a small window one row of buttons, the others in a menu.
+    const float  em    = ImGui::GetFontSize();
+    const ImVec2 room  = ImGui::GetContentRegionAvail();
+    const bool   small = room.x < 25.0f * em || room.y < 36.0f * em;
 
     if (ImGui::Button("Preset..."))
     {
@@ -1190,74 +1359,96 @@ void Px4LogFileView::draw(Figure* figure)
         ImGui::EndPopup();
     }
 
-    next_control("Flight modes", true);
-    bool modes = view_.show_modes();
-    if (ImGui::Checkbox("Flight modes", &modes))
-        view_.set_show_modes(modes);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Shade each flight mode on the plots of this log");
-    next_control("Events", true);
-    bool events = view_.show_events();
-    if (ImGui::Checkbox("Events", &events))
-        view_.set_show_events(events);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(
-            "Mark arming, failsafes, parameter changes, warnings and logging dropouts");
+    const std::string time       = std::string("Time: ") + time_origin_name(origin_);
+    const bool        can_export = figure != nullptr && browser_.can_ask_save_path();
+    if (small)
+    {
+        draw_add_button(figure);
+        next_control("...");
+        if (ImGui::Button("...###more"))
+            open_menu_below("##px4_more");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Flight modes, events, time, comparison and export");
+        if (ImGui::BeginPopup("##px4_more"))
+        {
+            if (ImGui::MenuItem("Flight modes", nullptr, view_.show_modes()))
+                view_.set_show_modes(!view_.show_modes());
+            if (ImGui::MenuItem("Events", nullptr, view_.show_events()))
+                view_.set_show_events(!view_.show_events());
+            if (ImGui::BeginMenu((time + "###time").c_str()))
+            {
+                draw_time_menu();
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Compare"))
+            {
+                draw_compare_menu(figure);
+                ImGui::EndMenu();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Export CSV...", nullptr, false, can_export))
+                ask_csv_path();
+            ImGui::EndPopup();
+        }
+    }
+    else
+    {
+        next_control("Flight modes", true);
+        bool modes = view_.show_modes();
+        if (ImGui::Checkbox("Flight modes", &modes))
+            view_.set_show_modes(modes);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Shade each flight mode on the plots of this log");
+        next_control("Events", true);
+        bool events = view_.show_events();
+        if (ImGui::Checkbox("Events", &events))
+            view_.set_show_events(events);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Mark arming, failsafes, parameter changes, warnings and logging dropouts");
 
-    next_control("Export CSV...");
-    ImGui::BeginDisabled(figure == nullptr || !browser_.can_ask_save_path());
-    if (ImGui::Button("Export CSV..."))
-    {
-        const std::string name = std::filesystem::path(name_).stem().string() + ".csv";
-        browser_.ask_save_path(name,
-                               [chosen = csv_path_](const std::string& path) { *chosen = path; });
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip(
-            "Write the fields of this log plotted in the current figure to a CSV file\n"
-            "as plotted (time from the time origin, converted values), one row per logged\n"
-            "timestamp. Lines of another log and live lines are left out.");
+        next_control("Export CSV...");
+        ImGui::BeginDisabled(!can_export);
+        if (ImGui::Button("Export CSV..."))
+            ask_csv_path();
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(
+                "Write the fields of this log plotted in the current figure to a CSV file\n"
+                "as plotted (time from the time origin, converted values), one row per logged\n"
+                "timestamp. Lines of another log and live lines are left out.");
 
-    const std::string time = std::string("Time: ") + time_origin_name(origin_);
-    next_control(time.c_str());
-    if (ImGui::Button((time + "###time").c_str()))
-        open_menu_below("##px4_time");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("What time 0 is on the plots of this log");
-    if (ImGui::BeginPopup("##px4_time"))
-    {
-        draw_time_menu();
-        ImGui::EndPopup();
-    }
-    next_control("Compare...");
-    if (ImGui::Button("Compare..."))
-        open_menu_below("##px4_compare");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Draw another open ULog against this one");
-    if (ImGui::BeginPopup("##px4_compare"))
-    {
-        draw_compare_menu(figure);
-        ImGui::EndPopup();
-    }
-    next_control("Add...");
-    if (ImGui::Button("Add..."))
-    {
-        popup_error_.clear();
-        open_menu_below("##px4_add");
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Plot a formula over logged fields, or the trajectory");
-    if (ImGui::BeginPopup("##px4_add"))
-    {
-        draw_add_menu(figure);
-        ImGui::EndPopup();
+        next_control(time.c_str());
+        if (ImGui::Button((time + "###time").c_str()))
+            open_menu_below("##px4_time");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("What time 0 is on the plots of this log");
+        if (ImGui::BeginPopup("##px4_time"))
+        {
+            draw_time_menu();
+            ImGui::EndPopup();
+        }
+        next_control("Compare...");
+        if (ImGui::Button("Compare..."))
+            open_menu_below("##px4_compare");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Draw another open ULog against this one");
+        if (ImGui::BeginPopup("##px4_compare"))
+        {
+            draw_compare_menu(figure);
+            ImGui::EndPopup();
+        }
+        draw_add_button(figure);
     }
 
-    // With one log the panel fills the window; with several each gets a fixed height.
+    // The rest of the panel, without the headers of the files below this one.
+    const auto& files = browser_.files();
+    const auto  own =
+        std::find_if(files.begin(), files.end(), [&](const auto& f) { return f.id == file_id_; });
+    const auto  below = static_cast<float>(own == files.end() ? 0 : files.end() - own - 1);
     const float height =
-        browser_.files().size() == 1 ? 0.0f : ImGui::GetTextLineHeightWithSpacing() * 24.0f;
-    ImGui::BeginChild("##ulog_panel", ImVec2(0.0f, height), 0);
+        ImGui::GetContentRegionAvail().y - below * ImGui::GetFrameHeightWithSpacing();
+    ImGui::BeginChild("##ulog_panel", ImVec2(0.0f, std::max(height, 14.0f * em)), 0);
     view_.panel().draw_tabs();
     ImGui::EndChild();
 }

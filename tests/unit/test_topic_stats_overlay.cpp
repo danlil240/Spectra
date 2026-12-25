@@ -20,6 +20,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -760,6 +761,32 @@ TEST(TopicDetailStats, ResetWindowClearsData)
     EXPECT_TRUE(stats.samples.empty());
     EXPECT_DOUBLE_EQ(stats.hz_avg, 0.0);
     EXPECT_LT(stats.latency_avg_us, 0.0);
+}
+
+TEST(TopicStatsOverlay, ATopicOfTheOpenBagShowsWhatTheBagTells)
+{
+    TopicStatsOverlay overlay;
+    overlay.set_recorded_callback(
+        [](const std::string& topic) -> std::optional<RecordedRate>
+        {
+            if (topic == "/odom")
+                return RecordedRate{25, 5.0};
+            return std::nullopt;
+        });
+    overlay.set_topic("/odom");
+    overlay.notify_message("/odom", 100);   // somebody publishes it too
+    auto snap = overlay.snapshot();
+    EXPECT_TRUE(snap.recorded);
+    EXPECT_EQ(snap.topic, "/odom");
+    EXPECT_DOUBLE_EQ(snap.hz_avg, 5.0);
+    EXPECT_EQ(snap.total_messages, 25u);
+    EXPECT_EQ(snap.total_bytes, 0u);
+
+    overlay.set_topic("/live");
+    overlay.notify_message("/live", 100);
+    snap = overlay.snapshot();
+    EXPECT_FALSE(snap.recorded);
+    EXPECT_EQ(snap.total_messages, 1u);
 }
 
 TEST(TopicDetailStats, PushAloneKeepsSamplesBounded)

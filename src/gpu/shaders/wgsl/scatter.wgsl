@@ -23,6 +23,9 @@ struct FrameUBO {
     near_plane     : f32,
     light_dir      : vec3<f32>,
     far_plane      : f32,
+    viewport_origin: vec2<f32>,
+    pixel_scale    : f32,
+    _pad1          : f32,
 };
 
 struct SeriesPC {
@@ -175,6 +178,12 @@ fn sdf_triangle_down(p: vec2<f32>) -> f32 { return sdf_triangle_up(vec2<f32>(p.x
 fn sdf_triangle_left(p: vec2<f32>) -> f32 { return sdf_triangle_up(vec2<f32>(p.y, -p.x)); }
 fn sdf_triangle_right(p: vec2<f32>) -> f32 { return sdf_triangle_up(vec2<f32>(-p.y, p.x)); }
 
+// A stroke along x, `size` px long and 1.5 px thick, with cut-off ends.
+fn sdf_hline(p: vec2<f32>, size: f32) -> f32 {
+    let d = abs(p) - vec2<f32>(size, 1.5) / (size + 2.0);
+    return max(d.x, d.y);
+}
+
 fn sdf_plus(p: vec2<f32>, arm_w: f32) -> f32 {
     let d = abs(p);
     return min(max(d.x - arm_w, d.y - 0.75), max(d.x - 0.75, d.y - arm_w));
@@ -250,7 +259,9 @@ fn fs_colormap(in: VertexOutput) -> @location(0) vec4<f32> {
 // Marker shape, antialiasing and default-dot rim around base_color_in (rgb;
 // a = colour alpha before opacity and coverage).
 fn shade_marker(in: VertexOutput, base_color_in: vec4<f32>) -> vec4<f32> {
-    let aa       = clamp(2.5 / series_pc.point_size, 0.01, 0.15);
+    // The same number of framebuffer pixels for every point size and pixel scale.
+    let ps       = select(1.0, frame.pixel_scale, frame.pixel_scale > 0.0);
+    let aa       = clamp(2.5 / (series_pc.point_size * ps), 0.002, 0.15);
     let stroke_w = clamp(4.0 / series_pc.point_size, 0.08, 0.25);
     let mt       = series_pc.marker_type;
 
@@ -276,19 +287,26 @@ fn shade_marker(in: VertexOutput, base_color_in: vec4<f32>) -> vec4<f32> {
         case 15u: { d = sdf_square(in.v_uv);  is_filled = true; }
         case 16u: { d = sdf_diamond(in.v_uv); is_filled = true; }
         case 17u: { d = sdf_triangle_up(in.v_uv); is_filled = true; }
-        // 18 = default scatter dot (no explicit marker): filled circle with a
+        case 18u: { d = sdf_hline(in.v_uv, series_pc.point_size);    is_filled = true; }
+        case 19u: { d = sdf_hline(in.v_uv.yx, series_pc.point_size); is_filled = true; }
+        // 20 = default scatter dot (no explicit marker): filled circle with a
         // contrasting edge.
-        case 18u: { d = sdf_circle(in.v_uv);  is_filled = true; has_edge = true; }
+        case 20u: { d = sdf_circle(in.v_uv);  is_filled = true; has_edge = true; }
         default:  { d = sdf_circle(in.v_uv);  is_filled = true; }
     }
 
     var alpha = 0.0;
+    var fill  = 0.0;   // share of dash_pattern[1].xyz, the inside of a marker on a line
     if is_filled {
         alpha = smoothstep(aa, -aa, d);
     } else {
         let outer = smoothstep(aa, -aa, d);
         let inner = smoothstep(-aa, aa, d + stroke_w);
         alpha = outer * inner;
+        if series_pc.dash_pattern[1].w > 0.0 {
+            fill  = 1.0 - inner;
+            alpha = outer;
+        }
     }
 
     if alpha < 0.002 { discard; }
@@ -306,6 +324,8 @@ fn shade_marker(in: VertexOutput, base_color_in: vec4<f32>) -> vec4<f32> {
         }
         base_color = mix(base_color, mix(base_color, edge_target, abs(series_pc._pad2.y)), rim);
     }
+
+    base_color = mix(base_color, series_pc.dash_pattern[1].xyz, fill);
 
     return vec4<f32>(base_color, base_color_in.a * series_pc.opacity * alpha);
 }

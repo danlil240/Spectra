@@ -91,11 +91,17 @@ inline double from_axis_space(ScaleType s, double a)
 /// Make data-space limits valid for a log axis: a non-positive lower limit is
 /// replaced by @p positive_floor (the smallest positive datum) when it lies
 /// below the upper limit, otherwise by max / base^3; a non-positive upper limit
-/// yields [1, base].  Linear/Sqrt limits are returned unchanged.
+/// yields [1, base].  Reversed limits stay reversed.  Linear/Sqrt limits are
+/// returned unchanged.
 inline AxisLimits sanitize_log_limits(ScaleType s, AxisLimits lim, double positive_floor = 0.0)
 {
     if (!is_log_scale(s))
         return lim;
+    if (lim.min > lim.max)
+    {
+        lim = sanitize_log_limits(s, {lim.max, lim.min}, positive_floor);
+        return {lim.max, lim.min};
+    }
     const double base = log_scale_base(s);
     if (!(lim.max > 0.0) || !std::isfinite(lim.max))
         return {1.0, base};

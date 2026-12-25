@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "core/stored_samples.hpp"
+#include "ui/overlay/measure_math.hpp"
 
 namespace spectra
 {
@@ -379,6 +380,20 @@ class PointPick
     Nearest3DPickCandidate best;
     Nearest3DPickCandidate best_segment;
 
+    // The place on a line to report: a sample of it that is within reach, as in 2D.
+    const Nearest3DPickCandidate& nearest() const
+    {
+        if (!best_segment.found || !(best_segment.distance_px < best.distance_px || !best.found))
+            return best;
+        const bool sample = best.found && best.series == best_segment.series
+                            && best.distance_px <= LINE_SEGMENT_PICK_PX
+                            && measure::hover_prefers_sample(false,
+                                                             samples_apart_,
+                                                             best.distance_px,
+                                                             best_segment.distance_px);
+        return sample ? best : best_segment;
+    }
+
     bool points(const Pick3DSource& s)
     {
         if (s.count < 4 * POINT_BLOCK)
@@ -418,7 +433,8 @@ class PointPick
         double reach = SampleBox::INF;
         for (std::size_t i = begin_of(closest); i < end_of(closest); ++i)
             if (const vec3 p{s.x[i], s.y[i], s.z[i]}; in_limits(view_, p))
-                if (const Projected3DPoint at = view_.project(p); at.visible && !hidden(at))
+                if (const Projected3DPoint at = view_.project(p);
+                    at.visible && !hidden(s, p, at.ndc_depth))
                     reach = std::min(reach, distance2(at));
         for (std::size_t b = 0; b < blocks; ++b)
         {
@@ -439,11 +455,12 @@ class PointPick
 
     static bool is_line(const Pick3DSource& s) { return s.kind == Pick3DSource::Kind::Line; }
 
-    bool hidden_at(float depth) const
+    // A place on a surface is drawn over it.
+    bool hidden(const Pick3DSource& s, const vec3& p, float depth) const
     {
-        return surface_.found && surface_.distance_px == 0.0f && depth > surface_.ndc_depth;
+        return surface_.found && surface_.distance_px == 0.0f && depth > surface_.ndc_depth
+               && view_.drawn.lifted_depth(p, s.lift) > surface_.ndc_depth;
     }
-    bool hidden(const Projected3DPoint& p) const { return hidden_at(p.ndc_depth); }
 
     double distance2(const Projected3DPoint& p) const
     {
@@ -464,17 +481,17 @@ class PointPick
             if (!inside && !line)
                 continue;
             const Projected3DPoint at = finite3(p) ? view_.project(p) : Projected3DPoint{};
-            if (inside && at.visible && !hidden(at))
-                point(s.series, i, p, at);
+            if (inside && at.visible && !hidden(s, p, at.ndc_depth))
+                point(s, i, p, at);
             if (line && at.visible && before_at.visible)
-                segment(s.series, i, before, before_at, p, at);
+                segment(s, i, before, before_at, p, at);
             before    = p;
             before_at = at;
         }
         return true;
     }
 
-    void point(const Series* series, std::size_t index, const vec3& p, const Projected3DPoint& at)
+    void point(const Pick3DSource& s, std::size_t index, const vec3& p, const Projected3DPoint& at)
     {
         const auto dist2 = static_cast<float>(distance2(at));
         if (best.found && !(dist2 < best_dist2_ - 1e-4f)
@@ -482,12 +499,12 @@ class PointPick
                  && at.ndc_depth < best.ndc_depth - 1e-6f))
             return;
         best_dist2_ = dist2;
-        set(best, series, index, p, at.screen_x, at.screen_y, at.ndc_depth, dist2);
+        set(best, s, index, p, at.screen_x, at.screen_y, at.ndc_depth, dist2);
     }
 
     // Between the points of a sparse line, when the pointer is near the drawn
     // segment rather than right on a vertex.
-    void segment(const Series*           series,
+    void segment(const Pick3DSource&     s,
                  std::size_t             index,
                  const vec3&             a,
                  const Projected3DPoint& sa,
@@ -513,24 +530,28 @@ class PointPick
             && !(best_segment.found && std::abs(dist2 - best_segment_dist2_) <= SAME_PLACE
                  && depth < best_segment.ndc_depth - 1e-6f))
             return;
-        const vec3 p = a + (b - a) * static_cast<double>(f);
-        if (hidden_at(depth) || !in_limits(view_, p))
+        // Halfway on the screen is nearer to the end that is further away.
+        const float t = f * sa.clip_w / (sb.clip_w + f * (sa.clip_w - sb.clip_w));
+        const vec3  p = a + (b - a) * static_cast<double>(t);
+        if (hidden(s, p, depth) || !in_limits(view_, p))
             return;
         best_segment_dist2_ = dist2;
-        set(best_segment, series, f >= 0.5f ? index : index - 1, p, px, py, depth, dist2);
+        set(best_segment, s, f >= 0.5f ? index : index - 1, p, px, py, depth, dist2);
+        best_segment.interpolated = f > 0.0f && f < 1.0f;
+        samples_apart_            = std::sqrt(len2);
     }
 
-    static void set(Nearest3DPickCandidate& c,
-                    const Series*           series,
-                    std::size_t             index,
-                    const vec3&             p,
-                    float                   screen_x,
-                    float                   screen_y,
-                    float                   depth,
-                    float                   dist2)
+    void set(Nearest3DPickCandidate& c,
+             const Pick3DSource&     s,
+             std::size_t             index,
+             const vec3&             p,
+             float                   screen_x,
+             float                   screen_y,
+             float                   depth,
+             float                   dist2)
     {
         c.found       = true;
-        c.series      = series;
+        c.series      = s.series;
         c.point_index = index;
         c.data_x      = p.x;
         c.data_y      = p.y;
@@ -538,6 +559,7 @@ class PointPick
         c.screen_x    = screen_x;
         c.screen_y    = screen_y;
         c.ndc_depth   = depth;
+        c.lift        = s.lift;
         c.distance_px = std::sqrt(dist2);
     }
 
@@ -548,6 +570,7 @@ class PointPick
     std::vector<double>           distance_;
     float                         best_dist2_         = std::numeric_limits<float>::max();
     float                         best_segment_dist2_ = LINE_SEGMENT_PICK_PX * LINE_SEGMENT_PICK_PX;
+    float                         samples_apart_      = 0.0f;   // of best_segment, on the screen
 };
 
 bool pick_surfaces(const Pick3DView&             view,
@@ -575,7 +598,8 @@ bool pick_surfaces(const Pick3DView&             view,
 
 Pick3DView::Pick3DView(const Axes3D& axes, float x, float y)
     : cursor_x(x), cursor_y(y), viewport(axes.viewport()), origin(axes.draw_origin()),
-      limits{axes.x_limits(), axes.y_limits(), axes.z_limits()}, project(axes)
+      limits{axes.x_limits(), axes.y_limits(), axes.z_limits()}, project(axes),
+      drawn(axes3d_view(axes))
 {
     const Rect& vp = viewport;
     if (vp.w <= 0.0f || vp.h <= 0.0f)
@@ -609,9 +633,16 @@ std::vector<Pick3DSource> pick_3d_sources(const Axes3D& axes, std::vector<ShapeV
             s.count = of.point_count();
         };
         if (const auto* scatter = dynamic_cast<const ScatterSeries3D*>(s.series))
+        {
             cloud(Kind::Points, *scatter);
+            s.lift = scatter->size();
+        }
         else if (const auto* line = dynamic_cast<const LineSeries3D*>(s.series))
-            cloud(Kind::Line, *line);
+        {
+            const PlotStyle& style = line->plot_style();
+            cloud(style.has_line() ? Kind::Line : Kind::Points, *line);
+            s.lift = line->width() + (style.has_marker() ? style.marker_size : 0.0f);
+        }
         else if (const auto* surface = dynamic_cast<const SurfaceSeries*>(s.series))
         {
             s.kind      = Kind::Grid;
@@ -717,17 +748,15 @@ bool pick_3d(const Pick3DView&             view,
             && !pick.points(s))
             return false;
 
-    // Prefer an explicit line-segment hit when no vertex is closer than it.
-    out = pick.best;
-    if (pick.best_segment.found && (!out.found || pick.best_segment.distance_px < out.distance_px))
-        out = pick.best_segment;
+    out = pick.nearest();
 
     // A surface under the cursor wins unless an unoccluded point within the
     // hover radius is in front of it.
     constexpr float POINT_OVER_SURFACE_PX = 12.0f;
     if (surface.found
         && (!out.found || out.distance_px > POINT_OVER_SURFACE_PX
-            || out.ndc_depth > surface.ndc_depth))
+            || view.drawn.lifted_depth({out.data_x, out.data_y, out.data_z}, out.lift)
+                   > surface.ndc_depth))
         out = surface;
     return true;
 }

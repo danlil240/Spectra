@@ -6,6 +6,7 @@
 #include <spectra/axes3d.hpp>
 
 #include "axes3d_pick.hpp"
+#include "core/axes3d_box.hpp"
 
 namespace spectra
 {
@@ -52,18 +53,8 @@ inline Axis3DArrowPick pick_axes3d_axis_arrow(const Axes3D& axes,
     if (vp.w <= 0.0f || vp.h <= 0.0f || !axes.axes_visible())
         return Axis3DArrowPick::None;
 
-    const auto  xlim        = axes.x_limits();
-    const auto  ylim        = axes.y_limits();
-    const auto  zlim        = axes.z_limits();
-    const float x0          = static_cast<float>(xlim.min);
-    const float y0          = static_cast<float>(ylim.min);
-    const float z0          = static_cast<float>(zlim.min);
-    const float x1          = static_cast<float>(xlim.max);
-    const float y1          = static_cast<float>(ylim.max);
-    const float z1          = static_cast<float>(zlim.max);
-    const float arrow_len_x = static_cast<float>((xlim.max - xlim.min) * 0.18);
-    const float arrow_len_y = static_cast<float>((ylim.max - ylim.min) * 0.18);
-    const float arrow_len_z = static_cast<float>((zlim.max - zlim.min) * 0.18);
+    const AxisLimits           limits[3] = {axes.x_limits(), axes.y_limits(), axes.z_limits()};
+    const axes3d_box::BoxFaces faces     = axes3d_box::compute_faces(axes);
 
     struct ArrowSeg
     {
@@ -71,12 +62,22 @@ inline Axis3DArrowPick pick_axes3d_axis_arrow(const Axes3D& axes,
         vec3            a;
         vec3            b;
     };
-
-    const ArrowSeg segments[] = {
-        {Axis3DArrowPick::X, {x1, y0, z0}, {x1 + arrow_len_x, y0, z0}},
-        {Axis3DArrowPick::Y, {x0, y1, z0}, {x0, y1 + arrow_len_y, z0}},
-        {Axis3DArrowPick::Z, {x0, y0, z1}, {x0, y0, z1 + arrow_len_z}},
+    // As axis_arrows() places them.
+    const auto segment = [&](Axis3DArrowPick id, int axis) -> ArrowSeg
+    {
+        double p[3];
+        for (int i = 0; i < 3; ++i)
+            p[i] = axis == faces.up_axis && faces.up_corner_hi[static_cast<size_t>(i)]
+                       ? limits[i].max
+                       : limits[i].min;
+        p[axis] = limits[axis].max;
+        const vec3 from{p[0], p[1], p[2]};
+        p[axis] += (limits[axis].max - limits[axis].min) * 0.18;
+        return {id, from, {p[0], p[1], p[2]}};
     };
+    const ArrowSeg segments[] = {segment(Axis3DArrowPick::X, 0),
+                                 segment(Axis3DArrowPick::Y, 1),
+                                 segment(Axis3DArrowPick::Z, 2)};
 
     const float     hit_radius2 = hit_radius_px * hit_radius_px;
     Axis3DArrowPick best        = Axis3DArrowPick::None;

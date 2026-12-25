@@ -185,6 +185,22 @@ def test_a_socket_of_another_account_is_not_used(isolated_runtime, monkeypatch):
             Transport.connect(path)
 
 
+@posix_only
+def test_a_foreign_socket_in_a_shared_directory_is_ignored(isolated_runtime, monkeypatch):
+    """Without XDG_RUNTIME_DIR that is /tmp, where anybody can make one."""
+    path = str(isolated_runtime / "spectra-5.sock")
+    with unix_server(path):
+        os.chmod(isolated_runtime, 0o1777)
+        assert _launcher.resolve_socket_path() == path
+        uid = os.geteuid()
+        monkeypatch.setattr(os, "geteuid", lambda: uid + 1)
+        assert _launcher.resolve_socket_path() == ""
+        assert _launcher.resolve_socket_candidates() == []
+        assert _launcher.resolve_socket_path(path) == path   # named by the user
+        os.chmod(isolated_runtime, 0o700)   # nobody else can write to it
+        assert _launcher.resolve_socket_path() == path
+
+
 def test_missing_binary_suggests_verified_download(isolated_runtime, monkeypatch):
     monkeypatch.delenv("SPECTRA_BACKEND_PATH", raising=False)
     monkeypatch.delenv("SPECTRA_NO_DOWNLOAD", raising=False)

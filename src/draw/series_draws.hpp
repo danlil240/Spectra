@@ -8,6 +8,7 @@
 // many of a line's points an output needs is its own business.
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <spectra/color.hpp>
 #include <spectra/plot_style.hpp>
@@ -48,11 +49,13 @@ struct SeriesPrimitive
 
     // Markers.  MarkerStyle::None is the default scatter dot (a filled circle
     // with a rim that contrasts with the canvas, draw/scatter_marker.hpp).
-    MarkerStyle     marker    = MarkerStyle::FilledCircle;
-    const Colormap* colormap  = nullptr;   // colours the points by SeriesGeometry::values
-    float           value_min = 0.0f;      // colormap range
-    float           value_max = 1.0f;
-    bool            flat      = false;   // all in `color`, whatever the colormap
+    MarkerStyle marker = MarkerStyle::FilledCircle;
+    // Inside an outlined marker, for one on a line that would run through it.
+    std::optional<Color> marker_fill;
+    const Colormap*      colormap  = nullptr;   // colours the points by SeriesGeometry::values
+    float                value_min = 0.0f;      // colormap range
+    float                value_max = 1.0f;
+    bool                 flat      = false;   // all in `color`, whatever the colormap
 
     // Polylines and markers through all samples of a line, from the first on.
     // An output may leave out samples that make no difference to the picture:

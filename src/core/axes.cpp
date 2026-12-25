@@ -24,6 +24,7 @@
 #include "core/axes_data_extent.hpp"
 #include "core/axis_scale.hpp"
 #include "core/axis_ticks.hpp"
+#include "core/color_slot.hpp"
 #include "core/datetime_ticks.hpp"
 #include "core/series_columns.hpp"
 #include "core/series_content_key.hpp"
@@ -140,18 +141,17 @@ T& Axes::add_series(Args&&... args)
     auto  s   = std::make_unique<T>(std::forward<Args>(args)...);
     auto& ref = *s;
     // Auto colour: the renderer resolves the slot from the theme's data palette.
-    // A twin continues its host's colour cycle (and the host counts its twin's
-    // series), so the two sets of lines never start on the same colour.
-    const size_t other =
-        twin_host_ ? twin_host_->series_.size() : (twin_ ? twin_->series_.size() : 0);
-    ref.set_auto_color_index(static_cast<int>(series_.size() + other));
+    ref.set_auto_color_index(detail::next_color_slot(*this));
     // Plot style defaults (AxesBase::apply_style).
     if constexpr (std::is_base_of_v<LineSeries, T>)
         ref.width(default_line_width_);
-    if constexpr (std::is_base_of_v<LineSeries, T> || std::is_base_of_v<ScatterSeries, T>)
-        ref.marker_size(default_marker_size_);
+    if constexpr (std::is_base_of_v<LineSeries, T> || std::is_same_v<ChunkedLineSeries, T>)
+        ref.marker_size(default_line_marker_size());
     if constexpr (std::is_base_of_v<ScatterSeries, T>)
+    {
+        ref.marker_size(default_marker_size_);
         ref.size(default_marker_size_);   // scatter points are drawn at size()
+    }
     ref.set_event_context(event_system_, this);
     series_.push_back(std::move(s));
     if (event_system_)
@@ -286,19 +286,36 @@ LineSeries& Axes::fplot(std::function<double(double)> func,
                         std::string_view              fmt)
 {
     n = std::max(n, 2);
-    std::vector<float> xs(static_cast<size_t>(n));
-    std::vector<float> ys(static_cast<size_t>(n));
-    const double       dx = (xmax - xmin) / static_cast<double>(n - 1);
+    std::vector<double> xs(static_cast<size_t>(n));
+    std::vector<double> ys(static_cast<size_t>(n));
+    const double        dx = (xmax - xmin) / static_cast<double>(n - 1);
     for (int i = 0; i < n; ++i)
     {
         const double x             = xmin + dx * static_cast<double>(i);
-        xs[static_cast<size_t>(i)] = static_cast<float>(x);
-        ys[static_cast<size_t>(i)] = static_cast<float>(func(x));
+        xs[static_cast<size_t>(i)] = x;
+        ys[static_cast<size_t>(i)] = func(x);
     }
-    return plot(xs, ys, fmt);
+    return plot(std::span<const double>(xs), std::span<const double>(ys), fmt);
 }
 
 // --- Statistical series creation ---
+
+BarSeries& Axes::bar_f64(std::span<const double> positions, std::span<const double> heights)
+{
+    return add_series<BarSeries>().set_data(positions, heights);
+}
+
+BandSeries& Axes::band_f64(std::span<const double> x,
+                           std::span<const double> lower,
+                           std::span<const double> upper)
+{
+    return add_series<BandSeries>().set_data(x, lower, upper);
+}
+
+StemSeries& Axes::stem_f64(std::span<const double> x, std::span<const double> y)
+{
+    return add_series<StemSeries>().set_data(x, y);
+}
 
 BoxPlotSeries& Axes::box_plot()
 {
@@ -402,13 +419,17 @@ ImageSeries& Axes::contourf(std::span<const float> z, size_t cols, size_t rows, 
 
 // --- Text annotations ---
 
-TextAnnotation& Axes::text(float x, float y, std::string_view text)
+TextAnnotation& Axes::text(double x, double y, std::string_view text)
 {
     annotations_.push_back(std::make_unique<TextAnnotation>(x, y, text));
     return *annotations_.back();
 }
 
-TextAnnotation& Axes::annotate(std::string_view text, float x, float y, float text_x, float text_y)
+TextAnnotation& Axes::annotate(std::string_view text,
+                               double           x,
+                               double           y,
+                               double           text_x,
+                               double           text_y)
 {
     auto& a = this->text(text_x, text_y, text);
     a.halign(TextAnnotation::HAlign::Center).valign(TextAnnotation::VAlign::Middle).arrow_to(x, y);
@@ -853,6 +874,19 @@ std::optional<double> Axes::presented_buffer_head() const
         return std::nullopt;
     if (presented_buffer_right_edge_.has_value())
         return presented_buffer_right_edge_;
+    return latest_shared_x();
+}
+
+double Axes::presented_buffer_silence() const
+{
+    if (!presented_buffer_seconds_.has_value() || !presented_buffer_right_edge_.has_value())
+        return 0.0;
+    const auto latest = latest_shared_x();
+    return latest ? std::max(0.0, *presented_buffer_right_edge_ - *latest) : 0.0;
+}
+
+std::optional<double> Axes::latest_shared_x() const
+{
     if (!share_x_)
         return latest_data_x();
     std::optional<double> latest;
@@ -866,6 +900,11 @@ void Axes::set_presented_buffer_right_edge(double x)
 {
     if (std::isfinite(x))
         for_group(*this, share_x_, [x](Axes& m) { m.presented_buffer_right_edge_ = x; });
+}
+
+void Axes::clear_presented_buffer_right_edge()
+{
+    for_group(*this, share_x_, [](Axes& m) { m.presented_buffer_right_edge_.reset(); });
 }
 
 // --- Limits ---
@@ -1003,6 +1042,20 @@ static float constant_value(std::span<const float> v)
     return value;
 }
 
+// The edges of an image along one axis, and its first cell edge above 0: a log axis
+// starts there (a spectrogram from 0 Hz) rather than at the far edge.
+static void consume_cell_edges(double from, double to, size_t cells, AxisExtent& extent)
+{
+    extent.consume(from);
+    extent.consume(to);
+    const double lo   = std::min(from, to);
+    const double hi   = std::max(from, to);
+    const double step = (hi - lo) / static_cast<double>(cells);
+    const double edge = lo + (std::floor(-lo / step) + 1.0) * step;
+    if (lo <= 0.0 && edge > 0.0 && edge < hi)
+        extent.consume(edge);
+}
+
 // Sticky edges of a series, matplotlib-style: autoscale padding never grows
 // the limits past them when they are also the edge of all the data (see
 // data_extent_with_mode).  ImageSeries contribute their extent and
@@ -1017,18 +1070,17 @@ static bool consume_sticky_extent(const Series& s, AxisExtent& x, AxisExtent& y)
     {
         if (img->empty())
             return false;
-        x.consume(img->x0());
-        x.consume(img->x1());
-        y.consume(img->y0());
-        y.consume(img->y1());
+        const size_t nodes = img->node_aligned() ? 1 : 0;
+        consume_cell_edges(img->x0(), img->x1(), std::max(img->cols() - nodes, size_t{1}), x);
+        consume_cell_edges(img->y0(), img->y1(), std::max(img->rows() - nodes, size_t{1}), y);
         return true;
     }
     if (const auto* ct = dynamic_cast<const ContourSeries*>(&s))
     {
         if (ct->cols() < 2 || ct->rows() < 2)
             return false;
-        consume_finite_extent(ct->x_coords(), x, 0.0);
-        consume_finite_extent(ct->y_coords(), y, 0.0);
+        consume_finite_extent(ct->x_coords(), x, s.x_offset() + ct->x_origin());
+        consume_finite_extent(ct->y_coords(), y, s.y_offset() + ct->y_origin());
         return true;
     }
 
@@ -1106,10 +1158,13 @@ static void data_extent_raw(const std::vector<std::unique_ptr<Series>>& series,
         const double xoff = s->x_offset();
         const double yoff = s->y_offset();
 
-        auto try_xy = [&](std::span<const float> xd, std::span<const float> yd)
+        auto try_xy = [&](std::span<const float> xd,
+                          std::span<const float> yd,
+                          double                 x_origin = 0.0,
+                          double                 y_origin = 0.0)
         {
-            consume_finite_extent(xd, x, xoff);
-            consume_finite_extent(yd, y, yoff);
+            consume_finite_extent(xd, x, xoff + x_origin);
+            consume_finite_extent(yd, y, yoff + y_origin);
         };
 
         if (const auto kept = kept_extent(*s))
@@ -1142,7 +1197,7 @@ static void data_extent_raw(const std::vector<std::unique_ptr<Series>>& series,
             consume_finite_value(stem->baseline(), y, yoff);
         }
         if (auto* sh = dynamic_cast<const ShapeSeries*>(s.get()))
-            try_xy(sh->x_data(), sh->y_data());
+            try_xy(sh->x_data(), sh->y_data(), sh->x_origin(), sh->y_origin());
         consume_sticky_extent(*s, x, y);
         if (zoom_center)
         {
@@ -1284,6 +1339,50 @@ static void data_extent_with_mode(const AxisExtent& x,
     stick(y_lim, y, sy, y_scale);
 }
 
+static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series,
+                              double                                      window_min,
+                              double                                      window_max,
+                              AxisExtent&                                 y_ext);
+
+bool detail::fitted_y_in(const Axes& axes, double x_min, double x_max, AxisLimits& y)
+{
+    AxisExtent ext;
+    windowed_y_extent(axes.series(), x_min, x_max, ext);
+    AxisExtent sticky;
+    const bool include_hidden = autoscale_includes_hidden(axes.series());
+    for (const auto& s : axes.series())
+    {
+        if (!s || s->excluded_from_autoscale() || (!include_hidden && !s->visible()))
+            continue;
+        AxisExtent sx;
+        AxisExtent sy;
+        if (!consume_sticky_extent(*s, sx, sy) || !sy.valid())
+            continue;
+        sticky.consume(sy.min);
+        sticky.consume(sy.max);
+        const bool grid = dynamic_cast<const ImageSeries*>(s.get()) != nullptr
+                          || dynamic_cast<const ContourSeries*>(s.get()) != nullptr;
+        if (grid && sx.valid() && sx.min <= x_max && sx.max >= x_min)
+        {
+            ext.consume(sy.min);
+            ext.consume(sy.max);
+        }
+    }
+    if (!ext.valid() || (is_log_scale(axes.yscale()) && !ext.has_positive()))
+        return false;
+    AxisLimits x;
+    data_extent_with_mode(AxisExtent{},
+                          ext,
+                          AxisExtent{},
+                          sticky,
+                          axes.autoscale_mode(),
+                          axes.xscale(),
+                          axes.yscale(),
+                          x,
+                          y);
+    return true;
+}
+
 static bool latest_x_value(const std::vector<std::unique_ptr<Series>>& series, double& latest_x)
 {
     bool has_value = false;
@@ -1347,13 +1446,16 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
     double current_xoff = 0.0;
     double current_yoff = 0.0;
 
-    auto consume_xy = [&](const data::SampleView& xd, const data::SampleView& yd)
+    auto consume_xy = [&](const data::SampleView& xd,
+                          const data::SampleView& yd,
+                          double                  x_origin = 0.0,
+                          double                  y_origin = 0.0)
     {
         const size_t n = std::min(xd.size(), yd.size());
         for (size_t i = 0; i < n; ++i)
         {
-            const double x = xd[i] + current_xoff;
-            const double y = yd[i] + current_yoff;
+            const double x = xd[i] + x_origin + current_xoff;
+            const double y = yd[i] + y_origin + current_yoff;
             if (!std::isfinite(x) || !std::isfinite(y) || x < window_min || x > window_max)
                 continue;
             y_ext.consume(y);
@@ -1444,7 +1546,7 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
         if (auto* stem = dynamic_cast<const StemSeries*>(s.get()))
             consume_stems(*stem);
         if (auto* sh = dynamic_cast<const ShapeSeries*>(s.get()))
-            consume_xy(sh->x_data(), sh->y_data());
+            consume_xy(sh->x_data(), sh->y_data(), sh->x_origin(), sh->y_origin());
         if (auto* cs = dynamic_cast<const ChunkedLineSeries*>(s.get()))
         {
             using detail::StoredSamples;
@@ -1594,6 +1696,24 @@ static void layout_stacked_bars(const std::vector<BarSeries*>& bars)
     }
 }
 
+// Bars with their own bottoms start there, in every mode.
+static void layout_own_bottoms(BarSeries& b)
+{
+    const double       off    = bar_value_offset(b);
+    const size_t       n      = std::min(b.bar_positions().size(), b.bar_heights().size());
+    const auto&        starts = b.bottoms();
+    std::vector<float> bases(n, b.baseline());
+    double             origin = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < std::min(n, starts.size()); ++i)
+    {
+        bases[i] = static_cast<float>(starts[i] - off);
+        if (std::isfinite(starts[i]))
+            origin = std::min(origin, starts[i] - off);
+    }
+    const float value_origin = std::isfinite(origin) ? static_cast<float>(origin) : b.baseline();
+    b.set_layout(0.0f, -1.0f, std::move(bases), true, value_origin);
+}
+
 static void apply_bar_layout(BarMode mode, const std::vector<BarSeries*>& bars)
 {
     for (BarOrientation o : {BarOrientation::Vertical, BarOrientation::Horizontal})
@@ -1603,7 +1723,9 @@ static void apply_bar_layout(BarMode mode, const std::vector<BarSeries*>& bars)
         {
             if (b->orientation() != o)
                 continue;
-            if (b->visible() && mode != BarMode::Overlay)
+            if (!b->bottoms().empty())
+                layout_own_bottoms(*b);
+            else if (b->visible() && mode != BarMode::Overlay)
                 shown.push_back(b);
             else
                 b->reset_layout();
@@ -2203,18 +2325,20 @@ static std::vector<double> category_positions(const std::vector<std::unique_ptr<
     {
         if (!s || !s->visible())
             continue;
+        const double offset = along_x ? s->x_offset() : s->y_offset();
         if (along_x)
         {
             if (const auto* box = dynamic_cast<const BoxPlotSeries*>(s.get()))
             {
                 any = true;
-                out.insert(out.end(), box->positions().begin(), box->positions().end());
+                for (const float p : box->positions())
+                    out.push_back(p + offset);
             }
             else if (const auto* vio = dynamic_cast<const ViolinSeries*>(s.get()))
             {
                 any = true;
                 for (const auto& v : vio->violins())
-                    out.push_back(v.x_position);
+                    out.push_back(v.x_position + offset);
             }
         }
         if (const auto* bar = dynamic_cast<const BarSeries*>(s.get()))
@@ -2222,7 +2346,8 @@ static std::vector<double> category_positions(const std::vector<std::unique_ptr<
             if ((bar->orientation() == BarOrientation::Vertical) == along_x)
             {
                 any = true;
-                out.insert(out.end(), bar->bar_positions().begin(), bar->bar_positions().end());
+                for (const float p : bar->bar_positions())
+                    out.push_back(p + offset);
             }
         }
     }
@@ -2390,7 +2515,7 @@ static TickResult fixed_ticks(const TickResult& manual, AxisLimits lim, bool dat
     if (own || out.positions.empty())
         return out;
     if (datetime)
-        return label_datetime_ticks(std::move(out.positions));
+        return label_datetime_ticks(std::move(out.positions), lim.max < lim.min);
 
     const int decimals = decimals_for(out.positions, spacing);
     for (double v : out.positions)
@@ -2456,9 +2581,11 @@ TickResult Axes::ticks_of(bool x_axis) const
     const ScaleType scale   = x_axis ? xscale_ : yscale_;
 
     std::lock_guard lock(tick_mutex_);
-    TickCache&      c = tick_cache_[x_axis ? 0 : 1];
+    TickCache&      c     = tick_cache_[x_axis ? 0 : 1];
+    const auto      label = tick_label_style();
+    const int       style = static_cast<int>(label.format) * 256 + label.decimal_separator;
     if (c.valid && c.limits.min == lim.min && c.limits.max == lim.max && c.axis_px == axis_px
-        && c.scale == scale && c.datetime == datetime
+        && c.scale == scale && c.datetime == datetime && c.style == style
         && detail::series_content_key_matches(c.content, series_))
         return c.ticks;
     c.content  = detail::make_series_content_key(series_);
@@ -2466,6 +2593,7 @@ TickResult Axes::ticks_of(bool x_axis) const
     c.axis_px  = axis_px;
     c.scale    = scale;
     c.datetime = datetime;
+    c.style    = style;
     c.ticks    = make_ticks(series_, x_axis, lim, axis_px, scale, datetime);
     c.valid    = true;
     return c.ticks;

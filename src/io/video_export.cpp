@@ -20,12 +20,6 @@ namespace spectra
 
 VideoExporter::VideoExporter(const Config& config) : config_(config)
 {
-    std::string error;
-    if (!detail::ensure_ffmpeg_output_parent(config_.output_path, &error))
-    {
-        throw std::runtime_error(error);
-    }
-
     const detail::FfmpegCommandConfig ffmpeg_config{
         .output_path = config_.output_path,
         .width       = config_.width,
@@ -34,6 +28,12 @@ VideoExporter::VideoExporter(const Config& config) : config_(config)
         .codec       = config_.codec,
         .pix_fmt     = config_.pix_fmt,
     };
+    std::string error;
+    if (!detail::check_video_file_type(ffmpeg_config, &error)
+        || !detail::ensure_ffmpeg_output_parent(config_.output_path, &error))
+    {
+        throw std::runtime_error(error);
+    }
 
     const std::string cmd = detail::build_ffmpeg_command(ffmpeg_config);
     pipe_                 = popen(cmd.c_str(), detail::ffmpeg_pipe_mode());

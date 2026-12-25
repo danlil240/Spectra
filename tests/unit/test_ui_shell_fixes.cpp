@@ -299,6 +299,63 @@ TEST_F(UiShellFixture, MenuBarFollowsTheSharedSkeleton)
     EXPECT_EQ(ui.imgui_ui->about_app_name(), "Spectra");
 }
 
+// A menu entry that switches something shows whether it is on, and one that
+// is greyed out says why.
+TEST_F(UiShellFixture, MenuEntriesShowTheirStateAndWhyTheyAreGrey)
+{
+    auto fig = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+    fig->subplot(1, 1, 1).line(std::vector<float>{1.0f, 2.0f}, std::vector<float>{1.0f, 2.0f});
+    initial_id_       = registry_.register_figure(std::move(fig));
+    active_figure_id_ = initial_id_;
+    active_figure_    = registry_.get(initial_id_);
+    auto& ui          = build(true);
+    ui.app_shell->ensure_initialized();
+
+    const auto item = [&ui](const char* menu, const char* label)
+    {
+        auto&      m = ui.app_shell->menu_bar().menu(menu);
+        const auto rows =
+            m.item_source() ? m.item_source()() : ui::shell::to_imgui_menu_items(m.items(), {});
+        for (const auto& row : rows)
+            if (row.label == label)
+                return row;
+        ADD_FAILURE() << "no " << menu << " > " << label;
+        return ImGuiIntegration::MenuItem("");
+    };
+    const std::pair<const char*, const char*> switches[] = {{"View", "Grid"},
+                                                            {"View", "Legend"},
+                                                            {"View", "Crosshair"},
+                                                            {"View", "Compare at X"},
+                                                            {"View", "Fullscreen Canvas"},
+                                                            {"Axes", "X Axis as Date/Time"},
+                                                            {"Axes", "Log Scale (X Axis)"},
+                                                            {"Axes", "Log Scale (Y Axis)"}};
+    for (const auto& [menu, label] : switches)
+    {
+        SCOPED_TRACE(label);
+        const auto before = item(menu, label);
+        ASSERT_TRUE(before.checked);
+        ASSERT_TRUE(before.callback);
+        const bool was = before.checked();
+        before.callback();
+        EXPECT_NE(item(menu, label).checked(), was);
+    }
+
+    const std::pair<const char*, const char*> grey[] = {{"Cut Series", "No series is selected"},
+                                                        {"Copy Series", "No series is selected"},
+                                                        {"Paste Series", "No series was copied"},
+                                                        {"Delete Series", "No series is selected"},
+                                                        {"Redo", "Nothing to redo"}};
+    for (const auto& [label, why] : grey)
+    {
+        SCOPED_TRACE(label);
+        const auto row = item("Edit", label);
+        EXPECT_FALSE(row.callback);
+        ASSERT_TRUE(row.tooltip);
+        EXPECT_EQ(row.tooltip(), why);
+    }
+}
+
 TEST_F(UiShellFixture, CorePanelListMatchesShellRegistry)
 {
     auto& ui = build(true);
@@ -379,6 +436,44 @@ TEST_F(UiShellFixture, OpeningALogShowsOneBrowser)
     ASSERT_TRUE(ui.imgui_ui->open_log_file(path));
     EXPECT_FALSE(ui.log_browser_panel.is_visible());
     EXPECT_TRUE(lm.is_left_panel_visible());
+}
+
+// A log that cannot be read changes no panel; one that is read in part says so
+// although the Log Browser is closed.
+TEST_F(UiShellFixture, ABadLogIsReportedWithoutOpeningAPanel)
+{
+    auto& ui = build(true);
+    ui.app_shell->ensure_initialized();
+    LayoutManager& lm = ui.imgui_ui->get_layout_manager();
+
+    std::ifstream in(std::string(SPECTRA_SOURCE_DIR) + "/tests/data/ulog/px4_fixture.ulg",
+                     std::ios::binary);
+    std::string   bytes((std::istreambuf_iterator<char>(in)), {});
+    ASSERT_GT(bytes.size(), 1000u);
+    const auto write = [](const char* name, const std::string& text)
+    {
+        const std::string path = (std::filesystem::temp_directory_path() / name).string();
+        std::ofstream(path, std::ios::binary) << text;
+        return path;
+    };
+    const std::string shorter = write("spectra_shell_short.ulg", bytes.substr(0, 10));
+    EXPECT_FALSE(ui.imgui_ui->open_log_file(shorter));
+    EXPECT_FALSE(lm.is_left_panel_visible());
+    EXPECT_FALSE(ui.log_browser_panel.is_visible());
+    EXPECT_EQ(ui.log_browser_panel.status(), "ULog: the file is too small to be a ULog");
+    EXPECT_TRUE(ui.toasts.toasts().empty()) << "the caller reports it";
+
+    bytes.replace(bytes.size() - 300, 60, 60, '\xff');
+    const std::string damaged = write("spectra_shell_damaged.ulg", bytes);
+    ASSERT_TRUE(ui.imgui_ui->open_log_file(damaged));
+    EXPECT_TRUE(lm.is_left_panel_visible());
+    ASSERT_EQ(ui.toasts.toasts().size(), 1u);
+    const auto& toast = ui.toasts.toasts().front();
+    EXPECT_EQ(toast.kind, ui::ToastKind::Warning);
+    EXPECT_EQ(toast.title, "Not all of spectra_shell_damaged.ulg could be read");
+    EXPECT_NE(toast.detail.find("This log is damaged: "), std::string::npos) << toast.detail;
+    std::filesystem::remove(shorter);
+    std::filesystem::remove(damaged);
 }
 
 // QA S1-33 / S1-32: on the start page (no figure) Ctrl+K suggested Fit Axes,

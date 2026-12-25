@@ -45,6 +45,8 @@ enum class MarkerStyle : uint8_t
     FilledSquare,       // 'S'  ■  (non-MATLAB extension)
     FilledDiamond,      // 'D'  ◆  (non-MATLAB extension)
     FilledTriangleUp,   // 'A'  ▲  (non-MATLAB extension)
+    HLine,              // '_'  horizontal stroke, marker_size long (error bar caps)
+    VLine,              // '|'  vertical stroke
 };
 
 // ─── Draw Styles ─────────────────────────────────────────────────────────────
@@ -173,6 +175,10 @@ constexpr const char* marker_style_name(MarkerStyle s)
             return "Filled Diamond";
         case MarkerStyle::FilledTriangleUp:
             return "Filled Triangle Up";
+        case MarkerStyle::HLine:
+            return "Horizontal Line";
+        case MarkerStyle::VLine:
+            return "Vertical Line";
     }
     return "Unknown";
 }
@@ -217,13 +223,17 @@ constexpr char marker_style_symbol(MarkerStyle s)
             return 'D';
         case MarkerStyle::FilledTriangleUp:
             return 'A';
+        case MarkerStyle::HLine:
+            return '_';
+        case MarkerStyle::VLine:
+            return '|';
     }
     return '\0';
 }
 
 // Total count of each enum (useful for UI iteration)
 constexpr int LINE_STYLE_COUNT   = 6;
-constexpr int MARKER_STYLE_COUNT = 18;
+constexpr int MARKER_STYLE_COUNT = 20;
 
 // Arrays for iteration
 constexpr LineStyle ALL_LINE_STYLES[] = {
@@ -236,24 +246,13 @@ constexpr LineStyle ALL_LINE_STYLES[] = {
 };
 
 constexpr MarkerStyle ALL_MARKER_STYLES[] = {
-    MarkerStyle::None,
-    MarkerStyle::Point,
-    MarkerStyle::Circle,
-    MarkerStyle::Plus,
-    MarkerStyle::Cross,
-    MarkerStyle::Star,
-    MarkerStyle::Square,
-    MarkerStyle::Diamond,
-    MarkerStyle::TriangleUp,
-    MarkerStyle::TriangleDown,
-    MarkerStyle::TriangleLeft,
-    MarkerStyle::TriangleRight,
-    MarkerStyle::Pentagon,
-    MarkerStyle::Hexagon,
-    MarkerStyle::FilledCircle,
-    MarkerStyle::FilledSquare,
-    MarkerStyle::FilledDiamond,
-    MarkerStyle::FilledTriangleUp,
+    MarkerStyle::None,         MarkerStyle::Point,         MarkerStyle::Circle,
+    MarkerStyle::Plus,         MarkerStyle::Cross,         MarkerStyle::Star,
+    MarkerStyle::Square,       MarkerStyle::Diamond,       MarkerStyle::TriangleUp,
+    MarkerStyle::TriangleDown, MarkerStyle::TriangleLeft,  MarkerStyle::TriangleRight,
+    MarkerStyle::Pentagon,     MarkerStyle::Hexagon,       MarkerStyle::FilledCircle,
+    MarkerStyle::FilledSquare, MarkerStyle::FilledDiamond, MarkerStyle::FilledTriangleUp,
+    MarkerStyle::HLine,        MarkerStyle::VLine,
 };
 
 // ─── Dash Pattern ────────────────────────────────────────────────────────────
@@ -475,6 +474,14 @@ inline PlotStyle parse_format_string(std::string_view fmt)
                     return true;
                 case 'A':
                     style.marker_style = MarkerStyle::FilledTriangleUp;
+                    has_marker_spec    = true;
+                    return true;
+                case '_':
+                    style.marker_style = MarkerStyle::HLine;
+                    has_marker_spec    = true;
+                    return true;
+                case '|':
+                    style.marker_style = MarkerStyle::VLine;
                     has_marker_spec    = true;
                     return true;
                 default:

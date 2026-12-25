@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <spectra/axes.hpp>
 #include <string>
 #include <vector>
 
@@ -63,9 +64,16 @@ class RosPluginWindow final : public RosPanelActions
     // shows the recording.  Not when the window is gone by then.
     void when_bag_opened(std::function<void()> fn);
 
+    // Whether the bag of a session or a workspace takes the place of another open one.
+    enum class OpenBag
+    {
+        Stays,   // it was asked for on the command line
+        Replaced,
+    };
+
     // The panels and plots of a session file, in figures of their own.  False
     // when it cannot be read (a notification says why).
-    bool open_session(const std::string& path);
+    bool open_session(const std::string& path, OpenBag open_bag = OpenBag::Replaced);
 
     // Shows the panels of a ros_layout_names() layout and hides the others.
     void show_layout(const std::string& name);
@@ -80,7 +88,7 @@ class RosPluginWindow final : public RosPanelActions
     std::vector<RosSession> capture_figures();
     bool                    has_figures() { return !all_figures().empty(); }
     // The panels and settings of a session, not its plots.
-    void apply_panels(const RosSavedState& state);
+    void apply_panels(const RosSavedState& state, OpenBag open_bag);
 
     // RosPanelActions
     void request_select_topic(const std::string& topic, const std::string& type_hint) override;
@@ -134,8 +142,9 @@ class RosPluginWindow final : public RosPanelActions
     // clocks, history, displays, the 3D view, the bag.  A session has the
     // panels and plots too, as spectra-ros files do.
     RosSavedState capture_settings() const;
-    void          apply_settings(const RosSavedState& state);
-    void          apply_session(const RosSavedState& state);
+    void          apply_settings(const RosSavedState& state, OpenBag open_bag);
+    void          open_saved_bag(const std::string& path, OpenBag open_bag);
+    void          apply_session(const RosSavedState& state, OpenBag open_bag);
     void          add_session_figures(const std::vector<RosSession>& figures);
     // The last session of the ROS application, in the user's config folder.
     bool restore_last_session();
@@ -144,9 +153,20 @@ class RosPluginWindow final : public RosPanelActions
     void        restore_file_settings(const std::string& text);
     // The lines of this window with a ROS binding.
     std::vector<RosSavedState::Line> saved_lines();
-    // Lines that show the samples a file was saved with go on, live or from
-    // the open bag.
+    // Lines that show the samples a file was saved with go live, or show the
+    // open bag.  One step to undo, which brings the samples back.
     void reconnect_saved_plots();
+    // What such a line showed.
+    struct RecordedLine
+    {
+        uint64_t                  instance{0};   // Series::instance_id()
+        RosPlotSpec               spec{};
+        std::vector<double>       x{};
+        std::vector<double>       y{};
+        std::optional<AxisLimits> xlim{};
+    };
+    // Empties `line` and feeds it.  False when it cannot be plotted.
+    bool go_live(LineSeries& line, Axes& ax, const RosPlotSpec& spec);
     // Live lines that came with a figure of another window go on.
     void resume_lost_lines();
     // The settings whose change is an edit of the file.  The displays are one
@@ -181,7 +201,8 @@ class RosPluginWindow final : public RosPanelActions
     void        recording_finished(const RosRecording& recording);
     void        stop_recording();
     // While a bag is open, the keys that play and pan drive it.
-    void update_bag_keys();
+    void update_own_keys();
+    void undo_parameters();
     void run_bag_action(RosBagTransport::Action action);
 
     // ROS > Fixed Frame lists the frames known by now.
@@ -221,7 +242,7 @@ class RosPluginWindow final : public RosPanelActions
     uint64_t welcome_drop_target_{0};
     uint64_t status_segment_{0};
     uint64_t frame_update_{0};
-    bool     bag_keys_{false};
+    bool     own_keys_{false};   // the key gate is set
 
     std::optional<RosStartArgs> start_;   // applied by the first tick
     std::string                 session_path_;
@@ -230,6 +251,8 @@ class RosPluginWindow final : public RosPanelActions
     double                      last_settings_check_s_{0.0};
     std::vector<std::string>    menu_frames_;   // in the Fixed Frame menu
     double                      last_frame_menu_s_{0.0};
+    double                      last_clock_look_s_{0.0};
+    bool                        clock_published_{false};   // somebody publishes /clock
     uint64_t                    bag_generation_{0};
     bool                        bag_opening_shown_{false};
     // Expires with the window: callbacks the app runs later check it.

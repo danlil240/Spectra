@@ -80,6 +80,102 @@ def test_every_property_is_set(surface, table):
     assert not wrong
 
 
+def _lines(fig):
+    fig.subplot(2, 2, 1).line(X, Y, label="a")
+    fig.subplot(2, 2, 2).line([10.0, 20.0, 30.0], [30.0, 10.0, 20.0], label="b")
+    fig.subplot(2, 2, 3).line(X, Y)
+
+
+def _bars(fig):
+    ax = fig.subplot()
+    ax.bar(X, Y, label="a")
+    ax.bar(X, X, label="b")
+    ax.set(title="t", xlabel="x", ylabel="y")
+
+
+def _surface(fig):
+    ax = fig.subplot3d()
+    z = [0.0, 1.0, 2.0, 1.0, 3.0, 2.0, 2.0, 2.0, 0.0]
+    ax.surf([0.0, 1.0, 5.0], [0.0, 1.0, 2.0], z).set(colormap="viridis")
+    ax.set(title="t", xlabel="x")
+
+
+# What is in the figure besides what _node() makes.
+SCENES = {
+    "FigureState": _lines,
+    "AxesState": _bars,
+    "Axes3DState": _surface,
+    "AnnotationState": lambda f: f.subplot().set(x_limits=(0, 4), y_limits=(0, 4)),
+}
+# What has to be set for a property to matter.
+NEEDS = {
+    **dict.fromkeys(["margin_top", "margin_bottom", "margin_left", "margin_right",
+                     "subplot_hgap", "subplot_vgap"], {"constrained_layout": False}),
+    **dict.fromkeys(["halo_color", "halo_width"], {"halo": True}),
+    **dict.fromkeys(["colormap_reversed", "colormap_range"], {"colormap": "viridis"}),
+    **dict.fromkeys(["colormap_alpha_min", "colormap_alpha_max"],
+                    {"colormap": "viridis", "colormap_alpha": True}),
+    "camera_ortho_size": {"camera_projection": "Orthographic"},
+    "live_window_edge": {"live_window": 1.0},
+    "marker_size": {"marker_style": "Circle"},
+    "show_in_legend": {"label": "a"},
+}
+NEEDS_HERE = {("Axes3DState", "colorbar_label"): {"colorbar_visible": True},
+              ("SurfaceState", "edge_color"): {"show_edges": True}}
+# Properties that do not show in these pictures.
+NOT_SHOWN = {
+    "FigureState": {
+        "width", "height",       # the surface's
+        "tab_title", "spectrum", "style_name",   # notes about the figure
+        "palette",               # the sample is no palette's name
+        "min_subplot_height",    # of plots that scroll
+        "constrained_layout",    # the texts fit in the margins
+        "legend_position",       # the sample is where Best puts it
+    },
+    "AxesState": {
+        "autoscale_mode",        # Fit pads like Padded
+        "x_time_origin", "readout_x_name", "readout_y_name", "readout_slope",   # for readouts
+        "colorbar_visible", "colorbar_label",             # no series with a colormap
+        "default_line_width", "default_marker_size",      # for series added later
+    },
+    "Axes3DState": {
+        "camera_near_clip", "camera_far_clip",            # all is between them
+        "default_line_width", "default_marker_size",      # for series added later
+    },
+    "AnnotationState": {"halo"},           # nothing behind the text
+    "SeriesState": {"reference_line", "data_binding"},    # notes about the series
+    "LineState": {"dense_mode"},           # three samples
+    "ScatterState": {"colormap", "colormap_reversed", "colormap_range"},      # no colour values
+    "Scatter3DState": {"colormap", "colormap_reversed", "colormap_range",
+                       "blend_mode"},      # nothing draws it
+    "Line3DState": {"blend_mode"},
+    "SurfaceState": {
+        "blend_mode", "double_sided",      # nothing draws them
+        "specular",                        # no highlight from here
+        "contour_levels",                  # as many round levels as before
+    },
+}
+
+
+@pytest.mark.parametrize("table", ["FigureState", "AxesState", "Axes3DState", "AnnotationState",
+                                   "SeriesState", *SERIES])
+def test_every_property_shows(table):
+    without_effect = []
+    for name in PROPERTIES[table]:
+        if name in NOT_SHOWN.get(table, ()):
+            continue
+        with EmbedSurface(400, 300) as surface:
+            fig = surface.figure()
+            SCENES.get(table, lambda f: None)(fig)
+            set_, _read = _node(fig, table)
+            set_(**NEEDS_HERE.get((table, name), NEEDS.get(name, {})))
+            before = surface.render()
+            set_(**{name: sample(table, name)[0]})
+            if surface.render() == before:
+                without_effect.append(name)
+    assert not without_effect
+
+
 def test_properties_lists_what_set_takes(surface):
     fig = surface.figure()
     line = SERIES["LineState"](fig)

@@ -502,6 +502,49 @@ TEST_F(Cube3DFixture, WheelZoomsTheCameraTowardTheCursor)
     EXPECT_FLOAT_EQ(ax->camera().distance, d0);
 }
 
+// Limits given from high to low mirror the axis, as in 2D.
+TEST(Axes3DLimits, ReversedLimitsMirrorTheAxis)
+{
+    for (int reversed = 0; reversed < 8; ++reversed)
+    {
+        SCOPED_TRACE(reversed);
+        Figure       fig({.width = 800, .height = 600});
+        auto&        ax    = fig.subplot3d(1, 1, 1);
+        const vec3   point = {10.0, 20.0, 35.0};   // of 0 to 50
+        const double hs    = Axes3D::box_half_size();
+        const auto   lim   = [&](int axis)
+        { return reversed & (1 << axis) ? AxisLimits{50.0, 0.0} : AxisLimits{0.0, 50.0}; };
+        const std::vector<double> x{point.x}, y{point.y}, z{point.z};
+        ax.scatter3d(x, y, z);
+        ax.xlim(lim(0).min, lim(0).max);
+        ax.ylim(lim(1).min, lim(1).max);
+        ax.zlim(lim(2).min, lim(2).max);
+        fig.compute_layout();
+
+        const vec4 box = mat4_mul_vec4(ax.data_to_normalized_matrix(), vec4{point, 1.0});
+        EXPECT_NEAR(box.x, (reversed & 1 ? 0.6 : -0.6) * hs, 1e-5);
+        EXPECT_NEAR(box.y, (reversed & 2 ? 0.2 : -0.2) * hs, 1e-5);
+        EXPECT_NEAR(box.z, (reversed & 4 ? -0.4 : 0.4) * hs, 1e-5);
+
+        // The point is found under the cursor, and follows it when dragged.
+        const Projected3DPoint at = project_axes3d_data_point(ax, point);
+        ASSERT_TRUE(at.visible);
+        const auto hit = find_nearest_3d_in_axes(ax, at.screen_x, at.screen_y);
+        ASSERT_TRUE(hit.found);
+        EXPECT_NEAR(hit.data_z, point.z, 1e-6);
+        ax.pan_limits(4.0f, -3.0f, ax.viewport().w, ax.viewport().h);
+        const Projected3DPoint moved = project_axes3d_data_point(ax, point);
+        EXPECT_NEAR(moved.screen_x, at.screen_x + 4.0f, 1.0f);
+        EXPECT_NEAR(moved.screen_y, at.screen_y - 3.0f, 1.0f);
+
+        ax.zoom_limits(0.5f);
+        ax.zoom_limits_z(0.5f);
+        EXPECT_NEAR(ax.x_limits().max - ax.x_limits().min, reversed & 1 ? -25.0 : 25.0, 1e-9);
+        EXPECT_NEAR(ax.y_limits().max - ax.y_limits().min, reversed & 2 ? -25.0 : 25.0, 1e-9);
+        EXPECT_NEAR(ax.z_limits().max - ax.z_limits().min, reversed & 4 ? -12.5 : 12.5, 1e-9);
+    }
+}
+
 TEST_F(Cube3DFixture, ClickOnCubeFaceSnapsInsteadOfOrbiting)
 {
     InputHandler handler;

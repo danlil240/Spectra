@@ -163,7 +163,7 @@ These, and the ones of the series' type below.
 | `color` | colour or None | `None` | A colour, a palette slot or a colour letter; slots and letters follow the theme. |
 | `visible` | bool | `True` |  |
 | `line_style` | None \| Solid \| Dashed \| Dotted \| DashDot \| DashDotDot | `"Solid"` |  |
-| `marker_style` | None \| Point \| Circle \| Plus \| Cross \| Star \| Square \| Diamond \| TriangleUp \| TriangleDown \| TriangleLeft \| TriangleRight \| Pentagon \| Hexagon \| FilledCircle \| FilledSquare \| FilledDiamond \| FilledTriangleUp | `"None"` |  |
+| `marker_style` | None \| Point \| Circle \| Plus \| Cross \| Star \| Square \| Diamond \| TriangleUp \| TriangleDown \| TriangleLeft \| TriangleRight \| Pentagon \| Hexagon \| FilledCircle \| FilledSquare \| FilledDiamond \| FilledTriangleUp \| HLine \| VLine | `"None"` |  |
 | `marker_size` | number | `6.0` |  |
 | `opacity` | number | `1.0` |  |
 | `excluded_from_autoscale` | bool | `False` |  |
@@ -200,6 +200,7 @@ These, and the ones of the series' type below.
 | `edge_width` | number | `1.0` |  |
 | `edge_color` | colour or None | `None` | Absent = a shade of the fill. |
 | `categories` | list of strings | `[]` | One name per bar. |
+| `bottoms` | list of numbers | `[]` | Where each bar starts; it then ends at its start plus its height. Empty = baseline. |
 
 ## `histogram` series
 
@@ -212,6 +213,7 @@ These, and the ones of the series' type below.
 | `fill_alpha` | number | `0.88` | 0 to 1. |
 | `edge_width` | number | `1.0` |  |
 | `edge_color` | colour or None | `None` | Absent = a shade of the fill. |
+| `bin_range` | (lower, upper) or None | `None` | What the bins cover at least, in the units of the values. Absent = the range of the values. |
 
 ## `band` series
 

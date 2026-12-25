@@ -2,17 +2,26 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <format>
+#include <iterator>
 #include <system_error>
 #include <utility>
 
 #include "bag_disk_size.hpp"
 #include "bag_player.hpp"
 #include "bag_reader.hpp"
+#include "display/serialized_message.hpp"
 #include "ros_core.hpp"
+#include "ros_log_viewer.hpp"
 #include "ros_panels.hpp"
 
 namespace spectra::adapters::ros2
 {
+
+namespace
+{
+constexpr const char* LOG_TOPIC = "/rosout";
+}
 
 RosPluginBag::RosPluginBag(RosCore& core) : core_(core)
 {
@@ -51,8 +60,11 @@ struct RosPluginBag::Loaded
     std::string path;
     BagReader   player;
     BagReader   scene;
+    BagReader   log;   // open when the bag has /rosout
     uint64_t    bytes = 0;
-    std::string error;   // empty: both readers are open
+    std::string error;   // empty: the readers are open
+
+    std::vector<std::string> warnings;
 };
 
 std::unique_ptr<RosPluginBag::Loaded> RosPluginBag::load(const std::string& path)
@@ -74,7 +86,26 @@ std::unique_ptr<RosPluginBag::Loaded> RosPluginBag::load(const std::string& path
             loaded->error = "Not a ROS 2 bag: " + path;
         return loaded;
     }
+    if (loaded->player.has_topic(LOG_TOPIC))
+        loaded->log.open(path);
     loaded->bytes = bag_size_on_disk(path);
+#ifdef SPECTRA_ROS2_BAG
+    if (std::string text = cut_off_text(path); !text.empty())
+        loaded->warnings.push_back(std::move(text));
+#endif
+    loaded->player.check_types();
+    std::set<std::string> types;
+    for (const BagTopicInfo& topic : loaded->player.topics())
+    {
+        if (topic.other_definition)
+            types.insert(topic.type);
+    }
+    if (!types.empty())
+        loaded->warnings.push_back(std::format(
+            "Recorded with another definition of {}{} than the installed one. Its values can be "
+            "wrong.",
+            *types.begin(),
+            types.size() > 1 ? std::format(" and {} other types", types.size() - 1) : ""));
     return loaded;
 }
 
@@ -163,15 +194,38 @@ bool RosPluginBag::install(Loaded& loaded, std::string& error)
     ++generation_;
     lines_.clear();
     unread_.clear();
+    warnings_.assign(loaded.warnings.begin(), loaded.warnings.end());
 
     // The TF tree shows the bag's frames, not the live graph's.
     core_.tf().stop();
     core_.tf().buffer().clear();
     if (BagDisplaySync* sync = core_.bag_display_sync())
         sync->open(std::move(loaded.scene), path_);
+    if (RosLogViewer* viewer = core_.log_viewer())
+    {
+        viewer->show_bag();
+        if (loaded.log.is_open())
+        {
+            log_.open(std::move(loaded.log));
+            log_.set_topics({{LOG_TOPIC, BagFeedTopic::WHOLE}});
+        }
+        else
+        {
+            viewer->recorded_complete();
+        }
+    }
     for (RosPanels* panels : windows_)
         show_in(*panels);
     return true;
+}
+
+std::string RosPluginBag::take_warning()
+{
+    if (warnings_.empty())
+        return {};
+    std::string text = std::move(warnings_.front());
+    warnings_.pop_front();
+    return text;
 }
 
 std::string RosPluginBag::topic_type(const std::string& topic) const
@@ -208,6 +262,9 @@ void RosPluginBag::close()
     ++generation_;
     lines_.clear();
     unread_.clear();
+    warnings_.clear();
+    log_.close();
+    reading_log_ = false;
 
     for (RosPanels* panels : windows_)
     {
@@ -225,7 +282,39 @@ void RosPluginBag::close()
     {
         core_.tf().buffer().clear();
         core_.tf().start();
+        if (RosLogViewer* viewer = core_.log_viewer())
+            viewer->show_live();
     }
+}
+
+void RosPluginBag::read_log()
+{
+    RosLogViewer* viewer = core_.log_viewer();
+    if (!viewer || !log_.is_open())
+        return;
+    // A large bag takes a while to read: only for a panel that shows it.
+    for (RosPanels* panels : windows_)
+        reading_log_ = panels->log_viewer().take_shown() || reading_log_;
+    if (!reading_log_)
+        return;
+#ifdef SPECTRA_ROS2_BAG
+    log_.move_to(
+        core_.bag_player()->metadata().start_time_ns,
+        std::chrono::milliseconds(4),
+        [] {},
+        [viewer](BagMessage&& message)
+        {
+            rcl_interfaces::msg::Log log;
+            if (deserialize_cdr(message.serialized_data, log))
+                viewer->add_recorded(log, message.timestamp_ns);
+            return true;
+        });
+#endif
+    if (log_.wants_whole())
+        return;
+    log_.close();
+    reading_log_ = false;
+    viewer->recorded_complete();
 }
 
 void RosPluginBag::advance(double dt)
@@ -235,15 +324,13 @@ void RosPluginBag::advance(double dt)
     if (!player || !player->is_open())
         return;
 #ifdef SPECTRA_ROS2_BAG
-    std::vector<std::string> topics;
+    std::vector<BagFeedTopic> topics;
     for (const RosPanels* panels : windows_)
-    {
-        if (std::string topic = panels->bag_topic_wanted(); !topic.empty())
-            topics.push_back(std::move(topic));
-    }
+        std::ranges::move(panels->bag_topics_wanted(), std::back_inserter(topics));
     player->set_topics(topics);
 #endif
     player->advance(dt);
+    read_log();
     const double playhead = player->playhead_sec();
     for (RosPanels* panels : windows_)
         panels->set_bag_playhead(playhead);
@@ -279,8 +366,7 @@ std::string bag_storage_file(const std::string& folder)
     std::vector<std::string> found;
     for (const auto& entry : fs::directory_iterator(folder, ec))
     {
-        const std::string ext = entry.path().extension().string();
-        if (entry.is_regular_file(ec) && (ext == ".db3" || ext == ".mcap"))
+        if (entry.is_regular_file(ec) && is_bag_storage_file(entry.path()))
             found.push_back(entry.path().string());
     }
     std::sort(found.begin(), found.end());

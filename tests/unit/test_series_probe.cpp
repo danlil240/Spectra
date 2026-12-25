@@ -479,6 +479,16 @@ TEST(SeriesProbeHit, BarRectangles)
     EXPECT_FALSE(bar_at(bars, 0.2, 3.0).has_value());
 }
 
+TEST(SeriesProbeHit, BarsThatStartAboveTheAxis)
+{
+    Axes  ax;
+    auto& bars = ax.bar(std::vector<float>{0.0f, 1.0f}, std::vector<float>{4.0f, 2.0f});
+    bars.bottoms({0.0, 4.0});
+    ax.sync_bar_layout();
+    EXPECT_EQ(bar_at(bars, 1.0, 5.0), std::optional<size_t>(1));
+    EXPECT_FALSE(bar_at(bars, 1.0, 1.0).has_value());   // below the bar
+}
+
 TEST(SeriesProbeHit, HistogramBins)
 {
     std::vector<float> v = {0.0f, 0.5f, 1.5f, 3.9f, 4.0f};
@@ -673,6 +683,32 @@ TEST(HoverHit, ReferenceLineTooltipHasNoInterpolatedRow)
     EXPECT_EQ(hrows[0].value, "4");
 }
 
+// Reference lines cross the plot wherever the view is, however narrow.
+TEST(HoverHit, ReferenceLinesHaveNoEnds)
+{
+    const std::pair<double, double> views[] = {{1.7e12, 100'000.0},
+                                               {1.7e18, 1e11},
+                                               {0.0, 1e-9},
+                                               {-3e13, 5.0}};
+    for (const auto& [at, span] : views)
+    {
+        SCOPED_TRACE(at);
+        Figure fig({.width = 1000, .height = 500});
+        auto&  ax = make_axes(fig, at, at + span, at, at + span);
+        ax.hline(at + 0.4 * span);
+        const auto h = hover_pick(fig, 600.0, 300.0);
+        ASSERT_TRUE(h.found);
+        EXPECT_NEAR(h.screen_x, 600.0, 0.5);
+        EXPECT_NEAR(h.screen_y, 300.0, 0.5);
+        ax.clear_series();
+        ax.vline(at + 0.25 * span);
+        const auto v = hover_pick(fig, 250.0, 100.0);
+        ASSERT_TRUE(v.found);
+        EXPECT_NEAR(v.screen_x, 250.0, 0.5);
+        EXPECT_NEAR(v.screen_y, 100.0, 0.5);
+    }
+}
+
 // S5-15: a spectrum's tooltip names its values and shows no slope.
 TEST(HoverHit, AxesReadoutNamesTheRowsAndCanHideTheSlope)
 {
@@ -817,6 +853,25 @@ TEST(HoverHit, HistogramReportsBinRangeAndCount)
     EXPECT_EQ(row_value(rows, "Count"), "3");
 }
 
+// Narrow bins far from zero: both edges with the digits that tell them apart.
+TEST(HoverHit, HistogramEdgesHaveTheDigitsOfTheBinWidth)
+{
+    Figure             fig({.width = 1000, .height = 500});
+    auto&              ax = make_axes(fig, 47.3977, 47.39774, 0.0, 4.0);
+    std::vector<float> v  = {0.0f, 1.2e-5f, 1.4e-5f, 1.6e-5f, 4e-5f};
+    ax.histogram(v, 4).x_offset(47.3977);
+
+    const auto np = hover_pick(fig, 375.0, 400.0);
+    ASSERT_TRUE(np.found);
+    ASSERT_EQ(np.kind, HoverHitKind::Bin);
+    EXPECT_EQ(row_value(tooltip_rows(np), "Bin"), "[47.39771, 47.39772)");
+    ax.series_mut()[0]->x_offset(1e7 + 0.5);
+    ax.xlim(1e7 + 0.5, 1e7 + 0.50004);
+    const auto far = hover_pick(fig, 375.0, 400.0);
+    ASSERT_TRUE(far.found);
+    EXPECT_EQ(row_value(tooltip_rows(far), "Bin"), "[10000000.50001, 10000000.50002)");
+}
+
 TEST(HoverHit, ImageReportsCellValue)
 {
     Figure fig({.width = 1000, .height = 500});
@@ -835,6 +890,76 @@ TEST(HoverHit, ImageReportsCellValue)
     ASSERT_TRUE(np.has_value);
     EXPECT_DOUBLE_EQ(np.value, *expected);
     EXPECT_EQ(row_value(tooltip_rows(np), "Value"), ui::format_readout_value(*expected, 6));
+}
+
+// Box plots, violins and bands: the value under the pointer, and a box around them
+// finds them.
+TEST(HoverHit, BoxPlotReportsItsQuartiles)
+{
+    Figure fig({.width = 1000, .height = 500});
+    auto&  ax  = make_axes(fig, 0.0, 4.0, 0.0, 10.0);
+    auto&  box = ax.box_plot();   // 0.6 wide
+    box.add_box(2.0f, 5.0f, 4.0f, 7.0f, 2.0f, 8.0f, std::vector<float>{9.5f});
+
+    const auto np = hover_pick(fig, 520.0, 220.0);   // x = 2.08, y = 5.6
+    ASSERT_TRUE(np.found);
+    EXPECT_EQ(np.series.get(), &box);
+    EXPECT_LE(np.distance_px, 0.0f);
+    const auto rows = tooltip_rows(np);
+    EXPECT_EQ(row_value(rows, "X"), "2");
+    EXPECT_EQ(row_value(rows, "Median"), "5");
+    EXPECT_EQ(row_value(rows, "Q1"), "4");
+    EXPECT_EQ(row_value(rows, "Q3"), "7");
+    EXPECT_EQ(row_value(rows, "Min"), "2");
+    EXPECT_EQ(row_value(rows, "Max"), "9.5");
+    EXPECT_TRUE(hover_pick(fig, 510.0, 375.0).found);    // the lower whisker, y = 2.5
+    EXPECT_FALSE(hover_pick(fig, 560.0, 375.0).found);   // beside it, x = 2.24
+    EXPECT_FALSE(hover_pick(fig, 500.0, 60.0).found);    // over it
+
+    EXPECT_TRUE(probe::area_in_box(box, 2.2, 3.0, 5.0, 6.0));
+    EXPECT_FALSE(probe::area_in_box(box, 2.4, 3.0, 5.0, 6.0));
+    EXPECT_FALSE(probe::area_in_box(box, 2.2, 3.0, 2.5, 3.0));
+}
+
+TEST(HoverHit, ViolinIsHitInsideItsOutline)
+{
+    Figure             fig({.width = 1000, .height = 500});
+    auto&              ax = make_axes(fig, 0.0, 4.0, 0.0, 10.0);
+    std::vector<float> v  = {2.0f, 4.5f, 4.8f, 5.0f, 5.2f, 5.5f, 8.0f};
+    auto&              vs = ax.violin();   // 0.8 wide
+    vs.add_violin(1.0f, v).add_violin(3.0f, v);
+
+    const auto np = hover_pick(fig, 820.0, 250.0);   // x = 3.28, y = 5: widest there
+    ASSERT_TRUE(np.found);
+    EXPECT_EQ(np.series.get(), &vs);
+    EXPECT_EQ(np.point_index, 1u);
+    EXPECT_EQ(row_value(tooltip_rows(np), "X"), "3");
+    EXPECT_EQ(row_value(tooltip_rows(np), "Samples"), "7");
+    EXPECT_FALSE(hover_pick(fig, 820.0, 110.0).found);   // y = 7.8: narrow there
+
+    EXPECT_TRUE(probe::area_in_box(vs, 3.3, 4.0, 0.0, 10.0));
+    EXPECT_FALSE(probe::area_in_box(vs, 3.3, 4.0, 7.5, 10.0));
+}
+
+TEST(HoverHit, BandReportsItsEdges)
+{
+    Figure             fig({.width = 1000, .height = 500});
+    auto&              ax = make_axes(fig, 0.0, 4.0, 0.0, 10.0);
+    std::vector<float> x  = {0.0f, 2.0f, 4.0f};
+    std::vector<float> lo = {1.0f, 3.0f, 3.0f};
+    std::vector<float> hi = {5.0f, 7.0f, 9.0f};
+    auto&              b  = ax.band(x, lo, hi);
+
+    const auto np = hover_pick(fig, 250.0, 300.0);   // x = 1, y = 4
+    ASSERT_TRUE(np.found);
+    EXPECT_EQ(np.series.get(), &b);
+    EXPECT_EQ(row_value(tooltip_rows(np), "X"), "1");
+    EXPECT_EQ(row_value(tooltip_rows(np), "Upper"), "6");
+    EXPECT_EQ(row_value(tooltip_rows(np), "Lower"), "2");
+    EXPECT_FALSE(hover_pick(fig, 250.0, 150.0).found);   // y = 7: over it
+
+    EXPECT_TRUE(probe::area_in_box(b, 0.9, 1.1, 5.5, 8.0));
+    EXPECT_FALSE(probe::area_in_box(b, 0.5, 1.0, 6.5, 8.0));
 }
 
 TEST(HoverHit, ContourReportsLevel)

@@ -404,6 +404,7 @@ struct FakeBackend
         slot.conn           = std::make_unique<ipc::Connection>(fds[0]);
         slot.handshake_done = true;
         slot.client_type    = daemon::ClientType::PYTHON;
+        slot.client_id      = PUBLISHER;
         clients.push_back(std::move(slot));
         figure = store.create_figure("f");
         store.add_axes(figure);
@@ -493,6 +494,7 @@ TEST(BackendTopicWindow, FollowsAPublisherThatStartedAgain)
     b.subscribe(10.0f);
     b.topics.on_client_disconnect(PUBLISHER);
     b.topics.declare("a", ipc::TopicKind::Scalar2D, "s", 4096, PUBLISHER + 1);
+    b.clients[0].client_id = PUBLISHER + 1;
     b.run(0.0, 4.0);
     EXPECT_NEAR(b.x().min, -6.0, 1e-6);
     EXPECT_NEAR(b.x().max, 4.0, 1e-6);

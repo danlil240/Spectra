@@ -22,6 +22,20 @@ FigureRegistry::IdType FigureRegistry::register_figure(std::unique_ptr<Figure> f
     return id;
 }
 
+bool FigureRegistry::register_figure(IdType id, std::unique_ptr<Figure> fig)
+{
+    Figure* figptr = fig.get();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (id == 0 || id >= next_id_ || !figures_.try_emplace(id, std::move(fig)).second)
+            return false;
+        insertion_order_.push_back(id);
+    }
+    if (event_system_)
+        event_system_->figure_created().emit({id, figptr});
+    return true;
+}
+
 void FigureRegistry::unregister_figure(IdType id)
 {
     {

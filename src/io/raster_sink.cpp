@@ -554,6 +554,7 @@ const std::vector<RasterSink::Stamp>& RasterSink::stamps(int marker)
         stamp.rim         = part.rim;
         stamp.rim_white   = part.rim_white;
         stamp.rim_opacity = part.rim_opacity;
+        stamp.color       = part.color;
         const size_t side = static_cast<size_t>(2 * radius + 1);
         stamp.coverage.assign(side * side, 0);
         for (size_t y = 0; y < std::min<size_t>(side, sink.height_); ++y)
@@ -583,6 +584,8 @@ void RasterSink::use_marker(int, int marker, double x, double y, const VectorSty
             ink.color        = {tone, tone, tone, 1.0f};
             ink.alpha *= stamp.rim_opacity;
         }
+        else if (stamp.color)
+            ink.color = *stamp.color;
         const int side = 2 * stamp.radius + 1;
         for (int py = std::max(clip.y0, cy - stamp.radius);
              py < std::min(clip.y1, cy + stamp.radius + 1);

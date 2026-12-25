@@ -668,6 +668,46 @@ TEST(SplitViewManagerSerialization, EmptyStringFails)
     EXPECT_FALSE(mgr.deserialize(""));
 }
 
+// A damaged workspace file: refused, not an exception out of the open command.
+TEST(SplitViewManagerSerialization, DamagedLayoutsAreRefused)
+{
+    SplitViewManager mgr;
+    mgr.split_active(SplitDirection::Horizontal, 1, 0.6f);
+    const std::string good     = mgr.serialize();
+    const auto        replaced = [&good](const std::string& from, const std::string& to)
+    {
+        std::string  s  = good;
+        const size_t at = s.find(from);
+        EXPECT_NE(at, std::string::npos) << from << " in " << good;
+        return at == std::string::npos ? s : s.replace(at, from.size(), to);
+    };
+    for (const std::string& bad : {replaced("\"figure\":1", "\"figure\":x"),
+                                   replaced("\"figure\":1", "\"figure\":99999999999999999999999"),
+                                   replaced("\"ratio\":0.6", "\"ratio\":half"),
+                                   replaced("\"ratio\":0.6", "\"ratio\":nan"),
+                                   replaced("\"figures\":[", "\"figures\":[a,")})
+    {
+        SplitViewManager other;
+        EXPECT_FALSE(other.deserialize(bad)) << bad;
+        EXPECT_FALSE(other.is_split());
+    }
+
+    SplitViewManager wide;
+    ASSERT_TRUE(wide.deserialize(replaced("\"ratio\":0.6", "\"ratio\":7")));
+    EXPECT_FLOAT_EQ(wide.root()->split_ratio(), SplitPane::MAX_RATIO);
+    // An unreadable active figure is no reason to lose the panes.
+    SplitViewManager active;
+    EXPECT_TRUE(active.deserialize(replaced("\"active\":", "\"active\":x")));
+    EXPECT_EQ(active.pane_count(), 2u);
+
+    // Panes inside panes without an end.
+    std::string deep = "{\"leaf\":true,\"figure\":1}";
+    for (int i = 0; i < 2000; ++i)
+        deep = "{\"leaf\":false,\"dir\":\"h\",\"ratio\":0.5,\"first\":" + deep
+               + ",\"second\":{\"leaf\":true,\"figure\":2}}";
+    EXPECT_EQ(SplitPane::deserialize(deep), nullptr);
+}
+
 // ─── SplitViewManager Callbacks ──────────────────────────────────────────────
 
 TEST(SplitViewManagerCallbacks, OnSplit)

@@ -2203,6 +2203,7 @@ impl<'a> SnapshotKnobState<'a> {
   pub const VT_MAX_VAL: flatbuffers::VOffsetT = 12;
   pub const VT_STEP: flatbuffers::VOffsetT = 14;
   pub const VT_CHOICES: flatbuffers::VOffsetT = 16;
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 18;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -2214,6 +2215,7 @@ impl<'a> SnapshotKnobState<'a> {
     args: &'args SnapshotKnobStateArgs<'args>
   ) -> flatbuffers::WIPOffset<SnapshotKnobState<'bldr>> {
     let mut builder = SnapshotKnobStateBuilder::new(_fbb);
+    builder.add_figure_id(args.figure_id);
     if let Some(x) = args.choices { builder.add_choices(x); }
     builder.add_step(args.step);
     builder.add_max_val(args.max_val);
@@ -2274,6 +2276,13 @@ impl<'a> SnapshotKnobState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<&'a str>>>>(SnapshotKnobState::VT_CHOICES, None)}
   }
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(SnapshotKnobState::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for SnapshotKnobState<'_> {
@@ -2290,6 +2299,7 @@ impl flatbuffers::Verifiable for SnapshotKnobState<'_> {
      .visit_field::<f32>("max_val", Self::VT_MAX_VAL, false)?
      .visit_field::<f32>("step", Self::VT_STEP, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<&'_ str>>>>("choices", Self::VT_CHOICES, false)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
      .finish();
     Ok(())
   }
@@ -2302,6 +2312,7 @@ pub struct SnapshotKnobStateArgs<'a> {
     pub max_val: f32,
     pub step: f32,
     pub choices: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<&'a str>>>>,
+    pub figure_id: u64,
 }
 impl<'a> Default for SnapshotKnobStateArgs<'a> {
   #[inline]
@@ -2314,6 +2325,7 @@ impl<'a> Default for SnapshotKnobStateArgs<'a> {
       max_val: 1.0,
       step: 0.0,
       choices: None,
+      figure_id: 0,
     }
   }
 }
@@ -2352,6 +2364,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> SnapshotKnobStateBuilder<'a, 'b
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(SnapshotKnobState::VT_CHOICES, choices);
   }
   #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(SnapshotKnobState::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> SnapshotKnobStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     SnapshotKnobStateBuilder {
@@ -2376,6 +2392,7 @@ impl core::fmt::Debug for SnapshotKnobState<'_> {
       ds.field("max_val", &self.max_val());
       ds.field("step", &self.step());
       ds.field("choices", &self.choices());
+      ds.field("figure_id", &self.figure_id());
       ds.finish()
   }
 }

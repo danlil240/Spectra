@@ -14,8 +14,12 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <future>
+#include <limits>
 #include <memory>
+#include <regex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -31,6 +35,7 @@
 #include <rosbag2_storage/storage_options.hpp>
 #include <rosbag2_storage/topic_metadata.hpp>
 #include <std_msgs/msg/float64.hpp>
+#include <std_msgs/msg/float64_multi_array.hpp>
 
 #include <spectra/axes.hpp>
 #include <spectra/series.hpp>
@@ -78,14 +83,20 @@ void write_message(rosbag2_cpp::Writer& writer,
     writer.write(bag_msg);
 }
 
+// A folder for a bag under the temp directory.
+std::string new_bag_dir(const std::string& name)
+{
+    const auto ns = std::chrono::steady_clock::now().time_since_epoch().count();
+    return (fs::temp_directory_path()
+            / ("spectra_series_loader_" + name + "_" + std::to_string(ns)))
+        .string();
+}
+
 // /a: Float64 data = 0.5 * i.  /p: PointStamped, point.x = i, point.y = 2 * i, header.stamp =
 // record time + kStampShiftSec.  Both every 0.1 s, kCount messages each.
 std::string write_test_bag(const std::string& name)
 {
-    const auto        ns = std::chrono::steady_clock::now().time_since_epoch().count();
-    const std::string dir =
-        (fs::temp_directory_path() / ("spectra_series_loader_" + name + "_" + std::to_string(ns)))
-            .string();
+    const std::string dir = new_bag_dir(name);
     try
     {
         rosbag2_storage::StorageOptions opts;
@@ -210,11 +221,119 @@ TEST_F(BagSeriesLoaderTest, UndecodableMessageIsSkippedAndCounted)
     ASSERT_EQ(results.size(), 1u);
     ASSERT_TRUE(results[0].ok()) << results[0].error;
     EXPECT_EQ(loader.decode_failures(), 1u);
+    EXPECT_EQ(results[0].warning, "1 of 8 messages of /p could not be decoded");
     std::vector<double> want;
     for (int i = 0; i < kMessages; ++i)
         if (i != kTruncated)
             want.push_back(10.0 + i);
     EXPECT_EQ(std::vector<double>(results[0].y.begin(), results[0].y.end()), want);
+}
+
+// Bytes that are no Float64, as after a change of the message type.
+TEST_F(BagSeriesLoaderTest, ATopicThatCannotBeDecodedAtAllIsAnError)
+{
+    const std::string dir = new_bag_dir("other_type");
+    {
+        rosbag2_storage::StorageOptions opts;
+        opts.uri        = dir;
+        opts.storage_id = "sqlite3";
+        rosbag2_cpp::Writer writer;
+        writer.open(opts);
+
+        rosbag2_storage::TopicMetadata meta;
+        meta.serialization_format = "cdr";
+        meta.name                 = "/b";
+        meta.type                 = "std_msgs/msg/Float64";
+        writer.create_topic(meta);
+        for (int i = 0; i < 4; ++i)
+            write_message(writer, "/b", kStartNs + i * kStepNs, std_msgs::msg::Float64(), 2);
+    }
+    BagSeriesLoader loader(intr_);
+    loader.request(dir, {{"/b", "data", TimeSource::Receive}});
+    loader.wait_idle();
+    const auto      results = loader.take_results();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    ASSERT_EQ(results.size(), 1u);
+    EXPECT_EQ(results[0].error,
+              "its messages do not fit the installed definition of std_msgs/msg/Float64");
+}
+
+// A bag that lost messages: metadata.yaml still counts them.
+TEST_F(BagSeriesLoaderTest, MessagesThatAreMissingInTheFileAreReported)
+{
+    BagSeriesLoader loader(intr_);
+    loader.request(bag_dir_, {{"/a", "data", TimeSource::Receive}});
+    loader.wait_idle();
+    auto results = loader.take_results();
+    ASSERT_EQ(results.size(), 1u);
+    EXPECT_EQ(results[0].warning, "");
+
+    const fs::path    metadata = fs::path(bag_dir_) / "metadata.yaml";
+    std::stringstream text;
+    text << std::ifstream(metadata).rdbuf();
+    const std::string count = "message_count: " + std::to_string(kCount) + "\n";
+    ASSERT_NE(text.str().find(count), std::string::npos) << text.str();
+    const std::string more =
+        std::regex_replace(text.str(), std::regex(count), "message_count: 5000\n");
+    std::ofstream(metadata) << more;
+    loader.request(bag_dir_, {{"/a", "data", TimeSource::Receive}});
+    loader.wait_idle();
+    results = loader.take_results();
+    ASSERT_EQ(results.size(), 1u);
+    EXPECT_EQ(results[0].y.size(), kCount);
+    EXPECT_EQ(results[0].warning,
+              "Only " + std::to_string(kCount)
+                  + " of 5000 messages of /a could be read: the bag is damaged");
+}
+
+// NaN is a sensor that was invalid: one is kept for each run, and the plot breaks there.
+// An element that a message does not have is no sample at all.
+TEST_F(BagSeriesLoaderTest, NanIsKeptAndAMissingElementIsNot)
+{
+    const std::string dir = new_bag_dir("nan");
+    {
+        rosbag2_storage::StorageOptions opts;
+        opts.uri        = dir;
+        opts.storage_id = "sqlite3";
+        rosbag2_cpp::Writer writer;
+        writer.open(opts);
+        rosbag2_storage::TopicMetadata meta;
+        meta.serialization_format = "cdr";
+        meta.name                 = "/array";
+        meta.type                 = "std_msgs/msg/Float64MultiArray";
+        writer.create_topic(meta);
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        int64_t      t   = kStartNs;
+        for (const std::vector<double>& data : std::vector<std::vector<double>>{{0, nan},
+                                                                                {0, 1},
+                                                                                {0},
+                                                                                {0, 2},
+                                                                                {0, nan},
+                                                                                {0, nan},
+                                                                                {0},
+                                                                                {0, 3}})
+        {
+            std_msgs::msg::Float64MultiArray message;
+            message.data = data;
+            write_message(writer, "/array", t += kStepNs, message);
+        }
+    }
+    BagSeriesLoader loader(intr_);
+    loader.request(dir, {{"/array", "data[1]", TimeSource::Receive}});
+    loader.wait_idle();
+    const auto      results = loader.take_results();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+
+    ASSERT_EQ(results.size(), 1u);
+    ASSERT_TRUE(results[0].ok()) << results[0].error;
+    ASSERT_EQ(results[0].y.size(), 4u);
+    EXPECT_EQ(results[0].y[0], 1.0);
+    EXPECT_EQ(results[0].y[1], 2.0);
+    EXPECT_TRUE(std::isnan(results[0].y[2]));
+    EXPECT_NEAR(results[0].x[2], 0.4, 1e-9);
+    EXPECT_EQ(results[0].y[3], 3.0);
 }
 
 TEST_F(BagSeriesLoaderTest, DecodesTheFullSeriesOfTwoTopicsWithExactValues)

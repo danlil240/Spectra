@@ -141,8 +141,9 @@ class SplitPane
 
     // ── Serialization ───────────────────────────────────────────────────
 
-    std::string                       serialize() const;
-    static std::unique_ptr<SplitPane> deserialize(const std::string& data);
+    std::string serialize() const;
+    // Null when anything in @p data is damaged.  @p depth: splits around it.
+    static std::unique_ptr<SplitPane> deserialize(const std::string& data, int depth = 0);
 
     // ── Constants ────────────────────────────────────────────────────────
 
@@ -150,6 +151,7 @@ class SplitPane
     static constexpr float MIN_PANE_SIZE  = 100.0f;
     static constexpr float MIN_RATIO      = 0.1f;
     static constexpr float MAX_RATIO      = 0.9f;
+    static constexpr int   MAX_DEPTH      = 16;   // of a layout read from a file
 
    private:
     PaneId                id_;
@@ -215,6 +217,9 @@ class SplitViewManager
     bool             focus_adjacent_pane(int delta);
     SplitPane*       active_pane();
     const SplitPane* active_pane() const;
+    // The pane for a figure that has none yet: the active one, or while the
+    // active figure is itself without a pane, the one that was active before.
+    SplitPane* pane_for_new_figure();
 
     // ── Layout ──────────────────────────────────────────────────────────
 
@@ -278,6 +283,7 @@ class SplitViewManager
     std::unique_ptr<SplitPane> root_;
     float                      ui_scale_            = 1.0f;
     FigureId                   active_figure_index_ = 0;
+    FigureId                   last_active_in_pane_ = INVALID_FIGURE_ID;
     Rect                       canvas_bounds_{};
     mutable std::mutex         mutex_;
 

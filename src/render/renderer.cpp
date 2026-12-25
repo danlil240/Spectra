@@ -235,6 +235,49 @@ BufferHandle Renderer::prepare_dash_phase_buffer(SeriesGpuData& gpu, const Serie
                           key.period,
                           dash_phase_scratch_,
                           key.start);
+    if (upload_dash_phases(gpu, slot))
+        gpu.dash_phase_key[slot] = key;
+    return buf;
+}
+
+BufferHandle Renderer::prepare_dash_phase_buffer_3d(const Series&     series,
+                                                    SeriesGpuData&    gpu,
+                                                    const Axes3DView& view,
+                                                    double            period)
+{
+    const SeriesGpuData::DashPhaseKey3D key{.serial = gpu.geometry_serial,
+                                            .clip   = view.data_to_clip,
+                                            .width  = view.viewport.w,
+                                            .height = view.viewport.h,
+                                            .period = period * stroke_scale_};
+    const uint32_t                      slot = backend_.current_flight_frame() % FRAME_BUFFER_SLOTS;
+    auto&                               buf  = gpu.dash_phase_buffer[slot];
+    if (buf && gpu.dash_phase_key_3d[slot] == key)
+        return buf;
+
+    const Series3DGeometry g = gpu.module3d->geometry(series, gpu.origin3d);
+    if (g.x.size() != gpu.uploaded_count || !(gpu.origin3d == view.origin) || !(period > 0.0))
+        return {};
+    // (x, y, z, phase) per point.
+    const std::vector<float> phase = view.dash_phases(g.x, g.y, g.z, key.period);
+    dash_phase_scratch_.resize(phase.size() * 4);
+    for (size_t i = 0; i < phase.size(); ++i)
+    {
+        float* p = &dash_phase_scratch_[i * 4];
+        p[0]     = g.x[i];
+        p[1]     = g.y[i];
+        p[2]     = g.z[i];
+        p[3]     = phase[i] / stroke_scale_;
+    }
+    if (upload_dash_phases(gpu, slot))
+        gpu.dash_phase_key_3d[slot] = key;
+    return buf;
+}
+
+// Puts dash_phase_scratch_ into the buffer of the slot.
+bool Renderer::upload_dash_phases(SeriesGpuData& gpu, uint32_t slot)
+{
+    auto&        buf   = gpu.dash_phase_buffer[slot];
     const size_t bytes = dash_phase_scratch_.size() * sizeof(float);
     if (!buf || gpu.dash_phase_capacity[slot] < bytes)
     {
@@ -244,10 +287,9 @@ BufferHandle Renderer::prepare_dash_phase_buffer(SeriesGpuData& gpu, const Serie
         gpu.dash_phase_capacity[slot] = buf ? bytes * 2 : 0;
     }
     if (!buf)
-        return {};
+        return false;
     backend_.upload_buffer(buf, dash_phase_scratch_.data(), bytes);
-    gpu.dash_phase_key[slot] = key;
-    return buf;
+    return true;
 }
 
 void Renderer::destroy_series_buffers(SeriesGpuData& gpu)
@@ -509,6 +551,8 @@ void Renderer::flush_pending_deletions()
     for (auto& pipeline : pipeline_slot)
         backend_.destroy_pipeline(pipeline);
     pipeline_slot.clear();
+
+    release_idle_scratch();
 
     // Advance write pointer to the slot we just freed.
     deletion_ring_write_ = destroy_slot;
@@ -974,15 +1018,16 @@ vec3 shader_light_dir(const Axes3D& axes)
     if (axes.light_mode() == LightMode::Headlight)
     {
         // Towards the camera in box space, mapped back through the model's
-        // per-axis scale (the shaders apply mat3(model) to the direction).
+        // per-axis scale (the shaders apply it to the direction, without the sign
+        // of a reversed axis).
         Camera cam = axes.camera();
         cam.apply_orbit_changes();
         const vec3  to_cam = cam.position - cam.target;
         const mat4  model  = axes.data_to_normalized_matrix();
         const auto& m      = model.m;
-        const vec3  d{std::fabs(m[0]) > 1e-30f ? to_cam.x / m[0] : 0.0,
-                     std::fabs(m[5]) > 1e-30f ? to_cam.y / m[5] : 0.0,
-                     std::fabs(m[10]) > 1e-30f ? to_cam.z / m[10] : 0.0};
+        const vec3  d{std::fabs(m[0]) > 1e-30f ? to_cam.x / std::fabs(m[0]) : 0.0,
+                     std::fabs(m[5]) > 1e-30f ? to_cam.y / std::fabs(m[5]) : 0.0,
+                     std::fabs(m[10]) > 1e-30f ? to_cam.z / std::fabs(m[10]) : 0.0};
         if (vec3_length_sq(d) > 1e-12)
             return vec3_normalize(d);
         return {0.5f, 0.7f, 1.0f};
@@ -1215,8 +1260,10 @@ void Renderer::render_axes(AxesBase&   axes,
         // Centered projection: maps [-half_range, +half_range] → NDC.
         // Translation term m[12] = 0 exactly, avoiding catastrophic cancellation.
         build_ortho_projection(-half_rx, half_rx, -half_ry, half_ry, ubo.projection);
-        line_px_per_unit_x_ = half_rx > 0.0 ? viewport.w / stroke_scale_ / (2.0 * half_rx) : 0.0;
-        line_px_per_unit_y_ = half_ry > 0.0 ? viewport.h / stroke_scale_ / (2.0 * half_ry) : 0.0;
+        const auto px_per_unit = [this](float px, double half_range)
+        { return half_range != 0.0 ? px / stroke_scale_ / (2.0 * std::abs(half_range)) : 0.0; };
+        line_px_per_unit_x_ = px_per_unit(viewport.w, half_rx);
+        line_px_per_unit_y_ = px_per_unit(viewport.h, half_ry);
 
         // Identity view matrix (2D)
         ubo.view[0]  = 1.0f;
@@ -1445,7 +1492,7 @@ void Renderer::render_axes(AxesBase&   axes,
             {
                 auto gpu_it = series_gpu_data_.find(e.series);
                 if (gpu_it->second.type == SeriesType::Module3D)
-                    render_series3d(*e.series, gpu_it->second, e.part);
+                    render_series3d(*e.series, gpu_it->second, e.part, view);
                 else
                     render_series(*e.series, viewport);
             }
@@ -1522,15 +1569,21 @@ void Renderer::render_axes(AxesBase&   axes,
         // directly.
         series_cmds_.clear();
         cmd_sink_ = &series_cmds_;
-        for (auto& series_ptr : axes.series())
+        std::vector<Series*> order;
+        order.reserve(axes.series().size());
+        for (auto& s : axes.series())
+            if (s)
+                order.push_back(s.get());
+        if (!dimmed_series_.empty())
+            std::stable_partition(order.begin(),
+                                  order.end(),
+                                  [&](const Series* s) { return is_dimmed(*s); });
+        for (Series* series_ptr : order)
         {
-            if (!series_ptr)
-                continue;
-
             if (!look_of(*series_ptr).visible)
                 continue;
 
-            auto& gpu = series_gpu_data_[series_ptr.get()];
+            auto& gpu = series_gpu_data_[series_ptr];
 
             // Determine if camera-relative re-upload is needed
             bool need_upload = series_ptr->is_dirty()
@@ -1558,7 +1611,7 @@ void Renderer::render_axes(AxesBase&   axes,
             // view changes, and switch between full and decimated geometry.
             if (!need_upload && gpu.module == &LINE_MODULE && LINE_MODULE.matches(*series_ptr))
             {
-                const auto* line = static_cast<const LineSeries*>(series_ptr.get());
+                const auto* line = static_cast<const LineSeries*>(series_ptr);
                 const bool  m4   = line_wants_m4(*line, line_view_);
                 if (m4 != gpu.line_decimated
                     || (m4
@@ -1595,7 +1648,7 @@ void Renderer::render_axes(AxesBase&   axes,
             }
 
             // Selection halo under the series, so its own style stays visible.
-            if (!selected_series_.empty() && is_series_selected(series_ptr.get()))
+            if (!selected_series_.empty() && is_series_selected(series_ptr))
                 render_selection_halo(axes, *series_ptr);
 
             render_series(*series_ptr, viewport, vis_ptr, view_cx, view_cy);
@@ -1633,6 +1686,12 @@ void Renderer::clear_selected_series()
 void Renderer::set_dimmed_series(std::vector<const Series*> dimmed)
 {
     dimmed_series_ = std::move(dimmed);
+}
+
+bool Renderer::is_dimmed(const Series& series) const
+{
+    return !dimmed_series_.empty()
+           && std::ranges::find(dimmed_series_, &series) != dimmed_series_.end();
 }
 
 void Renderer::build_ortho_projection(double left,

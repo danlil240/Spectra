@@ -103,7 +103,7 @@ void LayoutManager::fit_to_window()
         // Reserve room for the inspector only while it is open.
         const float left_space = space - (inspector_visible_ ? inspector_fit_width_ : 0.0f);
         if (left_space >= LEFT_PANEL_MIN_FIT_WIDTH)
-            left_fit_width_ = std::min(left_panel_width_, left_space);
+            left_fit_width_ = std::min(left_panel_width_ * ui_scale_, left_space);
     }
 }
 
@@ -259,7 +259,8 @@ bool LayoutManager::is_animating() const
 {
     const float inspector_target_t = inspector_visible_ ? 1.0f : 0.0f;
     return std::abs(inspector_anim_t_ - inspector_target_t) > 0.001f
-           || std::abs(nav_rail_anim_width_ - nav_rail_fit_target_) > 0.5f;
+           || std::abs(nav_rail_anim_width_ - nav_rail_fit_target_) > 0.5f
+           || bottom_panel_height_ != bottom_panel_target_;
 }
 
 float LayoutManager::inspector_open_amount() const

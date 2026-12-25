@@ -204,6 +204,12 @@ class Renderer
     // GPU is guaranteed to have finished all previously submitted work
     // (e.g. right after begin_frame / fence wait).
     void flush_pending_deletions();
+    // The same for everything in the queue: no more frames may follow soon.
+    void flush_all_deletions()
+    {
+        for (uint32_t i = 0; i < DELETION_RING_SIZE; ++i)
+            flush_pending_deletions();
+    }
 
     Backend& backend() { return backend_; }
 
@@ -303,11 +309,14 @@ class Renderer
     void set_selected_series(const std::vector<const Series*>& selected);
     void clear_selected_series();
 
-    // Series drawn faded (alpha × DIMMED_SERIES_ALPHA) so another one stands
-    // out, e.g. while its legend entry is hovered.  Empty: none.  Interactive
+    // Series drawn faded (alpha × DIMMED_SERIES_ALPHA) under the others, so another
+    // one stands out, e.g. while its legend entry is hovered.  More than
+    // DIMMED_SERIES_FEW are fainter, as they add up.  Empty: none.  Interactive
     // only; exports do not set it.
     void                   set_dimmed_series(std::vector<const Series*> dimmed);
-    static constexpr float DIMMED_SERIES_ALPHA = 0.2f;
+    static constexpr float DIMMED_SERIES_ALPHA     = 0.2f;
+    static constexpr float DIMMED_SERIES_MIN_ALPHA = 0.05f;
+    static constexpr float DIMMED_SERIES_FEW       = 10.0f;
 
     // Set the series type registry for custom plugin series types.
     // The Renderer subscribes to the registry's unregister notifications so a
@@ -736,6 +745,17 @@ class Renderer
         BufferHandle dash_phase_buffer[FRAME_BUFFER_SLOTS];
         size_t       dash_phase_capacity[FRAME_BUFFER_SLOTS] = {};
         DashPhaseKey dash_phase_key[FRAME_BUFFER_SLOTS];
+        // The same for a dashed 3D line: (x, y, z, dash phase).
+        struct DashPhaseKey3D
+        {
+            uint64_t serial = 0;
+            mat4     clip;
+            float    width                                   = 0.0f;
+            float    height                                  = 0.0f;
+            double   period                                  = 0.0;
+            bool     operator==(const DashPhaseKey3D&) const = default;
+        };
+        DashPhaseKey3D dash_phase_key_3d[FRAME_BUFFER_SLOTS];
         // DenseLineMode::Density: coverage raster of the visible line drawn as
         // one RGBA texture (see draw_density_line), rebuilt when the key changes.
         struct DensityKey
@@ -797,12 +817,17 @@ class Renderer
         uint32_t count       = 0;
         Pass     pass        = Pass::All;
     };
-    void render_series3d(Series& series, SeriesGpuData& gpu, const Series3DPart& part);
-    // `overlay`: an accent over the series, drawn like opaque ones.
+    void render_series3d(Series&             series,
+                         SeriesGpuData&      gpu,
+                         const Series3DPart& part,
+                         const Axes3DView&   view);
+    // `overlay`: an accent over the series, drawn like opaque ones.  `dash_phases`
+    // holds the points of a dashed line; without them it is solid.
     void draw_series3d_primitives(SeriesGpuData&             gpu,
                                   const SeriesPushConstants& base,
                                   bool                       overlay,
-                                  Series3DPart::Pass         pass = Series3DPart::Pass::All);
+                                  Series3DPart::Pass         pass        = Series3DPart::Pass::All,
+                                  BufferHandle               dash_phases = {});
 
     void                           upload_series3d(Series& series, SeriesGpuData& gpu);
     bool                           draw_series_primitives(const Series&                    series,
@@ -873,6 +898,11 @@ class Renderer
     // (x, y, dash phase) buffer for a dashed 2D line drawn this frame, or a
     // null handle when the series has no CPU point copy (see line_points).
     BufferHandle prepare_dash_phase_buffer(SeriesGpuData& gpu, const SeriesPushConstants& pc);
+    BufferHandle prepare_dash_phase_buffer_3d(const Series&     series,
+                                              SeriesGpuData&    gpu,
+                                              const Axes3DView& view,
+                                              double            period);
+    bool         upload_dash_phases(SeriesGpuData& gpu, uint32_t slot);
     // Draw segments [first_seg, first_seg + seg_count) of the series' point
     // buffer with the line pipeline as one joined polyline (a dashed one with
     // a continuous dash phase).
@@ -919,10 +949,16 @@ class Renderer
     std::vector<const Series*> selected_series_;
     // Series faded behind an emphasised one (legend hover).
     std::vector<const Series*> dimmed_series_;
+    bool                       is_dimmed(const Series& series) const;
 
     // Reusable scratch buffer for interleaving series data before GPU upload.
     // Avoids per-frame heap allocations for animated/streaming series.
     std::vector<float> upload_scratch_;
+    uint32_t           upload_scratch_idle_ = 0;   // frames since much of it was used
+    // At least `floats` of it.
+    float* upload_scratch(size_t floats);
+    // Gives large scratch memory back that no frame has needed for a while.
+    void release_idle_scratch();
     // Line geometry scratch (M4 indices, gathered points, step vertices).
     std::vector<uint32_t> line_keep_scratch_;
     std::vector<double>   line_x_scratch_;
@@ -970,8 +1006,11 @@ class Renderer
         uint32_t first;
         uint32_t count;
         float    color[4];
+        size_t   text_before;   // texts it covers: TextRenderer::queued() at its own text
     };
     std::vector<AnnotationArrowDraw> annotation_arrow_draws_;
+    // TextRenderer::queued() before the text of each annotation (render_plot_text()).
+    std::unordered_map<const TextAnnotation*, size_t> annotation_text_start_;
 
     // Legend / colorbar annotation state (render_annotations.cpp).
     bool                            legend_overlay_active_  = false;

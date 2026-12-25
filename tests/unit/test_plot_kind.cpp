@@ -70,6 +70,23 @@ struct Fixture
         OpsUndo::install(undo, OpsUndo::Figures{host.figure_ids, host.figure});
     }
 
+    // As FigureManager::create_figure() and queue_close_for_undo().
+    FigureId open()
+    {
+        const FigureId id = next++;
+        figures[id]       = std::make_unique<Figure>();
+        return id;
+    }
+    std::function<void()> close(FigureId id)
+    {
+        ++closed;
+        auto kept = std::make_shared<std::unique_ptr<Figure>>(std::move(figures.at(id)));
+        figures.erase(id);
+        return [this, id, kept] { figures[id] = std::move(*kept); };
+    }
+    FigureId next   = 2;
+    int      closed = 0;
+
     Figure&             fig() { return *figures[1]; }
     Axes&               ax() { return *figures[1]->axes_mut()[0]; }
     series_ops::AxesRef ref() { return {1, &ax()}; }
@@ -81,6 +98,30 @@ std::vector<float> ramp(size_t n, float step = 1.0f)
     for (size_t i = 0; i < n; ++i)
         v[i] = static_cast<float>(i) * step;
     return v;
+}
+
+// The edges of @p h on the axis.
+std::vector<double> edges_of(const Series& h)
+{
+    std::vector<double> edges;
+    for (float e : dynamic_cast<const HistogramSeries&>(h).bin_edges())
+        edges.push_back(h.x_offset() + static_cast<double>(e));
+    return edges;
+}
+
+void expect_equal_edges(const Axes& ax, double lo, double hi)
+{
+    ASSERT_FALSE(ax.series().empty());
+    const auto first = edges_of(*ax.series()[0]);
+    EXPECT_NEAR(first.front(), lo, 1e-6);
+    EXPECT_NEAR(first.back(), hi, 1e-6);
+    for (const auto& s : ax.series())
+    {
+        const auto edges = edges_of(*s);
+        ASSERT_EQ(edges.size(), first.size()) << s->label();
+        for (size_t i = 0; i < edges.size(); ++i)
+            EXPECT_NEAR(edges[i], first[i], 1e-6) << s->label();
+    }
 }
 
 }   // namespace
@@ -207,6 +248,29 @@ TEST(PlotKindConvert, HistogramCountsFiniteValuesWithAutoBins)
         total += c;
     EXPECT_FLOAT_EQ(total, 999.0f);
     EXPECT_FLOAT_EQ(hist->bin_edges().front(), 100.0f);
+}
+
+// Values close together far from zero (a latitude): floats would round them to a
+// few steps and fill the bins unevenly.
+TEST(PlotKindConvert, HistogramOfValuesFarFromZeroHasEvenBins)
+{
+    Fixture             f;
+    std::vector<double> x(1000);
+    std::vector<double> y(1000);
+    for (size_t i = 0; i < y.size(); ++i)
+    {
+        x[i] = static_cast<double>(i);
+        y[i] = 47.3977419 + 1e-7 * static_cast<double>(i);
+    }
+    const auto snap = snapshot_as(f.ax().line(x, y), PlotKind::Histogram);
+    ASSERT_TRUE(snap.has_value());
+    auto* hist = dynamic_cast<HistogramSeries*>(SeriesClipboard::paste_to(f.ax(), *snap));
+    ASSERT_NE(hist, nullptr);
+    ASSERT_EQ(hist->bin_counts().size(), 11u);
+    for (float count : hist->bin_counts())
+        EXPECT_NEAR(count, 91.0f, 1.0f);
+    EXPECT_NEAR(hist->x_offset() + hist->bin_edges().front(), y.front(), 1e-10);
+    EXPECT_NEAR(hist->x_offset() + hist->bin_edges().back(), y.back(), 1e-10);
 }
 
 TEST(PlotKindConvert, BlockedCases)
@@ -421,6 +485,43 @@ TEST(PlotKindHistogramUndo, OntoHistogramAxesUndoRemovesOnlyTheSeries)
     EXPECT_EQ(live_axes(f.fig()), 1u);
 }
 
+// A second histogram on the axes: both get the same bins, undo gives the first
+// its own back.
+TEST(PlotKindHistogramUndo, HistogramsOnOneAxesGetTheSameBins)
+{
+    Fixture f;
+    auto&   first = f.ax().histogram(ramp(100, 0.1f), 7);
+    first.label("first");
+    f.ax().xlabel("first");
+    Figure     other;
+    auto&      line = other.subplot(1, 1, 1).line(ramp(100), ramp(100));
+    const auto r    = plot_histograms(f.host,
+                                   1,
+                                   &f.ax(),
+                                      {*snapshot_as(line, PlotKind::Histogram)},
+                                   "second",
+                                      {},
+                                      {},
+                                   "Plot as Histogram");
+    ASSERT_EQ(r.made.size(), 1u);
+    ASSERT_EQ(f.ax().series().size(), 2u);
+    expect_equal_edges(f.ax(), 0.0, 99.0);
+    EXPECT_EQ(f.ax().xlabel(), "");
+
+    // The bins go along with a copy.
+    const auto copy = SeriesClipboard::snapshot(*f.ax().series()[0]);
+    EXPECT_EQ(edges_of(*SeriesClipboard::paste_to(*other.axes_mut()[0], copy)),
+              edges_of(*f.ax().series()[0]));
+
+    ASSERT_TRUE(f.undo.undo());
+    ASSERT_EQ(f.ax().series().size(), 1u);
+    EXPECT_EQ(dynamic_cast<const HistogramSeries&>(*f.ax().series()[0]).bins(), 7);
+    expect_equal_edges(f.ax(), 0.0, 9.9);
+    EXPECT_EQ(f.ax().xlabel(), "first");
+    ASSERT_TRUE(f.undo.redo());
+    expect_equal_edges(f.ax(), 0.0, 99.0);
+}
+
 TEST(PlotKindHistogramUndo, NoRoomOpensAFigureThatUndoCloses)
 {
     Fixture f;
@@ -428,21 +529,13 @@ TEST(PlotKindHistogramUndo, NoRoomOpensAFigureThatUndoCloses)
     auto& line = f.ax().line(ramp(40), ramp(40));
     f.fig().subplot(2, 1, 2).line(ramp(3), ramp(3));
     f.fig().share_x(ShareAxes::All);
-    FigureId next   = 2;
-    int      opened = 0;
-    int      closed = 0;
-    auto     open   = [&](std::function<void(FigureId)> on_created)
+    int        opened = 0;
+    const auto open   = [&](const std::function<void(FigureId)>& on_created)
     {
         ++opened;
-        const FigureId id = next++;
-        f.figures[id]     = std::make_unique<Figure>();
-        on_created(id);
+        on_created(f.open());
     };
-    auto close = [&](FigureId id)
-    {
-        ++closed;
-        f.figures.erase(id);
-    };
+    const auto close = [&](FigureId id) { return f.close(id); };
     const auto r =
         plot_histograms(f.host, 1, &f.ax(), {hist_of(line)}, "v", open, close, "Plot as Histogram");
     ASSERT_EQ(r.place, HistogramPlace::NewFigure);
@@ -452,25 +545,25 @@ TEST(PlotKindHistogramUndo, NoRoomOpensAFigureThatUndoCloses)
     EXPECT_EQ(f.figures[2]->axes()[0]->ylabel(), "Count");
 
     ASSERT_TRUE(f.undo.undo());
-    EXPECT_EQ(closed, 1);
+    EXPECT_EQ(f.closed, 1);
     EXPECT_EQ(f.figures.size(), 1u);   // the figure it opened is gone
 
-    ASSERT_TRUE(f.undo.redo());   // a new figure, the same histogram
-    EXPECT_EQ(opened, 2);
+    ASSERT_TRUE(f.undo.redo());   // the same figure, the same histogram
+    EXPECT_EQ(opened, 1);
     ASSERT_EQ(f.figures.size(), 2u);
-    ASSERT_TRUE(f.figures.count(3));
-    ASSERT_EQ(f.figures[3]->axes()[0]->series().size(), 1u);
-    EXPECT_NE(dynamic_cast<HistogramSeries*>(f.figures[3]->axes()[0]->series()[0].get()), nullptr);
+    ASSERT_TRUE(f.figures.count(2));
+    ASSERT_EQ(f.figures[2]->axes()[0]->series().size(), 1u);
+    EXPECT_NE(dynamic_cast<HistogramSeries*>(f.figures[2]->axes()[0]->series()[0].get()), nullptr);
 
     // Something else was put in that figure since: undo keeps the figure.
-    f.figures[3]->axes_mut()[0]->line(ramp(3), ramp(3));
+    f.figures[2]->axes_mut()[0]->line(ramp(3), ramp(3));
     ASSERT_TRUE(f.undo.undo());
-    EXPECT_EQ(closed, 1);
-    ASSERT_TRUE(f.figures.count(3));
-    EXPECT_EQ(f.figures[3]->axes()[0]->series().size(), 1u);   // only the line
+    EXPECT_EQ(f.closed, 1);
+    ASSERT_TRUE(f.figures.count(2));
+    EXPECT_EQ(f.figures[2]->axes()[0]->series().size(), 1u);   // only the line
     ASSERT_TRUE(f.undo.redo());
-    EXPECT_EQ(opened, 2);   // back in the same figure
-    EXPECT_EQ(f.figures[3]->axes()[0]->series().size(), 2u);
+    EXPECT_EQ(opened, 1);   // back in the same figure
+    EXPECT_EQ(f.figures[2]->axes()[0]->series().size(), 2u);
 }
 
 // ─── Targets ────────────────────────────────────────────────────────────────
@@ -678,6 +771,31 @@ TEST(PlotKindCsv, HistogramsOverlayOnPlainCountAxes)
     EXPECT_FALSE(ax.xaxis_datetime());
 }
 
+// Bars of different widths cannot be compared by their height.
+TEST(PlotKindCsv, HistogramsInOnePlotHaveTheSameBins)
+{
+    std::string text = "t,north,south,far [m]\n";
+    for (int i = 0; i < 200; ++i)
+        text += std::to_string(i) + "," + std::to_string(10.0 + 0.01 * i) + ","
+                + std::to_string(5.0 + 0.1 * i) + "," + std::to_string(20.0 + 1e-5 * i) + "\n";
+    const auto data = csv(text);
+    Figure     fig;
+    plot_csv_selection(fig, nullptr, request_for(data, {1, 2, 3}, PlotKind::Histogram));
+    ASSERT_EQ(fig.axes().size(), 1u);
+    const Axes& ax = *fig.axes()[0];
+    ASSERT_EQ(ax.series().size(), 3u);
+    expect_equal_edges(ax, 5.0, 24.9);
+    EXPECT_EQ(ax.xlabel(), "");   // not "north"
+    EXPECT_LE(ax.x_limits().min, 5.0);
+    EXPECT_GE(ax.x_limits().max, 24.9);
+
+    // One column alone keeps its name and its own bins.
+    Figure alone;
+    plot_csv_selection(alone, nullptr, request_for(data, {1}, PlotKind::Histogram));
+    EXPECT_EQ(alone.axes()[0]->xlabel(), "north");
+    expect_equal_edges(*alone.axes()[0], 10.0, 11.99);
+}
+
 TEST(PlotKindCsv, HistogramSubplotsDoNotShareX)
 {
     const auto data = csv("t,a,b\n0,1,200\n1,2,300\n2,2,400\n");
@@ -749,7 +867,6 @@ TEST(PlotKindCsv, HistogramImportUndoRemovesItsSubplots)
     plot_as_one_step(
         f.host,
         {},
-        {},
         "Plot CSV columns",
         [&]()
         {
@@ -784,47 +901,29 @@ TEST(PlotKindCsv, HistogramImportUndoClosesTheFigureItOpened)
 {
     const auto data = csv("t,a\n0,1\n1,2\n2,3\n3,3\n");
     Fixture    f;
-    FigureId   next   = 2;
-    int        opened = 0;
-    int        closed = 0;
-    auto       open   = [&](std::function<void(FigureId)> on_created)
-    {
-        ++opened;
-        const FigureId id = next++;
-        f.figures[id]     = std::make_unique<Figure>();
-        on_created(id);
-    };
-    auto close = [&](FigureId id)
-    {
-        ++closed;
-        f.figures.erase(id);
-    };
     // The window opens a figure for the import (no room in the active one).
-    plot_as_one_step(f.host,
-                     open,
-                     close,
-                     "Plot CSV columns",
-                     [&]()
-                     {
-                         const FigureId id = next++;
-                         f.figures[id]     = std::make_unique<Figure>();
-                         plot_csv_selection(*f.figures[id],
-                                            nullptr,
-                                            request_for(data, {1}, PlotKind::Histogram));
-                     });
+    plot_as_one_step(
+        f.host,
+        [&](FigureId id) { return f.close(id); },
+        "Plot CSV columns",
+        [&]()
+        {
+            plot_csv_selection(*f.figures[f.open()],
+                               nullptr,
+                               request_for(data, {1}, PlotKind::Histogram));
+        });
     ASSERT_EQ(f.figures.size(), 2u);
     ASSERT_TRUE(f.figures.count(2));
     const std::string xlabel = f.figures[2]->axes()[0]->xlabel();
 
     ASSERT_TRUE(f.undo.undo());
-    EXPECT_EQ(closed, 1);
+    EXPECT_EQ(f.closed, 1);
     EXPECT_EQ(f.figures.size(), 1u);
     EXPECT_EQ(f.ax().series().size(), 0u);
 
     ASSERT_TRUE(f.undo.redo());
-    EXPECT_EQ(opened, 1);
-    ASSERT_TRUE(f.figures.count(3));
-    Axes* ax = f.figures[3]->axes()[0].get();
+    ASSERT_TRUE(f.figures.count(2));
+    Axes* ax = f.figures[2]->axes()[0].get();
     ASSERT_NE(ax, nullptr);
     ASSERT_EQ(ax->series().size(), 1u);
     EXPECT_NE(dynamic_cast<HistogramSeries*>(ax->series()[0].get()), nullptr);
@@ -832,8 +931,53 @@ TEST(PlotKindCsv, HistogramImportUndoClosesTheFigureItOpened)
     EXPECT_EQ(ax->ylabel(), "Count");
 
     ASSERT_TRUE(f.undo.undo());
-    EXPECT_EQ(closed, 2);
+    EXPECT_EQ(f.closed, 2);
     EXPECT_EQ(f.figures.size(), 1u);
+}
+
+// Undo back past the plot that opened the figure, then redo all of it.
+TEST(PlotKindCsv, StepsAfterTheFirstPlotAreRedoneToo)
+{
+    const auto data = csv("t,a,b\n0,1,5\n1,2,4\n2,3,9\n");
+    Fixture    f;
+    plot_as_one_step(
+        f.host,
+        [&](FigureId id) { return f.close(id); },
+        "Plot CSV columns",
+        [&]() {
+            plot_csv_selection(*f.figures[f.open()],
+                               nullptr,
+                               request_for(data, {1}, PlotKind::Line));
+        });
+    Figure* fig = f.figures.at(2).get();
+    {
+        const series_ops::AddedSeriesRecorder step(f.host, "Plot from Data panel");
+        plot_csv_selection(*fig, nullptr, request_for(data, {2}, PlotKind::Line));
+    }
+    ASSERT_TRUE(edit(&f.undo,
+                     *fig,
+                     "Rename series",
+                     [&]() { fig->axes()[0]->series()[0]->label("renamed"); }));
+    fig->axes_mut()[0]->xlim(0.5, 1.5);
+    ASSERT_EQ(f.undo.undo_count(), 3u);
+
+    for (int i = 0; i < 3; ++i)
+    {
+        ASSERT_TRUE(f.undo.undo());
+    }
+    ASSERT_EQ(f.figures.size(), 1u);
+    for (int i = 0; i < 3; ++i)
+    {
+        ASSERT_TRUE(f.undo.redo());
+    }
+
+    ASSERT_TRUE(f.figures.count(2));
+    const Axes& ax = *f.figures[2]->axes()[0];
+    ASSERT_EQ(ax.series().size(), 2u);
+    EXPECT_EQ(ax.series()[0]->label(), "renamed");
+    EXPECT_EQ(ax.series()[1]->label(), "b");
+    EXPECT_EQ(ax.xlabel(), "t");
+    EXPECT_EQ(ax.x_limits().min, 0.5);   // and the view it had
 }
 
 // ─── Data panel "Plot as" ───────────────────────────────────────────────────

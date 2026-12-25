@@ -10,8 +10,9 @@
 //   csv://    through a CsvBindingProvider, which finds the file by name and
 //             parses it, a large one in the background; the saved per-axes
 //             transform steps are applied;
-//   ulog://   through a UlogBindingProvider (the PX4 viewer's open log); a
-//             window without one reports the binding as unresolved.
+//   ulog://   through a UlogBindingProvider (the PX4 viewer's open log), else
+//             a LogBindingFn;
+//   log://    through a LogBindingFn (the logs open in the Log Browser).
 // The providers are interfaces so tests can use fakes.
 
 #include <atomic>
@@ -34,6 +35,8 @@ namespace spectra
 {
 
 class Series;
+class UndoManager;
+struct DataBinding;
 
 using LayoutTransformStep = WorkspaceData::TransformState::Step;
 
@@ -67,13 +70,14 @@ class CsvBindingProvider
     // Full path of the file a binding names, or "" if it cannot be found.
     virtual std::string locate(const std::string& file_name) = 0;
 
-    // Parsed contents of @p path (CsvData::error is set on failure).  The
-    // reference stays valid until the provider is destroyed or its cache cleared.
-    virtual const CsvData& load(const std::string& path) = 0;
+    // Contents of @p path, parsed with @p options (CsvData::error is set on
+    // failure).  The reference stays valid until the provider is destroyed or
+    // its cache cleared.
+    virtual const CsvData& load(const std::string& path, const CsvOptions& options) = 0;
 
     // False while load() would take long: the file is being read in the
     // background, ask again later.
-    virtual bool ready(const std::string& /*path*/) { return true; }
+    virtual bool ready(const std::string& /*path*/, const CsvOptions& /*options*/) { return true; }
 };
 
 // CsvBindingProvider over the file system.  A file name is looked up in this
@@ -84,21 +88,24 @@ class CsvBindingProvider
 class FileCsvBindingProvider final : public CsvBindingProvider
 {
    public:
-    void                            add_search_dir(const std::string& dir);
+    void add_search_dir(const std::string& dir);
+    // A layout is opened: its directories come before those of the layouts
+    // opened earlier, and before the files that were picked for those.
+    void                            search_first(const std::vector<std::string>& dirs);
     const std::vector<std::string>& search_dirs() const { return dirs_; }
 
     // Use @p path for bindings naming @p file_name (e.g. picked in a dialog).
     void set_file(const std::string& file_name, const std::string& path);
 
     std::string    locate(const std::string& file_name) override;
-    const CsvData& load(const std::string& path) override;
+    const CsvData& load(const std::string& path, const CsvOptions& options = {}) override;
 
     void clear_cache() { cache_.clear(); }
 
     // Files from this size on are parsed on a worker thread.
     static constexpr std::uintmax_t BACKGROUND_BYTES = 4u * 1024u * 1024u;
 
-    bool ready(const std::string& path) override;
+    bool ready(const std::string& path, const CsvOptions& options = {}) override;
     // Takes in the files that are parsed by now; true when there was one.
     bool poll();
     struct Loading
@@ -116,10 +123,14 @@ class FileCsvBindingProvider final : public CsvBindingProvider
         std::future<CsvData> result;
     };
 
+    // A path and csv_options_text().
+    using Key = std::pair<std::string, std::string>;
+
     std::vector<std::string>                     dirs_;
     std::unordered_map<std::string, std::string> picked_;
-    std::unordered_map<std::string, CsvData>     cache_;
-    std::map<std::string, std::unique_ptr<Job>>  jobs_;   // by path
+    std::unordered_map<std::string, std::string> picked_earlier_;   // for other layouts
+    std::map<Key, CsvData>                       cache_;
+    std::map<Key, std::unique_ptr<Job>>          jobs_;
 };
 
 enum class BindingStatus
@@ -133,7 +144,7 @@ struct BindingResult
 {
     BindingStatus status = BindingStatus::Unresolved;
     std::string   message;   // reason when unresolved, details otherwise
-    std::string   file{};    // csv: path of the file the data was read from
+    std::string   file{};    // csv: path of the file the binding was found in
 };
 
 // Fills a series from a field of the log a window has open.  Implemented by
@@ -152,6 +163,13 @@ class UlogBindingProvider
                                     Series&            series) = 0;
 };
 
+// Fills @p series on axes @p axes_index of @p figure_id from a field of an open
+// log: a ulog:// or log:// binding, whose steps are applied afterwards.
+using LogBindingFn = std::function<BindingResult(const DataBinding& binding,
+                                                 Series&            series,
+                                                 FigureId           figure_id,
+                                                 uint32_t           axes_index)>;
+
 // Fills the empty @p series on axes @p axes_index of @p figure_id from an
 // add-on's own kind of source, or arranges that it is filled later.
 using BindingFn = std::function<
@@ -166,25 +184,29 @@ class BindingResolver
     BindingResolver(TopicBindingProvider* topics,
                     CsvBindingProvider*   csv,
                     UlogBindingProvider*  ulog   = nullptr,
-                    const BindingFns*     addons = nullptr)
-        : topics_(topics), csv_(csv), ulog_(ulog), addons_(addons)
+                    const BindingFns*     addons = nullptr,
+                    LogBindingFn          logs   = {})
+        : topics_(topics), csv_(csv), ulog_(ulog), addons_(addons), logs_(std::move(logs))
     {
     }
 
     // Resolve @p uri into @p series (on axes @p axes_index of figure
     // @p figure_id).  @p steps is the axes' saved transform pipeline, applied
-    // to file data (not yet to live topics).
+    // to file data (not yet to live topics).  @p axes, when given, says on which
+    // time base the x values of a CSV file go.
     BindingResult resolve(const std::string&                   uri,
                           Series&                              series,
                           FigureId                             figure_id,
                           uint32_t                             axes_index,
-                          std::span<const LayoutTransformStep> steps = {}) const;
+                          std::span<const LayoutTransformStep> steps = {},
+                          const Axes*                          axes  = nullptr) const;
 
    private:
     TopicBindingProvider* topics_ = nullptr;
     CsvBindingProvider*   csv_    = nullptr;
     UlogBindingProvider*  ulog_   = nullptr;
     const BindingFns*     addons_ = nullptr;
+    LogBindingFn          logs_;
 };
 
 // Applies saved transform steps (DataTransform types; disabled steps and
@@ -194,5 +216,21 @@ class BindingResolver
 void apply_transform_steps(std::span<const LayoutTransformStep> steps,
                            std::vector<double>&                 x,
                            std::vector<double>&                 y);
+
+// How many series of @p figures were plotted from the CSV file at @p path.
+size_t count_csv_series(std::span<Figure* const> figures, const std::string& path);
+
+struct CsvReload
+{
+    size_t      series = 0;   // that have new samples
+    std::string failed{};     // why the first of the others kept its own, if any
+};
+
+// Gives those series the samples of @p data, the file read again, as one undo
+// step.  They keep their style, and an axes the user zoomed keeps its view.
+CsvReload reload_csv(UndoManager*                   undo,
+                     std::span<Figure* const>       figures,
+                     const std::string&             path,
+                     std::shared_ptr<const CsvData> data);
 
 }   // namespace spectra

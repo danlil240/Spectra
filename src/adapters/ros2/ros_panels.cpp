@@ -17,6 +17,9 @@
 namespace spectra::adapters::ros2
 {
 
+// Switching tabs back and forth keeps what a hidden panel receives.
+static constexpr double GRACE_S = 3.0;
+
 RosPanels::RosPanels(RosCore& core, RosPanelActions& actions)
     : core_(core), actions_(actions), scene_renderer_(std::make_unique<SceneRenderer>())
 {
@@ -163,7 +166,7 @@ void RosPanels::wire_callbacks()
         {
             Ros2Bridge* bridge = core_.bridge();
             // Nobody publishes the topics of a bag.
-            if (!bridge || bag_topic_names_.contains(topic))
+            if (!bridge || recorded_.contains(topic))
                 return nullptr;
             return std::make_unique<TopicEchoPanel>(bridge->node(),
                                                     *core_.introspector(),
@@ -192,6 +195,12 @@ void RosPanels::wire_callbacks()
     topic_stats_->set_rate_state_callback(
         [this](const std::string& topic)
         { return topic_rate_state(topic, core_.topic_type(topic)); });
+    topic_stats_->set_recorded_callback(
+        [this](const std::string& topic) -> std::optional<RecordedRate>
+        {
+            const auto it = recorded_.find(topic);
+            return it == recorded_.end() ? std::nullopt : std::optional(it->second);
+        });
     topic_stats_->set_measure_callback([this](const std::string& topic)
                                        { monitor_policy_.set_requested(topic, true); });
 
@@ -232,7 +241,7 @@ void RosPanels::wire_callbacks()
 
 TopicRateState RosPanels::topic_rate_state(const std::string& topic, const std::string& type) const
 {
-    if (bag_topic_names_.contains(topic))
+    if (recorded_.contains(topic))
         return TopicRateState::Measured;   // as recorded
     const Ros2Bridge*           bridge = core_.bridge();
     const TopicSubscriptionHub* hub    = bridge ? bridge->hub() : nullptr;
@@ -253,6 +262,7 @@ void RosPanels::poll(double now_s, float dt)
     topic_list_->release_unused_echoes(now_s);
     if (node_graph_->take_shown())
         node_graph_->tick(dt);
+    update_bag_diagnostics(now_s);
     diagnostics_->poll();
 }
 
@@ -269,8 +279,7 @@ void RosPanels::update_topic_monitors(double now_s)
 
     std::vector<MonitoredTopic> shown = topic_list_->take_shown_topics();
     // Bag topics show the rate they were recorded with.
-    std::erase_if(shown,
-                  [this](const MonitoredTopic& t) { return bag_topic_names_.contains(t.topic); });
+    std::erase_if(shown, [this](const MonitoredTopic& t) { return recorded_.contains(t.topic); });
     if (topic_stats_->take_shown())
     {
         // The selected topic is the one being looked at most closely.
@@ -278,7 +287,7 @@ void RosPanels::update_topic_monitors(double now_s)
         const TopicDiscovery* discovery = core_.discovery();
         const TopicInfo       info =
             (topic.empty() || !discovery) ? TopicInfo{} : discovery->topic(topic);
-        if (!info.types.empty())
+        if (!info.types.empty() && !recorded_.contains(topic))
             shown.insert(shown.begin(), MonitoredTopic{topic, info.types.front()});
     }
 
@@ -298,12 +307,19 @@ void RosPanels::update_topic_monitors(double now_s)
 
 void RosPanels::update_echo_subscription(double now_s)
 {
-    constexpr double GRACE_S = 3.0;   // switching tabs back and forth keeps the subscription
     if (!topic_echo_)
         return;
     if (topic_echo_->take_shown())
         echo_last_shown_s_ = now_s;
     topic_echo_->set_wanted(echo_last_shown_s_ >= 0.0 && now_s - echo_last_shown_s_ <= GRACE_S);
+}
+
+void RosPanels::update_bag_diagnostics(double now_s)
+{
+    if (diagnostics_->take_shown())
+        diagnostics_last_shown_s_ = now_s;
+    diagnostics_wanted_ =
+        diagnostics_last_shown_s_ >= 0.0 && now_s - diagnostics_last_shown_s_ <= GRACE_S;
 }
 
 void RosPanels::show_topic(const std::string& topic, const std::string& type)
@@ -317,9 +333,8 @@ void RosPanels::show_topic(const std::string& topic, const std::string& type)
 void RosPanels::set_bag_mode(bool on)
 {
     // The Topic Monitor lists the open bag's topics beside the live ones.
-    std::vector<TopicInfo>                  bag_topics;
-    std::unordered_map<std::string, double> rates;
-    bag_topic_names_.clear();
+    std::vector<TopicInfo> bag_topics;
+    recorded_.clear();
     const BagPlayer* player = core_.bag_player();
     if (on && player && player->is_open())
     {
@@ -329,13 +344,11 @@ void RosPanels::set_bag_mode(bool on)
             topic.name  = info.name;
             topic.types = {info.type};
             bag_topics.push_back(std::move(topic));
-            bag_topic_names_.insert(info.name);
-            const double seconds = player->metadata().duration_sec();
-            rates[info.name] =
-                seconds > 0.0 ? static_cast<double>(info.message_count) / seconds : 0.0;
+            recorded_[info.name] =
+                recorded_rate(info.message_count, player->metadata().duration_sec());
         }
     }
-    topic_list_->set_bag_topics(bag_topics, std::move(rates));
+    topic_list_->set_bag_topics(bag_topics, recorded_);
     raise_playback_ = on ? 3 : 0;
 
     if (!topic_echo_)
@@ -343,12 +356,19 @@ void RosPanels::set_bag_mode(bool on)
     topic_echo_->set_bag_echo_mode(on);
     if (on)
         topic_echo_->set_bag_playhead(0.0);
+    diagnostics_->set_bag_mode(on, recorded_.contains(DiagnosticsPanel::BAG_TOPIC));
+    // The messages that the panel was paused at are gone.
+    log_viewer_->set_paused(false);
 }
 
 void RosPanels::set_bag_playhead(double sec)
 {
     if (topic_echo_)
         topic_echo_->set_bag_playhead(sec);
+    // Until the messages of a playhead that was moved are here, the old state stays.
+    if (const BagPlayer* player = core_.bag_player(); player && !player->behind())
+        diagnostics_->set_bag_time_ns(player->metadata().start_time_ns
+                                      + static_cast<int64_t>(sec * 1e9));
 }
 
 #ifdef SPECTRA_ROS2_BAG
@@ -356,13 +376,18 @@ void RosPanels::ingest_bag_message(const BagMessage& msg, int64_t bag_start_ns)
 {
     if (topic_echo_ && core_.introspector())
         topic_echo_->ingest_bag_message(msg, *core_.introspector(), bag_start_ns);
+    diagnostics_->ingest_bag_message(msg);
 }
 
-std::string RosPanels::bag_topic_wanted() const
+std::vector<BagFeedTopic> RosPanels::bag_topics_wanted() const
 {
-    return topic_echo_ && topic_echo_->bag_echo_mode() && topic_echo_->wanted()
-               ? topic_echo_->topic_name()
-               : std::string();
+    std::vector<BagFeedTopic> topics;
+    if (topic_echo_ && topic_echo_->bag_echo_mode() && topic_echo_->wanted()
+        && !topic_echo_->topic_name().empty())
+        topics.push_back({topic_echo_->topic_name()});
+    if (diagnostics_->bag_mode() && diagnostics_wanted_)
+        topics.push_back({DiagnosticsPanel::BAG_TOPIC, DiagnosticsPanel::BAG_HISTORY_NS});
+    return topics;
 }
 #endif
 
@@ -581,20 +606,20 @@ const std::vector<RosPanels::PanelSpec>& RosPanels::panel_specs()
 {
     // clang-format off
     static const std::vector<PanelSpec> specs{
-        {"ros.topic_list",     "Topic Monitor",  "Topics",      Icon::List,      DockSlot::Left,   true,  &RosPanels::draw_topic_list, &RosPanels::set_title<&RosPanels::topic_list_>},
-        {"ros.topic_echo",     "Topic Echo",     "Topics",      Icon::Command,   DockSlot::Bottom, false, &RosPanels::draw_topic_echo, &RosPanels::set_title<&RosPanels::topic_echo_>},
-        {"ros.topic_stats",    "Topic Stats",    "Topics",      Icon::BarChart,  DockSlot::Right,  false, &RosPanels::draw_topic_stats, &RosPanels::set_title<&RosPanels::topic_stats_>},
-        {"ros.bag_info",       "Bag Info",       "Bag",         Icon::Database,  DockSlot::Left,   false, &RosPanels::draw_bag_info, &RosPanels::set_title<&RosPanels::bag_info_>},
-        {"ros.bag_playback",   "Bag Playback",   "Bag",         Icon::Play,      DockSlot::Bottom, false, &RosPanels::draw_bag_playback, &RosPanels::set_title<&RosPanels::bag_playback_>},
-        {"ros.log_viewer",     "Log Viewer",     "Diagnostics", Icon::FileText,  DockSlot::Bottom, false, &RosPanels::draw_log_viewer, &RosPanels::set_title<&RosPanels::log_viewer_>},
-        {"ros.diagnostics",    "Diagnostics",    "Diagnostics", Icon::Warning,   DockSlot::Right,  false, &RosPanels::draw_diagnostics, &RosPanels::set_title<&RosPanels::diagnostics_>},
-        {"ros.node_graph",     "Node Graph",     "Diagnostics", Icon::Link,      DockSlot::Right,  false, &RosPanels::draw_node_graph, &RosPanels::set_title<&RosPanels::node_graph_>},
-        {"ros.displays",       "Displays",       "3D / RViz",   Icon::Eye,       DockSlot::Left,   false, &RosPanels::draw_displays, &RosPanels::set_title<&RosPanels::displays_>},
-        {"ros.scene_viewport", "3D Scene",       "3D / RViz",   Icon::Maximize,  DockSlot::Center, false, &RosPanels::draw_scene_viewport, &RosPanels::set_title<&RosPanels::scene_viewport_>},
-        {"ros.inspector",      "Inspector",      "3D / RViz",   Icon::Search,    DockSlot::Right,  false, &RosPanels::draw_inspector, &RosPanels::set_title<&RosPanels::inspector_>},
-        {"ros.tf_tree",        "TF Tree",        "3D / RViz",   Icon::Timeline,  DockSlot::Left,   false, &RosPanels::draw_tf_tree, &RosPanels::set_title<&RosPanels::tf_tree_>},
-        {"ros.param_editor",   "Param Editor",   "Services",    Icon::Settings,  DockSlot::Right,  false, &RosPanels::draw_param_editor, &RosPanels::set_title<&RosPanels::param_editor_>},
-        {"ros.service_caller", "Service Caller", "Services",    Icon::Wrench,    DockSlot::Right,  false, &RosPanels::draw_service_caller, &RosPanels::set_title<&RosPanels::service_caller_>},
+        {"ros.topic_list",     "Topic Monitor",  "Topics",      Icon::List,      DockSlot::Left,   true,  &RosPanels::draw_topic_list, &RosPanels::set_title<&RosPanels::topic_list_>, "Monitor"},
+        {"ros.topic_echo",     "Topic Echo",     "Topics",      Icon::Command,   DockSlot::Bottom, false, &RosPanels::draw_topic_echo, &RosPanels::set_title<&RosPanels::topic_echo_>, "Echo", 0.45f},
+        {"ros.topic_stats",    "Topic Stats",    "Topics",      Icon::BarChart,  DockSlot::Right,  false, &RosPanels::draw_topic_stats, &RosPanels::set_title<&RosPanels::topic_stats_>, "Stats"},
+        {"ros.bag_info",       "Bag Info",       "Bag",         Icon::Database,  DockSlot::Left,   false, &RosPanels::draw_bag_info, &RosPanels::set_title<&RosPanels::bag_info_>, "Bag Info"},
+        {"ros.bag_playback",   "Bag Playback",   "Bag",         Icon::Play,      DockSlot::Bottom, false, &RosPanels::draw_bag_playback, &RosPanels::set_title<&RosPanels::bag_playback_>, "Playback"},
+        {"ros.log_viewer",     "Log Viewer",     "Diagnostics", Icon::FileText,  DockSlot::Bottom, false, &RosPanels::draw_log_viewer, &RosPanels::set_title<&RosPanels::log_viewer_>, "ROS Log", 0.45f},
+        {"ros.diagnostics",    "Diagnostics",    "Diagnostics", Icon::Warning,   DockSlot::Right,  false, &RosPanels::draw_diagnostics, &RosPanels::set_title<&RosPanels::diagnostics_>, "Diagnostics"},
+        {"ros.node_graph",     "Node Graph",     "Diagnostics", Icon::Link,      DockSlot::Right,  false, &RosPanels::draw_node_graph, &RosPanels::set_title<&RosPanels::node_graph_>, "Node Graph"},
+        {"ros.displays",       "Displays",       "3D / RViz",   Icon::Eye,       DockSlot::Left,   false, &RosPanels::draw_displays, &RosPanels::set_title<&RosPanels::displays_>, "Displays"},
+        {"ros.scene_viewport", "3D Scene",       "3D / RViz",   Icon::Maximize,  DockSlot::Center, false, &RosPanels::draw_scene_viewport, &RosPanels::set_title<&RosPanels::scene_viewport_>, "3D Scene"},
+        {"ros.inspector",      "3D Inspector",   "3D / RViz",   Icon::Search,    DockSlot::Left,   false, &RosPanels::draw_inspector, &RosPanels::set_title<&RosPanels::inspector_>, "3D Inspect"},
+        {"ros.tf_tree",        "TF Tree",        "3D / RViz",   Icon::Timeline,  DockSlot::Left,   false, &RosPanels::draw_tf_tree, &RosPanels::set_title<&RosPanels::tf_tree_>, "TF Tree"},
+        {"ros.param_editor",   "Param Editor",   "Services",    Icon::Settings,  DockSlot::Right,  false, &RosPanels::draw_param_editor, &RosPanels::set_title<&RosPanels::param_editor_>, "Parameters"},
+        {"ros.service_caller", "Service Caller", "Services",    Icon::Wrench,    DockSlot::Right,  false, &RosPanels::draw_service_caller, &RosPanels::set_title<&RosPanels::service_caller_>, "Services"},
     };
     // clang-format on
     return specs;

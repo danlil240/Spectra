@@ -74,6 +74,8 @@ class AnnotationManager
 
     // End the text entry with @p text; an empty one removes the annotation.
     void commit_edit(const std::string& text);
+    // End it with what was typed so far.
+    void commit_edit() { commit_edit(std::string(edit_buf_)); }
 
     // Called when a text entry changed something: the annotation at @p index
     // before (none: it is new) and after (none: it was removed).
@@ -82,7 +84,7 @@ class AnnotationManager
                                               const std::optional<Annotation>& after)>;
     void set_on_edited(EditedCallback cb) { on_edited_ = std::move(cb); }
 
-    // Cancel any active editing (e.g. when switching tool modes).
+    // Cancel any active editing (Esc).
     void cancel_editing();
 
     // Draw all annotations. Converts data coords to screen coords through @p map

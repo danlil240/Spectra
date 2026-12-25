@@ -20,9 +20,19 @@ class Axes;
 // x values at or above this are taken for Unix epoch seconds (year 2001+).
 inline constexpr double EPOCH_SECONDS_MIN = 1.0e9;
 
+// Seconds per unit of the Unix time `t`, told by its size: pandas, ROS and most
+// loggers write milli-, micro- or nanoseconds.  1 for seconds and anything smaller.
+double epoch_unit(double t);
+
+// Absolute x values read from a file, on the time base of `ax`: Unix times in
+// milli-, micro- or nanoseconds become seconds, less the axes' origin when it
+// counts from one.  Other axes, and values that are no Unix times, stay.
+void to_axis_time(const Axes& ax, std::vector<double>& x);
+
 // Switch `ax` to date/time ticks (`on`) or to seconds from start.  Epoch-scale
-// data is shifted so the readout stays meaningful either way; data that is
-// already small (boot time, plain seconds) only changes its tick labels.
+// data is shifted so the readout stays meaningful either way, and turned into
+// seconds if it is in a smaller unit; data that is already small (boot time,
+// plain seconds) only changes its tick labels.
 void set_x_axis_datetime(Axes& ax, bool on);
 // Same for several axes at once (subplots that share their x axis): they get
 // one common origin and their limits move together.
@@ -30,7 +40,7 @@ void set_x_axis_datetime(const std::vector<Axes*>& axes, bool on);
 
 // For a log series whose first sample is at Unix/boot time `first_time` and
 // that is about to be added to `ax`: the amount to subtract from its
-// timestamps so it lands on the axes' time base.  An empty axes showing
+// timestamps so it lands on the axes' time base.  An axes without data showing
 // seconds takes `first_time` as its origin when that is epoch-scale; a
 // date/time axes keeps absolute times (returns 0).
 double log_time_shift(Axes& ax, double first_time);

@@ -298,29 +298,36 @@ impl Publisher {
 
     fn connect_and_declare(&mut self) -> Result<()> {
         self.drop_transport();
-        let explicit = self.opts.socket.as_deref();
-        let mut candidates = launcher::socket_candidates(explicit);
-        if self.opts.auto_launch {
-            let pinned = explicit.is_some() || std::env::var_os("SPECTRA_SOCKET").is_some();
-            if pinned || candidates.is_empty() {
-                let path = candidates
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| launcher::resolve_socket_path(explicit));
-                candidates = vec![launcher::ensure_backend(&path, LAUNCH_TIMEOUT)?];
+        let explicit = self.opts.socket.clone();
+        let explicit = explicit.as_deref();
+        let candidates = launcher::socket_candidates(explicit);
+        let pinned = explicit.is_some() || std::env::var_os("SPECTRA_SOCKET").is_some();
+        if !(pinned && self.opts.auto_launch) {
+            let mut last = Error::connection(format!(
+                "no Spectra broker found to publish topic '{}'",
+                self.name
+            ));
+            let mut refused = false;
+            for path in candidates.iter().filter(|p| !p.is_empty()) {
+                match self.connect_path(path) {
+                    Ok(()) => return Ok(()),
+                    Err(e) => {
+                        refused |= !matches!(e, Error::Connection(_));
+                        last = e;
+                    }
+                }
+            }
+            if refused || !self.opts.auto_launch {
+                return Err(last);
             }
         }
-        let mut last = Error::connection(format!(
-            "no Spectra broker found to publish topic '{}'",
-            self.name
-        ));
-        for path in candidates.into_iter().filter(|p| !p.is_empty()) {
-            match self.connect_path(&path) {
-                Ok(()) => return Ok(()),
-                Err(e) => last = e,
-            }
-        }
-        Err(last)
+        // Nobody is there, or only a backend that is just ending: start one.
+        let path = match candidates.into_iter().next() {
+            Some(path) if pinned => path,
+            _ => launcher::resolve_socket_path(explicit),
+        };
+        let path = launcher::ensure_backend(&path, LAUNCH_TIMEOUT)?;
+        self.connect_path(&path)
     }
 
     fn connect_path(&mut self, path: &str) -> Result<()> {

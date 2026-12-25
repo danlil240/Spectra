@@ -416,7 +416,13 @@ Encoder lent_encoder(const Series& s, size_t bytes)
         const bool given = ct->explicit_coordinates();
         const auto copy  = [](std::span<const float> v)
         { return std::vector<float>(v.begin(), v.end()); };
-        return [offsets,
+        Offsets at = offsets;
+        if (given)
+        {
+            at.x += ct->x_origin();
+            at.y += ct->y_origin();
+        }
+        return [at,
                 bytes,
                 given,
                 values = Stored::values(*ct),
@@ -426,7 +432,7 @@ Encoder lent_encoder(const Series& s, size_t bytes)
                 rows   = static_cast<uint32_t>(ct->rows())]
         {
             return one<fb::ContourData>(
-                offsets,
+                at,
                 [&](Builder& b)
                 {
                     const auto z  = floats(b, *values);
@@ -956,7 +962,11 @@ bool apply_one(const fb::SeriesData& d, Series& s, bool check_only)
 bool verify_samples(std::span<const uint8_t> bytes)
 {
     flatbuffers::Verifier verifier(bytes.data(), bytes.size());
-    return verifier.VerifyBuffer<fb::SeriesData>(nullptr);
+    if (!verifier.VerifyBuffer<fb::SeriesData>(nullptr))
+        return false;
+    // The verifier accepts a type of samples without the samples.
+    const auto* d = flatbuffers::GetRoot<fb::SeriesData>(bytes.data());
+    return d->samples_type() == fb::SeriesSamples::NONE || d->samples() != nullptr;
 }
 
 bool client_samples_ok(std::span<const uint8_t> bytes)
@@ -995,8 +1005,7 @@ bool client_samples_ok(std::span<const uint8_t> bytes)
 
 bool apply_samples(std::span<const uint8_t> bytes, Series& series, bool check_only)
 {
-    flatbuffers::Verifier verifier(bytes.data(), bytes.size());
-    if (!verifier.VerifyBuffer<fb::SeriesData>(nullptr))
+    if (!verify_samples(bytes))
         return false;
     const fb::SeriesData* d = flatbuffers::GetRoot<fb::SeriesData>(bytes.data());
     if (!apply_one(*d, series, check_only))

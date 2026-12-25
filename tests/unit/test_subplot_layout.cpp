@@ -261,6 +261,22 @@ TEST(FigureLayout, SpacingGrowthIsCappedOnTinyFigures)
     }
 }
 
+// A stack of plots in too little height: the gaps between the plots give way,
+// not the room of the x label below the last one.
+TEST(FigureLayout, TheLabelsBelowAFullStackStayInTheFigure)
+{
+    Figure fig({.width = 1440, .height = 900});
+    for (int i = 1; i <= 16; ++i)
+        fig.subplot(16, 1, i).plot(X, Y);
+    fig.share_x();
+    fig.axes().back()->xlabel("time (s)");
+    fig.compute_layout();
+    const Rect last = fig.axes().back()->viewport();
+    EXPECT_GE(900.0f - bottom(last), measure_decorations(*fig.axes().back()).bottom - 0.01f);
+    EXPECT_GT(last.h, 15.0f);
+    EXPECT_GT(fig.axes()[1]->viewport().y, bottom(fig.axes()[0]->viewport()));
+}
+
 TEST(FigureLayout, TightLayoutTurnsConstrainedLayoutOn)
 {
     Figure fig;
@@ -421,6 +437,30 @@ TEST(SharedAxes, InnerTickLabelsAreHidden)
     EXPECT_TRUE(ax[0]->x_tick_labels_visible());
     EXPECT_TRUE(ax[1]->y_tick_labels_visible());
     EXPECT_LE(vgap, ax[2]->viewport().y - bottom(ax[0]->viewport()) + 0.01f);
+}
+
+// The layout decides about the inner axes of a shared grid only.
+TEST(SharedAxes, HiddenTickLabelsStayHidden)
+{
+    Figure fig({.width = 900, .height = 700});
+    for (int i = 1; i <= 2; ++i)
+        fig.subplot(2, 1, i).plot(X, Y);
+    const auto& ax = fig.axes();
+    ax[1]->set_tick_labels_visible(false, false);
+    fig.compute_layout();
+    EXPECT_FALSE(ax[1]->x_tick_labels_visible());
+    EXPECT_FALSE(ax[1]->y_tick_labels_visible());
+
+    ax[1]->set_tick_labels_visible(true, true);
+    fig.share_x(ShareAxes::All);
+    fig.compute_layout();
+    EXPECT_FALSE(ax[0]->x_tick_labels_visible());
+    EXPECT_TRUE(ax[0]->x_tick_labels_enabled());
+    ax[0]->set_tick_labels_visible(false, true);
+    fig.share_x(ShareAxes::None);
+    fig.compute_layout();
+    EXPECT_FALSE(ax[0]->x_tick_labels_visible());
+    EXPECT_TRUE(ax[0]->y_tick_labels_visible());
 }
 
 // ─── Persistence and IPC ────────────────────────────────────────────────────
@@ -636,4 +676,76 @@ TEST(SubplotLayoutPersistence, ApplyingSwitchesBetweenRowAndColumnSharing)
     EXPECT_DOUBLE_EQ(ax[0]->x_limits().min, data.figures[0].axes[0].x_min);
     EXPECT_DOUBLE_EQ(ax[1]->x_limits().max, data.figures[0].axes[1].x_max);
     EXPECT_NE(ax[0]->x_limits().max, ax[1]->x_limits().max);
+}
+
+// Rows that share their x axis hide the inner tick labels, but the gaps kept the
+// room for them: five plots did not fit a 900 px window.
+TEST(FigureLayout, RowsWithoutTickLabelsStandCloserSoFivePlotsFitAWindow)
+{
+    Figure fig({.width = 1400, .height = 792});
+    for (int i = 1; i <= 5; ++i)
+    {
+        auto& ax = fig.subplot(5, 1, i);
+        ax.plot(X, Y);
+        ax.ylabel("channel");
+        if (i > 1)
+            ax.sharex(*fig.axes()[0]);
+    }
+    fig.axes()[4]->xlabel("time_s");
+    const Rect    window{0.0f, 0.0f, 1400.0f, 792.0f};
+    const Margins outer{60.0f, 32.0f, 60.0f, 40.0f};
+    EXPECT_FLOAT_EQ(layout_figure(fig, window, outer, min_row_height(fig.style(), 1.0f)), 792.0f);
+    for (int i = 0; i < 4; ++i)
+    {
+        const float gap = fig.axes()[i + 1]->viewport().y - bottom(fig.axes()[i]->viewport());
+        EXPECT_LT(gap, 30.0f) << i;
+        EXPECT_GE(gap, 10.0f) << i;
+    }
+
+    // Values that were set are kept.
+    fig.style().subplot_vgap       = 60.0f;
+    fig.style().min_subplot_height = 160.0f;
+    EXPECT_GT(layout_figure(fig, window, outer, min_row_height(fig.style(), 1.0f)), 800.0f);
+    EXPECT_NEAR(fig.axes()[1]->viewport().y - bottom(fig.axes()[0]->viewport()), 60.0f, 0.01f);
+}
+
+// ─── Divider lines ──────────────────────────────────────────────────────────
+
+TEST(GridDividers, LieBetweenTheLabelsOfNeighbouringSubplots)
+{
+    auto fig = labelled_grid();
+    fig->subplot(2, 2, 2).twinx().ylabel("right");
+    // A page that scrolled by 80 px.
+    layout_figure(*fig, Rect{40.0f, -80.0f, 1000.0f, 700.0f}, Margins{});
+    const GridDividers lines = grid_dividers(*fig);
+    ASSERT_EQ(lines.rows.size(), 1u);
+    ASSERT_EQ(lines.cols.size(), 1u);
+    for (int i = 0; i < 4; ++i)
+    {
+        const Axes&           ax = *fig->axes()[i];
+        const AxesDecorations d  = measure_decorations(ax);
+        const Rect            vp = ax.viewport();
+        if (i < 2)
+        {
+            EXPECT_GE(lines.rows[0], bottom(vp) + d.bottom) << i;
+        }
+        else
+        {
+            EXPECT_LE(lines.rows[0], vp.y - d.top) << i;
+        }
+        if (i % 2 == 0)
+        {
+            EXPECT_GE(lines.cols[0], right(vp) + d.right) << i;
+        }
+        else
+        {
+            EXPECT_LE(lines.cols[0], vp.x - d.left) << i;
+        }
+    }
+
+    // No free room, no line through the labels.
+    fig->style().constrained_layout = false;
+    fig->style().subplot_vgap       = 10.0f;
+    fig->compute_layout();
+    EXPECT_TRUE(grid_dividers(*fig).rows.empty());
 }

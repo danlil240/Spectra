@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <spectra/camera.hpp>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
@@ -148,6 +149,56 @@ TEST(BugfixFfmpegCommand, OddSizesAreCroppedWhereTheFormatNeedsEvenOnes)
     cfg = {.output_path = "o.mp4", .width = 800, .height = 600};
     EXPECT_EQ(detail::build_ffmpeg_command(cfg).find("crop"), std::string::npos);
 }
+
+// The codec goes with the ending: H.264 cannot be put into a GIF or WebM file.
+TEST(BugfixFfmpegCommand, TheCodecFollowsTheFileEnding)
+{
+    const auto command = [](const char* path, float fps = 30.0f)
+    { return detail::build_ffmpeg_command({.output_path = path, .fps = fps}); };
+    const auto has = [](const std::string& cmd, const char* text)
+    { return cmd.find(text) != std::string::npos; };
+
+    EXPECT_TRUE(has(command("a.mp4"), "libx264"));
+    EXPECT_TRUE(has(command("a.mp4"), "+faststart"));
+    EXPECT_TRUE(has(command("a.mkv"), "libx264"));
+    EXPECT_FALSE(has(command("a.mkv"), "+faststart"));
+    EXPECT_TRUE(has(command("a.webm"), "libvpx-vp9"));
+    EXPECT_FALSE(has(command("a.webm"), "libx264"));
+    EXPECT_TRUE(has(command("a.GIF"), "palettegen"));
+    EXPECT_FALSE(has(command("a.GIF"), "libx264"));
+    EXPECT_FALSE(has(command("a.gif"), "fps=50"));
+    EXPECT_TRUE(has(command("a.gif", 60.0f), "fps=50"));
+
+    std::string error;
+    EXPECT_TRUE(detail::check_video_file_type({.output_path = "a.b/c.Mp4"}, &error));
+    EXPECT_TRUE(
+        detail::check_video_file_type({.output_path = "a.ogv", .codec = "libtheora"}, &error));
+    EXPECT_TRUE(error.empty());
+    EXPECT_FALSE(detail::check_video_file_type({.output_path = "a.b/video"}, &error));
+    EXPECT_NE(error.find("video"), std::string::npos);
+}
+
+// Players take BT.709 for a video that does not say what it is.
+TEST(BugfixFfmpegCommand, TheColoursAreConvertedToWhatTheFileSays)
+{
+    detail::FfmpegCommandConfig cfg{.output_path = "o.mp4", .width = 801, .height = 600};
+    std::string                 cmd = detail::build_ffmpeg_command(cfg);
+    EXPECT_NE(cmd.find("crop=800:600:0:0,scale=out_color_matrix=bt709:out_range=tv"),
+              std::string::npos);
+    EXPECT_NE(cmd.find("-colorspace bt709"), std::string::npos);
+    EXPECT_NE(cmd.find("-color_range tv"), std::string::npos);
+    cfg.codec   = "libx264rgb";
+    cfg.pix_fmt = "rgb24";
+    EXPECT_EQ(detail::build_ffmpeg_command(cfg).find("bt709"), std::string::npos);
+}
+
+#ifdef SPECTRA_USE_FFMPEG
+TEST(VideoExport, AFileOfAnUnknownKindIsRefusedAtOnce)
+{
+    const auto path = std::filesystem::temp_directory_path() / "spectra_video_without_ending";
+    EXPECT_THROW(VideoExporter({.output_path = path.string()}), std::runtime_error);
+}
+#endif
 
 #if defined(SPECTRA_USE_FFMPEG) && !defined(_WIN32)
 // A stand-in ffmpeg first on PATH.

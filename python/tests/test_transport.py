@@ -2,7 +2,10 @@
 
 import os
 import socket
+import struct
 import sys
+import threading
+import types
 
 import pytest
 
@@ -52,6 +55,8 @@ def _header(payload_len=0):
     (_header()[:10], KeyboardInterrupt()),
     (_header(100), b"12345", KeyboardInterrupt()),
     (_header(100), socket.timeout()),
+    (_header()[:10], ConnectionResetError()),
+    (_header(100), b"12345", ConnectionResetError()),
 ])
 def test_a_message_that_is_cut_off_ends_the_connection(chunks):
     transport = Transport(ScriptedSocket(*chunks))
@@ -84,6 +89,51 @@ def test_later_calls_say_what_happened():
     session._closed = True
     with pytest.raises(SpectraConnectionError, match="create a new session"):
         session._request(P.REQ_LIST_FIGURES)
+
+
+def _killed_backend():
+    """A connection whose other end was killed.
+
+    Windows reports that as a reset, not as the end of the data.  A close
+    without lingering does the same everywhere.
+    """
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        ours = socket.create_connection(server.getsockname(), timeout=5.0)
+        theirs, _ = server.accept()
+    linger = struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0)
+    theirs.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+    theirs.close()
+    return Transport(ours)
+
+
+def _cut_off_after(sent):
+    ours, theirs = socket.socketpair()
+    theirs.sendall(sent)
+    theirs.close()
+    return Transport(ours)
+
+
+def test_a_killed_backend_ends_the_connection_like_a_closed_one():
+    transport = _killed_backend()
+    assert transport.wait_readable(5.0)
+    assert transport.recv() is None
+
+
+@pytest.mark.parametrize("lost", [
+    _killed_backend,
+    lambda: _cut_off_after(b""),
+    lambda: _cut_off_after(_header()[:10]),
+    lambda: _cut_off_after(_header(100)),
+], ids=["killed", "closed", "in a header", "in a payload"])
+def test_a_session_notices_that_the_backend_is_gone(lost):
+    session = Session.__new__(Session)
+    session._transport = lost()
+    session._lock = threading.Lock()
+    session._closed = True
+    session._figures = [types.SimpleNamespace(_visible=True)]
+    assert session._transport.wait_readable(5.0)
+    assert session._is_lost()
+    assert not session._figures[0]._visible
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="select() counts there, not the numbers")

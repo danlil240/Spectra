@@ -63,6 +63,9 @@ struct SeriesView
     Color         background;       // plot canvas
     float         opacity = 1.0f;   // of the series, for types without a colour
     int           part    = -1;     // list only this one (3D shapes: a colour range)
+    // Pixels per data unit of 2D axes; 0 where it is not the same everywhere.
+    double px_per_x = 0.0;
+    double px_per_y = 0.0;
 
     // Applied to colours a series picks itself, such as colormap levels (the
     // renderer's colour vision preview); null leaves them as they are.

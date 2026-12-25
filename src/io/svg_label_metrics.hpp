@@ -14,7 +14,7 @@ namespace spectra
 // Drawn width (pixels) of `text` at plot label font tier `font`, measured with Inter.
 float svg_plot_label_width(const std::string& text, LabelFont font);
 
-// Font size (pixels) the exporter writes for plot label font tier `font`.
+// CSS font size the exporter writes for plot label font tier `font`.
 float svg_plot_label_font_px(LabelFont font);
 
 }   // namespace spectra

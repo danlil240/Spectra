@@ -11,6 +11,7 @@
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
 
+#include "core/label_layout.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data_sidebar/builtin_providers.hpp"
 #include "ui/layout/layout_manager.hpp"
@@ -18,6 +19,7 @@
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
 
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
@@ -32,6 +34,8 @@ std::vector<RowMenuItem> row_menu_items(const RowMenuState& s)
     std::vector<RowMenuItem> items;
     if (s.source_row && s.state == DataSource::State::Stopped)
         items.push_back(RowMenuItem::Start);
+    if (s.source_row && s.state == DataSource::State::NotLoaded)
+        items.push_back(RowMenuItem::Load);
     if (s.source_row && s.state == DataSource::State::Running)
         items.push_back(RowMenuItem::Stop);
     if (s.can_expand)
@@ -49,6 +53,22 @@ std::vector<RowMenuItem> row_menu_items(const RowMenuState& s)
     return items;
 }
 
+std::vector<std::string> DataSidebar::files() const
+{
+    std::vector<std::string> out;
+    for (size_t i = 0; i < model_.provider_count(); ++i)
+        model_.provider(i)->list_files(out);
+    return out;
+}
+
+void DataSidebar::add_unloaded_files(const std::vector<std::string>& paths)
+{
+    for (const std::string& path : paths)
+        for (size_t i = 0; i < model_.provider_count(); ++i)
+            if (model_.provider(i)->add_unloaded(path))
+                break;
+}
+
 bool DataSidebar::close_source_row(size_t row)
 {
     const auto& rows = model_.rows();
@@ -61,12 +81,13 @@ bool DataSidebar::close_source_row(size_t row)
     const DataSource& src  = model_.sources(r.provider)[r.source];
     const uint64_t    key  = src.key;
     const std::string name = src.name;
+    const bool        read = src.state != DataSource::State::NotLoaded;
     if (!prov->close_source(key))
         return false;
     model_.refresh();
     // A CSV file can be brought back (Ctrl+Z); the series plotted from it
     // were never touched.
-    if (undo_ && csv_ && prov == csv_)
+    if (read && undo_ && csv_ && prov == csv_)
     {
         CsvProvider* csv = csv_;
         UndoAction   action;
@@ -155,10 +176,11 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
     }
 
     const auto& th = ui::theme();
+    const float s  = ui::overlay_scale();   // the tokens are sizes at 100 %
 
     // ── Resize grip on the right edge ──
     {
-        const float handle_w = LayoutManager::RESIZE_HANDLE_WIDTH;
+        const float handle_w = LayoutManager::RESIZE_HANDLE_WIDTH * s;
         const float handle_x = bounds.x + bounds.w - handle_w * 0.5f;
         ImGui::SetNextWindowPos(ImVec2(handle_x, bounds.y));
         ImGui::SetNextWindowSize(ImVec2(handle_w, bounds.h));
@@ -180,10 +202,10 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
                 ImGui::GetWindowDrawList()->AddLine(ImVec2(x, bounds.y),
                                                     ImVec2(x, bounds.y + bounds.h),
                                                     ui::to_imu32(th.accent, active ? 1.0f : 0.5f),
-                                                    active ? 3.0f : 2.0f);
+                                                    (active ? 3.0f : 2.0f) * s);
             }
             if (active)
-                layout_->set_left_panel_width(ImGui::GetIO().MousePos.x - bounds.x);
+                layout_->set_left_panel_width((ImGui::GetIO().MousePos.x - bounds.x) / s);
             if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                 layout_->set_left_panel_width(LayoutManager::LEFT_PANEL_DEFAULT_WIDTH);
         }
@@ -199,7 +221,7 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
         | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing
         | ImGuiWindowFlags_NoBackground;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_3, ui::tokens::PANEL_PADDING));
+                        ImVec2(ui::tokens::SPACE_3 * s, ui::tokens::PANEL_PADDING * s));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
 
@@ -230,20 +252,20 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
             const ImVec2 cur = ImGui::GetItemRectMin();
             ImGui::SameLine();
             ImGui::SetCursorScreenPos(
-                ImVec2(bounds.x + bounds.w - ui::tokens::SPACE_3 - btn, cur.y));
+                ImVec2(bounds.x + bounds.w - ui::tokens::SPACE_3 * s - btn, cur.y));
             const bool clicked = ImGui::InvisibleButton("##close", ImVec2(btn, btn));
             const bool hovered = ImGui::IsItemHovered();
             draw_icon(dl,
                       Icon::Close,
-                      ui::tokens::ICON_XS,
-                      ImVec2(ImGui::GetItemRectMin().x + 2.0f, ImGui::GetItemRectMin().y),
+                      ui::tokens::ICON_XS * s,
+                      ImVec2(ImGui::GetItemRectMin().x + 2.0f * s, ImGui::GetItemRectMin().y),
                       btn,
                       ui::to_imu32(hovered ? th.text_primary : th.text_tertiary));
             if (hovered)
                 ImGui::SetTooltip("Close the Data Sidebar");
             if (clicked)
                 layout_->set_left_panel_visible(false);
-            ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_1));
+            ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_1 * s));
         }
 
         // ── Search ──
@@ -256,7 +278,7 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
             }
             const bool  has_query = search_buf_[0] != '\0';
             const float clear_w =
-                has_query ? (ImGui::GetFrameHeight() + ui::tokens::SPACE_1) : 0.0f;
+                has_query ? (ImGui::GetFrameHeight() + ui::tokens::SPACE_1 * s) : 0.0f;
             ImGui::SetNextItemWidth(has_query ? -clear_w : -FLT_MIN);
             if (ImGui::InputTextWithHint("##data_search",
                                          "Search sources and fields",
@@ -270,7 +292,7 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
             search_active = ImGui::IsItemActive();
             if (has_query)
             {
-                ImGui::SameLine(0.0f, ui::tokens::SPACE_1);
+                ImGui::SameLine(0.0f, ui::tokens::SPACE_1 * s);
                 if (ImGui::Button("x##clear_data_search", ImVec2(ImGui::GetFrameHeight(), 0.0f)))
                 {
                     search_buf_[0] = '\0';
@@ -333,7 +355,7 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
                 if (ImGui::IsItemHovered() && ImGui::CalcTextSize(model_.status().c_str()).x > sw)
                     ImGui::SetTooltip("%s", model_.status().c_str());
             }
-            ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_1));
+            ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_1 * s));
         }
 
         // ── Keyboard: up / down / left / right / enter ──
@@ -384,12 +406,13 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
 void DataSidebar::draw_rows(ImFont* /*icon_font*/)
 {
     const auto&                 th   = ui::theme();
+    const float                 s    = ui::overlay_scale();
     const std::vector<DataRow>& rows = model_.rows();
     ImDrawList*                 dl   = ImGui::GetWindowDrawList();
 
-    const float row_h  = ImGui::GetTextLineHeight() + 2.0f * ui::tokens::ROW_PADDING_V;
-    const float indent = ui::tokens::SPACE_4;
-    const float chev_w = ui::tokens::ICON_XS + ui::tokens::SPACE_1;
+    const float row_h  = ImGui::GetTextLineHeight() + 2.0f * ui::tokens::ROW_PADDING_V * s;
+    const float indent = ui::tokens::SPACE_4 * s;
+    const float chev_w = ui::tokens::ICON_XS * s + ui::tokens::SPACE_1 * s;
 
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
     // The user may have deleted a series the sidebar plotted.
@@ -408,7 +431,7 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
         ImGui::PushID(i);
         const ImVec2 p     = ImGui::GetCursorScreenPos();
         const float  avail = ImGui::GetContentRegionAvail().x;
-        float        x     = p.x + ui::tokens::SPACE_1 + static_cast<float>(r.depth) * indent;
+        float        x     = p.x + ui::tokens::SPACE_1 * s + static_cast<float>(r.depth) * indent;
         const float  ty    = p.y + std::floor((row_h - ImGui::GetTextLineHeight()) * 0.5f);
 
         if (r.kind == RowKind::Empty)
@@ -416,9 +439,10 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             // Hint; clicking it runs the provider's "open" action if any.
             DataProvider*     prov = model_.provider(r.provider);
             const std::string open = prov ? prov->open_label() : std::string();
-            const float wrap_w  = std::max(40.0f, p.x + avail - ui::tokens::SPACE_2 - (x + chev_w));
+            const float       wrap_w =
+                std::max(40.0f * s, p.x + avail - ui::tokens::SPACE_2 * s - (x + chev_w));
             const float text_h  = ImGui::CalcTextSize(r.label.c_str(), nullptr, false, wrap_w).y;
-            const float hint_h  = std::max(row_h, text_h + 2.0f * ui::tokens::ROW_PADDING_V);
+            const float hint_h  = std::max(row_h, text_h + 2.0f * ui::tokens::ROW_PADDING_V * s);
             const bool  clicked = ImGui::InvisibleButton("##empty", ImVec2(avail, hint_h));
             const bool  hovered = ImGui::IsItemHovered();
             dl->AddText(
@@ -450,7 +474,9 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             r.kind != RowKind::Provider ? &model_.sources(r.provider)[r.source] : nullptr;
         const DataField* field = r.kind == RowKind::Field && src ? &src->fields[r.field] : nullptr;
         const bool       disabled = field && field->disabled;
-        const Series*    plotted  = field ? model_.plotted_series(static_cast<size_t>(i)) : nullptr;
+        const bool       unloaded =
+            r.kind == RowKind::Source && src && src->state == DataSource::State::NotLoaded;
+        const Series* plotted = field ? model_.plotted_series(static_cast<size_t>(i)) : nullptr;
 
         const bool selected = sel == i;
         if (ImGui::Selectable("##row",
@@ -483,8 +509,8 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             dl->AddRectFilled(p,
                               ImVec2(p.x + avail, p.y + row_h),
                               ui::to_imu32(th.accent_muted, 0.55f),
-                              ui::tokens::RADIUS_SM);
-            dl->AddRectFilled(p, ImVec2(p.x + 2.0f, p.y + row_h), ui::to_imu32(th.accent));
+                              ui::tokens::RADIUS_SM * s);
+            dl->AddRectFilled(p, ImVec2(p.x + 2.0f * s, p.y + row_h), ui::to_imu32(th.accent));
         }
 
         // Drag a field onto a plot.
@@ -499,9 +525,13 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             ImGui::EndDragDropSource();
         }
 
+        if (unloaded && hovered)
+            ImGui::SetItemTooltip("%s\nNot loaded. Click to load it", src->name.c_str());
         if (r.kind == RowKind::Field && hovered && src)
         {
-            const DataField& f = src->fields[r.field];
+            const DataField&  f = src->fields[r.field];
+            const std::string why_not =
+                f.reason.empty() ? "Not numeric: cannot be plotted" : "Not listed: " + f.reason;
             ImGui::SetItemTooltip("%s / %s%s%s%s%s\n%s",
                                   src->name.c_str(),
                                   f.group.c_str(),
@@ -509,7 +539,7 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                                   f.name.c_str(),
                                   f.detail.empty() ? "" : "  ",
                                   f.detail.c_str(),
-                                  disabled  ? "Not numeric: cannot be plotted"
+                                  disabled  ? why_not.c_str()
                                   : plotted ? "Plotted. Double-click or Enter to remove it "
                                               "from the plot"
                                             : "Double-click or Enter to plot, or drag onto a "
@@ -521,14 +551,14 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
         // stays pushed for the "Plot as" submenu too.
         const auto& menu_colors = ui::theme();
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                            ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_2));
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, ui::tokens::RADIUS_LG);
+                            ImVec2(ui::tokens::SPACE_2 * s, ui::tokens::SPACE_2 * s));
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, ui::tokens::RADIUS_LG * s);
         ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.5f);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
-                            ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_2));
+                            ImVec2(ui::tokens::SPACE_2 * s, ui::tokens::SPACE_2 * s));
         ImGui::PushStyleColor(ImGuiCol_PopupBg, ui::to_imvec4(menu_colors.bg_elevated, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(menu_colors.border_subtle, 0.4f));
-        ImGui::SetNextWindowSizeConstraints(ImVec2(ui::tokens::SPACE_8 * 5.0f, 0.0f),
+        ImGui::SetNextWindowSizeConstraints(ImVec2(ui::tokens::SPACE_8 * s * 5.0f, 0.0f),
                                             ImVec2(FLT_MAX, FLT_MAX));
         if (ImGui::BeginPopupContextItem("##ctx"))
         {
@@ -596,7 +626,8 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             ms.source_row = r.kind == RowKind::Source && src;
             ms.state      = src ? src->state : DataSource::State::Static;
             ms.can_close  = prov && prov->supports_close();
-            ms.can_expand = is_container(r.kind) && !model_.filtering();
+            ms.can_expand = is_container(r.kind) && !model_.filtering()
+                            && ms.state != DataSource::State::NotLoaded;
             ms.provider_actions =
                 prov && (r.kind == RowKind::Provider || r.kind == RowKind::Source);
             const std::string open_label    = ms.provider_actions ? prov->open_label() : "";
@@ -609,6 +640,10 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                 {
                     case RowMenuItem::Start:
                         if (ImGui::MenuItem("Start"))
+                            pick(Pending::StartSource);
+                        break;
+                    case RowMenuItem::Load:
+                        if (ImGui::MenuItem("Load"))
                             pick(Pending::StartSource);
                         break;
                     case RowMenuItem::Stop:
@@ -646,8 +681,8 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
         if (is_container(r.kind))
         {
             draw_icon(dl,
-                      r.expanded ? Icon::ChevronDown : Icon::ChevronRight,
-                      ui::tokens::ICON_XS * 0.8f,
+                      r.expanded && !unloaded ? Icon::ChevronDown : Icon::ChevronRight,
+                      ui::tokens::ICON_XS * s * 0.8f,
                       ImVec2(x, p.y),
                       row_h,
                       ui::to_imu32(th.text_tertiary));
@@ -659,8 +694,8 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             if (plotted)
             {
                 const spectra::Color& c = plotted->color();
-                dl->AddCircleFilled(ImVec2(x + chev_w * 0.5f - 1.0f, p.y + row_h * 0.5f),
-                                    3.5f,
+                dl->AddCircleFilled(ImVec2(x + chev_w * 0.5f - 1.0f * s, p.y + row_h * 0.5f),
+                                    3.5f * s,
                                     ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, 1.0f)));
             }
             x += chev_w;
@@ -671,20 +706,20 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
         {
             x += draw_icon(dl,
                            prov->icon(),
-                           ui::tokens::ICON_XS,
+                           ui::tokens::ICON_XS * s,
                            ImVec2(x, p.y),
                            row_h,
                            ui::to_imu32(th.accent))
-                 + ui::tokens::SPACE_2;
+                 + ui::tokens::SPACE_2 * s;
         }
         else if (r.kind == RowKind::Source && src && src->state != DataSource::State::Static)
         {
             const ui::Color dot = src->state == DataSource::State::Running   ? th.success
                                   : src->state == DataSource::State::Faulted ? th.error
                                                                              : th.text_tertiary;
-            const float     rad = 3.5f;
+            const float     rad = 3.5f * s;
             dl->AddCircleFilled(ImVec2(x + rad, p.y + row_h * 0.5f), rad, ui::to_imu32(dot));
-            x += rad * 2.0f + ui::tokens::SPACE_2;
+            x += rad * 2.0f + ui::tokens::SPACE_2 * s;
         }
         else if (r.kind == RowKind::Group)
         {
@@ -693,7 +728,9 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
 
         // Right-aligned detail / count.
         std::string right;
-        if (is_container(r.kind))
+        if (unloaded)
+            right = src->detail;
+        else if (is_container(r.kind))
             right = std::to_string(r.count);
         else
             right = r.detail;
@@ -701,17 +738,49 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
         if (!right.empty())
         {
             right_w = ImGui::CalcTextSize(right.c_str()).x;
-            dl->AddText(ImVec2(p.x + avail - ui::tokens::SPACE_2 - right_w, ty),
+            dl->AddText(ImVec2(p.x + avail - ui::tokens::SPACE_2 * s - right_w, ty),
                         ui::to_imu32(th.text_tertiary),
                         visual_order(right).c_str());
-            right_w += ui::tokens::SPACE_3;
+            right_w += ui::tokens::SPACE_3 * s;
+        }
+        if (r.kind == RowKind::Source && src && !src->warning.empty())
+        {
+            right_w += ui::tokens::ICON_XS * s;
+            draw_icon(dl,
+                      Icon::Warning,
+                      ui::tokens::ICON_XS * s,
+                      ImVec2(p.x + avail - ui::tokens::SPACE_2 * s - right_w, p.y),
+                      row_h,
+                      ui::to_imu32(th.warning));
+            right_w += ui::tokens::SPACE_2 * s;
         }
         dl->PopClipRect();
 
-        const float label_max = p.x + avail - ui::tokens::SPACE_2 - right_w;
+        // The end of a long name often holds the difference: cut the middle.
+        const float label_max = p.x + avail - ui::tokens::SPACE_2 * s - right_w;
+        const auto  label     = fit_label_middle(r.label,
+                                            std::max(0.0f, label_max - x),
+                                            LabelFont::Label,
+                                            [](const std::string& text, LabelFont)
+                                            { return ImGui::CalcTextSize(text.c_str()).x; });
         dl->PushClipRect(p, ImVec2(std::max(x, label_max), p.y + row_h), true);
-        dl->AddText(ImVec2(x, ty), label_col, visual_order(r.label).c_str());
+        dl->AddText(ImVec2(x, ty), label_col, visual_order(label.text).c_str());
         dl->PopClipRect();
+
+        // Fields have a tooltip of their own.
+        if (r.kind != RowKind::Field && !unloaded
+            && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        {
+            const bool  file = r.kind == RowKind::Source && src;
+            std::string more = file ? src->tooltip : std::string();
+            if (file && !src->warning.empty())
+                more += (more.empty() ? "" : "\n") + src->warning;
+            if (label.truncated || !more.empty())
+                ImGui::SetTooltip(
+                    "%s\n%s",
+                    r.label.c_str(),
+                    more.empty() ? (std::to_string(r.count) + " fields").c_str() : more.c_str());
+        }
 
         ImGui::PopID();
     };
@@ -760,9 +829,16 @@ void DataSidebar::run_pending_actions()
     DataProvider* prov = model_.provider(r.provider);
     if (!prov)
         return;
-    const uint64_t src_key = r.kind != RowKind::Provider && r.kind != RowKind::Empty
-                                 ? model_.sources(r.provider)[r.source].key
-                                 : 0;
+    const bool     in_source = r.kind != RowKind::Provider && r.kind != RowKind::Empty;
+    const uint64_t src_key   = in_source ? model_.sources(r.provider)[r.source].key : 0;
+    // A file that is not loaded has nothing to unfold yet.
+    if (r.kind == RowKind::Source && (what == Pending::PlotRow || what == Pending::ToggleRow)
+        && model_.sources(r.provider)[r.source].state == DataSource::State::NotLoaded)
+    {
+        prov->set_source_running(src_key, true);
+        last_refresh_time_ = -1.0;
+        return;
+    }
 
     switch (what)
     {

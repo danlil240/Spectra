@@ -16,7 +16,7 @@
 // open() decodes the whole file once and keeps every field's samples in
 // memory, so read() does not touch the file.  The times are kept once per topic
 // and values that fit a float as floats: 4 bytes for most samples.  Arrays
-// longer than Options::max_array_elements are not expanded, warnings() names
+// longer than Options::max_array_elements are not expanded, left_out() names
 // them.
 
 #include "log_reader.hpp"

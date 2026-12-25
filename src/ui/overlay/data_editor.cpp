@@ -3,19 +3,27 @@
     #include "data_editor.hpp"
 
     #include <algorithm>
+    #include <cctype>
     #include <cmath>
     #include <cstdlib>
     #include <cstring>
     #include <format>
+    #include <limits>
     #include <spectra/axes.hpp>
     #include <spectra/axes3d.hpp>
+    #include <spectra/chunked_series.hpp>
     #include <spectra/figure.hpp>
     #include <spectra/series.hpp>
     #include <spectra/series3d.hpp>
+    #include <spectra/series_image.hpp>
+    #include <spectra/series_shapes.hpp>
+    #include <spectra/series_stats.hpp>
+    #include <utility>
 
     #include "imgui.h"
     #include "imgui_internal.h"
 
+    #include "core/data_binding.hpp"
     #include "core/stored_samples.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/undo_manager.hpp"
@@ -24,6 +32,8 @@
     #include "ui/theme/icons.hpp"
     #include "core/bidi.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/theme/theme_imgui.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
 
 namespace spectra::ui
 {
@@ -44,33 +54,90 @@ bool is_axes_3d(AxesBase* ab)
 // Get series type label
 const char* series_type_label(const Series* s)
 {
-    if (dynamic_cast<const LineSeries*>(s))
+    if (dynamic_cast<const LineSeries*>(s) || dynamic_cast<const ChunkedLineSeries*>(s))
         return "Line";
     if (dynamic_cast<const ScatterSeries*>(s))
         return "Scatter";
     if (dynamic_cast<const LineSeries3D*>(s))
-        return "Line3D";
+        return "3D Line";
     if (dynamic_cast<const ScatterSeries3D*>(s))
-        return "Scatter3D";
+        return "3D Scatter";
     if (dynamic_cast<const SurfaceSeries*>(s))
         return "Surface";
     if (dynamic_cast<const MeshSeries*>(s))
         return "Mesh";
-    return "Unknown";
+    if (dynamic_cast<const BarSeries*>(s))
+        return "Bar";
+    if (dynamic_cast<const HistogramSeries*>(s))
+        return "Histogram";
+    if (dynamic_cast<const StemSeries*>(s))
+        return "Stem Plot";
+    if (dynamic_cast<const BoxPlotSeries*>(s))
+        return "Box Plot";
+    if (dynamic_cast<const ViolinSeries*>(s))
+        return "Violin Plot";
+    if (dynamic_cast<const BandSeries*>(s))
+        return "Band";
+    if (dynamic_cast<const ImageSeries*>(s))
+        return "Image";
+    if (dynamic_cast<const ContourSeries*>(s))
+        return "Contour";
+    if (dynamic_cast<const ShapeSeries*>(s))
+        return "Shapes";
+    return "Custom";
 }
 
-// Get point count for any series type
-size_t get_point_count(const Series* s)
+// "50,000 points"; empty for a series that is not a list of points.
+std::string amount_text(const Series* s)
 {
+    size_t      n    = 0;
+    const char* what = "point";
     if (auto* ls = dynamic_cast<const LineSeries*>(s))
-        return ls->point_count();
-    if (auto* ss = dynamic_cast<const ScatterSeries*>(s))
-        return ss->point_count();
-    if (auto* ls3 = dynamic_cast<const LineSeries3D*>(s))
-        return ls3->point_count();
-    if (auto* ss3 = dynamic_cast<const ScatterSeries3D*>(s))
-        return ss3->point_count();
-    return 0;
+        n = ls->point_count();
+    else if (auto* cs = dynamic_cast<const ChunkedLineSeries*>(s))
+        n = cs->point_count();
+    else if (auto* ss = dynamic_cast<const ScatterSeries*>(s))
+        n = ss->point_count();
+    else if (auto* ls3 = dynamic_cast<const LineSeries3D*>(s))
+        n = ls3->point_count();
+    else if (auto* ss3 = dynamic_cast<const ScatterSeries3D*>(s))
+        n = ss3->point_count();
+    else if (auto* stem = dynamic_cast<const StemSeries*>(s))
+        n = stem->stem_x().size();
+    else if (auto* band = dynamic_cast<const BandSeries*>(s))
+        n = band->sample_count();
+    else if (auto* bar = dynamic_cast<const BarSeries*>(s))
+    {
+        n    = bar->bar_positions().size();
+        what = "bar";
+    }
+    else if (auto* hist = dynamic_cast<const HistogramSeries*>(s))
+    {
+        n    = hist->raw_values().size();
+        what = "value";
+    }
+    else
+        return {};
+    std::string text = std::to_string(n);
+    for (size_t at = text.size(); at > 3;)
+        text.insert(at -= 3, ",");
+    return std::format("{} {}{}", text, what, n == 1 ? "" : "s");
+}
+
+std::string series_name(const Series* s)
+{
+    return s->label().empty() ? "Unnamed" : visual_order(s->label());
+}
+
+// "temp_c (Line, 50,000 points)"
+std::string series_summary(const Series* s)
+{
+    const std::string amount = amount_text(s);
+    return std::format("{} ({}{}{})",
+                       series_name(s),
+                       series_type_label(s),
+                       amount.empty() ? "" : ", ",
+                       amount);
 }
 
 // Check if series has 3D data
@@ -78,6 +145,65 @@ bool is_series_3d(Series* s)
 {
     return dynamic_cast<LineSeries3D*>(s) != nullptr
            || dynamic_cast<ScatterSeries3D*>(s) != nullptr;
+}
+
+// The series of @p ab, then those on its right Y axis.
+std::vector<Series*> series_of(AxesBase& ab)
+{
+    std::vector<Series*> result;
+    const auto           add = [&](AxesBase& axes)
+    {
+        for (const auto& s : axes.series())
+            if (s)
+                result.push_back(s.get());
+    };
+    add(ab);
+    if (auto* axes = dynamic_cast<Axes*>(&ab); axes && axes->twin())
+        add(*axes->twin());
+    return result;
+}
+
+// Which subplot it is, in words: its title, its Y label or its first series.
+std::string axes_name(AxesBase& ab, size_t number)
+{
+    std::string name = ab.title();
+    if (const auto* axes = dynamic_cast<const Axes*>(&ab); name.empty() && axes)
+        name = axes->ylabel();
+    if (const auto series = series_of(ab); name.empty() && !series.empty())
+        name = series.front()->label();
+    return std::format("Axes {}{}{}{}",
+                       number,
+                       name.empty() ? "" : ": ",
+                       visual_order(name),
+                       is_axes_3d(&ab) ? " (3D)" : "");
+}
+
+// In place of a table.
+void draw_no_table(const Series& series)
+{
+    ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(theme().text_secondary));
+    ImGui::TextWrapped("The values of this series (%s) cannot be shown as a table.",
+                       series_type_label(&series));
+    ImGui::PopStyleColor();
+}
+
+bool same_value(double a, double b)
+{
+    return a == b || (std::isnan(a) && std::isnan(b));
+}
+
+std::string cell_id(int row, int col)
+{
+    return std::format("##cell_{}_{}", row, col);
+}
+
+// Gives the text field @p id the keyboard in the next frame, with its text
+// selected, so that no key typed right after goes elsewhere.
+void activate_field(ImGuiID id)
+{
+    ImGuiContext& g        = *ImGui::GetCurrentContext();
+    g.NavNextActivateId    = id;
+    g.NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
 }
 
 // Build a de-duplicated list of all axes (2D from axes_, 3D from all_axes_)
@@ -133,10 +259,26 @@ static void draw_row_index(int row, bool highlighted)
         ImGui::TextDisabled("%s", text.c_str());
 }
 
-void DataEditor::set_highlighted_point(const Series* series, size_t point_index)
+void DataEditor::set_highlighted_point(const Series* series, size_t point_index, bool follow)
 {
     highlighted_series_      = series;
     highlighted_point_index_ = point_index;
+    if (!follow || (shown_series_ == series && shown_point_ == point_index))
+        return;
+    shown_series_ = series;
+    shown_point_  = point_index;
+    scroll_to_    = series;
+}
+
+void DataEditor::select_row(Series& series, int row)
+{
+    highlighted_series_      = &series;
+    highlighted_point_index_ = static_cast<size_t>(row);
+    // The table is where the user is: it does not follow its own choice.
+    shown_series_ = &series;
+    shown_point_  = highlighted_point_index_;
+    if (on_point_selected_)
+        on_point_selected_(&series, highlighted_point_index_);
 }
 
 void DataEditor::commit_samples(Series&                      series,
@@ -161,19 +303,55 @@ void DataEditor::commit_samples(Series&                      series,
     }
 }
 
-bool DataEditor::draw_edit_field(const char* id)
+std::string DataEditor::store_text(const Grid& grid, int row, int col)
 {
-    ImGui::SetNextItemWidth(-1);
-    if (edit_just_started_)
+    std::string text = edit_buf_;
+    std::erase_if(text, [](unsigned char c) { return std::isspace(c) != 0; });
+    double value = std::numeric_limits<double>::quiet_NaN();
+    if (text.empty() || text == "nan" || text == "NaN" || text == "NAN")
     {
-        ImGui::SetKeyboardFocusHere();
-        edit_just_started_ = false;
+        if (col == 0)
+            return "Only the values after the first column can be left empty";
     }
+    else
+    {
+        std::ranges::replace(text, ',', '.');
+        char* end = nullptr;
+        value     = std::strtod(text.c_str(), &end);
+        if (*end != '\0' || text.find_first_not_of("0123456789.+-eE") != std::string::npos)
+            return std::format("\"{}\" is not a number", typed());
+        if (!std::isfinite(value))
+            return std::format("{} is too large", typed());
+    }
+    return grid.store(row, col, value);
+}
+
+void DataEditor::draw_edit_field(const Grid& grid, int row, int col)
+{
+    const bool marked = !edit_refused_.empty();
+    if (marked)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(theme().error));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+    }
+    ImGui::SetNextItemWidth(-1);
     const bool enter_pressed =
-        ImGui::InputText(id,
+        ImGui::InputText(cell_id(row, col).c_str(),
                          edit_buf_,
                          sizeof(edit_buf_),
                          ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    const ImGuiID id     = ImGui::GetItemID();
+    const bool    active = ImGui::IsItemActive();
+    const bool    left   = ImGui::IsItemDeactivated();
+    if (ImGui::IsItemEdited())
+        edit_refused_.clear();
+    if (marked)
+    {
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    }
+    if (std::exchange(edit_just_started_, false))
+        ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);
 
     // The first click of a double click opened the field, and its second click
     // makes ImGui select a word of the number ("0." of 0.0699): select all again.
@@ -182,18 +360,219 @@ bool DataEditor::draw_edit_field(const char* id)
     const int clicks = ImGui::GetMouseClickedCount(ImGuiMouseButton_Left);
     if (clicks == 1)
         edit_first_clicks_ = false;
-    if (clicks > 1 && edit_first_clicks_ && ImGui::IsItemActive())
+    if (clicks > 1 && edit_first_clicks_ && active)
     {
-        if (ImGuiInputTextState* state = ImGui::GetInputTextState(ImGui::GetItemID()))
+        if (ImGuiInputTextState* state = ImGui::GetInputTextState(id))
         {
             state->SelectAll();
             state->SelectedAllMouseLock = true;
         }
     }
-    return enter_pressed;
+
+    // Enter goes to the cell below, Tab to the next one, the arrows up and down.
+    std::optional<std::pair<int, int>> to;
+    if (enter_pressed)
+        to = {row + 1, col};
+    const ImGuiIO& io = ImGui::GetIO();
+    if (active && !io.KeyCtrl && !io.KeyAlt)
+    {
+        const auto pressed = [&](ImGuiKey key)
+        {
+            ImGui::SetKeyOwner(key, id);   // not ImGui's own Tab
+            return ImGui::IsKeyPressed(key, ImGuiInputFlags_Repeat, id);
+        };
+        if (pressed(ImGuiKey_Tab))
+        {
+            if (io.KeyShift)
+                to = col > 0 ? std::pair(row, col - 1) : std::pair(row - 1, grid.cols - 1);
+            else
+                to = col + 1 < grid.cols ? std::pair(row, col + 1) : std::pair(row + 1, 0);
+        }
+        if (pressed(ImGuiKey_DownArrow) && row + 1 < grid.rows)
+            to = {row + 1, col};
+        if (pressed(ImGuiKey_UpArrow) && row > 0)
+            to = {row - 1, col};
+    }
+    const bool changed = edit_text_ != edit_buf_;
+    if (active && !changed && undo_mgr_ && on_history_)
+    {
+        // Nothing typed yet: Ctrl+Z is for the value stored last.
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z))
+            history_ = History::Undo;
+        else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y)
+                 || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z))
+            history_ = History::Redo;
+        if (history_ != History::None)
+        {
+            editing_ = false;
+            ImGui::ClearActiveID();
+            return;
+        }
+    }
+
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+        editing_ = false;
+    }
+    else if (to || left)
+    {
+        edit_refused_ = changed ? store_text(grid, row, col) : std::string{};
+        if (edit_refused_.empty())
+        {
+            editing_ = false;
+            if (to && to->first >= 0 && to->first < grid.rows)
+            {
+                select_row(grid.series, to->first);
+                open_cell(grid, to->first, to->second);
+            }
+            else if (to)
+            {
+                ImGui::ClearActiveID();
+            }
+        }
+        else
+        {
+            stay_ = true;   // also when another cell was clicked
+            if (enter_pressed)
+                activate_field(id);
+        }
+    }
+
+    if (editing_ && !edit_refused_.empty())
+    {
+        // Under the field, from its right end: the panel is at the window's edge.
+        ImGui::SetNextWindowPos(
+            ImVec2(ImGui::GetItemRectMax().x,
+                   ImGui::GetItemRectMax().y + tokens::SPACE_1 * overlay_scale()),
+            ImGuiCond_Always,
+            ImVec2(1.0f, 0.0f));
+        ImGui::SetTooltip("%s", edit_refused_.c_str());
+    }
+}
+
+void DataEditor::open_cell(const Grid& grid, int row, int col)
+{
+    next_ = {&grid.series, row, col, ImGui::GetID(cell_id(row, col).c_str()), grid.text(row, col)};
+}
+
+void DataEditor::draw_cell(const Grid& grid, int row, int col)
+{
+    if (editing_ && edit_series_ == &grid.series && edit_row_ == row && edit_col_ == col)
+    {
+        draw_edit_field(grid, row, col);
+        return;
+    }
+    const std::string text = grid.text(row, col);
+    if (!grid.store)
+    {
+        ImGui::TextUnformatted(text.c_str());
+        return;
+    }
+    // All of the cell opens the field, up to its borders.
+    const ImVec2 padding = ImGui::GetStyle().CellPadding;
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(padding.x * 2.0f, padding.y * 2.0f));
+    ImGui::Selectable((text + cell_id(row, col)).c_str());
+    ImGui::PopStyleVar();
+    if (ImGui::IsItemClicked())
+    {
+        select_row(grid.series, row);
+        open_cell(grid, row, col);
+        edit_first_clicks_ = true;
+    }
+}
+
+void DataEditor::draw_grid(const Grid&                     grid,
+                           const std::vector<std::string>& names,
+                           int                             series_idx,
+                           float                           table_h)
+{
+    const std::string table_id = std::format("##data_table_{}", series_idx);
+
+    ImGuiTableFlags table_flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg
+                                  | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY
+                                  | ImGuiTableFlags_SizingStretchSame;
+    if (!ImGui::BeginTable(table_id.c_str(), grid.cols + 1, table_flags, ImVec2(0, table_h)))
+        return;
+    ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 40.0f * overlay_scale());
+    for (const std::string& name : names)
+        ImGui::TableSetupColumn(name.c_str(), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableHeadersRow();
+
+    ImU32     highlight_col = IM_COL32(static_cast<int>(theme().accent_subtle.r * 255),
+                                   static_cast<int>(theme().accent_subtle.g * 255),
+                                   static_cast<int>(theme().accent_subtle.b * 255),
+                                   96);
+    const int highlighted =
+        highlighted_series_ == &grid.series ? static_cast<int>(highlighted_point_index_) : -1;
+    const bool scroll = scroll_to_ == &grid.series && highlighted < grid.rows;
+
+    // Use clipper for performance with large datasets
+    ImGuiListClipper clipper;
+    clipper.Begin(grid.rows);
+    if (scroll)
+        clipper.IncludeItemByIndex(highlighted);
+    if (editing_ && edit_series_ == &grid.series && edit_row_ < grid.rows)
+        clipper.IncludeItemByIndex(edit_row_);   // it keeps what is typed
+    while (clipper.Step())
+    {
+        for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
+        {
+            ImGui::TableNextRow();
+            if (row == highlighted)
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, highlight_col);
+
+            // Row index: greyed, except on the highlighted row, where the
+            // grey on the accent tint fell to ~2.5:1 (QA S4-26).
+            ImGui::TableSetColumnIndex(0);
+            draw_row_index(row, row == highlighted);
+            if (grid.store && ImGui::IsItemClicked())
+                select_row(grid.series, row);
+            if (scroll && row == highlighted)
+            {
+                ImGui::SetScrollHereY(0.5f);
+                scroll_to_ = nullptr;
+            }
+
+            for (int col = 0; col < grid.cols; ++col)
+            {
+                ImGui::TableSetColumnIndex(col + 1);
+                draw_cell(grid, row, col);
+            }
+        }
+    }
+    ImGui::EndTable();
 }
 
 void DataEditor::draw(Figure& figure)
+{
+    stay_    = false;
+    history_ = History::None;
+    next_.reset();
+    draw_contents(figure);
+
+    // At the end of the frame, when the field that the click or the key left
+    // has stored its value, wherever it is drawn.
+    if (history_ != History::None)
+    {
+        on_history_(history_ == History::Redo);
+    }
+    else if (next_ && !stay_)
+    {
+        editing_           = true;
+        edit_just_started_ = true;
+        edit_series_       = next_->series;
+        edit_row_          = next_->row;
+        edit_col_          = next_->col;
+        edit_text_         = next_->text;
+        edit_refused_.clear();
+        std::strncpy(edit_buf_, edit_text_.c_str(), sizeof(edit_buf_) - 1);
+        edit_buf_[sizeof(edit_buf_) - 1] = '\0';
+        activate_field(next_->id);
+    }
+}
+
+void DataEditor::draw_contents(Figure& figure)
 {
     drawn_figure_ = &figure;
     // Title
@@ -209,6 +588,18 @@ void DataEditor::draw(Figure& figure)
 
     // Build a unified list of axes pointers (2D from axes_, 3D from all_axes_)
     std::vector<AxesBase*> unified_axes = build_unified_axes(figure);
+
+    // A data tip was selected in the plot: its series is shown, at its row.
+    for (size_t a = 0; a < unified_axes.size() && scroll_to_; ++a)
+    {
+        const auto series = series_of(*unified_axes[a]);
+        const auto it     = std::ranges::find(series, scroll_to_.get());
+        if (it == series.end())
+            continue;
+        selected_axes_   = static_cast<int>(a);
+        selected_series_ = static_cast<int>(it - series.begin());
+        break;
+    }
 
     // Axes selector
     draw_axes_selector(figure);
@@ -241,7 +632,7 @@ void DataEditor::draw(Figure& figure)
     widgets::section_spacing();
 
     // Draw data tables
-    auto& series_vec = ab->series();
+    const std::vector<Series*> series_vec = series_of(*ab);
     if (series_vec.empty())
     {
         ImGui::TextColored(ImVec4(theme().text_secondary.r,
@@ -252,69 +643,68 @@ void DataEditor::draw(Figure& figure)
         return;
     }
 
-    bool show_3d = is_axes_3d(ab);
-    // The "Points" line above each table.
-    const float points_row_h = ImGui::GetTextLineHeightWithSpacing() + 2.0f * tokens::SPACE_4;
+    const auto draw_table = [&](int i, float table_h)
+    {
+        Series& s = *series_vec[static_cast<size_t>(i)];
+        if (is_axes_3d(ab) || is_series_3d(&s))
+            draw_data_table_3d(s, *ab, i, table_h);
+        else
+            draw_data_table_2d(s, *ab, i, table_h);
+    };
+    const int count = static_cast<int>(series_vec.size());
+    // The "Grid" line above the table of a surface.
+    const bool has_grid_row = std::ranges::any_of(
+        series_vec,
+        [](const Series* s) { return dynamic_cast<const SurfaceSeries*>(s) != nullptr; });
+    const float extra_h = has_grid_row ? ImGui::GetTextLineHeightWithSpacing()
+                                             + 2.0f * tokens::SPACE_4 * overlay_scale()
+                                       : 0.0f;
 
-    if (selected_series_ >= 0 && selected_series_ < static_cast<int>(series_vec.size()))
+    if (selected_series_ >= 0 && selected_series_ < count)
     {
         // Single series
-        Series*     s       = series_vec[selected_series_].get();
-        const float table_h = data_table_height(ImGui::GetContentRegionAvail().y, points_row_h, 1);
-        if (s)
-        {
-            if (show_3d || is_series_3d(s))
-                draw_data_table_3d(*s, selected_series_, table_h);
-            else
-                draw_data_table_2d(*s, selected_series_, table_h);
-        }
+        draw_table(selected_series_,
+                   data_table_height(ImGui::GetContentRegionAvail().y, extra_h, 1));
     }
     else
     {
         // All series
         const auto header_of = [&](int i)
         {
-            const Series* s = series_vec[i].get();
-            return std::format("{} ({}) [{} pts]##series_{}",
-                               s->label().empty() ? "Unnamed" : visual_order(s->label()),
-                               series_type_label(s),
-                               get_point_count(s),
+            const Series*     s      = series_vec[static_cast<size_t>(i)];
+            const std::string type   = series_type_label(s);
+            const std::string amount = amount_text(s);
+            return std::format("{}{}{}{}##series_{}",
+                               series_name(s),
+                               type == "Line" ? "" : " (" + type + ")",
+                               amount.empty() ? "" : "   ",
+                               amount,
                                i);
         };
         // The open tables share what the headers leave of the panel.
-        int sections = 0;
-        int open     = 0;
-        for (int i = 0; i < static_cast<int>(series_vec.size()); ++i)
+        int open = 0;
+        for (int i = 0; i < count; ++i)
         {
-            if (!series_vec[i])
-                continue;
-            ++sections;
             const auto it = section_open_.find(header_of(i));
             open += it == section_open_.end() || it->second ? 1 : 0;
         }
-        const float header_h =
-            ImGui::GetFrameHeightWithSpacing() + tokens::SPACE_4 + tokens::SPACE_2;
+        const float header_h = ImGui::GetFrameHeightWithSpacing()
+                               + tokens::SPACE_4 * overlay_scale()
+                               + tokens::SPACE_2 * overlay_scale();
         const float table_h = data_table_height(
-            ImGui::GetContentRegionAvail().y - header_h * static_cast<float>(sections),
-            points_row_h,
+            ImGui::GetContentRegionAvail().y - header_h * static_cast<float>(count),
+            extra_h,
             open);
-        for (int i = 0; i < static_cast<int>(series_vec.size()); ++i)
+        for (int i = 0; i < count; ++i)
         {
-            Series* s = series_vec[i].get();
-            if (!s)
-                continue;
-
             const std::string header_buf = header_of(i);
             auto [it, inserted]          = section_open_.try_emplace(header_buf, true);
             bool& sec_open               = it->second;
-            if (widgets::section_header(header_buf.c_str(), &sec_open, font_heading_))
+            if (widgets::section_header(header_buf.c_str(), &sec_open, font_heading_, true))
             {
                 if (widgets::begin_animated_section(header_buf.c_str()))
                 {
-                    if (show_3d || is_series_3d(s))
-                        draw_data_table_3d(*s, i, table_h);
-                    else
-                        draw_data_table_2d(*s, i, table_h);
+                    draw_table(i, table_h);
                     widgets::end_animated_section();
                 }
             }
@@ -322,6 +712,7 @@ void DataEditor::draw(Figure& figure)
             widgets::small_spacing();
         }
     }
+    scroll_to_ = nullptr;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -351,30 +742,22 @@ void DataEditor::draw_axes_selector(Figure& figure)
 
     // Build combo items
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_SM);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(tokens::SPACE_3, tokens::SPACE_2));
+    ImGui::PushStyleVar(
+        ImGuiStyleVar_FramePadding,
+        ImVec2(tokens::SPACE_3 * overlay_scale(), tokens::SPACE_2 * overlay_scale()));
 
     ImGui::SetNextItemWidth(-1);
-    std::string preview;
-    {
-        AxesBase*   ab    = unified[current];
-        bool        is_3d = is_axes_3d(ab);
-        const char* title = ab->title().empty() ? "Untitled" : ab->title().c_str();
-        preview           = std::format("Axes {}: {}{}", current + 1, title, is_3d ? " (3D)" : "");
-    }
+    const auto name_of = [&](int i)
+    { return axes_name(*unified[static_cast<size_t>(i)], static_cast<size_t>(i) + 1); };
 
-    if (ImGui::BeginCombo("##axes_select", preview.c_str()))
+    if (ImGui::BeginCombo("##axes_select", name_of(current).c_str()))
     {
         for (int i = 0; i < static_cast<int>(unified.size()); ++i)
         {
-            AxesBase*   ab    = unified[i];
-            bool        is_3d = is_axes_3d(ab);
-            const char* title = ab->title().empty() ? "Untitled" : ab->title().c_str();
-
-            const std::string item_buf = std::format("Axes {}: {}{} ({} series)",
-                                                     i + 1,
-                                                     title,
-                                                     is_3d ? " (3D)" : "",
-                                                     ab->series().size());
+            const std::string item_buf = std::format("{} ({} series)##axes_{}",
+                                                     name_of(i),
+                                                     series_of(*unified[i]).size(),
+                                                     i);
 
             bool selected = (i == current);
             if (ImGui::Selectable(item_buf.c_str(), selected))
@@ -397,7 +780,7 @@ void DataEditor::draw_axes_selector(Figure& figure)
 
 void DataEditor::draw_series_selector(AxesBase& axes)
 {
-    auto& series_vec = axes.series();
+    const std::vector<Series*> series_vec = series_of(axes);
     if (series_vec.empty())
         return;
 
@@ -412,16 +795,16 @@ void DataEditor::draw_series_selector(AxesBase& axes)
     widgets::small_spacing();
 
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_SM);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(tokens::SPACE_3, tokens::SPACE_2));
+    ImGui::PushStyleVar(
+        ImGuiStyleVar_FramePadding,
+        ImVec2(tokens::SPACE_3 * overlay_scale(), tokens::SPACE_2 * overlay_scale()));
 
     int current = selected_series_;
 
     std::string preview;
     if (current >= 0 && current < static_cast<int>(series_vec.size()))
     {
-        Series*           s   = series_vec[current].get();
-        const std::string lbl = (s && !s->label().empty()) ? visual_order(s->label()) : "Unnamed";
-        preview               = std::format("{} ({})", lbl, series_type_label(s));
+        preview = series_summary(series_vec[current]);
     }
     else
     {
@@ -445,10 +828,7 @@ void DataEditor::draw_series_selector(AxesBase& axes)
 
         for (int i = 0; i < static_cast<int>(series_vec.size()); ++i)
         {
-            Series* s = series_vec[i].get();
-            if (!s)
-                continue;
-            const std::string lbl = s->label().empty() ? "Unnamed" : visual_order(s->label());
+            const Series* s = series_vec[i];
 
             // Color swatch before label
             auto   c = s->color();
@@ -458,11 +838,7 @@ void DataEditor::draw_series_selector(AxesBase& axes)
             ImGui::PopStyleColor();
             ImGui::SameLine();
 
-            const std::string item_buf = std::format("{} ({}, {} pts)##s_{}",
-                                                     lbl,
-                                                     series_type_label(s),
-                                                     get_point_count(s),
-                                                     i);
+            const std::string item_buf = std::format("{}##s_{}", series_summary(s), i);
 
             bool selected = (i == current);
             if (ImGui::Selectable(item_buf.c_str(), selected))
@@ -480,183 +856,105 @@ void DataEditor::draw_series_selector(AxesBase& axes)
 // 2D Data Table (X, Y columns)
 // ────────────────────────────────────────────────────────────────────────────
 
-void DataEditor::draw_data_table_2d(Series& series, int series_idx, float table_h)
+void DataEditor::draw_data_table_2d(Series&         series,
+                                    const AxesBase& axes,
+                                    int             series_idx,
+                                    float           table_h)
 {
-    const data::SampleView x_data   = detail::stored_x(series);
-    const data::SampleView y_data   = detail::stored_y(series);
-    bool                   editable = true;
+    // The columns are named after the data they hold.
+    const auto* host   = dynamic_cast<const Axes*>(&axes);
+    std::string x_name = host ? host->xlabel() : std::string();
+    if (x_name.empty())   // only the lowest of linked subplots has the label
+        if (const auto binding = parse_data_binding(series.data_binding()))
+            x_name = binding->x_field;
+    const std::vector<std::string> names = {
+        x_name.empty() ? "X" : visual_order(x_name),
+        series.label().empty() ? "Y" : visual_order(series.label())};
 
     if (!dynamic_cast<LineSeries*>(&series) && !dynamic_cast<ScatterSeries*>(&series))
     {
-        ImGui::TextColored(ImVec4(theme().text_secondary.r,
-                                  theme().text_secondary.g,
-                                  theme().text_secondary.b,
-                                  0.7f),
-                           "Tabular view not available for this series type.");
+        const std::vector<float>* x = nullptr;
+        const std::vector<float>* y = nullptr;
+        if (auto* bar = dynamic_cast<BarSeries*>(&series))
+        {
+            x = &bar->bar_positions();
+            y = &bar->bar_heights();
+        }
+        else if (auto* stem = dynamic_cast<StemSeries*>(&series))
+        {
+            x = &stem->stem_x();
+            y = &stem->stem_y();
+        }
+        if (!x)
+        {
+            draw_no_table(series);
+            return;
+        }
+        const auto text = [x, y](int row, int col)
+        {
+            const auto idx = static_cast<size_t>(row);
+            return format_sample((col == 0 ? *x : *y)[idx], 0.0, true);
+        };
+        draw_grid({series, static_cast<int>(std::min(x->size(), y->size())), 2, text, {}},
+                  names,
+                  series_idx,
+                  table_h);
         return;
     }
 
-    size_t count = std::min(x_data.size(), y_data.size());
+    const data::SampleView x_data = detail::stored_x(series);
+    const data::SampleView y_data = detail::stored_y(series);
+    const size_t           count  = std::min(x_data.size(), y_data.size());
     if (count == 0)
     {
         ImGui::TextDisabled("Empty series");
         return;
     }
 
-    const double x_off = series.x_offset();
-    const double y_off = series.y_offset();
-
-    auto select_row = [&](int row)
+    const auto text = [&](int row, int col)
     {
-        highlighted_series_      = &series;
-        highlighted_point_index_ = static_cast<size_t>(row);
-        if (on_point_selected_)
-            on_point_selected_(&series, static_cast<size_t>(row));
+        const auto& column = col == 0 ? x_data : y_data;
+        return format_sample(column[static_cast<size_t>(row)],
+                             col == 0 ? series.x_offset() : series.y_offset(),
+                             !column.has_doubles());
     };
-
-    auto commit_point = [&](int row, int col, double parsed_val)
+    const auto store = [&](int row, int col, double value) -> std::string
     {
         // An edited sample of a series of floats is a float like the others.
         const auto&  column = col == 0 ? x_data : y_data;
-        const double exact  = parsed_val - (col == 0 ? x_off : y_off);
-        const double new_stored =
+        const double exact  = value - (col == 0 ? series.x_offset() : series.y_offset());
+        const double stored =
             column.has_doubles() ? exact : static_cast<double>(static_cast<float>(exact));
+        if (std::isinf(stored))
+            return std::format("{} is too large", typed());
         const size_t idx = static_cast<size_t>(row);
-        if (!std::isfinite(new_stored) || new_stored == column[idx])
-            return;
-
-        const double x         = col == 0 ? new_stored : x_data[idx];
-        const double y         = col == 1 ? new_stored : y_data[idx];
-        auto         apply_val = [&series, idx, x, y]()
-        {
-            if (auto* ls = dynamic_cast<LineSeries*>(&series))
-                detail::StoredSamples::set_point(*ls, idx, x, y);
-            else if (auto* ss = dynamic_cast<ScatterSeries*>(&series))
-                detail::StoredSamples::set_point(*ss, idx, x, y);
-        };
-
+        if (same_value(stored, column[idx]))
+            return {};
+        const double x = col == 0 ? stored : x_data[idx];
+        const double y = col == 1 ? stored : y_data[idx];
         commit_samples(series,
                        idx,
                        std::format("Edit {}[{}]", col == 0 ? "X" : "Y", row),
-                       apply_val);
+                       [&]
+                       {
+                           if (auto* ls = dynamic_cast<LineSeries*>(&series))
+                               detail::StoredSamples::set_point(*ls, idx, x, y);
+                           else if (auto* ss = dynamic_cast<ScatterSeries*>(&series))
+                               detail::StoredSamples::set_point(*ss, idx, x, y);
+                       });
+        return {};
     };
-
-    const auto sample_text = [](const auto& column, int row, double offset)
-    { return format_sample(column[static_cast<size_t>(row)], offset, !column.has_doubles()); };
-
-    auto draw_cell = [&](int row, int col, const std::string& text, const char* prefix)
-    {
-        const std::string cell_id = std::format("##{}_{}_{}", prefix, series_idx, row);
-        const bool        is_editing =
-            (editing_ && edit_row_ == row && edit_col_ == col && edit_series_ == series_idx);
-
-        if (is_editing)
-        {
-            const bool enter_pressed = draw_edit_field(cell_id.c_str());
-            const bool esc_pressed   = ImGui::IsKeyPressed(ImGuiKey_Escape);
-            const bool deactivated   = ImGui::IsItemDeactivated();
-            const bool edited_blur   = ImGui::IsItemDeactivatedAfterEdit();
-
-            if (esc_pressed)
-            {
-                editing_ = false;
-            }
-            else if (enter_pressed || edited_blur)
-            {
-                char*  endp = nullptr;
-                double val  = std::strtod(edit_buf_, &endp);
-                if (endp != edit_buf_ && std::isfinite(val))
-                    commit_point(row, col, val);
-                editing_ = false;
-            }
-            else if (deactivated)
-            {
-                editing_ = false;
-            }
-        }
-        else
-        {
-            ImGui::TextUnformatted(text.c_str());
-            if (editable && ImGui::IsItemClicked())
-            {
-                select_row(row);
-                editing_           = true;
-                edit_just_started_ = true;
-                edit_first_clicks_ = true;
-                edit_row_          = row;
-                edit_col_          = col;
-                edit_series_       = series_idx;
-                std::strncpy(edit_buf_, text.c_str(), sizeof(edit_buf_) - 1);
-                edit_buf_[sizeof(edit_buf_) - 1] = '\0';
-            }
-        }
-    };
-
-    // Info row
-    const std::string count_buf = std::format("{} points", count);
-    widgets::info_row("Points", count_buf.c_str());
-    widgets::small_spacing();
-
-    // Table with clipper for large datasets
-    const std::string table_id = std::format("##data_table_2d_{}", series_idx);
-
-    ImGuiTableFlags table_flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg
-                                  | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY
-                                  | ImGuiTableFlags_SizingStretchProp;
-
-    if (ImGui::BeginTable(table_id.c_str(), 3, table_flags, ImVec2(0, table_h)))
-    {
-        ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 40.0f);
-        ImGui::TableSetupColumn("X", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Y", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableHeadersRow();
-
-        // Use clipper for performance with large datasets
-        ImU32            highlight_col = IM_COL32(static_cast<int>(theme().accent_subtle.r * 255),
-                                       static_cast<int>(theme().accent_subtle.g * 255),
-                                       static_cast<int>(theme().accent_subtle.b * 255),
-                                       96);
-        ImGuiListClipper clipper;
-        clipper.Begin(static_cast<int>(count));
-        while (clipper.Step())
-        {
-            for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
-            {
-                ImGui::TableNextRow();
-
-                bool is_row_highlighted = (highlighted_series_ == &series
-                                           && highlighted_point_index_ == static_cast<size_t>(row));
-                if (is_row_highlighted)
-                {
-                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, highlight_col);
-                }
-
-                // Row index: greyed, except on the highlighted row, where the
-                // grey on the accent tint fell to ~2.5:1 (QA S4-26).
-                ImGui::TableSetColumnIndex(0);
-                draw_row_index(row, is_row_highlighted);
-                if (ImGui::IsItemClicked())
-                    select_row(row);
-
-                // X value
-                ImGui::TableSetColumnIndex(1);
-                draw_cell(row, 0, sample_text(x_data, row, x_off), "x");
-
-                // Y value
-                ImGui::TableSetColumnIndex(2);
-                draw_cell(row, 1, sample_text(y_data, row, y_off), "y");
-            }
-        }
-        ImGui::EndTable();
-    }
+    draw_grid({series, static_cast<int>(count), 2, text, store}, names, series_idx, table_h);
 }
 
 // ────────────────────────────────────────────────────────────────────────────
 // 3D Data Table (X, Y, Z columns)
 // ────────────────────────────────────────────────────────────────────────────
 
-void DataEditor::draw_data_table_3d(Series& series, int series_idx, float table_h)
+void DataEditor::draw_data_table_3d(Series&         series,
+                                    const AxesBase& axes,
+                                    int             series_idx,
+                                    float           table_h)
 {
     // Get data spans
     SampleChunk x_data;
@@ -705,9 +1003,13 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx, float table_
 
         if (ImGui::BeginTable(table_id.c_str(), 4, table_flags, ImVec2(0, table_h)))
         {
-            ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 40.0f);
-            ImGui::TableSetupColumn("Row", ImGuiTableColumnFlags_WidthFixed, 40.0f);
-            ImGui::TableSetupColumn("Col", ImGuiTableColumnFlags_WidthFixed, 40.0f);
+            ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 40.0f * overlay_scale());
+            ImGui::TableSetupColumn("Row",
+                                    ImGuiTableColumnFlags_WidthFixed,
+                                    40.0f * overlay_scale());
+            ImGui::TableSetupColumn("Col",
+                                    ImGuiTableColumnFlags_WidthFixed,
+                                    40.0f * overlay_scale());
             ImGui::TableSetupColumn("Z", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableHeadersRow();
@@ -741,11 +1043,7 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx, float table_
     }
     else
     {
-        ImGui::TextColored(ImVec4(theme().text_secondary.r,
-                                  theme().text_secondary.g,
-                                  theme().text_secondary.b,
-                                  0.7f),
-                           "Tabular view not available for this series type.");
+        draw_no_table(series);
         return;
     }
 
@@ -756,159 +1054,50 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx, float table_
         return;
     }
 
-    auto select_row = [&](int row)
+    const auto column = [&](int col) -> const SampleChunk&
+    { return col == 0 ? x_data : (col == 1 ? y_data : z_data); };
+    const auto text = [&](int row, int col)
     {
-        highlighted_series_      = &series;
-        highlighted_point_index_ = static_cast<size_t>(row);
-        if (on_point_selected_)
-            on_point_selected_(&series, static_cast<size_t>(row));
+        const SampleChunk& c = column(col);
+        return format_sample(c[static_cast<size_t>(row)], 0.0, c.doubles().empty());
     };
-
-    // Info row
-    const std::string count_buf = std::format("{} points", count);
-    widgets::info_row("Points", count_buf.c_str());
-    widgets::small_spacing();
-
-    // Table with clipper for large datasets
-    const std::string table_id = std::format("##data_table_3d_{}", series_idx);
-
-    ImGuiTableFlags table_flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg
-                                  | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY
-                                  | ImGuiTableFlags_SizingStretchProp;
-
-    auto commit_point_3d = [&](int row, int col, double parsed_val)
+    const auto store = [&](int row, int col, double value) -> std::string
     {
-        const auto   idx = static_cast<size_t>(row);
-        const double old = col == 0 ? x_data[idx] : (col == 1 ? y_data[idx] : z_data[idx]);
-        if (!std::isfinite(parsed_val) || parsed_val == old)
-            return;
-
-        auto apply_val = [&series, idx, col](double v)
+        if (column(col).doubles().empty() && std::isinf(static_cast<float>(value)))
+            return std::format("{} is too large", typed());
+        const size_t idx = static_cast<size_t>(row);
+        if (same_value(value, column(col)[idx]))
+            return {};
+        const auto apply = [idx, col, value](auto& points)
         {
-            if (auto* ls = dynamic_cast<LineSeries3D*>(&series))
-            {
-                if (col == 0)
-                    ls->set_point_x(idx, v);
-                else if (col == 1)
-                    ls->set_point_y(idx, v);
-                else
-                    ls->set_point_z(idx, v);
-            }
-            else if (auto* ss = dynamic_cast<ScatterSeries3D*>(&series))
-            {
-                if (col == 0)
-                    ss->set_point_x(idx, v);
-                else if (col == 1)
-                    ss->set_point_y(idx, v);
-                else
-                    ss->set_point_z(idx, v);
-            }
+            if (col == 0)
+                points.set_point_x(idx, value);
+            else if (col == 1)
+                points.set_point_y(idx, value);
+            else
+                points.set_point_z(idx, value);
         };
-
-        const char* axis = (col == 0) ? "X" : (col == 1 ? "Y" : "Z");
         commit_samples(series,
                        idx,
-                       std::format("Edit {}[{}]", axis, row),
-                       [&]() { apply_val(parsed_val); });
+                       std::format("Edit {}[{}]", "XYZ"[col], row),
+                       [&]
+                       {
+                           if (auto* ls = dynamic_cast<LineSeries3D*>(&series))
+                               apply(*ls);
+                           else if (auto* ss = dynamic_cast<ScatterSeries3D*>(&series))
+                               apply(*ss);
+                       });
+        return {};
     };
-
-    const auto sample_text = [](const SampleChunk& column, int row)
-    { return format_sample(column[static_cast<size_t>(row)], 0.0, column.doubles().empty()); };
-
-    auto draw_cell_3d = [&](int row, int col, const std::string& text, const char* prefix)
-    {
-        const std::string cell_id = std::format("##{}_{}_{}", prefix, series_idx, row);
-        const bool        is_editing =
-            (editing_ && edit_row_ == row && edit_col_ == col && edit_series_ == series_idx);
-
-        if (is_editing)
-        {
-            const bool enter_pressed = draw_edit_field(cell_id.c_str());
-            const bool esc_pressed   = ImGui::IsKeyPressed(ImGuiKey_Escape);
-            const bool deactivated   = ImGui::IsItemDeactivated();
-            const bool edited_blur   = ImGui::IsItemDeactivatedAfterEdit();
-
-            if (esc_pressed)
-            {
-                editing_ = false;
-            }
-            else if (enter_pressed || edited_blur)
-            {
-                char*  endp = nullptr;
-                double val  = std::strtod(edit_buf_, &endp);
-                if (endp != edit_buf_ && std::isfinite(val))
-                    commit_point_3d(row, col, val);
-                editing_ = false;
-            }
-            else if (deactivated)
-            {
-                editing_ = false;
-            }
-        }
-        else
-        {
-            ImGui::TextUnformatted(text.c_str());
-            if (ImGui::IsItemClicked())
-            {
-                select_row(row);
-                editing_           = true;
-                edit_just_started_ = true;
-                edit_first_clicks_ = true;
-                edit_row_          = row;
-                edit_col_          = col;
-                edit_series_       = series_idx;
-                std::strncpy(edit_buf_, text.c_str(), sizeof(edit_buf_) - 1);
-                edit_buf_[sizeof(edit_buf_) - 1] = '\0';
-            }
-        }
-    };
-
-    if (ImGui::BeginTable(table_id.c_str(), 4, table_flags, ImVec2(0, table_h)))
-    {
-        ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 40.0f);
-        ImGui::TableSetupColumn("X", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Y", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Z", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableHeadersRow();
-
-        ImU32            highlight_col = IM_COL32(static_cast<int>(theme().accent_subtle.r * 255),
-                                       static_cast<int>(theme().accent_subtle.g * 255),
-                                       static_cast<int>(theme().accent_subtle.b * 255),
-                                       96);
-        ImGuiListClipper clipper;
-        clipper.Begin(static_cast<int>(count));
-        while (clipper.Step())
-        {
-            for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
-            {
-                ImGui::TableNextRow();
-
-                bool is_row_highlighted = (highlighted_series_ == &series
-                                           && highlighted_point_index_ == static_cast<size_t>(row));
-                if (is_row_highlighted)
-                {
-                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, highlight_col);
-                }
-
-                // Row index: greyed, except on the highlighted row, where the
-                // grey on the accent tint fell to ~2.5:1 (QA S4-26).
-                ImGui::TableSetColumnIndex(0);
-                draw_row_index(row, is_row_highlighted);
-                if (ImGui::IsItemClicked())
-                    select_row(row);
-
-                // X, Y, Z values
-                ImGui::TableSetColumnIndex(1);
-                draw_cell_3d(row, 0, sample_text(x_data, row), "x3");
-                ImGui::TableSetColumnIndex(2);
-                draw_cell_3d(row, 1, sample_text(y_data, row), "y3");
-                ImGui::TableSetColumnIndex(3);
-                draw_cell_3d(row, 2, sample_text(z_data, row), "z3");
-            }
-        }
-        ImGui::EndTable();
-    }
+    const auto* host    = dynamic_cast<const Axes3D*>(&axes);
+    const auto  name_of = [](const std::string& label, const char* other)
+    { return label.empty() ? std::string(other) : visual_order(label); };
+    draw_grid({series, static_cast<int>(count), 3, text, store},
+              {host ? name_of(host->xlabel(), "X") : "X",
+               host ? name_of(host->ylabel(), "Y") : "Y",
+               host ? name_of(host->zlabel(), "Z") : "Z"},
+              series_idx,
+              table_h);
 }
 
 }   // namespace spectra::ui

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <iterator>
 
 namespace spectra::adapters::ros2
 {
@@ -24,6 +25,19 @@ spectra::quat make_quat(double x, double y, double z, double w)
         static_cast<float>(z),
         static_cast<float>(w),
     };
+}
+
+// What is wrong with the numbers of a transform; null: nothing.
+const char* transform_problem(const TransformStamp& ts)
+{
+    const double values[]{ts.tx, ts.ty, ts.tz, ts.qx, ts.qy, ts.qz, ts.qw};
+    if (std::any_of(std::begin(values), std::end(values), [](double v) { return std::isnan(v); }))
+        return "NaN";
+    if (std::any_of(std::begin(values), std::end(values), [](double v) { return std::isinf(v); }))
+        return "infinite";
+    if (ts.qx * ts.qx + ts.qy * ts.qy + ts.qz * ts.qz + ts.qw * ts.qw < 1e-12)
+        return "rotation 0 0 0 0";
+    return nullptr;
 }
 }   // namespace
 
@@ -74,6 +88,14 @@ void TfBuffer::inject_transform(const TransformStamp& ts)
     const uint64_t              recv_ns = ts.recv_ns != 0 ? ts.recv_ns : now_unlocked();
     ++update_count_;
 
+    if (const char* problem = transform_problem(ts))
+    {
+        auto& stats    = frames_[child_frame];
+        stats.frame_id = child_frame;
+        stats.refused  = std::string("invalid transform (") + problem + ") from " + parent_frame;
+        return;
+    }
+
     TimedTransform timed;
     timed.stamp_ns  = ts.stamp_ns;
     timed.transform = stamp_to_transform(ts);
@@ -110,6 +132,7 @@ void TfBuffer::inject_transform(const TransformStamp& ts)
     stats.parent_frame_id = parent_frame;
     stats.is_static       = timed.is_static;
     stats.last_transform  = raw_stamp;
+    stats.refused.clear();
     stats.push(recv_ns, stale_threshold_ms_, hz_window_ms_ * 1'000'000ULL);
 
     auto& parent_stats    = frames_[parent_frame];

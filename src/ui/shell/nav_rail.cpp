@@ -153,14 +153,15 @@ void NavRail::build_items(std::vector<NavItem>& out) const
 
         for (Panel* panel : panels)
         {
-            if (!matches_filter(panel->title(), search_))
+            // One that cannot be closed has nothing to switch.
+            if (!panel->closable() || !matches_filter(panel->title(), search_))
                 continue;
 
             const std::string id = panel->id();
 
             NavItem item;
             item.icon      = panel->icon();
-            item.label     = panel->title();
+            item.label     = panel->rail_label();
             item.id        = id;
             item.tooltip   = panel->title();
             item.section   = category;
@@ -259,6 +260,7 @@ void NavRail::draw()
             if (item.dimmed)
                 ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.42f);
 
+            ImGui::PushID(cmd_id);   // two panels may have the same name
             if (imgui_chrome_)
             {
                 clicked = imgui_chrome_->icon_label_button_rail(ui::icon_str(item.icon),
@@ -280,11 +282,12 @@ void NavRail::draw()
                 if (expanded_)
                     ImGui::TextUnformatted(item.label.c_str());
             }
+            ImGui::PopID();
 
             if (item.dimmed)
                 ImGui::PopStyleVar();
 
-            if (clicked && item.on_click)
+            if (clicked && item.on_click && !item.dimmed)
                 item.on_click();
         }
     };

@@ -1,8 +1,7 @@
 // export_csv.cpp — Example Spectra plugin: CSV series data exporter
 //
 // Build as a shared library:
-//   g++ -shared -fPIC -std=c++20 -I<spectra>/include -I<spectra>/src -o export_csv.so
-//   export_csv.cpp
+//   g++ -shared -fPIC -std=c++20 -I<spectra>/include -o export_csv.so export_csv.cpp
 //
 // Place the resulting .so in ~/.config/spectra/plugins/ or load via View → Plugins.
 //
@@ -13,7 +12,7 @@
 // (data-only export).  Series that carry no "x"/"y" arrays in the JSON produce
 // header columns only.
 
-#include "ui/workspace/plugin_api.hpp"
+#include <spectra/plugin_api.hpp>
 
 #include <fstream>
 #include <string>

@@ -73,22 +73,22 @@ print(call("capture_screenshot", path="plot.png")["path"])   # open this file an
 |---|---|---|
 | `ping` | | Check the connection |
 | `get_state` | | Figures and their ids, active figure, theme, active tool, open panels, undo count |
-| `get_figure_info` | `figure_id` | Axes limits, and each series' label, type, visibility and point count |
+| `get_figure_info` | `figure_id` | Axes limits (`axes` and `axes_3d`), and each series' label, type, visibility and point count |
 | `create_figure` | `width`, `height` | New figure; returns `figure_id` |
 | `switch_figure` | `figure_id` | Make a figure active |
-| `add_series` | `figure_id`, `type`, `x`, `y`, `label`, `bins` | Add `line`, `scatter`, `bar` or `histogram` data. Histograms use `y`. Always goes to the first axes, so it cannot fill subplots: use a layout for that (see [data-and-live.md](data-and-live.md#write-a-spectra-file-from-a-script)). Without `x`/`y` it plots a sample sine |
+| `add_series` | `figure_id`, `type`, `x`, `y`, `label`, `bins` | Add `line`, `scatter`, `bar` or `histogram` data. Histograms use `y`. Always goes to the first axes, so it cannot fill subplots: use a layout for that (see [data-and-live.md](data-and-live.md#write-a-spectra-file-from-a-script)). `x` and `y` need the same length, and `y` alone is plotted against 0, 1, 2, ... Without both it plots a sample sine of `n_points` |
 | `list_commands` | | Every command id with its label, shortcut and enabled flag |
 | `execute_command` | `command_id` | Run a command on the active figure |
 | `list_menus` | | Menu entries and whether they are enabled |
-| `capture_screenshot` | `path` | PNG of the active figure alone |
-| `capture_window` | `path` | PNG of the whole window; returns its size |
+| `capture_screenshot` | `path` | PNG of the active figure alone; answers with `path`, `width` and `height` when the file is written |
+| `capture_window` | `path` | PNG of the whole window; answers the same way |
 | `get_screenshot_base64` | | Whole window as base64 text. Large, so prefer the two above |
-| `wait_frames` | `count` (1 to 600) | Wait until the app has drawn that many frames |
-| `pump_frames` | `count` | Ask for frames to be drawn |
+| `wait_frames` | `count` (1 to 600) | Have the app draw that many frames and wait for them. `"waited": false` means that the window is minimised and is not drawn |
+| `pump_frames` | `count` (1 to 600) | The same; answers with the number of frames |
 | `get_window_size`, `resize_window` | `width`, `height` | Window size in pixels |
 | `mouse_move` | `x`, `y` | Move the pointer |
 | `mouse_click`, `double_click` | `x`, `y`, `button`, `modifiers` | Button 0 left, 1 right, 2 middle |
-| `mouse_drag` | `x1`, `y1`, `x2`, `y2`, `button`, `modifiers`, `steps` | Drag |
+| `mouse_drag` | `x1`, `y1`, `x2`, `y2`, `button`, `modifiers`, `steps` | Drag, in at most 1000 `steps` |
 | `scroll` | `x`, `y`, `dx`, `dy` | Scroll at a point |
 | `key_press` | `key`, `modifiers` | GLFW key code: letters are uppercase ASCII, 256 Escape, 257 Enter, 258 Tab, 261 Delete |
 | `text_input` | `text` | Type into the focused field |
@@ -97,6 +97,8 @@ print(call("capture_screenshot", path="plot.png")["path"])   # open this file an
 | `fuzz_step`, `fuzz_reset`, `list_fuzz_actions` | | Random QA input. Never use these on a user's work |
 
 `modifiers` adds up: 1 Shift, 2 Ctrl, 4 Alt, 8 Super.
+
+A call with a wrong argument changes nothing and says why. `tools/list` names the limits.
 
 ## How to work
 

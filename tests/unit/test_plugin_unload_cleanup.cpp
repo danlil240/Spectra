@@ -7,7 +7,11 @@
 // library is closed (no registry may keep a callback into unmapped code), and
 // disabling must deactivate all of them, not just the commands.
 
+#include <algorithm>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -27,6 +31,9 @@
     #include <windows.h>
 #else
     #include <dlfcn.h>
+#endif
+#ifdef __linux__
+    #include <link.h>
 #endif
 
 #ifndef SPECTRA_MOCK_LEAKY_PLUGIN_PATH
@@ -390,6 +397,57 @@ TEST_F(PluginUnloadCleanupTest, UnloadDropsMixedOwnerUndoGroup)
     EXPECT_EQ(undo_.undo_count(), 0u);
     EXPECT_EQ(undo_.redo_count(), 0u);
     EXPECT_FALSE(undo_.undo());
+}
+
+// How much of a library is needed to load it.  Behind that a debug build has its
+// debug information, which can be missing.
+size_t needed_size(const std::string& library)
+{
+    size_t needed = library.size();
+#ifdef __linux__
+    ElfW(Ehdr) head;
+    std::memcpy(&head, library.data(), sizeof(head));
+    needed = 0;
+    for (size_t i = 0; i < head.e_phnum; ++i)
+    {
+        ElfW(Phdr) part;
+        std::memcpy(&part, library.data() + head.e_phoff + i * sizeof(part), sizeof(part));
+        if (part.p_type == PT_LOAD)
+            needed = std::max(needed, static_cast<size_t>(part.p_offset + part.p_filesz));
+    }
+#endif
+    return needed;
+}
+
+// A build that is still running, a full disk or a broken copy leaves the start of
+// a library: opening it must not end the program.
+TEST_F(PluginUnloadCleanupTest, AnIncompleteLibraryIsRefused)
+{
+    std::ifstream     in(path_, std::ios::binary);
+    const std::string whole((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    ASSERT_GT(whole.size(), 6000u);
+    const auto part = std::filesystem::path(::testing::TempDir())
+                      / ("incomplete" + std::filesystem::path(path_).extension().string());
+    const size_t        needed = needed_size(whole);
+    std::vector<size_t> sizes  = {100, 5000, needed / 2};
+#ifdef __linux__
+    sizes.push_back(needed - 1);
+#endif
+    for (const size_t size : sizes)
+    {
+        SCOPED_TRACE(size);
+        std::ofstream(part, std::ios::binary | std::ios::trunc)
+            .write(whole.data(), static_cast<std::streamsize>(size));
+        std::string why;
+        EXPECT_FALSE(mgr_.load_plugin(part.string(), &why));
+#ifdef __linux__
+        EXPECT_NE(why.find("incomplete"), std::string::npos) << why;
+#endif
+    }
+    std::filesystem::remove(part);
+    EXPECT_EQ(incomplete_library_reason(path_), "");
+    EXPECT_EQ(incomplete_library_reason("/no/such/file"), "");
+    EXPECT_TRUE(mgr_.load_plugin(path_));
 }
 
 TEST(PluginRegistryOwnership, NullOwnerNeverMatchesHostEntries)

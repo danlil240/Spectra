@@ -3,15 +3,18 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include <algorithm>
+    #include <chrono>
     #include <cstddef>
     #include <cstdint>
     #include <functional>
+    #include <optional>
     #include <spectra/color.hpp>
     #include <spectra/figure.hpp>
     #include <spectra/series.hpp>
     #include <span>
     #include <string>
     #include <unordered_map>
+    #include <utility>
     #include <vector>
 
     #include "core/legend_layout.hpp"
@@ -75,6 +78,10 @@ class LegendInteraction
     bool drag_offset(uintptr_t figure_id, size_t axes_index, float& dx, float& dy) const;
     void set_drag_offset(uintptr_t figure_id, size_t axes_index, float dx, float dy);
 
+    // The corner the automatic legend of (figure, axes) is drawn in; None before
+    // it was drawn.
+    LegendPosition best_corner(uintptr_t figure_id, size_t axes_index) const;
+
     // Number of distinct legend ImGui windows ever named (pool size); bounded
     // by the number of legends visible at once, not by figures ever created.
     size_t legend_window_pool_size() const { return next_window_slot_; }
@@ -85,8 +92,12 @@ class LegendInteraction
 
     // ─── Queries ────────────────────────────────────────────────────────
 
-    // A row is still fading after the last update().
-    bool animating() const { return rows_fading_; }
+    // A row is still fading after the last update(), or the time a legend stays in
+    // its corner is over and it is due to look for a better one.
+    bool animating() const
+    {
+        return rows_fading_ || (corner_due_ && std::chrono::steady_clock::now() >= *corner_due_);
+    }
 
     // Series whose legend row the pointer was over at the last draw (its
     // instance ID, 0 when none).  Its axes' other visible series are dimmed
@@ -159,7 +170,31 @@ class LegendInteraction
     // change runs with ui::change_visibility_refit only.
     using VisibilityEdit =
         std::function<void(AxesBase* axes, std::string label, const std::function<void()>& change)>;
-    void set_visibility_edit(VisibilityEdit fn) { visibility_edit_ = std::move(fn); }
+    // @p take_back undoes the last one, unless something else was edited since, and
+    // returns whether it did: a double-click takes the edit of its first click back.
+    void set_visibility_edit(VisibilityEdit fn, std::function<bool()> take_back = {})
+    {
+        visibility_edit_ = std::move(fn);
+        take_back_edit_  = std::move(take_back);
+    }
+
+    // A legend the user moved, once: the drag ended since the last call.  The
+    // offsets are what drag_offset() was and is.  `pulled_in`: it was dragged out
+    // of its strip beside the plot into it, and @p after counts from the plot's
+    // top left corner; the owner makes that the position of the legend.
+    struct Move
+    {
+        size_t axes_index = 0;
+        float  from_dx = 0.0f, from_dy = 0.0f;
+        float  to_dx = 0.0f, to_dy = 0.0f;
+        bool   pulled_in = false;
+    };
+    std::optional<Move> take_move(uintptr_t figure_id)
+    {
+        if (!move_ || move_figure_ != figure_id)
+            return std::nullopt;
+        return std::exchange(move_, std::nullopt);
+    }
 
     // ─── "+N more" cell (summarised legends) ────────────────────────────
 
@@ -252,7 +287,9 @@ class LegendInteraction
     // When that corner last changed (ImGui time), for the move rate limit.
     std::unordered_map<OffsetKey, double> best_corner_moved_at_;
     // What that corner was decided from (legend_layout::best_corner_inputs).
-    std::unordered_map<OffsetKey, uint64_t>                     best_corner_inputs_;
+    std::unordered_map<OffsetKey, uint64_t> best_corner_inputs_;
+    // When the first legend held by the rate limit may move.
+    std::optional<std::chrono::steady_clock::time_point>        corner_due_;
     std::unordered_map<OffsetKey, legend_layout::StreamingData> streaming_;
 
     // "+N more" cell per (figure, axes), as drawn by the last draw().
@@ -286,6 +323,7 @@ class LegendInteraction
     LegendSolo                 solo_;
     ContextRequest             context_request_;
     VisibilityEdit             visibility_edit_;
+    std::function<bool()>      take_back_edit_;
     bool                       rows_fading_  = false;
     bool                       elide_middle_ = false;   // its names start alike
     std::vector<const Series*> selected_series_;
@@ -294,9 +332,15 @@ class LegendInteraction
     bool   dragging_        = false;
     float  drag_start_mx_   = 0.0f;
     float  drag_start_my_   = 0.0f;
+    float  drag_start_x_    = 0.0f;   // corner of the card
+    float  drag_start_y_    = 0.0f;
     float  drag_start_ox_   = 0.0f;
     float  drag_start_oy_   = 0.0f;
     size_t drag_axes_index_ = 0;
+    // The dragged card left its strip: it is drawn in the plot, where it lands.
+    bool                pulled_in_ = false;
+    std::optional<Move> move_;
+    uintptr_t           move_figure_ = 0;
     // The legend a drag belongs to: armed by a press on that legend, for as
     // long as that press lasts (ImGuiIO::MouseClickedTime identifies it).
     // Without it any press anywhere dragged the last pressed (or first)

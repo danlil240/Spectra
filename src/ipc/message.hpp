@@ -284,7 +284,7 @@ struct CmdCloseWindowPayload
 // Serialized 2D text annotation (spectra::TextAnnotation) within an axis state.
 struct SnapshotAnnotationState
 {
-    float       x = 0.0f, y = 0.0f;   // anchor, data coordinates
+    double      x = 0.0, y = 0.0;   // anchor, data coordinates
     std::string text;
     bool        has_color = false;   // false = theme text colour
     float       color_r = 0.0f, color_g = 0.0f, color_b = 0.0f, color_a = 1.0f;
@@ -292,7 +292,7 @@ struct SnapshotAnnotationState
     uint8_t     halign    = 0;      // TextAnnotation::HAlign (0=Left,1=Center,2=Right)
     uint8_t     valign    = 2;      // TextAnnotation::VAlign (0=Top,1=Middle,2=Bottom)
     bool        has_arrow = false;
-    float       arrow_x = 0.0f, arrow_y = 0.0f;
+    double      arrow_x = 0.0, arrow_y = 0.0;
     bool        visible = true;
     // Background box, halo and rotation (TextAnnotation::bbox / halo /
     // rotation); carried as the optional tail of pack_annotation().
@@ -332,6 +332,7 @@ struct SnapshotKnobState
     float                    max_val = 1.0f;
     float                    step    = 0.0f;
     std::vector<std::string> choices;   // only for type==Choice
+    uint64_t figure_id = 0;   // the figure it belongs to; 0: an app's, for all its figures
 };
 
 // The figure list and the knobs (sent on connect or resync).
@@ -387,7 +388,7 @@ struct DiffOp
         SET_AXIS_TITLE   = 15,   // str_val=title text
         SET_SERIES_LABEL = 16,   // str_val=label text
         REMOVE_SERIES    = 17,   // figure_id + series_index
-        // str_val=knob name, f1=new value.  Backend → window with f2 < f3: a
+        // figure_id + str_val=knob name, f1=new value.  Backend → window with f2 < f3: a
         // float knob added while the window is open, with that range.
         SET_KNOB_VALUE   = 20,
         SET_AXIS_ZLIMITS = 21,   // f1=z_min, f2=z_max

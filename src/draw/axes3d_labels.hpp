@@ -6,6 +6,7 @@
 // moved or left out.
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -43,7 +44,11 @@ struct Axes3DLabels
     FittedLabel title;        // no text without a title
     Rect        title_rect;   // the text fills it
 
-    std::vector<PlacedText3D> ticks;
+    struct TickLabel : PlacedText3D
+    {
+        std::optional<Color> color;   // that of its axis; unset: the tick colour
+    };
+    std::vector<TickLabel> ticks;
 
     struct ArrowLabel : PlacedText3D
     {

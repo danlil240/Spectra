@@ -11,11 +11,13 @@
 #include <spectra/camera.hpp>
 #include <spectra/logger.hpp>
 
+#include "core/axis_text_style.hpp"
 #include "draw/axes3d_frame.hpp"
 #include "draw/axes3d_view.hpp"
 #include "draw/scatter_marker.hpp"
 #include "draw/plot_colors.hpp"
 #include "draw/plot_theme.hpp"
+#include "render/line_geometry.hpp"
 
 namespace spectra
 {
@@ -113,12 +115,17 @@ void Renderer::render_axes3d_frame(Axes3D&           axes,
 
     const auto&      colors = plot_colors();
     const ui::Color& grid   = colors.grid_major;
+    const Color&     own    = axes.axis_style().grid_color;
     // The grid does not write depth: anything in front of the back faces covers it.
     if (axes.grid_enabled())
         draw(gpu.grid3d,
              static_cast<int>(axes.grid_planes()),
              grid_overlay3d_pipeline_,
-             ui::Color(grid.r * 0.7f + 0.3f, grid.g * 0.7f + 0.3f, grid.b * 0.7f + 0.3f, 0.35f),
+             axis_color_is_set(own) ? ui::Color(own.r, own.g, own.b, own.a)
+                                    : ui::Color(grid.r * 0.7f + 0.3f,
+                                                grid.g * 0.7f + 0.3f,
+                                                grid.b * 0.7f + 0.3f,
+                                                0.35f),
              1.0f,
              [&] { return grid_lines(axes, view, axis_ticks()); });
     draw(gpu.box3d,
@@ -400,7 +407,10 @@ void Renderer::render_arrows(Axes3D&           axes,
     }
 }
 
-void Renderer::render_series3d(Series& series, SeriesGpuData& gpu, const Series3DPart& part)
+void Renderer::render_series3d(Series&             series,
+                               SeriesGpuData&      gpu,
+                               const Series3DPart& part,
+                               const Axes3DView&   axes_view)
 {
     float       opacity = 1.0f;
     const Color color   = drawn_color(series, opacity);
@@ -423,13 +433,18 @@ void Renderer::render_series3d(Series& series, SeriesGpuData& gpu, const Series3
         series3d_draws_.front().first = part.first;
         series3d_draws_.front().count = part.count;
     }
-    draw_series3d_primitives(gpu, pc, /*overlay=*/false, part.pass);
+    BufferHandle dash_phases;
+    for (const Series3DPrimitive& p : series3d_draws_)
+        if (const DashPattern dashes = get_dash_pattern(p.line, p.size); dashes.count > 0)
+            dash_phases = prepare_dash_phase_buffer_3d(series, gpu, axes_view, dashes.total);
+    draw_series3d_primitives(gpu, pc, /*overlay=*/false, part.pass, dash_phases);
 }
 
 void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                                         const SeriesPushConstants& base,
                                         bool                       overlay,
-                                        Series3DPart::Pass         pass)
+                                        Series3DPart::Pass         pass,
+                                        BufferHandle               dash_phases)
 {
     using Kind = Series3DPrimitive::Kind;
 
@@ -466,13 +481,16 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                 if (count < 2 || !require_pipeline(line3d_pipeline_, "3D line"))
                     break;
                 pc.line_width  = p.size;
+                pc.marker_size = p.lift;          // line3d.vert
                 pc._pad2[0]    = p.depth_shade;   // line3d.frag
                 pc._pad2[1]    = static_cast<float>(pass);
                 pc.line_style  = p.first;   // line3d.vert: the points it joins
                 pc.marker_type = p.first + count - 1;
+                if (dash_phases)
+                    set_line_dash(pc, p.line, p.size);
                 cmd().bind_pipeline(blend ? line3d_transparent_pipeline_ : line3d_pipeline_);
                 cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
+                cmd().bind_buffer(pc.dash_count > 0 ? dash_phases : gpu.ssbo, 0);
                 cmd().draw((count - 1) * 6, p.first * 6);
                 break;
             case Kind::Markers:
@@ -490,6 +508,7 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                 pc._pad2[0]          = !per_point ? 0.0f : p.flat ? 2.0f : 1.0f;
                 pc._pad2[1]          = marker.edge_mix;
                 pc.point_size        = per_point && p.flat ? p.grow : p.size + p.grow;
+                pc.marker_size       = p.lift;   // scatter3d.vert
                 pc.dash_total        = p.depth_shade;
                 pc.dash_count        = static_cast<int32_t>(pass);   // scatter3d.frag
                 cmd().bind_pipeline(blend ? scatter3d_transparent_pipeline_ : scatter3d_pipeline_);

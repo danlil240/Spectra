@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "data/sample_view.hpp"
+#include "ui/figures/spectrum_figure.hpp"
 
 namespace spectra
 {
@@ -72,30 +73,46 @@ struct SeriesTransformSpec
 {
     // Computes the output from x (as stored, relative to Series::x_offset())
     // and logical y (Series::y_offset() added).  Output y is logical; output x
-    // is relative to the source's x offset unless `x_absolute` is set.
+    // is relative to the source's x offset unless `x_absolute` is set.  x_in is
+    // in seconds when `x_in_seconds` is set.
     using Fn = std::function<void(std::span<const double> x_in,
                                   std::span<const double> y_in,
                                   std::vector<double>&    x_out,
                                   std::vector<double>&    y_out)>;
     Fn fn;
     // When set, called instead of `fn` with the source's x offset as
-    // `x_origin`: the absolute time of stored x == 0.  For transforms that
+    // `x_origin`: the absolute time of stored x == 0, and how many seconds one
+    // unit of x is (1e-3 for milliseconds).  For transforms that
     // match other series by time (formula presets reading s<k>_y).  Gets the
     // samples as they are stored, not rounded to float.
     using FnAt = std::function<void(double                  x_origin,
+                                    double                  seconds_per_x,
                                     const data::SampleView& x_in,
                                     const data::SampleView& y_in,
                                     std::vector<double>&    x_out,
                                     std::vector<double>&    y_out)>;
-    FnAt        fn_at;
+    FnAt fn_at;
+    // Empty, or false once the function has failed (a plugin's that threw):
+    // nothing is applied then.
+    std::function<bool()> available{};
+
     std::string suffix;        // appended to series names: "<name> · <suffix>"
+    std::string formula;       // of y, such as "y * -3": see transformed_series_name()
     std::string description;   // undo/redo menu text
+    // The transform as text (transform_steps.hpp), added to the data binding of
+    // the result, so that a layout applies it again.  Empty: it cannot be, and
+    // the result has no binding.
+    std::string step;
     // Output is in different units (derivative, FFT, log): in overwrite mode,
     // when every series of an axes was transformed, the axes' y label gets the
     // suffix too.  Copy mode never touches labels (the source keeps its units).
     bool changes_units = false;
     // Output x is a new absolute domain (FFT frequencies): x offset is cleared.
     bool x_absolute = false;
+    // `fn` works with time (the FFT): its x_in is the stored x in seconds.
+    bool x_in_seconds = false;
+    // The unit of x, see x_time_unit(); Auto: what each source's x axis tells.
+    SpectrumTimeUnit x_unit = SpectrumTimeUnit::Auto;
     // Not empty: the transform makes one series of its own from several (A - B),
     // with this whole name.  The function is called once, for the first target
     // (whose x offset the result has), and may return any number of samples;
@@ -147,10 +164,14 @@ std::vector<TransformMenuGroup> transform_menu_groups(const std::vector<std::str
 // Registry transforms that open a parameter dialog before they apply.
 bool transform_asks_parameters(const std::string& registry_name);
 
-// "<name> · <suffix>"; an unnamed series is called "series <index + 1>".
+// "<name> · <suffix>"; an unnamed series is called "series <index + 1>".  With
+// a `formula` that has y once, the name takes its place: "a" and "y * -3" give
+// "a * -3".  A name that several transforms have made too long for a legend
+// keeps its source and the last one: "a · … · d/dt".
 std::string transformed_series_name(const std::string& name,
                                     const std::string& suffix,
-                                    size_t             series_index);
+                                    size_t             series_index,
+                                    const std::string& formula = {});
 
 struct SeriesTransformHooks
 {
@@ -170,7 +191,8 @@ struct SeriesTransformResult
 {
     size_t               applied = 0;         // targets transformed
     std::vector<Series*> created;             // copies added (copy mode)
-    std::vector<Axes*>   rescaled;            // axes whose view was auto-fitted
+    std::vector<Axes*>   rescaled;            // axes whose view was changed
+    std::vector<Axes*>   outside_view;        // axes whose view cuts off a part of the result
     std::vector<Axes*>   relabeled;           // axes whose y label got the suffix
     Axes*                subplot = nullptr;   // the new subplot (NewSubplot)
     // Samples that had a value and have none after the transform (Log10 of a
@@ -187,16 +209,17 @@ struct SeriesTransformResult
 std::string transform_gaps_message(const SeriesTransformResult& result, const std::string& name);
 
 // Applies `spec` to `targets` and pushes one action to `undo` (when non-null
-// and something changed).  Undo restores data, offsets, names, labels and the
-// previous view, or removes the created copies; redo re-applies.
+// and something changed).  Undo restores data, offsets, names, bindings, labels
+// and the previous view, or removes the created copies; redo re-applies.
 //
 // With SeriesTransformMode::NewSubplot nothing is applied when the figure is
 // not known (SeriesTransformHooks::figure_of) or has 3D axes, whose layout
 // takes no subplot; the source plots keep their view.
 //
-// Autoscale rule: an affected axes is auto-fitted when, after the transform,
-// the visible data extends outside the current view or spans less than a
-// quarter of it on either axis.
+// Autoscale rule: a view that showed all data shows all data again.  A view the
+// user chose keeps its x range, and its y range too unless the result is above
+// or below it, or fills less than a quarter of its height and less than the
+// source did.  Then y is fitted to what the x range shows.
 SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTarget>& targets,
                                              const SeriesTransformSpec&                spec,
                                              SeriesTransformMode                       mode,

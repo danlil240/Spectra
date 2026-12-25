@@ -21,11 +21,11 @@ struct RowLayout
 /// Input field row: the value column starts INSPECTOR_LABEL_WIDTH (or the
 /// label's width, if longer) after the row start, and needs at least
 /// INSPECTOR_MIN_VALUE_WIDTH; otherwise the row stacks and the input takes
-/// the full width.
-inline RowLayout field_row_layout(float avail_w, float label_w)
+/// the full width.  @p scale is the UI scale the two widths are drawn at.
+inline RowLayout field_row_layout(float avail_w, float label_w, float scale = 1.0f)
 {
-    const float col = std::max(tokens::INSPECTOR_LABEL_WIDTH, label_w);
-    if (avail_w - col < tokens::INSPECTOR_MIN_VALUE_WIDTH)
+    const float col = std::max(tokens::INSPECTOR_LABEL_WIDTH * scale, label_w);
+    if (avail_w - col < tokens::INSPECTOR_MIN_VALUE_WIDTH * scale)
         return {true, 0.0f};
     return {false, col};
 }

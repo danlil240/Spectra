@@ -80,6 +80,11 @@ struct AppConfig
     /// what the GPU can do.  0: 4, but 1 for windows on a computer without a GPU.
     /// The SPECTRA_MSAA environment variable overrides it.
     uint32_t msaa = 0;
+    /// Load the user's plugins when a windowed app starts: those in the plugins
+    /// folder of the config directory and in the folders added in the Plugins
+    /// panel.  The standalone `spectra` executable turns it on; the program must
+    /// export Spectra's C functions to its plugins.
+    bool load_plugins = false;
 };
 
 class SessionRuntime;
@@ -101,26 +106,11 @@ class WindowManager;
 /// The app runs in-process unless AppConfig::socket_path or the SPECTRA_SOCKET environment
 /// variable names a `spectra-backend` socket, in which case it runs in multi-process mode.
 ///
-/// @par Many Apps in one process (Linux, NVIDIA)
-/// Each in-process App creates its own VkInstance and destroys it again.  The
-/// Vulkan loader loads the drivers when an instance is created and unloads
-/// them when the last one is destroyed.  The NVIDIA driver's libnvidia-tls
-/// needs static TLS, and glibc does not reuse that space after the library is
-/// unloaded, so the driver can only be loaded a limited number of times:
-/// - with only the NVIDIA driver installed, from the 27th App created one
-///   after another, vkCreateInstance fails with VK_ERROR_INCOMPATIBLE_DRIVER
-///   (the loader logs "cannot allocate memory in static TLS block") and ok()
-///   is false;
-/// - with other Vulkan drivers installed too (Mesa), which the loader loads
-///   for every instance as well, from about the 11th App the NVIDIA driver no
-///   longer loads and the App starts on another device such as llvmpipe:
-///   ok() is true, and the log warns about a CPU (software) device.
-///
-/// Measured with NVIDIA 620.70.10: the first case on glibc 2.39 / loader
-/// 1.3.275 and on glibc 2.43 / loader 1.4.341, the second on glibc 2.39 with
-/// Ubuntu 24.04's Mesa drivers.  `GLIBC_TUNABLES=glibc.rtld.optional_static_tls=<bytes>`
-/// (default 512) raises the count but does not remove the limit.  A process
-/// that needs many figures should keep one App and create its figures in it.
+/// @par Many Apps in one process
+/// Each in-process App makes its own GPU device, which takes a few tens of milliseconds: a
+/// program that needs many figures is faster with one App that holds them all.  The first
+/// VkInstance stays until the process ends, so that the GPU drivers are loaded only once
+/// (NVIDIA's cannot be loaded more than about 26 times in one process on Linux).
 class App
 {
    public:
@@ -143,6 +133,18 @@ class App
     /// and returns without showing anything.  Use AppConfig::headless for
     /// programs that are meant to run without a display.
     bool window_failed() const { return window_failed_; }
+
+    /// @brief True when AnimationBuilder::record() left no usable video.
+    ///
+    /// Ask after run(), which logs the reason (the folder or the ending of the
+    /// file, ffmpeg not installed, a full disk, ...).
+    bool recording_failed() const { return recording_failed_; }
+
+    /// @brief Names of the themes that files and windows can use.
+    ///
+    /// With AppConfig::use_user_settings those of the user's folder are there
+    /// after init_runtime().
+    std::vector<std::string> themes() const;
 
     /// @brief Create a new figure shown in its own window.
     Figure& figure(const FigureConfig& config = {});
@@ -256,8 +258,9 @@ class App
     void write_pending_exports_offscreen();
 
     AppConfig                         config_;
-    bool                              initialized_   = false;
-    bool                              window_failed_ = false;
+    bool                              initialized_      = false;
+    bool                              window_failed_    = false;
+    bool                              recording_failed_ = false;
     FigureRegistry                    registry_;
     std::unique_ptr<ui::ThemeManager> theme_mgr_;
     std::unique_ptr<Backend>          backend_;

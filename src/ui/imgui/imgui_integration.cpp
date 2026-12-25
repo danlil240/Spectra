@@ -35,6 +35,7 @@
     // Embedded Spectra logo icon
     #include "spectra_icon_embedded.hpp"
 
+    #include "ui/figures/subplot_ops.hpp"
     #include "ui/imgui/nav_request.hpp"
     #include "ui/imgui/platform_windows.hpp"
     #include "ui/imgui/popup_keys.hpp"
@@ -139,6 +140,16 @@ static bool load_embedded_texture(spectra::VulkanBackend& backend,
     return true;
 }
 
+// The red boxes about an id used twice are for the author of a panel, not for its user.
+static void no_developer_messages(ImGuiIO& io)
+{
+    #ifdef NDEBUG
+    io.ConfigDebugHighlightIdConflicts = false;
+    #else
+    (void)io;
+    #endif
+}
+
 namespace spectra
 {
 std::unique_ptr<ImGuiIntegration> make_imgui_integration()
@@ -217,6 +228,7 @@ bool ImGuiIntegration::init(VulkanBackend& backend, GLFWwindow* window, bool ins
     // imgui.ini, so letting ImGui write/read its own .ini file only causes
     // conflicts.
     ImGui::GetIO().IniFilename = nullptr;
+    no_developer_messages(ImGui::GetIO());
 
     // Initialize theme system
     if (theme_mgr_)
@@ -297,6 +309,7 @@ bool ImGuiIntegration::init_sdl3(VulkanBackend& backend, SDL_Window* window)
     imgui_context_ = ImGui::CreateContext(nullptr);
     ImGui::SetCurrentContext(imgui_context_);
     ImGui::GetIO().IniFilename = nullptr;
+    no_developer_messages(ImGui::GetIO());
 
     if (theme_mgr_)
         theme_mgr_->ensure_initialized();
@@ -357,6 +370,7 @@ bool ImGuiIntegration::init_headless(VulkanBackend& backend, uint32_t width, uin
     io.ConfigFlags |= ImGuiConfigFlags_NavNoCaptureKeyboard;
     // No ini file for headless
     io.IniFilename = nullptr;
+    no_developer_messages(io);
 
     // Initialize theme system
     if (theme_mgr_)
@@ -536,11 +550,56 @@ void ImGuiIntegration::update_layout(float window_width, float window_height, fl
     }
 }
 
+bool ImGuiIntegration::close_focused_tool_window()
+{
+    const ImGuiContext* g = ImGui::GetCurrentContext();
+    if (!g || !g->NavWindow)
+        return false;
+    const std::string_view name = g->NavWindow->RootWindow->Name;
+    if (statistics_panel_.is_open() && name == ui::StatisticsPanel::TITLE)
+        statistics_panel_.set_open(false);
+    else if (layout_session_ && layout_session_->is_visible() && name == LayoutSession::TITLE)
+        layout_session_->set_visible(false);
+    else
+        return false;
+    return true;
+}
+
+void ImGuiIntegration::place_tool_window() const
+{
+    if (!layout_manager_)
+        return;
+    const Rect  canvas = layout_manager_->canvas_rect();
+    const float tabs   = SplitPane::PANE_TAB_HEIGHT * (theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f);
+    ImGui::SetNextWindowPos(
+        ImVec2(canvas.x + ui::tokens::SPACE_3, canvas.y + tabs + ui::tokens::SPACE_3),
+        ImGuiCond_FirstUseEver);
+}
+
+void ImGuiIntegration::draw_layout_session()
+{
+    if (!layout_session_)
+        return;
+    layout_session_->poll();
+    if (layout_session_->is_visible())
+        place_tool_window();
+    layout_session_->draw();
+}
+
+float ImGuiIntegration::timeline_target_height() const
+{
+    return show_timeline_ && timeline_editor_ && layout_manager_
+               ? timeline_panel_height(timeline_height_)
+               : 0.0f;
+}
+
 bool ImGuiIntegration::has_active_chrome_animations() const
 {
     if (layout_manager_ && layout_manager_->is_animating())
         return true;
     if (app_shell_ && app_shell_->panels_settling())
+        return true;
+    if (pane_tabs_moving_)
         return true;
     if (ui::widgets::any_section_animations_active())
         return true;
@@ -563,6 +622,9 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // Export dialog: the preview debounce and the background render are only
     // picked up on a frame, so keep frames coming until the preview lands.
     if (export_dialog_ && export_dialog_->wants_frames())
+        return true;
+    // Its numbers follow once the view rests.
+    if (statistics_panel_.is_open() && statistics_panel_.waiting())
         return true;
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
@@ -616,6 +678,7 @@ void ImGuiIntegration::new_frame()
 {
     if (!initialized_)
         return;
+    pane_tabs_moving_ = false;   // set when the strips are drawn
     ui::finish_undrawn_frame();
     ImGui_ImplVulkan_NewFrame();
     if (mouse_passthrough_)   // the backend sets it from this, on every frame
@@ -1078,12 +1141,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
 
     // Update bottom panel height so canvas shrinks when timeline is open
     if (layout_manager_)
-    {
-        float target_h = (show_timeline_ && timeline_editor_) ? timeline_height_ : 0.0f;
-        float cur_h    = layout_manager_->bottom_panel_height();
-        layout_manager_->set_bottom_panel_height(
-            LayoutManager::smooth_toward(cur_h, target_h, 12.0f, reduced_motion_ ? 0.0f : dt));
-    }
+        layout_manager_->slide_bottom_panel(timeline_target_height(), reduced_motion_ ? 0.0f : dt);
 
     // Opaque chrome backdrops cover the plot clear color in UI zones during
     // live resize when layout briefly lags the swapchain extent.
@@ -1106,6 +1164,18 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
             if (fn)
                 fn(figure);
     }
+    // Where each figure is visible, as in the layout of the plots.
+    if (layout_manager_)
+    {
+        const SplitPane* root = dock_system_ ? dock_system_->split_view().root() : nullptr;
+        ui::set_figure_area(
+            &figure,
+            root && root->is_leaf() ? root->content_bounds() : layout_manager_->canvas_rect());
+        if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
+            for (const auto& pane : dock_system_->get_pane_infos())
+                if (const Figure* shown = get_figure_ptr_(pane.figure_index))
+                    ui::set_figure_area(shown, pane.bounds);
+    }
     draw_canvas(figure);
     draw_plot_overlays(figure);
     draw_axis_link_indicators(figure);
@@ -1120,7 +1190,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         app_shell_->draw_registered_panels();
     else if (layout_manager_->inspector_animated_width() >= 1.0f)
         draw_inspector(figure);
-    draw_inspector_toggle();
+    draw_inspector_toggle(figure);
     // An edit made in the inspector is recorded when the inspector draws
     // after its widget was released; hidden (or showing the data editor) it
     // does not draw, so record it here.
@@ -1253,18 +1323,6 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         ImGui::End();
         ImGui::PopStyleVar(2);
     }
-    // Where each figure is visible, as in the layout of the plots.
-    if (layout_manager_)
-    {
-        const SplitPane* root = dock_system_ ? dock_system_->split_view().root() : nullptr;
-        ui::set_figure_area(
-            &figure,
-            root && root->is_leaf() ? root->content_bounds() : layout_manager_->canvas_rect());
-        if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
-            for (const auto& pane : dock_system_->get_pane_infos())
-                if (const Figure* shown = get_figure_ptr_(pane.figure_index))
-                    ui::set_figure_area(shown, pane.bounds);
-    }
     if (data_interaction_)
     {
         ImGuiIO& io = ImGui::GetIO();
@@ -1308,6 +1366,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                                     theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f);
                     // An empty figure keeps its "No data yet" hint in any pane.
                     draw_empty_axes_hints(*fig);
+                    draw_page_scrollbar(*fig);
                 }
             }
         }
@@ -1348,7 +1407,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     // Crosshair is handled by data_interaction (auto-enabled when entering Measure mode)
     if (input_handler_ && input_handler_->tool_mode() == ToolMode::Measure)
     {
-        draw_measure_overlay();
+        draw_measure_overlay(figure);
     }
 
     process_pending_opens();
@@ -1361,11 +1420,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
 
     // Requested layout opens (startup --layout, File > Recent Layouts) and
     // the Data Bindings window.
-    if (layout_session_)
-    {
-        layout_session_->poll();
-        layout_session_->draw();
-    }
+    draw_layout_session();
 
     // Draw custom transform dialog if open
     if (custom_transform_dialog_.is_open())
@@ -1405,7 +1460,14 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                 && selection_ctx_.series)
                 selected.push_back(selection_ctx_.series);
         }
-        statistics_panel_.draw(current_figure_, selected);
+        place_tool_window();
+        if (statistics_panel_.draw(current_figure_, selected) && toasts_)
+        {
+            const size_t rows = statistics_panel_.rows().size();
+            toasts_->success(
+                "Copied statistics",
+                std::to_string(rows) + (rows == 1 ? " row" : " rows") + ", tab-separated");
+        }
     }
 
     if (shortcut_sheet_open_)
@@ -1531,7 +1593,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
 
 // ─── Measure tool overlay ───────────────────────────────────────────────────
 
-void ImGuiIntegration::draw_measure_overlay()
+void ImGuiIntegration::draw_measure_overlay(const Figure& figure)
 {
     auto*       dl     = ui::canvas_overlay_draw_list();
     const auto& colors = theme_colors();
@@ -1555,35 +1617,65 @@ void ImGuiIntegration::draw_measure_overlay()
         const auto& cursor = input_handler_->cursor_readout();
         if (hover && cursor.valid)
         {
-            double     px = 0.0;
-            double     py = 0.0;
-            const bool snapped =
-                input_handler_->measure_point_at(cursor.screen_x, cursor.screen_y, px, py);
-            const AxisMapping map(*hover);
+            double            px      = 0.0;
+            double            py      = 0.0;
+            Axes*             side    = nullptr;
+            const bool        snapped = input_handler_->measure_point_at(cursor.screen_x,
+                                                                  cursor.screen_y,
+                                                                  px,
+                                                                  py,
+                                                                  false,
+                                                                  &side);
+            const AxisMapping map(side ? *side : *hover);
             if (snapped && map.x_drawable(px) && map.y_drawable(py))
                 snap_ring(static_cast<float>(map.to_screen_x(px)),
                           static_cast<float>(map.to_screen_y(py)));
         }
         return;
     }
-    if (!ax || !(dragging || has_result))
+    const Axes* start_axes = input_handler_->measure_start_axes();
+    const Axes* end_axes   = input_handler_->measure_end_axes();
+    if (!ax || !start_axes || !end_axes || !(dragging || has_result))
         return;
+    const auto shows = [ax](const Figure* f)
+    {
+        return f
+               && std::any_of(f->axes().begin(),
+                              f->axes().end(),
+                              [ax](const auto& a) { return a.get() == ax; });
+    };
+    const Figure* shown = shows(&figure) ? &figure : nullptr;
+    if (!shown && dock_system_ && dock_system_->is_split() && get_figure_ptr_)
+        for (const auto& pane : dock_system_->get_pane_infos())
+            if (const Figure* f = get_figure_ptr_(pane.figure_index); shows(f))
+                shown = f;
+    if (!shown)
+        return;   // its tab is not in front
+    const Rect pane = ui::figure_area(shown);
+    dl->PushClipRect(ImVec2(pane.x, pane.y), ImVec2(pane.x + pane.w, pane.y + pane.h), true);
+    struct PopClip
+    {
+        ImDrawList* dl;
+        ~PopClip() { dl->PopClipRect(); }
+    } const pop_clip{dl};
 
     // Measure in data space, draw in axis space (log axes stay straight).
-    const AxisMapping map(*ax);
+    const AxisMapping map(*start_axes);
+    const AxisMapping end_map(*end_axes);
     const double      sx = input_handler_->measure_start_data_x();
     const double      sy = input_handler_->measure_start_data_y();
     const double      ex = input_handler_->measure_end_data_x();
     const double      ey = input_handler_->measure_end_data_y();
-    if (!map.x_drawable(sx) || !map.y_drawable(sy) || !map.x_drawable(ex) || !map.y_drawable(ey))
+    if (!map.x_drawable(sx) || !map.y_drawable(sy) || !end_map.x_drawable(ex)
+        || !end_map.y_drawable(ey))
         return;
     // Screen positions in double, clipped to the plot before drawing: zoomed
     // far in, an endpoint can sit millions of pixels off screen.
     const Rect&  vp     = ax->viewport();
     const double ax0    = map.to_screen_x(sx);
     const double ay0    = map.to_screen_y(sy);
-    const double bx0    = map.to_screen_x(ex);
-    const double by0    = map.to_screen_y(ey);
+    const double bx0    = end_map.to_screen_x(ex);
+    const double by0    = end_map.to_screen_y(ey);
     auto         inside = [&](double x, double y)
     { return x >= vp.x && x <= vp.x + vp.w && y >= vp.y && y <= vp.y + vp.h; };
     // Draws the visible part of a segment; returns its midpoint when drawn.
@@ -1624,27 +1716,13 @@ void ImGuiIntegration::draw_measure_overlay()
             snap_ring(static_cast<float>(bx0), static_cast<float>(by0));
     }
 
-    measure::MeasureFormat fmt = measure::measure_format(*ax, ex, ey);
-    fmt.endpoints              = true;
-    if (input_handler_->measure_start_snapped() && input_handler_->measure_end_snapped())
-    {
-        // Both ends are exact samples: full precision, not pixel precision.
-        fmt.x_resolution = 0.0;
-        fmt.y_resolution = 0.0;
-    }
-    const measure::Measurement m = measure::compute_measurement(sx,
-                                                                sy,
-                                                                ex,
-                                                                ey,
-                                                                fmt.xscale,
-                                                                fmt.yscale,
-                                                                fmt.x_unit,
-                                                                fmt.y_unit);
-    DataInteraction::draw_measurement_label(dl,
-                                            mid.x,
-                                            mid.y,
-                                            measure::measurement_lines(m, fmt),
-                                            colors);
+    DataInteraction::draw_measurement_label(
+        dl,
+        mid.x,
+        mid.y,
+        measure::measure_tool_lines({start_axes, sx, sy, input_handler_->measure_start_snapped()},
+                                    {end_axes, ex, ey, input_handler_->measure_end_snapped()}),
+        colors);
 }
 
 // ─── Tool mode and plot cursor ──────────────────────────────────────────────
@@ -1675,6 +1753,24 @@ void ImGuiIntegration::set_settings_panel(ui::settings::SettingsPanel* p)
 bool ImGuiIntegration::is_theme_settings_visible() const
 {
     return settings_panel_ && settings_panel_->is_visible() && settings_panel_->active_tab() == 0;
+}
+
+bool ImGuiIntegration::only_3d_plots() const
+{
+    return current_figure_ && !first_plot(*current_figure_) && first_axes(*current_figure_);
+}
+
+bool ImGuiIntegration::plot_is_3d() const
+{
+    if (!current_figure_)
+        return false;
+    // Only compared until the figure is seen to own it: it can be stale after a
+    // window closed.
+    if (const AxesBase* active = input_handler_ ? input_handler_->active_axes_base() : nullptr)
+        for (const auto& ax : current_figure_->all_axes())
+            if (ax.get() == active)
+                return dynamic_cast<const Axes3D*>(ax.get()) != nullptr;
+    return only_3d_plots();
 }
 
 std::string ImGuiIntegration::tool_tooltip(const char* label, ToolMode mode) const
@@ -1867,6 +1963,8 @@ void ImGuiIntegration::build_empty_ui()
 
     current_figure_ = nullptr;
     plot_cursor_    = PlotCursor::Default;   // no plot: hand the cursor back
+    if (layout_manager_)
+        layout_manager_->set_bottom_panel_height(0.0f);   // the Timeline needs a figure
 
     float dt = ImGui::GetIO().DeltaTime;
     if (theme_mgr_)
@@ -1882,10 +1980,12 @@ void ImGuiIntegration::build_empty_ui()
     // Draw welcome screen with centered logo.  WindowRuntime clears the window
     // to its background colour: a fill here would cover the scene of an add-on.
     const ImGuiIO& io = ImGui::GetIO();
-    spectra::Rect  free_area{0.0f, 0.0f, io.DisplaySize.x, io.DisplaySize.y};
+    const float    menu_h =
+        ImGui::GetFrameHeight() + 2.0f * (theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f);
+    spectra::Rect free_area{0.0f, menu_h, io.DisplaySize.x, io.DisplaySize.y - menu_h};
     if (dock_canvas_override_)
         free_area = layout_manager_->canvas_rect();
-    draw_welcome_screen(free_area.x, free_area.w, io.DisplaySize.y, dt);
+    draw_welcome_screen(free_area);
 
     // CSV files dropped or passed on the command line before any figure exists.
     process_pending_opens();
@@ -1906,11 +2006,7 @@ void ImGuiIntegration::build_empty_ui()
         draw_csv_dialog();
 
     // A layout may be opened from the welcome screen too (startup --layout).
-    if (layout_session_)
-    {
-        layout_session_->poll();
-        layout_session_->draw();
-    }
+    draw_layout_session();
 
     // Panels can be opened while no figure exists: open a log, then drop a field
     // to create one.
@@ -1995,7 +2091,7 @@ void ImGuiIntegration::region_csv_action(bool        export_csv,
     if (!csv_export_dialog_ || !current_figure_ || !axes)
         return;
     if (export_csv)
-        csv_export_dialog_->export_region(axes, x_min, x_max);
+        csv_export_dialog_->export_region(*current_figure_, axes, x_min, x_max);
     else
         csv_export_dialog_->copy_region(*current_figure_, axes, x_min, x_max);
 }
@@ -2089,7 +2185,8 @@ void ImGuiIntegration::open_csv_with_dialog()
                         [this](const std::string& path) { load_csv_into_dialog(path); });
 }
 
-void ImGuiIntegration::open_log_with_dialog()
+void ImGuiIntegration::open_log_with_dialog(const std::string&                      folder,
+                                            std::function<void(const std::string&)> chosen)
 {
     if (!log_browser_panel_)
         return;
@@ -2101,8 +2198,13 @@ void ImGuiIntegration::open_log_with_dialog()
     ask_open_path_async("Open Log File",
                         std::move(patterns),
                         "Log files",
-                        data_folder(),
-                        [this](const std::string& path) { open_log_file(path); });
+                        folder.empty() ? data_folder() : folder,
+                        [this, chosen = std::move(chosen)](const std::string& path)
+                        {
+                            if (chosen)
+                                chosen(path);
+                            open_log_file(path);
+                        });
 }
 
 bool ImGuiIntegration::open_log_file(const std::string& path)
@@ -2112,9 +2214,8 @@ bool ImGuiIntegration::open_log_file(const std::string& path)
     // One browser: the Log Browser window when it is on screen, else the
     // docked Data sidebar, which lists the file's fields too ("Log Files").
     // Without a sidebar the window is raised.
-    const bool in_sidebar = data_sidebar_ && !log_browser_panel_->is_visible();
-    if (app_shell_)
-        app_shell_->set_panel_visible(in_sidebar ? "core.data" : "core.logs", true);
+    const bool shown      = log_browser_panel_->is_visible();
+    const bool in_sidebar = data_sidebar_ && !shown;
     using OpenState       = ui::logs::LogBrowserPanel::OpenState;
     const OpenState state = log_browser_panel_->open(
         path,
@@ -2126,13 +2227,8 @@ bool ImGuiIntegration::open_log_file(const std::string& path)
                 toasts_->error("Could not open " + std::filesystem::path(path).filename().string(),
                                log_browser_panel_->status());
         });
-    if (in_sidebar)
-    {
-        // open() raises the window; keep it closed.
-        log_browser_panel_->set_visible(false);
-        if (app_shell_)
-            app_shell_->set_panel_visible("core.logs", false);
-    }
+    // open() raises the window; panels only change once the file is read.
+    log_browser_panel_->set_visible(shown);
     if (state == OpenState::Opened)
         finish_log_open(path, in_sidebar);
     return state != OpenState::Failed;
@@ -2140,10 +2236,24 @@ bool ImGuiIntegration::open_log_file(const std::string& path)
 
 void ImGuiIntegration::finish_log_open(const std::string& path, bool in_sidebar)
 {
+    if (app_shell_)
+        app_shell_->set_panel_visible(in_sidebar ? "core.data" : "core.logs", true);
     pending_log_reveal_          = in_sidebar;
     log_reveal_figure_requested_ = false;
     if (settings_store_)
         settings_store_->add_recent_file(path);
+    if (!toasts_ || log_browser_panel_->files().empty())
+        return;
+    const auto&      file      = log_browser_panel_->files().back();
+    const auto&      missing   = file.reader->warnings();
+    constexpr size_t MOST_SAID = 3;
+    std::string      text;
+    for (size_t i = 0; i < missing.size() && i < MOST_SAID; ++i)
+        text += (i ? "\n" : "") + missing[i];
+    if (missing.size() > MOST_SAID)
+        text += "\n" + std::to_string(missing.size() - MOST_SAID) + " more in the Log Browser";
+    if (!text.empty())
+        toasts_->warning("Not all of " + file.name + " could be read", text);
 }
 
 void ImGuiIntegration::open_file_with_dialog()
@@ -2299,8 +2409,13 @@ std::string ImGuiIntegration::csv_dialog_title() const
     return visual_order(title);
 }
 
-void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
+void ImGuiIntegration::load_csv_into_dialog(const std::string& file)
 {
+    // "imu.csv" of the command line: series remember their file by its path.
+    std::error_code   ec;
+    const std::string path = std::filesystem::path(file).is_relative()
+                                 ? std::filesystem::absolute(file, ec).lexically_normal().string()
+                                 : file;
     // Opened directly (file dialog, automation) rather than from the queue.
     if (csv_batch_total_ == 0 || csv_batch_index_ >= csv_batch_total_)
     {
@@ -2308,10 +2423,16 @@ void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
         csv_batch_index_ = 0;
     }
     ++csv_batch_index_;
-    csv_file_path_   = path;
-    csv_data_loaded_ = false;
+    csv_file_path_      = path;
+    csv_data_loaded_    = false;
+    csv_import_options_ = false;
+    csv_reload_count_   = 0;
     csv_error_.clear();
+    start_csv_load(path, {});
+}
 
+void ImGuiIntegration::start_csv_load(const std::string& path, const CsvOptions& options)
+{
     // Small files parse faster than a thread starts; large ones (a 2M-row
     // file takes seconds) go to a worker so the window stays responsive.
     static constexpr std::uintmax_t ASYNC_THRESHOLD_BYTES = 4u * 1024u * 1024u;
@@ -2319,19 +2440,35 @@ void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
     const std::uintmax_t            size = std::filesystem::file_size(path, ec);
     if (ec || size < ASYNC_THRESHOLD_BYTES)
     {
-        finish_csv_load(path, std::make_shared<const CsvData>(parse_csv(path)));
+        finish_csv_load(
+            path,
+            std::make_shared<const CsvData>(parse_csv(path, nullptr, nullptr, options)));
         return;
     }
     csv_load_       = std::make_unique<CsvLoadJob>();
     csv_load_->path = path;
     csv_load_->result =
         std::async(std::launch::async,
-                   [path, progress = &csv_load_->progress, cancel = &csv_load_->cancel]()
-                   { return parse_csv(path, progress, cancel); });
+                   [path, options, progress = &csv_load_->progress, cancel = &csv_load_->cancel]()
+                   { return parse_csv(path, progress, cancel, options); });
 }
 
 void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data)
 {
+    if (csv_data_loaded_ && data && !data->error.empty())
+    {
+        // Read again with other options, which do not fit: back to the picker.
+        if (toasts_)
+            toasts_->error("These import options do not fit the file", data->error);
+        csv_dialog_open_ = true;
+        return;
+    }
+    // Plotted before, and it is another file now, or nobody knows (a layout,
+    // or closed in the Data panel): offer to replace its curves.
+    if (const auto* csv = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr;
+        !csv_data_loaded_ && csv && inspector_.live_figures()
+        && (csv->file_id(path) == 0 || csv->curves_outdated(path)))
+        csv_reload_count_ = count_csv_series(inspector_.live_figures()(), path);
     csv_file_path_   = path;
     csv_error_       = data ? data->error : "Could not read the file";
     csv_data_loaded_ = csv_error_.empty();
@@ -2352,6 +2489,9 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
         settings_store_->add_recent_file(path);
     csv_dialog_open_      = true;
     csv_dialog_appearing_ = true;
+    // Not read as a plain table: the choices are at hand.
+    if (!csv_problems(*data).empty() || data->header_line > data->first_lines.front().first)
+        csv_import_options_ = true;
     // Loaded files stay browsable in the Data sidebar (same data, not a copy).
     if (data_sidebar_ && data_sidebar_->csv_provider())
         data_sidebar_->csv_provider()->add_file(csv_file_path_, std::move(data));
@@ -2359,12 +2499,7 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
 
 bool ImGuiIntegration::csv_target_has_other_data() const
 {
-    if (!current_figure_)
-        return false;
-    const size_t slash = csv_file_path_.find_last_of("/\\");
-    return figure_has_other_data(
-        *current_figure_,
-        slash == std::string::npos ? csv_file_path_ : csv_file_path_.substr(slash + 1));
+    return current_figure_ && figure_has_other_data(*current_figure_, csv_file_path_);
 }
 
 const WelcomeRecent& ImGuiIntegration::recent()
@@ -2375,9 +2510,8 @@ const WelcomeRecent& ImGuiIntegration::recent()
     return recent_;
 }
 
-void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float display_h, float dt)
+void ImGuiIntegration::draw_welcome_screen(const spectra::Rect& area)
 {
-    (void)dt;
     namespace tokens   = ui::tokens;
     const auto& colors = theme_colors();
     ImDrawList* bg     = ImGui::GetBackgroundDrawList();
@@ -2385,10 +2519,8 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     // Sizes below are for 100 %.
     const float scale = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
 
-    // Menu bar height offset
-    const float menu_h    = ImGui::GetFrameHeight() + 2.0f * scale;
-    const float content_h = std::max(0.0f, display_h - menu_h);
-    const float cx        = std::floor(left + display_w * 0.5f);
+    const float content_h = std::max(0.0f, area.h);
+    const float cx        = std::floor(area.x + area.w * 0.5f);
 
     ImFont*     body_font    = ImGui::GetFont();
     const float body_size    = ImGui::GetFontSize();
@@ -2438,10 +2570,10 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     const float side     = tokens::SPACE_6 * scale;
     const float col_gap  = tokens::SPACE_12 * scale;
     const float wide_col = 300.0f * scale;
-    const bool  two_cols = display_w >= 2.0f * wide_col + col_gap + 2.0f * side;
+    const bool  two_cols = area.w >= 2.0f * wide_col + col_gap + 2.0f * side;
     const float col_w =
         two_cols ? wide_col
-                 : std::max(160.0f * scale, std::min(360.0f * scale, display_w - 2.0f * side));
+                 : std::max(160.0f * scale, std::min(360.0f * scale, area.w - 2.0f * side));
     const float footer_h      = 64.0f * scale;
     const float avail_h       = std::max(0.0f, content_h - footer_h - tokens::SPACE_4 * scale);
     const float start_h       = header_h + row_h * static_cast<float>(actions.size());
@@ -2478,7 +2610,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     recent.resize(std::min(recent.size(), recent_rows));
 
     const float total_h = hero_height() + cols_height(recent_rows);
-    float       y       = menu_h + std::max(tokens::SPACE_4 * scale, (avail_h - total_h) * 0.45f);
+    float       y       = area.y + std::max(tokens::SPACE_4 * scale, (avail_h - total_h) * 0.45f);
 
     // ── Logo, title, subtitle ──
     if (show_hero)
@@ -2659,7 +2791,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
             if (row("##recent", icon, false, item.name, item.folder, item.kind))
                 clicked_recent = static_cast<int>(i);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-                ImGui::SetTooltip("%s", visual_order(item.path).c_str());
+                ui::widgets::tooltip(visual_order(item.path).c_str());
             ImGui::PopID();
         }
     }
@@ -2695,12 +2827,11 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
         welcome_command_shortcut(command_registry_, shortcut_manager_, "app.command_palette");
     if (!palette.empty())
         hint += "  \xC2\xB7  " + palette + "  Command palette";
-    if (body_font->CalcTextSizeA(small_size, FLT_MAX, 0.0f, hint.c_str()).x
-        > display_w - 2.0f * side)
+    if (body_font->CalcTextSizeA(small_size, FLT_MAX, 0.0f, hint.c_str()).x > area.w - 2.0f * side)
         hint = "Drop CSV, ULog or MCAP files anywhere";
     centered_text(body_font,
                   small_size,
-                  display_h - 52.0f * scale,
+                  area.y + area.h - 52.0f * scale,
                   ui::to_imu32(colors.text_secondary, 0.9f),
                   hint.c_str());
     {
@@ -2711,7 +2842,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
     #endif
         centered_text(body_font,
                       11.0f * scale,
-                      display_h - 28.0f * scale,
+                      area.y + area.h - 28.0f * scale,
                       ui::to_imu32(colors.text_tertiary, 0.86f),
                       ver);
     }
@@ -2761,6 +2892,18 @@ void ImGuiIntegration::after_present() const
     ui::release_platform_windows();
 }
 
+namespace
+{
+// An active item that uses the pointer (a slider being dragged, text being
+// selected).  A text field that only has the caret does not: the wheel and a
+// press over the plot are the plot's, and the press ends the text entry.
+bool active_item_holds_mouse()
+{
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    return g.ActiveId != 0 && (g.ActiveId != g.InputTextState.ID || ImGui::IsAnyMouseDown());
+}
+}   // namespace
+
 bool ImGuiIntegration::wants_capture_mouse() const
 {
     return capture_mouse(true);
@@ -2789,11 +2932,10 @@ bool ImGuiIntegration::capture_mouse(bool count_last_frame_item) const
     // IsAnyItemHovered() also counts the item hovered last frame.
     bool any_item_hovered = count_last_frame_item ? ImGui::IsAnyItemHovered()
                                                   : ImGui::GetCurrentContext()->HoveredId != 0;
-    bool any_item_active  = ImGui::IsAnyItemActive();
 
     // If an ImGui item is actively being interacted with (e.g. dragging a slider),
     // always capture — regardless of cursor position.
-    if (any_item_active)
+    if (active_item_holds_mouse())
         return true;
 
     if (layout_manager_)
@@ -2820,7 +2962,7 @@ bool ImGuiIntegration::wants_capture_mouse_at(float x, float y) const
 {
     if (!initialized_)
         return false;
-    if (ImGui::GetTopMostPopupModal() != nullptr || ImGui::IsAnyItemActive())
+    if (ImGui::GetTopMostPopupModal() != nullptr || active_item_holds_mouse())
         return true;
     if (layout_manager_)
     {
@@ -2845,7 +2987,7 @@ bool ImGuiIntegration::modal_open() const
 
 bool ImGuiIntegration::popup_open() const
 {
-    return initialized_ && ui::list_or_menu_open();
+    return initialized_ && (ui::list_or_menu_open() || ui::dialog_has_keys());
 }
 
 bool ImGuiIntegration::wants_capture_keyboard() const

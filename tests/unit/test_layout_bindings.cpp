@@ -25,6 +25,12 @@
 #include "daemon/topic_registry.hpp"
 #include "env_guard.hpp"
 #include "math/data_transform.hpp"
+#include "ui/commands/ops_undo.hpp"
+#include "ui/commands/series_transform.hpp"
+#include "ui/commands/transform_steps.hpp"
+#include "ui/commands/undo_manager.hpp"
+#include "ui/data/csv_plot.hpp"
+#include "ui/data/time_axis.hpp"
 #include "ui/workspace/binding_resolver.hpp"
 #include "core/data_binding.hpp"
 #include "ui/workspace/layout.hpp"
@@ -83,7 +89,7 @@ class FakeCsv : public CsvBindingProvider
     {
         return files.count(file_name) ? "/fake/" + file_name : std::string{};
     }
-    const CsvData& load(const std::string& path) override
+    const CsvData& load(const std::string& path, const CsvOptions&) override
     {
         static const CsvData missing = []
         {
@@ -232,7 +238,7 @@ TEST(DataBindingUri, SpecialCharactersArePercentEncoded)
     EXPECT_EQ(*tp, t);
 }
 
-TEST(DataBindingUri, UlogIsReserved)
+TEST(DataBindingUri, UlogRoundTrip)
 {
     auto b = parse_data_binding("ulog://vehicle_attitude.q[0]");
     ASSERT_TRUE(b);
@@ -245,6 +251,46 @@ TEST(DataBindingUri, UlogIsReserved)
     auto        rt = parse_data_binding(format_data_binding(dotted));
     ASSERT_TRUE(rt);
     EXPECT_EQ(*rt, dotted);
+}
+
+// The field of a recording that is not a ULog.
+TEST(DataBindingUri, LogRoundTrip)
+{
+    const auto b = parse_data_binding("log:///imu.angular_velocity.x");
+    ASSERT_TRUE(b);
+    EXPECT_EQ(*b, (DataBinding{BindingScheme::Log, "/imu", "angular_velocity.x", "", ""}));
+    EXPECT_EQ(format_data_binding(*b), "log:///imu.angular_velocity.x");
+    EXPECT_FALSE(parse_data_binding("log:///imu"));
+}
+
+TEST(DataBindingUri, TransformStepsRoundTrip)
+{
+    DataBinding b;
+    b.scheme = BindingScheme::Csv;
+    b.source = "flight.csv";
+    b.field  = "alt";
+    b.steps  = "Scale:2.5;Clamp:-1:5";
+    EXPECT_EQ(format_data_binding(b), "csv://flight.csv?steps=Scale:2.5;Clamp:-1:5#alt");
+    EXPECT_EQ(parse_data_binding(format_data_binding(b)), b);
+    b.x_field = "t";
+    b.x_dates = "dmy";
+    EXPECT_EQ(parse_data_binding(format_data_binding(b)), b);
+    b        = {};
+    b.scheme = BindingScheme::Ulog;
+    b.source = "sensor_gps/1";
+    b.field  = "a?steps=b.c";
+    b.steps  = "my filter & more";
+    EXPECT_EQ(parse_data_binding(format_data_binding(b)), b);
+
+    // The same column, but other data.
+    EXPECT_FALSE(same_csv_binding("csv://a.csv#alt", "csv://a.csv?steps=Abs#alt"));
+
+    // How to read the file.
+    b = *parse_data_binding("csv://scope.csv?read=header:6;separator:tab&steps=Abs#CH1");
+    EXPECT_EQ(b.read, "header:6;separator:tab");
+    EXPECT_EQ(b.steps, "Abs");
+    EXPECT_EQ(b.x_field, "");
+    EXPECT_EQ(format_data_binding(b), "csv://scope.csv?read=header:6;separator:tab&steps=Abs#CH1");
 }
 
 TEST(DataBindingUri, MalformedUrisAreRejected)
@@ -331,6 +377,43 @@ TEST(LayoutFile, SaveStoresBindingsAndNoSessionState)
     EXPECT_EQ(text.find("\"point_count\": 3"), std::string::npos);
     EXPECT_EQ(text.find("x_data"), std::string::npos);
     fs::remove(path);
+}
+
+// The events and flight modes of a log, whose samples a layout does not hold,
+// opened as "Armed [unresolved: no data source]".
+TEST(LayoutFile, ReferenceLinesWithoutASourceAreLeftOut)
+{
+    auto  fig = make_dashboard();
+    Axes& ax  = *fig->axes_mut()[0];
+    ax.vline(1.0).label("Armed");
+    const std::vector<float> x{0.0f, 1.0f}, lo{0.0f, 0.0f}, hi{1.0f, 1.0f};
+    ax.band(x, lo, hi).label("Hold").set_reference_line(true);
+    ax.vline(2.0).label("t0").set_data_binding(csv_binding_uri("flight.csv", "", "t0"));
+    ax.line().label("no source");
+
+    const WorkspaceData      data = capture_layout(*fig);
+    std::vector<std::string> names;
+    for (const auto& s : data.figures.at(0).series)
+        names.push_back(s.name);
+    EXPECT_EQ(names, (std::vector<std::string>{"accel_x", "t0", "no source", "temp", "alt"}));
+}
+
+// The figures before the cut opened without a word, and saving lost the rest.
+TEST(LayoutFile, ACutOffFileIsRefused)
+{
+    auto fig = make_dashboard();
+    fig->subplot(2, 1, 1).title("a \"quoted\" } ] title \\");
+    const std::string whole = Workspace::serialize_json(capture_layout(*fig));
+    WorkspaceData     data;
+    ASSERT_TRUE(Workspace::deserialize_json(whole, data));
+    EXPECT_TRUE(Workspace::deserialize_json(whole + "\r\n  \n", data));
+    const size_t last = whole.rfind('}');
+    for (size_t size = 0; size <= last; ++size)
+    {
+        WorkspaceData cut;
+        ASSERT_FALSE(Workspace::deserialize_json(whole.substr(0, size), cut)) << size;
+    }
+    EXPECT_FALSE(Workspace::deserialize_json(whole + "}", data));
 }
 
 TEST(LayoutFile, RoundTripPreservesStylesLimitsAndTransforms)
@@ -640,7 +723,7 @@ TEST(LayoutResolve, UnresolvedBindingsAreLabelledAndCanBeReplaced)
     ASSERT_TRUE(rebind_slot(result.slots[1], "csv://other.csv#temp", registry, resolver));
     EXPECT_EQ(result.slots[1].result.status, BindingStatus::Bound);
     EXPECT_EQ(temp->label(), "temp");
-    EXPECT_EQ(temp->data_binding(), "csv://other.csv#temp");
+    EXPECT_EQ(temp->data_binding(), "csv:///fake/other.csv#temp");   // the very file
     ASSERT_EQ(temp->point_count(), 2u);
     EXPECT_FLOAT_EQ(temp->y_data()[1], 5.0f);   // the axes' transform still applies
 
@@ -649,7 +732,7 @@ TEST(LayoutResolve, UnresolvedBindingsAreLabelledAndCanBeReplaced)
     EXPECT_EQ(result.slots[2].result.status, BindingStatus::Unresolved);
     EXPECT_NE(result.slots[2].result.message.find("nope"), std::string::npos);
 
-    // ULog bindings are reserved, not resolved yet.
+    // Without a log there is nothing to take a log's field from.
     ASSERT_TRUE(rebind_slot(result.slots[0], "ulog://vehicle_attitude.roll", registry, resolver));
     EXPECT_EQ(result.slots[0].result.status, BindingStatus::Unresolved);
 
@@ -722,6 +805,25 @@ TEST(LayoutResolve, FileCsvProviderSearchesDirsAndPickedFiles)
     csv.set_file("teammate.csv", other.string());
     EXPECT_EQ(fs::path(csv.locate("teammate.csv")), other);
     fs::remove_all(dir);
+}
+
+// df.to_csv() of pandas writes no name for the index: ",temp,volt".  A layout
+// calls that column what the app shows, "Column 1".
+TEST(LayoutResolve, AColumnWithoutAHeaderIsFound)
+{
+    FakeCsv csv;
+    csv.files["log.csv"] = parse_csv_text(",temp,Column 5,\n0,20,1,7\n1,21,2,8\n");
+    BindingResolver resolver(nullptr, &csv);
+    LineSeries      s;
+    ASSERT_EQ(resolver.resolve("csv://log.csv?x=Column 1#temp", s, 1, 0).status,
+              BindingStatus::Bound);
+    EXPECT_EQ(s.x_at(1) + s.x_offset(), 1.0);
+    EXPECT_EQ(resolver.resolve("csv://log.csv#Column 4", s, 1, 0).status, BindingStatus::Bound);
+    // A column of that name comes first; a named one is not "Column 2".
+    ASSERT_EQ(resolver.resolve("csv://log.csv#Column 5", s, 1, 0).status, BindingStatus::Bound);
+    EXPECT_EQ(s.y_at(1) + s.y_offset(), 2.0);
+    EXPECT_EQ(resolver.resolve("csv://log.csv#Column 2", s, 1, 0).status,
+              BindingStatus::Unresolved);
 }
 
 // Wide values with small changes: a 0.01 Pa step on 101325 Pa, 7 decimals of
@@ -860,16 +962,31 @@ namespace
 // holds.
 struct OpenedLayout
 {
+    OpenedLayout() { session.set_figure_registry(&registry); }
     explicit OpenedLayout(const std::string& layout, std::vector<std::string> other_dirs = {})
+        : OpenedLayout()
+    {
+        open(layout, std::move(other_dirs));
+    }
+
+    void open(const std::string& layout, std::vector<std::string> other_dirs = {})
     {
         WorkspaceData data;
         EXPECT_TRUE(Workspace::load(layout, data));
-        session.set_figure_registry(&registry);
-        for (const auto& dir : Workspace::layout_search_dirs(data, layout, other_dirs))
-            session.csv_provider().add_search_dir(dir);
+        session.csv_provider().search_first(
+            Workspace::layout_search_dirs(data, layout, other_dirs));
         auto result = instantiate_layout(data, registry, session.resolver());
         figure      = registry.get(result.figure_ids.at(0));
         session.adopt(std::move(result));
+    }
+
+    // Column 1 of a CSV file against column 0, as from the Data panel.
+    void plot(const fs::path& csv)
+    {
+        if (!figure)
+            figure = registry.get(registry.register_figure(std::make_unique<Figure>()));
+        Axes& ax = figure->axes().empty() ? figure->subplot(1, 1, 1) : *figure->axes()[0];
+        EXPECT_NE(plot_csv_column(ax, parse_csv(csv.string()), csv.string(), 0, 1), nullptr);
     }
 
     // File > Export > Shareable Layout.
@@ -902,6 +1019,14 @@ struct OpenedLayout
     LayoutSession  session;
     Figure*        figure = nullptr;
 };
+
+// The binding @p uri with its file name replaced by the path @p file.
+std::string in_folder_of(const std::string& uri, const fs::path& file)
+{
+    auto binding    = parse_data_binding(uri);
+    binding->source = file.generic_string();
+    return format_data_binding(*binding);
+}
 
 void write_text(const fs::path& path, const std::string& text)
 {
@@ -949,10 +1074,14 @@ TEST(LayoutSession, AReplacedCsvIsWhatIsSaved)
                                                "csv://other.csv#a",
                                                "csv://day 2.csv#a",
                                                "csv://day 2.csv#b"};
+    const std::vector<fs::path>    files    = {root / "d2/day 2.csv",
+                                               root / "d1/other.csv",
+                                               root / "d2/day 2.csv",
+                                               root / "d2/day 2.csv"};
     for (size_t i = 0; i < expected.size(); ++i)
     {
         EXPECT_EQ(first.session.slots()[i].uri, expected[i]);
-        EXPECT_EQ(first.series(i).data_binding(), expected[i]);
+        EXPECT_EQ(first.series(i).data_binding(), in_folder_of(expected[i], files[i]));
     }
     EXPECT_EQ(fs::path(first.file(0)), root / "d2/day 2.csv");
     EXPECT_EQ(fs::path(first.file(1)), root / "d1/other.csv");
@@ -966,12 +1095,440 @@ TEST(LayoutSession, AReplacedCsvIsWhatIsSaved)
     first.export_to(second);
     OpenedLayout reopened(second, {(root / "d1").string()});
     for (size_t i = 0; i < expected.size(); ++i)
-        EXPECT_EQ(reopened.series(i).data_binding(), expected[i]);
+    {
+        EXPECT_EQ(reopened.session.slots()[i].uri, expected[i]);
+        EXPECT_EQ(reopened.series(i).data_binding(), in_folder_of(expected[i], files[i]));
+    }
     EXPECT_EQ(reopened.session.unresolved_count(), 1u);
     EXPECT_EQ(reopened.first_y(0), 10.0);
     EXPECT_EQ(reopened.line(0).x_offset() + reopened.line(0).x_at(0), 1709251200.0);   // 1 March
     EXPECT_EQ(reopened.first_y(1), 7.0);
     EXPECT_EQ(reopened.first_y(2), 10.0);
+    fs::remove_all(root);
+}
+
+// Two runs with an imu.csv each, plotted together.
+TEST(LayoutSession, TwoCsvFilesOfOneNameStayTwo)
+{
+    const fs::path root = temp_path("two_runs");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    write_text(root / "a/run1/imu.csv", "t,ax\n0,1\n");
+    write_text(root / "a/run2/imu.csv", "t,ax\n0,30\n");
+    write_text(root / "a/run2/gps.csv", "t,ax\n0,500\n");
+    fs::create_directories(root / "a/layouts");
+
+    OpenedLayout plotted;
+    plotted.plot(root / "a/run1/imu.csv");
+    plotted.plot(root / "a/run2/imu.csv");
+    plotted.plot(root / "a/run2/gps.csv");
+    for (const char* folder : {"layouts", "run1", "run2"})
+    {
+        const std::string layout = (root / "a" / folder / "dash.spectra").string();
+        plotted.export_to(layout);
+        OpenedLayout opened(layout);
+        EXPECT_EQ(opened.session.unresolved_count(), 0u) << folder;
+        EXPECT_EQ(opened.first_y(0), 1.0) << folder;
+        EXPECT_EQ(opened.first_y(1), 30.0) << folder;
+        EXPECT_EQ(opened.first_y(2), 500.0) << folder;
+        // The name alone stands for no run but one next to the layout.
+        EXPECT_EQ(opened.session.slots()[0].uri == "csv://imu.csv?x=t#ax",
+                  folder == std::string("run1"));
+        EXPECT_EQ(opened.session.slots()[1].uri == "csv://imu.csv?x=t#ax",
+                  folder == std::string("run2"));
+        EXPECT_EQ(opened.session.slots()[2].uri, "csv://gps.csv?x=t#ax") << folder;
+
+        // It is shared: no folder of this PC is in it.
+        std::ifstream     in(layout);
+        const std::string text((std::istreambuf_iterator<char>(in)), {});
+        EXPECT_EQ(text.find(root.filename().string()), std::string::npos) << text;
+    }
+
+    // On another PC, and there without the first run.
+    fs::rename(root / "a", root / "b");
+    EXPECT_EQ(OpenedLayout((root / "b/layouts/dash.spectra").string()).first_y(1), 30.0);
+    fs::remove(root / "b/run1/imu.csv");
+    OpenedLayout one_run((root / "b/layouts/dash.spectra").string());
+    EXPECT_EQ(one_run.session.unresolved_count(), 1u) << "the second run is not the first one";
+    EXPECT_EQ(one_run.session.slots()[0].result.status, BindingStatus::Unresolved);
+    fs::remove_all(root);
+}
+
+// The import options that the user chose for a file are part of its series.
+TEST(LayoutSession, AFileIsReadWithItsImportOptions)
+{
+    const fs::path root = temp_path("import");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    write_text(root / "scope.csv", "a;b\n1;2\n3;1.234,5\nt;v\n7;1.234,5\n8;2,5\n");
+    const std::string path = (root / "scope.csv").string();
+    OpenedLayout      plotted;
+    plotted.figure =
+        plotted.registry.get(plotted.registry.register_figure(std::make_unique<Figure>()));
+    const CsvOptions options{.header_line = 4, .decimal = ','};
+    ASSERT_NE(plot_csv_column(plotted.figure->subplot(1, 1, 1),
+                              parse_csv(path, nullptr, nullptr, options),
+                              path,
+                              0,
+                              1),
+              nullptr);
+    plotted.export_to((root / "scope.spectra").string());
+
+    OpenedLayout opened((root / "scope.spectra").string());
+    ASSERT_EQ(opened.session.unresolved_count(), 0u);
+    EXPECT_EQ(opened.first_y(0), 1234.5);
+    EXPECT_EQ(opened.series(0).data_binding(), plotted.series(0).data_binding());
+    // The same file as it reads by itself.
+    ASSERT_TRUE(opened.session.rebind(0, "csv://scope.csv#a"));
+    EXPECT_EQ(opened.line(0).point_count(), 5u);
+    fs::remove_all(root);
+}
+
+// A layout opened with a file of another time: the plots show its data.
+TEST(LayoutSession, TheViewFollowsAnotherFile)
+{
+    const fs::path root = temp_path("view");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const auto write_log = [&](const char* name, int t0, double scale)
+    {
+        std::string csv = "t,a,b,c\n";
+        for (int i = 0; i < 100; ++i)
+        {
+            const std::string v = "," + std::to_string(scale * i);
+            csv += std::to_string(t0 + i) + v + v + v + "\n";
+        }
+        write_text(root / name, csv);
+    };
+    write_log("run.csv", 1700000000, 1.0);
+    write_log("later.csv", 1700005000, 1.0);
+    write_log("volts.csv", 1700000000, 1000.0);
+
+    OpenedLayout plotted;
+    plotted.figure =
+        plotted.registry.get(plotted.registry.register_figure(std::make_unique<Figure>()));
+    CsvPlotRequest request;
+    request.path   = (root / "run.csv").string();
+    request.data   = std::make_shared<const CsvData>(parse_csv(request.path));
+    request.y_cols = {1, 2, 3};
+    request.layout = CsvPlotLayout::Subplots;
+    ASSERT_EQ(plot_csv_selection(*plotted.figure, nullptr, request), 3u);
+    const std::string fitted = (root / "fitted.spectra").string();
+    const std::string zoomed = (root / "zoomed.spectra").string();
+    plotted.export_to(fitted);
+    plotted.figure->axes()[1]->xlim(1700000010.25, 1700000020.5);
+    for (auto& ax : plotted.figure->axes())
+        ax->ylim(5.0, 25.0);
+    plotted.export_to(zoomed);
+    using Limits    = std::vector<std::array<double, 4>>;
+    const auto view = [](const OpenedLayout& l)
+    {
+        Limits out;
+        for (const auto& ax : l.figure->axes())
+        {
+            const auto x = ax->x_limits();
+            const auto y = ax->y_limits();
+            out.push_back({x.min, x.max, y.min, y.max});
+        }
+        return out;
+    };
+    const auto shows = [&](const OpenedLayout& l, double x0, double x1, double y1)
+    {
+        for (const auto& [x_min, x_max, y_min, y_max] : view(l))
+        {
+            EXPECT_TRUE(x_min <= x0 && x_min > x0 - 10 && x_max >= x1 && x_max < x1 + 10)
+                << std::fixed << x_min << " " << x_max;
+            EXPECT_TRUE(y_min <= 0 && y_max >= y1 && y_max < y1 * 1.2) << y_min << " " << y_max;
+        }
+    };
+
+    // Saved with all data in view: all of it again, also from another file.
+    OpenedLayout opened(fitted);
+    shows(opened, 1700000000, 1700000099, 99);
+    ASSERT_EQ(opened.session.use_csv_file("run.csv", (root / "later.csv").string()), 3u);
+    shows(opened, 1700005000, 1700005099, 99);
+
+    // A zoomed view stays as it was, to the digit, while it shows something.
+    const Limits zoom = {{1700000010.25, 1700000020.5, 5.0, 25.0},
+                         {1700000010.25, 1700000020.5, 5.0, 25.0},
+                         {1700000010.25, 1700000020.5, 5.0, 25.0}};
+    OpenedLayout detail(zoomed);
+    EXPECT_EQ(view(detail), zoom);
+    // The same time in other units: only the values are fitted.
+    ASSERT_EQ(detail.session.use_csv_file("run.csv", (root / "volts.csv").string()), 3u);
+    for (const auto& [x_min, x_max, y_min, y_max] : view(detail))
+    {
+        EXPECT_EQ(x_min, 1700000010.25);
+        EXPECT_EQ(x_max, 1700000020.5);
+        EXPECT_GE(y_max, 99000.0);
+    }
+    ASSERT_EQ(detail.session.use_csv_file("volts.csv", (root / "later.csv").string()), 3u);
+    shows(detail, 1700005000, 1700005099, 99);
+
+    // The file of the layout is gone and another one is picked.
+    fs::remove(root / "run.csv");
+    for (const std::string& layout : {fitted, zoomed})
+    {
+        OpenedLayout empty(layout);
+        ASSERT_EQ(empty.session.unresolved_count(), 3u);
+        ASSERT_EQ(empty.session.use_csv_file("run.csv", (root / "later.csv").string()), 3u);
+        shows(empty, 1700005000, 1700005099, 99);
+    }
+    fs::remove_all(root);
+}
+
+// Transforms > Scale and the like: the layout applies them to the file again.
+TEST(LayoutSession, TransformedSeriesAreTransformedAgain)
+{
+    const fs::path root = temp_path("transforms");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    std::string csv = "t,alt\n";
+    for (int i = 0; i < 16; ++i)
+        csv += std::to_string(1700000000 + i) + "," + std::to_string(i * i - 50) + ".25\n";
+    write_text(root / "data.csv", csv);
+
+    OpenedLayout plotted;
+    plotted.plot(root / "data.csv");
+    Axes&       ax = *plotted.figure->axes()[0];
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        {[] { return std::vector<FigureId>{1}; }, [&](FigureId) { return plotted.figure; }});
+    SeriesTransformHooks hooks;
+    hooks.figure_of  = [&](Axes*) { return plotted.figure; };
+    const auto apply = [&](const std::string&     name,
+                           TransformType          type,
+                           const TransformParams& params,
+                           SeriesTransformMode    mode)
+    {
+        SeriesTransformSpec spec;
+        if (type == TransformType::Custom)
+        {
+            ASSERT_TRUE(make_registry_transform_spec(name, spec));
+        }
+        else
+        {
+            const DataTransform transform(type, params);
+            spec.fn = [transform](const auto& x, const auto& y, auto& x_out, auto& y_out)
+            { transform.apply_y(x, y, x_out, y_out); };
+            spec.suffix     = name;
+            spec.x_absolute = type == TransformType::FFT;
+            spec.step       = transform_step(name, params);
+        }
+        const auto result =
+            apply_series_transform({{&ax, ax.series_mut()[0].get()}}, spec, mode, &undo, hooks);
+        EXPECT_EQ(result.applied, 1u) << name;
+    };
+
+    TransformParams p;
+    p.scale_factor = -2.1f;
+    p.offset_value = 0.3f;
+    p.clamp_min    = -150.5f;
+    p.clamp_max    = 60.0f;
+    p.fft_db = p.fft_remove_dc = true;
+    const std::string raw      = plotted.series(0).data_binding();
+    apply("Scale", TransformType::Scale, p, SeriesTransformMode::Overwrite);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(plotted.series(0).data_binding(), raw);
+    ASSERT_TRUE(undo.redo());
+    EXPECT_NE(plotted.series(0).data_binding(), raw);
+    apply("Clamp", TransformType::Clamp, p, SeriesTransformMode::Overwrite);
+    apply("sqrt", TransformType::Custom, p, SeriesTransformMode::Copy);
+    apply("Offset", TransformType::Offset, p, SeriesTransformMode::Copy);
+    apply("Derivative", TransformType::Custom, p, SeriesTransformMode::Copy);
+    apply("FFT", TransformType::FFT, p, SeriesTransformMode::NewSubplot);
+    ASSERT_EQ(plotted.figure->axes().size(), 2u);
+
+    const std::string layout = (root / "dash.spectra").string();
+    plotted.export_to(layout);
+    OpenedLayout opened(layout);
+    EXPECT_EQ(opened.session.unresolved_count(), 0u);
+    const auto samples = [](Figure& fig)
+    {
+        std::vector<std::pair<std::string, std::vector<double>>> out;
+        for (const auto& axes : fig.axes())
+            for (const auto& s : axes->series())
+            {
+                const auto&         line = dynamic_cast<const LineSeries&>(*s);
+                std::vector<double> values;
+                for (size_t i = 0; i < line.point_count(); ++i)
+                {
+                    values.push_back(line.x_offset() + line.x_at(i));
+                    const double y = line.y_offset() + line.y_at(i);
+                    values.push_back(std::isnan(y) ? -12345.0 : y);
+                }
+                out.emplace_back(s->label(), std::move(values));
+            }
+        return out;
+    };
+    const auto before = samples(*plotted.figure);
+    const auto after  = samples(*opened.figure);
+    ASSERT_EQ(before.size(), 5u);
+    ASSERT_EQ(after.size(), before.size());
+    for (size_t s = 0; s < before.size(); ++s)
+    {
+        EXPECT_EQ(after[s].first, before[s].first);
+        ASSERT_EQ(after[s].second.size(), before[s].second.size()) << before[s].first;
+        EXPECT_GT(before[s].second.size(), 8u) << before[s].first;
+        for (size_t i = 0; i < before[s].second.size(); ++i)
+            EXPECT_NEAR(after[s].second[i], before[s].second[i], 1e-3)
+                << before[s].first << " " << i;
+    }
+
+    // A formula may read other series: its result is no column of the file.
+    SeriesTransformSpec formula;
+    formula.fn = [](const auto& x, const auto& y, auto& x_out, auto& y_out)
+    {
+        x_out.assign(x.begin(), x.end());
+        y_out.assign(y.begin(), y.end());
+    };
+    formula.suffix = "y + s2_y";
+    apply_series_transform({{&ax, ax.series_mut()[0].get()}},
+                           formula,
+                           SeriesTransformMode::Overwrite,
+                           nullptr);
+    EXPECT_EQ(plotted.series(0).data_binding(), "");
+    fs::remove_all(root);
+}
+
+TEST(LayoutResolve, TransformsOfALogField)
+{
+    struct Log : UlogBindingProvider
+    {
+        BindingResult bind_ulog(const std::string&, const std::string& field, Series& s) override
+        {
+            EXPECT_EQ(field, "alt");
+            dynamic_cast<LineSeries&>(s)
+                .set_x(std::vector<double>{1e6, 1e6 + 1})
+                .set_y(std::vector<double>{100.0, 200.0});
+            return {BindingStatus::Bound, "2 points"};
+        }
+    } log;
+    const BindingResolver resolver(nullptr, nullptr, &log);
+    LineSeries            line;
+    EXPECT_EQ(resolver.resolve("ulog://gps.alt?steps=Scale:2", line, 1, 0).status,
+              BindingStatus::Bound);
+    ASSERT_EQ(line.point_count(), 2u);
+    EXPECT_EQ(line.y_offset() + line.y_at(1), 400.0);
+    EXPECT_EQ(line.x_offset() + line.x_at(1), 1e6 + 1);
+
+    // A plugin's transform that is not loaded here: not the values as if there
+    // was none.
+    const auto missing = resolver.resolve("ulog://gps.alt?steps=Scale:2;my filter", line, 1, 0);
+    EXPECT_EQ(missing.status, BindingStatus::Unresolved);
+    EXPECT_NE(missing.message.find("my filter"), std::string::npos) << missing.message;
+    EXPECT_EQ(line.point_count(), 0u);
+}
+
+// The curves come once a log is open, whether that is opened before the layout
+// or after it.
+TEST(LayoutSession, ALogOpenedAfterTheLayoutFillsIt)
+{
+    const fs::path root = temp_path("log_layout");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path layout = root / "dash/l.spectra";
+    write_layout(layout, {"ulog://gps.alt", "ulog://gps.lat", "log:///imu.x", "csv://no.csv#a"});
+    {
+        WorkspaceData data;
+        ASSERT_TRUE(Workspace::load(layout.string(), data));
+        const std::string log = (root / "logs" / "flight1.ulg").string();
+        Workspace::set_layout_logs(data, {log, log}, layout.string());
+        EXPECT_EQ(data.data_logs, std::vector<std::string>{"../logs/flight1.ulg"});
+        ASSERT_TRUE(Workspace::save(layout.string(), data));
+        WorkspaceData again;
+        ASSERT_TRUE(Workspace::load(layout.string(), again));
+        EXPECT_EQ(Workspace::layout_logs(again, layout.string()), std::vector<std::string>{log});
+    }
+
+    // Topics of the open log, and what their values start with.
+    std::map<std::string, double> open;
+    OpenedLayout                  window;
+    window.session.set_log_provider(
+        [&](const DataBinding& b, Series& s, FigureId, uint32_t)
+        {
+            const auto it = open.find(b.source);
+            if (it == open.end())
+                return BindingResult{BindingStatus::Unresolved, "no log with " + b.source};
+            dynamic_cast<LineSeries&>(s)
+                .set_x(std::vector<double>{0.0, 1.0})
+                .set_y(std::vector<double>{it->second, 7.0});
+            return BindingResult{BindingStatus::Bound, "read"};
+        });
+    window.open(layout.string());
+    EXPECT_EQ(window.session.unresolved_count(), 4u);
+    EXPECT_TRUE(window.session.is_visible());
+
+    window.session.set_visible(false);
+    open = {{"gps", 1.0}};
+    window.session.logs_changed("/logs/a.ulg");
+    window.session.poll();
+    EXPECT_EQ(window.session.unresolved_count(), 2u);
+    EXPECT_EQ(window.first_y(0), 1.0);
+    EXPECT_EQ(window.first_y(1), 1.0);
+    EXPECT_EQ(window.series(0).label().find("unresolved"), std::string::npos);
+    EXPECT_FALSE(window.session.is_visible());   // closed by the user
+
+    // The next log gives what was missing; the curves that are there stay.
+    open = {{"gps", 2.0}, {"/imu", 3.0}};
+    window.session.logs_changed("/logs/b.ulg");
+    window.session.poll();
+    EXPECT_EQ(window.session.unresolved_count(), 1u);
+    EXPECT_EQ(window.first_y(0), 1.0);
+    EXPECT_EQ(window.first_y(2), 3.0);
+
+    // Picked with "Replace log...": all of them show it, also with nothing.
+    open = {{"gps", 4.0}};
+    window.session.use_log("/logs/c.ulg");
+    window.session.logs_changed("/logs/c.ulg");
+    window.session.poll();
+    EXPECT_EQ(window.first_y(0), 4.0);
+    EXPECT_EQ(window.first_y(1), 4.0);
+    EXPECT_EQ(window.line(2).point_count(), 0u);
+
+    // The window that asked for the log goes when nothing is missing any more.
+    write_layout(layout, {"ulog://gps.alt"});
+    open.clear();
+    OpenedLayout asks;
+    asks.session.set_log_provider(
+        [&](const DataBinding&, Series&, FigureId, uint32_t) {
+            return BindingResult{open.empty() ? BindingStatus::Unresolved : BindingStatus::Bound,
+                                 ""};
+        });
+    asks.open(layout.string());
+    EXPECT_TRUE(asks.session.is_visible());
+    asks.session.logs_changed("/logs/a.mcap");
+    asks.session.poll();
+    EXPECT_TRUE(asks.session.is_visible());
+    open = {{"gps", 1.0}};
+    asks.session.logs_changed("/logs/a.ulg");
+    asks.session.poll();
+    EXPECT_FALSE(asks.session.is_visible());
+    fs::remove_all(root);
+}
+
+// Layouts of two projects, each with its own log.csv, in one window.
+TEST(LayoutSession, ASecondLayoutGetsItsOwnFile)
+{
+    const fs::path root = temp_path("two_layouts");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    write_text(root / "d1/log.csv", "a\n1\n");
+    write_text(root / "d2/log.csv", "a\n2\n");
+    write_text(root / "d3/picked.csv", "a\n3\n");
+    write_text(root / "d3/log.csv", "a\n4\n");
+    for (const char* folder : {"d1", "d2", "d3"})
+        write_layout(root / folder / "l.spectra", {"csv://log.csv#a"});
+
+    OpenedLayout window((root / "d1/l.spectra").string());
+    EXPECT_EQ(window.first_y(0), 1.0);
+    window.open((root / "d2/l.spectra").string());
+    EXPECT_EQ(window.first_y(0), 2.0);
+    // Nor the file that was picked for another layout.
+    window.session.use_csv_file("log.csv", (root / "d3/picked.csv").string());
+    window.open((root / "d3/l.spectra").string());
+    EXPECT_EQ(window.first_y(0), 4.0);
     fs::remove_all(root);
 }
 
@@ -1002,7 +1559,7 @@ TEST(LayoutSession, AReplacedCsvOfTheSameNameIsWhatIsSaved)
         EXPECT_EQ(fs::path(reopened.file(0)), root / "d2/log.csv") << folder;
         // The folder is only named where the name alone finds the other file.
         EXPECT_EQ(
-            reopened.series(0).data_binding(),
+            reopened.session.slots()[0].uri,
             folder == std::string("d1") ? "csv://../d2/log.csv?x=t#a" : "csv://log.csv?x=t#a");
         // And it can be exported again from there.
         reopened.export_to((root / "d3/third.spectra").string());
@@ -1024,7 +1581,7 @@ TEST(LayoutSession, AReplacedCsvIsNotMixedUpWithAnotherOfItsName)
 
     OpenedLayout first((root / "d1/first.spectra").string());
     EXPECT_EQ(first.session.use_csv_file("a.csv", (root / "d2/b.csv").string()), 1u);
-    EXPECT_EQ(first.series(1).data_binding(), "csv://b.csv#v");
+    EXPECT_EQ(first.session.slots()[1].uri, "csv://b.csv#v");
     EXPECT_NE(first.series(0).data_binding(), first.series(1).data_binding());
     for (const char* folder : {"d1", "d2"})
     {
@@ -1055,6 +1612,27 @@ TEST(LayoutRecent, KeepsMostRecentFirstAndCaps)
     EXPECT_EQ(r.entries()[0], norm("/d"));
     r.clear();
     EXPECT_TRUE(r.empty());
+}
+
+// Two windows, or two Spectras: each read the list at its start.
+TEST(LayoutRecent, AChangeKeepsWhatAnotherWindowSaved)
+{
+    auto       norm = [](const char* p) { return fs::absolute(p).lexically_normal().string(); };
+    const auto file = fs::temp_directory_path() / "spectra_recent_layouts_two.txt";
+    fs::remove(file);
+    RecentLayouts a(file.string());
+    RecentLayouts b(file.string());
+    a.load();
+    b.load();
+    a.push("/a");
+    b.push("/b");
+    a.push("/c");
+    EXPECT_EQ(a.entries(), (std::vector<std::string>{norm("/c"), norm("/b"), norm("/a")}));
+    b.remove("/a");
+    RecentLayouts disk(file.string());
+    ASSERT_TRUE(disk.load());
+    EXPECT_EQ(disk.entries(), (std::vector<std::string>{norm("/c"), norm("/b")}));
+    fs::remove(file);
 }
 
 TEST(LayoutDock, FigureIdsAreRemapped)
@@ -1124,7 +1702,7 @@ TEST(TopicRegistryPending, SubscriptionBeforeDeclareIsPromoted)
 }
 
 // QA 2026-12: a layout saved away from its CSV opened empty (file names only).
-TEST(LayoutDataDirs, SavedAbsoluteAndRelativeAndSearchedInOrder)
+TEST(LayoutDataDirs, SavedRelativeAndSearchedInOrder)
 {
     namespace fs        = std::filesystem;
     const fs::path root = fs::temp_directory_path() / "spectra_layout_dirs_test";
@@ -1138,8 +1716,8 @@ TEST(LayoutDataDirs, SavedAbsoluteAndRelativeAndSearchedInOrder)
     WorkspaceData data;
     Workspace::make_layout(data);
     Workspace::set_layout_data_dirs(data, {data_dir, data_dir, ""}, layout);
-    ASSERT_EQ(data.data_dirs.size(), 1u);
-    EXPECT_EQ(data.data_dirs[0], data_dir);
+    // The absolute folder would show everyone the user's name.
+    EXPECT_TRUE(data.data_dirs.empty());
     ASSERT_EQ(data.data_dirs_rel.size(), 1u);
     EXPECT_EQ(data.data_dirs_rel[0], "../data");
 
@@ -1157,8 +1735,10 @@ TEST(LayoutDataDirs, SavedAbsoluteAndRelativeAndSearchedInOrder)
     // Search folders are normalised to the platform's separators.
     EXPECT_EQ(fs::path(dirs[2]), fs::path("/somewhere/recent"));
 
-    // The project folder moved: the relative folder comes before the old absolute one.
+    // The project folder moved: the relative folder comes before the old
+    // absolute one, which earlier versions wrote too.
     const std::string moved = (root / "moved" / "layouts" / "dash.spectra").string();
+    back.data_dirs          = {data_dir};
     dirs                    = Workspace::layout_search_dirs(back, moved, {});
     ASSERT_EQ(dirs.size(), 3u);
     EXPECT_EQ(dirs[1], (root / "moved" / "data").string());
@@ -1232,4 +1812,98 @@ TEST(LayoutSession, ALargeCsvIsReadInTheBackground)
     while (!session.csv_provider().poll())
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     fs::remove_all(dir);
+}
+
+// On a date axis the milliseconds of a file are seconds: as plotted, also when
+// the file is read again and in a layout.
+TEST(ReloadCsv, MillisecondsStaySecondsOnADateAxis)
+{
+    const fs::path root = temp_path("reload_ms");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path file = root / "live.csv";
+    write_text(file, "t,u\n1704326760000,1\n1704326761000,2\n");
+    OpenedLayout plotted;
+    plotted.plot(file);
+    Axes&      ax   = *plotted.figure->axes()[0];
+    const auto x_of = [&](size_t i)
+    { return plotted.line(0).x_offset() + plotted.line(0).x_at(i); };
+    Figure* const figures[] = {plotted.figure};
+    const auto    data      = std::make_shared<const CsvData>(parse_csv(file.string()));
+
+    set_x_axis_datetime(ax, true);
+    ASSERT_NEAR(x_of(1), 1704326761.0, 1e-5);
+    ASSERT_EQ(reload_csv(nullptr, figures, file.string(), data).series, 1u);
+    EXPECT_NEAR(x_of(1), 1704326761.0, 1e-5);
+
+    FileCsvBindingProvider csv;
+    csv.add_search_dir(root.string());
+    const BindingResolver resolver(nullptr, &csv);
+    LineSeries            read;
+    ASSERT_EQ(resolver.resolve("csv://live.csv?x=t#u", read, 1, 0, {}, &ax).status,
+              BindingStatus::Bound);
+    EXPECT_NEAR(read.x_offset() + read.x_at(1), 1704326761.0, 1e-5);
+
+    set_x_axis_datetime(ax, false);
+    ASSERT_EQ(reload_csv(nullptr, figures, file.string(), data).series, 1u);
+    EXPECT_NEAR(x_of(1), 1.0, 1e-5);
+    fs::remove_all(root);
+}
+
+// The file is written again while its columns are plotted.
+TEST(ReloadCsv, CurvesGetTheNewDataAsOneStep)
+{
+    const fs::path root = temp_path("reload");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path file = root / "live.csv";
+    write_text(file, "t,u,v\n0,1,10\n1,2,20\n");
+    write_text(root / "other.csv", "t,u\n0,7\n1,8\n");
+
+    OpenedLayout plotted;
+    plotted.plot(file);
+    Axes& ax = *plotted.figure->axes()[0];
+    ASSERT_NE(plot_csv_column(ax, parse_csv(file.string()), file.string(), 0, 2), nullptr);
+    plotted.plot(root / "other.csv");
+    ax.auto_fit();
+    plotted.series(0).label("speed").set_color(colors::red);
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        {[] { return std::vector<FigureId>{1}; }, [&](FigureId) { return plotted.figure; }});
+
+    Figure* const figures[] = {plotted.figure};
+    EXPECT_EQ(count_csv_series(figures, file.string()), 2u);
+    write_text(file, "t,u\n0,3\n1,4\n2,50\n");
+    const auto      data = std::make_shared<const CsvData>(parse_csv(file.string()));
+    const CsvReload done = reload_csv(&undo, figures, file.string(), data);
+
+    // u has its three rows and its looks; v is no longer in the file.
+    EXPECT_EQ(done.series, 1u);
+    EXPECT_NE(done.failed.find("v"), std::string::npos) << done.failed;
+    ASSERT_EQ(plotted.line(0).point_count(), 3u);
+    EXPECT_DOUBLE_EQ(plotted.line(0).y_offset() + plotted.line(0).y_at(2), 50.0);
+    EXPECT_EQ(plotted.series(0).label(), "speed");
+    EXPECT_EQ(plotted.series(0).color().r, colors::red.r);
+    EXPECT_EQ(plotted.series(0).color().g, colors::red.g);
+    EXPECT_EQ(plotted.line(1).point_count(), 2u);
+    EXPECT_DOUBLE_EQ(plotted.first_y(1), 10.0);
+    EXPECT_DOUBLE_EQ(plotted.first_y(2), 7.0) << "another file";
+    EXPECT_EQ(ax.series().size(), 3u);
+    EXPECT_GE(ax.y_limits().max, 50.0) << "the whole curve was in view, and is again";
+
+    ASSERT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(plotted.line(0).point_count(), 2u);
+    EXPECT_DOUBLE_EQ(plotted.first_y(0), 1.0);
+    ASSERT_TRUE(undo.redo());
+    EXPECT_EQ(plotted.line(0).point_count(), 3u);
+
+    // A part zoomed in on stays.
+    ax.xlim(0.5, 1.5);
+    ax.ylim(0.0, 5.0);
+    reload_csv(&undo, figures, file.string(), data);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 1.5);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 5.0);
+    fs::remove_all(root);
 }

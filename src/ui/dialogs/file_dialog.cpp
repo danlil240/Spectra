@@ -36,7 +36,9 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include <imgui_internal.h>
 
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -1026,7 +1028,7 @@ void FileDialogService::draw()
             ImGui::Text("\"%s\" is open in another window.", request_.title.c_str());
             ImGui::PopStyleColor();
             ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_2));
-            if (ImGui::Button("Cancel", ImVec2(96.0f, 0.0f)))
+            if (ImGui::Button("Cancel", ImVec2(96.0f * ui::overlay_scale(), 0.0f)))
                 do_cancel = true;
         }
         else
@@ -1040,7 +1042,8 @@ void FileDialogService::draw()
             const char* accept_label = request_.kind == FileDialogRequest::Kind::Save     ? "Save"
                                        : request_.kind == FileDialogRequest::Kind::Folder ? "Choose"
                                                                                           : "Open";
-            const float width        = std::clamp(io.DisplaySize.x - 120.0f, 260.0f, 560.0f);
+            const float width =
+                std::clamp(io.DisplaySize.x - 120.0f, 260.0f, 560.0f * ui::overlay_scale());
 
             ImGui::TextUnformatted(request_.title.c_str());
             ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary, 1.0f));
@@ -1051,11 +1054,6 @@ void FileDialogService::draw()
             ImGui::PopStyleColor();
 
             ImGui::SetNextItemWidth(width);
-            if (prompt_focus_)
-            {
-                ImGui::SetKeyboardFocusHere();
-                prompt_focus_ = false;
-            }
             const std::string before = buffer.text;
             if (ImGui::InputText(
                     "##spectra_file_prompt_path",
@@ -1065,6 +1063,15 @@ void FileDialogService::draw()
                     prompt_input_callback,
                     this))
                 do_submit = true;
+            if (prompt_focus_)
+            {
+                // Not SetKeyboardFocusHere(): from the second time on it leaves
+                // the path unselected, and what is typed goes behind it.
+                ImGuiContext& g        = *ImGui::GetCurrentContext();
+                g.NavNextActivateId    = ImGui::GetItemID();
+                g.NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+                prompt_focus_          = false;
+            }
             if (before != buffer.text)
             {
                 // Typing changes the target: an armed overwrite no longer applies.
@@ -1103,7 +1110,7 @@ void FileDialogService::draw()
             ImGui::TextUnformatted("Tab: complete    Enter: confirm    Esc: cancel");
             ImGui::PopStyleColor();
             ImGui::SameLine();
-            const float bw    = 96.0f;
+            const float bw    = 96.0f * ui::overlay_scale();
             const float right = width - 2.0f * bw - ImGui::GetStyle().ItemSpacing.x;
             ImGui::SetCursorPosX(ImGui::GetStyle().WindowPadding.x + std::max(0.0f, right));
             if (ImGui::Button("Cancel", ImVec2(bw, 0.0f)))

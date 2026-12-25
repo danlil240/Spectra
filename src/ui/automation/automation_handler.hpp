@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,7 @@ enum class ParamKind : uint8_t
     String,
     Int,
     Number,
+    NumberList,
 };
 
 struct ParamSpec
@@ -57,6 +59,11 @@ struct ParamSpec
     const char* name     = nullptr;
     ParamKind   kind     = ParamKind::String;
     bool        required = true;
+    // Int and Number: the smallest and the largest value that is taken.
+    double min = -std::numeric_limits<double>::infinity();
+    double max = std::numeric_limits<double>::infinity();
+    // String: the values that are taken, separated by '|'.  Null: any.
+    const char* choices = nullptr;
 };
 
 struct AutomationHandlerEntry
@@ -80,6 +87,9 @@ inline AutomationHandlerEntry automation_handler(std::string                    
                                   std::vector<ParamSpec>(params),
                                   std::move(handler)};
 }
+
+// The answer to a call that saves an image: its path and size, or @p error.
+std::string image_answer(uint64_t id, const std::string& path, const std::string& error);
 
 // ── Handler group factories ──────────────────────────────────────────────────
 

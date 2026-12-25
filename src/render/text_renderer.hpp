@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -100,9 +101,9 @@ class TextRenderer
                            TextVAlign         valign = TextVAlign::Middle,
                            float              scale  = 1.0f);
 
-    // Clip subsequently queued unrotated 2D text to a screen-space rectangle
-    // (glyph quads are cropped, so text can be partially visible).  Rotated
-    // text is not clipped.  Stays active until clear_clip_rect().
+    // Clip subsequently queued 2D text to a screen-space rectangle (glyph quads
+    // are cropped, so text can be partially visible).  Stays active until
+    // clear_clip_rect().
     void set_clip_rect(float x0, float y0, float x1, float y1);
     void clear_clip_rect() { clip_enabled_ = false; }
 
@@ -114,8 +115,8 @@ class TextRenderer
 
     // Draw text at an arbitrary pixel size: the smallest baked preset at
     // least that large (else the largest) plus the scale to pass to
-    // draw_text() / measure_text().  Glyphs are rasterised with 4x
-    // oversampling, so up to ~4x the preset size is still a minification.
+    // draw_text() / measure_text().  Glyphs drawn larger than their preset, by
+    // the scale or by the pixel scale of an image, are rasterised for that size.
     struct ScaledFont
     {
         FontSize preset = FontSize::Label;
@@ -148,6 +149,19 @@ class TextRenderer
     // Must be called inside an active render pass.
     // screen_width/height: current framebuffer size (for ortho projection).
     void flush(Backend& backend, float screen_width, float screen_height);
+
+    // Text drawn in its place among other drawings: `queued()` marks a place in the 2D
+    // text, draw_until() draws the text queued before such a mark, so that what is
+    // drawn after it covers it.  The rest is left for flush().  `screen_ubo` holds the
+    // screen-space projection and is the uniform buffer uploaded last.  Changes the
+    // bound pipeline, buffers, viewport and scissor.
+    // Returns false when there was nothing to draw.
+    size_t queued() const { return vertices_.size(); }
+    bool   draw_until(Backend&     backend,
+                      size_t       mark,
+                      BufferHandle screen_ubo,
+                      float        screen_width,
+                      float        screen_height);
 
     // Flush depth-tested text (3D labels). Call after flush() or separately.
     // Uses TextDepth pipeline with depth test enabled.
@@ -214,6 +228,7 @@ class TextRenderer
         std::unordered_map<uint32_t, GlyphInfo> glyphs;               // codepoint -> glyph
         std::unordered_set<uint32_t>            fallback_cps;         // glyphs from fallback fonts
         std::unordered_set<uint32_t>            missing_cps;          // resolved to tofu / ignored
+        std::vector<uint32_t>                   lazy_cps;             // added after init()
         GlyphInfo                               tofu{};               // hollow missing-glyph box
         bool                                    has_tofu = false;
     };
@@ -230,10 +245,17 @@ class TextRenderer
                                      const uint8_t* font_data,
                                      float          pack_size,
                                      int            face_index = 0) const;
-    bool             add_tofu_glyph(size_t size_index);
-    bool             alloc_atlas_rect(int w, int h, int& out_x, int& out_y) const;
-    bool             upload_atlas(Backend& backend);
-    void             prepare_atlas(Backend& backend);
+    // The glyph as drawn at `scale`: sized for it, and from a bitmap for its size
+    // in framebuffer pixels when the preset's one would be enlarged.
+    GlyphInfo drawn_glyph(size_t size_index, uint32_t cp, const GlyphInfo& base, float scale);
+    // Bitmap of a glyph `px` framebuffer pixels high; offsets and size in those pixels.
+    bool rasterize_sharp_glyph(size_t size_index, uint32_t cp, int px, GlyphInfo& out);
+    // Makes room for other sizes when most of the sharp glyphs are not in use.
+    void recycle_sharp_glyphs();
+    bool add_tofu_glyph(size_t size_index);
+    bool alloc_atlas_rect(int w, int h, int& out_x, int& out_y) const;
+    bool upload_atlas(Backend& backend);
+    void prepare_atlas(Backend& backend);
 
     // Primary font bytes, parsed font info and fallback chain (pimpl keeps
     // stb_truetype out of this header).
@@ -250,10 +272,21 @@ class TextRenderer
     mutable uint32_t             atlas_width_      = 0;
     mutable uint32_t             atlas_height_     = 0;
     mutable std::vector<uint8_t> atlas_bitmap_;
-    mutable int                  shelf_x_     = 0;
-    mutable int                  shelf_y_     = 0;
-    mutable int                  shelf_h_     = 0;
-    mutable bool                 atlas_dirty_ = false;
+    mutable int                  shelf_x_      = 0;
+    mutable int                  shelf_y_      = 0;
+    mutable int                  shelf_h_      = 0;
+    mutable bool                 atlas_dirty_  = false;
+    int                          baked_bottom_ = 0;   // the shelves start here
+
+    // Glyphs rasterised for one size in framebuffer pixels (key: size, codepoint).
+    struct SharpGlyph
+    {
+        GlyphInfo glyph{};   // zero width: no room, the preset's bitmap is used
+        uint64_t  used_in_frame = 0;
+    };
+    static constexpr int SHARP_ATLAS_ROWS = 3072;   // the rest is for new glyphs
+    std::unordered_map<uint64_t, SharpGlyph> sharp_glyphs_;
+    bool                                     sharp_full_ = false;
 
     // Replaced atlas textures still referenced by in-flight frames.
     struct RetiredTexture
@@ -271,6 +304,14 @@ class TextRenderer
     // Vertex batches
     std::vector<TextVertex> vertices_;         // 2D text (no depth test)
     std::vector<TextVertex> depth_vertices_;   // 3D text (depth-tested)
+    std::vector<TextVertex> upload_scratch_;
+
+    // 2D text of this flush that is drawn or uploaded already (see draw_until()).
+    size_t        drawn_       = 0;   // vertices_ before this one are drawn
+    size_t        upload_base_ = 0;   // [upload_base_, upload_end_) is in upload_slot_
+    size_t        upload_end_  = 0;
+    uint32_t      upload_slot_ = 0;
+    TextureHandle upload_atlas_;   // the atlas its texture coordinates are for
 
     // Vertex buffers: partitioned by swapchain flight frame, then by flush index.
     // Split-pane rendering flushes text once per pane (×2 for depth + 2D) within
@@ -294,12 +335,16 @@ class TextRenderer
 
     bool initialized_ = false;
 
-    // Optional clip rectangle for draw_text() (screen pixels).
+    // Optional clip rectangle for 2D text (screen pixels).
     bool  clip_enabled_ = false;
     float clip_x0_      = 0.0f;
     float clip_y0_      = 0.0f;
     float clip_x1_      = 0.0f;
     float clip_y1_      = 0.0f;
+
+    // Appends the part of a turned glyph quad that is inside the clip rectangle.
+    void append_clipped_quad(std::vector<TextVertex>&         target,
+                             const std::array<TextVertex, 4>& quad) const;
 
     // Helper: append quad vertices for a single glyph
     void append_glyph(std::vector<TextVertex>& target,
@@ -323,14 +368,27 @@ class TextRenderer
                         float  cos_a,
                         float  sin_a) const;
 
-    // Internal: flush a vertex batch with a given pipeline
-    void flush_batch(Backend&                 backend,
-                     std::vector<TextVertex>& verts,
-                     BufferHandle&            vb,
-                     size_t&                  vb_capacity,
-                     PipelineHandle           pipeline,
-                     float                    screen_width,
-                     float                    screen_height);
+    // Internal: the vertices from `first` on, into a vertex buffer
+    void upload_vertices(Backend&                       backend,
+                         const std::vector<TextVertex>& verts,
+                         size_t                         first,
+                         BufferHandle&                  vb,
+                         size_t&                        vb_capacity);
+    // Internal: the screen-space projection, into text_ubo_
+    void upload_projection(Backend& backend, float screen_width, float screen_height);
+    // Internal: draw vertices of an uploaded buffer with a given pipeline
+    void draw_vertices(Backend&       backend,
+                       PipelineHandle pipeline,
+                       BufferHandle   ubo,
+                       TextureHandle  atlas,
+                       BufferHandle   vb,
+                       size_t         first,
+                       size_t         count,
+                       float          screen_width,
+                       float          screen_height);
+    // Internal: 2D text up to `mark` that is not drawn yet, uploaded when needed.
+    // Returns false when there is none, or no buffer left for it in this frame.
+    bool upload_queued(Backend& backend, size_t mark);
 
     // Mathtext ("$\\alpha_1$", see core/mathtext.hpp): runs laid out at preset `size`
     // times `scale`.  `width` / `height` are the text box (the line height grown by any

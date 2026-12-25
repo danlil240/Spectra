@@ -42,6 +42,7 @@ class Figure:
         "_visible",
         "_shown_once",
         "_window_id",
+        "_opened_by_plot",
         "_suptitle",
         "_layout",
         "_size",
@@ -56,6 +57,7 @@ class Figure:
         self._visible = False
         self._shown_once = False
         self._window_id: int = 0
+        self._opened_by_plot = False  # an Easy API plot call opened the window, no show()
         self._suptitle = ""
         self._layout = [True, 0, 0]  # constrained, sharex, sharey
         self._size = None  # (width, height) the figure was created with, if known
@@ -219,7 +221,7 @@ class Figure:
         return self._window_id
 
     def show(self, window_id: int = 0) -> None:
-        """Show this figure in a window.
+        """Show this figure in a window.  One that is open stays as it is.
 
         Args:
             window_id: If non-zero, add this figure as a tab in the specified
@@ -231,6 +233,9 @@ class Figure:
         """
         if getattr(self._session, "_local", False):
             raise BackendError(501, LOCAL_HAS_NO_WINDOWS)
+        self._opened_by_plot = False
+        if self.is_visible and window_id in (0, self._window_id):
+            return
         payload = codec.encode_req_show(self._id, window_id=window_id)
         resp = self._session._request(P.REQ_SHOW, payload)
         # Backend returns the window_id in the response header
@@ -272,7 +277,7 @@ class Figure:
         ``vectors_only`` writes it as shapes too.
 
         Raises :class:`~spectra.BackendError` when the backend cannot write
-        the file (bad directory, no GPU/Vulkan driver, ...).
+        the file (bad directory, unknown theme, no GPU/Vulkan driver, ...).
         """
         import os
 

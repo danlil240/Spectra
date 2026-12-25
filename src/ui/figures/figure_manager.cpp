@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstring>
 #include <filesystem>
 #include <spectra/axes3d.hpp>
 #include <spectra/logger.hpp>
@@ -87,7 +88,7 @@ FigureId FigureManager::create_figure(const FigureConfig& config)
     return id;
 }
 
-bool FigureManager::close_figure(FigureId index, bool keep_window)
+bool FigureManager::close_figure(FigureId index, bool keep_window, UndoneFigure* undone)
 {
     size_t pos = id_to_pos(index);
     if (pos == SIZE_MAX)
@@ -106,10 +107,7 @@ bool FigureManager::close_figure(FigureId index, bool keep_window)
     }
 
     // Notify before removal
-    if (on_figure_closed_)
-    {
-        on_figure_closed_(index);
-    }
+    notify_closing(index, undone != nullptr);
 
     // Remove from tab bar first (before modifying vectors)
     if (tab_bar_)
@@ -119,7 +117,14 @@ bool FigureManager::close_figure(FigureId index, bool keep_window)
 
     // Remove from ordered list and registry
     ordered_ids_.erase(ordered_ids_.begin() + static_cast<std::ptrdiff_t>(pos));
-    discard_figure(index);
+    if (undone)
+    {
+        undone->state  = std::move(states_[index]);
+        undone->figure = registry_.release(index);
+        undone->kept   = std::exchange(kept_, {});
+    }
+    else
+        discard_figure(index);
     states_.erase(index);
 
     // Adjust active index
@@ -171,10 +176,7 @@ bool FigureManager::close_all_except(FigureId index)
 
     for (auto id : to_remove)
     {
-        if (on_figure_closed_)
-        {
-            on_figure_closed_(id);
-        }
+        notify_closing(id);
         discard_figure(id);
         states_.erase(id);
     }
@@ -215,10 +217,7 @@ bool FigureManager::close_to_right(FigureId index)
 
     for (auto id : to_remove)
     {
-        if (on_figure_closed_)
-        {
-            on_figure_closed_(id);
-        }
+        notify_closing(id);
         discard_figure(id);
         states_.erase(id);
     }
@@ -273,8 +272,16 @@ bool FigureManager::has_data(FigureId id) const
            || std::any_of(fig->all_axes().begin(), fig->all_axes().end(), shows);
 }
 
+void FigureManager::notify_closing(FigureId id, bool by_undo)
+{
+    kept_ = keep_for_reopen_ ? keep_for_reopen_(id, by_undo) : Kept{};
+    if (on_figure_closed_)
+        on_figure_closed_(id);
+}
+
 void FigureManager::discard_figure(FigureId id)
 {
+    Kept kept = std::exchange(kept_, {});
     if (!has_data(id))
     {
         registry_.unregister_figure(id);
@@ -283,7 +290,8 @@ void FigureManager::discard_figure(FigureId id)
     ClosedFigure closed;
     closed.title  = get_title(id);
     closed.figure = registry_.release(id);
-    closed.bytes  = series_bytes(*closed.figure);
+    closed.bytes  = series_bytes(*closed.figure) + kept.bytes;
+    closed.kept   = std::move(kept);
     closed_.push_back(std::move(closed));
     size_t total = 0;
     for (const ClosedFigure& c : closed_)
@@ -309,6 +317,8 @@ FigureId FigureManager::reopen_closed()
     if (tab_bar_)
         tab_bar_->add_tab(get_title(id));
     switch_to(id);
+    if (closed.kept.restore)
+        closed.kept.restore(id);
     return id;
 }
 
@@ -438,6 +448,8 @@ FigureId FigureManager::duplicate_figure(FigureId index)
     }
 
     switch_to(new_id);
+    if (on_figure_duplicated_)
+        on_figure_duplicated_(index, new_id);
     return new_id;
 }
 
@@ -617,16 +629,32 @@ void FigureManager::set_title(FigureId index, const std::string& title)
     }
 }
 
-void FigureManager::name_after_file(FigureId index, const std::string& path)
+bool FigureManager::has_default_title(FigureId index) const
 {
     const std::string          title  = get_title(index);
     constexpr std::string_view prefix = "Figure ";
-    const bool                 is_default =
-        title.starts_with(prefix) && title.size() > prefix.size()
-        && title.find_first_not_of("0123456789", prefix.size()) == std::string::npos;
+    return title.starts_with(prefix) && title.size() > prefix.size()
+           && title.find_first_not_of("0123456789", prefix.size()) == std::string::npos;
+}
+
+void FigureManager::name_after_file(FigureId index, const std::string& path)
+{
     const std::string stem = std::filesystem::path(path).stem().string();
-    if (is_default && !stem.empty())
+    if (has_default_title(index) && !stem.empty())
         set_title(index, stem);
+}
+
+std::string FigureManager::file_name_for(FigureId index) const
+{
+    if (get_figure(index) == nullptr || has_default_title(index))
+        return {};
+    std::string name = get_title(index);
+    for (char& c : name)
+        if (static_cast<unsigned char>(c) < 0x20 || std::strchr("/\\:*?\"<>|", c) != nullptr)
+            c = '_';
+    while (!name.empty() && (name.back() == ' ' || name.back() == '.'))
+        name.pop_back();
+    return name.find_first_not_of(" ._") == std::string::npos ? std::string() : name;
 }
 
 void FigureManager::mark_modified(FigureId index, bool modified)
@@ -673,9 +701,9 @@ bool FigureManager::process_pending()
     // moved-out copy.  A switch asked for before wins over the tab that the
     // closing itself makes active.
     const FigureId wanted = std::exchange(pending_switch_, INVALID_FIGURE_ID);
-    for (const auto& [id, keep_window] : std::exchange(pending_closes_, {}))
+    for (const auto& [id, keep_window, undone] : std::exchange(pending_closes_, {}))
     {
-        close_figure(id, keep_window);
+        close_figure(id, keep_window, undone.get());
         changed = true;
     }
 
@@ -705,12 +733,34 @@ void FigureManager::queue_create(std::function<void(FigureId)> on_created)
 
 void FigureManager::queue_close(FigureId index)
 {
-    pending_closes_.emplace_back(index, false);
+    pending_closes_.push_back({index, false});
 }
 
 void FigureManager::queue_close_keep_window(FigureId index)
 {
-    pending_closes_.emplace_back(index, true);
+    pending_closes_.push_back({index, true});
+}
+
+std::function<void()> FigureManager::queue_close_for_undo(FigureId index)
+{
+    if (id_to_pos(index) == SIZE_MAX)
+        return {};
+    auto undone = std::make_shared<UndoneFigure>();
+    undone->id  = index;
+    pending_closes_.push_back({index, true, undone});
+    return [this, undone] { open_undone(*undone); };
+}
+
+void FigureManager::open_undone(UndoneFigure& undone)
+{
+    // Redone before the frame's end closed it: it stays.
+    std::erase_if(pending_closes_,
+                  [&](const PendingClose& close) { return close.undone.get() == &undone; });
+    if (!undone.figure || !registry_.register_figure(undone.id, std::move(undone.figure)))
+        return;
+    add_figure(undone.id, std::move(undone.state));
+    if (const Kept kept = std::exchange(undone.kept, {}); kept.restore)
+        kept.restore(undone.id);
 }
 
 void FigureManager::queue_switch(FigureId index)

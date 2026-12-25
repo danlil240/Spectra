@@ -67,7 +67,7 @@ TEST(ScatterMarkerDefaults, ColormapGetsStrongerContrastEdge)
 
 TEST(ScatterMarkerDefaults, DefaultCodeIsNotAPublicMarkerStyle)
 {
-    EXPECT_GT(DEFAULT_SCATTER_MARKER_CODE, static_cast<uint32_t>(MarkerStyle::FilledTriangleUp));
+    EXPECT_GT(DEFAULT_SCATTER_MARKER_CODE, static_cast<uint32_t>(MarkerStyle::VLine));
 }
 
 TEST(ScatterMarkerDefaults, ExplicitStylesAreUnchanged)

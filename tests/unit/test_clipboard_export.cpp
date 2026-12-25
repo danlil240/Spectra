@@ -1,11 +1,25 @@
 #include <gtest/gtest.h>
+#include <csignal>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <span>
+#include <spectra/axes.hpp>
+#include <spectra/chunked_series.hpp>
+#include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
 #include <vector>
 
+#ifdef __linux__
+    #include <sys/resource.h>
+#endif
+
+#include "ui/accessibility/sonification.hpp"
 #include "ui/data/clipboard_export.hpp"
+#include "ui/data/csv_loader.hpp"
+#include "ui/data/html_table_export.hpp"
 
 using namespace spectra;
 
@@ -227,3 +241,164 @@ TEST(ClipboardExport, SmallValuesAfterALargeFirstOneAreWrittenAsGiven)
                                         "1700086400.123456",
                                         "0.001"}));
 }
+
+// Dates stay dates, written with as many digits as the column needs, and the file
+// opens with the same times.
+TEST(ClipboardExport, TimesOnADateAxisAreWrittenAsDates)
+{
+    constexpr double T     = 1735776000.0;   // 2025-01-02 00:00:00
+    const auto       table = [](const std::vector<double>& times, bool dates = true)
+    {
+        Figure fig;
+        Axes&  ax = fig.subplot(1, 1, 1);
+        ax.xlabel("date");
+        ax.xaxis_datetime(dates);
+        ax.line(times, std::vector<double>(times.size(), 1.5)).label("v");
+        const std::string csv  = figure_series_table(fig, {}, ',');
+        const CsvData     read = parse_csv_text(csv);
+        EXPECT_EQ(read.is_datetime(0), dates) << csv;
+        EXPECT_EQ(read.columns.size(), 2u);
+        for (size_t i = 0; i < times.size() && i < read.columns[0].size(); ++i)
+            EXPECT_NEAR(read.columns[0][i], times[i], 1e-6) << csv;
+        return csv;
+    };
+    EXPECT_EQ(table({T, T + 86400.0}), "date,v\n2025-01-02,1.5\n2025-01-03,1.5\n");
+    EXPECT_EQ(table({T, T + 90.0}), "date,v\n2025-01-02 00:00:00,1.5\n2025-01-02 00:01:30,1.5\n");
+    EXPECT_EQ(table({T, T + 0.25}),
+              "date,v\n2025-01-02 00:00:00.00,1.5\n2025-01-02 00:00:00.25,1.5\n");
+    EXPECT_EQ(table({T, T + 1.0}, false), "date,v\n1735776000,1.5\n1735776001,1.5\n");
+    EXPECT_EQ(table({36000.0, 36001.0}), "date,v\n10:00:00,1.5\n10:00:01,1.5\n");
+    EXPECT_EQ(table({86399.0, 86401.0}), "date,v\n23:59:59,1.5\n00:00:01,1.5\n");   // past midnight
+    // Times without a date up to a later day: seconds, a clock could not say them.
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ax.xaxis_datetime(true);
+    ax.line(std::vector<double>{0.0, 300000.0}, std::vector<double>{1.0, 2.0}).label("v");
+    EXPECT_EQ(figure_series_table(fig, {}, ','), "x,v\n0,1\n300000,2\n");
+}
+// Values on the right y axis (twinx()) were left out of the table without a word.
+TEST(FigureTable, HoldsTheSeriesOnTheRightAxis)
+{
+    Figure             fig({.width = 320, .height = 240});
+    std::vector<float> xs = {0.0f, 1.0f, 2.0f, 3.0f};
+    auto&              ax = fig.subplot(1, 1, 1);
+    ax.xlabel("t");
+    ax.line(xs, std::vector<float>{10.0f, 11.0f, 12.0f, 13.0f}).label("a");
+    auto& b = ax.twinx().line(xs, std::vector<float>{20.0f, 21.0f, 22.0f, 23.0f});
+    b.label("b");
+
+    CsvExportOptions options;
+    SeriesTableStats stats;
+    EXPECT_EQ(figure_series_table(fig, options, ',', &stats),
+              "t,a,b\n0,10,20\n1,11,21\n2,12,22\n3,13,23\n");
+    EXPECT_EQ(stats.series, 2u);
+    EXPECT_EQ(stats.columns, 3u);
+
+    // Only it, the subplot's part, and the visible range of the shared x axis.
+    options.only_series = {&b};
+    EXPECT_EQ(figure_series_table(fig, options, ','), "t,b\n0,20\n1,21\n2,22\n3,23\n");
+    options           = {};
+    options.only_axes = &ax;
+    EXPECT_EQ(figure_table_stats(fig, options).series, 2u);
+    ax.xlim(0.5, 2.5);
+    EXPECT_TRUE(figure_is_x_zoomed(fig));
+    options                    = {};
+    options.visible_range_only = true;
+    EXPECT_EQ(figure_series_table(fig, options, ','), "t,a,b\n1,11,21\n2,12,22\n");
+}
+
+TEST(FigureTable, OneSeriesWithAnotherXKeepsTheSharedColumn)
+{
+    Figure             fig({.width = 320, .height = 240});
+    std::vector<float> t  = {0.0f, 1.0f, 2.0f};
+    auto&              ax = fig.subplot(1, 1, 1);
+    ax.xlabel("t");
+    ax.line(t, std::vector<float>{1.0f, 2.0f, 3.0f}).label("a");
+    ax.line(std::vector<float>{0.5f, 1.5f}, std::vector<float>{7.0f, 8.0f}).label("d");
+    ax.line(t, std::vector<float>{4.0f, 5.0f, 6.0f}).label("b");
+
+    CsvExportOptions options;
+    SeriesTableStats stats;
+    EXPECT_EQ(figure_series_table(fig, options, ',', &stats),
+              "t,a,b,d_x,d\n0,1,4,0.5,7\n1,2,5,1.5,8\n2,3,6,,\n");
+    EXPECT_EQ(stats.columns, 5u);
+    EXPECT_EQ(figure_table_stats(fig, options).columns, 5u);
+
+    options.shared_x = false;
+    EXPECT_EQ(figure_series_table(fig, options, ',', &stats),
+              "a_x,a_y,d_x,d_y,b_x,b_y\n0,1,0.5,7,0,4\n1,2,1.5,8,1,5\n2,3,,,2,6\n");
+    EXPECT_EQ(stats.columns, 6u);
+}
+
+TEST(FigureTable, HoldsChunkedLines)
+{
+    Figure fig({.width = 320, .height = 240});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.xlabel("t");
+    ax.chunked_line()
+        .set_data(std::vector<float>{0.0f, 1.0f}, std::vector<float>{5.0f, 6.0f})
+        .label("c");
+    EXPECT_EQ(figure_series_table(fig, {}, ','), "t,c\n0,5\n1,6\n");
+}
+
+TEST(FigureTable, AReversedAxisThatShowsAllDataIsNotZoomed)
+{
+    Figure fig({.width = 320, .height = 240});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{1.0f, 2.0f, 3.0f});
+    ax.xlim(2.0, 0.0);
+    EXPECT_FALSE(figure_is_x_zoomed(fig));
+    ax.xlim(2.0, 1.0);
+    EXPECT_TRUE(figure_is_x_zoomed(fig));
+}
+
+// The proposed name was that of the recording: Save and Replace lost it.
+TEST(FigureTable, TheProposedNameIsNeverThatOfThePlottedFile)
+{
+    Figure fig({.width = 320, .height = 240});
+    auto&  line = fig.subplot(1, 1, 1).line(std::vector<float>{0.0f}, std::vector<float>{1.0f});
+    EXPECT_EQ(csv_export_name(fig, "sensors"), "sensors.csv");
+    line.set_data_binding("csv://sensors.csv?x=t#speed");
+    EXPECT_EQ(csv_export_name(fig, "sensors"), "sensors_export.csv");
+    EXPECT_EQ(csv_export_name(fig, "other"), "other.csv");
+}
+
+#ifdef __linux__
+TEST(FigureTable, AFailedExportLeavesTheOldFile)
+{
+    namespace fs       = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "spectra_figure_table";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string path = (dir / "out.csv").string();
+    std::ofstream(path) << "the last export";
+
+    Figure             fig({.width = 320, .height = 240});
+    std::vector<float> xs(20000);
+    for (size_t i = 0; i < xs.size(); ++i)
+        xs[i] = static_cast<float>(i) * 0.37f;
+    fig.subplot(1, 1, 1).line(xs, xs);
+
+    // Files of this process end at 64 KiB: no room for the table.
+    rlimit before{};
+    ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &before), 0);
+    const rlimit small{64 * 1024, before.rlim_max};
+    const auto   handler = std::signal(SIGXFSZ, SIG_IGN);
+    ASSERT_EQ(setrlimit(RLIMIT_FSIZE, &small), 0);
+    std::string error;
+    const bool  table = export_figure_csv(fig, path, CsvExportOptions{}, nullptr, &error);
+    const bool  pairs = export_figure_csv(fig, path);
+    const bool  html  = figure_to_html_table_file(fig, path);
+    const bool  wav   = write_wav(path, std::vector<int16_t>(100000, 1), 44100);
+    setrlimit(RLIMIT_FSIZE, &before);
+    std::signal(SIGXFSZ, handler);
+
+    std::ifstream     in(path);
+    const std::string text(std::istreambuf_iterator<char>(in), {});
+    in.close();
+    fs::remove_all(dir);
+    EXPECT_FALSE(table || pairs || html || wav);
+    EXPECT_NE(error.find("out.csv"), std::string::npos) << error;
+    EXPECT_EQ(text, "the last export");
+}
+#endif

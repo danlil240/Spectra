@@ -39,6 +39,17 @@ struct LegendSwatch
 
 LegendSwatch legend_swatch(const Series& s);
 
+// The dashes of a line sample @p length long, whatever the width of its line:
+// they fill it from end to end and show every part of the pattern.
+DashPattern legend_dash_pattern(LineStyle style, float length);
+
+// Width of the line in a swatch: dashes can only be told in a thin one.
+float legend_line_width(const LegendSwatch& swatch);
+
+// Text of the series in a static legend, which reads "$...$" as math: the name of
+// a file's column is none.
+std::string legend_text(const AxesBase& axes, const Series& s);
+
 // Swatch sizes of the static legends (pixels).  The swatch column is wide
 // enough to show a line's dash pattern; the other kinds are centred in it.
 namespace legend_swatch_size
@@ -74,7 +85,8 @@ struct StaticLegend
 
 // Places a legend with one label per entry.  The first font is used unless it
 // has to summarise entries that a later one can show.  `previous` is the
-// corner a Best legend had last time.  Nothing if not even one row fits.
+// corner a Best legend had last time (None: the one a window shows, if any:
+// AxesBase::shown_legend()).  Nothing if not even one row fits.
 std::optional<StaticLegend> layout_static_legend(const AxesBase&              axes,
                                                  const LegendConfig&          config,
                                                  std::span<const std::string> labels,

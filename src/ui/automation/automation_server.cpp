@@ -13,6 +13,7 @@
 #include <spectra/logger.hpp>
 
 #include "ui/app/perf_metrics.hpp"
+#include "ui/app/session_runtime.hpp"
 
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
@@ -33,13 +34,28 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <exception>
 #include <sstream>
+#include <utility>
 
 namespace spectra
 {
 
 namespace
 {
+
+// A window that has drawn nothing for so long, although asked to, is minimised.
+constexpr std::chrono::seconds NOT_DRAWN_AFTER{1};
+
+// Calls after which every window shows what it showed before.
+bool only_reads(const std::string& method)
+{
+    return method == "ping" || method.rfind("get_", 0) == 0 || method.rfind("list_", 0) == 0
+           || method.rfind("capture_", 0) == 0;
+}
+
+// The longest request, as in the MCP server.
+constexpr size_t kMaxRequestBytes = 64u * 1024u * 1024u;
 
 // Wakes the UI thread from WindowManager::wait_events_timeout().  Both calls
 // are documented as safe from any thread, but before glfwInit() GLFW notes an
@@ -354,6 +370,7 @@ void AutomationServer::handle_client(int client_fd)
 #ifndef _WIN32
     std::string buffer;
     char        chunk[4096];
+    size_t      searched = 0;   // up to here the buffer holds no line end
 
     while (running_.load(std::memory_order_relaxed))
     {
@@ -363,7 +380,7 @@ void AutomationServer::handle_client(int client_fd)
         buffer.append(chunk, static_cast<size_t>(n));
 
         size_t nl = 0;
-        while ((nl = buffer.find('\n')) != std::string::npos)
+        while ((nl = buffer.find('\n', std::exchange(searched, 0))) != std::string::npos)
         {
             std::string line = buffer.substr(0, nl);
             buffer.erase(0, nl + 1);
@@ -408,8 +425,20 @@ void AutomationServer::handle_client(int client_fd)
                     }
                 }
             }
+            if (!got)
+            {
+                std::lock_guard lock(pending_mutex_);
+                std::erase_if(pending_,
+                              [req_id](const AutomationRequest& r) { return r.id == req_id; });
+            }
 
             send_response(client_fd, got ? response : json_error(req_id, "Timeout"));
+        }
+        searched = buffer.size();
+        if (buffer.size() > kMaxRequestBytes)
+        {
+            send_response(client_fd, json_error(0, "Request too large"));
+            break;
         }
     }
 
@@ -461,59 +490,78 @@ void AutomationServer::send_response(int fd, const std::string& json)
 
 void AutomationServer::poll(App& app, WindowUIContext* ui_ctx)
 {
-    {
-        std::lock_guard lock(pending_mutex_);
-
-        // Tick down wait_frames counters for deferred requests
-        for (auto& pr : pending_)
-        {
-            if (pr.wait_frames > 0 && !pr.responded)
-            {
-                --pr.wait_frames;
-                if (pr.wait_frames <= 0)
-                {
-                    pr.response_json = json_ok(pr.id, "{\"waited\":true}");
-                    pr.responded     = true;
-                }
-            }
-        }
-
-        // Intercept wait_frames requests: parse the count and set it
-        // directly on the pending entry so they defer without executing.
-        for (auto& pr : pending_)
-        {
-            if (!pr.responded && pr.wait_frames <= 0 && pr.method == "wait_frames")
-            {
-                int count = static_cast<int>(json_get_number(pr.params_json, "count", 1));
-                if (count < 1)
-                    count = 1;
-                if (count > 600)
-                    count = 600;
-                pr.wait_frames = count;
-            }
-        }
-    }
+    SessionRuntime* session = app.session();
+    const auto      now     = std::chrono::steady_clock::now();
+    const uint64_t  drawn   = session ? session->drawn_frames() : drawn_seen_ + 1;
+    const int       fresh   = static_cast<int>(std::min<uint64_t>(drawn - drawn_seen_, 1000));
+    drawn_seen_             = drawn;
 
     std::vector<AutomationRequest> to_exec;
+    bool                           draw = false;
     {
         std::lock_guard lock(pending_mutex_);
         for (auto& r : pending_)
-            if (!r.responded && r.wait_frames <= 0)
+        {
+            if (r.responded || !r.wait_image.empty())
+                continue;
+            if (r.wait_frames <= 0)
+            {
                 to_exec.push_back(r);
+                continue;
+            }
+            if (fresh > 0)
+                r.last_drawn = now;
+            r.drawn_frames = std::min(r.drawn_frames + fresh, r.wait_frames);
+            // A minimised window is not drawn: say so instead of waiting for ever.
+            const bool done = r.drawn_frames == r.wait_frames;
+            if (!done && now - r.last_drawn < NOT_DRAWN_AFTER)
+            {
+                draw = true;
+                continue;
+            }
+            const std::string count = std::to_string(r.drawn_frames);
+            r.response_json         = json_ok(r.id,
+                                      r.method == "pump_frames" ? "{\"pumped\":" + count + "}"
+                                              : done ? std::string("{\"waited\":true}")
+                                                     : "{\"waited\":false,\"drawn\":" + count + "}");
+            r.responded             = true;
+        }
     }
     for (auto& req : to_exec)
     {
         execute(req, app, ui_ctx);
+        draw = draw || !only_reads(req.method);
         std::lock_guard lock(pending_mutex_);
         for (auto& pr : pending_)
         {
             if (pr.id == req.id)
             {
-                pr.responded     = true;
+                pr.calls = req.calls + 1;
+                if (req.call_again)
+                    break;
+                pr.wait_frames   = req.wait_frames;
+                pr.last_drawn    = now;
+                pr.wait_image    = req.wait_image;
                 pr.response_json = req.response_json;
+                pr.responded     = pr.wait_frames <= 0 && pr.wait_image.empty();
                 break;
             }
         }
+    }
+    // An idle window draws nothing by itself.
+    if (draw && session)
+        session->redraw_tracker().mark_dirty("automation");
+}
+
+void AutomationServer::image_saved(const std::string& path, const std::string& error)
+{
+    std::lock_guard lock(pending_mutex_);
+    for (auto& r : pending_)
+    {
+        if (r.responded || r.wait_image != path)
+            continue;
+        r.response_json = image_answer(r.id, path, error);
+        r.responded     = true;
     }
 }
 
@@ -525,7 +573,25 @@ void AutomationServer::execute(AutomationRequest& req, App& app, WindowUIContext
     auto it = handlers_.find(req.method);
     if (it != handlers_.end())
     {
-        it->second(req, &app, ui_ctx);
+        // A call that fails must not end the app and the user's work with it.
+        try
+        {
+            it->second(req, &app, ui_ctx);
+        }
+        catch (const std::exception& e)
+        {
+            SPECTRA_LOG_ERROR("automation", req.method + " failed: " + e.what());
+            req.wait_frames = 0;
+            req.wait_image.clear();
+            req.response_json = json_error(req.id, req.method + " failed: " + e.what());
+        }
+        catch (...)
+        {
+            SPECTRA_LOG_ERROR("automation", req.method + " failed");
+            req.wait_frames = 0;
+            req.wait_image.clear();
+            req.response_json = json_error(req.id, req.method + " failed");
+        }
     }
     else
     {

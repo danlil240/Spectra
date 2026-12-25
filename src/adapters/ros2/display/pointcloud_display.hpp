@@ -67,6 +67,7 @@ class PointCloudDisplay : public DisplayPlugin
     static const char* color_mode_name(ColorMode mode);
 
     float             point_size_{3.0f};
+    spectra::Color    flat_color_{0.52f, 0.81f, 1.0f, 1.0f};
     std::atomic<bool> use_message_stamp_{true};
     std::atomic<int>  max_points_{500'000};
 
@@ -82,6 +83,7 @@ class PointCloudDisplay : public DisplayPlugin
     std::shared_ptr<SceneEntity> entity_;
     uint64_t                     entity_generation_{0};
     float                        entity_point_size_{0.0f};
+    std::string                  entity_color_;
     std::string                  entity_label_;
 
     DisplaySubscription subscription_{true};   // last: its callback uses the rest

@@ -19,14 +19,14 @@ import numbers
 import os
 import threading
 import time as _time
-from typing import Iterable, List, Optional, Sequence
+from typing import Any, Iterable, List, Optional, Sequence
 
 from . import _codec as codec
 from . import _protocol as P
 from ._errors import BackendError, ConnectionError, ProtocolError, TimeoutError
 from ._launcher import ensure_backend, resolve_socket_candidates, resolve_socket_path
 from ._log import log
-from ._transport import Transport
+from ._transport import Transport, connected
 
 
 KIND_SCALAR_2D = P.TOPIC_KIND_SCALAR_2D
@@ -100,16 +100,19 @@ class Publisher:
         self._closed = False
         self._dropped = 0
         self._unanswered = 0   # id of a request that was not answered in time
+        self._refusal: Optional[BackendError] = None   # why the topic was refused
         self._transport: Optional[Transport] = None
+        connected.add(self)
 
         # Initial connection must succeed — otherwise the user's program can't
         # tell whether the publisher is usable. Subsequent broker losses are
         # handled silently by `_maybe_reconnect()` so publish loops keep
         # running across UI restarts.
         if not self._connect_and_declare():
+            reason = f": {self._refusal}" if self._refusal else ""
             raise ConnectionError(
-                f"Publisher failed to connect / declare topic '{name}'"
-            )
+                f"Publisher failed to connect / declare topic '{name}'{reason}"
+            ) from self._refusal
 
     # ── Public API ───────────────────────────────────────────────────────
 
@@ -137,7 +140,8 @@ class Publisher:
         long sequences, or an iterable of pairs.
         For 3D topics, accepts ``(x, y, z)``, ``(xs, ys, zs)`` or an iterable
         of triples.
-        Also accepts a pre-interleaved flat sequence of doubles.
+        Also accepts a pre-interleaved flat sequence of doubles.  NumPy arrays
+        are sent as they are, which is the fastest way for high rates.
 
         If the broker has gone away (UI closed, daemon exited), the call
         attempts a rate-limited reconnect.  If reconnect doesn't immediately
@@ -146,7 +150,7 @@ class Publisher:
         policy.
         """
         samples = self._flatten(args)
-        if not samples:
+        if len(samples) == 0:
             return
         if len(samples) % self._stride != 0:
             raise ValueError(
@@ -257,39 +261,45 @@ class Publisher:
         publish() call will trigger another rate-limited reconnect attempt.
         """
         self._drop_transport()
+        self._refusal = None
 
         # Re-resolve every reconnect when the user didn't pin a path, so we
         # follow broker PID changes across UI restarts. Try every discovered
         # candidate through the full protocol handshake; a connect probe alone
         # is not enough to trust a leftover shallow socket.
         candidates = resolve_socket_candidates(self._explicit_socket)
-        if self._auto_launch:
-            pinned = self._explicit_socket is not None or bool(
-                os.environ.get("SPECTRA_SOCKET")
-            )
-            if pinned or not candidates:
-                path = candidates[0] if candidates else resolve_socket_path(self._explicit_socket)
-                try:
-                    ensured = ensure_backend(path)
-                except Exception as e:
-                    log.debug("ensure_backend failed during reconnect: %s", e)
-                    return False
-                candidates = [ensured] if ensured else candidates
+        pinned = self._explicit_socket is not None or bool(
+            os.environ.get("SPECTRA_SOCKET")
+        )
+        if not (pinned and self._auto_launch):
+            answers = []
+            for path in candidates:
+                answers.append(self._connect_and_declare_path(path))
+                if answers[-1]:
+                    return True
+            if not self._auto_launch or False in answers:
+                return False
 
-        for path in candidates:
-            if self._connect_and_declare_path(path):
-                return True
-        return False
-
-    def _connect_and_declare_path(self, path: str) -> bool:
-        if not path:
+        # Nobody is there, or only a backend that is just ending: start one.
+        path = (candidates[0] if pinned and candidates
+                else resolve_socket_path(self._explicit_socket))
+        try:
+            path = ensure_backend(path) or path
+        except Exception as e:
+            log.debug("ensure_backend failed during reconnect: %s", e)
             return False
+        return bool(self._connect_and_declare_path(path))
+
+    def _connect_and_declare_path(self, path: str) -> Optional[bool]:
+        """None when nobody answers at @p path, False when somebody refuses."""
+        if not path:
+            return None
 
         try:
             transport = Transport.connect(path)
         except ConnectionError as e:
             log.debug("Transport.connect failed during reconnect: %s", e)
-            return False
+            return None
 
         try:
             hello = codec.encode_hello(
@@ -303,7 +313,7 @@ class Publisher:
                             message, code)
             if msg is None or msg["header"]["type"] != P.WELCOME:
                 transport.close()
-                return False
+                return None if msg is None else False
             welcome = codec.decode_welcome(msg["payload"])
         except (ConnectionError, BrokenPipeError, OSError) as e:
             log.debug("HELLO/WELCOME failed during reconnect: %s", e)
@@ -311,7 +321,7 @@ class Publisher:
                 transport.close()
             except Exception:
                 pass
-            return False
+            return False if isinstance(e, TimeoutError) else None
 
         # Adopt the new connection before issuing DECLARE so `_request()`
         # uses it.
@@ -332,6 +342,8 @@ class Publisher:
             )
         except (ConnectionError, BrokenPipeError, OSError, BackendError) as e:
             log.debug("DECLARE failed during reconnect: %s", e)
+            if isinstance(e, BackendError):
+                self._refusal = e
             self._drop_transport()
             return False
         return True
@@ -349,9 +361,11 @@ class Publisher:
         self._next_reconnect_at = now + _RECONNECT_BACKOFF_SEC
         return self._connect_and_declare()
 
-    def _flatten(self, args: tuple) -> List[float]:
+    def _flatten(self, args: tuple) -> Any:
         if len(args) == self._stride and all(isinstance(a, numbers.Real) for a in args):
             return [float(a) for a in args]
+        if args and all(hasattr(a, "__array__") and getattr(a, "ndim", 0) for a in args):
+            return self._flatten_arrays(args)
         if len(args) == self._stride and all(hasattr(a, "__iter__") for a in args):
             # Batch as one sequence per component: publish(xs, ys[, zs]).
             cols = [list(a) for a in args]
@@ -380,6 +394,24 @@ class Publisher:
                         raise TypeError(f"unsupported sample element: {type(item)}")
                 return out
         raise TypeError("publish() arguments do not match topic kind")
+
+    def _flatten_arrays(self, args: tuple):
+        """_flatten() of NumPy arrays, pandas columns or tensors, as one float64 array."""
+        import numpy as np
+
+        from ._easy import _to_values
+
+        if len(args) == 1 and args[0].ndim == 2:
+            if args[0].shape[1] != self._stride:
+                raise ValueError(f"each sample must have {self._stride} components")
+            return np.ascontiguousarray(args[0], dtype=np.float64).ravel()
+        if len(args) not in (1, self._stride) or any(a.ndim != 1 for a in args):
+            raise TypeError("publish() arguments do not match topic kind")
+        cols = [_to_values(a) for a in args]
+        if len({len(c) for c in cols}) != 1:
+            raise ValueError("publish(): the sequences must have the same length, got "
+                             + ", ".join(str(len(c)) for c in cols))
+        return np.column_stack(cols).ravel()
 
     def _request(self, msg_type: int, payload: bytes) -> dict:
         if self._transport is None or not self._transport.is_open:

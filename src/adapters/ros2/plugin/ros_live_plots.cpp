@@ -39,6 +39,10 @@ constexpr int64_t kClockRestartNs = kNsPerS;
 constexpr double kStampRestartS       = 1.0;
 constexpr int    kStampRestartSamples = 3;
 
+// Simulated time that has not moved for so long stands still, and is not only slow.
+constexpr std::chrono::seconds      kClockStands{2};
+constexpr std::chrono::milliseconds kSilentFrame{100};
+
 std::string missing_type_text(const std::string& type)
 {
     return "The ROS type " + type + " is not installed on this machine";
@@ -89,6 +93,27 @@ int64_t RosLivePlots::node_now_ns() const
 double RosLivePlots::now_s() const
 {
     return static_cast<double>(node_now_ns() - origin_ns_) / static_cast<double>(kNsPerS);
+}
+
+void RosLivePlots::look_at_clock()
+{
+    if (!clock_ || !clock_->ros_time_is_active())
+        return;
+    const int64_t now    = node_now_ns();
+    const auto    steady = std::chrono::steady_clock::now();
+    if (now != clock_ns_ || clock_moved_ == std::chrono::steady_clock::time_point{})
+    {
+        clock_ns_    = now;
+        clock_moved_ = steady;
+    }
+    // At 0 it was never published.
+    clock_stands_ = now == 0 || steady - clock_moved_ > kClockStands;
+}
+
+bool RosLivePlots::held(const Feed& feed, const FieldSample& sample) const
+{
+    return (sample.receive_ns <= 0 || (clock_stands_ && sample.receive_ns == clock_ns_))
+           && (feed.spec.time == TimeSource::Receive || sample.stamp_ns <= 0);
 }
 
 RosLivePlots::Topic* RosLivePlots::subscribe(const std::string& topic, std::string& error)
@@ -610,6 +635,11 @@ std::string RosLivePlots::note(const Axes& ax) const
         const auto it = feeds_.find(sp.get());
         if (it == feeds_.end() || it->second.instance != line->instance_id())
             continue;
+        if (clock_stands_ && it->second.spec.time == TimeSource::Receive)
+        {
+            text = "Waiting for /clock: simulated time stands still";
+            continue;
+        }
         for (const std::string& topic : it->second.spec.topics())
         {
             if (it->second.waiting() && core_.topic_type(topic).empty())
@@ -654,6 +684,8 @@ size_t RosLivePlots::pump_time(LineSeries& s, Feed& feed)
         n = sub.pop_bulk(feed.inputs[0].extractor, batch.data(), batch.size());
         for (size_t i = 0; i < n; ++i)
         {
+            if (held(feed, batch[i]))
+                continue;
             if (feed.has_last && batch[i].receive_ns + kClockRestartNs < feed.last_ns)
             {
                 // Simulated time began again (a restarted simulation, a
@@ -721,7 +753,10 @@ size_t RosLivePlots::pump_expression(LineSeries& s, Feed& feed)
         {
             n = sub.pop_bulk(feed.inputs[k].extractor, batch.data(), batch.size());
             for (size_t i = 0; i < n; ++i)
-                feed.expression->push(k, sample_time(batch[i], feed.spec.time), batch[i].value);
+            {
+                if (!held(feed, batch[i]))
+                    feed.expression->push(k, sample_time(batch[i], feed.spec.time), batch[i].value);
+            }
         } while (n == batch.size());
     }
     std::vector<ExpressionPoint> points;
@@ -865,6 +900,7 @@ bool RosLivePlots::tick(std::span<Figure* const> shown, std::span<Figure* const>
         connect_waiting(all.empty() ? shown : all);
     }
 
+    look_at_clock();
     // Every figure records, shown or not (a hidden tab must not lose data);
     // only a shown figure that grew asks for a redraw.
     auto is_shown = [&](const Figure* fig)
@@ -887,7 +923,53 @@ bool RosLivePlots::tick(std::span<Figure* const> shown, std::span<Figure* const>
             && update(*fig) > 0)
             redraw = true;
     }
-    return redraw;
+    return follow_clock(shown, all.empty() ? shown : all) || redraw;
+}
+
+bool RosLivePlots::follow_clock(std::span<Figure* const> shown, std::span<Figure* const> all)
+{
+    const double       now = now_s();
+    std::vector<Axes*> sending;
+    bool               scrolls = false;
+    for (Figure* fig : all)
+    {
+        if (!fig)
+            continue;
+        for_each_axes(*fig,
+                      [&](Axes& ax)
+                      {
+                          double newest = -std::numeric_limits<double>::infinity();
+                          double silent = std::numeric_limits<double>::infinity();
+                          for (const auto& sp : ax.series())
+                          {
+                              const auto it = feeds_.find(sp.get());
+                              if (it == feeds_.end() || !it->second.has_last)
+                                  continue;
+                              newest = std::max(newest, it->second.last_t);
+                              for (const Input& in : it->second.inputs)
+                                  silent = std::min(silent, silence(in.topic, now));
+                          }
+                          if (!std::isfinite(newest) || !ax.has_presented_buffer())
+                              return;
+                          // A paused view stays where it is.
+                          if (silent > 0.0 && ax.is_presented_buffer_following())
+                          {
+                              ax.set_presented_buffer_right_edge(newest + silent);
+                              scrolls = scrolls || std::ranges::find(shown, fig) != shown.end();
+                          }
+                          else if (ax.presented_buffer_right_edge())
+                              sending.push_back(&ax);
+                      });
+    }
+    // Last: one that sends keeps the window of the axes that share its x.
+    for (Axes* ax : sending)
+        ax->clear_presented_buffer_right_edge();
+
+    const auto steady = std::chrono::steady_clock::now();
+    if (!scrolls || steady - silent_frame_ < kSilentFrame)
+        return !sending.empty();
+    silent_frame_ = steady;
+    return true;
 }
 
 bool RosLivePlots::start(const std::string& topic, std::string& error)
@@ -920,14 +1002,21 @@ RosLivePlots::State RosLivePlots::state(const std::string& topic, double now_s) 
     const auto it = topics_.find(topic);
     if (it == topics_.end() || !it->second.sub || !it->second.sub->is_running())
         return State::Stopped;
+    return silence(topic, now_s) > 0.0 ? State::Faulted : State::Running;
+}
+
+double RosLivePlots::silence(const std::string& topic, double now_s) const
+{
+    const auto it = topics_.find(topic);
+    if (it == topics_.end() || !it->second.clock)
+        return 0.0;
     const Topic&  t       = it->second;
     const int64_t last_ns = t.clock->last_ns.load(std::memory_order_relaxed);
     const int64_t since   = last_ns > 0 ? last_ns : t.subscribed_ns;
     const double  silent  = now_s - static_cast<double>(since - origin_ns_) / kNsPerS;
     const double  interval =
         static_cast<double>(t.clock->interval_ns.load(std::memory_order_relaxed)) / kNsPerS;
-    return silent > std::max(kMinSilenceS, kSilenceFactor * interval) ? State::Faulted
-                                                                      : State::Running;
+    return silent > std::max(kMinSilenceS, kSilenceFactor * interval) ? silent : 0.0;
 }
 
 }   // namespace spectra::adapters::ros2

@@ -529,17 +529,20 @@ def encode_fb_req_declare_topic(
     return _finalize(builder)
 
 
-def encode_fb_req_publish_topic_samples(name: str, samples: List[float]) -> bytes:
+def encode_fb_req_publish_topic_samples(name: str, samples) -> bytes:
+    """@p samples: a list, or a contiguous float64 NumPy array."""
     builder = flatbuffers.Builder(256 + len(samples) * 8)
     name_off = builder.CreateString(name)
-    if samples:
+    if not isinstance(samples, list):
+        samples_off = builder.CreateNumpyVector(samples)
+    elif samples:
         FBReqPublishTopic.StartSamplesVector(builder, len(samples))
         for v in reversed(samples):
             builder.PrependFloat64(v)
         samples_off = builder.EndVector()
     FBReqPublishTopic.Start(builder)
     FBReqPublishTopic.AddName(builder, name_off)
-    if samples:
+    if len(samples):
         FBReqPublishTopic.AddSamples(builder, samples_off)
     root = builder.EndObject()
     builder.Finish(root)
@@ -705,7 +708,7 @@ def decode_fb_snapshot_figure_ids(data: bytes) -> list:
 
 
 def decode_fb_snapshot_knobs(data: bytes) -> dict:
-    """Extract knob name → value from a STATE_SNAPSHOT / RESP_SNAPSHOT payload."""
+    """(figure id, knob name) → value of a STATE_SNAPSHOT / RESP_SNAPSHOT payload."""
     from ._fb_generated.spectra.ipc.fb.StateSnapshotPayload import StateSnapshotPayload
 
     raw = _strip(data)
@@ -718,6 +721,6 @@ def decode_fb_snapshot_knobs(data: bytes) -> dict:
             continue
         name = k.Name()
         if name:
-            out[name.decode("utf-8")] = float(k.Value())
+            out[k.FigureId(), name.decode("utf-8")] = float(k.Value())
     return out
 

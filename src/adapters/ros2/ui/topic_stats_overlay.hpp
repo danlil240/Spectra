@@ -35,6 +35,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -132,6 +133,12 @@ class TopicStatsOverlay
     using RateStateCallback = std::function<TopicRateState(const std::string& topic_name)>;
     void set_rate_state_callback(RateStateCallback cb) { rate_state_cb_ = std::move(cb); }
 
+    // What the open bag tells about a topic; none for one that it does not have.  Shown in
+    // place of what is received.
+    using RecordedCallback =
+        std::function<std::optional<RecordedRate>(const std::string& topic_name)>;
+    void set_recorded_callback(RecordedCallback cb) { recorded_cb_ = std::move(cb); }
+
     // The user asks to measure a topic of a large type.
     using MeasureCallback = std::function<void(const std::string& topic_name)>;
     void set_measure_callback(MeasureCallback cb) { measure_cb_ = std::move(cb); }
@@ -200,6 +207,7 @@ class TopicStatsOverlay
         bool        drop_detected{false};
         int64_t     last_gap_ns{0};
         int64_t     last_msg_ns{0};
+        bool        recorded{false};   // only hz_avg and total_messages, of the open bag
     };
 
     // Compute and return a fresh snapshot (acquires lock).
@@ -247,6 +255,7 @@ class TopicStatsOverlay
 
     bool                shown_{false};
     RateStateCallback   rate_state_cb_;
+    RecordedCallback    recorded_cb_;
     MeasureCallback     measure_cb_;
     TopicActionCallback plot_cb_;
     TopicActionCallback echo_cb_;

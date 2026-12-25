@@ -74,6 +74,8 @@ spectra::BindingResult Px4UlogBindingProvider::bind_ulog(const std::string& topi
                       std::move(times),
                       std::move(values),
                       angle_full_turn(topic, field));
+    if (bound_)
+        bound_(series, topic, field, multi_id);
     return {spectra::BindingStatus::Bound,
             std::to_string(samples) + " samples from " + topic_text + "." + field};
 }

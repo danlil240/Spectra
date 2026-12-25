@@ -5,11 +5,16 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <mutex>
 #include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_stats.hpp>
+#include <string>
 #include <vector>
 
 #include "core/pending_series_data.hpp"
@@ -181,6 +186,58 @@ TEST(BugfixCoreSeries, ClockwiseConvexPolygonFillArea)
 }
 
 // ── Bug #70: clear_colormap_range restores data range ──────────────────────
+
+TEST(BugfixCoreSeries, ScatterPointsAreRemovedAtBothEnds)
+{
+    ScatterSeries            s;
+    const std::vector<float> xy     = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    const std::vector<float> values = {0, 10, 20, 30, 40, 50, 60, 70, 80, 90};
+    s.set_x(xy);
+    s.set_y(xy);
+    s.color_values(values);
+
+    EXPECT_EQ(s.erase_before(5.0f), 5u);
+    EXPECT_EQ(s.erase_after(7.0), 2u);
+    ASSERT_EQ(s.point_count(), 3u);
+    EXPECT_EQ(s.x_at(0), 5.0);
+    EXPECT_EQ(s.x_at(2), 7.0);
+    ASSERT_EQ(s.color_values_data().size(), 3u);
+    EXPECT_EQ(s.color_values_data()[0], 50.0f);
+    EXPECT_EQ(s.colormap_max(), 70.0f);
+
+    s.x_offset(100.0);
+    EXPECT_EQ(s.erase_before(106.0), 1u) << "a double is an absolute x";
+    EXPECT_EQ(s.erase_before(6.5f), 1u) << "a float is a stored value";
+    EXPECT_EQ(s.point_count(), 1u);
+}
+
+// Calls that a kind of series does not have say so, once, instead of looking
+// like they worked.
+TEST(BugfixCoreSeries, UnsupportedCallsAreLoggedOnce)
+{
+    std::mutex               mutex;
+    std::vector<std::string> warnings;
+    const auto               id = Logger::instance().add_sink(
+        [&](const Logger::LogEntry& e)
+        {
+            const std::lock_guard lock(mutex);
+            if (e.level == LogLevel::Warning)
+                warnings.push_back(e.message);
+        });
+    BarSeries bars;
+    for (int i = 0; i < 3; ++i)
+    {
+        EXPECT_EQ(bars.erase_before(5.0f), 0u);
+        EXPECT_EQ(bars.erase_after(5.0f), 0u);
+        EXPECT_EQ(bars.trim_to_max_points(1), 0u);
+        bars.set_thread_safe(true);
+        ScatterSeries().set_thread_safe(true);
+    }
+    Logger::instance().remove_sink(id);
+    ASSERT_EQ(warnings.size(), 4u);
+    EXPECT_NE(warnings[0].find("erase_before()"), std::string::npos) << warnings[0];
+    EXPECT_NE(warnings[3].find("set_thread_safe()"), std::string::npos) << warnings[3];
+}
 
 TEST(BugfixCoreSeries, ClearColormapRangeRestoresDataRange)
 {
@@ -450,4 +507,36 @@ TEST(BugfixCoreSeries, Shape3DSegmentsClampedNoNaN)
     EXPECT_LE(mn.x, mx.x);
     EXPECT_LE(mn.y, mx.y);
     EXPECT_LE(mn.z, mx.z);
+}
+
+// Shapes at a time stamp keep their size: the geometry counts from an origin.
+TEST(BugfixCoreSeries, ShapesFarFromZeroKeepTheirSize)
+{
+    constexpr double T    = 1'734'000'000.0;
+    const auto       draw = [](ShapeSeries& s, double at)
+    {
+        s.rect(at + 1.0, 2.0, 10.0, 3.0).rotation(0.3f);
+        s.circle(at + 5.0, 2.0, 2.0);
+        s.arrow(at + 1.0, 0.0, at + 9.0, 4.0);
+        s.polygon(std::vector<double>{at, at + 4.0, at + 2.0}, std::vector<double>{0.0, 0.0, 3.0});
+        s.text(at + 3.0, 1.0, "here");
+    };
+    ShapeSeries near, far;
+    draw(near, 0.0);
+    draw(far, T);
+    ASSERT_EQ(far.point_count(), near.point_count());
+    for (size_t i = 0; i < far.point_count(); ++i)
+    {
+        if (std::isnan(near.x_data()[i]))
+            continue;
+        ASSERT_NEAR(far.x_origin() + far.x_data()[i] - T, near.x_origin() + near.x_data()[i], 1e-5);
+        ASSERT_NEAR(far.y_origin() + far.y_data()[i], near.y_origin() + near.y_data()[i], 1e-5);
+    }
+    ASSERT_EQ(far.fill_vertex_count(), near.fill_vertex_count());
+    EXPECT_EQ(far.text_annotations().at(0).x, T + 3.0);
+
+    Figure fig({.width = 400, .height = 300});
+    auto&  ax = fig.subplot(1, 1, 1);
+    draw(ax.shapes(), T);
+    EXPECT_LT(ax.x_limits().max - ax.x_limits().min, 20.0);
 }

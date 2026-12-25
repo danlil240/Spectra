@@ -3,11 +3,16 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
+#include <format>
 #include <limits>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
+#include <spectra/series_stats.hpp>
 #include <string>
 #include <vector>
 
@@ -29,6 +34,19 @@ std::vector<float> ramp(size_t n)
     for (size_t i = 0; i < n; ++i)
         v[i] = static_cast<float>(i);
     return v;
+}
+
+// "Title: label=value, ...; Title: ..." of what the Inspector lists.
+std::string described(const Series& s)
+{
+    std::string out;
+    for (const StatSection& section : describe_series(s).sections)
+    {
+        out += (out.empty() ? "" : "; ") + section.title + ":";
+        for (const StatValue& v : section.values)
+            out += std::string(" ") + v.label + "=" + std::format("{:.6g}", v.value);
+    }
+    return out;
 }
 
 }   // namespace
@@ -85,6 +103,110 @@ TEST(SeriesStatisticsCompute, AnXRangeKeepsOnlyTheSamplesInside)
     EXPECT_DOUBLE_EQ(st.xmax, 19.0);
 }
 
+// The samples, not the points of the drawing: a stem is drawn from its baseline.
+TEST(SeriesStatisticsCompute, StemsCountTheirSamples)
+{
+    Figure                 fig;
+    const auto&            s  = fig.subplot(1, 1, 1).stem(std::vector<float>{0, 1, 2, 3, 4, 5},
+                                              std::vector<float>{3, -1, 4, 1, 5, -2});
+    const SeriesStatistics st = compute_series_statistics(s);
+    EXPECT_EQ(st.count, 6u);
+    EXPECT_EQ(st.y_finite, 6u);
+    EXPECT_EQ(st.y_nonfinite, 0u);
+    EXPECT_NEAR(st.y_mean, 10.0 / 6.0, 1e-12);
+    EXPECT_DOUBLE_EQ(st.y_median, 2.0);
+    EXPECT_NEAR(st.y_std, 2.80476, 1e-5);
+}
+
+TEST(SeriesDescription, NamesTheAxisOfTheValues)
+{
+    const std::vector<float> xs{0, 1, 2};
+    const std::vector<float> ys{10, 20, 30};
+    const std::vector<float> zs{5, NaN, 9};
+    LineSeries3D             line(xs, ys, zs);
+    EXPECT_EQ(describe_series(line).points, 3u);
+    EXPECT_EQ(describe_series(line).nonfinite, 1u);
+    EXPECT_EQ(described(line),
+              "X Axis: Min=0 Max=2 Range=2 Mean=1; Y Axis: Min=10 Max=30 Range=20 Mean=20; "
+              "Z Axis: Min=5 Max=9 Range=4 Mean=7 Median=7 Std (sample)=2.82843 RMS=7.28011");
+
+    const std::vector<float> x{0, 1, 2};
+    const std::vector<float> y{0, 5};
+    const std::vector<float> z{0, 9, 18, 0, 18, 45};
+    SurfaceSeries            surface(x, y, z);
+    EXPECT_EQ(describe_series(surface).points, 6u);
+    EXPECT_EQ(described(surface),
+              "X Axis: Min=0 Max=2 Range=2 Mean=1; Y Axis: Min=0 Max=5 Range=5 Mean=2.5; "
+              "Z Axis: Min=0 Max=45 Range=45 Mean=15 Median=13.5 Std (sample)=16.7571 RMS=21.4243; "
+              "Percentiles: P5=0 P25 (Q1)=2.25 P50 (Med)=13.5 P75 (Q3)=18 P95=38.25 IQR=15.75");
+
+    ImageSeries image(std::vector<float>{1, 2, 3}, 3, 1);
+    EXPECT_EQ(described(image),
+              "Values: Min=1 Max=3 Range=2 Mean=2 Median=2 Std (sample)=1 RMS=2.16025");
+}
+
+TEST(SeriesDescription, ReadsTheValuesOfBoxesViolinsBandsAndHistograms)
+{
+    const std::vector<float> values{1, 2, 3, 4, 100};
+    BoxPlotSeries            box;
+    box.add_box(1.0f, values);
+    box.add_box(2.5f, 5.0f, 4.0f, 6.0f, 1.0f, 9.0f);   // from statistics: no count
+    EXPECT_EQ(describe_series(box).points, 5u);
+    EXPECT_EQ(described(box),
+              "At x = 1: Values=5 Median=3 Q1=2 Q3=4 Whisker Low=1 Whisker High=4 Outliers=1; "
+              "At x = 2.5: Median=5 Q1=4 Q3=6 Whisker Low=1 Whisker High=9 Outliers=0");
+    EXPECT_TRUE(describe_series(box).preview.empty());
+
+    ViolinSeries violin;
+    violin.add_violin(1.0f, values);
+    EXPECT_EQ(describe_series(violin).points, 5u);
+    EXPECT_EQ(described(violin),
+              "At x = 1: Min=1 Max=100 Range=99 Mean=22 Median=3 Std (sample)=43.6177 "
+              "RMS=44.7884; Percentiles: P5=1.2 P25 (Q1)=2 P50 (Med)=3 P75 (Q3)=4 P95=80.8 IQR=2");
+    violin.add_violin(2.0f, values);
+    EXPECT_EQ(describe_series(violin).points, 10u);
+    ASSERT_EQ(describe_series(violin).sections.size(), 2u);
+    EXPECT_EQ(describe_series(violin).sections[1].title, "At x = 2");
+
+    BandSeries band(std::vector<float>{0, 1}, std::vector<float>{1, 2}, std::vector<float>{3, 6});
+    EXPECT_EQ(describe_series(band).points, 2u);
+    EXPECT_EQ(described(band),
+              "X Axis: Min=0 Max=1 Range=1 Mean=0.5; Lower Edge: Values=2 Min=1 Max=2 Range=1 "
+              "Mean=1.5 Median=1.5 Std (sample)=0.707107 RMS=1.58114; Upper Edge: Values=2 Min=3 "
+              "Max=6 Range=3 Mean=4.5 Median=4.5 Std (sample)=2.12132 RMS=4.74342");
+    EXPECT_EQ(describe_series(band).preview, (std::vector<float>{2, 4}));
+
+    HistogramSeries hist(std::vector<float>{1, 1, 2, 4}, 3);
+    EXPECT_EQ(describe_series(hist).points, 4u);
+    EXPECT_EQ(described(hist),
+              "Values: Min=1 Max=4 Range=3 Mean=2 Median=1.5 Std (sample)=1.41421 RMS=2.34521; "
+              "Percentiles: P5=1 P25 (Q1)=1 P50 (Med)=1.5 P75 (Q3)=2.5 P95=3.7 IQR=1.5; "
+              "Counts: Min=1 Max=2 Range=1 Mean=1.33333");
+    EXPECT_EQ(describe_series(hist).preview, (std::vector<float>{2, 1, 1}));   // the bars
+    EXPECT_EQ(compute_series_statistics(hist).y_finite, 4u);
+}
+
+TEST(SeriesStatisticsTable, OneRowPerColumnOfValues)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ax.band(std::vector<float>{0, 1}, std::vector<float>{1, 2}, std::vector<float>{3, 6})
+        .label("band");
+    ax.violin().add_violin(1.0f, ramp(5)).label("v");
+    ax.box_plot().add_box(1.0f, ramp(5)).label("b");
+    const auto rows = statistics_rows(fig, {}, false);
+    ASSERT_EQ(rows.size(), 4u);
+    EXPECT_EQ(rows[0].name, "band (lower edge)");
+    EXPECT_EQ(rows[1].name, "band (upper edge)");
+    EXPECT_DOUBLE_EQ(rows[1].stats.y_mean, 4.5);
+    EXPECT_DOUBLE_EQ(rows[1].stats.xmax, 1.0);
+    EXPECT_EQ(rows[2].name, "v (at x = 1)");
+    EXPECT_EQ(rows[2].stats.y_finite, 5u);
+    EXPECT_EQ(rows[3].name, "b (at x = 1)");
+    EXPECT_EQ(rows[3].stats.y_finite, 5u);
+    EXPECT_DOUBLE_EQ(rows[3].stats.y_median, 2.0);
+}
+
 TEST(SeriesStatisticsTable, OneRowPerVisibleSeriesWithTheRightAxisAndTheView)
 {
     Figure     fig({.width = 400, .height = 300});
@@ -135,8 +257,79 @@ TEST(SeriesStatisticsTable, TsvHasAHeaderAndOneLinePerRow)
     const std::string tsv = statistics_tsv(statistics_rows(fig, {}, false));
     EXPECT_EQ(tsv,
               "series\taxis\tn\tmin\tmax\tmean\tmedian\tstd\trms\tp5\tp95\tx from\tx to\tNaN\n"
-              "sig\tleft\t4\t1\t4\t2.5\t2.5\t1.29099\t2.73861\t1.15\t3.85\t0\t3\t0\n"
+              "sig\tleft\t4\t1\t4\t2.5\t2.5\t1.2909944487358056\t2.73861278752583\t1.15\t3.85\t0"
+              "\t3\t0\n"
               "empty\tleft\t0\t\t\t\t\t\t\t\t\t0\t1\t2\n");
+}
+
+// As many digits as tell the values of a series apart.
+TEST(StatisticsText, HasTheDigitsThatTheRangeNeeds)
+{
+    const auto text = [](double v, double lo, double hi)
+    { return statistics_text(nullptr, 'y', v, {lo, hi}); };
+    EXPECT_EQ(text(2700754, 2700754, 23400000), "2700754");
+    EXPECT_EQ(text(12345678.9, 2700754, 23400000), "12345679");
+    EXPECT_EQ(text(47.3977419, 47.3977419, 47.3978418), "47.3977419");
+    EXPECT_EQ(text(1735776000.25, 1735776000.0, 1735776010.0), "1735776000.25");
+    EXPECT_EQ(text(1.0 / 3.0, 0.0, 1.0), "0.333333");
+    EXPECT_EQ(text(5.0, 5.0, 5.0), "5");
+    EXPECT_EQ(text(-0.00001234567, -1.0, 1.0), "-1.23457e-05");
+    EXPECT_EQ(text(1.5e300, 0.0, 1.5e300), "1.5e+300");
+
+    // The text to copy reads back as the value, without the noise of a sum.
+    EXPECT_EQ(exact_text(nullptr, 'y', 47.0 + 0.3977419), "47.3977419");
+    EXPECT_EQ(exact_text(nullptr, 'y', 1735776000.123456), "1735776000.123456");
+    EXPECT_EQ(exact_text(nullptr, 'y', 1.0 / 3.0), "0.3333333333333333");
+}
+
+TEST(StatisticsText, ShowsDatesOnADateAxis)
+{
+    constexpr double DAY = 86400.0;
+    constexpr double T   = 1735776000.0;   // 2025-01-02 00:00:00
+    Figure           fig;
+    Axes&            ax = fig.subplot(1, 1, 1);
+    ax.xaxis_datetime(true);
+    const XRange days{T, T + 60 * DAY};
+    EXPECT_EQ(statistics_text(&ax, 'x', T, days), "2025-01-02");
+    EXPECT_EQ(statistics_text(&ax, 'x', T + 0.5 * DAY, days), "2025-01-02 12:00:00");   // a mean
+    EXPECT_EQ(statistics_text(&ax, 'x', T, {T, T + 2.0}), "2025-01-02 00:00:00.000");
+    EXPECT_EQ(statistics_text(&ax, 'y', T, days), "1735776000");
+    EXPECT_EQ(exact_text(&ax, 'x', T), "2025-01-02 00:00:00");
+    EXPECT_EQ(exact_text(&ax, 'x', T + 0.25), "2025-01-02 00:00:00.250000");
+    const StatSection section{"X Axis", 'x', days, {}};
+    const auto        range = [&](double seconds)
+    { return stat_value_text(&ax, section, {"Range", seconds, StatValue::Kind::Difference}); };
+    EXPECT_EQ(range(60 * DAY), "60 days");
+    EXPECT_EQ(range(9000.0), "2.5 h");
+    EXPECT_EQ(range(90.0), "90 s");
+    // A time of day has no date; a time on a plain axis is a number.
+    EXPECT_EQ(statistics_text(&ax, 'x', 0.5 * DAY, {0.0, DAY}), "12:00:00");
+    EXPECT_EQ(statistics_text(nullptr, 'x', T, days), "1735776000");
+
+    auto& s = ax.line(std::vector<double>{T, T + DAY}, std::vector<double>{2700754, 9e6});
+    s.label("volume");
+    const std::string tsv = statistics_tsv(statistics_rows(fig, {}, false));
+    EXPECT_NE(tsv.find("volume\tleft\t2\t2700754\t9000000\t"), std::string::npos) << tsv;
+    EXPECT_NE(tsv.find("\t2025-01-02 00:00:00\t2025-01-03 00:00:00\t0\n"), std::string::npos)
+        << tsv;
+}
+
+TEST(AxesExtent, CoversWhatEveryKindOfSeriesShows)
+{
+    Figure     fig;
+    Axes&      ax     = fig.subplot(1, 1, 1);
+    const auto extent = [&ax]
+    {
+        const AxesExtent e = compute_axes_extent(ax);
+        ax.clear_series();
+        return std::vector<double>{static_cast<double>(e.points), e.x.lo, e.x.hi, e.y.lo, e.y.hi};
+    };
+    ax.histogram(std::vector<float>{1, 1, 2, 4}, 3);
+    EXPECT_EQ(extent(), (std::vector<double>{4, 1, 4, 1, 2}));
+    ax.band(std::vector<float>{0, 1}, std::vector<float>{1, 2}, std::vector<float>{3, 6});
+    EXPECT_EQ(extent(), (std::vector<double>{2, 0, 1, 1, 6}));
+    ax.box_plot().box_width(1.0f).add_box(1.0f, std::vector<float>{1, 2, 3, 4, 100});
+    EXPECT_EQ(extent(), (std::vector<double>{5, 0.5, 1.5, 1, 100}));
 }
 
 // The Inspector asks on every frame; the samples are read only after a change.
@@ -214,5 +407,62 @@ TEST(StatisticsPanelRefresh, RecomputesWhenDataViewOrSelectionChange)
     EXPECT_EQ(panel.rows()[0].series, &other);
 
     EXPECT_NE(panel.tsv().find("Series 2\tleft\t100"), std::string::npos) << panel.tsv();
+}
+
+// Millions of samples are not read for every frame of a pan.
+TEST(StatisticsPanelRefresh, WaitsForTheViewToRestWhenThereAreManySamples)
+{
+    using namespace std::chrono_literals;
+    constexpr size_t N = 400'000;
+    Figure           fig({.width = 400, .height = 300});
+    auto&            ax = fig.subplot(1, 1, 1);
+    const auto       x  = ramp(N);
+    auto&            s  = ax.line(x, x);
+    ax.xlim(0.0, static_cast<double>(N));
+
+    ui::StatisticsPanel panel;
+    auto                now = ui::StatisticsPanel::Clock::time_point{} + 1h;
+    const auto          pan = [&](double by)
+    {
+        const AxisLimits lim = ax.x_limits();
+        ax.xlim(lim.min + by, lim.max + by);
+    };
+    EXPECT_TRUE(panel.refresh(&fig, {}, now));
+    EXPECT_FALSE(panel.waiting());
+    for (int frame = 0; frame < 20; ++frame)
+    {
+        pan(1.0);
+        now += 16ms;
+        EXPECT_FALSE(panel.refresh(&fig, {}, now)) << frame;
+        EXPECT_TRUE(panel.waiting());   // asks for frames until it is done
+    }
+    EXPECT_FALSE(panel.refresh(&fig, {}, now + 50ms));
+    now += 100ms;
+    EXPECT_TRUE(panel.refresh(&fig, {}, now));
+    EXPECT_FALSE(panel.waiting());
+    EXPECT_DOUBLE_EQ(panel.rows()[0].stats.ymin, 20.0);
+
+    // A stream: twice a second, also while the view follows it.
+    int computed = 0;
+    for (int frame = 0; frame < 125; ++frame)
+    {
+        s.append(static_cast<float>(N + static_cast<size_t>(frame)), 0.0f);
+        pan(1.0);
+        now += 16ms;
+        computed += panel.refresh(&fig, {}, now) ? 1 : 0;
+    }
+    EXPECT_GE(computed, 3);
+    EXPECT_LE(computed, 5);
+
+    // What was asked for is shown at once.
+    panel.set_visible_range(false);
+    EXPECT_TRUE(panel.refresh(&fig, {}, now));
+
+    // Few samples in the view of a long series cost nothing.
+    panel.set_visible_range(true);
+    ax.xlim(10.0, 20.0);
+    EXPECT_TRUE(panel.refresh(&fig, {}, now));
+    pan(1.0);
+    EXPECT_TRUE(panel.refresh(&fig, {}, now));
 }
 #endif

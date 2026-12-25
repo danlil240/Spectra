@@ -1,12 +1,15 @@
 #include "series_transform.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
@@ -15,9 +18,12 @@
 #include "core/stored_samples.hpp"
 #include "math/data_transform.hpp"
 #include "series_clipboard.hpp"
+#include "series_ops.hpp"
+#include "transform_steps.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/input/selection_context.hpp"
+#include "ui/overlay/visibility_refit.hpp"
 #include "undo_manager.hpp"
 
 namespace spectra
@@ -65,7 +71,14 @@ bool figure_owns(const Figure& fig, const Axes* ax)
         return false;
     return std::any_of(fig.axes().begin(),
                        fig.axes().end(),
-                       [ax](const std::unique_ptr<Axes>& a) { return a.get() == ax; });
+                       [ax](const std::unique_ptr<Axes>& a)
+                       { return a && (a.get() == ax || a->twin() == ax); });
+}
+
+// The axes of the plot `ax` is in: for a right Y axis the one it belongs to.
+const Axes& plot_of(const Axes& ax)
+{
+    return ax.is_twin() ? *ax.twin_host() : ax;
 }
 
 // Series a transform can apply to: data lines and scatters, not reference
@@ -75,19 +88,10 @@ bool is_transform_target(const Series* s)
     return is_xy_series(s) && !s->is_reference_line() && !detail::stored_x(*s).empty();
 }
 
-// The first palette slot no series of `ax` uses: a copy gets its own colour.
+// The first palette slot no series of the plot uses: a copy gets its own colour.
 int unused_color_slot(const Axes& ax)
 {
-    std::vector<int> used;
-    for (const auto& sp : ax.series())
-    {
-        if (sp && sp->auto_color_index() >= 0)
-            used.push_back(sp->auto_color_index());
-    }
-    int slot = 0;
-    while (std::find(used.begin(), used.end(), slot) != used.end())
-        ++slot;
-    return slot;
+    return series_ops::unused_color_slot(series_ops::series_of_plot(ax));
 }
 
 // Copies get the next free palette colour and a dashed line (or another
@@ -128,13 +132,15 @@ Series* create_copy(Axes&                 ax,
                     const Series*         source,
                     const SeriesSnapshot& snap,
                     double                x_off,
-                    double                y_off)
+                    double                y_off,
+                    const std::string&    binding)
 {
     Series* s = SeriesClipboard::paste_to(ax, snap);
     if (!s)
         return nullptr;
     s->x_offset(x_off);
     s->y_offset(y_off);
+    s->set_data_binding(binding);
     const auto src_idx = source ? index_of(ax, source) : std::nullopt;
     const auto new_idx = index_of(ax, s);
     if (src_idx && new_idx && *new_idx != *src_idx + 1)
@@ -165,39 +171,69 @@ struct Extent
     bool valid() const { return lo <= hi; }
 };
 
-// Rule documented in the header: fit when the visible data leaves the view or
-// fills less than a quarter of it on either axis.
-bool view_needs_fit(const Axes& ax, const AxisLimits& vx, const AxisLimits& vy)
+// Adds the y of the samples of `s` inside the x range `vx` to `y`; when none is
+// inside, those of the two around it (a line between them crosses the view).
+// False when `s` is not in that range at all.
+bool add_y_in_range(const Series& s, const AxisLimits& vx, Extent& y)
 {
-    Extent ex;
-    Extent ey;
-    for (const auto& sp : ax.series())
+    constexpr double INF    = std::numeric_limits<double>::infinity();
+    const auto       xs     = detail::stored_x(s);
+    const auto       ys     = detail::stored_y(s);
+    const size_t     n      = std::min(xs.size(), ys.size());
+    bool             inside = false;
+    double           left = -INF, right = INF;   // the nearest x on each side
+    double           y_left = 0.0, y_right = 0.0;
+    for (size_t i = 0; i < n; ++i)
     {
-        if (!sp || !sp->visible() || sp->excluded_from_autoscale() || !is_xy_series(sp.get()))
-            continue;
-        const auto   xs = detail::stored_x(*sp);
-        const auto   ys = detail::stored_y(*sp);
-        const size_t n  = std::min(xs.size(), ys.size());
-        for (size_t i = 0; i < n; ++i)
+        const double x = s.x_offset() + xs[i];
+        const double v = s.y_offset() + ys[i];
+        if (x >= vx.min && x <= vx.max)
         {
-            ex.add(sp->x_offset() + xs[i]);
-            ey.add(sp->y_offset() + ys[i]);
+            inside = true;
+            y.add(v);
+        }
+        else if (x < vx.min && x > left)
+        {
+            left   = x;
+            y_left = v;
+        }
+        else if (x > vx.max && x < right)
+        {
+            right   = x;
+            y_right = v;
         }
     }
-    if (!ex.valid() || !ey.valid())
+    if (inside)
+        return true;
+    if (left == -INF || right == INF)
         return false;
+    y.add(y_left);
+    y.add(y_right);
+    return true;
+}
 
-    auto misfit = [](const Extent& e, const AxisLimits& v)
-    {
-        const double span = v.max - v.min;
-        if (!(span > 0.0) || !std::isfinite(span))
-            return true;
-        const double tol = span * 1e-6;
-        if (e.lo < v.min - tol || e.hi > v.max + tol)
-            return true;
-        return (e.hi - e.lo) < 0.25 * span;
-    };
-    return misfit(ex, vx) || misfit(ey, vy);
+// The part of the height of `v` that `e` fills.
+double filled(const Extent& e, const AxisLimits& v)
+{
+    const double span = v.max - v.min;
+    if (!e.valid() || !(span > 0.0))
+        return 0.0;
+    return std::max(0.0, std::min(e.hi, v.max) - std::max(e.lo, v.min)) / span;
+}
+
+// Fits y to what the x range shows; x stays.
+void fit_y_in_range(Axes& ax)
+{
+    const AxisLimits vx = ax.x_limits();
+    Extent           y;
+    for (const auto& sp : ax.series())
+        if (sp && sp->visible() && !sp->excluded_from_autoscale() && is_xy_series(sp.get()))
+            add_y_in_range(*sp, vx, y);
+    const double pad = y.valid() ? 0.05 * (y.hi - y.lo) : 0.0;
+    if (pad > 0.0 && ax.yscale() == ScaleType::Linear)
+        ax.ylim(y.lo - pad, y.hi + pad);
+    else
+        ax.clear_ylim();
 }
 
 struct OverwriteRecord
@@ -207,6 +243,7 @@ struct OverwriteRecord
     SampleCopy  old_x, old_y, new_x, new_y;
     double      old_x_off = 0.0, old_y_off = 0.0, new_x_off = 0.0, new_y_off = 0.0;
     std::string old_label, new_label;
+    std::string old_binding, new_binding;
 };
 
 struct CopyRecord
@@ -217,6 +254,7 @@ struct CopyRecord
     SeriesSnapshot snap;
     double         x_off = 0.0;
     double         y_off = 0.0;
+    std::string    binding;
 };
 
 struct AxesRecord
@@ -225,7 +263,13 @@ struct AxesRecord
     bool        rescaled  = false;
     bool        relabeled = false;
     AxisLimits  old_x, old_y;
+    AxisLimits  new_x, new_y;   // after a rescale
     std::string old_ylabel, new_ylabel;
+
+    ui::AutoFitState fitted;                 // the view showed all data before
+    bool             follows_data = false;   // ... and does again
+    bool             had_source   = false;   // a source is inside the view's x range
+    Extent           sources;                // y of the sources there
 };
 
 struct TransformState
@@ -257,6 +301,7 @@ void undo_state(TransformState& st)
             continue;
         set_series_data(*o.series, o.old_x, o.old_y, o.old_x_off, o.old_y_off);
         o.series->label(o.old_label);
+        o.series->set_data_binding(o.old_binding);
     }
     for (auto& a : st.axes)
     {
@@ -278,20 +323,60 @@ void redo_state(TransformState& st)
             continue;
         set_series_data(*o.series, o.new_x, o.new_y, o.new_x_off, o.new_y_off);
         o.series->label(o.new_label);
+        o.series->set_data_binding(o.new_binding);
     }
     for (auto& c : st.copies)
     {
         if (c.current || !c.axes)
             continue;
-        c.current = create_copy(*c.axes, c.source, c.snap, c.x_off, c.y_off);
+        c.current = create_copy(*c.axes, c.source, c.snap, c.x_off, c.y_off, c.binding);
     }
     for (auto& a : st.axes)
     {
         if (a.relabeled)
             a.axes->ylabel(a.new_ylabel);
-        if (a.rescaled)
+        if (a.follows_data)
             a.axes->auto_fit();
+        else if (a.rescaled)
+        {
+            a.axes->xlim(a.new_x.min, a.new_x.max);
+            a.axes->ylim(a.new_y.min, a.new_y.max);
+        }
     }
+}
+
+// The view after a transform (rule in the header).  `results` are the series it
+// made or changed on these axes.  True when a visible part of them is above or
+// below the view.
+bool update_view(AxesRecord& a, const std::vector<const Series*>& results, bool x_absolute)
+{
+    Axes&  ax      = *a.axes;
+    bool   in_x    = false;
+    bool   outside = false;
+    Extent y;
+    for (const Series* s : results)
+        if (s->visible() && add_y_in_range(*s, a.old_x, y))
+            in_x = true;
+
+    a.follows_data = (a.fitted.x && a.fitted.y) || x_absolute || (a.had_source && !in_x);
+    if (a.follows_data)
+    {
+        ax.auto_fit();
+    }
+    else if (y.valid())
+    {
+        const AxisLimits& vy   = a.old_y;
+        const double      part = filled(y, vy);
+        if (y.hi < vy.min || y.lo > vy.max || (part < 0.25 && part < filled(a.sources, vy)))
+            fit_y_in_range(ax);
+        else
+            outside = y.lo < vy.min || y.hi > vy.max;
+    }
+    a.new_x = ax.x_limits();
+    a.new_y = ax.y_limits();
+    a.rescaled =
+        !ui::limits_nearly_equal(a.new_x, a.old_x) || !ui::limits_nearly_equal(a.new_y, a.old_y);
+    return outside;
 }
 
 }   // namespace
@@ -346,11 +431,16 @@ SeriesTransformTargets resolve_transform_targets(const ui::SelectionContext& sel
     if (!plot)
         return out;
 
+    if (plot->is_twin())
+        plot = plot->twin_host();
     out.plot = plot;
-    for (const auto& sp : plot->series())
+    for (Axes* side : {plot, plot->twin()})
     {
-        if (sp && sp->visible() && is_transform_target(sp.get()))
-            out.targets.push_back({plot, sp.get()});
+        if (!side)
+            continue;
+        for (const auto& sp : side->series())
+            if (sp && sp->visible() && is_transform_target(sp.get()))
+                out.targets.push_back({side, sp.get()});
     }
     return out;
 }
@@ -433,8 +523,8 @@ std::vector<TransformMenuGroup> transform_menu_groups(const std::vector<std::str
         {"Scale", "Scale", "Scale", "y * factor"},
         {"Offset", "Scale", "Offset", "y + offset"},
         {"Clamp", "Scale", "Clamp", "Limits y to a min..max range"},
-        {"Derivative", "Calculus", "Derivative", "dy/dx between neighbouring samples"},
-        {"Diff", "Calculus", "Step Difference", "y[i+1] - y[i] between neighbouring samples"},
+        {"Derivative", "Calculus", "Derivative", "dy/dx between neighboring samples"},
+        {"Diff", "Calculus", "Step Difference", "y[i+1] - y[i] between neighboring samples"},
         {"CumulativeSum", "Calculus", "Cumulative Sum", "Running sum of y"},
         {"FFT", "Signal", "FFT", "Magnitude spectrum of y against frequency"},
     };
@@ -487,12 +577,75 @@ std::vector<TransformMenuGroup> transform_menu_groups(const std::vector<std::str
     return groups;
 }
 
+namespace
+{
+constexpr std::string_view DOT = " \xC2\xB7 ";   // U+00B7 middle dot
+
+// Longer than this, a name that transforms made is shortened.
+constexpr size_t MAX_MADE_NAME = 40;
+
+size_t characters(const std::string& s)
+{
+    return static_cast<size_t>(
+        std::count_if(s.begin(), s.end(), [](char c) { return (c & 0xC0) != 0x80; }));
+}
+
+// `formula` with `name` in the place of its one y, or "" when it has none or
+// several.  In brackets where the formula would read a sum or a product in the
+// name otherwise.
+std::string name_in_formula(const std::string& name, const std::string& formula)
+{
+    const auto word = [](char c)
+    { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$' || c == '.'; };
+    size_t at = std::string::npos;
+    for (size_t i = 0; i < formula.size(); ++i)
+    {
+        if (formula[i] != 'y' || (i > 0 && word(formula[i - 1]))
+            || (i + 1 < formula.size() && word(formula[i + 1])))
+            continue;
+        if (at != std::string::npos)
+            return {};
+        at = i;
+    }
+    if (at == std::string::npos)
+        return {};
+
+    const auto next_to = [&](size_t i, int step)
+    {
+        while (i < formula.size() && formula[i] == ' ')
+            i += static_cast<size_t>(step);   // wraps below 0, past the end
+        return i < formula.size() ? formula[i] : '\0';
+    };
+    const char before = next_to(at - 1, -1);
+    const char after  = next_to(at + 1, 1);
+    const bool sum = name.find(" + ") != std::string::npos || name.find(" - ") != std::string::npos;
+    const bool made = name.find(DOT) != std::string::npos;
+    const bool product =
+        name.find(" * ") != std::string::npos || name.find(" / ") != std::string::npos;
+    const bool alone = (before == '\0' || before == '(' || before == ',')
+                       && (after == '\0' || after == ')' || after == ',');
+    const bool adds =
+        (before == '\0' || before == '(' || before == ',' || before == '+')
+        && (after == '\0' || after == ')' || after == ',' || after == '+' || after == '-');
+    const bool keep = alone || (!sum && !made && !product) || (adds && !made);
+    return formula.substr(0, at) + (keep ? name : "(" + name + ")") + formula.substr(at + 1);
+}
+}   // namespace
+
 std::string transformed_series_name(const std::string& name,
                                     const std::string& suffix,
-                                    size_t             series_index)
+                                    size_t             series_index,
+                                    const std::string& formula)
 {
     const std::string base = name.empty() ? "series " + std::to_string(series_index + 1) : name;
-    return base + " \xC2\xB7 " + suffix;   // U+00B7 middle dot
+    if (const std::string whole = name_in_formula(base, formula);
+        !whole.empty() && characters(whole) <= std::max(MAX_MADE_NAME, characters(base) + 10))
+        return whole;
+    const std::string out = base + std::string(DOT) + suffix;
+    const size_t      end = base.find(DOT);
+    if (end == std::string::npos || characters(out) <= MAX_MADE_NAME)
+        return out;
+    return base.substr(0, end) + std::string(DOT) + "\xE2\x80\xA6" + std::string(DOT) + suffix;
 }
 
 namespace
@@ -536,18 +689,23 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
                      std::span<const double> y,
                      std::vector<double>&    rx,
                      std::vector<double>&    ry) { xform.apply_y(x, y, rx, ry); };
+    out.available     = [xform]() { return xform.is_available(); };
     out.suffix        = transform_suffix(name);
     out.description   = "Transform: " + name;
+    out.step          = transform_step(name);
     const auto t      = xform.type();
     out.changes_units = t == TransformType::Derivative || t == TransformType::FFT
                         || t == TransformType::Log10 || t == TransformType::Ln;
-    out.x_absolute = t == TransformType::FFT;
+    out.x_absolute   = t == TransformType::FFT;
+    out.x_in_seconds = t == TransformType::FFT;
     {
         std::lock_guard lock(origin_transforms_mutex());
         const auto      it    = origin_transforms().find(name);
         const bool      found = it != origin_transforms().end();
         out.fn_at             = found ? it->second.fn : nullptr;
         out.series_name       = found && it->second.one_result ? name : "";
+        if (found)
+            out.step.clear();   // reads other series too
     }
     return true;
 }
@@ -596,9 +754,10 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 return a;
         }
         AxesRecord rec;
-        rec.axes  = ax;
-        rec.old_x = ax->x_limits();
-        rec.old_y = ax->y_limits();
+        rec.axes   = ax;
+        rec.old_x  = ax->x_limits();
+        rec.old_y  = ax->y_limits();
+        rec.fitted = ui::capture_auto_fit_state(*ax);
         state->axes.push_back(rec);
         return state->axes.back();
     };
@@ -628,7 +787,9 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         const auto idx = index_of(*t.axes, t.series);
         if (!idx)
             continue;
-        axes_record(t.axes);
+        AxesRecord& on = axes_record(t.axes);
+        if (add_y_in_range(*t.series, on.old_x, on.sources))
+            on.had_source = true;
 
         const auto   xs    = detail::stored_x(*t.series);
         const auto   ys    = detail::stored_y(*t.series);
@@ -641,9 +802,10 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         std::vector<double> y;
         const data::Column  shifted = y_off != 0.0 ? detail::column_of(ys, y_off) : data::Column();
         const data::SampleView logical_y = y_off != 0.0 ? data::SampleView(shifted) : ys;
+        const double seconds_per_x = spectrum_seconds_per_unit(x_time_unit(t.axes, spec.x_unit));
         if (spec.fn_at)
         {
-            spec.fn_at(t.series->x_offset(), xs, logical_y, x, y);
+            spec.fn_at(t.series->x_offset(), seconds_per_x, xs, logical_y, x, y);
         }
         else
         {
@@ -657,8 +819,14 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                                { out.insert(out.end(), run.begin(), run.end()); });
                 return out;
             };
-            spec.fn(values(xs), values(logical_y), x, y);
+            std::vector<double> x_in = values(xs);
+            if (spec.x_in_seconds && seconds_per_x != 1.0)
+                for (double& v : x_in)
+                    v *= seconds_per_x;
+            spec.fn(x_in, values(logical_y), x, y);
         }
+        if (spec.available && !spec.available())
+            return {};
         const size_t n = std::min(x.size(), y.size());
         x.resize(n);
         y.resize(n);
@@ -678,10 +846,18 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                     ++result.gaps;
         }
         // y relative to an origin near it, as every series keeps it.  Exact
-        // samples stay exact; the result of floats needs no more than floats.
-        p.x     = SampleCopy(std::move(x));
-        p.y_off = detail::choose_data_origin(y);
-        if (std::any_of(targets.begin(), targets.end(), reads_doubles))
+        // samples stay exact; the result of floats needs no more than floats,
+        // unless it is too large for one (exp).
+        p.x                  = SampleCopy(std::move(x));
+        p.y_off              = detail::choose_data_origin(y);
+        const auto too_large = [&p](double v)
+        {
+            return std::isfinite(v)
+                   && std::abs(v - p.y_off)
+                          > static_cast<double>(std::numeric_limits<float>::max());
+        };
+        if (std::any_of(targets.begin(), targets.end(), reads_doubles)
+            || std::any_of(y.begin(), y.end(), too_large))
         {
             for (double& v : y)
                 v -= p.y_off;
@@ -699,79 +875,90 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         std::erase_if(pending, [](const Pending& p) { return p.x.size() == 0; });
     if (pending.empty())
         return result;
-    const std::string label = spec.description.empty() ? "Apply transform" : spec.description;
+    const std::string label       = spec.description.empty() ? "Apply transform" : spec.description;
+    const auto        result_name = [&](const Pending& p)
+    {
+        return named ? spec.series_name
+                     : transformed_series_name(p.target.series->label(),
+                                               spec.suffix,
+                                               p.index,
+                                               spec.formula);
+    };
+
+    const auto copy_binding = [&](const Series& src)
+    { return file_binding_with_step(src.data_binding(), spec.step).value_or(""); };
 
     if (mode == SeriesTransformMode::NewSubplot)
     {
-        const Axes& from = *pending.front().target.axes;
+        const Axes& side = *pending.front().target.axes;
+        const Axes& from = plot_of(side);
         Figure*     fig  = hooks.figure_of ? hooks.figure_of(pending.front().target.axes) : nullptr;
         if (!fig)
             return result;
         // The subplot and all its series are one structure edit: its undo
         // takes them away again, the source plots are not touched.
-        edit_structure(
-            undo,
-            *fig,
-            label,
-            [&](StructureChange&)
-            {
-                Axes* made = add_subplot(*fig, &from, false);
-                if (!made)
-                    return;   // 3D figure
-                result.subplot = made;
-                for (auto& p : pending)
-                {
-                    const Series&  src  = *p.target.series;
-                    SeriesSnapshot snap = SeriesClipboard::snapshot(src);
-                    set_samples(snap, std::move(p.x), std::move(p.y));
-                    snap.label   = named ? spec.series_name
-                                         : transformed_series_name(src.label(), spec.suffix, p.index);
-                    snap.visible = true;
-                    // The source's colour says where a result comes from;
-                    // sources of two plots can have the same one.
-                    if (named)
-                        style_as_new_series(snap, from);
-                    else if (std::any_of(made->series().begin(),
-                                         made->series().end(),
-                                         [&](const std::unique_ptr<Series>& s) {
-                                             return s && snap.auto_color_index >= 0
-                                                    && s->auto_color_index()
-                                                           == snap.auto_color_index;
-                                         }))
-                        snap.auto_color_index = unused_color_slot(*made);
-                    Series* s = create_copy(*made,
-                                            nullptr,
-                                            snap,
-                                            spec.x_absolute ? 0.0 : src.x_offset(),
-                                            p.y_off);
-                    if (!s)
-                        continue;
-                    result.created.push_back(s);
-                    ++result.applied;
-                }
-                if (spec.x_absolute)
-                    made->xaxis_datetime(false);
-                if (!spec.x_label.empty() || !spec.x_absolute)
-                    made->xlabel(spec.x_label.empty() ? from.xlabel() : spec.x_label);
-                if (!spec.y_label.empty())
-                    made->ylabel(spec.y_label);
-                else if (!spec.changes_units)
-                    made->ylabel(from.ylabel());
-                else if (!named && !from.ylabel().empty())
-                    made->ylabel(from.ylabel() + " \xC2\xB7 " + spec.suffix);
-                made->grid(from.grid_enabled());
-                // It joined the shared axes of the figure, if any: other units
-                // and an x of its own have no place there.  An axis that stays
-                // shared shows the view the others have.
-                if (spec.x_absolute)
-                    made->unshare_x();
-                if (spec.changes_units)
-                    made->unshare_y();
-                if (!made->x_shared())
-                    made->clear_xlim();
-                if (!made->y_shared())
-                    made->clear_ylim();
-            });
+        edit_structure(undo,
+                       *fig,
+                       label,
+                       [&](StructureChange&)
+                       {
+                           Axes* made = add_subplot(*fig, &from, false);
+                           if (!made)
+                               return;   // 3D figure
+                           result.subplot = made;
+                           for (auto& p : pending)
+                           {
+                               const Series&  src  = *p.target.series;
+                               SeriesSnapshot snap = SeriesClipboard::snapshot(src);
+                               set_samples(snap, std::move(p.x), std::move(p.y));
+                               snap.label   = result_name(p);
+                               snap.visible = true;
+                               // The source's colour says where a result comes from;
+                               // sources of two plots can have the same one.
+                               if (named)
+                                   style_as_new_series(snap, from);
+                               else if (std::any_of(made->series().begin(),
+                                                    made->series().end(),
+                                                    [&](const std::unique_ptr<Series>& s) {
+                                                        return s && snap.auto_color_index >= 0
+                                                               && s->auto_color_index()
+                                                                      == snap.auto_color_index;
+                                                    }))
+                                   snap.auto_color_index = unused_color_slot(*made);
+                               Series* s = create_copy(*made,
+                                                       nullptr,
+                                                       snap,
+                                                       spec.x_absolute ? 0.0 : src.x_offset(),
+                                                       p.y_off,
+                                                       copy_binding(src));
+                               if (!s)
+                                   continue;
+                               result.created.push_back(s);
+                               ++result.applied;
+                           }
+                           if (spec.x_absolute)
+                               made->xaxis_datetime(false);
+                           if (!spec.x_label.empty() || !spec.x_absolute)
+                               made->xlabel(spec.x_label.empty() ? from.xlabel() : spec.x_label);
+                           if (!spec.y_label.empty())
+                               made->ylabel(spec.y_label);
+                           else if (!spec.changes_units)
+                               made->ylabel(side.ylabel());
+                           else if (!named && !side.ylabel().empty())
+                               made->ylabel(side.ylabel() + " \xC2\xB7 " + spec.suffix);
+                           made->grid(from.grid_enabled());
+                           // It joined the shared axes of the figure, if any: other units
+                           // and an x of its own have no place there.  An axis that stays
+                           // shared shows the view the others have.
+                           if (spec.x_absolute)
+                               made->unshare_x();
+                           if (spec.changes_units)
+                               made->unshare_y();
+                           if (!made->x_shared())
+                               made->clear_xlim();
+                           if (!made->y_shared())
+                               made->clear_ylim();
+                       });
         return result;
     }
 
@@ -798,8 +985,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         {
             Series&      src   = *p.target.series;
             const double x_off = spec.x_absolute ? 0.0 : src.x_offset();
-            const auto   name  = named ? spec.series_name
-                                       : transformed_series_name(src.label(), spec.suffix, p.index);
+            const auto   name  = result_name(p);
 
             if (mode == SeriesTransformMode::Overwrite)
             {
@@ -816,9 +1002,14 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 o.new_x_off = x_off;
                 o.new_y_off = p.y_off;
                 o.new_label = name;
+                // A live series stays connected to its topic.
+                o.old_binding = src.data_binding();
+                o.new_binding =
+                    file_binding_with_step(o.old_binding, spec.step).value_or(o.old_binding);
                 keep_samples(src);   // the undo's Samples op holds them
                 set_series_data(src, o.new_x, o.new_y, o.new_x_off, o.new_y_off);
                 src.label(o.new_label);
+                src.set_data_binding(o.new_binding);
                 told.resampled.push_back(&src);
                 state->overwrites.push_back(std::move(o));
             }
@@ -833,11 +1024,12 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 c.snap.visible = true;
                 c.x_off        = x_off;
                 c.y_off        = p.y_off;
+                c.binding      = copy_binding(src);
                 if (named)
                     style_as_new_series(c.snap, *c.axes);
                 else
                     make_distinguishable(c.snap, *c.axes);
-                c.current = create_copy(*c.axes, c.source, c.snap, c.x_off, c.y_off);
+                c.current = create_copy(*c.axes, c.source, c.snap, c.x_off, c.y_off, c.binding);
                 if (c.current)
                     result.created.push_back(c.current);
                 state->copies.push_back(std::move(c));
@@ -871,12 +1063,17 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                     result.relabeled.push_back(a.axes);
                 }
             }
-            if (view_needs_fit(*a.axes, a.old_x, a.old_y))
-            {
-                a.rescaled = true;
-                a.axes->auto_fit();
+            std::vector<const Series*> made;
+            for (const auto& o : state->overwrites)
+                if (o.axes == a.axes)
+                    made.push_back(o.series);
+            for (const auto& c : state->copies)
+                if (c.axes == a.axes && c.current)
+                    made.push_back(c.current);
+            if (update_view(a, made, spec.x_absolute))
+                result.outside_view.push_back(a.axes);
+            if (a.rescaled)
                 result.rescaled.push_back(a.axes);
-            }
         }
     };
 

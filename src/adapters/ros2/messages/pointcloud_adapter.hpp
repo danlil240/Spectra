@@ -256,9 +256,13 @@ inline std::optional<PointCloudFrame> adapt_pointcloud_message(
     if (!field_fits(*field_x) || !field_fits(*field_y) || !field_fits(*field_z))
         return std::nullopt;
 
+    // Rows may be padded; one shorter than its points is a wrong number.
+    const size_t point_step = message.point_step;
+    const size_t row_step   = std::max<size_t>(message.row_step, message.width * point_step);
     for (size_t point_index = 0; point_index < total_points; point_index += stride)
     {
-        const size_t base = point_index * static_cast<size_t>(message.point_step);
+        const size_t base =
+            point_index / message.width * row_step + point_index % message.width * point_step;
         if (base + message.point_step > message.data.size())
             break;
 

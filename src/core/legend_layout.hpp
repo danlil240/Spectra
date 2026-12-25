@@ -883,8 +883,8 @@ inline std::uint64_t data_generation(const AxesBase& axes)
 // best_corner_inputs(); `last_inputs` is the caller's per-legend copy).  So
 // once the rate limit has run out, a click in the Inspector, a selection or
 // a hover does not move the legend: it moves only right after a change of
-// view, plot size, legend size or data.  A frozen decision is not recorded,
-// so the corner is looked at again when the drag ends.  `candidate()` scores
+// view, plot size, legend size or data.  A decision put off, by a drag or by
+// the rate limit, is not recorded, so the corner is looked at again after it.  `candidate()` scores
 // the corners against the data, so it is called only when the legend may move.
 template <typename Candidate>
 LegendPosition hold_best_corner(LegendPosition previous,
@@ -898,10 +898,10 @@ LegendPosition hold_best_corner(LegendPosition previous,
     const bool placed = previous != LegendPosition::None && previous != LegendPosition::Best;
     if (placed && inputs == last_inputs)
         return previous;
-    if (!frozen)
-        last_inputs = inputs;
     if (placed && (frozen || now_s - last_move_s < BEST_CORNER_MIN_INTERVAL_S))
         return previous;
+    if (!frozen)
+        last_inputs = inputs;
     return hold_best_corner(previous, candidate(), frozen, now_s, last_move_s);
 }
 

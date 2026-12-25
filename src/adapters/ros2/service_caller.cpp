@@ -339,6 +339,8 @@ static void collect_fields(const std::vector<FieldDescriptor>& descs,
 {
     for (auto& fd : descs)
     {
+        if (msg_codec::is_placeholder_field(fd.name))
+            continue;
         ServiceFieldValue fv;
         fv.path         = fd.full_path;
         fv.display_name = fd.name;
@@ -421,12 +423,15 @@ CallHandle ServiceCaller::call(const std::string& service_name,
     return h;
 }
 
+static bool response_refuses(const nlohmann::json& response);
+
 void ServiceCaller::finish_call(const std::shared_ptr<CallRecord>& rec,
                                 CallState                          state,
                                 std::string                        error,
                                 std::string                        response_json,
                                 double                             elapsed_ms)
 {
+    rec->refused         = state == CallState::Done && response_refuses(parse_json(response_json));
     rec->error_message   = std::move(error);
     rec->response_json   = std::move(response_json);
     rec->latency_ms      = elapsed_ms;
@@ -710,6 +715,18 @@ std::string ServiceCaller::record_to_json(const CallRecord& rec)
     return oss.str();
 }
 
+// The call came through, but the node says that it did not do it.
+static bool response_refuses(const json& response)
+{
+    for (const char* key : {"success", "successful"})
+    {
+        const json* member = json_member(response, key);
+        if (member && member->is_boolean())
+            return !member->get<bool>();
+    }
+    return false;
+}
+
 static bool record_from(const json& value, CallRecord& out)
 {
     const auto text = [&](const char* key) { return json_text(json_member(value, key)); };
@@ -730,8 +747,10 @@ static bool record_from(const json& value, CallRecord& out)
     out.request_json  = body("request");
     out.response_json = body("response");
     out.error_message = text("error");
-    out.latency_ms    = number("latency_ms");
-    out.call_time_s   = number("call_time");
+    if (const json* response = json_member(value, "response"))
+        out.refused = response_refuses(*response);
+    out.latency_ms  = number("latency_ms");
+    out.call_time_s = number("call_time");
 
     const std::string state = text("state");
     if (state == "Done")

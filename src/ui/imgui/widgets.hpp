@@ -40,7 +40,8 @@ SectionAnimState& get_section_anim(const char* id);
 // Section header with collapsible state and smooth chevron animation.
 // Returns true if the section is open (content should be drawn).
 // When animated=true, content fades in/out with smooth height clipping.
-bool section_header(const char* label, bool* open, ImFont* font = nullptr);
+// @p as_written: for a name of the user's, which is not turned into capitals.
+bool section_header(const char* label, bool* open, ImFont* font = nullptr, bool as_written = false);
 
 // Begin/end animated section content. Call after section_header returns true.
 // begin_animated_section returns false if the section is fully collapsed
@@ -72,8 +73,9 @@ bool drag_field(const char* label,
 // Two-component float drag (e.g. axis limits)
 // Two number boxes (min, max) for an axis range: editable with a single
 // click, full double precision, shortest "%g" style display.  A change is
-// reported only while v0 < v1.  @p active (optional) receives whether either
-// box is being edited.
+// reported once, on Enter or when the focus leaves the pair; a minimum that is
+// not below the maximum is marked and not reported.  @p active (optional)
+// receives whether either box is being edited.
 bool range_field(const char* label, double& v0, double& v1, bool* active = nullptr);
 
 // Two-component double drag (preserves epoch-scale timestamp precision)
@@ -85,6 +87,14 @@ bool drag_field2(const char* label,
 
 // Checkbox with theme styling
 bool checkbox_field(const char* label, bool& value);
+
+// The radio button that goes with it: true when it is clicked.
+bool radio_field(const char* label, bool active);
+
+// The box of checkbox_field() alone, for a row that draws its own label:
+// check_box_size() wide and high, at @p min.  The caller handles the click.
+float check_box_size();
+void  draw_check_box(ImDrawList* dl, const ImVec2& min, bool checked, bool enabled = true);
 
 // Toggle switch (visual alternative to checkbox)
 bool toggle_field(const char* label, bool& value);
@@ -103,6 +113,10 @@ bool combo_field_with_samples(const char*          label,
                               int                  count,
                               const ComboSampleFn& draw_sample);
 
+// ImGui::SetTooltip() with the padding, corners and border of the theme, also in
+// a window that has pushed its own (a flat bar without padding).
+void tooltip(const char* text);
+
 // Tooltip for the last item, placed just above it and kept inside the
 // window's viewport (a mouse-placed tooltip covers the row below and runs
 // off the right edge).  Call when the item is hovered.
@@ -114,6 +128,16 @@ bool text_field(const char* label, std::string& value, const char* hint = nullpt
 
 // Button spanning full width
 bool button_field(const char* label);
+
+// The buttons that end a dialog, at its right edge: Cancel, then @p main_label
+// in the accent color.  @p main_enabled greys the main one out.
+enum class DialogButton
+{
+    None,
+    Cancel,
+    Main,
+};
+DialogButton dialog_buttons(const char* main_label, bool main_enabled = true);
 
 // Small inline icon button
 bool icon_button_small(const char* icon, const char* tooltip = nullptr, bool active = false);
@@ -219,8 +243,9 @@ bool int_drag_field(const char* label,
 void stat_row(const char* label, const char* value, const char* unit = nullptr);
 
 // Draw a keyboard focus ring around the last item if it is keyboard-focused.
-// Call immediately after the widget you want to decorate.
-void draw_focus_ring_if_needed();
+// Call immediately after the widget you want to decorate.  @p pad_right: more
+// room on the right, for a widget that ends in its label.
+void draw_focus_ring_if_needed(float pad_right = 0.0f);
 
 // ─── Hover Animation System ─────────────────────────────────────────────────
 // Tracks per-widget hover state for smooth 80ms transitions (see theme.hpp

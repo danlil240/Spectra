@@ -87,11 +87,41 @@ std::vector<Rect> fresh_scrolling_pair(double d)
 
 }   // namespace
 
-// Precondition: without a hold the plain layout really does change with the
-// scroll offset (the right overhang of "10" shrinks as it slides left).
-TEST(LayoutHold, PlainLayoutDependsOnTheScrollOffset)
+// The room for the outer x tick labels is there wherever the ticks are: a pan
+// does not move the plot edges, not even at rest.
+TEST(LayoutHold, PlainLayoutDoesNotDependOnTheScrollOffset)
 {
-    EXPECT_FALSE(same(fresh_scrolling_pair(0.0), fresh_scrolling_pair(0.6)));
+    for (const double d : {0.3, 0.6, 1.0, 1.7})
+        EXPECT_TRUE(same(fresh_scrolling_pair(0.0), fresh_scrolling_pair(d))) << d;
+}
+
+// Wheel steps with a rest between them zoom around the time under the pointer.
+// It stays there: the plot does not change its width after a step.
+TEST(LayoutHold, AWheelZoomKeepsTheTimeUnderThePointer)
+{
+    auto              fig = scrolling_pair(0.0);
+    Axes&             ax  = *fig->axes()[0];
+    Clock::time_point t   = Clock::now();
+    ax.xlim(0.0, 1390.0);
+    layout_at(*fig, t);
+    const Rect   vp0  = ax.viewport();
+    const double px   = vp0.x + 0.836 * vp0.w;
+    const auto   time = [&]
+    {
+        const AxisLimits l = ax.x_limits();
+        return l.min + (px - ax.viewport().x) / ax.viewport().w * (l.max - l.min);
+    };
+    const double at = time();
+    for (int step = 0; step < 15; ++step)
+    {
+        const AxisLimits l = ax.x_limits();
+        const double     c = time();
+        ax.xlim(c + (l.min - c) * 0.8, c + (l.max - c) * 0.8);
+        layout_at(*fig, t += ms(16));
+        layout_at(*fig, t += ms(500));
+        const AxisLimits n = ax.x_limits();
+        EXPECT_LT(std::abs(time() - at) / (n.max - n.min) * ax.viewport().w, 1.0) << step;
+    }
 }
 
 TEST(LayoutHold, ScrollingKeepsViewportsConstantAfterTwoFrames)
@@ -113,15 +143,20 @@ TEST(LayoutHold, ScrollingKeepsViewportsConstantAfterTwoFrames)
 
 TEST(LayoutHold, AtRestTheLayoutEqualsAFreshFigure)
 {
-    auto              fig = scrolling_pair(0.0);
+    // From labels like "1000.5" to "0", "2", ...: narrower ones.
+    auto              fig = scrolling_pair(1000.0);
     Clock::time_point t   = Clock::now();
+    fig->axes()[0]->xlim(1000.0, 1002.0);
     layout_at(*fig, t);
     for (int k = 1; k <= 40; ++k)
     {
         t += ms(16);
-        fig->axes()[0]->xlim(0.02 * k, 10.0 + 0.02 * k);
+        fig->axes()[0]->xlim(1000.0 + 0.02 * k, 1002.0 + 0.02 * k);
         layout_at(*fig, t);
     }
+    t += ms(16);
+    fig->axes()[0]->xlim(0.8, 10.8);
+    layout_at(*fig, t);
     // Still within the settle time: the hold is on.
     t += ms(200);
     layout_at(*fig, t);

@@ -20,7 +20,14 @@ struct LiveAxesStatus
     bool   live           = false;   // the axes has a presented buffer
     bool   following      = false;   // the view tracks new data
     double behind_seconds = 0.0;     // paused: newest sample minus the view's right edge (>= 0)
+    double silent_seconds = 0.0;     // following: since when no sample has come, 0 while they do
+
+    // Following a source that sends.
+    bool ok() const { return following && silent_seconds == 0.0; }
 };
+
+// A source slower than this shows its samples late, not none.
+constexpr double kSilentSeconds = 1.0;
 
 inline LiveAxesStatus live_status(const Axes& axes)
 {
@@ -30,7 +37,11 @@ inline LiveAxesStatus live_status(const Axes& axes)
         return st;
     st.following = axes.is_presented_buffer_following();
     if (st.following)
+    {
+        const double silent = axes.presented_buffer_silence();
+        st.silent_seconds   = silent >= kSilentSeconds ? silent : 0.0;
         return st;
+    }
     if (auto head = axes.presented_buffer_head())
     {
         const double behind = *head - axes.x_limits().max;
@@ -53,12 +64,16 @@ inline std::string format_behind(double seconds)
     return std::format("{:.1f} h", seconds / 3600.0);
 }
 
-// Pill text: "Following" or "Paused" / "Paused · 12 s behind".  Lags under
+// Pill text: "Following", "No data for 12 s" or "Paused" / "Paused · 12 s behind".  Lags under
 // 0.05 s (one or two frames of new data) read as plain "Paused".
 inline std::string live_pill_label(const LiveAxesStatus& st)
 {
     if (!st.live)
         return {};
+    if (st.silent_seconds > 0.0)
+        return st.silent_seconds < 120.0
+                   ? std::format("No data for {:.0f} s", std::floor(st.silent_seconds))
+                   : "No data for " + format_behind(st.silent_seconds);
     if (st.following)
         return "Following";
     if (st.behind_seconds < 0.05)
@@ -95,8 +110,11 @@ inline LiveAxesStatus live_status(const Figure& figure)
         all.live                = true;
         all.following           = all.following && st.following;
         all.behind_seconds      = std::max(all.behind_seconds, st.behind_seconds);
+        all.silent_seconds      = std::max(all.silent_seconds, st.silent_seconds);
     }
     all.following = all.live && all.following;
+    if (!all.following)
+        all.silent_seconds = 0.0;
     return all;
 }
 

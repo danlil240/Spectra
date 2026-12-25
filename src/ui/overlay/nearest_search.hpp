@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/series_columns.hpp"
 #include "data/sample_view.hpp"
 #include "ui/overlay/axes3d_pick.hpp"
 #include "ui/overlay/axis_mapping.hpp"
@@ -38,6 +39,7 @@ struct NearestSource
     bool                        sorted   = false;
     bool                        vertices = true;    // the samples themselves can be hit
     bool                        segments = false;   // a place between two samples can be
+    Endless                     endless  = Endless::No;
     std::shared_ptr<const void> keep;
 };
 
@@ -113,7 +115,8 @@ NearestQuery make_nearest_query(const Figure&               figure,
                                 std::vector<ShapeVertices>* shapes = nullptr);
 
 /// The same for the samples (not the lines between them) of the lines and
-/// scatters of @p axes.  With @p only: of this series, at any distance.
+/// scatters of @p axes (NearestHit::axes 0) and of its right Y axis (1).  With
+/// @p only: of this series of @p axes, at any distance.
 NearestQuery make_nearest_query(const Axes&   axes,
                                 float         x,
                                 float         y,

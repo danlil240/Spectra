@@ -118,9 +118,13 @@ enum class AnnotationProp : uint16_t
     HaloColor = 11,
     HaloWidth = 12,
     Rotation = 13,
+    X64 = 14,
+    Y64 = 15,
+    ArrowX64 = 16,
+    ArrowY64 = 17,
 };
 
-inline constexpr std::array<PropInfo, 14> ANNOTATION_PROPS = {{
+inline constexpr std::array<PropInfo, 18> ANNOTATION_PROPS = {{
     {0, "x", PROP_SAVE | PROP_UNDO, Affects::Style},
     {1, "y", PROP_SAVE | PROP_UNDO, Affects::Style},
     {2, "text", PROP_SAVE | PROP_UNDO, Affects::Style},
@@ -135,6 +139,10 @@ inline constexpr std::array<PropInfo, 14> ANNOTATION_PROPS = {{
     {11, "halo_color", PROP_SAVE | PROP_UNDO, Affects::Style},
     {12, "halo_width", PROP_SAVE | PROP_UNDO, Affects::Style},
     {13, "rotation", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {14, "x64", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {15, "y64", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {16, "arrow_x64", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {17, "arrow_y64", PROP_SAVE | PROP_UNDO, Affects::Style},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -169,6 +177,14 @@ inline std::vector<AnnotationProp> diff(const spectra::doc::fb::AnnotationStateT
         out.push_back(AnnotationProp::HaloWidth);
     if (!detail::same_value(a.rotation, b.rotation))
         out.push_back(AnnotationProp::Rotation);
+    if (!detail::same_value(a.x64, b.x64))
+        out.push_back(AnnotationProp::X64);
+    if (!detail::same_value(a.y64, b.y64))
+        out.push_back(AnnotationProp::Y64);
+    if (!detail::same_value(a.arrow_x64, b.arrow_x64))
+        out.push_back(AnnotationProp::ArrowX64);
+    if (!detail::same_value(a.arrow_y64, b.arrow_y64))
+        out.push_back(AnnotationProp::ArrowY64);
     return out;
 }
 
@@ -221,6 +237,18 @@ inline void copy_props(spectra::doc::fb::AnnotationStateT& dst, const spectra::d
             break;
         case AnnotationProp::Rotation:
             detail::copy_value(dst.rotation, src.rotation);
+            break;
+        case AnnotationProp::X64:
+            detail::copy_value(dst.x64, src.x64);
+            break;
+        case AnnotationProp::Y64:
+            detail::copy_value(dst.y64, src.y64);
+            break;
+        case AnnotationProp::ArrowX64:
+            detail::copy_value(dst.arrow_x64, src.arrow_x64);
+            break;
+        case AnnotationProp::ArrowY64:
+            detail::copy_value(dst.arrow_y64, src.arrow_y64);
             break;
         }
     }
@@ -907,9 +935,10 @@ enum class BarProp : uint16_t
     EdgeWidth = 5,
     EdgeColor = 6,
     Categories = 7,
+    Bottoms = 8,
 };
 
-inline constexpr std::array<PropInfo, 8> BAR_PROPS = {{
+inline constexpr std::array<PropInfo, 9> BAR_PROPS = {{
     {0, "bar_width", PROP_SAVE | PROP_UNDO, Affects::View},
     {1, "baseline", PROP_SAVE | PROP_UNDO, Affects::View},
     {2, "orientation", PROP_SAVE | PROP_UNDO, Affects::View},
@@ -918,6 +947,7 @@ inline constexpr std::array<PropInfo, 8> BAR_PROPS = {{
     {5, "edge_width", PROP_SAVE | PROP_UNDO, Affects::Style},
     {6, "edge_color", PROP_SAVE | PROP_UNDO, Affects::Style},
     {7, "categories", PROP_SAVE | PROP_UNDO, Affects::Layout},
+    {8, "bottoms", PROP_SAVE | PROP_UNDO, Affects::View},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -940,6 +970,8 @@ inline std::vector<BarProp> diff(const spectra::doc::fb::BarStateT& a, const spe
         out.push_back(BarProp::EdgeColor);
     if (!detail::same_value(a.categories, b.categories))
         out.push_back(BarProp::Categories);
+    if (!detail::same_value(a.bottoms, b.bottoms))
+        out.push_back(BarProp::Bottoms);
     return out;
 }
 
@@ -974,6 +1006,9 @@ inline void copy_props(spectra::doc::fb::BarStateT& dst, const spectra::doc::fb:
             break;
         case BarProp::Categories:
             detail::copy_value(dst.categories, src.categories);
+            break;
+        case BarProp::Bottoms:
+            detail::copy_value(dst.bottoms, src.bottoms);
             break;
         }
     }
@@ -1480,9 +1515,10 @@ enum class HistogramProp : uint16_t
     FillAlpha = 4,
     EdgeWidth = 5,
     EdgeColor = 6,
+    BinRange = 7,
 };
 
-inline constexpr std::array<PropInfo, 7> HISTOGRAM_PROPS = {{
+inline constexpr std::array<PropInfo, 8> HISTOGRAM_PROPS = {{
     {0, "bins", PROP_SAVE | PROP_UNDO, Affects::View},
     {1, "cumulative", PROP_SAVE | PROP_UNDO, Affects::View},
     {2, "density", PROP_SAVE | PROP_UNDO, Affects::View},
@@ -1490,6 +1526,7 @@ inline constexpr std::array<PropInfo, 7> HISTOGRAM_PROPS = {{
     {4, "fill_alpha", PROP_SAVE | PROP_UNDO, Affects::Style},
     {5, "edge_width", PROP_SAVE | PROP_UNDO, Affects::Style},
     {6, "edge_color", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {7, "bin_range", PROP_SAVE | PROP_UNDO, Affects::View},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -1510,6 +1547,8 @@ inline std::vector<HistogramProp> diff(const spectra::doc::fb::HistogramStateT& 
         out.push_back(HistogramProp::EdgeWidth);
     if (!detail::same_value(a.edge_color, b.edge_color))
         out.push_back(HistogramProp::EdgeColor);
+    if (!detail::same_value(a.bin_range, b.bin_range))
+        out.push_back(HistogramProp::BinRange);
     return out;
 }
 
@@ -1541,6 +1580,9 @@ inline void copy_props(spectra::doc::fb::HistogramStateT& dst, const spectra::do
             break;
         case HistogramProp::EdgeColor:
             detail::copy_value(dst.edge_color, src.edge_color);
+            break;
+        case HistogramProp::BinRange:
+            detail::copy_value(dst.bin_range, src.bin_range);
             break;
         }
     }

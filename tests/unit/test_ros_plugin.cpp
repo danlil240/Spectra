@@ -27,6 +27,11 @@
 #include <string_view>
 #include <thread>
 
+#ifdef SPECTRA_ROSBAG2_COMPRESSION
+    #include <rosbag2_compression/base_compressor_interface.hpp>
+    #include <rosbag2_compression/compression_factory.hpp>
+#endif
+
 #include "adapters/data_source_registry.hpp"
 #include "io/logs/log_reader_registry.hpp"
 #include "render/backend.hpp"
@@ -270,7 +275,8 @@ class RosPluginTest : public ::testing::Test
     }
     // A session with one figure per topic, each with the topic's `field`.
     std::string session_file(const std::vector<std::string>& topics,
-                             const std::string&              field = "data")
+                             const std::string&              field = "data",
+                             const std::string&              bag   = {})
     {
         const auto figure = [&](const std::string& topic)
         {
@@ -278,7 +284,8 @@ class RosPluginTest : public ::testing::Test
                    R"([{"topic": ")"
                    + topic + R"(", "field_path": ")" + field + R"(", "subplot_slot": 1}])";
         };
-        std::string text = "{" + figure(topics.at(0)) + R"(, "more_figures": [)";
+        std::string text =
+            "{" + figure(topics.at(0)) + R"(, "bag_path": ")" + bag + R"(", "more_figures": [)";
         for (size_t i = 1; i < topics.size(); ++i)
             text += (i > 1 ? ", {" : "{") + figure(topics[i]) + "}";
         const std::string path = (config_ / "test.spectra-ros-session").string();
@@ -622,6 +629,45 @@ TEST_F(RosPluginTest, EveryPanelLayoutIsDocked)
     EXPECT_FLOAT_EQ(scene->Pos.x + scene->Size.x, kWorkspace.x + kWorkspace.w);
 }
 
+// Topic Echo showed one line of a message and Log Viewer none.
+TEST_F(RosPluginTest, TopicEchoAndLogViewerOpenHighEnoughToRead)
+{
+    load().attach_window(window(0));
+    pass(0);
+    const ImGuiScope imgui;
+    auto&            panels = ui_[0]->app_shell->panels();
+    for (const char* id : {"ros.topic_echo", "ros.log_viewer"})
+    {
+        SCOPED_TRACE(id);
+        panels.set_visible(id, true);
+        draw(0, 6);
+        const ImGuiWindow* shown = ImGui::FindWindowByName(panels.find(id)->title().c_str());
+        ASSERT_NE(shown, nullptr);
+        EXPECT_GT(shown->Size.y, 0.4f * kWorkspace.h);
+        panels.set_visible(id, false);
+        draw(0, 2);
+    }
+}
+
+// The Inspector opened as a tab over the scene, which is not updated under a tab.
+TEST_F(RosPluginTest, TheInspectorLeavesTheSceneInView)
+{
+    load().attach_window(window(0));
+    pass(0);
+    const ImGuiScope imgui;
+    ASSERT_TRUE(ui_[0]->cmd_registry.execute("ros.layout.rviz"));
+    draw(0, 6);
+    auto&              panels = ui_[0]->app_shell->panels();
+    const ImGuiWindow* scene =
+        ImGui::FindWindowByName(panels.find("ros.scene_viewport")->title().c_str());
+    const ImGuiWindow* inspector =
+        ImGui::FindWindowByName(panels.find("ros.inspector")->title().c_str());
+    ASSERT_TRUE(scene && inspector && inspector->DockNode);
+    EXPECT_NE(scene->DockNode, inspector->DockNode);
+    // The core has an Inspector too.
+    EXPECT_NE(panels.find("ros.inspector")->title(), panels.find("core.inspector")->title());
+}
+
 // "Live-edit" writes to the robot at once: only the user switches it on, and it stays
 // as it was left.
 TEST_F(RosPluginTest, LiveEditOfParametersIsTheUsersChoice)
@@ -729,6 +775,8 @@ TEST_F(RosPluginTest, StartedAsAnAppNamesItsWindowsAndShowsTheLayoutOnce)
     EXPECT_EQ(shown_panels(0),
               (std::vector<std::string>{"ros.topic_list", "ros.topic_stats", "ros.diagnostics"}));
     EXPECT_TRUE(shown_panels(1).empty());   // the options are for the first window
+    // Its panels come first in the rail.
+    EXPECT_EQ(ui_[0]->app_shell->panels().all().front()->id(), "ros.topic_list");
 
     // A layout from the menu replaces the panels on screen.
     EXPECT_TRUE(ui_[0]->cmd_registry.execute("ros.layout.plot-only"));
@@ -1132,19 +1180,46 @@ TEST_F(RosPluginTest, SavedPlotsReconnectOnCommand)
     pass(1);
     auto                      fig = std::make_unique<Figure>();
     const std::vector<double> x(50, 1.0);
-    LineSeries&               line = fig->subplot(1, 1, 1).line();
+    Axes&                     ax   = fig->subplot(1, 1, 1);
+    LineSeries&               line = ax.line();
     line.set_x(std::span<const double>(x));
     line.set_y(std::span<const double>(x));
+    ax.presented_buffer(30.0f);
     const FigureId id = registry_.register_figure(std::move(fig));
     ui_[1]->fig_mgr->add_figure(id, FigureState(id, registry_.get(id)));
     ui_[1]->addon_settings.restore(settings);
     pass(1);
     EXPECT_EQ(line.point_count(), 50u);
     EXPECT_EQ(line.data_binding(), "ros:///ros_doc/a#data");
+    // Nothing comes in: not a live plot, and a message offers to make it one.
+    EXPECT_FALSE(ax.has_presented_buffer());
+    const std::optional<AxisLimits> view = ax.explicit_xlim();
+    ASSERT_TRUE(view.has_value());
+    EXPECT_DOUBLE_EQ(view->max, 1.0);
+    ASSERT_FALSE(ui_[1]->toasts.toasts().empty());
+    const ui::Toast offer = ui_[1]->toasts.toasts().back();
+    EXPECT_EQ(offer.title, "1 ROS plot shows recorded samples");
+    EXPECT_EQ(offer.action_label, "Reconnect");
+    ASSERT_TRUE(offer.action);
 
-    EXPECT_TRUE(ui_[1]->cmd_registry.execute("ros.reconnect_plots"));
+    offer.action();
+    EXPECT_EQ(line.point_count(), 0u);
+    EXPECT_TRUE(ax.has_presented_buffer());
+    EXPECT_TRUE(receives(1, "/ros_doc/a", line));
+
+    // The recorded samples are nowhere else: Undo brings them back.
+    ASSERT_TRUE(ui_[1]->undo_mgr.undo());
+    pass(1);
+    ASSERT_EQ(line.point_count(), 50u);
+    EXPECT_DOUBLE_EQ(line.y_offset() + line.y_at(49), 1.0);
+    EXPECT_FALSE(ax.has_presented_buffer());
+    ASSERT_TRUE(ui_[1]->undo_mgr.redo());
     EXPECT_EQ(line.point_count(), 0u);
     EXPECT_TRUE(receives(1, "/ros_doc/a", line));
+
+    EXPECT_FALSE(ui_[1]->toasts.toasts().empty());
+    EXPECT_TRUE(ui_[1]->cmd_registry.execute("ros.reconnect_plots"));
+    EXPECT_EQ(ui_[1]->toasts.toasts().back().title, "No saved ROS plots to reconnect");
     EXPECT_EQ(loader.status()[0].problem, "");
 }
 
@@ -1334,6 +1409,32 @@ TEST_F(RosPluginTest, OpeningABagFeedsThePlayerAndTheLogBrowser)
     EXPECT_EQ(loader.status()[0].problem, "");
 }
 
+    #ifdef SPECTRA_ROSBAG2_COMPRESSION
+// The app cannot read a compressed file of a bag: it is not offered one.
+TEST_F(RosPluginTest, ACompressedBagFileIsOpenedByThePluginAlone)
+{
+    const auto bag = float64_test_bag::write("plugin_packed", "/b/x", {1, 2});
+    ASSERT_FALSE(bag.storage.empty());
+    const std::string packed =
+        rosbag2_compression::CompressionFactory().create_compressor("zstd")->compress_uri(
+            bag.storage);
+    ASSERT_EQ(packed, bag.storage + ".zstd");
+    load().attach_window(window(0));
+    std::vector<std::string> offered;
+    ui_[0]->open_file_fn = [&](const std::string& path)
+    {
+        offered.push_back(path);
+        return true;
+    };
+    EXPECT_TRUE(host_.files_.open(1, packed));
+    ASSERT_TRUE(opens(0, packed));
+    EXPECT_TRUE(offered.empty());
+
+    // Not every .zstd file is a bag.
+    EXPECT_FALSE(host_.files_.open(1, bag.folder + ".tar.zstd"));
+}
+    #endif
+
 // Every .mcap goes to the plugin first; one that is not a ROS 2 bag leaves the
 // open bag alone and goes on to the app.
 TEST_F(RosPluginTest, NonBagMcapKeepsTheOpenBag)
@@ -1416,6 +1517,71 @@ TEST_F(RosPluginTest, StartBagIsOpenedAndItsTopicsPlotted)
     EXPECT_EQ(loader.status()[0].problem, "");
 }
 
+// A session opened by the user shows its own bag, not the one that happens to be open.
+TEST_F(RosPluginTest, ASessionOpensItsOwnBag)
+{
+    const auto mine  = float64_test_bag::write("plugin_session_bag", "/b/x", {1, 2, 3, 4});
+    const auto other = float64_test_bag::write("plugin_other_bag", "/b/x", {7, 8});
+    ASSERT_FALSE(mine.storage.empty());
+    ASSERT_FALSE(other.storage.empty());
+    load().attach_window(window(0));
+    EXPECT_FALSE(host_.files_.open(1, other.storage));
+    ASSERT_TRUE(opens(0, other.storage));
+
+    const auto points = [&](size_t count)
+    {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < until)
+        {
+            pass(0);
+            const Figure* fig = ui_[0]->fig_mgr->active_figure();
+            if (fig && !fig->axes().empty() && !fig->axes()[0]->series().empty()
+                && dynamic_cast<const LineSeries&>(*fig->axes()[0]->series()[0]).point_count()
+                       == count)
+                return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
+    };
+    EXPECT_TRUE(host_.files_.open(1, session_file({"/b/x"}, "data", mine.folder)));
+    EXPECT_TRUE(points(4));
+    EXPECT_TRUE(ui_[0]->toasts.toasts().empty());
+
+    // It was moved: the plots have another source, and the user is told.
+    EXPECT_TRUE(host_.files_.open(1, session_file({"/b/x"}, "data", "/nowhere/run_7")));
+    pass(0);
+    ASSERT_EQ(ui_[0]->toasts.toasts().size(), 1u);
+    const ui::Toast& toast = ui_[0]->toasts.toasts().back();
+    EXPECT_NE(toast.detail.find("/nowhere/run_7"), std::string::npos) << toast.detail;
+    EXPECT_NE(toast.detail.find(mine.folder), std::string::npos) << toast.detail;
+}
+
+// Both on the command line: --bag is meant for this start.
+TEST_F(RosPluginTest, TheBagOfTheCommandLineStaysOpen)
+{
+    const auto mine  = float64_test_bag::write("plugin_cli_bag", "/b/x", {1, 2, 3, 4});
+    const auto other = float64_test_bag::write("plugin_cli_other", "/b/x", {7, 8});
+    ASSERT_FALSE(mine.storage.empty());
+    ASSERT_FALSE(other.storage.empty());
+    host_.args = std::vector<std::string>{"--bag",
+                                          mine.folder,
+                                          "--session",
+                                          session_file({"/b/x"}, "data", other.folder)};
+    load().attach_window(window(0));
+    ASSERT_TRUE(opens(0, mine.folder));
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    size_t     count = 0;
+    while (count == 0 && std::chrono::steady_clock::now() < until)
+    {
+        pass(0);
+        if (const Figure* fig = ui_[0]->fig_mgr->active_figure();
+            fig && !fig->axes().empty() && !fig->axes()[0]->series().empty())
+            count = dynamic_cast<const LineSeries&>(*fig->axes()[0]->series()[0]).point_count();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    EXPECT_EQ(count, 4u);
+}
+
 TEST_F(RosPluginTest, PlotsOfAClosedBagStayInTheLastSession)
 {
     const auto bag = float64_test_bag::write("plugin_closed", "/b/closed", {1, 2, 3});
@@ -1492,6 +1658,44 @@ TEST_F(RosPluginTest, KeysDriveTheOpenBagOnly)
     pass(0);
     EXPECT_TRUE(press());
     EXPECT_EQ(played, 2);
+}
+
+// Ctrl+Z in the Parameter Editor is for the parameters, and leaves the plots alone.
+TEST_F(RosPluginTest, UndoKeyInTheParameterEditorIsItsOwn)
+{
+    load().attach_window(window(0));
+    ShortcutManager& shortcuts = ui_[0]->shortcut_mgr;
+    shortcuts.set_command_registry(&ui_[0]->cmd_registry);
+    int undone = 0;
+    ui_[0]->cmd_registry.register_command("edit.undo", "Undo", [&] { ++undone; });
+    const Shortcut undo = Shortcut::from_string("Ctrl+Z");
+    ASSERT_TRUE(undo.valid());
+    shortcuts.bind(undo, "edit.undo");
+    auto press = [&] { return shortcuts.on_key(undo.key, 1, static_cast<int>(undo.mods)); };
+
+    const ImGuiScope     imgui;
+    ui::shell::AppShell& shell = *ui_[0]->app_shell;
+    const std::string    title = shell.panels().find("ros.param_editor")->title();
+    shell.panels().set_visible("ros.param_editor", true);
+    draw(0, 6);
+    for (const bool focused : {false, true, false})
+    {
+        SCOPED_TRACE(focused);
+        ImGui::SetWindowFocus(focused ? title.c_str() : nullptr);
+        draw(0, 3);
+        pass(0);
+        const int before = undone;
+        EXPECT_TRUE(press());
+        EXPECT_EQ(undone - before, focused ? 0 : 1);
+    }
+    // Closed with the focus in it.
+    ImGui::SetWindowFocus(title.c_str());
+    draw(0, 3);
+    pass(0);
+    shell.panels().set_visible("ros.param_editor", false);
+    draw(0, 3);
+    EXPECT_TRUE(press());
+    EXPECT_EQ(undone, 3);
 }
 
 TEST_F(RosPluginTest, RecordCommandStartsAndStops)

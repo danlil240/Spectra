@@ -26,7 +26,8 @@ float dock_ratio_for(DockSlot slot);
 //
 // When the window gets narrower, or a side is new, the sides give way until the canvas has
 // its minimum; when it gets wider they go back to the widths they had.  A side that the user
-// drags stays where he puts it.
+// drags stays where he puts it, up to that minimum; a double-click on its splitter gives the
+// usual width.
 class CanvasRoom
 {
    public:
@@ -37,8 +38,9 @@ class CanvasRoom
     // that is not there wants 0.
     static std::pair<float, float> widths(float total, float left, float right);
 
-    // Before ImGui::DockSpace(), in every frame.
+    // Before and after ImGui::DockSpace(), in every frame.
     void apply(unsigned int dockspace_id, float width);
+    void after_dock_space();
 
    private:
     struct Side
@@ -48,7 +50,9 @@ class CanvasRoom
         float        given  = 0.0f;
     };
     Side  sides_[2];
-    float width_ = 0.0f;
+    float width_   = 0.0f;
+    int   dragged_ = -1;     // the side whose splitter is held
+    float mouse_x_ = 0.0f;   // where the pointer is, while it is held back
 };
 }   // namespace spectra::ui::shell
 #endif   // SPECTRA_USE_IMGUI

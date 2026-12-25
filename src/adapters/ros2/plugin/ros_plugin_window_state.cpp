@@ -27,6 +27,8 @@
 #include "ros_plugin_window.hpp"
 #include "ros_saved_state.hpp"
 #include "ros_start_config.hpp"
+#include "ui/commands/command_registry.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "ui/data/axis_link.hpp"
 #include "ui/figures/figure_manager.hpp"
 #include "ui/overlay/toast_queue.hpp"
@@ -113,7 +115,8 @@ RosSavedState RosPluginWindow::capture_session() const
                           columns.show_pubs,
                           columns.show_subs,
                           columns.show_bw,
-                          columns.show_age};
+                          columns.show_age,
+                          columns.show_hidden};
 
     s.link_x = false;
     return state;
@@ -136,7 +139,7 @@ std::vector<RosSession> RosPluginWindow::capture_figures()
     return out;
 }
 
-void RosPluginWindow::apply_settings(const RosSavedState& state)
+void RosPluginWindow::apply_settings(const RosSavedState& state, OpenBag open_bag)
 {
     const RosSession& s = state.session;
     if (state.time_source)
@@ -189,23 +192,47 @@ void RosPluginWindow::apply_settings(const RosSavedState& state)
                            [](double v) { return static_cast<float>(v); });
     panels_->scene_viewport().set_background_rgba(background);
 
-    // An open bag stays: it was chosen after the file was written.
-    std::error_code ec;
-    RosPluginBag*   bag = plugin_.bag();
-    if (!s.bag_path.empty() && bag && !bag->is_open() && !bag->is_opening()
-        && std::filesystem::exists(s.bag_path, ec))
-    {
-        bag->start_open(
-            s.bag_path,
-            [this, alive = std::weak_ptr<int>(alive_)](bool ok, const std::string& error)
-            {
-                if (!ok && !alive.expired())
-                    host_.toasts().error("Could not open the bag", error);
-            });
-    }
+    open_saved_bag(s.bag_path, open_bag);
 }
 
-void RosPluginWindow::apply_panels(const RosSavedState& state)
+void RosPluginWindow::open_saved_bag(const std::string& path, OpenBag open_bag)
+{
+    RosPluginBag* bag = plugin_.bag();
+    if (path.empty() || !bag)
+        return;
+    const std::string current = bag->is_opening() ? bag->opening_path() : bag->path();
+    std::error_code   ec;
+    if (!current.empty()
+        && (open_bag == OpenBag::Stays || current == path
+            || std::filesystem::equivalent(current, path, ec)))
+        return;
+    if (!std::filesystem::exists(path, ec))
+    {
+        // Else its plots wait for topics that nobody publishes, or show another bag.
+        std::string text = path;
+        if (!current.empty())
+            text += "\nIts plots show the open bag " + current;
+        const uint64_t toast =
+            host_.toasts().warning("The bag of this file was not found", std::move(text));
+        host_.toasts().set_lifetime(toast, ui::ToastQueue::ERROR_LIFETIME);
+        host_.toasts().set_action(toast,
+                                  "Open Bag...",
+                                  [this, alive = std::weak_ptr<int>(alive_)]
+                                  {
+                                      if (!alive.expired())
+                                          host_.commands().execute("ros.open_bag");
+                                  });
+        return;
+    }
+    bag->start_open(path,
+                    [this, alive = std::weak_ptr<int>(alive_)](bool ok, const std::string& error)
+                    {
+                        if (!ok && !alive.expired())
+                            host_.toasts().error("Could not open the bag", error);
+                    });
+}
+
+void RosPluginWindow::apply_panels(const RosSavedState& state, OpenBag open_bag)
 {
     const RosSession& s = state.session;
 #ifdef SPECTRA_USE_IMGUI
@@ -215,18 +242,19 @@ void RosPluginWindow::apply_panels(const RosSavedState& state)
             host_.panels().set_visible(id, s.panels.visible(id));
     }
 #endif
-    panels_->topic_list().set_column_visibility({.show_type = s.topic_monitor.show_type,
-                                                 .show_hz   = s.topic_monitor.show_hz,
-                                                 .show_pubs = s.topic_monitor.show_pubs,
-                                                 .show_subs = s.topic_monitor.show_subs,
-                                                 .show_bw   = s.topic_monitor.show_bw,
-                                                 .show_age  = s.topic_monitor.show_age});
-    apply_settings(state);
+    panels_->topic_list().set_column_visibility({.show_type   = s.topic_monitor.show_type,
+                                                 .show_hz     = s.topic_monitor.show_hz,
+                                                 .show_pubs   = s.topic_monitor.show_pubs,
+                                                 .show_subs   = s.topic_monitor.show_subs,
+                                                 .show_bw     = s.topic_monitor.show_bw,
+                                                 .show_age    = s.topic_monitor.show_age,
+                                                 .show_hidden = s.topic_monitor.show_hidden});
+    apply_settings(state, open_bag);
 }
 
-void RosPluginWindow::apply_session(const RosSavedState& state)
+void RosPluginWindow::apply_session(const RosSavedState& state, OpenBag open_bag)
 {
-    apply_panels(state);
+    apply_panels(state, open_bag);
     const RosSession&       s       = state.session;
     std::vector<RosSession> figures = state.more_figures;
     figures.insert(figures.begin(), s);
@@ -283,7 +311,7 @@ void RosPluginWindow::link_time_axes(Figure& fig)
         host_.axis_links().add_to_group(group, ax);
 }
 
-bool RosPluginWindow::open_session(const std::string& path)
+bool RosPluginWindow::open_session(const std::string& path, OpenBag open_bag)
 {
     const std::optional<std::string> text = read_text(path);
     RosSavedState                    state;
@@ -293,7 +321,7 @@ bool RosPluginWindow::open_session(const std::string& path)
         host_.toasts().error("Could not open the session", error);
         return false;
     }
-    apply_session(state);
+    apply_session(state, open_bag);
     session_path_ = path;
     return true;
 }
@@ -311,7 +339,7 @@ bool RosPluginWindow::restore_last_session()
         SPECTRA_LOG_WARN("ros", "The last session was not restored from {}: {}", path, error);
         return false;
     }
-    apply_session(state);
+    apply_session(state, OpenBag::Stays);
     return true;
 }
 
@@ -344,9 +372,12 @@ void RosPluginWindow::restore_file_settings(const std::string& text)
         host_.toasts().error("The ROS settings of this file were not read", error);
         return;
     }
-    apply_settings(state);
+    // One that is being opened was asked for on the command line, with this file.
+    apply_settings(
+        state,
+        plugin_.bag() && plugin_.bag()->is_opening() ? OpenBag::Stays : OpenBag::Replaced);
     // The figures are there already (a document, or the add-on came later).
-    // Their samples stay; "Reconnect Saved Plots" replaces them.
+    // Their samples stay until "Reconnect Saved Plots".
     const std::vector<Figure*> figures = all_figures();
     for (const RosSavedState::Line& saved : state.lines)
     {
@@ -359,15 +390,45 @@ void RosPluginWindow::restore_file_settings(const std::string& text)
             ax->series_mut()[saved.series]->set_data_binding(saved.binding);
     }
     when_bag_opened(
-        [this]
+        [this, of_bag = !state.session.bag_path.empty()]
         {
+            size_t recorded = 0;
             for_each_line(all_figures(),
                           [&](LineSeries& line, Axes& ax)
                           {
                               const auto spec = parse_plot_binding(line.data_binding());
-                              if (spec && line.point_count() == 0 && !spec_of(line))
+                              if (!spec || spec_of(line))
+                                  return;
+                              if (line.point_count() == 0)
+                              {
                                   bind_line(line, ax, *spec);
+                                  return;
+                              }
+                              ++recorded;
+                              if (ax.has_presented_buffer())
+                              {
+                                  // Nothing comes in: a view of the samples, not a live one.
+                                  const AxisLimits x = ax.x_limits();
+                                  ax.presented_buffer(0.0f);
+                                  ax.xlim(x.min, x.max);
+                              }
                           });
+            if (recorded == 0 || of_bag)
+                return;
+            const uint64_t toast = host_.toasts().info(
+                recorded == 1 ? "1 ROS plot shows recorded samples"
+                              : std::to_string(recorded) + " ROS plots show recorded samples",
+                "They are not connected to ROS");
+            host_.toasts().set_lifetime(toast, ui::ToastQueue::ERROR_LIFETIME);
+            host_.toasts().set_action(toast,
+                                      "Reconnect",
+                                      [this, alive = std::weak_ptr<int>(alive_)]
+                                      {
+                                          if (!alive.expired())
+                                              guarded(plugin_.errors(),
+                                                      "ROS reconnect",
+                                                      [&] { reconnect_saved_plots(); });
+                                      });
         });
     watched_settings_ = watched_settings();
 }
@@ -397,25 +458,87 @@ std::vector<RosSavedState::Line> RosPluginWindow::saved_lines()
 
 void RosPluginWindow::reconnect_saved_plots()
 {
-    size_t count = 0;
+    const auto recorded = std::make_shared<std::vector<RecordedLine>>();
     for_each_line(all_figures(),
                   [&](LineSeries& line, Axes& ax)
                   {
                       const auto spec = parse_plot_binding(line.data_binding());
                       if (!spec || spec_of(line))
                           return;
-                      const BindingResult result = bind_line(line, ax, *spec);
-                      if (result.status == BindingStatus::Unresolved)
+                      RecordedLine before{line.instance_id(), *spec, {}, {}, ax.explicit_xlim()};
+                      const size_t count = line.point_count();
+                      before.x.reserve(count);
+                      before.y.reserve(count);
+                      for (size_t i = 0; i < count; ++i)
                       {
-                          set_status(result.message, true);
-                          return;
+                          before.x.push_back(line.x_offset() + line.x_at(i));
+                          before.y.push_back(line.y_offset() + line.y_at(i));
                       }
-                      line.set_x(std::span<const double>{});
-                      line.set_y(std::span<const double>{});
-                      ++count;
+                      if (go_live(line, ax, *spec))
+                          recorded->push_back(std::move(before));
                   });
-    if (count == 0)
+    if (recorded->empty())
+    {
         host_.toasts().info("No saved ROS plots to reconnect", "");
+        return;
+    }
+
+    // The samples are kept nowhere else: Undo brings them back.
+    UndoAction step;
+    step.description = "Reconnect saved ROS plots";
+    step.owner       = this;
+    step.bytes       = [recorded]
+    {
+        size_t bytes = 0;
+        for (const RecordedLine& r : *recorded)
+            bytes += (r.x.capacity() + r.y.capacity()) * sizeof(double);
+        return bytes;
+    };
+    step.undo_fn = [this, recorded]
+    {
+        for (const RecordedLine& r : *recorded)
+        {
+            const auto [line, ax] = find_line(all_figures(), r.instance);
+            if (!line)
+                continue;
+            plots_->release(r.instance);
+            if (bag_plots_)
+                bag_plots_->release(r.instance);
+            line->set_x(std::span<const double>(r.x));
+            line->set_y(std::span<const double>(r.y));
+            ax->presented_buffer(0.0f);
+            if (r.xlim)
+                ax->xlim(r.xlim->min, r.xlim->max);
+            else
+                ax->clear_xlim();
+        }
+    };
+    step.redo_fn = [this, recorded]
+    {
+        for (const RecordedLine& r : *recorded)
+        {
+            const auto [line, ax] = find_line(all_figures(), r.instance);
+            if (line)
+                go_live(*line, *ax, r.spec);
+        }
+    };
+    host_.undo().push(std::move(step));
+    const size_t count = recorded->size();
+    host_.toasts().info("Reconnected " + std::to_string(count) + (count == 1 ? " plot" : " plots"),
+                        "Undo brings the recorded samples back");
+}
+
+bool RosPluginWindow::go_live(LineSeries& line, Axes& ax, const RosPlotSpec& spec)
+{
+    const BindingResult result = bind_line(line, ax, spec);
+    if (result.status == BindingStatus::Unresolved)
+    {
+        set_status(result.message, true);
+        return false;
+    }
+    line.set_x(std::span<const double>{});
+    line.set_y(std::span<const double>{});
+    return true;
 }
 
 void RosPluginWindow::resume_lost_lines()

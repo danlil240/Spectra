@@ -149,6 +149,8 @@ endif()
 if(SPECTRA_ROS2_BAG)
     find_package(rosbag2_cpp REQUIRED)
     find_package(rosbag2_storage REQUIRED)
+    # Reads compressed bags.  Comes with the usual ROS installation.
+    find_package(rosbag2_compression QUIET)
 
     # try_compile instead of check_cxx_source_compiles: Lyrical's rosbag2_storage
     # exports c_std_* features, which need C enabled in the test project as well,
@@ -222,6 +224,7 @@ set(SPECTRA_ROS_CORE_SOURCES
     scene/covariance_ellipsoid.cpp
     scene/scene_geometry.cpp
     scene/scene_manager.cpp
+    scene/scene_pick.cpp
     scene/scene_draw_list.cpp
     scene/scene_gpu_cache.cpp
     scene/mesh_primitives.cpp
@@ -254,6 +257,7 @@ set(SPECTRA_ROS_CORE_SOURCES
 )
 if(SPECTRA_ROS2_BAG)
     list(APPEND SPECTRA_ROS_CORE_SOURCES
+        bag_files.cpp
         bag_reader.cpp
         bag_recorder.cpp
     )
@@ -309,6 +313,10 @@ if(SPECTRA_ROS2_BAG)
         rosbag2_storage::rosbag2_storage
     )
     target_compile_definitions(spectra_ros_deps INTERFACE SPECTRA_ROS2_BAG)
+    if(TARGET rosbag2_compression::rosbag2_compression)
+        target_link_libraries(spectra_ros_deps INTERFACE rosbag2_compression::rosbag2_compression)
+        target_compile_definitions(spectra_ros_deps INTERFACE SPECTRA_ROSBAG2_COMPRESSION)
+    endif()
     if(SPECTRA_ROSBAG2_HAS_RECV_TIMESTAMP)
         target_compile_definitions(spectra_ros_deps INTERFACE SPECTRA_ROSBAG2_RECV_TIMESTAMP=1)
     endif()

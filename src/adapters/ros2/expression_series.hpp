@@ -18,9 +18,10 @@
 //   against a receive time): its newest value is held.  Samples that carry the
 //   same time (fields of one message) are applied together before the point
 //   is computed, so `$a.x - $a.y` never mixes two messages.  No point is
-//   produced until every variable has received a first sample, and a result
-//   that is not finite (NaN, infinity: a division by zero, the first sample of
-//   deriv) produces no point.
+//   produced until every variable has received a first sample.  Results that are
+//   not finite (NaN, infinity: a division by zero, `$v > 5 ? nan : $v`) give one
+//   NaN point for all in a row, where the line breaks, and none before the first
+//   finite one.
 //
 // State
 //   deriv / integ / lowpass keep their history here.  reset() forgets it, and
@@ -106,7 +107,7 @@ class ExpressionSeries
     const std::vector<std::string>& variables() const { return engine_.variables(); }
 
     // Queue one sample of variable `var`.  Out-of-range `var` and non-finite
-    // times or values are ignored.
+    // times are ignored; a NaN value is a value, which the expression gets.
     void push(size_t var, double t, double value);
 
     // Evaluate everything queued, in time order, appending the output points
@@ -153,6 +154,7 @@ class ExpressionSeries
     std::vector<Event>              pending_;
     double                          last_t_{0.0};
     bool                            has_last_{false};
+    bool                            in_line_{false};   // the last result was finite
 };
 
 }   // namespace spectra::adapters::ros2

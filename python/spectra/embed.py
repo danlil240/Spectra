@@ -32,11 +32,10 @@ Usage::
 
 from __future__ import annotations
 
-import ctypes
+import os
 from typing import List, Optional, Sequence, Tuple, Union
 
-# Re-use the library loader from the low-level embed module
-from ._embed import _load_lib, _to_float_ptr
+from ._embed import _png_bytes
 
 # Type alias
 ArrayLike = Union[List[float], Tuple[float, ...], Sequence[float]]
@@ -70,161 +69,25 @@ class Image:
         return len(self.data) > 0
 
     def save(self, path: str) -> bool:
-        """Save to PNG file. Returns True on success."""
+        """Save to a PNG file (other formats need Pillow). Returns True."""
         return _save_png_raw(self.data, self.width, self.height, path)
 
 
-def _save_png_raw(data: bytes, width: int, height: int, path: str) -> bool:
-    """Save raw RGBA bytes to PNG using the C API."""
-    # We use spectra_render_line_png indirectly; but for raw pixels we need
-    # a different approach. Let's use the low-level embed surface.
-    # Actually, we can write PNG ourselves using the C library's internal
-    # ImageExporter, but that's not exposed through the C API for raw pixels.
-    # Instead, use PIL if available, or stb_image_write via ctypes.
-    try:
-        from PIL import Image as PILImage
-        img = PILImage.frombytes("RGBA", (width, height), data)
-        img.save(path)
+def _save_png_raw(data: bytes, width: int, height: int, path) -> bool:
+    """Save raw RGBA bytes to PNG, or to another format when Pillow is installed."""
+    path = os.fspath(path)
+    suffix = os.path.splitext(path)[1].lower()
+    if suffix not in ("", ".png"):
+        try:
+            from PIL import Image as PILImage
+        except ImportError:
+            raise ValueError(f"cannot save {path!r}: only .png works without Pillow "
+                             "(pip install Pillow)") from None
+        PILImage.frombytes("RGBA", (width, height), data).save(path)
         return True
-    except ImportError:
-        pass
-
-    # Fallback: write raw RGBA as a simple PPM (no alpha)
-    # Not ideal, but works without dependencies
-    try:
-        with open(path, "wb") as f:
-            f.write(f"P6\n{width} {height}\n255\n".encode())
-            for i in range(0, len(data), 4):
-                f.write(bytes([data[i], data[i + 1], data[i + 2]]))
-        return True
-    except Exception:
-        return False
-
-
-# ─── Library function declarations ───────────────────────────────────────────
-
-
-_easy_funcs_declared = False
-
-
-def _ensure_easy_funcs():
-    """Declare the easy render C API functions once."""
-    global _easy_funcs_declared
-    if _easy_funcs_declared:
-        return
-    lib = _load_lib()
-
-    # spectra_render_line
-    lib.spectra_render_line.argtypes = [
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-        ctypes.POINTER(ctypes.c_uint32),
-        ctypes.POINTER(ctypes.c_uint32),
-    ]
-    lib.spectra_render_line.restype = ctypes.POINTER(ctypes.c_uint8)
-
-    # spectra_render_scatter
-    lib.spectra_render_scatter.argtypes = [
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-        ctypes.POINTER(ctypes.c_uint32),
-        ctypes.POINTER(ctypes.c_uint32),
-    ]
-    lib.spectra_render_scatter.restype = ctypes.POINTER(ctypes.c_uint8)
-
-    # spectra_render_line_png
-    lib.spectra_render_line_png.argtypes = [
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-        ctypes.c_char_p,
-    ]
-    lib.spectra_render_line_png.restype = ctypes.c_int
-
-    # spectra_render_scatter_png
-    lib.spectra_render_scatter_png.argtypes = [
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-        ctypes.c_char_p,
-    ]
-    lib.spectra_render_scatter_png.restype = ctypes.c_int
-
-    # spectra_free_pixels
-    lib.spectra_free_pixels.argtypes = [ctypes.POINTER(ctypes.c_uint8)]
-    lib.spectra_free_pixels.restype = None
-
-    _easy_funcs_declared = True
-
-
-# ─── Internal render helper ──────────────────────────────────────────────────
-
-
-def _render_impl(
-    x,
-    y,
-    width: int,
-    height: int,
-    save: Optional[str],
-    scatter: bool,
-) -> Image:
-    """Core render implementation shared by render() and scatter()."""
-    _ensure_easy_funcs()
-    lib = _load_lib()
-
-    xp, xn = _to_float_ptr(x)
-    yp, yn = _to_float_ptr(y)
-    count = min(xn, yn)
-
-    if save:
-        # Direct-to-PNG path (more efficient, no Python-side copy)
-        path_bytes = save.encode("utf-8")
-        if scatter:
-            ok = lib.spectra_render_scatter_png(xp, yp, count, width, height, path_bytes)
-        else:
-            ok = lib.spectra_render_line_png(xp, yp, count, width, height, path_bytes)
-        if not ok:
-            raise RuntimeError(f"Failed to render and save to {save}")
-
-        # Also render to pixels so the caller gets an Image back
-        # (For efficiency, if they only want the file, they still get the image)
-
-    # Render to pixels
-    out_w = ctypes.c_uint32(0)
-    out_h = ctypes.c_uint32(0)
-
-    if scatter:
-        ptr = lib.spectra_render_scatter(xp, yp, count, width, height,
-                                          ctypes.byref(out_w), ctypes.byref(out_h))
-    else:
-        ptr = lib.spectra_render_line(xp, yp, count, width, height,
-                                       ctypes.byref(out_w), ctypes.byref(out_h))
-
-    if not ptr:
-        raise RuntimeError(
-            "Failed to render plot. Is Vulkan available? "
-            "(headless rendering requires a Vulkan driver)"
-        )
-
-    w = out_w.value
-    h = out_h.value
-    nbytes = w * h * 4
-
-    # Copy pixels to Python bytes, then free the C buffer
-    data = ctypes.string_at(ptr, nbytes)
-    lib.spectra_free_pixels(ptr)
-
-    return Image(data, w, h)
+    with open(path, "wb") as f:
+        f.write(_png_bytes(data, width, height))
+    return True
 
 
 # ─── Public API ──────────────────────────────────────────────────────────────
@@ -268,11 +131,9 @@ def render(
         img = spe.render([0,1,2,3], [0,1,4,9])
         spe.render([0,1,2,3], [0,1,4,9], save="plot.png", title="My Plot")
     """
-    if title or xlabel or ylabel or theme or fmt != "-" or not grid:
-        return _render_with_options(x, y, width=width, height=height, save=save,
-                                     title=title, xlabel=xlabel, ylabel=ylabel,
-                                     theme=theme, fmt=fmt, grid=grid, scatter=False)
-    return _render_impl(x, y, width, height, save, scatter=False)
+    return _render_with_options(x, y, width=width, height=height, save=save,
+                                title=title, xlabel=xlabel, ylabel=ylabel,
+                                theme=theme, fmt=fmt, grid=grid, scatter=False)
 
 
 def scatter(
@@ -297,11 +158,9 @@ def scatter(
         import spectra.embed as spe
         spe.scatter([1,2,3,4], [1,4,2,8], save="scatter.png")
     """
-    if title or xlabel or ylabel or theme or not grid:
-        return _render_with_options(x, y, width=width, height=height, save=save,
-                                     title=title, xlabel=xlabel, ylabel=ylabel,
-                                     theme=theme, fmt="-", grid=grid, scatter=True)
-    return _render_impl(x, y, width, height, save, scatter=True)
+    return _render_with_options(x, y, width=width, height=height, save=save,
+                                title=title, xlabel=xlabel, ylabel=ylabel,
+                                theme=theme, fmt="-", grid=grid, scatter=True)
 
 
 def render_multi(

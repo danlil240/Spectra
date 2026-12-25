@@ -5,14 +5,16 @@
 namespace spectra
 {
 
+bool ImGuiIntegration::multi_select_key_held() const
+{
+    return initialized_ && ImGui::GetCurrentContext() == imgui_context_
+           && (ImGui::GetIO().KeyShift || ImGui::GetIO().KeyCtrl);
+}
+
 void ImGuiIntegration::select_series(Figure* fig, Axes* ax, int ax_idx, Series* s, int s_idx)
 {
-    bool multi_mod = false;
-    if (initialized_ && ImGui::GetCurrentContext() == imgui_context_)
-        multi_mod = ImGui::GetIO().KeyShift || ImGui::GetIO().KeyCtrl;
-
     // Shift+click or Ctrl+click: toggle in multi-selection (add/remove without clearing others)
-    if (multi_mod)
+    if (multi_select_key_held())
     {
         toggle_series_in_selection(fig, ax, static_cast<AxesBase*>(ax), ax_idx, s, s_idx);
         return;
@@ -85,14 +87,16 @@ void ImGuiIntegration::deselect_series()
 void ImGuiIntegration::select_series_in_rect(
     const std::vector<DataInteraction::RectSelectedEntry>& entries)
 {
+    // Shift or Ctrl adds to the selection, as with a click.
+    const bool add = multi_select_key_held();
     if (entries.empty())
     {
-        deselect_series();
+        if (!add)
+            deselect_series();
         return;
     }
-
-    // Clear previous selection and add all matched series
-    selection_ctx_.clear();
+    if (!add)
+        selection_ctx_.clear();
     for (const auto& e : entries)
     {
         selection_ctx_.add_series(e.figure,

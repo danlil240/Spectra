@@ -108,6 +108,8 @@ struct SettingsData
     std::vector<std::string> disabled_native_plugins;
     // Plugins panel: custom folders scanned for plugins, also at start.
     std::vector<std::string> plugin_scan_dirs;
+    // Plugin files (paths) switched off in the Plugins panel: a scan leaves them out.
+    std::vector<std::string> disabled_plugins;
     // Custom Formula presets (Save Preset), in the order they were saved.
     std::vector<FormulaPreset> formula_presets;
 };
@@ -170,9 +172,9 @@ struct AppearanceState
 
 AppearanceState appearance_state(const ui::ThemeManager& tm, const SettingsData& d);
 
-// A choice in Settings or by a command: makes @p theme active and saves it as the
-// startup default (notifies @p store).  Returns false when the theme is not
-// registered, in which case nothing changes.
+// A choice in Settings or by a command: makes @p theme active, with the glass values it
+// has after a restart, and saves it as the startup default (notifies @p store).  Returns false when
+// the theme is not registered, in which case nothing changes.
 bool select_theme(ui::ThemeManager& tm, SettingsStore& store, const std::string& theme);
 bool select_data_palette(ui::ThemeManager& tm, SettingsStore& store, const std::string& palette);
 
@@ -194,7 +196,8 @@ void apply_startup_appearance(ui::ThemeManager&   tm,
                               const std::string&  data_palette = {});
 
 // Record the active glass settings in @p store for the active theme: kept as
-// custom glass when they differ from the theme's defaults, cleared otherwise.
+// custom glass when they differ from the theme's defaults, cleared otherwise
+// (custom glass of another theme stays).
 // Notifies (saves) only when the stored value changed; returns true then.
 bool remember_glass(const ui::ThemeManager& tm, SettingsStore& store);
 

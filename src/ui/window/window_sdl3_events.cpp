@@ -407,7 +407,11 @@ void WindowManager::process_sdl3_events()
                                     {
                                         auto* pfig = registry_->get(pane->figure_index());
                                         if (pfig)
+                                        {
                                             input_handler.set_figure(pfig);
+                                            input_handler.set_visible_height(
+                                                pane->content_bounds().h);
+                                        }
                                     }
                                 }
                             }
@@ -501,7 +505,9 @@ void WindowManager::process_sdl3_events()
                             if (action == SDL_PRESS_VAL_)
                             {
                                 if (want_text_input)
-                                    is_app_shortcut = (key == SDL_KEY_ESC_);
+                                    is_app_shortcut = key == SDL_KEY_ESC_
+                                                      || (!ui.cmd_palette.is_open()
+                                                          && is_shortcut_in_text_field(key, mods));
                                 else
                                     is_app_shortcut =
                                         ((mods & SDL_MOD_CTRL_) != 0 || key == SDL_KEY_DELETE_

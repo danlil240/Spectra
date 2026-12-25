@@ -85,3 +85,13 @@ TEST(Axes3DView, ZoomWithEqualAspectKeepsTheRawSpans)
     // Half of the raw span of 2, not of the 10 that equal aspect shows.
     EXPECT_LT(axes.y_limits().max - axes.y_limits().min, 2.0);
 }
+
+// 5 % of the data on each side, without the noise of a float.
+TEST(Axes3DView, AutomaticLimitsAreRound)
+{
+    Axes3D                   axes;
+    const std::vector<float> v{0.0f, 9.0f};
+    axes.line3d(v, v, v);
+    EXPECT_DOUBLE_EQ(axes.x_limits().min, -0.45);
+    EXPECT_DOUBLE_EQ(axes.y_limits().max, 9.45);
+}

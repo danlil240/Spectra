@@ -6,6 +6,7 @@
 #include <limits>
 #include <numeric>
 #include <random>
+#include <stdexcept>
 #include <spectra/chunked_series.hpp>
 #include <vector>
 
@@ -226,6 +227,48 @@ TEST(ChunkedLineSeries, MemoryBudgetEnforced)
     EXPECT_LE(series.memory_bytes(), 1024u);   // Some slack for chunk alignment
 }
 
+// Without a chunk size of its own the series picks one that suits the budget: a
+// rolling window near it, not whole chunks of a million points.
+TEST(ChunkedLineSeries, ABudgetKeepsARollingWindow)
+{
+    for (const bool doubles : {false, true})
+    {
+        constexpr std::size_t BUDGET = 1'000'000;
+        const std::size_t     fits   = BUDGET / (doubles ? 16 : 8);
+        ChunkedLineSeries     series;
+        series.set_memory_budget(BUDGET);
+        std::size_t least = fits;
+        for (std::size_t i = 0; i < 4 * fits; ++i)
+        {
+            if (doubles)
+                series.append(static_cast<double>(i) + 0.1, 0.1);
+            else
+                series.append(static_cast<float>(i), 0.5f);
+            if (i > fits)
+                least = std::min(least, series.point_count());
+        }
+        EXPECT_EQ(series.has_doubles(), doubles);
+        EXPECT_GE(least, fits * 8 / 10) << (doubles ? "doubles" : "floats");
+        EXPECT_LE(series.point_count(), fits);
+    }
+}
+
+TEST(ChunkedLineSeries, ASmallBudgetIsKeptToo)
+{
+    ChunkedLineSeries series;
+    for (int i = 0; i < 20'000; ++i)
+        series.append(static_cast<float>(i), 0.0f);
+    series.enable_lod(false).set_memory_budget(8000);
+    EXPECT_LE(series.memory_bytes(), 8000u);
+    EXPECT_GE(series.point_count(), 800u);
+    EXPECT_EQ(series.x_at(series.point_count() - 1), 19'999.0) << "the newest stay";
+
+    // What a loaded file sets.
+    EXPECT_EQ(series.chunk_size(), std::size_t{1} << 20);
+    series.set_chunk_size(series.chunk_size());
+    EXPECT_LE(series.memory_bytes(), 8000u);
+}
+
 // ─── Load binary ────────────────────────────────────────────────────────────
 
 TEST(ChunkedLineSeries, LoadBinaryInterleaved)
@@ -288,6 +331,93 @@ TEST(ChunkedLineSeries, LoadBinaryColumns)
     EXPECT_FLOAT_EQ(y[2], 4.0f);
 
     std::remove(path.c_str());
+}
+
+TEST(ChunkedLineSeries, LoadBinaryColumnsWithoutACountLoadsAll)
+{
+    const std::vector<float> data = {0, 1, 2, 10, 11, 12};
+    const auto               path =
+        (std::filesystem::temp_directory_path() / "spectra_test_all_columns.bin").string();
+    std::ofstream(path, std::ios::binary)
+        .write(reinterpret_cast<const char*>(data.data()),
+               static_cast<std::streamsize>(data.size() * sizeof(float)));
+
+    ChunkedLineSeries series;
+    series.load_binary_columns(path, 0, 3 * sizeof(float), 0);
+    ASSERT_EQ(series.point_count(), 3u);
+    EXPECT_EQ(series.x_at(2), 2.0);
+    EXPECT_EQ(series.y_at(2), 12.0);
+
+    series.load_binary_columns(path, 3 * sizeof(float), sizeof(float), 0);   // y first
+    ASSERT_EQ(series.point_count(), 2u);
+    EXPECT_EQ(series.x_at(1), 11.0);
+    EXPECT_EQ(series.y_at(1), 2.0);
+
+    series.load_binary_columns(path, 0, 1000, 0);   // past the end
+    EXPECT_EQ(series.point_count(), 2u);
+    std::remove(path.c_str());
+
+    EXPECT_THROW(series.load_binary(path), std::runtime_error);
+    EXPECT_THROW(series.load_binary_columns(path, 0, 0, 0), std::runtime_error);
+}
+
+// ─── Columns of different length ────────────────────────────────────────────
+
+TEST(ChunkedLineSeries, ValuesWithoutAPartnerAreLeftOut)
+{
+    const std::vector<float>  many(1000, 1.0f);
+    const std::vector<float>  few = {5.0f, 6.0f, 7.0f};
+    const std::vector<double> many_d(1000, 1.0);
+    const std::vector<double> few_d = {8.0, 9.0};
+
+    ChunkedLineSeries series;
+    series.set_data(many, few);
+    ASSERT_EQ(series.point_count(), 3u);
+    EXPECT_EQ(series.y_at(2), 7.0);
+    series.append_batch(few, many);
+    ASSERT_EQ(series.point_count(), 6u);
+    EXPECT_EQ(series.y_at(5), 1.0);
+    series.append_batch(std::span<const double>(many_d), std::span<const double>(few_d));
+    ASSERT_EQ(series.point_count(), 8u);
+    EXPECT_EQ(series.y_at(7), 9.0);
+    EXPECT_EQ(series.data_bounds().y_max, 9.0);
+}
+
+// ─── Removing points ────────────────────────────────────────────────────────
+
+TEST(ChunkedLineSeries, PointsAreRemovedAtBothEnds)
+{
+    ChunkedLineSeries series;
+    series.set_chunk_size(16);
+    for (int i = 0; i < 100; ++i)
+        series.append(static_cast<float>(i), static_cast<float>(i));
+    ASSERT_EQ(series.data_bounds().y_max, 99.0);
+    ASSERT_FALSE(series.visible_points(0.0, 99.0, 10).empty());   // fills the caches
+
+    EXPECT_EQ(series.erase_after(69.0f), 30u);
+    EXPECT_EQ(series.point_count(), 70u);
+    EXPECT_EQ(series.data_bounds().y_max, 69.0);
+
+    // Points that come in place of the removed ones, with other values.
+    for (int i = 70; i < 100; ++i)
+        series.append(static_cast<float>(i), -5.0f);
+    EXPECT_EQ(series.data_bounds().y_max, 69.0);
+    EXPECT_EQ(series.data_bounds().y_min, -5.0);
+    const auto view = series.visible_data(0.0f, 99.0f, 10);
+    const auto top  = std::max_element(view.y.begin(), view.y.end());
+    ASSERT_NE(top, view.y.end());
+    EXPECT_EQ(*top, 69.0f);
+
+    EXPECT_EQ(series.trim_to_max_points(40), 60u);
+    EXPECT_EQ(series.x_at(0), 60.0);
+    EXPECT_EQ(series.trim_to_max_points(40), 0u);
+
+    series.x_offset(1000.0);
+    EXPECT_EQ(series.erase_after(1089.5), 10u) << "a double is an absolute x";
+    EXPECT_EQ(series.erase_before(1070.0), 10u);
+    EXPECT_EQ(series.point_count(), 20u);
+    EXPECT_EQ(series.erase_after(-1.0f), 20u);
+    EXPECT_EQ(series.point_count(), 0u);
 }
 
 // ─── Unique pointer ownership ───────────────────────────────────────────────
@@ -354,6 +484,12 @@ TEST(ChunkedLineSeries, DoubleAppendsKeepAnOffsetThatIsSetAndSmallValues)
     EXPECT_DOUBLE_EQ(small.x_offset(), 0.0);
     EXPECT_DOUBLE_EQ(small.y_offset(), 0.0);
     EXPECT_FLOAT_EQ(small.x_range(1, 1)[0], 5000.0f);
+
+    // A gap at the start decides nothing.
+    ChunkedLineSeries late;
+    late.append(1.0, std::nan(""));
+    late.append(2.0, 1.0e9 + 0.25);
+    EXPECT_DOUBLE_EQ(late.y_offset(), 1.0e9 + 0.25);
 }
 
 TEST(ChunkedLineSeries, NewDataDropsAnOriginThatAnAppendPicked)

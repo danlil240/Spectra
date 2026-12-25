@@ -45,7 +45,7 @@ const AxesBase* owning_axes(const DataMarker& m, const Figure& figure)
 
 bool same_marker(const DataMarker& a, const DataMarker& b)
 {
-    return a.series == b.series && a.point_index == b.point_index && a.axes == b.axes
+    return a.series == b.series && a.sample() == b.sample() && a.axes == b.axes
            && a.axes3d == b.axes3d && a.is_3d == b.is_3d && a.data_x == b.data_x
            && a.data_y == b.data_y && a.data_z == b.data_z;
 }
@@ -222,20 +222,21 @@ bool remove_marker_undoable(DataInteraction& di,
         DataInteraction* dip   = &di;
         const auto       alive = di.alive();
         const auto       on    = di.step_figure(current_figure ? current_figure() : nullptr);
-        undo->push(UndoAction{"Remove data tip",
-                              [dip, saved, on, current_figure, alive]()
-                              {
-                                  if (alive.expired())
-                                      return;
-                                  restore_markers(*dip, saved, on, current_figure);
-                              },
-                              [dip, saved, on, current_figure, alive]()
-                              {
-                                  if (alive.expired())
-                                      return;
-                                  remove_saved(*dip, saved, on, current_figure);
-                              },
-                              &UI_STATE_OWNER});
+        undo->push(about_figure(on.id,
+                                UndoAction{"Remove data tip",
+                                           [dip, saved, on, current_figure, alive]()
+                                           {
+                                               if (alive.expired())
+                                                   return;
+                                               restore_markers(*dip, saved, on, current_figure);
+                                           },
+                                           [dip, saved, on, current_figure, alive]()
+                                           {
+                                               if (alive.expired())
+                                                   return;
+                                               remove_saved(*dip, saved, on, current_figure);
+                                           },
+                                           &UI_STATE_OWNER}));
     }
     return true;
 }
@@ -262,20 +263,21 @@ size_t clear_figure_markers_undoable(DataInteraction& di,
         DataInteraction* dip   = &di;
         const auto       alive = di.alive();
         const auto       on    = di.step_figure(&figure);
-        undo->push(UndoAction{saved.size() == 1 ? "Clear data tip" : "Clear data tips",
-                              [dip, saved, on, current_figure, alive]()
-                              {
-                                  if (alive.expired())
-                                      return;
-                                  restore_markers(*dip, saved, on, current_figure);
-                              },
-                              [dip, saved, on, current_figure, alive]()
-                              {
-                                  if (alive.expired())
-                                      return;
-                                  remove_saved(*dip, saved, on, current_figure);
-                              },
-                              &UI_STATE_OWNER});
+        undo->push(about_figure(on.id,
+                                UndoAction{saved.size() == 1 ? "Clear data tip" : "Clear data tips",
+                                           [dip, saved, on, current_figure, alive]()
+                                           {
+                                               if (alive.expired())
+                                                   return;
+                                               restore_markers(*dip, saved, on, current_figure);
+                                           },
+                                           [dip, saved, on, current_figure, alive]()
+                                           {
+                                               if (alive.expired())
+                                                   return;
+                                               remove_saved(*dip, saved, on, current_figure);
+                                           },
+                                           &UI_STATE_OWNER}));
     }
     return saved.size();
 }

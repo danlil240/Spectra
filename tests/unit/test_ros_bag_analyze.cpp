@@ -28,7 +28,9 @@ using namespace spectra::adapters::ros2;
 namespace
 {
 
-std::string write_float64_bag(const std::filesystem::path& dir, int n_msgs)
+std::string write_float64_bag(const std::filesystem::path& dir,
+                              int                          n_msgs,
+                              int64_t                      start_ns = 1'000'000'000'000LL)
 {
     rosbag2_storage::StorageOptions opts;
     opts.uri        = dir.string();
@@ -46,7 +48,7 @@ std::string write_float64_bag(const std::filesystem::path& dir, int n_msgs)
     for (int i = 0; i < n_msgs; ++i)
     {
         const double  value = static_cast<double>(i);
-        const int64_t t_ns  = 1'000'000'000'000LL + static_cast<int64_t>(i) * 100'000'000LL;
+        const int64_t t_ns  = start_ns + static_cast<int64_t>(i) * 100'000'000LL;
 
         std::vector<uint8_t> cdr(12, 0);
         cdr[0] = 0x00;
@@ -171,6 +173,52 @@ TEST(RosBagAnalyze, ExportsFloat64Bag)
     ASSERT_TRUE(result) << result.error;
     EXPECT_EQ(result.row_count, static_cast<size_t>(kMsgs));
     EXPECT_EQ(count_csv_lines(csv_path), kMsgs + 1);   // header + rows
+}
+
+// The rows can be joined with other exports: their times are the recorded ones to the
+// nanosecond, which a double cannot hold for today's dates.
+TEST(RosBagAnalyze, RowsHaveTheRecordedTimes)
+{
+    const auto dir = std::filesystem::temp_directory_path() / "spectra_bag_analyze_times";
+    std::filesystem::remove_all(dir);
+    const auto csv_path =
+        (std::filesystem::temp_directory_path() / "spectra_analyze_times.csv").string();
+
+    BagAnalyzeConfig cfg;
+    cfg.bag_path      = write_float64_bag(dir, 5, 1'766'600'000'123'456'789LL);
+    cfg.fields        = {"/qa/float:data", "/qa/float:data"};
+    cfg.csv_path      = csv_path;
+    const auto result = analyze_bag_to_csv(cfg);
+    ASSERT_TRUE(result) << result.error;
+
+    std::ifstream in(csv_path);
+    std::string   line;
+    std::getline(in, line);
+    for (const char* row : {"1766600000,123456789,0.000000000,0.000000000,0.000000000",
+                            "1766600000,223456789,0.100000000,1.000000000,1.000000000",
+                            "1766600000,323456789,0.200000000,2.000000000,2.000000000",
+                            "1766600000,423456789,0.300000000,3.000000000,3.000000000",
+                            "1766600000,523456789,0.400000000,4.000000000,4.000000000"})
+    {
+        ASSERT_TRUE(std::getline(in, line));
+        EXPECT_EQ(line, row);
+    }
+}
+
+TEST(RosBagAnalyze, AFullDiskIsAnError)
+{
+    if (!std::filesystem::exists("/dev/full"))
+        GTEST_SKIP() << "no /dev/full";
+    const auto dir = std::filesystem::temp_directory_path() / "spectra_bag_analyze_full";
+    std::filesystem::remove_all(dir);
+
+    BagAnalyzeConfig cfg;
+    cfg.bag_path      = write_float64_bag(dir, 5);
+    cfg.fields        = {"/qa/float:data"};
+    cfg.csv_path      = "/dev/full";
+    const auto result = analyze_bag_to_csv(cfg);
+    EXPECT_FALSE(result);
+    EXPECT_NE(result.error.find("/dev/full"), std::string::npos) << result.error;
 }
 
 TEST(RosBagAnalyze, StampedMessageFieldsMatchForEveryFrameIdLength)

@@ -101,6 +101,7 @@ static TextRenderer::ScaledFont annotation_font(float font_size, float text_scal
 
 void Renderer::render_plot_text(Figure& figure)
 {
+    annotation_text_start_.clear();
     if (!text_renderer_.is_initialized())
         return;
 
@@ -358,10 +359,8 @@ void Renderer::render_plot_text(Figure& figure)
                 const auto* img = dynamic_cast<const ImageSeries*>(sp.get());
                 if (!img || !img->visible())
                     continue;
-                const float cell_w = std::abs(data_to_px_x(img->x1()) - data_to_px_x(img->x0()))
-                                     / static_cast<float>(img->cols());
-                const float cell_h = std::abs(data_to_px_y(img->y1()) - data_to_px_y(img->y0()))
-                                     / static_cast<float>(img->rows());
+                const float cell_w = image_cell_px(img->x0(), img->x1(), img->cols(), data_to_px_x);
+                const float cell_h = image_cell_px(img->y0(), img->y1(), img->rows(), data_to_px_y);
                 if (!image_cell_labels_fit(*img, cell_w, cell_h, font))
                     continue;
                 if (!clipped)
@@ -408,11 +407,16 @@ void Renderer::render_plot_text(Figure& figure)
                 text_renderer_.clear_clip_rect();
         }
 
+        // Texts at a place in the data end at the plot's edge.
+        const bool shows_data = vp.w > 0.0f && vp.h > 0.0f;
+        if (shows_data)
+            text_renderer_.set_clip_rect(vp.x, vp.y, vp.x + vp.w, vp.y + vp.h);
+
         // ── ShapeSeries text annotations (data-space text labels) ──
         for (const auto& sp : axes.series())
         {
             auto* shape = dynamic_cast<const ShapeSeries*>(sp.get());
-            if (!shape || !shape->visible() || shape->text_annotations().empty())
+            if (!shows_data || !shape || !shape->visible() || shape->text_annotations().empty())
                 continue;
 
             const auto& sc = shape->color();
@@ -420,6 +424,8 @@ void Renderer::render_plot_text(Figure& figure)
             {
                 float px = data_to_px_x(shape->x_offset() + ann.x);
                 float py = data_to_px_y(shape->y_offset() + ann.y);
+                if (!std::isfinite(px) || !std::isfinite(py))
+                    continue;
 
                 // Determine text color: use annotation color if set, else series color
                 Color    tc        = (ann.text_color.a > 0.01f) ? ann.text_color : sc;
@@ -447,14 +453,16 @@ void Renderer::render_plot_text(Figure& figure)
             }
         }
 
-        // ── Axes text annotations (Axes::text / Axes::annotate), clipped to the plot area ──
-        if (!axes.annotations().empty() && vp.w > 0.0f && vp.h > 0.0f)
+        // ── Axes text annotations (Axes::text / Axes::annotate) ──
+        if (!axes.annotations().empty() && shows_data)
         {
             const uint32_t default_rgba = color_to_rgba(colors.text_primary);
-            text_renderer_.set_clip_rect(vp.x, vp.y, vp.x + vp.w, vp.y + vp.h);
             for (const auto& ann : axes.annotations())
             {
-                if (!ann || !ann->visible() || ann->text().empty())
+                if (!ann || !ann->visible())
+                    continue;
+                annotation_text_start_[ann.get()] = text_renderer_.queued();
+                if (ann->text().empty())
                     continue;
                 float px = data_to_px_x(ann->x());
                 float py = data_to_px_y(ann->y());
@@ -510,8 +518,8 @@ void Renderer::render_plot_text(Figure& figure)
                 }
                 draw(px, py, rgba);
             }
-            text_renderer_.clear_clip_rect();
         }
+        text_renderer_.clear_clip_rect();
     }
 
     // ── 3D Axes: billboarded tick labels, axis labels, title ──
@@ -567,16 +575,15 @@ void Renderer::render_plot_text(Figure& figure)
                                            static_cast<TextVAlign>(t.valign),
                                            f.scale);
         };
-        for (const PlacedText3D& t : text.ticks)
-            draw_depth(t, tf3, tick_col3);
-        for (const auto& t : text.arrows)
+        const auto axis_color = [](const Color& c)
         {
             auto byte = [](float v) { return static_cast<uint32_t>(v * 255.0f + 0.5f); };
-            draw_depth(t,
-                       lf3,
-                       byte(t.color.r) | byte(t.color.g) << 8 | byte(t.color.b) << 16
-                           | byte(t.color.a) << 24);
-        }
+            return byte(c.r) | byte(c.g) << 8 | byte(c.b) << 16 | byte(c.a) << 24;
+        };
+        for (const auto& t : text.ticks)
+            draw_depth(t, tf3, t.color ? axis_color(*t.color) : tick_col3);
+        for (const auto& t : text.arrows)
+            draw_depth(t, lf3, axis_color(t.color));
 
         if (!text.title.text.empty())
         {
@@ -612,6 +619,18 @@ Rect Renderer::figure_background_region(const Figure& figure)
     const auto  fh    = static_cast<float>(figure.height());
     const auto& style = figure.style();
 
+    // The page the layout used; its margins can be wider than the figure's own.
+    if (const Rect& page = figure.layout_area(); page.w > 0.0f && page.h > 0.0f)
+    {
+        const float x = std::clamp(page.x, 0.0f, fw);
+        const float y = std::clamp(page.y, 0.0f, fh);
+        return Rect{x,
+                    y,
+                    std::clamp(page.x + page.w, x, fw) - x,
+                    std::clamp(page.y + page.h, y, fh) - y};
+    }
+
+    // Placed without a layout: the axes and the margins around them.
     float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
     float scale = 1.0f;   // margins are scaled with the axes text (UI scale)
     bool  any   = false;
@@ -1052,11 +1071,13 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
             out[3] = theme_a;
         }
     };
-    auto push_draw = [&](uint32_t first, const float color[4])
+    size_t text_before = 0;
+    auto   push_draw   = [&](uint32_t first, const float color[4])
     {
         AnnotationArrowDraw d{};
-        d.first = first;
-        d.count = static_cast<uint32_t>(annotation_tri_scratch_.size() / 3) - first;
+        d.text_before = text_before;
+        d.first       = first;
+        d.count       = static_cast<uint32_t>(annotation_tri_scratch_.size() / 3) - first;
         std::copy(color, color + 4, d.color);
         if (d.count > 0)
             annotation_arrow_draws_.push_back(d);
@@ -1071,6 +1092,8 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
         const float ay = data_to_px_y(ann->y());
         if (!std::isfinite(ax) || !std::isfinite(ay))
             continue;
+        const auto start = annotation_text_start_.find(ann.get());
+        text_before      = start != annotation_text_start_.end() ? start->second : 0;
 
         float w = 0.0f;
         float h = 0.0f;
@@ -1183,12 +1206,18 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
     if (!(sc_x1 > sc_x0) || !(sc_y1 > sc_y0))
         return;
     const PixelRect clip = covering_pixels(sc_x0, sc_y0, sc_x1, sc_y1);
-    backend_.set_scissor(clip.x, clip.y, clip.w, clip.h);
-
-    backend_.bind_pipeline(stat_fill_pipeline_);
-    backend_.bind_buffer(gpu.annotation_buffer[slot], 0);
+    bool            bind = true;
     for (const auto& d : annotation_arrow_draws_)
     {
+        // The texts under this box or arrow come first.
+        if (text_renderer_.draw_until(backend_, d.text_before, frame_ubo_buffer_, fw, fh) || bind)
+        {
+            bind = false;
+            backend_.set_scissor(clip.x, clip.y, clip.w, clip.h);
+            backend_.bind_pipeline(stat_fill_pipeline_);
+            backend_.bind_buffer(frame_ubo_buffer_, 0);
+            backend_.bind_buffer(gpu.annotation_buffer[slot], 0);
+        }
         SeriesPushConstants pc{};
         std::copy(std::begin(d.color), std::end(d.color), pc.color);
         pc.line_width = 1.0f;

@@ -902,6 +902,27 @@ bool doc_layout(doc::fb::FigureDocT&        value,
         twin_entry->twin_of = static_cast<int>(host_index);
         fresh.push_back(std::move(twin_entry));
     }
+    // Groups that share an axis name their first axes, which may be another one now.
+    for (const auto member : {&doc::fb::AxesEntryT::share_x, &doc::fb::AxesEntryT::share_y})
+    {
+        std::vector<int>   group(fresh.size(), -1);
+        std::map<int, int> first;   // of each group, by the old index of its first axes
+        for (size_t k = 0; k < old_to_new.size(); ++k)
+        {
+            if (old_to_new[k] >= fresh.size())
+                continue;
+            const int now        = static_cast<int>(old_to_new[k]);
+            const int shares     = (*fresh[old_to_new[k]]).*member;
+            group[old_to_new[k]] = shares >= 0 ? shares : static_cast<int>(k);
+            const auto at        = first.try_emplace(group[old_to_new[k]], now).first;
+            at->second           = std::min(at->second, now);
+        }
+        for (size_t i = 0; i < fresh.size(); ++i)
+        {
+            const int to        = group[i] >= 0 ? first[group[i]] : -1;
+            (*fresh[i]).*member = to < static_cast<int>(i) ? to : -1;
+        }
+    }
     value.axes = std::move(fresh);
 
     // Every series takes its axes' new index, then the series follow their
@@ -1977,7 +1998,7 @@ void follow_points(const Figure& figure, std::span<SeriesOp> ops)
     }
 }
 
-bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out)
+bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out, bool samples)
 {
     AxesBase* axes  = nullptr;
     size_t    index = 0;
@@ -1996,8 +2017,10 @@ bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out)
     }
     if (!axes || series.node_id() == 0 || axes->node_id() == 0)
         return false;
-    auto   buffers = doc::encode_samples(series);
-    size_t total   = 0;
+    std::vector<std::vector<uint8_t>> buffers;
+    if (samples)
+        buffers = doc::encode_samples(series);
+    size_t total = 0;
     for (const auto& b : buffers)
         total += b.size();
     const auto entry = doc::encode(doc::capture_series_entry(series));
@@ -2346,7 +2369,7 @@ bool structure_ops(const Figure&          figure,
                 op.series = s->node_id();
                 op.axes   = a->node_id();
             }
-            else if (!create_op_for(figure, *s, op))
+            else if (!create_op_for(figure, *s, op, diff.created_samples))
                 return fail(
                     error,
                     "series " + std::to_string(s->node_id()) + " does not fit in a message");

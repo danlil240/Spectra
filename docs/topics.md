@@ -159,7 +159,8 @@ seconds since the bridge started.
   (pretty-printed or newline-delimited). Anything else holds one CSV line per
   line, either `name=value` pairs or plain comma-separated values.
 - Numbers and booleans (`1` / `0`) become samples; strings, `null`, NaN and
-  infinities are ignored.
+  infinities (also `NaN`, `Infinity` and `-Infinity` as Python's `json.dumps`
+  writes them) are ignored.
 - A topic already owned by a live socket publisher is not taken over; the
   bridge's samples for that name are dropped.
 - Limits: 64 KiB per datagram, nesting depth 32, 1024 fields per message,
@@ -182,6 +183,14 @@ or from a shell:
 echo '{"temp": 21.5, "rpm": 1200}' | nc -u -w0 127.0.0.1 9870
 echo 'temp=21.6,rpm=1210'          | nc -u -w0 127.0.0.1 9870
 ```
+
+### When nothing arrives
+
+In an in-process app the Topics panel shows the bridge under **Data sources**:
+its address, the number of datagrams, how many could not be read (the tooltip
+has the last one and the reason) and whether the topic limit is reached. The
+log of the app or of `spectra-backend` has the same: the first datagram that
+could not be read, then a count at most every 10 s.
 
 ### Security
 
@@ -229,8 +238,9 @@ Toggle with **Ctrl+Shift+T** or *View → Topics*. The panel lists every topic
 the daemon currently knows about, showing:
 
 - Status dot (publisher online / offline)
-- Topic name (drag source)
-- Kind (`2D` / `3D`)
+- Topic name (drag source), sorted; a long one keeps its end (`…/accel_x`), and
+  3D topics have a `3D` tag. The tooltip has the full name, unit, rate and
+  number of samples
 - Estimated rate (Hz, EWMA over inter-arrival times)
 - **Plot** button — subscribes to the currently active figure, axes 0
 
@@ -322,15 +332,19 @@ Publisher reconnects, declares again
 ## Semantics
 
 - **Ownership**: first publisher to declare a name owns it. A second
-  declare from a different live publisher returns `Conflict` (HTTP 409
-  semantics). If the original publisher has disconnected, any client may
-  reclaim the topic.
+  declare from a different live publisher is refused with error 409 and the
+  reason: Python raises `ConnectionError`, C++ logs a warning and drops the
+  samples, Rust returns an error. Samples from a client that did not declare
+  the topic are refused too. If the original publisher has disconnected, any
+  client may reclaim the topic.
 - **Backpressure**: lossy. Ring overflow drops oldest samples. Publishers
   never block.
 - **Hz estimator**: EWMA over inter-publish-call intervals (not per
   sample), so coalesced batches read as a single tick.
 - **Disconnect cleanup**: topics persist; subscribers retain their last
-  data. Re-declare resumes fan-out without UI intervention.
+  data. Re-declare resumes fan-out without UI intervention. When the new
+  publisher counts x from an earlier value, a gap (one NaN sample) separates
+  its samples from the old ones, so no line joins the two.
 
 ---
 
@@ -339,8 +353,7 @@ Publisher reconnects, declares again
 - 2D / 3D scalar topics only. No vector, string, or compound message types
   (bridges flatten compound messages into one scalar topic per field).
 - Network ingest is UDP only (the UDP JSON / CSV bridge). WebSocket, MQTT,
-  ZeroMQ and serial bridges are planned. The bridge's start / stop state is
-  not shown in the Topics panel yet.
+  ZeroMQ and serial bridges are planned.
 - In-process runtime mode (`SPECTRA_RUNTIME_MODE=inproc`) does not yet
   expose `Publisher`; multi-process mode required.
 - Workspace v3 does not yet persist subscriptions across save/load

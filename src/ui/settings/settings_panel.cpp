@@ -20,8 +20,11 @@
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_config.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/theme/theme_imgui.hpp"
 
 namespace spectra::ui::settings
 {
@@ -427,22 +430,10 @@ void SettingsPanel::draw()
         return;
     }
 
-    // Close Settings on Escape unless capturing a new shortcut or editing a text box.
-    if (!capturing_shortcut_ && !ImGui::GetIO().WantTextInput
-        && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-    {
-        visible_ = false;
-        cancel_shortcut_capture();
-        ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-        return;
-    }
-
+    use_keyboard_in_dialog();
     // Esc closes Settings, unless it belongs to something inside: a shortcut
     // being captured, a text field being edited, or a popup opened from here.
-    if (!capturing_shortcut_ && !ImGui::IsAnyItemActive()
-        && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
-        && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    if (!capturing_shortcut_ && !ImGui::IsAnyItemActive() && dialog_escape_pressed())
     {
         visible_ = false;
         ImGui::CloseCurrentPopup();
@@ -552,7 +543,9 @@ void SettingsPanel::draw()
     // child's current size, not its 1px size from the measuring frame.
     if (known)
         ImGui::SetNextWindowContentSize(ImVec2(0.0f, body_content_h_[body_slot]));
-    if (ImGui::BeginChild(k_body_ids[body_slot], ImVec2(body_w, used_h)))
+    if (ImGui::BeginChild(k_body_ids[body_slot],
+                          ImVec2(body_w, used_h),
+                          ImGuiChildFlags_NavFlattened))
     {
         body_origin_y_ = ImGui::GetCursorPosY();
         switch (body_slot)
@@ -716,14 +709,14 @@ void SettingsPanel::draw_search_results()
     size_t         count = 0;
     const Section* all   = sections(count);
     bool           any   = false;
-    for (size_t i = 0; i < count; ++i)
+    const auto     draw  = [&](size_t i)
     {
         const Section& sec = all[i];
         // The shortcuts table also matches by command id (filtered below).
         const bool match = settings_query_matches(search_, sec.title, sec.keywords)
                            || (sec.tab == 1 && shortcuts_match(lowered));
         if (!match)
-            continue;
+            return;
         if (any)
         {
             ImGui::Spacing();
@@ -742,7 +735,12 @@ void SettingsPanel::draw_search_results()
             draw_section_heading(sec.title);
         (this->*sec.draw)();
         ImGui::PopID();
-    }
+    };
+    // The options first: many words are part of some shortcut's name too.
+    for (const bool shortcuts : {false, true})
+        for (size_t i = 0; i < count; ++i)
+            if ((all[i].tab == 1) == shortcuts)
+                draw(i);
     if (!any)
     {
         ImGui::PushStyleColor(
@@ -901,14 +899,13 @@ void SettingsPanel::draw_theme_section()
 
         ImGui::PushID(id.c_str());
         const ImVec2 p0      = ImGui::GetCursorScreenPos();
-        const bool   clicked = ImGui::InvisibleButton("##theme_card", ImVec2(card_w, card_h));
+        const bool   clicked = ImGui::InvisibleButton("##theme_card",
+                                                    ImVec2(card_w, card_h),
+                                                    ImGuiButtonFlags_EnableNav);
         const bool   hovered = ImGui::IsItemHovered();
         const bool   active  = state.active_theme == id;
-        if (clicked && select_theme(*theme_mgr_, *store_, id))
-        {
-            theme_mgr_->reset_glass_defaults();
-            remember_glass(*theme_mgr_, *store_);
-        }
+        if (clicked)
+            select_theme(*theme_mgr_, *store_, id);
         if (hovered)
         {
             ImGui::SetTooltip("%s theme%s",
@@ -978,8 +975,8 @@ void SettingsPanel::draw_palette_section()
     ImGui::PushStyleColor(
         ImGuiCol_Text,
         ImVec4(colors.text_secondary.r, colors.text_secondary.g, colors.text_secondary.b, 1.0f));
-    ImGui::TextWrapped("Series with automatic colours take them from this palette, so they change "
-                       "with it and with the theme (Theme Default). A colour set on a series "
+    ImGui::TextWrapped("Series with automatic colors take them from this palette, so they change "
+                       "with it and with the theme (Theme Default). A color set on a series "
                        "stays.");
     ImGui::PopStyleColor();
 
@@ -993,11 +990,13 @@ void SettingsPanel::draw_palette_section()
         ImGui::PushID(id.c_str());
         const bool   selected = state.active_data_palette == id;
         const ImVec2 p0       = ImGui::GetCursorScreenPos();
+        ImGui::PushStyleColor(ImGuiCol_Header, to_imvec4(colors.accent_muted));
         if (ImGui::Selectable("##palette_row",
                               selected,
                               ImGuiSelectableFlags_None,
                               ImVec2(0.0f, row_h)))
             select_data_palette(*theme_mgr_, *store_, id);
+        ImGui::PopStyleColor();
         const ui::DataPalette& raw =
             id == "default" ? theme_mgr_->current().data_palette : theme_mgr_->get_data_palette(id);
         if (ImGui::IsItemHovered() && !raw.description.empty())
@@ -1011,10 +1010,29 @@ void SettingsPanel::draw_palette_section()
         std::string label = theme_mgr_->data_palette_label(id);
         if (theme_mgr_->is_user_data_palette(id))
             label += "  \xC2\xB7 user";
-        const float text_y = p0.y + (row_h - ImGui::GetTextLineHeight()) * 0.5f;
-        dl->AddText(ImVec2(p0.x + ui::tokens::SPACE_2 + strip_w + ui::tokens::SPACE_4, text_y),
-                    to_u32(colors.text_primary),
-                    label.c_str());
+        const float text_y  = p0.y + (row_h - ImGui::GetTextLineHeight()) * 0.5f;
+        const float label_x = p0.x + ui::tokens::SPACE_2 + strip_w + ui::tokens::SPACE_4;
+        dl->AddText(ImVec2(label_x, text_y), to_u32(colors.text_primary), label.c_str());
+        // The active one is marked like the active theme card, and with a check mark.
+        if (selected)
+        {
+            const float s = overlay_scale();
+            // Inside the row, which reaches under the clip edge at both sides.
+            dl->AddRect(
+                ImVec2(p0.x + s, ImGui::GetItemRectMin().y),
+                ImVec2(p0.x + ImGui::GetContentRegionAvail().x - s, ImGui::GetItemRectMax().y),
+                to_u32(colors.accent),
+                0.0f,
+                ImDrawFlags_None,
+                2.0f * s);
+            const float mark = ImGui::GetTextLineHeight() * 0.7f;
+            ImGui::RenderCheckMark(
+                dl,
+                ImVec2(label_x + ImGui::CalcTextSize(label.c_str()).x + ui::tokens::SPACE_3 * s,
+                       p0.y + (row_h - mark) * 0.5f),
+                to_u32(colors.text_primary),
+                mark);
+        }
         // Shape + text, not colour alone (WCAG 1.4.1).
         const bool   cvd_safe = raw.colorblind_safe;
         const char*  badge    = cvd_safe ? "CVD-safe" : "";
@@ -1079,7 +1097,7 @@ void SettingsPanel::draw_cvd_section()
         ImGuiCol_Text,
         ImVec4(colors.text_secondary.r, colors.text_secondary.g, colors.text_secondary.b, 1.0f));
     ImGui::TextWrapped("Draws the plots as seen with that deficiency. View only: exports and "
-                       "saved files keep the real colours.");
+                       "saved files keep the real colors.");
     ImGui::PopStyleColor();
 
     // The current palette as each deficiency sees it.
@@ -1191,23 +1209,28 @@ void SettingsPanel::draw_files_section()
                                 if (!theme_mgr_)
                                     return;
                                 const auto res      = theme_mgr_->import_user_file(path, cfg);
-                                files_status_error_ = !res.ok;
+                                files_status_error_ = !res.ok || !res.warning.empty();
                                 files_status_ =
                                     res.ok ? std::string("Imported ")
                                                  + (res.is_palette ? "palette '" : "theme '")
                                                  + res.id + "'"
                                            : "Import failed: " + res.error;
+                                if (res.ok && !res.warning.empty())
+                                    files_status_ += "\nNot read: " + res.warning;
                             });
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Copy a theme or palette .json into your user folder and add it");
     ImGui::SameLine();
     // Writes @p id with @p write to the file the user names.
-    const auto export_file =
-        [this](const char* title, const char* description, const std::string& id, auto write)
+    const auto export_file = [this](const char*        title,
+                                    const char*        description,
+                                    const std::string& id,
+                                    bool               builtin,
+                                    auto               write)
     {
         ask_save_path_async(
             title,
-            id + ".json",
+            id + (builtin ? "_custom.json" : ".json"),   // the id in the file
             {"*.json"},
             description,
             last_export_dir_,
@@ -1225,31 +1248,33 @@ void SettingsPanel::draw_files_section()
         export_file("Export Theme",
                     "Spectra theme (*.json)",
                     theme_mgr_->current_theme_name(),
+                    ui::ThemeManager::is_builtin_theme(theme_mgr_->current_theme_name()),
                     [](ui::ThemeManager& tm, const std::string& id, const std::string& path)
                     { return tm.export_theme_file(id, path); });
     ImGui::SameLine();
     if (ImGui::Button("Export Palette..."))
-        export_file("Export Palette",
-                    "Spectra palette (*.json)",
-                    theme_mgr_->current_data_palette_name(),
-                    [](ui::ThemeManager& tm, const std::string& id, const std::string& path)
-                    { return tm.export_data_palette_file(id, path); });
+        export_file(
+            "Export Palette",
+            "Spectra palette (*.json)",
+            theme_mgr_->current_data_palette_name(),
+            ui::ThemeManager::is_builtin_data_palette(theme_mgr_->current_data_palette_name()),
+            [](ui::ThemeManager& tm, const std::string& id, const std::string& path)
+            { return tm.export_data_palette_file(id, path); });
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Reload"))
     {
         const auto res      = theme_mgr_->load_user_files(cfg);
-        files_status_error_ = !res.errors.empty();
+        files_status_error_ = !res.errors.empty() || !res.warnings.empty();
         files_status_       = "Loaded " + std::to_string(res.themes.size()) + " theme(s), "
                         + std::to_string(res.palettes.size()) + " palette(s)";
         const size_t removed = res.removed_themes.size() + res.removed_palettes.size();
         if (removed > 0)
             files_status_ += ", removed " + std::to_string(removed);
-        if (!res.errors.empty())
-            files_status_ +=
-                "; skipped " + res.errors.front()
-                + (res.errors.size() > 1 ? " (+" + std::to_string(res.errors.size() - 1) + " more)"
-                                         : "");
+        for (const std::string& e : res.errors)
+            files_status_ += "\nSkipped " + e;
+        for (const std::string& w : res.warnings)
+            files_status_ += "\nNot read in " + w;
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Re-read the user theme and palette folders");
@@ -1317,7 +1342,6 @@ void SettingsPanel::draw_appearance_footer()
     if (!store_ || !theme_mgr_)
         return;
 
-    auto& d = store_->data_mut();
     // Everything in Settings except the shortcuts (they have their own reset).
     static constexpr const char* k_confirm_id = "Reset all settings?##spectra";
     if (ImGui::Button("Reset all settings..."))
@@ -1325,37 +1349,40 @@ void SettingsPanel::draw_appearance_footer()
     bool do_reset = false;
     if (ImGui::BeginPopupModal(k_confirm_id, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
-        ImGui::TextUnformatted("Theme, palette, UI scale, glass, startup panels and plot defaults\n"
-                               "return to their built-in values. Shortcuts are kept.");
+        ImGui::TextUnformatted("Theme, palette, UI scale, motion, glass, startup panels and plot\n"
+                               "defaults return to their built-in values. Shortcuts are kept.");
         ImGui::Spacing();
-        if (ImGui::Button("Reset"))
-        {
-            do_reset = true;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        const widgets::DialogButton hit = widgets::dialog_buttons("Reset");
+        do_reset                        = hit == widgets::DialogButton::Main;
+        if (hit != widgets::DialogButton::None || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     if (do_reset)
-    {
-        const SettingsData defaults;
-        d.inspector_visible    = defaults.inspector_visible;
-        d.nav_rail_visible     = defaults.nav_rail_visible;
-        d.timeline_visible     = defaults.timeline_visible;
-        d.plot                 = defaults.plot;
-        d.default_theme        = "night";
-        d.default_data_palette = "default";
-        theme_mgr_->set_theme("night");
-        theme_mgr_->set_data_palette("default");
-        d.ui_scale = 1.0f;
-        theme_mgr_->set_ui_scale(1.0f);
-        theme_mgr_->reset_glass_defaults();
-        d.glass.reset();
-        d.glass_theme.clear();
-        store_->notify_change();
-    }
+        reset_all_settings();
+}
+
+void SettingsPanel::reset_all_settings()
+{
+    if (!store_ || !theme_mgr_)
+        return;
+    // A new setting is reset without a line here; only what is kept is named.
+    auto&        d = store_->data_mut();
+    SettingsData fresh;
+    fresh.transform_output        = d.transform_output;
+    fresh.recent_files            = std::move(d.recent_files);
+    fresh.last_export_dir         = std::move(d.last_export_dir);
+    fresh.export_dialog           = d.export_dialog;
+    fresh.disabled_native_plugins = std::move(d.disabled_native_plugins);
+    fresh.plugin_scan_dirs        = std::move(d.plugin_scan_dirs);
+    fresh.formula_presets         = std::move(d.formula_presets);
+    d                             = std::move(fresh);
+    theme_mgr_->set_theme(d.default_theme);
+    theme_mgr_->set_data_palette(d.default_data_palette);
+    theme_mgr_->set_ui_scale(d.ui_scale);
+    theme_mgr_->reset_glass_defaults();
+    theme_mgr_->set_cvd_preview(ui::CVDType::None);
+    store_->notify_change();
 }
 
 // ─── Shortcuts tab ────────────────────────────────────────────────────────────
@@ -1375,15 +1402,14 @@ void SettingsPanel::draw_shortcuts_tab()
     if (!searching)
     {
         ImGui::Spacing();
-        ImGui::SetNextItemWidth(300.0f);
+        ImGui::SetNextItemWidth(300.0f * overlay_scale());
         ImGui::InputTextWithHint("##sc_filter",
                                  "Filter by command, group or key...",
                                  filter_buf_,
                                  sizeof(filter_buf_));
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         {
-            ImGui::SetTooltip("Filter shortcuts by command name.\n"
-                              "Tab moves between rows; use the filter to jump to a command.");
+            ImGui::SetTooltip("Filter shortcuts by command name, group or key");
         }
         ImGui::Spacing();
     }
@@ -1489,22 +1515,31 @@ void SettingsPanel::draw_shortcuts_tab()
         filter = shortcuts_match(settings_lower(search_)) ? settings_lower(search_) : std::string();
     }
 
-    constexpr ImGuiTableFlags kTableFlags =
-        ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg;
-
+    ImGuiTableFlags table_flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg;
     // Fill the body's height budget; the table scrolls its own rows, so the
-    // pinned footer below the body stays reachable.
-    const float table_h = searching
-                              ? ImGui::GetFrameHeightWithSpacing() * 8.0f
-                              : std::max(body_max_h_ - (ImGui::GetCursorPosY() - body_origin_y_),
-                                         ImGui::GetFrameHeightWithSpacing() * 4.0f);
-    ImVec2      table_size(0.0f, table_h);
-    if (ImGui::BeginTable("##shortcuts", 3, kTableFlags, table_size))
+    // pinned footer below the body stays reachable.  In search results it is
+    // as high as the rows found.
+    float table_h = 0.0f;
+    if (!searching)
     {
+        table_flags |= ImGuiTableFlags_ScrollY;
+        table_h = std::max(body_max_h_ - (ImGui::GetCursorPosY() - body_origin_y_),
+                           ImGui::GetFrameHeightWithSpacing() * 4.0f);
+    }
+    if (ImGui::BeginTable("##shortcuts", 3, table_flags, ImVec2(0.0f, table_h)))
+    {
+        // Room for the three buttons of a changed shortcut.
+        const ImGuiStyle& style      = ImGui::GetStyle();
+        const float       button_pad = ui::tokens::SPACE_1 * 1.5f * overlay_scale();
+        const float       button_gap = ui::tokens::SPACE_1 * overlay_scale();
+        const float       actions_w =
+            ImGui::CalcTextSize("EditClearReset").x + 6.0f * button_pad + 2.0f * button_gap;
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Command", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Shortcut", ImGuiTableColumnFlags_WidthFixed, 140.0f);
-        ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, 118.0f);
+        ImGui::TableSetupColumn("Shortcut",
+                                ImGuiTableColumnFlags_WidthFixed,
+                                ImGui::CalcTextSize("Press key... (Esc)").x);
+        ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, actions_w);
         ImGui::TableHeadersRow();
 
         auto& io = ImGui::GetIO();
@@ -1549,6 +1584,17 @@ void SettingsPanel::draw_shortcuts_tab()
 
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
+            const bool changed = shortcut_cfg_->has_override(row.command_id);
+            if (changed)
+            {
+                // A bar in the margin marks what is not the default.
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                ImGui::GetWindowDrawList()->AddRectFilled(
+                    ImVec2(p.x - style.CellPadding.x, p.y),
+                    ImVec2(p.x - style.CellPadding.x + 3.0f * overlay_scale(),
+                           p.y + ImGui::GetTextLineHeight()),
+                    to_u32(colors.accent));
+            }
             ImGui::TextWrapped("%s", row.label.c_str());
             if (ImGui::IsItemHovered() && row.label != row.command_id)
                 ImGui::SetTooltip("%s\nCommand ID: %s", row.label.c_str(), row.command_id.c_str());
@@ -1617,6 +1663,8 @@ void SettingsPanel::draw_shortcuts_tab()
 
             ImGui::TableSetColumnIndex(2);
             ImGui::PushID(static_cast<int>(row_idx));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                                ImVec2(button_pad, style.FramePadding.y));
 
             if (!capturing_shortcut_)
             {
@@ -1628,7 +1676,7 @@ void SettingsPanel::draw_shortcuts_tab()
                 }
                 if (!row.shortcut_text.empty())
                 {
-                    ImGui::SameLine();
+                    ImGui::SameLine(0.0f, button_gap);
                     if (ImGui::SmallButton("Clear"))
                     {
                         edit_shortcuts([&](ShortcutConfig& c)
@@ -1637,10 +1685,10 @@ void SettingsPanel::draw_shortcuts_tab()
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Unbind shortcut");
                 }
-                if (shortcut_cfg_->has_override(row.command_id))
+                if (changed)
                 {
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("X"))
+                    ImGui::SameLine(0.0f, button_gap);
+                    if (ImGui::SmallButton("Reset"))
                     {
                         edit_shortcuts([&](ShortcutConfig& c)
                                        { c.remove_override(row.command_id); });
@@ -1650,6 +1698,7 @@ void SettingsPanel::draw_shortcuts_tab()
                 }
             }
 
+            ImGui::PopStyleVar();
             ImGui::PopID();
         }
 
@@ -1662,22 +1711,19 @@ void SettingsPanel::draw_shortcuts_footer()
     if (!shortcut_cfg_)
         return;
 
-    static bool confirm_reset_shortcuts = false;
-    if (!confirm_reset_shortcuts)
+    static constexpr const char* k_confirm_id = "Reset all shortcuts?##spectra";
+    if (ImGui::Button("Reset all shortcuts..."))
+        ImGui::OpenPopup(k_confirm_id);
+    if (ImGui::BeginPopupModal(k_confirm_id, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
-        if (ImGui::Button("Reset All Shortcuts"))
-            confirm_reset_shortcuts = true;
-    }
-    else
-    {
-        if (ImGui::Button("Confirm Reset Shortcuts"))
-        {
-            confirm_reset_shortcuts = false;
+        ImGui::TextUnformatted("Every command gets its built-in keys again.");
+        ImGui::Spacing();
+        const widgets::DialogButton hit = widgets::dialog_buttons("Reset");
+        if (hit == widgets::DialogButton::Main)
             edit_shortcuts([](ShortcutConfig& c) { c.reset_all(); });
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel##reset_shortcuts"))
-            confirm_reset_shortcuts = false;
+        if (hit != widgets::DialogButton::None || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
     }
 }
 
@@ -1728,14 +1774,10 @@ void SettingsPanel::draw_plot_defaults_section()
         ImGui::SetTooltip("Axis label size. Tick labels are 1 px smaller, titles 4 px larger.");
 
     // Values are spectra::LegendPosition.
-    static constexpr const char* k_pos_names[]  = {"Best (least overlap)",
-                                                   "Top right",
-                                                   "Top left",
-                                                   "Bottom right",
-                                                   "Bottom left",
-                                                   "Outside right"};
-    static constexpr int         k_pos_values[] = {5, 0, 1, 2, 3, 6};
-    int                          pos_idx        = 0;
+    static constexpr const char* k_pos_names[] =
+        {"Best", "Top right", "Top left", "Bottom right", "Bottom left", "Outside right"};
+    static constexpr int k_pos_values[] = {5, 0, 1, 2, 3, 6};
+    int                  pos_idx        = 0;
     for (int i = 0; i < 6; ++i)
         if (k_pos_values[i] == p.legend_position)
             pos_idx = i;
@@ -1748,7 +1790,9 @@ void SettingsPanel::draw_plot_defaults_section()
     if (widgets::checkbox_field("Show grid", p.grid))
         changed = true;
 
-    // Tick numbers: an app preference that applies to every plot at once.
+    // An app preference that applies to every plot at once.
+    ImGui::Spacing();
+    draw_section_heading("Numbers on Axes (All Figures)");
     static constexpr const char* k_number_formats[] = {"Auto",
                                                        "Plain (no exponent)",
                                                        "Scientific (exponent)"};

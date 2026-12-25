@@ -59,7 +59,7 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
     if (empty_axes.empty())
         return;
 
-    const Rect        canvas       = layout_manager_->canvas_rect();
+    const Rect        area         = ui::figure_area(&figure);
     const bool        has_open_cmd = command_registry_ && command_registry_->find("file.open");
     const std::string shortcut =
         welcome_command_shortcut(command_registry_, shortcut_manager_, "file.open");
@@ -91,12 +91,10 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
         const Rect& vp    = empty_axes[i]->viewport();
         const float mid_x = vp.x + vp.w * 0.5f;
         const float mid_y = vp.y + vp.h * 0.5f;
-        if (mid_x < canvas.x || mid_x > canvas.x + canvas.w || mid_y < canvas.y
-            || mid_y > canvas.y + canvas.h)
+        if (mid_x < area.x || mid_x > area.x + area.w || mid_y < area.y || mid_y > area.y + area.h)
             continue;   // scrolled out of view
-        // Just wider than the subtitle so empty_state()'s left-aligned wrap
-        // reads centred; tall enough for icon, title, two subtitle lines and
-        // the button.
+        // Wide enough for the subtitle in one line, up to the usual width; tall
+        // enough for icon, title, two subtitle lines and the button.
         const float text_w  = ImGui::CalcTextSize(subtitle.c_str()).x + ui::tokens::SPACE_2 * s;
         const float block_w = std::min({ui::tokens::EMPTY_STATE_MAX_WIDTH * s,
                                         vp.w - 32.0f * s,
@@ -142,6 +140,7 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
                 with_button ? std::span<const ui::widgets::EmptyStateAction>(actions)
                             : std::span<const ui::widgets::EmptyStateAction>());
         measured_h[width_key] = ImGui::GetCursorPosY() + (with_button ? 0.0f : button_h);
+        ui::clip_current_window(area);
         ImGui::End();
         ImGui::PopStyleVar(2);
         if (clicked == 0)
@@ -333,8 +332,15 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
                                              16.0f,
                                              theme_colors(),
                                              glow,
-                                             master);
+                                             master,
+                                             figure.style().background_override);
 
+    draw_page_scrollbar(figure);
+}
+
+void ImGuiIntegration::draw_page_scrollbar(Figure& figure)
+{
+    const Rect bounds = ui::figure_area(&figure);
     // Draw interactive page scrollbar when subplots overflow the visible canvas area
     if (figure.needs_scroll(bounds.h))
     {
@@ -342,8 +348,8 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
         float scroll_off = figure.scroll_offset_y();
         float max_scroll = std::max(0.0f, content_h - bounds.h);
 
-        constexpr float SCROLLBAR_WIDTH = 12.0f;
-        constexpr float SCROLLBAR_PAD   = 2.0f;
+        constexpr float SCROLLBAR_WIDTH = LayoutManager::PAGE_SCROLLBAR_WIDTH;
+        constexpr float SCROLLBAR_PAD   = LayoutManager::PAGE_SCROLLBAR_PAD;
         constexpr float MIN_THUMB_H     = 20.0f;
 
         float sb_x = bounds.x + bounds.w - SCROLLBAR_WIDTH - SCROLLBAR_PAD;
@@ -364,8 +370,11 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
             | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground
             | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing
             | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+        // Unique per figure: each pane of a split view scrolls its own.
+        const std::string name =
+            "##page_scrollbar" + std::to_string(reinterpret_cast<uintptr_t>(&figure));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-        if (ImGui::Begin("##page_scrollbar", nullptr, sb_flags))
+        if (ImGui::Begin(name.c_str(), nullptr, sb_flags))
         {
             ImGui::SetCursorScreenPos(ImVec2(sb_x, sb_y));
             ImGui::InvisibleButton("##sb_track", ImVec2(SCROLLBAR_WIDTH, sb_h));
@@ -381,6 +390,10 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
                 figure.set_scroll_offset_y(new_scroll);
                 scroll_off = new_scroll;
                 thumb_y    = sb_y + rel * track_h;
+            }
+            else if (track_hovered)
+            {
+                scroll_page(figure, bounds.h, -ImGui::GetIO().MouseWheel * PAGE_WHEEL_STEP);
             }
 
             // Determine thumb visual state
@@ -428,7 +441,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
 
     // Draw resize handle as a separate invisible window so it extends outside the inspector
     {
-        float handle_w = LayoutManager::RESIZE_HANDLE_WIDTH;
+        float handle_w = LayoutManager::RESIZE_HANDLE_WIDTH * layout_manager_->ui_scale();
         float handle_x = bounds.x - handle_w * 0.5f;
         ImGui::SetNextWindowPos(ImVec2(handle_x, bounds.y));
         ImGui::SetNextWindowSize(ImVec2(handle_w, bounds.h));
@@ -490,6 +503,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
     }
 
     // Inspector panel itself
+    const float scale = layout_manager_->ui_scale();
     ImGui::SetNextWindowPos(ImVec2(bounds.x, bounds.y));
     ImGui::SetNextWindowSize(ImVec2(bounds.w, bounds.h));
 
@@ -498,8 +512,9 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                              | ImGuiWindowFlags_NoBringToFrontOnFocus
                              | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBackground;
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::PANEL_PADDING + 4.0f, ui::tokens::PANEL_PADDING));
+    ImGui::PushStyleVar(
+        ImGuiStyleVar_WindowPadding,
+        ImVec2((ui::tokens::PANEL_PADDING + 4.0f) * scale, ui::tokens::PANEL_PADDING * scale));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
@@ -545,7 +560,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
             ImGui::TextUnformatted("INSPECTOR");
             ImGui::PopStyleColor();
             ImGui::PopFont();
-            ImGui::Dummy(ImVec2(0, 6.0f));
+            ImGui::Dummy(ImVec2(0, 6.0f * scale));
         }
 
         // ── Inspector tab bar (segmented control) ──
@@ -567,8 +582,8 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
             };
             constexpr int tab_count = 4;
 
-            const float track_pad = ui::tokens::SEGMENT_TRACK_PAD;
-            const float track_h   = ui::tokens::SEGMENT_TAB_H;
+            const float track_pad = ui::tokens::SEGMENT_TRACK_PAD * scale;
+            const float track_h   = ui::tokens::SEGMENT_TAB_H * scale;
             const float tab_w     = std::floor((avail_w - track_pad * 2.0f) / tab_count);
 
             ImVec2      track_min = ImGui::GetCursorScreenPos();
@@ -581,14 +596,14 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                 track_max,
                 ImGui::ColorConvertFloat4ToU32(
                     ImVec4(colors.bg_primary.r, colors.bg_primary.g, colors.bg_primary.b, 0.55f)),
-                ui::tokens::RADIUS_MD);
+                ui::tokens::RADIUS_MD * scale);
             dl->AddRect(track_min,
                         track_max,
                         ImGui::ColorConvertFloat4ToU32(ImVec4(colors.border_subtle.r,
                                                               colors.border_subtle.g,
                                                               colors.border_subtle.b,
                                                               0.45f)),
-                        ui::tokens::RADIUS_MD);
+                        ui::tokens::RADIUS_MD * scale);
 
             ImGui::PushFont(font_heading_);
             for (int i = 0; i < tab_count; ++i)
@@ -618,13 +633,13 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                                                                             colors.accent.g,
                                                                             colors.accent.b,
                                                                             is_hc ? 1.0f : 0.22f)),
-                                      ui::tokens::RADIUS_SM);
+                                      ui::tokens::RADIUS_SM * scale);
                     dl->AddRect(
                         seg_min,
                         seg_max,
                         ImGui::ColorConvertFloat4ToU32(
                             ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.75f)),
-                        ui::tokens::RADIUS_SM,
+                        ui::tokens::RADIUS_SM * scale,
                         0,
                         is_hc ? 2.0f : 1.0f);
                 }
@@ -636,7 +651,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                                                                             colors.text_secondary.g,
                                                                             colors.text_secondary.b,
                                                                             0.10f)),
-                                      ui::tokens::RADIUS_SM);
+                                      ui::tokens::RADIUS_SM * scale);
                 }
 
                 // Centered label.
@@ -661,7 +676,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
             ImGui::PopFont();
 
             ImGui::SetCursorScreenPos(ImVec2(track_min.x, track_max.y));
-            ImGui::Dummy(ImVec2(0, ui::tokens::SPACE_3));
+            ImGui::Dummy(ImVec2(0, ui::tokens::SPACE_3 * scale));
         }
 
         // Scrollable content area
@@ -687,6 +702,12 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
             {
                 // Data editor mode: draw tabular data view instead of inspector
                 data_editor_.set_undo_manager(undo_manager_);
+                data_editor_.set_on_history(
+                    [this](bool redo)
+                    {
+                        if (command_registry_)
+                            command_registry_->execute(redo ? "edit.redo" : "edit.undo");
+                    });
                 if (data_interaction_)
                 {
                     // Sync pinned/selected or hovered point -> DataEditor highlight
@@ -701,6 +722,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                             break;
                         }
                     }
+                    const bool from_tip = hl_series != nullptr;
                     if (!hl_series)
                     {
                         const auto& np = data_interaction_->nearest_point();
@@ -711,7 +733,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                         }
                     }
                     if (hl_series)
-                        data_editor_.set_highlighted_point(hl_series, hl_index);
+                        data_editor_.set_highlighted_point(hl_series, hl_index, from_tip);
                     data_editor_.set_on_point_selected(
                         [di = data_interaction_](const Series* s, size_t idx)
                         {
@@ -761,7 +783,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
     ImGui::PopStyleVar(3);
 }
 
-void ImGuiIntegration::draw_inspector_toggle()
+void ImGuiIntegration::draw_inspector_toggle(const Figure& figure)
 {
     if (!layout_manager_)
         return;
@@ -786,6 +808,20 @@ void ImGuiIntegration::draw_inspector_toggle()
         vis_x     = insp.x - VIS_W;
     }
     const float vis_y = canvas.y + (canvas.h - VIS_H) * 0.5f;
+    // Beside the scrollbar of a page that ends at the same edge.
+    const auto scrolls_here = [&](const Figure* shown)
+    {
+        const Rect area = ui::figure_area(shown);
+        return shown->needs_scroll(area.h) && area.x + area.w > canvas.x + canvas.w - VIS_W
+               && area.y < vis_y + VIS_H && area.y + area.h > vis_y;
+    };
+    bool beside_scrollbar = scrolls_here(&figure);
+    if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
+        for (const auto& pane : dock_system_->get_pane_infos())
+            if (const Figure* shown = get_figure_ptr_(pane.figure_index))
+                beside_scrollbar = beside_scrollbar || scrolls_here(shown);
+    if (beside_scrollbar)
+        vis_x -= LayoutManager::PAGE_SCROLLBAR_WIDTH + LayoutManager::PAGE_SCROLLBAR_PAD;
     const float win_x = vis_x - HIT_EXTRA_LEFT;
     const float win_y = vis_y - HIT_EXTRA_VERT;
 
@@ -907,7 +943,7 @@ bool status_pill_clicked(const char* tooltip)
     if (!ImGui::IsWindowHovered() || !ImGui::IsMouseHoveringRect(mn, mx))
         return false;
     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-    ImGui::SetTooltip("%s", tooltip);
+    ui::widgets::tooltip(tooltip);
     return ImGui::IsMouseClicked(ImGuiMouseButton_Left);
 }
 }   // namespace
@@ -933,7 +969,8 @@ void ImGuiIntegration::draw_tool_menu_items()
             menu_shortcut_text(shortcut_manager_, command_registry_, tool_command_id(t.mode));
         if (ImGui::MenuItem(t.label,
                             key.empty() ? nullptr : key.c_str(),
-                            interaction_mode_ == t.mode))
+                            shown_tool() == t.mode,
+                            ui::tool_works_in_3d(t.mode) || !only_3d_plots()))
             set_interaction_mode(t.mode);
     }
 }
@@ -968,6 +1005,8 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
 
              float y_offset = (bar_h - pill_h) * 0.5f;
              ImGui::SetCursorPosY(y_offset + (pill_h - text_h) * 0.5f);
+             // The first pill reaches this far to the left of its text.
+             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + pill_pad_h);
 
              ImDrawList* dl = ImGui::GetWindowDrawList();
 
@@ -1061,10 +1100,10 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
              {
                  const char* mode_label = "Navigate";
                  ui::Color   mode_color = colors.text_secondary;
-                 switch (interaction_mode_)
+                 switch (plot_is_3d() ? ToolMode::Pan : interaction_mode_)
                  {
                      case ToolMode::Pan:
-                         mode_label = "Pan";
+                         mode_label = plot_is_3d() ? "Orbit" : "Pan";
                          mode_color = colors.accent;
                          break;
                      case ToolMode::BoxZoom:
@@ -1101,14 +1140,14 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
              }
 
              // Live data: "Live" while every live axes follows, else
-             // "Paused · N s behind"; click toggles follow for all of them.
+             // "No data for N s" or "Paused · N s behind"; click toggles follow for all of them.
              if (current_figure_)
              {
                  const ui::LiveAxesStatus st = ui::live_status(*current_figure_);
                  if (st.live)
                  {
-                     const std::string lbl = st.following ? "Live" : ui::live_pill_label(st);
-                     const ui::Color&  col = st.following ? colors.success : colors.warning;
+                     const std::string lbl = st.ok() ? "Live" : ui::live_pill_label(st);
+                     const ui::Color&  col = st.ok() ? colors.success : colors.warning;
                      ImGui::SameLine(0.0f, group_gap);
                      draw_pill(lbl.c_str(), col, colors.bg_tertiary, 0.20f, col);
                      if (status_pill_clicked(st.following ? "Pause live follow"
@@ -1151,8 +1190,8 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  if (ImGui::IsItemHovered())
                  {
                      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                     ImGui::SetTooltip("Zoom of the first plot relative to its first view.\n"
-                                       "Click to fit the view to the data.");
+                     ui::widgets::tooltip("Zoom of the first plot relative to its first view.\n"
+                                          "Click to fit the view to the data.");
                  }
              }
 
@@ -1167,7 +1206,7 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
          {
              if (!current_figure_)
                  return;
-             const char* hint = ui::tool_status_hint(interaction_mode_);
+             const char* hint = ui::tool_status_hint(interaction_mode_, plot_is_3d());
              if (!hint || !*hint)
                  return;
              const auto& colors = theme_colors();
@@ -1193,7 +1232,7 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  ImGui::TextUnformatted(text.data(), text.data() + text.size());
                  ImGui::PopStyleColor();
                  if (text.size() < std::string_view(hint).size() && ImGui::IsItemHovered())
-                     ImGui::SetTooltip("%s", hint);
+                     ui::widgets::tooltip(hint);
              }
              ImGui::PopFont();
          }});
@@ -1285,9 +1324,9 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                      ImVec2(cursor_p.x + (fps_slot_w - fps_text_w) * 0.5f, cursor_p.y));
                  ImGui::TextUnformatted(fps_buf.c_str());
                  if (ImGui::IsItemHovered())
-                     ImGui::SetTooltip(fps_live
-                                           ? "Active rendering frame rate"
-                                           : "Idle: Spectra renders on demand to save CPU/GPU");
+                     ui::widgets::tooltip(fps_live
+                                              ? "Active rendering frame rate"
+                                              : "Idle: Spectra renders on demand to save CPU/GPU");
                  ImGui::PopStyleColor();
              }
 

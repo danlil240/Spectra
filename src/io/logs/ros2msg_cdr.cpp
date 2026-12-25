@@ -200,6 +200,8 @@ class Cursor
         return true;
     }
 
+    size_t position() const { return pos_; }
+
    private:
     const std::byte* data_;
     size_t           size_;
@@ -337,6 +339,11 @@ class Decoder
     {
         if (depth > MAX_DEPTH)
             return fail("message nesting too deep");
+        // A type without a byte is looked through once: the data does not
+        // bound how often a schema can name it.
+        if (std::find(empty_.begin(), empty_.end(), &def) != empty_.end())
+            return true;
+        const size_t start = cursor_.position();
         for (const auto& f : def.fields)
         {
             const size_t mark = path_.size();
@@ -348,6 +355,8 @@ class Decoder
             if (!ok)
                 return false;
         }
+        if (cursor_.position() == start)
+            empty_.push_back(&def);
         return true;
     }
 
@@ -396,6 +405,7 @@ class Decoder
         const size_t mark = path_.size();
         for (uint32_t i = 0; i < count; ++i)
         {
+            const size_t start = cursor_.position();
             path_ += '[';
             path_ += std::to_string(i);
             path_ += ']';
@@ -403,6 +413,8 @@ class Decoder
             path_.resize(mark);
             if (!ok)
                 return false;
+            if (cursor_.position() == start)   // of a type without a byte
+                break;
         }
         return true;
     }
@@ -434,6 +446,8 @@ class Decoder
     const DecodeOptions& opt_;
     std::string          path_;
     std::string          error_;
+
+    std::vector<const MessageDef*> empty_;
 };
 
 }   // namespace

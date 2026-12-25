@@ -134,6 +134,10 @@ class SpectraAppShell : public AppShell
     // Gives a panel that ImGui does not know yet its place at the side of its slot.
     // False while it has none: draw it from the next frame on.
     bool prepare_dock(const Panel& panel);
+    // Closes the side panels that were opened first when a new one leaves the
+    // canvas no room.
+    void make_room_for_new_panels();
+    int  columns_beside_canvas() const;
     void draw_panel(Panel& panel);
 
     spectra::ImGuiIntegration*      imgui_          = nullptr;
@@ -150,6 +154,7 @@ class SpectraAppShell : public AppShell
     CanvasRoom   canvas_room_;
     // Panels with a dock_share() that were put in their place.
     std::unordered_set<std::string> placed_panels_;
+    std::vector<std::string>        side_panels_;   // ids of the open ones, oldest first
 };
 
 /// Nav rail with core tool-mode buttons + registry panel toggles (Vision icon+label style).
@@ -167,9 +172,9 @@ class SpectraNavRail : public NavRail
     // "Markers" popover: lists the current figure's data tips (go to / remove)
     // with "Clear all"; removals are undoable.
     void draw_markers_popover();
-    // Chevron bands at the top / bottom edge of the scrolled part of the rail
-    // while items are out of view there (it scrolls with the wheel on short windows).
-    void draw_overflow_cues(const spectra::Rect& bounds, float scale);
+    // Arrow in a row of its own at the top (step < 0) or bottom of the scrolled part of the
+    // rail, while items are out of view there.  A click scrolls by `step`.
+    void scroll_arrow(const char* id, const spectra::Rect& row, float step);
 
     spectra::ImGuiIntegration* imgui_ = nullptr;
     // Toggled by the rail button (build_items() callbacks are const).

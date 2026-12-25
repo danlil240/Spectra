@@ -158,7 +158,8 @@ int term_match(std::string_view text, std::string_view term)
     return best;
 }
 
-// Words people type for a command that is labelled differently.
+// Words people type for a command that is labelled differently.  All that occur in a query
+// count, so a word can have several lines.
 struct Synonym
 {
     std::string_view typed;
@@ -188,6 +189,24 @@ constexpr Synonym k_synonyms[] = {
     {"full screen", "fullscreen"},
     {"new tab", "new figure"},
     {"close tab", "close figure"},
+    {"help", "documentation"},
+    {"help", "shortcuts"},
+    {"version", "about"},
+    {"rename", "edit series style"},
+    {"rename", "edit axes"},
+    {"save picture", "export"},
+    {"picture", "image"},
+    {"picture", "export"},
+    {"print", "export pdf"},
+    {"sync", "link"},
+    {"synchronize", "link"},
+    {"data cursor", "data tip"},
+    {"clear", "remove all"},
+    {"maximum", "peak"},
+    {"max", "peak"},
+    {"minimum", "trough"},
+    {"min", "trough"},
+    {"duplicate", "copy"},
 };
 
 }   // namespace
@@ -307,17 +326,16 @@ std::vector<CommandSearchResult> CommandRegistry::search(const std::string& quer
     std::vector<CommandSearchResult> results;
     results.reserve(commands_.size());
 
-    // The query with a synonym swapped in ("font" -> "ui scale"), if any.
-    std::string       alt_query;
-    const std::string q_lower = lower_copy(query);
+    // The query with a synonym swapped in ("font" -> "ui scale"), one for each that occurs.
+    std::vector<std::string> alt_queries;
+    const std::string        q_lower = lower_copy(query);
     for (const Synonym& syn : k_synonyms)
     {
         const size_t at = q_lower.find(syn.typed);
         if (at == std::string::npos || (at > 0 && is_word_char(q_lower[at - 1])))
             continue;
-        alt_query = q_lower;
-        alt_query.replace(at, syn.typed.size(), syn.label_word);
-        break;
+        alt_queries.push_back(q_lower);
+        alt_queries.back().replace(at, syn.typed.size(), syn.label_word);
     }
 
     // Ids are matched only for a query that looks like one ("view.reset",
@@ -332,7 +350,9 @@ std::vector<CommandSearchResult> CommandRegistry::search(const std::string& quer
         int label_score = fuzzy_score(query, cmd.label);
         int id_score    = id_like ? fuzzy_score(query, cmd.id) * 2 / 3 : 0;
         int cat_score   = fuzzy_score(query, cmd.category) / 2;   // Category match worth less
-        int syn_score   = alt_query.empty() ? 0 : fuzzy_score(alt_query, cmd.label) / 2;
+        int syn_score   = 0;
+        for (const std::string& alt : alt_queries)
+            syn_score = std::max(syn_score, fuzzy_score(alt, cmd.label) / 2);
 
         int best = std::max({label_score, id_score, cat_score, syn_score});
         if (best > 0)
@@ -491,6 +511,13 @@ void CommandRegistry::set_unavailable(const std::string& id, std::function<std::
     std::lock_guard lock(mutex_);
     if (auto it = commands_.find(id); it != commands_.end())
         it->second.unavailable = std::move(reason);
+}
+
+void CommandRegistry::set_checked(const std::string& id, std::function<bool()> checked)
+{
+    std::lock_guard lock(mutex_);
+    if (auto it = commands_.find(id); it != commands_.end())
+        it->second.checked = std::move(checked);
 }
 
 void CommandRegistry::set_on_unavailable(UnavailableHandler handler)

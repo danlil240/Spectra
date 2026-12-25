@@ -310,6 +310,34 @@ TEST(SpectrumFigure, SettingsChangeTheSpectrum)
     EXPECT_EQ(image->rows(), 33u);
 }
 
+// The title tells what of the series the spectrum is made of.
+TEST(SpectrumFigure, TheTitleTellsOfPausesAndUnevenSamples)
+{
+    std::vector<double> x, y;
+    for (int i = 0; i < 4000; ++i)
+    {
+        if (i % 12 == 5)
+            continue;   // a lost sample
+        const double t = i / 200.0;
+        x.push_back(i < 1000 ? t : t + 5.0);
+        y.push_back(std::sin(2.0 * std::numbers::pi * 12.5 * t));
+    }
+    Figure source;
+    auto&  series = source.subplot(1, 1, 1).line(x, y);
+    series.label("gyro");
+
+    Figure      out;
+    std::string error;
+    ASSERT_TRUE(build_spectrum_figure(out, series, SpectrumView::Spectrum, error)) << error;
+    EXPECT_EQ(out.axes().front()->title(),
+              "Spectrum of gyro (20.0 of 25.0 s used, 1 pause; uneven sampling, resampled at "
+              "200 Hz)");
+    Figure image;
+    ASSERT_TRUE(build_spectrum_figure(image, series, SpectrumView::Spectrogram, error)) << error;
+    EXPECT_NE(image.axes().front()->title().find("1 pause; uneven sampling"), std::string::npos)
+        << image.axes().front()->title();
+}
+
 // S5-32: the spectrum of a live series says it is a snapshot (how much data,
 // taken when), and Refresh reads the series again with its new samples.
 TEST(SpectrumFigure, LiveSourceIsASnapshotThatRefreshes)

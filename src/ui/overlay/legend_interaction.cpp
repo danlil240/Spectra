@@ -28,6 +28,7 @@
     #include "ui/theme/theme.hpp"
     #include "core/legend_layout.hpp"
     #include "draw/legend.hpp"
+    #include "draw/scatter_marker.hpp"
     #include "render/text_fit.hpp"
 
 namespace spectra
@@ -58,50 +59,39 @@ ImU32 to_u32(const C& c, float alpha_scale = 1.0f)
 // Line and marker samples (legend_swatch.hpp): also drawn by the Inspector's
 // Line Style and Marker pickers.
 
-// Horizontal line sample from x0 to x1 in the dash pattern of @p style.
+// Horizontal line sample from x0 to x1 in the dash pattern of @p style, without
+// the part between gap.x and gap.y.
 void draw_line_sample(ImDrawList* dl,
                       float       x0,
                       float       x1,
                       float       y,
                       LineStyle   style,
                       float       w,
-                      ImU32       col)
+                      ImU32       col,
+                      ImVec2      gap)
 {
-    // on / off run lengths in pixels, repeated; short enough that a repeat
-    // fits the swatch.
-    float pattern[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-    int   n          = 0;
-    switch (style)
+    const auto dash = [&](float from, float to)
     {
-        case LineStyle::Dashed:
-            pattern[0] = 5.0f, pattern[1] = 2.5f, n = 2;
-            break;
-        case LineStyle::Dotted:
-            pattern[0] = 2.0f, pattern[1] = 2.5f, n = 2;
-            break;
-        case LineStyle::DashDot:
-            pattern[0] = 6.0f, pattern[1] = 2.5f, pattern[2] = 2.0f, pattern[3] = 2.5f, n = 4;
-            break;
-        case LineStyle::DashDotDot:
-            pattern[0] = 5.0f, pattern[1] = 2.0f, pattern[2] = 2.0f, pattern[3] = 2.0f;
-            pattern[4] = 2.0f, pattern[5] = 2.0f, n = 6;
-            break;
-        case LineStyle::None:
-        case LineStyle::Solid:
-            break;
-    }
-    if (n == 0)
+        const float left  = gap.x < gap.y ? std::min(to, gap.x) : to;
+        const float right = std::max(from, gap.y);
+        if (from < left)
+            dl->AddLine(ImVec2(from, y), ImVec2(left, y), col, w);
+        if (left < to && right < to)
+            dl->AddLine(ImVec2(right, y), ImVec2(to, y), col, w);
+    };
+    const DashPattern pattern = legend_dash_pattern(style, x1 - x0);
+    if (!(pattern.total > 0.0f))
     {
-        dl->AddLine(ImVec2(x0, y), ImVec2(x1, y), col, w);
+        dash(x0, x1);
         return;
     }
     float x = x0;
-    for (int k = 0; x < x1; k = (k + 1) % n)
+    for (int k = 0; x < x1; k = (k + 1) % pattern.count)
     {
-        const float end = std::min(x + pattern[k], x1);
+        const float end = std::min(x + pattern.segments[k], x1);
         if (k % 2 == 0)
-            dl->AddLine(ImVec2(x, y), ImVec2(end, y), col, w);
-        x += pattern[k];
+            dash(x, end);
+        x += pattern.segments[k];
     }
 }
 
@@ -189,6 +179,12 @@ void draw_marker_sample(ImDrawList* dl, ImVec2 c, float r, MarkerStyle m, ImU32 
         case MarkerStyle::Hexagon:
             ngon(6, up, false);
             break;
+        case MarkerStyle::HLine:
+            dl->AddLine(ImVec2(c.x - r, c.y), ImVec2(c.x + r, c.y), col, t);
+            break;
+        case MarkerStyle::VLine:
+            dl->AddLine(ImVec2(c.x, c.y - r), ImVec2(c.x, c.y + r), col, t);
+            break;
     }
 }
 
@@ -204,20 +200,24 @@ void draw_series_swatch(ImDrawList* dl, const Series& s, float x, float cy, ImU3
     switch (swatch.kind)
     {
         case SwatchKind::Line:
+        {
+            const float width  = std::max(legend_line_width(swatch), 1.5f) * scale;
+            const float radius = std::clamp(swatch.marker_size, 5.0f, 9.0f) * 0.5f * scale;
+            // Not through an outlined marker, as in the plot.
+            const ImVec2 gap =
+                is_outlined(swatch.marker) ? ImVec2(cx - radius, cx + radius) : ImVec2(0.0f, 0.0f);
             draw_line_sample(dl,
                              x,
                              x + SWATCH_SIZE * scale,
                              cy,
                              swatch.line_style,
-                             std::clamp(swatch.line_width, 1.5f, 4.0f) * scale,
-                             col);
+                             width,
+                             col,
+                             gap);
             if (swatch.marker != MarkerStyle::None)
-                draw_marker_sample(dl,
-                                   ImVec2(cx, cy),
-                                   std::clamp(swatch.marker_size, 5.0f, 9.0f) * 0.5f * scale,
-                                   swatch.marker,
-                                   col);
+                draw_marker_sample(dl, ImVec2(cx, cy), radius, swatch.marker, col);
             break;
+        }
         case SwatchKind::Marker:
             draw_marker_sample(dl, ImVec2(cx, cy), 4.0f * scale, swatch.marker, col);
             break;
@@ -262,7 +262,7 @@ LegendSeriesState& LegendInteraction::get_state(const Series* s)
         return it->second;
     LegendSeriesState state;
     state.user_visible   = s ? s->visible() : true;
-    state.opacity        = state.user_visible ? 1.0f : 0.0f;
+    state.opacity        = state.user_visible ? 1.0f : HIDDEN_OPACITY;
     state.target_opacity = state.opacity;
     return series_states_.emplace(id, state).first->second;
 }
@@ -293,6 +293,12 @@ void LegendInteraction::set_drag_offset(uintptr_t figure_id, size_t axes_index, 
     auto& offset = get_offset(figure_id, axes_index);
     offset.dx    = dx;
     offset.dy    = dy;
+}
+
+LegendPosition LegendInteraction::best_corner(uintptr_t figure_id, size_t axes_index) const
+{
+    const auto it = best_corner_.find(make_offset_key(figure_id, axes_index));
+    return it != best_corner_.end() ? it->second : LegendPosition::None;
 }
 
 size_t LegendInteraction::window_slot(uintptr_t figure_id, size_t axes_index, bool& fresh)
@@ -409,6 +415,7 @@ void LegendInteraction::update(float dt, Figure& figure)
     // The row hovered during the last legend draw emphasises its series.
     hovered_series_id_     = hovered_this_frame_id_;
     hovered_this_frame_id_ = 0;
+    corner_due_.reset();
 
     // Animate opacity for all tracked series
     rows_fading_ = false;
@@ -483,7 +490,10 @@ bool LegendInteraction::draw(AxesBase&           axes,
     if (config.position == LegendPosition::None)
         return false;   // hidden — should have been gated by the caller
     // A Best legend the figure layout moved outside (legend_layout::auto_outside).
-    const LegendPosition requested = legend_layout::effective_position(axes, config);
+    LegendPosition requested = legend_layout::effective_position(axes, config);
+    const bool     in_strip  = requested == LegendPosition::OutsideRight;
+    if (in_strip && pulled_in_ && drag_figure_ == figure_id && drag_axes_index_ == axes_index)
+        requested = LegendPosition::TopLeft;
 
     // Drawn over the plot surface, so follow its ink (see plot_surface_colors()).
     // The CVD preview (view only) simulates it like the renderer does.
@@ -624,7 +634,9 @@ bool LegendInteraction::draw(AxesBase&           axes,
         const bool mouse_held = ImGui::IsMouseDown(ImGuiMouseButton_Left)
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Right)
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Middle);
-        position = legend_layout::hold_best_corner(
+        const bool frozen = following || streaming || mouse_held;
+        const auto inputs = legend_layout::best_corner_inputs(axes, viewport, legend_w, legend_h);
+        position          = legend_layout::hold_best_corner(
             prev,
             [&] {
                 return legend_layout::resolve_position(axes,
@@ -634,12 +646,22 @@ bool LegendInteraction::draw(AxesBase&           axes,
                                                        requested,
                                                        prev);
             },
-            following || streaming || mouse_held,
+            frozen,
             ImGui::GetTime(),
             best_corner_moved_at_[key],
-            legend_layout::best_corner_inputs(axes, viewport, legend_w, legend_h),
+            inputs,
             best_corner_inputs_[key]);
         best_corner_[key] = position;
+        if (!frozen && best_corner_inputs_[key] != inputs)
+        {
+            const std::chrono::duration<double> left(best_corner_moved_at_[key]
+                                                     + legend_layout::BEST_CORNER_MIN_INTERVAL_S
+                                                     - ImGui::GetTime());
+            const auto                          due =
+                std::chrono::steady_clock::now()
+                + std::chrono::duration_cast<std::chrono::steady_clock::duration>(left);
+            corner_due_ = corner_due_ ? std::min(*corner_due_, due) : due;
+        }
     }
 
     auto&      offset = get_offset(figure_id, axes_index);
@@ -777,8 +799,11 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     drag_axes_index_ = axes_index;
                     drag_start_mx_   = ImGui::GetIO().MousePos.x;
                     drag_start_my_   = ImGui::GetIO().MousePos.y;
+                    drag_start_x_    = box.x;
+                    drag_start_y_    = box.y;
                     drag_start_ox_   = offset.dx;
                     drag_start_oy_   = offset.dy;
+                    pulled_in_       = false;
                 }
                 if (!ImGui::IsAnyItemHovered() || dragging_)
                     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
@@ -800,12 +825,25 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     // where it was; inside its own plot the card follows.
                     const ImGuiPayload* payload = ImGui::GetDragDropPayload();
                     const ImVec2        mouse   = ImGui::GetIO().MousePos;
-                    const bool          entry_leaves =
-                        payload && payload->IsDataType(series_ops::SERIES_DRAG_TYPE)
-                        && (mouse.x < viewport.x || mouse.x > viewport.x + viewport.w
-                            || mouse.y < viewport.y || mouse.y > viewport.y + viewport.h);
-                    offset.dx = drag_start_ox_ + (entry_leaves ? 0.0f : dmx);
-                    offset.dy = drag_start_oy_ + (entry_leaves ? 0.0f : dmy);
+                    const bool in_plot = mouse.x >= viewport.x && mouse.x <= viewport.x + viewport.w
+                                         && mouse.y >= viewport.y
+                                         && mouse.y <= viewport.y + viewport.h;
+                    const bool entry_leaves =
+                        payload && payload->IsDataType(series_ops::SERIES_DRAG_TYPE) && !in_plot;
+                    // From where the card rests without an offset, in the plot
+                    // or in its strip.
+                    pulled_in_                = in_strip && in_plot;
+                    const LegendPosition at   = pulled_in_ ? LegendPosition::TopLeft
+                                                : in_strip ? LegendPosition::OutsideRight
+                                                           : position;
+                    const Rect           rest = legend_layout::place(
+                        at == LegendPosition::OutsideRight ? legend_layout::legend_area(axes, at)
+                                                           : viewport,
+                        at,
+                        legend_w,
+                        legend_h);
+                    offset.dx = drag_start_x_ + (entry_leaves ? 0.0f : dmx) - rest.x;
+                    offset.dy = drag_start_y_ + (entry_leaves ? 0.0f : dmy) - rest.y;
                     consumed  = true;
                 }
             }
@@ -818,9 +856,17 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     const Rect rest = legend_layout::place(region, position, legend_w, legend_h);
                     offset.dx       = box.x - rest.x;
                     offset.dy       = box.y - rest.y;
+                    move_           = Move{axes_index,
+                                 drag_start_ox_,
+                                 drag_start_oy_,
+                                 offset.dx,
+                                 offset.dy,
+                                 pulled_in_};
+                    move_figure_    = figure_id;
                 }
                 dragging_   = false;
                 drag_armed_ = false;
+                pulled_in_  = false;
             }
         }
 
@@ -1074,12 +1120,14 @@ bool LegendInteraction::draw_entry_row(Series&         s,
         if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && drawing_axes_)
         {
             // Double-click: solo this series (again: restore).  The first
-            // click of the pair toggled it; take that back in the same
-            // change, so the solo is one step after the click's.
-            const bool take_back = last_toggled_id_ == s.instance_id();
-            last_toggled_id_     = 0;
-            suppress_click_id_   = s.instance_id();
-            auto change          = [&]()
+            // click of the pair toggled it: undo that, so the solo is the one
+            // step of the double-click, or take it back in the same change.
+            bool take_back     = last_toggled_id_ == s.instance_id();
+            last_toggled_id_   = 0;
+            suppress_click_id_ = s.instance_id();
+            if (take_back && take_back_edit_ && take_back_edit_())
+                take_back = false;
+            auto change = [&]()
             {
                 if (take_back)
                 {

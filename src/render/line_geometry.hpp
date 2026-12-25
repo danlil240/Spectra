@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <spectra/plot_style.hpp>
 #include <vector>
 
 #include "render/backend.hpp"
@@ -30,6 +31,17 @@ inline void set_line_polyline(SeriesPushConstants& pc,
                            (last_pt & ~LINE_PHASE_FLAG) | (has_phase ? LINE_PHASE_FLAG : 0u)};
     static_assert(sizeof(v) == sizeof(pc._pad2));
     std::memcpy(pc._pad2, v, sizeof(v));
+}
+
+inline void set_line_dash(SeriesPushConstants& pc, LineStyle style, float width)
+{
+    if (style == LineStyle::Solid || style == LineStyle::None)
+        return;
+    const DashPattern dp = get_dash_pattern(style, width);
+    for (int i = 0; i < dp.count && i < 8; ++i)
+        pc.dash_pattern[i] = dp.segments[i];
+    pc.dash_total = dp.total;
+    pc.dash_count = dp.count;
 }
 
 // Draw each segment on its own (both ends capped, dash pattern restarting at

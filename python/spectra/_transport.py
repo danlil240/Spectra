@@ -10,6 +10,7 @@ import socket
 import sys
 import threading
 import time
+import weakref
 from collections import deque
 from typing import Deque, Optional
 
@@ -58,6 +59,23 @@ def sleep(seconds: float) -> None:
         time.sleep(seconds)
 
 
+# Every session and publisher, for _after_fork().
+connected: "weakref.WeakSet" = weakref.WeakSet()
+
+
+def _after_fork() -> None:
+    """In a forked child: the connections are the parent's.  Closes the child's copies
+    without a word to the backend; whoever goes on in the child connects anew."""
+    for owner in list(connected):
+        owner._lock = threading.Lock()   # another thread may have held it
+        if owner._transport is not None:
+            owner._transport.abandon()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork)
+
+
 def readable(sock, timeout: float) -> bool:
     """Whether *sock* (a socket or its number) has something to read within *timeout* s.
 
@@ -104,6 +122,11 @@ class Transport:
             except OSError:
                 pass
             self._sock = None
+
+    def abandon(self) -> None:
+        """Close it in a process that got it from its parent."""
+        self.broken = "This session belongs to the process that made it; create a new one"
+        self.close()
 
     @property
     def is_open(self) -> bool:
@@ -196,7 +219,7 @@ class Transport:
     def recv(self) -> Optional[dict]:
         """Receive a framed message. Returns dict with 'header' and 'payload' keys.
 
-        Returns None if the connection was closed cleanly.
+        Returns None if the connection ended between two messages.
         Raises ConnectionError on I/O error, ProtocolError on framing error.
         """
         if self._sock is None:
@@ -256,7 +279,10 @@ class Transport:
             sent += n
 
     def _recvall(self, nbytes: int, buf: Optional[bytearray] = None) -> Optional[bytes]:
-        """Receive exactly nbytes, into *buf* if given. Returns None on clean close."""
+        """Receive exactly nbytes, into *buf* if given.
+
+        Returns None if the connection ended before the first of them.
+        """
         if buf is None:
             buf = bytearray()
         while len(buf) < nbytes:
@@ -269,6 +295,12 @@ class Transport:
                     raise TimeoutError(f"Recv timed out after {self._sock.gettimeout()} s") from e
                 # Half a message read: the stream cannot be resynchronised.
                 self.close()
+                raise ConnectionError(f"Recv failed mid-message: {e}") from e
+            except (ConnectionResetError, ConnectionAbortedError) as e:
+                # The other end is gone: how Windows reports a process that was
+                # killed, and Linux one that had not read everything.
+                if len(buf) == 0:
+                    return None
                 raise ConnectionError(f"Recv failed mid-message: {e}") from e
             except OSError as e:
                 raise ConnectionError(f"Recv failed: {e}") from e
@@ -329,6 +361,11 @@ class LocalTransport:
             if self._client:
                 self._lib.spectra_client_destroy(self._client)
             self._client = None
+
+    def abandon(self) -> None:
+        """Forget it in a process that got it from its parent, where its GPU objects are."""
+        self._lock = threading.Lock()
+        self._client = None
 
     @property
     def is_open(self) -> bool:

@@ -28,6 +28,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "callback_gate.hpp"
@@ -39,6 +40,8 @@
 
 namespace spectra::adapters::ros2
 {
+
+struct BagMessage;
 
 // ---------------------------------------------------------------------------
 // DiagLevel — mirrors diagnostic_msgs/msg/DiagnosticStatus level constants.
@@ -203,6 +206,31 @@ class DiagnosticsPanel
     bool is_running() const { return running_.load(std::memory_order_acquire); }
 
     // -----------------------------------------------------------------------
+    // The open bag (render thread)
+    // -----------------------------------------------------------------------
+
+    static constexpr const char* BAG_TOPIC = "/diagnostics";
+    // How much before a playhead that was moved tells the state there: nodes report about
+    // once a second, each only its own components.
+    static constexpr int64_t BAG_HISTORY_NS = 10'000'000'000;
+
+    // On: what the bag has at its playhead, and no live subscription.  `recorded`: the bag
+    // has BAG_TOPIC.
+    void set_bag_mode(bool on, bool recorded = false);
+    bool bag_mode() const { return bag_mode_; }
+    // The bag's time at the playhead.
+    void set_bag_time_ns(int64_t time_ns);
+#ifdef SPECTRA_ROS2_BAG
+    // Messages of BAG_TOPIC in the bag's order; an older one than before means that the
+    // playhead went back, and starts over.
+    void ingest_bag_message(const BagMessage& msg);
+#endif
+
+    // The panel is on screen.
+    void note_shown() { shown_ = true; }
+    bool take_shown() { return std::exchange(shown_, false); }
+
+    // -----------------------------------------------------------------------
     // Per-frame update (render thread)
     // -----------------------------------------------------------------------
 
@@ -314,6 +342,16 @@ class DiagnosticsPanel
 
     // Model (render-thread only after construction).
     DiagnosticsModel model_;
+
+    // The time that ages count from: the bag's playhead or now.
+    int64_t now_ns() const;
+
+    bool    shown_{false};
+    bool    bag_mode_{false};
+    bool    bag_recorded_{false};
+    bool    was_running_{false};   // live, before the bag was opened
+    int64_t bag_time_ns_{0};
+    int64_t bag_newest_ns_{0};   // time of the last message of the bag
 
     // UI state (render-thread only).
     char        filter_buf_[256]{};

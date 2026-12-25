@@ -88,7 +88,7 @@ QT_VERSION = 6 if QT_API in _BINDINGS_6 else 5
 
 if QT_API == "pyqt6":
     from PyQt6 import QtCore, QtGui, QtWidgets
-    from PyQt6.QtCore import Qt, QTimer, QSize, QPoint, QRect, QPointF
+    from PyQt6.QtCore import Qt, QTimer, QSize, QPoint, QRect, QPointF, QRectF
     from PyQt6.QtGui import (
         QImage, QPainter, QMouseEvent, QWheelEvent, QKeyEvent,
         QIcon, QPixmap, QAction, QCursor, QPen, QColor, QFont,
@@ -103,7 +103,7 @@ if QT_API == "pyqt6":
 
 elif QT_API == "pyside6":
     from PySide6 import QtCore, QtGui, QtWidgets
-    from PySide6.QtCore import Qt, QTimer, QSize, QPoint, QRect, QPointF, Signal, Slot
+    from PySide6.QtCore import Qt, QTimer, QSize, QPoint, QRect, QPointF, QRectF, Signal, Slot
     from PySide6.QtGui import (
         QImage, QPainter, QMouseEvent, QWheelEvent, QKeyEvent,
         QIcon, QPixmap, QAction, QCursor, QPen, QColor, QFont,
@@ -116,7 +116,7 @@ elif QT_API == "pyside6":
 
 elif QT_API == "pyqt5":
     from PyQt5 import QtCore, QtGui, QtWidgets
-    from PyQt5.QtCore import Qt, QTimer, QSize, QPoint, QRect, QPointF
+    from PyQt5.QtCore import Qt, QTimer, QSize, QPoint, QRect, QPointF, QRectF
     from PyQt5.QtGui import (
         QImage, QPainter, QMouseEvent, QWheelEvent, QKeyEvent,
         QIcon, QPixmap, QCursor, QPen, QColor, QFont,
@@ -131,7 +131,7 @@ elif QT_API == "pyqt5":
 
 elif QT_API == "pyside2":
     from PySide2 import QtCore, QtGui, QtWidgets
-    from PySide2.QtCore import Qt, QTimer, QSize, QPoint, QRect, QPointF, Signal, Slot
+    from PySide2.QtCore import Qt, QTimer, QSize, QPoint, QRect, QPointF, QRectF, Signal, Slot
     from PySide2.QtGui import (
         QImage, QPainter, QMouseEvent, QWheelEvent, QKeyEvent,
         QIcon, QPixmap, QCursor, QPen, QColor, QFont,
@@ -228,6 +228,16 @@ def exec_app(app: QApplication) -> int:
     if hasattr(app, "exec"):
         return app.exec()
     return app.exec_()
+
+
+def svg_renderer():
+    """QSvgRenderer of the binding in use; None when its QtSvg module is not installed."""
+    import importlib
+
+    try:
+        return importlib.import_module(f"{_MODULE_MAP[QT_API]}.QtSvg").QSvgRenderer
+    except ImportError:
+        return None
 
 
 def enum_value(enum_member):

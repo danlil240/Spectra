@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <vector>
 
 namespace spectra
 {
@@ -17,11 +18,16 @@ class UndoManager;
 // null entry for a cell with a 3D plot, so its first entry can be null.
 Axes* first_plot(const Figure& fig);
 
+// The axes in each cell of the figure's grid: its 3D plot, else its 2D plot,
+// null where there is none.
+std::vector<AxesBase*> axes_by_cell(const Figure& fig);
+
 // The figure's first axes in grid order, 2D or 3D; null when it has none.
 AxesBase* first_axes(const Figure& fig);
 
 // The figure's first 2D axes; a figure without one gets a 1x1 plot first, as
-// an undo step named "New plot" when `undo` is set.
+// an undo step named "New plot" when `undo` is set.  Below 3D plots it gets a
+// new row, which undo does not take away.
 Axes& first_plot_or_new(UndoManager* undo, Figure& fig);
 
 // Add an empty subplot to `fig`: a new row at the bottom (`right` false) or a

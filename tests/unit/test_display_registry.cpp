@@ -262,6 +262,37 @@ TEST(DisplaysPanel, ANewDisplayStartsOnATopicThatExists)
     EXPECT_EQ(initial_topic(scan, context), "/scan");
 }
 
+TEST(DisplaysPanel, OffersEachTopicOnceAndTellsWhichAreShown)
+{
+    DisplayRegistry registry;
+    registry.register_display<GridDisplay>();
+    registry.register_display<TfDisplay>();
+    registry.register_display<LaserScanDisplay>();
+    registry.register_display<ImageDisplay>();
+    registry.register_display<RobotModelDisplay>();
+    DisplayContext context;
+    context.bag_topics = {{"/tf_static", "tf2_msgs/msg/TFMessage"},
+                          {"/tf", "tf2_msgs/msg/TFMessage"},
+                          {"/scan", "sensor_msgs/msg/LaserScan"},
+                          {"/camera/_buf_cpu", "sensor_msgs/msg/Image"},
+                          {"/chatter", "std_msgs/msg/String"},
+                          {"/robot_description", "std_msgs/msg/String"},
+                          {"/rear/scan", "sensor_msgs/msg/LaserScan"},
+                          {"/odd", "my_msgs/msg/Odd"}};
+
+    std::vector<std::unique_ptr<DisplayPlugin>> displays;
+    displays.push_back(registry.create("grid"));
+    displays.push_back(registry.create("laserscan"));
+    displays.back()->set_topic("/rear/scan");
+
+    std::string found;
+    for (const auto& entry : displays_for_topics(registry, context, displays))
+        found += entry.topic + " " + entry.type_id + " " + std::to_string(entry.shown_by) + "; ";
+    EXPECT_EQ(found,
+              "/rear/scan laserscan 1; /robot_description robot_model -1; /scan laserscan -1; "
+              "/tf tf -1; ");
+}
+
 TEST(DisplaysPanel, ARobotModelDoesNotTakeAnyString)
 {
     RobotModelDisplay robot;

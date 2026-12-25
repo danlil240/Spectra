@@ -108,6 +108,9 @@ AxesDecorations measure_decorations(const Axes& axes);
 /// Height of the band the suptitle takes above the grid (0 without one), at
 /// text scale @p text_scale (the UI scale on screen, 1 for exports).
 float suptitle_band_height(const Figure& fig, float text_scale = 1.0f);
+/// Height the rows of a window shrink to before its page scrolls: the style's
+/// min_subplot_height, or less when that was left at its default.
+float min_row_height(const FigureStyle& style, float text_scale);
 /// Text scale the figure was last laid out with (its axes' text_scale()).
 float figure_text_scale(const Figure& fig);
 /// Font size and scale the suptitle is drawn with (FontSize::Title tier).
@@ -155,6 +158,16 @@ float layout_figure(Figure&                               fig,
                     float                                 min_subplot_height,
                     float                                 text_scale,
                     std::chrono::steady_clock::time_point now);
+
+/// Where lines between the subplots of the laid out @p fig can be drawn: the
+/// middle of what neighbouring rows (y) and columns (x) leave free between
+/// their plots, labels and titles.  A gap without free room has none.
+struct GridDividers
+{
+    std::vector<float> rows;
+    std::vector<float> cols;
+};
+GridDividers grid_dividers(const Figure& fig);
 
 /// True when a view of @p fig has come to rest but its layout still holds the
 /// room of the motion: the next layout_figure() releases it, so draw a frame.

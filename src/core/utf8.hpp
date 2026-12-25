@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <string_view>
 
@@ -66,6 +67,17 @@ inline bool utf8_valid(std::string_view s)
 {
     for (size_t i = 0; i < s.size();)
     {
+        // Eight characters at a time while they are ASCII.
+        std::uint64_t bytes = 0;
+        if (i + sizeof(bytes) <= s.size())
+        {
+            std::memcpy(&bytes, s.data() + i, sizeof(bytes));
+            if ((bytes & 0x8080808080808080u) == 0)
+            {
+                i += sizeof(bytes);
+                continue;
+            }
+        }
         const size_t n = utf8_sequence_length(s, i);
         if (n == 0)
             return false;

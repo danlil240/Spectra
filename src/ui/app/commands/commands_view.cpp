@@ -215,10 +215,17 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         };
                         // An owner that is no figure: a window keeps the callbacks
                         // instead of turning the step into ops.
-                        undo_mgr.push(UndoAction{on ? "X axis as date/time" : "X axis as seconds",
-                                                 [run, on]() { run(!on); },
-                                                 [run, on]() { run(on); },
-                                                 &DATETIME_STEP_OWNER});
+                        UndoAction step{on ? "X axis as date/time" : "X axis as seconds",
+                                        [run, on]() { run(!on); },
+                                        [run, on]() { run(on); },
+                                        &DATETIME_STEP_OWNER};
+                        step.figures = {fig_id};
+                        undo_mgr.push(std::move(step));
+                    },
+                    [command_axes]()
+                    {
+                        const Axes* ax = command_axes();
+                        return ax && ax->xaxis_datetime();
                     }});
 
     // ─── Add subplot ─────────────────────────────────────────────────────
@@ -281,6 +288,19 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                             }
                         }
                         undo_mgr.end_group();
+                    },
+                    [&]()
+                    {
+                        if (!active_figure)
+                            return false;
+                        for (const auto& ax : active_figure->axes())
+                            if (ax && ax->grid_enabled())
+                                return true;
+                        for (const auto& ax_base : active_figure->all_axes())
+                            if (const auto* ax3d = dynamic_cast<const Axes3D*>(ax_base.get()))
+                                if (ax3d->grid_planes() != Axes3D::GridPlane::None)
+                                    return true;
+                        return false;
                     }});
 
     // ─── Toggle Crosshair ────────────────────────────────────────────────
@@ -309,7 +329,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                                    data_interaction->set_crosshair(new_val);
                                            }});
                         }
-                    }});
+                    },
+                    [&]() { return data_interaction && data_interaction->crosshair_active(); }});
 
     // ─── 3D spike lines (hover guides to the back panes) ─────────────────
     cmds.push_back(
@@ -350,7 +371,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                           if (data_interaction)
                                               data_interaction->set_spikes3d(new_val);
                                       }});
-         }});
+         },
+         [&]() { return data_interaction && data_interaction->spikes3d_active(); }});
 
     // ─── Compare at X (crosshair readout of every series) ────────────────
     cmds.push_back({"view.toggle_compare_at_x",
@@ -377,6 +399,11 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         if (!on && *brought_crosshair)
                             data_interaction->set_crosshair(false);
                         *brought_crosshair = false;
+                    },
+                    [&]()
+                    {
+                        return data_interaction && data_interaction->crosshair_active()
+                               && data_interaction->compare_enabled();
                     }});
 
     // ─── Remove all data tips and the measurement ────────────────────────
@@ -437,7 +464,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         if (!active_figure)
                             return;
                         undoable_toggle_legend(&undo_mgr, *active_figure);
-                    }});
+                    },
+                    [&]() { return active_figure && active_figure->legend().visible; }});
 
     // ─── Toggle Border ───────────────────────────────────────────────────
     cmds.push_back({"view.toggle_border",
@@ -545,6 +573,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                 return;
                             }
                             fs.active = false;
+                            ui_ctx.toasts.dismiss_replacing("view.fullscreen");
                             if (shell)
                             {
                                 for (const auto& [pid, vis] : fs.panels)
@@ -565,7 +594,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                     fig_mgr.queue_switch(dock_system.active_figure_index());
                             }
                             fs.maximized = false;
-                        }});
+                        },
+                        [state]() { return state->active; }});
     }
 
     // ─── Home ────────────────────────────────────────────────────────────
@@ -788,7 +818,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     // so the arrows step it and = / - zoom about it.
     cmds.push_back(
         {"view.add_data_tip",
-         "Add Data Tip at View Centre",
+         "Add Data Tip at View Center",
          "D",
          "View",
          0,
@@ -816,6 +846,20 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
 
     cmds.push_back(
         {"view.pan_down", "Pan Down", "Down", "View", 0, [pan_view]() { pan_view(0.0, -0.1); }});
+
+    // ─── Page of subplots ────────────────────────────────────────────────
+    const auto page = [&](float pages)
+    {
+        const float visible = input_handler.visible_height();
+        if (active_figure)
+            scroll_page(*active_figure, visible, pages * visible);
+    };
+    cmds.push_back({"view.page_up", "Scroll Page Up", "PageUp", "View", 0, [page]() {
+                        page(-PAGE_KEY_STEP);
+                    }});
+    cmds.push_back({"view.page_down", "Scroll Page Down", "PageDown", "View", 0, [page]() {
+                        page(PAGE_KEY_STEP);
+                    }});
 
     // ─── 3D camera views ─────────────────────────────────────────────────
     // Apply `fn` to the 3D axes under the cursor, or else to every 3D axes
@@ -891,6 +935,16 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                      }
                      edit(&undo_mgr, *fig, new_val ? "Equal 3D aspect" : "Free 3D aspect", change);
                  });
+         },
+         [&]()
+         {
+             if (const auto* ax3d = dynamic_cast<const Axes3D*>(input_handler.active_axes_base()))
+                 return ax3d->equal_aspect();
+             if (active_figure)
+                 for (const auto& ax_base : active_figure->all_axes())
+                     if (const auto* ax3d = dynamic_cast<const Axes3D*>(ax_base.get()))
+                         return ax3d->equal_aspect();
+             return false;
          }});
 
     // ─── View history (Back / Forward) ───────────────────────────────────

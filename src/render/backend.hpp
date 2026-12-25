@@ -2,8 +2,11 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
+
+#include "pixel_scale.hpp"
 
 namespace spectra
 {
@@ -259,8 +262,11 @@ class Backend : public GpuCommandSink
     virtual bool create_swapchain(uint32_t width, uint32_t height)   = 0;
     virtual bool recreate_swapchain(uint32_t width, uint32_t height) = 0;
 
-    // Offscreen framebuffer (headless mode)
+    // Offscreen framebuffer (headless mode).  False when the device cannot make one of this
+    // size: then nothing can be drawn or read back.
     virtual bool create_offscreen_framebuffer(uint32_t width, uint32_t height) = 0;
+    // The longest edge that it can have.
+    virtual uint32_t max_offscreen_edge() const { return UINT32_MAX; }
 
     // Pipeline management
     virtual PipelineHandle create_pipeline(PipelineType type) = 0;
@@ -339,6 +345,14 @@ class Backend : public GpuCommandSink
     // Readback (for offscreen/export)
     virtual bool readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint32_t height) = 0;
 
+    // What the active window shows, for a video or a screenshot of it.  Its
+    // frames leave a copy of themselves from the first call on, until 2 s after
+    // the last one: false until the first copy is there, which takes a frame.
+    virtual bool read_window_copy(uint8_t* out_rgba, uint32_t width, uint32_t height)
+    {
+        return readback_framebuffer(out_rgba, width, height);
+    }
+
     // MSAA configuration (must be set before creating swapchain/offscreen framebuffer)
     virtual void     set_msaa_samples(uint32_t samples) { msaa_samples_ = samples; }
     virtual uint32_t msaa_samples() const { return msaa_samples_; }
@@ -350,6 +364,11 @@ class Backend : public GpuCommandSink
     // export).  Backends that do not support it ignore the call and stay at 1.
     virtual void  set_pixel_scale(float /*scale*/) {}
     virtual float pixel_scale() const { return 1.0f; }
+
+    // Keeps what is drawn next inside this part of the surface (logical pixels):
+    // every set_scissor() is cut to it until clear_clip().  Panes of a split view.
+    void set_clip(const Rect& area) { clip_ = area; }
+    void clear_clip() { clip_.reset(); }
 
     // Queries
     virtual uint32_t swapchain_width() const  = 0;
@@ -368,7 +387,19 @@ class Backend : public GpuCommandSink
     virtual uint32_t max_frames_in_flight() const { return 1; }
 
    protected:
-    uint32_t msaa_samples_ = 1;   // 1 = no MSAA, 4 = MSAA 4x
+    // The part of a scissor rectangle inside the clip.
+    PixelRect clip_scissor(int32_t x, int32_t y, uint32_t width, uint32_t height) const
+    {
+        PixelRect r{x, y, width, height};
+        if (clip_)
+            r = intersect(
+                r,
+                covering_pixels(clip_->x, clip_->y, clip_->x + clip_->w, clip_->y + clip_->h));
+        return r;
+    }
+
+    uint32_t            msaa_samples_ = 1;   // 1 = no MSAA, 4 = MSAA 4x
+    std::optional<Rect> clip_;
 };
 
 }   // namespace spectra

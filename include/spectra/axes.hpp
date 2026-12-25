@@ -182,6 +182,17 @@ class AxesBase
     /// legend; zero-sized when none is reserved.
     const Rect& outside_legend_area() const { return outside_legend_area_; }
 
+    /// Where a window shows the legend of these axes, given to the copy that
+    /// is exported so the file has it in the same place.
+    struct ShownLegend
+    {
+        std::optional<LegendPosition> corner;      ///< Of an automatic (Best) legend
+        float                         dx = 0.0f;   ///< How far the user dragged it, in pixels
+        float                         dy = 0.0f;
+    };
+    const ShownLegend& shown_legend() const { return shown_legend_; }
+    void               set_shown_legend(const ShownLegend& l) { shown_legend_ = l; }
+
     /// Screen scale of the axes text, tick marks and their padding (the UI
     /// scale setting).  Set by the layout together with the viewport; 1 for
     /// exports and headless layouts.
@@ -227,6 +238,8 @@ class AxesBase
     float default_line_width() const { return default_line_width_; }
     /// @brief Marker size of new series (pixels).  Set by apply_style().
     float default_marker_size() const { return default_marker_size_; }
+    /// @brief The same on a new line, which hides a part of its markers.
+    float default_line_marker_size() const { return 1.4f * default_marker_size_; }
     /// @brief Set the line width and marker size of new series (values <= 0 or
     /// non-finite are ignored).  Existing series are not changed.
     void set_series_defaults(float line_width, float marker_size)
@@ -280,6 +293,7 @@ class AxesBase
     AxisStyle                            axis_style_;
     Rect                                 viewport_;
     Rect                                 outside_legend_area_{0.0f, 0.0f, 0.0f, 0.0f};
+    ShownLegend                          shown_legend_;
     float                                text_scale_ = 1.0f;
     SeriesRemovedCallback                on_series_removed_;
     DestroyedCallback                    on_destroyed_;
@@ -360,6 +374,25 @@ class Axes : public AxesBase
         return ref;
     }
 
+    /// The same for bar(), band() and stem(): a time stamp keeps its seconds.
+    template <typename = void>
+    BarSeries& bar(std::span<const double> positions, std::span<const double> heights)
+    {
+        return bar_f64(positions, heights);
+    }
+    template <typename = void>
+    BandSeries& band(std::span<const double> x,
+                     std::span<const double> lower,
+                     std::span<const double> upper)
+    {
+        return band_f64(x, lower, upper);
+    }
+    template <typename = void>
+    StemSeries& stem(std::span<const double> x, std::span<const double> y)
+    {
+        return stem_f64(x, y);
+    }
+
     /// Step plot, like matplotlib's step(): a line with the given format whose
     /// value changes in steps at each x.  `where` picks where the step sits
     /// (StepsPre, the matplotlib default, StepsMid or StepsPost).
@@ -435,9 +468,13 @@ class Axes : public AxesBase
     // Text annotations (drawn on top of the series, clipped to the plot area)
     /// @brief Place @p text with its anchor at data coordinates (x, y).
     /// Defaults: left-aligned, text sitting just above the anchor, theme text colour.
-    TextAnnotation& text(float x, float y, std::string_view text);
+    TextAnnotation& text(double x, double y, std::string_view text);
     /// @brief Place @p text centred at (text_x, text_y) with an arrow pointing to (x, y).
-    TextAnnotation& annotate(std::string_view text, float x, float y, float text_x, float text_y);
+    TextAnnotation& annotate(std::string_view text,
+                             double           x,
+                             double           y,
+                             double           text_x,
+                             double           text_y);
     /// @brief Annotations in draw order. They do not take part in auto_fit().
     const std::vector<std::unique_ptr<TextAnnotation>>& annotations() const { return annotations_; }
     /// @brief Remove all annotations (invalidates references returned by text()/annotate()).
@@ -476,6 +513,8 @@ class Axes : public AxesBase
     void presented_buffer(float seconds);
     /// @brief Pin the right edge of the presented buffer window.
     void set_presented_buffer_right_edge(double x);
+    /// @brief Unpin it: the window ends at the newest sample again.
+    void clear_presented_buffer_right_edge();
 
     /// Axis scale type (linear, log10, log2, sqrt).  A twinx() twin shares
     /// its host's x axis: the host's x scale is the twin's too.
@@ -608,12 +647,21 @@ class Axes : public AxesBase
     /// @brief Whether the x / y tick labels are drawn.  The figure layout hides
     /// them on the inner axes of a shared column / row, so only the outer axes
     /// (bottom row for x, left column for y) carry them.
-    bool x_tick_labels_visible() const { return x_tick_labels_visible_; }
-    bool y_tick_labels_visible() const { return y_tick_labels_visible_; }
+    bool x_tick_labels_visible() const { return x_tick_labels_visible_ && !x_tick_labels_inner_; }
+    bool y_tick_labels_visible() const { return y_tick_labels_visible_ && !y_tick_labels_inner_; }
     void set_tick_labels_visible(bool x, bool y)
     {
         x_tick_labels_visible_ = x;
         y_tick_labels_visible_ = y;
+    }
+    /// @brief As set_tick_labels_visible() left them, whatever the figure layout hides.
+    bool x_tick_labels_enabled() const { return x_tick_labels_visible_; }
+    bool y_tick_labels_enabled() const { return y_tick_labels_visible_; }
+    /// @brief Called by the figure layout: an axes next to this one has its x / y labels.
+    void set_tick_labels_inner(bool x, bool y)
+    {
+        x_tick_labels_inner_ = x;
+        y_tick_labels_inner_ = y;
     }
 
     // Accessors
@@ -642,6 +690,10 @@ class Axes : public AxesBase
     {
         return presented_buffer_right_edge_;
     }
+
+    /// How far the newest sample of the axes that share x lies before the pinned
+    /// right edge: a source that sends no more.  0 without a pinned edge or data.
+    double presented_buffer_silence() const;
 
     /// Re-enable live X-follow without clearing any manual Y override.
     /// No-op if no presented_buffer has been configured.
@@ -696,8 +748,7 @@ class Axes : public AxesBase
         bool                                  moving = false;
         // Held measurements (only meaningful while moving).
         float y_tick_w     = 0.0f;    // widest y tick label
-        float over_l       = 0.0f;    // x tick label overhang reserved on the left
-        float over_r       = 0.0f;    // ... and on the right
+        float x_overhang   = 0.0f;    // half the widest x tick label
         bool  x_offset_row = false;   // row for the x tick offset label
         bool  y_offset_row = false;   // row for the y tick offset label
         // What the hold was measured for; a change resets it.
@@ -710,8 +761,7 @@ class Axes : public AxesBase
             moving       = false;
             have_change  = false;
             y_tick_w     = 0.0f;
-            over_l       = 0.0f;
-            over_r       = 0.0f;
+            x_overhang   = 0.0f;
             x_offset_row = false;
             y_offset_row = false;
         }
@@ -736,6 +786,11 @@ class Axes : public AxesBase
 
     LineSeries&    line_f64(std::span<const double> x, std::span<const double> y);
     ScatterSeries& scatter_f64(std::span<const double> x, std::span<const double> y);
+    BarSeries&     bar_f64(std::span<const double> positions, std::span<const double> heights);
+    BandSeries&    band_f64(std::span<const double> x,
+                            std::span<const double> lower,
+                            std::span<const double> upper);
+    StemSeries&    stem_f64(std::span<const double> x, std::span<const double> y);
 
     // Internal helper: construct T(args...), assign default cycle color, push to series_
     template <typename T, typename... Args>
@@ -776,6 +831,7 @@ class Axes : public AxesBase
         double                     axis_px  = 0.0;
         ScaleType                  scale    = ScaleType::Linear;
         bool                       datetime = false;
+        int                        style    = 0;   // of the labels: tick_label_style()
         bool                       valid    = false;
         TickResult                 ticks;
     };
@@ -797,6 +853,7 @@ class Axes : public AxesBase
     };
     void                  refresh_live_cache() const;   // caller holds extent_mutex_
     std::optional<double> latest_data_x() const;
+    std::optional<double> latest_shared_x() const;   // of the axes that share x
     // Y extent [min, max, min_pos] of the samples in the window; false if none.
     bool windowed_y(double window_min, double window_max, double (&y)[3]) const;
 
@@ -840,6 +897,8 @@ class Axes : public AxesBase
     std::shared_ptr<AxesShareGroup> share_y_;
     bool                            x_tick_labels_visible_ = true;
     bool                            y_tick_labels_visible_ = true;
+    bool                            x_tick_labels_inner_   = false;
+    bool                            y_tick_labels_inner_   = false;
 
     // Topic-driven continuous auto-zoom state (see set_topic_auto_zoom).
     bool                      topic_auto_zoom_ = false;

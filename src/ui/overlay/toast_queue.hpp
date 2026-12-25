@@ -105,6 +105,8 @@ class ToastQueue
     void set_paused(uint64_t id, bool paused);
     // Removes toast @p id (click on it).  False if it is gone.
     bool dismiss(uint64_t id);
+    // Removes the toast of info_replacing() with this @p key: what it says is over.
+    void dismiss_replacing(const std::string& key);
     // Runs toast @p id's action, then dismisses it.
     bool activate(uint64_t id);
     void clear() { toasts_.clear(); }
@@ -120,6 +122,9 @@ class ToastQueue
 
     // Short detail line for a file toast: the folder that holds `path`.
     static std::string folder_detail(const std::string& path);
+    // "<intro>a, b, c and 4 more" for a list of names; "" when it is empty.
+    static std::string names_detail(const std::string&              intro,
+                                    const std::vector<std::string>& names);
 
     // Exports are written a frame or two after the request (PNG readback,
     // SVG/PDF on the render loop).  Watching the file turns the outcome into

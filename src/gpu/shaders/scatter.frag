@@ -1,5 +1,22 @@
 #version 450
 
+// Per-frame UBO (set 0, binding 0) — must match FrameUBO in backend.hpp
+layout(set = 0, binding = 0) uniform FrameUBO {
+    mat4  projection;
+    mat4  view;
+    mat4  model;
+    vec2  viewport_size;
+    float time;
+    float _pad0;
+    vec3  camera_pos;
+    float near_plane;
+    vec3  light_dir;
+    float far_plane;
+    vec2  viewport_origin;
+    float pixel_scale;
+    float _pad1;
+};
+
 // Per-series push constant — must match SeriesPushConstants in backend.hpp
 layout(push_constant) uniform SeriesPC {
     vec4  color;
@@ -85,6 +102,12 @@ float sdf_plus(vec2 p, float arm_w) {
                max(d.x - 0.75, d.y - arm_w));
 }
 
+// A stroke along x, `size` px long and 1.5 px thick, with cut-off ends.
+float sdf_hline(vec2 p, float size) {
+    vec2 d = abs(p) - vec2(size, 1.5) / (size + 2.0);
+    return max(d.x, d.y);
+}
+
 float sdf_cross(vec2 p, float arm_w) {
     vec2 r = vec2(p.x - p.y, p.x + p.y) * 0.7071;
     return sdf_plus(r, arm_w);
@@ -129,9 +152,10 @@ float sdf_hexagon(vec2 p) {
 // ─── Main ────────────────────────────────────────────────────────────────────
 
 void main() {
-    // AA width in UV space — scale by point size for resolution-independent smoothing
-    // Larger point_size → smaller AA band in UV → sharper edges
-    float aa = clamp(2.5 / point_size, 0.01, 0.15);
+    // AA width in UV space: the same number of framebuffer pixels for every point
+    // size and pixel scale.
+    float ps = pixel_scale > 0.0 ? pixel_scale : 1.0;
+    float aa = clamp(2.5 / (point_size * ps), 0.002, 0.15);
 
     float d;
     bool is_filled = true;
@@ -144,7 +168,8 @@ void main() {
     // 6=Square, 7=Diamond, 8=TriUp, 9=TriDown, 10=TriLeft, 11=TriRight,
     // 12=Pentagon, 13=Hexagon,
     // 14=FilledCircle, 15=FilledSquare, 16=FilledDiamond, 17=FilledTriUp
-    // 18=default scatter dot (internal): filled circle with a contrasting edge
+    // 18=HLine, 19=VLine
+    // 20=default scatter dot (internal): filled circle with a contrasting edge
 
     switch (marker_type) {
         case 1u: // Point — small filled circle
@@ -215,7 +240,15 @@ void main() {
             d = sdf_triangle_up(v_uv);
             is_filled = true;
             break;
-        case 18u: // Default scatter dot (no explicit marker style)
+        case 18u: // Horizontal line
+            d = sdf_hline(v_uv, point_size);
+            is_filled = true;
+            break;
+        case 19u: // Vertical line
+            d = sdf_hline(v_uv.yx, point_size);
+            is_filled = true;
+            break;
+        case 20u: // Default scatter dot (no explicit marker style)
             d = sdf_circle(v_uv);
             is_filled = true;
             has_edge = true;
@@ -227,6 +260,7 @@ void main() {
     }
 
     float alpha;
+    float fill = 0.0;   // share of dash_pattern[4..6], the inside of a marker on a line
     if (is_filled) {
         // Filled shape: smooth edge
         alpha = smoothstep(aa, -aa, d);
@@ -235,6 +269,10 @@ void main() {
         float outer = smoothstep(aa, -aa, d);
         float inner = smoothstep(-aa, aa, d + stroke_w);
         alpha = outer * inner;
+        if (dash_pattern[7] > 0.0) {
+            fill  = 1.0 - inner;
+            alpha = outer;
+        }
     }
 
     if (alpha < 0.002) discard;
@@ -262,6 +300,8 @@ void main() {
         vec3 target = _pad2[1] >= 0.0 ? vec3(1.0) : vec3(0.0);
         base_color = mix(base_color, mix(base_color, target, abs(_pad2[1])), rim);
     }
+
+    base_color = mix(base_color, vec3(dash_pattern[4], dash_pattern[5], dash_pattern[6]), fill);
 
     out_color = vec4(base_color, base_alpha * opacity * alpha);
 }

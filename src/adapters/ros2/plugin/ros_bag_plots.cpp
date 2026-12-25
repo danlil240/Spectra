@@ -5,8 +5,12 @@
 #include <spectra/series.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
 #include <utility>
 
+#include "data/live_gap.hpp"
 #include "figure_lines.hpp"
 #include "message_introspector.hpp"
 #include "ros_core.hpp"
@@ -19,17 +23,35 @@ namespace spectra::adapters::ros2
 namespace
 {
 
-// The line `instance` and its axes in `figures`, or nulls.
-std::pair<LineSeries*, Axes*> find_line(std::span<Figure* const> figures, uint64_t instance)
+// A NaN where nothing was recorded for a while, as a live line gets one.
+void break_at_silences(std::vector<double>& x, std::vector<double>& y)
 {
-    std::pair<LineSeries*, Axes*> found{nullptr, nullptr};
-    for_each_line(figures,
-                  [&](LineSeries& line, Axes& ax)
-                  {
-                      if (line.instance_id() == instance)
-                          found = {&line, &ax};
-                  });
-    return found;
+    LiveGapDetector     gap;
+    std::vector<double> with_x;
+    std::vector<double> with_y;
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const bool silent = gap.gap_before(x[i]);
+        if (!silent && with_x.empty())
+            continue;
+        if (with_x.empty())   // most lines have none, and no copy
+        {
+            with_x.assign(x.begin(), x.begin() + static_cast<std::ptrdiff_t>(i));
+            with_y.assign(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        if (silent && !std::isnan(with_y.back()))
+        {
+            with_x.push_back(0.5 * (x[i - 1] + x[i]));
+            with_y.push_back(std::numeric_limits<double>::quiet_NaN());
+        }
+        with_x.push_back(x[i]);
+        with_y.push_back(y[i]);
+    }
+    if (!with_x.empty())
+    {
+        x.swap(with_x);
+        y.swap(with_y);
+    }
 }
 
 }   // namespace
@@ -49,6 +71,17 @@ RosBagPlots::~RosBagPlots()
 std::string RosBagPlots::topic_type(const std::string& topic) const
 {
     return bag_.topic_type(topic);
+}
+
+std::vector<BagTopicInfo> RosBagPlots::topics() const
+{
+    const BagPlayer* player = core_.bag_player();
+    return player && player->is_open() ? player->metadata().topics : std::vector<BagTopicInfo>();
+}
+
+uint64_t RosBagPlots::generation() const
+{
+    return bag_.generation();
 }
 
 bool RosBagPlots::busy() const
@@ -95,6 +128,7 @@ void RosBagPlots::forget_old_bag()
         loader_->cancel();
     pending_.clear();
     unsent_.clear();
+    warned_ = false;
 }
 
 bool RosBagPlots::check(const std::string& topic, std::string& field, std::string& error)
@@ -179,6 +213,13 @@ bool RosBagPlots::fill(LineSeries& line, Axes& ax, const RosPlotSpec& wanted, st
     line.set_data_binding(plot_binding(spec));
     request(line.instance_id(), spec);
     return true;
+}
+
+void RosBagPlots::release(uint64_t instance)
+{
+    std::erase_if(pending_, [&](const Pending& p) { return p.instance == instance; });
+    bag_.lines().erase(instance);
+    bag_.unread().erase(instance);
 }
 
 const RosPlotSpec* RosBagPlots::spec_of(const LineSeries& line) const
@@ -266,6 +307,8 @@ void RosBagPlots::show(LineSeries& line, Axes& ax, const Pending& read)
     }
     for (double& v : y)
         v = v * spec.scale + spec.offset;
+    if (!spec.is_xy())
+        break_at_silences(x, y);
     line.set_data_binding(plot_binding(spec));
     line.set_x(std::span<const double>(x));
     line.set_y(std::span<const double>(y));
@@ -342,6 +385,8 @@ bool RosBagPlots::tick(std::span<Figure* const> figures, std::string* error)
         if (wanted && !result.ok() && error)
             *error = "Could not read " + result.request.topic + "/" + result.request.field_path
                      + " from the bag: " + result.error;
+        if (wanted && !result.warning.empty() && !std::exchange(warned_, true))
+            bag_.warn(result.warning);
     }
     return filled;
 }

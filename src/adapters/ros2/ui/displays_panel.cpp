@@ -4,6 +4,8 @@
 #include <array>
 #include <cfloat>
 #include <cstring>
+#include <format>
+#include <memory>
 #include <unordered_set>
 
 #include "topic_discovery.hpp"
@@ -107,6 +109,48 @@ std::string initial_topic(const DisplayPlugin& display, const DisplayContext& co
     return matches.front().name;
 }
 
+std::vector<TopicDisplay> displays_for_topics(
+    const DisplayRegistry&                             registry,
+    const DisplayContext&                              context,
+    const std::vector<std::unique_ptr<DisplayPlugin>>& displays)
+{
+    std::vector<TopicDisplay> entries;
+    const auto                types  = registry.list_types();
+    bool                      has_tf = false;
+    for (const auto& topic : collect_available_topics(context))
+    {
+        if (topic.types.empty() || is_hidden_name(topic.name))
+            continue;
+        for (const auto& type : types)
+        {
+            if (std::ranges::find(type.compatible_types, topic.types.front())
+                == type.compatible_types.end())
+                continue;
+            if (topic.types.front() == "std_msgs/msg/String"
+                && !topic.name.ends_with("robot_description"))
+                continue;
+            // Its display shows the frames of all TF topics.
+            const bool tf = type.type_id == "tf";
+            if (tf && has_tf)
+                continue;
+            has_tf = has_tf || tf;
+
+            TopicDisplay entry{tf ? "/tf" : topic.name, type.type_id, type.display_name};
+            const auto   shown =
+                std::ranges::find_if(displays,
+                                     [&](const auto& display) {
+                                         return display->type_id() == entry.type_id
+                                                && (tf || display->topic() == entry.topic);
+                                     });
+            if (shown != displays.end())
+                entry.shown_by = static_cast<int>(shown - displays.begin());
+            entries.push_back(std::move(entry));
+        }
+    }
+    std::ranges::stable_sort(entries, {}, &TopicDisplay::topic);
+    return entries;
+}
+
 #ifdef SPECTRA_USE_IMGUI
 namespace
 {
@@ -176,11 +220,12 @@ void add_display_instance(const DisplayRegistry&                       registry,
                           const DisplayContext&                        context,
                           std::vector<std::unique_ptr<DisplayPlugin>>& displays,
                           int&                                         selected_index,
-                          const std::string&                           type_id)
+                          const std::string&                           type_id,
+                          const std::string&                           topic = {})
 {
     if (auto display = registry.create(type_id))
     {
-        display->set_topic(initial_topic(*display, context));
+        display->set_topic(topic.empty() ? initial_topic(*display, context) : topic);
         if (display->enabled())
             display->on_enable(context);
         displays.push_back(std::move(display));
@@ -228,67 +273,58 @@ void DisplaysPanel::draw(bool*                                        p_open,
 
     if (ImGui::BeginPopup("##add_display_popup"))
     {
-        const auto                          display_types = registry.list_types();
-        std::vector<const DisplayTypeInfo*> suggested;
-        std::vector<const DisplayTypeInfo*> other;
-        suggested.reserve(display_types.size());
-        other.reserve(display_types.size());
-
-        const auto topics = collect_available_topics(context);
-        if (!topics.empty())
+        const auto entries = displays_for_topics(registry, context, displays);
+        const auto missing = std::ranges::count(entries, -1, &TopicDisplay::shown_by);
+        const auto add     = [&](const TopicDisplay& entry)
         {
-            for (const auto& type : display_types)
-            {
-                bool has_match = false;
-                for (const auto& topic : topics)
-                {
-                    if (topic.types.empty())
-                        continue;
-                    if (std::find(type.compatible_types.begin(),
-                                  type.compatible_types.end(),
-                                  topic.types.front())
-                        != type.compatible_types.end())
-                    {
-                        has_match = true;
-                        break;
-                    }
-                }
-                (has_match ? suggested : other).push_back(&type);
-            }
-        }
-        else
-        {
-            for (const auto& type : display_types)
-                other.push_back(&type);
-        }
-
-        auto draw_popup_entry = [&](const DisplayTypeInfo& type)
-        {
-            std::string label = type.display_name;
-            if (!type.icon.empty())
-                label = type.icon + std::string("  ") + label;
-            if (ImGui::Selectable(label.c_str()))
-            {
-                add_display_instance(registry, context, displays, selected_index_, type.type_id);
-            }
+            add_display_instance(registry,
+                                 context,
+                                 displays,
+                                 selected_index_,
+                                 entry.type_id,
+                                 entry.type_id == "tf" ? std::string() : entry.topic);
         };
-
-        if (!suggested.empty())
+        if (!entries.empty())
         {
-            ImGui::TextDisabled("Suggested From Topics");
-            ImGui::Separator();
-            for (const auto* type : suggested)
-                draw_popup_entry(*type);
-            if (!other.empty())
+            ImGui::TextDisabled("Topics");
+            if (missing > 1 && ImGui::Selectable(std::format("Add all ({})", missing).c_str()))
             {
-                ImGui::Spacing();
-                ImGui::TextDisabled("Other Displays");
-                ImGui::Separator();
+                for (const auto& entry : entries)
+                {
+                    if (entry.shown_by < 0)
+                        add(entry);
+                }
             }
+            ImGui::Separator();
+            for (const auto& entry : entries)
+            {
+                ImGui::PushID(entry.type_id.c_str());
+                if (ImGui::MenuItem(entry.topic.c_str(),
+                                    entry.display_name.c_str(),
+                                    entry.shown_by >= 0))
+                {
+                    // One that is shown is selected in the list, not added again.
+                    if (entry.shown_by >= 0)
+                        selected_index_ = entry.shown_by;
+                    else
+                        add(entry);
+                }
+                ImGui::PopID();
+            }
+            ImGui::Spacing();
         }
 
-        for (const auto* type : other)
-            draw_popup_entry(*type);
+        ImGui::TextDisabled("Other displays, no topic yet");
+        ImGui::Separator();
+        for (const auto& type : registry.list_types())
+        {
+            if (std::ranges::find(entries, type.type_id, &TopicDisplay::type_id) != entries.end())
+                continue;
+            const std::string label =
+                type.icon.empty() ? type.display_name : type.icon + "  " + type.display_name;
+            if (ImGui::Selectable(label.c_str()))
+                add_display_instance(registry, context, displays, selected_index_, type.type_id);
+        }
 
         ImGui::EndPopup();
     }

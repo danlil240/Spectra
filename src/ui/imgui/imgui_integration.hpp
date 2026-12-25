@@ -25,6 +25,7 @@
 
     #include "ui/docking/dock_system.hpp"
     #include "ui/figures/spectrum_figure.hpp"
+    #include "ui/figures/tab_title_fit.hpp"
     #include "ui/input/input.hpp"
     #include "ui/input/plot_cursor.hpp"
     #include "ui/commands/series_combine.hpp"
@@ -236,7 +237,7 @@ class ImGuiIntegration
    public:
     // A popup modal (Settings, export dialog, confirm prompt) is open.
     bool modal_open() const;
-    // A list or menu is open on top; the keys are for it.
+    // A list or menu is open on top, or a dialog has the focus; the keys are for it.
     bool               popup_open() const;
     bool               is_tab_interacting() const;
     bool               is_menu_open() const { return !open_menu_label_.empty(); }
@@ -276,6 +277,12 @@ class ImGuiIntegration
     {
         return shared_tool_mode_ ? *shared_tool_mode_ : interaction_mode_;
     }
+    // The figure has no 2D plot: only Pan (it orbits) works.
+    bool only_3d_plots() const;
+    // The plot the pointer was on last is a 3D one, or the figure has no other.
+    bool plot_is_3d() const;
+    // The tool the rail and the menus mark.
+    ToolMode shown_tool() const { return only_3d_plots() ? ToolMode::Pan : get_interaction_mode(); }
     // The active tool.  ImGuiIntegration owns it (nav rail, tool commands and
     // shortcuts all set it here) and mirrors it to the input handler.
     void set_interaction_mode(ToolMode mode);
@@ -298,6 +305,8 @@ class ImGuiIntegration
     void                set_transform_output(SeriesTransformMode mode);
     // Keeps the Plugins panel's custom scan folders in the settings.
     void save_plugin_scan_dirs();
+    // Remembers whether a scan, also at the next start, leaves out the plugin file @p path.
+    void save_plugin_switch(const std::string& path, bool enabled);
     // Applies a TransformRegistry transform to the current targets (selected
     // series, else the only series of the current plot) as one undoable step.
     void apply_menu_transform(const std::string& name);
@@ -313,8 +322,10 @@ class ImGuiIntegration
     SeriesTransformHooks  series_transform_hooks();
     // Plot the Transforms menu targets when nothing is selected.
     Axes* transform_current_plot() const;
-    void  close_transform_dialog() { custom_transform_dialog_.close(); }
-    bool  is_plot_overlay_dialog_open() const { return plot_overlay_dialog_.is_open(); }
+    // What the Transforms menu acts on: see resolve_transform_targets().
+    SeriesTransformTargets transform_targets() const;
+    void                   close_transform_dialog() { custom_transform_dialog_.close(); }
+    bool is_plot_overlay_dialog_open() const { return plot_overlay_dialog_.is_open(); }
     ui::PlotOverlayDialog&       plot_overlay_dialog() { return plot_overlay_dialog_; }
     const ui::PlotOverlayDialog& plot_overlay_dialog() const { return plot_overlay_dialog_; }
 
@@ -384,8 +395,20 @@ class ImGuiIntegration
         if (data_interaction_)
         {
             data_interaction_->legend().set_visibility_edit(
-                [this](AxesBase* axes, std::string label, const std::function<void()>& change) {
-                    series_ops::change_visibility(series_ops_host_, axes, std::move(label), change);
+                [this](AxesBase* axes, std::string label, const std::function<void()>& change)
+                {
+                    const UndoManager* undo = series_ops_host_.undo;
+                    const bool         step = series_ops::change_visibility(series_ops_host_,
+                                                                    axes,
+                                                                    std::move(label),
+                                                                    change);
+                    legend_edit_revision_ =
+                        step && undo ? std::optional(undo->revision()) : std::nullopt;
+                },
+                [this]()
+                {
+                    UndoManager* undo = series_ops_host_.undo;
+                    return undo && legend_edit_revision_ == undo->revision() && undo->undo();
                 });
         }
     }
@@ -549,7 +572,9 @@ class ImGuiIntegration
     ExportFormatRegistry* export_format_registry() const { return export_format_registry_; }
 
     // Plugin manager (shared, not owned — owned by AppRuntime)
-    void           set_plugin_manager(PluginManager* mgr) { plugin_manager_ = mgr; }
+    void set_plugin_manager(PluginManager* mgr) { plugin_manager_ = mgr; }
+    // The last result shown in the Plugins panel.
+    void set_plugins_panel_status(std::string text) { plugin_panel_status_ = std::move(text); }
     PluginManager* plugin_manager() const { return plugin_manager_; }
     // Native plugins found at start-up (loaded or why not), for the Plugins panel.
     void set_native_plugin_status_provider(std::function<std::vector<NativePluginStatus>()> fn)
@@ -605,7 +630,10 @@ class ImGuiIntegration
 
     // Native "Open Log" dialog (File > Open Log...); opens the chosen file in
     // the log browser.  No-op without a log browser or native dialogs.
-    void open_log_with_dialog();
+    // Asks for a log, starting in `folder` ("": where data came from last), and
+    // opens it.  `chosen` gets its path before that.
+    void open_log_with_dialog(const std::string&                      folder = {},
+                              std::function<void(const std::string&)> chosen = {});
 
     // Native "Open File" dialog (File > Open File..., start page): CSV/TSV,
     // ULog, MCAP and .spectra layouts, routed by open_path().
@@ -736,6 +764,12 @@ class ImGuiIntegration
     // and closes the picker, as its "Plot" button does.  Returns false (and
     // leaves the picker open) when there is nothing plottable.
     bool plot_csv_selection();
+    // The file in the picker was plotted before and has changed since: gives
+    // those curves its new samples and closes the picker, as its "Reload"
+    // button does.  Returns how many got them.
+    size_t reload_csv_curves();
+    // How many curves that button is for, 0 when it is not there.
+    size_t csv_reload_count() const { return csv_reload_count_; }
 
     // Extra draw callback — called at the end of build_ui() within the active
     // ImGui frame.  For a host that draws panels of its own.
@@ -801,10 +835,15 @@ class ImGuiIntegration
     // series, or the selection.
     void                 open_statistics() { statistics_panel_.set_open(true); }
     ui::StatisticsPanel& statistics_panel() { return statistics_panel_; }
-    void                 set_spectrum_redraw_handler(
-                        std::function<bool(const SpectrumSettings&)>     redraw,
-                        std::function<bool()>                            active_is_spectrum,
-                        std::function<std::optional<SpectrumSettings>()> active_settings = {})
+    // Closes the Statistics or the Data Bindings window if it has the focus (Esc).
+    bool close_focused_tool_window();
+    // The next window opens at the top left of the plot area for the first time.
+    void place_tool_window() const;
+    void draw_layout_session();
+    void set_spectrum_redraw_handler(
+        std::function<bool(const SpectrumSettings&)>     redraw,
+        std::function<bool()>                            active_is_spectrum,
+        std::function<std::optional<SpectrumSettings>()> active_settings = {})
     {
         spectrum_redraw_          = std::move(redraw);
         spectrum_is_active_       = std::move(active_is_spectrum);
@@ -852,6 +891,8 @@ class ImGuiIntegration
 
     // Deselect any currently selected series (canvas click on empty area)
     void deselect_series();
+    // Shift or Ctrl is held: a click or a box adds to the series selection.
+    bool multi_select_key_held() const;
 
     // Select multiple series from rectangle drag (replaces current selection)
     void select_series_in_rect(const std::vector<DataInteraction::RectSelectedEntry>& entries);
@@ -979,7 +1020,7 @@ class ImGuiIntegration
     void draw_nav_rail();
     void draw_canvas(Figure& figure);
     void draw_inspector(Figure& figure);
-    void draw_inspector_toggle();
+    void draw_inspector_toggle(const Figure& figure);
     void draw_status_bar();
     void draw_split_view_splitters();
     void draw_splitter_menu();
@@ -988,14 +1029,17 @@ class ImGuiIntegration
     void draw_series_rename_popup(Figure& figure);
     void draw_axis_link_indicators(Figure& figure);
     void draw_timeline_panel();
-    void draw_plugins_panel();
-    void draw_knobs_panel();
-    void draw_csv_dialog();
-    void draw_custom_transform_dialog();
+    // Height of the Timeline panel, set by the user at a UI scale of 100 %, in
+    // this window, with room for the rows that its controls need.
+    float timeline_panel_height(float unscaled) const;
+    void  draw_plugins_panel();
+    void  draw_knobs_panel();
+    void  draw_csv_dialog();
+    void  draw_custom_transform_dialog();
     // apply_series_transform() with the output choice, and what the user is
     // told about it (gaps, no subplot).  `name`: see transform_gaps_message().
     void run_transform(const std::vector<SeriesTransformTarget>& targets,
-                       const SeriesTransformSpec&                spec,
+                       SeriesTransformSpec                       spec,
                        SeriesTransformMode                       mode,
                        const std::string&                        name);
     // Pill at the top of the canvas naming the active CVD preview, with "Off".
@@ -1006,7 +1050,8 @@ class ImGuiIntegration
 
     void draw_plot_overlays(Figure& figure);
     // Measure tool: line, Δx/Δy legs, snap rings and the readout label.
-    void draw_measure_overlay();
+    // Only while the measured plot is on screen: @p figure, or one in a split pane.
+    void draw_measure_overlay(const Figure& figure);
     // Live pill of one presented-buffer axes (live_index: its order among them).
     void draw_live_pill(Figure& figure, Axes& axes, size_t live_index);
     void draw_topic_drop_target(Figure& figure);
@@ -1063,14 +1108,14 @@ class ImGuiIntegration
     // Lightweight parameter dialog for Scale / Offset / Clamp / FFT transforms
     bool        xform_param_open_ = false;
     std::string xform_param_name_;
-    float       xform_param_scale_     = 2.0f;
-    float       xform_param_offset_    = 0.0f;
-    float       xform_param_clamp_min_ = 0.0f;
-    float       xform_param_clamp_max_ = 1.0f;
+    double      xform_param_scale_     = 2.0;
+    double      xform_param_offset_    = 0.0;
+    double      xform_param_clamp_min_ = 0.0;
+    double      xform_param_clamp_max_ = 1.0;
     bool        xform_param_fft_db_    = true;
     bool        xform_param_fft_hann_  = true;
     bool        xform_param_fft_rm_dc_ = true;
-    float       xform_param_fft_fs_    = 0.0f;
+    double      xform_param_fft_fs_    = 0.0;
     void        draw_transform_params_dialog();
     void        draw_spectrum_options_dialog();
 
@@ -1194,12 +1239,18 @@ class ImGuiIntegration
     // Timeline & animation (not owned)
     TimelineEditor* timeline_editor_   = nullptr;
     bool            show_timeline_     = false;
-    float           timeline_height_   = 175.0f;
+    float           timeline_height_   = 175.0f;   // at 100 % UI scale
+    float           timeline_rows_h_   = 0.0f;     // pixels its controls need for more rows
     bool            timeline_resizing_ = false;
+
+    // Height the timeline slides to, in pixels; 0 while it is hidden.
+    float timeline_target_height() const;
 
     // Series clipboard (not owned)
     SeriesClipboard* series_clipboard_ = nullptr;
     series_ops::Host series_ops_host_;
+    // UndoManager::revision() after the last visibility change from the legend.
+    std::optional<std::uint64_t> legend_edit_revision_;
 
     // Mode transition (not owned)
     ModeTransition* mode_transition_ = nullptr;
@@ -1357,15 +1408,21 @@ class ImGuiIntegration
         }
     };
     std::unordered_map<PaneTabAnimKey, PaneTabAnim, PaneTabAnimKeyHash> pane_tab_anims_;
+    bool pane_tabs_moving_ = false;   // a tab, its look or the insertion gap is on its way
+
+    // The run of tabs each pane shows when they do not all fit, by pane id.
+    std::unordered_map<uint32_t, ui::TabStripScroll> pane_tab_scroll_;
+    float                                            pane_tab_wheel_ = 0.0f;   // part of a step
+    // The tab whose close button the mouse was pressed on.
+    FigureId pane_tab_close_pressed_ = INVALID_FIGURE_ID;
 
     // Tab insertion gap animation state (for drag-between-tabs)
     struct InsertionGap
     {
-        uint32_t target_pane_id = 0;   // Pane where the gap is shown
-        size_t   insert_after_idx =
-            SIZE_MAX;               // Insert after this tab index (SIZE_MAX = before first)
-        float current_gap = 0.0f;   // Animated gap width
-        float target_gap  = 0.0f;   // Target gap width
+        uint32_t target_pane_id    = 0;          // Pane where the gap is shown
+        size_t   insert_before_idx = SIZE_MAX;   // Tab behind the gap (number of tabs: at the end)
+        float    current_gap       = 0.0f;       // Animated gap width
+        float    target_gap        = 0.0f;       // Target gap width
     };
     InsertionGap insertion_gap_;
 
@@ -1387,15 +1444,15 @@ class ImGuiIntegration
     NewFigureFn new_figure_fn_;
 
    public:
-    // Closes a figure (undo of a histogram that opened one).  Unset: such a
-    // figure stays open on undo.
-    void set_close_figure_callback(std::function<void(FigureId)> fn)
+    // Closes a figure (undo of a plot that opened one) and returns what opens
+    // it again (redo).  Unset: such a figure stays open on undo.
+    void set_close_figure_callback(std::function<std::function<void()>(FigureId)> fn)
     {
         close_figure_fn_ = std::move(fn);
     }
 
    private:
-    std::function<void(FigureId)> close_figure_fn_;
+    std::function<std::function<void()>(FigureId)> close_figure_fn_;
 
    public:
     // ── File model: unsaved changes, recovery, toasts (imgui_file_model.cpp) ──
@@ -1524,6 +1581,7 @@ class ImGuiIntegration
     // Window size the picker was last placed for: a resize centres it again.
     float csv_dialog_display_w_ = 0.0f;
     float csv_dialog_display_h_ = 0.0f;
+    float csv_dialog_scale_     = 0.0f;
     // "1 of 3": position in the batch of files queued together.
     size_t csv_batch_total_ = 0;
     size_t csv_batch_index_ = 0;
@@ -1531,6 +1589,10 @@ class ImGuiIntegration
     struct CsvLoadJob;
     std::unique_ptr<CsvLoadJob> csv_load_;
     std::string                 csv_error_;
+    bool                        csv_import_options_ = false;   // their row is shown
+    size_t                      csv_reload_count_   = 0;       // see csv_reload_count()
+    // The user chose other ones: the file is read again after the frame.
+    std::optional<CsvOptions> csv_read_again_;
 
     // Menubar hover-switch state: tracks which menu popup is currently open
     // so hovering another menu button auto-opens it
@@ -1582,13 +1644,15 @@ class ImGuiIntegration
     void destroy_logo_textures();
     // Over the width @p display_w from @p left: the part of the window that no
     // docked panel covers.
-    void draw_welcome_screen(float left, float display_w, float display_h, float dt);
+    // In the part of the window that no panel takes.
+    void draw_welcome_screen(const spectra::Rect& area);
     // Runs a welcome-screen action (registry command or WELCOME_*_ID pseudo id).
     void run_welcome_action(const std::string& id);
     // Shows the Topics panel (start page "Topics / connect...").
     void show_topics_panel();
     // In-canvas "drop a file" hint over each empty axes of @p figure.
     void draw_empty_axes_hints(Figure& figure);
+    void draw_page_scrollbar(Figure& figure);
     // Opens the deferred CSV dialog request and queued CSV files (drops,
     // command line).  Called from build_ui() and build_empty_ui().
     void process_pending_opens();
@@ -1599,7 +1663,9 @@ class ImGuiIntegration
     // Parses `path` and opens the column picker.  Files above a few MB are
     // parsed on a worker thread (see csv_load_); a parse error is reported as
     // a toast.
-    void load_csv_into_dialog(const std::string& path);
+    void load_csv_into_dialog(const std::string& file);
+    void start_csv_load(const std::string& path, const CsvOptions& options);
+    void draw_csv_import_options(const CsvData& data);
     void finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data);
     void draw_csv_loading();
     void finish_log_open(const std::string& path, bool in_sidebar);

@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <spectra/axes.hpp>
@@ -73,6 +74,34 @@ class RawPublisher
                && expect_ok();
     }
 
+    // Sends a batch and leaves the answer unread.
+    bool publish_unread(const std::string& name, std::vector<double> samples)
+    {
+        ipc::ReqPublishTopicSamplesPayload p;
+        p.name    = name;
+        p.samples = std::move(samples);
+        return send(ipc::MessageType::REQ_PUBLISH_TOPIC_SAMPLES,
+                    ipc::encode_req_publish_topic_samples(p));
+    }
+
+    // The header of a message whose payload does not follow.
+    bool send_part_of_a_message()
+    {
+        ipc::Message m;
+        m.header.type = ipc::MessageType::REQ_LIST_TOPICS;
+        m.payload.resize(1000);
+        auto wire = ipc::encode_message(m);
+        return spectra::test::send_raw(conn_->fd(), wire.data(), 100);
+    }
+
+    bool request(ipc::MessageType type, std::vector<uint8_t> payload)
+    {
+        return send(type, std::move(payload)) && expect_ok();
+    }
+
+    // The last RESP_ERR.
+    const ipc::RespErrPayload& last_error() const { return error_; }
+
     void close() { conn_.reset(); }
 
    private:
@@ -89,8 +118,12 @@ class RawPublisher
     bool expect_ok()
     {
         auto reply = conn_->recv();
+        if (reply && reply->header.type == ipc::MessageType::RESP_ERR)
+            error_ = ipc::decode_resp_err(reply->payload).value_or(ipc::RespErrPayload{});
         return reply && reply->header.type == ipc::MessageType::RESP_OK;
     }
+
+    ipc::RespErrPayload error_;
 
     std::unique_ptr<ipc::Connection> conn_;
     ipc::RequestId                   req_id_ = 0;
@@ -255,8 +288,9 @@ TEST_F(InprocTopicServerTest, ADeletedSeriesIsUnsubscribedWithoutANewSample)
 }
 
 // Undo of the delete puts the line back as it was, as a series of its own: with
-// its samples, and without those of a line plotted meanwhile or later.
-TEST_F(InprocTopicServerTest, UndoOfADeletedSeriesGetsItsSamplesBackAndNoOthers)
+// its samples and those that came since, live again, and without those of a line
+// plotted meanwhile or later.
+TEST_F(InprocTopicServerTest, UndoOfADeletedSeriesIsLiveAgain)
 {
     ASSERT_TRUE(pub_.declare("a"));
     ASSERT_TRUE(pub_.declare("b"));
@@ -282,20 +316,115 @@ TEST_F(InprocTopicServerTest, UndoOfADeletedSeriesGetsItsSamplesBackAndNoOthers)
     ASSERT_TRUE(ax_->series().empty());
     drain_and_commit(server_, *ax_);   // the next frame
     ASSERT_TRUE(panel_->submit_subscribe("b", fig_id_, 0));
+    ASSERT_TRUE(pub_.publish("a", {2.5, 25.0}));
+    drain_and_commit(server_, *ax_);
     ASSERT_TRUE(undo.undo());
     ASSERT_EQ(ax_->series().size(), 2u);
     LineSeries* a = line_at(*ax_, 0);
     LineSeries* b = line_at(*ax_, 1);
     EXPECT_EQ(a->label(), "a");
     EXPECT_EQ(a->data_binding(), "topic://a");
+    drain_and_commit(server_, *ax_);
+    EXPECT_EQ(subscriber_count(server_, "a"), 1u);
 
     ASSERT_TRUE(pub_.publish("a", {3.0, 30.0}));
     ASSERT_TRUE(pub_.publish("b", {5.0, 50.0}));
     drain_and_commit(server_, *ax_);
-    ASSERT_EQ(a->point_count(), 2u);
+    ASSERT_EQ(a->point_count(), 4u);
     EXPECT_FLOAT_EQ(a->y_data()[1], 20.0f);
+    EXPECT_FLOAT_EQ(a->y_data()[2], 25.0f);
+    EXPECT_FLOAT_EQ(a->y_data()[3], 30.0f);
     ASSERT_EQ(b->point_count(), 1u);
     EXPECT_FLOAT_EQ(b->y_data()[0], 50.0f);
+}
+
+// A second program with the same topic name is told so, and neither it nor a
+// client that declared nothing gets samples into the plot of the first.
+TEST_F(InprocTopicServerTest, OnlyThePublisherThatDeclaredATopicPublishesToIt)
+{
+    ASSERT_TRUE(pub_.declare("a"));
+    ASSERT_TRUE(panel_->submit_subscribe("a", fig_id_, 0));
+    RawPublisher second;
+    ASSERT_TRUE(second.connect(path_));
+    EXPECT_FALSE(second.declare("a"));
+    EXPECT_EQ(second.last_error().code, 409u);
+    EXPECT_NE(second.last_error().message.find("'a'"), std::string::npos)
+        << second.last_error().message;
+    EXPECT_FALSE(second.publish("a", {9.0, 9.0}));
+    EXPECT_EQ(second.last_error().code, 409u);
+
+    ASSERT_TRUE(pub_.publish("a", {1.0, 10.0}));
+    drain_and_commit(server_, *ax_);
+    EXPECT_EQ(line_at(*ax_, 0)->point_count(), 1u);
+
+    // Free again once the first one is gone.
+    pub_.close();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    bool       taken    = false;
+    while (!(taken = second.declare("a")) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    EXPECT_TRUE(taken);
+    EXPECT_TRUE(second.publish("a", {2.0, 20.0}));
+}
+
+// A publisher that starts again and counts x from 0: no line back from the
+// last old sample to the first new one.
+TEST_F(InprocTopicServerTest, AGapBeforeThePublisherThatStartsAgain)
+{
+    ASSERT_TRUE(pub_.declare("a"));
+    ASSERT_TRUE(panel_->submit_subscribe("a", fig_id_, 0));
+    ASSERT_TRUE(pub_.publish("a", {8.0, 80.0, 9.0, 90.0}));
+    ASSERT_TRUE(pub_.declare("a"));
+    ASSERT_TRUE(pub_.publish("a", {0.0, 1.0}));
+    ASSERT_TRUE(pub_.publish("a", {1.0, 2.0}));
+    drain_and_commit(server_, *ax_);
+    LineSeries* ls = line_at(*ax_, 0);
+    ASSERT_EQ(ls->point_count(), 5u);
+    EXPECT_FLOAT_EQ(ls->y_data()[1], 90.0f);
+    EXPECT_TRUE(std::isnan(ls->y_data()[2]));
+    EXPECT_FLOAT_EQ(ls->y_data()[3], 1.0f);
+}
+
+// A client that does not read its answers, or stops in the middle of a message,
+// holds up neither the other publishers nor stop().
+TEST_F(InprocTopicServerTest, ASilentClientHoldsNobodyUp)
+{
+    RawPublisher deaf;
+    ASSERT_TRUE(deaf.connect(path_));
+    ASSERT_TRUE(deaf.declare("deaf"));
+    std::atomic<bool> sent{false};
+    std::thread       flood(
+        [&]
+        {
+            // Many times what a socket holds of the answers.
+            for (int i = 0; i < 20000; ++i)
+                if (!deaf.publish_unread("deaf", {double(i), 1.0}))
+                    break;
+            sent = true;
+        });
+    RawPublisher half;
+    ASSERT_TRUE(half.connect(path_));
+    ASSERT_TRUE(half.send_part_of_a_message());
+
+    ASSERT_TRUE(pub_.declare("a"));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (!sent && std::chrono::steady_clock::now() < deadline)
+    {
+        const auto t0 = std::chrono::steady_clock::now();
+        ASSERT_TRUE(pub_.publish("a", {1.0, 1.0}));
+        EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(1));
+    }
+    EXPECT_TRUE(sent);
+    const auto t0 = std::chrono::steady_clock::now();
+    server_.stop();
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(2));
+    flood.join();
+}
+
+TEST_F(InprocTopicServerTest, AnUnknownRequestIsAnswered)
+{
+    EXPECT_FALSE(pub_.request(static_cast<ipc::MessageType>(0x7777), {}));
+    EXPECT_EQ(pub_.last_error().code, 501u);
 }
 
 TEST_F(InprocTopicServerTest, UnregisteredFigureDropsSubscription)
@@ -339,6 +468,30 @@ TEST_F(InprocTopicServerTest, PanelIsUpdatedAndUnwiredOnDestruction)
     EXPECT_GE(calls.load(), 1);
     p2.close();
     server_.stop();
+}
+
+// The rows had the order of a hash table, and another one after each new topic.
+TEST(TopicsPanel, TopicsAreSortedByName)
+{
+    ui::topics::TopicsPanel          panel;
+    std::vector<ipc::TopicInfoEntry> topics(3);
+    topics[0].name = "motor/speed";
+    topics[1].name = "imu/accel_y";
+    topics[2].name = "imu/accel_x";
+    panel.set_topics(topics);
+    EXPECT_EQ(panel.topic_names(),
+              (std::vector<std::string>{"imu/accel_x", "imu/accel_y", "motor/speed"}));
+}
+
+// The open panel is drawn once a second also in a window at rest.
+TEST(TopicsPanel, AsksForARedrawWhileItIsOpen)
+{
+    ui::topics::TopicsPanel panel;
+    panel.set_list_request_callback([] {});
+    EXPECT_FALSE(panel.take_redraw()) << "closed";
+    panel.set_visible(true);
+    EXPECT_TRUE(panel.take_redraw());
+    EXPECT_FALSE(panel.take_redraw()) << "not every frame";
 }
 
 TEST_F(InprocTopicServerTest, StopUnwiresLivePanel)

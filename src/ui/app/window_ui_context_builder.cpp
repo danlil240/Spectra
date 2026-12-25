@@ -22,6 +22,7 @@
         #include <SDL3/SDL.h>
     #endif
 
+    #include "core/data_binding.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/series_ops.hpp"
@@ -75,10 +76,11 @@ void rename_figure_undoable(FigureManager&     fig_mgr,
     };
     // The tab title is the window's (FigureState), in no document: the step
     // keeps its callbacks (UI_STATE_OWNER), which find the figure by its ID.
-    undo->push(UndoAction{"Rename figure",
-                          [apply, before]() { apply(before); },
-                          [apply, title]() { apply(title); },
-                          &UI_STATE_OWNER});
+    undo->push(about_figure(id,
+                            UndoAction{"Rename figure",
+                                       [apply, before]() { apply(before); },
+                                       [apply, title]() { apply(title); },
+                                       &UI_STATE_OWNER}));
 }
 
 // Where the CSV picker and the log browser of a window put what they plot:
@@ -87,8 +89,9 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
 {
     auto& fig_mgr = *ui.fig_mgr;
     ui.imgui_ui->set_csv_plot_callback(
-        [&fig_mgr, &registry](const CsvPlotRequest& request)
+        [&fig_mgr, &registry, &document = ui.document](const CsvPlotRequest& request)
         {
+            document.detect_changes();   // made before this plot
             FigureId active_id = fig_mgr.active_index();
             Figure*  fig       = registry.get(active_id);
             // A new figure when asked for, when there is none, and when the
@@ -132,14 +135,18 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
             const bool was_empty = !fig_mgr.has_data(active_id);
             plot_csv_selection(*fig, target, request);
             if (was_empty)
+            {
                 fig_mgr.name_after_file(active_id, request.path);
+                document.data_file_plotted(active_id);
+            }
         });
 
-    // Log browser: double-click / welcome-screen drops plot into the
-    // active figure's first axes, creating a figure when there is none.
+    // Log browser: double-click / welcome-screen drops plot into the plot of the
+    // active figure that was clicked last, else its first, creating a figure when
+    // there is none.
     auto& log_panel = ui.log_browser_panel;
     log_panel.set_axes_provider(
-        [&fig_mgr, &registry, undo = &ui.undo_mgr]() -> Axes*
+        [&fig_mgr, &registry, undo = &ui.undo_mgr, input = &ui.input_handler]() -> Axes*
         {
             FigureId active_id = fig_mgr.active_index();
             Figure*  fig       = registry.get(active_id);
@@ -150,6 +157,9 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
                 if (!fig)
                     return nullptr;
             }
+            if (Axes* clicked = input->last_pressed_axes();
+                clicked && series_ops::figure_owns_axes(*fig, clicked))
+                return clicked;
             if (!fig->axes().empty() && fig->axes().front())
                 return fig->axes().front().get();
             return &first_plot_or_new(undo, *fig);
@@ -411,6 +421,51 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 on_closed(id, fig);
         });
 
+    // Notes, data tips and legend positions are the window's; undo steps name the
+    // figure by its ID, and a reopened figure has another one.
+    ui->fig_mgr->set_on_figure_duplicated(
+        [registry, ui_raw](FigureId from, FigureId to)
+        {
+            const Figure* source = registry ? registry->get(from) : nullptr;
+            Figure*       copy   = registry ? registry->get(to) : nullptr;
+            if (source && copy && ui_raw->data_interaction)
+                ui_raw->data_interaction->append_overlay_snapshot(
+                    ui_raw->data_interaction->capture_overlay_snapshot(*source),
+                    *copy);
+        });
+    ui->fig_mgr->set_keep_for_reopen(
+        [registry, ui_raw](FigureId id, bool by_undo)
+        {
+            FigureManager::Kept kept;
+            const Figure*       fig = registry ? registry->get(id) : nullptr;
+            if (!fig)
+                return kept;
+            struct Parts
+            {
+                OverlaySnapshot      overlays;
+                OpsUndo::FigureSteps steps;
+            };
+            auto parts = std::make_shared<Parts>();
+            if (ui_raw->data_interaction)
+                parts->overlays = ui_raw->data_interaction->capture_overlay_snapshot(*fig);
+            if (!by_undo && ui_raw->ops_undo)
+                parts->steps = ui_raw->ops_undo->take_figure(ui_raw->undo_mgr, id, fig, true);
+            else if (!by_undo)
+                ui_raw->undo_mgr.remove_if([id](const UndoAction& a) { return a.only_about(id); });
+            for (const auto* actions : {&parts->steps.actions.undo, &parts->steps.actions.redo})
+                for (const UndoAction& a : *actions)
+                    kept.bytes += a.bytes ? a.bytes() : 0;
+            kept.restore = [registry, ui_raw, parts](FigureId now)
+            {
+                Figure* back = registry->get(now);
+                if (back && ui_raw->data_interaction)
+                    ui_raw->data_interaction->append_overlay_snapshot(parts->overlays, *back);
+                if (ui_raw->ops_undo)
+                    ui_raw->ops_undo->adopt_figure(ui_raw->undo_mgr, std::move(parts->steps), now);
+            };
+            return kept;
+        });
+
     auto* fig_mgr_ptr = ui->fig_mgr;
     auto* dock_ptr    = &ui->dock_system;
     auto* guard_ptr   = &ui->dock_tab_sync_guard;
@@ -533,6 +588,30 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->log_browser_panel.set_open_dialog_callback([imgui = ui->imgui_ui.get()]()
                                                        { imgui->open_log_with_dialog(); });
         ui->imgui_ui->set_log_browser_panel(&ui->log_browser_panel);
+        // Layouts find the fields of open logs again, whichever is opened first.
+        ui->log_browser_panel.set_files_changed_callback(
+            [session = &ui->layout_session](const std::string& opened)
+            { session->logs_changed(opened); });
+        ui->layout_session.set_log_provider(
+            [logs = &ui->log_browser_panel, registry = options.registry](const DataBinding& binding,
+                                                                         Series&            series,
+                                                                         FigureId figure_id,
+                                                                         uint32_t axes_index)
+            {
+                const Figure* fig = registry ? registry->get(figure_id) : nullptr;
+                if (!fig || axes_index >= fig->axes().size() || !fig->axes()[axes_index])
+                    return BindingResult{BindingStatus::Unresolved, "the plot is gone"};
+                const std::string why =
+                    logs->fill_series(binding, *fig->axes()[axes_index], series);
+                if (!why.empty())
+                    return BindingResult{BindingStatus::Unresolved, why};
+                return BindingResult{BindingStatus::Bound,
+                                     "read from " + logs->file_with(binding)->path};
+            });
+        ui->layout_session.set_log_picker(
+            [imgui = ui->imgui_ui.get()](const std::string&                      folder,
+                                         std::function<void(const std::string&)> on_path)
+            { imgui->open_log_with_dialog(folder, std::move(on_path)); });
         {
             ui::data_sidebar::BuiltinProviderHooks hooks;
             hooks.log_panel       = &ui->log_browser_panel;
@@ -541,6 +620,8 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             { imgui->open_log_with_dialog(); };
             hooks.open_csv_dialog = [imgui = ui->imgui_ui.get()]()
             { imgui->request_open_csv_dialog(); };
+            hooks.open_file = [imgui = ui->imgui_ui.get()](const std::string& path)
+            { imgui->open_path(path); };
             ui->data_sidebar.set_csv_provider(
                 ui::data_sidebar::install_builtin_providers(ui->data_sidebar.model(), hooks));
             // Every window (inproc, detached, multiproc agent) plots into its
@@ -577,7 +658,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     if (!fig || !cur.axes)
                         return ui::data_sidebar::PlotResult{false, "No figure to plot in"};
                     // An empty single plot is used as it is.
-                    if (fig->axes().size() == 1 && cur.axes->series().empty())
+                    if (std::ranges::count_if(fig->axes(),
+                                              [](const auto& ax) { return ax != nullptr; })
+                            == 1
+                        && cur.axes->series().empty())
                         return plot(cur);
                     const Axes* last = nullptr;
                     for (const auto& ax : fig->axes())
@@ -647,7 +731,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                             continue;
                         for (const auto& s : ax->series())
                         {
-                            if (s && s->data_binding() == binding)
+                            if (s && same_csv_binding(s->data_binding(), binding))
                                 return {ax.get(), s.get()};
                         }
                     }
@@ -689,23 +773,15 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                             target->remove_series(i);
                             break;
                         }
-                    auto       first  = std::make_shared<bool>(true);
                     const auto placed = plot_histograms(
                         imgui->series_ops_host(),
                         fig_id,
                         target,
                         {*snap},
                         label,
-                        [fm, first](std::function<void(FigureId)> on_created)
-                        {
-                            // At once the first time (the field is plotted
-                            // now), from the next frame on for redo.
-                            if (std::exchange(*first, false))
-                                on_created(fm->create_figure(FigureConfig{}));
-                            else
-                                fm->queue_create(std::move(on_created));
-                        },
-                        [fm](FigureId id) { fm->queue_close_keep_window(id); },
+                        [fm](const std::function<void(FigureId)>& on_created)
+                        { on_created(fm->create_figure(FigureConfig{})); },
+                        [fm](FigureId id) { return fm->queue_close_for_undo(id); },
                         "Plot as Histogram");
                     *counts = series_ops::count_series(imgui->series_ops_host());
                     return placed.made.empty() ? nullptr : placed.made.front();
@@ -894,7 +970,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             [fig_mgr_ptr](std::function<void(FigureId)> on_created)
             { fig_mgr_ptr->queue_create(std::move(on_created)); });
         ui->imgui_ui->set_close_figure_callback([fig_mgr_ptr](FigureId id)
-                                                { fig_mgr_ptr->queue_close_keep_window(id); });
+                                                { return fig_mgr_ptr->queue_close_for_undo(id); });
         ui->imgui_ui->set_figure_ptr_callback([fig_mgr_ptr](FigureId id) -> Figure*
                                               { return fig_mgr_ptr->get_figure(id); });
         ui->imgui_ui->set_figure_id_callback([fig_mgr_ptr](const Figure* fig) -> FigureId
@@ -991,7 +1067,13 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         export_opts.formats         = options.export_format_registry;
         export_opts.commands        = &ui->cmd_registry;
         export_opts.active_figure   = active_figure_ptr;
-        export_opts.last_export_dir = &ui->last_export_dir;
+        export_opts.toasts          = &ui->toasts;
+        export_opts.is_plotted_file = ui->is_plotted_file;
+        export_opts.start_dir       = [ui_raw = ui.get()]() { return ui_raw->export_start_dir(); };
+        export_opts.default_stem    = [ui_raw = ui.get()]()
+        { return ui_raw->export_dialog.default_stem(); };
+        export_opts.on_exported = [ui_raw = ui.get()](const std::string& path)
+        { ui_raw->remember_export_dir(path); };
         ui->plugin_export_commands.attach(std::move(export_opts));
     }
 
@@ -1008,6 +1090,13 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->export_dialog.set_backend(options.backend);
     ui->export_dialog.set_start_dir_fn([ui_raw = ui.get()]()
                                        { return ui_raw->export_start_dir(); });
+    ui->export_dialog.set_overlay_fn(
+        [ui_raw = ui.get()](const Figure& figure)
+        {
+            return ui_raw->data_interaction
+                       ? ui_raw->data_interaction->capture_overlay_snapshot(figure)
+                       : OverlaySnapshot{};
+        });
     if (ui->imgui_ui)
     {
         ui->imgui_ui->set_settings_panel(&ui->settings_panel);

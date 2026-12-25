@@ -1,10 +1,12 @@
 #include "adapters/px4/ui/ulog_file_panel.hpp"
 
+#include "adapters/px4/logs/px4_derived.hpp"
 #include "adapters/px4/logs/px4_log_helpers.hpp"
 #include "adapters/px4/logs/px4_timeline.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include "adapters/px4/ui/control_flow.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/theme/theme_imgui.hpp"
     #ifdef IMGUI_HAS_DOCK
@@ -26,6 +28,18 @@
 
 namespace spectra::px4
 {
+
+#ifdef SPECTRA_USE_IMGUI
+namespace
+{
+// A list takes the rest of its tab; with little of it left the tab scrolls.
+float list_height()
+{
+    return std::max(ImGui::GetContentRegionAvail().y,
+                    ImGui::GetTextLineHeightWithSpacing() * 10.0f);
+}
+}   // namespace
+#endif
 
 // ---------------------------------------------------------------------------
 // Construction / destruction
@@ -146,31 +160,45 @@ void ULogFilePanel::draw_tabs()
 #ifdef SPECTRA_USE_IMGUI
     if (reader_.is_open())
     {
-        if (ImGui::BeginTabBar("ULogTabs"))
+        // All tabs side by side also in a narrow panel: with less space around the names.
+        const ImGuiStyle& style = ImGui::GetStyle();
+        float             room  = ImGui::GetContentRegionAvail().x - 4.0f;
+        for (const char* name : {"Topics", "Messages", "Parameters", "Info"})
+            room -= ImGui::CalcTextSize(name).x;
+        const float gap    = std::min(style.ItemInnerSpacing.x, std::max(1.0f, room / 11.0f));
+        const float pad    = std::min(style.FramePadding.x * 0.6f,
+                                   std::max(1.0f, std::floor((room - 3.0f * gap) / 8.0f)));
+        const auto  spaced = [&](auto begin, const char* name)
         {
-            if (ImGui::BeginTabItem("Topics"))
+            ImGui::PushStyleVarX(ImGuiStyleVar_ItemInnerSpacing, gap);
+            ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, pad);
+            const bool open = begin(name);
+            ImGui::PopStyleVar(2);
+            return open;
+        };
+        if (spaced([](const char* n) { return ImGui::BeginTabBar(n); }, "ULogTabs"))
+        {
+            const auto begin_tab = [&](const char* name)
+            { return spaced([](const char* n) { return ImGui::BeginTabItem(n); }, name); };
+            if (begin_tab("Topics"))
             {
                 draw_topic_tree();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Metadata"))
+            if (begin_tab("Messages"))
             {
-                draw_metadata();
+                draw_log_messages();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Info"))
-            {
-                draw_info_table();
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem("Parameters"))
+            if (begin_tab("Parameters"))
             {
                 draw_params_table();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Log"))
+            if (begin_tab("Info"))
             {
-                draw_log_messages();
+                draw_metadata();
+                draw_info_table();
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();
@@ -350,6 +378,11 @@ const std::string& ULogFilePanel::field_hover_text(const ULogReader&     reader,
     field_hover_.text        = mgr.field_samples(topic, multi_id, path, times, values)
                                    ? log_field_summary(type, times, values)
                                    : (type.empty() ? std::string("derived") : type);
+    if (topic == "vehicle_attitude" && type.empty() && find_derived_signal(topic, path)
+        && mgr.field_samples("vehicle_status", 0, "is_vtol_tailsitter", times, values)
+        && std::find(values.begin(), values.end(), 1.0) != values.end())
+        field_hover_.text += "\nWhile this tailsitter flies as a plane: turned by 90 degrees of"
+                             " pitch, as its setpoint is";
     return field_hover_.text;
 }
 
@@ -571,7 +604,8 @@ void ULogFilePanel::draw_info_table()
     if (ImGui::BeginTable("InfoTable",
                           3,
                           ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg
-                              | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY))
+                              | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
+                          ImVec2(0.0f, list_height())))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Key");
@@ -676,58 +710,64 @@ void ULogFilePanel::draw_params_table()
 
     const ImVec4 muted = spectra::ui::to_imvec4(spectra::ui::theme().text_secondary);
 
-    // Filters.
-    ImGui::SetNextItemWidth(180.0f);
+    // Filters, and the export of the rows they leave.
+    const float       em           = ImGui::GetFontSize();
+    const char* const export_label = "Export .params...";
+    const float       export_width =
+        ImGui::CalcTextSize(export_label).x + 2.0f * ImGui::GetStyle().FramePadding.x;
+    ImGui::SetNextItemWidth(std::clamp(
+        ImGui::GetContentRegionAvail().x - export_width - ImGui::GetStyle().ItemSpacing.x,
+        6.0f * em,
+        20.0f * em));
     if (ImGui::InputTextWithHint("##ParamNameFilter",
                                  "Filter names...",
                                  param_text_buf_,
                                  sizeof(param_text_buf_)))
         param_filter_.text = param_text_buf_;
+    next_control(export_label);
+    ImGui::BeginDisabled(params.empty());
+    const std::string export_to = std::exchange(*param_export_chosen_, {});
+    if (!export_to.empty())
+        param_export_dir_ = std::filesystem::path(export_to).parent_path().string();
+    if (ImGui::Button(export_label))
+    {
+        const std::string stem = std::filesystem::path(reader_.metadata().path).stem().string();
+        spectra::ask_save_path_async("Export parameters",
+                                     (stem.empty() ? std::string("parameters") : stem) + ".params",
+                                     {"*.params"},
+                                     "QGroundControl parameters (*.params)",
+                                     param_export_dir_,
+                                     [chosen = param_export_chosen_](const std::string& path)
+                                     { *chosen = path; });
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Write the parameters listed below to a file QGroundControl can load");
+    ImGui::EndDisabled();
+
     const bool any_default = std::any_of(param_rows_.begin(),
                                          param_rows_.end(),
                                          [](const ParamRow& r) { return r.has_default; });
     ImGui::BeginDisabled(!any_default);
-    ImGui::Checkbox("Non-default only", &param_filter_.non_default_only);
+    ImGui::Checkbox("Non-default", &param_filter_.non_default_only);
     ImGui::EndDisabled();
-    if (!any_default && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("This log records no default values.");
-    ImGui::SameLine();
-    ImGui::Checkbox("Changed only", &param_filter_.changed_only);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s",
+                          any_default ? "Only parameters that differ from their default"
+                                      : "This log records no default values.");
+    next_control("Changed", true);
+    ImGui::Checkbox("Changed", &param_filter_.changed_only);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Only parameters that changed during the log");
     if (has_other)
     {
-        ImGui::SameLine();
-        ImGui::Checkbox("Differences only", &param_filter_.differences_only);
+        next_control("Differences", true);
+        ImGui::Checkbox("Differences", &param_filter_.differences_only);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Only parameters with another value in the compared log");
     }
     else
     {
         param_filter_.differences_only = false;
-    }
-
-    // Export of the shown rows.
-    ImGui::SetNextItemWidth(260.0f);
-    ImGui::InputTextWithHint("##ParamExportPath",
-                             "Path of the .params file (empty: ask)",
-                             param_export_path_,
-                             sizeof(param_export_path_));
-    ImGui::SameLine();
-    ImGui::BeginDisabled(params.empty());
-    std::string export_to = std::exchange(*param_export_chosen_, {});
-    if (!export_to.empty())
-        param_export_dir_ = std::filesystem::path(export_to).parent_path().string();
-    if (ImGui::Button("Export .params"))
-    {
-        export_to = param_export_path_;
-        if (export_to.empty())
-        {
-            const std::string stem = std::filesystem::path(reader_.metadata().path).stem().string();
-            spectra::ask_save_path_async(
-                "Export parameters",
-                (stem.empty() ? std::string("parameters") : stem) + ".params",
-                {"*.params"},
-                "QGroundControl parameters (*.params)",
-                param_export_dir_,
-                [chosen = param_export_chosen_](const std::string& path) { *chosen = path; });
-        }
     }
     if (!export_to.empty())
     {
@@ -739,7 +779,6 @@ void ULogFilePanel::draw_params_table()
                                          + export_to
                                    : "Export failed: " + error;
     }
-    ImGui::EndDisabled();
     if (!param_export_status_.empty())
     {
         ImGui::PushStyleColor(ImGuiCol_Text, muted);
@@ -750,20 +789,45 @@ void ULogFilePanel::draw_params_table()
     // The widgets above may have changed the filters this frame.
     rows_dirty = refresh_param_rows() || rows_dirty;
 
-    // Above the table, which takes the rest of the height.
-    if (param_order_.empty() && param_order_generation_ == reader_.generation() && !params.empty())
+    // Sorted again only when the filters, the parameters (another file) or the
+    // table's headers changed.
+    const auto sort_rows = [&]
     {
-        ImGui::PushStyleColor(ImGuiCol_Text, muted);
-        ImGui::TextUnformatted("No parameter matches the filter.");
-        ImGui::PopStyleColor();
-    }
+        std::vector<ULogParameter> all_params;
+        all_params.reserve(param_rows_.size());
+        for (const auto& r : param_rows_)
+            all_params.push_back(r.param);
+        param_order_            = filter_parameter_order(param_rows_,
+                                              sorted_parameter_indices(all_params, param_sort_),
+                                              param_filter_);
+        param_order_generation_ = reader_.generation();
+    };
+    if (rows_dirty || param_order_generation_ != reader_.generation())
+        sort_rows();
 
+    // Above the table, which takes the rest of the height.
+    std::string count = std::to_string(param_rows_.size()) + " parameters";
+    if (param_order_.empty() && !param_rows_.empty())
+        count = "No parameter matches the filter.";
+    else if (param_order_.size() != param_rows_.size())
+        count = "Showing " + std::to_string(param_order_.size()) + " of " + count;
+    else if (param_rows_.size() > params.size())
+        count += ": " + std::to_string(params.size()) + " here, "
+                 + std::to_string(param_rows_.size() - params.size()) + " only in the other log";
+    ImGui::PushStyleColor(ImGuiCol_Text, muted);
+    ImGui::TextWrapped("%s", count.c_str());
+    ImGui::PopStyleColor();
+
+    // No room for a third value next to those compared.
+    const bool only_compared =
+        has_other && ImGui::GetContentRegionAvail().x < 34.0f * ImGui::GetFontSize();
     const int column_count = has_other ? 6 : 5;
     if (ImGui::BeginTable("ParamsTable",
                           column_count,
                           ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg
                               | ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable
-                              | ImGuiTableFlags_ScrollY))
+                              | ImGuiTableFlags_Hideable | ImGuiTableFlags_ScrollY,
+                          ImVec2(0.0f, list_height())))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
         // Wide enough for any name (16 characters at most).
@@ -772,10 +836,21 @@ void ULogFilePanel::draw_params_table()
             ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_WidthFixed,
             ImGui::CalcTextSize("MPC_MANTHR_MIN_X").x,
             static_cast<ImGuiID>(ParamSortColumn::Name));
-        ImGui::TableSetupColumn("Type", 0, 0.0f, static_cast<ImGuiID>(ParamSortColumn::Type));
+        // The values get the width: the type is in the tooltip of the name (a
+        // right click on the header shows its column), and a column without a
+        // single value is left out.
+        const auto when = [](bool any)
+        { return ImGuiTableColumnFlags_NoSort | (any ? 0 : ImGuiTableColumnFlags_Disabled); };
+        const bool any_change = std::any_of(param_rows_.begin(),
+                                            param_rows_.end(),
+                                            [](const ParamRow& r) { return r.changed; });
+        ImGui::TableSetupColumn("Type",
+                                ImGuiTableColumnFlags_DefaultHide,
+                                0.0f,
+                                static_cast<ImGuiID>(ParamSortColumn::Type));
         ImGui::TableSetupColumn("Value", 0, 0.0f, static_cast<ImGuiID>(ParamSortColumn::Value));
-        ImGui::TableSetupColumn("Default", ImGuiTableColumnFlags_NoSort);
-        ImGui::TableSetupColumn("Changed in flight", ImGuiTableColumnFlags_NoSort);
+        ImGui::TableSetupColumn("Default", when(any_default && !only_compared));
+        ImGui::TableSetupColumn("Changed in flight", when(any_change));
         if (has_other)
         {
             const std::string other_label =
@@ -784,38 +859,18 @@ void ULogFilePanel::draw_params_table()
         }
         ImGui::TableHeadersRow();
 
-        // Re-sort only when the user changes the sort specs, the filters or the
-        // parameter set (new file loaded); otherwise reuse the cached order.
-        auto make_sorted_order = [&](const std::vector<ParamSortKey>& keys)
-        {
-            std::vector<ULogParameter> all_params;
-            all_params.reserve(param_rows_.size());
-            for (const auto& r : param_rows_)
-                all_params.push_back(r.param);
-            return filter_parameter_order(param_rows_,
-                                          sorted_parameter_indices(all_params, keys),
-                                          param_filter_);
-        };
         ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs();
-        const bool data_changed    = rows_dirty || param_order_generation_ != reader_.generation();
-        if (specs && (specs->SpecsDirty || data_changed))
+        if (specs && specs->SpecsDirty)
         {
-            std::vector<ParamSortKey> keys;
-            keys.reserve(static_cast<size_t>(specs->SpecsCount));
+            param_sort_.clear();
             for (int i = 0; i < specs->SpecsCount; ++i)
             {
                 const ImGuiTableColumnSortSpecs& s = specs->Specs[i];
-                keys.push_back({static_cast<ParamSortColumn>(s.ColumnUserID),
-                                s.SortDirection != ImGuiSortDirection_Descending});
+                param_sort_.push_back({static_cast<ParamSortColumn>(s.ColumnUserID),
+                                       s.SortDirection != ImGuiSortDirection_Descending});
             }
-            param_order_            = make_sorted_order(keys);
-            param_order_generation_ = reader_.generation();
-            specs->SpecsDirty       = false;
-        }
-        else if (!specs && data_changed)
-        {
-            param_order_            = make_sorted_order({});
-            param_order_generation_ = reader_.generation();
+            sort_rows();
+            specs->SpecsDirty = false;
         }
 
         const ImVec4 accent   = spectra::ui::to_imvec4(spectra::ui::theme().accent);
@@ -829,6 +884,7 @@ void ULogFilePanel::draw_params_table()
             const auto& row   = param_rows_[idx];
             const auto& param = row.param;
             ImGui::TextUnformatted(param.key.c_str());
+            ImGui::SetItemTooltip("%s", parameter_type_name(param));
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(parameter_type_name(param));
             ImGui::TableNextColumn();
@@ -882,19 +938,151 @@ void ULogFilePanel::draw_params_table()
 
         ImGui::EndTable();
     }
-
-    if (param_order_.size() != params.size())
-    {
-        ImGui::PushStyleColor(ImGuiCol_Text, muted);
-        ImGui::Text("Showing %zu of %zu parameters", param_order_.size(), params.size());
-        ImGui::PopStyleColor();
-    }
 #endif
 }
 
 // ---------------------------------------------------------------------------
 // draw_log_messages
 // ---------------------------------------------------------------------------
+
+#ifdef SPECTRA_USE_IMGUI
+namespace
+{
+ImVec4 tone_color(const ULogLogMessage& log)
+{
+    const auto& theme = spectra::ui::theme();
+    switch (log_severity_tone(log.log_level))
+    {
+        case LogSeverityTone::Error:
+            return spectra::ui::to_imvec4(theme.error);
+        case LogSeverityTone::Warning:
+            return spectra::ui::to_imvec4(theme.warning);
+        case LogSeverityTone::Muted:
+            return spectra::ui::to_imvec4(theme.text_secondary);
+        case LogSeverityTone::Normal:
+            break;
+    }
+    return spectra::ui::to_imvec4(theme.text_primary);
+}
+}   // namespace
+#endif
+
+std::string ULogFilePanel::message_time_text(const ULogLogMessage& log) const
+{
+    const double t = static_cast<double>(log.timestamp_us) * 1e-6 - time_offset_s_;
+    return time_of_day_ ? plot_time_text(t, true) : std::format("{:.3f}", t);
+}
+
+// Tooltip and context menu of the message row drawn last.
+void ULogFilePanel::draw_message_actions(const ULogLogMessage& log, const char* tooltip)
+{
+#ifdef SPECTRA_USE_IMGUI
+    const bool seeks = log.timestamp_us > 0 && seek_cb_;
+    if ((tooltip || seeks) && ImGui::IsItemHovered())
+    {
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(30.0f * ImGui::GetFontSize());
+        if (tooltip)
+            ImGui::TextUnformatted(tooltip);
+        if (seeks)
+            ImGui::TextDisabled(
+                "Click: mark on the plots · Double-click: zoom to it · Right-click: copy");
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+    if (ImGui::BeginPopupContextItem())
+    {
+        if (ImGui::MenuItem("Copy Message"))
+            ImGui::SetClipboardText(log.message.c_str());
+        if (seeks && ImGui::MenuItem("Seek Plots Here"))
+            seek_cb_(static_cast<double>(log.timestamp_us) * 1e-6, false);
+        if (seeks && ImGui::MenuItem("Zoom Plots Here"))
+            seek_cb_(static_cast<double>(log.timestamp_us) * 1e-6, true);
+        ImGui::EndPopup();
+    }
+#else
+    (void)log;
+    (void)tooltip;
+#endif
+}
+
+// Time, level and module on one line, the whole text wrapped below it.
+void ULogFilePanel::draw_wrapped_messages()
+{
+#ifdef SPECTRA_USE_IMGUI
+    const auto&       logs  = reader_.log_messages();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float       font  = ImGui::GetFontSize();
+    const float       line  = ImGui::GetTextLineHeight();
+    if (ImGui::BeginChild("##LogList", ImVec2(0.0f, list_height()), ImGuiChildFlags_Borders))
+    {
+        const float width = ImGui::GetContentRegionAvail().x - font;   // right of the dots
+        if (log_row_ends_.size() != log_rows_.size() || log_row_ends_for_ != std::pair(width, font))
+        {
+            log_row_ends_for_ = {width, font};
+            log_row_ends_.clear();
+            float end = 0.0f;
+            for (const size_t row : log_rows_)
+            {
+                const std::string_view text = split_log_module(logs[row].message).second;
+                const char* const      last = text.data() + text.size();
+                end += line + ImGui::CalcTextSize(text.data(), last, false, std::max(width, 1.0f)).y
+                       + 2.0f * style.ItemSpacing.y;
+                log_row_ends_.push_back(end);
+            }
+        }
+
+        // Only the rows in view, and the ones next to them for the arrow keys.
+        const ImVec2 start = ImGui::GetCursorPos();
+        const float  top   = ImGui::GetScrollY() - start.y;
+        const auto   first = std::upper_bound(log_row_ends_.begin(), log_row_ends_.end(), top);
+        size_t       i     = static_cast<size_t>(first - log_row_ends_.begin());
+        i -= i > 0 ? 1 : 0;
+        for (bool below = false; i < log_rows_.size() && !below; ++i)
+        {
+            const ULogLogMessage& log = logs[log_rows_[i]];
+            const float           y   = i > 0 ? log_row_ends_[i - 1] : 0.0f;
+            below                     = y > top + ImGui::GetWindowHeight();
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::SetCursorPos(ImVec2(start.x, start.y + y));
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            if (ImGui::Selectable("##message",
+                                  false,
+                                  ImGuiSelectableFlags_AllowDoubleClick,
+                                  ImVec2(0.0f, log_row_ends_[i] - y - style.ItemSpacing.y))
+                && log.timestamp_us > 0 && seek_cb_)
+                seek_cb_(static_cast<double>(log.timestamp_us) * 1e-6,
+                         ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left));
+            draw_message_actions(log, nullptr);
+
+            const ImVec4 tone = tone_color(log);
+            ImGui::GetWindowDrawList()->AddCircleFilled(
+                ImVec2(at.x + font * 0.35f, at.y + line * 0.5f),
+                font * 0.25f,
+                ImGui::GetColorU32(tone));
+            ImGui::SetCursorPos(ImVec2(start.x + font, start.y + y));
+            ImGui::TextDisabled("%s", message_time_text(log).c_str());
+            ImGui::SameLine();
+            ImGui::TextColored(tone, "%s", log.level_name());
+            const auto [module, text] = split_log_module(log.message);
+            if (!module.empty())
+            {
+                ImGui::SameLine();
+                ImGui::TextDisabled("%.*s", static_cast<int>(module.size()), module.data());
+            }
+            ImGui::SetCursorPos(ImVec2(start.x + font, start.y + y + line));
+            ImGui::PushTextWrapPos(start.x + font + width);
+            ImGui::TextUnformatted(text.data(), text.data() + text.size());
+            ImGui::PopTextWrapPos();
+            ImGui::PopID();
+        }
+        ImGui::SetCursorPos(
+            ImVec2(start.x, start.y + (log_row_ends_.empty() ? 0.0f : log_row_ends_.back())));
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+    }
+    ImGui::EndChild();
+#endif
+}
 
 void ULogFilePanel::draw_log_messages()
 {
@@ -903,7 +1091,7 @@ void ULogFilePanel::draw_log_messages()
     const auto&  theme = spectra::ui::theme();
     const ImVec4 muted = spectra::ui::to_imvec4(theme.text_secondary);
 
-    ImGui::SetNextItemWidth(170.0f);
+    ImGui::SetNextItemWidth(12.0f * ImGui::GetFontSize());
     int severity = static_cast<int>(log_severity_);
     if (ImGui::Combo("##LogSeverity",
                      &severity,
@@ -924,6 +1112,7 @@ void ULogFilePanel::draw_log_messages()
         log_rows_severity_   = log_severity_;
         log_rows_text_       = log_text_buf_;
         log_rows_            = visible_log_messages(logs, log_severity_, log_rows_text_);
+        log_row_ends_.clear();
     }
     if (log_rows_.size() != logs.size())
     {
@@ -932,6 +1121,12 @@ void ULogFilePanel::draw_log_messages()
         ImGui::PopStyleColor();
     }
 
+    // About 500 px: next to the time and the level, little is left of the text.
+    if (ImGui::GetContentRegionAvail().x < 34.0f * ImGui::GetFontSize())
+    {
+        draw_wrapped_messages();
+        return;
+    }
     if (ImGui::BeginTable(
             "LogTable",
             3,
@@ -941,7 +1136,9 @@ void ULogFilePanel::draw_log_messages()
         ImGui::TableSetupColumn(time_of_day_ ? "Time (UTC)" : "Time (s)",
                                 ImGuiTableColumnFlags_WidthFixed,
                                 ImGui::CalcTextSize("00:00:00.000").x + 4.0f);
-        ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+        ImGui::TableSetupColumn("Level",
+                                ImGuiTableColumnFlags_WidthFixed,
+                                4.5f * ImGui::GetFontSize());
         ImGui::TableSetupColumn("Message");
         ImGui::TableHeadersRow();
 
@@ -950,66 +1147,34 @@ void ULogFilePanel::draw_log_messages()
             const auto& log = logs[row];
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            const double t = static_cast<double>(log.timestamp_us) * 1e-6;
-            char         label[48];
-            if (time_of_day_)
-                std::snprintf(label,
-                              sizeof(label),
-                              "%s##log%p",
-                              plot_time_text(t - time_offset_s_, true).c_str(),
-                              static_cast<const void*>(&log));
-            else
-                std::snprintf(label,
-                              sizeof(label),
-                              "%.3f##log%p",
-                              t - time_offset_s_,
-                              static_cast<const void*>(&log));
+            const std::string label = message_time_text(log) + "##log" + std::to_string(row);
             // A row with a timestamp seeks the plots when clicked.
-            if (ImGui::Selectable(label, false, ImGuiSelectableFlags_SpanAllColumns)
+            if (ImGui::Selectable(
+                    label.c_str(),
+                    false,
+                    ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)
                 && log.timestamp_us > 0 && seek_cb_)
-                seek_cb_(t);
-            if (ImGui::IsItemHovered())
-            {
-                ImGui::BeginTooltip();
-                ImGui::PushTextWrapPos(420.0f);
-                ImGui::TextUnformatted(log.message.c_str());
-                if (log.timestamp_us > 0 && seek_cb_)
-                    ImGui::TextDisabled("Click to seek plots · Right-click to copy");
-                ImGui::PopTextWrapPos();
-                ImGui::EndTooltip();
-            }
-            if (ImGui::BeginPopupContextItem())
-            {
-                if (ImGui::MenuItem("Copy Message"))
-                    ImGui::SetClipboardText(log.message.c_str());
-                if (log.timestamp_us > 0 && seek_cb_ && ImGui::MenuItem("Seek Plots Here"))
-                    seek_cb_(t);
-                ImGui::EndPopup();
-            }
-            const spectra::ui::Color* tone = nullptr;
-            switch (log_severity_tone(log.log_level))
-            {
-                case LogSeverityTone::Error:
-                    tone = &theme.error;
-                    break;
-                case LogSeverityTone::Warning:
-                    tone = &theme.warning;
-                    break;
-                case LogSeverityTone::Muted:
-                    tone = &theme.text_secondary;
-                    break;
-                case LogSeverityTone::Normal:
-                    tone = &theme.text_primary;
-                    break;
-            }
-            ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(*tone));
+                seek_cb_(static_cast<double>(log.timestamp_us) * 1e-6,
+                         ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left));
+            draw_message_actions(log, log.message.c_str());
+            ImGui::PushStyleColor(ImGuiCol_Text, tone_color(log));
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(log.level_name());
             ImGui::TableNextColumn();
             // One line, so that all rows are as high as each other; the tooltip has all of it.
-            const char* text = log.message.c_str();
-            ImGui::TextUnformatted(text, text + std::strcspn(text, "\r\n"));
+            // The module that wrote it follows, as its name would take all of a narrow column.
+            const auto [module, text] = split_log_module(log.message);
+            const std::string_view line =
+                text.substr(0, text.find_last_not_of(" \t\r\n", text.find_first_of("\r\n")) + 1);
+            ImGui::TextUnformatted(line.data(), line.data() + line.size());
             ImGui::PopStyleColor();
+            if (!module.empty())
+            {
+                ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Text, muted);
+                ImGui::TextUnformatted(module.data(), module.data() + module.size());
+                ImGui::PopStyleColor();
+            }
         };
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(log_rows_.size()));

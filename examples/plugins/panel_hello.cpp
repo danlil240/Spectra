@@ -15,7 +15,7 @@
 
 #include <imgui.h>
 
-#include "ui/workspace/plugin_api.hpp"
+#include <spectra/plugin_api.hpp>
 
 using namespace spectra;
 

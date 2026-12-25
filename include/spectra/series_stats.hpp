@@ -8,6 +8,7 @@
 #include <spectra/fwd.hpp>
 #include <spectra/series.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace spectra
@@ -29,6 +30,16 @@ class BandSeries : public Series
     BandSeries& set_data(std::span<const float> x,
                          std::span<const float> lower,
                          std::span<const float> upper);
+    /// From doubles: a large x such as a time stamp is stored relative to an origin in
+    /// x_offset() (y_offset() for the bounds), as LineSeries::set_x() does.
+    template <typename = void>
+    BandSeries& set_data(std::span<const double> x,
+                         std::span<const double> lower,
+                         std::span<const double> upper)
+    {
+        set_data_f64(x, lower, upper);
+        return *this;
+    }
 
     std::span<const float> x_values() const { return x_; }
     std::span<const float> lower_values() const { return lower_; }
@@ -88,6 +99,10 @@ class BandSeries : public Series
     void rebuild_geometry();
 
    private:
+    void set_data_f64(std::span<const double> x,
+                      std::span<const double> lower,
+                      std::span<const double> upper);
+
     std::vector<float> x_;
     std::vector<float> lower_;
     std::vector<float> upper_;
@@ -144,10 +159,12 @@ class BoxPlotSeries : public Series
     BoxPlotSeries() = default;
 
     // Add a box at the given x position from raw data values.
-    BoxPlotSeries& add_box(float x_position, std::span<const float> values);
+    // A position that float would round, such as a time stamp, is stored relative
+    // to an origin that goes to x_offset(); so are the other boxes then.
+    BoxPlotSeries& add_box(double x_position, std::span<const float> values);
 
     // Add a box from pre-computed statistics.
-    BoxPlotSeries& add_box(float                  x_position,
+    BoxPlotSeries& add_box(double                 x_position,
                            float                  median,
                            float                  q1,
                            float                  q3,
@@ -156,7 +173,7 @@ class BoxPlotSeries : public Series
                            std::span<const float> outliers = {});
 
     // Add a box from a full statistics record (keeps the sample count used for notches).
-    BoxPlotSeries& add_box(float x_position, BoxPlotStats stats);
+    BoxPlotSeries& add_box(double x_position, BoxPlotStats stats);
 
     // Box visual width (in data units). Default: 0.6
     BoxPlotSeries& box_width(float w)
@@ -284,6 +301,7 @@ class BoxPlotSeries : public Series
 
    private:
     std::vector<float>        positions_;
+    bool                      own_origin_ = false;   // x_offset_ was picked by add_box()
     std::vector<BoxPlotStats> stats_;
     float                     box_width_     = 0.6f;
     bool                      show_outliers_ = true;
@@ -308,8 +326,9 @@ class ViolinSeries : public Series
    public:
     ViolinSeries() = default;
 
-    // Add a violin at the given x position from raw data values.
-    ViolinSeries& add_violin(float x_position, std::span<const float> values);
+    // Add a violin at the given x position from raw data values (a time stamp:
+    // see BoxPlotSeries::add_box()).
+    ViolinSeries& add_violin(double x_position, std::span<const float> values);
 
     // Violin visual width (in data units). Default: 0.8
     ViolinSeries& violin_width(float w)
@@ -438,7 +457,8 @@ class ViolinSeries : public Series
     static void compute_density(const ViolinData& violin, int resolution, Density& out);
 
     std::vector<ViolinData> violins_;
-    std::vector<Density>    densities_;   // of violins_
+    std::vector<Density>    densities_;              // of violins_
+    bool                    own_origin_   = false;   // x_offset_ was picked by add_violin()
     float                   violin_width_ = 0.8f;
     int                     resolution_   = 50;
     bool                    show_box_     = true;
@@ -475,6 +495,28 @@ class HistogramSeries : public Series
         return *this;
     }
     int bins() const { return bins_; }
+
+    /// The bins cover at least lo..hi, in the units of the values, so that
+    /// histograms with the same range and number of bins have the same edges.
+    /// Values outside widen it.  Default (std::nullopt): from the smallest to
+    /// the largest value.  Ignored unless both are finite and lo < hi.
+    HistogramSeries& bin_range(double lo, double hi)
+    {
+        if (!std::isfinite(lo) || !std::isfinite(hi) || !(lo < hi))
+            return *this;
+        bin_range_ = {lo, hi};
+        dirty_.restyle();
+        rebuild_geometry();
+        return *this;
+    }
+    HistogramSeries& clear_bin_range()
+    {
+        bin_range_.reset();
+        dirty_.restyle();
+        rebuild_geometry();
+        return *this;
+    }
+    const std::optional<std::pair<double, double>>& bin_range() const { return bin_range_; }
 
     // Cumulative histogram
     HistogramSeries& cumulative(bool c)
@@ -580,6 +622,8 @@ class HistogramSeries : public Series
     void rebuild_geometry();
 
    private:
+    std::optional<std::pair<double, double>> bin_range_;
+
     std::vector<float> raw_values_;
     int                bins_       = 30;
     bool               cumulative_ = false;
@@ -614,6 +658,14 @@ class BarSeries : public Series
 
     // Set bar data
     BarSeries& set_data(std::span<const float> positions, std::span<const float> heights);
+    // From doubles: large positions such as time stamps are stored relative to an
+    // origin in the offset of the bars' axis, as LineSeries::set_x() does.
+    template <typename = void>
+    BarSeries& set_data(std::span<const double> positions, std::span<const double> heights)
+    {
+        set_data_f64(positions, heights);
+        return *this;
+    }
 
     // Bar width (in data units). Default: 0.8
     BarSeries& bar_width(float w)
@@ -635,9 +687,23 @@ class BarSeries : public Series
     }
     float baseline() const { return baseline_; }
 
+    /// Where each bar starts on the value axis, one value per bar (a waterfall
+    /// or Gantt chart).  Bar i then runs from bottoms[i] to bottoms[i] + its
+    /// height and stays in its place: Axes::bar_mode() does not move it.
+    /// Empty (default): every bar runs from baseline() to its height.
+    BarSeries& bottoms(std::vector<double> starts)
+    {
+        bottoms_ = std::move(starts);
+        dirty_   = true;
+        return *this;
+    }
+    const std::vector<double>& bottoms() const { return bottoms_; }
+
     // Orientation
     BarSeries& orientation(BarOrientation o)
     {
+        if (o != orientation_ && position_origin_ != 0.0)
+            std::swap(x_offset_, y_offset_);   // the origin goes with the positions
         orientation_ = o;
         dirty_.restyle();
         rebuild_geometry();
@@ -766,8 +832,12 @@ class BarSeries : public Series
     void rebuild_geometry();
 
    private:
+    void set_data_f64(std::span<const double> positions, std::span<const double> heights);
+
     std::vector<float>       positions_;
+    double                   position_origin_ = 0.0;   // picked for double positions
     std::vector<float>       heights_;
+    std::vector<double>      bottoms_;   // not shifted by the data offset
     std::vector<std::string> categories_;
     float                    bar_width_   = 0.8f;
     float                    baseline_    = 0.0f;
@@ -799,6 +869,14 @@ class StemSeries : public Series
 
     // Set stem data (x positions and y heights)
     StemSeries& set_data(std::span<const float> x, std::span<const float> y);
+    // From doubles: a large x such as a time stamp is stored relative to an origin in
+    // x_offset(), as LineSeries::set_x() does.
+    template <typename = void>
+    StemSeries& set_data(std::span<const double> x, std::span<const double> y)
+    {
+        set_data_f64(x, y);
+        return *this;
+    }
 
     // Baseline value (bottom of stems). Default: 0
     StemSeries& baseline(float b)
@@ -860,6 +938,8 @@ class StemSeries : public Series
 
    private:
     friend struct detail::StoredSamples;
+    void set_data_f64(std::span<const double> x, std::span<const double> y);
+
     detail::SharedValues<float> x_;
     detail::SharedValues<float> y_;
     float                       baseline_   = 0.0f;

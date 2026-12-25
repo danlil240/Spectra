@@ -1,11 +1,13 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <iterator>
 
 #include "core/axis_ticks.hpp"
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
+#include <utility>
 
 #include "platform/reduced_motion.hpp"
 #include "ui/settings/settings_store.hpp"
@@ -372,6 +374,21 @@ TEST(DisabledNativePlugins, RoundTripAndOldFilesHaveNone)
     std::filesystem::remove(path);
 }
 
+TEST(DisabledPlugins, RoundTrip)
+{
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_disabled_c_plugins_"
+           + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".json");
+    SettingsStore store;
+    store.data_mut().disabled_plugins = {"/a/one.so", "C:\\two.dll"};
+    ASSERT_TRUE(store.save(path.string()));
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    EXPECT_EQ(loaded.data().disabled_plugins, store.data().disabled_plugins);
+    std::filesystem::remove(path);
+}
+
 // Two running Spectras: each read the file at its start.
 TEST(SettingsFile, AChangeKeepsWhatAnotherProcessSaved)
 {
@@ -403,6 +420,54 @@ TEST(SettingsFile, AChangeKeepsWhatAnotherProcessSaved)
     EXPECT_TRUE(disk.data().timeline_visible);
     EXPECT_EQ(disk.data().recent_files, (std::vector<std::string>{"/b.csv", "/old.csv", "/a.csv"}));
     std::filesystem::remove(path);
+}
+
+// Every setting another process changed survives a save here.
+TEST(SettingsFile, NoSettingOfAnotherProcessIsLost)
+{
+    const auto dir  = std::filesystem::temp_directory_path();
+    const auto path = dir / "spectra_settings_all.json";
+    const auto want = dir / "spectra_settings_all_want.json";
+    std::filesystem::remove(path);
+    SettingsStore first;
+    ASSERT_TRUE(first.save(path.string()));
+    SettingsStore a;
+    SettingsStore b;
+    ASSERT_TRUE(a.load(path.string()));
+    ASSERT_TRUE(b.load(path.string()));
+
+    SettingsData& d           = a.data_mut();
+    d.plot.line_width         = 4.0f;
+    d.default_theme           = "light";
+    d.default_data_palette    = "colorblind";
+    d.last_dark_theme         = "nord";
+    d.last_light_theme        = "paper";
+    d.inspector_visible       = true;
+    d.nav_rail_visible        = false;
+    d.ui_scale                = 1.5f;
+    d.motion                  = spectra::ui::settings::Motion::Reduced;
+    d.transform_output        = static_cast<spectra::SeriesTransformMode>(2);
+    d.recent_files            = {"/a.csv"};
+    d.last_export_dir         = "/exports";
+    d.export_dialog.dpi       = 300.0f;
+    d.disabled_native_plugins = {"px4"};
+    d.plugin_scan_dirs        = {"/plugins"};
+    d.formula_presets         = {{"double", "2*y"}};
+    ASSERT_TRUE(a.save());
+
+    b.data_mut().timeline_visible = true;
+    ASSERT_TRUE(b.save());
+
+    d.timeline_visible = true;
+    ASSERT_TRUE(std::as_const(a).save(want.string()));
+    const auto read = [](const std::filesystem::path& p)
+    {
+        std::ifstream f(p);
+        return std::string(std::istreambuf_iterator<char>(f), {});
+    };
+    EXPECT_EQ(read(path), read(want));
+    std::filesystem::remove(path);
+    std::filesystem::remove(want);
 }
 
 TEST(SettingsFile, AFileRemovedHereDoesNotComeBack)

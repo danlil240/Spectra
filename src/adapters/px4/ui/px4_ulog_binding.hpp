@@ -1,7 +1,8 @@
 #pragma once
 
 // Px4UlogBindingProvider — resolves the `ulog://` data bindings of a saved
-// layout against the open flight log.
+// layout against the open flight log.  The view of that log takes the series
+// over (LineFn), so its flight modes and events are drawn on their plots.
 //
 //   ulog://<topic>.<field path>            instance 0, e.g. ulog://vehicle_attitude.q[0]
 //   ulog://<topic>/<multi_id>.<field path> that instance, e.g. ulog://sensor_gps/1.lat
@@ -27,8 +28,16 @@ class Px4UlogBindingProvider final : public spectra::UlogBindingProvider
     // `source` returns the fields of the open log, not valid() when there is
     // none.  It is asked at every bind, so a reopened log is seen.
     using SourceFn = std::function<Px4LogFields()>;
+    // Told of each series that got the samples of a field.
+    using LineFn = std::function<void(const spectra::Series& series,
+                                      const std::string&     topic,
+                                      const std::string&     path,
+                                      uint8_t                multi_id)>;
 
-    explicit Px4UlogBindingProvider(SourceFn source) : source_(std::move(source)) {}
+    explicit Px4UlogBindingProvider(SourceFn source, LineFn bound = {})
+        : source_(std::move(source)), bound_(std::move(bound))
+    {
+    }
 
     spectra::BindingResult bind_ulog(const std::string& topic,
                                      const std::string& field,
@@ -40,6 +49,7 @@ class Px4UlogBindingProvider final : public spectra::UlogBindingProvider
 
    private:
     SourceFn source_;
+    LineFn   bound_;
 };
 
 }   // namespace spectra::px4

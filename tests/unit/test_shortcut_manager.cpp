@@ -475,3 +475,27 @@ TEST(ShortcutManager, ShortcutsFollowThePrintedLetter)
     EXPECT_EQ(layout_shortcut_key(332, "*", "a"), 332);
     EXPECT_EQ(layout_shortcut_key(333, "-", "a"), 333);
 }
+
+// Ctrl+B opened the sidebar with the caret in its search field, and then neither
+// Ctrl+B nor any other shortcut worked.
+TEST(ShortcutInTextField, WhatTheFieldDoesNotUse)
+{
+    constexpr int ctrl  = 0x02;
+    constexpr int shift = 0x01;
+    constexpr int alt   = 0x04;
+    constexpr int super = 0x08;
+    EXPECT_TRUE(is_shortcut_in_text_field('B', ctrl, false));
+    EXPECT_TRUE(is_shortcut_in_text_field('T', ctrl | shift, false));
+    EXPECT_TRUE(is_shortcut_in_text_field(258, ctrl, false));   // Ctrl+Tab
+    EXPECT_TRUE(is_shortcut_in_text_field(256, 0, false));      // Escape
+    for (int key : {int{'A'}, int{'C'}, int{'V'}, int{'X'}, int{'Y'}, int{'Z'}})
+        EXPECT_FALSE(is_shortcut_in_text_field(key, ctrl, false)) << key;
+    for (int key : {257, 259, 260, 261, 262, 263, 264, 265, 268, 269})
+        EXPECT_FALSE(is_shortcut_in_text_field(key, ctrl, false)) << key;
+    // Typing, also with AltGr, which Windows reports as Ctrl+Alt.
+    EXPECT_FALSE(is_shortcut_in_text_field('B', 0, false));
+    EXPECT_FALSE(is_shortcut_in_text_field('B', shift, false));
+    EXPECT_FALSE(is_shortcut_in_text_field('E', ctrl | alt, false));
+    EXPECT_FALSE(is_shortcut_in_text_field('B', super, false));
+    EXPECT_TRUE(is_shortcut_in_text_field('B', super, true));
+}

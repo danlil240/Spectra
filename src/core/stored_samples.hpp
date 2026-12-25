@@ -33,6 +33,10 @@ struct StoredSamples
     static void set(LineSeries& s, const Values& x, const Values& y);
     static void set(ScatterSeries& s, const Values& x, const Values& y);
 
+    // Give `s` the x samples and x offset of `from`.  They take memory once until
+    // one of the two series changes them.
+    static void share_x(LineSeries& s, const LineSeries& from);
+
     // Append points.  x and y must be of the same length.
     static void append(LineSeries& s, const Values& x, const Values& y);
     static void append(ScatterSeries& s, const Values& x, const Values& y);

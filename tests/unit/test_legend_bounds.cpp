@@ -16,6 +16,7 @@
 #include "render/text_fit.hpp"
 #include "core/figure_layout.hpp"
 #include "core/legend_layout.hpp"
+#include "draw/legend.hpp"
 
 #if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)
     #define SPECTRA_TEST_IMGUI_LEGEND 1
@@ -25,6 +26,7 @@
 
     #include "../../third_party/inter_font.hpp"
     #include "ui/overlay/legend_interaction.hpp"
+    #include "ui/overlay/legend_swatch.hpp"
     #include "ui/theme/theme.hpp"
 #endif
 
@@ -162,7 +164,8 @@ TEST(LegendBounds, CornersAreScoredOnlyWhenTheLegendMayMove)
     // Changed, but it moved less than BEST_CORNER_MIN_INTERVAL_S ago.
     EXPECT_EQ(frame(LP::BottomLeft, false, 82.0, 61), LP::TopLeft);
     EXPECT_EQ(scored, 2);
-    EXPECT_EQ(frame(LP::BottomLeft, false, 90.0, 62), LP::BottomLeft);
+    // Looked at when that time is over, though nothing changed since.
+    EXPECT_EQ(frame(LP::BottomLeft, false, 90.0, 61), LP::BottomLeft);
     EXPECT_EQ(scored, 3);
 }
 
@@ -484,6 +487,37 @@ TEST(LegendScroll, HiddenEntriesAreThoseBeforeAndAfterTheVisibleRun)
 
 #ifdef SPECTRA_TEST_IMGUI_LEGEND
 
+// A display of 200 % shows the same line sample, twice as large.
+TEST(LegendBoundsImGui, DashesOfASampleHaveTheScaleOfTheDisplay)
+{
+    ImGui::CreateContext();
+    ImGui::GetIO().Fonts->AddFontDefault();
+    ImGui::GetStyle().AntiAliasedLines = false;
+    const auto sample                  = [](LineStyle style, float scale)
+    {
+        ImDrawList dl(ImGui::GetDrawListSharedData());
+        dl._ResetForNewFrame();
+        dl.Flags = ImDrawListFlags_None;
+        draw_line_sample(&dl, 0.0f, 20.0f * scale, 0.0f, style, 2.0f * scale, 0xFFFFFFFFu);
+        std::vector<float> x;
+        for (const ImDrawVert& v : dl.VtxBuffer)
+            x.push_back(v.pos.x - 0.5f);   // AddLine() draws at the centre of a pixel
+        return x;
+    };
+    for (const LineStyle style :
+         {LineStyle::Dashed, LineStyle::Dotted, LineStyle::DashDot, LineStyle::DashDotDot})
+    {
+        SCOPED_TRACE(static_cast<int>(style));
+        const std::vector<float> one = sample(style, 1.0f);
+        const std::vector<float> two = sample(style, 2.0f);
+        ASSERT_GT(one.size(), 4u);
+        ASSERT_EQ(two.size(), one.size());
+        for (size_t i = 0; i < one.size(); ++i)
+            EXPECT_NEAR(two[i], 2.0f * one[i], 0.01f);
+    }
+    ImGui::DestroyContext();
+}
+
 // The interactive legend's ImGui window stays inside a narrow viewport even
 // with a very long label, and the label text does not run past its column.
 TEST(LegendBoundsImGui, InteractiveLegendStaysInsideNarrowAxes)
@@ -720,6 +754,41 @@ TEST(LegendBoundsImGui, SelectedSeriesRowIsHighlighted)
     ImGui::DestroyContext();
 }
 
+// The row of a series that was hidden before the legend saw it (a workspace just
+// opened) shows its pale name and line, like one hidden in the legend.
+TEST(LegendBoundsImGui, ASeriesHiddenFromTheStartShowsItsName)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(800.0f, 600.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    ui::ThemeManager   theme;
+    Axes               ax;
+    std::vector<float> x = {0.0f, 1.0f};
+    ax.line(x, x).label("alpha");
+    LegendConfig cfg;
+    cfg.position        = LegendPosition::TopLeft;
+    const auto vertices = [&](LegendInteraction& legend)
+    {
+        legend.set_theme_manager(&theme);
+        ImGui::NewFrame();
+        legend.draw(ax, Rect{20.0f, 30.0f, 500.0f, 400.0f}, 0, cfg, 1);
+        ImGui::Render();
+        return ImGui::FindWindowByName(legend.window_name(1, 0).c_str())->DrawList->VtxBuffer.Size;
+    };
+    LegendInteraction saw_it_shown;
+    vertices(saw_it_shown);
+    ax.series_mut()[0]->visible(false);
+    LegendInteraction never_saw_it;
+    EXPECT_EQ(vertices(never_saw_it), vertices(saw_it_shown));
+    ImGui::DestroyContext();
+}
+
 // A summarised interactive legend: the "+N more" cell lists the hidden
 // entries on hover, and clicking it opens the full (scrollable) legend whose
 // rows toggle series visibility like the legend's own rows.
@@ -803,9 +872,9 @@ TEST(LegendBoundsImGui, OverflowCellIsDiscoverable)
     ImGui::DestroyContext();
 }
 
-// S4-R5: a Best legend that was held by the rate limit after a pan must not
-// jump later, on a frame where nothing it depends on changed (a click in the
-// Inspector, a selection): it is re-decided only after a change.
+// S4-R5: a Best legend held by the rate limit after a pan moves when that time is
+// over, and not later, on a frame where nothing it depends on changed (a click in
+// the Inspector, a selection).
 TEST(LegendBoundsImGui, BestCornerStaysPutWhileNothingChanges)
 {
     ImGui::CreateContext();
@@ -857,13 +926,17 @@ TEST(LegendBoundsImGui, BestCornerStaysPutWhileNothingChanges)
     ax.ylim(0.95, 2.0);
     EXPECT_FLOAT_EQ(legend_y(0.5f), bottom);
 
-    // Seconds later, frames where nothing changed: still at the bottom.
-    for (int i = 0; i < 8; ++i)
+    // Over: it moves to the top, and stays while nothing changes.
+    for (int i = 0; i < 4; ++i)
         EXPECT_FLOAT_EQ(legend_y(1.0f), bottom) << "frame " << i;
+    const float top = legend_y(1.0f);
+    EXPECT_LT(top, vp.y + vp.h * 0.5f);
+    for (int i = 0; i < 8; ++i)
+        EXPECT_FLOAT_EQ(legend_y(1.0f), top) << "frame " << i;
 
-    // The next change of the view lets it move, to the top.
-    ax.ylim(0.9, 2.0);
-    EXPECT_LT(legend_y(1.0f), vp.y + vp.h * 0.5f);
+    // It stayed there long enough: the next change moves it at once.
+    ax.ylim(0.0, 1.1);
+    EXPECT_FLOAT_EQ(legend_y(1.0f), bottom);
 
     ImGui::DestroyContext();
 }
@@ -1379,4 +1452,58 @@ TEST(LegendBounds, StreamedDataHoldsTheCorner)
     // It ended.
     EXPECT_FALSE(data.update(n, 204.0));
     EXPECT_FALSE(data.update(++n, 204.1));
+}
+
+// An exported file has the legend where the window shows it, unless it would
+// cover data there at the size of the export.
+TEST(StaticLegendPlace, StartsFromTheCornerTheWindowShows)
+{
+    Figure                   fig({.width = 600, .height = 400});
+    auto&                    ax = fig.subplot(1, 1, 1);
+    const std::vector<float> x{0.0f, 1.0f, 2.0f, 3.0f, 4.0f};
+    const std::vector<float> flat(5, 0.0f);
+    auto&                    line = ax.line(x, flat).label("a");
+    ax.xlim(0.0, 4.0);
+    ax.ylim(-10.0, 10.0);
+    fig.compute_layout();
+
+    const std::vector<std::string> labels{"a"};
+    const TextMeasure font{[](const std::string& t) { return 7.0f * static_cast<float>(t.size()); },
+                           12.0f};
+    auto              place = [&]
+    {
+        return layout_static_legend(ax,
+                                    fig.legend(),
+                                    labels,
+                                    std::span(&font, 1),
+                                    LegendPosition::None);
+    };
+    const auto alone = place();
+    ASSERT_TRUE(alone.has_value());
+    EXPECT_NE(alone->corner, LegendPosition::BottomLeft);
+
+    ax.set_shown_legend({.corner = LegendPosition::BottomLeft});
+    auto shown = place();
+    ASSERT_TRUE(shown.has_value());
+    EXPECT_EQ(shown->corner, LegendPosition::BottomLeft);
+
+    // Dragged: the same corner and as far from it.
+    ax.set_shown_legend({.corner = LegendPosition::BottomLeft, .dx = 40.0f, .dy = -30.0f});
+    const auto dragged = place();
+    ASSERT_TRUE(dragged.has_value());
+    EXPECT_FLOAT_EQ(dragged->box.x, shown->box.x + 40.0f);
+    EXPECT_FLOAT_EQ(dragged->box.y, shown->box.y - 30.0f);
+
+    // Data under it: another corner.
+    std::vector<float> many_x, many_y;
+    for (int i = 0; i < 2000; ++i)
+    {
+        many_x.push_back(static_cast<float>(i % 40) * 0.02f);
+        many_y.push_back(-10.0f + static_cast<float>(i % 50) * 0.1f);
+    }
+    line.set_x(many_x).set_y(many_y);
+    ax.set_shown_legend({.corner = LegendPosition::BottomLeft});
+    shown = place();
+    ASSERT_TRUE(shown.has_value());
+    EXPECT_NE(shown->corner, LegendPosition::BottomLeft);
 }

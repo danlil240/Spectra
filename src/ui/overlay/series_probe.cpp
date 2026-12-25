@@ -577,7 +577,7 @@ ProbeSample sample_series_at_x(const Series& s,
             {
                 out.valid = true;
                 out.x     = pos[i];
-                out.y     = h[i];
+                out.y     = bs->bottoms().empty() ? h[i] : bs->bar_top(i);
                 out.index = i;
                 return to_absolute(out, xoff, yoff);
             }
@@ -697,7 +697,6 @@ std::optional<size_t> bar_at(const BarSeries& bars, double x, double y)
     const auto&  pos  = bars.bar_positions();
     const auto&  h    = bars.bar_heights();
     const double hw   = static_cast<double>(bars.bar_width()) * 0.5;
-    const double base = bars.baseline();
     const bool   vert = bars.orientation() == BarOrientation::Vertical;
     // Along the bar: x for vertical bars, y for horizontal ones.
     const double along  = vert ? x : y;
@@ -709,8 +708,7 @@ std::optional<size_t> bar_at(const BarSeries& bars, double x, double y)
             continue;
         if (along < pos[i] - hw || along > pos[i] + hw)
             continue;
-        const double v0 = std::min(base, static_cast<double>(h[i]));
-        const double v1 = std::max(base, static_cast<double>(h[i]));
+        const auto [v0, v1] = std::minmax({bars.bar_base(i), bars.bar_top(i)});
         if (across >= v0 && across <= v1)
             return i;
     }
@@ -744,6 +742,90 @@ std::optional<size_t> histogram_bin_at(const HistogramSeries& hist, double x, do
     if (y < std::min(0.0, h) || y > std::max(0.0, h))
         return std::nullopt;
     return bin;
+}
+
+std::optional<size_t> box_at(const BoxPlotSeries& boxes, double x, double y)
+{
+    const double hw = static_cast<double>(boxes.box_width()) * 0.5;
+    for (size_t i = boxes.positions().size(); i-- > 0;)   // last drawn box wins
+    {
+        const BoxPlotStats& s   = boxes.stats()[i];
+        const double        off = std::abs(x - boxes.positions()[i]);
+        if ((off <= hw && y >= s.q1 && y <= s.q3)
+            || (off <= hw * 0.5 && y >= s.whisker_low && y <= s.whisker_high))
+            return i;
+    }
+    return std::nullopt;
+}
+
+namespace
+{
+// Calls fn(corners) for each triangle of a fill ({x, y, alpha} per vertex), the
+// last one first, until it returns true.
+template <typename Fn>
+bool any_triangle(std::span<const float> verts, Fn&& fn)
+{
+    for (size_t t = verts.size() / 9; t-- > 0;)
+        if (fn(verts.subspan(t * 9, 9)))
+            return true;
+    return false;
+}
+
+bool in_triangle(std::span<const float> v, double x, double y)
+{
+    const auto side = [&](size_t a, size_t b)
+    {
+        return (static_cast<double>(v[b]) - v[a]) * (y - v[a + 1])
+               - (static_cast<double>(v[b + 1]) - v[a + 1]) * (x - v[a]);
+    };
+    const double p = side(0, 3), q = side(3, 6), r = side(6, 0);
+    return (p >= 0.0 && q >= 0.0 && r >= 0.0) || (p <= 0.0 && q <= 0.0 && r <= 0.0);
+}
+}   // namespace
+
+std::optional<size_t> violin_at(const ViolinSeries& violins, double x, double y)
+{
+    std::optional<size_t> hit;
+    any_triangle(violins.fill_verts(),
+                 [&](std::span<const float> tri)
+                 {
+                     if (!in_triangle(tri, x, y))
+                         return false;
+                     // The triangles of a violin start on its axis, those of the
+                     // small box in it do not.
+                     const auto& all = violins.violins();
+                     for (size_t i = all.size(); i-- > 0 && !hit;)
+                         if (all[i].x_position == tri[0])
+                             hit = i;
+                     return hit.has_value();
+                 });
+    return hit;
+}
+
+bool band_at(const BandSeries& band,
+             double            x,
+             double            y,
+             size_t&           index,
+             double&           lower,
+             double&           upper)
+{
+    const auto xs = band.x_values();
+    const auto lo = band.lower_values();
+    const auto hi = band.upper_values();
+    for (size_t i = 0; i + 1 < xs.size(); ++i)
+    {
+        const double x0 = xs[i];
+        const double x1 = xs[i + 1];
+        if (!(x >= std::min(x0, x1) && x <= std::max(x0, x1)) || x0 == x1)
+            continue;
+        const double t = (x - x0) / (x1 - x0);
+        lower          = std::lerp(static_cast<double>(lo[i]), static_cast<double>(lo[i + 1]), t);
+        upper          = std::lerp(static_cast<double>(hi[i]), static_cast<double>(hi[i + 1]), t);
+        index          = i;
+        if (y >= std::min(lower, upper) && y <= std::max(lower, upper))   // false for a gap
+            return true;
+    }
+    return false;
 }
 
 void visit_samples(const Series& s, double lo, double hi, const SampleFn& fn)
@@ -820,6 +902,31 @@ bool area_in_box(const Series& s, double x_lo, double x_hi, double y_lo, double 
     const auto reaches = [](double from, double to, double lo, double hi)   // false when one is NaN
     { return std::min(from, to) <= hi && std::max(from, to) >= lo; };
 
+    // A corner of the triangle in the box, or one of the box in it, or an edge that
+    // crosses the box.
+    const auto in_box = [&](std::span<const float> v)
+    {
+        if (!reaches(std::min({v[0], v[3], v[6]}), std::max({v[0], v[3], v[6]}), x_lo, x_hi)
+            || !reaches(std::min({v[1], v[4], v[7]}), std::max({v[1], v[4], v[7]}), y_lo, y_hi))
+            return false;
+        // Apart when all corners of the box lie on the outer side of one edge.
+        const double turn =
+            (static_cast<double>(v[3]) - v[0]) * (static_cast<double>(v[7]) - v[1])
+            - (static_cast<double>(v[4]) - v[1]) * (static_cast<double>(v[6]) - v[0]);
+        for (size_t a = 0; a < 9; a += 3)
+        {
+            const size_t b       = (a + 3) % 9;
+            const double ex      = static_cast<double>(v[b]) - v[a];
+            const double ey      = static_cast<double>(v[b + 1]) - v[a + 1];
+            const auto   outside = [&](double x, double y)
+            { return (ex * (y - v[a + 1]) - ey * (x - v[a])) * turn < 0.0; };
+            if (outside(x_lo, y_lo) && outside(x_lo, y_hi) && outside(x_hi, y_lo)
+                && outside(x_hi, y_hi))
+                return false;
+        }
+        return true;
+    };
+
     if (const auto* st = dynamic_cast<const StemSeries*>(&s))
     {
         const auto&  x = st->stem_x();
@@ -840,7 +947,7 @@ bool area_in_box(const Series& s, double x_lo, double x_hi, double y_lo, double 
         for (size_t i = 0; i < n; ++i)
             if (std::isfinite(h[i])
                 && reaches(pos[i] - hw, pos[i] + hw, vert ? x_lo : y_lo, vert ? x_hi : y_hi)
-                && reaches(bs->baseline(), h[i], vert ? y_lo : x_lo, vert ? y_hi : x_hi))
+                && reaches(bs->bar_base(i), bs->bar_top(i), vert ? y_lo : x_lo, vert ? y_hi : x_hi))
                 return true;
     }
     else if (const auto* hs = dynamic_cast<const HistogramSeries*>(&s))
@@ -852,6 +959,23 @@ bool area_in_box(const Series& s, double x_lo, double x_hi, double y_lo, double 
                 && reaches(0.0, c[i], y_lo, y_hi))
                 return true;
     }
+    else if (const auto* bp = dynamic_cast<const BoxPlotSeries*>(&s))
+    {
+        const double hw = static_cast<double>(bp->box_width()) * 0.5;
+        for (size_t i = 0; i < bp->positions().size(); ++i)
+        {
+            const double        x  = bp->positions()[i];
+            const BoxPlotStats& st = bp->stats()[i];
+            if ((reaches(x - hw, x + hw, x_lo, x_hi) && reaches(st.q1, st.q3, y_lo, y_hi))
+                || (reaches(x - hw * 0.5, x + hw * 0.5, x_lo, x_hi)
+                    && reaches(st.whisker_low, st.whisker_high, y_lo, y_hi)))
+                return true;
+        }
+    }
+    else if (const auto* vs = dynamic_cast<const ViolinSeries*>(&s))
+        return any_triangle(vs->fill_verts(), in_box);
+    else if (const auto* band = dynamic_cast<const BandSeries*>(&s))
+        return any_triangle(band->fill_verts(), in_box);
     return false;
 }
 

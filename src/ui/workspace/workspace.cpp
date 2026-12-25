@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <limits>
 #include <unordered_set>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -21,6 +22,8 @@
 #include "ipc/annotation_state.hpp"
 #include "ipc/axes_format_state.hpp"
 #include "series_color_source.hpp"
+#include "ui/data/csv_plot.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "workspace_document.hpp"
 
 namespace spectra
@@ -100,21 +103,26 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
     std::ostringstream os;
     os << "{\n";
     os << "  \"version\": " << data.version << ",\n";
+    auto write_dirs = [&os](const char* key, const std::vector<std::string>& dirs)
+    {
+        if (dirs.empty())
+            return;
+        os << "  \"" << key << "\": [";
+        for (size_t i = 0; i < dirs.size(); ++i)
+            os << (i ? ", " : "") << '"' << escape_json(dirs[i]) << '"';
+        os << "],\n";
+    };
     if (data.layout_only)
     {
         os << "  \"layout_only\": true,\n";
         os << "  \"layout_version\": " << WorkspaceData::LAYOUT_VERSION << ",\n";
-        auto write_dirs = [&os](const char* key, const std::vector<std::string>& dirs)
-        {
-            if (dirs.empty())
-                return;
-            os << "  \"" << key << "\": [";
-            for (size_t i = 0; i < dirs.size(); ++i)
-                os << (i ? ", " : "") << '"' << escape_json(dirs[i]) << '"';
-            os << "],\n";
-        };
         write_dirs("data_dirs", data.data_dirs);
         write_dirs("data_dirs_rel", data.data_dirs_rel);
+        write_dirs("data_logs", data.data_logs);
+    }
+    else
+    {
+        write_dirs("source_files", data.source_files);
     }
     os << R"(  "theme_name": ")" << escape_json(data.theme_name) << "\",\n";
     os << "  \"active_figure_index\": " << data.active_figure_index << ",\n";
@@ -167,10 +175,13 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
         {
             const auto& ax = fig.axes[ai];
             os << "        {\n";
+            // All digits: seconds since 1970 need them.
+            const auto digits = os.precision(std::numeric_limits<double>::max_digits10);
             os << "          \"x_min\": " << ax.x_min << ",\n";
             os << "          \"x_max\": " << ax.x_max << ",\n";
             os << "          \"y_min\": " << ax.y_min << ",\n";
             os << "          \"y_max\": " << ax.y_max << ",\n";
+            os.precision(digits);
             os << "          \"auto_fit\": " << (ax.auto_fit ? "true" : "false") << ",\n";
             os << "          \"grid_visible\": " << (ax.grid_visible ? "true" : "false") << ",\n";
             os << R"(          "x_label": ")" << escape_json(ax.x_label) << "\",\n";
@@ -291,8 +302,8 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
             const auto& t = fig.text_annotations[ti];
             os << "        {\n";
             os << "          \"axes_index\": " << t.axes_index << ",\n";
-            os << "          \"x\": " << t.x << ",\n";
-            os << "          \"y\": " << t.y << ",\n";
+            os << std::format("          \"x\": {},\n", t.x);
+            os << std::format("          \"y\": {},\n", t.y);
             os << R"(          "text": ")" << escape_json_text(t.text) << "\",\n";
             os << "          \"has_color\": " << (t.has_color ? "true" : "false") << ",\n";
             os << "          \"color_r\": " << t.color_r << ",\n";
@@ -303,8 +314,8 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
             os << "          \"halign\": " << t.halign << ",\n";
             os << "          \"valign\": " << t.valign << ",\n";
             os << "          \"has_arrow\": " << (t.has_arrow ? "true" : "false") << ",\n";
-            os << "          \"arrow_x\": " << t.arrow_x << ",\n";
-            os << "          \"arrow_y\": " << t.arrow_y << ",\n";
+            os << std::format("          \"arrow_x\": {},\n", t.arrow_x);
+            os << std::format("          \"arrow_y\": {},\n", t.arrow_y);
             if (!t.style.empty())
             {
                 os << "          \"style\": [";
@@ -397,7 +408,7 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
         for (size_t si = 0; si < t.steps.size(); ++si)
         {
             const auto& s = t.steps[si];
-            os << "        {\"type\": " << s.type << ", \"param\": " << s.param
+            os << "        {\"type\": " << s.type << ", \"param\": " << std::format("{}", s.param)
                << ", \"enabled\": " << (s.enabled ? "true" : "false") << "}";
             if (si + 1 < t.steps.size())
                 os << ",";
@@ -746,8 +757,45 @@ static std::vector<std::string> parse_json_string_array(const std::string& json,
     return out;
 }
 
+// Every bracket has its partner and nothing follows the last one: false for a
+// file that was cut off.
+static bool json_is_complete(const std::string& json)
+{
+    std::string open;
+    for (size_t i = 0; i < json.size(); ++i)
+    {
+        const char c = json[i];
+        if (c == '"')
+        {
+            for (++i; i < json.size() && json[i] != '"'; ++i)
+                if (json[i] == '\\')
+                    ++i;
+            if (i >= json.size() || open.empty())
+                return false;
+        }
+        else if (c == '{' || c == '[')
+        {
+            open += c;
+        }
+        else if (c == '}' || c == ']')
+        {
+            if (open.empty() || open.back() != (c == '}' ? '{' : '['))
+                return false;
+            open.pop_back();
+            if (open.empty())
+                return std::all_of(json.begin() + static_cast<std::ptrdiff_t>(i) + 1,
+                                   json.end(),
+                                   [](char r)
+                                   { return r == ' ' || r == '\t' || r == '\r' || r == '\n'; });
+        }
+    }
+    return false;
+}
+
 bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
 {
+    if (!json_is_complete(json))
+        return false;
     data.version = static_cast<uint32_t>(read_number_value(json, "version", 1));
     if (data.version > WorkspaceData::FORMAT_VERSION)
         return false;
@@ -759,6 +807,11 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
     {
         data.data_dirs     = parse_json_string_array(json, "data_dirs");
         data.data_dirs_rel = parse_json_string_array(json, "data_dirs_rel");
+        data.data_logs     = parse_json_string_array(json, "data_logs");
+    }
+    else
+    {
+        data.source_files = parse_json_string_array(json, "source_files");
     }
 
     data.theme_name = read_string_value(json, "theme_name");
@@ -819,10 +872,10 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
         for (const auto& ax_json : ax_objects)
         {
             WorkspaceData::AxisState ax;
-            ax.x_min        = static_cast<float>(read_number_value(ax_json, "x_min", 0));
-            ax.x_max        = static_cast<float>(read_number_value(ax_json, "x_max", 1));
-            ax.y_min        = static_cast<float>(read_number_value(ax_json, "y_min", 0));
-            ax.y_max        = static_cast<float>(read_number_value(ax_json, "y_max", 1));
+            ax.x_min        = read_number_value(ax_json, "x_min", 0);
+            ax.x_max        = read_number_value(ax_json, "x_max", 1);
+            ax.y_min        = read_number_value(ax_json, "y_min", 0);
+            ax.y_max        = read_number_value(ax_json, "y_max", 1);
             ax.auto_fit     = read_bool_value(ax_json, "auto_fit", true);
             ax.grid_visible = read_bool_value(ax_json, "grid_visible", true);
             ax.x_label      = read_string_value(ax_json, "x_label");
@@ -949,8 +1002,8 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
         {
             WorkspaceData::TextAnnotationState t;
             t.axes_index = static_cast<size_t>(read_number_value(t_json, "axes_index", 0));
-            t.x          = static_cast<float>(read_number_value(t_json, "x", 0));
-            t.y          = static_cast<float>(read_number_value(t_json, "y", 0));
+            t.x          = read_number_value(t_json, "x", 0);
+            t.y          = read_number_value(t_json, "y", 0);
             t.text       = read_string_value(t_json, "text");
             t.has_color  = read_bool_value(t_json, "has_color", false);
             t.color_r    = static_cast<float>(read_number_value(t_json, "color_r", 0));
@@ -961,8 +1014,8 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
             t.halign     = static_cast<int>(read_number_value(t_json, "halign", 0));
             t.valign     = static_cast<int>(read_number_value(t_json, "valign", 2));
             t.has_arrow  = read_bool_value(t_json, "has_arrow", false);
-            t.arrow_x    = static_cast<float>(read_number_value(t_json, "arrow_x", 0));
-            t.arrow_y    = static_cast<float>(read_number_value(t_json, "arrow_y", 0));
+            t.arrow_x    = read_number_value(t_json, "arrow_x", 0);
+            t.arrow_y    = read_number_value(t_json, "arrow_y", 0);
             t.visible    = read_bool_value(t_json, "visible", true);
             t.style      = parse_json_number_array(t_json, "style");
             fig.text_annotations.push_back(std::move(t));
@@ -1059,7 +1112,7 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
             {
                 WorkspaceData::TransformState::Step step;
                 step.type    = static_cast<int>(read_number_value(s_json, "type", 0));
-                step.param   = static_cast<float>(read_number_value(s_json, "param", 0));
+                step.param   = read_number_value(s_json, "param", 0);
                 step.enabled = read_bool_value(s_json, "enabled", true);
                 ts.steps.push_back(step);
             }
@@ -1210,9 +1263,7 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
             fs.suptitle           = fig->suptitle();
         }
 
-        // Capture axes: use all_axes() if populated (mixed/3D figures),
-        // otherwise fall back to axes() (2D-only figures).
-        const bool has_all_axes = !fig->all_axes().empty();
+        const std::vector<AxesBase*> cells = axes_by_cell(*fig);
 
         // Helper lambda to capture a single AxesBase
         auto capture_axes_base = [&](const AxesBase* ax_base, size_t axes_idx)
@@ -1269,7 +1320,7 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
                 as.x_max        = xlim.max;
                 as.y_min        = ylim.min;
                 as.y_max        = ylim.max;
-                as.auto_fit     = false;
+                as.auto_fit     = !view_differs_from_fit(*ax2d);
                 as.grid_visible = ax2d->grid_enabled();
                 as.x_label      = ax2d->get_xlabel();
                 as.y_label      = ax2d->get_ylabel();
@@ -1314,24 +1365,8 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
             fs.axes.push_back(std::move(as));
         };
 
-        if (has_all_axes)
-        {
-            size_t axes_idx = 0;
-            for (const auto& ax_base : fig->all_axes())
-            {
-                capture_axes_base(ax_base.get(), axes_idx);
-                ++axes_idx;
-            }
-        }
-        else
-        {
-            size_t axes_idx = 0;
-            for (const auto& ax : fig->axes())
-            {
-                capture_axes_base(ax.get(), axes_idx);
-                ++axes_idx;
-            }
-        }
+        for (size_t ai = 0; ai < cells.size(); ++ai)
+            capture_axes_base(cells[ai], ai);
 
         // Capture series: iterate the same axes list used above
         auto capture_series_from = [&](const AxesBase* ax_base, size_t axes_idx)
@@ -1366,6 +1401,7 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
                 ss.opacity      = s->opacity();
                 ss.axes_index   = static_cast<int>(axes_idx);
                 ss.binding      = s->data_binding();
+                ss.reference    = s->is_reference_line();
                 ss.line_style   = static_cast<int>(s->line_style());
                 ss.marker_style = static_cast<int>(s->marker_style());
 
@@ -1424,16 +1460,8 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
             }
         };
 
-        if (has_all_axes)
-        {
-            for (size_t ai = 0; ai < fig->all_axes().size(); ++ai)
-                capture_series_from(fig->all_axes()[ai].get(), ai);
-        }
-        else
-        {
-            for (size_t ai = 0; ai < fig->axes().size(); ++ai)
-                capture_series_from(fig->axes()[ai].get(), ai);
-        }
+        for (size_t ai = 0; ai < cells.size(); ++ai)
+            capture_series_from(cells[ai], ai);
 
         data.figures.push_back(std::move(fs));
     }
@@ -1468,6 +1496,26 @@ std::unique_ptr<Figure> Workspace::build_figure(const WorkspaceData::FigureState
     return fig;
 }
 
+std::string Workspace::find_source_file(const std::string& saved, const std::string& workspace_path)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (fs::exists(saved, ec))
+        return saved;
+    const fs::path folder = fs::absolute(workspace_path, ec).parent_path();
+    // /old/project/data/a.csv: project/data/a.csv, data/a.csv, a.csv.
+    const fs::path relative = fs::path(saved).relative_path();
+    for (auto from = relative.begin(); from != relative.end(); ++from)
+    {
+        fs::path candidate = folder;
+        for (auto part = from; part != relative.end(); ++part)
+            candidate /= *part;
+        if (fs::is_regular_file(candidate, ec))
+            return candidate.string();
+    }
+    return saved;
+}
+
 void Workspace::set_layout_data_dirs(WorkspaceData&                  data,
                                      const std::vector<std::string>& abs_dirs,
                                      const std::string&              layout_path)
@@ -1481,15 +1529,45 @@ void Workspace::set_layout_data_dirs(WorkspaceData&                  data,
     {
         if (dir.empty())
             continue;
-        const std::string abs = fs::absolute(fs::path(dir), ec).lexically_normal().string();
-        if (std::find(data.data_dirs.begin(), data.data_dirs.end(), abs) != data.data_dirs.end())
-            continue;
-        fs::path rel = fs::path(abs).lexically_relative(base);
-        if (rel.empty())
-            rel = ".";
-        data.data_dirs.push_back(abs);
-        data.data_dirs_rel.push_back(rel.generic_string());
+        // The layout is shared: an absolute folder, which often holds the user's
+        // name, is written only when there is no relative one (another drive).
+        const fs::path abs  = fs::absolute(fs::path(dir), ec).lexically_normal();
+        const fs::path rel  = abs.lexically_relative(base);
+        auto&          dirs = rel.empty() ? data.data_dirs : data.data_dirs_rel;
+        std::string    text = rel.empty() ? abs.string() : rel.generic_string();
+        if (std::find(dirs.begin(), dirs.end(), text) == dirs.end())
+            dirs.push_back(std::move(text));
     }
+}
+
+void Workspace::set_layout_logs(WorkspaceData&                  data,
+                                const std::vector<std::string>& logs,
+                                const std::string&              layout_path)
+{
+    namespace fs = std::filesystem;
+    data.data_logs.clear();
+    std::error_code ec;
+    const fs::path  base = fs::absolute(fs::path(layout_path), ec).parent_path().lexically_normal();
+    for (const std::string& log : logs)
+    {
+        const fs::path abs  = fs::absolute(fs::path(log), ec).lexically_normal();
+        const fs::path rel  = abs.lexically_relative(base);
+        std::string    text = (rel.empty() ? abs : rel).generic_string();
+        if (std::find(data.data_logs.begin(), data.data_logs.end(), text) == data.data_logs.end())
+            data.data_logs.push_back(std::move(text));
+    }
+}
+
+std::vector<std::string> Workspace::layout_logs(const WorkspaceData& data,
+                                                const std::string&   layout_path)
+{
+    namespace fs = std::filesystem;
+    std::error_code          ec;
+    const fs::path           base = fs::absolute(fs::path(layout_path), ec).parent_path();
+    std::vector<std::string> out;
+    for (const std::string& log : data.data_logs)
+        out.push_back((base / log).lexically_normal().string());
+    return out;
 }
 
 std::vector<std::string> Workspace::layout_search_dirs(const WorkspaceData&            data,
@@ -1526,6 +1604,7 @@ void Workspace::make_layout(WorkspaceData& data)
     for (auto& fig : data.figures)
     {
         fig.is_modified = false;
+        std::erase_if(fig.series, [](const auto& s) { return s.reference && s.binding.empty(); });
         for (auto& s : fig.series)
             s.point_count = 0;   // no data in a layout
     }
@@ -1547,8 +1626,17 @@ std::unique_ptr<Figure> Workspace::build_layout_figure(const WorkspaceData::Figu
     {
         const auto& as = state.axes[ai];
         if (as.is_3d)
-            continue;
-        if (Axes* ax = fig->get_axes(ai))
+        {
+            // apply() sets the label of z.
+            if (ai < fig->all_axes().size())
+                if (auto* solid = dynamic_cast<Axes3D*>(fig->all_axes()[ai].get()))
+                {
+                    solid->xlabel(as.x_label);
+                    solid->ylabel(as.y_label);
+                    solid->title(as.title);
+                }
+        }
+        else if (Axes* ax = fig->get_axes(ai))
         {
             ax->xlabel(as.x_label);
             ax->ylabel(as.y_label);
@@ -1590,8 +1678,7 @@ std::unique_ptr<Figure> Workspace::build_layout_figure(const WorkspaceData::Figu
         s->opacity(ss.opacity);
         if (ss.line_style >= 0 && ss.line_style <= static_cast<int>(LineStyle::DashDotDot))
             s->line_style(static_cast<LineStyle>(ss.line_style));
-        if (ss.marker_style >= 0
-            && ss.marker_style <= static_cast<int>(MarkerStyle::FilledTriangleUp))
+        if (ss.marker_style >= 0 && ss.marker_style < MARKER_STYLE_COUNT)
             s->marker_style(static_cast<MarkerStyle>(ss.marker_style));
         if (auto* ls = dynamic_cast<LineSeries*>(s))
         {
@@ -1665,8 +1752,7 @@ bool Workspace::apply(const WorkspaceData& data, std::vector<Figure*>& figures)
         fig->share_x(ShareAxes::None);
         fig->share_y(ShareAxes::None);
 
-        // Apply axes: use all_axes() if populated, else axes()
-        const bool has_all_axes = !fig->all_axes().empty();
+        const std::vector<AxesBase*> cells = axes_by_cell(*fig);
 
         auto apply_to_axes_base = [&](AxesBase* ax_base, size_t ai)
         {
@@ -1756,16 +1842,8 @@ bool Workspace::apply(const WorkspaceData& data, std::vector<Figure*>& figures)
             }
         };
 
-        if (has_all_axes)
-        {
-            for (size_t ai = 0; ai < fs.axes.size() && ai < fig->all_axes().size(); ++ai)
-                apply_to_axes_base(fig->all_axes()[ai].get(), ai);
-        }
-        else
-        {
-            for (size_t ai = 0; ai < fs.axes.size() && ai < fig->axes().size(); ++ai)
-                apply_to_axes_base(fig->axes()[ai].get(), ai);
-        }
+        for (size_t ai = 0; ai < cells.size(); ++ai)
+            apply_to_axes_base(cells[ai], ai);
 
         // Shared axes, once the axes and their limits are in place.
         fig->share_x(target_share_x);
@@ -1807,16 +1885,8 @@ bool Workspace::apply(const WorkspaceData& data, std::vector<Figure*>& figures)
             }
         };
 
-        if (has_all_axes)
-        {
-            for (const auto& ax_base : fig->all_axes())
-                apply_series_vis(ax_base.get());
-        }
-        else
-        {
-            for (const auto& ax : fig->axes())
-                apply_series_vis(ax.get());
-        }
+        for (AxesBase* ax : cells)
+            apply_series_vis(ax);
     }
     return true;
 }

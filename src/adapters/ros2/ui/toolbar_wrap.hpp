@@ -3,6 +3,7 @@
 // Rows of controls that wrap in a narrow (docked) panel.
 
 #ifdef SPECTRA_USE_IMGUI
+    #include <algorithm>
     #include <imgui.h>
 
 namespace spectra::adapters::ros2
@@ -30,6 +31,16 @@ inline float checkbox_width(const char* label)
 {
     return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x
            + ImGui::CalcTextSize(label).x;
+}
+
+// Where SameLine() puts a control of `width` at the right end of a row that starts at the
+// cursor with `label`.  Call it before the row's Selectable, which needs
+// ImGuiSelectableFlags_AllowOverlap so that the control gets its clicks.
+inline float row_end_x(const char* label, float width)
+{
+    const float x = ImGui::GetCursorPosX();
+    return std::max(x + ImGui::GetContentRegionAvail().x - width,
+                    x + ImGui::CalcTextSize(label).x + ImGui::GetStyle().ItemSpacing.x);
 }
 
 }   // namespace spectra::adapters::ros2

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "core/axis_text_style.hpp"
+#include "core/text_metrics.hpp"
 #include "core/label_layout.hpp"
 #include "render/text_fit.hpp"
 #include "render/text_renderer.hpp"
@@ -246,7 +247,7 @@ std::vector<SvgText> parse_texts(const std::string& svg)
         const std::string tag = svg.substr(pos, gt - pos);
         SvgText           t;
         t.x            = attr_float(tag, "x");
-        t.font_px      = attr_float(tag, "font-size");
+        t.font_px      = attr_float(tag, "font-size") / inter_em_px(1.0f);
         const size_t a = tag.find(" text-anchor=\"");
         if (a != std::string::npos)
             t.anchor = tag.substr(a + 14, tag.find('"', a + 14) - (a + 14));
@@ -259,7 +260,7 @@ std::vector<SvgText> parse_texts(const std::string& svg)
 
 Interval svg_bounds(const SvgText& t)
 {
-    const float w = svg_estimate(t.content, t.font_px);
+    const float w = svg_estimate(t.content, inter_em_px(t.font_px));
     if (t.anchor == "middle")
         return {t.x - w * 0.5f, t.x + w * 0.5f};
     if (t.anchor == "end")
@@ -423,10 +424,10 @@ TEST(LabelLayoutSvg, TitleShrinksSmoothlyBetweenTiers)
         const SvgText* tt    = find_label(texts, title);
         ASSERT_NE(tt, nullptr) << w;
         SCOPED_TRACE("width " + std::to_string(w) + " font " + std::to_string(tt->font_px));
-        EXPECT_GE(tt->font_px, THEME_LABEL_FONT_PX - 1e-3f);
-        EXPECT_LE(tt->font_px, 18.0f + 1e-3f);
-        EXPECT_GE(tt->font_px, prev_px - 1e-3f);   // never larger in a narrower figure
-        if (tt->font_px > THEME_LABEL_FONT_PX + 1e-3f)
+        EXPECT_GE(tt->font_px, THEME_LABEL_FONT_PX - 0.01f);
+        EXPECT_LE(tt->font_px, 18.0f + 0.01f);
+        EXPECT_GE(tt->font_px, prev_px - 0.01f);   // never larger in a narrower figure
+        if (tt->font_px > THEME_LABEL_FONT_PX + 0.01f)
         {
             EXPECT_EQ(tt->content, title);   // only ellipsized at the Label size
         }

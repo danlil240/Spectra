@@ -2,6 +2,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <fstream>
 #include <memory>
 #include <vector>
 #include <spectra/axes.hpp>
@@ -227,6 +228,46 @@ TEST_F(WindowUIContextBuilderTest, HtmlTableExportAsksWhereToWrite)
     EXPECT_EQ(ui_ctx->toasts.toasts().back().title, "Exported table.html");
 }
 
+// The CSV export wrote over the recording it had plotted.
+TEST_F(WindowUIContextBuilderTest, KnowsTheCsvFilesThatArePlotted)
+{
+    WindowUIContextBuildOptions options;
+    options.registry               = &registry_;
+    options.theme_mgr              = &theme_mgr_;
+    options.initial_figure_id      = primary_id_;
+    options.active_figure          = &active_figure_;
+    options.active_figure_id       = &active_figure_id_;
+    options.plugin_manager         = &plugin_manager_;
+    options.export_format_registry = &export_registry_;
+    options.overlay_registry       = &overlay_registry_;
+    options.series_clipboard       = &shared_clipboard_;
+
+    auto ui_ctx = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    ASSERT_NE(active_figure_, nullptr);
+
+    namespace fs       = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "spectra_test_plotted_csv";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string file  = (dir / "s.csv").string();
+    const std::string other = (dir / "other.csv").string();
+    std::ofstream(file) << "t,v\n0,1\n";
+    std::ofstream(other) << "t,v\n0,1\n";
+    ui_ctx->layout_session.csv_provider().set_file("s.csv", file);
+
+    ASSERT_TRUE(ui_ctx->is_plotted_file);
+    EXPECT_FALSE(ui_ctx->is_plotted_file(file));
+    auto& line =
+        active_figure_->subplot(1, 1, 1).line(std::vector<float>{0.0f}, std::vector<float>{1.0f});
+    line.set_data_binding("csv://s.csv?x=t#v");
+    EXPECT_TRUE(ui_ctx->is_plotted_file(file));
+    EXPECT_TRUE(ui_ctx->is_plotted_file((dir / "." / "s.csv").string()));
+    EXPECT_FALSE(ui_ctx->is_plotted_file(other));
+    EXPECT_FALSE(ui_ctx->is_plotted_file((dir / "new.csv").string()));
+    fs::remove_all(dir);
+}
+
 // QA S6-06: the first export started in $HOME (or wherever an earlier session
 // exported), not next to the data on screen.
 TEST(ExportStartDir, LastExportThenDataThenDocumentThenEarlierSession)
@@ -416,6 +457,41 @@ TEST_F(WindowUIContextBuilderTest, FileHistogramNextToA3DPlotGetsANewFigure)
         EXPECT_TRUE(in3d.series().empty());
         EXPECT_EQ(mixed.get_axes(static_cast<size_t>(cell_3d - 1)), nullptr);
     }
+}
+
+// A double-click on a field of the Log Browser adds it to the plot that was clicked last, not
+// always to the first one.
+TEST_F(WindowUIContextBuilderTest, FieldFromTheLogBrowserGoesToThePlotClickedLast)
+{
+    WindowUIContextBuildOptions options;
+    options.registry                 = &registry_;
+    options.theme_mgr                = &theme_mgr_;
+    options.initial_figure_id        = secondary_id_;
+    options.create_imgui_integration = true;
+    auto ui_ctx                      = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    auto& logs = ui_ctx->log_browser_panel;
+    ASSERT_TRUE(
+        logs.open_file(std::string(SPECTRA_SOURCE_DIR) + "/tests/data/ulog/px4_fixture.ulg"));
+    const uint32_t file = logs.files().front().id;
+
+    Figure& figure = *registry_.get(secondary_id_);
+    Axes&   first  = figure.subplot(2, 1, 1);
+    Axes&   second = figure.subplot(2, 1, 2);
+    first.set_viewport({50.0f, 20.0f, 300.0f, 100.0f});
+    second.set_viewport({50.0f, 150.0f, 300.0f, 100.0f});
+    second.title("Below");
+    ASSERT_NE(logs.plot_payload({file, 0}), nullptr);
+    EXPECT_EQ(first.series().size(), 1u);
+
+    auto& input = ui_ctx->input_handler;
+    input.set_figure(&figure);
+    input.on_mouse_button(0, 1, 0, 200.0, 200.0);
+    input.on_mouse_button(0, 0, 0, 200.0, 200.0);
+    ASSERT_NE(logs.plot_payload({file, 1}), nullptr);
+    EXPECT_EQ(first.series().size(), 1u);
+    EXPECT_EQ(second.series().size(), 1u);
+    EXPECT_NE(logs.status().find("in Below"), std::string::npos) << logs.status();
 }
 
 // A field of the Log Browser is one undo step, in a plot that is there and in the one made for

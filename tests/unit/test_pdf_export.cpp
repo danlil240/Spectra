@@ -497,7 +497,7 @@ TEST(PdfExport, MathtextIsSetRunByRun)
                              { return t.find('$') != std::string::npos; }));
     // The scripts are set at 70% of the 18 px title size.
     const std::string c = all_content(pdf);
-    EXPECT_NE(c.find("/F1 12.6 Tf"), std::string::npos);
+    EXPECT_NE(c.find("/F1 10.414 Tf"), std::string::npos);
 }
 
 // A rotated mathtext annotation with a halo and a box: every run is drawn in
@@ -556,9 +556,10 @@ TEST(PdfExport, AxisStyleFontSizesReachTheText)
     const MiniPdf pdf(PdfExporter::to_string(fig));
     ASSERT_TRUE(pdf.ok()) << pdf.error();
     const std::string c = all_content(pdf);
-    EXPECT_NE(c.find("/F1 30 Tf"), std::string::npos) << "axis labels";
-    EXPECT_NE(c.find("/F1 40 Tf"), std::string::npos) << "title";
-    EXPECT_NE(c.find("/F1 20 Tf"), std::string::npos) << "tick labels";
+    // Em sizes: a font size is the height from ascender to descender.
+    EXPECT_NE(c.find("/F1 24.794 Tf"), std::string::npos) << "axis labels";
+    EXPECT_NE(c.find("/F1 33.059 Tf"), std::string::npos) << "title";
+    EXPECT_NE(c.find("/F1 16.529 Tf"), std::string::npos) << "tick labels";
 }
 
 // ─── Transparency, markers, fills ──────────────────────────────────────────

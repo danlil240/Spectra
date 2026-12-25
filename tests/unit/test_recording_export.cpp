@@ -648,6 +648,127 @@ TEST(RecordingSessionGIF, BasicGifExport)
     fs::remove(path);
 }
 
+// How long each picture of the file is shown, in 10 ms.
+static std::vector<int> gif_delays(const std::string& path)
+{
+    std::ifstream        in(path, std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+    std::vector<int>     delays;
+    for (size_t i = 0; i + 7 < bytes.size(); ++i)
+        if (bytes[i] == 0x21 && bytes[i + 1] == 0xF9 && bytes[i + 2] == 0x04)
+            delays.push_back(bytes[i + 4] | bytes[i + 5] << 8);
+    return delays;
+}
+
+// Each picture has another colour.
+static bool fill_with_frame_number(uint32_t frame, float, uint8_t* rgba, uint32_t w, uint32_t h)
+{
+    std::memset(rgba, static_cast<int>(frame % 200), size_t{w} * h * 4);
+    return true;
+}
+
+// A GIF counts in 10 ms: 30 pictures per second were shown for 30 ms each, which is
+// 10 % too fast, and 60 for 20 ms, which is 20 % too slow.
+TEST(RecordingSessionGIF, PlaysAtTheSpeedOfTheRecording)
+{
+    namespace fs           = std::filesystem;
+    const std::string path = (fs::temp_directory_path() / "spectra_test_speed.gif").string();
+    for (const float fps : {15.0f, 30.0f, 60.0f, 120.0f})
+    {
+        SCOPED_TRACE(fps);
+        RecordingSession rs;
+        RecordingConfig  cfg;
+        cfg.output_path = path;
+        cfg.format      = RecordingFormat::GIF;
+        cfg.width       = 8;
+        cfg.height      = 8;
+        cfg.fps         = fps;
+        cfg.end_time    = 1.0f;
+        ASSERT_TRUE(rs.begin(cfg, fill_with_frame_number));
+        ASSERT_TRUE(rs.run_all());
+        int total = 0;
+        for (const int delay : gif_delays(path))
+        {
+            total += delay;
+            EXPECT_GE(delay, 2);   // viewers show shorter ones for 100 ms
+        }
+        EXPECT_NEAR(total, 100, 1);
+    }
+    fs::remove(path);
+}
+
+// Every picture was kept in memory until the end: 2 MB each in full HD.
+TEST(RecordingSessionGIF, PicturesGoToTheFileAsTheyCome)
+{
+    namespace fs           = std::filesystem;
+    const std::string path = (fs::temp_directory_path() / "spectra_test_stream.gif").string();
+    RecordingSession  rs;
+    RecordingConfig   cfg;
+    cfg.output_path = path;
+    cfg.format      = RecordingFormat::GIF;
+    cfg.width       = 64;
+    cfg.height      = 64;
+    cfg.fps         = 10.0f;
+    cfg.end_time    = 10.0f;
+    ASSERT_TRUE(rs.begin(cfg, fill_gradient));
+    const auto at_start = fs::file_size(path);
+    for (int i = 0; i < 5; ++i)
+        rs.advance();
+    const auto after_five = fs::file_size(path);
+    EXPECT_GT(after_five, at_start);
+    rs.advance();
+    EXPECT_GT(fs::file_size(path), after_five);
+    rs.cancel();
+    EXPECT_FALSE(fs::exists(path));
+}
+
+// The whole recording ran before the error came.
+TEST(RecordingSessionGIF, AFileThatCannotBeWrittenIsAnErrorAtOnce)
+{
+    namespace fs        = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "spectra_test_not_a_folder";
+    std::ofstream(file) << "x";
+    RecordingSession rs;
+    RecordingConfig  cfg;
+    cfg.output_path = (file / "a.gif").string();
+    cfg.format      = RecordingFormat::GIF;
+    cfg.width       = 8;
+    cfg.height      = 8;
+    cfg.end_time    = 1.0f;
+    EXPECT_FALSE(rs.begin(cfg, fill_gradient));
+    EXPECT_NE(rs.error().find("a.gif"), std::string::npos) << rs.error();
+    fs::remove(file);
+}
+
+#ifdef __linux__
+TEST(RecordingSessionGIF, AFullDiskIsAnError)
+{
+    namespace fs         = std::filesystem;
+    const fs::path dir   = fs::temp_directory_path() / "spectra_test_full_disk";
+    const auto     error = [&](RecordingFormat format, const std::string& name)
+    {
+        RecordingSession rs;
+        RecordingConfig  cfg;
+        cfg.output_path = (dir / name).string();
+        cfg.format      = format;
+        cfg.width       = 8;
+        cfg.height      = 8;
+        cfg.fps         = 10.0f;
+        cfg.end_time    = 0.1f;
+        EXPECT_TRUE(rs.begin(cfg, fill_gradient));
+        EXPECT_FALSE(rs.run_all());
+        return rs.error();
+    };
+    fs::remove_all(dir);
+    fs::create_directories(dir / "frames");
+    fs::create_symlink("/dev/full", dir / "a.gif");
+    fs::create_symlink("/dev/full", dir / "frames" / "frame_0000.png");
+    EXPECT_NE(error(RecordingFormat::GIF, "a.gif").find("a.gif"), std::string::npos);
+    EXPECT_NE(error(RecordingFormat::PNG_Sequence, "frames").find("frame_0000"), std::string::npos);
+    fs::remove_all(dir);
+}
+#endif
+
 // A picture that repeats is stored once and shown longer.
 TEST(RecordingSessionGIF, ARepeatedPictureIsShownLonger)
 {
@@ -672,15 +793,8 @@ TEST(RecordingSessionGIF, ARepeatedPictureIsShownLonger)
                  }));
     ASSERT_TRUE(rs.run_all());
 
-    std::ifstream        in(path, std::ios::binary);
-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
-    in.close();
+    EXPECT_EQ(gif_delays(path), (std::vector<int>{40, 10, 10}));
     fs::remove(path);
-    std::vector<int> delays;   // of the graphic control extensions, in 10 ms
-    for (size_t i = 0; i + 7 < bytes.size(); ++i)
-        if (bytes[i] == 0x21 && bytes[i + 1] == 0xF9 && bytes[i + 2] == 0x04)
-            delays.push_back(bytes[i + 4] | bytes[i + 5] << 8);
-    EXPECT_EQ(delays, (std::vector<int>{40, 10, 10}));
 }
 
 // ─── GIF pictures read back ──────────────────────────────────────────────────
@@ -765,8 +879,8 @@ static size_t wrong_gif_pixels(const std::vector<uint8_t>&              gif,
 // Reads the codes of the first picture as the standard says. True if the end code closes it.
 static bool gif_picture_has_end_code(const std::vector<uint8_t>& gif)
 {
-    // Header and palette, loop extension, delay extension, picture header.
-    size_t pos = 13 + 3 * (size_t{2} << (gif[10] & 7)) + 19 + 8 + 10;
+    // Header, loop extension, delay extension, picture header with its palette.
+    size_t pos = 13 + 19 + 8 + 10 + 3 * (size_t{2} << (gif[49] & 7));
 
     const uint32_t       min_code_size = gif[pos++];
     std::vector<uint8_t> data;
@@ -803,7 +917,7 @@ TEST(RecordingSessionGIF, PicturesOfManyColoursReadBackTheSame)
     constexpr uint32_t                kSide = 160;
     std::mt19937                      rng(1);
     std::vector<std::vector<uint8_t>> pictures(4, std::vector<uint8_t>(kSide * kSide));
-    // The palette comes from the first picture: every colour is in it equally often.
+    // Every colour equally often.
     for (size_t i = 0; i < pictures[0].size(); ++i)
     {
         pictures[0][i] = static_cast<uint8_t>(i);
@@ -818,6 +932,15 @@ TEST(RecordingSessionGIF, PicturesOfManyColoursReadBackTheSame)
     const auto gif = record_gif(pictures, kSide, kSide);
     EXPECT_EQ(wrong_gif_pixels(gif, pictures), 0u);
     EXPECT_TRUE(gif_picture_has_end_code(gif));
+}
+
+// The colours of the first picture were used for all of them.
+TEST(RecordingSessionGIF, EachPictureHasItsOwnColours)
+{
+    const std::vector<std::vector<uint8_t>> pictures{std::vector<uint8_t>(64, 10),
+                                                     std::vector<uint8_t>(64, 200),
+                                                     std::vector<uint8_t>(64, 90)};
+    EXPECT_EQ(wrong_gif_pixels(record_gif(pictures, 8, 8), pictures), 0u);
 }
 
 // Also when the last code of a picture is the one after which the codes get a bit longer.

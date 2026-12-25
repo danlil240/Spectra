@@ -23,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -547,7 +548,7 @@ TEST(Px4DerivedTable, ComputesEulerErrorAndNormsFromAReader)
                                      std::vector<double>& ts,
                                      std::vector<double>& vs)
     {
-        ++reads;
+        reads += topic.starts_with("vehicle_attitude") ? 1 : 0;
         return read(topic, multi_id, path, ts, vs);
     };
     EulerCache cache;
@@ -586,6 +587,60 @@ TEST(Px4DerivedTable, ComputesEulerErrorAndNormsFromAReader)
                                         read,
                                         t,
                                         v));
+}
+
+// PX4 logs the attitude of a tailsitter as that of the multicopter all the time, but the setpoint
+// of the plane while it flies as one: they differed by 90 degrees of pitch.
+TEST(Px4DerivedTable, ATailsitterInForwardFlightIsShownAsThePlane)
+{
+    // The plane at roll 20, pitch 10, yaw 70 as its multicopter frame: turned back by 90 degrees.
+    const auto            plane = quat_from_euler_deg(20.0, 10.0, 70.0);
+    const double          h     = std::sqrt(0.5);
+    std::array<double, 4> logged{h * (plane[0] + plane[2]),
+                                 h * (plane[1] + plane[3]),
+                                 h * (plane[2] - plane[0]),
+                                 h * (plane[3] - plane[1])};
+    const auto            hover      = quat_from_euler_deg(3.0, 5.0, 70.0);
+    double                tailsitter = 1.0;
+    const FieldReader     read       = [&](const std::string& topic,
+                                 uint8_t,
+                                 const std::string&   path,
+                                 std::vector<double>& t,
+                                 std::vector<double>& v)
+    {
+        if (topic == "vehicle_status")
+        {
+            // A multicopter until 2 s and again from 4 s.
+            t = {0.0, 2.0, 4.0};
+            v = path == "vehicle_type" ? std::vector<double>{1.0, 2.0, 1.0}
+                                       : std::vector<double>(3, tailsitter);
+            return path == "vehicle_type" || path == "is_vtol_tailsitter";
+        }
+        const auto k = static_cast<size_t>(path[path.size() - 2] - '0');
+        t            = {1.0, 3.0, 5.0};
+        v            = {hover[k], topic == "vehicle_attitude" ? logged[k] : plane[k], hover[k]};
+        return true;
+    };
+    std::vector<double> t;
+    std::vector<double> v;
+    const auto          value = [&](const char* name)
+    {
+        EXPECT_TRUE(
+            compute_derived_signal(*find_derived_signal("vehicle_attitude", name), 0, read, t, v));
+        EXPECT_EQ(v.size(), 3u);
+        return v.size() == 3 ? v[1] : 0.0;
+    };
+    EXPECT_NEAR(value("roll_deg"), 20.0, 1e-9);
+    EXPECT_NEAR(v[0], 3.0, 1e-9);
+    EXPECT_NEAR(v[2], 3.0, 1e-9);
+    EXPECT_NEAR(value("pitch_deg"), 10.0, 1e-9);
+    EXPECT_NEAR(value("yaw_deg"), 70.0, 1e-9);
+    EXPECT_NEAR(value("pitch_error_deg"), 0.0, 1e-9);
+    // Every other vehicle is shown as logged.
+    tailsitter = 0.0;
+    EXPECT_NEAR(value("pitch_deg"),
+                quaternion_to_euler_deg(logged[0], logged[1], logged[2], logged[3]).pitch,
+                1e-9);
 }
 
 // ---------------------------------------------------------------------------
@@ -1002,6 +1057,48 @@ TEST(Px4DerivedFields, FormulaOverALog)
     EXPECT_NE(err.find("nope"), std::string::npos);
     EXPECT_FALSE(log.evaluate_formula_text("1 +", t, v, err));
     EXPECT_FALSE(err.empty());
+}
+
+// States were interpolated: "landed" took 0.25 and 0.75 between two samples, and a heading from
+// 170 to -170 degrees passed through 0.
+TEST(Px4DerivedFields, FormulasHoldStatesAndTurnAnglesTheShortWay)
+{
+    ULogBuilder b;
+    b.add_format("vehicle_local_position:uint64_t timestamp;float z");
+    b.add_format("vehicle_land_detected:uint64_t timestamp;bool landed;float height");
+    b.add_format("vehicle_global_position:uint64_t timestamp;float yaw");
+    b.add_subscription(0, 1, "vehicle_local_position");
+    b.add_subscription(0, 2, "vehicle_land_detected");
+    b.add_subscription(0, 3, "vehicle_global_position");
+    for (int i = 0; i <= 8; ++i)
+        add_row(b, 1, 1.0 + 0.25 * i, std::array<float, 1>{0.0f});
+    for (int i = 0; i <= 2; ++i)
+    {
+        uint8_t     row[5] = {static_cast<uint8_t>(i % 2)};
+        const float height = 4.0f * static_cast<float>(i % 2);
+        std::memcpy(row + 1, &height, sizeof(height));
+        b.add_data(2, static_cast<uint64_t>(1000000 * (1 + i)), row, sizeof(row));
+        add_row(b, 3, 1.0 + i, std::array<float, 1>{i % 2 == 1 ? -3.0f : 3.0f});
+    }
+    TempDir                      dir("states");
+    spectra::logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(b.write_to_file(dir.path("states.ulg"))));
+    const Px4LogFields  log(reader);
+    std::vector<double> t;
+    std::vector<double> v;
+    std::string         err;
+    const auto          with_z = [&](const std::string& field)
+    {
+        EXPECT_TRUE(log.evaluate_formula_text("vehicle_local_position.z * 0 + " + field, t, v, err))
+            << err;
+        return v;
+    };
+    EXPECT_EQ(with_z("vehicle_land_detected.landed"),
+              (std::vector<double>{0, 0, 0, 0, 1, 1, 1, 1, 0}));
+    EXPECT_EQ(with_z("vehicle_land_detected.height"),
+              (std::vector<double>{0, 1, 2, 3, 4, 3, 2, 1, 0}));
+    for (const double yaw : with_z("vehicle_global_position.yaw"))
+        EXPECT_GE(std::abs(yaw), 3.0 - 1e-6);
 }
 
 // ---------------------------------------------------------------------------

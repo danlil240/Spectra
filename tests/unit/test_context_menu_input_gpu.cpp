@@ -16,6 +16,8 @@
     #include "render/vulkan/vk_backend.hpp"
     #include "ui/app/pointer_move_replay.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/undo_manager.hpp"
+    #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/input/input.hpp"
     #include "ui/overlay/data_interaction.hpp"
@@ -97,6 +99,7 @@ class ContextMenuInputGpu : public ::testing::Test
         fi.display_h     = h_;
         fi.mouse_x       = mx;
         fi.mouse_y       = my;
+        fi.mouse_down[0] = left_down_;
         fi.mouse_down[1] = right_down;
         fi.mouse_wheel   = wheel;
         ui_->new_frame_headless(fi);
@@ -129,9 +132,10 @@ class ContextMenuInputGpu : public ::testing::Test
     InputHandler                      input_;
     DataInteraction                   di_;
     std::unique_ptr<ImGuiIntegration> ui_;
-    bool                              ready_ = false;
-    float                             w_     = 800.0f;
-    float                             h_     = 600.0f;
+    bool                              ready_     = false;
+    bool                              left_down_ = false;
+    float                             w_         = 800.0f;
+    float                             h_         = 600.0f;
 };
 
 }   // namespace
@@ -253,6 +257,207 @@ TEST_F(ContextMenuInputGpu, HoverTooltipFollowsTheFirstMoveOffAWindow)
     EXPECT_TRUE(input_.cursor_readout().valid);
     EXPECT_TRUE(di_.nearest_point().found) << "no hover tooltip for the line under the pointer";
     EXPECT_EQ(di_.nearest_point().series, line_);
+}
+
+// A text field that has the focus takes the keys, not the pointer over the plot:
+// the wheel zooms, and the press that ends the text is the plot's too.  With the
+// Annotate tool that press places the next note.
+TEST_F(ContextMenuInputGpu, APlotWorksWhileATextFieldHasTheFocus)
+{
+    di_.set_theme_manager(&tm_);
+    input_.set_data_interaction(&di_);
+    input_.set_tool_mode(ToolMode::Annotate);
+    const auto at = [&](float x, float y)
+    {
+        frame(x, y);
+        frame(x, y);
+        if (!ui_->wants_capture_mouse())
+            input_.on_mouse_move(x, y);
+        di_.update(input_.cursor_readout(), fig_);
+    };
+    // As the window's button callback routes them.
+    const auto click = [&](float x, float y)
+    {
+        at(x, y);
+        if (!ui_->wants_capture_mouse())
+            input_.on_mouse_button(0, 1, 0, x, y);
+        left_down_ = true;
+        frame(x, y);
+        di_.update(input_.cursor_readout(), fig_);
+        left_down_ = false;
+        input_.on_mouse_button(0, 0, 0, x, y);
+        frame(x, y);
+    };
+    const auto type = [&](const char* text)
+    {
+        frame(720.0f, 500.0f);
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        frame(720.0f, 500.0f);
+        frame(720.0f, 500.0f);
+    };
+    const auto& notes = di_.annotations().annotations();
+
+    click(600.0f, 100.0f);
+    ASSERT_EQ(notes.size(), 1u);
+    click(250.0f, 150.0f);   // the empty one goes
+    ASSERT_EQ(notes.size(), 1u);
+    EXPECT_NEAR(notes[0].data_x, 2.5, 0.01);
+    ASSERT_TRUE(notes[0].editing);
+    type("first");
+    ASSERT_TRUE(ImGui::GetIO().WantTextInput);
+
+    at(600.0f, 250.0f);
+    EXPECT_FALSE(ui_->wants_capture_mouse());
+    EXPECT_FALSE(ui_->wants_capture_mouse_at(600.0f, 250.0f));
+    ASSERT_TRUE(ImGui::GetIO().WantTextInput) << "the pointer took the focus away";
+
+    click(600.0f, 250.0f);
+    ASSERT_EQ(notes.size(), 2u) << "the click only ended the first note";
+    EXPECT_EQ(notes[0].text, "first");
+    type("second");
+    EXPECT_TRUE(notes[1].editing);
+
+    // Text being selected with the mouse keeps the pointer, also over the plot.
+    const ImGuiWindow* box = ImGui::GetCurrentContext()->ActiveIdWindow;
+    ASSERT_NE(box, nullptr);
+    const ImVec2 in = box->Rect().GetCenter();
+    frame(in.x, in.y);
+    left_down_ = true;
+    frame(in.x, in.y);
+    frame(250.0f, 250.0f);
+    EXPECT_TRUE(ui_->wants_capture_mouse());
+    EXPECT_TRUE(ui_->wants_capture_mouse_at(250.0f, 250.0f));
+}
+
+// A double-click on a legend entry (only this series, or all again) is one undo
+// step, from what was shown before it.
+TEST_F(ContextMenuInputGpu, ALegendDoubleClickIsOneUndoStep)
+{
+    di_.set_theme_manager(&tm_);
+    UndoManager      undo;
+    series_ops::Host host;
+    host.figure_ids = [] { return std::vector<FigureId>{1}; };
+    host.figure     = [this](FigureId id) { return id == 1 ? &fig_ : nullptr; };
+    host.undo       = &undo;
+    ui_->set_series_ops_host(host);
+    line_->label("a");
+    std::vector<float> x = {0.0f, 10.0f};
+    for (const char* name : {"b", "c"})
+        axes_->line(x, x).label(name);
+    const auto shown = [this]
+    {
+        std::string s;
+        for (const auto& series : axes_->series())
+            if (series->visible())
+                s += series->label();
+        return s;
+    };
+    frame(1.0f, 599.0f);
+    frame(1.0f, 599.0f);
+    const std::string  name = di_.legend().window_name(reinterpret_cast<uintptr_t>(&fig_), 0);
+    const ImGuiWindow* card = ImGui::FindWindowByName(name.c_str());
+    ASSERT_NE(card, nullptr);
+    const ImVec2 b            = card->Rect().GetCenter();   // the second of three rows
+    const auto   double_click = [&]
+    {
+        for (int i = 0; i < 60; ++i)
+            frame(b.x, b.y);
+        for (int i = 0; i < 2; ++i)
+        {
+            left_down_ = true;
+            frame(b.x, b.y);
+            left_down_ = false;
+            frame(b.x, b.y);
+        }
+    };
+
+    double_click();
+    EXPECT_EQ(shown(), "b");
+    double_click();
+    EXPECT_EQ(shown(), "abc");
+    EXPECT_EQ(undo.undo_count(), 2u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(shown(), "b");
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(shown(), "abc");
+}
+
+TEST_F(ContextMenuInputGpu, TheWheelScrollsThePageOverItsScrollbar)
+{
+    frame(1.0f, 1.0f);   // the layout
+    const Rect canvas = ui_->get_layout_manager().canvas_rect();
+    fig_.set_content_height(canvas.h + 300.0f);
+    const float x = canvas.x + canvas.w - 8.0f, y = canvas.y + canvas.h * 0.25f;
+    for (int i = 0; i < 3; ++i)
+        frame(x, y);
+    ASSERT_FLOAT_EQ(fig_.scroll_offset_y(), 0.0f);
+    frame(x, y, false, -2.0f);
+    EXPECT_FLOAT_EQ(fig_.scroll_offset_y(), 80.0f);
+    frame(canvas.x + canvas.w * 0.5f, y, false, -2.0f);
+    EXPECT_FLOAT_EQ(fig_.scroll_offset_y(), 80.0f);
+}
+
+// Shift and a box add to the selection, as Shift and a click do.
+TEST_F(ContextMenuInputGpu, AShiftBoxAddsToTheSelection)
+{
+    std::vector<float> x     = {0.0f, 10.0f};
+    Series*            other = &axes_->line(x, x);
+    const auto         box   = [&](std::vector<Series*> hits)
+    {
+        std::vector<DataInteraction::RectSelectedEntry> entries;
+        for (Series* s : hits)
+            entries.push_back({&fig_, axes_, 0, s, 0});
+        ui_->select_series_in_rect(entries);
+    };
+    const auto& sel = ui_->selection_context();
+    frame(1.0f, 599.0f);
+    box({line_});
+    ASSERT_TRUE(sel.is_selected(line_));
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+    frame(1.0f, 599.0f);
+    box({other});
+    EXPECT_TRUE(sel.is_selected(line_));
+    EXPECT_TRUE(sel.is_selected(other));
+    box({});
+    EXPECT_EQ(sel.selected_count(), 2u);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+    frame(1.0f, 599.0f);
+    box({other});
+    EXPECT_FALSE(sel.is_selected(line_));
+}
+
+// On a 3D plot every drag orbits: the tools that need a 2D one are dimmed.
+TEST_F(ContextMenuInputGpu, ToolsFor2DPlotsAreDimmedInA3DFigure)
+{
+    const auto tools = [this](bool dimmed, bool active)
+    {
+        ui::shell::SpectraNavRail       rail(ui_.get(), nullptr);
+        std::vector<ui::shell::NavItem> items;
+        rail.build_items(items);
+        std::string out;
+        for (const auto& item : items)
+            if (item.tool_mode && (!dimmed || item.dimmed) && (!active || item.is_active()))
+                out += item.label + " ";
+        return out;
+    };
+    ui_->set_interaction_mode(ToolMode::Measure);
+    frame(1.0f, 599.0f);
+    EXPECT_EQ(tools(true, false), "");
+    EXPECT_EQ(tools(false, true), "Measure ");
+
+    // Next to a 2D plot they stay, also when the pointer comes from the 3D one.
+    Axes3D& ax3d = fig_.subplot3d(1, 2, 2);
+    input_.set_active_axes_base(&ax3d);
+    frame(1.0f, 599.0f);
+    EXPECT_TRUE(ui_->plot_is_3d());
+    EXPECT_EQ(tools(true, false), "");
+    EXPECT_EQ(tools(false, true), "Measure ");
+
+    // An empty 2D slot is no plot.
+    fig_.axes_mut()[0].reset();
+    frame(1.0f, 599.0f);
+    EXPECT_EQ(tools(true, false), "Select Zoom Measure Annotate ROI ");
+    EXPECT_EQ(tools(false, true), "Pan ");
 }
 
 // While a window keeps the pointer, the dropped move waits.

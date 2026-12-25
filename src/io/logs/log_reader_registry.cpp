@@ -182,7 +182,7 @@ std::unique_ptr<LogReader> LogReaderRegistry::open(const std::string& path,
                                                    std::string*       error) const
 {
     auto reader = create_for(path, error);
-    if (reader && !reader->open(path))
+    if (reader && !reader->try_open(path))
     {
         if (error)
             *error = std::string(reader->format_name()) + ": " + reader->last_error();

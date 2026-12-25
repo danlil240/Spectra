@@ -122,6 +122,10 @@ class WindowManager
     // user picks Save or Don't Save.
     bool confirm_close(WindowContext& wctx, std::function<void()> again, uint64_t attempt);
 
+    // Brings the autosave of every window up to date, before the app ends
+    // without asking (log-out, kill).
+    void flush_autosaves();
+
     // The last figure of @p wctx went to another window: hides the window now
     // and destroys it with the next process_pending_closes(), without asking.
     void retire_window(WindowContext& wctx);
@@ -188,6 +192,10 @@ class WindowManager
 
     // Set the screen position of a window (top-left corner).
     void set_window_position(WindowContext& wctx, int x, int y);
+
+    // The same, but kept inside the work area of the display it is on, so that a
+    // tab dropped near an edge does not leave a window mostly off screen.
+    void place_window(WindowContext& wctx, int screen_x, int screen_y);
 
     // Pass as create_window_with_ui()'s screen_x/screen_y to cascade the new
     // window from the existing ones instead of placing it explicitly.
@@ -288,7 +296,7 @@ class WindowManager
     // Safe to call multiple times (no-op if already warmed up).
     void warmup_preview_window(uint32_t width = 280, uint32_t height = 200);
     // The same once the new windows are on the screen, so they do not wait for
-    // it.  warmup_preview_when_shown() is called every tick.
+    // it.  warmup_preview_when_shown() is called every tick with nothing to draw.
     void request_preview_warmup() { preview_warmup_wanted_ = true; }
     void warmup_preview_when_shown();
 
@@ -551,6 +559,7 @@ class WindowManager
     uint64_t next_close_attempt_ = 1;
     void     close_step(uint32_t window_id, uint64_t attempt);
     void     quit_step(uint64_t attempt);
+    void     close_confirmed(WindowContext& wctx);
 
     // Tearoff preview window (0 = none active)
     uint32_t preview_window_id_ = 0;

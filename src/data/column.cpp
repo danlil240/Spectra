@@ -1,7 +1,9 @@
 #include "data/column.hpp"
 
+#include <array>
 #include <bit>
 #include <cmath>
+#include <functional>
 #include <iterator>
 #include <utility>
 
@@ -20,10 +22,37 @@ int power_of_two(std::size_t n)
 }
 
 template <typename T>
+bool any_finite(std::span<const T> values)
+{
+    return std::any_of(values.begin(), values.end(), [](T v) { return std::isfinite(v); });
+}
+
+template <typename T>
+bool lies_in(std::span<const T> values, const std::vector<T>& memory)
+{
+    const T* const begin = memory.data();
+    return !memory.empty() && std::greater_equal<>{}(values.data(), begin)
+           && std::less<>{}(values.data(), begin + memory.size());
+}
+
+template <typename T>
 void drop_front(std::vector<T>& values, std::size_t count)
 {
     values.erase(values.begin(),
                  values.begin() + static_cast<std::ptrdiff_t>(std::min(count, values.size())));
+}
+
+// values[i] - origin as floats in `out`; false if one of them needs a double.
+bool to_floats(std::span<const double> values, double origin, float* out)
+{
+    std::size_t rounded = 0;   // no early exit, so that the loop can be vectorised
+    for (std::size_t i = 0; i < values.size(); ++i)
+    {
+        const double v = values[i] - origin;
+        out[i]         = static_cast<float>(v);
+        rounded += static_cast<std::size_t>((static_cast<double>(out[i]) != v) & (v == v));
+    }
+    return rounded == 0;
 }
 
 }   // namespace
@@ -153,6 +182,7 @@ void Column::push_back(float value)
         c.floats.push_back(value);
     }
     ++size_;
+    has_values_ = has_values_ || std::isfinite(value);
 }
 
 void Column::push_back(double value)
@@ -166,10 +196,12 @@ void Column::push_back(double value)
     grow(c.doubles, 1);
     c.doubles.push_back(value);
     ++size_;
+    has_values_ = has_values_ || std::isfinite(value);
 }
 
 void Column::append(std::span<const float> values)
 {
+    has_values_ = has_values_ || any_finite(values);
     while (!values.empty())
     {
         Chunk&            c = chunk_for_push(false);
@@ -193,6 +225,7 @@ void Column::append(std::span<const float> values)
 
 void Column::append(std::span<const double> values)
 {
+    has_values_ = has_values_ || any_finite(values);
     while (!values.empty())
     {
         const std::size_t k = (front_offset_ + size_) % chunk_size_;
@@ -217,6 +250,67 @@ void Column::append(std::span<const double> values)
     }
 }
 
+void Column::fill(Chunk& chunk, std::span<const double> values, double origin, bool doubles)
+{
+    constexpr std::size_t BLOCK = 2048;
+
+    std::array<float, BLOCK> first;   // values that need doubles nearly always show here
+    doubles =
+        doubles || !to_floats(values.first(std::min(BLOCK, values.size())), origin, first.data());
+    if (!doubles)
+    {
+        chunk.floats.resize(values.size());
+        for (std::size_t i = 0; i < values.size() && !doubles; i += BLOCK)
+            doubles = !to_floats(values.subspan(i, std::min(BLOCK, values.size() - i)),
+                                 origin,
+                                 chunk.floats.data() + i);
+    }
+    if (doubles)
+    {
+        chunk.doubles.resize(values.size());
+        for (std::size_t i = 0; i < values.size(); ++i)
+            chunk.doubles[i] = values[i] - origin;
+        std::vector<float>().swap(chunk.floats);
+    }
+    else
+    {
+        std::vector<double>().swap(chunk.doubles);
+    }
+    chunk.is_double = doubles;
+}
+
+void Column::assign(std::span<const float> values)
+{
+    std::vector<std::shared_ptr<Chunk>> before;   // to the end, if `values` are in there
+    if (std::ranges::any_of(chunks_, [&](const auto& c) { return lies_in(values, c->floats); }))
+        before = std::move(chunks_);
+    clear();
+    append(values);
+}
+
+void Column::assign(std::span<const double> values, double origin)
+{
+    const auto before = std::move(chunks_);   // to the end: `values` may be in there
+    clear();
+    has_values_ = any_finite(values);
+    while (!values.empty())
+    {
+        const std::size_t n      = std::min(chunk_size_, values.size());
+        const std::size_t i      = chunks_.size();
+        const auto        usable = [&](const std::shared_ptr<Chunk>& c)
+        {
+            const std::size_t room = std::max(c->floats.capacity(), c->doubles.capacity());
+            return c.use_count() == 1 && room / 2 <= n   // else much of it stays empty
+                   && !lies_in(values, c->doubles);
+        };
+        auto chunk = i < before.size() && usable(before[i]) ? before[i] : std::make_shared<Chunk>();
+        fill(*chunk, values.first(n), origin, has_doubles());
+        chunks_.push_back(std::move(chunk));
+        size_ += n;
+        values = values.subspan(n);
+    }
+}
+
 void Column::set(std::size_t index, double value)
 {
     const std::size_t p  = index + front_offset_;
@@ -233,6 +327,7 @@ void Column::set(std::size_t index, double value)
         c.doubles[k] = value;
     else
         c.floats[k] = static_cast<float>(value);
+    has_values_ = has_values_ || std::isfinite(value);
 }
 
 void Column::clear()
@@ -241,6 +336,7 @@ void Column::clear()
     size_         = 0;
     front_offset_ = 0;
     first_index_  = 0;
+    has_values_   = false;
 }
 
 std::size_t Column::erase_front(std::size_t count)
@@ -252,6 +348,7 @@ std::size_t Column::erase_front(std::size_t count)
     {
         chunks_.clear();
         front_offset_ = 0;
+        has_values_   = false;
         return count;
     }
     const std::size_t begin = front_offset_ + count;
@@ -278,6 +375,7 @@ std::size_t Column::erase_back(std::size_t count)
     {
         chunks_.clear();
         front_offset_ = 0;
+        has_values_   = false;
         return count;
     }
     const std::size_t end = front_offset_ + size_;   // position after the last sample

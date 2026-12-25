@@ -35,6 +35,7 @@ enum class RowMenuItem
 {
     Start,
     Stop,
+    Load,   // a file that is not read yet
     ExpandOrCollapse,
     Open,      // the provider's open_label(), e.g. "Open CSV..."
     Details,   // the provider's details_label()
@@ -67,6 +68,11 @@ class DataSidebar
     // Layout zone (rect, width, visibility).  Not owned.
     void           set_layout_manager(LayoutManager* lm) { layout_ = lm; }
     LayoutManager* layout_manager() const { return layout_; }
+
+    // Files behind the listed sources, for a workspace to keep, and the way
+    // back: the ones not open yet are listed as not loaded.
+    std::vector<std::string> files() const;
+    void                     add_unloaded_files(const std::vector<std::string>& paths);
 
     // CSV provider installed by install_builtin_providers() (may be null).
     void         set_csv_provider(CsvProvider* p) { csv_ = p; }

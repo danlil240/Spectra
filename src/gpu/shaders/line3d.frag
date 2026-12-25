@@ -49,30 +49,21 @@ layout(location = 7) flat in uint v_neighbours;
 
 layout(location = 0) out vec4 out_color;
 
-// Compute signed distance to the nearest dash edge along the line.
-// Returns negative when inside a dash (draw), positive when in a gap.
-float dash_sdf(float dist_along) {
-    if (dash_count <= 0 || dash_total <= 0.0) return -1.0;
-
-    float t = mod(dist_along, dash_total);
-
-    // Find which segment we're in and compute distance to nearest boundary
-    float accum = 0.0;
-    for (int i = 0; i < dash_count && i < 8; i++) {
-        float seg_start = accum;
-        accum += dash_pattern[i];
-        float seg_end = accum;
-
-        if (t < seg_end) {
-            bool is_gap = (i % 2) == 1;
-            // Distance to nearest boundary of this segment
-            float d_to_start = t - seg_start;
-            float d_to_end   = seg_end - t;
-            float d_boundary  = min(d_to_start, d_to_end);
-            return is_gap ? d_boundary : -d_boundary;
+// Signed distance along the line from arc position t to the nearest dash "core",
+// <= 0 inside one: as line.frag, the round ends of a dash are within its length.
+float dash_core_dist(float t, float half_w) {
+    float best = 1e30;
+    float acc  = 0.0;
+    for (int i = 0; i < dash_count && i < 8; ++i) {
+        float len = dash_pattern[i];
+        if ((i & 1) == 0) {
+            float x = t - (acc + len * 0.5);
+            x -= dash_total * floor(x / dash_total + 0.5);
+            best = min(best, abs(x) - max(len * 0.5 - half_w, 0.0));
         }
+        acc += len;
     }
-    return -1.0;
+    return best;
 }
 
 // Depth cue (series depth shade / Axes3D::fog): fade `rgb` towards the plot
@@ -124,20 +115,14 @@ void main() {
         if ((v_neighbours & 1u) != 0u && seg_dist(q, v_before.xy, v_before.zw) <= d) discard;
         if ((v_neighbours & 2u) != 0u && seg_dist(q, v_after.xy, v_after.zw) < d) discard;
     }
-    float edge_alpha = 1.0 - smoothstep(half_w, half_w + aa, dist);
-
-    // ── Dash pattern with smooth anti-aliased transitions ───────────────
-    float dash_alpha = 1.0;
-    if (dash_count > 0 && dash_total > 0.0) {
-        // Use round-cap dashes: treat each dash as a capsule SDF.
-        // The dash_sdf gives signed distance to nearest gap boundary.
-        float d = dash_sdf(v_phase + clamp(v_pos.x, 0.0, v_length));
-        dash_alpha = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d);
-    }
-
-    float alpha = edge_alpha * dash_alpha;
+    bool lone = (v_neighbours & 4u) != 0u;   // a dot, whatever the dashes
+    if (dash_count > 0 && dash_total > 0.0 && !lone)
+        dist = length(vec2(max(dash_core_dist(v_phase + v_pos.x, half_w), 0.0), dist));
+    // Centred half a logical pixel outside the line, as in line.frag.
+    float edge  = half_w + 0.5;
+    float alpha = 1.0 - smoothstep(edge - 0.5 * aa, edge + 0.5 * aa, dist);
     // _pad2[1] = pass.  The core of a line thinner than a pixel is one wide.
-    bool core = dist <= max(half_w, 0.5) && dash_alpha >= 0.99;
+    bool core = dist <= max(half_w, 0.5);
     if (alpha < 0.002 || other_pass(core, int(_pad2[1]))) discard;
 
     // _pad2[0] = depth shade strength (LineSeries3D::depth_shade).

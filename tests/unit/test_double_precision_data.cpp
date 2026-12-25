@@ -157,6 +157,21 @@ TEST(DataOrigin, IgnoresNonFiniteAndHandlesEmpty)
     EXPECT_EQ(detail::choose_data_origin(only_nan), 0.0);
 }
 
+TEST(DataOrigin, TheExtremesCountWhereverTheyAre)
+{
+    for (size_t n : {5u, 8u, 9u, 23u})
+        for (size_t at = 0; at + 1 < n; ++at)
+            for (const double gap : {0.0, double{NAN}, double{INFINITY}, -double{INFINITY}})
+            {
+                std::vector<double> v(n, kEpoch + 1.0);
+                v[at]     = kEpoch;
+                v[at + 1] = kEpoch + 4.0;
+                if (gap != 0.0 && n > 5)
+                    v[(at + 3) % n] = gap;
+                ASSERT_EQ(detail::choose_data_origin(v), kEpoch + 2.0) << n << ' ' << at << gap;
+            }
+}
+
 TEST(DataOrigin, ConstantData)
 {
     const std::vector<double> exact = {5.0, 5.0};

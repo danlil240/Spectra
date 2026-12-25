@@ -129,6 +129,13 @@ def palette_index(color) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
+def is_color_name(text: str) -> bool:
+    """True for a whole colour name (``"red"``, ``"tab:blue"``) or a hex colour."""
+    lower = text.strip().lower()
+    return (len(lower) > 1 and (lower in SPECTRA_NAMED or lower in CSS4_COLORS)
+            or lower in TABLEAU_COLORS or hex_to_rgba(lower) is not None)
+
+
 def hex_to_rgba(text: str) -> Optional[RGBA]:
     """``#rgb``, ``#rgba``, ``#rrggbb`` or ``#rrggbbaa`` -> RGBA floats, else None."""
     m = _HEX_RE.match(text.strip().lower())
@@ -150,9 +157,10 @@ def _all_names():
     return sorted(names)
 
 
-def _suggest(name: str) -> str:
-    matches = difflib.get_close_matches(name.lower(), [n.lower() for n in _all_names()], n=3,
-                                        cutoff=0.6)
+def _suggest(name: str, names=None) -> str:
+    """"; did you mean ...?" with the nearest of @p names (default: the colours)."""
+    names = [n.lower() for n in names or _all_names()]
+    matches = difflib.get_close_matches(name.lower(), names, n=3, cutoff=0.6)
     if not matches:
         return ""
     return "; did you mean " + " or ".join(repr(m) for m in matches) + "?"

@@ -6,5 +6,5 @@
   "description": "Exports each series' x/y values as CSV columns",
   "capabilities": ["export_format"],
   "dependencies": [],
-  "min_spectra_version": "0.9.0"
+  "min_spectra_version": "0.5.1"
 }

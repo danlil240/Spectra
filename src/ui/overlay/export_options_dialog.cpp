@@ -15,7 +15,9 @@
     #include <utility>
 
     #include "ui/dialogs/file_dialog.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/shell/floating_panel.hpp"
     #include "ui/theme/theme.hpp"
@@ -47,6 +49,14 @@ const char* const THEME_IDS[]     = {"current", "light", "dark"};
 const char* const UNIT_LABELS[]   = {"Pixels", "Inches"};
 const float       SCALES[]        = {1.0f, 2.0f, 3.0f, 4.0f};
 const char* const SCALE_LABELS[]  = {"1x", "2x", "3x", "4x"};
+
+// Height of all plots of a figure that scrolls in its window; 0: it fits.
+uint32_t full_height(const Figure& figure)
+{
+    return figure.needs_scroll(static_cast<float>(figure.height()))
+               ? static_cast<uint32_t>(std::lround(figure.content_height()))
+               : 0;
+}
 
 int index_of_theme(const std::string& theme)
 {
@@ -146,7 +156,8 @@ OffscreenExportJob ExportOptionsDialog::make_job(const Figure&               fig
     OffscreenExportJob job;
     job.device_of = backend_;
     job.format    = s.format;
-    job.size      = ui::settings::resolve_export_size(s, figure.width(), figure.height());
+    job.size =
+        ui::settings::resolve_export_size(s, figure.width(), figure.height(), full_height(figure));
     if (theme_mgr_)
     {
         job.app_theme   = theme_mgr_->current_theme_name();
@@ -156,7 +167,16 @@ OffscreenExportJob ExportOptionsDialog::make_job(const Figure&               fig
     job.style        = s.style;
     job.transparent  = s.transparent;
     job.vectors_only = s.vectors_only;
+    job.notes        = s.notes;
     return job;
+}
+
+std::shared_ptr<const FigureCopy> ExportOptionsDialog::copy_of(const Figure& figure) const
+{
+    if (!overlay_fn_)
+        return std::make_shared<const FigureCopy>(figure);
+    const OverlaySnapshot overlay = overlay_fn_(figure);
+    return std::make_shared<const FigureCopy>(figure, &overlay);
 }
 
 void ExportOptionsDialog::start_export(const Figure&               figure,
@@ -184,7 +204,7 @@ void ExportOptionsDialog::start_job(const Figure&      figure,
     image.request.png_width         = job.size.pixel_width;
     image.request.png_height        = job.size.pixel_height;
     ++running_;
-    image.figure = std::make_shared<const FigureCopy>(figure);
+    image.figure = copy_of(figure);
     // No wake function: wants_frames() keeps frames coming until it is ready.
     exports_->push(std::move(image),
                    [job](OffscreenPngQueue::Image& img) { render_offscreen_image(job, img); },
@@ -262,7 +282,7 @@ void ExportOptionsDialog::request_preview(Figure& figure)
         preview_dirty_ = false;
         return;
     }
-    preview_figure_        = std::make_shared<const FigureCopy>(figure);
+    preview_figure_        = copy_of(figure);
     OffscreenExportJob job = make_job(figure);
     job.figure             = preview_figure_.get();
     preview_dirty_         = false;
@@ -357,7 +377,11 @@ void ExportOptionsDialog::draw(Figure* figure)
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     // Small windows (1280x720 and below): the options and preview scroll
     // inside the dialog so the buttons never end up off-screen.
-    const float chrome_h   = 150.0f;   // title bar, padding, status line, buttons
+    const float ui_s       = ui::overlay_scale();
+    const float options_w  = OPTIONS_WIDTH * ui_s;
+    const float preview_w  = PREVIEW_WIDTH * ui_s;
+    const float gap        = 16.0f * ui_s;
+    const float chrome_h   = 150.0f * ui_s;   // title bar, padding, status line, buttons
     const float max_body_h = std::max(160.0f, display.y - 2.0f * 16.0f - chrome_h);
     const float body_h     = std::min(body_content_h_, max_body_h);
     const bool  scrolls    = body_content_h_ > max_body_h + 0.5f;
@@ -378,13 +402,14 @@ void ExportOptionsDialog::draw(Figure* figure)
                                 ImVec2(0.5f, 0.5f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(c.bg_elevated));
     ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_default));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * ui_s, 14.0f * ui_s));
     bool keep_open = true;
     if (ImGui::Begin("Export Figure###spectra_export_options",
                      &keep_open,
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize
                          | ImGuiWindowFlags_NoSavedSettings))
     {
+        ui::use_keyboard_in_dialog();
         const ExportDialogSettings before = settings_;
 
         const ImVec2 size = ImGui::GetWindowSize();
@@ -401,21 +426,21 @@ void ExportOptionsDialog::draw(Figure* figure)
 
         const float scrollbar_w = scrolls ? ImGui::GetStyle().ScrollbarSize : 0.0f;
         ImGui::BeginChild("##export_body",
-                          ImVec2(OPTIONS_WIDTH + 16.0f + PREVIEW_WIDTH + scrollbar_w, body_h),
-                          ImGuiChildFlags_None,
+                          ImVec2(options_w + gap + preview_w + scrollbar_w, body_h),
+                          ImGuiChildFlags_NavFlattened,
                           ImGuiWindowFlags_NoBackground
                               | (scrolls ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoScrollbar));
         ImGui::BeginGroup();
         // Fixed width, height follows the rows (pixel and inch modes differ).
         ImGui::BeginChild("##export_opts",
-                          ImVec2(OPTIONS_WIDTH, 0.0f),
-                          ImGuiChildFlags_AutoResizeY,
+                          ImVec2(options_w, 0.0f),
+                          ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened,
                           ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
         draw_options(*figure);
         ImGui::EndChild();
         ImGui::EndGroup();
 
-        ImGui::SameLine(0.0f, 16.0f);
+        ImGui::SameLine(0.0f, gap);
         draw_preview(*figure);
         body_content_h_ = ImGui::GetCursorPosY();
         ImGui::EndChild();
@@ -431,28 +456,31 @@ void ExportOptionsDialog::draw(Figure* figure)
         {
             ImGui::PushStyleColor(ImGuiCol_Text,
                                   ui::to_imvec4(status_error_ ? c.error : c.text_secondary));
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + OPTIONS_WIDTH + PREVIEW_WIDTH);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + options_w + preview_w);
             ImGui::TextUnformatted(status_.c_str());
             ImGui::PopTextWrapPos();
             ImGui::PopStyleColor();
         }
 
         // Buttons, right-aligned.
-        const float button_w = 96.0f;
-        const float avail    = OPTIONS_WIDTH + 16.0f + PREVIEW_WIDTH;
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - 2.0f * button_w - 8.0f);
+        const float button_w = 96.0f * ui_s;
+        const float avail    = options_w + gap + preview_w;
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - 2.0f * button_w - 8.0f * ui_s);
         if (ImGui::Button("Cancel", ImVec2(button_w, 0.0f)))
             keep_open = false;
-        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::SameLine(0.0f, 8.0f * ui_s);
         ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(c.accent));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(c.accent_hover));
         ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_inverse));
         ImGui::BeginDisabled(!exporting_path_.empty());
-        const bool do_it = ImGui::Button("Export...", ImVec2(button_w, 0.0f));
+        const bool do_it =
+            ImGui::Button("Export...", ImVec2(button_w, 0.0f))
+            || (exporting_path_.empty() && !ui::list_had_keys() && !ImGui::GetIO().WantTextInput
+                && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)
+                && ui::default_button_key_pressed());
         ImGui::EndDisabled();
         ImGui::PopStyleColor(3);
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape)
-            && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
+        if (ui::dialog_escape_pressed())
             keep_open = false;
         if (do_it)
             do_export(*figure);
@@ -506,17 +534,18 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
     if (ui::widgets::combo_field("Size in", unit, UNIT_LABELS, 2))
         s.unit = unit == 1 ? ExportSizeUnit::Inches : ExportSizeUnit::Pixels;
 
+    const uint32_t full = full_height(figure);
     if (s.unit == ExportSizeUnit::Pixels)
     {
         int w = s.width_px > 0 ? static_cast<int>(s.width_px) : static_cast<int>(figure.width());
-        int h = s.height_px > 0 ? static_cast<int>(s.height_px) : static_cast<int>(figure.height());
+        int h = static_cast<int>(s.height_px > 0 ? s.height_px : std::max(figure.height(), full));
         if (ui::widgets::int_drag_field("Width", w, 4, 16, 16384, "%d px"))
             s.width_px = static_cast<uint32_t>(std::max(16, w));
         if (ui::widgets::int_drag_field("Height", h, 4, 16, 16384, "%d px"))
             s.height_px = static_cast<uint32_t>(std::max(16, h));
         if (s.width_px > 0 || s.height_px > 0)
         {
-            if (ImGui::SmallButton("Use window size"))
+            if (ImGui::SmallButton(full > 0 ? "Fit all plots" : "Use window size"))
             {
                 s.width_px  = 0;
                 s.height_px = 0;
@@ -548,6 +577,10 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
     }
 
     ui::widgets::checkbox_field("Transparent background", s.transparent);
+    ui::widgets::checkbox_field("Notes and data tips", s.notes);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Draw the notes and the data tips of 2D plots.\n"
+                          "Data tips of 3D plots are only drawn in the window.");
     ImGui::BeginDisabled(raster);
     ui::widgets::checkbox_field("Large series as shapes", s.vectors_only);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -558,7 +591,8 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
 
     // What the file will be.
     ui::widgets::small_spacing();
-    const auto  r = ui::settings::resolve_export_size(s, figure.width(), figure.height());
+    const auto r =
+        ui::settings::resolve_export_size(s, figure.width(), figure.height(), full_height(figure));
     std::string summary;
     if (raster && s.unit == ExportSizeUnit::Inches)
         summary = std::format("{} x {} px at {:.0f} dpi", r.pixel_width, r.pixel_height, r.dpi);
@@ -573,6 +607,14 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ui::theme().text_secondary));
     ImGui::TextUnformatted(summary.c_str());
     ImGui::PopStyleColor();
+    if (r.layout_height < std::min(full, ui::settings::MAX_EXPORT_PIXELS))
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ui::theme().warning));
+        ImGui::TextWrapped("The plots are squeezed: on screen they are %u px high in all.", full);
+        ImGui::PopStyleColor();
+        if (s.unit == ExportSizeUnit::Inches && ImGui::SmallButton("Fit all plots"))
+            s.height_in = static_cast<float>(full) / ui::settings::LAYOUT_PX_PER_INCH;
+    }
 }
 
 void ExportOptionsDialog::draw_preview(Figure& figure)
@@ -584,7 +626,7 @@ void ExportOptionsDialog::draw_preview(Figure& figure)
     ImGui::PopStyleColor();
 
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const ImVec2 size(PREVIEW_WIDTH, PREVIEW_HEIGHT);
+    const ImVec2 size(PREVIEW_WIDTH * ui::overlay_scale(), PREVIEW_HEIGHT * ui::overlay_scale());
     ImGui::InvisibleButton("##export_preview", size);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(p0, ImVec2(p0.x + size.x, p0.y + size.y), ui::to_imu32(c.bg_secondary), 4.0f);

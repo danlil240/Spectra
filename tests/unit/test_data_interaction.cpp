@@ -18,6 +18,7 @@
 #if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)
     #define SPECTRA_TEST_HOVER 1
     #include <imgui.h>
+    #include <imgui_internal.h>
 
     #include "doc/doc_state.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
@@ -671,6 +672,83 @@ TEST(Axes3DPickTest, PointInFrontOfSurfaceWins)
     EXPECT_FLOAT_EQ(pick.data_z, 4.5f);
 }
 
+// The hover reads the samples of a 3D line, as a 2D one; far from them it says that
+// its values are none.
+TEST(Axes3DPickTest, LineSnapsToItsSamples)
+{
+    Axes3D axes;
+    axes.xlim(0.0, 1.0);
+    axes.ylim(0.0, 1.0);
+    axes.zlim(0.0, 1.0);
+    axes.set_viewport(Rect{0.0f, 0.0f, 800.0f, 600.0f});
+    std::vector<float> t;
+    for (int i = 0; i <= 200; ++i)
+        t.push_back(static_cast<float>(i) / 200.0f);
+    const std::vector<float> zero(t.size(), 0.5f);
+    axes.line3d(t, zero, t);
+    const auto at = [&](float f) { return project_axes3d_data_point(axes, {f, 0.5f, f}); };
+    for (int i = 0; i <= 20; ++i)
+    {
+        const Projected3DPoint p    = at(0.4f + static_cast<float>(i) * 0.001f);
+        const auto             pick = find_nearest_3d_in_axes(axes, p.screen_x, p.screen_y);
+        ASSERT_TRUE(pick.found);
+        EXPECT_FALSE(pick.interpolated);
+        EXPECT_FLOAT_EQ(static_cast<float>(pick.data_z), t[pick.point_index]);
+    }
+
+    axes.clear_series();
+    const std::vector<float> ends{0.0f, 1.0f}, half{0.5f, 0.5f};
+    auto&                    line = axes.line3d(ends, half, ends);
+    const Projected3DPoint   mid  = at(0.4f);
+    auto                     pick = find_nearest_3d_in_axes(axes, mid.screen_x, mid.screen_y);
+    ASSERT_TRUE(pick.found);
+    EXPECT_TRUE(pick.interpolated);
+    EXPECT_NEAR(pick.data_z, 0.4, 0.01);
+    const Projected3DPoint end = at(1.0f);
+    pick = find_nearest_3d_in_axes(axes, end.screen_x + 1.0f, end.screen_y + 2.0f);
+    EXPECT_FALSE(pick.interpolated);
+    EXPECT_EQ(pick.point_index, 1u);
+
+    // Markers only: nothing is drawn between them.
+    line.line_style(LineStyle::None).marker_style(MarkerStyle::Circle);
+    pick = find_nearest_3d_in_axes(axes, mid.screen_x, mid.screen_y);
+    EXPECT_FALSE(pick.interpolated);
+    EXPECT_EQ(pick.point_index, 0u);
+}
+
+// A marker on a surface is drawn over it, so the hover reads the marker.
+TEST(Axes3DPickTest, PointOnASurfaceWins)
+{
+    Axes3D axes;
+    axes.xlim(-2.0, 2.0);
+    axes.ylim(-2.0, 2.0);
+    axes.zlim(-2.0, 2.0);
+    axes.set_viewport(Rect{0.0f, 0.0f, 800.0f, 600.0f});
+    const std::vector<float> grid{-1.7f, 0.1f, 1.9f};
+    std::vector<float>       z;
+    for (const float y : grid)
+        for (const float x : grid)
+            z.push_back(0.3f * x + 0.7f * y);
+    axes.surface(grid, grid, z);
+    std::vector<float> px, py, pz;
+    for (int i = 0; i < 9; ++i)
+    {
+        px.push_back(-1.5f + 0.37f * static_cast<float>(i));
+        py.push_back(1.7f - 0.4f * static_cast<float>(i % 7));
+        pz.push_back(0.3f * px.back() + 0.7f * py.back() + 0.005f);   // a little behind it
+    }
+    const auto& points = axes.scatter3d(px, py, pz).size(6.0f);
+    for (size_t i = 0; i < px.size(); ++i)
+    {
+        SCOPED_TRACE(i);
+        const auto p    = project_axes3d_data_point(axes, {px[i], py[i], pz[i]});
+        const auto pick = find_nearest_3d_in_axes(axes, p.screen_x, p.screen_y);
+        ASSERT_TRUE(pick.found);
+        EXPECT_EQ(pick.series, &points);
+        EXPECT_EQ(pick.point_index, i);
+    }
+}
+
 // QA S3-25: 3D readouts carry the digits the axis span resolves, not six
 // significant digits (0.0512822 / -0.153846 on a -1..1 surface).
 TEST(StatusCursorFormat, ThreeDDigitsFollowTheAxisSpan)
@@ -1300,7 +1378,7 @@ TEST(DataInteractionUndo, RedoOfAPinDoesNotBringBackATipOfADeletedSeries)
     ImGui::DestroyContext();
 }
 
-// "Add Data Tip at View Centre" (D) looked only at the left axis: a series on
+// "Add Data Tip at View Center" (D) looked only at the left axis: a series on
 // the right Y axis (twinx) never got a tip, even when it was the selected one.
 TEST(DataInteractionTips, AddTipNearXUsesRightAxisSeriesInTheirUnits)
 {
@@ -1684,6 +1762,71 @@ TEST(DataInteractionUndo, AnnotationUndoAfterATabSwitchReachesItsFigure)
     EXPECT_EQ(t.di.annotations().annotations()[0].axes.get(), &t.ax_a);
 }
 
+// A note being typed is kept when something else takes over; only Esc drops it.
+TEST(DataInteractionAnnotations, TheTextOfAnOpenNoteIsKept)
+{
+    TwoFigures   t;
+    InputHandler input;
+    t.di.set_theme_manager(&t.theme);
+    t.install_lookup();
+    input.set_figure(&t.a);
+    input.set_data_interaction(&t.di);
+    t.di.update(t.cur, t.a);
+    auto&      notes = t.di.annotations();
+    const auto frame = [&]()
+    {
+        t.di.draw_overlays(900.0f, 600.0f, &t.a);
+        ImGui::EndFrame();
+        ImGui::NewFrame();
+    };
+    const auto type = [&](const char* text)
+    {
+        for (int i = 0; i < 3; ++i)   // the text field of the note before is gone
+            frame();
+        input.set_tool_mode(ToolMode::Annotate);
+        ASSERT_TRUE(t.di.on_mouse_click_annotate(0, 450.0, 300.0));
+        frame();
+        frame();
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        frame();
+        frame();
+        ASSERT_TRUE(notes.is_editing());
+    };
+
+    type("tool");
+    input.set_tool_mode(ToolMode::Pan);
+    ASSERT_EQ(notes.count(), 1u);
+    EXPECT_EQ(notes.annotations()[0].text, "tool");
+    EXPECT_FALSE(notes.is_editing());
+    ASSERT_TRUE(t.undo.undo());
+    EXPECT_EQ(notes.count(), 0u);
+
+    type("window");
+    input.on_focus_lost();
+    ASSERT_EQ(notes.count(), 1u);
+    EXPECT_EQ(notes.annotations()[0].text, "window");
+    ASSERT_TRUE(t.undo.undo());
+
+    type("first");
+    ASSERT_TRUE(t.di.on_mouse_click_annotate(0, 200.0, 100.0));
+    ASSERT_EQ(notes.count(), 2u);
+    EXPECT_EQ(notes.annotations()[0].text, "first");
+    EXPECT_TRUE(notes.annotations()[1].editing);
+
+    // An existing one gets its new text; an empty new one goes.
+    input.set_tool_mode(ToolMode::Pan);
+    ASSERT_EQ(notes.count(), 1u);
+    type(" more");
+    input.set_tool_mode(ToolMode::Pan);
+    ASSERT_EQ(notes.count(), 1u);
+    EXPECT_NE(notes.annotations()[0].text, "first");
+
+    type("dropped");
+    EXPECT_TRUE(input.cancel_active_gesture());
+    ASSERT_EQ(notes.count(), 1u);
+    EXPECT_NE(notes.annotations()[0].text, "dropped");
+}
+
 // Without a figure lookup, a step acts only while its figure is current: it
 // never lands on another figure's axes that has the same node ID.
 TEST(DataInteractionUndo, AnnotationStepsWithoutALookupNeverTouchAnotherFigure)
@@ -1831,6 +1974,210 @@ TEST(DataInteractionHover, InactivePaneShowsItsOverlaysAndTakesThePointer)
 
     t.di.clear_figure_cache(&t.b);
     EXPECT_FALSE(t.di.nearest_point().found);
+}
+
+// The region selection and its statistics are on screen only with their figure.
+TEST(DataInteractionHover, RegionSelectionShowsWithItsFigureOnly)
+{
+    TwoFigures t;
+    t.di.set_theme_manager(&t.theme);
+    t.di.update(t.cur, t.a);
+    t.di.begin_region_select(200.0, 100.0);
+    t.di.update_region_drag(700.0, 500.0);
+    t.di.finish_region_select();
+    ASSERT_TRUE(t.di.has_region_selection());
+
+    const auto shown = [&](Figure& front)
+    {
+        ImGui::EndFrame();
+        ImGui::NewFrame();
+        ImDrawList dl(ImGui::GetDrawListSharedData());
+        dl._ResetForNewFrame();
+        dl.PushClipRectFullScreen();
+        dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
+        t.di.update(t.cur, front);
+        t.di.draw_overlays(900.0f, 600.0f, &front, &dl);
+        const ImGuiWindow* w = ImGui::FindWindowByName("##region_stats");
+        return w && w->Active;
+    };
+    EXPECT_TRUE(shown(t.a));
+    EXPECT_FALSE(shown(t.b));
+    EXPECT_TRUE(t.di.has_region_selection());
+    EXPECT_TRUE(shown(t.a));
+}
+
+// A tip on a series of the right Y axis sits on that series, in its units, and is
+// found there again.
+TEST(DataInteractionHover, ATipOnTheRightAxisSitsOnItsCurve)
+{
+    TwoFigures t;
+    t.ax_a.ylim(0.0, 1000.0);
+    Axes& right = t.ax_a.twinx();
+    right.set_viewport(t.ax_a.viewport());
+    right.ylim(0.0, 1.0);
+    const Series& s = right.line(t.x, std::vector<float>(4, 0.5f));
+    t.cur.screen_x  = 300.0;   // x = 1
+    t.cur.screen_y  = 300.0;   // 0.5 on the right axis
+    t.di.update(t.cur, t.a);
+    ASSERT_EQ(t.di.nearest_point().series, &s);
+    ASSERT_TRUE(t.di.on_mouse_click_datatip_only(0, 300.0, 300.0));
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    EXPECT_EQ(t.di.markers()[0].axes.get(), &right);
+    EXPECT_DOUBLE_EQ(t.di.markers()[0].data_y, 0.5);
+    EXPECT_TRUE(t.di.begin_marker_drag(300.0, 300.0));
+    t.di.cancel_marker_drag();
+    EXPECT_TRUE(t.di.on_mouse_click_datatip_only(1, 300.0, 300.0));
+    EXPECT_TRUE(t.di.markers().empty());
+}
+
+// The box at the hovered point does not lie over the label of a data tip there,
+// nor over one that a key just moved.
+TEST(DataInteractionHover, NoHoverBoxOverADataTip)
+{
+    TwoFigures t;
+    t.di.set_theme_manager(&t.theme);
+    const auto drawn = [&](bool hover_box)
+    {
+        t.di.set_tooltip(hover_box);
+        int n = 0;
+        for (int i = 0; i < 60; ++i)   // fades end
+        {
+            ImDrawList dl(ImGui::GetDrawListSharedData());
+            dl._ResetForNewFrame();
+            dl.PushClipRectFullScreen();
+            dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
+            t.di.update(t.cur, t.a);
+            t.di.draw_overlays(900.0f, 600.0f, &t.a, &dl);
+            n = dl.VtxBuffer.Size;
+        }
+        return n;
+    };
+    t.cur.screen_x = 300.0;   // the second sample: 1, 1
+    t.cur.screen_y = 540.0;
+    EXPECT_GT(drawn(true), drawn(false));
+    ASSERT_TRUE(t.di.on_mouse_click_datatip_only(0, 300.0, 540.0));
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    EXPECT_EQ(drawn(true), drawn(false));
+
+    ASSERT_TRUE(t.di.step_selected_markers(1, false));
+    ASSERT_EQ(t.di.markers()[0].point_index, 2u);
+    EXPECT_EQ(drawn(true), drawn(false));
+    t.cur.screen_x += 1.0;
+    EXPECT_GT(drawn(true), drawn(false));
+}
+
+// A live series drops its oldest samples: a data tip stays on its sample, also for
+// undo, and goes when that sample goes.
+TEST(DataInteractionHover, ATipStaysOnItsSampleOfALiveSeries)
+{
+    for (const bool line : {false, true})
+    {
+        SCOPED_TRACE(line);
+        TwoFigures t;
+        Series&    s =
+            line ? static_cast<Series&>(t.ax_b.line()) : static_cast<Series&>(t.ax_b.scatter());
+        const auto roll = [&](double from, double to)
+        {
+            for (double x = from; x < to; x += 1.0)
+                s.append(x, 2.0 * x);
+            s.trim_to_max_points(100);
+            t.di.update(t.cur, t.b);
+        };
+        roll(0.0, 100.0);
+        ASSERT_TRUE(t.di.add_tip_near_x(t.ax_b, &s, 50.0));   // selected
+        const auto& tips = t.di.markers();
+        ASSERT_EQ(tips.size(), 1u);
+        roll(100.0, 130.0);
+        ASSERT_EQ(tips.size(), 1u);
+        EXPECT_DOUBLE_EQ(tips[0].data_x, 50.0);
+        EXPECT_DOUBLE_EQ(tips[0].data_y, 100.0);
+
+        // A step with the keys, taken back after more samples went.
+        ASSERT_TRUE(t.di.step_selected_markers(5, false));
+        EXPECT_DOUBLE_EQ(tips[0].data_x, 55.0);
+        roll(130.0, 140.0);
+        EXPECT_DOUBLE_EQ(tips[0].data_x, 55.0);
+        ASSERT_TRUE(t.undo.undo());
+        EXPECT_DOUBLE_EQ(tips[0].data_x, 50.0);
+
+        roll(140.0, 150.0);
+        ASSERT_EQ(tips.size(), 1u);   // now the oldest one
+        EXPECT_DOUBLE_EQ(tips[0].data_x, 50.0);
+        roll(150.0, 151.0);
+        EXPECT_TRUE(tips.empty());
+    }
+}
+
+// A legend beside the plot can be dragged into it, and a drag is an undo step.
+TEST(DataInteractionHover, ALegendIsDraggedIntoThePlotAndBack)
+{
+    TwoFigures t;
+    ImGui::EndFrame();
+    t.di.set_theme_manager(&t.theme);
+    t.s_a.label("a series");
+    t.a.legend().position = LegendPosition::OutsideRight;
+    t.a.compute_layout();
+    ImGui::GetIO().ConfigInputTrickleEventQueue = false;
+
+    const auto frame = [&](ImVec2 mouse, bool down)
+    {
+        ImGui::GetIO().AddMousePosEvent(mouse.x, mouse.y);
+        ImGui::GetIO().AddMouseButtonEvent(0, down);
+        ImGui::NewFrame();
+        t.di.update(t.cur, t.a);
+        t.di.draw_legend_for_figure(t.a);
+        ImGui::Render();
+        t.a.compute_layout();
+    };
+    const auto card = [&]
+    {
+        const std::string name = t.di.legend().window_name(reinterpret_cast<uintptr_t>(&t.a), 0);
+        return ImGui::FindWindowByName(name.c_str());
+    };
+    // Grabs the card at its upper right, off the row, and lets it go at @p to.
+    const auto drag = [&](ImVec2 to)
+    {
+        frame({1.0f, 1.0f}, false);
+        const ImVec2 at(card()->Pos.x + card()->Size.x - 6.0f, card()->Pos.y + 4.0f);
+        frame(at, false);
+        frame(at, true);
+        frame({(at.x + to.x) * 0.5f, at.y}, true);
+        frame(to, true);
+        frame(to, true);
+        const ImVec2 held = card()->Pos;
+        frame(to, false);
+        frame({1.0f, 1.0f}, false);
+        EXPECT_NEAR(card()->Pos.x, held.x, 1.0f);
+        EXPECT_NEAR(card()->Pos.y, held.y, 1.0f);
+    };
+
+    frame({1.0f, 1.0f}, false);
+    const float  plot_w = t.ax_a.viewport().w;
+    const ImVec2 strip  = card()->Pos;
+    ASSERT_GT(strip.x, t.ax_a.viewport().x + plot_w);
+
+    drag({strip.x + card()->Size.x - 6.0f, strip.y + 104.0f});   // down in the strip
+    EXPECT_EQ(t.a.legend().position, LegendPosition::OutsideRight);
+    EXPECT_NEAR(card()->Pos.y, strip.y + 100.0f, 1.0f);
+    EXPECT_EQ(t.undo.undo_description(), "Move legend");
+
+    drag({400.0f, 300.0f});
+    EXPECT_LT(card()->Pos.x, 400.0f);
+    EXPECT_GT(card()->Pos.x + card()->Size.x, 400.0f);
+    EXPECT_NEAR(card()->Pos.y, 296.0f, 1.0f);
+    EXPECT_GT(t.ax_a.viewport().w, plot_w) << "the plot did not get the room back";
+
+    ASSERT_TRUE(t.undo.undo());
+    frame({1.0f, 1.0f}, false);
+    frame({1.0f, 1.0f}, false);
+    EXPECT_EQ(t.a.legend().position, LegendPosition::OutsideRight);
+    EXPECT_NEAR(card()->Pos.x, strip.x, 1.0f);
+    EXPECT_NEAR(card()->Pos.y, strip.y + 100.0f, 1.0f);
+    ASSERT_TRUE(t.undo.undo());
+    frame({1.0f, 1.0f}, false);
+    EXPECT_NEAR(card()->Pos.y, strip.y, 1.0f);
+    EXPECT_FALSE(t.undo.can_undo());
+    ImGui::NewFrame();
 }
 
 // A page of plots that scrolls: a data tip and the crosshair do not reach over the

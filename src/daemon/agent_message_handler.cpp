@@ -452,13 +452,13 @@ HandleResult handle_state_diff(DaemonContext& ctx, ClientSlot& slot, const ipc::
     {
         if (!c.conn || !c.handshake_done || !c.is_source_client)
             continue;
-        // An app gets the knobs, and what concerns its own figures, by its ids.
+        // An app gets the apps' knobs, and what concerns its own figures, by its ids.
         ipc::StateDiffPayload own = fwd_diff;
         std::erase_if(own.ops,
                       [&](ipc::DiffOp& op)
                       {
                           if (op.type == ipc::DiffOp::Type::SET_KNOB_VALUE)
-                              return false;
+                              return op.figure_id != 0;
                           for (const auto& [app_id, id] : c.app_ids)
                           {
                               if (id != op.figure_id)

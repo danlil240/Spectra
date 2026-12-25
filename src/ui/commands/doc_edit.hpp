@@ -213,8 +213,9 @@ bool name_nodes(Figure&                                 fig,
                 const std::function<uint64_t(Figure&)>& new_id = {});
 
 // The ops of structure edit @p e (ipc::structure_ops() from e.before to the
-// figure now) and their inverse on e.before.  False, with the reason in
-// @p why, when they cannot be found or do not invert.
+// figure now) and their inverse on e.before.  A Create in @p ops has no
+// samples: the ops are not to be applied.  False, with the reason in @p why,
+// when they cannot be found or do not invert.
 bool structure_edit_ops(const DocEdit&              e,
                         std::vector<ipc::SeriesOp>& ops,
                         std::vector<ipc::SeriesOp>& inverse,

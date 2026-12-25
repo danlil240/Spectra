@@ -56,7 +56,10 @@ class FigureManager
     FigureId create_figure(const FigureConfig& config = {});
     // @p keep_window: closing the last figure empties the window instead of
     // requesting a window close.
-    bool     close_figure(FigureId index, bool keep_window = false);
+    bool close_figure(FigureId index, bool keep_window = false)
+    {
+        return close_figure(index, keep_window, nullptr);
+    }
     bool     close_all_except(FigureId index);
     bool     close_to_right(FigureId index);
     FigureId duplicate_figure(FigureId index);
@@ -114,12 +117,36 @@ class FigureManager
     void        set_title(FigureId index, const std::string& title);
     // Names a tab that is still called "Figure N" after the file it shows.
     void name_after_file(FigureId index, const std::string& path);
-    void mark_modified(FigureId index, bool modified = true);
-    bool is_modified(FigureId index) const;
+    // Whether the title is still the one it was made with ("Figure 3").
+    bool has_default_title(FigureId index) const;
+    // The title as the name of a file to save (without an extension), "" while
+    // it is the default one.
+    std::string file_name_for(FigureId index) const;
+    void        mark_modified(FigureId index, bool modified = true);
+    bool        is_modified(FigureId index) const;
 
     // Callbacks
     void set_on_figure_changed(FigureChangeCallback cb) { on_figure_changed_ = std::move(cb); }
     void set_on_figure_closed(FigureCloseCallback cb) { on_figure_closed_ = std::move(cb); }
+    // What the window keeps about a figure, but not in it (notes, data tips, undo
+    // steps): called before a figure closes.  `restore` runs with the figure's ID
+    // once it is reopened; `bytes` count towards the reopen memory limit.
+    struct Kept
+    {
+        std::function<void(FigureId)> restore{};
+        size_t                        bytes = 0;
+    };
+    // The second argument: undo closes it, so its steps stay where they are (redo
+    // brings the figure back with its ID).
+    void set_keep_for_reopen(std::function<Kept(FigureId, bool)> fn)
+    {
+        keep_for_reopen_ = std::move(fn);
+    }
+    // Copies the same to a duplicate of a figure (from, to).
+    void set_on_figure_duplicated(std::function<void(FigureId, FigureId)> cb)
+    {
+        on_figure_duplicated_ = std::move(cb);
+    }
     void set_on_window_close_request(WindowCloseRequestCallback cb)
     {
         on_window_close_request_ = std::move(cb);
@@ -138,7 +165,12 @@ class FigureManager
     // Like queue_close(), but closing the last figure leaves the window empty
     // (start page) instead of asking to close the window (Ctrl+W / Q).
     void queue_close_keep_window(FigureId index);
-    void queue_switch(FigureId index);
+    // Closes a figure that an undone step had opened, like
+    // queue_close_keep_window(), and returns what opens it again as it was
+    // (redo): with its ID, so that the steps made on it later find it, its tab
+    // title and view.  Reopen Closed Figure does not list it.
+    std::function<void()> queue_close_for_undo(FigureId index);
+    void                  queue_switch(FigureId index);
 
     // Save/restore axis state for the current figure
     void save_active_state();
@@ -158,8 +190,22 @@ class FigureManager
     size_t id_to_pos(FigureId id) const;
 
     // Pending operations (processed in process_pending())
+    // A figure closed by undo, for redo.
+    struct UndoneFigure
+    {
+        FigureId                id = INVALID_FIGURE_ID;
+        std::unique_ptr<Figure> figure{};
+        FigureViewModel         state{};
+        Kept                    kept{};
+    };
+    struct PendingClose
+    {
+        FigureId                      id          = INVALID_FIGURE_ID;
+        bool                          keep_window = false;
+        std::shared_ptr<UndoneFigure> undone{};   // where it goes ("": closed by the user)
+    };
     FigureId                                   pending_switch_ = INVALID_FIGURE_ID;
-    std::vector<std::pair<FigureId, bool>>     pending_closes_;   // figure, keep the window
+    std::vector<PendingClose>                  pending_closes_;
     bool                                       pending_create_ = false;
     std::vector<std::function<void(FigureId)>> pending_create_callbacks_;
 
@@ -168,18 +214,27 @@ class FigureManager
     FigureCloseCallback        on_figure_closed_;
     WindowCloseRequestCallback on_window_close_request_;
 
+    std::function<Kept(FigureId, bool)>     keep_for_reopen_;
+    std::function<void(FigureId, FigureId)> on_figure_duplicated_;
+    Kept                                    kept_;   // of the figure being closed
+
     // Recently closed figures (Reopen Closed Figure), oldest first.
     struct ClosedFigure
     {
         std::unique_ptr<Figure> figure;
         std::string             title;
-        size_t                  bytes = 0;   // of its series
+        size_t                  bytes = 0;   // of its series and what is kept
+        Kept                    kept{};
     };
     std::vector<ClosedFigure> closed_;
     size_t                    reopen_memory_limit_ = size_t{256} << 20;
+    // Before a figure closes: what to keep of it, then the callback.
+    void notify_closing(FigureId id, bool by_undo = false);
     // Removes @p id from the registry: kept for reopen_closed() when it has
     // data, destroyed otherwise.
     void discard_figure(FigureId id);
+    bool close_figure(FigureId index, bool keep_window, UndoneFigure* undone);
+    void open_undone(UndoneFigure& undone);
 
     // Internal helpers
     void   sync_tab_bar();

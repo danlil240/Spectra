@@ -517,12 +517,13 @@ TEST(RoundTrip, FixedFrameAndDisplays)
 TEST(RoundTrip, TopicMonitorColumnVisibility)
 {
     RosSession s;
-    s.topic_monitor.show_type = false;
-    s.topic_monitor.show_hz   = false;
-    s.topic_monitor.show_pubs = true;
-    s.topic_monitor.show_subs = false;
-    s.topic_monitor.show_bw   = true;
-    s.topic_monitor.show_age  = false;
+    s.topic_monitor.show_type   = false;
+    s.topic_monitor.show_hz     = false;
+    s.topic_monitor.show_pubs   = true;
+    s.topic_monitor.show_subs   = false;
+    s.topic_monitor.show_bw     = true;
+    s.topic_monitor.show_age    = false;
+    s.topic_monitor.show_hidden = true;
 
     const auto  json = RosSessionManager::serialize(s);
     RosSession  out;
@@ -535,6 +536,7 @@ TEST(RoundTrip, TopicMonitorColumnVisibility)
     EXPECT_FALSE(out.topic_monitor.show_subs);
     EXPECT_TRUE(out.topic_monitor.show_bw);
     EXPECT_FALSE(out.topic_monitor.show_age);
+    EXPECT_TRUE(out.topic_monitor.show_hidden);
 }
 
 TEST(RoundTrip, FullSession)

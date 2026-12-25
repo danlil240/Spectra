@@ -6,9 +6,11 @@
 
 #ifndef _WIN32
     #include <sys/socket.h>
+    #include <sys/time.h>
     #include <sys/un.h>
     #include <unistd.h>
 
+    #include <csignal>
     #include <cstring>
     #include <string>
     #include <vector>
@@ -59,6 +61,45 @@ TEST(AutomationDispatch, ValidateRequiredNumericParam)
     EXPECT_FALSE(validate_automation_params("{}", specs, error));
 }
 
+TEST(AutomationDispatch, OptionalParamsAreCheckedWhenGiven)
+{
+    const std::vector<ParamSpec> specs{
+        {.name = "count", .kind = ParamKind::Int, .required = false, .min = 1, .max = 10'000'000},
+        {.name = "x", .kind = ParamKind::Number, .required = false},
+        {.name     = "type",
+         .kind     = ParamKind::String,
+         .required = false,
+         .choices  = "line|scatter|bar"},
+        {.name = "values", .kind = ParamKind::NumberList, .required = false},
+    };
+    const auto check = [&](const char* json)
+    {
+        std::string error;
+        return validate_automation_params(json, specs, error) ? "taken" : error;
+    };
+    EXPECT_EQ(check(R"({"count":1})"), "taken");
+    EXPECT_EQ(check(R"({"count":10000000,"x":-1.5e2})"), "taken");
+    EXPECT_EQ(check(R"({"count":3.0,"x":3})"), "taken");
+    EXPECT_EQ(check(R"({"count":"3"})"), "taken");   // older scripts send text
+    EXPECT_EQ(check(R"({"count":null,"type":null,"values":null})"), "taken");
+    EXPECT_EQ(check(R"({"type":"scatter","values":[1,2]})"), "taken");
+    EXPECT_EQ(check(R"({"type":""})"), "taken");   // the MCP default of a label or type
+
+    EXPECT_EQ(check(R"({"count":0})"), "count must be between 1 and 10000000");
+    EXPECT_EQ(check(R"({"count":-5})"), "count must be between 1 and 10000000");
+    EXPECT_EQ(check(R"({"count":1e300})"), "count must be between 1 and 10000000");
+    EXPECT_EQ(check(R"({"count":2.5})"), "count must be a whole number");
+    EXPECT_EQ(check(R"({"count":"many"})"), "count must be a number");
+    EXPECT_EQ(check(R"({"count":"3 of 4"})"), "count must be a number");
+    EXPECT_EQ(check(R"({"count":[3]})"), "count must be a number");
+    EXPECT_EQ(check(R"({"x":true})"), "x must be a number");
+    EXPECT_EQ(check(R"({"x":1e999})"), "x must be a number");
+    EXPECT_EQ(check(R"({"x":NaN})"), "x must be a number");
+    EXPECT_EQ(check(R"({"type":"heatmap"})"), "type must be one of: line, scatter, bar");
+    EXPECT_EQ(check(R"({"type":["line"]})"), "type must be text");
+    EXPECT_EQ(check(R"({"values":5})"), "values must be a list of numbers");
+}
+
 TEST(AutomationDispatch, CheckContextUiContextMissing)
 {
     std::string      error;
@@ -86,6 +127,24 @@ TEST(AutomationDispatch, SerializeHandlerCatalog)
     const std::string json = serialize_handler_catalog(catalog);
     EXPECT_NE(json.find("\"method\":\"ping\""), std::string::npos);
     EXPECT_NE(json.find("\"description\":\"Ping the application.\""), std::string::npos);
+}
+
+TEST(AutomationDispatch, TheCatalogNamesTheLimits)
+{
+    const std::string json = serialize_handler_catalog(make_figure_handlers());
+    EXPECT_NE(
+        json.find(
+            R"({"name":"n_points","type":"integer","required":false,"minimum":1,"maximum":10000000})"),
+        std::string::npos)
+        << json;
+    EXPECT_NE(
+        json.find(
+            R"({"name":"type","type":"string","required":false,"enum":["line","scatter","bar","histogram"]})"),
+        std::string::npos)
+        << json;
+    EXPECT_NE(json.find(R"({"name":"figure_id","type":"integer","required":true})"),
+              std::string::npos)
+        << json;
 }
 
 TEST(AutomationDispatch, WrapHandlerRejectsMissingParams)
@@ -140,5 +199,43 @@ TEST(AutomationServer, StopWaitsForItsClients)
             EXPECT_EQ(::close(fd), 0);   // still ours, not closed by the server
         }
     }
+}
+
+// A request without an end filled the memory.
+TEST(AutomationServer, ARequestWithoutAnEndIsRefused)
+{
+    const std::string path = "/tmp/spectra_auto_long_" + std::to_string(::getpid()) + ".sock";
+    AutomationServer  server;
+    ASSERT_TRUE(server.start(path));
+    const int   fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    std::strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
+    ASSERT_EQ(::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)), 0);
+
+    ::signal(SIGPIPE, SIG_IGN);
+    // A server that stops reading fails the test, not hangs it.
+    const timeval limit{10, 0};
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit));
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+    const std::string part(1u << 20, 'x');
+    size_t            sent = 0;
+    while (sent < (100u << 20))
+    {
+        const ssize_t n = ::write(fd, part.data(), part.size());
+        if (n <= 0)
+            break;
+        sent += static_cast<size_t>(n);
+    }
+    EXPECT_GE(sent, 64u << 20);
+    EXPECT_LT(sent, 100u << 20);
+    std::string answer(4096, '\0');
+    const auto  n = ::read(fd, answer.data(), answer.size());
+    answer.resize(n > 0 ? static_cast<size_t>(n) : 0);
+    if (n > 0)   // else the connection was reset before the answer was read
+    {
+        EXPECT_NE(answer.find("Request too large"), std::string::npos) << answer;
+    }
+    ::close(fd);
 }
 #endif

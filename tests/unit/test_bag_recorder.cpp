@@ -32,6 +32,11 @@
     #include <std_msgs/msg/float64.hpp>
     #include <geometry_msgs/msg/twist.hpp>
 
+    #if defined(__linux__)
+        #include <csignal>
+        #include <sys/resource.h>
+    #endif
+
     #include "bag_message_compat.hpp"
     #include "bag_recorder.hpp"
     #include "bag_reader.hpp"
@@ -41,6 +46,24 @@
 
 namespace fs = std::filesystem;
 using namespace spectra::adapters::ros2;
+
+// The bags of this run; removed when it ends.
+static const fs::path& tmp_root()
+{
+    static const fs::path root =
+        fs::temp_directory_path()
+        / ("spectra_rec_test_"
+           + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    return root;
+}
+
+static std::string make_tmp_dir(const std::string& name)
+{
+    static int     count = 0;
+    const fs::path dir   = tmp_root() / (name + "_" + std::to_string(count++));
+    fs::create_directories(dir);
+    return dir.string();
+}
 
 // ---------------------------------------------------------------------------
 // RclcppEnvironment — initialises / shuts down rclcpp once for the process.
@@ -62,20 +85,10 @@ class RclcppEnvironment : public ::testing::Environment
         {
             rclcpp::shutdown();
         }
+        std::error_code ec;
+        fs::remove_all(tmp_root(), ec);
     }
 };
-
-// ---------------------------------------------------------------------------
-// Unique temp directory per test.
-// ---------------------------------------------------------------------------
-
-static std::string make_tmp_dir(const std::string& name)
-{
-    const auto  ns  = std::chrono::steady_clock::now().time_since_epoch().count();
-    std::string dir = "/tmp/spectra_rec_test_" + name + "_" + std::to_string(ns);
-    fs::create_directories(dir);
-    return dir;
-}
 
 // ---------------------------------------------------------------------------
 // Fixture — shared node + executor
@@ -131,6 +144,39 @@ class BagRecorderTest : public ::testing::Test
     std::thread                                                spin_thread_;
     std::atomic<bool>                                          stop_spin_{false};
 };
+
+// Messages of `topic` in the finished bag at `path`.
+static uint64_t messages_in_bag(const std::string& path, const std::string& topic)
+{
+    BagReader reader;
+    if (!reader.open(path))
+    {
+        ADD_FAILURE() << reader.last_error();
+        return 0;
+    }
+    uint64_t   n = 0;
+    BagMessage msg;
+    while (reader.read_next(msg))
+        n += msg.topic == topic ? 1 : 0;
+    return n;
+}
+
+// sqlite3, and mcap where its plugin is installed: Humble's base packages leave it out.
+static std::vector<std::string> installed_storages()
+{
+    const char*        prefixes = std::getenv("AMENT_PREFIX_PATH");
+    std::istringstream list(prefixes ? prefixes : "");
+    for (std::string prefix; std::getline(list, prefix, ':');)
+    {
+        if (fs::exists(prefix + "/share/rosbag2_storage_mcap"))
+            return {"sqlite3", "mcap"};
+    }
+    return {"sqlite3"};
+}
+
+// Every split of these tests: more than an empty database, and a message that fills it.
+static constexpr uint64_t    kSplitBytes   = 90000;
+static constexpr std::size_t kMessageBytes = 100000;
 
 // ===========================================================================
 // Suite 1: Construction
@@ -402,44 +448,59 @@ TEST_F(BagRecorderTest, Recording_BytesIncrease)
 }
 
 // ===========================================================================
-// Suite 6: Auto-split by size
+// Suite 6: A new file after a size
 // ===========================================================================
 
-TEST_F(BagRecorderTest, AutoSplit_BySize_SplitCallbackFires)
+// One bag, as `ros2 bag record -b` makes it, so it opens and plays as a whole.
+TEST_F(BagRecorderTest, AutoSplit_BySize_StaysOneBag)
 {
-    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_split_sz", 10);
-    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    using Float64 = std_msgs::msg::Float64;
+    auto pub      = node_->create_publisher<Float64>("/rec_split", 10);
+    auto latched  = node_->create_publisher<Float64>("/rec_split_tl",
+                                                    rclcpp::QoS(1).reliable().transient_local());
+    latched->publish(Float64());
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
-    const std::string dir  = make_tmp_dir("split_sz");
-    const std::string path = dir + "/out.db3";
-
-    std::atomic<int> split_count{0};
-    std::string      last_new_path;
-
-    BagRecorder rec(node_);
-    // Very small limit — 1 byte triggers split on every message
-    rec.set_max_size_bytes(1u);
-    rec.set_split_callback(
-        [&](const RecordingSplitInfo& info)
-        {
-            ++split_count;
-            last_new_path = info.new_path;
-        });
-
-    ASSERT_TRUE(rec.start(path, {"/rec_split_sz"})) << rec.last_error();
-
-    // Discovery and delivery take longer on a busy machine: publish until a split happens.
-    for (int i = 0; i < 300 && split_count.load() == 0; ++i)
+    for (const std::string& storage : installed_storages())
     {
-        std_msgs::msg::Float64 msg;
-        msg.data = static_cast<double>(i);
-        pub->publish(msg);
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
-    }
-    rec.stop();   // last_new_path is written on the recording thread
+        SCOPED_TRACE(storage);
+        const std::string dir  = make_tmp_dir("split_" + storage);
+        const std::string path = dir + "/out";
+        fs::create_directories(dir + "/out_split001");   // of an older version, not in the way
 
-    EXPECT_GE(split_count.load(), 1);
-    EXPECT_FALSE(last_new_path.empty());
+        std::vector<RecordingSplitInfo> splits;
+        BagRecorder                     rec(node_);
+        rec.set_storage_id(storage);
+        rec.set_max_size_bytes(kSplitBytes);
+        rec.set_split_callback([&](const RecordingSplitInfo& info) { splits.push_back(info); });
+        ASSERT_TRUE(rec.start(path, {"/rec_split", "/rec_split_tl"})) << rec.last_error();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (rec.recorded_message_count() == 0 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const std::vector<uint8_t> bytes(kMessageBytes, 7);
+        const int64_t              now = node_->now().nanoseconds();
+        for (int i = 0; i < 40; ++i)
+            ASSERT_TRUE(rec.enqueue_message("/rec_split", now + i, bytes.data(), bytes.size()));
+        rec.stop();   // `splits` is written on the recording thread
+
+        EXPECT_TRUE(rec.last_error().empty()) << rec.last_error();
+        EXPECT_GE(splits.size(), 3u);
+        EXPECT_EQ(rec.split_index(), splits.size());
+        uint64_t in_files = 0;
+        for (size_t i = 0; i < splits.size(); ++i)
+        {
+            EXPECT_EQ(splits[i].split_index, i + 1);
+            EXPECT_EQ(fs::path(splits[i].new_path).parent_path().string(), path);
+            EXPECT_TRUE(fs::exists(splits[i].closed_path)) << splits[i].closed_path;
+            EXPECT_GT(splits[i].messages_in_closed, 0u);
+            in_files += splits[i].messages_in_closed;
+        }
+        EXPECT_LE(in_files, 41u);
+        EXPECT_EQ(rec.recorded_message_count(), 41u);
+        EXPECT_EQ(messages_in_bag(path, "/rec_split"), 40u);
+        EXPECT_EQ(messages_in_bag(path, "/rec_split_tl"), 1u);
+        EXPECT_EQ(std::distance(fs::directory_iterator(dir), fs::directory_iterator()), 2);
+    }
 }
 
 // The next file cannot be made: the recording ends, and says so.
@@ -448,15 +509,12 @@ TEST_F(BagRecorderTest, AutoSplit_FailureIsReported)
     auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_split_fail", 10);
     std::this_thread::sleep_for(std::chrono::milliseconds(80));
 
-    const std::string dir  = make_tmp_dir("split_fail");
-    const std::string path = dir + "/out.db3";
-    std::filesystem::create_directories(dir + "/out_split001.db3");   // in the way
-
-    std::atomic<int> errors{0};
-    std::string      what;
+    const std::string path = make_tmp_dir("split_fail") + "/out.db3";
+    std::atomic<int>  errors{0};
+    std::string       what;
 
     BagRecorder rec(node_);
-    rec.set_max_size_bytes(1u);
+    rec.set_max_size_bytes(kSplitBytes);
     rec.set_error_callback(
         [&](const std::string& text)
         {
@@ -464,121 +522,44 @@ TEST_F(BagRecorderTest, AutoSplit_FailureIsReported)
             ++errors;
         });
     ASSERT_TRUE(rec.start(path, {"/rec_split_fail"})) << rec.last_error();
+    const std::vector<uint8_t> bytes(kMessageBytes, 7);
+    ASSERT_TRUE(rec.enqueue_message("/rec_split_fail", 1, bytes.data(), bytes.size()));
+    while (rec.recorded_message_count() == 0 && rec.is_recording())
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    fs::remove_all(path);
     for (int i = 0; i < 300 && rec.is_recording(); ++i)
     {
-        std_msgs::msg::Float64 msg;
-        msg.data = static_cast<double>(i);
-        pub->publish(msg);
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        rec.enqueue_message("/rec_split_fail", 2 + i, bytes.data(), bytes.size());
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     EXPECT_FALSE(rec.is_recording());
     rec.stop();   // `what` is written on the recording thread
 
     EXPECT_EQ(errors.load(), 1);
-    EXPECT_NE(what.find("out_split001"), std::string::npos) << what;
-}
-
-TEST_F(BagRecorderTest, AutoSplit_BySize_SplitIndexIncreases)
-{
-    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_split_idx", 10);
-    std::this_thread::sleep_for(std::chrono::milliseconds(80));
-
-    const std::string dir  = make_tmp_dir("split_idx");
-    const std::string path = dir + "/out.db3";
-
-    BagRecorder rec(node_);
-    rec.set_max_size_bytes(1u);   // trigger split on every message
-
-    ASSERT_TRUE(rec.start(path, {"/rec_split_idx"})) << rec.last_error();
-
-    // Publish enough messages to guarantee at least one split
-    for (int i = 0; i < 5; ++i)
-    {
-        std_msgs::msg::Float64 msg;
-        msg.data = static_cast<double>(i);
-        pub->publish(msg);
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(150));
-
-    EXPECT_GE(rec.split_index(), 1u);
-
-    rec.stop();
-}
-
-TEST_F(BagRecorderTest, AutoSplit_BySize_SplitPathPattern)
-{
-    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_split_path", 10);
-    std::this_thread::sleep_for(std::chrono::milliseconds(80));
-
-    const std::string dir  = make_tmp_dir("split_path");
-    const std::string path = dir + "/output.db3";
-
-    std::string first_new_path;
-
-    BagRecorder rec(node_);
-    rec.set_max_size_bytes(1u);
-    rec.set_split_callback(
-        [&](const RecordingSplitInfo& info)
-        {
-            if (first_new_path.empty())
-            {
-                first_new_path = info.new_path;
-            }
-        });
-
-    ASSERT_TRUE(rec.start(path, {"/rec_split_path"})) << rec.last_error();
-
-    std_msgs::msg::Float64 msg;
-    msg.data = 1.0;
-    pub->publish(msg);
-    std::this_thread::sleep_for(std::chrono::milliseconds(150));
-
-    rec.stop();
-
-    if (!first_new_path.empty())
-    {
-        // The split path should contain "split001"
-        EXPECT_NE(first_new_path.find("split001"), std::string::npos)
-            << "first_new_path=" << first_new_path;
-        // Must end with .db3
-        EXPECT_EQ(first_new_path.substr(first_new_path.size() - 4), ".db3");
-    }
+    EXPECT_NE(what.find("Recording ended"), std::string::npos) << what;
 }
 
 // ===========================================================================
-// Suite 7: Auto-split by duration
+// Suite 7: A new file after a time
 // ===========================================================================
 
-TEST_F(BagRecorderTest, AutoSplit_ByDuration_SplitCallbackFires)
+TEST_F(BagRecorderTest, AutoSplit_ByDuration)
 {
     auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_split_dur", 10);
     std::this_thread::sleep_for(std::chrono::milliseconds(80));
 
-    const std::string dir  = make_tmp_dir("split_dur");
-    const std::string path = dir + "/out.db3";
-
-    std::atomic<int> split_count{0};
-
-    BagRecorder rec(node_);
-    rec.set_max_duration_seconds(0.05);   // 50 ms — very short, split quickly
-    rec.set_split_callback([&](const RecordingSplitInfo&) { ++split_count; });
-
+    const std::string path = make_tmp_dir("split_dur") + "/out.db3";
+    BagRecorder       rec(node_);
+    rec.set_max_duration_seconds(0.5);   // a whole second for rosbag2
     ASSERT_TRUE(rec.start(path, {"/rec_split_dur"})) << rec.last_error();
-
-    // Publish messages over 200 ms — triggers several duration splits
-    for (int i = 0; i < 10; ++i)
-    {
-        std_msgs::msg::Float64 msg;
-        msg.data = static_cast<double>(i);
-        pub->publish(msg);
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-
-    EXPECT_GE(split_count.load(), 1);
-
+    const uint8_t bytes[8] = {0};
+    for (int64_t i = 0; i < 10; ++i)
+        ASSERT_TRUE(
+            rec.enqueue_message("/rec_split_dur", 1 + i * 400'000'000, bytes, sizeof(bytes)));
     rec.stop();
+
+    EXPECT_GE(rec.split_index(), 2u);
+    EXPECT_EQ(messages_in_bag(path, "/rec_split_dur"), 10u);
 }
 
 // ===========================================================================
@@ -606,46 +587,6 @@ TEST_F(BagRecorderTest, ErrorCallback_NotFiredOnSuccess)
 
     rec.stop();
     EXPECT_EQ(error_count.load(), 0);
-}
-
-TEST_F(BagRecorderTest, SplitCallback_InfoFields)
-{
-    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_info", 10);
-    std::this_thread::sleep_for(std::chrono::milliseconds(80));
-
-    const std::string dir  = make_tmp_dir("info_fields");
-    const std::string path = dir + "/out.db3";
-
-    RecordingSplitInfo captured_info;
-    std::atomic<bool>  got_info{false};
-
-    BagRecorder rec(node_);
-    rec.set_max_size_bytes(1u);
-    rec.set_split_callback(
-        [&](const RecordingSplitInfo& info)
-        {
-            if (!got_info.load())
-            {
-                captured_info = info;
-                got_info.store(true);
-            }
-        });
-
-    ASSERT_TRUE(rec.start(path, {"/rec_info"})) << rec.last_error();
-
-    std_msgs::msg::Float64 msg;
-    msg.data = 7.0;
-    pub->publish(msg);
-    std::this_thread::sleep_for(std::chrono::milliseconds(150));
-
-    rec.stop();
-
-    if (got_info.load())
-    {
-        EXPECT_FALSE(captured_info.closed_path.empty());
-        EXPECT_FALSE(captured_info.new_path.empty());
-        EXPECT_EQ(captured_info.split_index, 1u);
-    }
 }
 
 // ===========================================================================
@@ -775,34 +716,6 @@ TEST_F(BagRecorderTest, EdgeCase_DestroyWhileRecording)
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         // rec destroyed here without explicit stop — must not crash
     }
-}
-
-TEST_F(BagRecorderTest, EdgeCase_SplitIndexAfterMultipleSplits)
-{
-    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_multi_split", 10);
-    std::this_thread::sleep_for(std::chrono::milliseconds(80));
-
-    const std::string dir  = make_tmp_dir("multi_split");
-    const std::string path = dir + "/out.db3";
-
-    BagRecorder rec(node_);
-    rec.set_max_size_bytes(1u);   // split every message
-
-    ASSERT_TRUE(rec.start(path, {"/rec_multi_split"})) << rec.last_error();
-
-    for (int i = 0; i < 4; ++i)
-    {
-        std_msgs::msg::Float64 msg;
-        msg.data = static_cast<double>(i);
-        pub->publish(msg);
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-
-    const uint32_t idx = rec.split_index();
-    EXPECT_GE(idx, 1u);   // at least one split happened
-
-    rec.stop();
 }
 
 TEST_F(BagRecorderTest, EdgeCase_ClearError)
@@ -992,22 +905,6 @@ TEST_F(BagRecorderTest, Queue_DropCountResetsOnStart)
 // Suite 12c: Every kind of publisher, and topics that cannot be recorded
 // ===========================================================================
 
-// Messages of `topic` in the finished bag at `path`.
-static uint64_t messages_in_bag(const std::string& path, const std::string& topic)
-{
-    BagReader reader;
-    if (!reader.open(path))
-    {
-        ADD_FAILURE() << reader.last_error();
-        return 0;
-    }
-    uint64_t   n = 0;
-    BagMessage msg;
-    while (reader.read_next(msg))
-        n += msg.topic == topic ? 1 : 0;
-    return n;
-}
-
 TEST_F(BagRecorderTest, Recording_BestEffortAndLatchedTopicsAreInTheBag)
 {
     using Float64    = std_msgs::msg::Float64;
@@ -1033,19 +930,6 @@ TEST_F(BagRecorderTest, Recording_BestEffortAndLatchedTopicsAreInTheBag)
     EXPECT_EQ(messages_in_bag(path, "/rec_be"), 10u);
     EXPECT_EQ(messages_in_bag(path, "/rec_tl"), 1u);
     EXPECT_EQ(messages_in_bag(path, "/rec_rel"), 10u);
-}
-
-// sqlite3, and mcap where its plugin is installed: Humble's base packages leave it out.
-static std::vector<std::string> installed_storages()
-{
-    const char*        prefixes = std::getenv("AMENT_PREFIX_PATH");
-    std::istringstream list(prefixes ? prefixes : "");
-    for (std::string prefix; std::getline(list, prefix, ':');)
-    {
-        if (fs::exists(prefix + "/share/rosbag2_storage_mcap"))
-            return {"sqlite3", "mcap"};
-    }
-    return {"sqlite3"};
 }
 
 // What the bag (its folder, or one of its files) says of `topic`.
@@ -1115,22 +999,21 @@ TEST_F(BagRecorderTest, TheBagKeepsTheQosOfEveryPublisher)
     {
         SCOPED_TRACE(storage);
         const std::string path = make_tmp_dir("offers_" + storage) + "/bag";
-        std::string       second;
         BagRecorder       rec(node_);
         rec.set_storage_id(storage);
-        rec.set_max_size_bytes(1);   // a new file after every message
-        rec.set_split_callback(
-            [&](const RecordingSplitInfo& info)
-            {
-                if (second.empty())
-                    second = info.new_path;
-            });
+        rec.set_max_size_bytes(kSplitBytes);
         ASSERT_TRUE(rec.start(path, {"/rec_q_tl", "/rec_q_be", "/rec_q_two"})) << rec.last_error();
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        const std::vector<uint8_t> bytes(kMessageBytes, 0);
+        for (int i = 0; i < 20 && rec.split_index() == 0; ++i)
+        {
+            rec.enqueue_message("/rec_q_be", 1 + i, bytes.data(), bytes.size());
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
         rec.stop();
 
-        ASSERT_FALSE(second.empty());
-        std::vector<std::string> uris{path, second};
+        ASSERT_EQ(rec.split_index(), 1u);
+        std::vector<std::string> uris{path};
         for (const auto& entry : fs::directory_iterator(path))
         {
             if (entry.path().extension() != ".yaml")
@@ -1214,7 +1097,7 @@ TEST_F(BagRecorderTest, StatusDoesNotWaitForTheDisk)
     // The split callback runs in the middle of the writer's work: a slow disk.
     std::atomic<bool> writing{false};
     BagRecorder       rec(node_);
-    rec.set_max_size_bytes(1);
+    rec.set_max_size_bytes(kSplitBytes);
     rec.set_split_callback(
         [&](const RecordingSplitInfo&)
         {
@@ -1222,15 +1105,16 @@ TEST_F(BagRecorderTest, StatusDoesNotWaitForTheDisk)
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
         });
     ASSERT_TRUE(rec.start(make_tmp_dir("slow") + "/bag", {"/rec_slow"})) << rec.last_error();
-    const uint8_t bytes[8] = {0};
-    ASSERT_TRUE(rec.enqueue_message("/rec_slow", 1, bytes, sizeof(bytes)));
+    const std::vector<uint8_t> bytes(kMessageBytes, 0);
+    ASSERT_TRUE(rec.enqueue_message("/rec_slow", 1, bytes.data(), bytes.size()));
+    ASSERT_TRUE(rec.enqueue_message("/rec_slow", 2, bytes.data(), bytes.size()));
     while (!writing)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
     const auto t0 = std::chrono::steady_clock::now();
     EXPECT_TRUE(rec.is_recording());
     EXPECT_EQ(rec.recorded_message_count(), 1u);
-    EXPECT_EQ(rec.recorded_bytes(), 8u);
+    EXPECT_EQ(rec.recorded_bytes(), kMessageBytes);
     EXPECT_GT(rec.elapsed_seconds(), 0.0);
     EXPECT_EQ(rec.recorded_topics().size(), 1u);
     EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(200));
@@ -1266,6 +1150,108 @@ TEST_F(BagRecorderTest, AFailedWriteEndsTheRecording)
     std::lock_guard<std::mutex> lock(mutex);
     EXPECT_NE(reported.find("Recording ended"), std::string::npos) << reported;
 }
+
+// ===========================================================================
+// Suite 12d: A disk that takes no more
+// ===========================================================================
+
+TEST_F(BagRecorderTest, AFullDiskEndsTheRecordingAndTheBagOpens)
+{
+    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_full", 10);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    constexpr uint64_t kMoreThanThereIs = uint64_t{1} << 62;
+
+    BagRecorder       rec(node_);
+    const std::string refused = make_tmp_dir("full") + "/bag";
+    rec.set_min_free_bytes(kMoreThanThereIs);
+    EXPECT_FALSE(rec.start(refused, {"/rec_full"}));
+    EXPECT_NE(rec.last_error().find("the disk is full"), std::string::npos) << rec.last_error();
+    EXPECT_FALSE(fs::exists(refused));
+
+    const std::string path = make_tmp_dir("full") + "/bag";
+    std::atomic<int>  errors{0};
+    rec.set_error_callback([&](const std::string&) { ++errors; });
+    rec.set_min_free_bytes(0);
+    ASSERT_TRUE(rec.start(path, {"/rec_full"})) << rec.last_error();
+    const std::vector<uint8_t> bytes(kMessageBytes, 7);
+    ASSERT_TRUE(rec.enqueue_message("/rec_full", 1, bytes.data(), bytes.size()));
+    while (rec.recorded_message_count() == 0 && rec.is_recording())
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    rec.set_min_free_bytes(kMoreThanThereIs);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    while (rec.is_recording() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    EXPECT_FALSE(rec.is_recording());
+    rec.stop();
+    EXPECT_EQ(errors, 1);
+    EXPECT_NE(rec.last_error().find("the disk is full"), std::string::npos) << rec.last_error();
+    EXPECT_EQ(messages_in_bag(path, "/rec_full"), 1u);
+}
+
+    #if defined(__linux__)
+// Writes past this size fail while it lives, as on a full disk.
+class FileSizeLimit
+{
+   public:
+    explicit FileSizeLimit(rlim_t bytes)
+    {
+        old_signal_ = std::signal(SIGXFSZ, SIG_IGN);
+        getrlimit(RLIMIT_FSIZE, &old_);
+        const rlimit limit{bytes, old_.rlim_max};
+        setrlimit(RLIMIT_FSIZE, &limit);
+    }
+    ~FileSizeLimit()
+    {
+        setrlimit(RLIMIT_FSIZE, &old_);
+        std::signal(SIGXFSZ, old_signal_);
+    }
+
+   private:
+    rlimit old_{};
+    void (*old_signal_)(int){nullptr};
+};
+
+TEST_F(BagRecorderTest, AWriteThatDoesNotReachTheDiskIsReported)
+{
+    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_limit", 10);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    const std::vector<uint8_t> bytes(10000, 7);
+    for (const std::string& storage : installed_storages())
+    {
+        // More than what the storage keeps in memory, and less.
+        for (const int count : {4000, 300})
+        {
+            SCOPED_TRACE(storage + " " + std::to_string(count));
+            std::mutex  mutex;
+            std::string reported;
+            BagRecorder rec(node_);
+            rec.set_storage_id(storage);
+            rec.set_error_callback(
+                [&](const std::string& error)
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    reported = error;
+                });
+            ASSERT_TRUE(rec.start(make_tmp_dir("limit") + "/bag", {"/rec_limit"}))
+                << rec.last_error();
+            {
+                const FileSizeLimit limit(1000000);
+                for (int i = 0; i < count; ++i)
+                {
+                    rec.enqueue_message("/rec_limit", 1 + i, bytes.data(), bytes.size());
+                    if (i % 100 == 0)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                rec.stop();
+            }
+            std::lock_guard<std::mutex> lock(mutex);
+            EXPECT_FALSE(reported.empty());
+            EXPECT_FALSE(rec.last_error().empty());
+        }
+    }
+}
+    #endif
 
 TEST_F(BagRecorderTest, TopicStatusNamesWhatIsMissing)
 {
@@ -1320,7 +1306,7 @@ TEST_F(BagRecorderTest, RequestStopWritesTheRestInTheBackground)
     std::atomic<bool> hold{true};
     const std::string path = make_tmp_dir("background") + "/bag";
     BagRecorder       rec(node_);
-    rec.set_max_size_bytes(20);   // a split after the third message
+    rec.set_max_size_bytes(kSplitBytes);   // a split before the second message
     rec.set_split_callback(
         [&](const RecordingSplitInfo&)
         {
@@ -1329,9 +1315,9 @@ TEST_F(BagRecorderTest, RequestStopWritesTheRestInTheBackground)
         });
     // No ASSERT while the callback holds: leaving the test here would wait for it forever.
     EXPECT_TRUE(rec.start(path, {"/rec_bg"})) << rec.last_error();
-    const uint8_t bytes[8] = {0};
+    const std::vector<uint8_t> bytes(kMessageBytes, 0);
     for (int i = 0; i < 5; ++i)
-        EXPECT_TRUE(rec.enqueue_message("/rec_bg", 1 + i, bytes, sizeof(bytes)));
+        EXPECT_TRUE(rec.enqueue_message("/rec_bg", 1 + i, bytes.data(), bytes.size()));
 
     rec.request_stop();
     EXPECT_EQ(rec.state(), RecordingState::Stopping);
@@ -1345,7 +1331,7 @@ TEST_F(BagRecorderTest, RequestStopWritesTheRestInTheBackground)
     EXPECT_EQ(rec.state(), RecordingState::Idle);
     EXPECT_EQ(rec.recorded_message_count(), 5u);
     EXPECT_EQ(rec.dropped_message_count(), 0u);
-    EXPECT_EQ(messages_in_bag(path, "/rec_bg"), 3u);
+    EXPECT_EQ(messages_in_bag(path, "/rec_bg"), 5u);
 }
 
 TEST(RecordedTopicsText, NamesAFewAndCountsTheRest)

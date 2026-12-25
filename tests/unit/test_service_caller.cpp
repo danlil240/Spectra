@@ -12,6 +12,12 @@
 #include "service_caller.hpp"
 #include "ui/service_caller_panel.hpp"
 
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+
+    #include "ui/input_text_string.hpp"
+#endif
+
 using namespace spectra::adapters::ros2;
 
 // ===========================================================================
@@ -661,6 +667,68 @@ TEST(EdgeCases, FieldsFromSchemaStringField)
     ASSERT_EQ(1u, fields.size());
     EXPECT_EQ("", fields[0].value_str);   // string default is empty
 }
+
+// Trigger and Empty have no request; the field that C++ needs is nobody's to fill in.
+TEST(EdgeCases, FieldsFromSchemaSkipsThePlaceholder)
+{
+    MessageSchema   s;
+    FieldDescriptor fd;
+    fd.name = fd.full_path = "structure_needs_at_least_one_member";
+    fd.type                = FieldType::Uint8;
+    s.fields.push_back(fd);
+    EXPECT_TRUE(ServiceCaller::fields_from_schema(s).empty());
+}
+
+TEST(EdgeCases, AResponseThatSaysNoIsNoSuccess)
+{
+    ServiceCaller caller{nullptr, nullptr, nullptr};
+    caller.history_from_json(R"([
+        {"service": "/a", "state": "Done", "response": {"success": false, "message": "moving"}},
+        {"service": "/b", "state": "Done", "response": {"success": true}},
+        {"service": "/c", "state": "Done", "response": {"sum": 0}}])");
+    const auto history = caller.history();
+    ASSERT_EQ(history.size(), 3u);
+    EXPECT_TRUE(history[0]->refused);
+    EXPECT_FALSE(history[1]->refused);
+    EXPECT_FALSE(history[2]->refused);
+    EXPECT_NE(ServiceCallerPanel::format_record_detail(*history[0]).find("success: false"),
+              std::string::npos);
+}
+
+#ifdef SPECTRA_USE_IMGUI
+// A robot description, say: one more character must not cost the rest.
+TEST(InputText, KeepsATextOfAnyLength)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io           = ImGui::GetIO();
+    io.DisplaySize        = ImVec2(400.0f, 200.0f);
+    io.DeltaTime          = 1.0f / 60.0f;
+    io.IniFilename        = nullptr;
+    unsigned char* pixels = nullptr;
+    int            width = 0, height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+
+    std::string text(5000, 'a');
+    for (int frame = 0; frame < 6; ++frame)
+    {
+        if (frame == 3)
+        {
+            io.AddKeyEvent(ImGuiKey_End, true);
+            io.AddInputCharacter('b');
+        }
+        ImGui::NewFrame();
+        ImGui::Begin("w");
+        if (frame == 0)
+            ImGui::SetKeyboardFocusHere();
+        input_text("##text", text);
+        ImGui::End();
+        ImGui::Render();
+    }
+    ImGui::DestroyContext();
+    EXPECT_EQ(text.size(), 5001u);
+    EXPECT_NE(text.find('b'), std::string::npos);
+}
+#endif
 
 TEST(EdgeCases, RecordToJsonContainsAllKeys)
 {

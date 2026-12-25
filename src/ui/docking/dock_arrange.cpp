@@ -279,9 +279,11 @@ bool restore_saved(DockSystem& dock, const std::string& state, const std::vector
             tabs.push_back(shown);
         set_pane_figures(*p, tabs, shown);
     }
-    Snapshot snap = capture(saved);
-    snap.active   = figure_at(snap.active);
-    restore(dock, snap, figures);
+    Snapshot snap                = capture(saved);
+    snap.active                  = figure_at(snap.active);
+    std::vector<FigureId> loaded = figures;
+    std::erase(loaded, INVALID_FIGURE_ID);
+    restore(dock, snap, loaded);
     return true;
 }
 

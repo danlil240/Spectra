@@ -20,16 +20,24 @@ Axes* first_plot(const Figure& fig)
     return nullptr;
 }
 
-AxesBase* first_axes(const Figure& fig)
+std::vector<AxesBase*> axes_by_cell(const Figure& fig)
 {
-    const size_t cells = std::max(fig.axes().size(), fig.all_axes().size());
-    for (size_t i = 0; i < cells; ++i)
+    std::vector<AxesBase*> cells(std::max(fig.axes().size(), fig.all_axes().size()));
+    for (size_t i = 0; i < cells.size(); ++i)
     {
         if (i < fig.all_axes().size() && fig.all_axes()[i])
-            return fig.all_axes()[i].get();
-        if (i < fig.axes().size() && fig.axes()[i])
-            return fig.axes()[i].get();
+            cells[i] = fig.all_axes()[i].get();
+        else if (i < fig.axes().size())
+            cells[i] = fig.axes()[i].get();
     }
+    return cells;
+}
+
+AxesBase* first_axes(const Figure& fig)
+{
+    for (AxesBase* ax : axes_by_cell(fig))
+        if (ax)
+            return ax;
     return nullptr;
 }
 
@@ -37,9 +45,16 @@ Axes& first_plot_or_new(UndoManager* undo, Figure& fig)
 {
     if (Axes* ax = first_plot(fig))
         return *ax;
+    // Below the 3D plots, if there are any: a cell shows one plot.
+    const bool below = first_axes(fig) != nullptr;
+    const int  rows  = below ? std::max(1, fig.grid_rows()) : 0;
+    const int  cols  = below ? std::max(1, fig.grid_cols()) : 1;
     // edit_structure() runs the change even with a null manager.
-    edit_structure(undo, fig, "New plot", [&](StructureChange&) { fig.subplot(1, 1, 1); });
-    return *fig.axes()[0];
+    edit_structure(undo,
+                   fig,
+                   "New plot",
+                   [&](StructureChange&) { fig.subplot(rows + 1, cols, rows * cols + 1); });
+    return *first_plot(fig);
 }
 
 Axes* add_subplot(Figure& fig, const Axes* near, bool right)

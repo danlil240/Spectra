@@ -65,7 +65,7 @@
               <tr><td>Python</td><td>Easy one-liners, matplotlib-style <code>spectra.pyplot</code>, <code>savefig</code>, pandas, live streaming, Jupyter inline and live canvas</td><td><code>pip install spectra-plot</code>, <a href="#python-api">Python API</a></td></tr>
               <tr><td>Rust</td><td>Pure-Rust client with the Python client's surface: figures, every series type, streaming, topics, knobs, export</td><td><code>spectra-plot</code> crate, <a href="https://github.com/danlil240/Spectra/blob/main/rust/README.md">Rust README</a></td></tr>
               <tr><td>Files &amp; Layouts</td><td>CSV, PX4 ULog and MCAP by drag and drop, data sidebar, layout files with data bindings</td><td><a href="#files-layouts">Files and layouts</a></td></tr>
-              <tr><td>Export</td><td>Headless rendering, PNG / SVG / PDF with an export dialog, MP4 recording from code, GIF / MP4 recording in spectra-ros, plugin API</td><td>Offscreen framebuffer, RecordingSession</td></tr>
+              <tr><td>Export</td><td>Headless rendering, PNG / SVG / PDF with an export dialog, MP4 / WebM / GIF recording from code, GIF / MP4 recording in spectra-ros, plugin API</td><td>Offscreen framebuffer, RecordingSession</td></tr>
               <tr><td>ROS2</td><td>Topic monitor, live plotter, bag player, TF tree, node graph</td><td><code>spectra-ros</code>, <a href="ros2-adapter.html">full docs →</a></td></tr>
               <tr><td>PX4 / ULog</td><td>Offline ULog browsing + live MAVLink telemetry, auto-plot groups</td><td><code>spectra-px4</code>, <a href="px4-adapter.html">full docs →</a></td></tr>
               <tr><td>Qt Embedding</td><td>Run Spectra rendering inside a <code>QWindow</code> via <code>QtRuntime</code></td><td><a href="qt-embed.html">Qt embed guide</a></td></tr>
@@ -190,7 +190,7 @@
               <ul>
                 <li><strong>PNG sequences</strong> — Frame-by-frame headless rendering</li>
                 <li><strong>GIF recording</strong> — In spectra-ros: custom GIF89a writer with median-cut quantization, LZW encoding</li>
-                <li><strong>MP4 recording</strong> — From code (<code>animate().record("out.mp4")</code>) and in spectra-ros: frame piping to ffmpeg (behind <code>SPECTRA_USE_FFMPEG</code> flag)</li>
+                <li><strong>MP4 recording</strong> — From code (<code>animate().record("out.mp4")</code>; <code>.webm</code> and <code>.gif</code> too) and in spectra-ros: frame piping to ffmpeg (behind <code>SPECTRA_USE_FFMPEG</code> flag)</li>
                 <li><strong>Headless mode</strong> — Offscreen rendering without a window (ideal for CI, servers, batch export)</li>
               </ul>
             </article>
@@ -345,7 +345,7 @@ plt.savefig("flight.pdf")</code></pre>
             <li><strong>Headless mode</strong> — Offscreen rendering without a window (CI, servers, batch export)</li>
             <li><strong>PNG, SVG and PDF export</strong> — vector output for papers; an export dialog sets format, size in pixels or inches, DPI, theme and transparent background</li>
             <li><strong>GIF recording</strong> — In spectra-ros: custom GIF89a writer with LZW encoding and median-cut quantization</li>
-            <li><strong>MP4 recording</strong> — From code (<code>animate().record("out.mp4")</code>) and in spectra-ros: frame piping to ffmpeg (behind <code>SPECTRA_USE_FFMPEG</code> flag)</li>
+            <li><strong>MP4 recording</strong> — From code (<code>animate().record("out.mp4")</code>; <code>.webm</code> and <code>.gif</code> too) and in spectra-ros: frame piping to ffmpeg (behind <code>SPECTRA_USE_FFMPEG</code> flag)</li>
             <li><strong>Subplot layouts</strong> — Grid-based multi-axes figures with automatic margin / tick layout</li>
             <li><strong>Zero-copy data</strong> — <code>std::span&lt;const float&gt;</code> interfaces avoid unnecessary copies</li>
             <li><strong>CMake find_package</strong> — <code>find_package(spectra)</code> + <code>target_link_libraries</code></li>

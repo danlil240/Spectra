@@ -17,55 +17,107 @@ inline ImU32 color_u32(const Color& c)
                     static_cast<int>(c.a * 255.0f));
 }
 
+// AddRectFilledMultiColor() with round corners.
+inline void add_gradient_rect(ImDrawList* dl,
+                              ImVec2      p0,
+                              ImVec2      p1,
+                              ImU32       top_left,
+                              ImU32       top_right,
+                              ImU32       bottom_right,
+                              ImU32       bottom_left,
+                              float       rounding,
+                              ImDrawFlags corners = ImDrawFlags_RoundCornersAll)
+{
+    if (rounding < 0.5f)
+    {
+        dl->AddRectFilledMultiColor(p0, p1, top_left, top_right, bottom_right, bottom_left);
+        return;
+    }
+    const auto mix = [](ImU32 a, ImU32 b, float t)
+    {
+        ImU32 out = 0;
+        for (int shift = 0; shift < 32; shift += 8)
+        {
+            const auto ca = static_cast<float>((a >> shift) & 0xFFu);
+            const auto cb = static_cast<float>((b >> shift) & 0xFFu);
+            out |= static_cast<ImU32>(ca + (cb - ca) * t + 0.5f) << shift;
+        }
+        return out;
+    };
+    const int first = dl->VtxBuffer.Size;
+    dl->AddRectFilled(p0, p1, IM_COL32_WHITE, rounding, corners);
+    for (int i = first; i < dl->VtxBuffer.Size; ++i)
+    {
+        ImDrawVert& v = dl->VtxBuffer[i];
+        const float x = std::clamp((v.pos.x - p0.x) / std::max(1.0f, p1.x - p0.x), 0.0f, 1.0f);
+        const float y = std::clamp((v.pos.y - p0.y) / std::max(1.0f, p1.y - p0.y), 0.0f, 1.0f);
+        const ImU32 c = mix(mix(top_left, top_right, x), mix(bottom_left, bottom_right, x), y);
+        // The outer points of the smoothed edge stay transparent.
+        v.col = (v.col & IM_COL32_A_MASK) == 0 ? c & ~IM_COL32_A_MASK : c;
+    }
+}
+
+inline bool is_night_surface(const ThemeColors& colors)
+{
+    return colors.bg_primary.b > colors.bg_primary.r * 1.30f
+           && colors.bg_primary.b > colors.bg_primary.g * 1.15f;
+}
+
 // Ambient glass backdrop. Night uses a deep aurora wash; Dark uses graphite
 // frost; Light uses a pale cyan/indigo frost.
 inline void draw_ambient_gradient(ImDrawList*        dl,
                                   ImVec2             p0,
                                   ImVec2             p1,
                                   const ThemeColors& colors,
-                                  float              glow_strength)
+                                  float              glow_strength,
+                                  float              rounding = 0.0f)
 {
     const float g = std::clamp(glow_strength, 0.0f, 1.0f);
     if (g <= 0.01f)
     {
-        dl->AddRectFilled(p0, p1, color_u32(colors.bg_secondary));
+        dl->AddRectFilled(p0, p1, color_u32(colors.bg_secondary), rounding);
         return;
     }
 
     const bool light_surface = colors.bg_primary.luminance() > 0.50f;
-    const bool night_surface = colors.bg_primary.b > colors.bg_primary.r * 1.30f
-                               && colors.bg_primary.b > colors.bg_primary.g * 1.15f;
+    const bool night_surface = is_night_surface(colors);
     if (light_surface)
     {
         const Color top_left     = colors.bg_primary.lerp(colors.bg_secondary, 0.42f);
         const Color top_right    = colors.bg_elevated.lerp(colors.accent, 0.08f);
         const Color bottom_right = colors.bg_secondary.lerp(Color::from_hex(0xC8D6E5), 0.45f);
         const Color bottom_left  = colors.bg_primary.lerp(Color::from_hex(0xCCDCE8), 0.55f);
-        dl->AddRectFilledMultiColor(p0,
-                                    p1,
-                                    color_u32(top_left),
-                                    color_u32(top_right),
-                                    color_u32(bottom_right),
-                                    color_u32(bottom_left));
+        add_gradient_rect(dl,
+                          p0,
+                          p1,
+                          color_u32(top_left),
+                          color_u32(top_right),
+                          color_u32(bottom_right),
+                          color_u32(bottom_left),
+                          rounding);
 
         const int   teal_a   = static_cast<int>(22.0f + 34.0f * g);
         const int   indigo_a = static_cast<int>(14.0f + 26.0f * g);
         const Color teal     = colors.accent.lerp(Color::from_hex(0x67E8F9), 0.32f);
         const Color indigo   = colors.info.lerp(Color::from_hex(0xA78BFA), 0.40f);
-        dl->AddRectFilledMultiColor(
-            p0,
-            ImVec2(p0.x + (p1.x - p0.x) * 0.42f, p1.y),
-            color_u32(teal.with_alpha(static_cast<float>(teal_a) / 255.0f)),
-            IM_COL32(255, 255, 255, 0),
-            IM_COL32(255, 255, 255, 0),
-            color_u32(teal.with_alpha(static_cast<float>(teal_a / 2) / 255.0f)));
-        dl->AddRectFilledMultiColor(
-            ImVec2(p0.x + (p1.x - p0.x) * 0.55f, p0.y),
-            p1,
-            IM_COL32(255, 255, 255, 0),
-            color_u32(indigo.with_alpha(static_cast<float>(indigo_a) / 255.0f)),
-            color_u32(indigo.with_alpha(static_cast<float>(indigo_a / 2) / 255.0f)),
-            IM_COL32(255, 255, 255, 0));
+        add_gradient_rect(dl,
+                          p0,
+                          ImVec2(p0.x + (p1.x - p0.x) * 0.42f, p1.y),
+                          color_u32(teal.with_alpha(static_cast<float>(teal_a) / 255.0f)),
+                          IM_COL32(255, 255, 255, 0),
+                          IM_COL32(255, 255, 255, 0),
+                          color_u32(teal.with_alpha(static_cast<float>(teal_a / 2) / 255.0f)),
+                          rounding,
+                          ImDrawFlags_RoundCornersLeft);
+        add_gradient_rect(dl,
+                          ImVec2(p0.x + (p1.x - p0.x) * 0.55f, p0.y),
+                          p1,
+                          IM_COL32(255, 255, 255, 0),
+                          color_u32(indigo.with_alpha(static_cast<float>(indigo_a) / 255.0f)),
+                          color_u32(indigo.with_alpha(static_cast<float>(indigo_a / 2) / 255.0f)),
+                          IM_COL32(255, 255, 255, 0),
+                          rounding,
+                          ImDrawFlags_RoundCornersRight);
         return;
     }
 
@@ -75,54 +127,68 @@ inline void draw_ambient_gradient(ImDrawList*        dl,
         const Color top_right    = colors.bg_secondary.lerp(colors.accent, 0.08f);
         const Color bottom_right = colors.bg_primary.lerp(colors.bg_elevated, 0.22f);
         const Color bottom_left  = colors.bg_primary.lerp(Color::from_hex(0x0E1216), 0.35f);
-        dl->AddRectFilledMultiColor(p0,
-                                    p1,
-                                    color_u32(top_left),
-                                    color_u32(top_right),
-                                    color_u32(bottom_right),
-                                    color_u32(bottom_left));
+        add_gradient_rect(dl,
+                          p0,
+                          p1,
+                          color_u32(top_left),
+                          color_u32(top_right),
+                          color_u32(bottom_right),
+                          color_u32(bottom_left),
+                          rounding);
 
         const int   cool_a  = static_cast<int>(14.0f + 24.0f * g);
         const int   slate_a = static_cast<int>(10.0f + 18.0f * g);
         const Color cool    = colors.accent.lerp(Color::from_hex(0x7DD3FC), 0.24f);
         const Color slate   = colors.border_strong.lerp(Color::from_hex(0xA5B4FC), 0.18f);
-        dl->AddRectFilledMultiColor(
-            p0,
-            ImVec2(p0.x + (p1.x - p0.x) * 0.40f, p1.y),
-            color_u32(cool.with_alpha(static_cast<float>(cool_a) / 255.0f)),
-            IM_COL32(0, 0, 0, 0),
-            IM_COL32(0, 0, 0, 0),
-            color_u32(cool.with_alpha(static_cast<float>(cool_a / 2) / 255.0f)));
-        dl->AddRectFilledMultiColor(
-            ImVec2(p0.x + (p1.x - p0.x) * 0.62f, p0.y),
-            p1,
-            IM_COL32(0, 0, 0, 0),
-            color_u32(slate.with_alpha(static_cast<float>(slate_a) / 255.0f)),
-            color_u32(slate.with_alpha(static_cast<float>(slate_a / 2) / 255.0f)),
-            IM_COL32(0, 0, 0, 0));
+        add_gradient_rect(dl,
+                          p0,
+                          ImVec2(p0.x + (p1.x - p0.x) * 0.40f, p1.y),
+                          color_u32(cool.with_alpha(static_cast<float>(cool_a) / 255.0f)),
+                          IM_COL32(0, 0, 0, 0),
+                          IM_COL32(0, 0, 0, 0),
+                          color_u32(cool.with_alpha(static_cast<float>(cool_a / 2) / 255.0f)),
+                          rounding,
+                          ImDrawFlags_RoundCornersLeft);
+        add_gradient_rect(dl,
+                          ImVec2(p0.x + (p1.x - p0.x) * 0.62f, p0.y),
+                          p1,
+                          IM_COL32(0, 0, 0, 0),
+                          color_u32(slate.with_alpha(static_cast<float>(slate_a) / 255.0f)),
+                          color_u32(slate.with_alpha(static_cast<float>(slate_a / 2) / 255.0f)),
+                          IM_COL32(0, 0, 0, 0),
+                          rounding,
+                          ImDrawFlags_RoundCornersRight);
         return;
     }
 
-    dl->AddRectFilledMultiColor(p0,
-                                p1,
-                                IM_COL32(11, 22, 42, 255),
-                                IM_COL32(28, 16, 48, 255),
-                                IM_COL32(32, 14, 44, 255),
-                                IM_COL32(10, 20, 40, 255));
+    add_gradient_rect(dl,
+                      p0,
+                      p1,
+                      IM_COL32(11, 22, 42, 255),
+                      IM_COL32(28, 16, 48, 255),
+                      IM_COL32(32, 14, 44, 255),
+                      IM_COL32(10, 20, 40, 255),
+                      rounding);
     const int cyan_a = static_cast<int>(18.0f + 32.0f * g);
     const int mag_a  = static_cast<int>(16.0f + 28.0f * g);
-    dl->AddRectFilledMultiColor(p0,
-                                ImVec2(p0.x + (p1.x - p0.x) * 0.35f, p1.y),
-                                IM_COL32(40, 170, 240, cyan_a),
-                                IM_COL32(0, 0, 0, 0),
-                                IM_COL32(0, 0, 0, 0),
-                                IM_COL32(40, 170, 240, cyan_a / 2));
-    dl->AddRectFilledMultiColor(ImVec2(p0.x + (p1.x - p0.x) * 0.65f, p0.y),
-                                p1,
-                                IM_COL32(0, 0, 0, 0),
-                                IM_COL32(210, 70, 220, mag_a),
-                                IM_COL32(210, 70, 220, mag_a / 2),
-                                IM_COL32(0, 0, 0, 0));
+    add_gradient_rect(dl,
+                      p0,
+                      ImVec2(p0.x + (p1.x - p0.x) * 0.35f, p1.y),
+                      IM_COL32(40, 170, 240, cyan_a),
+                      IM_COL32(0, 0, 0, 0),
+                      IM_COL32(0, 0, 0, 0),
+                      IM_COL32(40, 170, 240, cyan_a / 2),
+                      rounding,
+                      ImDrawFlags_RoundCornersLeft);
+    add_gradient_rect(dl,
+                      ImVec2(p0.x + (p1.x - p0.x) * 0.65f, p0.y),
+                      p1,
+                      IM_COL32(0, 0, 0, 0),
+                      IM_COL32(210, 70, 220, mag_a),
+                      IM_COL32(210, 70, 220, mag_a / 2),
+                      IM_COL32(0, 0, 0, 0),
+                      rounding,
+                      ImDrawFlags_RoundCornersRight);
 }
 
 // Outer window halo — drawn once behind all chrome.
@@ -166,7 +232,7 @@ inline void draw_glass_rect(ImDrawList*               dl,
     const float alpha  = glow > 0.01f ? glass_surface_alpha_value(glass, surface) : 1.0f;
     const float h      = p1.y - p0.y;
 
-    draw_ambient_gradient(dl, p0, p1, colors, glow);
+    draw_ambient_gradient(dl, p0, p1, colors, glow, rounding);
 
     Color frost = colors.bg_secondary.lerp(colors.bg_elevated, 0.35f + master * 0.15f);
     if (glow > 0.01f)
@@ -177,12 +243,15 @@ inline void draw_glass_rect(ImDrawList*               dl,
     if (glow > 0.01f)
     {
         const int sheen_a = static_cast<int>((20.0f + 14.0f * master) * glow);
-        dl->AddRectFilledMultiColor(p0,
-                                    ImVec2(p1.x, p0.y + h * 0.5f),
-                                    IM_COL32(210, 232, 255, sheen_a),
-                                    IM_COL32(210, 232, 255, sheen_a),
-                                    IM_COL32(255, 255, 255, 0),
-                                    IM_COL32(255, 255, 255, 0));
+        add_gradient_rect(dl,
+                          p0,
+                          ImVec2(p1.x, p0.y + h * 0.5f),
+                          IM_COL32(210, 232, 255, sheen_a),
+                          IM_COL32(210, 232, 255, sheen_a),
+                          IM_COL32(255, 255, 255, 0),
+                          IM_COL32(255, 255, 255, 0),
+                          rounding,
+                          ImDrawFlags_RoundCornersTop);
     }
     // Top inner highlight (glass edge catch-light)
     if (glow > 0.01f)
@@ -194,15 +263,19 @@ inline void draw_glass_rect(ImDrawList*               dl,
                     1.0f);
     }
 
-    // Inner bottom shadow — grounds the panel (night glass only).
-    if (glow > 0.01f)
+    // Inner bottom shadow — grounds the panel (night glass only: on a light one it is dirt).
+    if (glow > 0.01f && is_night_surface(colors))
     {
-        dl->AddRectFilledMultiColor(ImVec2(p0.x, p0.y + h * 0.6f),
-                                    p1,
-                                    IM_COL32(0, 0, 0, 0),
-                                    IM_COL32(0, 0, 0, 0),
-                                    IM_COL32(0, 0, 0, static_cast<int>(26.0f + 20.0f * master)),
-                                    IM_COL32(0, 0, 0, static_cast<int>(26.0f + 20.0f * master)));
+        const int shadow_a = static_cast<int>(26.0f + 20.0f * master);
+        add_gradient_rect(dl,
+                          ImVec2(p0.x, p0.y + h * 0.6f),
+                          p1,
+                          IM_COL32(0, 0, 0, 0),
+                          IM_COL32(0, 0, 0, 0),
+                          IM_COL32(0, 0, 0, shadow_a),
+                          IM_COL32(0, 0, 0, shadow_a),
+                          rounding,
+                          ImDrawFlags_RoundCornersBottom);
     }
 
     // Dual hairline: inner dark seat + outer border.
@@ -363,7 +436,8 @@ inline void draw_vision_canvas_frame(ImDrawList*        dl,
                                      float              rounding,
                                      const ThemeColors& colors,
                                      float              glow_strength,
-                                     float              master_intensity)
+                                     float              master_intensity,
+                                     bool               own_page = false)
 {
     const float glow   = std::clamp(glow_strength, 0.0f, 1.0f);
     const float master = std::clamp(master_intensity, 0.0f, 1.0f);
@@ -403,6 +477,20 @@ inline void draw_vision_canvas_frame(ImDrawList*        dl,
                       kPi * 2.0f,
                       16);
         dl->PathFillConvex(chrome_col);
+
+        // A figure with a page colour of its own paints square bottom corners too.
+        if (own_page)
+        {
+            const ImU32 canvas_col = color_u32(colors.bg_canvas);
+            dl->PathLineTo(ImVec2(p0.x, p1.y));
+            dl->PathLineTo(ImVec2(p0.x, p1.y - rounding));
+            dl->PathArcTo(ImVec2(p0.x + rounding, p1.y - rounding), rounding, kPi, kPi * 0.5f, 16);
+            dl->PathFillConvex(canvas_col);
+            dl->PathLineTo(ImVec2(p1.x, p1.y));
+            dl->PathLineTo(ImVec2(p1.x, p1.y - rounding));
+            dl->PathArcTo(ImVec2(p1.x - rounding, p1.y - rounding), rounding, 0.0f, kPi * 0.5f, 16);
+            dl->PathFillConvex(canvas_col);
+        }
     }
 
     // Soft shadow drop (grounds the canvas).
@@ -451,11 +539,11 @@ inline void draw_vision_canvas_frame(ImDrawList*        dl,
                 corner_flags,
                 1.0f);
 
-    // Subtle inner shadow / vignette on dark themes only (black vignette muddies light white
-    // canvases).
+    // Subtle inner shadow / vignette on dark themes only: it muddies light canvases and the
+    // page of a figure with its own colour.
     const float bg_luma =
         0.2126f * colors.bg_canvas.r + 0.7152f * colors.bg_canvas.g + 0.0722f * colors.bg_canvas.b;
-    if (bg_luma < 0.5f)
+    if (bg_luma < 0.5f && !own_page)
     {
         const float vignette_band = std::min(24.0f, (p1.y - p0.y) * 0.10f);
         const int   vignette_a    = static_cast<int>(ui::tokens::CANVAS_VIGNETTE_ALPHA * 255.0f

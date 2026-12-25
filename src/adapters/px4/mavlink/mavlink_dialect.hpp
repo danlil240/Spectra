@@ -28,6 +28,15 @@ enum class MavFieldType : uint8_t
     Char,
 };
 
+// How a sender says that it has no value for a field.
+enum class MavNoValue : uint8_t
+{
+    NoMark,      // it cannot, or it sends NaN
+    Marked,      // the raw value is MavFieldDef::no_value; in an array, of each element
+    AllMarked,   // every element of the array is
+    NanFirst,    // the first element of the array is NaN: none of the others holds
+};
+
 struct MavFieldDef
 {
     const char*  name;
@@ -36,7 +45,11 @@ struct MavFieldDef
     MavFieldType type;
     uint8_t      array_len;   // 0 for a scalar
     uint8_t      offset;      // in the payload as sent (wire order, little endian)
+    MavNoValue   mark{MavNoValue::NoMark};
+    double       no_value{0.0};
 };
+
+inline constexpr uint8_t MAV_NO_INSTANCE = 0xFF;
 
 struct MavMessageDef
 {
@@ -47,6 +60,9 @@ struct MavMessageDef
     uint8_t     crc_extra;   // seeds the checksum with the layout of the base fields
     uint8_t     min_len;     // payload size without extension fields
     uint8_t     max_len;     // payload size with them
+    // Its field that says which battery, sensor or named value the message is about; one of
+    // the message's fields, or MAV_NO_INSTANCE.
+    uint8_t instance_field{MAV_NO_INSTANCE};
 };
 
 constexpr uint8_t mav_type_size(MavFieldType t)

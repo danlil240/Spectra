@@ -363,6 +363,8 @@ pub enum BarProp {
     EdgeColor(Option<Color>),
     /// `categories`, default empty. One name per bar.
     Categories(Vec<String>),
+    /// `bottoms`, default empty. Where each bar starts; it then ends at its start plus its height. Empty = baseline.
+    Bottoms(Vec<f64>),
 }
 
 impl Prop for BarProp {
@@ -377,6 +379,7 @@ impl Prop for BarProp {
             Self::EdgeWidth(v) => Field::new("edge_width", doc::BarState::VT_EDGE_WIDTH, Value::Float(*v), None),
             Self::EdgeColor(v) => Field::new("edge_color", doc::BarState::VT_EDGE_COLOR, Value::Color(*v), None),
             Self::Categories(v) => Field::new("categories", doc::BarState::VT_CATEGORIES, Value::Strs(v), None),
+            Self::Bottoms(v) => Field::new("bottoms", doc::BarState::VT_BOTTOMS, Value::Doubles(v), None),
         }
     }
 }
@@ -555,6 +558,8 @@ pub enum HistogramProp {
     EdgeWidth(f32),
     /// `edge_color`, default `None`. `None` = a shade of the fill.
     EdgeColor(Option<Color>),
+    /// `bin_range`, default `None`. What the bins cover at least, in the units of the values. `None` = the range of the values.
+    BinRange(Option<(f64, f64)>),
 }
 
 impl Prop for HistogramProp {
@@ -568,6 +573,7 @@ impl Prop for HistogramProp {
             Self::FillAlpha(v) => Field::new("fill_alpha", doc::HistogramState::VT_FILL_ALPHA, Value::Float(*v), Some((0.0, 1.0))),
             Self::EdgeWidth(v) => Field::new("edge_width", doc::HistogramState::VT_EDGE_WIDTH, Value::Float(*v), None),
             Self::EdgeColor(v) => Field::new("edge_color", doc::HistogramState::VT_EDGE_COLOR, Value::Color(*v), None),
+            Self::BinRange(v) => Field::new("bin_range", doc::HistogramState::VT_BIN_RANGE, Value::Limits(*v), None),
         }
     }
 }

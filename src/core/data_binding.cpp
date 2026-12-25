@@ -101,6 +101,8 @@ const char* binding_scheme_name(BindingScheme scheme)
             return "csv";
         case BindingScheme::Ulog:
             return "ulog";
+        case BindingScheme::Log:
+            return "log";
     }
     return "topic";
 }
@@ -152,8 +154,8 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
             return fail(error, "CSV binding has an empty column name");
         b.source = std::move(*file);
         b.field  = std::move(*column);
-        // Query: key=value pairs separated by '&'.  "x" and "dates" are defined;
-        // unknown keys are ignored so newer files still open.
+        // Query: key=value pairs separated by '&'.  "x", "dates", "read" and
+        // "steps" are defined; unknown keys are ignored so newer files still open.
         while (!query.empty())
         {
             const auto       amp  = query.find('&');
@@ -174,24 +176,44 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
             {
                 b.x_dates = std::string(dates);
             }
+            else if (pair.substr(0, eq) == "steps" || pair.substr(0, eq) == "read")
+            {
+                auto text = decode_component(pair.substr(eq + 1));
+                if (!text)
+                    return fail(error, "bad percent-encoding in CSV binding");
+                (pair.substr(0, eq) == "read" ? b.read : b.steps) = std::move(*text);
+            }
         }
         return b;
     }
 
-    if (iequals_prefix(scheme, "ulog://") && scheme.size() == 7)
+    const bool ulog = iequals_prefix(scheme, "ulog://") && scheme.size() == 7;
+    if (ulog || (iequals_prefix(scheme, "log://") && scheme.size() == 6))
     {
-        b.scheme       = BindingScheme::Ulog;
+        b.scheme       = ulog ? BindingScheme::Ulog : BindingScheme::Log;
         const auto dot = rest.find('.');
         if (dot == std::string_view::npos)
-            return fail(error, "ULog binding needs a field: ulog://<topic>.<field>");
+            return fail(error,
+                        ulog ? "ULog binding needs a field: ulog://<topic>.<field>"
+                             : "log binding needs a field: log://<topic>.<field>");
+        static constexpr std::string_view STEPS = "?steps=";
+        std::string_view                  path  = rest.substr(dot + 1);
+        std::string_view                  after = {};
+        if (const auto q = path.find(STEPS); q != std::string_view::npos)
+        {
+            after = path.substr(q + STEPS.size());
+            path  = path.substr(0, q);
+        }
         auto topic = decode_component(rest.substr(0, dot));
-        auto field = decode_component(rest.substr(dot + 1));
-        if (!topic || !field)
-            return fail(error, "bad percent-encoding in ULog binding");
+        auto field = decode_component(path);
+        auto steps = decode_component(after);
+        if (!topic || !field || !steps)
+            return fail(error, "bad percent-encoding in log binding");
         if (topic->empty() || field->empty())
-            return fail(error, "ULog binding needs a topic and a field");
+            return fail(error, "log binding needs a topic and a field");
         b.source = std::move(*topic);
         b.field  = std::move(*field);
+        b.steps  = std::move(*steps);
         return b;
     }
 
@@ -208,18 +230,29 @@ std::string format_data_binding(const DataBinding& b)
             out += encode_component(b.source);
             break;
         case BindingScheme::Csv:
+        {
             out += encode_component(b.source);
-            if (!b.x_field.empty())
+            char       before = '?';
+            const auto add    = [&](const char* key, const std::string& value)
             {
-                out += "?x=";
-                out += encode_component(b.x_field);
-                if (!b.x_dates.empty())
-                    out += "&dates=" + encode_component(b.x_dates);
-            }
+                if (value.empty())
+                    return;
+                out += before;
+                out += key;
+                out += encode_component(value);
+                before = '&';
+            };
+            add("x=", b.x_field);
+            if (!b.x_field.empty())
+                add("dates=", b.x_dates);
+            add("read=", b.read);
+            add("steps=", b.steps);
             out += '#';
             out += encode_component(b.field);
             break;
+        }
         case BindingScheme::Ulog:
+        case BindingScheme::Log:
         {
             // The first '.' separates topic and field, so a '.' in the topic
             // name is encoded; field paths keep theirs (e.g. "q.0").
@@ -232,6 +265,8 @@ std::string format_data_binding(const DataBinding& b)
             }
             out += '.';
             out += encode_component(b.field);
+            if (!b.steps.empty())
+                out += "?steps=" + encode_component(b.steps);
             break;
         }
     }
@@ -256,6 +291,42 @@ std::string csv_binding_uri(std::string_view file_name,
     b.field   = std::string(y_column);
     b.x_field = std::string(x_column);
     return format_data_binding(b);
+}
+
+std::string_view csv_file_name(std::string_view source)
+{
+    const size_t slash = source.find_last_of("/\\");
+    return slash == std::string_view::npos ? source : source.substr(slash + 1);
+}
+
+std::string_view csv_file_stem(std::string_view source)
+{
+    const std::string_view name = csv_file_name(source);
+    const size_t           dot  = name.find_last_of('.');
+    return dot == std::string_view::npos || dot == 0 ? name : name.substr(0, dot);
+}
+
+bool same_csv_source(std::string_view a, std::string_view b)
+{
+    const std::string_view name_a = csv_file_name(a);
+    const std::string_view name_b = csv_file_name(b);
+    return a == b || (name_a == name_b && (name_a == a || name_b == b));
+}
+
+bool same_csv_binding(std::string_view a, std::string_view b)
+{
+    if (a == b)
+        return true;
+    // Without parsing: this runs for every series and field of the Data panel.
+    static constexpr std::string_view SCHEME = "csv://";
+    if (!a.starts_with(SCHEME) || !b.starts_with(SCHEME))
+        return false;
+    const size_t end_a = a.find_first_of("?#");
+    const size_t end_b = b.find_first_of("?#");
+    return end_a != std::string_view::npos && end_b != std::string_view::npos
+           && a.substr(end_a) == b.substr(end_b)
+           && same_csv_source(a.substr(SCHEME.size(), end_a - SCHEME.size()),
+                              b.substr(SCHEME.size(), end_b - SCHEME.size()));
 }
 
 }   // namespace spectra

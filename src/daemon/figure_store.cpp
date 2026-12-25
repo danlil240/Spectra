@@ -23,6 +23,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "../core/color_slot.hpp"
 #include "../core/series_columns.hpp"
 #include "../core/stored_samples.hpp"
 #include "../doc/doc_state.hpp"
@@ -119,22 +120,19 @@ Series* add_typed_series(AxesBase& ax, const std::string& type)
     std::unique_ptr<Series> s = new_series_of_type(type);
     if (!s)
         return nullptr;
-    size_t other = 0;
-    if (a2 && a2->is_twin())
-        other = a2->twin_host()->series().size();
-    else if (a2 && a2->twin())
-        other = a2->twin()->series().size();
-    s->set_auto_color_index(static_cast<int>(ax.series().size() + other));
+    s->set_auto_color_index(detail::next_color_slot(ax));
     if (auto* line = dynamic_cast<LineSeries*>(s.get()))
     {
         line->width(ax.default_line_width());
-        line->marker_size(ax.default_marker_size());
+        line->marker_size(ax.default_line_marker_size());
     }
     else if (auto* sc = dynamic_cast<ScatterSeries*>(s.get()))
     {
         sc->marker_size(ax.default_marker_size());
         sc->size(ax.default_marker_size());   // scatter points are drawn at size()
     }
+    else if (dynamic_cast<ChunkedLineSeries*>(s.get()))
+        s->marker_size(ax.default_line_marker_size());
     return &ax.adopt_series(std::move(s));
 }
 
@@ -376,6 +374,7 @@ bool FigureStore::remove_figure(uint64_t figure_id)
     if (it == figures_.end())
         return false;
     figures_.erase(it);
+    std::erase_if(knobs_, [figure_id](const auto& k) { return k.figure_id == figure_id; });
     note_reset(figure_id);
     figure_order_.erase(std::remove(figure_order_.begin(), figure_order_.end(), figure_id),
                         figure_order_.end());
@@ -1323,7 +1322,7 @@ bool FigureStore::add_knob(const ipc::SnapshotKnobState& knob)
     std::lock_guard lock(mu_);
     for (const auto& k : knobs_)
     {
-        if (k.name == knob.name)
+        if (k.figure_id == knob.figure_id && k.name == knob.name)
             return false;
     }
     knobs_.push_back(knob);
@@ -1338,9 +1337,10 @@ std::vector<uint64_t> FigureStore::load_snapshot(const ipc::StateSnapshotPayload
     std::lock_guard lock(mu_);
     for (const auto& knob : snap.knobs)
     {
-        const auto known = std::find_if(knobs_.begin(),
-                                        knobs_.end(),
-                                        [&](const auto& k) { return k.name == knob.name; });
+        const auto known = std::find_if(
+            knobs_.begin(),
+            knobs_.end(),
+            [&](const auto& k) { return k.figure_id == knob.figure_id && k.name == knob.name; });
         if (known != knobs_.end())
             *known = knob;
         else
@@ -1405,7 +1405,10 @@ ipc::StateSnapshotPayload FigureStore::snapshot_locked(
         fig.live_fps     = fd.live_fps;
         snap.figures.push_back(std::move(fig));
     }
-    snap.knobs = knobs_;
+    for (const auto& k : knobs_)
+        if (k.figure_id == 0
+            || std::find(figure_ids.begin(), figure_ids.end(), k.figure_id) != figure_ids.end())
+            snap.knobs.push_back(k);
     return snap;
 }
 
@@ -1418,7 +1421,7 @@ bool FigureStore::apply_diff_op(const ipc::DiffOp& op)
     {
         for (auto& k : knobs_)
         {
-            if (k.name == op.str_val)
+            if (k.figure_id == op.figure_id && k.name == op.str_val)
             {
                 k.value = static_cast<float>(op.f1);
                 bump_revision();

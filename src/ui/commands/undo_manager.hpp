@@ -1,5 +1,7 @@
 #pragma once
 
+#include <spectra/fwd.hpp>
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -47,9 +49,23 @@ struct UndoAction
     // They name the figures it changes, so it can follow one to another window.
     std::vector<std::shared_ptr<OpsStep>> op_steps{};
 
+    // The figures it changes, as far as it names them (a group: those of all
+    // its actions).  A step of the view history has its figure as `owner`.
+    std::vector<FigureId> figures{};
+
+    // Undo closes the figure this action opened, redo opens it again.  In
+    // between `closed` holds what `figures` had.
+    bool                  opens_figure = false;
+    std::vector<FigureId> closed{};
+
     // Whether removing `token`'s actions must drop this one.
     bool owned_by(const void* token) const;
+    // Whether figure @p id is the only one it names.
+    bool only_about(FigureId id) const;
 };
+
+// @p action as one that changes figure @p id.
+UndoAction about_figure(FigureId id, UndoAction action);
 
 // Owner (&UI_STATE_OWNER) of an action that changes no document state (data
 // tips, a theme, a tab title): a window process's push hook keeps its
@@ -95,10 +111,12 @@ class UndoManager
         push(std::move(action));
     }
 
-    // Undo the last action. Returns false if nothing to undo.
+    // Undo the last action. Returns false if nothing to undo, or when the
+    // callback of a plugin failed: that step is dropped.
     bool undo();
 
-    // Redo the last undone action. Returns false if nothing to redo.
+    // Redo the last undone action. Returns false if nothing to redo, or when
+    // the callback of a plugin failed: that step is dropped.
     bool redo();
 
     // undo() and redo() do nothing (return false) while @p waiting returns
@@ -120,6 +138,10 @@ class UndoManager
     // Get description of the next undo/redo action.
     std::string undo_description() const;
     std::string redo_description() const;
+
+    // Calls @p fn with the next action to undo or, with @p redo, to redo; not
+    // when there is none.  @p fn must not call the manager.
+    void visit_next(bool redo, const std::function<void(const UndoAction&)>& fn) const;
 
     // Bumped by every change of the stacks (push outside a group, undo,
     // redo, clear, end_group, remove_owned).  Lets a caller tell whether its
@@ -206,6 +228,9 @@ class UndoManager
 
    private:
     void trim_locked();
+    // Runs a step's callback.  A plugin's (@p guard_name not empty) may throw or
+    // crash: false then.
+    bool run(const std::function<void()>& fn, const std::string& guard_name);
 
     std::atomic<UndoManager*> forward_to_{nullptr};
 

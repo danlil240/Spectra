@@ -59,6 +59,10 @@ TEST(MetadataTextTest, TimesReadAsOnThePlots)
 {
     EXPECT_EQ(plot_time_text(12.34, false), "12.340 s");
     EXPECT_EQ(plot_time_text(12.0 * 3600.0 + 15.123, true), "12:00:15.123");
+    EXPECT_EQ(ruler_time_text(300.0, false), "300 s");
+    EXPECT_EQ(ruler_time_text(-0.0001, false), "0 s");
+    EXPECT_EQ(ruler_time_text(300.5, false), "300.500 s");
+    EXPECT_EQ(ruler_time_text(12.0 * 3600.0, true), "12:00:00");
 }
 
 TEST(MetadataTextTest, ReleaseAndUtc)
@@ -197,6 +201,8 @@ TEST(Px4PanelHelpers, LiveLabelsShowRateAndUnit)
 
     EXPECT_EQ(live_field_label("time_usec", 103720000.0, "us", /*whole=*/true),
               "time_usec = 103720000 us###time_usec");
+    EXPECT_EQ(live_field_label("voltage_battery", std::nan(""), "V"),
+              "voltage_battery = n/a###voltage_battery");
     const std::string f = live_field_label("voltage_battery", 16.2, "V");
     EXPECT_EQ(id_part(f), "voltage_battery");
     EXPECT_EQ(f.substr(0, f.find("###")), "voltage_battery = 16.2000 V");
@@ -376,6 +382,20 @@ TEST(Px4PanelHelpers, LogMessagesAreFilteredBySeverityAndText)
     EXPECT_EQ(visible_log_messages(logs, LogSeverityFilter::All, "TAKEOFF"), (Rows{0, 2}));
     EXPECT_EQ(visible_log_messages(logs, LogSeverityFilter::Info, "takeoff"), (Rows{0}));
     EXPECT_TRUE(visible_log_messages({}, LogSeverityFilter::All, "").empty());
+}
+
+TEST(Px4PanelHelpers, ALogMessageIsSplitFromItsModule)
+{
+    using Parts = std::pair<std::string_view, std::string_view>;
+    EXPECT_EQ(split_log_module("[commander] Takeoff detected"),
+              (Parts{"[commander]", "Takeoff detected"}));
+    EXPECT_EQ(split_log_module("[mavlink]\tdone"), (Parts{"[mavlink]", "done"}));
+    EXPECT_EQ(split_log_module("Takeoff [now]"), (Parts{"", "Takeoff [now]"}));
+    EXPECT_EQ(split_log_module("[two words] x"), (Parts{"", "[two words] x"}));
+    EXPECT_EQ(split_log_module("[alone]"), (Parts{"", "[alone]"}));
+    EXPECT_EQ(split_log_module("[] x"), (Parts{"", "[] x"}));
+    EXPECT_EQ(split_log_module("[open"), (Parts{"", "[open"}));
+    EXPECT_EQ(split_log_module(""), (Parts{"", ""}));
 }
 
 TEST(Px4PanelHelpers, LogSeverityTones)

@@ -122,3 +122,82 @@ TEST(TabStripLayout, VeryNarrowHeaderShowsOnlyTheActiveTab)
     EXPECT_GT(l.widths[1], 0.0f);
     EXPECT_LE(l.widths[1], 50.0f);
 }
+
+// The run of tabs a wheel step moved stays, until another tab becomes active.
+TEST(TabStripLayout, ScrolledRunStaysUntilAnotherTabIsActive)
+{
+    const std::vector<float>    natural(20, 90.0f);
+    spectra::ui::TabStripScroll scroll;
+    const auto                  shown = [&](size_t active, float avail = 400.0f)
+    {
+        const auto l =
+            spectra::ui::layout_tab_strip(natural, active, avail + 30.0f, avail, 80, 1.0f, &scroll);
+        EXPECT_LE(shown_total(l), avail + 0.01f);
+        std::vector<size_t> out;
+        for (size_t i = 0; i < l.widths.size(); ++i)
+            if (l.widths[i] > 0.0f)
+                out.push_back(i);
+        EXPECT_EQ(l.hidden, natural.size() - out.size());
+        return out;
+    };
+    using Tabs = std::vector<size_t>;
+    EXPECT_EQ(shown(19), (Tabs{16, 17, 18, 19}));
+    scroll.first -= 4;
+    EXPECT_EQ(shown(19), (Tabs{12, 13, 14, 15}));   // the active tab is not among them
+    EXPECT_EQ(shown(19), (Tabs{12, 13, 14, 15}));
+    // A tab that is shown can be chosen without moving the others.
+    EXPECT_EQ(shown(13), (Tabs{12, 13, 14, 15}));
+    EXPECT_EQ(shown(5), (Tabs{5, 6, 7, 8}));
+    EXPECT_EQ(shown(10), (Tabs{7, 8, 9, 10}));
+    // A narrower window keeps the active one.
+    EXPECT_EQ(shown(10, 200.0f), (Tabs{9, 10}));
+    scroll.first = 100;
+    EXPECT_EQ(shown(10, 200.0f), (Tabs{18, 19}));
+}
+
+// The slot follows the tabs as they are drawn: the room of the dragged tab
+// counts, and so do the tabs that are only in the list.
+TEST(TabDrop, SlotFollowsTheDrawnTabs)
+{
+    using spectra::ui::tab_drop_at;
+    const std::vector<float> w(4, 99.0f);   // tab i covers 100 i .. 100 i + 99
+    // Tab 0 over the right half of tab 1: behind that one, not behind tab 2.
+    auto d = tab_drop_at(w, 0.0f, 170.0f, 0);
+    EXPECT_TRUE(d.moves);
+    EXPECT_EQ(d.slot, 1u);
+    EXPECT_EQ(d.before, 2u);
+    // Over the left half it is still at its own place.
+    d = tab_drop_at(w, 0.0f, 120.0f, 0);
+    EXPECT_FALSE(d.moves);
+    EXPECT_EQ(d.slot, 0u);
+    d = tab_drop_at(w, 0.0f, 380.0f, 0);
+    EXPECT_EQ(d.slot, 3u);
+    EXPECT_EQ(d.before, 4u);
+    // Back to the left.
+    d = tab_drop_at(w, 0.0f, 120.0f, 3);
+    EXPECT_EQ(d.slot, 1u);
+    EXPECT_EQ(d.before, 1u);
+    EXPECT_FALSE(tab_drop_at(w, 0.0f, 330.0f, 2).moves);
+    // From another strip.
+    d = tab_drop_at(w, 0.0f, 120.0f, SIZE_MAX);
+    EXPECT_TRUE(d.moves);
+    EXPECT_EQ(d.slot, 1u);
+    EXPECT_EQ(tab_drop_at({}, 0.0f, 120.0f, SIZE_MAX).slot, 0u);
+}
+
+TEST(TabDrop, HiddenTabsCount)
+{
+    using spectra::ui::tab_drop_at;
+    // Tabs 10 to 13 of 16 are shown.
+    std::vector<float> w(16, 0.0f);
+    std::fill(w.begin() + 10, w.begin() + 14, 99.0f);
+    auto d = tab_drop_at(w, 0.0f, 220.0f, 13);   // the last shown one, one to the left
+    EXPECT_TRUE(d.moves);
+    EXPECT_EQ(d.slot, 12u);
+    EXPECT_EQ(d.before, 12u);
+    d = tab_drop_at(w, 0.0f, 10.0f, 13);
+    EXPECT_EQ(d.slot, 10u);
+    d = tab_drop_at(w, 0.0f, 390.0f, 10);
+    EXPECT_EQ(d.slot, 13u);
+    EXPECT_EQ(d.before, 16u);
+}

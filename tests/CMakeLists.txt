@@ -195,6 +195,7 @@ set(SPECTRA_UNIT_TESTS
     test_undo_memory
     test_series_transform
     test_command_palette_registry
+    test_command_palette_ui
     test_welcome_actions
     test_launch_files
     test_shortcut_manager
@@ -695,7 +696,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         continue()
     endif()
     # The log browser panel, the data sidebar and the Export dialog back end are part of the ImGui UI.
-    if(_test MATCHES "^test_(log_browser_panel|px4_log_file_view|data_sidebar|offscreen_export_gpu|popup_keys)$" AND NOT DEFINED imgui_SOURCE_DIR)
+    if(_test MATCHES "^test_(log_browser_panel|px4_log_file_view|data_sidebar|offscreen_export_gpu|popup_keys|command_palette_ui)$" AND NOT DEFINED imgui_SOURCE_DIR)
         continue()
     endif()
     # Tests of the PX4 add-on (spectra_px4), not of core Spectra.
@@ -749,7 +750,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         # during a theme transition; settings_layout drives the Settings modal;
         # font_fallback checks ImGui decodes code points above U+FFFF;
         # window_ops checks a data tip goes with a series a live op removes.
-        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|px4_log_file_view|mavlink_live|data_sidebar|double_precision_data|data_interaction|nearest_search|legend_bounds|canvas_overlay_layer|submenu_placement|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|timeline_editor|font_fallback|marker_actions|window_ops|ui_bridge|file_dialog|data_editor|popup_keys)$" AND DEFINED imgui_SOURCE_DIR)
+        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|px4_log_file_view|mavlink_live|data_sidebar|double_precision_data|data_interaction|nearest_search|legend_bounds|canvas_overlay_layer|submenu_placement|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|timeline_editor|font_fallback|marker_actions|window_ops|ui_bridge|file_dialog|data_editor|popup_keys|command_palette_ui|automation_figure_handlers)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # UI shell follow-ups draw tooltip / status bar into a bare ImGui context.
@@ -1533,6 +1534,24 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_topic_list_panel PROPERTIES LABELS "ros2")
     endif()
 
+    if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+        add_executable(unit_test_expression_editor
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_editor.cpp
+        )
+        target_link_libraries(unit_test_expression_editor PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest
+        )
+        target_compile_features(unit_test_expression_editor PRIVATE cxx_std_20)
+        target_include_directories(unit_test_expression_editor PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+        )
+        target_include_directories(unit_test_expression_editor SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+        add_test(NAME unit_test_expression_editor COMMAND unit_test_expression_editor)
+        set_tests_properties(unit_test_expression_editor PROPERTIES LABELS "ros2")
+    endif()
+
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_topic_echo_panel.cpp)
         add_executable(unit_test_topic_echo_panel
             ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_topic_echo_panel.cpp
@@ -2307,6 +2326,9 @@ if(SPECTRA_USE_ROS2)
         GTest::gtest_main
     )
     target_compile_features(unit_test_ros_video_recording PRIVATE cxx_std_20)
+    # Reads the pictures back.
+    target_include_directories(unit_test_ros_video_recording SYSTEM PRIVATE
+        ${CMAKE_SOURCE_DIR}/third_party/stb)
     target_include_directories(unit_test_ros_video_recording PRIVATE
         ${CMAKE_SOURCE_DIR}/src
         ${CMAKE_SOURCE_DIR}/src/adapters/ros2
@@ -2543,6 +2565,10 @@ if(SPECTRA_USE_ROS2)
             ${CMAKE_SOURCE_DIR}/src/adapters/ros2
             ${CMAKE_CURRENT_SOURCE_DIR}/util
         )
+        # The test that draws a text field needs imgui.h.
+        if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+            target_include_directories(unit_test_service_caller SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+        endif()
         target_compile_definitions(unit_test_service_caller PRIVATE
             SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         )
@@ -2868,6 +2894,13 @@ if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND TARGET spectra-app)
     add_test(NAME app_exports_clean
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_app_exports.sh $<TARGET_FILE:spectra-app>)
     set_tests_properties(app_exports_clean PROPERTIES LABELS "packaging")
+endif()
+
+# `spectra` without a display: the reason and exit code 1.
+if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND TARGET spectra-app AND SPECTRA_USE_GLFW)
+    add_test(NAME app_without_display
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_no_display.sh $<TARGET_FILE:spectra-app>)
+    set_tests_properties(app_without_display PROPERTIES LABELS "gpu" RESOURCE_LOCK gpu)
 endif()
 
 # Native plugin loader: mock same-build plugins (no Spectra library linked;

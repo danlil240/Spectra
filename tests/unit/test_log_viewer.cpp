@@ -631,10 +631,13 @@ TEST(LogViewerPanel, FormatRowTabSeparated)
 
 TEST(LogViewerPanel, FormatRowContainsTime)
 {
+    setenv("TZ", "XST-2", 1);   // two hours ahead of UTC
+    tzset();
     auto e   = make(0, LogSeverity::Debug, "n", "m", 3661.0);
     auto row = LogViewerPanel::format_row(e);
-    // wall_time_s=3661.0 → "01:01:01.000"
-    EXPECT_NE(row.find("01:01:01"), std::string::npos);
+    unsetenv("TZ");
+    tzset();
+    EXPECT_NE(row.find("03:01:01.000"), std::string::npos) << row;
 }
 
 // QA S7-37: the window was titled "ROS2 Log" while the menu said "Log Viewer", and an empty
@@ -643,6 +646,12 @@ TEST(LogViewerPanel, EmptyTableSaysWhy)
 {
     EXPECT_NE(LogViewerPanel::empty_state_text(0).find("/rosout"), std::string::npos);
     EXPECT_NE(LogViewerPanel::empty_state_text(5).find("filters"), std::string::npos);
+    using Source = RosLogViewer::Source;
+    EXPECT_NE(LogViewerPanel::empty_state_text(0, Source::BagLoading).find("Reading"),
+              std::string::npos);
+    EXPECT_NE(LogViewerPanel::empty_state_text(0, Source::Bag).find("not recorded"),
+              std::string::npos);
+    EXPECT_NE(LogViewerPanel::empty_state_text(5, Source::Bag).find("filters"), std::string::npos);
 }
 
 TEST(LogViewerPanel, TitleDefault)

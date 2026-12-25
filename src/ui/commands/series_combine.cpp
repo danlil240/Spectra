@@ -209,7 +209,8 @@ bool make_combine_spec(const std::vector<SeriesTransformTarget>& targets,
     out.series_name   = result_name(names, op);
     out.description   = "Combine: " + out.series_name;
     out.changes_units = op == SeriesCombineOp::Ratio || op == SeriesCombineOp::Product;
-    out.fn_at         = [sources, op](double                  x_origin,
+    out.fn_at         = [sources, op](double x_origin,
+                              double,
                               const data::SampleView& x_in,
                               const data::SampleView&,
                               std::vector<double>& x_out,

@@ -3,15 +3,15 @@
 #include <cmath>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <limits>
-#include <span>
 #include <string>
 #include <utility>
 #include <spectra/logger.hpp>
 
+#include "core/axes_data_extent.hpp"
 #include "core/axis_scale.hpp"
-#include "core/series_columns.hpp"
 #include "gesture_recognizer.hpp"
 #include "ui/animation/animation_controller.hpp"
 #include "ui/camera/view_presets.hpp"
@@ -32,6 +32,37 @@ constexpr int MOUSE_BUTTON_LEFT  = 0;
 constexpr int MOUSE_BUTTON_RIGHT = 1;
 constexpr int ACTION_PRESS       = 1;
 constexpr int ACTION_RELEASE     = 0;
+
+// Zoom the ranges of a 3D plot.  A range stops at the widest useful view, like
+// that of a 2D axis (clamp_max_span).
+template <typename Zoom>
+void zoom_ranges_3d(Axes3D& ax, const Zoom& zoom)
+{
+    const auto ranges = [&ax] { return std::array{ax.x_limits(), ax.y_limits(), ax.z_limits()}; };
+    const auto from   = ranges();
+    zoom();
+    auto       to       = ranges();
+    const auto span     = [](const AxisLimits& l) { return l.max - l.min; };
+    const auto too_wide = [&](size_t i, double widest)
+    { return span(to[i]) > span(from[i]) && !(span(to[i]) <= widest); };
+    if (!too_wide(0, MAX_LINEAR_SPAN) && !too_wide(1, MAX_LINEAR_SPAN)
+        && !too_wide(2, MAX_LINEAR_SPAN))
+        return;
+    // The data may need more.
+    const Camera cam = ax.camera();
+    ax.auto_fit();
+    ax.camera()    = cam;
+    const auto fit = ranges();
+    for (size_t i = 0; i < to.size(); ++i)
+    {
+        const double size = std::max({span(fit[i]), std::abs(fit[i].min), std::abs(fit[i].max)});
+        if (too_wide(i, std::max(MAX_LINEAR_SPAN, MAX_LINEAR_SPAN_PER_FIT * size)))
+            to[i] = from[i];
+    }
+    ax.xlim(to[0].min, to[0].max);
+    ax.ylim(to[1].min, to[1].max);
+    ax.zlim(to[2].min, to[2].max);
+}
 
 }   // anonymous namespace
 
@@ -850,12 +881,17 @@ void InputHandler::handle_mouse_move_rclick_zoom(double x, double y)
         {
             if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_.get()))
             {
-                if (rclick_zoom_axis_ == ZoomAxis::X)
-                    axes3d->zoom_limits_x(static_cast<float>(factor_x));
-                else if (rclick_zoom_axis_ == ZoomAxis::Y)
-                    axes3d->zoom_limits_y(static_cast<float>(factor_x));
-                else if (rclick_zoom_axis_ == ZoomAxis::Z)
-                    axes3d->zoom_limits_z(static_cast<float>(factor_x));
+                zoom_ranges_3d(*axes3d,
+                               [&]
+                               {
+                                   const auto f = static_cast<float>(factor_x);
+                                   if (rclick_zoom_axis_ == ZoomAxis::X)
+                                       axes3d->zoom_limits_x(f);
+                                   else if (rclick_zoom_axis_ == ZoomAxis::Y)
+                                       axes3d->zoom_limits_y(f);
+                                   else if (rclick_zoom_axis_ == ZoomAxis::Z)
+                                       axes3d->zoom_limits_z(f);
+                               });
                 if (axis_link_mgr_)
                     axis_link_mgr_->propagate_from_3d(axes3d);
             }
@@ -918,8 +954,7 @@ void InputHandler::handle_mouse_move_pan_drag(double x, double y)
     // Ctrl+drag box zoom in Pan mode: update box rect
     if (ctrl_box_zoom_active_)
     {
-        box_zoom_.x1 = x;
-        box_zoom_.y1 = y;
+        move_box_zoom_corner(x, y);
         return;
     }
 
@@ -960,9 +995,16 @@ void InputHandler::handle_mouse_move_pan_drag(double x, double y)
     else if (tool_mode_ == ToolMode::BoxZoom)
     {
         // Box zoom logic
-        box_zoom_.x1 = x;
-        box_zoom_.y1 = y;
+        move_box_zoom_corner(x, y);
     }
+}
+
+void InputHandler::move_box_zoom_corner(double x, double y)
+{
+    // The box ends at the edge of the plot: there is nothing to see past it.
+    const Rect& vp = viewport_for_axes(active_axes_);
+    box_zoom_.x1   = std::clamp<double>(x, vp.x, static_cast<double>(vp.x) + vp.w);
+    box_zoom_.y1   = std::clamp<double>(y, vp.y, static_cast<double>(vp.y) + vp.h);
 }
 
 // ─── Scroll: 3D zoom ───────────────────────────────────────────────────────
@@ -1002,7 +1044,7 @@ void InputHandler::handle_scroll_3d(Axes3D* axes3d,
     {
         // Shift+wheel: scale the axis ranges about their centres (the box
         // keeps its size, the data inside it grows or shrinks).
-        axes3d->zoom_limits(factor);
+        zoom_ranges_3d(*axes3d, [&] { axes3d->zoom_limits(factor); });
         if (axis_link_mgr_)
             axis_link_mgr_->propagate_from_3d(axes3d);
     }
@@ -1132,6 +1174,29 @@ void InputHandler::handle_scroll_2d(double   x_offset,
     vp_y_ = saved_vp_y;
     vp_w_ = saved_vp_w;
     vp_h_ = saved_vp_h;
+
+    // Wider tick labels move an edge of the plot by a few pixels, and with it the
+    // data under a pointer at rest.  Its next steps stay about the same point, or
+    // every one of them would multiply that error.
+    if (wheel_anchor_.axes.is(active_axes_.get()) && wheel_anchor_.cursor_x == cursor_x
+        && wheel_anchor_.cursor_y == cursor_y)
+    {
+        constexpr double MAX_SHIFT_PX = 12.0;   // further: the view was moved
+        const auto keep = [](ScaleType sc, const AxisLimits& lim, float px, double was, double& at)
+        {
+            const AxisLimits a = axis_space_limits(sc, lim);
+            const double     d = to_axis_space(sc, was) - to_axis_space(sc, at);
+            if (std::abs(d / (a.max - a.min)) * px <= MAX_SHIFT_PX)
+                at = was;
+        };
+        keep(active_axes_->xscale(), active_axes_->x_limits(), vp.w, wheel_anchor_.data_x, data_x);
+        keep(active_axes_->yscale(), active_axes_->y_limits(), vp.h, wheel_anchor_.data_y, data_y);
+    }
+    wheel_anchor_.axes     = active_axes_.get();
+    wheel_anchor_.cursor_x = cursor_x;
+    wheel_anchor_.cursor_y = cursor_y;
+    wheel_anchor_.data_x   = data_x;
+    wheel_anchor_.data_y   = data_y;
 
     const bool zoom_x = view_axes_has_x(axes);
     const bool zoom_y = view_axes_has_y(axes);
@@ -1272,6 +1337,7 @@ void InputHandler::handle_scroll_2d(double   x_offset,
         // pan is made at once.
         for (const AxesView& v : before)
             set_limits(v.axes, v.x, v.y);
+        mark_twins_synced(before);
         if (pan_x)
         {
             pan();
@@ -1339,17 +1405,24 @@ void InputHandler::ease_3d_views_from(const ViewState& before)
     if (!anim_ctrl_)
         return;
     ViewGlide glide;
+    // Every end first: putting one plot back moves the ones linked to it.
+    ViewState starts;
     for (const AxesView& from : before)
     {
         Axes3D* ax = from.axes3d;
         if (!ax)
             continue;
-        const AxesView end = capture_view_3d(ax).front();
-        Camera&        cam = ax->camera();
+        const Camera& cam = ax->camera();
         if (same_ranges(*ax, from) && same_place(cam, from.camera) && same_angles(cam, from.camera))
             continue;
-        if (anim_ctrl_)
-            anim_ctrl_->cancel_for_camera(&cam);
+        glide.end.push_back(capture_view_3d(ax).front());
+        starts.push_back(from);
+    }
+    for (const AxesView& from : starts)
+    {
+        Axes3D* ax  = from.axes3d;
+        Camera& cam = ax->camera();
+        anim_ctrl_->cancel_for_camera(&cam);
         if (!same_ranges(*ax, from))
             set_ranges(*ax, from.x, from.y, from.z);
         cam.distance   = from.camera.distance;
@@ -1359,7 +1432,6 @@ void InputHandler::ease_3d_views_from(const ViewState& before)
         cam.elevation  = from.camera.elevation;
         cam.update_position_from_orbit();
         glide.axes = ax;
-        glide.end.push_back(end);
     }
     for (const AxesView& v : glide.end)   // linked ranges may have moved it since
         glide.now.push_back(capture_view_3d(v.axes3d).front());
@@ -1409,6 +1481,7 @@ void InputHandler::finish_glide(const ViewGlide& glide)
         }
         cam.update_position_from_orbit();
     }
+    mark_twins_synced(glide.end);
 }
 
 void InputHandler::advance_glide(float dt)
@@ -1506,6 +1579,7 @@ void InputHandler::advance_glide(float dt)
             cam.update_position_from_orbit();
         }
     }
+    mark_twins_synced(glide_.end);
     // As they were taken: a linked or shared axes may have moved with another.
     for (AxesView& v : glide_.now)
     {
@@ -1523,13 +1597,20 @@ ViewState InputHandler::capture_view(Axes* ax) const
     ViewState state;
     if (!ax)
         return state;
-    state.push_back(axes_view_of(*ax));
-    if (axis_link_mgr_)
+    const auto add = [&state](Axes& a)
     {
+        if (!find_axes_view(state, &a))
+            state.push_back(axes_view_of(a));
+        // The right Y axis (twinx) moves with the left one.
+        a.sync_twin_y();
+        if (a.twin() && !find_axes_view(state, a.twin()))
+            state.push_back(axes_view_of(*a.twin()));
+    };
+    add(*ax);
+    if (axis_link_mgr_)
         for (Axes* peer : axis_link_mgr_->linked_peers(ax))
-            if (peer && !find_axes_view(state, peer))
-                state.push_back(axes_view_of(*peer));
-    }
+            if (peer)
+                add(*peer);
     return state;
 }
 
@@ -1540,6 +1621,7 @@ ViewState InputHandler::capture_figure_view(const Figure& fig)
     {
         if (!ax)
             continue;
+        ax->sync_twin_y();
         state.push_back(axes_view_of(*ax));
         if (ax->twin())   // the right Y axis (twinx)
             state.push_back(axes_view_of(*ax->twin()));
@@ -1549,11 +1631,7 @@ ViewState InputHandler::capture_figure_view(const Figure& fig)
 
 ViewState InputHandler::capture_view_with_twin(Axes* ax) const
 {
-    Axes*     host  = ax && ax->is_twin() ? ax->twin_host() : ax;
-    ViewState state = capture_view(host);
-    if (host && host->twin() && !find_axes_view(state, host->twin()))
-        state.push_back(axes_view_of(*host->twin()));
-    return state;
+    return capture_view(ax && ax->is_twin() ? ax->twin_host() : ax);
 }
 
 ViewState InputHandler::capture_view_3d(Axes3D* ax) const
@@ -1618,11 +1696,16 @@ void InputHandler::move_linked(Axes*      ax,
     for (Axes* peer : peers)
     {
         cancel_view_animations(peer);
+        peer->sync_twin_y();
         now.push_back(axes_view_of(*peer));
+        if (peer->twin())
+            now.push_back(axes_view_of(*peer->twin()));
     }
     axis_link_mgr_->propagate_limits(ax, x, y);
     for (Axes* peer : peers)
-        set_axes_view(after, axes_view_of(*peer));
+        peer->sync_twin_y();
+    for (const AxesView& v : now)
+        set_axes_view(after, axes_view_of(*v.axes));
     if (!animated)
         return;
     // Back to where they are now; update() moves them along with @p ax.
@@ -1635,6 +1718,7 @@ void InputHandler::move_linked(Axes*      ax,
         if (py.min != v.y.min || py.max != v.y.max)
             v.axes->ylim(v.y.min, v.y.max);
     }
+    mark_twins_synced(now);
     leading_axes_.emplace_back(ax);
 }
 
@@ -1647,6 +1731,25 @@ AxisLimits fitted_on(const Axes& ax, LinkAxis dim)
     AxisLimits y;
     ax.fitted_limits(x, y);
     return dim == LinkAxis::X ? x : y;
+}
+
+// The right Y axis of @p ax once the left one has the range @p y (it moves
+// along: Axes::sync_twin_y).  Both are left as they are.
+AxesView twin_at(Axes& ax, const AxisLimits& y)
+{
+    ax.sync_twin_y();
+    const ViewState now{axes_view_of(ax), axes_view_of(*ax.twin())};
+    ax.ylim(y.min, y.max);
+    ax.sync_twin_y();
+    const AxesView there = axes_view_of(*ax.twin());
+    for (const AxesView& v : now)
+    {
+        v.axes->ylim(v.y.min, v.y.max);
+        if (v.auto_y)
+            v.axes->clear_ylim();
+    }
+    ax.mark_twin_y_synced();
+    return there;
 }
 
 // Alike to the eye: both ends within 1 % of the span on screen.
@@ -1756,6 +1859,8 @@ void InputHandler::zoom_view(Axes* ax, AxisLimits x, AxisLimits y, const char* l
     const ViewState before   = capture_view(ax);
     ViewState       after    = before;
     const bool      animated = anim_ctrl_ != nullptr;
+    if (ax->twin())
+        set_axes_view(after, twin_at(*ax, y));
     if (anim_ctrl_)
     {
         anim_ctrl_->animate_axis_limits(*ax, x, y, ZOOM_ANIM_DURATION, ease::ease_out);
@@ -1782,13 +1887,23 @@ bool InputHandler::fit_axes(Axes* ax, ViewState& after, const HomeView* home)
     Axes*            right     = ax->twin();
     const AxisLimits old_right = right ? right->y_limits() : AxisLimits{};
     AxesView         target    = fit_view(*ax, home);
-    // Linked axes show one range: the data of them all.
-    if (target.auto_x && !target.following)
-        if (const auto x = linked_fit(*ax, LinkAxis::X);
+    // Linked axes show one range: the data of them all.  One that runs
+    // backwards stays so, with fixed limits.
+    const auto all_data = [&](LinkAxis dim, const AxisLimits& old)
+    {
+        std::optional<AxisLimits> all = linked_fit(*ax, dim);
+        if (all && old.min > old.max)
+            std::swap(all->min, all->max);
+        return all;
+    };
+    const bool backwards_x = !home && old_x.min > old_x.max;
+    const bool backwards_y = !home && old_y.min > old_y.max;
+    if ((target.auto_x || backwards_x) && !target.following)
+        if (const auto x = all_data(LinkAxis::X, old_x);
             x && !looks_same(*ax, LinkAxis::X, target.x, *x))
             ax->xlim(x->min, x->max);
-    if (target.auto_y)
-        if (const auto y = linked_fit(*ax, LinkAxis::Y);
+    if (target.auto_y || backwards_y)
+        if (const auto y = all_data(LinkAxis::Y, old_y);
             y && !looks_same(*ax, LinkAxis::Y, target.y, *y))
         {
             ax->ylim(y->min, y->max);
@@ -1899,6 +2014,23 @@ void InputHandler::apply_view(Figure* fig, const ViewState& state)
         return;
     for (const auto& v : state)
     {
+        // The state of a 3D plot holds that plot alone.
+        Axes3D* ax3d = v.axes3d;
+        if (ax3d)
+        {
+            const auto left_out = [&](const auto& group)
+            {
+                return group.second.contains(ax3d)
+                       && std::any_of(group.second.members.begin(),
+                                      group.second.members.end(),
+                                      [&](const auto& m)
+                                      { return m.get() && !find_axes3d_view(state, m.get()); });
+            };
+            const auto& groups = axis_link_mgr_->groups_3d();
+            if (std::any_of(groups.begin(), groups.end(), left_out))
+                axis_link_mgr_->propagate_from_3d(ax3d);
+            continue;
+        }
         Axes*      ax   = v.axes;
         const bool live = figure_has_2d_axes(*fig, ax);
         if (!live)
@@ -1992,7 +2124,7 @@ void InputHandler::record_view_change(Figure*                             fig,
         if (!f)
             return;   // figure closed
         finalize_pending_view();
-        if (const ViewState* st = back ? h->undo_run(run->entries) : h->redo_run(run->entries))
+        for (const ViewState* st : back ? h->undo_run(run->entries) : h->redo_run(run->entries))
             apply_view(f, *st);
     };
     undo_mgr_->push(
@@ -2010,8 +2142,11 @@ void InputHandler::commit_axes_limits_edit(Figure*     fig,
 {
     if (!ax)
         return;
-    ViewState before = capture_view(ax);
+    const AxesView old_right = ax->twin() ? axes_view_of(*ax->twin()) : AxesView{};
+    ViewState      before    = capture_view(ax);
     set_axes_view(before, ax, old_x, old_y);
+    if (old_right.axes)
+        set_axes_view(before, old_right);
     if (axis_link_mgr_)
         axis_link_mgr_->propagate_limits(ax, ax->x_limits(), ax->y_limits());
     ViewState after = capture_view(ax);
@@ -2036,6 +2171,9 @@ void InputHandler::finalize_pending_view(const ViewState* end_state)
     pending_view_figure_ = nullptr;
     if (!fig || !view_history_.find(fig))
         return;
+    for (const auto& v : entry->after)
+        if (Axes* ax = v.axes)
+            ax->sync_twin_y();
     for (auto& v : entry->after)
     {
         Axes* ax = v.axes;
@@ -2141,7 +2279,15 @@ AxisGutter InputHandler::hit_test_gutter(double screen_x, double screen_y, Axes*
     {
         if (!ax)
             continue;
-        const AxisGutter g = hit_test_axis_gutter(ax->viewport(), screen_x, screen_y);
+        // As wide as the tick labels, which grow with the text.
+        const float      x_band = AXIS_GUTTER_X_BAND * ax->text_scale();
+        const float      y_band = AXIS_GUTTER_Y_BAND * ax->text_scale();
+        const AxisGutter g      = hit_test_axis_gutter(ax->viewport(),
+                                                  screen_x,
+                                                  screen_y,
+                                                  // None between plots that share an axis.
+                                                  ax->x_tick_labels_visible() ? x_band : 0.0f,
+                                                  ax->y_tick_labels_visible() ? y_band : 0.0f);
         if (g != AxisGutter::None)
         {
             if (out_axes)
@@ -2149,7 +2295,7 @@ AxisGutter InputHandler::hit_test_gutter(double screen_x, double screen_y, Axes*
             return g;
         }
         // Right of the plot: the right Y axis' (twinx) tick labels.
-        if (ax->twin() && hit_test_right_y_gutter(ax->viewport(), screen_x, screen_y))
+        if (ax->twin() && hit_test_right_y_gutter(ax->viewport(), screen_x, screen_y, y_band))
         {
             if (out_axes)
                 *out_axes = ax->twin();
@@ -2212,62 +2358,6 @@ void InputHandler::handle_gutter_move(double x, double y)
                                          active_axes_->y_limits());
 }
 
-namespace
-{
-// Y extent of the line / scatter samples whose x lies in @p xr (absolute data
-// coordinates, finite values only; positive only on a log Y axis).  False
-// when there are none.
-bool y_extent_in_x_range(const Axes& axes, AxisLimits xr, AxisLimits& out)
-{
-    const bool log_y = is_log_scale(axes.yscale());
-    double     lo    = std::numeric_limits<double>::infinity();
-    double     hi    = -lo;
-    for (const auto& sp : axes.series())
-    {
-        if (!sp || !sp->visible() || sp->excluded_from_autoscale() || sp->is_reference_line())
-            continue;
-        data::SampleView xs;
-        data::SampleView ys;
-        bool             sorted = false;
-        if (const auto* ls = dynamic_cast<const LineSeries*>(sp.get()))
-        {
-            xs     = x_samples(*ls);
-            ys     = y_samples(*ls);
-            sorted = ls->x_is_sorted();
-        }
-        else if (const auto* sc = dynamic_cast<const ScatterSeries*>(sp.get()))
-        {
-            xs     = x_samples(*sc);
-            ys     = y_samples(*sc);
-            sorted = sc->x_is_sorted();
-        }
-        const size_t n    = std::min(xs.size(), ys.size());
-        const double xoff = sp->x_offset();
-        const double yoff = sp->y_offset();
-        size_t       b    = 0;
-        size_t       e    = n;
-        if (sorted && n > 0)
-        {
-            b = xs.first(n).lower_bound(xr.min - xoff);
-            e = xs.first(n).upper_bound(xr.max - xoff);
-        }
-        for (size_t i = b; i < e; ++i)
-        {
-            const double xv = xs[i] + xoff;
-            const double yv = ys[i] + yoff;
-            if (!(xv >= xr.min && xv <= xr.max) || !std::isfinite(yv) || (log_y && !(yv > 0.0)))
-                continue;
-            lo = std::min(lo, yv);
-            hi = std::max(hi, yv);
-        }
-    }
-    if (!(lo <= hi))
-        return false;
-    out = {lo, hi};
-    return true;
-}
-}   // namespace
-
 void InputHandler::fit_gutter_axis(AxisGutter gutter, Axes* axes)
 {
     if (!axes || gutter == AxisGutter::None)
@@ -2291,21 +2381,8 @@ void InputHandler::fit_gutter_axis(AxisGutter gutter, Axes* axes)
     {
         // Y: the data inside the visible X range (what is on screen), padded
         // the way autoscale pads; the full fit when none is visible.
-        AxisLimits vis;
-        if (y_extent_in_x_range(*axes, x_reversed ? AxisLimits{x.max, x.min} : x, vis))
-        {
-            const ScaleType  ys = axes->yscale();
-            const AxisLimits a  = axis_space_limits(ys, vis);
-            const double     pad =
-                axes->autoscale_mode() == AutoscaleMode::Tight ? 0.0 : 0.05 * (a.max - a.min);
-            fy = {from_axis_space(ys, a.min - pad), from_axis_space(ys, a.max + pad)};
-            if (!(fy.max > fy.min))
-            {
-                // A flat line: centre it in a span of one unit (or a decade).
-                const double half = is_log_scale(ys) ? 0.5 : 0.5 * std::max(1.0, std::abs(vis.min));
-                fy = {from_axis_space(ys, a.min - half), from_axis_space(ys, a.max + half)};
-            }
-        }
+        const AxisLimits shown = x_reversed ? AxisLimits{x.max, x.min} : x;
+        detail::fitted_y_in(*axes, shown.min, shown.max, fy);
         if (std::isfinite(fy.min) && std::isfinite(fy.max) && fy.max > fy.min)
         {
             if (y.min > y.max)

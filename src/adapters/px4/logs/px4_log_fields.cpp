@@ -5,6 +5,7 @@
 #include <charconv>
 
 #include "adapters/px4/logs/px4_derived.hpp"
+#include "adapters/px4/logs/px4_log_helpers.hpp"
 #include "io/logs/ulog_log_reader.hpp"
 
 namespace spectra::px4
@@ -264,7 +265,12 @@ bool Px4LogFields::evaluate_formula_text(const std::string&   text,
         [this](const std::string& topic) { return best_instance(topic); },
         times,
         values,
-        error);
+        error,
+        [this](const std::string& topic, const std::string& path)
+        {
+            const std::string type = log_field_type(*ulog_, topic, path);
+            return !type.empty() && type != "float" && type != "double";
+        });
 }
 
 }   // namespace spectra::px4

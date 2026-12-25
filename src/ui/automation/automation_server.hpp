@@ -32,8 +32,16 @@ struct AutomationRequest
     std::string params_json;      // raw JSON object string for parameters
     int         client_fd = -1;   // fd to send response to
     bool        responded = false;
-    std::string response_json;     // filled by main thread after execution
-    int         wait_frames = 0;   // >0 means defer response until N frames elapse
+    std::string response_json;   // filled by main thread after execution
+    // Set by a handler that is not done when it returns: the answer comes when
+    // this many frames were drawn, or when this image file is written.
+    int                                   wait_frames  = 0;
+    int                                   drawn_frames = 0;   // of those so far
+    std::chrono::steady_clock::time_point last_drawn;
+    std::string                           wait_image;
+    // Set by a handler that has no answer yet: it is called again next frame.
+    bool call_again = false;
+    int  calls      = 0;   // how often it was called before
 };
 
 class AutomationServer
@@ -55,6 +63,9 @@ class AutomationServer
     // Must be called from the main thread each frame.
     // Drains pending requests, executes them, sends responses.
     void poll(App& app, WindowUIContext* ui_ctx);
+
+    // Main thread: the image @p path was written, or not for the reason @p error.
+    void image_saved(const std::string& path, const std::string& error);
 
     std::string invoke(const std::string&        method,
                        const std::string&        params_json = "{}",
@@ -100,6 +111,9 @@ class AutomationServer
     size_t                  active_clients_ = 0;
 
     std::atomic<uint64_t> next_request_id_{1};
+
+    // SessionRuntime::drawn_frames() at the last poll().
+    uint64_t drawn_seen_ = 0;
 
     // Handler registry: method name -> handler function.
     using HandlerFn = std::function<void(AutomationRequest&, App*, WindowUIContext*)>;

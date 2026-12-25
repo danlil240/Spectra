@@ -26,9 +26,10 @@ namespace spectra
 // all write values this way.
 struct ExportColumnFormat
 {
-    double offset  = 0.0;
-    int    digits  = 0;       // significant digits, 0 = shortest
-    bool   doubles = false;   // some values are not floats
+    double offset    = 0.0;
+    int    digits    = 0;       // significant digits, 0 = shortest
+    bool   doubles   = false;   // some values are not floats
+    double date_step = 0.0;     // > 0: dates (Unix seconds), written to this many seconds
 };
 ExportColumnFormat export_format_for_column(double offset, const data::SampleView& stored);
 std::string        format_export_value(double stored, const ExportColumnFormat& format);
@@ -44,12 +45,15 @@ std::string series_to_delimited(const std::vector<const Series*>& series, char s
 struct SeriesTableOptions
 {
     char sep = '\t';
-    // One x column followed by one y column per series, when every exported
-    // series has the same x values (e.g. columns of one CSV file).  Series
-    // with different x keep the <label>_x / <label>_y pairs.
+    // Series with the same x values (e.g. columns of one CSV file) get one x
+    // column, followed by one y column per series.  Off: every series gets its
+    // own <label>_x / <label>_y pair.
     bool shared_x = false;
-    // Header of the shared x column ("" = "x").
+    // Header of the first shared x column ("" = "x"); further ones, for series
+    // with other x values, are called <label of their first series>_x.
     std::string x_header;
+    // Whether the x of the series are dates (unset = no): written as such.
+    std::function<bool(const Series&)> x_is_date;
     // Keep only the rows whose x lies in the range this returns for the
     // series (false / unset = all rows).
     std::function<bool(const Series&, double& x_min, double& x_max)> x_range;
@@ -57,9 +61,9 @@ struct SeriesTableOptions
 
 struct SeriesTableStats
 {
-    size_t series   = 0;       // series written
-    size_t rows     = 0;       // data rows (the longest series)
-    bool   shared_x = false;   // a single x column was written
+    size_t series  = 0;   // series written
+    size_t rows    = 0;   // data rows (the longest series)
+    size_t columns = 0;   // x and y columns
 };
 
 std::string series_to_table(const std::vector<const Series*>& series,
@@ -70,7 +74,7 @@ struct CsvExportOptions
 {
     // Only the rows inside each axes' current x range (what is on screen).
     bool visible_range_only = false;
-    // A single x column named after the data's x column when the series share it.
+    // One x column, named after the data's x column, for the series that share it.
     bool shared_x = true;
     // Non-empty: export only these series (the selection).
     std::vector<const Series*> only_series;
@@ -94,6 +98,13 @@ std::string figure_series_table(const Figure&           figure,
                                 const CsvExportOptions& options,
                                 char                    sep,
                                 SeriesTableStats*       stats = nullptr);
+
+// What that table holds, without writing its text.
+SeriesTableStats figure_table_stats(const Figure& figure, const CsvExportOptions& options);
+
+// The file name to propose for the table: "<stem>.csv", but never the name of a
+// CSV file that @p figure shows ("<stem>_export.csv" then).
+std::string csv_export_name(const Figure& figure, const std::string& stem);
 
 bool export_figure_csv(const Figure&           figure,
                        const std::string&      path,

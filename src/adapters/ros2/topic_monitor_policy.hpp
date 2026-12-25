@@ -15,6 +15,7 @@
 // drops the subscriptions that update() names.  Single thread.
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -32,6 +33,20 @@ enum class TopicRateState
     LargeType,      // no subscription: a large type that nobody asked to measure
     LimitReached,   // no subscription: max_monitors topics are measured already
 };
+
+// What the metadata of a bag tells about one of its topics.
+struct RecordedRate
+{
+    uint64_t messages{0};
+    double   hz{0.0};   // 0: one message has no rate
+};
+
+// `seconds`: how long the bag is.  It does not tell the times of a single topic.
+inline RecordedRate recorded_rate(uint64_t messages, double seconds)
+{
+    const bool rate = messages > 1 && seconds > 0.0;
+    return {messages, rate ? static_cast<double>(messages - 1) / seconds : 0.0};
+}
 
 struct MonitoredTopic
 {

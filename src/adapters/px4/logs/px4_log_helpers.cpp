@@ -98,6 +98,8 @@ std::string live_field_label(std::string_view field,
                              std::string_view unit,
                              bool             whole)
 {
+    if (std::isnan(value))
+        return stable_label(std::format("{} = n/a", field), field);
     return stable_label(
         std::format("{} = {:.{}f}{}{}", field, value, whole ? 0 : 4, unit.empty() ? "" : " ", unit),
         field);
@@ -228,6 +230,17 @@ LogSeverityTone log_severity_tone(uint8_t level) noexcept
     if (level == '7')
         return LogSeverityTone::Muted;
     return LogSeverityTone::Normal;
+}
+
+std::pair<std::string_view, std::string_view> split_log_module(std::string_view message)
+{
+    const size_t end = message.starts_with('[') ? message.find(']') : std::string_view::npos;
+    if (end == std::string_view::npos || end < 2)
+        return {{}, message};
+    const size_t text = message.find_first_not_of(" \t", end + 1);
+    if (text == std::string_view::npos || message.find_first_of(" \t\r\n") < end)
+        return {{}, message};
+    return {message.substr(0, end + 1), message.substr(text)};
 }
 
 std::vector<size_t> visible_log_messages(std::span<const ULogLogMessage> messages,
@@ -548,6 +561,14 @@ std::string info_value_text(const ULogInfoMessage& info)
 std::string plot_time_text(double t, bool time_of_day)
 {
     return time_of_day ? format_datetime_readout(t, 1e-3) : std::format("{:.3f} s", t);
+}
+
+std::string ruler_time_text(double t, bool time_of_day)
+{
+    std::string text = plot_time_text(t, time_of_day);
+    if (const size_t at = text.find(".000"); at != std::string::npos)
+        text.erase(at, 4);
+    return text == "-0 s" ? "0 s" : text;
 }
 
 std::string parameter_change_text(const ParamRow& row, double time_offset_s, bool time_of_day)

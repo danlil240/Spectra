@@ -14,11 +14,23 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include "imgui.h"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/theme_imgui.hpp"
 #endif
 
 namespace spectra
 {
+
+namespace
+{
+
+bool from_log(const LayoutBindingSlot& slot)
+{
+    const auto b = parse_data_binding(slot.uri);
+    return b && (b->scheme == BindingScheme::Ulog || b->scheme == BindingScheme::Log);
+}
+
+}   // namespace
 
 LayoutSession::LayoutSession() : recent_(RecentLayouts::default_path())
 {
@@ -43,25 +55,68 @@ void LayoutSession::poll()
             open_fn_(p);
     }
 
-    if (!csv_.poll() || !registry_)
+    const bool csv_read = csv_.poll();
+    if ((!csv_read && !retry_logs_) || !registry_)
         return;
-    const auto fill = [this]()
+    const auto fill = [&]()
     {
+        std::vector<const LayoutBindingSlot*> filled;
         for (auto& slot : slots_)
         {
             const auto b = parse_data_binding(slot.uri);
-            if (slot.result.status == BindingStatus::Waiting && b
-                && b->scheme == BindingScheme::Csv)
-                rebind_slot(slot, slot.uri, *registry_, resolver());
+            if (slot.result.status == BindingStatus::Waiting && b && b->scheme == BindingScheme::Csv
+                && refill_slot(slot, *registry_, resolver()))
+                filled.push_back(&slot);
         }
+        if (retry_logs_)
+            fill_from_logs(filled);
+        for (const LayoutBindingSlot* slot : filled)
+            show_data(*slot, *registry_);
     };
     if (fill_guard_)
         fill_guard_(fill);
     else
         fill();
+    retry_logs_ = replace_logs_ = false;
     release_files();
-    if (unresolved_count() > 0)
-        visible_ = true;
+    if (csv_read && unresolved_count() > 0)
+        show_unresolved();
+    else if (shown_unasked_ && unresolved_count() == 0 && selected_ < 0)
+        set_visible(false);   // the log it was waiting for is there
+}
+
+void LayoutSession::show_unresolved()
+{
+    shown_unasked_ = shown_unasked_ || !visible_;
+    visible_       = true;
+}
+
+void LayoutSession::logs_changed(const std::string& opened)
+{
+    retry_logs_ = true;
+    if (!opened.empty() && opened == replacing_log_)
+    {
+        replace_logs_ = true;
+        replacing_log_.clear();
+    }
+}
+
+void LayoutSession::fill_from_logs(std::vector<const LayoutBindingSlot*>& filled)
+{
+    std::vector<LayoutBindingSlot*> slots;
+    for (auto& slot : slots_)
+    {
+        if (!from_log(slot) || (!replace_logs_ && slot.result.status != BindingStatus::Unresolved))
+            continue;
+        slots.push_back(&slot);
+        note_view(slot, *registry_);
+    }
+    // The first log curve on the axes sets the time of its 0: none of the old ones may be left.
+    for (const LayoutBindingSlot* slot : slots)
+        clear_slot(*slot, *registry_);
+    for (LayoutBindingSlot* slot : slots)
+        if (refill_slot(*slot, *registry_, resolver()))
+            filled.push_back(slot);
 }
 
 void LayoutSession::release_files()
@@ -73,11 +128,16 @@ void LayoutSession::release_files()
 void LayoutSession::adopt(LayoutOpenResult result)
 {
     prune();
+    if (std::none_of(slots_.begin(), slots_.end(), from_log))
+        logs_.clear();
+    for (const std::string& log : result.logs)
+        if (std::find(logs_.begin(), logs_.end(), log) == logs_.end())
+            logs_.push_back(log);
     for (auto& slot : result.slots)
         slots_.push_back(std::move(slot));
     release_files();
     if (unresolved_count() > 0)
-        visible_ = true;
+        show_unresolved();
 }
 
 size_t LayoutSession::unresolved_count() const
@@ -92,7 +152,9 @@ bool LayoutSession::rebind(size_t index, const std::string& uri)
 {
     if (index >= slots_.size() || !registry_)
         return false;
+    note_view(slots_[index], *registry_);
     const bool found = rebind_slot(slots_[index], uri, *registry_, resolver());
+    show_data(slots_[index], *registry_);
     release_files();
     return found;
 }
@@ -104,7 +166,14 @@ std::string LayoutSession::csv_source_name(const std::string& replaced, const st
     if (!registry_ || std::filesystem::equivalent(csv_.locate(name), path, ec))
         return name;
     // Series that go on with another file of that name need it for themselves.
-    bool taken = false;
+    bool taken = std::any_of(slots_.begin(),
+                             slots_.end(),
+                             [&](const LayoutBindingSlot& slot)
+                             {
+                                 const auto b = parse_data_binding(slot.uri);
+                                 return b && b->scheme == BindingScheme::Csv && b->source == name
+                                        && name != replaced && !slot.result.file.empty();
+                             });
     for (FigureId id : registry_->all_ids())
     {
         const Figure* fig = registry_->get(id);
@@ -135,20 +204,29 @@ size_t LayoutSession::use_csv_file(const std::string& file_name, const std::stri
     csv_.set_file(source, path);
     if (!registry_)
         return 0;
-    size_t bound = 0;
+    std::vector<size_t> replaced;
     for (size_t i = 0; i < slots_.size(); ++i)
+    {
+        const auto b = parse_data_binding(slots_[i].uri);
+        if (!b || b->scheme != BindingScheme::Csv || b->source != file_name)
+            continue;
+        replaced.push_back(i);
+        note_view(slots_[i], *registry_);
+    }
+    size_t bound = 0;
+    for (const size_t i : replaced)
     {
         auto& slot = slots_[i];
         auto  b    = parse_data_binding(slot.uri);
-        if (!b || b->scheme != BindingScheme::Csv || b->source != file_name)
-            continue;
-        b->source = source;
+        b->source  = source;
         if (rebind_slot(slot, format_data_binding(*b), *registry_, resolver())
             && slot.result.status == BindingStatus::Bound)
             ++bound;
         if (selected_ == static_cast<int>(i))
             std::snprintf(edit_buf_, sizeof(edit_buf_), "%s", slot.uri.c_str());
     }
+    for (const size_t i : replaced)
+        show_data(slots_[i], *registry_);
     release_files();
     return bound;
 }
@@ -218,6 +296,44 @@ void LayoutSession::pick_csv_for_selected()
                         });
 }
 
+// What the curves of a log need, and the button that gives it.
+void LayoutSession::draw_log_row()
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (!pick_log_ || std::none_of(slots_.begin(), slots_.end(), from_log))
+        return;
+    const auto any = [this](BindingStatus status)
+    {
+        return std::any_of(slots_.begin(),
+                           slots_.end(),
+                           [status](const LayoutBindingSlot& s)
+                           { return s.result.status == status && from_log(s); });
+    };
+    const bool missing = !any(BindingStatus::Bound);
+    if (!missing && any(BindingStatus::Unresolved))
+        ImGui::TextWrapped("The open log does not have all the curves of this layout.");
+    if (missing)
+    {
+        std::string names;
+        for (const std::string& log : logs_)
+            names += (names.empty() ? "" : ", ") + std::filesystem::path(log).filename().string();
+        ImGui::TextWrapped(
+            "%s",
+            names.empty() ? "This layout needs a flight log or a recording."
+                          : ("This layout needs a log. It was made from " + names + ".").c_str());
+    }
+    if (!ImGui::Button(missing ? "Open log..." : "Replace log..."))
+        return;
+    std::string     folder;
+    std::error_code ec;
+    for (const std::string& log : logs_)
+        if (const auto dir = std::filesystem::path(log).parent_path();
+            folder.empty() && std::filesystem::is_directory(dir, ec))
+            folder = dir.string();
+    pick_log_(folder, [this](const std::string& path) { use_log(path); });
+#endif
+}
+
 void LayoutSession::draw()
 {
 #ifdef SPECTRA_USE_IMGUI
@@ -225,8 +341,9 @@ void LayoutSession::draw()
         return;
     prune();
 
-    ImGui::SetNextWindowSize(ImVec2(680.0f, 420.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Data Bindings", &visible_))
+    ImGui::SetNextWindowSize(ImVec2(680.0f * ui::overlay_scale(), 420.0f * ui::overlay_scale()),
+                             ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(TITLE, &visible_))
     {
         ImGui::End();
         return;
@@ -241,6 +358,7 @@ void LayoutSession::draw()
         ImGui::Text("%zu unresolved binding%s: select one to pick a replacement.",
                     unresolved,
                     unresolved == 1 ? "" : "s");
+    draw_log_row();
 
     // Tall enough for every row up to 8, then it scrolls (row height follows the UI scale).
     const float row_h = ImGui::GetTextLineHeight() + ImGui::GetStyle().CellPadding.y * 2.0f + 1.0f;

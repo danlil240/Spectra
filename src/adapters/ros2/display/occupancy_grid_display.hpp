@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -45,7 +46,8 @@ class OccupancyGridDisplay : public DisplayPlugin
     void ensure_subscription();
     void rebuild_entity(const OccupancyGridFrame& frame);
 
-    float alpha_{0.85f};
+    float             alpha_{0.85f};
+    std::atomic<bool> use_message_stamp_{false};   // a map is sent once and stays true
 
     mutable std::mutex                        frame_mutex_;   // frame_, pose_
     std::shared_ptr<const OccupancyGridFrame> frame_;

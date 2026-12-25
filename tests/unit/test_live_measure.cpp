@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <gtest/gtest.h>
+#include <numbers>
 #include <optional>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -16,6 +17,7 @@
 #include "ui/overlay/measure_math.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
+    #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/data_marker.hpp"
 #endif
 
@@ -129,12 +131,14 @@ TEST(MeasureMath, LocalExtremaAndHoverPreference)
     auto&              s = ax.line(x, y);
     EXPECT_FALSE(measure::is_local_extremum(s, 0));   // ends never
     EXPECT_TRUE(measure::is_local_extremum(s, 1));    // peak
-    EXPECT_TRUE(measure::is_local_extremum(s, 2));    // edge of a flat trough
-    EXPECT_TRUE(measure::is_local_extremum(s, 4));    // edge of a flat top
+    EXPECT_TRUE(measure::is_local_extremum(s, 2));    // a flat trough...
+    EXPECT_FALSE(measure::is_local_extremum(s, 3));   // ...is one point, its first sample
+    EXPECT_TRUE(measure::is_local_extremum(s, 4));    // a flat top
+    EXPECT_FALSE(measure::is_local_extremum(s, 5));
     EXPECT_FALSE(measure::is_local_extremum(s, 6));
 
     EXPECT_EQ(measure::next_local_extremum(s, 1, 1), std::optional<size_t>(2));
-    EXPECT_EQ(measure::next_local_extremum(s, 4, -1), std::optional<size_t>(3));
+    EXPECT_EQ(measure::next_local_extremum(s, 4, -1), std::optional<size_t>(2));
     EXPECT_EQ(measure::next_local_extremum(s, 1, -1), std::nullopt);
     EXPECT_EQ(measure::next_local_extremum(s, 5, 1), std::nullopt);
 
@@ -145,6 +149,23 @@ TEST(MeasureMath, LocalExtremaAndHoverPreference)
     // Dense, not a peak: the line wins when clearly closer, else the sample.
     EXPECT_FALSE(measure::hover_prefers_sample(false, 2.0f, 7.0f, 0.5f));
     EXPECT_TRUE(measure::hover_prefers_sample(false, 2.0f, 2.0f, 0.5f));
+}
+
+// A counter, a mode, an ADC signal: the steps on the way up or down are no peaks.
+TEST(MeasureMath, StepsOfAStaircaseAreNoPeaks)
+{
+    std::vector<float> x, y;
+    for (int i = 0; i < 80; ++i)
+    {
+        x.push_back(static_cast<float>(i));
+        y.push_back(static_cast<float>(i < 40 ? i / 4 : (79 - i) / 4));
+    }
+    const LineSeries s(x, y);
+    EXPECT_EQ(measure::next_local_extremum(s, 9, 1), std::optional<size_t>(36));
+    EXPECT_EQ(measure::next_local_extremum(s, 70, -1), std::optional<size_t>(36));
+    EXPECT_EQ(measure::next_local_extremum(s, 36, 1), std::nullopt);
+    EXPECT_FALSE(measure::is_local_extremum(s, 0));
+    EXPECT_FALSE(measure::is_local_extremum(s, 76));   // flat until the end
 }
 
 TEST(MeasureMath, AxisUnitFromLabel)
@@ -304,6 +325,81 @@ TEST(MeasureMath, MeasureToolLinesShowEndpoints)
     EXPECT_EQ(tl[3].find("1/"), std::string::npos) << tl[3];
 }
 
+// In a plot with two Y axes the label says which one the values belong to, and
+// takes no difference between values of different axes.
+TEST(MeasureMath, MeasureToolLinesNameTheAxis)
+{
+    Figure fig({800, 600});
+    Axes&  left = fig.subplot(1, 1, 1);
+    left.xlabel("Time (s)");
+    left.ylabel("Speed (rpm)");
+    left.xlim(0.0, 50.0);
+    left.ylim(0.0, 1000.0);
+    const measure::MeasureEnd peak{&left, 10.0, 200.0, true};
+    const measure::MeasureEnd other{&left, 20.0, 700.0, true};
+    auto                      lines = measure::measure_tool_lines(peak, other);
+    ASSERT_EQ(lines.size(), 6u);
+    EXPECT_EQ(lines[4], "\xCE\x94y  500 rpm");
+
+    Axes& right = left.twinx();
+    right.ylabel("Load (V)");
+    right.ylim(0.0, 1.0);
+    fig.compute_layout();
+    EXPECT_EQ(measure::measure_tool_lines(peak, other)[4], "\xCE\x94y  500 rpm  (left axis)");
+
+    const measure::MeasureEnd a{&right, 12.5, 0.9, true};
+    const measure::MeasureEnd b{&right, 37.5, 0.1, true};
+    lines = measure::measure_tool_lines(a, b);
+    ASSERT_EQ(lines.size(), 6u);
+    EXPECT_EQ(lines[0], "start  12.5, 0.9");
+    EXPECT_EQ(lines[1], "end  37.5, 0.1");
+    EXPECT_EQ(lines[2], "\xCE\x94x  25 s");
+    EXPECT_EQ(lines[3], "1/\xCE\x94x  0.04 Hz");
+    EXPECT_EQ(lines[4], "\xCE\x94y  -0.8 V  (right axis)");
+    EXPECT_EQ(lines[5], "slope  -0.032 V/s");
+
+    lines = measure::measure_tool_lines(peak, b);
+    ASSERT_EQ(lines.size(), 5u);
+    EXPECT_EQ(lines[0], "start  10, 200 rpm  (left axis)");
+    EXPECT_EQ(lines[1], "end  37.5, 0.1 V  (right axis)");
+    EXPECT_EQ(lines[2], "\xCE\x94x  27.5 s");
+    EXPECT_EQ(lines[4].find("500"), std::string::npos) << lines[4];
+}
+
+// Both ways of snapping find the samples of the right Y axis.
+TEST(MeasureSnap, FindsSamplesOnTheRightAxis)
+{
+    Figure fig({800, 600});
+    Axes&  left = fig.subplot(1, 1, 1);
+    left.xlim(0.0, 10.0);
+    left.ylim(0.0, 1000.0);
+    left.line(std::vector<float>{0.0f, 10.0f}, std::vector<float>{0.0f, 0.0f});
+    Axes& right = left.twinx();
+    right.ylim(0.0, 1.0);
+    auto& small =
+        right.line(std::vector<float>{0.0f, 5.0f, 10.0f}, std::vector<float>{0.5f, 0.75f, 0.5f});
+    fig.compute_layout();
+    const Rect&  vp = left.viewport();
+    const double x  = vp.x + vp.w * 0.5 + 3.0;
+    const double y  = vp.y + vp.h * 0.25 + 3.0;
+
+    std::vector<measure::SnapPoint> found{
+        measure::snap_to_data(left, AxisMapping(left), x, y, 12.0)};
+#ifdef SPECTRA_USE_IMGUI
+    DataInteraction interaction;
+    found.push_back(interaction.snap_to_data(left, x, y, 12.0, true));
+#endif
+    for (const measure::SnapPoint& p : found)
+    {
+        ASSERT_TRUE(p.found);
+        EXPECT_EQ(p.series, &small);
+        EXPECT_EQ(p.axes, &right);
+        EXPECT_DOUBLE_EQ(p.x, 5.0);
+        EXPECT_NEAR(p.y, 0.75, 1e-6);
+        EXPECT_EQ(p.index, 1u);
+    }
+}
+
 TEST(MeasureMath, FormatValueFollowsResolution)
 {
     EXPECT_EQ(measure::format_value(3.3677, 0.01), "3.37");
@@ -458,6 +554,44 @@ TEST(DataTipNav, MarkerSelectionAndMove)
     EXPECT_EQ(mgr.selected_count(), 0u);
     EXPECT_FALSE(mgr.clear_selection());
 }
+
+// The slope of a tip belongs to the tip: a zoom does not change it, and its label
+// names the X range it is fitted over.
+TEST(DataTipNav, SlopeOfATipDoesNotFollowTheZoom)
+{
+    std::vector<double> x, y;
+    for (int i = 0; i <= 5000; ++i)
+    {
+        x.push_back(i * 0.001);
+        y.push_back(std::sin(2.0 * std::numbers::pi * 10.0 * x.back()));
+    }
+    Figure fig({.width = 1000, .height = 500});
+    auto&  ax = fig.subplot(1, 1, 1);
+    auto&  s  = ax.line(x, y);
+    ax.xlabel("Time (s)");
+    ax.set_viewport(Rect{0.0f, 0.0f, 1000.0f, 500.0f});
+    ax.xlim(0.0, 5.0);
+
+    DataMarkerManager mgr;
+    mgr.add(2.7, 0.0, &s, 2700, &ax);
+    mgr.refresh_from_series();
+    const float at_full_view = mgr.markers()[0].dy_dx;
+    EXPECT_NEAR(at_full_view, 50.0f, 10.0f);
+    EXPECT_NEAR(mgr.markers()[0].dy_dx_reach, 0.025, 0.0011);
+    EXPECT_EQ(measure::slope_text(50.17f, 0.0251, &ax),
+              "50.17 (\xC2\xB1"
+              "0.025 s)");
+
+    ax.xlim(2.65, 2.75);
+    mgr.refresh_from_series();
+    EXPECT_FLOAT_EQ(mgr.markers()[0].dy_dx, at_full_view);
+
+    // Put there in this view: between the neighbours, so no range to name.
+    ASSERT_TRUE(mgr.move_to_point(0, 2700));
+    EXPECT_NEAR(mgr.markers()[0].dy_dx, 62.8f, 0.1f);
+    EXPECT_DOUBLE_EQ(mgr.markers()[0].dy_dx_reach, 0.0);
+    EXPECT_EQ(measure::slope_text(62.79f, 0.0, &ax), "62.79");
+}
 #endif
 
 // ─── Live status ────────────────────────────────────────────────────────────
@@ -503,6 +637,32 @@ TEST(LiveStatus, PinnedRightEdgeIsTheHead)
     EXPECT_DOUBLE_EQ(*p.ax.presented_buffer_head(), 100.0);
     p.ax.xlim(40.0, 50.0);   // a pan pauses
     EXPECT_DOUBLE_EQ(ui::live_status(p.ax).behind_seconds, 50.0);
+}
+
+// The window went on past the newest sample: the source sends no more.
+TEST(LiveStatus, SaysSinceWhenNothingCame)
+{
+    Plot  p;
+    auto& line = p.ax.line();
+    line.append(0.0f, 0.0f);
+    line.append(10.0f, 0.0f);
+    p.ax.presented_buffer(5.0f);
+    p.ax.set_presented_buffer_right_edge(10.4);
+    EXPECT_TRUE(ui::live_status(p.ax).ok());
+
+    p.ax.set_presented_buffer_right_edge(15.2);
+    auto st = ui::live_status(p.ax);
+    EXPECT_TRUE(st.following);
+    EXPECT_FALSE(st.ok());
+    EXPECT_EQ(ui::live_pill_label(st), "No data for 5 s");
+    EXPECT_FALSE(ui::live_status(p.fig).ok());
+    p.ax.set_presented_buffer_right_edge(10.0 + 600.0);
+    EXPECT_EQ(ui::live_pill_label(ui::live_status(p.ax)), "No data for 10 min");
+
+    p.ax.clear_presented_buffer_right_edge();
+    EXPECT_TRUE(ui::live_status(p.ax).ok());
+    EXPECT_DOUBLE_EQ(p.ax.x_limits().max, 10.0);
+    EXPECT_TRUE(p.ax.has_presented_buffer());
 }
 
 TEST(LiveStatus, NotLiveAndPannedAhead)

@@ -92,13 +92,16 @@ class Px4LogFileView final : public ui::logs::LogFileView
     // Preset names: the built-in ones, then those saved in the presets folder.
     std::vector<std::string> preset_names() const;
     // Draws the preset `name` into a new figure (the panel's FigureFactory), or shows the
-    // figure it drew before when that still has the same plots.
-    bool               apply_preset(const std::string& name);
+    // figure it drew before when that still has the same plots.  `into`: an empty figure to
+    // use instead of a new one.
+    bool               apply_preset(const std::string& name, Figure* into = nullptr);
     const std::string& presets_dir() const { return presets_dir_; }
     // Draws `groups` into a new figure titled `name`.  The subplots appear at once; the samples
     // of a log large enough to be read in the background are read in the background too, and
     // poll_layouts() adds them.
-    bool draw_layout(const std::string& name, std::vector<SubplotGroup> groups);
+    bool draw_layout(const std::string&        name,
+                     std::vector<SubplotGroup> groups,
+                     Figure*                   into = nullptr);
     // Once per pass of the main loop: adds what has been read since.  True when it did.
     bool poll_layouts();
     bool loading_layouts() const { return !loading_.empty(); }
@@ -139,6 +142,8 @@ class Px4LogFileView final : public ui::logs::LogFileView
     void draw_mode_names(const Figure& figure) const;
     // The Timeline's playhead, a line at log time `t` over every time axis of `figure`.
     void draw_playhead(Figure& figure, double t) const;
+    // The time of the message clicked last, over the line that marks it, in the accent colour.
+    void draw_time_mark(Figure& figure) const;
 
     // ─── Derived plots ───────────────────────────────────────────────────
 
@@ -154,14 +159,17 @@ class Px4LogFileView final : public ui::logs::LogFileView
     // Writes the fields of this log plotted in `figure` to `path` as CSV.
     bool export_csv(const Figure& figure, const std::string& path);
 
-    // Moves the time axes of `figure` that show this log so `t` is centred.
-    bool center_on(Figure& figure, double t);
+    // Brings `t` into view on the time axes of `figure` that show this log, or shows `half_width`
+    // seconds on each side of it.
+    bool center_on(Figure& figure, double t, double half_width = 0.0);
 
     // ─── LogFileView ─────────────────────────────────────────────────────
 
     void draw(Figure* figure) override;
     void field_plotted(Axes& ax, LineSeries& line, const spectra::logs::LogField& field) override;
-    void update_figure(Figure& figure) override { view_.update(figure); }
+    void update_figure(Figure& figure) override;
+    // Not when it is only drawn against another log there.
+    bool shows(const Figure& figure) const override;
     void before_undo(Figure& figure) override { view_.take_marks_off(figure); }
 
    private:
@@ -197,9 +205,12 @@ class Px4LogFileView final : public ui::logs::LogFileView
     void                 finish_layout(LoadingLayout& l, Figure& figure);
     Figure*              figure_of(const LoadingLayout& l) const;
     const LoadingLayout* loading_in(const Figure& figure) const;
+    bool                 has_plots_in(const Figure& figure) const;
     // Waits for the layout `figure` is waiting for, if any.
     void finish_loading(const Figure& figure);
     void report_layout(const std::string& name, const Px4PresetPlot& out);
+    // Chooses the columns of a new preset figure once it is on screen.
+    void fit_columns(Figure& figure);
     bool show_drawn(const std::string& name, const std::string& request);
 
     // An empty subplot of `figure`, or of a new figure titled `title`.
@@ -214,6 +225,8 @@ class Px4LogFileView final : public ui::logs::LogFileView
     void draw_time_menu();
     void draw_compare_menu(Figure* figure);
     void draw_add_menu(Figure* figure);
+    void draw_add_button(Figure* figure);
+    void ask_csv_path();
 
     ui::logs::LogBrowserPanel&          browser_;
     Px4LogView                          view_;
@@ -230,9 +243,19 @@ class Px4LogFileView final : public ui::logs::LogFileView
     mutable std::map<TimeOrigin, std::optional<double>> origin_offsets_;
     double                                              manual_offset_ = 0.0;
     uint32_t                                            compare_id_    = 0;   // Log Browser file id
-    uint32_t                 shown_compare_ = 0;   // as the ULog panel was told
-    std::vector<std::string> preset_menu_;         // read when the menu opens
-    std::vector<std::string> saved_menu_;          // those in the presets folder
+    // A preset just drawn, until the width it is shown at is known: see fit_columns().
+    struct NewPage
+    {
+        std::uint64_t axes   = 0;   // Axes::instance_id() of the first subplot
+        float         width  = 0.0f;
+        int           frames = 0;   // of that width
+    };
+    std::vector<NewPage>     new_pages_;
+    std::uint64_t            new_subplot_   = 0;       // Axes::instance_id() of one to scroll to
+    bool                     redraw_        = false;   // since the last poll_layouts()
+    uint32_t                 shown_compare_ = 0;       // as the ULog panel was told
+    std::vector<std::string> preset_menu_;             // read when the menu opens
+    std::vector<std::string> saved_menu_;              // those in the presets folder
     std::string              rename_from_;
     char                     name_buf_[128]    = {};
     char                     formula_buf_[512] = {};

@@ -48,7 +48,10 @@ bool BagPlayer::open(const std::string& bag_path, const std::vector<std::string>
     open(std::move(reader), bag_path);
     if (!topics.empty())
     {
-        set_topics(topics);
+        std::vector<BagFeedTopic> wanted;
+        for (const std::string& name : topics)
+            wanted.push_back({name});
+        set_topics(wanted);
         std::lock_guard<std::mutex> lk(mutex_);
         wanted_.reset();   // for this bag only
         behind_ = false;
@@ -69,10 +72,7 @@ void BagPlayer::open(BagReader&& reader, const std::string& bag_path)
 
     std::vector<BagFeedTopic> topics;
     if (wanted_)
-    {
-        for (const std::string& name : *wanted_)
-            topics.push_back({name});
-    }
+        topics = *wanted_;
     else
     {
         for (const BagTopicInfo& info : metadata_.topics)
@@ -89,8 +89,8 @@ void BagPlayer::close()
         return;
 
     feed_.close();
-    behind_         = false;
-    given_until_ns_ = std::numeric_limits<int64_t>::min();
+    behind_ = false;
+    given_until_ns_.clear();
     open_           = false;
     state_          = PlayerState::Stopped;
     playhead_sec_   = 0.0;
@@ -250,21 +250,23 @@ void BagPlayer::move_playhead(double offset_sec)
         feed_.reset();
 }
 
-void BagPlayer::set_topics(const std::vector<std::string>& topics)
+void BagPlayer::set_topics(const std::vector<BagFeedTopic>& topics)
 {
     std::lock_guard<std::mutex> lk(mutex_);
     wanted_ = topics;
     if (!open_)
         return;
-    std::vector<BagFeedTopic> wanted;
-    for (const std::string& name : topics)
-        wanted.push_back({name});
     const std::vector<BagFeedTopic> before = feed_.topics();
-    feed_.set_topics(std::move(wanted));
+    feed_.set_topics(topics);
     if (feed_.topics() == before)
         return;
-    behind_         = !feed_.topics().empty();
-    given_until_ns_ = std::numeric_limits<int64_t>::min();
+    behind_ = !feed_.topics().empty();
+    std::erase_if(given_until_ns_,
+                  [&](const auto& given)
+                  {
+                      return std::ranges::find(feed_.topics(), given.first, &BagFeedTopic::name)
+                             == feed_.topics().end();
+                  });
 }
 
 bool BagPlayer::behind() const
@@ -456,25 +458,33 @@ uint64_t BagPlayer::total_injected() const noexcept
 bool BagPlayer::inject_until(int64_t end_ns)
 {
     // Called with mutex_ already held.
-    constexpr int64_t NEVER = std::numeric_limits<int64_t>::min();
-    const bool        done  = feed_.move_to(
+    const bool done = feed_.move_to(
         end_ns,
         config_.frame_budget,
         [this]
         {
-            if (feed_.position_ns() < given_until_ns_)
-                given_until_ns_ = NEVER;   // rewound: everything counts again
+            // Rewound: everything counts again.
+            std::erase_if(given_until_ns_,
+                          [at = feed_.position_ns()](const auto& given)
+                          { return at < given.second; });
         },
         [this](BagMessage&& message)
         {
-            if (!feed_.arrived() && message.timestamp_ns <= given_until_ns_)
-                return true;
+            if (!feed_.arrived())
+            {
+                const auto given = given_until_ns_.find(message.topic);
+                if (given != given_until_ns_.end() && message.timestamp_ns <= given->second)
+                    return true;
+            }
             inject_message(std::move(message));
             ++total_injected_;
             return ++injected_ < config_.max_inject_per_frame;
         });
     if (feed_.arrived())
-        given_until_ns_ = feed_.position_ns();
+    {
+        for (const BagFeedTopic& topic : feed_.topics())
+            given_until_ns_[topic.name] = feed_.position_ns();
+    }
     return done;
 }
 

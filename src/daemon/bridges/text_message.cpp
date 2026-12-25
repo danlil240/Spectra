@@ -355,6 +355,13 @@ class JsonFlattener
         }
         if (c == 'n')
             return literal("null");
+        // Not JSON, but what Python's json.dumps() writes: no sample, as null.
+        if (c == 'N')
+            return literal("NaN");
+        if (c == 'I')
+            return literal("Infinity");
+        if (c == '-' && text_.substr(pos_, 2) == "-I")
+            return literal("-Infinity");
         if (c == '-' || (c >= '0' && c <= '9'))
             return number(path);
         return fail("unexpected character");
@@ -433,7 +440,9 @@ bool parse_csv_line(std::string_view line, std::vector<FlatField>& out)
     return out.size() > mark;
 }
 
-size_t decode_text_datagram(std::string_view datagram, std::vector<std::vector<FlatField>>& out)
+size_t decode_text_datagram(std::string_view                     datagram,
+                            std::vector<std::vector<FlatField>>& out,
+                            std::string*                         error)
 {
     size_t           errors = 0;
     std::string_view body   = trim(datagram);
@@ -450,7 +459,7 @@ size_t decode_text_datagram(std::string_view datagram, std::vector<std::vector<F
             if (pos >= body.size())
                 break;
             std::vector<FlatField> fields;
-            if (!flatten_json_value(body, &pos, fields, nullptr))
+            if (!flatten_json_value(body, &pos, fields, error))
             {
                 ++errors;
                 break;   // cannot resynchronise inside a broken JSON stream
@@ -470,8 +479,8 @@ size_t decode_text_datagram(std::string_view datagram, std::vector<std::vector<F
             std::vector<FlatField> fields;
             if (parse_csv_line(line, fields))
                 out.push_back(std::move(fields));
-            else
-                ++errors;
+            else if (++errors == 1 && error)
+                *error = "no number";
         }
         if (nl == std::string_view::npos)
             break;

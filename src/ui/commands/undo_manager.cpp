@@ -6,6 +6,8 @@
 #include <span>
 #include <spectra/logger.hpp>
 
+#include "core/plugin_guard.hpp"
+
 namespace spectra
 {
 
@@ -25,6 +27,13 @@ size_t bytes_of(std::span<const UndoAction> actions)
     return n;
 }
 
+// Whether the callbacks of the step reach a plugin's code.
+bool reaches_plugin(const UndoAction& a)
+{
+    const auto plugin = [](const void* owner) { return owner && owner != &UI_STATE_OWNER; };
+    return plugin(a.owner) || std::ranges::any_of(a.owners, plugin);
+}
+
 }   // namespace
 
 bool UndoAction::owned_by(const void* token) const
@@ -32,6 +41,19 @@ bool UndoAction::owned_by(const void* token) const
     if (!token)
         return false;
     return owner == token || std::ranges::find(owners, token) != owners.end();
+}
+
+bool UndoAction::only_about(FigureId id) const
+{
+    return !figures.empty()
+           && std::ranges::all_of(figures, [id](FigureId figure) { return figure == id; });
+}
+
+UndoAction about_figure(FigureId id, UndoAction action)
+{
+    if (id != INVALID_FIGURE_ID)
+        action.figures.push_back(id);
+    return action;
 }
 
 // ─── Push ────────────────────────────────────────────────────────────────────
@@ -142,11 +164,28 @@ bool UndoManager::waiting() const
     return check && check();
 }
 
+bool UndoManager::run(const std::function<void()>& fn, const std::string& guard_name)
+{
+    if (!fn)
+        return true;
+    ++running_;
+    bool ok = true;
+    if (guard_name.empty())
+        fn();
+    else
+        ok =
+            plugin_guard_invoke(guard_name.c_str(), [&fn]() { fn(); }) == PluginCallResult::Success;
+    --running_;
+    return ok;
+}
+
 bool UndoManager::undo()
 {
     if (waiting())
         return false;
     std::function<void()> fn;
+    std::string           guard_name;
+    uint64_t              revision = 0;
     {
         std::lock_guard lock(mutex_);
         if (undo_stack_.empty())
@@ -155,19 +194,26 @@ bool UndoManager::undo()
         auto action = std::move(undo_stack_.back());
         undo_stack_.pop_back();
         SPECTRA_LOG_TRACE("undo", "Undo: {}", action.description);
-        ++revision_;
-        fn = action.undo_fn;
+        revision = ++revision_;
+        fn       = action.undo_fn;
+        if (reaches_plugin(action))
+            guard_name = action.description.empty() ? "undo step" : action.description;
+        // It has no figure to go with until redo: closing its own must not take
+        // the way back.
+        if (action.opens_figure)
+            action.closed = std::exchange(action.figures, {});
         redo_stack_.push_back(std::move(action));
     }
     // Execute outside lock
-    if (fn)
+    const bool ok = run(fn, guard_name);
+    if (!ok)
     {
-        ++running_;
-        fn();
-        --running_;
+        std::lock_guard lock(mutex_);
+        if (revision_ == revision && !redo_stack_.empty())
+            redo_stack_.pop_back();
     }
     trim();
-    return true;
+    return ok;
 }
 
 bool UndoManager::redo()
@@ -175,6 +221,8 @@ bool UndoManager::redo()
     if (waiting())
         return false;
     std::function<void()> fn;
+    std::string           guard_name;
+    uint64_t              revision = 0;
     {
         std::lock_guard lock(mutex_);
         if (redo_stack_.empty())
@@ -183,19 +231,24 @@ bool UndoManager::redo()
         auto action = std::move(redo_stack_.back());
         redo_stack_.pop_back();
         SPECTRA_LOG_TRACE("undo", "Redo: {}", action.description);
-        ++revision_;
-        fn = action.redo_fn;
+        revision = ++revision_;
+        fn       = action.redo_fn;
+        if (reaches_plugin(action))
+            guard_name = action.description.empty() ? "undo step" : action.description;
+        if (action.opens_figure)
+            action.figures = std::exchange(action.closed, {});
         undo_stack_.push_back(std::move(action));
     }
     // Execute outside lock
-    if (fn)
+    const bool ok = run(fn, guard_name);
+    if (!ok)
     {
-        ++running_;
-        fn();
-        --running_;
+        std::lock_guard lock(mutex_);
+        if (revision_ == revision && !undo_stack_.empty())
+            undo_stack_.pop_back();
     }
     trim();
-    return true;
+    return ok;
 }
 
 // ─── Queries ─────────────────────────────────────────────────────────────────
@@ -222,6 +275,14 @@ std::string UndoManager::redo_description() const
 {
     std::lock_guard lock(mutex_);
     return redo_stack_.empty() ? "" : redo_stack_.back().description;
+}
+
+void UndoManager::visit_next(bool redo, const std::function<void(const UndoAction&)>& fn) const
+{
+    std::lock_guard lock(mutex_);
+    const auto&     stack = redo ? redo_stack_ : undo_stack_;
+    if (!stack.empty())
+        fn(stack.back());
 }
 
 void UndoManager::rename_last(std::string description)
@@ -309,7 +370,11 @@ void UndoManager::end_group()
             add_owner(token);
     }
     for (const auto& a : actions)
+    {
         combined.op_steps.insert(combined.op_steps.end(), a.op_steps.begin(), a.op_steps.end());
+        combined.figures.insert(combined.figures.end(), a.figures.begin(), a.figures.end());
+        combined.opens_figure = combined.opens_figure || a.opens_figure;
+    }
     if (std::ranges::any_of(actions, [](const UndoAction& a) { return bool(a.bytes); }))
         combined.bytes = [actions] { return bytes_of(actions); };
     combined.undo_fn = [actions]()

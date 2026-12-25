@@ -198,6 +198,24 @@ pub(crate) fn choose_data_origin(values: &[f64]) -> f64 {
     lo + 0.5 * rng
 }
 
+/// Positions as `f32` offsets from an origin, so that time stamps keep their seconds.
+pub(crate) fn offsets_f32(values: &[f64]) -> (Vec<f32>, f64) {
+    let origin = choose_data_origin(values);
+    (
+        values.iter().map(|&v| (v - origin) as f32).collect(),
+        origin,
+    )
+}
+
+/// `v` where `f32` rounds it, else 0: what goes beside an `f32` property.
+pub(crate) fn beside_f32(v: f64) -> f64 {
+    if v.is_finite() && !f32_exact(v) {
+        v
+    } else {
+        0.0
+    }
+}
+
 /// Origin picked from the first streamed value: values of 1000 or more become it.
 pub(crate) fn choose_stream_origin(first: f64) -> f64 {
     if !first.is_finite() || first.abs() < 1000.0 {
@@ -258,6 +276,10 @@ mod tests {
         assert_eq!(choose_data_origin(&[0.0, 1.0, 2.0]), 0.0);
         assert_eq!(choose_data_origin(&[f64::NAN]), 0.0);
         assert_eq!(choose_stream_origin(5.0), 0.0);
+        let (x, o) = offsets_f32(&[1734000000.0, 1734000060.0, 1734000120.0]);
+        assert_eq!((x, o), (vec![-60.0, 0.0, 60.0], 1734000060.0));
+        assert_eq!(beside_f32(1734000060.0), 1734000060.0);
+        assert_eq!(beside_f32(0.5), 0.0);
         assert_eq!(choose_stream_origin(1.7e9), 1.7e9);
     }
 

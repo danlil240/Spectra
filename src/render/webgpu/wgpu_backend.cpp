@@ -127,6 +127,26 @@ static std::string to_string(WGPUStringView s)
     return s.length == WGPU_STRLEN ? std::string(s.data) : std::string(s.data, s.length);
 }
 
+// Destroy frees the memory on the card at once, but leaves the object: that goes
+// with its last reference.
+static void free_buffer(WGPUBuffer& buffer)
+{
+    if (!buffer)
+        return;
+    wgpuBufferDestroy(buffer);
+    wgpuBufferRelease(buffer);
+    buffer = nullptr;
+}
+
+static void free_texture(WGPUTexture& texture)
+{
+    if (!texture)
+        return;
+    wgpuTextureDestroy(texture);
+    wgpuTextureRelease(texture);
+    texture = nullptr;
+}
+
 // Stop scoping frames after this many failed ones: the uncaptured-error
 // callback still logs and reports later errors.
 static constexpr int WGPU_MAX_FRAME_SCOPE_FAILURES = 8;
@@ -180,8 +200,7 @@ void WebGPUBackend::shutdown()
     {
         if (entry.bind_group)
             wgpuBindGroupRelease(entry.bind_group);
-        if (entry.buffer)
-            wgpuBufferDestroy(entry.buffer);
+        free_buffer(entry.buffer);
     }
     buffers_.clear();
 
@@ -193,8 +212,7 @@ void WebGPUBackend::shutdown()
             wgpuSamplerRelease(entry.sampler);
         if (entry.view)
             wgpuTextureViewRelease(entry.view);
-        if (entry.texture)
-            wgpuTextureDestroy(entry.texture);
+        free_texture(entry.texture);
     }
     textures_.clear();
 
@@ -212,8 +230,7 @@ void WebGPUBackend::shutdown()
     {
         for (WGPUBuffer page : uniforms->pages)
         {
-            wgpuBufferDestroy(page);
-            wgpuBufferRelease(page);
+            free_buffer(page);
         }
         uniforms->pages.clear();
     }
@@ -265,17 +282,10 @@ void WebGPUBackend::shutdown()
         wgpuTextureViewRelease(offscreen_view_);
         offscreen_view_ = nullptr;
     }
-    if (offscreen_depth_)
-    {
-        wgpuTextureDestroy(offscreen_depth_);
-        offscreen_depth_ = nullptr;
-    }
-    if (offscreen_color_)
-    {
-        wgpuTextureDestroy(offscreen_color_);
-        offscreen_color_ = nullptr;
-    }
+    free_texture(offscreen_depth_);
+    free_texture(offscreen_color_);
 
+    release_frame_texture();
     if (surface_)
     {
         if (sc_width_ > 0 && sc_height_ > 0)
@@ -799,16 +809,8 @@ bool WebGPUBackend::create_offscreen_framebuffer(uint32_t width, uint32_t height
         wgpuTextureViewRelease(offscreen_view_);
         offscreen_view_ = nullptr;
     }
-    if (offscreen_depth_)
-    {
-        wgpuTextureDestroy(offscreen_depth_);
-        offscreen_depth_ = nullptr;
-    }
-    if (offscreen_color_)
-    {
-        wgpuTextureDestroy(offscreen_color_);
-        offscreen_color_ = nullptr;
-    }
+    free_texture(offscreen_depth_);
+    free_texture(offscreen_color_);
 
     // Color attachment
     {
@@ -1194,8 +1196,7 @@ void WebGPUBackend::destroy_buffer(BufferHandle handle)
 
     if (it->second.bind_group)
         wgpuBindGroupRelease(it->second.bind_group);
-    if (it->second.buffer)
-        wgpuBufferDestroy(it->second.buffer);
+    free_buffer(it->second.buffer);
     buffers_.erase(it);
 }
 
@@ -1306,8 +1307,7 @@ void WebGPUBackend::destroy_texture(TextureHandle handle)
         wgpuSamplerRelease(e.sampler);
     if (e.view)
         wgpuTextureViewRelease(e.view);
-    if (e.texture)
-        wgpuTextureDestroy(e.texture);
+    free_texture(e.texture);
     textures_.erase(it);
 }
 
@@ -1334,12 +1334,14 @@ bool WebGPUBackend::begin_frame(FrameProfiler* /*profiler*/)
     {
         WGPUSurfaceTexture surf_tex{};
         wgpuSurfaceGetCurrentTexture(surface_, &surf_tex);
+        current_frame_texture_ = surf_tex.texture;   // ours to release
 
         if (surf_tex.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal
             && surf_tex.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal)
         {
             wgpuCommandEncoderRelease(encoder_);
             encoder_ = nullptr;
+            release_frame_texture();
             return false;
         }
         current_frame_view_ = wgpuTextureCreateView(surf_tex.texture, nullptr);
@@ -1347,6 +1349,7 @@ bool WebGPUBackend::begin_frame(FrameProfiler* /*profiler*/)
         {
             wgpuCommandEncoderRelease(encoder_);
             encoder_ = nullptr;
+            release_frame_texture();
             return false;
         }
         begin_frame_error_scope();
@@ -1431,11 +1434,17 @@ void WebGPUBackend::end_frame(FrameProfiler* /*profiler*/)
     // Process pending callbacks (e.g., map completions, error callbacks).
     wgpuInstanceProcessEvents(instance_);
 
+    release_frame_texture();
+}
+
+void WebGPUBackend::release_frame_texture()
+{
     if (current_frame_view_)
-    {
         wgpuTextureViewRelease(current_frame_view_);
-        current_frame_view_ = nullptr;
-    }
+    if (current_frame_texture_)
+        wgpuTextureRelease(current_frame_texture_);   // its memory belongs to the surface
+    current_frame_view_    = nullptr;
+    current_frame_texture_ = nullptr;
 }
 
 // ─── Render pass ─────────────────────────────────────────────────────────────
@@ -1638,13 +1647,9 @@ void WebGPUBackend::set_scissor(int32_t x, int32_t y, uint32_t width, uint32_t h
         return;
     // WebGPU rejects a scissor that extends past the render target, so clip
     // it after scaling to framebuffer pixels.
-    const PixelRect r = scale_scissor_rect(x,
-                                           y,
-                                           width,
-                                           height,
-                                           pixel_scale_,
-                                           swapchain_width(),
-                                           swapchain_height());
+    const PixelRect c = clip_scissor(x, y, width, height);
+    const PixelRect r =
+        scale_scissor_rect(c.x, c.y, c.w, c.h, pixel_scale_, swapchain_width(), swapchain_height());
     wgpuRenderPassEncoderSetScissorRect(pass_encoder_,
                                         static_cast<uint32_t>(r.x),
                                         static_cast<uint32_t>(r.y),
@@ -1754,7 +1759,7 @@ bool WebGPUBackend::readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint
 
     if (!map_result.ok)
     {
-        wgpuBufferDestroy(staging);
+        free_buffer(staging);
         return false;
     }
 
@@ -1771,7 +1776,7 @@ bool WebGPUBackend::readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint
     }
 
     wgpuBufferUnmap(staging);
-    wgpuBufferDestroy(staging);
+    free_buffer(staging);
     return mapped != nullptr;
 }
 

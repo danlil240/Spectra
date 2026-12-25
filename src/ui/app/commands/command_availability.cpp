@@ -2,6 +2,7 @@
 
 #include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/style.hpp>
 
 #include <initializer_list>
 #include <string>
@@ -11,6 +12,7 @@
 #include "ui/camera/view_presets.hpp"
 #include "ui/commands/command_registry.hpp"
 #include "ui/figures/figure_manager.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/overlay/data_interaction.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -41,6 +43,8 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
             registry.set_unavailable(id, check);
     };
 
+    const auto needs_figure = [figure]()
+    { return figure() ? Reason() : Reason("No figure is open"); };
     set({"view.reset",
          "view.autofit",
          "view.home",
@@ -83,14 +87,70 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
          "plot.vline_zero",
          "series.edit_style",
          "series.cycle_selection",
+         "series.cycle_selection_back",
          "data.copy_to_clipboard",
          "data.export_html_table",
+         "figure.add_subplot_below",
+         "figure.add_subplot_right",
+         "figure.next_tab",
+         "figure.prev_tab",
+         "figure.tab_1",
+         "figure.tab_2",
+         "figure.tab_3",
+         "figure.tab_4",
+         "figure.tab_5",
+         "figure.tab_6",
+         "figure.tab_7",
+         "figure.tab_8",
+         "figure.tab_9",
+         "plot.as_bar",
+         "plot.as_histogram",
+         "plot.as_line",
+         "plot.as_scatter",
+         "view.clear_data_tips",
+         "view.compare_toggle_nearest",
+         "view.compare_toggle_sort",
+         "view.pan_down",
+         "view.pan_left",
+         "view.pan_right",
+         "view.pan_up",
+         "view.toggle_compare_at_x",
+         "view.toggle_crosshair",
          "accessibility.copy_summary",
          "accessibility.sonify_series"},
-        [figure]() { return figure() ? Reason() : Reason("No figure is open"); });
+        needs_figure);
+    for (const std::string& name : style::available())
+        registry.set_unavailable("style." + name, needs_figure);
 
+    set({"file.data_bindings"},
+        [ui]()
+        {
+            const LayoutSession& layouts = ui->layout_session;
+            return layouts.is_visible() || !layouts.slots().empty() ? Reason()
+                                                                    : Reason("No layout is open");
+        });
     set({"file.save_layout"},
         [figure]() { return figure() ? Reason() : Reason("Nothing to export"); });
+
+    set({"view.page_up", "view.page_down"},
+        [ui, figure]()
+        {
+            const Figure* fig = figure();
+            if (!fig)
+                return Reason("No figure is open");
+            return fig->needs_scroll(ui->input_handler.visible_height())
+                       ? Reason()
+                       : Reason("All plots of the figure are in view");
+        });
+
+    set({"tool.box_zoom", "tool.select", "tool.measure", "tool.annotate", "tool.roi"},
+        [figure]()
+        {
+            const Figure* fig = figure();
+            return fig && !first_plot(*fig) && first_axes(*fig)
+                       ? Reason("This tool works on 2D plots only")
+                       : Reason();
+        });
 
     const auto needs_3d = [ui, figure]() -> Reason
     {

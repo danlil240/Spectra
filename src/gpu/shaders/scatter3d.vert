@@ -23,7 +23,7 @@ layout(push_constant) uniform SeriesPC {
     float data_offset_y;
     uint  line_style;
     uint  marker_type;
-    float marker_size;
+    float lift;          // marker_size: pixels to draw it nearer, besides its own size
     float opacity;
     float dash_pattern[8];
     float dash_total;
@@ -46,6 +46,13 @@ layout(location = 0) out vec2 v_uv;
 layout(location = 1) out vec3 v_model_pos;
 layout(location = 2) flat out float v_point_size;
 layout(location = 3) flat out vec4 v_point_color;
+
+// Depth of a point drawn `px` pixels nearer than it is, so that the surface it
+// lies on does not cut it (Axes3DView::lifted_depth in the exports).
+float lifted_depth(vec4 clip, float px) {
+    float lift = min(2.0 * px / (viewport_size.y * abs(projection[1][1])), 0.5) * clip.w;
+    return max((clip.z + projection[2][2] * lift) / (clip.w + projection[2][3] * lift), 0.0);
+}
 
 void main() {
     // Instanced rendering: each instance is a point from the SSBO.
@@ -87,8 +94,10 @@ void main() {
     // Convert back to NDC
     vec2 ndc = (screen_pos / viewport_size) * 2.0 - 1.0;
 
-    // Use the center's depth for all corners of the quad
-    gl_Position = vec4(ndc * clip_center.w, clip_center.z, clip_center.w);
+    // All corners get the depth of the center, drawn nearer by its diameter: in
+    // front of the lines that meet in it and of a surface below it.
+    float depth = lifted_depth(clip_center, size + lift);
+    gl_Position = vec4(ndc * clip_center.w, depth * clip_center.w, clip_center.w);
 
     // UV for SDF shapes: ranges from -1 to 1 across the quad
     // Vulkan framebuffer Y points down, so flip so that +v_uv.y is "up" on

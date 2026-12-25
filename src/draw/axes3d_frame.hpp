@@ -39,7 +39,9 @@ std::vector<Line3D> box_lines(const Axes3D& axes, const Axes3DView& view);
 // Outwards from the box edges that carry the tick labels.
 std::vector<Line3D> tick_marks(const Axes3DView& view, const Axes3DTicks& ticks);
 
-// The arrows of the x, y and z axis, each going on where its axis ends.  They
+// The arrows of the x, y and z axis, each going on where its axis ends: the
+// horizontal ones at the lowest values of the others, the vertical one at the
+// edge with its ticks.  They
 // are shortened to end inside `cell` (axes3d_cell_rect()) and below the title,
 // with room for the name at the tip, as long as their axis ends in there.
 // None when the axes are hidden (AxesBase::show_axes), like the lines above.

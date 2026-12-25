@@ -13,6 +13,7 @@
 
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -20,6 +21,8 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
+#include <new>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -35,6 +38,46 @@
 #include "doc_compare.hpp"
 #include "doc_fixture.hpp"
 #include "ui/workspace/figure_serializer.hpp"
+
+namespace
+{
+std::atomic<size_t> g_bytes{0};
+std::atomic<size_t> g_most{std::numeric_limits<size_t>::max()};
+}   // namespace
+
+// Not inlined: GCC would see free() on a pointer from operator new and warn.
+#if defined(__GNUC__)
+    #define NOT_INLINED __attribute__((noinline))
+#else
+    #define NOT_INLINED
+#endif
+
+// Counts what is allocated, and fails once when that is more than g_most.
+NOT_INLINED void* operator new(std::size_t n)
+{
+    if (g_bytes.fetch_add(n, std::memory_order_relaxed) + n <= g_most)
+        if (void* p = std::malloc(n ? n : 1))
+            return p;
+    g_most = std::numeric_limits<size_t>::max();
+    throw std::bad_alloc();
+}
+NOT_INLINED void* operator new(std::size_t n, const std::nothrow_t&) noexcept
+{
+    g_bytes.fetch_add(n, std::memory_order_relaxed);
+    return std::malloc(n ? n : 1);
+}
+NOT_INLINED void operator delete(void* p, const std::nothrow_t&) noexcept
+{
+    std::free(p);
+}
+NOT_INLINED void operator delete(void* p) noexcept
+{
+    std::free(p);
+}
+NOT_INLINED void operator delete(void* p, std::size_t) noexcept
+{
+    std::free(p);
+}
 
 using namespace spectra;
 using namespace spectra::doc;
@@ -252,6 +295,34 @@ TEST(DocImport, Version8KeepsSharedAxesAndStyle)
     EXPECT_EQ(dst.style_name(), "paper");
     EXPECT_EQ(dst.share_x(), ShareAxes::All);
     EXPECT_EQ(dst.share_y(), ShareAxes::Col);
+}
+
+// Links made on single axes, as a flight log's presets and matplotlib's sharex= make them, have
+// no share mode of the figure.
+TEST(DocImport, Version8KeepsAxesThatShareWithEachOther)
+{
+    Figure     src;
+    const auto x = test::fixture_ramp(8, 1.0f);
+    for (int i = 1; i <= 4; ++i)
+        src.subplot(4, 1, i).line(x, test::fixture_ramp(8, 1.0f));
+    const auto axes = [](Figure& fig, size_t i) -> Axes& { return *fig.axes_mut()[i]; };
+    axes(src, 0).twinx().line(x, test::fixture_ramp(8, 3.0f));
+    axes(src, 2).sharex(axes(src, 0));
+    axes(src, 3).sharey(axes(src, 1));
+
+    std::ostringstream out(std::ios::binary);
+    ASSERT_TRUE(FigureSerializer::save(out, src));
+    std::istringstream in(out.str(), std::ios::binary);
+    Figure             dst;
+    ASSERT_TRUE(FigureSerializer::load(in, dst));
+    expect_same_figure(dst, src);
+    axes(dst, 2).xlim(2.0, 3.0);
+    EXPECT_DOUBLE_EQ(axes(dst, 0).x_limits().min, 2.0);
+    EXPECT_DOUBLE_EQ(axes(dst, 0).twin()->x_limits().min, 2.0);
+    EXPECT_NE(axes(dst, 1).x_limits().min, 2.0);
+    axes(dst, 3).ylim(4.0, 5.0);
+    EXPECT_DOUBLE_EQ(axes(dst, 1).y_limits().min, 4.0);
+    EXPECT_NE(axes(dst, 0).y_limits().min, 4.0);
 }
 
 // The live window of a streaming plot (Axes::presented_buffer) was in neither
@@ -561,6 +632,35 @@ TEST(DocImport, Version8RefusesTruncatedFiles)
         if (starts[i + 1] - starts[i] > 8)
         {
             EXPECT_FALSE(loads(bytes.substr(0, (starts[i] + starts[i + 1]) / 2)));
+        }
+    }
+}
+
+// Whatever a damaged file says about its lengths and counts, reading it ends
+// and takes little memory.
+TEST(DocImport, DamagedFilesAreReadWithinTheirSize)
+{
+    constexpr size_t LIMIT = size_t{128} << 20;
+    for (const char* name :
+         {"v7_all_types.spectra", "v7_v0.5.3_all_types.spectra", "v8_all_types.spectra"})
+    {
+        std::ifstream     in(fixture_path(name), std::ios::binary);
+        const std::string good{std::istreambuf_iterator<char>(in),
+                               std::istreambuf_iterator<char>()};
+        ASSERT_GT(good.size(), 1000u);
+        for (const uint32_t value : {0xFFFFFFFFu, 0x3FFFFFFFu, 0u})
+        {
+            for (size_t at = 8; at + 4 <= good.size(); ++at)
+            {
+                std::string bad = good;
+                std::memcpy(bad.data() + at, &value, sizeof(value));
+                g_bytes = 0;
+                g_most  = LIMIT;
+                loads(bad);
+                g_most = std::numeric_limits<size_t>::max();
+                EXPECT_LT(g_bytes, LIMIT)
+                    << name << ": " << std::hex << value << std::dec << " at " << at;
+            }
         }
     }
 }

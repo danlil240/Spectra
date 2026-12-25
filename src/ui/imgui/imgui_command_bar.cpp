@@ -13,7 +13,9 @@
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/series_combine.hpp"
     #include "ui/commands/series_transform.hpp"
+    #include "ui/input/tool_hints.hpp"
     #include "ui/overlay/overlay_scale.hpp"
+    #include "ui/overlay/overlay_text_fit.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
@@ -87,7 +89,9 @@ static bool icon_label_button(const char* icon_codepoint,
         ImGui::SetNextWindowPos(ImVec2(bmax.x + ui::tokens::SPACE_1, (bmin.y + bmax.y) * 0.5f),
                                 ImGuiCond_Always,
                                 ImVec2(0.0f, 0.5f));
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 1.0f);   // also of a faded button
         ImGui::SetTooltip("%s", tooltip);
+        ImGui::PopStyleVar();
     }
     float dt       = ImGui::GetIO().DeltaTime;
     float hover_t  = storage->GetFloat(hover_anim_id, hovered ? 1.0f : 0.0f);
@@ -174,10 +178,11 @@ static bool icon_label_button(const char* icon_codepoint,
     float     text_alpha_v = active ? ui::tokens::NAV_RAIL_LABEL_ALPHA_ACTIVE
                                     : (hovered ? ui::tokens::NAV_RAIL_LABEL_ALPHA_HOVER
                                                : ui::tokens::NAV_RAIL_LABEL_ALPHA_INACTIVE);
-    ImU32     icon_col     = ImGui::ColorConvertFloat4ToU32(
-        ImVec4(icon_color.r, icon_color.g, icon_color.b, icon_alpha_v));
-    ImU32 text_col = ImGui::ColorConvertFloat4ToU32(
-        ImVec4(text_color.r, text_color.g, text_color.b, text_alpha_v));
+    // With the style's alpha: a tool that does not work here is faded.
+    ImU32 icon_col =
+        ImGui::GetColorU32(ImVec4(icon_color.r, icon_color.g, icon_color.b, icon_alpha_v));
+    ImU32 text_col =
+        ImGui::GetColorU32(ImVec4(text_color.r, text_color.g, text_color.b, text_alpha_v));
 
     float icon_draw_sz  = icon_sz * (1.0f + active_t * 0.03f);
     float label_draw_sz = label_sz;
@@ -193,10 +198,21 @@ static bool icon_label_button(const char* icon_codepoint,
 
     if (label_font)
     {
-        ImVec2 lsz = label_font->CalcTextSizeA(label_draw_sz, FLT_MAX, 0.0f, label);
-        float  lx  = std::floor(cursor.x + (width - lsz.x) * 0.5f);
-        float  ly  = std::floor(y_start + icon_draw_sz + icon_gap);
-        dl->AddText(label_font, label_draw_sz, ImVec2(lx, ly), text_col, label);
+        const auto text_w = [&](std::string_view text)
+        {
+            return label_font
+                ->CalcTextSizeA(label_draw_sz,
+                                FLT_MAX,
+                                0.0f,
+                                text.data(),
+                                text.data() + text.size())
+                .x;
+        };
+        const std::string fitting =
+            ui::overlay_fit::ellipsize(label, width - 4.0f, text_w, "\xE2\x80\xA6");
+        float lx = std::floor(cursor.x + (width - text_w(fitting)) * 0.5f);
+        float ly = std::floor(y_start + icon_draw_sz + icon_gap);
+        dl->AddText(label_font, label_draw_sz, ImVec2(lx, ly), text_col, fitting.c_str());
     }
 
     if (clicked)
@@ -941,6 +957,10 @@ void ImGuiIntegration::draw_command_bar()
             const float glow          = theme_mgr_ ? theme_mgr_->effective_glow_intensity() : 0.0f;
 
             const float home_btn = 28.0f * ui_s;
+            // As high as the menu buttons next to it (see draw_menubar_menu()).
+            ImGui::PushFont(font_menubar_);
+            const float home_h = ImGui::GetFontSize() + 2.0f * (ui::tokens::SPACE_2 + 1.0f) * ui_s;
+            ImGui::PopFont();
             ImGui::PushFont(font_icon_);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD * ui_s);
@@ -948,7 +968,7 @@ void ImGuiIntegration::draw_command_bar()
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
 
-            if (ImGui::Button("##home_btn", ImVec2(home_btn, home_btn)))
+            if (ImGui::Button("##home_btn", ImVec2(home_btn, home_h)))
             {
                 SPECTRA_LOG_DEBUG("ui_button", "Home button clicked - setting reset_view flag");
                 reset_view_ = true;
@@ -1041,21 +1061,32 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
     std::vector<MenuItem> axes_items;
 
     // Commands that act on the current plot (the last one clicked).
-    auto run = [this](const char* id)
+    auto command = [this, &axes_items](const char* label, const char* id)
     {
-        return [this, id]()
-        {
-            if (command_registry_)
-                command_registry_->execute(id);
-        };
+        const Command* cmd = command_registry_->find(id);
+        if (!cmd)
+            return;
+        const std::string reason = cmd->unavailable_reason();
+        MenuItem          item(label, nullptr);
+        if (reason.empty())
+            item.callback = [this, id]()
+            {
+                if (command_registry_)
+                    command_registry_->execute(id);
+            };
+        else
+            item.tooltip = [reason]() { return reason; };
+        if (cmd->checked)
+            item.checked = [on = cmd->checked()]() { return on; };
+        axes_items.push_back(std::move(item));
     };
     if (command_registry_ && command_registry_->find("axes.toggle_x_datetime"))
     {
-        axes_items.emplace_back("X Axis as Date/Time", run("axes.toggle_x_datetime"));
-        axes_items.emplace_back("Toggle Log Scale (X Axis)", run("axes.toggle_x_log"));
-        axes_items.emplace_back("Toggle Log Scale (Y Axis)", run("axes.toggle_y_log"));
-        axes_items.emplace_back("Add Subplot Below", run("figure.add_subplot_below"));
-        axes_items.emplace_back("Add Subplot Right", run("figure.add_subplot_right"));
+        command("X Axis as Date/Time", "axes.toggle_x_datetime");
+        command("Log Scale (X Axis)", "axes.toggle_x_log");
+        command("Log Scale (Y Axis)", "axes.toggle_y_log");
+        command("Add Subplot Below", "figure.add_subplot_below");
+        command("Add Subplot Right", "figure.add_subplot_right");
         axes_items.emplace_back("", nullptr);
     }
 
@@ -1156,7 +1187,8 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
                                     int ax_idx = 0;
                                     int s_idx  = 0;
                                     for (size_t a = 0; a < current_figure_->axes().size(); ++a)
-                                        if (current_figure_->axes()[a].get() == t.axes)
+                                        if (const Axes* own = current_figure_->axes()[a].get();
+                                            own && (own == t.axes || own->twin() == t.axes))
                                             ax_idx = static_cast<int>(a);
                                     for (size_t k = 0; k < t.axes->series().size(); ++k)
                                         if (t.axes->series()[k].get() == t.series)
@@ -1263,10 +1295,10 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
     xform_items.emplace_back("", nullptr);
     xform_items.emplace_back("Custom Formula...", [this]() { open_transform_dialog(); });
 
-    // Spectrum / spectrogram of the selected series in a new figure (S5-14).
+    // Spectrum / spectrogram of the one target in a new figure (S5-14).
     if (command_registry_ && command_registry_->find("data.show_spectrum"))
     {
-        const bool one_selected = targets.from_selection && targets.targets.size() == 1;
+        const bool one_target = targets.targets.size() == 1;
         xform_items.emplace_back("", nullptr);
         static constexpr const char* SPECTRUM_IDS[] = {"data.show_spectrum",
                                                        "data.show_spectrogram"};
@@ -1276,11 +1308,11 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
             if (!cmd)
                 continue;
             MenuItem item(cmd->label,
-                          one_selected
+                          one_target
                               ? std::function<void()>([this, cmd_id = std::string(id)]()
                                                       { command_registry_->execute(cmd_id); })
                               : nullptr);
-            if (!one_selected)
+            if (!one_target)
                 item.tooltip = []() -> std::string
                 { return "Select one line or scatter series first (click a line)"; };
             xform_items.push_back(std::move(item));
@@ -1307,6 +1339,8 @@ void ImGuiIntegration::set_settings_store(ui::settings::SettingsStore* store)
     // Saved Custom Formula presets are back in the Transforms menu (S5-33).
     for (const auto& p : settings_store_->data().formula_presets)
         ui::register_formula_preset(p.name, p.formula, p.to_x);
+    inspector_.set_new_figure_style(
+        [store](Figure& fig) { ui::settings::apply_plot_defaults(fig, store->data().plot); });
 }
 
 void ImGuiIntegration::save_plugin_scan_dirs()
@@ -1314,6 +1348,17 @@ void ImGuiIntegration::save_plugin_scan_dirs()
     if (!settings_store_ || settings_store_->data().plugin_scan_dirs == plugin_scan_dirs_)
         return;
     settings_store_->data_mut().plugin_scan_dirs = plugin_scan_dirs_;
+    settings_store_->notify_change();
+}
+
+void ImGuiIntegration::save_plugin_switch(const std::string& path, bool enabled)
+{
+    if (!settings_store_)
+        return;
+    auto& off = settings_store_->data_mut().disabled_plugins;
+    std::erase(off, path);
+    if (!enabled)
+        off.push_back(path);
     settings_store_->notify_change();
 }
 
@@ -1325,6 +1370,11 @@ void ImGuiIntegration::set_transform_output(SeriesTransformMode mode)
         settings_store_->data_mut().transform_output = mode;
         settings_store_->notify_change();
     }
+}
+
+SeriesTransformTargets ImGuiIntegration::transform_targets() const
+{
+    return resolve_transform_targets(selection_ctx_, current_figure_, transform_current_plot());
 }
 
 Axes* ImGuiIntegration::transform_current_plot() const
@@ -1353,7 +1403,7 @@ SeriesTransformHooks ImGuiIntegration::series_transform_hooks()
         // A host without a figure registry (headless): the figure on screen.
         if (current_figure_)
             for (const auto& own : current_figure_->axes())
-                if (own && own.get() == ax)
+                if (own && (own.get() == ax || own->twin() == ax))
                     return current_figure_;
         return nullptr;
     };
@@ -1361,10 +1411,11 @@ SeriesTransformHooks ImGuiIntegration::series_transform_hooks()
 }
 
 void ImGuiIntegration::run_transform(const std::vector<SeriesTransformTarget>& targets,
-                                     const SeriesTransformSpec&                spec,
+                                     SeriesTransformSpec                       spec,
                                      SeriesTransformMode                       mode,
                                      const std::string&                        name)
 {
+    spec.x_unit = spectrum_time_unit_;
     const auto result =
         apply_series_transform(targets, spec, mode, undo_manager_, series_transform_hooks());
     SPECTRA_LOG_INFO("transform", "{}: applied to {} series", spec.description, result.applied);
@@ -1374,6 +1425,19 @@ void ImGuiIntegration::run_transform(const std::vector<SeriesTransformTarget>& t
         toasts_->warning(
             "No subplot added",
             "The result has no samples, or the figure has 3D plots, which take no subplot");
+    // The view the user chose is kept, and cuts off a part of the result.
+    if (!result.outside_view.empty() && input_handler_)
+    {
+        const auto id =
+            toasts_->info("Part of the result is outside the view", "The zoom was kept");
+        toasts_->set_action(id,
+                            "Fit",
+                            [this, ax = LivePtr<Axes>(result.outside_view.front())]()
+                            {
+                                if (input_handler_ && ax)
+                                    input_handler_->fit_axes_with_links(ax, "Auto-fit axes");
+                            });
+    }
     // Samples without a value (Log10 of values <= 0) are gaps: say so (S5-22).
     if (const auto gaps = transform_gaps_message(result, name); !gaps.empty())
         toasts_->warning(
@@ -1422,6 +1486,9 @@ void ImGuiIntegration::open_transform_dialog()
     custom_transform_dialog_.set_output_binding([this]() { return transform_output_; },
                                                 [this](SeriesTransformMode m)
                                                 { set_transform_output(m); });
+    custom_transform_dialog_.set_time_unit_binding([this]() { return spectrum_time_unit_; },
+                                                   [this](SpectrumTimeUnit u)
+                                                   { spectrum_time_unit_ = u; });
     custom_transform_dialog_.set_series_transform_hooks(series_transform_hooks());
     custom_transform_dialog_.set_settings_store(settings_store_);
     custom_transform_dialog_.set_toast_queue(toasts_);
@@ -1436,7 +1503,8 @@ void ImGuiIntegration::draw_plugins_panel()
         return;
 
     ImGui::SetNextWindowPos(ui::shell::floating_panel_pos(2), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(760.0f, 520.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(760.0f * ui::overlay_scale(), 520.0f * ui::overlay_scale()),
+                             ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Plugins", &show_plugins_panel_))
     {
         ImGui::End();
@@ -1486,116 +1554,28 @@ void ImGuiIntegration::draw_plugins_panel()
                             });
     }
 
+    const auto scan = [this](const char* what, const std::vector<std::string>& dirs)
+    {
+        const auto result =
+            plugin_manager_->load_from(dirs,
+                                       settings_store_ ? settings_store_->data().disabled_plugins
+                                                       : std::vector<std::string>{});
+        plugin_panel_status_ = std::string(what) + ": loaded " + std::to_string(result.loaded)
+                               + ", failed " + std::to_string(result.failures.size());
+        for (const std::string& failure : result.failures)
+            plugin_panel_status_ += "\n" + failure;
+    };
     same_line_if_fits("Scan Plugin Dirs");
     if (ImGui::Button("Scan Plugin Dirs"))
     {
-        int         loaded = 0;
-        int         failed = 0;
-        std::string reasons;
-
-        std::vector<std::string> dirs;
-        dirs.push_back(PluginManager::default_plugin_dir());
-        for (const auto& d : plugin_scan_dirs_)
-        {
-            if (!d.empty())
-                dirs.push_back(d);
-        }
-
-        for (const auto& dir : dirs)
-        {
-            auto discovered = plugin_manager_->discover(dir);
-            for (const auto& path : discovered)
-            {
-                std::string why;
-                if (plugin_manager_->load_plugin(path, &why))
-                    ++loaded;
-                else
-                {
-                    ++failed;
-                    reasons += "\n" + path + ": " + why;
-                }
-            }
-        }
-        plugin_panel_status_ = "Scan complete: loaded " + std::to_string(loaded)
-                               + ", failed/skipped " + std::to_string(failed) + reasons;
+        std::vector<std::string> dirs = {PluginManager::default_plugin_dir()};
+        dirs.insert(dirs.end(), plugin_scan_dirs_.begin(), plugin_scan_dirs_.end());
+        scan("Scan complete", dirs);
     }
 
     same_line_if_fits("Rescan Default");
     if (ImGui::Button("Rescan Default"))
-    {
-        int         loaded = 0;
-        int         failed = 0;
-        std::string reasons;
-        auto        discovered = plugin_manager_->discover(PluginManager::default_plugin_dir());
-        for (const auto& path : discovered)
-        {
-            std::string why;
-            if (plugin_manager_->load_plugin(path, &why))
-                ++loaded;
-            else
-            {
-                ++failed;
-                reasons += "\n" + path + ": " + why;
-            }
-        }
-        plugin_panel_status_ = "Default scan: loaded " + std::to_string(loaded)
-                               + ", failed/skipped " + std::to_string(failed) + reasons;
-    }
-
-    // Where "Rescan Default" looks (S5-30): plugins are found only there and
-    // in the folders added below.
-    ImGui::TextWrapped("Default folder: %s", PluginManager::default_plugin_dir().c_str());
-
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Custom scan directories:");
-    // A side panel is narrow: the folder keeps a readable width, its buttons go
-    // under it.
-    const float room = ImGui::GetContentRegionAvail().x;
-    ImGui::SetNextItemWidth(room > 420.0f ? room - 200.0f : room);
-    ImGui::InputText("##plugin_scan_dir", plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_));
-    same_line_if_fits("Browse...");
-    const bool add_dir = std::exchange(plugin_scan_dir_chosen_, false);
-    if (ImGui::Button("Browse...") && native_dialogs_enabled())
-        ask_open_folder_async("Plugin folder to scan",
-                              PluginManager::default_plugin_dir(),
-                              [this](const std::string& path)
-                              {
-                                  std::snprintf(plugin_scan_dir_buf_,
-                                                sizeof(plugin_scan_dir_buf_),
-                                                "%s",
-                                                path.c_str());
-                                  plugin_scan_dir_chosen_ = true;
-                              });
-    same_line_if_fits("Add Dir");
-    if (ImGui::Button("Add Dir") || add_dir)
-    {
-        std::string dir = plugin_scan_dir_buf_;
-        if (!dir.empty())
-        {
-            if (std::find(plugin_scan_dirs_.begin(), plugin_scan_dirs_.end(), dir)
-                == plugin_scan_dirs_.end())
-            {
-                plugin_scan_dirs_.push_back(dir);
-                save_plugin_scan_dirs();
-            }
-            plugin_scan_dir_buf_[0] = '\0';
-        }
-    }
-
-    for (size_t i = 0; i < plugin_scan_dirs_.size(); ++i)
-    {
-        ImGui::PushID(static_cast<int>(i));
-        ImGui::TextWrapped("%s", plugin_scan_dirs_[i].c_str());
-        same_line_if_fits("Remove");
-        if (ImGui::SmallButton("Remove"))
-        {
-            plugin_scan_dirs_.erase(plugin_scan_dirs_.begin() + static_cast<long>(i));
-            save_plugin_scan_dirs();
-            ImGui::PopID();
-            break;
-        }
-        ImGui::PopID();
-    }
+        scan("Default scan", {PluginManager::default_plugin_dir()});
 
     if (!plugin_panel_status_.empty())
     {
@@ -1626,7 +1606,7 @@ void ImGuiIntegration::draw_plugins_panel()
                     // Off: detached from every window now, not loaded on the
                     // next start.
                     bool enabled = native[i].enabled;
-                    if (ImGui::Checkbox("##native_enabled", &enabled))
+                    if (ui::widgets::checkbox_field("##native_enabled", enabled))
                         native_enable_handler_(native[i].name, enabled);
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s",
@@ -1650,11 +1630,42 @@ void ImGuiIntegration::draw_plugins_panel()
     }
 
     auto plugins = plugin_manager_->plugins();
+
+    // Files that a scan leaves out, with the box that brings them back.
+    const std::vector<std::string> switched_off =
+        settings_store_ ? settings_store_->data().disabled_plugins : std::vector<std::string>{};
+    bool any_off = false;
+    for (const std::string& path : switched_off)
+    {
+        std::error_code ec;
+        if (std::any_of(plugins.begin(),
+                        plugins.end(),
+                        [&path](const PluginEntry& p) { return p.path == path; })
+            || !std::filesystem::exists(path, ec))
+            continue;
+        if (!std::exchange(any_off, true))
+            ImGui::SeparatorText("Switched off");
+        ImGui::PushID(path.c_str());
+        bool enabled = false;
+        if (ImGui::Checkbox("##plugin_enabled", &enabled))
+        {
+            save_plugin_switch(path, true);
+            std::string why;
+            plugin_panel_status_ = plugin_manager_->load_plugin(path, &why)
+                                       ? "Loaded: " + path
+                                       : "Failed to load: " + path + "\n" + why;
+        }
+        ImGui::SetItemTooltip("Disabled: check to load this plugin");
+        ImGui::SameLine();
+        ImGui::TextWrapped("%s", path.c_str());
+        ImGui::PopID();
+    }
+
     if (plugins.empty())
     {
-        ImGui::TextUnformatted("No plugins loaded.");
-        ImGui::End();
-        return;
+        ImGui::SeparatorText("Your plugins");
+        ImGui::TextWrapped("None yet. Press Load Plugin..., or put a plugin into the default "
+                           "folder and press Rescan Default.");
     }
 
     std::string unload_name;
@@ -1670,6 +1681,11 @@ void ImGuiIntegration::draw_plugins_panel()
         ImGui::TextWrapped("%s", plugin_manager_->contributions(plugin).c_str());
 
         const auto& pc = theme_colors();
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              ImVec4(pc.warning.r, pc.warning.g, pc.warning.b, 1.0f));
+        for (const std::string& notice : plugin_manager_->notices(plugin))
+            ImGui::TextWrapped("%s", notice.c_str());
+        ImGui::PopStyleColor();
         if (plugin.diagnostics.quarantined)
         {
             ImGui::TextColored(ImVec4(pc.error.r, pc.error.g, pc.error.b, 1.0f),
@@ -1688,8 +1704,11 @@ void ImGuiIntegration::draw_plugins_panel()
         }
 
         bool enabled = plugin.enabled;
-        if (ImGui::Checkbox("Enabled", &enabled))
+        if (ui::widgets::checkbox_field("Enabled", enabled))
+        {
             plugin_manager_->set_plugin_enabled(plugin.name, enabled);
+            save_plugin_switch(plugin.path, enabled);
+        }
 
         ImGui::SameLine();
         if (ImGui::Button("Unload"))
@@ -1704,6 +1723,66 @@ void ImGuiIntegration::draw_plugins_panel()
             plugin_panel_status_ = "Unloaded: " + unload_name;
         else
             plugin_panel_status_ = "Failed to unload: " + unload_name;
+    }
+
+    ImGui::Spacing();
+    if (ImGui::CollapsingHeader("Plugin folders"))
+    {
+        // Where "Rescan Default" looks (S5-30): plugins are found only there and
+        // in the folders added below, at start too.
+        ImGui::TextWrapped("Default folder: %s", PluginManager::default_plugin_dir().c_str());
+
+        ImGui::Spacing();
+        ImGui::TextUnformatted("Custom scan directories:");
+        // A side panel is narrow: the folder keeps a readable width, its buttons go
+        // under it.
+        const float room = ImGui::GetContentRegionAvail().x;
+        ImGui::SetNextItemWidth(
+            room > 420.0f * ui::overlay_scale() ? room - 200.0f * ui::overlay_scale() : room);
+        ImGui::InputText("##plugin_scan_dir", plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_));
+        same_line_if_fits("Browse...");
+        const bool add_dir = std::exchange(plugin_scan_dir_chosen_, false);
+        if (ImGui::Button("Browse...") && native_dialogs_enabled())
+            ask_open_folder_async("Plugin folder to scan",
+                                  PluginManager::default_plugin_dir(),
+                                  [this](const std::string& path)
+                                  {
+                                      std::snprintf(plugin_scan_dir_buf_,
+                                                    sizeof(plugin_scan_dir_buf_),
+                                                    "%s",
+                                                    path.c_str());
+                                      plugin_scan_dir_chosen_ = true;
+                                  });
+        same_line_if_fits("Add Dir");
+        if (ImGui::Button("Add Dir") || add_dir)
+        {
+            std::string dir = plugin_scan_dir_buf_;
+            if (!dir.empty())
+            {
+                if (std::find(plugin_scan_dirs_.begin(), plugin_scan_dirs_.end(), dir)
+                    == plugin_scan_dirs_.end())
+                {
+                    plugin_scan_dirs_.push_back(dir);
+                    save_plugin_scan_dirs();
+                }
+                plugin_scan_dir_buf_[0] = '\0';
+            }
+        }
+
+        for (size_t i = 0; i < plugin_scan_dirs_.size(); ++i)
+        {
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::TextWrapped("%s", plugin_scan_dirs_[i].c_str());
+            same_line_if_fits("Remove");
+            if (ImGui::SmallButton("Remove"))
+            {
+                plugin_scan_dirs_.erase(plugin_scan_dirs_.begin() + static_cast<long>(i));
+                save_plugin_scan_dirs();
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
     }
 
     ImGui::End();
@@ -1758,13 +1837,13 @@ void ImGuiIntegration::draw_chrome_backdrops()
         }
         else
         {
-            const float inset = ui::tokens::PANEL_GAP + 2.0f;
+            const float inset = LayoutManager::NAV_RAIL_FRAME_INSET * ui::overlay_scale();
             if (nr.w > inset * 2.0f + 8.0f && nr.h > inset * 2.0f + 8.0f)
             {
                 draw_zone(
                     Rect{nr.x + inset, nr.y + inset, nr.w - inset * 2.0f, nr.h - inset * 2.0f},
                     ui::GlassSurface::Toolbar,
-                    ui::tokens::RADIUS_LG);
+                    ui::tokens::RADIUS_LG * ui::overlay_scale());
             }
             else
             {
@@ -1874,24 +1953,15 @@ void ImGuiIntegration::draw_nav_rail()
         };
 
         // ── Tool mode helper ──
-        bool active_is_3d = false;
-        if (input_handler_ && dynamic_cast<Axes3D*>(input_handler_->active_axes_base()) != nullptr)
+        const bool only_3d  = only_3d_plots();
+        auto       tool_btn = [&](ui::Icon icon, const char* label, ToolMode mode)
         {
-            active_is_3d = true;
-        }
-        else if (current_figure_ && current_figure_->axes().empty()
-                 && !current_figure_->all_axes().empty())
-        {
-            active_is_3d = true;
-        }
-        auto tool_btn = [&](ui::Icon icon, const char* label, ToolMode mode)
-        {
-            const bool  is_2d_only = active_is_3d && mode != ToolMode::Pan;
-            bool        is_active  = !is_2d_only && (interaction_mode_ == mode);
+            const bool  is_2d_only = only_3d && !ui::tool_works_in_3d(mode);
+            const bool  is_active  = shown_tool() == mode;
             std::string tip        = tool_tooltip(label, mode);
             if (is_2d_only)
                 tip += " (2D plots only — 3D uses drag to orbit, Shift+drag to pan)";
-            else if (active_is_3d && mode == ToolMode::Pan)
+            else if (only_3d && mode == ToolMode::Pan)
                 tip = "3D Orbit / Pan (drag to orbit, Shift+drag or middle-drag to pan)";
             if (is_2d_only)
                 ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.42f);
@@ -1902,7 +1972,8 @@ void ImGuiIntegration::draw_nav_rail()
                                   label_font,
                                   btn_w,
                                   btn_scale,
-                                  tip.c_str()))
+                                  tip.c_str())
+                && !is_2d_only)
             {
                 set_interaction_mode(mode);
             }

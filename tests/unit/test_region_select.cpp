@@ -497,4 +497,89 @@ TEST(RegionSelectSeriesKinds, ChunkedStemAndBarSamplesAreCounted)
         EXPECT_DOUBLE_EQ(ps.x_at_y_max, 4.0);
     }
 }
+
+// A drag past the plot ends at its edge: the box, the statistics and what the
+// buttons take are the same.
+TEST(RegionSelectBox, StopsAtTheEdgeOfThePlot)
+{
+    Axes axes;
+    axes.xlim(26.1, 60.0);
+    axes.ylim(20.0, 70.0);
+    axes.set_viewport(Rect{100.0f, 50.0f, 800.0f, 600.0f});
+    std::vector<float> v;
+    for (int i = 0; i <= 100; ++i)
+        v.push_back(static_cast<float>(i));
+    axes.line(v, v);
+
+    const AxisMapping     m(axes);
+    spectra::RegionSelect rs;
+    rs.begin(500.0, 300.0, m);
+    rs.update_drag(40.0, 900.0, m);
+    rs.finish(&axes);
+    EXPECT_NEAR(rs.data_x_min(), 26.1, 1e-9);
+    EXPECT_NEAR(rs.data_y_min(), 20.0, 1e-9);
+    EXPECT_DOUBLE_EQ(rs.statistics().x_min, 27.0);
+
+    rs.begin(500.0, 300.0, m);
+    rs.update_drag(2000.0, -10.0, m);
+    rs.finish(&axes);
+    EXPECT_NEAR(rs.data_x_max(), 60.0, 1e-9);
+    EXPECT_NEAR(rs.data_y_max(), 70.0, 1e-9);
+    EXPECT_DOUBLE_EQ(rs.statistics().x_max, 60.0);
+}
+
+// The statistics are of what is in the box now.
+TEST(RegionSelectBox, StatisticsFollowTheData)
+{
+    Axes axes;
+    axes.xlim(0.0, 10.0);
+    axes.ylim(0.0, 10.0);
+    axes.set_viewport(Rect{0.0f, 0.0f, 800.0f, 600.0f});
+    const std::vector<float> x{1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+    LineSeries&              a = axes.line(x, x);
+    axes.line(x, std::vector<float>(5, 6.0f));
+    Axes& right = axes.twinx();
+    right.ylim(0.0, 1.0);
+    right.line(x, std::vector<float>(5, 0.65f));
+
+    const AxisMapping     m(axes);
+    spectra::RegionSelect rs;
+    rs.begin(m.to_screen_x(0.5), m.to_screen_y(7.0), m);
+    rs.update_drag(m.to_screen_x(6.0), m.to_screen_y(0.5), m);
+    rs.finish(&axes);
+    ASSERT_EQ(rs.statistics().point_count, 15u);
+
+    double now = 10.0;
+    rs.refresh(axes, now);
+    EXPECT_EQ(rs.statistics().point_count, 15u);
+    a.visible(false);
+    rs.refresh(axes, now += 1.0);
+    EXPECT_EQ(rs.statistics().point_count, 10u);
+    a.visible(true);
+    a.append(5.5, 5.5);
+    rs.refresh(axes, now += 1.0);
+    EXPECT_EQ(rs.statistics().point_count, 16u);
+
+    // Live data: not in every frame, but soon.
+    a.append(5.6, 5.6);
+    rs.refresh(axes, now += 0.01);
+    EXPECT_EQ(rs.statistics().point_count, 16u);
+    rs.refresh(axes, now += 1.0);
+    EXPECT_EQ(rs.statistics().point_count, 17u);
+
+    // The box keeps its place on the left axis: a zoom of both axes changes
+    // nothing, one of the right axis alone what of it is inside.
+    axes.ylim(0.0, 20.0);
+    right.ylim(0.0, 2.0);
+    rs.refresh(axes, now += 1.0);
+    EXPECT_EQ(rs.statistics().point_count, 17u);
+    right.ylim(0.0, 1.0);
+    rs.refresh(axes, now += 1.0);
+    EXPECT_EQ(rs.statistics().point_count, 12u);
+
+    while (!axes.series().empty())
+        axes.remove_series(0);
+    rs.refresh(axes, now += 1.0);
+    EXPECT_EQ(rs.statistics().point_count, 0u);
+}
 #endif

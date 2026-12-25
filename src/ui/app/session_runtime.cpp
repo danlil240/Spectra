@@ -93,6 +93,15 @@ uint64_t shown_content(WindowContext& w, FigureRegistry& registry)
     return h;
 }
 
+bool shows_figure(WindowContext& w, FigureRegistry& registry, FigureId id)
+{
+    // A window without tabs shows the figure it has.
+    if (!w.ui_ctx)
+        return true;
+    const auto shown = WindowRuntime::shown_figures(*w.ui_ctx, registry.get(w.active_figure_id));
+    return std::find(shown.begin(), shown.end(), registry.get(id)) != shown.end();
+}
+
 uint64_t shown_in_all(WindowManager& windows, FigureRegistry& registry)
 {
     uint64_t h = 1469598103934665603ull;
@@ -265,6 +274,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     bool       allow_animation_tick    = true;
     bool       should_render_tick      = true;   // Any window
     bool       caret_drawn             = false;
+    bool       drawn                   = false;   // Any window
     bool       has_any_animation       = false;
     bool       has_ui_chrome_animation = false;
     float      max_animation_fps       = 0.0f;
@@ -735,6 +745,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             // Runs whether or not this window renders this tick.
             if (wctx->ui_ctx && WindowRuntime::background_tick(*wctx->ui_ctx, win_fs.active_figure))
                 redraw_tracker_.mark_dirty("live data", wctx->id);
+            if (wctx->ui_ctx && wctx->ui_ctx->topics_panel.take_redraw())
+                redraw_tracker_.mark_dirty("topics panel", wctx->id);
 
     #ifdef SPECTRA_USE_IMGUI
             if (wctx->ui_ctx && wctx->ui_ctx->imgui_ui
@@ -786,7 +798,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             window_mgr->show_new_window(*wctx);
 
             bool rendered = false;
-            if (wctx->minimized && !vk->has_pending_capture())
+            if (wctx->minimized && !vk->has_pending_capture() && !vk->needs_window_copy(*wctx))
             {
                 if (win_fs.imgui_frame_started)
                     ImGui::EndFrame();
@@ -802,6 +814,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             {
                 redraw_tracker_.mark_dirty("swapchain_recovery", wctx->id);
             }
+            drawn                       = drawn || rendered;
             wctx->ui_ctx->drawn_content = shown_content(*wctx, registry_);
 
             // The next window is drawn without waiting for the GPU.  The windows
@@ -850,7 +863,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                        nullptr
 #endif
         );
-        win_rt_.render(*headless_ui_ctx, frame_state, &profiler_);
+        drawn = win_rt_.render(*headless_ui_ctx, frame_state, &profiler_);
     }
 
     // Simple render path for non-Vulkan backends (e.g. WebGPU) that don't
@@ -879,9 +892,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             renderer_.render_text(static_cast<float>(layout_w), static_cast<float>(layout_h));
             renderer_.end_render_pass();
             backend_.end_frame();
+            drawn = true;
         }
     }
 #endif
+    drawn_frames_ += drawn ? 1 : 0;
 
     // ── Process deferred preview window create/destroy ─────────
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
@@ -918,30 +933,24 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 continue;
             auto* src_fm = src_wctx->ui_ctx->fig_mgr;
 
+            // The only tab takes its window along, with its size and panels.
+            if (src_wctx->assigned_figures.size() == 1 && pd.more.empty() && pd.file.empty()
+                && !pd.restored)
+            {
+                window_mgr->place_window(*src_wctx, pd.screen_x, pd.screen_y);
+                continue;
+            }
+
             Figure*     moved_figure = registry_.get(pd.figure_id);
             MovedFigure moved = begin_figure_move(*src_wctx->ui_ctx, pd.figure_id, moved_figure);
             FigureState detached_state = src_fm->remove_figure(pd.figure_id);
-
-            // Remove figure from dock system split panes
-            auto& src_dock_d = src_wctx->ui_ctx->dock_system;
-            if (src_dock_d.is_split())
-            {
-                auto* pane = src_dock_d.split_view().pane_for_figure(pd.figure_id);
-                if (pane)
-                {
-                    if (pane->figure_count() <= 1)
-                        src_dock_d.close_split(pd.figure_id);
-                    else
-                        pane->remove_figure(pd.figure_id);
-                }
-            }
 
             const auto [width, height] = window_mgr->new_window_size(moved_figure, src_wctx);
 
             auto& pf = src_wctx->assigned_figures;
             pf.erase(std::remove(pf.begin(), pf.end(), pd.figure_id), pf.end());
             if (src_wctx->active_figure_id == pd.figure_id)
-                src_wctx->active_figure_id = pf.empty() ? INVALID_FIGURE_ID : pf.front();
+                src_wctx->active_figure_id = src_fm->active_index();
 
             if (pf.empty())
                 window_mgr->retire_window(*src_wctx);
@@ -970,11 +979,19 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             {
                 for (const FigureId id : pd.more)
                     window_mgr->move_figure(id, src_wctx->id, new_wctx->id);
-                if (new_wctx->ui_ctx && !pd.file.empty())
+                if (new_wctx->ui_ctx && (!pd.file.empty() || pd.restored))
                 {
                     if (!pd.more.empty() && new_wctx->ui_ctx->fig_mgr)
                         new_wctx->ui_ctx->fig_mgr->switch_to(pd.figure_id);
-                    new_wctx->ui_ctx->document.adopt_file(pd.file, pd.file_stamp);
+                    DocumentSession& document = new_wctx->ui_ctx->document;
+                    if (pd.restored)
+                        document.adopt_restored(pd.file, pd.file_stamp, pd.autosave);
+                    else
+                        document.adopt_file(pd.file, pd.file_stamp);
+                    // Its figures can take more from the data files listed here.
+                    if (src_wctx->ui_ctx)
+                        new_wctx->ui_ctx->data_sidebar.add_unloaded_files(
+                            src_wctx->ui_ctx->data_sidebar.files());
                 }
                 if (src_wctx->assigned_figures.empty() && !src_wctx->should_close)
                     window_mgr->retire_window(*src_wctx);
@@ -1036,23 +1053,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             Figure*     moved_figure = registry_.get(pm.figure_id);
             MovedFigure moved = begin_figure_move(*src_wctx->ui_ctx, pm.figure_id, moved_figure);
             FigureState moved_state = src_fm->remove_figure(pm.figure_id);
-            auto&       src_dock    = src_wctx->ui_ctx->dock_system;
-            if (src_dock.is_split())
-            {
-                auto* pane = src_dock.split_view().pane_for_figure(pm.figure_id);
-                if (pane)
-                {
-                    if (pane->figure_count() <= 1)
-                        src_dock.close_split(pm.figure_id);
-                    else
-                        pane->remove_figure(pm.figure_id);
-                }
-            }
 
             auto& spf = src_wctx->assigned_figures;
             spf.erase(std::remove(spf.begin(), spf.end(), pm.figure_id), spf.end());
             if (src_wctx->active_figure_id == pm.figure_id)
-                src_wctx->active_figure_id = spf.empty() ? INVALID_FIGURE_ID : spf.front();
+                src_wctx->active_figure_id = src_fm->active_index();
 
             if (spf.empty())
                 window_mgr->retire_window(*src_wctx);
@@ -1154,7 +1159,9 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 #endif
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-    if (window_mgr)
+    // It takes about 0.1 s, in which no input is handled: not while there is
+    // something to draw.  A tab that is dragged out before makes it itself.
+    if (window_mgr && redraw_tracker_.is_idle())
         window_mgr->warmup_preview_when_shown();
 #endif
 
@@ -1418,12 +1425,17 @@ void SessionRuntime::commit_thread_safe_series(const std::vector<WindowUIContext
         bool in_window = false;
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
         if (window_mgr)
-            for (const auto* w : window_mgr->windows())
+            for (auto* w : window_mgr->windows())
                 if (std::find(w->assigned_figures.begin(), w->assigned_figures.end(), id)
                     != w->assigned_figures.end())
                 {
-                    redraw_tracker_.mark_dirty("series_commit", w->id);
                     in_window = true;
+    #ifdef SPECTRA_USE_IMGUI
+                    // Nothing on screen changes for a tab that is behind another.
+                    if (!shows_figure(*w, registry_, id))
+                        continue;
+    #endif
+                    redraw_tracker_.mark_dirty("series_commit", w->id);
                 }
 #endif
         if (!in_window)

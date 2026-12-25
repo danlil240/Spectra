@@ -47,6 +47,8 @@ class Column
     [[nodiscard]] std::size_t memory_bytes() const;
     /// True while any chunk holds doubles.
     [[nodiscard]] bool has_doubles() const;
+    /// False while there are only gaps: no sample yet, or NaN and infinities.
+    [[nodiscard]] bool has_values() const { return has_values_; }
 
     /// Number of samples erased from the front so far: sample i keeps the stream
     /// index first_index() + i when older samples go.  clear() starts over at 0.
@@ -98,6 +100,13 @@ class Column
     void append(std::span<const float> values);
     void append(std::span<const double> values);
 
+    /// Replaces all samples, as clear() and append(). @p values may be samples of
+    /// this column.
+    void assign(std::span<const float> values);
+    /// The new samples are values[i] - origin. They go into the memory that is
+    /// there, instead of giving the chunks back and asking for new ones.
+    void assign(std::span<const double> values, double origin = 0.0);
+
     /// Replaces sample @p index.
     void set(std::size_t index, double value);
 
@@ -125,6 +134,7 @@ class Column
     template <typename T>
     void        grow(std::vector<T>& values, std::size_t count) const;
     static void to_doubles(Chunk& chunk);
+    static void fill(Chunk& chunk, std::span<const double> values, double origin, bool doubles);
     void        rebuild(std::size_t chunk_size);
 
     std::vector<std::shared_ptr<Chunk>> chunks_;
@@ -133,6 +143,7 @@ class Column
     std::size_t   size_         = 0;
     std::size_t   front_offset_ = 0;   // first sample's position in chunks_[0]
     std::uint64_t first_index_  = 0;
+    bool          has_values_   = false;
 };
 
 }   // namespace spectra::data

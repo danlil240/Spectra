@@ -291,6 +291,40 @@ TEST(FindPluginManifestPath, FoundNextToLibrary)
     std::filesystem::remove_all(tmp_dir);
 }
 
+// Several plugins share a folder: each has a manifest with its own name.
+TEST(FindPluginManifestPath, TheOneNamedLikeTheLibraryFirst)
+{
+    const auto dir = std::filesystem::path(::testing::TempDir()) / "spectra_test_named_manifest";
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "plugin.json") << "{}";
+    std::ofstream(dir / "one.plugin.json") << "{}";
+    EXPECT_EQ(find_plugin_manifest_path((dir / "libone.so").string()),
+              (dir / "one.plugin.json").string());
+    EXPECT_EQ(find_plugin_manifest_path((dir / "one.so").string()),
+              (dir / "one.plugin.json").string());
+    EXPECT_EQ(find_plugin_manifest_path((dir / "two.so").string()), (dir / "plugin.json").string());
+    std::filesystem::remove_all(dir);
+}
+
+TEST(PluginManifest, NeedsNewerSpectra)
+{
+    PluginManifest m;
+    EXPECT_FALSE(m.needs_newer_spectra("0.8.1"));
+    const auto needs = [&m](const char* wanted)
+    {
+        m.min_spectra_version = wanted;
+        return m.needs_newer_spectra("0.8.1");
+    };
+    EXPECT_TRUE(needs("0.9.0"));
+    EXPECT_TRUE(needs("0.8.2"));
+    EXPECT_TRUE(needs("0.10"));
+    EXPECT_TRUE(needs("1"));
+    EXPECT_FALSE(needs("0.8.1"));
+    EXPECT_FALSE(needs("0.8"));
+    EXPECT_FALSE(needs("0.7.9"));
+    EXPECT_FALSE(needs("any"));
+}
+
 TEST(FindPluginManifestPath, NoManifestInDirectory)
 {
     auto tmp_dir = std::filesystem::temp_directory_path() / "spectra_test_no_manifest_dir";

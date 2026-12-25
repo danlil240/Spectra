@@ -97,6 +97,7 @@ void WindowUndo::pushed(UndoAction& action)
         step->figure = id;
         step->stamp  = touches_.stamp();
         step->bytes  = ipc::ops_bytes(step->ops);
+        action.figures.push_back(id);
         steps.push_back(std::move(step));
     }
     ops_.mark();
@@ -178,6 +179,7 @@ bool WindowUndo::edited(const DocEdit& edit, UndoAction& action)
     step->bytes    = ipc::ops_bytes(step->ops);
     action.bytes   = [step] { return step->bytes.load(); };
     action.by_ops  = true;
+    action.figures.push_back(id);
     return true;
 }
 
@@ -307,6 +309,7 @@ bool WindowUndo::structure_edited(uint64_t                   id,
     step->bytes    = ipc::ops_bytes(step->ops);
     action.bytes   = [step] { return step->bytes.load(); };
     action.by_ops  = true;
+    action.figures.push_back(id);
     return true;
 }
 

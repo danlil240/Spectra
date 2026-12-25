@@ -25,6 +25,7 @@
 // thread.
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -133,6 +134,10 @@ class RosLivePlots
     void        set_wake(std::function<void()> wake) { wake_ = std::move(wake); }
     std::string take_error() { return std::exchange(error_, {}); }
 
+    // The node runs on simulated time and /clock does not move it: every message would get
+    // the same time.  Samples placed by receive time are left out meanwhile.
+    bool clock_stands() const { return clock_stands_; }
+
     // Why `ax` shows nothing yet ("Waiting for /imu"), to write over it; empty when it has
     // data or no live line.
     std::string note(const Axes& ax) const;
@@ -183,6 +188,8 @@ class RosLivePlots
 
     // `now_s` on the plots' time base (see now_s()).
     State state(const std::string& topic, double now_s) const;
+    // How long a Faulted topic has been silent, in seconds; 0 for others.
+    double silence(const std::string& topic, double now_s) const;
     // Seconds since origin_ns on the node clock.
     double now_s() const;
 
@@ -244,6 +251,14 @@ class RosLivePlots
         void restart();   // forgets the samples so far
     };
 
+    // Sees whether simulated time stands (see clock_stands()).
+    void look_at_clock();
+    // `sample` came while it stood.
+    bool held(const Feed& feed, const FieldSample& sample) const;
+    // The live windows go on with the clock while no topic of their axes sends.  True when
+    // a figure of `shown` needs a redraw for it.
+    bool follow_clock(std::span<Figure* const> shown, std::span<Figure* const> all);
+
     Topic* subscribe(const std::string& topic, std::string& error);
     // The next message of each topic that `figure` plots calls the wake function.
     void want_wake(Figure& figure);
@@ -274,6 +289,10 @@ class RosLivePlots
     std::map<std::string, Topic>            topics_;
     std::unordered_map<const Series*, Feed> feeds_;
     double                                  view_s_;
+    bool                                    clock_stands_{false};
+    int64_t                                 clock_ns_{0};   // when the clock last moved
+    std::chrono::steady_clock::time_point   clock_moved_{};
+    std::chrono::steady_clock::time_point   silent_frame_{};
     double                                  history_s_{kDefaultHistorySeconds};
     TimeSource                              time_{TimeSource::Receive};
     std::string                             error_;

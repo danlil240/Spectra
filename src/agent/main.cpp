@@ -347,6 +347,9 @@ int main(int argc, char* argv[])
     std::signal(SIGTERM, signal_handler);
 #ifndef _WIN32
     std::signal(SIGPIPE, SIG_IGN);
+    // The terminal closed; nohup ignores it.
+    if (std::signal(SIGHUP, signal_handler) == SIG_IGN)
+        std::signal(SIGHUP, SIG_IGN);
 #endif
 
     // Initialize dual logging: console=INFO+, file=TRACE+
@@ -725,30 +728,93 @@ int main(int argc, char* argv[])
     }
 #endif
 
-    // Knobs from the IPC cache into a window's KnobManager.
-    const auto fill_knobs = [&knob_cache](spectra::KnobManager& km)
+    // Knobs from the IPC cache into a window's KnobManager, which knows them by
+    // a name of their own: the knob's, with the figure's title behind it when
+    // two figures of this window have one of that name.
+    std::vector<std::string> panel_names;   // of each entry of knob_cache
+    bool                     knobs_changed = false;
+    const auto               fill_knobs    = [&](spectra::KnobManager& km)
     {
+        km.clear();
+        panel_names.clear();
         for (const auto& ks : knob_cache)
         {
+            std::string name = ks.name;
+            const bool  shared =
+                std::count_if(knob_cache.begin(),
+                              knob_cache.end(),
+                              [&](const auto& other) { return other.name == ks.name; })
+                > 1;
+            if (shared && ks.figure_id != 0)
+            {
+                const auto fig =
+                    std::find_if(figure_cache.begin(),
+                                 figure_cache.end(),
+                                 [&](const auto& f) { return f.figure_id == ks.figure_id; });
+                std::string title = fig == figure_cache.end() ? std::string() : fig->title;
+                if (title.empty())
+                    title = "Figure " + std::to_string(ks.figure_id);
+                name += " (" + title + ")";
+            }
+            // Two figures with one title: their ids tell them apart.
+            if (std::find(panel_names.begin(), panel_names.end(), name) != panel_names.end())
+                name += " " + std::to_string(ks.figure_id);
+            panel_names.push_back(name);
             switch (ks.type)
             {
                 case 0:   // Float
-                    km.add_float(ks.name, ks.value, ks.min_val, ks.max_val, ks.step);
+                    km.add_float(name, ks.value, ks.min_val, ks.max_val, ks.step);
                     break;
                 case 1:   // Int
-                    km.add_int(ks.name,
+                    km.add_int(name,
                                static_cast<int>(ks.value),
                                static_cast<int>(ks.min_val),
                                static_cast<int>(ks.max_val));
                     break;
                 case 2:   // Bool
-                    km.add_bool(ks.name, ks.value >= 0.5f);
+                    km.add_bool(name, ks.value >= 0.5f);
                     break;
                 case 3:   // Choice
-                    km.add_choice(ks.name, ks.choices, static_cast<int>(ks.value));
+                    km.add_choice(name, ks.choices, static_cast<int>(ks.value));
                     break;
             }
         }
+    };
+    const auto cached_knob = [&knob_cache](uint64_t figure_id, const std::string& name)
+    {
+        return std::find_if(knob_cache.begin(),
+                            knob_cache.end(),
+                            [&](const auto& k)
+                            { return k.figure_id == figure_id && k.name == name; });
+    };
+    // What the user moved in the panel, into the cache and to the backend.
+    const auto send_knob_changes = [&]
+    {
+        if (!ui_ctx_ptr)
+            return;
+        spectra::ipc::StateDiffPayload diff;
+        for (const auto& [name, val] : ui_ctx_ptr->knob_manager.take_pending_changes())
+        {
+            const auto at = std::find(panel_names.begin(), panel_names.end(), name);
+            if (at == panel_names.end())
+                continue;
+            const auto i = static_cast<size_t>(at - panel_names.begin());
+            if (i >= knob_cache.size())
+                continue;
+            knob_cache[i].value = val;
+            spectra::ipc::DiffOp op;
+            op.type      = spectra::ipc::DiffOp::Type::SET_KNOB_VALUE;
+            op.figure_id = knob_cache[i].figure_id;
+            op.str_val   = knob_cache[i].name;
+            op.f1        = val;
+            diff.ops.push_back(std::move(op));
+        }
+        if (!diff.ops.empty())
+            send_ipc(*conn,
+                     spectra::ipc::MessageType::STATE_DIFF,
+                     session_id,
+                     ipc_window_id,
+                     spectra::ipc::encode_state_diff(diff));
     };
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
@@ -1397,6 +1463,15 @@ int main(int argc, char* argv[])
                         current_revision = snap->revision;
                         cache_dirty      = true;
 
+                        // A value moved here may still be on its way to the backend.
+                        send_knob_changes();
+                        for (auto& k : snap->knobs)
+                            if (const auto old = cached_knob(k.figure_id, k.name);
+                                old != knob_cache.end())
+                                k.value = old->value;
+                        knob_cache    = std::move(snap->knobs);
+                        knobs_changed = true;
+
                         spectra::ipc::AckStatePayload ack;
                         ack.revision = current_revision;
                         send_ipc(*conn,
@@ -1420,12 +1495,25 @@ int main(int argc, char* argv[])
                         {
                             if (op.type == spectra::ipc::DiffOp::Type::SET_KNOB_VALUE)
                             {
-                                if (ui_ctx_ptr && op.f2 < op.f3
-                                    && !ui_ctx_ptr->knob_manager.find(op.str_val))
-                                    ui_ctx_ptr->knob_manager.add_float(op.str_val,
-                                                                       static_cast<float>(op.f1),
-                                                                       static_cast<float>(op.f2),
-                                                                       static_cast<float>(op.f3));
+                                const bool here =
+                                    op.figure_id == 0
+                                    || std::any_of(figure_cache.begin(),
+                                                   figure_cache.end(),
+                                                   [&](const auto& f)
+                                                   { return f.figure_id == op.figure_id; });
+                                if (here && op.f2 < op.f3
+                                    && cached_knob(op.figure_id, op.str_val) == knob_cache.end())
+                                {
+                                    send_knob_changes();
+                                    spectra::ipc::SnapshotKnobState ks;
+                                    ks.name      = op.str_val;
+                                    ks.value     = static_cast<float>(op.f1);
+                                    ks.min_val   = static_cast<float>(op.f2);
+                                    ks.max_val   = static_cast<float>(op.f3);
+                                    ks.figure_id = op.figure_id;
+                                    knob_cache.push_back(std::move(ks));
+                                    knobs_changed = true;
+                                }
                                 continue;
                             }
                             if (op.type != spectra::ipc::DiffOp::Type::SET_LIVE_FPS)
@@ -1750,29 +1838,12 @@ int main(int argc, char* argv[])
         }
 
         // ── Flush knob changes back to app via IPC ─────────────────────
-        if (ui_ctx_ptr)
+        send_knob_changes();
+        if (knobs_changed && ui_ctx_ptr)
         {
-            auto changes = ui_ctx_ptr->knob_manager.take_pending_changes();
-            if (!changes.empty())
-            {
-                spectra::ipc::StateDiffPayload diff;
-                for (auto& [name, val] : changes)
-                {
-                    for (auto& ks : knob_cache)
-                        if (ks.name == name)
-                            ks.value = val;
-                    spectra::ipc::DiffOp op;
-                    op.type    = spectra::ipc::DiffOp::Type::SET_KNOB_VALUE;
-                    op.str_val = name;
-                    op.f1      = val;
-                    diff.ops.push_back(std::move(op));
-                }
-                send_ipc(*conn,
-                         spectra::ipc::MessageType::STATE_DIFF,
-                         session_id,
-                         ipc_window_id,
-                         spectra::ipc::encode_state_diff(diff));
-            }
+            knobs_changed = false;
+            fill_knobs(ui_ctx_ptr->knob_manager);
+            session.redraw_tracker().mark_dirty("ipc_knobs");
         }
 
 #ifdef SPECTRA_USE_IMGUI
@@ -1962,6 +2033,9 @@ int main(int argc, char* argv[])
             built_figures.erase(built_figures.begin() + static_cast<std::ptrdiff_t>(i));
             std::erase(assigned_figures, id);
             std::erase_if(figure_cache, [id](const auto& f) { return f.figure_id == id; });
+            send_knob_changes();
+            std::erase_if(knob_cache, [id](const auto& k) { return k.figure_id == id; });
+            knobs_changed = true;
             document_cache.erase(id);
             send_ipc(*conn,
                      spectra::ipc::MessageType::REQ_CLOSE_FIGURE,
@@ -1993,7 +2067,9 @@ int main(int argc, char* argv[])
     if (window_mgr)
     {
         window_mgr->set_interactive_frame_handler({});
-        window_mgr->hide_all();   // images still being rendered are waited for
+        if (!g_running.load(std::memory_order_relaxed))
+            window_mgr->flush_autosaves();   // ended by a signal, nobody was asked
+        window_mgr->hide_all();              // images still being rendered are waited for
     }
     backend_watcher.reset();
 #endif

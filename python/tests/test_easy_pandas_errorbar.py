@@ -38,13 +38,22 @@ class _FakeSeries:
     def set_marker_size(self, s):
         self.marker_size = s
 
+    def set_marker_style(self, m):
+        self.marker = m
+
+    def set_line_style(self, ls):
+        self.line_style = ls
+
+    def set_palette_index(self, slot):
+        self.slot = slot
+
 
 class _FakeAxes:
     _figure_id = 1
     _index = 0
 
     def __init__(self):
-        self.created = []
+        self.created = self.series = []
         self.limits = None
 
     def line(self, x, y, label=""):
@@ -71,10 +80,8 @@ def fake_axes(monkeypatch):
     monkeypatch.setattr(easy._state, "_ensure_axes", lambda: ax)
     monkeypatch.setattr(easy._state, "_show_if_pending", lambda: None)
     easy._state._axes_bounds.clear()
-    easy._state._errorbar_counts.clear()
     yield ax
     easy._state._axes_bounds.clear()
-    easy._state._errorbar_counts.clear()
 
 
 def _nan_eq(a, b):
@@ -230,11 +237,19 @@ class TestErrorbar:
         data, bars = easy.errorbar([0], [0], yerr=1, fmt="none", label="err")
         assert data is None and bars.label == "err"
 
-    def test_shared_default_colour_cycles_per_call(self, fake_axes):
+    def test_default_colour_is_the_next_palette_slot(self, fake_axes):
         d1, b1 = easy.errorbar([0], [0], yerr=1)
+        easy.plot([0, 1], [0, 1])
         d2, b2 = easy.errorbar([0], [0], yerr=1)
-        assert d1.letter == b1.letter == "b"
-        assert d2.letter == b2.letter == "r"
+        assert d1.slot == b1.slot == 0
+        assert d2.slot == b2.slot == 3
+
+    def test_format_string_and_ecolor(self, fake_axes):
+        d, b = easy.errorbar([0, 1], [0, 1], yerr=1, fmt="r--s", ecolor="k")
+        assert (d.kind, d.letter, d.line_style, d.marker) == ("line", "r", "--", "s")
+        assert b.letter == "k" and not hasattr(b, "line_style")
+        d, b = easy.errorbar([0, 1], [0, 1], yerr=1, fmt="g^")
+        assert (d.kind, d.letter, d.marker, b.letter) == ("scatter", "g", "^", "g")
 
     def test_explicit_colour(self, fake_axes):
         d, b = easy.errorbar([0], [0], yerr=1, color="#ff0000")
@@ -250,8 +265,11 @@ class TestErrorbar:
             easy.errorbar([0, 1, 2], [0, 0, 0], yerr=[1])
 
     def test_bad_fmt(self, fake_axes):
-        with pytest.raises(ValueError, match="fmt"):
-            easy.errorbar([0], [0], fmt="r--")
+        with pytest.raises(ValueError, match="format string"):
+            easy.errorbar([0], [0], fmt="line")
+        with pytest.raises(ValueError, match="colour"):
+            easy.errorbar([0], [0], yerr=1, ecolor="nocolour")
+        assert fake_axes.created == []
 
     def test_exported(self):
         import spectra

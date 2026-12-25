@@ -237,3 +237,44 @@ class TestImageSave:
         finally:
             if os.path.exists(path):
                 os.unlink(path)
+
+
+def test_saving_without_pillow_writes_png_or_says_why(tmp_path, monkeypatch):
+    import struct
+    import sys
+    import zlib
+
+    from spectra.embed import Image
+
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    data = bytes(range(2 * 3 * 4))   # 2 x 3 pixels
+    path = tmp_path / "plot.png"
+    assert Image(data, 2, 3).save(path)
+    png = path.read_bytes()
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    assert struct.unpack(">IIBB", png[16:26]) == (2, 3, 8, 6)   # 8 bits, RGBA
+    start = png.index(b"IDAT") + 4
+    size = struct.unpack(">I", png[start - 8:start - 4])[0]
+    rows = zlib.decompress(png[start:start + size])
+    assert rows == b"".join(b"\0" + data[i:i + 8] for i in (0, 8, 16))
+    with pytest.raises(ValueError, match="Pillow"):
+        Image(data, 2, 3).save(tmp_path / "plot.webp")
+    assert not (tmp_path / "plot.webp").exists()
+
+
+@_skip_embed
+@pytest.mark.parametrize("name", ["render", "scatter"])
+def test_time_stamps_keep_their_seconds(name):
+    """float32 holds seconds since 1970 in steps of 128 s."""
+    import spectra.embed as spe
+
+    x = [1.7667e9 + i for i in range(60)]
+    y = [float(i % 7) for i in range(60)]
+    img = getattr(spe, name)(x, y, width=400, height=300)
+    background = img.data[:4]
+    row = img.width * 4
+    # Data ink: the saturated pixels.  They span most of the width.
+    columns = {i % row // 4 for i in range(0, len(img.data), 4)
+               if img.data[i:i + 4] != background
+               and max(img.data[i:i + 3]) - min(img.data[i:i + 3]) > 90}
+    assert max(columns) - min(columns) > 250

@@ -230,6 +230,7 @@ struct TopicMonitorState
     bool show_subs{true};
     bool show_bw{true};
     bool show_age{true};
+    bool show_hidden{false};   // topics, not a column
 };
 
 // ---------------------------------------------------------------------------

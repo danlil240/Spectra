@@ -71,9 +71,23 @@ std::optional<PlotKind> plot_kind_of(const Series& s);
 // two values or a single distinct value.
 int histogram_auto_bins(std::span<const float> values);
 
+// The bins of all histograms on `ax` with the same edges: the automatic count
+// for their values taken together, from the smallest to the largest.
+struct HistogramBins
+{
+    int    count = 1;
+    double lo    = 0.0;   // on the x axis
+    double hi    = 0.0;
+};
+std::optional<HistogramBins> common_histogram_bins(const Axes& ax);   // nullopt: no values
+
+// Gives several histograms on `ax` these bins, so that their bars can be
+// compared, and drops an x label that names only one of them.
+void align_histograms(Axes& ax);
+
 // Finite y values of a line, scatter or bar series with its y offset applied,
-// in sample order; a histogram's raw values.  Empty for other types.
-std::vector<float> finite_values(const Series& s);
+// in sample order; a histogram's values.  Empty for other types.
+std::vector<double> finite_values(const Series& s);
 // !finite_values(s).empty(), without copying: stops at the first one.
 bool has_finite_value(const Series& s);
 
@@ -101,7 +115,7 @@ bool                 figure_has_room_for_subplot(const Figure& fig);
 Axes*                histogram_axes(Figure& fig, Axes* near, const Series* ignore = nullptr);
 
 // Make `ax` read as a histogram of `values_label`: plain (not date/time) x
-// axis labelled with it, y labelled "Count", unless labels are set already.
+// axis labelled with it, y labelled "Count", its histograms aligned.
 void prepare_histogram_axes(Axes& ax, const std::string& values_label);
 
 // Replace `s` (on `ax`) by itself drawn as `kind`, at once and without undo:
@@ -126,12 +140,15 @@ Series* histogram_now(Figure&                       fig,
 // else, when the figure has no room, in a figure of its own that `open`
 // opens.  Undo takes the subplot or figure away again, so Ctrl+Z puts the
 // layout back; a figure is closed (`close`) only when nothing else was put
-// in it.  Redo puts them back (a closed figure is opened anew).  Several
+// in it.  Redo puts them back (a closed figure opens again as it was, with its
+// FigureId, so the steps made on it later still find it).  Several
 // histograms on one axes are drawn half transparent.  Returns the series
 // made now; empty when blocked or when the figure is still being opened
 // (`open` may call back later, as FigureManager::queue_create does).
-using OpenFigureFn  = std::function<void(std::function<void(FigureId)> on_created)>;
-using CloseFigureFn = std::function<void(FigureId)>;
+using OpenFigureFn = std::function<void(std::function<void(FigureId)> on_created)>;
+// Closes a figure and returns what opens it again (FigureManager::
+// queue_close_for_undo).
+using CloseFigureFn = std::function<std::function<void()>(FigureId)>;
 enum class HistogramPlace : uint8_t
 {
     None,
@@ -157,10 +174,8 @@ HistogramPlotResult plot_histograms(const series_ops::Host&     host,
 // "Plot as Histogram"), as one undo step named `description`: undo removes
 // the series and also takes away the subplots it added to figures that were
 // open before and closes the figures it opened (`close`); redo puts the
-// subplots back with their series and opens such a figure again (`open`)
-// with what it showed.
+// subplots back with their series and opens such a figure again as it was.
 void plot_as_one_step(const series_ops::Host&      host,
-                      const OpenFigureFn&          open,
                       const CloseFigureFn&         close,
                       const std::string&           description,
                       const std::function<void()>& plot);

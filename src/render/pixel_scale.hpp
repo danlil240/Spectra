@@ -68,6 +68,19 @@ inline PixelRect covering_pixels(float x0, float y0, float x1, float y1)
                      static_cast<uint32_t>(bottom - top)};
 }
 
+// The common part of two rectangles; no width or height when there is none.
+inline PixelRect intersect(const PixelRect& a, const PixelRect& b)
+{
+    const int64_t x0 = std::max(a.x, b.x);
+    const int64_t y0 = std::max(a.y, b.y);
+    const int64_t x1 = std::min(int64_t{a.x} + a.w, int64_t{b.x} + b.w);
+    const int64_t y1 = std::min(int64_t{a.y} + a.h, int64_t{b.y} + b.h);
+    return PixelRect{static_cast<int32_t>(x0),
+                     static_cast<int32_t>(y0),
+                     static_cast<uint32_t>(std::max<int64_t>(0, x1 - x0)),
+                     static_cast<uint32_t>(std::max<int64_t>(0, y1 - y0))};
+}
+
 // The centre of the framebuffer pixel that `v` (in logical pixels) falls into,
 // and the pixel edge nearest to it.
 inline float pixel_centre(float v, float scale)

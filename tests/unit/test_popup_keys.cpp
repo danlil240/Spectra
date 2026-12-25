@@ -118,6 +118,40 @@ TEST_F(PopupKeysTest, ArrowsMoveInAnOpenListAndDoNotReachThePlot)
     EXPECT_FALSE(ImGui::GetIO().WantCaptureKeyboard);   // the plot has the keys again
 }
 
+// Tab, G and Delete in the Export dialog acted on the plot behind it.
+TEST_F(PopupKeysTest, ADialogKeepsTheKeysWhileItHasTheFocus)
+{
+    bool       open    = false;
+    const auto content = [&]()
+    {
+        if (!open)
+            return;
+        ImGui::SetNextWindowPos(ImVec2(400, 100));
+        ImGui::SetNextWindowSize(ImVec2(200, 200));
+        ImGui::Begin("dialog", &open);
+        spectra::ui::use_keyboard_in_dialog();
+        ImGui::BeginChild("body");
+        ImGui::Button("OK");
+        ImGui::EndChild();
+        ImGui::End();
+    };
+    frame(content);
+    EXPECT_FALSE(spectra::ui::dialog_has_keys());
+    open = true;
+    frame(content);
+    EXPECT_TRUE(spectra::ui::dialog_has_keys());
+    click(ImVec2(420, 140), content);   // in its child window
+    EXPECT_TRUE(spectra::ui::dialog_has_keys());
+    click(ImVec2(100, 100), content);   // the window behind it
+    EXPECT_FALSE(spectra::ui::dialog_has_keys());
+    click(ImVec2(500, 250), content);
+    EXPECT_TRUE(spectra::ui::dialog_has_keys());
+    open = false;
+    frame(content);
+    frame(content);
+    EXPECT_FALSE(spectra::ui::dialog_has_keys());
+}
+
 TEST_F(PopupKeysTest, ATextFieldInAPopupKeepsTheKeys)
 {
     char       text[64] = "";
@@ -149,6 +183,116 @@ TEST_F(PopupKeysTest, ATextFieldInAPopupKeepsTheKeys)
     frame(content);
     frame(content);
     EXPECT_STREQ(text, "x");
+}
+
+// In a dialog Tab goes from button to button and Space or Enter presses the one with the
+// frame.  Before the first Tab, Enter is for the default button.
+TEST_F(PopupKeysTest, DialogControlsWorkWithTheKeyboard)
+{
+    bool       is_dialog = false;
+    int        a = 0, b = 0, by_enter = 0;
+    const auto content = [&]()
+    {
+        if (is_dialog)
+            spectra::ui::use_keyboard_in_dialog();
+        a += ImGui::Button("a") ? 1 : 0;
+        b += ImGui::Button("b") ? 1 : 0;
+        by_enter += spectra::ui::default_button_key_pressed() ? 1 : 0;
+    };
+    // A panel: the keys are the plot's.
+    for (int i = 0; i < 3; ++i)
+        frame(content);
+    press(ImGuiKey_Tab, content);
+    press(ImGuiKey_Space, content);
+    EXPECT_EQ(a + b, 0);
+    EXPECT_FALSE(ImGui::GetIO().WantCaptureKeyboard);
+
+    is_dialog = true;
+    for (int i = 0; i < 3; ++i)
+        frame(content);
+    EXPECT_TRUE(ImGui::GetIO().WantCaptureKeyboard);
+    press(ImGuiKey_Enter, content);
+    EXPECT_EQ(by_enter, 1);
+    EXPECT_EQ(a + b, 0);
+
+    press(ImGuiKey_Tab, content);
+    press(ImGuiKey_Tab, content);
+    press(ImGuiKey_Space, content);
+    EXPECT_EQ(b, 1);
+    press(ImGuiKey_Enter, content);
+    EXPECT_EQ(b, 2);
+    EXPECT_EQ(a, 0);
+    EXPECT_EQ(by_enter, 1) << "Enter pressed two buttons";
+}
+
+// ImGui closes a list on Esc before the dialog is drawn: the dialog must not take that Esc.
+TEST_F(PopupKeysTest, EscClosesTheListOfADialogFirst)
+{
+    int        escapes = 0;
+    ImVec2     combo;
+    bool       list    = false;
+    const auto content = [&]()
+    {
+        spectra::ui::use_keyboard_in_dialog();
+        escapes += spectra::ui::dialog_escape_pressed() ? 1 : 0;
+        list = ImGui::BeginCombo("##list", "a");
+        if (list)
+        {
+            ImGui::Selectable("a");
+            ImGui::EndCombo();
+        }
+        else
+        {
+            const ImVec2 min = ImGui::GetItemRectMin();
+            combo            = ImVec2(min.x + 20.0f, min.y + 5.0f);
+        }
+    };
+    frame(content);
+    click(combo, content);
+    ASSERT_TRUE(list);
+    press(ImGuiKey_Escape, content);
+    EXPECT_FALSE(list);
+    EXPECT_EQ(escapes, 0);
+    press(ImGuiKey_Escape, content);
+    EXPECT_EQ(escapes, 1);
+}
+
+// Every dialog ends the same way: Cancel, then the main button, at the right edge.
+TEST_F(PopupKeysTest, DialogButtonsAreCancelThenTheMainOneAtTheRight)
+{
+    using spectra::ui::widgets::DialogButton;
+    bool         enabled = true;
+    DialogButton hit     = DialogButton::None;
+    ImVec2       min, max;
+    float        right   = 0.0f;
+    const auto   content = [&]()
+    {
+        right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        hit   = spectra::ui::widgets::dialog_buttons("Apply", enabled);
+        min   = ImGui::GetItemRectMin();
+        max   = ImGui::GetItemRectMax();
+    };
+    frame(content);   // the theme takes effect after this frame
+    frame(content);
+    EXPECT_NEAR(max.x, right, 1.0f);
+    const float y     = (min.y + max.y) * 0.5f;
+    const auto  press = [&](float x)
+    {
+        DialogButton seen = DialogButton::None;
+        click(ImVec2(x, y),
+              [&]()
+              {
+                  content();
+                  if (hit != DialogButton::None)
+                      seen = hit;
+              });
+        return seen;
+    };
+    EXPECT_EQ(press(min.x + 10.0f), DialogButton::Main);
+    EXPECT_EQ(press(min.x - 20.0f), DialogButton::Cancel);
+    enabled = false;
+    EXPECT_EQ(press(min.x + 10.0f), DialogButton::None);
+    EXPECT_EQ(press(min.x - 20.0f), DialogButton::Cancel);
 }
 
 TEST_F(PopupKeysTest, ClearButtonWorksWhileTheSearchIsEdited)

@@ -6,7 +6,7 @@ from typing import List, Optional, Union, TYPE_CHECKING
 
 from . import _protocol as P
 from . import _codec as codec
-from ._transport import LocalTransport, Transport, sleep
+from ._transport import LocalTransport, Transport, connected, sleep
 from ._launcher import (
     _broker_sockets,
     default_transport,
@@ -119,6 +119,7 @@ class Session:
         # sent so far (grows with large payloads; see _reply_timeout()).
         self._busy_until = 0.0
         self._data_bytes = 0  # series data sent so far (export timeout heuristic)
+        connected.add(self)
 
         if self._local:
             self._connect()
@@ -266,7 +267,7 @@ class Session:
         return _codec_fb.decode_fb_resp_document(resp["payload"])
 
     def _add_knob(self, figure_id: int, name: str, value: float, lower: float, upper: float) -> None:
-        """An interactive knob (REQ_ADD_KNOB); a name already used is ignored."""
+        """An interactive knob (REQ_ADD_KNOB); a name the figure already uses is ignored."""
         payload = codec.encode_req_add_knob(figure_id, name, value, lower, upper)
         self._request(P.REQ_ADD_KNOB, payload)
 
@@ -302,7 +303,10 @@ class Session:
         transport = self._transport
         if transport is None or not transport.is_open:
             raise ConnectionError(
-                getattr(transport, "broken", None) or "Not connected to backend")
+                getattr(transport, "broken", None)
+                or "Not connected to the Spectra backend: it ended, or this session was closed. "
+                "The figures of this session are gone; new ones need a new Session() (sp.plot() "
+                "and sp.figure() start one themselves)")
 
         with self._lock:
             req_id = self._next_req_id_unlocked()
@@ -329,6 +333,7 @@ class Session:
                         "SPECTRA_IPC_TIMEOUT=<seconds>."
                     ) from exc
                 if msg is None:
+                    transport.close()
                     raise ConnectionError("Backend closed connection")
 
                 hdr = msg["header"]
@@ -437,6 +442,16 @@ class Session:
         """Create a new figure. Returns a Figure proxy."""
         from ._figure import Figure
 
+        title = "" if title is None else title
+        if not isinstance(title, str):
+            raise TypeError(f"the first argument is the title of the figure, a string, not {title!r}; "
+                            "give the size in pixels as width=700, height=450")
+        try:
+            width, height = int(width), int(height)
+        except (TypeError, ValueError):
+            width = height = 0
+        if width < 1 or height < 1:
+            raise ValueError("width and height of a figure must be whole numbers of pixels above 0")
         payload = codec.encode_req_create_figure(title=title, width=width, height=height)
         resp = self._request(P.REQ_CREATE_FIGURE, payload)
 
@@ -562,7 +577,7 @@ class Session:
             if not transport.wait_readable(0):
                 return True
             msg = transport.recv()
-        except ValueError:   # closed meanwhile
+        except (ValueError, ConnectionError):   # closed meanwhile, or in the middle of a message
             return False
         finally:
             self._lock.release()
@@ -579,9 +594,15 @@ class Session:
                 if not self._read_event(0):
                     for fig in self._figures:
                         fig._visible = False
+                    self._disconnect_quietly()
                     break
         except (ValueError, OSError):   # closed meanwhile
             pass
+
+    def _is_lost(self) -> bool:
+        """Whether the backend is gone, or this session was closed."""
+        self._read_waiting_events()
+        return self._transport is None or not self._transport.is_open
 
     @property
     def blob_store(self) -> BlobStore:

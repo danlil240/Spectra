@@ -5,8 +5,8 @@
 // The main app's formulas (custom transforms, function overlays) are evaluated
 // once per data point and read these names (compile them with
 // CompileOptions::plain_names):
-//   x, t    the point's x value (t is a synonym; it is also the time that
-//           deriv / integ / lowpass use)
+//   x, t    the point's x value (t is a synonym).  deriv, integ and lowpass
+//           take it as their time, in seconds after set_seconds_per_x().
 //   y       the point's y value
 //   i, n    the point's index and the number of points
 //   s<k>_x, s<k>_y   x and y of series k of `series` at the point's time
@@ -107,7 +107,12 @@ class ExpressionPoints
     // x_offset + x[i].  The samples must outlive the binding.
     void set_target(const data::SampleView& x, double x_offset = 0.0);
 
+    // How many seconds one unit of x is (1e-3 for milliseconds).  Default 1.
+    void set_seconds_per_x(double seconds) { seconds_per_x_ = seconds; }
+
     // The formula at one point.  NaN when the engine has no compiled formula.
+    // With a target, `x` is relative to its x offset, as x[i] is; the formula
+    // reads the whole value.
     double evaluate(double x, double y, size_t i, size_t n);
 
    private:
@@ -149,6 +154,7 @@ class ExpressionPoints
     data::SampleView                  target_x_;
     double                            target_offset_ = 0.0;
     bool                              has_target_    = false;
+    double                            seconds_per_x_ = 1.0;
     std::vector<Slot>                 slots_;
     std::vector<double>               values_;
     std::vector<std::string>          unknown_;

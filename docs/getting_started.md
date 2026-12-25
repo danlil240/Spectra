@@ -154,6 +154,28 @@ Windowed apps keep using the user's saved theme unless `AppConfig::theme` /
 `$SPECTRA_CONFIG_DIR` if set, else `$XDG_CONFIG_HOME/spectra`, else `~/.config/spectra`.
 Set `SPECTRA_CONFIG_DIR` to an empty directory to run a windowed app without saved settings.
 
+### Own Themes
+
+A theme is a JSON file in the `themes` folder of the config directory.  It is listed in
+Settings > Appearance after a restart, or after **Reload** there:
+
+```json
+{
+  "name": "sepia",
+  "display_name": "Sepia",
+  "colors": {
+    "bg_canvas": "#f4efe6",
+    "accent": [0.63, 0.19, 0.38, 1.0]
+  }
+}
+```
+
+A color is `"#rrggbb"`, `"#rrggbbaa"` or `[r, g, b, a]` with numbers from 0 to 1.  Colors that
+the file leaves out are those of Light if `bg_canvas` is light, else those of Night.
+**Export Theme...** in Settings writes a file with every color to start from; `name` must not be
+that of a built-in theme.  Data palettes are files in the `palettes` folder, with an array:
+`{"name": "warm", "colors": ["#ff8800", "#cc4400"]}`.
+
 ### Scatter Plot
 
 ```cpp
@@ -269,7 +291,10 @@ quitting with unsaved changes asks Save / Don't Save / Cancel. While there are u
 changes, Spectra autosaves them to `<config dir>/autosave/` about 5 seconds after you
 stop editing (at most once a minute while you keep editing); if Spectra did not exit cleanly, the next start offers to restore them. Changes made by your
 program (animation callbacks, data streamed from Python) are not counted as unsaved
-edits. Neither are empty figures, nor a saved figure, workspace or layout that you only opened.
+edits. Neither are empty figures, nor a data file, saved figure, workspace or layout that you only opened.
+
+A workspace remembers the data files that were open. When you open it again, the Data panel lists them as
+*not loaded*; click one to read it and plot more from it.
 
 ## Python API
 
@@ -335,7 +360,9 @@ zooming), `sp.use_inline(width=..., height=..., theme=...)` switches back; the
   `plt.savefig()` opens no window. `plt.show(block=False)` returns at once.
 - **Easy API** (`sp.plot`, `sp.scatter`, ...): the window opens with the first plot call, so a
   REPL session is live without `show()`; `sp.show()` at the end of a script waits until the
-  windows are closed.
+  windows are closed. A figure made with `sp.figure(show=False)` opens no window before
+  `sp.show()`. A script that saves several figures without `sp.show()` gets windows for the first
+  two at most, which close when it ends.
 - **Sessions** (`sp.Session()`, `session.figure()`): nothing opens until `fig.show()`.
 - **Headless** (CI, servers, the matplotlib "Agg" case): set `SPECTRA_DISPLAY=inline` (or call
   `sp.use_inline()`). No window is opened by any API and `show()` returns at once; `savefig`
@@ -348,7 +375,8 @@ zooming), `sp.use_inline(width=..., height=..., theme=...)` switches back; the
 - `savefig` also takes a binary file object (`io.BytesIO()`), and string x values
   (`plt.plot(["mon", "tue"], [1, 3])`) become category ticks.
 - pandas: `pd.options.plotting.backend = "spectra"` makes `df.plot(...)` draw with Spectra
-  (kinds line, scatter, bar, barh, hist, box, area).
+  (kinds line, scatter, bar, barh, hist, box, area; `stacked=` works for areas, bars and
+  lines, and areas are stacked unless you pass `stacked=False`).
 
 ```python
 import spectra.pyplot as plt
@@ -358,6 +386,11 @@ ax.plot([0, 1, 2, 3], [0, 1, 4, 9], label="x²")
 ax.set_xlabel("x")
 fig.savefig("quadratic.png")              # no window is opened
 ```
+
+`plt.subplots(subplot_kw={"projection": "3d"})` gives axes with `plot`, `scatter`, `plot_surface`,
+`set_zlabel` and `view_init`. Of `plt.rcParams` the figure size and dpi, `lines.linewidth`,
+`lines.markersize` and `font.size` have an effect. Arguments that Spectra ignores give one
+`UserWarning`, and whole features it lacks (`pie`, `quiver`, polar axes) `NotImplementedError`.
 
 The matplotlib names are the canonical ones in every language (`hist`, `boxplot`, `violinplot`,
 `savefig`, `errorbar`, `fill_between`, `step`); the older spellings (`histogram`, `box_plot`,
@@ -372,7 +405,8 @@ In C++ the Easy API (`spectra::plot(...)`, `spectra::show()`) opens windows in `
 ### Live Plots
 
 The shortest way is `sp.live`: the callback runs on a background thread at `fps`, and a
-number it returns is appended to a line at time `t` (the x axis follows the last 10 s).
+number it returns is appended to a line at time `t`. The view follows the last 10 s
+(`window=`) until you zoom or pan; older values stay, to scroll back to.
 
 ```python
 import math

@@ -290,6 +290,45 @@ TEST_F(ParamEditorServicesTest, APresetIsComparedWithTheNodeBeforeItIsWritten)
     std::filesystem::remove(file);
 }
 
+// Every edit can be taken back, the last one first; Apply and a preset as a whole.
+TEST_F(ParamEditorServicesTest, UndoGoesBackThroughAllEdits)
+{
+    FakeNode robot("pe_undo", {{"a", make_int(1)}, {"b", make_int(2)}, {"c", make_int(3)}});
+    FakeNode other("pe_undo_other", {{"a", make_int(1)}});
+    ASSERT_TRUE(load(robot));
+    const auto value = [&](const char* name) { return panel_->param_entry(name).current.int_val; };
+
+    panel_->set_live_edit(true);
+    panel_->edit_param("a", make_int(10), true);
+    ASSERT_TRUE(wait_for([&] { return value("a") == 10; }));
+    panel_->edit_param("b", make_int(20), true);
+    ASSERT_TRUE(wait_for([&] { return value("b") == 20; }));
+
+    panel_->set_live_edit(false);
+    for (const char* name : {"a", "b", "c"})
+        panel_->edit_param(name, make_int(100), true);
+    ASSERT_TRUE(panel_->apply_staged());
+    ASSERT_TRUE(wait_for([&] { return panel_->staged_count() == 0; }));
+    EXPECT_EQ(robot.writes().size(), 5u);
+    EXPECT_EQ(panel_->undo_description(), "a: 100 -> 10\nb: 100 -> 20\nc: 100 -> 3");
+
+    // Another node has its own list, and the one of this node waits for it.
+    ASSERT_TRUE(load(other));
+    EXPECT_FALSE(panel_->can_undo());
+    EXPECT_FALSE(panel_->undo_last());
+    ASSERT_TRUE(load(robot));
+
+    ASSERT_TRUE(panel_->undo_last());
+    ASSERT_TRUE(wait_for([&] { return value("a") == 10 && value("b") == 20 && value("c") == 3; }));
+    ASSERT_TRUE(panel_->undo_last());
+    ASSERT_TRUE(wait_for([&] { return value("b") == 2; }));
+    EXPECT_EQ(value("a"), 10);
+    ASSERT_TRUE(panel_->undo_last());
+    ASSERT_TRUE(wait_for([&] { return value("a") == 1; }));
+    EXPECT_FALSE(panel_->can_undo());
+    EXPECT_TRUE(other.writes().empty());
+}
+
 #ifdef SPECTRA_USE_IMGUI
 
 namespace

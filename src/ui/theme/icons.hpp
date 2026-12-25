@@ -84,8 +84,8 @@ enum class Icon : uint16_t
 
     // Layout icons
     Layout          = 0xF00A,   // fa-table-cells
-    SplitHorizontal = 0xF58D,   // fa-grip-lines
-    SplitVertical   = 0xF58E,   // fa-grip-lines-vertical
+    SplitHorizontal = 0xF58D,   // fa-grip
+    SplitVertical   = 0xF58E,   // fa-grip-vertical
     Tab             = 0xF0DB,   // fa-columns  (actually table-columns)
 
     // Data icons
@@ -151,8 +151,8 @@ enum class Icon : uint16_t
 
     // Line styles
     LineSolid   = 0xF068,   // fa-minus (solid line)
-    LineDashed  = 0xF141,   // fa-ellipsis-vertical (dashed line placeholder)
-    LineDotted  = 0xF142,   // fa-ellipsis (dotted line placeholder)
+    LineDashed  = 0xF141,   // fa-ellipsis (dashed line placeholder)
+    LineDotted  = 0xF142,   // fa-ellipsis-vertical (dotted line placeholder)
     LineDashDot = 0xF068,   // fa-minus (fallback)
 
     // Special
@@ -163,15 +163,15 @@ enum class Icon : uint16_t
     Down    = 0xF078,   // fa-chevron-down
 
     // Vision nav rail icons
-    MousePointer = 0xF245,   // fa-hand-pointer (select tool)
+    MousePointer = 0xF245,   // fa-arrow-pointer (select tool)
     Comment      = 0xF075,   // fa-comment (annotate)
     VectorSquare = 0xF5CB,   // fa-vector-square (ROI)
     MapPin       = 0xF3C5,   // fa-location-dot (markers)
-    MagicWand    = 0xF0D0,   // fa-wand-magic-sparkles (transform)
+    MagicWand    = 0xF0D0,   // fa-wand-magic (transform)
     Database     = 0xF1C0,   // fa-database (data)
-    Timeline     = 0xF550,   // fa-stream / fa-timeline
+    Timeline     = 0xF550,   // fa-bars-staggered
     Code         = 0xF121,   // fa-code (python)
-    Broadcast    = 0xE4D9,   // fa-tower-broadcast (topics / pub-sub)
+    Broadcast    = 0xF519,   // fa-tower-broadcast (topics / pub-sub)
     ChartArea    = 0xF1FE,   // fa-chart-area (analysis)
     WindowIcon   = 0xF2D0,   // fa-window-maximize
     PlayCircle   = 0xF144,   // fa-circle-play (run button)

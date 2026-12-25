@@ -108,6 +108,52 @@ TEST(PluginCAPI, BindShortcut)
     EXPECT_EQ(mgr.command_for_shortcut(Shortcut::from_string("Ctrl+T")), "test.cmd");
 }
 
+// A key that runs something else already stays there, and the Plugins panel says
+// so.  A plugin may move a key between its own commands.
+TEST(PluginCAPI, BindShortcutOfAnotherCommand)
+{
+    CommandRegistry commands;
+    ShortcutManager shortcuts;
+    shortcuts.set_command_registry(&commands);
+    commands.register_command("panel.topics", "Topics", []() {}, "Ctrl+Shift+T");
+    const Shortcut taken = Shortcut::from_string("Ctrl+Shift+T");
+    shortcuts.bind(taken, "panel.topics");
+
+    SpectraCommandDesc desc{};
+    desc.callback      = [](void*) {};
+    desc.id            = "plug.first";
+    desc.label         = "Do Thing";
+    desc.shortcut_hint = "Ctrl+Shift+T";
+    ASSERT_EQ(spectra_register_command(&commands, &desc), 0);
+    desc.id            = "plug.second";
+    desc.shortcut_hint = nullptr;
+    ASSERT_EQ(spectra_register_command(&commands, &desc), 0);
+
+    EXPECT_EQ(spectra_bind_shortcut(&shortcuts, "Ctrl+Shift+T", "plug.first"), -3);
+    EXPECT_EQ(shortcuts.command_for_shortcut(taken), "panel.topics");
+
+    const Shortcut free = Shortcut::from_string("Ctrl+Shift+Y");
+    EXPECT_EQ(spectra_bind_shortcut(&shortcuts, "Ctrl+Shift+Y", "plug.first"), 0);
+    EXPECT_EQ(spectra_bind_shortcut(&shortcuts, "Ctrl+Shift+Y", "plug.second"), 0);
+    EXPECT_EQ(shortcuts.command_for_shortcut(free), "plug.second");
+
+    PluginManager manager;
+    manager.set_command_registry(&commands);
+    manager.set_shortcut_manager(&shortcuts);
+    PluginEntry plugin;
+    plugin.owner = commands.find("plug.first")->owner;
+    ASSERT_NE(plugin.owner, nullptr);
+    auto notices = manager.notices(plugin);
+    ASSERT_EQ(notices.size(), 1u);
+    EXPECT_NE(notices[0].find("does not run \"Do Thing\": \"Topics\" has it"), std::string::npos)
+        << notices[0];
+    plugin.manifest.min_spectra_version = "99.1";
+    notices                             = manager.notices(plugin);
+    ASSERT_EQ(notices.size(), 2u);
+    EXPECT_NE(notices[0].find("Spectra 99.1 or newer"), std::string::npos) << notices[0];
+    manager.detach_host();
+}
+
 TEST(PluginCAPI, BindShortcutInvalid)
 {
     ShortcutManager mgr;
@@ -246,7 +292,7 @@ TEST(PluginEntryTest, DefaultValues)
     EXPECT_EQ(entry.api_version_minor, 0u);
     EXPECT_EQ(entry.handle, nullptr);
     EXPECT_EQ(entry.shutdown_fn, nullptr);
-    EXPECT_TRUE(entry.registered_commands.empty());
+    EXPECT_EQ(entry.owner, nullptr);
 }
 
 // ─── Plugin Context ──────────────────────────────────────────────────────────

@@ -36,6 +36,7 @@ from ._qt_compat import (
     QTimer,
     QSize,
     QPointF,
+    QRectF,
     Signal,
     Slot,
     QImage,
@@ -54,6 +55,7 @@ from ._qt_compat import (
     QSizePolicy,
     QFileDialog,
     mouse_event_pos,
+    svg_renderer,
     wheel_event_pos,
 )
 
@@ -239,6 +241,10 @@ class FigureCanvasSpectra(QWidget):
     #: Emitted when the surface is resized. Args: (width, height).
     surface_resized = Signal(int, int)
 
+    #: Emitted when the mouse moves.  Args: the data coordinates (x, y) under it,
+    #: or None when it is not over a 2D plot.
+    cursor_moved = Signal(object)
+
     def __init__(
         self,
         width: int = 800,
@@ -250,6 +256,8 @@ class FigureCanvasSpectra(QWidget):
         self.setMinimumSize(120, 80)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
+        # The room of a layout goes to the plot, not to a label beside it.
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setAttribute(Qt.WA_OpaquePaintEvent, True)
         self.setAttribute(Qt.WA_NoSystemBackground, True)
         self.setAutoFillBackground(False)
@@ -277,13 +285,16 @@ class FigureCanvasSpectra(QWidget):
         self._qimage: Optional[QImage] = None
         self._dirty = True  # needs re-render
 
-        # View history for navigation (back/forward)
-        self._view_history: List[Tuple[float, float, float, float]] = []
+        # View history for navigation (back/forward): per view, the limits of each axes
+        self._view_history: List[dict] = []
         self._view_index: int = -1
+        self._last_scroll = float("-inf")
 
         # Navigation state
         self._nav_mode: str = ""  # "", "pan", "zoom"
-        self._nav_start: Optional[QPointF] = None
+        # The corners of the rectangle being dragged to zoom to, where the button
+        # went down first.
+        self._zoom_rect: Optional[Tuple[QPointF, QPointF]] = None
 
         # Animation timer — this is the ONLY place that triggers rendering.
         # Input events mark _dirty but do NOT render directly (prevents stutter).
@@ -401,7 +412,8 @@ class FigureCanvasSpectra(QWidget):
     # ── Navigation modes (used by toolbar) ────────────────────────────────
 
     def set_nav_mode(self, mode: str) -> None:
-        """Set navigation mode: 'pan', 'zoom', or '' (none)."""
+        """Set what a drag with the left button does: 'zoom' zooms to the
+        rectangle, 'pan' and '' (the default) move the view."""
         self._nav_mode = mode
         if mode == "pan":
             self.setCursor(QCursor(Qt.OpenHandCursor))
@@ -410,17 +422,29 @@ class FigureCanvasSpectra(QWidget):
         else:
             self.setCursor(QCursor(Qt.ArrowCursor))
 
+    def _view_state(self) -> dict:
+        """The limits (x, y) of every 2D axes of the figure, by its handle."""
+        if self._figure is None:
+            return {}
+        return {h: (ax.get_xlim(), ax.get_ylim()) for h, ax in self._figure._subplots.items()}
+
     def _record_view_state(self) -> None:
-        if self._axes_cache is None:
-            return
-        xmin, xmax = self._axes_cache.get_xlim()
-        ymin, ymax = self._axes_cache.get_ylim()
-        state = (xmin, xmax, ymin, ymax)
-        if self._view_index >= 0 and self._view_history[self._view_index] == state:
+        """Keep the view as it is now.  Called before something changes it."""
+        state = self._view_state()
+        if not state or (self._view_index >= 0 and self._view_history[self._view_index] == state):
             return
         del self._view_history[self._view_index + 1 :]
         self._view_history.append(state)
         self._view_index = len(self._view_history) - 1
+
+    def _show_view(self, index: int) -> None:
+        self._view_index = index
+        for h, (xlim, ylim) in self._view_history[index].items():
+            ax = self._figure._subplots[h]
+            ax.set_xlim(*xlim)
+            ax.set_ylim(*ylim)
+        self._view_history[index] = self._view_state()   # as the surface rounds it
+        self.draw()
 
     def home(self) -> None:
         """Reset view to auto-fit (sends 'A' key to surface)."""
@@ -431,23 +455,15 @@ class FigureCanvasSpectra(QWidget):
 
     def nav_back(self) -> None:
         """Go to the previous view in history."""
-        if self._axes_cache is None or self._view_index <= 0:
-            return
-        self._view_index -= 1
-        xmin, xmax, ymin, ymax = self._view_history[self._view_index]
-        self._axes_cache.set_xlim(xmin, xmax)
-        self._axes_cache.set_ylim(ymin, ymax)
-        self.draw()
+        self._record_view_state()   # for Forward
+        if self._view_index > 0:
+            self._show_view(self._view_index - 1)
 
     def nav_forward(self) -> None:
         """Go to the next view in history."""
-        if self._axes_cache is None or self._view_index + 1 >= len(self._view_history):
-            return
-        self._view_index += 1
-        xmin, xmax, ymin, ymax = self._view_history[self._view_index]
-        self._axes_cache.set_xlim(xmin, xmax)
-        self._axes_cache.set_ylim(ymin, ymax)
-        self.draw()
+        self._record_view_state()   # another view since Back: nothing is ahead of it
+        if self._view_index + 1 < len(self._view_history):
+            self._show_view(self._view_index + 1)
 
     # ── Internal rendering ────────────────────────────────────────────────
 
@@ -490,6 +506,10 @@ class FigureCanvasSpectra(QWidget):
         painter.fillRect(self.rect(), self._bg_color)
         if self._qimage and not self._qimage.isNull():
             painter.drawImage(0, 0, self._qimage)
+        if self._zoom_rect is not None:
+            painter.setPen(QColor(0x58, 0xA6, 0xFF))
+            painter.setBrush(QColor(0x58, 0xA6, 0xFF, 40))
+            painter.drawRect(QRectF(*self._zoom_rect).normalized())
         painter.end()
 
     def showEvent(self, event) -> None:
@@ -519,12 +539,24 @@ class FigureCanvasSpectra(QWidget):
         pos = mouse_event_pos(event)
         # Scale logical coords to physical for the surface
         self._surface.mouse_move(pos.x() * self._dpr, pos.y() * self._dpr)
+        self.cursor_moved.emit(self._surface.cursor_data())
+        if self._zoom_rect is not None:
+            self._zoom_rect = (self._zoom_rect[0], pos)
         self._dirty = True
 
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self.cursor_moved.emit(None)
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        self._record_view_state()
         pos = mouse_event_pos(event)
         btn = _qt_button(event.button())
         mods = _qt_mods(event.modifiers())
+        if self._nav_mode == "zoom" and btn == MOUSE_LEFT:
+            mods |= MOD_CONTROL   # the surface's zoom to a rectangle
+        if btn == MOUSE_LEFT and mods & MOD_CONTROL and self._surface.cursor_data() is not None:
+            self._zoom_rect = (pos, pos)
         self._surface.mouse_button(
             btn, ACTION_PRESS, mods,
             pos.x() * self._dpr, pos.y() * self._dpr,
@@ -532,6 +564,7 @@ class FigureCanvasSpectra(QWidget):
         self._dirty = True
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        self._zoom_rect = None
         pos = mouse_event_pos(event)
         btn = _qt_button(event.button())
         mods = _qt_mods(event.modifiers())
@@ -539,7 +572,6 @@ class FigureCanvasSpectra(QWidget):
             btn, ACTION_RELEASE, mods,
             pos.x() * self._dpr, pos.y() * self._dpr,
         )
-        self._record_view_state()
         self._dirty = True
 
     def wheelEvent(self, event: QWheelEvent) -> None:
@@ -547,8 +579,11 @@ class FigureCanvasSpectra(QWidget):
         delta = event.angleDelta()
         dy = delta.y() / 120.0
         dx = delta.x() / 120.0
+        now = time.monotonic()
+        if now - self._last_scroll > 0.5:   # one turn of the wheel is one step back
+            self._record_view_state()
+        self._last_scroll = now
         self._surface.scroll(dx, dy, pos.x() * self._dpr, pos.y() * self._dpr)
-        self._record_view_state()
         self._dirty = True
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -556,6 +591,7 @@ class FigureCanvasSpectra(QWidget):
         mods = _qt_mods(event.modifiers())
         handled = False
         if key:
+            self._record_view_state()
             self._surface.key(key, ACTION_PRESS, mods)
             handled = True
         text = event.text()
@@ -657,24 +693,16 @@ def _make_icon(name: str, color: str = "#8B949E", size: int = 20) -> QIcon:
     pixmap = QPixmap(QSize(size, size))
     pixmap.fill(QColor(0, 0, 0, 0))
 
-    try:
-        if QT_API in ("pyqt6", "pyside6"):
-            from PyQt6.QtSvg import QSvgRenderer
-        elif QT_API == "pyqt5":
-            from PyQt5.QtSvg import QSvgRenderer
-        elif QT_API == "pyside2":
-            from PySide2.QtSvg import QSvgRenderer
-        else:
-            return QIcon()
-
-        from ._qt_compat import QtCore
-        renderer = QSvgRenderer(QtCore.QByteArray(svg_bytes))
-        painter = QPainter(pixmap)
-        renderer.render(painter)
-        painter.end()
-        return QIcon(pixmap)
-    except ImportError:
+    QSvgRenderer = svg_renderer()
+    if QSvgRenderer is None:
         return QIcon()
+
+    from ._qt_compat import QtCore
+    renderer = QSvgRenderer(QtCore.QByteArray(svg_bytes))
+    painter = QPainter(pixmap)
+    renderer.render(painter)
+    painter.end()
+    return QIcon(pixmap)
 
 
 class NavigationToolbarSpectra(QToolBar):
@@ -744,6 +772,8 @@ class NavigationToolbarSpectra(QToolBar):
             self._actions[name] = action
             self.addAction(action)
 
+        self._set_mode("pan")
+
         # Coordinate display label
         self._coord_label = QLabel("")
         self._coord_label.setStyleSheet(
@@ -753,6 +783,8 @@ class NavigationToolbarSpectra(QToolBar):
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.addWidget(spacer)
         self.addWidget(self._coord_label)
+        self._shows_message = False
+        self._canvas.cursor_moved.connect(self._on_cursor_moved)
 
     # ── Button handlers ───────────────────────────────────────────────────
 
@@ -768,21 +800,18 @@ class NavigationToolbarSpectra(QToolBar):
     def _on_forward(self) -> None:
         self._canvas.nav_forward()
 
+    def _set_mode(self, mode: str) -> None:
+        for name in ("pan", "zoom"):
+            self._actions[name].setChecked(name == mode)
+        self._canvas.set_nav_mode(mode)
+
     @Slot()
     def _on_pan(self) -> None:
-        if self._actions["pan"].isChecked():
-            self._actions["zoom"].setChecked(False)
-            self._canvas.set_nav_mode("pan")
-        else:
-            self._canvas.set_nav_mode("")
+        self._set_mode("pan")   # what a drag does without Zoom: it stays on
 
     @Slot()
     def _on_zoom(self) -> None:
-        if self._actions["zoom"].isChecked():
-            self._actions["pan"].setChecked(False)
-            self._canvas.set_nav_mode("zoom")
-        else:
-            self._canvas.set_nav_mode("")
+        self._set_mode("zoom" if self._actions["zoom"].isChecked() else "pan")
 
     @Slot()
     def _on_grid(self) -> None:
@@ -804,12 +833,20 @@ class NavigationToolbarSpectra(QToolBar):
             else:
                 self.set_message("Save failed")
 
+    def _on_cursor_moved(self, position) -> None:
+        if position is not None:
+            self.update_coordinates(*position)
+        elif not self._shows_message:
+            self._coord_label.setText("")
+
     def set_message(self, text: str) -> None:
         """Display a message in the coordinate/status area."""
+        self._shows_message = True
         self._coord_label.setText(text)
 
     def update_coordinates(self, x: float, y: float) -> None:
         """Update the coordinate display."""
+        self._shows_message = False
         self._coord_label.setText(f"x={x:.6g}  y={y:.6g}")
 
 

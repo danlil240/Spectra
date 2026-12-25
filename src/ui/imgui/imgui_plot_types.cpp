@@ -11,6 +11,7 @@
     #include "imgui_integration_internal.hpp"
     #include "ui/commands/plot_kind.hpp"
     #include "ui/commands/series_ops.hpp"
+    #include "ui/overlay/submenu_placement.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/ui_interaction_log.hpp"
 
@@ -168,13 +169,7 @@ void ImGuiIntegration::draw_series_plot_as_menu(Figure&   figure,
     auto* ax = dynamic_cast<Axes*>(owner);
     if (!ax || !target || !plot_kind_of(*target))
         return;
-    // Same row height as the Selectable items around it.
-    const float pad = std::max(0.0f, (item_h - ImGui::GetTextLineHeight()) * 0.5f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, pad));
-    ImGui::AlignTextToFramePadding();
-    const bool open = ImGui::BeginMenu("Plot as##series_ctx_plot_as");
-    ImGui::PopStyleVar();
-    if (!open)
+    if (!ui::begin_row_menu("Plot as##series_ctx_plot_as", item_h))
         return;
     const auto current = plot_kind_of(*target);
     for (PlotKind kind : ALL_PLOT_KINDS)
@@ -191,7 +186,7 @@ void ImGuiIntegration::draw_series_plot_as_menu(Figure&   figure,
         if (!why.empty() && !is_this && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("%s", why.c_str());
     }
-    ImGui::EndMenu();
+    ui::end_row_menu(item_h);
 }
 
 void ImGuiIntegration::plot_inspected_series_as(Series& s, PlotKind kind)

@@ -64,17 +64,17 @@ std::string opacity_attr(const char* name, float a)
     return std::string(" ") + name + "=\"" + num(std::round(a * 1000.0f) / 1000.0f) + "\"";
 }
 
-// XML-escape text for element content or attribute values.  UTF-8 bytes are
-// kept as-is (the document is declared UTF-8); control characters that XML
-// 1.0 forbids are dropped so the file stays well-formed.
+// XML-escape text for element content or attribute values.  The document is
+// declared UTF-8: a byte that is not is taken as Latin-1.  Characters that XML
+// 1.0 forbids are dropped.  Either would make the whole file unreadable.
 std::string xml_escape(std::string_view s)
 {
     std::string out;
     out.reserve(s.size());
-    for (char ch : s)
+    const auto put = [&out](uint32_t byte) { out += static_cast<char>(byte); };
+    for (const uint32_t cp : utf8_codepoints(s))
     {
-        const auto u = static_cast<unsigned char>(ch);
-        switch (ch)
+        switch (cp)
         {
             case '&':
                 out += "&amp;";
@@ -92,9 +92,30 @@ std::string xml_escape(std::string_view s)
                 out += "&apos;";
                 break;
             default:
-                if (u < 0x20 && ch != '\t' && ch != '\n' && ch != '\r')
+                if ((cp < 0x20 && cp != '\t' && cp != '\n' && cp != '\r')
+                    || (cp >= 0xD800 && cp < 0xE000) || cp == 0xFFFE || cp == 0xFFFF
+                    || cp > 0x10FFFF)
                     break;
-                out += ch;
+                if (cp < 0x80)
+                    put(cp);
+                else if (cp < 0x800)
+                {
+                    put(0xC0 | (cp >> 6));
+                    put(0x80 | (cp & 0x3F));
+                }
+                else if (cp < 0x10000)
+                {
+                    put(0xE0 | (cp >> 12));
+                    put(0x80 | ((cp >> 6) & 0x3F));
+                    put(0x80 | (cp & 0x3F));
+                }
+                else
+                {
+                    put(0xF0 | (cp >> 18));
+                    put(0x80 | ((cp >> 12) & 0x3F));
+                    put(0x80 | ((cp >> 6) & 0x3F));
+                    put(0x80 | (cp & 0x3F));
+                }
                 break;
         }
     }
@@ -134,9 +155,10 @@ class SvgWriter final : public VectorWriter
     int define_clip_rect(double x, double y, double w, double h) override
     {
         const int id = next_id_++;
-        defs_ += "    <clipPath id=\"clip" + std::to_string(id) + "\"><rect x=\"" + num(x)
-                 + "\" y=\"" + num(y) + "\" width=\"" + num(w) + "\" height=\"" + num(h)
-                 + "\"/></clipPath>\n";
+        defs_ += "    <clipPath id=\"";
+        put_id(defs_, defs_ids_, "clip", id);
+        defs_ += "\"><rect x=\"" + num(x) + "\" y=\"" + num(y) + "\" width=\"" + num(w)
+                 + "\" height=\"" + num(h) + "\"/></clipPath>\n";
         return id;
     }
 
@@ -150,8 +172,9 @@ class SvgWriter final : public VectorWriter
     {
         const int         id = next_id_++;
         const std::string h  = hex(color);
-        defs_ += "    <linearGradient id=\"fg" + std::to_string(id)
-                 + "\" gradientUnits=\"userSpaceOnUse\" x1=\"" + num(x1) + "\" y1=\"" + num(y1)
+        defs_ += "    <linearGradient id=\"";
+        put_id(defs_, defs_ids_, "fg", id);
+        defs_ += "\" gradientUnits=\"userSpaceOnUse\" x1=\"" + num(x1) + "\" y1=\"" + num(y1)
                  + "\" x2=\"" + num(x2) + "\" y2=\"" + num(y2)
                  + "\"><stop offset=\"0\" stop-color=\"" + h + "\" stop-opacity=\"" + num(a0)
                  + "\"/><stop offset=\"1\" stop-color=\"" + h + "\" stop-opacity=\"" + num(a1)
@@ -161,7 +184,9 @@ class SvgWriter final : public VectorWriter
 
     void define_marker(int id, std::span<const MarkerPart> parts) override
     {
-        defs_ += "    <symbol id=\"mk" + std::to_string(id) + "\" overflow=\"visible\">";
+        defs_ += "    <symbol id=\"";
+        put_id(defs_, defs_ids_, "mk", id);
+        defs_ += "\" overflow=\"visible\">";
         for (const auto& p : parts)
         {
             switch (p.kind)
@@ -190,7 +215,8 @@ class SvgWriter final : public VectorWriter
                          + (p.rim_white ? "#ffffff" : "#000000") + "\" stroke-width=\""
                          + num(p.stroke_width) + "\" opacity=\"" + num(p.rim_opacity) + "\"/>";
             else if (p.filled)
-                defs_ += " fill=\"currentColor\"/>";
+                defs_ +=
+                    " fill=\"" + (p.color ? hex(*p.color) : std::string("currentColor")) + "\"/>";
             else
                 defs_ += " fill=\"none\" stroke=\"currentColor\" stroke-width=\""
                          + num(p.stroke_width) + "\"/>";
@@ -206,7 +232,11 @@ class SvgWriter final : public VectorWriter
         if (!g.data_type.empty())
             body_ += " data-type=\"" + xml_escape(g.data_type) + "\"";
         if (g.clip >= 0)
-            body_ += " clip-path=\"url(#clip" + std::to_string(g.clip) + ")\"";
+        {
+            body_ += " clip-path=\"url(#";
+            put_id(body_, body_ids_, "clip", g.clip);
+            body_ += ")\"";
+        }
         style_attrs(g.style);
         body_ += ">";
         if (g.tooltip)
@@ -288,8 +318,9 @@ class SvgWriter final : public VectorWriter
     void use_marker(int ind, int marker, double x, double y, const VectorStyle& s) override
     {
         indent(ind);
-        body_ += "<use xlink:href=\"#mk" + std::to_string(marker) + "\" x=\"" + num(x) + "\" y=\""
-                 + num(y) + "\"";
+        body_ += "<use xlink:href=\"#";
+        put_id(body_, body_ids_, "mk", marker);
+        body_ += "\" x=\"" + num(x) + "\" y=\"" + num(y) + "\"";
         finish_element(s);
     }
 
@@ -332,18 +363,18 @@ class SvgWriter final : public VectorWriter
 
     void plain_text(const VectorText& t)
     {
+        const float em = inter_em_px(t.font_px);
         indent(t.indent);
         body_ += "<text";
         class_attr(t.cls);
-        body_ +=
-            " x=\"" + num(t.x) + "\" y=\"" + num(t.y) + "\" font-size=\"" + num(t.font_px) + "\"";
+        body_ += " x=\"" + num(t.x) + "\" y=\"" + num(t.y) + "\" font-size=\"" + num(em) + "\"";
         // Annotation text always names its anchor, before the fill.
         if (!t.cls.empty())
             body_ += std::string(" text-anchor=\"") + anchor_name(t.anchor) + "\"";
         body_ += " fill=\"" + hex(t.color) + "\"" + opacity_attr("fill-opacity", t.color.a);
         if (t.cls.empty() && t.anchor != VectorAnchor::Start)
             body_ += std::string(" text-anchor=\"") + anchor_name(t.anchor) + "\"";
-        text_length_attr(t.text, t.font_px);
+        text_length_attr(t.text, em);
         if (t.medium_weight)
             body_ += " font-weight=\"500\"";
         halo_attrs(t);
@@ -368,8 +399,9 @@ class SvgWriter final : public VectorWriter
     // (absolute x, so anchoring is resolved here) with its own size and baseline.
     void math_text(const VectorText& t)
     {
+        const float                em = inter_em_px(t.font_px);
         std::vector<mathtext::Run> runs;
-        const float                width = inter_mathtext_layout(t.text, t.font_px, runs);
+        const float                width = inter_mathtext_layout(t.text, em, runs);
         if (runs.empty())
             return;
         if (runs.size() == 1 && runs[0].scale == 1.0f && runs[0].shift == 0.0f)
@@ -386,8 +418,7 @@ class SvgWriter final : public VectorWriter
         indent(t.indent);
         body_ += "<text";
         class_attr(t.cls);
-        body_ +=
-            " x=\"" + num(x0) + "\" y=\"" + num(t.y) + "\" font-size=\"" + num(t.font_px) + "\"";
+        body_ += " x=\"" + num(x0) + "\" y=\"" + num(t.y) + "\" font-size=\"" + num(em) + "\"";
         body_ += " fill=\"" + hex(t.color) + "\"" + opacity_attr("fill-opacity", t.color.a);
         if (t.medium_weight)
             body_ += " font-weight=\"500\"";
@@ -400,7 +431,7 @@ class SvgWriter final : public VectorWriter
         {
             if (r.kind != mathtext::Run::Kind::Text || r.text.empty())
                 continue;
-            const float px = t.font_px * r.scale;
+            const float px = em * r.scale;
             body_ += "<tspan x=\"" + num(x0 + r.x) + "\" y=\""
                      + num(t.y - static_cast<double>(r.shift) * t.font_px) + "\"";
             if (r.scale != 1.0f)
@@ -434,7 +465,10 @@ class SvgWriter final : public VectorWriter
         svg += std::to_string(w) + "\" height=\"" + std::to_string(h) + "\" viewBox=\"0 0 "
                + std::to_string(w) + " " + std::to_string(h) + "\" font-family=\""
                + xml_escape(style_.font_family) + "\">\n";
-        std::string defs = defs_;
+        const std::string tag  = id_tag(w, h);
+        std::string       defs = defs_;
+        for (const size_t at : defs_ids_)
+            defs.replace(at, ID_TAG_LEN, tag);
         if (style_.embed_font && !codepoints_.empty())
         {
             // The used glyphs of Inter as "Inter": an @font-face family shadows an
@@ -453,7 +487,10 @@ class SvgWriter final : public VectorWriter
         if (!style_.transparent_background)
             svg += "  <rect class=\"background\" width=\"100%\" height=\"100%\" fill=\""
                    + hex(style_.background) + "\"/>\n";
+        const size_t body_at = svg.size();
         svg += body_;
+        for (const size_t at : body_ids_)
+            svg.replace(body_at + at, ID_TAG_LEN, tag);
         svg += "</svg>\n";
         return svg;
     }
@@ -470,22 +507,58 @@ class SvgWriter final : public VectorWriter
         body_ += "\"";
     }
 
-    static std::string paint(const VectorPaint& p)
+    void put_paint(const VectorPaint& p)
     {
         switch (p.kind)
         {
             case PaintKind::None:
-                return "none";
+                body_ += "none";
+                break;
             case PaintKind::Rgb:
-                return hex(p.color);
+                body_ += hex(p.color);
+                break;
             case PaintKind::CurrentColor:
-                return "currentColor";
+                body_ += "currentColor";
+                break;
             case PaintKind::Gradient:
-                return "url(#fg" + std::to_string(p.gradient) + ")";
+                body_ += "url(#";
+                put_id(body_, body_ids_, "fg", p.gradient);
+                body_ += ")";
+                break;
             case PaintKind::Unset:
                 break;
         }
-        return {};
+    }
+
+    // An id ends in a tag that differs between files, so that several of them can be
+    // pasted into one HTML page, where the first definition of an id is used by all.
+    // The tag comes from the content, which is not known yet: its place is noted.
+    static constexpr size_t ID_TAG_LEN = 8;
+    static void put_id(std::string& out, std::vector<size_t>& places, const char* kind, int id)
+    {
+        out += kind;
+        out += std::to_string(id);
+        out += '-';
+        places.push_back(out.size());
+        out.append(ID_TAG_LEN, '0');
+    }
+
+    // FNV-1a of everything drawn: the same figure gives the same file.
+    [[nodiscard]] std::string id_tag(uint32_t w, uint32_t h) const
+    {
+        uint64_t   hash = 14695981039346656037ull;
+        const auto add  = [&hash](std::string_view s)
+        {
+            for (const char c : s)
+                hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+        };
+        add(std::to_string(w) + "x" + std::to_string(h));
+        add(defs_);
+        add(body_);
+        std::string tag(ID_TAG_LEN, '0');
+        for (size_t i = 0; i < ID_TAG_LEN; ++i)
+            tag[i] = "0123456789abcdef"[(hash >> (60 - 4 * i)) & 0xF];
+        return tag;
     }
 
     // Presentation attributes in the exporter's fixed order.
@@ -494,10 +567,18 @@ class SvgWriter final : public VectorWriter
         if (s.color)
             body_ += " color=\"" + hex(*s.color) + "\"";
         if (s.fill.kind != PaintKind::Unset)
-            body_ += " fill=\"" + paint(s.fill) + "\"";
+        {
+            body_ += " fill=\"";
+            put_paint(s.fill);
+            body_ += "\"";
+        }
         body_ += opacity_attr("fill-opacity", s.fill_opacity);
         if (s.stroke.kind != PaintKind::Unset)
-            body_ += " stroke=\"" + paint(s.stroke) + "\"";
+        {
+            body_ += " stroke=\"";
+            put_paint(s.stroke);
+            body_ += "\"";
+        }
         const std::string width =
             s.stroke_width >= 0.0f ? " stroke-width=\"" + num(s.stroke_width) + "\"" : "";
         if (s.opacity_before_width)
@@ -549,12 +630,12 @@ class SvgWriter final : public VectorWriter
     // ` textLength=".." lengthAdjust="spacingAndGlyphs"` pinning `text` to the Inter
     // advance the layout used, so fallback fonts cannot overflow fitted space.
     // Nothing for text Inter does not fully cover: its width is only an estimate.
-    void text_length_attr(std::string_view text, float font_px)
+    void text_length_attr(std::string_view text, float em_px)
     {
         note_text(text);
         if (!style_.fit_text_length || !inter_covers(text))
             return;
-        const float w = inter_text_width(text, font_px);
+        const float w = inter_text_width(text, em_px);
         if (w > 0.0f)
             body_ += " textLength=\"" + num(w) + "\" lengthAdjust=\"spacingAndGlyphs\"";
     }
@@ -562,6 +643,8 @@ class SvgWriter final : public VectorWriter
     const SvgStyle&       style_;
     std::string           defs_;
     std::string           body_;
+    std::vector<size_t>   defs_ids_;   // where the tag of an id goes, see put_id()
+    std::vector<size_t>   body_ids_;
     int                   next_id_ = 0;
     std::vector<int>      group_indents_;
     std::vector<uint32_t> codepoints_;   // every codepoint of emitted <text> content

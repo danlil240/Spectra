@@ -99,9 +99,9 @@ constexpr int kPx4MessageMaxLevel = 4;
 
 // Picks the message events worth drawing from `messages` (kind Message,
 // ordered by t, `level` set): drops every level above kPx4MessageMaxLevel,
-// merges runs of consecutive identical messages into the first one (its text
-// gets " (xN)"), then keeps at most `max_count`, the most severe first and the
-// earliest among equals.  The result is ordered by t.
+// merges runs of consecutive identical messages, and all warnings that differ only
+// in their numbers, into the first one (its text gets " (xN)"), then keeps at most `max_count`, the
+// most severe first and the earliest among equals.  The result is ordered by t.
 std::vector<Px4Event> px4_select_message_events(const std::vector<Px4Event>& messages,
                                                 size_t max_count = kPx4TimelineMaxMessages);
 

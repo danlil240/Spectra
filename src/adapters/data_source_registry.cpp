@@ -35,6 +35,15 @@ void DataSourceRegistry::register_source(std::unique_ptr<DataSourceAdapter> adap
     sources_.push_back(std::move(entry));
 }
 
+void DataSourceRegistry::stop_running(Entry& e)
+{
+    if (!e.adapter || e.faulted || !e.adapter->is_running())
+        return;
+    if (plugin_guard_invoke(e.name.c_str(), [&e]() { e.adapter->stop(); })
+        != PluginCallResult::Success)
+        e.faulted = true;
+}
+
 size_t DataSourceRegistry::unregister_owner(const void* owner)
 {
     if (!owner)
@@ -43,8 +52,8 @@ size_t DataSourceRegistry::unregister_owner(const void* owner)
     for (auto& e : sources_)
     {
         // Stop while the owner's code is still loaded.
-        if (e.owner == owner && e.adapter && !e.faulted && e.adapter->is_running())
-            e.adapter->stop();
+        if (e.owner == owner)
+            stop_running(e);
     }
     return std::erase_if(sources_, [owner](const Entry& e) { return e.owner == owner; });
 }
@@ -58,8 +67,8 @@ void DataSourceRegistry::set_owner_enabled(const void* owner, bool enabled)
     {
         if (e.owner != owner)
             continue;
-        if (!enabled && e.enabled && e.adapter && !e.faulted && e.adapter->is_running())
-            e.adapter->stop();
+        if (!enabled && e.enabled)
+            stop_running(e);
         e.enabled = enabled;
     }
 }
@@ -86,10 +95,7 @@ void DataSourceRegistry::unregister_source(const std::string& name)
         if (it->name == name)
         {
             // Stop the adapter before removing.
-            if (it->adapter && it->adapter->is_running())
-            {
-                it->adapter->stop();
-            }
+            stop_running(*it);
             sources_.erase(it);
             return;
         }

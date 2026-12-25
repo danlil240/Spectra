@@ -23,6 +23,30 @@ summarise the main changes rather than listing every commit.
   Axes**, and in SVG and PDF files. `plt.axis("off")` in `spectra.pyplot` does the same; before, it only
   warned.
 
+#### Using plots
+
+- PageUp and PageDown scroll a page of subplots.
+
+#### Files, layouts and data
+
+- The CSV column picker has import options: header line, separator and decimal sign.
+
+#### Windows, tabs and panels
+
+- The mouse wheel scrolls the figure tabs when they do not all fit, and the button at the right shows how many
+  are hidden.
+- A reopened workspace lists the data files it was made from in the Data panel; one click opens a file to plot
+  more from it.
+
+#### Python and Rust
+
+- Bar series have a property `bottoms`: where each bar starts (Python `bar(..., bottoms=[...])`, C++
+  `BarSeries::bottoms()`, Rust `BarProp::Bottoms`).
+- Marker styles `_` and `|` (horizontal and vertical stroke).
+- Python: `spectra.pyplot` has 3D axes (`projection="3d"`: `plot`, `scatter`, `plot_surface`, `view_init`),
+  `bar_label`, `stackplot`, `rcParams` for sizes, and colormaps that return colours (`plt.cm.viridis(0.5)`).
+- Rust: `Figure::knob()` reads a slider of one figure.
+
 ### Changed
 
 - Topics, Log Browser and Plugins open docked at a side of the window, no longer over the plot.
@@ -37,6 +61,113 @@ summarise the main changes rather than listing every commit.
   rows round to make up for this, remove that. `spectra.imshow` is unchanged.
 - `plt.axis("on")` in `spectra.pyplot` shows the axes and keeps the limits, like matplotlib. Before, it
   fitted the limits to the data.
+
+#### Using plots
+
+- The ROI panel's buttons are called Copy x range and Export x range, because they take every series over the
+  box's x range.
+- Moving a legend can be undone.
+
+#### Files, layouts and data
+
+- An exported layout names your data folders only relative to the layout file, so it no longer shows your user
+  name to the people you share it with.
+- Large CSV files open several times faster: 10 million rows of 5 columns take 0.45 s instead of 3.7 s.
+- MCAP logs open almost twice as fast.
+- The Log Browser opens wider, and messages and parameters of a flight log can be read in it; the tabs are
+  Topics, Messages, Parameters and Info.
+- Opening a CSV file again after it changed offers to reload its curves; the Data panel shows when a file is
+  newer than its curves.
+- In the Data Editor a click anywhere in a cell edits it, and Enter, Tab and the arrow keys go on to the next
+  cell.
+- An empty cell in the Data Editor makes a gap in the curve.
+- The Data Editor goes to the sample that is clicked in the plot.
+- Plotting a large file takes less time and memory: four columns of 10 million rows appear in 0.6 s instead of
+  2 s, with 1.4 GB less at the peak.
+
+#### Windows, tabs and panels
+
+- Subplots that share their time axis stand closer together, and rows get as low as 90 px before the page
+  scrolls, so five plots fit a normal window.
+- A panel dragged out of the side of the window keeps most of its height and is wider.
+- On a small window, opening a panel beside the plots closes the side panel that was opened first when there
+  is no room for both and the plots.
+- Dragging the only tab out of a window moves the window with its panels, instead of making a new one.
+- After a crash with several windows each workspace comes back in its own window with its own file.
+- Save As and Save Layout suggest the name of the tab.
+
+#### Look, settings and keyboard
+
+- Number fields, lists and buttons in the Inspector have a visible outline in every theme.
+- Bar Width in the Inspector is a percentage of the distance between the bars, so it works for any data.
+- The command palette finds more everyday words (help, version, rename, sync, print, clear, max), and says
+  where to look when nothing matches.
+- Dialogs have Cancel and then the main button at the right, in every dialog.
+- Some labels have the same name everywhere: Color, Date/Time Axis, Fit Now, Column Gap, Row Gap, Min Row
+  Height, Hide Top/Right Border. Tools has a Settings... entry.
+
+#### Drawing
+
+- Markers on lines ("-o", "-s", ...) are larger and filled with the background, so that they stand out from
+  the line.
+- Scatter plots, markers and 3D points need about half the memory.
+- Replacing the data of a long line (`set_x`, `set_y`) is up to three times as fast.
+
+#### Transforms, formulas and statistics
+
+- The result of Scale, Offset or a formula of y is named after the formula, such as "a * -3 + 10.5". Long
+  chains of transforms are shortened in the legend.
+- Check boxes and radio buttons have the same size and outline in all dialogs.
+- CSV export and Copy Data write the x column of a date axis as dates instead of seconds since 1970.
+- File > Data Bindings is available only while a layout is open.
+- HistogramSeries has bin_range(), the range its bins cover (`bin_range` in Python and Rust).
+
+#### Export and recording
+
+- With "Shared x column", one series with other x values no longer turns the option off for the whole CSV
+  file: series with the same x share a column, the others get their own.
+- Python: `savefig()` is about ten times faster from the second file on (a small plot takes 20 instead of 220
+  ms as PNG).
+- Text in SVG and PDF files has the same size as on screen and in PNG. It was 21 % larger.
+- Lines in high-resolution PNG files are as wide as on screen and in SVG. They were up to 25 % thinner.
+- Recording a GIF no longer needs memory for its whole length and slows the app down much less. Spectra ROS
+  records GIFs with 15 pictures per second at half size unless you change it.
+
+#### Python and Rust
+
+- Python: a script that saves several figures without `sp.show()` opens windows for the first two only and
+  closes them at its end. New: `sp.figure(show=False)`.
+- Python: `xlim`, `ylim` and `set_xlim`/`set_ylim`/`set_zlim` also take one pair, `xlim((0, 5))`.
+- Python: `Publisher.publish()` sends NumPy arrays about ten times as fast.
+
+#### Backend, C++ and C APIs, plugins and automation
+
+- A second program that publishes a topic with a name already in use is refused with the reason. The app used
+  to mix both streams in one plot.
+- The Topics panel shows more of each name, keeps the end of a long one, and sorts the topics.
+- The Topics panel and the log say what the UDP bridge received and what it could not read.
+- The programs are about 5 MB smaller and start a little faster, as the logo is stored once.
+
+#### ROS 2
+
+- "New file after" in Record Bag begins a new file inside the same bag, as ros2 bag record does, so the
+  recording opens and plays as a whole.
+- spectra-ros shows its own panels first in the navigation rail, with names that fit.
+- Topic Echo and Log Viewer open high enough to read.
+- Add Display lists topics and can add all of them; scans, clouds and paths have different colours; labels in
+  the 3D scene have an outline.
+- The Topic Monitor shows more than twice as many topics in a narrow panel and leaves out hidden ones.
+
+#### PX4 and MAVLink
+
+- Restored tabs keep their names instead of being called "Last session".
+- On a narrow window the plots of a flight preset stand in one column and are two to three times as wide.
+- The Messages tab of a flight log shows the text of a message first and its module after it.
+- With several flight logs open, the Log Browser unfolds the one whose plots are on screen.
+- Parameters are exported through the save dialog only; the field for a typed path is gone.
+- The names of the flight modes stand above the first plot in view instead of over its curves.
+- The Timeline of a flight log shows the flight modes and events, has its ticks at round times of the plots,
+  and plays at up to 20x.
 
 ### Removed
 
@@ -99,6 +230,517 @@ summarise the main changes rather than listing every commit.
   time zone of the PC, so they did not match the same times as NumPy dates. Limits, ticks, reference lines
   and texts take dates too.
 - Python: `pyplot.plot(x, y, marker="o")` draws the line with its markers, not only the markers.
+
+#### Using plots
+
+- Undo and Previous View also bring the right Y axis back.
+- Ctrl+Z after zooming or panning several plots in a row brings all of them back, not only the first.
+- Undo and Previous View move linked 3D plots together.
+- Home and Fit of linked 3D plots return to the original ranges.
+- Zooming out the ranges of a 3D plot stops at a useful width.
+- Fit of linked axes that run backwards covers the data of all of them.
+- A double-click on the Y tick labels fits bars, stems, images and every other series type.
+- At a large UI scale the whole tick label reacts to the wheel, drags and double-clicks.
+- A box zoom dragged past the plot ends at its edge.
+- The Measure tool snaps to series on the right Y axis and shows their values in their own units.
+- An ROI dragged past the plot ends at its edge, also for its statistics and Zoom to ROI.
+- An ROI and a measurement stay with their figure and no longer lie over another tab.
+- The ROI statistics follow the data: hidden, edited, removed and live series are counted as they are now.
+- The text of a note is kept when you pick another tool or window while typing; only Esc cancels.
+- The wheel and the first drag work on a plot while a text field has the focus, and each click with the
+  Annotate tool places a note.
+- Data Tip: Next Peak or Trough skips the steps of a stepped signal.
+- The arrows of "No data in view" show clearly where the data is.
+- A data tip on a series of the right Y axis is drawn on its curve and can be clicked and dragged.
+- The hover box no longer covers the data tip you just placed or moved with the keys.
+- The dy/dx of a data tip no longer changes with the zoom, and its label says over which X range it is fitted.
+- A data tip on a live plot stays on its sample while old samples are dropped, and goes with it.
+- Box plots, violins and bands can be selected in the plot and show their values on hover.
+- A series that was hidden when a workspace was saved shows its name in the legend.
+- Hovering a legend entry brings its series to the front; with many series the others fade further.
+- A legend at the Best position moves off the data a few seconds after a zoom, pan or undo, also when nothing
+  else happens.
+- One Ctrl+Z takes back a double-click on a legend entry.
+- A legend beside the plot can be dragged into the plot.
+- Tab also selects series on the right Y axis and in the other plots, skips hidden ones, and Shift+Tab goes
+  back.
+- Ctrl+V pastes series into the plot you clicked last.
+- A series dragged, moved or copied to another plot gets a colour that is free there.
+- A series pasted into its own plot gets a number and a colour of its own.
+- Play in the timeline starts at the playhead, also after a stop.
+- Tools that work on 2D plots only are faded in a 3D figure, and the status bar shows the 3D mouse gestures.
+- Shift with the selection box adds series, and the box can start in the margin.
+- The wheel scrolls a page of subplots over its scrollbar and between the plots.
+- The shortcut sheet lists all mouse gestures, also those of 3D plots.
+
+#### Files, layouts and data
+
+- Two CSV files with the same name in different folders are no longer mixed up in the Data panel, the legend
+  and exported layouts.
+- A layout opened after another one no longer takes a CSV file of the same name from the first layout's
+  folder.
+- Layouts that plot against the unnamed first column of a pandas CSV open again.
+- Long file and topic names in the Data panel are shortened in the middle, and a tooltip shows the whole name,
+  and the path, rows and size of a CSV file.
+- Redo after undoing back past the first plot brings back all later steps, and the tab keeps its name.
+- Exported layouts keep the transforms of a series: Scale, Clamp, FFT and the others are applied again to the
+  data the layout loads.
+- A layout with linked subplots no longer counts as modified just because it was opened.
+- Replacing the file of a layout shows the new data in every subplot. Before, plots kept the old limits and
+  stayed empty.
+- A layout keeps the zoomed view of a time axis.
+- CSV dates with one digit (2024-1-5 9:30), with a month name (15 Jan 2024) or with "UTC" at the end are read.
+  Rows before 10:00 no longer vanish.
+- CSV files with settings above the table (oscilloscopes, loggers) open with the right columns.
+- A CSV file without a header keeps its first row when that row contains a word or "NA".
+- A CSV file with a very long header over short rows no longer fills all memory; it is refused with the
+  reason.
+- A damaged ULog file with an impossible message format no longer fills all memory; the topic is named in a
+  warning and the rest of the log opens.
+- A small damaged ULog file could keep Spectra busy for minutes or without end.
+- A damaged MCAP log no longer ends the app or fills all memory; it is refused with the reason.
+- An MCAP log with a very deeply nested JSON message no longer crashes the app.
+- A small damaged MCAP file could keep Spectra busy without end.
+- An MCAP topic recorded on several channels is listed once with all its samples; before, its fields appeared
+  twice under the same name.
+- A damaged figure file (.spectra) no longer ends the app or fills all memory; it is refused with a message.
+- A layout file that was cut off (a broken copy, a full disk) is refused with a message; before, it opened
+  with figures missing.
+- A field plotted from a log by double-click or drag can be stored in a shareable layout; before, the layout
+  opened empty even with that log open.
+- The layout of a flight log fills when the log is opened after it, says which log it was made from, and can
+  be used with another log.
+- The layout of a flight log no longer stores its event lines and messages as dozens of unresolved rows.
+- A recording that was cut off, or has arrays too long to list, says so when it is opened.
+- A log file that cannot be opened no longer opens the Data panel.
+- The number of parameters adds up when two flight logs are compared.
+- Double-clicking the X column in the Data panel no longer squeezes the plotted curves.
+- The Data Editor no longer stores 7 when 7,5 is typed; text that is not a number is refused with the reason.
+- The Data Editor lists the series on the right Y axis.
+- The Data Editor shows the values of bar charts and stems.
+- The Data Editor shows series names as they are written and names its columns after the data.
+- The path prompt always opens with its path selected, so typing replaces it.
+- A shared layout keeps the 2D plots of a figure that also has a 3D plot.
+- A shared layout keeps the title and all axis labels of a 3D plot.
+- A column plotted into a figure with a 3D plot gets its own plot below it instead of being drawn over it.
+- Times in milli-, micro- or nanoseconds stay on the time axis of the plot when another column of the CSV file
+  is added, the file is loaded again or a layout is opened.
+
+#### Windows, tabs and panels
+
+- In a split view, subplots that do not fit a pane are no longer drawn over the pane next to it; every pane
+  has its own scrollbar and scrolls with the wheel.
+- The end of a scrolling page of subplots, with its x-axis title, can be reached.
+- The scrollbar of a page of subplots no longer covers the button that opens the Inspector.
+- The faint lines between subplots no longer cut through the plots.
+- A panel that floats over the window no longer covers dialogs, menus and the command palette.
+- The mouse pointer changes over panels outside the window as it does inside: arrows at the edges, a text
+  cursor in fields.
+- On Linux, all windows and panels of Spectra are grouped under its icon in the dock and in Alt-Tab.
+- A docked panel that was closed opens at the same place again, instead of floating over the plot.
+- A docked panel can be dragged out by any part of its header, Escape during the drag puts it back, and the
+  highlighted place is the one it gets.
+- A panel window closed with its title bar or Alt+F4 no longer stays on the screen as an empty window.
+- Dragging the edge of a docked panel no longer squeezes the plots away; a double-click on the edge gives the
+  usual width.
+- Tooltips of the tab strip, the status bar and the Timeline no longer touch the edge of their box.
+- A figure tab that is dragged along the tab strip lands where the insertion mark shows, also when not all
+  tabs fit.
+- After switching tabs with the keyboard the previous tab no longer keeps a grey background and part of its
+  underline.
+- The x of a figure tab closes the figure when the mouse button is released, so a press can be taken back.
+- The dot for unsaved changes is the same in the window title and on the tab. A data file that was only opened
+  and plotted is not an unsaved change, so quitting does not ask about it.
+- Opening or closing the Timeline no longer stops half way until the mouse moves.
+- At a larger UI scale the Timeline opens high enough to show its ruler and playhead.
+- Ctrl+B closes the Data sidebar again, and other shortcuts with Ctrl work while a text field has the focus.
+- Opening a workspace with several figures into a split view gives each of them a tab.
+- A workspace with one damaged figure keeps the pane layout of the others.
+- After a tab is dragged out of a split view the figure that is visible there is the active one, not a hidden
+  one.
+- Live data in a tab that is not shown no longer keeps the window drawing at the full frame rate.
+- Undo and redo show the tab they change and name it. The steps of a closed figure no longer do nothing: they
+  leave with it and return with Reopen Closed Figure. Duplicate and Reopen keep notes, data tips and legend
+  positions.
+- Unsaved changes made just before a log-out, shutdown or closing the terminal are offered at the next start.
+  Recovery also works in containers and after a restart. Quitting with several windows keeps their recovery
+  copies until the windows close.
+- Saving no longer replaces a read-only workspace, and a private file (mode 600) stays private.
+- Open Recent keeps the workspaces that another window or another Spectra added.
+- The Motion setting is no longer reset when another Spectra saves its settings.
+- A workspace or layout with a damaged pane arrangement opens with its figures as tabs instead of ending the
+  app.
+- The text in an empty plot is centred also when it takes two lines.
+- The start page is laid out in the part of the window that no panel covers.
+- The picture of a dragged tab shows its data instead of an empty plot or an invented wave.
+
+#### Look, settings and keyboard
+
+- Typing a new axis range in the Inspector works for any pair of numbers: both are applied together on Enter
+  or when you leave the fields, and an impossible range is marked instead of being ignored.
+- Very small and very large axis limits keep their exponent in the narrow number fields of the Inspector.
+- The Inspector is drawn at the right size on scaled displays and at a larger UI scale; before, only its text
+  grew.
+- Camera angles and the field of view set in the Inspector can be undone.
+- The Inspector has a switch for the dots of a stem plot, and no longer offers a color for series that take
+  their colors from a colormap.
+- The preview curve in the Inspector shows single spikes of long series.
+- "Reset to Defaults" in the Inspector undoes a style preset completely: grid, borders and text too.
+- Statistics in the Inspector show enough digits for epoch times and other large values, and counts have
+  thousands separators.
+- The series list shows all series of a figure that has 2D and 3D plots.
+- The command palette has the right size on scaled displays and stays inside small windows.
+- Notifications no longer cover an open menu, and their close button is inside the card.
+- Dialogs, notifications and the timeline have the right size on scaled displays, and the Plot button of the
+  column picker stays visible in small windows.
+- The timeline opens fully at once, its controls are in one line and none is cut off in a narrow window.
+- The Data sidebar has its full width and icon size on scaled displays.
+- The text cursor is visible in the Light theme; sliders and selected text have the theme's accent color.
+- Dialogs can be used with the keyboard: Tab goes from control to control, Space presses it, and Enter runs
+  the main button.
+- Settings marks the active data palette and changed shortcuts, a changed shortcut can be reset alone, "Reset
+  all settings" resets Motion too, and the search lists options before shortcuts.
+- A figure with its own page color (for example the Paper style) fills the whole canvas; a strip at the right
+  kept the theme's color.
+- On a low window the arrows of the navigation rail no longer cover an icon, and a click on them scrolls. The
+  Topics icon is a broadcast mast. In the Light theme the lower part of the side panels no longer turns grey.
+- A theme file with only some colors, or with colors as "#rrggbb", no longer makes the interface black; the
+  other colors come from Night or Light. An exported built-in theme can be edited and loaded again.
+- A theme chosen from the command palette gets its own transparency values, as one chosen in Settings; own
+  values stay when the theme's card is clicked again.
+- Pressing Ctrl+Z several times shows one message instead of a stack over the plot, and the messages about a
+  closed figure and full screen go away when they no longer apply.
+- Commands that need a figure, such as Add Subplot or the styles, are grey in the command palette while no
+  figure is open.
+- Grid, Legend, Log Scale, X Axis as Date/Time and Fullscreen Canvas show a check mark in the menus while they
+  are on, and grey entries of the Edit menu say why. Axes > Log Scale changes the plot that was clicked last,
+  not always the first one.
+- The menu on a curve has even rows, keeps Color, Width, Style and Plot as together, and has its spectrum
+  entries in one submenu. Plot menus have the right size on scaled displays.
+- The Plugins panel no longer says "No plugins loaded" below a loaded plugin; the folder settings are in a
+  fold at the end. An empty Topics panel says how topics get there.
+
+#### Drawing
+
+- A sample with a blank or NaN before and after it is drawn as a dot. A file whose sensors write in different
+  rows used to give an empty plot.
+- Heatmaps, images and spectrograms on a log or square root axis are drawn where their values are, on screen
+  and in PNG, SVG and PDF files. A spectrogram on a log frequency axis used to be one flat colour.
+- RGBA images with clear pixels and smooth interpolation fade out cleanly instead of showing grey edges.
+- Bars, bands (fill_between), stems, histograms, box plots and text annotations on a date axis are drawn at
+  their exact time instead of up to a minute off, in C++, Python and Rust.
+- "X axis as date/time" also works for Unix times in milliseconds, microseconds and nanoseconds.
+- A curve added after another was removed, or to a flight log plot, no longer gets the colour of a curve that
+  is already there.
+- Zooming with the wheel keeps the time under the pointer; before, the plot changed its width between steps
+  and the point drifted out of view.
+- Reference lines added in the app follow the theme; they were nearly invisible on a light plot.
+- The date below a time axis is that of the last tick, under which it stands, not of the first.
+- The names of 3D axes stand beside the numbers of their own axis; before, X and Y could be read the wrong way
+  round.
+- 3D axis arrows no longer cover their names or tick labels, and the vertical one no longer floats inside the
+  plot.
+- Tick labels of 3D axes that do not all fit are thinned out evenly.
+- Zoomed into a 3D plot, the axis numbers move to the grid lines instead of leaving the screen.
+- 3D axes accept limits from high to low (a depth axis): the axis is mirrored instead of breaking the plot,
+  and it can be moved and zoomed.
+- In 3D plots, markers are no longer half covered by the line through them, and lines and markers that lie on
+  a surface are visible.
+- 3D lines are drawn with their line style and markers, and single samples between gaps are shown.
+- Dense lines with gaps keep their highest and lowest values when the values are large.
+- Horizontal and vertical reference lines cross the plot on any axis, also on times in milliseconds and in
+  very narrow views.
+- Contour lines and shapes keep their form at time stamps and other large coordinates.
+- `spectra::xlim()`, `ylim()`, `zlim()` and the shape functions of the easy interface take doubles, so time
+  stamps keep their seconds; `fplot()` is smooth far from zero.
+- A new tick number format or decimal separator shows in all open plots at once.
+- Automatic limits of 3D axes no longer show rounding noise.
+- A column name with thousands of nested braces no longer crashes the program.
+- Dashed, dotted and dash-dot lines can be told apart in the legend, on scaled displays and in exported
+  pictures.
+- Column names with dollar signs, such as "Price ($), Fee ($)", are shown as they are written.
+- Texts of shapes and turned annotations end at the edge of their plot.
+- The 3D tooltip shows the values of the samples, and says so when a value is interpolated.
+- Dense bar plots and histograms have the colour of their series instead of the outline's.
+- Hidden tick labels stay hidden, and 3D axes use the grid, label and tick colours that are set.
+- Plots without a window (headless and embedded) no longer collect memory when their series are replaced in
+  every frame.
+- Live plots in the browser no longer collect GPU objects with every frame.
+- Reversed limits of a log axis that end at 0 or below, such as `xlim(100, 0)`, show the data instead of 1 to
+  10.
+
+#### Transforms, formulas and statistics
+
+- Transforms, Refresh Spectrum and the Custom Formula dialog work on series of the right Y axis. With such a
+  series selected, they used another series or none.
+- A transform no longer throws away the zoom. The y range changes only when the result would not be visible;
+  when a part of it is outside the view, a message offers to fit it.
+- The FFT transform and `lowpass`, `deriv` and `integ` in formulas read x in its real unit, such as
+  milliseconds. The dialogs show the unit and let you change it. Before, x was always taken as seconds.
+- In a formula, `x`, `t` and `s0_x` are the values of the x axis (epoch seconds on a date axis). They were
+  counted from a hidden origin.
+- Scale, Offset and Clamp use their numbers exactly. They were rounded to 7 digits.
+- The transforms Square, Square Root, Reciprocal, Exp, Sin and Cos are exact for large numbers.
+- The Clamp dialog keeps the numbers you type in any order. It says when Min is not below Max, instead of
+  making a flat line.
+- Enter applies the FFT parameters and the Spectrum Options.
+- The header of the Custom Formula dialog has round corners.
+- The number of the Overlap slider in Spectrum Options is no longer covered by the slider.
+- Show Spectrum and Show Spectrogram work without a selection when the plot has only one series.
+- Sonify Active Series plays the selected series and names it. Time follows x, gaps are silent and short
+  spikes are heard.
+- Show Spectrum, Show Spectrogram and the FFT transform show the right frequencies for times that are rounded
+  to milliseconds.
+- Spectra of logs with lost samples have the right frequencies, also in the PX4 Vibration preset, which says
+  when the sampling is uneven.
+- Show Spectrum uses the whole series when it has short pauses, and its title says how many seconds were used
+  and how many pauses there are.
+- Spectrograms of long series no longer lose short events: a column shows the maximum of all its segments, and
+  the title says how many there are.
+- min() and max() in a formula keep gaps, whichever argument has them.
+- deriv() in a formula gives no value across a gap, as the Derivative transform.
+- The Derivative transform no longer shows 0 where two samples have the same time.
+- A formula with thousands of nested brackets or signs shows an error instead of crashing the app.
+- The Inspector and the Statistics table show the right numbers for stem plots, histograms, bands, box plots,
+  violins and 3D series.
+- Panning and zooming a plot with millions of points stays smooth while the Statistics window is open.
+- Statistics show dates on a date axis and enough digits to tell values apart, and copy them with full
+  precision.
+- The Statistics and Data Bindings windows open inside the plot area and close with Esc; Copy as TSV confirms.
+- Histogram bins count past 16,777,216 values.
+- Histograms of values that are close together and far from zero (GPS coordinates, timestamps) have even bins,
+  and the hover text shows their edges with enough digits.
+- Histograms of several columns in one plot have the same bins, so their bars can be compared, and the x axis
+  is no longer named after the first column.
+- Plot Function takes as many samples as the curve needs and warns when a typed number is too low, so fast
+  functions no longer show a false beat.
+
+#### Export and recording
+
+- Export CSV Data, Copy Data and the accessible HTML table also hold the series on the right y axis.
+- An export of CSV data, an HTML table, a sound or a theme that fails, for example on a full disk, leaves the
+  old file as it was.
+- Export CSV Data no longer proposes the name of the recording that is plotted, and does not write over it.
+- Copy Accessible Figure Summary describes 3D axes, the right y axis and every kind of series, writes dates as
+  dates and shows enough digits to tell the ends of a range apart.
+- The accessible HTML table has a table for bars, histograms, box and violin plots, stems, bands, images,
+  contours and surfaces, uses the axis labels as column names and writes dates as dates. What has no table is
+  named in the file and in the message.
+- An export through a plugin says in the window whether the file was written and which series the format does
+  not hold. The plugin also gets the series on the right axis and chunked lines.
+- Keys pressed in the Export dialogs and the CSV column picker no longer act on the plot behind them.
+- Python: any number of figures can be saved or rendered on an NVIDIA card. After about 20 it used to fail or
+  to go on with another GPU.
+- An export that runs out of GPU memory and goes on without smoothing frees the memory of the first attempt.
+- A PNG larger than the GPU can draw is refused with a message that names the limit. It used to be written
+  with an empty part.
+- Python: `savefig()` of a figure with a very large `figsize` says that the size is in inches and too large.
+  It used to fill the memory and could end the backend.
+- Exporting a figure with more subplots than fit the window gives each the height it has on screen, instead of
+  squeezing all into the window's height. The x label below a tall stack is no longer cut.
+- Notes and data tips placed in the window are in exported PNG, SVG and PDF files. The Export dialog has an
+  option to leave them out.
+- The legend in an exported file is in the corner where the window shows it, also after it was dragged.
+- The legend and boxes of annotations cover the text under them in PNG files and videos, as in SVG and PDF.
+- Text in high-resolution PNG files, in large font sizes and at interface sizes above 100 % has sharp edges.
+- Dash-dot lines in exported SVG files keep their dots in viewers based on librsvg (GNOME, ImageMagick).
+- SVG files open when a label holds bytes that are not UTF-8.
+- Several exported SVG files can be put into one HTML page. The second plot lost its lines and markers.
+- Zoomed filled contours and smooth images are sharp in SVG and PDF files, and the files are small.
+- Markers have sharp edges in high-resolution PNG files and on scaled displays.
+- `record()` also writes GIF and WebM files. It left an empty file.
+- A video that cannot be recorded no longer ends the program. `App::recording_failed()` tells whether the
+  recording worked.
+- Colours in recorded videos are those of the plot.
+- Recording a GIF says at once when the file cannot be written, and "Video saved" is no longer shown when the
+  disk was full.
+- Recorded GIFs play at the right speed and show colours that appear after the first picture.
+- Record Video in Spectra ROS no longer replaces an existing file; the new one gets a number.
+- Recording a video of the Spectra ROS window no longer slows it down by about 40 ms per frame at large window
+  sizes.
+- `savefig(theme=...)` with a theme that does not exist gives an error that names the known ones. It used to
+  write the file in another theme. New in C++: `App::themes()`.
+
+#### Python and Rust
+
+- Python: `pyplot.bar(bottom=[...])` and `barh(left=[...])` start each bar at its own value, so waterfall and
+  Gantt charts are right (also with dates).
+- Python and Rust: `surf()` draws surfaces over polar, rotated and parametric grids (Python), keeps every line
+  of very fine grids and refuses loose points instead of drawing values that are not in the data.
+- Python: a plot from `sp.live()` can be zoomed, panned and scrolled back while it runs, and small signals
+  fill the plot. New argument `window=` sets the seconds that are shown.
+- Python: `fig.colorbar(im)` of `spectra.pyplot` puts the colorbar beside the axes of `im`, not beside the
+  current axes.
+- Python: `errorbar()` draws the whole format string (`"-o"`, `"--s"`), `ecolor=` colours only the error bars,
+  and caps of `spectra.pyplot` are `capsize` big instead of a third of the x spacing; without a colour the
+  plot takes the next colour of the palette (Rust too).
+- Python: `plt.fill_between(..., where=..., interpolate=..., facecolor=...)` fills only the chosen parts, in
+  the given colour and without edge lines; `sp.fill_between` has `where=` and `interpolate=` as well.
+- Python: `spectra.pyplot` warns for every argument it drops, and honours `boxplot(whis=)`,
+  `contourf(alpha=)`, `hist(histtype="step")` and `violinplot(points=)`.
+- Python: more matplotlib scripts run unchanged: colour names as formats (`"tab:red"`), arrays from
+  `plt.hist`, `fig.autofmt_xdate()`, `plt.style.use("ggplot")` (warns). The limits of a 3D axes hold every
+  plot on it.
+- Python: `fig.show()` followed by `sp.show()` opens one window; before, a second, empty one stayed open.
+- Python: `sp.plot(table)` and `plt.plot(x, table)` with a 2-D array draw one line per column instead of one
+  zigzag line.
+- Python: `plt.figure(1)` / `plt.figure("A")` return to the existing figure and `plt.close(1)` closes that
+  one; new `plt.get_fignums()`, `plt.fignum_exists()`, `fig.number`.
+- Python: plotting in `multiprocessing` workers (start method "fork") and forked processes that exit no longer
+  break the session of the parent.
+- Python: after the backend has ended (crash, update), the next plot call starts a new one instead of failing
+  with "Not connected to backend" for good.
+- Python: using an axes or a series after `EmbedSurface.close()` raises an error instead of crashing the
+  interpreter.
+- `spectra.embed`: `save="plot.png"` writes a PNG also when Pillow is not installed (it was a PPM file with
+  the wrong name).
+- `spectra.embed.render()` and `scatter()` draw time stamps exactly (they lost everything below 128 s).
+- `sp.ihline()`, `sp.ivline()` and `sp.ifplot()`: each line has its own slider, also in several scripts and
+  tabs, and sliders disappear with their figure.
+- Python Qt widget: the Zoom button zooms to the dragged rectangle.
+- Python Qt widget: works with PySide6 when PyQt6 is installed too, and shows its icons with PySide6 alone.
+- Python Qt widget: Back returns to the first view, also with subplots, and the toolbar shows the coordinates
+  under the mouse.
+- Linux and macOS: without `XDG_RUNTIME_DIR` the Python, Rust and C++ clients no longer connect to a backend
+  socket that another account made in /tmp.
+- Python and Rust: a topic publisher starts without a wait of 50 ms.
+- Python: `label=None` gives no legend entry instead of one named "None".
+- Python: a call that raises, such as `imshow(z, cmap="nope")`, no longer leaves its series in the figure and
+  the legend.
+- Python and Rust: `legend(False)` hides the legend (of the whole figure).
+- Python: clearer messages for `figure(700, 450)`, wrong `figsize`, empty subplot grids and unknown colormaps.
+- Pandas backend: `df.plot.area()` stacks its columns, and `stacked=True` works for bars and lines.
+- `spectra.pyplot.contour(colors="w")` draws white lines.
+
+#### Backend, C++ and C APIs, plugins and automation
+
+- C++: samples that a line or scatter series gave out (`x_chunk()`) can be passed to its `set_x()` and
+  `set_y()`. They were read after they were freed.
+- A damaged message or file with an empty typed value is refused. It used to end the backend and every window.
+- Closing one figure from Python keeps its window open when other figures are tabs in it.
+- Figures of finished scripts no longer stay in the backend's memory after their windows are closed.
+- One stalled program no longer holds up the backend, the live topics or the exit of the app.
+- A publisher that starts again no longer draws a straight line back across the live plot.
+- Undo of a deleted live line brings it back live.
+- The UDP bridge keeps the other fields of a JSON message that contains NaN or Infinity.
+- `erase_before()` and `erase_after()` work on scatter series, and `erase_after()` and `trim_to_max_points()`
+  on chunked line series.
+- `set_thread_safe(true)` works on a chunked line series, so other threads can append to it.
+- A thread-safe scatter keeps its colour map when old points are dropped.
+- A chunked line series given x and y of different length no longer reads foreign memory.
+- `load_binary_columns()` loads everything when the count is 0.
+- A chunked line series with a small memory budget keeps a steady rolling window instead of losing its whole
+  history from time to time.
+- `spectra_series_set_scatter_colors()` with NULL no longer crashes the program that embeds a plot.
+- Embedding from C: functions that cannot do what they are asked say why in `spectra_last_error()`. Titles,
+  labels, limits and grid can be set on 3D axes.
+- An embedded plot survives a resize for which there is no graphics memory.
+- A program that embeds Spectra from C or Python can show any figure of a surface, not only the first.
+- A plugin can be built against an installed Spectra (`#include <spectra/plugin_api.hpp>`).
+- An incomplete plugin file no longer ends Spectra when its folder is scanned.
+- A plugin's transform, undo step or data source that fails no longer ends Spectra; a message says what
+  failed.
+- The Plugins panel says what a plugin adds.
+- The Plugins panel says when a plugin is made for a newer Spectra. The plugin guide describes custom series
+  types.
+- A plugin no longer takes a shortcut that is in use, and its shortcuts stay when another shortcut is changed.
+- Plugins in the plugins folder and in the folders added in the Plugins panel are loaded at start. A plugin
+  that was switched off stays off; `spectra --no-plugins` starts without them.
+- Wrong arguments in MCP and automation calls are answered with an error. They could end Spectra or fill the
+  memory, or drew something else than was asked for.
+- Automation clients can type text with accents and other scripts.
+- A malformed request can no longer keep the MCP server busy for ever and Spectra from closing.
+- The MCP server answers ping and notifications as the protocol asks, so clients keep the connection.
+- The automation tool `get_figure_info` names every kind of series, also in 3D axes.
+- A figure or series that an automation (MCP) client adds to an idle app is drawn at once, not at the next
+  mouse move, and `wait_frames` waits for frames that were really drawn.
+- `capture_screenshot` answers when the picture is written, with its size, and reports a picture that could
+  not be saved.
+- The debug log shows CPU, memory and frame time as numbers. It printed the format text.
+- `spectra` ends with exit code 1 when there is no display.
+- The start time in the log covers the whole start, and the app handles input sooner after it opens.
+- The value of a slider in the Parameters panel is no longer hidden by the handle.
+
+#### ROS 2
+
+- Recording a bag onto a disk that fills up ends with a message while there are still 100 MB free, and the bag
+  can be opened. Before, every message was counted as recorded and the bag was unreadable.
+- The plot of a ROS topic that sends no more goes on with the clock and says "No data for 5 s". Before, it
+  stood still under a green "Following".
+- spectra-ros --sim-time without a running /clock says so, instead of drawing all samples on one vertical
+  line.
+- A saved file with ROS plots no longer opens as "Following". A message offers to reconnect the plots, and
+  Undo brings the recorded samples back.
+- Messages that open under the mouse pointer are visible.
+- No more red "conflicting ID" box over the window when the pointer rests on Inspector in the navigation rail
+  with the ROS 2 add-on.
+- The Inspector of the 3D scene no longer empties the scene.
+- A TF transform with NaN or a rotation of zeros no longer makes the frame vanish; the TF Tree tells which
+  frame it came from.
+- PointCloud2 messages with padded rows are read correctly.
+- A latched map moves with its frame when the fixed frame is base_link or odom.
+- See-through markers over a map keep their colour in the 3D scene.
+- A click in the 3D scene selects what is under the pointer, also inside a point cloud or on a map.
+- A service request with a misspelt field, a fraction in an integer or too many values is reported instead of
+  sent.
+- Long lists and texts in the Service Caller are no longer cut.
+- The Service Caller shows the response under the button, marks a call that the node refused, and fits a
+  narrow panel.
+- Record Bag with "All topics" leaves out hidden topics, which stored images, point clouds and markers twice
+  on ROS 2 Lyrical.
+- NaN in a ROS expression cuts the line, and an invalid sample is not replaced by the last valid one.
+- Plots of a ROS bag have gaps where samples are NaN or nothing was recorded.
+- Compressed ROS 2 bags (ros2 bag record --compression-mode message or file) can be played and plotted.
+- Opening or plotting a damaged ROS bag says so, with the number of messages that could be read.
+- A ROS bag recorded with another version of a message type opens with a warning instead of silently showing
+  wrong values.
+- The Data panel lists the topics of an open ROS bag, Topic Stats shows their messages and rate, and the Topic
+  Monitor's rate of a bag topic is that of its messages (5.00 instead of 5.21 Hz for a short bag).
+- spectra-ros-analyze writes the recorded times to the nanosecond, and exits with an error when the CSV file
+  could not be written.
+- spectra-ros-analyze takes time in proportion to the messages of the bag.
+- Opening a ROS session switches to the bag it was saved with, and says so when that bag was not found.
+- Log Viewer and Diagnostics show what the open ROS bag recorded instead of live messages.
+- The list of fields in the Expression Editor works with the keyboard and in the middle of an expression:
+  Enter or Tab takes a field, Escape closes the list and keeps the text.
+- Presets of the Expression Editor and the Parameter Editor can be deleted; the "x" loaded them instead.
+- Undo in the Parameter Editor takes back every edit, Apply and preset, not only the last value; Ctrl+Z works
+  while the panel has the focus.
+- A disk that fails while a bag is recorded ends the recording. On ROS 2 Jazzy it ended the app.
+
+#### PX4 and MAVLink
+
+- Plots that share their time axis, such as those of a flight log preset, are still linked after the figure
+  was saved and opened again. The file no longer counts as changed as soon as it is open.
+- The attitude of a tailsitter in forward flight is turned by 90 degrees of pitch, as in Flight Review, so
+  roll, pitch, yaw and their errors match the setpoint.
+- Formulas over flight logs keep the last logged value of states, flags and counters instead of interpolating
+  them, and angles no longer run through zero where they wrap.
+- The preset Attitude Tracking gives signals and setpoints the same colours as the other flight presets.
+- Flight log warnings that repeat with another number are marked once, and warning lines are fainter than
+  arming, failsafe and error lines.
+- A CSV export of a flight log to a full disk reports the error and removes the cut-off file.
+- Spectra for PX4 restores the plots of every tab, not only those of the last one.
+- A full disk no longer replaces the saved PX4 session with an incomplete file.
+- A trajectory or spectrum added below plots over the time of day has a plain X axis.
+- Comparing two flight logs shows spectra and trajectories of both.
+- A double-click on a field in the Log Browser adds it to the plot you clicked last, and the status line names
+  that plot.
+- A flight log opened in Spectra shows its overview in the empty figure of the window.
+- A new subplot of a flight log fills a free place first, and the page scrolls to it.
+- Lines of a flight preset without a single value in the log are named in the status line.
+- The message you click in the Messages tab is marked with a clear line and its time; a double-click zooms the
+  plots to it.
+- In a small window the Log Browser keeps its buttons in one row, shows all tabs of a flight log and leaves
+  room for the tables.
+- Live MAVLink values that the vehicle does not know show as n/a and as a gap in plots, no longer as 65.535 V,
+  655.35 deg or -1 %.
+- CPU load and packet loss from SYS_STATUS are shown in percent.
+- Message rates no longer jump to thousands of Hz when a MAVLink link is lost or comes back.
+- Live data of several batteries, sensors, motor outputs or named values has a channel for each, for example
+  BATTERY_STATUS/1 or NAMED_VALUE_FLOAT/alpha, instead of one mixed line.
+- A live MAVLink field you plotted can be undone, and a new live plot starts at 0 s instead of at a negative
+  time.
 
 ## [0.8.1] - 2026-12-24
 

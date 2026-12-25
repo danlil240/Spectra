@@ -2,11 +2,22 @@
 
 #include <gtest/gtest.h>
 
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+
+#include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
-#include "ui/overlay/overlay_registry.hpp"
+#include "adapters/data_source_registry.hpp"
 #include "core/plugin_guard.hpp"
+#include "math/data_transform.hpp"
+#include "ui/commands/series_transform.hpp"
+#include "ui/commands/undo_manager.hpp"
+#include "ui/overlay/overlay_registry.hpp"
+#include "ui/workspace/plugin_api.hpp"
 
 using namespace spectra;
 
@@ -169,4 +180,144 @@ TEST(PluginGuard, OverlayAllFaultedStaysStable)
 
     // Count should still be 2 (entries exist but are faulted)
     EXPECT_EQ(reg.count(), 2u);
+}
+
+// ─── The callbacks a C plugin registers ─────────────────────────────────────
+
+namespace
+{
+float throwing_scalar(float value, void*)
+{
+    if (value > 1.5f)
+        throw std::runtime_error("bad value");
+    return value * 10.0f;
+}
+
+void throwing_xy(const float*, const float*, size_t, float*, float*, size_t*, void*)
+{
+    throw std::runtime_error("no xy today");
+}
+
+void too_many_xy(const float*, const float*, size_t count, float*, float*, size_t* out, void*)
+{
+    *out = count + 1000000;
+}
+
+void throwing_step(void*)
+{
+    throw std::runtime_error("cannot undo");
+}
+
+void count_step(void* counter)
+{
+    ++*static_cast<int*>(counter);
+}
+
+bool lists(const TransformRegistry& reg, const std::string& name)
+{
+    const auto names = reg.available_transforms();
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+}   // namespace
+
+TEST(PluginCallbackGuard, AFailedTransformLeavesTheDataAndIsSwitchedOff)
+{
+    TransformRegistry reg;
+    ASSERT_EQ(spectra_register_transform(&reg, "Scalar", throwing_scalar, nullptr, ""), 0);
+    ASSERT_EQ(spectra_register_xy_transform(&reg, "XY", throwing_xy, nullptr, ""), 0);
+    ASSERT_EQ(spectra_register_xy_transform(&reg, "Many", too_many_xy, nullptr, ""), 0);
+    take_plugin_faults();
+
+    const std::vector<double> x = {0.0, 1.0, 2.0};
+    const std::vector<double> y = {1.0, 2.0, 3.0};
+    for (const char* name : {"Scalar", "XY", "Many"})
+    {
+        SCOPED_TRACE(name);
+        DataTransform t;
+        ASSERT_TRUE(reg.get_transform(name, t));
+        std::vector<double> rx;
+        std::vector<double> ry;
+        t.apply_y(x, y, rx, ry);
+        EXPECT_EQ(rx, x);
+        EXPECT_EQ(ry, y);
+        EXPECT_FALSE(t.is_available());
+        EXPECT_FALSE(lists(reg, name));
+        EXPECT_FALSE(reg.get_transform(name, t));
+    }
+    const auto faults = take_plugin_faults();
+    ASSERT_EQ(faults.size(), 3u);
+    EXPECT_EQ(faults[0].name, "Scalar");
+    EXPECT_EQ(faults[0].reason, "bad value");
+    EXPECT_EQ(faults[2].name, "Many");
+    EXPECT_TRUE(take_plugin_faults().empty());
+}
+
+TEST(PluginCallbackGuard, AFailedTransformChangesNoSeries)
+{
+    auto& reg = TransformRegistry::instance();
+    ASSERT_EQ(spectra_register_transform(&reg, "GuardScalar", throwing_scalar, nullptr, ""), 0);
+    Figure                   fig;
+    Axes&                    ax = fig.subplot(1, 1, 1);
+    const std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    const std::vector<float> y  = {1.0f, 2.0f, 3.0f};
+    LineSeries&              s  = ax.line(x, y);
+    SeriesTransformSpec      spec;
+    ASSERT_TRUE(make_registry_transform_spec("GuardScalar", spec));
+    UndoManager undo;
+    for (const auto mode : {SeriesTransformMode::Overwrite, SeriesTransformMode::Copy})
+    {
+        const auto result = apply_series_transform({{&ax, &s}}, spec, mode, &undo, {});
+        EXPECT_EQ(result.applied, 0u);
+        EXPECT_EQ(ax.series().size(), 1u);
+        EXPECT_FLOAT_EQ(s.y_data()[0], 1.0f);
+        EXPECT_EQ(undo.undo_count(), 0u);
+    }
+    reg.unregister_transform("GuardScalar");
+}
+
+TEST(PluginCallbackGuard, AFailedUndoStepIsDropped)
+{
+    UndoManager undo;
+    int         undone = 0;
+    int         redone = 0;
+    ASSERT_EQ(spectra_push_undo(&undo, "Good", count_step, &undone, count_step, &redone), 0);
+    ASSERT_EQ(spectra_push_undo(&undo, "", throwing_step, nullptr, count_step, &redone), 0);
+    EXPECT_FALSE(undo.undo());
+    EXPECT_FALSE(undo.can_redo());
+    EXPECT_EQ(undo.undo_count(), 1u);
+    EXPECT_TRUE(undo.undo());   // the step before it still works
+    EXPECT_EQ(undone, 1);
+
+    ASSERT_EQ(spectra_push_undo(&undo, "Redo", count_step, &undone, throwing_step, nullptr), 0);
+    EXPECT_TRUE(undo.undo());
+    EXPECT_FALSE(undo.redo());
+    EXPECT_EQ(undo.undo_count(), 0u);
+    EXPECT_FALSE(undo.can_redo());
+}
+
+TEST(PluginCallbackGuard, AFailedDataSourceIsNotRunning)
+{
+    SpectraDataSourceDesc desc{};
+    desc.name          = "Bad Source";
+    desc.name_fn       = [](void*) -> const char* { throw std::runtime_error("no name"); };
+    desc.start_fn      = [](void*) {};
+    desc.stop_fn       = [](void*) { throw std::runtime_error("no stop"); };
+    desc.is_running_fn = [](void* running) { return *static_cast<int*>(running); };
+    desc.poll_fn       = [](SpectraDataPoint*, size_t, void*) -> size_t { return 0; };
+    desc.build_ui_fn   = [](void*) { throw std::runtime_error("no ui"); };
+    int running        = 1;
+    desc.user_data     = &running;
+
+    DataSourceRegistry reg;
+    ASSERT_EQ(spectra_register_data_source(&reg, &desc), 0);
+    ASSERT_NE(reg.find("Bad Source"), nullptr);
+    reg.find("Bad Source")->build_ui();
+    reg.unregister_source("Bad Source");
+    EXPECT_EQ(reg.count(), 0u);
+
+    desc.name_fn       = nullptr;
+    desc.is_running_fn = [](void*) -> int { throw std::runtime_error("no state"); };
+    ASSERT_EQ(spectra_register_data_source(&reg, &desc), 0);
+    EXPECT_FALSE(reg.find("Bad Source")->is_running());
+    EXPECT_TRUE(reg.poll_all().empty());
 }

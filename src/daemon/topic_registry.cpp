@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <limits>
 
 namespace spectra::daemon
 {
@@ -84,6 +85,10 @@ TopicRegistry::DeclareResult TopicRegistry::declare_locked(const std::string& na
         it->second.total_samples = 0;
     }
     // A publisher that starts again may count x anew.
+    if (it->second.ring.empty())
+        it->second.x_before.reset();
+    else if (it->second.last_x)
+        it->second.x_before = it->second.last_x;
     it->second.last_x.reset();
     it->second.max_x.reset();
     it->second.x_forward        = 0.0;
@@ -101,8 +106,11 @@ bool TopicRegistry::publish(const std::string&              name,
                             const std::vector<double>&      samples,
                             ipc::TopicKind*                 kind_out,
                             std::vector<TopicSubscription>* subs_out,
-                            uint64_t                        publish_ns)
+                            uint64_t                        publish_ns,
+                            std::vector<double>*            gap_out)
 {
+    if (gap_out)
+        gap_out->clear();
     std::lock_guard<std::mutex> lk(mutex_);
     auto                        it = topics_.find(name);
     if (it == topics_.end())
@@ -125,6 +133,20 @@ bool TopicRegistry::publish(const std::string&              name,
             t.ewma_dt_ns = 0.9 * t.ewma_dt_ns + 0.1 * dt;
     }
     t.last_publish_ns = std::max(t.last_publish_ns, now);
+
+    // The first sample after a declare().
+    if (t.x_before && !samples.empty())
+    {
+        if (samples[0] < *t.x_before)
+        {
+            std::vector<double> gap(stride, std::numeric_limits<double>::quiet_NaN());
+            gap[0] = samples[0];
+            t.ring.insert(t.ring.end(), gap.begin(), gap.end());
+            if (gap_out)
+                *gap_out = std::move(gap);
+        }
+        t.x_before.reset();
+    }
 
     // Append to ring (bounded).
     t.ring.insert(t.ring.end(), samples.begin(), samples.end());
@@ -150,6 +172,13 @@ bool TopicRegistry::publish(const std::string&              name,
     if (subs_out)
         *subs_out = t.subs;
     return true;
+}
+
+bool TopicRegistry::is_owner(const std::string& name, uint64_t client_id) const
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+    auto                        it = topics_.find(name);
+    return it != topics_.end() && it->second.owner_client_id == client_id;
 }
 
 void TopicRegistry::on_client_disconnect(uint64_t client_id)

@@ -81,6 +81,15 @@ class Px4LogFields : public Px4TopicLister
     std::vector<std::string> topic_fields(const std::string& topic,
                                           uint8_t            multi_id = 0) const override;
 
+    bool field_samples(const std::string&   topic,
+                       uint8_t              multi_id,
+                       const std::string&   path,
+                       std::vector<double>& times,
+                       std::vector<double>& values) const override
+    {
+        return read(topic, path, -1, multi_id, times, values);
+    }
+
     // The instances of `topic` in the log, ordered by id.
     std::vector<Px4TopicInstance> topic_instances(const std::string& topic) const;
     // px4_choose_instance() over topic_instances(); 0 when there are none.

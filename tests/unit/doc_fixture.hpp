@@ -55,18 +55,19 @@ inline void build_fixture_figure(Figure& fig)
     a.text(1.0f, 2.0f, "note").color(Color{0.2f, 0.4f, 0.6f, 1.0f}).font_size(14.0f);
     a.annotate("peak", 3.0f, 4.0f, 5.0f, 6.0f);
 
-    a.line(x, y).label("line").width(3.0f).line_style(LineStyle::Dashed);
+    // The marker size of the lines is that of the saved files: the default then.
+    a.line(x, y).label("line").width(3.0f).line_style(LineStyle::Dashed).marker_size(6.0f);
     a.scatter(x, y).label("scatter").color(Color{0.9f, 0.1f, 0.1f, 1.0f}).size(9.0f);
     a.band(x, y, fixture_ramp(8, 0.5f, 2.0f)).fill_opacity(0.5f);
     a.stem(x, y).baseline(1.0f).show_heads(false);
     // Off, as in the saved files: it was the default then.
-    a.chunked_line().set_data(x, y).enable_lod(false);
+    a.chunked_line().set_data(x, y).enable_lod(false).marker_size(6.0f);
     a.shapes().rect(0.0f, 0.0f, 1.0f, 1.0f).circle(2.0f, 2.0f, 0.5f);
     a.series_mut().push_back(std::make_unique<CustomSeries>("plugin_type"));
 
     Axes& twin = a.twinx();
     twin.ylabel("right");
-    twin.line(x, x).label("on the twin");
+    twin.line(x, x).label("on the twin").marker_size(6.0f);
 
     // ── 2D axes, cell 1: grids and statistics ──
     Axes& b = fig.subplot(2, 2, 2);
@@ -101,7 +102,7 @@ inline void add_sample_variety(Figure& fig)
     const auto x = fixture_ramp(10, 1.0f);
     const auto y = fixture_ramp(10, 2.0f, -3.0f);
     Axes&      d = fig.subplot(2, 2, 3);
-    d.line(x, y).x_offset(1.0e9).y_offset(-5.0);
+    d.line(x, y).x_offset(1.0e9).y_offset(-5.0).marker_size(6.0f);
     d.scatter(x, y).color_values(fixture_ramp(10, 0.1f));
     d.bar(x, y).x_offset(100.0);
     d.contour(fixture_ramp(12, 1.0f), 4, 3)
@@ -110,7 +111,7 @@ inline void add_sample_variety(Figure& fig)
     d.imshow({}, 0, 0).set_rgba(fixture_ramp(2 * 2 * 4, 0.05f), 2, 2, 4);
     auto& c = d.chunked_line();
     c.enable_lod(false).append_batch(x, y);
-    c.x_offset(-2.0);
+    c.x_offset(-2.0).marker_size(6.0f);
 
     if (auto* a3 =
             fig.all_axes().size() > 3 ? dynamic_cast<Axes3D*>(fig.all_axes()[3].get()) : nullptr)

@@ -44,6 +44,9 @@ struct TfFrameStats
     uint64_t             age_ms{0};
     bool                 stale{false};
     bool                 ever_received{false};
+    // Why the newest sample was not taken, e.g. "invalid transform (NaN) from odom"; empty
+    // when it was.
+    std::string refused;
 
     void push(uint64_t now_ns,
               uint64_t stale_threshold_ms,
@@ -108,7 +111,8 @@ class TfBuffer
 
     TfBuffer() = default;
 
-    // When time goes back, the frame's history starts over with this sample.
+    // When time goes back, the frame's history starts over with this sample.  One that is no
+    // transform (NaN, a rotation of zeros) is refused, see TfFrameStats::refused.
     void inject_transform(const TransformStamp& ts);
     void clear();
     // Clear, but keep what /tf_static gave.

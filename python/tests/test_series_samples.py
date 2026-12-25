@@ -10,6 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import flatbuffers  # noqa: E402
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
@@ -177,6 +178,23 @@ def test_surface_list_input_matches(monkeypatch):
     assert _vec(m, 0) == xg
     assert _vec(m, 1) == yg
     assert _vec(m, 2) == [float(v) for v in range(12)]
+
+
+def test_mesh_of_a_curved_grid_without_numpy(monkeypatch):
+    from spectra import _series
+
+    x, y, z = [0.0, 1.0, 1.0, 2.0, 2.0, 3.0], [0.0, 0.0, 1.0, 1.0, 2.0, float("nan")], [5.0] * 6
+    with_numpy = read_series(_series._surface_mesh(x, y, z, 3, 2))[3]
+    monkeypatch.setattr(_series, "_numpy", lambda: None)
+    xoff, yoff, t, m = read_series(_series._surface_mesh(x, y, z, 3, 2))
+    assert t == 16                                      # MeshData
+    assert _vec(m, 0)[6:12] == [1.0, 0.0, 5.0, 0.0, 0.0, 0.0]
+    # The face with the NaN corner is left out.
+    o = m.Offset(6)
+    count, start = m.VectorLen(o), m.Vector(o)
+    indices = [m.Get(flatbuffers.number_types.Uint32Flags, start + 4 * i) for i in range(count)]
+    assert indices == [0, 2, 1, 1, 2, 3]
+    assert with_numpy.VectorLen(with_numpy.Offset(6)) == 6
 
 
 def test_line3d_and_scatter3d_send_their_tables_a_mesh_refuses_points():

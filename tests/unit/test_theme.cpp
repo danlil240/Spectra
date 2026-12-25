@@ -661,6 +661,45 @@ TEST_F(ThemeManagerTest, ApplyToImguiFollowsTransitionColors)
     ImGui::DestroyContext(ctx);
 }
 
+// Every color of ImGui comes from the theme.  A slot that apply_to_imgui() forgets keeps
+// the value of ImGui's own dark style: the text cursor was white in the Light theme, and
+// slider handles and selected text were blue in every theme.
+TEST_F(ThemeManagerTest, NoImguiColorKeepsTheDefaultOfImgui)
+{
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGuiStyle    untouched;
+    ImGui::StyleColorsDark(&untouched);
+    auto& tm = ThemeManager::instance();
+    for (const std::string& name : tm.available_themes())
+    {
+        SCOPED_TRACE(name);
+        ImGui::StyleColorsDark();
+        tm.set_theme(name);
+        tm.apply_to_imgui();
+        const ImVec4* cols = ImGui::GetStyle().Colors;
+        for (int i = 0; i < ImGuiCol_COUNT; ++i)
+        {
+            const ImVec4& def = untouched.Colors[i];
+            // Black or white may be the theme's choice as well, and so may nothing.
+            const bool plain = def.x == def.y && def.y == def.z && (def.x == 0.0f || def.x == 1.0f);
+            if (def.w == 0.0f || plain)
+                continue;
+            const ImVec4& c = cols[i];
+            EXPECT_FALSE(c.x == def.x && c.y == def.y && c.z == def.z && c.w == def.w)
+                << ImGui::GetStyleColorName(i);
+        }
+        const auto on_field = [&](ImGuiCol slot)
+        {
+            const ImVec4& c = cols[slot];
+            const ImVec4& f = cols[ImGuiCol_FrameBg];
+            return Color(c.x, c.y, c.z).contrast_ratio(Color(f.x, f.y, f.z));
+        };
+        EXPECT_GE(on_field(ImGuiCol_InputTextCursor), 4.5f);
+        EXPECT_GE(on_field(ImGuiCol_SliderGrab), 3.0f);
+    }
+    ImGui::DestroyContext(ctx);
+}
+
 // Floating ImGui windows (Topics, Log Browser, ROS panels, dialogs, menus) sit over
 // the plot canvas.  Their background must stay opaque in every theme, even with the
 // glass slider at full strength, or the curves show through the panel text.

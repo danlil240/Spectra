@@ -73,13 +73,14 @@ elseif(SPECTRA_CPACK_FLAVOR STREQUAL "px4" OR SPECTRA_CPACK_FLAVOR STREQUAL "ros
         set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY "Spectra ROS")
         # dpkg-shlibdeps finds no package for a ROS library (ROS packages carry
         # no shlibs files), so name what spectra-ros-analyze and the plugin link, and
-        # the storage plugins that read .db3 and .mcap bags.
+        # the plugins that read .db3, .mcap and compressed bags.
         # ros-environment sets ROS_DISTRO, which the app checks before it
         # loads the plugin.
         set(_ros_distro "@SPECTRA_ROS_DISTRO@")
         foreach(_pkg
                 ament-index-cpp diagnostic-msgs geometry-msgs nav-msgs rcl-interfaces rclcpp
-                ros-environment rosbag2-cpp rosbag2-storage rosbag2-storage-default-plugins
+                ros-environment rosbag2-compression rosbag2-compression-zstd rosbag2-cpp
+                rosbag2-storage rosbag2-storage-default-plugins
                 rosidl-typesupport-introspection-cpp sensor-msgs std-msgs tf2-msgs
                 visualization-msgs)
             string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", ros-${_ros_distro}-${_pkg}")

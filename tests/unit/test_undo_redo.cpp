@@ -550,3 +550,23 @@ TEST(UndoManager, RemoveIfDropsFromBothStacks)
     EXPECT_FALSE(mgr.can_undo());
     EXPECT_FALSE(mgr.can_redo());
 }
+
+// ─── The figure an action opened ─────────────────────────────────────────────
+
+// While it is undone, closing the figure must not take the way back; once it is
+// redone, it goes with its figure again.
+TEST(UndoManager, AnActionThatOpenedAFigureNamesItOnlyWhileItIsOpen)
+{
+    UndoManager mgr;
+    UndoAction  opened  = about_figure(7, {"New figure", [] {}, [] {}});
+    opened.opens_figure = true;
+    const auto about_it = [](const UndoAction& a) { return a.only_about(7); };
+    mgr.push(std::move(opened));
+
+    ASSERT_TRUE(mgr.undo());
+    mgr.remove_if(about_it);
+    ASSERT_TRUE(mgr.can_redo());
+    ASSERT_TRUE(mgr.redo());
+    mgr.remove_if(about_it);
+    EXPECT_FALSE(mgr.can_undo());
+}

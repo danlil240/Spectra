@@ -114,7 +114,8 @@ void main()
     float aa = 1.0 / ps;
 
     float dist = d;
-    if (dash_count > 0 && dash_total > 0.0)
+    bool  lone = (nb & 32u) != 0u;   // a dot, whatever the dashes
+    if (dash_count > 0 && dash_total > 0.0 && !lone)
     {
         vec2  ab  = b - a;
         float len = length(ab);
@@ -124,7 +125,10 @@ void main()
         dist      = length(vec2(max(s, 0.0), d));
     }
 
-    float alpha = 1.0 - smoothstep(half_w, half_w + aa, dist);
+    // It is centred half a logical pixel outside the line, so that the drawn width
+    // is line_width + 1 px at every pixel scale (as in LINE_AA_EXTRA_PX).
+    float edge  = half_w + 0.5;
+    float alpha = 1.0 - smoothstep(edge - 0.5 * aa, edge + 0.5 * aa, dist);
     if (alpha < 0.002)
         discard;
 

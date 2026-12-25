@@ -3,7 +3,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <limits>
 #include <string>
+#include <vector>
 
 #include "ui/automation/automation_json.hpp"
 
@@ -129,6 +132,39 @@ TEST(AutomationJsonGetString, MalformedEscapesKeptLiterally)
     EXPECT_EQ(get_label("{\"label\":\"abc\\"), "abc\\");
 }
 
+TEST(AutomationJsonGetInt, ANumberThatDoesNotFitIsTheNearestInt)
+{
+    EXPECT_EQ(json_get_int(R"({"n":1e300})", "n"), std::numeric_limits<int>::max());
+    EXPECT_EQ(json_get_int(R"({"n":-4000000000})", "n"), std::numeric_limits<int>::min());
+    EXPECT_EQ(json_get_int(R"({"n":"nan"})", "n", 7), 7);
+    EXPECT_EQ(json_get_int(R"({"n":-3})", "n"), -3);
+}
+
+TEST(AutomationJsonGetFloatArray, AnEntryThatIsNoNumberIsNamed)
+{
+    std::vector<float> out;
+    std::string        error;
+    EXPECT_TRUE(json_get_float_array(R"({"x":[1, -2.5e1 ,3 ]})", "x", out, error));
+    EXPECT_EQ(out, (std::vector<float>{1.0f, -25.0f, 3.0f}));
+    EXPECT_TRUE(json_get_float_array(R"({"x":[]})", "x", out, error));
+    EXPECT_TRUE(out.empty());
+    EXPECT_TRUE(json_get_float_array(R"({"y":[1]})", "x", out, error));
+    EXPECT_TRUE(out.empty());
+    // Python's json writes a gap like this.
+    EXPECT_TRUE(json_get_float_array(R"({"x":[1,NaN,-Infinity]})", "x", out, error)) << error;
+    ASSERT_EQ(out.size(), 3u);
+    EXPECT_TRUE(std::isnan(out[1]));
+    EXPECT_TRUE(std::isinf(out[2]));
+
+    EXPECT_FALSE(json_get_float_array(R"({"x":[1,"a",3]})", "x", out, error));
+    EXPECT_EQ(error, "x[1] is not a number: \"a\"");
+    EXPECT_FALSE(json_get_float_array(R"({"x":[1,2,null]})", "x", out, error));
+    EXPECT_EQ(error, "x[2] is not a number: null");
+    EXPECT_FALSE(json_get_float_array(R"({"x":[1e39]})", "x", out, error));
+    EXPECT_EQ(error, "x[0] is not a number: 1e39");
+    EXPECT_FALSE(json_get_float_array(R"({"x":[[1,2],[3,4]]})", "x", out, error));
+}
+
 TEST(AutomationJsonGetString, NonStringValuesReturnedRaw)
 {
     const std::string json = R"({"figure_id":3,"x":-1.5e2,"flag":true})";
@@ -136,6 +172,8 @@ TEST(AutomationJsonGetString, NonStringValuesReturnedRaw)
     EXPECT_EQ(json_get_uint64(json, "figure_id"), 3u);
     EXPECT_DOUBLE_EQ(json_get_number(json, "x"), -150.0);
     EXPECT_EQ(json_get_string(json, "flag"), "true");
+    EXPECT_EQ(json_get_string(R"({"label":null})", "label"), "");
+    EXPECT_EQ(json_get_string(R"({"label":"null"})", "label"), "null");
 }
 
 TEST(AutomationJsonEscape, EscapesControlCharacters)

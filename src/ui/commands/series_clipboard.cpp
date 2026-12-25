@@ -127,6 +127,7 @@ SeriesSnapshot SeriesClipboard::snapshot(const Series& series)
         snap.bar_baseline    = bars->baseline();
         snap.bar_orientation = bars->orientation();
         snap.bar_categories  = bars->categories();
+        snap.bar_bottoms     = bars->bottoms();
         snap.x_data          = bars->bar_positions();
         snap.y_data          = bars->bar_heights();
     }
@@ -138,6 +139,7 @@ SeriesSnapshot SeriesClipboard::snapshot(const Series& series)
         snap.hist_bins       = hist->bins();
         snap.hist_cumulative = hist->cumulative();
         snap.hist_density    = hist->density();
+        snap.hist_range      = hist->bin_range();
         snap.y_data          = hist->raw_values();
     }
 
@@ -207,7 +209,8 @@ Series* SeriesClipboard::paste_to(AxesBase& axes_base, const SeriesSnapshot& sna
             s.bar_width(snap.bar_width)
                 .baseline(snap.bar_baseline)
                 .orientation(snap.bar_orientation)
-                .gradient(snap.gradient);
+                .gradient(snap.gradient)
+                .bottoms(snap.bar_bottoms);
             s.fill_style(snap.fill);
             if (!snap.bar_categories.empty())
                 s.categories(snap.bar_categories);
@@ -218,6 +221,8 @@ Series* SeriesClipboard::paste_to(AxesBase& axes_base, const SeriesSnapshot& sna
             auto& s = axes_2d->histogram(snap.y_data, snap.hist_bins);
             apply_style(s, snap);
             s.cumulative(snap.hist_cumulative).density(snap.hist_density).gradient(snap.gradient);
+            if (snap.hist_range)
+                s.bin_range(snap.hist_range->first, snap.hist_range->second);
             s.fill_style(snap.fill);
             return &s;
         }

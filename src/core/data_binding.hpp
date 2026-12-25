@@ -13,12 +13,22 @@
 //   ulog://<topic>[/<multi_id>].<field>   PX4 ULog field of the open log, e.g.
 //                                         ulog://vehicle_attitude.q[0] or
 //                                         ulog://sensor_gps/1.lat (instance 1)
+//   log://<topic>.<field>                 field of another recording (MCAP, ROS 2
+//                                         bag) that is open, e.g.
+//                                         log:///imu.angular_velocity.x
+//
+// "read" of a CSV file says how to read it where the user chose that:
+// csv://<file name>?read=header:6;separator:tab#<column> (csv_options_text()).
+// "steps" holds the transforms applied to the data since it was read
+// (ui/commands/transform_steps.hpp): csv://<file name>?x=<column>&steps=Scale:2#<column>,
+// ulog://<topic>.<field>?steps=Scale:2.
 //
 // Components are percent-encoded where needed ('%', '#', '?', '&', '=' and
 // control characters), so file and column names may contain any character.
-// The CSV file is stored by name only, so a teammate's copy in another
-// directory still matches; with a path where the name alone would find another
-// file.  See docs/layouts.md.
+// While its series is open, a binding names the CSV file by its full path.  A
+// layout file stores the name only, so a teammate's copy in another directory
+// still matches; with a path where the name alone would find another file
+// (keep_csv_files()).  See docs/layouts.md.
 
 #include <optional>
 #include <string>
@@ -32,25 +42,30 @@ enum class BindingScheme
     Topic,
     Csv,
     Ulog,
+    Log,
 };
 
 struct DataBinding
 {
     BindingScheme scheme = BindingScheme::Topic;
-    // topic: topic name.  csv: file name.  ulog: ULog topic (message) name.
+    // topic: topic name.  csv: file name.  ulog, log: topic (message) name.
     std::string source;
-    // csv: y column.  ulog: field path.  topic: unused.
+    // csv: y column.  ulog, log: field path.  topic: unused.
     std::string field;
     // csv: x column ("" = row index).  Unused otherwise.
     std::string x_field;
     // csv: "dmy" or "mdy" when the dates of the x column can be read either way
     // (10/03/2024): how they were read.  "" otherwise.
     std::string x_dates;
+    // csv, ulog, log: the transforms applied to the column.  "" = none.
+    std::string steps{};
+    // csv: the options the file is read with.  "" = automatic.
+    std::string read{};
 
     bool operator==(const DataBinding&) const = default;
 };
 
-// URI scheme name without "://" ("topic", "csv", "ulog").
+// URI scheme name without "://" ("topic", "csv", "ulog", "log").
 const char* binding_scheme_name(BindingScheme scheme);
 
 // Parses a binding URI.  Returns nullopt (and a reason in *error) for an empty
@@ -65,5 +80,14 @@ std::string topic_binding_uri(std::string_view topic_name);
 std::string csv_binding_uri(std::string_view file_name,
                             std::string_view x_column,
                             std::string_view y_column);
+
+// "imu.csv" of "/runs/1/imu.csv", and "imu" of it.
+std::string_view csv_file_name(std::string_view source);
+std::string_view csv_file_stem(std::string_view source);
+// True when two sources of csv:// bindings are one file: the same path, or the
+// same name when one of them has no folder (files of earlier versions).
+bool same_csv_source(std::string_view a, std::string_view b);
+// The same for two binding URIs: same_csv_source() and all that follows it.
+bool same_csv_binding(std::string_view a, std::string_view b);
 
 }   // namespace spectra

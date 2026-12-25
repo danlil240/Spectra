@@ -337,7 +337,7 @@ class TopicEchoPanel
 
     // ---------- ImGui draw helpers (SPECTRA_USE_IMGUI guard in .cpp) ----
 
-    void draw_controls();
+    void draw_controls(bool type_at_right);
     void draw_view_mode_bar();
     void draw_message_list(const Messages& snap, const EchoMessage& shown);
     void draw_message_content(const std::shared_ptr<const EchoMessage>& msg);

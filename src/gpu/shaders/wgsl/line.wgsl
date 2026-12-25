@@ -158,17 +158,45 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
         }
     }
 
+    // Point i-3, which only tells whether point i-2 is alone.
+    let before    = segment_index - 3;
+    var ok_before = false;
+    if connected && ok[0] && !ok[1] && before >= i32(series_pc.poly_first) {
+        let p     = load_point(before);
+        ok_before = finite_f32(p.x) && finite_f32(p.y);
+    }
+
     var segs: array<vec4<f32>, 5>;
     var drawable = false;
     var nb       = 0u;
     for (var k = 0; k < 5; k++) {
         segs[k] = vec4<f32>(0.0);
-        if !(ok[k] && ok[k + 1]) { continue; }
-        let clipped = clip_segment(pts[k], pts[k + 1], viewport_size);
+        // A sample between two gaps is drawn as a segment without length, see
+        // line.vert.
+        let idx  = segment_index - 2 + k;
+        var p    = k;
+        var q    = k + 1;
+        var lone = connected && ok[k] != ok[k + 1] && idx < i32(last_idx);
+        if lone && ok[k] {
+            var joined = ok_before;
+            if k > 0 {
+                joined = ok[k - 1];
+            }
+            lone = !joined;
+            q    = k;
+        } else if lone {
+            lone = idx + 1 == i32(last_idx);
+            p    = k + 1;
+        }
+        if !(lone || (ok[k] && ok[k + 1])) { continue; }
+        let clipped = clip_segment(pts[p], pts[q], viewport_size);
         if !clipped.exists { continue; }
         segs[k] = clipped.seg;
         if k == 2 {
             drawable = true;
+            if lone {
+                nb = nb | 32u;
+            }
         } else {
             nb = nb | (1u << u32(k));
         }
@@ -210,10 +238,12 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     if has_phase() {
         out.phase = vertex_data[segment_index * 3 + 2];
     }
-    // The dashes count from the point, also when the segment was cut.
-    if drawable && series_pc.dash_total > 0.0 && any(s0 != pts[2]) {
-        let t     = out.phase + distance(pts[2], s0);
-        out.phase = t - series_pc.dash_total * floor(t / series_pc.dash_total);
+    // The dashes count from the point, also when the segment was cut.  One that is
+    // too far away to count from leaves them where the cut is.
+    let cut = distance(pts[2], s0);
+    if drawable && series_pc.dash_total > 0.0 && cut > 0.0 {
+        let t     = out.phase + cut;
+        out.phase = select(0.0, t - series_pc.dash_total * floor(t / series_pc.dash_total), cut < 1e7);
     }
 
     return out;
@@ -276,7 +306,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let aa     = 1.0 / ps;
 
     var dist = d;
-    if series_pc.dash_count > 0 && series_pc.dash_total > 0.0 {
+    let lone = (nb & 32u) != 0u;   // a dot, whatever the dashes
+    if series_pc.dash_count > 0 && series_pc.dash_total > 0.0 && !lone {
         let ab  = b - a;
         let len = length(ab);
         var dir = vec2<f32>(1.0, 0.0);
@@ -288,7 +319,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         dist  = length(vec2<f32>(max(s, 0.0), d));
     }
 
-    let alpha = 1.0 - smoothstep(half_w, half_w + aa, dist);
+    // Centred half a logical pixel outside the line, as in line.frag.
+    let edge  = half_w + 0.5;
+    let alpha = 1.0 - smoothstep(edge - 0.5 * aa, edge + 0.5 * aa, dist);
     if alpha < 0.002 { discard; }
 
     return vec4<f32>(series_pc.color.rgb, series_pc.color.a * series_pc.opacity * alpha);

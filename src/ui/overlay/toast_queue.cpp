@@ -145,8 +145,8 @@ void ToastQueue::update(float dt)
     poll_watches(dt);
     for (auto& t : toasts_)
     {
-        if (!t.paused)
-            t.age += dt;
+        // Under a resting pointer it stays, once it is faded in.
+        t.age += t.paused ? std::clamp(FADE_IN - t.age, 0.0f, dt) : dt;
     }
     toasts_.erase(
         std::remove_if(toasts_.begin(),
@@ -165,6 +165,11 @@ void ToastQueue::set_paused(uint64_t id, bool paused)
             return;
         }
     }
+}
+
+void ToastQueue::dismiss_replacing(const std::string& key)
+{
+    std::erase_if(toasts_, [&key](const Toast& t) { return t.replace_key == key; });
 }
 
 bool ToastQueue::dismiss(uint64_t id)
@@ -231,6 +236,18 @@ std::string ToastQueue::folder_detail(const std::string& path)
     if (folder.size() > MAX_CHARS)
         folder = "..." + folder.substr(folder.size() - (MAX_CHARS - 3));
     return "in " + folder;
+}
+
+std::string ToastQueue::names_detail(const std::string&              intro,
+                                     const std::vector<std::string>& names)
+{
+    constexpr size_t MAX_NAMES = 3;
+    std::string      out;
+    for (size_t i = 0; i < std::min(names.size(), MAX_NAMES); ++i)
+        out += (i == 0 ? intro : ", ") + names[i];
+    if (names.size() > MAX_NAMES)
+        out += " and " + std::to_string(names.size() - MAX_NAMES) + " more";
+    return out;
 }
 
 }   // namespace spectra::ui

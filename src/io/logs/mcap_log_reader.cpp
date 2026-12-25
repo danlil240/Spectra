@@ -8,6 +8,15 @@
 #include <unordered_map>
 
 #ifdef SPECTRA_HAS_MCAP
+    #include <cstdio>
+    #include <cstring>
+    #include <deque>
+    #include <fstream>
+    #include <limits>
+    #include <stdexcept>
+
+    #include "core/utf8_path.hpp"
+
     #define MCAP_IMPLEMENTATION
     #include <mcap/mcap.hpp>
     #include <nlohmann/json.hpp>
@@ -116,7 +125,57 @@ bool McapLogReader::open(const std::string& path)
 namespace
 {
 
-constexpr size_t MAX_WARNINGS = 16;
+constexpr size_t MAX_WARNINGS     = 16;
+constexpr int    MAX_JSON_NESTING = 64;
+
+// The file as the library reads it, but for damaged chunks: it allocates
+// whatever size a chunk says it unpacks to.
+class LogFile final : public mcap::IReadable
+{
+   public:
+    explicit LogFile(std::ifstream& stream) : file_(stream) {}
+
+    uint64_t size() const override { return file_.size(); }
+
+    uint64_t read(std::byte** output, uint64_t offset, uint64_t size) override
+    {
+        const uint64_t n = file_.read(output, offset, size);
+        // First the type and length of a record are read, then the record.
+        if (offset == chunk_at_ && !sizes_fit({*output, static_cast<size_t>(n)}))
+            throw std::runtime_error("A chunk of this file is damaged");
+        const bool chunk = size == RECORD_HEAD && n == RECORD_HEAD
+                           && mcap::OpCode(**output) == mcap::OpCode::Chunk;
+        chunk_at_ = chunk ? offset + RECORD_HEAD : 0;
+        return n;
+    }
+
+   private:
+    static constexpr uint64_t RECORD_HEAD = 1 + 8;
+
+    static bool sizes_fit(std::span<const std::byte> chunk)
+    {
+        static constexpr size_t   SIZE_AT          = 8 + 8;             // after two times
+        static constexpr size_t   COMPRESSION_AT   = SIZE_AT + 8 + 4;   // after a checksum
+        static constexpr uint64_t ALWAYS_FINE      = 64ull << 20;
+        static constexpr uint64_t BEST_COMPRESSION = 1000;
+        const auto                number           = [&](size_t at, size_t bytes)
+        {
+            uint64_t v = 0;
+            for (size_t i = bytes; i-- > 0;)
+                v = v << 8 | std::to_integer<uint64_t>(chunk[at + i]);
+            return v;
+        };
+        if (chunk.size() < COMPRESSION_AT + 4 + 8)
+            return true;   // the library says what is wrong with it
+        const uint64_t size = number(SIZE_AT, 8);
+        if (number(COMPRESSION_AT, 4) == 0)
+            return size <= number(COMPRESSION_AT + 4, 8);
+        return size <= std::max<uint64_t>(ALWAYS_FINE, uint64_t{chunk.size()} * BEST_COMPRESSION);
+    }
+
+    mcap::FileStreamReader file_;
+    uint64_t               chunk_at_ = 0;   // the chunk whose head was read last
+};
 
 struct FieldColumn
 {
@@ -135,42 +194,66 @@ struct ChannelState
     };
 
     Kind                                    kind = Kind::Skip;
-    std::string                             topic;
+    mcap::ChannelPtr                        channel;
+    mcap::SchemaPtr                         message_schema;
+    std::string                             topic;   // tells channels of one topic apart
     ros2msg::Schema                         schema;
     std::vector<FieldColumn>                columns;   // first-seen order
     std::unordered_map<std::string, size_t> by_path;
-    std::vector<double>                     times;            // one per message
-    std::vector<std::string>                skipped_arrays;   // paths of those too long to list
-    size_t                                  decode_failures = 0;
-    std::string                             first_failure;
+    size_t                                  next = 0;   // where the next value goes, probably
+    std::vector<double>                     times;      // one per message
+    // Those too long to list: path and most values.
+    std::vector<std::pair<std::string, size_t>> skipped_arrays;
+    size_t                                      decode_failures = 0;
+    std::string                                 first_failure;
 
     FieldColumn& column(std::string_view path, std::string_view type)
     {
-        auto it = by_path.find(std::string(path));
-        if (it != by_path.end())
-            return columns[it->second];
-        by_path.emplace(std::string(path), columns.size());
-        columns.push_back(FieldColumn{std::string(path), std::string(type), {}});
-        return columns.back();
+        // Messages of a topic list their fields in the same order, as a rule.
+        if (next >= columns.size() || columns[next].path != path)
+        {
+            const auto [it, added] = by_path.try_emplace(std::string(path), columns.size());
+            if (added)
+                columns.push_back(FieldColumn{std::string(path), std::string(type), {}});
+            next = it->second;
+        }
+        return columns[next++];
     }
 
-    // A value of the message whose time was added to `times` last.
+    void begin_message(double time)
+    {
+        times.push_back(time);
+        next = 0;
+    }
+
+    // A value of the message that began last.
     void append(std::string_view path, std::string_view type, double v)
     {
         column(path, type).data.append(static_cast<uint32_t>(times.size() - 1), v);
     }
 
-    void skip_array(std::string_view path)
+    void skip_array(std::string_view path, size_t values)
     {
-        if (skipped_arrays.size() < 64
-            && std::find(skipped_arrays.begin(), skipped_arrays.end(), path)
-                   == skipped_arrays.end())
-            skipped_arrays.emplace_back(path);
+        const auto it = std::find_if(skipped_arrays.begin(),
+                                     skipped_arrays.end(),
+                                     [&](const auto& a) { return a.first == path; });
+        if (it != skipped_arrays.end())
+            it->second = std::max(it->second, values);
+        else if (skipped_arrays.size() < 64)
+            skipped_arrays.emplace_back(path, values);
     }
 };
 
-void flatten_json(const nlohmann::json& j, std::string& path, size_t max_array, ChannelState& state)
+// False when it is nested too deeply; the values above that are listed.
+bool flatten_json(const nlohmann::json& j,
+                  std::string&          path,
+                  size_t                max_array,
+                  ChannelState&         state,
+                  int                   depth = 0)
 {
+    if (depth > MAX_JSON_NESTING)
+        return false;
+    bool ok = true;
     switch (j.type())
     {
         case nlohmann::json::value_t::number_integer:
@@ -188,7 +271,7 @@ void flatten_json(const nlohmann::json& j, std::string& path, size_t max_array, 
                 if (!path.empty())
                     path += '.';
                 path += it.key();
-                flatten_json(it.value(), path, max_array, state);
+                ok = flatten_json(it.value(), path, max_array, state, depth + 1) && ok;
                 path.resize(mark);
             }
             break;
@@ -196,27 +279,28 @@ void flatten_json(const nlohmann::json& j, std::string& path, size_t max_array, 
             if (j.size() > max_array)
             {
                 if (j.front().is_number() || j.front().is_structured())
-                    state.skip_array(path);
+                    state.skip_array(path, j.size());
                 break;
             }
             for (size_t i = 0; i < j.size(); ++i)
             {
                 const size_t mark = path.size();
                 path += '[' + std::to_string(i) + ']';
-                flatten_json(j[i], path, max_array, state);
+                ok = flatten_json(j[i], path, max_array, state, depth + 1) && ok;
                 path.resize(mark);
             }
             break;
         default:   // string, null, binary, discarded
             break;
     }
+    return ok;
 }
 
 // Base type of a ros2msg field for display: "float64[3]" → "float64".
-std::string base_type_name(const ros2msg::FieldDef& f)
+std::string_view base_type_name(const ros2msg::FieldDef& f)
 {
-    auto lb = f.type_name.find('[');
-    return lb == std::string::npos ? f.type_name : f.type_name.substr(0, lb);
+    const std::string_view name = f.type_name;
+    return name.substr(0, name.find('['));
 }
 
 // A chunk codec this build cannot read ("unsupported compression: zstd"):
@@ -254,6 +338,7 @@ bool McapLogReader::open(const std::string& path)
     columns_.clear();
     times_.clear();
     warnings_.clear();
+    left_out_.clear();
     error_.clear();
 
     auto warn = [this](std::string msg)
@@ -263,13 +348,26 @@ bool McapLogReader::open(const std::string& path)
             warnings_.push_back(std::move(msg));
     };
 
+    std::ifstream stream(path_from_utf8(path), std::ios::binary);
+    if (!stream.is_open())
+        return fail("Cannot open the file");
+    LogFile          file(stream);
     mcap::McapReader reader;
-    if (auto st = reader.open(path); !st.ok())
+    if (auto st = reader.open(file); !st.ok())
         return fail(st.message);
+
+    // A recording that was cut off or never closed lacks the bytes at its end.
+    std::byte* end   = nullptr;
+    const bool whole = file.read(&end, file.size() - sizeof(mcap::Magic), sizeof(mcap::Magic))
+                           == sizeof(mcap::Magic)
+                       && std::memcmp(end, mcap::Magic, sizeof(mcap::Magic)) == 0;
 
     std::vector<std::string> problems;
     auto                     on_problem = [&](const mcap::Status& st)
     {
+        // The record that goes past the end of such a file is no news.
+        if (!whole && st.message.find("bytes remaining") != std::string::npos)
+            return;
         if (problems.size() < 4 * MAX_WARNINGS)
             problems.push_back(explain_problem(st.message));
     };
@@ -279,21 +377,46 @@ bool McapLogReader::open(const std::string& path)
     // cancelled.
     (void)reader.readSummary(mcap::ReadSummaryMethod::NoFallbackScan, [](const mcap::Status&) {});
 
-    std::unordered_map<mcap::ChannelId, ChannelState> channels;
-    ros2msg::DecodeOptions                            decode_opts;
+    std::unordered_map<mcap::ChannelId, ChannelState*> channels;
+    std::deque<ChannelState>                           states;   // stay where they are
+    ros2msg::DecodeOptions                             decode_opts;
     decode_opts.max_array_elements = options_.max_array_elements;
 
     auto state_for = [&](const mcap::MessageView& mv) -> ChannelState&
     {
-        auto [it, inserted] = channels.try_emplace(mv.channel->id);
-        ChannelState& s     = it->second;
-        if (!inserted)
-            return s;
+        ChannelState*& known = channels[mv.channel->id];
+        if (known)
+            return *known;
 
-        s.topic                = mv.channel->topic;
-        const auto& encoding   = mv.channel->messageEncoding;
-        const auto* schema     = mv.schema.get();
-        const auto  schema_enc = schema ? schema->encoding : std::string();
+        const auto& encoding = mv.channel->messageEncoding;
+        const auto* schema   = mv.schema.get();
+        // Each publisher of a topic may have a channel of its own: one list of
+        // fields, unless their messages differ.
+        const auto same_topic = [&](const ChannelState& s)
+        { return s.channel->topic == mv.channel->topic; };
+        const auto same_messages = [&](const ChannelState& s)
+        {
+            return same_topic(s) && s.channel->messageEncoding == encoding
+                   && (s.message_schema == mv.schema
+                       || (s.message_schema && schema && s.message_schema->name == schema->name
+                           && s.message_schema->encoding == schema->encoding
+                           && s.message_schema->data == schema->data));
+        };
+        if (const auto it = std::find_if(states.begin(), states.end(), same_messages);
+            it != states.end())
+        {
+            known = &*it;
+            return *known;
+        }
+        const auto    others = std::count_if(states.begin(), states.end(), same_topic);
+        ChannelState& s      = states.emplace_back();
+        known                = &s;
+        s.channel            = mv.channel;
+        s.message_schema     = mv.schema;
+        s.topic              = mv.channel->topic;
+        if (others > 0)
+            s.topic += " (" + std::to_string(others + 1) + ")";
+        const auto schema_enc = schema ? schema->encoding : std::string();
         if (encoding == "json")
         {
             s.kind = ChannelState::Kind::Json;
@@ -324,6 +447,8 @@ bool McapLogReader::open(const std::string& path)
     const auto      file_size = static_cast<double>(std::filesystem::file_size(path, ec));
     const uint64_t  total     = reader.statistics() ? reader.statistics()->messageCount : 0;
     uint64_t        count     = 0;
+    uint64_t        first_ns  = std::numeric_limits<uint64_t>::max();
+    uint64_t        last_ns   = 0;
 
     std::string path_buf;
     auto        messages = reader.readMessages(on_problem);
@@ -342,13 +467,15 @@ bool McapLogReader::open(const std::string& path)
                           : mv.messageOffset.chunkOffset.value_or(mv.messageOffset.offset);
             hooks_.bytes_read->store(at, std::memory_order_relaxed);
         }
+        first_ns = std::min(first_ns, mv.message.logTime);
+        last_ns  = std::max(last_ns, mv.message.logTime);
         if (!mv.channel)
             continue;
         ChannelState& s = state_for(mv);
         if (s.kind == ChannelState::Kind::Skip)
             continue;
 
-        s.times.push_back(static_cast<double>(mv.message.logTime) * 1e-9);
+        s.begin_message(static_cast<double>(mv.message.logTime) * 1e-9);
         const auto*  bytes = mv.message.data;
         const size_t size  = static_cast<size_t>(mv.message.dataSize);
 
@@ -366,13 +493,16 @@ bool McapLogReader::open(const std::string& path)
             else
             {
                 path_buf.clear();
-                flatten_json(j, path_buf, options_.max_array_elements, s);
+                ok = flatten_json(j, path_buf, options_.max_array_elements, s);
+                if (!ok)
+                    err = "nested too deeply";
             }
         }
         else
         {
-            decode_opts.on_skipped_array = [&s](std::string_view p, size_t) { s.skip_array(p); };
-            ok                           = ros2msg::decode_cdr(
+            decode_opts.on_skipped_array = [&s](std::string_view p, size_t n)
+            { s.skip_array(p, n); };
+            ok = ros2msg::decode_cdr(
                 s.schema,
                 std::span<const std::byte>(bytes, size),
                 [&](std::string_view p, double v, const ros2msg::FieldDef& f)
@@ -385,34 +515,38 @@ bool McapLogReader::open(const std::string& path)
     }
     reader.close();
 
+    if (!whole && count == 0)
+        return fail("The file was cut off before its first message");
+    if (!whole)
+    {
+        char at[32];
+        std::snprintf(at, sizeof(at), "%.1f s", static_cast<double>(last_ns - first_ns) * 1e-9);
+        warnings_.insert(warnings_.begin(),
+                         "The recording is incomplete: it was read up to " + std::string(at)
+                             + ". The file was cut off or never closed");
+    }
     for (auto& p : problems)
         warn(p);
 
     // Topics sorted by name; fields in first-seen order within a topic.
     std::vector<ChannelState*> ordered;
-    for (auto& [id, s] : channels)
+    for (ChannelState& s : states)
         ordered.push_back(&s);
     std::sort(ordered.begin(),
               ordered.end(),
               [](const ChannelState* a, const ChannelState* b) { return a->topic < b->topic; });
 
-    std::vector<std::string> left_out;
     for (ChannelState* s : ordered)
     {
         if (s->decode_failures > 0)
             warn(s->topic + ": " + std::to_string(s->decode_failures)
                  + " message(s) could not be fully decoded (" + s->first_failure + ")");
-        if (!s->skipped_arrays.empty())
-        {
-            std::string names;
-            for (size_t i = 0; i < s->skipped_arrays.size() && i < 4; ++i)
-                names += (i ? ", " : "") + s->skipped_arrays[i];
-            if (s->skipped_arrays.size() > 4)
-                names += ", ...";
-            left_out.push_back(s->topic + ": arrays with more than "
-                               + std::to_string(options_.max_array_elements)
-                               + " values are not listed (" + names + ")");
-        }
+        for (const auto& [array, values] : s->skipped_arrays)
+            left_out_.push_back(
+                {s->topic,
+                 array,
+                 "an array of " + std::to_string(values) + " values; those with more than "
+                     + std::to_string(options_.max_array_elements) + " are not listed"});
         times_.push_back(std::move(s->times));
         for (auto& c : s->columns)
         {
@@ -425,8 +559,6 @@ bool McapLogReader::open(const std::string& path)
             columns_.push_back({times_.size() - 1, std::move(c.data)});
         }
     }
-    for (auto& w : left_out)   // after the faults
-        warn(w);
 
     if (fields_.empty() && !problems.empty())
         return fail(problems.front());

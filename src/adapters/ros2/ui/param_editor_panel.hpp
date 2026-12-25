@@ -19,9 +19,8 @@
 //   Apply-mode  — stages changes locally; "Apply" button sends all at once
 //
 // Undo:
-//   Single-level undo of last applied change (stores before/after values per
-//   parameter).  "Undo" button restores last changed parameter to its
-//   previous value.
+//   Ctrl+Z in the panel or the "Undo" button takes back what one edit, one
+//   Apply or one preset wrote, the last one first.
 //
 // YAML presets:
 //   Save current node's parameters to a YAML file; plan_preset() compares a
@@ -184,16 +183,21 @@ struct ParamEntry
 };
 
 // ---------------------------------------------------------------------------
-// UndoEntry — stores one param's before/after for single-level undo
+// UndoBatch — what one edit, Apply or preset wrote
 // ---------------------------------------------------------------------------
 
-struct UndoEntry
+struct UndoBatch
 {
-    std::string node_name;
-    std::string param_name;
-    ParamValue  before;
-    ParamValue  after;
-    bool        valid{false};
+    struct Write
+    {
+        std::string param_name;
+        ParamValue  before;
+        ParamValue  after;
+    };
+
+    uint64_t           id{0};
+    std::string        node_name;
+    std::vector<Write> writes;   // those the node took
 };
 
 // ---------------------------------------------------------------------------
@@ -289,10 +293,15 @@ class ParamEditorPanel
     // Returns true if all SetParameters calls succeeded.
     bool apply_staged();
 
-    // Undo the last successful set operation (restores previous value).
-    // Returns false if there is nothing to undo.
+    // Takes back what the last edit, Apply or preset wrote to the target node; called
+    // again, the one before it.  Returns false if there is nothing to undo.
     bool undo_last();
     bool can_undo() const;
+    // What undo_last() would do, one line per parameter: "gain: 2.5 -> 1".
+    std::string undo_description() const;
+
+    // The panel has the keyboard: Ctrl+Z belongs to it, not to the plots.
+    bool has_focus() const;
 
     // ---------- accessors (thread-safe, snapshot) -----------------------
 
@@ -402,7 +411,8 @@ class ParamEditorPanel
     // Queue a write for the worker thread (non-blocking).
     void queue_set_param(const std::string& node_name,
                          const std::string& param_name,
-                         const ParamValue&  value);
+                         const ParamValue&  value,
+                         uint64_t           batch);
 
     // Background worker that drains set_queue_.
     void set_worker_func();
@@ -412,12 +422,19 @@ class ParamEditorPanel
     ParamSetResult set_param_internal(const std::string& node_name,
                                       const std::string& param_name,
                                       const ParamValue&  value,
+                                      uint64_t           batch,
                                       bool&              reached);
 
-    // Show `value` as staged and queue its write to `node_name`.
-    void request_set(const std::string& node_name,
-                     const std::string& param_name,
-                     const ParamValue&  value);
+    // Show `value` as staged and queue its write to `node_name`.  Writes of the same
+    // `batch` are undone together; NOT_UNDOABLE: this write is itself an undo.
+    static constexpr uint64_t NOT_UNDOABLE = 0;
+    void                      request_set(const std::string& node_name,
+                                          const std::string& param_name,
+                                          const ParamValue&  value,
+                                          uint64_t           batch);
+
+    // The newest batch of the target node, or null.  Call with mutex_ held.
+    const UndoBatch* newest_batch() const;
 
     // Show a failed write at its parameter, or in the banner when that node is no
     // longer the target.
@@ -470,8 +487,9 @@ class ParamEditorPanel
 
     std::string last_error_;
 
-    // Undo slot (single level)
-    UndoEntry undo_slot_;
+    static constexpr size_t MAX_UNDO = 100;
+    std::vector<UndoBatch>  undo_batches_;   // oldest first, of all nodes
+    std::atomic<uint64_t>   next_batch_{NOT_UNDOABLE + 1};
 
     // Preset list
     std::vector<PresetEntry> presets_;
@@ -501,6 +519,7 @@ class ParamEditorPanel
         std::string node;
         std::string name;
         ParamValue  value;
+        uint64_t    batch{NOT_UNDOABLE};
     };
 
     std::mutex               set_queue_mutex_;
@@ -522,7 +541,8 @@ class ParamEditorPanel
     bool                     show_preset_confirmation_{false};
     PresetPlan               preset_plan_;   // waits for the user's confirmation
     bool                     show_read_only_{true};
-    int                      sort_mode_{0};   // 0=name, 1=type, 2=none
+    int                      sort_mode_{0};      // 0=name, 1=type, 2=none
+    int                      focus_frame_{-2};   // the last frame in which the panel had the focus
 };
 
 }   // namespace spectra::adapters::ros2

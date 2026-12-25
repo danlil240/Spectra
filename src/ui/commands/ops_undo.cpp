@@ -113,20 +113,21 @@ bool OpsUndo::edited(const DocEdit& edit, UndoAction& action)
     action.bytes   = [step] { return step->bytes.load(); };
     action.by_ops  = true;
     action.op_steps.push_back(step);
+    action.figures.push_back(step->figure);
     return true;
 }
 
-OpsUndo::FigureSteps OpsUndo::take_figure(UndoManager& mgr, FigureId id, const Figure* key)
+OpsUndo::FigureSteps OpsUndo::take_figure(UndoManager&  mgr,
+                                          FigureId      id,
+                                          const Figure* key,
+                                          bool          comes_back)
 {
     mgr.remove_owned(key);
     FigureSteps out;
     out.actions = mgr.take_if(
-        [id](const UndoAction& a)
-        {
-            return a.by_ops && !a.op_steps.empty()
-                   && std::ranges::all_of(a.op_steps,
-                                          [id](const auto& s) { return s->figure == id; });
-        });
+        [id, comes_back](const UndoAction& a)
+        { return (a.by_ops || comes_back) && !a.op_steps.empty() && a.only_about(id); });
+    mgr.remove_if([id](const UndoAction& a) { return a.only_about(id); });
     for (const auto& step : waiting_)
         if (step->figure == id)
             out.waiting.push_back(step);
@@ -134,12 +135,20 @@ OpsUndo::FigureSteps OpsUndo::take_figure(UndoManager& mgr, FigureId id, const F
     return out;
 }
 
-void OpsUndo::adopt_figure(UndoManager& mgr, FigureSteps steps)
+void OpsUndo::adopt_figure(UndoManager& mgr, FigureSteps steps, FigureId id)
 {
-    for (const auto* actions : {&steps.actions.undo, &steps.actions.redo})
-        for (const auto& action : *actions)
+    for (auto* actions : {&steps.actions.undo, &steps.actions.redo})
+        for (auto& action : *actions)
+        {
             for (const auto& step : action.op_steps)
+            {
                 step->owner = weak_from_this();
+                if (id != INVALID_FIGURE_ID)
+                    step->figure = id;
+            }
+            if (id != INVALID_FIGURE_ID)
+                action.figures = {id};
+        }
     waiting_.insert(waiting_.end(), steps.waiting.begin(), steps.waiting.end());
     mgr.put(std::move(steps.actions));
 }

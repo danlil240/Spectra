@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <limits>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace spectra::px4
@@ -255,20 +256,48 @@ int px4_event_color_slot(Px4EventKind kind)
     return 0;
 }
 
+namespace
+{
+// `text` with one '#' for each number.
+std::string without_numbers(const std::string& text)
+{
+    std::string out;
+    for (const char c : text)
+    {
+        if (c < '0' || c > '9')
+            out += c;
+        else if (out.empty() || out.back() != '#')
+            out += '#';
+    }
+    return out;
+}
+}   // namespace
+
 std::vector<Px4Event> px4_select_message_events(const std::vector<Px4Event>& messages,
                                                 size_t                       max_count)
 {
-    // Merge runs of identical consecutive messages (same level and text).
-    std::vector<Px4Event> merged;
-    std::vector<size_t>   counts;
-    std::vector<size_t>   base_text_len;
+    // Merge runs of identical consecutive messages (same level and text), and the warnings
+    // that say the same with other numbers wherever they are.
+    std::vector<Px4Event>                   merged;
+    std::vector<size_t>                     counts;
+    std::vector<size_t>                     base_text_len;
+    std::unordered_map<std::string, size_t> warnings;   // text without its numbers: where it is
     for (const Px4Event& m : messages)
     {
         if (m.level > kPx4MessageMaxLevel)
             continue;
-        if (!merged.empty() && merged.back().level == m.level
-            && merged.back().text.compare(0, base_text_len.back(), m.text) == 0
-            && base_text_len.back() == m.text.size())
+        if (m.level == kPx4MessageMaxLevel)
+        {
+            const auto [at, first] = warnings.try_emplace(without_numbers(m.text), merged.size());
+            if (!first)
+            {
+                ++counts[at->second];
+                continue;
+            }
+        }
+        else if (!merged.empty() && merged.back().level == m.level
+                 && merged.back().text.compare(0, base_text_len.back(), m.text) == 0
+                 && base_text_len.back() == m.text.size())
         {
             ++counts.back();
             continue;

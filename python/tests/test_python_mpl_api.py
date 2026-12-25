@@ -27,6 +27,9 @@ from spectra._axes import Axes  # noqa: E402
 from tests.doc_decode import RecordingSession  # noqa: E402
 
 
+PT = 100 / 72   # pixels per point at matplotlib's default dpi
+
+
 # ─── Fakes ────────────────────────────────────────────────────────────────────
 
 class _FakeSeries:
@@ -62,6 +65,9 @@ class _FakeSeries:
     def set_opacity(self, o):
         self.opacity = o
 
+    def set_palette_index(self, slot):
+        self.slot = slot
+
     def set_color_values(self, v):
         self.color_values = list(v)
 
@@ -76,7 +82,7 @@ class _FakeAxes:
     def __init__(self, index=0):
         self._figure_id = 1
         self._index = index
-        self.created = []
+        self.created = self.series = []
         self.limits = [None, None]
         self.scales = {}
         self.datetime_calls = []
@@ -108,7 +114,8 @@ class _FakeAxes:
     def band(self, x, lower, upper, fill_opacity=0.25, edge_width=1.0, show_edges=True,
              label=""):
         return self._add("band", x=list(x), lower=list(lower), upper=list(upper),
-                         fill_opacity=fill_opacity, show_edges=show_edges, label=label)
+                         fill_opacity=fill_opacity, show_edges=show_edges,
+                         edge_width=edge_width, label=label)
 
     def stem(self, x, y, baseline=0.0, stem_width=1.5, show_heads=True, label=""):
         return self._add("stem", x=list(x), y=list(y), baseline=baseline, label=label)
@@ -222,14 +229,12 @@ def fake(monkeypatch):
     monkeypatch.setattr(st, "_ensure_axes", lambda: ax)
     monkeypatch.setattr(st, "_show_if_pending", lambda: None)
     monkeypatch.setattr(st, "_current_fig", fig)
-    for d in (st._axes_bounds, st._axes_sticky, st._axes_scales, st._errorbar_counts,
-              st._axes_bars):
+    for d in (st._axes_bounds, st._axes_sticky, st._axes_scales, st._axes_bars):
         d.clear()
     st._datetime_axes.clear()
     st._manual_limits.clear()
     yield ax, fig
-    for d in (st._axes_bounds, st._axes_sticky, st._axes_scales, st._errorbar_counts,
-              st._axes_bars):
+    for d in (st._axes_bounds, st._axes_sticky, st._axes_scales, st._axes_bars):
         d.clear()
     st._datetime_axes.clear()
     st._manual_limits.clear()
@@ -318,14 +323,30 @@ def test_set_bar_mode_refits_easy_api_bars(fake):
     assert ax.limits[1] == (0.0, 6.3)
 
 
-def test_pyplot_bar_sequence_bottom_stacks(fake_plt):
+def test_pyplot_bars_start_at_their_bottom(fake_plt):
     ax, _ = fake_plt
     plt.bar([0, 1], [1, 2])
     s = plt.bar([0, 1], [3, 4], bottom=[1, 2])
-    assert ax.bar_mode == "stacked" and s.kw["bottom"] == 0.0
+    assert s.kw["bottoms"] == [1.0, 2.0]
     assert ax.limits[1] == (0.0, 6.3)
-    plt.barh([0, 1], [1, 2], left=0.5)
-    assert ax.created[-1].kw["bottom"] == 0.5
+    plt.barh([0, 1], [1, 2], left=0.5)   # also a scalar: matplotlib ends them at left + width
+    assert ax.created[-1].kw["bottoms"] == [0.5, 0.5]
+    assert "bottoms" not in plt.bar([0, 1], [1, 2], bottom=0).kw
+    with pytest.raises(ValueError, match="bottoms has 1 values but heights has 2"):
+        plt.bar([0, 1], [1, 2], bottom=[1])
+
+
+def test_pyplot_waterfall_and_gantt_fit_the_bars(fake_plt):
+    ax, _ = fake_plt
+    plt.bar(range(5), [5, 3, -2, 4, -6], bottom=[0, 5, 8, 6, 10])
+    assert ax.limits[1] == (0.0, 10.0)   # no margin beyond the bottom of a bar, as in matplotlib
+    ax2, days = easy._state._ensure_axes(), [dt.date(2026, 1, 5), dt.date(2026, 1, 7)]
+    easy._forget_axes_extent(ax2)
+    s = plt.barh(["a", "b"], [dt.timedelta(days=2), dt.timedelta(days=5)], left=days)
+    t0 = 1767571200.0
+    assert s.kw["bottoms"] == [t0, t0 + 2 * 86400] and s.kw["heights"] == [172800.0, 432000.0]
+    assert ax.limits[0][0] == t0 and ax.limits[0][1] > t0 + 7 * 86400
+    assert ax.datetime_calls == [True]
 
 
 def test_axes_set_bar_mode_sends_property():
@@ -524,6 +545,14 @@ def test_axes_stats_payload_layout():
     xoff, yoff, t, m = read_series(bufs[3])
     assert (t, _vec(m, 0), _vec(m, 1)) == (11, [0.0, 1.0], [5.0, 6.0])   # StemData
 
+    # Bars that start at dates: the starts are a property, relative to no origin,
+    # and the origin of the value axis keeps them exact as floats.
+    ax.bar([0.0, 1.0], [60.0, 60.0], horizontal=True, bottoms=[1.734e9, 1.734e9 + 60])
+    assert sess.changes[-1]["values"]["bottoms"] == [1.734e9, 1.734e9 + 60]
+    xoff, yoff, t, m = read_series(
+        [_decode(p)[2] for t, p in sess.requests if t == P.REQ_SET_SAMPLES][-1])
+    assert (xoff, yoff, _vec(m, 1)) == (1.734e9 + 30, 0.0, [60.0, 60.0])
+
     with pytest.raises(TypeError):
         bar.append([1.0], [1.0])
     with pytest.raises(ValueError):
@@ -621,7 +650,7 @@ def test_pyplot_plot_routes_fmt(fake_plt):
     assert [s.kind for s in lines] == ["line", "scatter"]
     assert lines[0].letter == "r" and lines[0].width == 3.0
     assert lines[0].line_style == "-"
-    assert lines[1].letter == "b" and lines[1].marker_size == 6.0
+    assert lines[1].letter == "b" and lines[1].marker_size == pytest.approx(6 * PT)
     assert lines[1].marker_style == "o"
     dashed = ax.created[-1]
     assert dashed.letter == "g" and dashed.line_style == "--"
@@ -634,7 +663,7 @@ def test_pyplot_plot_line_with_markers_and_keywords(fake_plt):
     assert s.kind == "line" and s.letter == "k"
     assert s.line_style == "-." and s.marker_style == "^"
     (s,) = plt.plot([0, 1], [1, 2], linestyle="dotted", marker="s", ms=4)
-    assert s.line_style == ":" and s.marker_style == "s" and s.marker_size == 4.0
+    assert s.line_style == ":" and s.marker_style == "s" and s.marker_size == pytest.approx(4 * PT)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         (s,) = plt.plot([0, 1], [1, 2], linestyle=(0, (5, 2)), marker="8")
@@ -685,12 +714,12 @@ def test_pyplot_unknown_kwargs_warn_once(fake_plt):
     assert [str(x.message) for x in w] == [
         "spectra.pyplot.scatter: keyword 'zorder' is not supported and was ignored"]
     ax, _ = fake_plt
-    assert ax.created[0].marker_size == 5.0 and ax.created[0].letter == "k"
+    assert ax.created[0].marker_size == pytest.approx(5 * PT) and ax.created[0].letter == "k"
 
 
 def test_pyplot_hist_returns_counts_and_edges(fake_plt):
     counts, edges, series = plt.hist([0.0, 1.0, 1.0, 2.0], bins=2)
-    assert counts == [1.0, 3.0] and edges == [0.0, 1.0, 2.0]
+    assert list(counts) == [1.0, 3.0] and list(edges) == [0.0, 1.0, 2.0]
     assert series.kind == "histogram" and series.kw["bins"] == 2
 
 
@@ -710,6 +739,25 @@ def test_pyplot_bar_fill_errorbar_stem(fake_plt):
     assert "edge_color" not in ax.created[1].kw  # theme-aware default
 
 
+def test_pyplot_errorbar_draws_what_its_arguments_say(fake_plt):
+    ax, _ = fake_plt
+    data, bars = plt.errorbar([0, 1], [1, 2], yerr=0.1, fmt="-o", ecolor="red", capsize=3,
+                              elinewidth=1, lw=2)
+    assert (data.kind, data.marker_style, data.line_style) == ("line", "o", "-")
+    assert (data.slot, data.width) == (0, 2.0)
+    # The caps are markers: 6 pixels long at any zoom.
+    assert (bars.letter, bars.width, bars.marker_style, bars.marker_size) == ("r", 1.0, "_", 6.0)
+    assert bars.kw["x"][:2] == [0.0, 0.0] and len(bars.kw["x"]) == 6
+    data, _ = plt.errorbar([0, 1], [1, 2], yerr=0.1, fmt="--s")
+    assert (data.kind, data.marker_style, data.line_style, data.slot) == ("line", "s", "--", 2)
+    data, bars = plt.errorbar([0, 1], [1, 2], yerr=0.1, xerr=0.2, color="tab:red", ls="none",
+                              marker="d", capsize=2)
+    assert (data.kind, data.marker_style) == ("scatter", "d")
+    assert [s.marker_style for s in ax.created[-2:]] == ["_", "|"] and bars is ax.created[-2]
+    assert plt.errorbar([0, 1], [1, 2], yerr=0.1, fmt="none", label="e")[0] is None
+    assert ax.created[-1].kw["label"] == "e"
+
+
 def test_bar_hist_fill_style_and_sticky_baseline(fake):
     ax, _ = fake
     s = sp.bar([1, 2], [3, 5], fill_alpha=0.5, edge_width=2, edge_color=(1, 0, 0))
@@ -721,6 +769,38 @@ def test_bar_hist_fill_style_and_sticky_baseline(fake):
     assert h.kw["edge_width"] == 0.0 and "fill_alpha" not in h.kw
     sp.plot([0, 3], [-1, 1])  # data below the baseline: padded again
     assert ax.limits[1][0] < -1
+
+
+def test_fill_between_where(fake):
+    ax, _ = fake
+    s = sp.fill_between([0, 1, 2, 3], [1, 3, -1, -2], where=[True, True, False, False])
+    assert s.kw["x"] == [0, 1, 2, 3]
+    assert s.kw["upper"][:2] == [1, 3] and s.kw["lower"][:2] == [0, 0]
+    assert all(math.isnan(v) for v in s.kw["upper"][2:] + s.kw["lower"][2:])
+    assert ax.limits[1][0] == 0   # the baseline stays sticky
+    # interpolate goes on to the crossing at x = 1.75, from either side
+    for where, kept in (([1, 1, 0, 0], [0, 1, 2]), ([0, 0, 1, 1], [2, 3, 4])):
+        s = sp.fill_between([0, 1, 2, 3], [1, 3, -1, -2], 0, where=where, interpolate=True)
+        assert s.kw["x"] == [0, 1, 1.75, 2, 3]
+        assert [i for i, v in enumerate(s.kw["upper"]) if not math.isnan(v)] == kept
+        assert s.kw["upper"][2] == s.kw["lower"][2] == 0
+    with pytest.raises(ValueError, match="where has 2 values"):
+        sp.fill_between([0, 1, 2], [1, 2, 3], where=[True, False])
+
+
+def test_pyplot_fill_between_takes_matplotlibs_arguments(fake_plt):
+    ax, _ = fake_plt
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        s = plt.fill_between([0, 1, 2], [1, 2, 3], where=[True, True, False], facecolor="green",
+                             interpolate=True, linewidth=0)
+        assert s.letter == "g" and math.isnan(s.kw["upper"][2])
+        assert s.kw["show_edges"] is False
+        s = plt.fill_between([0, 1], [1, 2], color="r", edgecolor="r", lw=2)
+        assert s.kw["show_edges"] is True and s.kw["edge_width"] == 2.0
+        assert plt.fill([0, 1, 1], [0, 0, 1], ec="none")[0].kw["show_edges"] is False
+    with pytest.warns(UserWarning, match="edgecolor"):
+        plt.fill_between([0, 1], [1, 2], color="r", edgecolor="k")
 
 
 def test_barh_sticky_x_and_fill_between_to_zero(fake):

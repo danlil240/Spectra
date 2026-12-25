@@ -160,6 +160,42 @@ TEST_F(FrameLoop, AFrameDuringAWindowDragShowsNewData)
     EXPECT_EQ(line_->x_data().size(), 4u);
 }
 
+// Live data of a tab behind another one kept the window drawing at the full
+// frame rate.
+TEST_F(FrameLoop, DataForAHiddenTabIsStoredWithoutAFrame)
+{
+    line_->set_thread_safe(true);
+    auto&          figs   = *window().ui_ctx->fig_mgr;
+    const FigureId live   = window().active_figure_id;
+    const FigureId front  = figs.create_figure({.width = 640, .height = 480});
+    const auto     append = [&]
+    {
+        const size_t n = line_->x_data().size();
+        line_->append(static_cast<float>(n), 1.0f);
+        app_->step();
+        EXPECT_EQ(line_->x_data().size(), n + 1);
+        return !app_->session()->redraw_tracker().is_idle();
+    };
+    const auto show = [&](FigureId id)
+    {
+        figs.queue_switch(id);
+        app_->session()->redraw_tracker().mark_dirty("test");
+        app_->step();
+        settle();
+        EXPECT_EQ(window().active_figure_id, id);
+    };
+    show(front);
+    EXPECT_FALSE(append());
+    show(live);
+    EXPECT_TRUE(append());
+    settle();
+
+    // Both on screen.
+    ASSERT_NE(window().ui_ctx->dock_system.split_figure_right(front, live), nullptr);
+    show(front);
+    EXPECT_TRUE(append());
+}
+
 // The legend, data tips, cursor and plugin overlays are drawn where the plot is
 // in the same frame, also while a resize or a panel moves it.
 TEST_F(FrameLoop, OverlaysAreDrawnWhereThePlotIsInTheSameFrame)
@@ -235,6 +271,67 @@ TEST_F(FrameLoop, ATextFieldWithTheFocusOnlyBlinks)
     const int frames = run(std::chrono::seconds(1));
     EXPECT_GE(frames, 3) << "the caret does not blink";
     EXPECT_LE(frames, 12) << "drawn all the time";
+}
+
+// Ctrl+B opens the Data sidebar with the caret in its search field; the next
+// Ctrl+B has to close it.
+TEST_F(FrameLoop, ShortcutsWorkWhileATextFieldHasTheFocus)
+{
+    auto*      glfw = static_cast<GLFWwindow*>(window().glfw_window);
+    const auto cb   = glfwSetKeyCallback(glfw, nullptr);
+    glfwSetKeyCallback(glfw, cb);
+    ASSERT_NE(cb, nullptr);
+    const auto press = [&](int key)
+    {
+        cb(glfw, key, glfwGetKeyScancode(key), GLFW_PRESS, GLFW_MOD_CONTROL);
+        cb(glfw, key, glfwGetKeyScancode(key), GLFW_RELEASE, GLFW_MOD_CONTROL);
+        for (int i = 0; i < 30; ++i)
+        {
+            app_->session()->redraw_tracker().mark_dirty("test");
+            app_->step();
+        }
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(window().imgui_context));
+        return ImGui::GetIO().WantTextInput;
+    };
+    auto&      ui      = *window().ui_ctx;
+    const auto sidebar = [&] { return ui.app_shell->panel_visible("core.data"); };
+    ASSERT_FALSE(sidebar());
+    EXPECT_TRUE(press(GLFW_KEY_B)) << "the search field has no focus";
+    ASSERT_TRUE(sidebar());
+    // Ctrl+A is the field's; Ctrl+T is not.
+    press(GLFW_KEY_A);
+    const size_t figures = ui.fig_mgr->count();
+    press(GLFW_KEY_T);
+    EXPECT_EQ(ui.fig_mgr->count(), figures + 1);
+    press(GLFW_KEY_B);
+    EXPECT_FALSE(sidebar());
+}
+
+// Dragging the only tab out made a new window without the open panels and
+// closed the old one.
+TEST_F(FrameLoop, TheOnlyTabTakesItsWindowAlong)
+{
+    const uint32_t id   = window().id;
+    auto*          glfw = static_cast<GLFWwindow*>(window().glfw_window);
+    int            w    = 0;
+    int            h    = 0;
+    glfwGetWindowSize(glfw, &w, &h);
+    app_->session()->queue_detach({window().active_figure_id, 400, 300, "A", 70, 60});
+    app_->session()->redraw_tracker().mark_dirty("test");
+    app_->step();
+    settle();
+    ASSERT_EQ(app_->window_manager()->windows().size(), 1u);
+    ASSERT_EQ(window().id, id);
+    int x  = 0;
+    int y  = 0;
+    int w2 = 0;
+    int h2 = 0;
+    glfwGetWindowPos(glfw, &x, &y);
+    glfwGetWindowSize(glfw, &w2, &h2);
+    EXPECT_EQ(x, 70);
+    EXPECT_EQ(y, 60);
+    EXPECT_EQ(w2, w);
+    EXPECT_EQ(h2, h);
 }
 
 // Two displays of different scale: each window is drawn at its own.

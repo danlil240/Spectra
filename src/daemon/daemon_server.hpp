@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -43,6 +44,10 @@ struct ClientSlot
     // Every figure an app sent, by the id the app gives it.  Each app numbers
     // its figures from the same start, so the backend's id can differ.
     std::unordered_map<uint64_t, uint64_t> app_ids;
+    // The figures a script made, or came back for (REQ_RECONNECT).
+    std::unordered_set<uint64_t> client_figures;
+    // It said goodbye (REQ_DISCONNECT): it does not come back for them.
+    bool finished = false;
     // Protocol 2 document messages from an app, and its full documents
     // waiting for the STATE_SNAPSHOT that names their figures.
     ipc::DocumentReceiver                             documents;
@@ -68,6 +73,17 @@ struct HeldAppChange
     std::unordered_set<uint32_t> series;   // new samples, by series index
 };
 
+// How long the figures of a script whose connection was lost wait for it.
+inline constexpr std::chrono::seconds RECONNECT_TIME{30};
+
+// A figure whose app or script is gone.  It goes when no window shows it, but
+// not before keep_until.
+struct EndedFigure
+{
+    uint64_t                              id = 0;
+    std::chrono::steady_clock::time_point keep_until{};
+};
+
 // Shared context passed to all message handlers.
 struct DaemonContext
 {
@@ -89,8 +105,8 @@ struct DaemonContext
     PublishPacer* pacer = nullptr;
     // False in a LocalClient: REQ_SHOW is refused, with a reason.
     bool has_windows = true;
-    // Figures of apps that are gone (drop_ended_figures()).
-    std::vector<uint64_t> ended_figures = {};
+    // Figures of apps and scripts that are gone (drop_ended_figures()).
+    std::vector<EndedFigure> ended_figures = {};
     // By figure id; flush_due() sends them.
     std::unordered_map<uint64_t, HeldAppChange> held_app_changes = {};
     // Owned by the daemon main loop, which sends the answers.  Null: a figure
@@ -144,6 +160,10 @@ bool send_resp_err(ipc::Connection&   conn,
                    ipc::RequestId     req_id,
                    uint32_t           code,
                    const std::string& message);
+
+// Answers a request this version does not know, so that a client of a later one
+// does not wait for it.  Nothing for a message that is not a request.
+void refuse_unknown_request(ipc::Connection& conn, ipc::SessionId sid, const ipc::Message& msg);
 
 bool send_resp_ok(ipc::Connection& conn,
                   ipc::SessionId   sid,
@@ -226,8 +246,8 @@ void notify_python_window_closed(DaemonContext&     ctx,
 // more.
 void end_apps_without_windows(DaemonContext& ctx);
 
-// Removes the figures of apps that are gone from the model once no window shows
-// them: nobody can show them again.
+// Removes the figures of apps and scripts that are gone from the model once no
+// window shows them: nobody can show them again.
 void drop_ended_figures(DaemonContext& ctx);
 
 // Whether another client is connected, or a window shows a figure that the app

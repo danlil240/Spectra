@@ -99,6 +99,10 @@ class ShortcutManager
     // Bind a shortcut to a command id. Replaces existing binding for that shortcut.
     void bind(Shortcut shortcut, const std::string& command_id);
 
+    // bind(), and part of what restore_defaults() restores: for commands that come
+    // after the snapshot, such as a plugin's.
+    void bind_default(Shortcut shortcut, const std::string& command_id);
+
     // Unbind a shortcut.
     void unbind(const Shortcut& shortcut);
 
@@ -172,6 +176,11 @@ class ShortcutManager
 // Layouts without Latin letters (Hebrew, Cyrillic: see @p printed_by_a), digits
 // and characters without a US key keep the position.
 int layout_shortcut_key(int key, const char* printed, const char* printed_by_a);
+
+// Whether a key press is an application shortcut while a text field has the
+// focus: Escape, and Ctrl (Cmd on macOS) with a key that no field uses.  Ctrl+Alt
+// is AltGr on Windows, which types.
+bool is_shortcut_in_text_field(int key, int glfw_mods, bool mac = Shortcut::is_mac_platform());
 
 // Shortcut text to show next to a command in a menu, e.g. "Ctrl+Shift+T".
 // Uses the command's registered shortcut while `shortcuts` still binds it to the

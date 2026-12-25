@@ -77,16 +77,40 @@ def _broker_sockets() -> set:
     dir_ = _runtime_socket_dir()
     try:
         names = os.listdir(dir_)
+        shared = not _IS_WINDOWS and bool(os.stat(dir_).st_mode & 0o022)
     except OSError:
         return set()
     # `spectra-auto-<pid>.sock` is the UI automation server, not a topic broker.
-    return {
+    paths = {
         os.path.join(dir_, name)
         for name in names
         if name.startswith("spectra-")
         and name.endswith(".sock")
         and not name.startswith("spectra-auto-")
     }
+    return {path for path in paths if not _left_by_another(path)} if shared else paths
+
+
+def _left_by_another(path: str) -> bool:
+    """Whether another account made this file.  In a directory that others can write
+    to, such as /tmp, it may pose as a backend.  (Windows: Transport.connect() asks.)"""
+    try:
+        foreign = os.lstat(path).st_uid != os.geteuid()
+    except OSError:
+        return True
+    if foreign:
+        log.debug("launcher ignores %s: it belongs to another account", path)
+    return foreign
+
+
+def _newest_first(paths: Iterable[str]) -> list[str]:
+    candidates = []
+    for full in paths:
+        try:
+            candidates.append((os.path.getmtime(full), full))
+        except OSError:
+            continue
+    return [full for _, full in sorted(candidates, reverse=True)]
 
 
 def _discover_live_brokers(
@@ -98,19 +122,10 @@ def _discover_live_brokers(
     Mirrors the C++ Publisher discovery (`src/ipc/publisher_client.cpp`) and
     the inproc daemon-attach logic (`src/app/main.cpp`): scan the flat runtime
     directory for `spectra-<pid>.sock` entries newest first and keep entries
-    that respond to a connect probe. The publisher still performs the full
-    HELLO/WELCOME/DECLARE handshake on each candidate before trusting it.
+    that respond to a connect probe.
     """
-    candidates = []
-    for full in _broker_sockets() - set(exclude or ()):
-        try:
-            mtime = os.path.getmtime(full)
-        except OSError:
-            continue
-        candidates.append((mtime, full))
-    candidates.sort(reverse=True)
     live = []
-    for _, path in candidates:
+    for path in _newest_first(_broker_sockets() - set(exclude or ())):
         if limit is not None and len(live) >= limit:
             break
         if _can_connect(path):
@@ -125,10 +140,12 @@ def _discover_live_broker(exclude: Optional[Iterable[str]] = None) -> Optional[s
     return brokers[0] if brokers else None
 
 
-def resolve_socket_candidates(
-    explicit: Optional[str] = None, limit: Optional[int] = None
-) -> list[str]:
-    """Resolve candidate broker socket paths, ordered by preference."""
+def resolve_socket_candidates(explicit: Optional[str] = None) -> list[str]:
+    """Resolve candidate broker socket paths, ordered by preference.
+
+    They are not probed, which takes a moment for each: the handshake that the
+    publisher does with a candidate tells whether it lives.
+    """
     if explicit:
         return [explicit]
 
@@ -136,7 +153,7 @@ def resolve_socket_candidates(
     if env_sock:
         return [env_sock]
 
-    return _discover_live_brokers(limit=limit)
+    return _newest_first(_broker_sockets())
 
 
 def resolve_socket_path(explicit: Optional[str] = None) -> str:
@@ -151,13 +168,9 @@ def resolve_socket_path(explicit: Optional[str] = None) -> str:
     4. Empty string sentinel — meaning "no broker yet". ``ensure_backend()``
        will launch one and discover its socket path.
     """
-    candidates = resolve_socket_candidates(explicit, limit=1)
-    if candidates:
-        return candidates[0]
-
-    # No live broker yet. Return an empty sentinel; ensure_backend() will
-    # launch one and report the path it ended up on.
-    return ""
+    # No live broker yet: an empty sentinel; ensure_backend() will launch one
+    # and report the path it ended up on.
+    return explicit or os.environ.get("SPECTRA_SOCKET") or _discover_live_broker() or ""
 
 
 def _can_connect(path: str) -> bool:

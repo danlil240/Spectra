@@ -89,6 +89,12 @@ class Inspector
     // Undo history for property edits (not owned; may be null).
     void         set_undo_manager(UndoManager* um) { undo_mgr_ = um; }
     UndoManager* undo_manager() const { return undo_mgr_; }
+    // How a new figure looks (Settings > Plot Defaults), applied on top of the
+    // built-in style by "Reset to Defaults".
+    void set_new_figure_style(std::function<void(Figure&)> fn)
+    {
+        new_figure_style_ = std::move(fn);
+    }
     // Command registry (not owned): the Style picker runs style.<name> so the
     // change is undoable like the palette command.
     void set_command_registry(CommandRegistry* cr) { command_registry_ = cr; }
@@ -140,6 +146,9 @@ class Inspector
     void draw_histogram_bins_field(HistogramSeries& hist);
     void draw_series_statistics(const Series& s);
     void draw_series_sparkline(const Series& s);
+
+    // The numbers and the preview of `s`, from the cache if nothing changed.
+    const SeriesDescription& description_of(const Series& s);
 
     // Draw axes-level statistics (aggregate across all series)
     void draw_axes_statistics(const Axes& ax);
@@ -242,6 +251,7 @@ class Inspector
     SeriesAddedFn                  on_series_restored_;
     std::function<void(AxesBase&)> paste_series_;
     AxesLimitsEditFn               on_limits_edited_;
+    std::function<void(Figure&)>   new_figure_style_;
     SeriesYAxisFn                  on_series_y_axis_;
     Figure*                        drawn_figure_ = nullptr;   // the figure draw() is drawing
     void                           draw_series_y_axis_field(Series& s);
@@ -271,7 +281,6 @@ class Inspector
     bool sec_grid_       = true;
     bool sec_style_      = true;
     bool sec_stats_      = true;
-    bool sec_quick_      = false;
     bool sec_preview_    = true;   // Sparkline preview
     bool sec_axes_stats_ = true;   // Per-axes aggregate stats
     bool sec_ref_lines_  = true;   // Reference lines management
@@ -288,30 +297,25 @@ class Inspector
 
     // Cached series statistics keyed by (series instance_id, change_generation)
     // so large series aren't copied and sorted every frame.
-    struct CachedSeriesStats
+    SeriesDescription description_;
+    uint64_t          described_series_     = 0;
+    uint64_t          described_generation_ = 0;
+
+    // The automatic number of bins of the histogram shown last.
+    int      auto_bins_             = 1;
+    uint64_t auto_bins_series_      = 0;
+    uint64_t auto_bins_generations_ = 0;
+
+    // Smallest distance between the bars whose Bar Width is shown.
+    struct BarSpacing
     {
-        uint64_t series_id   = 0;
-        uint64_t generation  = 0;
-        size_t   count       = 0;
-        size_t   x_finite    = 0;
-        size_t   y_finite    = 0;
-        size_t   y_nonfinite = 0;
-        double   xmin        = 0.0;
-        double   xmax        = 0.0;
-        double   x_mean      = 0.0;
-        double   ymin        = 0.0;
-        double   ymax        = 0.0;
-        double   y_mean      = 0.0;
-        double   y_median    = 0.0;
-        double   y_std       = 0.0;
-        double   y_rms       = 0.0;
-        double   p05         = 0.0;
-        double   p25         = 0.0;
-        double   p75         = 0.0;
-        double   p95         = 0.0;
+        uint64_t series_id  = 0;
+        uint64_t generation = 0;
+        float    spacing    = 1.0f;
     };
-    CachedSeriesStats cached_series_stats_;
-    AxesExtentCache   axes_extent_;
+    BarSpacing bar_spacing_;
+
+    AxesExtentCache axes_extent_;
 
     // Fonts
     ImFont* font_body_    = nullptr;

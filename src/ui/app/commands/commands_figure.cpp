@@ -119,19 +119,30 @@ std::vector<CommandDescriptor> make_figure_commands(CommandContext& ctx)
                     static_cast<uint16_t>(ui::Icon::Plus),
                     [&fig_mgr, &undo_mgr, &toasts = ctx.ui_ctx.toasts]()
                     {
-                        // Undo closes the new figure again; redo opens another.
-                        auto id = std::make_shared<FigureId>(INVALID_FIGURE_ID);
+                        // Undo closes the new figure again; redo opens it.
                         fig_mgr.queue_create(
-                            [&fig_mgr, &undo_mgr, &toasts, id](FigureId created)
+                            [&fig_mgr, &undo_mgr, &toasts](FigureId id)
                             {
-                                *id = created;
-                                undo_mgr.push(UndoAction{
-                                    "New figure",
-                                    [&fig_mgr, &toasts, id]()
-                                    { close_figure_reopenable(fig_mgr, toasts, *id); },
-                                    [&fig_mgr, id]() {
-                                        fig_mgr.queue_create([id](FigureId again) { *id = again; });
-                                    }});
+                                auto       again = std::make_shared<std::function<void()>>();
+                                const auto undo  = [&fig_mgr, &toasts, id, again]()
+                                {
+                                    // Data that came without a step stays within reach.
+                                    if (fig_mgr.has_data(id))
+                                    {
+                                        close_figure_reopenable(fig_mgr, toasts, id);
+                                        *again = [&fig_mgr]() { fig_mgr.queue_create(); };
+                                    }
+                                    else
+                                        *again = fig_mgr.queue_close_for_undo(id);
+                                };
+                                const auto redo = [again]()
+                                {
+                                    if (*again)
+                                        (*again)();
+                                };
+                                UndoAction step   = about_figure(id, {"New figure", undo, redo});
+                                step.opens_figure = true;
+                                undo_mgr.push(std::move(step));
                             });
                     }});
 
@@ -159,6 +170,8 @@ std::vector<CommandDescriptor> make_figure_commands(CommandContext& ctx)
                     {
                         if (fig_mgr.reopen_closed() == INVALID_FIGURE_ID)
                             toasts.info("No closed figure to reopen");
+                        else
+                            toasts.dismiss_replacing("closed_figure");
                     }});
 
     // Tab switching (1-9)

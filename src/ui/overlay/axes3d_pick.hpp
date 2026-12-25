@@ -12,6 +12,7 @@
 #include <spectra/series3d.hpp>
 
 #include "data/sample_view.hpp"
+#include "draw/axes3d_view.hpp"
 #include "ui/overlay/sample_blocks.hpp"
 
 namespace spectra
@@ -22,6 +23,7 @@ struct Projected3DPoint
     float screen_x  = 0.0f;
     float screen_y  = 0.0f;
     float ndc_depth = 0.0f;
+    float clip_w    = 1.0f;
     bool  visible   = false;
 };
 
@@ -63,6 +65,7 @@ class Axes3DProjector
         const float ndc_x = clip_x / clip_w;
         const float ndc_y = clip_y / clip_w;
         out.ndc_depth     = clip_z / clip_w;
+        out.clip_w        = clip_w;
         out.screen_x      = vp_.x + (ndc_x + 1.0f) * 0.5f * vp_.w;
         out.screen_y      = vp_.y + (ndc_y + 1.0f) * 0.5f * vp_.h;
         out.visible       = true;
@@ -84,16 +87,18 @@ inline Projected3DPoint project_axes3d_data_point(const Axes3D& axes, vec3 data_
 
 struct Nearest3DPickCandidate
 {
-    bool          found       = false;
-    const Series* series      = nullptr;
-    size_t        point_index = 0;
-    double        data_x      = 0.0;
-    double        data_y      = 0.0;
-    double        data_z      = 0.0;
-    float         screen_x    = 0.0f;
-    float         screen_y    = 0.0f;
-    float         distance_px = 0.0f;
-    float         ndc_depth   = 1.0f;
+    bool          found        = false;
+    const Series* series       = nullptr;
+    size_t        point_index  = 0;
+    double        data_x       = 0.0;
+    double        data_y       = 0.0;
+    double        data_z       = 0.0;
+    float         screen_x     = 0.0f;
+    float         screen_y     = 0.0f;
+    float         distance_px  = 0.0f;
+    float         ndc_depth    = 1.0f;
+    float         lift         = 0.0f;    // pixels that it is drawn nearer
+    bool          interpolated = false;   // on a line between two samples
 };
 
 // Ray under a screen point of a 3D axes, in data space: points origin +
@@ -130,7 +135,7 @@ inline bool axes3d_cursor_ray(const Axes3D& axes,
         {
             const double span = lim[a].max - lim[a].min;
             d[a]              = (lim[a].min + lim[a].max) * 0.5
-                   + w[a] * (span > 1e-30 ? span : 2.0 * hs) / (2.0 * hs);
+                   + w[a] * (std::fabs(span) > 1e-30 ? span : 2.0 * hs) / (2.0 * hs);
         }
         return vec3{d[0], d[1], d[2]};
     };
@@ -191,6 +196,7 @@ struct Pick3DView
     vec3            ray_origin;
     vec3            ray_dir;
     Axes3DProjector project;
+    Axes3DView      drawn;
 };
 
 /// The samples of a 3D series.  The views are borrowed from the series, unless
@@ -214,8 +220,9 @@ struct Pick3DSource
     std::size_t                 cols      = 0;
     std::size_t                 rows      = 0;
     bool                        wireframe = false;
-    std::span<const uint32_t>   indices;   // of triangles, or of edges in a wireframe
-    vec3                        offset;    // of the vertices
+    std::span<const uint32_t>   indices;       // of triangles, or of edges in a wireframe
+    vec3                        offset;        // of the vertices
+    float                       lift = 0.0f;   // points and lines are drawn nearer (pixels)
     std::shared_ptr<const void> keep;
 };
 

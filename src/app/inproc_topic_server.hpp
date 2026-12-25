@@ -29,9 +29,11 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "../daemon/bridges/topic_bridge.hpp"
@@ -130,7 +132,10 @@ class InprocTopicServer final : public daemon::TopicSink, public TopicBindingPro
 
     // Send helpers (no daemon dependency).
     static void send_ok(ipc::Connection& conn, ipc::RequestId req_id);
-    static void send_err(ipc::Connection& conn, ipc::RequestId req_id, const std::string& reason);
+    static void send_err(ipc::Connection&   conn,
+                         ipc::RequestId     req_id,
+                         const std::string& reason,
+                         uint32_t           code = 400);
     static void send_welcome(ipc::Connection& conn);
     void        send_topic_list(ipc::Connection& conn, ipc::RequestId req_id);
 
@@ -166,11 +171,20 @@ class InprocTopicServer final : public daemon::TopicSink, public TopicBindingPro
         uint64_t                  figure_id = 0;
         uint64_t                  axes      = 0;   // AxesBase::instance_id()
         uint64_t                  series    = 0;   // Series::instance_id()
+        std::string               topic;
+        // The last sample the series got.
+        std::optional<std::pair<double, double>> last{};
     };
     std::unordered_map<uint32_t /*sub id*/, Binding> bindings_;
 
+    // Bindings whose series is destroyed.  Undo of the delete makes the series
+    // again, as another object: it gets the topic's samples again.
+    std::vector<Binding> gone_;
+
     // Unsubscribes the bindings whose series is destroyed.
     void drop_dead_bindings();
+    // Subscribes the series that are the ones of gone_ again.
+    void bind_restored_series();
 
     // daemon::keep_newest_in_view() with the topics of @p ax and of the axes
     // that share its x.  Main thread.

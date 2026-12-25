@@ -15,6 +15,8 @@
 #include <vector>
 #include <filesystem>
 #include <random>
+#include <regex>
+#include <set>
 
 #include <spectra/custom_series.hpp>
 #include <spectra/logger.hpp>
@@ -165,6 +167,29 @@ TEST(SvgExport, ContainsPathForLineSeries)
     EXPECT_NE(svg.find("<path class=\"line\""), std::string::npos);
     // Red series colour
     EXPECT_NE(svg.find("stroke=\"#ff0000\""), std::string::npos);
+}
+
+// A sample between two gaps is a line without length, which its round caps make
+// a dot, and no dash pattern may leave it out.
+TEST(SvgExport, SampleBetweenTwoGapsIsADot)
+{
+    const float              gap = std::nanf("");
+    const std::vector<float> x   = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f};
+    const std::vector<float> y   = {1.0f, gap, 3.0f, gap, 2.0f};
+    for (const LineStyle style : {LineStyle::Solid, LineStyle::Dashed})
+    {
+        Figure fig({.width = 800, .height = 600});
+        fig.subplot(1, 1, 1).line(x, y).line_style(style);
+        fig.compute_layout();
+        const std::string svg = SvgExporter::to_string(fig);
+        ASSERT_NE(svg.find("class=\"axes\""), std::string::npos);
+        const size_t start = svg.find("<path class=\"line\"");
+        ASSERT_NE(start, std::string::npos);
+        const std::string path = svg.substr(start, svg.find('>', start) - start);
+        EXPECT_EQ(count_of(path, "M"), 3) << path;
+        EXPECT_NE(path.find("stroke-linecap=\"round\""), std::string::npos) << path;
+        EXPECT_EQ(path.find("stroke-dasharray"), std::string::npos) << path;
+    }
 }
 
 TEST(SvgExport, ContainsCirclesForScatterSeries)
@@ -467,8 +492,8 @@ TEST(SvgExport, LineStylesEmitRendererDashPatterns)
     // get_dash_pattern() at width 2: dashed 8w/4w, dotted 1w/2w, dash-dot 8w/4w/1w/4w,
     // drawn with round caps inside each dash: dashes shrink by w, gaps grow by w.
     EXPECT_NE(svg.find("stroke-dasharray=\"14,10\""), std::string::npos);
-    EXPECT_NE(svg.find("stroke-dasharray=\"0,6\""), std::string::npos);
-    EXPECT_NE(svg.find("stroke-dasharray=\"14,10,0,10\""), std::string::npos);
+    EXPECT_NE(svg.find("stroke-dasharray=\"0.01,5.99\""), std::string::npos);
+    EXPECT_NE(svg.find("stroke-dasharray=\"14,10,0.01,9.99\""), std::string::npos);
     EXPECT_NE(svg.find("stroke-linecap=\"round\""), std::string::npos);
     // Solid line has no dash array: 3 dashed series in the plot (+3 legend swatches would
     // need labels, there are none)
@@ -487,6 +512,48 @@ TEST(SvgExport, ReferenceLinesAreClippedToSaneCoordinates)
     // hline spans +-1e12 in data space; no coordinate may explode.
     EXPECT_EQ(svg.find("00000000"), std::string::npos);
     EXPECT_NE(svg.find("stroke-dasharray"), std::string::npos);
+}
+
+// They cross the plot wherever the axes are: times in ms, y in ns, a narrow view.
+TEST(SvgExport, ReferenceLinesCrossThePlotAnywhere)
+{
+    const std::pair<double, double> views[] = {{0.0, 1.0},
+                                               {1.7e12, 100'000.0},
+                                               {1.7e18, 1e11},
+                                               {0.0, 1e-9},
+                                               {-3e13, 5.0}};
+    for (const auto& [at, span] : views)
+    {
+        SCOPED_TRACE(at);
+        Figure fig({.width = 640, .height = 480});
+        auto&  ax = fig.subplot(1, 1, 1);
+        ax.xlim(at, at + span);
+        ax.ylim(at, at + span);
+        ax.hline(at + 0.5 * span).color(rgb(1.0f, 0.0f, 1.0f));
+        ax.vline(at + 0.5 * span).color(rgb(0.0f, 1.0f, 1.0f));
+        fig.compute_layout();
+        const Rect        vp  = ax.viewport();
+        const std::string svg = SvgExporter::to_string(fig);
+        for (const bool across : {true, false})
+        {
+            SCOPED_TRACE(across);
+            const std::string stroke = across ? "stroke=\"#ff00ff\"" : "stroke=\"#00ffff\"";
+            const size_t      at_    = svg.find(stroke);
+            ASSERT_NE(at_, std::string::npos);
+            const size_t start = svg.rfind('<', at_);
+            const size_t d     = svg.find(" d=\"M", start) + 5;
+            ASSERT_LT(d, svg.find('>', start));
+            float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+            ASSERT_EQ(std::sscanf(svg.c_str() + d, "%f %f %f %f", &x0, &y0, &x1, &y1), 4);
+            const float cx = vp.x + vp.w / 2;
+            const float cy = vp.y + vp.h / 2;
+            EXPECT_NEAR(across ? y0 : x0, across ? cy : cx, 0.6f);
+            EXPECT_NEAR(across ? y1 : x1, across ? cy : cx, 0.6f);
+            EXPECT_LE(across ? std::min(x0, x1) : std::min(y0, y1), (across ? vp.x : vp.y) + 0.1f);
+            EXPECT_GE(across ? std::max(x0, x1) : std::max(y0, y1),
+                      (across ? vp.x + vp.w : vp.y + vp.h) - 0.1f);
+        }
+    }
 }
 
 TEST(SvgExport, EveryMarkerStyleBecomesOneSymbol)
@@ -723,6 +790,58 @@ TEST(SvgExport, UnicodeTextIsKeptAndControlCharsDropped)
               std::string::npos);
     EXPECT_NE(svg.find(">\xce\x94t [\xc2\xb5s] &quot;q&quot;</text>"), std::string::npos);
     EXPECT_EQ(svg.find('\x01'), std::string::npos);
+}
+
+// Labels of C++ programs and of ROS messages can hold any bytes.
+TEST(SvgExport, BytesThatAreNotUtf8DoNotBreakTheFile)
+{
+    Figure             fig({.width = 640, .height = 480});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x = {0.0f, 1.0f}, y = {0.0f, 1.0f};
+    ax.line(x, y).label("Temp \xB0"
+                        "C");   // Latin-1
+    ax.title("a\xEF\xBF\xBF"
+             "b\xEF\xBF\xBE"
+             "c\xED\xA0\x80"
+             "d");   // U+FFFF, U+FFFE, U+D800
+    ax.xlabel("\xE9t\xE9");
+    ax.ylabel("cut \xE6\xB8");
+    fig.compute_layout();
+    const std::string svg = SvgExporter::to_string(fig);
+    EXPECT_NE(svg.find(">Temp \xC2\xB0"
+                       "C</text>"),
+              std::string::npos);
+    EXPECT_NE(svg.find(">abcd</text>"), std::string::npos);
+    EXPECT_NE(svg.find(">\xC3\xA9t\xC3\xA9</text>"), std::string::npos);
+    EXPECT_NE(svg.find(">cut \xC3\xA6\xC2\xB8</text>"), std::string::npos);
+}
+
+// In an HTML page with several plots an id means its first definition.
+TEST(SvgExport, IdsDifferBetweenFiguresAndStayTheSameForOne)
+{
+    const auto ids = [](MarkerStyle marker, uint32_t width)
+    {
+        Figure             fig({.width = width, .height = 300});
+        auto&              ax = fig.subplot(1, 1, 1);
+        std::vector<float> x = {0.0f, 1.0f}, y = {0.5f, 1.0f};
+        ax.scatter(x, y).marker_style(marker);
+        ax.bar(x, y).gradient(true);
+        fig.compute_layout();
+        const std::string     svg = SvgExporter::to_string(fig);
+        std::set<std::string> defined;
+        std::set<std::string> used;
+        const std::regex      id("(id=\"|#)((clip|mk|fg)[0-9][^\")]*)");
+        for (std::sregex_iterator it(svg.begin(), svg.end(), id), end; it != end; ++it)
+            ((*it)[1] == "#" ? used : defined).insert((*it)[2]);
+        EXPECT_EQ(used, defined);
+        EXPECT_GE(defined.size(), 3u);   // a clip area, a marker and a gradient
+        return defined;
+    };
+    const auto square = ids(MarkerStyle::Square, 400);
+    EXPECT_EQ(square, ids(MarkerStyle::Square, 400));
+    for (const auto& other : {ids(MarkerStyle::TriangleUp, 400), ids(MarkerStyle::Square, 401)})
+        for (const auto& id : other)
+            EXPECT_EQ(square.count(id), 0u) << id;
 }
 
 TEST(SvgExport, LegendWidthFitsLongestLabel)
@@ -1059,8 +1178,9 @@ TEST(SvgExport, LongLabelsStayInsideTheirSubplot)
             EXPECT_NE(svg.find("<title>" + long_text(tag + kind) + "</title>"), std::string::npos);
         }
         // Long titles step down to the label size before being ellipsized (GPU rule).
-        EXPECT_FLOAT_EQ(find_prefixed(labels, tag + " title")->font_px,
-                        svg_plot_label_font_px(LabelFont::Label));
+        EXPECT_NEAR(find_prefixed(labels, tag + " title")->font_px,
+                    svg_plot_label_font_px(LabelFont::Label),
+                    0.01f);
 
         const SvgLabel* yl = find_prefixed(labels, tag + " ylabel");
         ASSERT_NE(yl, nullptr);
@@ -1095,7 +1215,7 @@ TEST(SvgExport, ShortLabelsAreNotShortened)
         if (t.content == "Response")
         {
             ++title;
-            EXPECT_FLOAT_EQ(t.font_px, svg_plot_label_font_px(LabelFont::Title));
+            EXPECT_NEAR(t.font_px, svg_plot_label_font_px(LabelFont::Title), 0.01f);
         }
         xl += t.content == "Time (s)";
         yl += t.content == "Amplitude";
@@ -1281,10 +1401,11 @@ TEST(SvgExport, LegendBoxGrowsByMeasuredLabelWidth)
         return attr(svg, g, "width");
     };
     const std::string narrow(24, 'i'), wide(24, 'W');
-    // The box is exactly as much wider as the measured label (font 12.5 px).
-    EXPECT_NEAR(legend_width(wide) - legend_width(narrow),
-                inter_text_width(wide, 12.5f) - inter_text_width(narrow, 12.5f),
-                0.05f);
+    // The box is exactly as much wider as the measured label (font 14 px).
+    EXPECT_NEAR(
+        legend_width(wide) - legend_width(narrow),
+        inter_text_width(wide, inter_em_px(14.0f)) - inter_text_width(narrow, inter_em_px(14.0f)),
+        0.05f);
 }
 
 TEST(SvgExport, MarkerSizeIsADiameterLikeTheRenderer)
@@ -1554,7 +1675,8 @@ TEST(SvgExport, FittedLabelsPinTheirLayoutWidthWithTextLength)
         ASSERT_FALSE(std::isnan(tl)) << tag;   // ticks and legend too, not only fitted labels
         EXPECT_NE(tag.find(" lengthAdjust=\"spacingAndGlyphs\""), std::string::npos);
         const float font_px = attr_or_nan(tag, "font-size");
-        EXPECT_NEAR(tl, inter_text_width(content, font_px), 0.01f);
+        // The font size is rounded to 0.01 px.
+        EXPECT_NEAR(tl, inter_text_width(content, font_px), 0.001f * tl + 0.01f);
         if (content.rfind("P0 ", 0) == 0)
         {
             const SvgLabel l{0, 0, font_px, "", content, false};
@@ -1878,7 +2000,7 @@ TEST(SvgExport, MathtextBecomesTspans)
     // Literal markup is gone: Greek glyph, a minus sign, scripts at 70% size.
     EXPECT_EQ(svg.find("\\alpha"), std::string::npos);
     EXPECT_NE(svg.find(">\xCE\xB1</tspan>"), std::string::npos);
-    EXPECT_NE(svg.find("font-size=\"12.6\""), std::string::npos);
+    EXPECT_NE(svg.find("font-size=\"10.41\""), std::string::npos);
     EXPECT_NE(svg.find(">\xE2\x88\x92"
                        "3</tspan>"),
               std::string::npos);

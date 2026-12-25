@@ -350,6 +350,42 @@ TEST(PointCloudAdapter, Float64FieldsDecoded)
     EXPECT_DOUBLE_EQ(frame->points[0].position.z, 30.0);
 }
 
+TEST(PointCloudAdapter, RowsMayBePadded)
+{
+    sensor_msgs::msg::PointCloud2 msg;
+    msg.header.frame_id = "lidar";
+    msg.height          = 2;
+    msg.width           = 2;
+    msg.point_step      = 12;
+    msg.row_step        = 32;   // 8 bytes more than two points
+    msg.is_bigendian    = false;
+    msg.fields.resize(3);
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        msg.fields[i].name     = std::string(1, static_cast<char>('x' + i));
+        msg.fields[i].offset   = i * 4;
+        msg.fields[i].datatype = sensor_msgs::msg::PointField::FLOAT32;
+        msg.fields[i].count    = 1;
+    }
+    msg.data.resize(56);   // the last row without its padding
+    float value = 1.0f;
+    for (const size_t base : {0, 12, 32, 44})
+    {
+        for (size_t i = 0; i < 3; ++i, value += 1.0f)
+            std::memcpy(msg.data.data() + base + i * 4, &value, sizeof(value));
+    }
+
+    const auto frame = adapt_pointcloud_message(msg, "/points", 10);
+    ASSERT_TRUE(frame.has_value());
+    ASSERT_EQ(frame->points.size(), 4u);
+    for (size_t i = 0; i < 4; ++i)
+    {
+        EXPECT_DOUBLE_EQ(frame->points[i].position.x, 1.0 + 3.0 * static_cast<double>(i));
+        EXPECT_DOUBLE_EQ(frame->points[i].position.y, 2.0 + 3.0 * static_cast<double>(i));
+        EXPECT_DOUBLE_EQ(frame->points[i].position.z, 3.0 + 3.0 * static_cast<double>(i));
+    }
+}
+
 TEST(PointCloudAdapter, MissingXyzFieldReturnsNullopt)
 {
     sensor_msgs::msg::PointCloud2 msg;
@@ -817,4 +853,26 @@ TEST(PointCloudDisplay, EmptyCloudClearsTheView)
 
     EXPECT_EQ(entities_after(make_cloud_xyz32()), 1u);
     EXPECT_EQ(entities_after(empty), 0u);
+}
+
+TEST(PointCloudDisplay, TheFlatColourCanBeChosen)
+{
+    PointCloudDisplay display;
+    DisplayContext    context;
+    context.fixed_frame = "lidar";
+    display.on_enable(context);
+    display.ingest_pointcloud_frame(*adapt_pointcloud_message(make_cloud_xyz32(), "/points", 8));
+
+    const auto shown = [&]
+    {
+        display.on_update(0.016f);
+        SceneManager scene;
+        display.submit_renderables(scene);
+        return scene.entity_count() == 1 ? scene.entities()[0].color : spectra::Color{};
+    };
+    shown();
+    display.deserialize_config_blob("topic=/points;color=0.25,0.5,0.75,1");
+    EXPECT_FLOAT_EQ(shown().r, 0.25f);   // also for a cloud that was drawn already
+    EXPECT_FLOAT_EQ(shown().b, 0.75f);
+    EXPECT_NE(display.serialize_config_blob().find("color=0.25,0.5,0.75,1"), std::string::npos);
 }

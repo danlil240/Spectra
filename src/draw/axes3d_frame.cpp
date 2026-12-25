@@ -133,7 +133,13 @@ std::vector<AxisArrow> axis_arrows(const Axes3D& axes, const Axes3DView& view, c
     std::vector<AxisArrow> out;
     for (int a = 0; a < 3; ++a)
     {
-        double p[3]     = {view.lo[0], view.lo[1], view.lo[2]};
+        double p[3] = {view.lo[0], view.lo[1], view.lo[2]};
+        if (a == view.faces.up_axis)   // on the edge with its ticks, which is always drawn
+        {
+            for (int i = 0; i < 3; ++i)
+                if (view.faces.up_corner_hi[static_cast<size_t>(i)])
+                    p[i] = view.hi[i];
+        }
         p[a]            = view.hi[a];
         const vec3 from = to_vec3(p);
         const auto tip  = [&](double length)

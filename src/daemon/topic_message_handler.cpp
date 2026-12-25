@@ -164,7 +164,7 @@ HandleResult handle_req_declare_topic(DaemonContext& ctx, ClientSlot& slot, cons
                       ctx.graph.session_id(),
                       msg.header.request_id,
                       409,
-                      "Topic already owned by another live publisher");
+                      "Topic '" + req->name + "' is already published by another program");
         return HandleResult::Continue;
     }
 
@@ -201,6 +201,15 @@ HandleResult handle_req_publish_topic_samples(DaemonContext&      ctx,
                       "Topic not declared");
         return HandleResult::Continue;
     }
+    if (!ctx.topics.is_owner(req->name, slot.client_id))
+    {
+        send_resp_err(*slot.conn,
+                      ctx.graph.session_id(),
+                      msg.header.request_id,
+                      409,
+                      "Topic '" + req->name + "' was declared by another client");
+        return HandleResult::Continue;
+    }
     if (req->samples.size() % TopicRegistry::stride_for(*declared_kind) != 0)
     {
         send_resp_err(*slot.conn,
@@ -213,7 +222,8 @@ HandleResult handle_req_publish_topic_samples(DaemonContext&      ctx,
 
     ipc::TopicKind                 kind = ipc::TopicKind::Scalar2D;
     std::vector<TopicSubscription> subs;
-    if (!ctx.topics.publish(req->name, req->samples, &kind, &subs))
+    std::vector<double>            gap;
+    if (!ctx.topics.publish(req->name, req->samples, &kind, &subs, 0, &gap))
     {
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
@@ -229,6 +239,7 @@ HandleResult handle_req_publish_topic_samples(DaemonContext&      ctx,
         ipc::StateDiffPayload diff;
         std::vector<uint64_t> changed;
         diff.base_revision = ctx.store.revision();
+        req->samples.insert(req->samples.begin(), gap.begin(), gap.end());
         append_topic_samples_to_subscribers(ctx, req->name, req->samples, subs, diff, changed);
         if (!diff.ops.empty())
         {

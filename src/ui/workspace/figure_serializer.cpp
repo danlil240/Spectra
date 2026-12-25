@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <istream>
@@ -246,7 +247,13 @@ class BinaryWriter
 class BinaryReader
 {
    public:
-    explicit BinaryReader(std::istream& f) : f_(f) {}
+    explicit BinaryReader(std::istream& f) : f_(f)
+    {
+        const std::streampos start = f_.tellg();
+        f_.seekg(0, std::ios::end);
+        end_ = f_.tellg();
+        f_.seekg(start);
+    }
 
     uint16_t read_u16()
     {
@@ -328,33 +335,42 @@ class BinaryReader
 
     Color read_color() { return {read_f32(), read_f32(), read_f32(), read_f32()}; }
 
+    // The same up to the end of the file.  A length that does not fit is
+    // damage: the stream fails, before anything is allocated for it.
     std::string read_string()
     {
-        uint32_t len = read_u32();
-        if (len == 0)
-            return {};
-        std::string s(len, '\0');
-        f_.read(s.data(), len);
+        std::string s;
+        if (!read_string_within(s, end_))
+            damaged();
         return s;
     }
 
     std::vector<float> read_floats()
     {
-        uint32_t           count = read_u32();
-        std::vector<float> v(count);
-        if (count > 0)
-            f_.read(reinterpret_cast<char*>(v.data()), count * sizeof(float));
+        std::vector<float> v;
+        if (!read_floats_within(v, end_))
+            damaged();
         return v;
     }
 
     std::vector<uint32_t> read_u32s()
     {
-        uint32_t              count = read_u32();
-        std::vector<uint32_t> v(count);
-        if (count > 0)
-            f_.read(reinterpret_cast<char*>(v.data()), count * sizeof(uint32_t));
+        const uint32_t        count = read_u32();
+        std::vector<uint32_t> v;
+        if (static_cast<std::streamoff>(count) * 4 > left(end_))
+        {
+            damaged();
+            return v;
+        }
+        v.resize(count);
+        read_bytes(v.data(), count * sizeof(uint32_t));
         return v;
     }
+
+    void damaged() { f_.setstate(std::ios::failbit); }
+
+    // End of the file.
+    std::streampos end() const { return end_; }
 
     void           skip(uint32_t bytes) { f_.seekg(bytes, std::ios::cur); }
     std::streampos tell() { return f_.tellg(); }
@@ -378,7 +394,8 @@ class BinaryReader
     [[nodiscard]] bool good() const { return f_.good(); }
 
    private:
-    std::istream& f_;
+    std::istream&  f_;
+    std::streampos end_ = -1;
 };
 
 // ─── Series fields shared by every type ─────────────────────────────────────
@@ -434,6 +451,10 @@ static void apply_series_common_fields(Series& s, const SeriesCommonFields& c)
     s.plot_style(ps);
 }
 
+// The ranges of the document state (doc_state.fbs).
+static constexpr int MAX_VIOLIN_RESOLUTION = 100'000;
+static constexpr int MAX_HISTOGRAM_BINS    = 1'000'000;
+
 // ─── Shape records ──────────────────────────────────────────────────────────
 // TAG_SERIES_SHAPES / TAG_SERIES_SHAPES3D hold a u32 shape count, then one
 // record per shape: u32 byte length, then the fields.  Readers skip bytes
@@ -455,10 +476,13 @@ static bool read_shape(BinaryReader& r, ShapeDef& d, std::streampos end)
     d.fill_opacity               = r.read_f32();
     d.line_width                 = r.read_f32();
     d.corner_radius              = r.read_f32();
-    for (float& p : d.params)
+    for (double& p : d.params)
         p = r.read_f32();
-    if (!r.read_floats_within(d.poly_x, rec_end) || !r.read_floats_within(d.poly_y, rec_end))
+    std::vector<float> x, y;
+    if (!r.read_floats_within(x, rec_end) || !r.read_floats_within(y, rec_end))
         return false;
+    d.poly_x.assign(x.begin(), x.end());
+    d.poly_y.assign(y.begin(), y.end());
     d.rotation          = r.read_f32();
     d.segments          = std::clamp(r.read_i32(), SHAPE_MIN_SEGMENTS, SHAPE_MAX_SEGMENTS);
     d.arrow_head_frac   = r.read_f32();
@@ -766,6 +790,7 @@ bool FigureSerializer::load(const FigureCopy& copy, Figure& figure)
 }
 
 bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* overlay)
+try
 {
     BinaryReader r(f);
 
@@ -806,17 +831,9 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
     bool                               saw_end = false;   // v8 requires the end marker
     // Bytes of a v8 chunk, refusing a length the stream cannot hold before
     // allocating.
-    std::streampos stream_end = -1;
-    if (version >= 8)
+    auto read_blob = [&r](uint32_t len, std::vector<uint8_t>& out)
     {
-        const std::streampos body = f.tellg();
-        f.seekg(0, std::ios::end);
-        stream_end = f.tellg();
-        f.seekg(body);
-    }
-    auto read_blob = [&r, &stream_end](uint32_t len, std::vector<uint8_t>& out)
-    {
-        if (static_cast<std::streamoff>(len) > r.left(stream_end))
+        if (static_cast<std::streamoff>(len) > r.left(r.end()))
             return false;
         out.resize(len);
         r.read_bytes(out.data(), len);
@@ -898,7 +915,8 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
             Color   color;
         } loaded;
         const std::streampos chunk_start = r.tell();
-        const std::streampos chunk_end   = chunk_start + static_cast<std::streamoff>(len);
+        const std::streampos chunk_end =
+            std::min<std::streamoff>(chunk_start + static_cast<std::streamoff>(len), r.end());
 
         switch (static_cast<ChunkTag>(tag))
         {
@@ -950,6 +968,8 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
             {
                 grid_rows = r.read_i32();
                 grid_cols = r.read_i32();
+                if (grid_rows > doc::MAX_GRID_SIDE || grid_cols > doc::MAX_GRID_SIDE)
+                    return false;
                 (void)
                     r.read_u32();   // axes_count (reserved for validation; consumed for alignment)
                 figure.grid_rows_ = grid_rows;
@@ -1282,11 +1302,10 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
             case TAG_SERIES_IMAGE:
             case TAG_SERIES_CONTOUR:
             {
-                const auto chunk_end = chunk_start + static_cast<std::streamoff>(len);
-                int        idx       = r.read_i32();
-                auto*      axes      = (idx >= 0 && idx < static_cast<int>(axes_ptrs.size()))
-                                           ? dynamic_cast<Axes*>(axes_ptrs[idx])
-                                           : nullptr;
+                int   idx  = r.read_i32();
+                auto* axes = (idx >= 0 && idx < static_cast<int>(axes_ptrs.size()))
+                                 ? dynamic_cast<Axes*>(axes_ptrs[idx])
+                                 : nullptr;
                 if (!axes)
                 {
                     r.skip(len - 4);
@@ -1480,7 +1499,7 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 bp.set_reference_line(isref);
 
                 uint32_t box_count = r.read_u32();
-                for (uint32_t i = 0; i < box_count; ++i)
+                for (uint32_t i = 0; i < box_count && r.good(); ++i)
                 {
                     float        xpos = r.read_f32();
                     BoxPlotStats st;
@@ -1530,7 +1549,7 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 bool        isref = (version >= 4) ? (r.read_u8() != 0) : (excl && !inleg);
 
                 float vw      = r.read_f32();
-                int   res     = r.read_i32();
+                int   res     = std::min(r.read_i32(), MAX_VIOLIN_RESOLUTION);
                 bool  show_bx = r.read_u8() != 0;
                 bool  grad    = r.read_u8() != 0;
 
@@ -1543,7 +1562,7 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 vs.set_reference_line(isref);
 
                 uint32_t vcount = r.read_u32();
-                for (uint32_t i = 0; i < vcount; ++i)
+                for (uint32_t i = 0; i < vcount && r.good(); ++i)
                 {
                     float xpos = r.read_f32();
                     auto  vals = r.read_floats();
@@ -1584,7 +1603,7 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 bool        inleg = (version >= 3) ? (r.read_u8() != 0) : true;
                 bool        isref = (version >= 4) ? (r.read_u8() != 0) : (excl && !inleg);
 
-                int  bins = r.read_i32();
+                int  bins = std::min(r.read_i32(), MAX_HISTOGRAM_BINS);
                 bool cum  = r.read_u8() != 0;
                 bool dens = r.read_u8() != 0;
                 bool grad = r.read_u8() != 0;
@@ -2576,6 +2595,12 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
     }
 
     return r.good() || f.eof();
+}
+catch (const std::exception& e)
+{
+    // Series refuse data that does not fit together.
+    SPECTRA_LOG_WARN("io", "figure file: damaged: {}", e.what());
+    return false;
 }
 
 bool FigureSerializer::has_figure_magic(std::string_view head)

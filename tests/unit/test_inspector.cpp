@@ -20,6 +20,7 @@
     #include <algorithm>
     #include <array>
     #include <cmath>
+    #include <functional>
     #include <utility>
     #include <vector>
 
@@ -29,7 +30,9 @@
     #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/inspector.hpp"
     #include "ui/overlay/toast_queue.hpp"
+    #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/theme/theme_imgui.hpp"
 #endif
 
 using namespace spectra;
@@ -1059,6 +1062,369 @@ TEST_F(InspectorImGui, NarrowPanelStacksFieldRows)
     EXPECT_NEAR(narrow.dx, 0.0f, 1.0f) << "stacked slider takes the full width";
 }
 
+// The two boxes of a range field, drawn once per frame; `v0` / `v1` take what it
+// reports, as an axis does.
+class RangeFieldTest : public InspectorImGui
+{
+   protected:
+    void frame()
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(width_, 200));
+        ImGui::Begin("range_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        reports_ += widgets::range_field("Range", v0_, v1_) ? 1 : 0;
+        min_box_ = ImVec2(start.x + spectra::ui::tokens::INSPECTOR_LABEL_WIDTH + 10.0f,
+                          start.y + ImGui::GetFrameHeight() * 0.5f);
+        max_box_ = ImVec2(width_ - 30.0f, min_box_.y);
+        colors_.clear();
+        for (const ImDrawVert& v : ImGui::GetWindowDrawList()->VtxBuffer)
+            colors_.push_back(v.col);
+        ImGui::End();
+        ImGui::Render();
+    }
+    void click(ImVec2 at)
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(at.x, at.y);
+        frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+    }
+    void type(const char* text)
+    {
+        for (const char* c = text; *c; ++c)
+        {
+            ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(*c));
+            frame();
+        }
+    }
+    void key(ImGuiKey k)
+    {
+        ImGui::GetIO().AddKeyEvent(k, true);
+        frame();
+        ImGui::GetIO().AddKeyEvent(k, false);
+        frame();
+        frame();
+    }
+    bool drawn_in_error_color() const
+    {
+        const ImU32 error = to_imu32(tm_.colors().error, 1.0f);
+        return std::find(colors_.begin(), colors_.end(), error) != colors_.end();
+    }
+
+    double             v0_      = 0.0;
+    double             v1_      = 100.0;
+    float              width_   = 400.0f;
+    int                reports_ = 0;
+    ImVec2             min_box_{};
+    ImVec2             max_box_{};
+    std::vector<ImU32> colors_;
+};
+
+// Every digit was applied at once, so "200" (above the old maximum) was
+// dropped after "20" and 200..300 ended as 20..300.
+TEST_F(RangeFieldTest, TakesBothNumbersTogether)
+{
+    frame();
+    click(min_box_);
+    type("200");
+    EXPECT_EQ(reports_, 0) << "the plot must not move while a number is typed";
+    key(ImGuiKey_Tab);
+    EXPECT_EQ(reports_, 0) << "the maximum is still to come";
+    type("300");
+    key(ImGuiKey_Enter);
+    EXPECT_EQ(reports_, 1);
+    EXPECT_DOUBLE_EQ(v0_, 200.0);
+    EXPECT_DOUBLE_EQ(v1_, 300.0);
+    EXPECT_FALSE(drawn_in_error_color());
+}
+
+TEST_F(RangeFieldTest, ImpossibleRangeIsMarkedUntilItIsCorrected)
+{
+    frame();
+    click(min_box_);
+    type("200");
+    key(ImGuiKey_Enter);
+    EXPECT_EQ(reports_, 0);
+    EXPECT_DOUBLE_EQ(v0_, 0.0);
+    EXPECT_TRUE(drawn_in_error_color());
+
+    // The typed minimum is kept, so only the maximum is missing.
+    click(max_box_);
+    type("300");
+    key(ImGuiKey_Enter);
+    EXPECT_DOUBLE_EQ(v0_, 200.0);
+    EXPECT_DOUBLE_EQ(v1_, 300.0);
+    EXPECT_FALSE(drawn_in_error_color());
+
+    // The mark goes when the axis moves by other means.
+    click(min_box_);
+    type("900");
+    key(ImGuiKey_Enter);
+    ASSERT_TRUE(drawn_in_error_color());
+    v0_ = 10.0;
+    v1_ = 20.0;
+    frame();
+    EXPECT_FALSE(drawn_in_error_color());
+    EXPECT_DOUBLE_EQ(v0_, 10.0);
+}
+
+TEST_F(RangeFieldTest, EscapeKeepsTheExactLimit)
+{
+    v0_ = 1.23456789;
+    frame();
+    click(min_box_);
+    type("5");
+    key(ImGuiKey_Escape);
+    EXPECT_EQ(reports_, 0);
+    EXPECT_EQ(v0_, 1.23456789);
+}
+
+// The page was closed with a number half typed: it is not applied when the
+// page comes back.
+TEST_F(RangeFieldTest, NumberLeftBehindIsDropped)
+{
+    frame();
+    click(min_box_);
+    type("50");
+    ImGui::NewFrame();   // the field is gone
+    ImGui::Render();
+    ImGui::NewFrame();
+    ImGui::Render();
+    frame();
+    frame();
+    EXPECT_EQ(reports_, 0);
+    EXPECT_DOUBLE_EQ(v0_, 0.0);
+}
+
+// Selecting another plot while a limit is typed must not move that plot.
+TEST_F(InspectorImGui, HalfTypedLimitStaysWithItsPlot)
+{
+    Figure fig;
+    auto&  a = fig.subplot(1, 2, 1);
+    auto&  b = fig.subplot(1, 2, 2);
+    a.xlim(0.0, 100.0);
+    b.xlim(0.0, 100.0);
+    SelectionContext ctx;
+    select_axes_slot(ctx, fig, figure_axes_slots(fig)[0]);
+    Inspector insp;
+    insp.set_context(ctx);
+    draw(insp, fig);
+
+    // The first text box of the page after the title is the minimum of X.
+    ImGuiIO& io    = ImGui::GetIO();
+    bool     typed = false;
+    for (float y = 100.0f; y < 900.0f && !typed; y += 6.0f)
+    {
+        io.AddMousePosEvent(170.0f, y);
+        draw(insp, fig, 1);
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        if (g.HoveredId == 0 || !g.HoveredWindow)
+            continue;
+        const ImGuiID group = ImHashStr("xaxis", 0, g.HoveredWindow->ID);
+        const void*   ptr   = &a;
+        const ImGuiID field = ImHashStr("Range", 0, ImHashData(&ptr, sizeof(ptr), group));
+        if (g.HoveredId != ImHashStr("##min", 0, field))
+            continue;
+        io.AddMouseButtonEvent(0, true);
+        draw(insp, fig, 1);
+        io.AddMouseButtonEvent(0, false);
+        draw(insp, fig, 1);
+        io.AddInputCharacter('5');
+        draw(insp, fig, 1);
+        typed = true;
+    }
+    ASSERT_TRUE(typed) << "minimum of the X range not found";
+    select_axes_slot(ctx, fig, figure_axes_slots(fig)[1]);
+    insp.set_context(ctx);
+    draw(insp, fig);
+    EXPECT_DOUBLE_EQ(b.x_limits().min, 0.0);
+}
+
+TEST_F(RangeFieldTest, ReversedAxisKeepsItsDirection)
+{
+    v0_ = 100.0;
+    v1_ = 0.0;
+    frame();
+    click(min_box_);
+    type("50");
+    key(ImGuiKey_Enter);
+    EXPECT_DOUBLE_EQ(v0_, 50.0);
+    EXPECT_DOUBLE_EQ(v1_, 0.0);
+}
+
+// "5.38027e-05" ended as "5.38027e-(" in a narrow box: the size of the number
+// was lost.
+TEST_F(RangeFieldTest, NarrowBoxDropsDigitsNotTheExponent)
+{
+    v0_ = 5.38027e-05;
+    v1_ = 1.0;
+    for (const float width : {260.0f, 300.0f, 400.0f})
+    {
+        SCOPED_TRACE(width);
+        width_ = width;
+        frame();
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(width_, 200));
+        ImGui::Begin("range_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        ImGui::LogToBuffer();
+        widgets::range_field("Range", v0_, v1_);
+        const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::End();
+        ImGui::Render();
+        EXPECT_NE(text.find("e-05"), std::string::npos) << text;
+        const size_t at = text.find("5");
+        const float  box_w =
+            (width - spectra::ui::tokens::INSPECTOR_LABEL_WIDTH
+             - ImGui::GetStyle().WindowPadding.x * 2.0f - ImGui::GetStyle().ItemInnerSpacing.x)
+            * 0.5f;
+        ASSERT_NE(at, std::string::npos) << text;
+        const std::string number = text.substr(at, text.find("e-05") + 4 - at);
+        EXPECT_LE(ImGui::CalcTextSize(number.c_str()).x,
+                  box_w - ImGui::GetStyle().FramePadding.x * 2.0f + 1.0f)
+            << number;
+    }
+}
+
+// Number fields, lists and buttons had an edge of 1.04 to 1.6:1 on the panel;
+// in High Contrast "Range" read as plain text next to "Title".
+TEST_F(InspectorImGui, EveryInputHasAVisibleOutline)
+{
+    for (const char* name : {"dark", "night", "light", "high_contrast"})
+    {
+        tm_.set_theme(name);
+        const ImU32 outline = to_imu32(checkbox_border_color(tm_.colors()));
+        const char* items[] = {"Linear", "Log"};
+        int         item = 0, count = 3;
+        float       f = 1.0f;
+        double      a = 0.0, b = 1.0;
+        const auto  no_sample = [](ImDrawList*, const ImVec2&, const ImVec2&, int, ImU32) {};
+        const std::vector<std::pair<const char*, std::function<void()>>> fields = {
+            {"drag_field", [&] { widgets::drag_field("Top", f); }},
+            {"int_drag_field", [&] { widgets::int_drag_field("Bins", count); }},
+            {"range_field", [&] { widgets::range_field("Range", a, b); }},
+            {"drag_field2", [&] { widgets::drag_field2("Range", a, b); }},
+            {"combo_field", [&] { widgets::combo_field("Scale", item, items, 2); }},
+            {"combo_field_with_samples",
+             [&] { widgets::combo_field_with_samples("Line", item, items, 2, no_sample); }},
+            {"slider_field", [&] { widgets::slider_field("Width", f, 0.0f, 2.0f); }},
+            {"button_field", [&] { widgets::button_field("Fit Now"); }},
+        };
+        for (const auto& [field, draw_field] : fields)
+        {
+            SCOPED_TRACE(std::string(name) + " " + field);
+            bool found = false;
+            for (int i = 0; i < 2; ++i)
+            {
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(0, 0));
+                ImGui::SetNextWindowSize(ImVec2(400, 200));
+                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));   // as the Inspector
+                ImGui::Begin("outline_test",
+                             nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav);
+                draw_field();
+                found = false;
+                for (const ImDrawVert& v : ImGui::GetWindowDrawList()->VtxBuffer)
+                    found |= v.col == outline;
+                ImGui::End();
+                ImGui::PopStyleColor();
+                ImGui::Render();
+            }
+            EXPECT_TRUE(found);
+        }
+    }
+}
+
+// Heights, paddings and icons of the widgets kept their pixels of 100 % on a
+// scaled display, next to text twice as large.
+TEST_F(InspectorImGui, WidgetsGrowWithTheUiScale)
+{
+    bool                                                             open = true;
+    bool                                                             on   = false;
+    spectra::Color                                                   color{0.2f, 0.4f, 0.6f, 0.5f};
+    const std::vector<std::pair<const char*, std::function<void()>>> items = {
+        {"section_header",
+         [&]
+         {
+             const float top = ImGui::GetCursorScreenPos().y;
+             widgets::section_header("LAYOUT", &open);
+             // The header moves the cursor on; make its height the item's.
+             ImGui::Dummy(ImVec2(1.0f, ImGui::GetCursorScreenPos().y - top));
+         }},
+        {"chip", [&] { widgets::chip("Paper", false); }},
+        {"toggle_field", [&] { widgets::toggle_field("Visible", on); }},
+        {"icon_button_small", [&] { widgets::icon_button_small("x"); }},
+        {"toolbar_button", [&] { widgets::toolbar_button(Icon::Copy, "Copy", false); }},
+        {"status_pill", [&] { widgets::status_pill("Live", tm_.colors().success, true); }},
+    };
+    auto height_of = [&](const std::function<void()>& item)
+    {
+        float h = 0.0f;
+        for (int i = 0; i < 2; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(1000, 600));
+            ImGui::Begin("scale_test", nullptr, ImGuiWindowFlags_NoDecoration);
+            item();
+            h = ImGui::GetItemRectSize().y;
+            ImGui::End();
+            ImGui::Render();
+        }
+        return h;
+    };
+    for (const auto& [name, item] : items)
+    {
+        SCOPED_TRACE(name);
+        tm_.set_ui_scale(1.0f);
+        tm_.apply_to_imgui();
+        const float at_100 = height_of(item);
+        tm_.set_ui_scale(2.0f);
+        const float at_200 = height_of(item);
+        ASSERT_GT(at_100, 0.0f);
+        EXPECT_NEAR(at_200, at_100 * 2.0f, at_100 * 0.15f);
+    }
+    // The swatch of a colour is centred on its label, at any scale.
+    for (const float scale : {1.0f, 2.0f})
+    {
+        SCOPED_TRACE(scale);
+        tm_.set_ui_scale(scale);
+        float swatch_cy = 0.0f, label_cy = 0.0f, swatch_h = 0.0f;
+        for (int i = 0; i < 2; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(1000, 600));
+            ImGui::Begin("swatch_test", nullptr, ImGuiWindowFlags_NoDecoration);
+            label_cy          = ImGui::GetCursorScreenPos().y + ImGui::GetFrameHeight() * 0.5f;
+            ImDrawList* dl    = ImGui::GetWindowDrawList();
+            const int   first = dl->VtxBuffer.Size;
+            widgets::color_field("Color", color);
+            const ImU32 fill = ImGui::ColorConvertFloat4ToU32(ImVec4(0.2f, 0.4f, 0.6f, 0.5f));
+            float       lo = FLT_MAX, hi = 0.0f;
+            for (int k = first; k < dl->VtxBuffer.Size; ++k)
+                if (dl->VtxBuffer[k].col == fill)
+                {
+                    lo = std::min(lo, dl->VtxBuffer[k].pos.y);
+                    hi = std::max(hi, dl->VtxBuffer[k].pos.y);
+                }
+            swatch_cy = (lo + hi) * 0.5f;
+            swatch_h  = hi - lo;
+            ImGui::End();
+            ImGui::Render();
+        }
+        EXPECT_NEAR(swatch_h, 28.0f * scale, 1.5f);
+        EXPECT_NEAR(swatch_cy, label_cy, 1.0f);
+    }
+}
+
 // Types `text` into a drag field (Ctrl+click turns it into a text box, the
 // same text box a double-click opens) and presses Enter.  `draw_field` draws
 // the field once per frame.
@@ -1359,6 +1725,242 @@ TEST_F(InspectorImGui, MarkerSizeRowIsAlwaysThere)
     EXPECT_EQ(lines_before(none, "Opacity"), lines_before(circle, "Opacity"));
 }
 
+// Bar Width knew 0.05 to 1.0 in data units: bars 60 apart became hairlines at
+// the first touch of the slider.  It is a share of their distance.
+TEST_F(InspectorImGui, BarWidthIsAShareOfTheBarSpacing)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 60.0f, 120.0f, 180.0f};
+    auto&              s  = ax.bar(x, x).bar_width(48.0f);
+
+    SelectionContext ctx;
+    ctx.select_series(&fig, &ax, 0, &s, 0);
+    Inspector insp;
+    insp.set_context(ctx);
+    const std::string out = draw(insp, fig);
+    EXPECT_NE(out.find("80 %"), std::string::npos) << out;
+    EXPECT_FLOAT_EQ(s.bar_width(), 48.0f) << "showing the width must not change it";
+}
+
+// The dots of a stem plot are its own: the Marker list said "None" beside
+// them, and nothing could remove them.
+TEST_F(InspectorImGui, StemPlotHasADotsSwitchInsteadOfMarkers)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    auto&              s  = ax.stem(x, x);
+
+    SelectionContext ctx;
+    ctx.select_series(&fig, &ax, 0, &s, 0);
+    Inspector insp;
+    insp.set_context(ctx);
+    const std::string out = draw(insp, fig);
+    EXPECT_NE(out.find("Dots"), std::string::npos) << out;
+    EXPECT_NE(out.find("Marker Size"), std::string::npos) << out;
+    EXPECT_EQ(out.find("None"), std::string::npos) << out;
+}
+
+// The preview took every n-th sample: a single spike was not in the curve.
+TEST_F(InspectorImGui, PreviewShowsASingleSpike)
+{
+    // A flat line with one spike, at a sample that n * i / 200 never hits.
+    std::vector<float> x(6000), y(6000, 0.0f);
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = static_cast<float>(i);
+    auto highest_point = [&](size_t spike)
+    {
+        std::vector<float> values = y;
+        if (spike < values.size())
+            values[spike] = 7.0f;
+        Figure fig;
+        auto&  ax = fig.subplot(1, 1, 1);
+        auto&  s  = ax.line(x, values).color(spectra::Color{0.11f, 0.22f, 0.33f, 1.0f});
+
+        SelectionContext ctx;
+        ctx.select_series(&fig, &ax, 0, &s, 0);
+        Inspector insp;
+        insp.set_context(ctx);
+        const ImU32 line = ImGui::ColorConvertFloat4ToU32(ImVec4(0.11f, 0.22f, 0.33f, 1.0f));
+        // Height the curve covers (the swatches of the page are squares).
+        float lo = FLT_MAX, hi = 0.0f;
+        for (int i = 0; i < 40; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(400, 2000));
+            ImGui::Begin("spike_test");
+            insp.draw(fig);
+            ImGui::End();
+            ImGui::Render();
+            lo = FLT_MAX;
+            hi = 0.0f;
+            for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+                if (std::string(w->Name).find("PREVIEW") != std::string::npos)
+                    for (const ImDrawVert& v : w->DrawList->VtxBuffer)
+                        if (v.col == line)
+                        {
+                            lo = std::min(lo, v.pos.y);
+                            hi = std::max(hi, v.pos.y);
+                        }
+        }
+        return hi - lo;
+    };
+    EXPECT_LT(highest_point(6000), 5.0f) << "a flat line is flat";
+    EXPECT_GT(highest_point(3001), 30.0f) << "the spike must reach the top of the 40 px curve";
+}
+
+// "X Extent [0, 500]" for data that ends at 499.99.
+TEST_F(InspectorImGui, AxesStatisticsKeepTheDigits)
+{
+    std::vector<float> x(50000), y(50000);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = 0.01f * static_cast<float>(i);
+        y[i] = 1.0f;
+    }
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.line(x, y);
+
+    SelectionContext ctx;
+    select_axes_slot(ctx, fig, figure_axes_slots(fig)[0]);
+    Inspector insp;
+    insp.set_context(ctx);
+    const std::string out = draw(insp, fig);
+    EXPECT_NE(out.find("[0, 499.99]"), std::string::npos) << out;
+    EXPECT_NE(out.find("50,000"), std::string::npos) << out;
+}
+
+// Azimuth, Elevation and Field of View wrote to the camera without an undo
+// step: Ctrl+Z took back an older edit.
+TEST_F(InspectorImGui, CameraAngleIsOneUndoStep)
+{
+    Figure fig;
+    auto&  a3 = fig.subplot3d(1, 1, 1);
+    a3.camera().set_azimuth(45.0f);
+
+    UndoManager      undo;
+    SelectionContext ctx;
+    select_axes_slot(ctx, fig, figure_axes_slots(fig)[0]);
+    Inspector insp;
+    insp.set_undo_manager(&undo);
+    insp.set_context(ctx);
+    draw(insp, fig);
+
+    ImVec2 at(0.0f, 0.0f);
+    auto   frame = [&]
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 2000));
+        ImGui::Begin("inspector_test");
+        insp.draw(fig);
+        ImGui::End();
+        ImGui::Render();
+    };
+    // The Azimuth field, found by its ID under the pointer.
+    ImGuiIO& io = ImGui::GetIO();
+    for (float y = 100.0f; y < 1900.0f && at.y == 0.0f; y += 6.0f)
+    {
+        io.AddMousePosEvent(300.0f, y);
+        frame();
+        const ImGuiID hovered = ImGui::GetCurrentContext()->HoveredId;
+        if (hovered == 0)
+            continue;
+        const ImGuiWindow* w = ImGui::GetCurrentContext()->HoveredWindow;
+        const ImGuiID      azimuth =
+            ImHashStr("##drag", 0, ImHashStr("Azimuth", 0, ImHashStr("axes3d_camera", 0, w->ID)));
+        if (hovered == azimuth)
+            at = ImVec2(300.0f, y);
+    }
+    ASSERT_GT(at.y, 0.0f) << "Azimuth field not found";
+    const size_t before = undo.undo_count();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    for (int i = 1; i <= 5; ++i)
+    {
+        io.AddMousePosEvent(at.x + 8.0f * static_cast<float>(i), at.y);
+        frame();
+    }
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    frame();
+    ASSERT_NE(a3.camera().azimuth, 45.0f);
+    EXPECT_EQ(undo.undo_count(), before + 1) << "one drag is one step";
+    ASSERT_TRUE(undo.undo());
+    EXPECT_FLOAT_EQ(a3.camera().azimuth, 45.0f);
+}
+
+// "Reset to Defaults" left the grid off and the borders hidden after "Dark
+// paper", and the chip of that preset marked.
+TEST_F(InspectorImGui, ResetToDefaultsUndoesAStylePreset)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    ax.line(x, x);
+    fig.apply_style("dark-paper");
+    ASSERT_FALSE(ax.grid_enabled());
+    ASSERT_TRUE(ax.despined());
+
+    UndoManager      undo;
+    SelectionContext ctx;
+    ctx.select_figure(&fig);
+    Inspector insp;
+    insp.set_undo_manager(&undo);
+    insp.set_context(ctx);
+    bool defaults_applied = false;
+    insp.set_new_figure_style([&](Figure&) { defaults_applied = true; });
+    draw(insp, fig);
+
+    ImGuiIO& io      = ImGui::GetIO();
+    bool     clicked = false;
+    for (float y = 60.0f; y < 600.0f && !clicked; y += 6.0f)
+    {
+        io.AddMousePosEvent(200.0f, y);
+        draw(insp, fig, 1);
+        const ImGuiID      hovered = ImGui::GetCurrentContext()->HoveredId;
+        const ImGuiWindow* w       = ImGui::GetCurrentContext()->HoveredWindow;
+        if (hovered == 0 || !w
+            || hovered != ImHashStr("Reset to Defaults", 0, ImHashStr("plot_style", 0, w->ID)))
+            continue;
+        io.AddMouseButtonEvent(0, true);
+        draw(insp, fig, 1);
+        io.AddMouseButtonEvent(0, false);
+        draw(insp, fig, 1);
+        clicked = true;
+    }
+    ASSERT_TRUE(clicked) << "button not found";
+    EXPECT_TRUE(ax.grid_enabled());
+    EXPECT_FALSE(ax.despined());
+    EXPECT_EQ(fig.style_name(), "default");
+    EXPECT_TRUE(defaults_applied);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_FALSE(ax.grid_enabled());
+    EXPECT_EQ(fig.style_name(), "dark-paper");
+}
+
+// The series list left out the 2D plots of a figure that has 3D plots too.
+TEST_F(InspectorImGui, SeriesListShows2DAnd3DPlots)
+{
+    std::vector<float> v = {0.0f, 1.0f, 2.0f};
+    Figure             fig;
+    fig.subplot(1, 2, 1).line(v, v).label("flat_curve");
+    fig.subplot3d(1, 2, 2).line3d(v, v, v).label("space_curve");
+    SelectionContext ctx;
+    ctx.select_series_browser(&fig);
+    Inspector insp;
+    insp.set_context(ctx);
+    // The names are drawn, not logged: count the rows by their buttons.
+    SeriesClipboard clip;
+    insp.set_series_clipboard(&clip);
+    const std::string out = draw(insp, fig);
+    EXPECT_NE(out.find("Axes 1"), std::string::npos) << out;
+    EXPECT_NE(out.find("Axes 2"), std::string::npos) << out;
+}
+
 // QA S4-30: "1 axes", and a series page headed "Line Series: temp_c" over a
 // "Line Series" row.
 TEST_F(InspectorImGui, FigureAndSeriesWording)
@@ -1581,9 +2183,9 @@ TEST_F(InspectorImGui, ReferenceLineDialogTakesTheTypedValue)
                 ImGuiWindow* w = ImGui::FindWindowByName(
                     mode == Mode::HorizontalLine ? "Add Horizontal Line" : "Add Vertical Line");
                 ASSERT_NE(w, nullptr);
-                // The buttons are the last row.
+                // The buttons are the last row, Add at the right.
                 const ImGuiStyle& style = ImGui::GetStyle();
-                const float       x     = w->Pos.x + style.WindowPadding.x + 20.0f;
+                const float       x     = w->Pos.x + w->Size.x - style.WindowPadding.x - 20.0f;
                 const float       y     = w->Pos.y + w->Size.y - style.WindowPadding.y - 5.0f;
                 io.AddMousePosEvent(x, y);
                 frame();

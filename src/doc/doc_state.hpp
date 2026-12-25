@@ -55,6 +55,11 @@ namespace spectra::doc
 // std::invalid_argument for a @p root_table the schema does not have.
 bool drop_empty_union_types(std::span<uint8_t> buf, std::string_view root_table);
 
+// Whether every union in @p buf, a verified buffer of table @p root_table, that
+// names a type also has its value.  FlatBuffers' verifier accepts one without:
+// reading it would go through a null pointer.
+bool unions_have_values(std::span<const uint8_t> buf, std::string_view root_table);
+
 // The FlatBuffers bytes of @p state: what files store and messages carry.
 // Every scalar is written, defaults too, so the bytes do not depend on the
 // schema's defaults: a default changed later cannot change what a saved file
@@ -90,7 +95,8 @@ template <class State>
 std::optional<State> decode(std::span<const uint8_t> bytes)
 {
     flatbuffers::Verifier verifier(bytes.data(), bytes.size());
-    if (!verifier.VerifyBuffer<typename State::TableType>(nullptr))
+    if (!verifier.VerifyBuffer<typename State::TableType>(nullptr)
+        || !unions_have_values(bytes, State::TableType::GetFullyQualifiedName()))
         return std::nullopt;
     State out;
     flatbuffers::GetRoot<typename State::TableType>(bytes.data())->UnPackTo(&out);
@@ -270,6 +276,9 @@ using SeriesFill = std::function<bool(size_t index, Series& series)>;
 bool apply_document(const fb::FigureDocT& doc, Figure& figure, const SeriesFill& fill = {});
 
 // apply_document() in steps, for samples that arrive one buffer at a time:
+// Most rows or columns of a grid that a file or a message may ask for.
+inline constexpr int MAX_GRID_SIDE = 256;
+
 // build_document() builds the tree and sets every property once.  It returns
 // the new series by document position (nullptr for a type this build does not
 // know), or nothing when @p doc is malformed.  Give the series their samples,

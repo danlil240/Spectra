@@ -41,9 +41,10 @@ namespace spectra::px4
 
 // ─── Timeline decorations ────────────────────────────────────────────────
 
-inline constexpr float kModeBandOpacity  = 0.14f;
-inline constexpr float kDropoutOpacity   = 0.30f;
-inline constexpr float kEventLineOpacity = 0.75f;
+inline constexpr float kModeBandOpacity    = 0.14f;
+inline constexpr float kDropoutOpacity     = 0.30f;
+inline constexpr float kEventLineOpacity   = 0.75f;
+inline constexpr float kWarningLineOpacity = 0.35f;
 
 // Samples of `log` into `line`, broken where the log has a gap and, with `full_turn`
 // (one turn in the unit of the values), where an angle wraps.
@@ -105,9 +106,14 @@ LineSeries* plot_px4_field(Axes&               ax,
                            const std::string&  label = {},
                            double              scale = 1.0);
 
-// Rows and columns for `n` subplots: one column up to three, then two up to six,
-// then three.
+// Rows and columns for `n` subplots: one column up to three, then two.
 std::pair<int, int> px4_auto_plot_grid(int n);
+// Below this width of the canvas (unscaled pixels) the legends beside two columns of plots
+// take as much room as the lines.
+constexpr float kPx4TwoColumnsMinWidth = 1100.0f;
+// Puts the subplots of a preset one below the other when the figure is shown `width` wide and
+// that is too narrow for two columns.  True when it did.
+bool fit_px4_columns(Figure& figure, float width);
 
 // ─── Presets ─────────────────────────────────────────────────────────────
 
@@ -143,6 +149,7 @@ struct Px4PresetPlot
     std::vector<Axes*>       time_axes;   // the subplots on the log's time axis
     size_t                   groups{0};   // subplots drawn
     std::vector<std::string> missing;     // preset fields this log does not hold
+    std::vector<std::string> no_values;   // "subplot: label" of lines without a value
     std::vector<std::string> warnings;    // e.g. a field too short for a spectrum
 };
 
@@ -199,6 +206,7 @@ struct Px4GroupData
     size_t                   image_field{0};
     bool                     any{false};   // some field has samples
     std::vector<std::string> missing;      // fields that could not be read
+    std::vector<std::string> no_values;    // "subplot: label" of lines without a value
     std::vector<std::string> warnings;
 };
 // Touches nothing but the logs: may run on any thread.  `stop` (optional) is asked before each
@@ -222,6 +230,22 @@ SubplotGroup px4_trajectory_group(const Px4LogFields& log);
 // A subplot of `figure` without data: one that is there, or a new one below the others.  Null
 // when the figure takes no more.
 Axes* empty_subplot(Figure& figure);
+// Scrolls a page of plots so that the subplot with this Axes::instance_id() is in `area`, where the
+// window shows `figure`.  False as long as it has no place yet.
+bool scroll_to_subplot(Figure& figure, std::uint64_t axes_id, const Rect& area);
+
+// Where a strip of height `strip_h` with the names of the flight modes goes on `figure`, which
+// the window shows in `area`: above the title of the first of `axes` that has room for it in
+// view, else along the top edge of the first one in view, over the data.
+struct StripPlace
+{
+    const Axes* axes{nullptr};   // null: none is in view
+    float       y{0.0f};
+};
+StripPlace place_mode_strip(const Figure&                figure,
+                            std::span<const Axes* const> axes,
+                            const Rect&                  area,
+                            float                        strip_h);
 
 // ─── Navigation ──────────────────────────────────────────────────────────
 

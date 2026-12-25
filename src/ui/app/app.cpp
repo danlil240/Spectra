@@ -124,10 +124,11 @@ void App::run()
         return;
     }
 
-    // Ctrl+C (SIGINT) and SIGTERM trigger a graceful shutdown through
-    // shutdown_runtime() instead of killing the process mid-frame (which
-    // would leak Vulkan resources and leave autosaves and the topic socket
-    // behind).  With AppConfig::install_signal_handlers the handlers stay for
+    // Ctrl+C (SIGINT), SIGTERM and SIGHUP (the terminal closed, unless nohup
+    // ignores that) trigger a graceful shutdown through shutdown_runtime()
+    // instead of killing the process mid-frame (which would leak Vulkan
+    // resources, lose the edits since the last autosave and leave the topic
+    // socket behind).  With AppConfig::install_signal_handlers the handlers stay for
     // the life of the process.  Otherwise they are only installed where the
     // host left the default disposition (a host's own handler is never
     // replaced) and the default is restored when run() returns.
@@ -135,6 +136,7 @@ void App::run()
     const Handler graceful           = [](int) { App::request_exit(); };
     bool          restore_sigint     = false;
     bool          restore_sigterm    = false;
+    bool          restore_sighup     = false;
     auto          install_if_default = [&](int sig) -> bool
     {
         const Handler prev = std::signal(sig, graceful);
@@ -157,18 +159,26 @@ void App::run()
         restore_sigint  = install_if_default(SIGINT);
         restore_sigterm = install_if_default(SIGTERM);
     }
+#ifndef _WIN32
+    restore_sighup = install_if_default(SIGHUP) && !config_.install_signal_handlers;
+#endif
     struct RestoreDefaultSignals
     {
         bool sigint;
         bool sigterm;
+        bool sighup;
         ~RestoreDefaultSignals()
         {
             if (sigint)
                 std::signal(SIGINT, SIG_DFL);
             if (sigterm)
                 std::signal(SIGTERM, SIG_DFL);
+#ifndef _WIN32
+            if (sighup)
+                std::signal(SIGHUP, SIG_DFL);
+#endif
         }
-    } restore_signals{restore_sigint, restore_sigterm};
+    } restore_signals{restore_sigint, restore_sigterm, restore_sighup};
 
     if (runs_through_backend(config_))
         run_multiproc();

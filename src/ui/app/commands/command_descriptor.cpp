@@ -20,6 +20,8 @@ void register_descriptors(CommandRegistry&                      registry,
                                   desc.shortcut,
                                   desc.category,
                                   desc.icon);
+        if (desc.checked)
+            registry.set_checked(desc.id, desc.checked);
 
         if (!desc.shortcut.empty())
         {

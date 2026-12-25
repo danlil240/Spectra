@@ -39,6 +39,28 @@ static int  g_resize_waits        = 0;       // queue waits meanwhile
 static int  g_destroyed_pipelines = 0;
 static int  g_created_attachments = 0;   // depth and MSAA images
 static int  g_acquired_images     = 0;
+static int  g_live_buffers        = 0;
+
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkCreateBuffer(VkDevice                     device,
+                                                         const VkBufferCreateInfo*    info,
+                                                         const VkAllocationCallbacks* allocator,
+                                                         VkBuffer*                    buffer)
+{
+    static const auto next =
+        reinterpret_cast<PFN_vkCreateBuffer>(dlsym(RTLD_NEXT, "vkCreateBuffer"));
+    ++g_live_buffers;
+    return next(device, info, allocator, buffer);
+}
+
+extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyBuffer(VkDevice                     device,
+                                                      VkBuffer                     buffer,
+                                                      const VkAllocationCallbacks* allocator)
+{
+    static const auto next =
+        reinterpret_cast<PFN_vkDestroyBuffer>(dlsym(RTLD_NEXT, "vkDestroyBuffer"));
+    --g_live_buffers;
+    next(device, buffer, allocator);
+}
 
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkQueueWaitIdle(VkQueue queue)
 {
@@ -382,6 +404,34 @@ TEST_F(InFlightBuffers, StaticDataIsDrawnFromADeviceCopy)
     vk.advance_deferred_deletion();
     EXPECT_EQ(vk.device_copy_bytes(), 0u) << "over the budget";
 }
+
+#ifdef __linux__
+// A program that replaces its series in every frame, without a window.
+TEST_F(InFlightBuffers, ReplacedBuffersAreFreedWithoutAWindow)
+{
+    const auto most_live = [&](int frames, size_t bytes)
+    {
+        const auto verts  = quad(0.0f, 8.0f);
+        const int  before = g_live_buffers;
+        int        most   = 0;
+        for (int i = 0; i < frames; ++i)
+        {
+            const BufferHandle vb = backend_->create_buffer(BufferUsage::Vertex, bytes);
+            backend_->upload_buffer(vb, verts.data(), sizeof(verts));
+            EXPECT_TRUE(begin());
+            backend_->bind_buffer(vb, 0);
+            backend_->draw(6);
+            end();
+            EXPECT_TRUE(lit(4) && !lit(12));
+            backend_->destroy_buffer(vb);
+            most = std::max(most, g_live_buffers - before);
+        }
+        return most;
+    };
+    EXPECT_LE(most_live(500, 4096), 70);
+    EXPECT_LE(most_live(20, 16 * 1024 * 1024), 7) << "large ones";
+}
+#endif
 
 // Without memory for a buffer the frame goes on, without the draws that need it:
 // they must not read the buffer bound before.

@@ -111,10 +111,14 @@ void restore_2d_views(const ViewState& state)
         if (!ax)
             continue;
         // xlim() pauses live follow (and tells listeners the limits); an
-        // automatic dimension then lets go of them again.
-        ax->xlim(v.x.min, v.x.max);
-        if (v.auto_x)
-            ax->clear_xlim();
+        // automatic dimension then lets go of them again.  A right Y axis has
+        // the x range of the left one.
+        if (!ax->is_twin() || !find_axes_view(state, ax->twin_host()))
+        {
+            ax->xlim(v.x.min, v.x.max);
+            if (v.auto_x)
+                ax->clear_xlim();
+        }
         ax->ylim(v.y.min, v.y.max);
         if (v.auto_y)
             ax->clear_ylim();
@@ -126,9 +130,11 @@ void restore_2d_views(const ViewState& state)
         if (ax && v.following)
             ax->resume_follow();
     }
-    // A state holding both y ranges of an axes with a right Y axis (twinx)
-    // set them both: the left one's change must not move the right one again
-    // (Axes::sync_twin_y).
+    mark_twins_synced(state);
+}
+
+void mark_twins_synced(const ViewState& state)
+{
     for (const auto& v : state)
     {
         Axes* ax = v.axes;
@@ -299,28 +305,38 @@ const ViewState& ViewHistory::redo_entry(const std::shared_ptr<ViewHistoryEntry>
     return entry->after;
 }
 
-const ViewState* ViewHistory::undo_run(const EntryRun& run)
+std::vector<const ViewState*> ViewHistory::undo_run(const EntryRun& run)
 {
     if (run.empty())
-        return nullptr;
+        return {};
     const auto it = std::find(entries_.begin(), entries_.end(), run.front());
-    if (it == entries_.end())
-        return &run.front()->before;   // dropped from the history
-    const auto k = static_cast<size_t>(it - entries_.begin());
-    if (cursor_ <= k)
-        return nullptr;
-    cursor_ = k;
-    return &run.front()->before;
+    if (it != entries_.end())   // else: dropped from the history
+    {
+        const auto k = static_cast<size_t>(it - entries_.begin());
+        if (cursor_ <= k)
+            return {};
+        cursor_ = k;
+    }
+    std::vector<const ViewState*> states;
+    for (auto e = run.rbegin(); e != run.rend(); ++e)
+        states.push_back(&(*e)->before);
+    return states;
 }
 
-const ViewState* ViewHistory::redo_run(const EntryRun& run)
+std::vector<const ViewState*> ViewHistory::redo_run(const EntryRun& run)
 {
     if (run.empty())
-        return nullptr;
+        return {};
+    const auto known = [this](const auto& e)
+    { return std::find(entries_.begin(), entries_.end(), e) != entries_.end(); };
     const auto it = std::find(entries_.begin(), entries_.end(), run.back());
     if (it != entries_.end())
         cursor_ = static_cast<size_t>(it - entries_.begin()) + 1;
-    return &run.back()->after;
+    std::vector<const ViewState*> states;
+    for (const auto& e : run)   // one that Back undid, dropped since, stays undone
+        if (e == run.back() || known(e))
+            states.push_back(&e->after);
+    return states;
 }
 
 std::string ViewHistory::back_label() const

@@ -40,10 +40,24 @@ class LayoutSession
     // Resolves ulog:// bindings (the PX4 viewer registers its open log).  Not
     // owned; clear it before the provider goes away.
     void set_ulog_provider(UlogBindingProvider* provider) { ulog_ = provider; }
+    // Resolves log:// bindings, and ulog:// ones without a ULog provider.
+    void set_log_provider(LogBindingFn fn) { log_fn_ = std::move(fn); }
+    // Asks for a log, starting in @p folder ("": anywhere), and opens it once
+    // @p on_path has got its path.
+    using PickLogFn = std::function<void(const std::string&                      folder,
+                                         std::function<void(const std::string&)> on_path)>;
+    void set_log_picker(PickLogFn fn) { pick_log_ = std::move(fn); }
+    // The open logs are others now: the next poll() tries the bindings to logs
+    // again that are unresolved.  @p opened: the log that was opened, "" when
+    // one was closed.
+    void logs_changed(const std::string& opened);
     // Resolves the bindings of an add-on's own URI scheme ("ros"); an empty
     // @p fn takes it back.
     void            set_binding_provider(const std::string& scheme, BindingFn fn);
-    BindingResolver resolver() { return BindingResolver(topics_, &csv_, ulog_, &addon_bindings_); }
+    BindingResolver resolver()
+    {
+        return BindingResolver(topics_, &csv_, ulog_, &addon_bindings_, log_fn_);
+    }
 
     void set_open_handler(OpenFn fn) { open_fn_ = std::move(fn); }
     bool open(const std::string& path) { return open_fn_ ? open_fn_(path) : false; }
@@ -53,7 +67,7 @@ class LayoutSession
     void request_open(std::string path) { pending_opens_.push_back(std::move(path)); }
     bool has_pending_open() const { return !pending_opens_.empty(); }
     // Runs requested opens once an open handler is wired, and fills the series
-    // whose file has been read by now.  Called every frame.
+    // whose file has been read or log has been opened by now.  Called every frame.
     void poll();
     // A large file of an open layout that is being read in the background.
     std::optional<FileCsvBindingProvider::Loading> loading() const { return csv_.loading(); }
@@ -74,6 +88,8 @@ class LayoutSession
     // Their bindings name the new file from then on.  Returns how many became
     // bound.
     size_t use_csv_file(const std::string& file_name, const std::string& path);
+    // Reads every slot bound to a log from the one at @p path once that is open.
+    void use_log(const std::string& path) { replacing_log_ = path; }
     // Forget slots whose series no longer exists.
     void prune();
 
@@ -83,7 +99,12 @@ class LayoutSession
 
     // ─── UI ──────────────────────────────────────────────────────────────
     bool is_visible() const { return visible_; }
-    void set_visible(bool v) { visible_ = v; }
+    void set_visible(bool v)
+    {
+        visible_       = v;
+        shown_unasked_ = false;
+    }
+    static constexpr const char* TITLE = "Data Bindings";
     // Draws the Data Bindings window.  No-op unless visible.
     void draw();
 
@@ -92,7 +113,10 @@ class LayoutSession
     std::function<std::vector<std::string>()> topic_names_fn;
 
    private:
+    void show_unresolved();
     void pick_csv_for_selected();
+    void draw_log_row();
+    void fill_from_logs(std::vector<const LayoutBindingSlot*>& filled);
     // What bindings call the file at @p path that takes the place of @p replaced.
     std::string csv_source_name(const std::string& replaced, const std::string& path);
     // The series have their data now: drop the parsed copies of the files.
@@ -103,13 +127,20 @@ class LayoutSession
     UlogBindingProvider*           ulog_     = nullptr;
     FileCsvBindingProvider         csv_;
     BindingFns                     addon_bindings_;
+    LogBindingFn                   log_fn_;
+    PickLogFn                      pick_log_;
+    std::vector<std::string>       logs_;   // those the open layouts were made from
+    std::string                    replacing_log_;
+    bool                           retry_logs_   = false;
+    bool                           replace_logs_ = false;
     RecentLayouts                  recent_;
     OpenFn                         open_fn_;
     FillGuard                      fill_guard_;
     std::vector<std::string>       pending_opens_;
     std::vector<LayoutBindingSlot> slots_;
-    bool                           visible_  = false;
-    int                            selected_ = -1;
+    bool                           visible_       = false;
+    bool                           shown_unasked_ = false;   // for unresolved bindings
+    int                            selected_      = -1;
     char                           edit_buf_[512]{};
     std::string                    status_;
 };

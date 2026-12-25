@@ -40,6 +40,11 @@ class FigureRegistry
     // The registry takes ownership of the Figure.
     IdType register_figure(std::unique_ptr<Figure> fig);
 
+    // Register a figure that release() gave out again, under the ID it had.
+    // Returns false (@p fig is destroyed) when the ID is in use or was never
+    // given.
+    bool register_figure(IdType id, std::unique_ptr<Figure> fig);
+
     // Unregister and destroy a figure by ID.
     // No-op if the ID is invalid.
     void unregister_figure(IdType id);

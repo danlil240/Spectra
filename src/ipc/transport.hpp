@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -70,6 +71,13 @@ class Connection
     // unusable.
     std::optional<Message> recv();
 
+    // For a loop that serves several peers: takes what has arrived, without
+    // waiting, and returns a message once all of it is here.  std::nullopt
+    // otherwise; the connection is closed then if it ended or failed.  A peer
+    // that stops in the middle of a message holds nobody up.  Not to be mixed
+    // with recv().
+    std::optional<Message> recv_arrived();
+
     // Maximum time (ms) recv() waits for the first byte of a message.
     // Negative (default) waits forever.
     void set_recv_timeout_ms(int ms) { recv_timeout_ms_ = ms; }
@@ -94,6 +102,11 @@ class Connection
     std::deque<std::vector<uint8_t>>      out_;          // whole messages, oldest first
     size_t                                out_at_ = 0;   // bytes of out_.front() already sent
     size_t                                unsent_ = 0;
+
+    // recv_arrived(): the message that is arriving.
+    std::array<uint8_t, HEADER_SIZE> in_header_{};
+    std::optional<Message>           in_;          // once its header is complete
+    size_t                           in_at_ = 0;   // bytes of the header, then of the payload
 
     // Internal: read exactly `len` bytes into `buf`. Returns false on error/EOF
     // or when no data arrives within `first_timeout_ms` (for the first byte) /

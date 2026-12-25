@@ -211,13 +211,14 @@ def main():
 
     layout = QVBoxLayout(window)
     layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
 
     label = QLabel("  Pan: left-drag  |  Zoom: scroll wheel  |  Reset: R key")
     label.setStyleSheet("background: #1a1a2e; color: #aaa; padding: 4px; font-size: 12px;")
     layout.addWidget(label)
 
     spectra_widget = SpectraWidget()
-    layout.addWidget(spectra_widget)
+    layout.addWidget(spectra_widget, 1)   # all the room but the label's
 
     window.show()
     sys.exit(app.exec_())

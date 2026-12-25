@@ -399,7 +399,7 @@ double ExpressionPoints::evaluate(double x, double y, size_t i, size_t n)
         switch (slot.source)
         {
             case Source::X:
-                v = x;
+                v = has_target_ ? target_offset_ + x : x;
                 break;
             case Source::Y:
                 v = y;
@@ -428,12 +428,9 @@ double ExpressionPoints::evaluate(double x, double y, size_t i, size_t n)
                         has_target_ ? target_offset_ - s.x_offset + time : time - s.x_offset;
                     v = at_time(slot.series, values, rel, resolution);
                 }
-                // s<k>_x is in the frame of `x`: relative to the target
-                // series' x offset (absolute without a target).  Transforms
-                // store x relative to the source's offset, so an absolute
-                // value here added the offset twice.
-                if (slot.source == Source::SeriesX && !std::isnan(v))
-                    v += s.x_offset - (has_target_ ? target_offset_ : 0.0);
+                // s<k>_x is a time as `x` is: with its offset.
+                if (slot.source == Source::SeriesX)
+                    v += s.x_offset;
                 break;
             }
             case Source::SeriesCount:
@@ -447,7 +444,7 @@ double ExpressionPoints::evaluate(double x, double y, size_t i, size_t n)
         }
         values_[k] = v;
     }
-    return engine_->evaluate_values(values_, x);
+    return engine_->evaluate_values(values_, x * seconds_per_x_);
 }
 
 }   // namespace spectra

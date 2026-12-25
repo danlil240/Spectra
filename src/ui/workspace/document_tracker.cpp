@@ -149,11 +149,15 @@ void hash_kind(Hasher& h, const Series& series)
     {
         h.values(s->bins(), s->cumulative(), s->density(), s->gradient());
         h.values(s->fill_alpha(), s->edge_width(), s->edge_color());
+        h.value(s->bin_range().has_value());
+        if (s->bin_range())
+            h.values(s->bin_range()->first, s->bin_range()->second);
     }
     else if (const auto* s = dynamic_cast<const BarSeries*>(&series))
     {
         h.values(s->bar_width(), s->baseline(), s->orientation(), s->gradient());
         h.values(s->fill_alpha(), s->edge_width(), s->edge_color(), s->categories());
+        h.values(s->bottoms());
     }
     else if (const auto* s = dynamic_cast<const StemSeries*>(&series))
     {
@@ -229,7 +233,7 @@ void hash_axes(Hasher& h, const AxesBase& ax)
         h.values(a2->xaxis_datetime(), a2->yaxis_datetime(), a2->xaxis_time_origin());
         h.values(a2->minor_grid_enabled(), a2->minor_ticks_enabled(), a2->border_enabled());
         h.values(a2->despined(), a2->tick_direction(), a2->bar_mode());
-        h.values(a2->x_tick_labels_visible(), a2->y_tick_labels_visible());
+        h.values(a2->x_tick_labels_enabled(), a2->y_tick_labels_enabled());
         hash_ticks(h, a2->manual_xticks());
         hash_ticks(h, a2->manual_yticks());
         h.values(a2->colorbar_visible(), a2->colorbar_label());
@@ -360,6 +364,15 @@ bool DocumentTracker::detect(const Snapshot& now)
         }
         changed = check(it->second, fp) || changed;
     }
+    // One that was made and closed again leaves nothing.
+    std::erase_if(figures_,
+                  [&now](const auto& f)
+                  {
+                      return f.second.added
+                             && std::ranges::none_of(now.figures,
+                                                     [&f](const auto& n)
+                                                     { return n.first == f.first; });
+                  });
     changed = check(structure_, now.structure) || changed;
     return changed;
 }
@@ -408,6 +421,16 @@ void DocumentTracker::mark_saved(const Snapshot& now)
     structure_   = Entry{now.structure, now.structure, false};
     initialized_ = true;
     forced_      = false;
+}
+
+void DocumentTracker::set_plotted(FigureId id, const Snapshot& now)
+{
+    absorb(now);
+    if (auto it = figures_.find(id); it != figures_.end())
+    {
+        it->second.added   = false;
+        it->second.plotted = true;
+    }
 }
 
 void DocumentTracker::set_filed(const Snapshot& now)

@@ -4,6 +4,7 @@
 #include <exception>
 
 #include "spectra/logger.hpp"
+#include "ui/workspace/plugin_manifest.hpp"
 
 #ifdef __linux__
     #include <dlfcn.h>
@@ -126,6 +127,12 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
         }
         st.reason = native_plugin_rejection(m, host_.build_id(), env);
 #ifdef __linux__
+        if (st.reason.empty())
+        {
+            const std::string why = incomplete_library_reason(m.library_path());
+            if (!why.empty())
+                st.reason = "could not load: " + why;
+        }
         if (st.reason.empty())
         {
             const std::string lib    = m.library_path();

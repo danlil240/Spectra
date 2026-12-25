@@ -90,6 +90,9 @@ class DataSourceRegistry
         bool                               enabled = true;
     };
 
+    // Stops a running source.  A plugin that throws is marked faulted.
+    static void stop_running(Entry& e);
+
     mutable std::mutex mutex_;
     std::vector<Entry> sources_;
 };

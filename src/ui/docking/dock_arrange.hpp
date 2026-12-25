@@ -45,7 +45,8 @@ Snapshot capture(const DockSystem& dock);
 void restore(DockSystem& dock, const Snapshot& snap, const std::vector<FigureId>& existing);
 
 // Rebuild the split tree from the dock state of a file, which has figure
-// positions in place of ids: `figures` are the figures now, in that order.
+// positions in place of ids: `figures` are the figures now, in that order, with
+// INVALID_FIGURE_ID for one that could not be loaded.
 // As with restore() each of them gets a tab, and no pane is empty.  Returns
 // false, with nothing changed, when `state` cannot be read.
 bool restore_saved(DockSystem&                  dock,

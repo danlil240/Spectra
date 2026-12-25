@@ -140,9 +140,10 @@ void BagInfoPanel::show_bag(const BagMetadata& m, const std::string& path, uint6
     for (const auto& t : m.topics)
     {
         BagTopicRow row;
-        row.name          = t.name;
-        row.type          = t.type;
-        row.message_count = t.message_count;
+        row.name             = t.name;
+        row.type             = t.type;
+        row.message_count    = t.message_count;
+        row.other_definition = t.other_definition;
         summary_.topics.push_back(std::move(row));
     }
 
@@ -387,7 +388,13 @@ void BagInfoPanel::draw_topic_table()
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
             plot_row(i);
 
-        if (ImGui::IsItemHovered())
+        if (ImGui::IsItemHovered() && row.other_definition)
+            ImGui::SetTooltip("Double-click to plot  %s\n"
+                              "Recorded with another definition of %s than the installed one: "
+                              "its values can be wrong",
+                              row.name.c_str(),
+                              row.type.c_str());
+        else if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Double-click to plot  %s", row.name.c_str());
 
         ImGui::SameLine();
@@ -399,8 +406,10 @@ void BagInfoPanel::draw_topic_table()
         const auto  slash_pos  = row.type.rfind('/');
         if (slash_pos != std::string::npos && slash_pos + 1 < row.type.size())
             short_type = row.type.substr(slash_pos + 1);
-        ImGui::PushStyleColor(ImGuiCol_Text,
-                              spectra::ui::to_imvec4(spectra::ui::theme().text_secondary));
+        const auto& theme = spectra::ui::theme();
+        ImGui::PushStyleColor(
+            ImGuiCol_Text,
+            spectra::ui::to_imvec4(row.other_definition ? theme.warning : theme.text_secondary));
         ImGui::TextUnformatted(short_type.c_str());
         ImGui::PopStyleColor();
 

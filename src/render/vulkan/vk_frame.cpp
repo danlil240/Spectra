@@ -171,6 +171,9 @@ bool VulkanBackend::begin_frame(FrameProfiler* profiler)
 
     if (headless_)
     {
+        // create_offscreen_framebuffer() failed, and said why.
+        if (offscreen_.framebuffer == VK_NULL_HANDLE)
+            return false;
         // For offscreen, just allocate a command buffer
         if (active_window_->command_buffers.empty())
         {
@@ -210,6 +213,7 @@ bool VulkanBackend::begin_frame(FrameProfiler* profiler)
 
 void VulkanBackend::end_frame(FrameProfiler* profiler)
 {
+    const bool copied = !headless_ && record_window_copy();
     vkEndCommandBuffer(active_window_->current_cmd);
 
     if (headless_)
@@ -240,10 +244,16 @@ void VulkanBackend::end_frame(FrameProfiler* profiler)
         // to shutdown/explicit flush points to avoid per-frame free churn on
         // software Vulkan drivers used in CI golden tests.  Textures hold large
         // images and pipelines are replaced rarely: flush once some are pending.
+        // So are buffers, of a program that replaces its series in every frame,
+        // once they are many or large.
+        constexpr size_t       MAX_PENDING_BUFFERS = 64;
+        constexpr VkDeviceSize MAX_PENDING_BYTES   = 64 * 1024 * 1024;
         ++frame_counter_;
         note_all_submissions_completed();
         if (!pending_texture_frees_.empty() || !pending_upload_frees_.empty()
-            || !pending_pipeline_frees_.empty())
+            || !pending_pipeline_frees_.empty()
+            || pending_buffer_frees_.size() > MAX_PENDING_BUFFERS
+            || pending_buffer_bytes_ > MAX_PENDING_BYTES)
             flush_pending_buffer_frees();
         return;
     }
@@ -305,6 +315,8 @@ void VulkanBackend::end_frame(FrameProfiler* profiler)
     ++frame_counter_;
     if (active_window_->current_flight_frame < active_window_->fence_submit_index.size())
         active_window_->fence_submit_index[active_window_->current_flight_frame] = frame_counter_;
+    if (copied)
+        active_window_->frame_copies[active_window_->current_flight_frame].submit = frame_counter_;
     flush_pending_buffer_frees();
 
     // Save the image index being presented so readback_framebuffer can
@@ -531,21 +543,20 @@ void VulkanBackend::set_viewport(float x, float y, float width, float height)
 
 void VulkanBackend::set_scissor(int32_t x, int32_t y, uint32_t width, uint32_t height)
 {
-    VkRect2D scissor{};
+    const PixelRect r = clip_scissor(x, y, width, height);
+    VkRect2D        scissor{};
     if (pixel_scale_ == 1.0f)
     {
-        scissor.offset = {x, y};
-        scissor.extent = {width, height};
+        scissor.offset = {r.x, r.y};
+        scissor.extent = {r.w, r.h};
     }
     else
     {
         // Cover every framebuffer pixel the scaled logical rect touches.
-        const float x0 = std::floor(static_cast<float>(x) * pixel_scale_);
-        const float y0 = std::floor(static_cast<float>(y) * pixel_scale_);
-        const float x1 =
-            std::ceil(static_cast<float>(x + static_cast<int64_t>(width)) * pixel_scale_);
-        const float y1 =
-            std::ceil(static_cast<float>(y + static_cast<int64_t>(height)) * pixel_scale_);
+        const float x0 = std::floor(static_cast<float>(r.x) * pixel_scale_);
+        const float y0 = std::floor(static_cast<float>(r.y) * pixel_scale_);
+        const float x1 = std::ceil(static_cast<float>(int64_t{r.x} + r.w) * pixel_scale_);
+        const float y1 = std::ceil(static_cast<float>(int64_t{r.y} + r.h) * pixel_scale_);
         scissor.offset = {static_cast<int32_t>(x0), static_cast<int32_t>(y0)};
         scissor.extent = {static_cast<uint32_t>(std::max(0.0f, x1 - x0)),
                           static_cast<uint32_t>(std::max(0.0f, y1 - y0))};

@@ -546,3 +546,48 @@ def test_a_histogram_and_a_band_from_arrays(easy):
     assert list(doc[0]["samples"][1]["values"]) == [0, 1, 1, 4]
     assert list(doc[1]["samples"][1]["lower"]) == [0, -1, 0]
     assert list(doc[1]["samples"][1]["upper"]) == [1, 0, 2]
+
+
+# ─── 2-D data ────────────────────────────────────────────────────────────────
+
+def _xy(easy, series):
+    data = _doc(easy._session, series.figure_id)["data"][series.index]
+    return [list(data["samples"][1][axis]) for axis in "xy"]
+
+
+def test_plot_draws_one_line_per_column(easy):
+    np = pytest.importorskip("numpy")
+    x = np.arange(4.0)
+    table = np.column_stack([x, 2 * x, 3 * x])
+    lines = sp.plot(table, label=["a", "b", "c"])
+    assert [s.label for s in lines] == ["a", "b", "c"]
+    assert [_xy(easy, s)[1] for s in lines] == [[0, 1, 2, 3], [0, 2, 4, 6], [0, 3, 6, 9]]
+    assert _xy(easy, lines[2])[0] == [0, 1, 2, 3]
+    lines = sp.plot(10 * x, table, "r--", x, x)
+    assert len(lines) == 4 and _xy(easy, lines[1]) == [[0, 10, 20, 30], [0, 2, 4, 6]]
+    lines = plt.plot(table, 5 * table, "o", label="p")
+    assert [s.series_type for s in lines] == ["scatter"] * 3
+    assert _xy(easy, lines[1]) == [[0, 2, 4, 6], [0, 10, 20, 30]] and lines[2].label == "p"
+    assert [_xy(easy, s)[1] for s in plt.plot([[1, 2], [3, 4], [5, 6]])] == [[1, 3, 5], [2, 4, 6]]
+    # One row or one column is one line.
+    assert _xy(easy, sp.plot(x.reshape(-1, 1)))[1] == [0, 1, 2, 3] == _xy(easy, sp.plot([list(x)]))[1]
+
+
+def test_2d_data_elsewhere_name_their_shape(easy):
+    np = pytest.importorskip("numpy")
+    table = np.zeros((10, 3))
+    before = len(_series(easy))
+    for call, message in (
+            (lambda: sp.plot(np.arange(9), table), r"rows.*\(9,\) and \(10, 3\)"),
+            (lambda: sp.plot(table, np.zeros((10, 2))), r"\(10, 3\) and \(10, 2\)"),
+            (lambda: sp.plot(np.zeros((2, 3, 4))), r"\(2, 3, 4\)"),
+            (lambda: sp.plot(table, label=["a"]), "1 names for 3 columns"),
+            (lambda: sp.scatter(np.arange(10), table), r"1-D.*\(10,\) and \(10, 3\)"),
+            (lambda: sp.scatter(table), r"\(10, 3\)"),
+            (lambda: sp.stem(table), r"\(10, 3\)"),
+            (lambda: sp.hist(table), r"\(10, 3\).*ravel"),
+            (lambda: plt.hist(table), r"\(10, 3\).*ravel")):
+        with pytest.raises(ValueError, match=message):
+            call()
+    assert len(_series(easy)) == before
+    assert len(_xy(easy, sp.scatter(table, table))[0]) == 30   # as matplotlib

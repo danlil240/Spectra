@@ -639,8 +639,12 @@ def _style(kwargs: Dict[str, Any]) -> Dict[str, Any]:
     color = _pop_alias(kwargs, "color", "c")
     if color is not None:
         out["color"] = color
-    out["label"] = str(kwargs.pop("label", "") or "")
+    out["label"] = _legend_text(kwargs.pop("label", None))
     return out
+
+
+def _legend_text(label: Any) -> str:
+    return "" if label is None else str(label)
 
 
 def _style_token(func: str, kind: str, value: Any) -> Optional[str]:
@@ -661,9 +665,10 @@ def plot(*args, **kwargs):
 
     ``fmt`` colours, line styles ("-", "--", ":", "-.") and markers ("o", "s",
     "^", ...) are drawn like matplotlib, as are ``linestyle=``/``ls=`` and
-    ``marker=``, which adds markers to the line.
+    ``marker=``, which adds markers to the line.  2-D data draw one line per
+    column; ``label`` may then be a list.
     """
-    style = _style(kwargs)
+    line_color = _pop_alias(kwargs, "color", "c")
     width = _pop_alias(kwargs, "linewidth", "lw")
     alpha = kwargs.pop("alpha", None)
     linestyle = _pop_alias(kwargs, "linestyle", "ls")
@@ -671,16 +676,22 @@ def plot(*args, **kwargs):
     markersize = _pop_alias(kwargs, "markersize", "ms")
     drawstyle = _pop_alias(kwargs, "drawstyle", "ds")
     where = kwargs.pop("where", None)
-    _ignore("plot", kwargs)
     line_kw: Dict[str, Any] = {}
     if drawstyle is not None:
         line_kw["drawstyle"] = drawstyle
     elif where is not None:
         line_kw["where"] = where
+    label = kwargs.pop("label", None)
+    _ignore("plot", kwargs)
     out = []
+    groups = []   # (x, y, fmt, label) of each line: 2-D data have one per column
     for x, y, fmt in _split_plot_args(args):
+        columns = _sp._xy_columns(x, y) or [(x, y)]
+        names = _sp._column_labels(label, len(columns)) if len(columns) > 1 else [label]
+        groups += [(cx, cy, fmt, _legend_text(name)) for (cx, cy), name in zip(columns, names)]
+    for x, y, fmt, name in groups:
         fcolor, fmarker, fline = _parse_fmt(fmt) if fmt else (None, None, None)
-        color = style.get("color", fcolor)
+        color = fcolor if line_color is None else line_color
         mk = _style_token("plot", "marker", marker if marker is not None else fmarker)
         ls = _style_token("plot", "linestyle", linestyle if linestyle is not None else fline)
         names = _category_names(x)
@@ -693,13 +704,13 @@ def plot(*args, **kwargs):
         if points_only:
             if size is None:
                 size = 3.0 if mk == "." else 6.0
-            s = _sp.scatter(*pos, color=color, size=size, label=style["label"], opacity=alpha,
-                            marker=mk)
+            s = _sp.scatter(*pos, color=color, size=size, label=name, opacity=alpha, marker=mk)
         else:
-            s = _sp.plot(*pos, color=color, width=width, label=style["label"], opacity=alpha,
+            s = _sp.plot(*pos, color=color, width=width, label=name, opacity=alpha,
                          linestyle=ls, marker=mk, size=size, **line_kw)
-        s._fitted_axes = None   # as in matplotlib, set_data() keeps the view: see relim()
-        out.append(s)
+        for line in s if isinstance(s, list) else [s]:   # a list for a DataFrame
+            line._fitted_axes = None   # as in matplotlib, set_data() keeps the view: see relim()
+            out.append(line)
         if names is not None:
             _sp.xticks(list(range(len(names))), names)
     return out
@@ -1044,11 +1055,11 @@ def hist(x, bins=10, density=False, cumulative=False, **kwargs):
     _ignore("hist", kwargs)
     if not isinstance(bins, int) or isinstance(bins, bool):
         raise TypeError("spectra.pyplot.hist: bins must be an int (equal-width bins)")
+    values = _sp._finite_values(x)
     outline = histtype == "step"
     series = None if outline else _sp.hist(x, bins=bins, density=bool(density),
                                            cumulative=bool(cumulative), **style)
-    values = [v for v in _sp._to_list(x) if math.isfinite(v)]
-    if not values:
+    if not len(values):
         return [], [], series
     lo, hi, counts = _sp._histogram_counts(values, bins, bool(density), bool(cumulative))
     step = (hi - lo) / bins

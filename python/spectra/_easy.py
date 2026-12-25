@@ -839,6 +839,51 @@ def _split_plot_args(args) -> List[Tuple[Any, Any, str]]:
     return groups
 
 
+def _xy_columns(x: Any, y: Any) -> Optional[List[Tuple[Any, Any]]]:
+    """2-D x or y as in matplotlib: (x, y) of each line, one for every column.
+
+    None when there is nothing to split: 1-D data, one row or one column."""
+    data = [v for v in (x, y) if v is not None]
+    if any(_is_dataframe(v) for v in data):
+        return None
+    shapes = [_shape(v) for v in data]
+    if any(len(s) > 2 for s in shapes):
+        raise ValueError(f"plot() takes 1-D or 2-D data, got the shape {_shape_text(data)}")
+    if not any(len(s) == 2 and min(s) > 1 for s in shapes):
+        return None
+    columns = [_columns(v) if len(s) == 2 else [v] for v, s in zip(data, shapes)]
+    n = max(len(c) for c in columns)
+    if any(s[0] != shapes[0][0] for s in shapes) or any(len(c) not in (1, n) for c in columns):
+        raise ValueError("x and y need the same number of rows, and as many columns or one; "
+                         f"got the shapes {_shape_text(data)}")
+    if x is None:
+        return [(None, c) for c in columns[0]]
+    return [(columns[0][i % len(columns[0])], columns[1][i % len(columns[1])]) for i in range(n)]
+
+
+def _columns(data: Any) -> List[Any]:
+    if isinstance(data, (list, tuple)):
+        return [list(c) for c in zip(*data)]
+    return [data[:, i] for i in range(data.shape[1])]
+
+
+def _shape(data: Any) -> Tuple[int, ...]:
+    """The shape of an array or of nested lists."""
+    shape = getattr(data, "shape", None)
+    if shape is not None:
+        return tuple(shape)
+    if isinstance(data, (list, tuple)) and data and all(
+            isinstance(row, (list, tuple)) or getattr(row, "ndim", 0) for row in data):
+        if len({len(row) for row in data}) == 1:
+            return (len(data), *_shape(data[0]))
+        raise ValueError("the rows of 2-D data must have the same length")
+    return (len(data),) if hasattr(data, "__len__") else ()
+
+
+def _shape_text(data: Sequence[Any]) -> str:
+    return " and ".join(str(_shape(v)) for v in data)
+
+
 def _split_fmt(args: tuple) -> Tuple[tuple, Optional[str]]:
     """Split a trailing MATLAB/matplotlib format string off plot()'s positional args."""
     if len(args) in (2, 3) and isinstance(args[-1], str):
@@ -869,6 +914,7 @@ def plot(
         sp.plot(x, y, width=2)            # line width (also linewidth=, lw=)
         sp.plot(x, y, alpha=0.5)          # half transparent
         a, b = sp.plot(x, y1, "r", x, y2, "b")   # several lines
+        sp.plot(x, table)                 # 2-D data: one line per column
 
     Format strings follow MATLAB/matplotlib: ``[colour][marker][line]`` with
     colours ``b g r c m y k w``, markers ``. o + x * s d D ^ v < > p h`` and
@@ -877,7 +923,7 @@ def plot(
     float32 block, so millions of points take well under a second.
 
     Returns the Series object for further customization (a list of them for
-    several lines).
+    several lines).  ``label`` may be a list for 2-D data, one per column.
     """
     from ._style import resolve_style
 
@@ -893,11 +939,19 @@ def plot(
     groups = _split_plot_args(args)
     if len(groups) > 1:
         for x, y, _ in groups:   # before anything is drawn
-            if x is not None:
+            if x is not None and _xy_columns(x, y) is None:
                 _validate_1d_lengths(("x", x), ("y", y))
-        return [plot(*(g for g in group if g is not None and not (isinstance(g, str) and g == "")),
+        made = [plot(*(g for g in group if g is not None and not (isinstance(g, str) and g == "")),
                      color=color, width=width, label=label, linestyle=linestyle, marker=marker,
                      **kwargs) for group in groups]
+        return [s for m in made for s in (m if isinstance(m, list) else [m])]
+    columns = _xy_columns(*groups[0][:2]) if groups else None
+    if columns is not None:
+        labels = _column_labels(label, len(columns))
+        fmt = groups[0][2]
+        return [plot(*(v for v in (x, y, fmt or None) if v is not None), color=color, width=width,
+                     label=name, linestyle=linestyle, marker=marker, **kwargs)
+                for (x, y), name in zip(columns, labels)]
     args, fmt = _split_fmt(args)
     if linestyle is None and "ls" in kwargs:
         linestyle = kwargs.pop("ls")
@@ -921,6 +975,16 @@ def plot(
     _auto_fit_axes(ax, x, y)
     _state._show_if_pending()
     return series
+
+
+def _column_labels(label: Any, n: int) -> List[Any]:
+    """The label of each of @p n columns: one for all, or a list."""
+    if label is None or isinstance(label, str):
+        return [label] * n
+    labels = list(label)
+    if len(labels) != n:
+        raise ValueError(f"label has {len(labels)} names for {n} columns")
+    return labels
 
 
 def step(
@@ -1255,6 +1319,10 @@ def _errorbar(x, y, yerr, xerr, line, marker, color=None, capsize=0.0, cap_pixel
 
 def _finite_values(data: ArrayLike) -> Any:
     """The finite ones of @p data: a NumPy array, or a list without NumPy."""
+    shape = () if _is_dataframe(data) else _shape(data)
+    if len(shape) > 1 and sorted(shape)[-2] > 1:
+        raise ValueError(f"a histogram takes 1-D data, got the shape {shape}: call it once for "
+                         "each column, or pass data.ravel() to count all values together")
     values = _to_values(data)
     if isinstance(values, list):
         return [v for v in values if math.isfinite(v)]
@@ -3410,6 +3478,11 @@ def _parse_xy_args(args, as_array: bool = False) -> Tuple[Any, Any]:
         except (TypeError, ValueError) as exc:
             raise type(exc)(f"{name} must be a list or array of numbers: {exc}") from None
 
+    shapes = [_shape(a) for a in args[:2] if not _is_dataframe(a)]
+    if any(len(s) > 1 and sorted(s)[-2] > 1 for s in shapes) \
+            and (len(shapes) < 2 or shapes[0] != shapes[1]):
+        raise ValueError(f"{'x and y' if len(shapes) > 1 else 'y'} must be 1-D, "
+                         f"got the shape {_shape_text(args[:2])}")
     if len(args) == 0:
         return [], []
     elif len(args) == 1:

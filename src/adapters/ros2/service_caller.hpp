@@ -102,6 +102,7 @@ struct CallRecord
     std::string request_json;     // JSON of request fields at call time
     std::string response_json;    // JSON of response (filled on Done)
     std::string error_message;    // human-readable error (Error/TimedOut)
+    bool        refused{false};   // the response has "success": false
     double      timeout_s{5.0};   // configured timeout
 
     std::atomic<CallState> state{CallState::Pending};

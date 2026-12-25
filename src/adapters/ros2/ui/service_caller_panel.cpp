@@ -38,6 +38,7 @@ void ServiceCallerPanel::select_service(const std::string& name)
         return;
     selected_service_ = name;
     form_error_.clear();
+    last_call_handle_ = INVALID_CALL_HANDLE;   // it was of the other service
     reload_request_form();
 }
 
@@ -88,8 +89,25 @@ CallHandle ServiceCallerPanel::call_selected()
     if (h == INVALID_CALL_HANDLE)
         form_error_ = "Could not start the call (no ROS node)";
     else
-        last_call_handle_ = h;
+        last_call_handle_ = selected_history_ = h;
     return h;
+}
+
+const std::string& ServiceCallerPanel::last_response()
+{
+    const CallRecord* rec = caller_ ? caller_->record(last_call_handle_) : nullptr;
+    if (!rec || rec->state.load(std::memory_order_acquire) != CallState::Done)
+    {
+        last_response_of_ = INVALID_CALL_HANDLE;
+        last_response_.clear();
+    }
+    else if (last_response_of_ != last_call_handle_)
+    {
+        last_response_of_ = last_call_handle_;
+        const bool empty  = rec->response_json.empty() || rec->response_json == "{}";
+        last_response_    = empty ? "(empty response)" : msg_codec::json_tree(rec->response_json);
+    }
+    return last_response_;
 }
 
 std::string ServiceCallerPanel::format_record_detail(const CallRecord& rec)
@@ -101,6 +119,8 @@ std::string ServiceCallerPanel::format_record_detail(const CallRecord& rec)
         out += "  [" + rec.service_type + "]";
     out += "\n";
     out += std::string("State: ") + call_state_name(s);
+    if (s == CallState::Done && rec.refused)
+        out += ", success: false";
     if (s != CallState::Pending)
         out += "   Duration: " + format_latency(rec.latency_ms);
     out += "\n\nRequest:\n"
@@ -120,14 +140,14 @@ std::string ServiceCallerPanel::format_record_detail(const CallRecord& rec)
 // Helpers
 // ---------------------------------------------------------------------------
 
-const char* ServiceCallerPanel::state_badge(CallState s)
+const char* ServiceCallerPanel::state_badge(const CallRecord& rec, CallState s)
 {
     switch (s)
     {
         case CallState::Pending:
             return "[...]";
         case CallState::Done:
-            return "[OK]";
+            return rec.refused ? "[FAILED]" : "[OK]";
         case CallState::TimedOut:
             return "[TIMEOUT]";
         case CallState::Error:
@@ -136,7 +156,7 @@ const char* ServiceCallerPanel::state_badge(CallState s)
     return "[?]";
 }
 
-void ServiceCallerPanel::push_state_color(CallState s)
+void ServiceCallerPanel::push_state_color(const CallRecord& rec, CallState s)
 {
 #ifdef SPECTRA_USE_IMGUI
     switch (s)
@@ -145,8 +165,10 @@ void ServiceCallerPanel::push_state_color(CallState s)
             ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().info));
             break;
         case CallState::Done:
-            ImGui::PushStyleColor(ImGuiCol_Text,
-                                  spectra::ui::to_imvec4(spectra::ui::theme().success));
+            ImGui::PushStyleColor(
+                ImGuiCol_Text,
+                spectra::ui::to_imvec4(rec.refused ? spectra::ui::theme().warning
+                                                   : spectra::ui::theme().success));
             break;
         case CallState::TimedOut:
             ImGui::PushStyleColor(ImGuiCol_Text,
@@ -158,6 +180,7 @@ void ServiceCallerPanel::push_state_color(CallState s)
             break;
     }
 #else
+    (void)rec;
     (void)s;
 #endif
 }
@@ -248,30 +271,42 @@ void ServiceCallerPanel::draw(bool* p_open)
     }
     ImGui::Separator();
 
-    // Three-pane layout using columns.
-    const float total_w = ImGui::GetContentRegionAvail().x;
-    const float list_w  = total_w * list_ratio_;
-    const float form_w  = total_w * form_ratio_;
-    // history gets the rest minus two thin splitter gaps (4px each).
-    const float hist_w  = total_w - list_w - form_w - 8.0f;
-    const float avail_h = ImGui::GetContentRegionAvail().y;
+    // Side by side where there is room, else one below the other.
+    constexpr float kSideBySide = 900.0f;
+    constexpr float kGap        = 4.0f;
+    const ImVec2    avail       = ImGui::GetContentRegionAvail();
+    const bool      columns     = avail.x >= kSideBySide;
+    ImVec2          list(avail.x * list_ratio_, avail.y);
+    ImVec2          form(avail.x * form_ratio_, avail.y);
+    ImVec2          history(avail.x - list.x - form.x - 2.0f * kGap, avail.y);
+    if (!columns)
+    {
+        // Each stays usable in a low panel, which then scrolls.
+        const float height = avail.y - 4.0f * ImGui::GetStyle().ItemSpacing.y;
+        list               = {avail.x, std::max(height * 0.22f, 110.0f)};
+        form               = {avail.x, std::max(height * 0.46f, 250.0f)};
+        history            = {avail.x, std::max(height - list.y - form.y, 180.0f)};
+    }
 
-    // --- Left pane: service list ---
-    ImGui::BeginChild("##svc_list_pane", ImVec2(list_w, avail_h), 1);
-    draw_service_list(list_w);
+    const auto next_pane = [&]
+    {
+        if (columns)
+            ImGui::SameLine(0.0f, kGap);
+        else
+            ImGui::Separator();
+    };
+
+    ImGui::BeginChild("##svc_list_pane", list, 1);
+    draw_service_list(list.x);
     ImGui::EndChild();
+    next_pane();
 
-    ImGui::SameLine(0.0f, 4.0f);
-
-    // --- Middle pane: request form ---
-    ImGui::BeginChild("##svc_form_pane", ImVec2(form_w, avail_h), 1);
-    draw_request_form(form_w);
+    ImGui::BeginChild("##svc_form_pane", form, 1);
+    draw_request_form(form.x);
     ImGui::EndChild();
+    next_pane();
 
-    ImGui::SameLine(0.0f, 4.0f);
-
-    // --- Right pane: history ---
-    ImGui::BeginChild("##svc_hist_pane", ImVec2(hist_w, avail_h), 1);
+    ImGui::BeginChild("##svc_hist_pane", history, 1);
     draw_history_pane();
     ImGui::EndChild();
 
@@ -388,7 +423,7 @@ void ServiceCallerPanel::draw_request_form(float /*pane_width*/)
         if (request_fields_.empty())
             reload_request_form();
 
-        ImGui::TextDisabled("Request fields:");
+        ImGui::TextDisabled(request_fields_.empty() ? "No request fields" : "Request fields:");
         ImGui::Spacing();
 
         for (int i = 0; i < static_cast<int>(request_fields_.size()); ++i)
@@ -434,32 +469,37 @@ void ServiceCallerPanel::draw_request_form(float /*pane_width*/)
                            form_error_.c_str());
     }
 
-    // Show latest call status inline.
-    if (last_call_handle_ != INVALID_CALL_HANDLE && caller_)
+    draw_last_call();
+#endif
+}
+
+void ServiceCallerPanel::draw_last_call()
+{
+#ifdef SPECTRA_USE_IMGUI
+    const CallRecord* rec = caller_ ? caller_->record(last_call_handle_) : nullptr;
+    if (!rec)
+        return;
+
+    const CallState s = rec->state.load(std::memory_order_acquire);
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Last call: ");
+    ImGui::SameLine();
+    push_state_color(*rec, s);
+    ImGui::TextUnformatted(state_badge(*rec, s));
+    pop_state_color();
+    if (s == CallState::Done)
     {
-        const CallRecord* rec = caller_->record(last_call_handle_);
-        if (rec)
-        {
-            ImGui::Spacing();
-            ImGui::TextUnformatted("Last call: ");
-            ImGui::SameLine();
-            auto s = rec->state.load(std::memory_order_acquire);
-            push_state_color(s);
-            ImGui::TextUnformatted(state_badge(s));
-            pop_state_color();
-            if (s == CallState::Done)
-            {
-                ImGui::SameLine();
-                ImGui::TextDisabled("  %s", format_latency(rec->latency_ms).c_str());
-            }
-            else if (s == CallState::Error || s == CallState::TimedOut)
-            {
-                ImGui::SameLine();
-                ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().warning),
-                                   "  %s",
-                                   rec->error_message.c_str());
-            }
-        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("  %s", format_latency(rec->latency_ms).c_str());
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(last_response().c_str());
+        ImGui::PopTextWrapPos();
+    }
+    else if (s == CallState::Error || s == CallState::TimedOut)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().warning));
+        ImGui::TextWrapped("%s", rec->error_message.c_str());
+        ImGui::PopStyleColor();
     }
 #endif
 }
@@ -484,10 +524,13 @@ void ServiceCallerPanel::draw_field_row(ServiceFieldValue& fv, int idx)
         return;
     }
 
-    // Label column (fixed width).
+    // Label column (fixed width); the value of a longer name is in the next line.
+    constexpr float kLabelWidth = 140.0f;
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(fv.display_name.c_str());
-    ImGui::SameLine(140.0f);
+    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemInnerSpacing.x
+        < ImGui::GetWindowPos().x + kLabelWidth)
+        ImGui::SameLine(kLabelWidth);
 
     std::string widget_id = "##field_" + std::to_string(idx);
     ImGui::SetNextItemWidth(-1.0f);
@@ -609,7 +652,7 @@ void ServiceCallerPanel::draw_history_pane()
 #ifdef SPECTRA_USE_IMGUI
     // Header + controls.
     ImGui::TextDisabled("History (%zu)", history_snap_.size());
-    ImGui::SameLine();
+    same_line_if_fits(button_width("Clear"));
 
     if (ImGui::SmallButton("Clear") && caller_)
     {
@@ -618,13 +661,13 @@ void ServiceCallerPanel::draw_history_pane()
         selected_history_ = INVALID_CALL_HANDLE;
         response_json_preview_.clear();
     }
-    ImGui::SameLine();
+    same_line_if_fits(button_width("Copy JSON"));
     if (ImGui::SmallButton("Copy JSON") && caller_)
     {
         std::string json = caller_->history_to_json();
         ImGui::SetClipboardText(json.c_str());
     }
-    ImGui::SameLine();
+    same_line_if_fits(button_width("Import"));
     if (ImGui::SmallButton("Import") && caller_)
     {
         const char* clip = ImGui::GetClipboardText();
@@ -702,10 +745,10 @@ void ServiceCallerPanel::draw_history_entry(const CallRecord& rec, bool selected
     ImGui::TableSetColumnIndex(0);
 
     auto s = rec.state.load(std::memory_order_acquire);
-    push_state_color(s);
+    push_state_color(rec, s);
 
     bool clicked =
-        ImGui::Selectable(state_badge(s),
+        ImGui::Selectable(state_badge(rec, s),
                           selected,
                           ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap,
                           ImVec2(0.0f, 0.0f));

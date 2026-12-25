@@ -26,6 +26,7 @@
 
 #include "service_caller.hpp"
 #include "service_message_codec.hpp"
+#include "ui/service_caller_panel.hpp"
 
 using namespace spectra::adapters::ros2;
 namespace codec = spectra::adapters::ros2::msg_codec;
@@ -222,6 +223,14 @@ TEST(ServiceCodec, WhatDoesNotMatchTheMessageIsReported)
               "Field 'covariance': 37 values, but it holds 36");
 }
 
+TEST(ServiceCodec, AnEmptyMessageHasNoFields)
+{
+    const auto* ts = codec::load_introspection_type_support("std_srvs/srv/Trigger_Request");
+    ASSERT_NE(ts, nullptr);
+    codec::MessageBuffer msg(ts);
+    EXPECT_EQ(codec::message_to_json(ts, msg.data()), "{}");
+}
+
 TEST(ServiceCodec, LoadsServiceHalves)
 {
     EXPECT_NE(codec::load_introspection_type_support("std_srvs/srv/SetBool_Request"), nullptr);
@@ -292,6 +301,15 @@ TEST(ServiceCodec, BadJsonAndBadValuesReportAnError)
     err.clear();
     EXPECT_FALSE(codec::fill_message(ts, buf.data(), R"({"data": "maybe"})", err));
     EXPECT_FALSE(err.empty());
+}
+
+TEST(ServiceCodec, JsonTreeHasOneFieldPerLine)
+{
+    EXPECT_EQ(codec::json_tree(R"({"message": "no", "success": false})"),
+              "message: \"no\"\nsuccess: false");
+    EXPECT_EQ(codec::json_tree(R"({"a": {"b": [1, 2]}, "list": [{"x": 1}, 2], "none": {}})"),
+              "a:\n  b: [1,2]\nlist:\n  -\n    x: 1\n  - 2\nnone: {}");
+    EXPECT_EQ(codec::json_tree("not json"), "not json");
 }
 
 TEST(ServiceCodec, PrettyJsonIndentsAndPassesThroughGarbage)
@@ -375,6 +393,31 @@ TEST_F(ServiceCallTest, HistoryKeepsRequestResponseAndDuration)
     EXPECT_TRUE(contains(json, "answer")) << json;          // request
     EXPECT_TRUE(contains(json, "integer_value")) << json;   // response
     EXPECT_TRUE(contains(json, "latency_ms")) << json;      // duration
+}
+
+// The response stands under the button that asked for it.
+TEST_F(ServiceCallTest, ThePanelShowsTheResponseOfTheChosenService)
+{
+    make_caller();
+    ServiceCallerPanel panel(caller_.get());
+    panel.select_service("/svc_call_test_server/get_parameters");
+    ServiceFieldValue names;
+    names.path      = "names";
+    names.type      = FieldType::String;
+    names.is_array  = true;
+    names.value_str = "answer";
+    panel.set_request_fields({names});
+    const auto h = panel.call_selected();
+    ASSERT_NE(h, INVALID_CALL_HANDLE);
+    EXPECT_EQ(panel.selected_history(), h);
+    ASSERT_EQ(wait_final(*caller_, h, 5000ms), CallState::Done)
+        << caller_->record(h)->error_message;
+    EXPECT_TRUE(contains(panel.last_response(), "integer_value: 42")) << panel.last_response();
+
+    // Another service was not called.
+    panel.select_service("/svc_call_test_slow");
+    EXPECT_EQ(panel.last_call_handle(), INVALID_CALL_HANDLE);
+    EXPECT_EQ(panel.last_response(), "");
 }
 
 TEST_F(ServiceCallTest, UnavailableServiceTimesOutWithClearMessage)

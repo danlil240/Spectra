@@ -601,6 +601,8 @@ json read_members(const intro::MessageMembers* mm, const uint8_t* base, std::siz
     {
         const auto&    m     = mm->members_[i];
         const uint8_t* field = base + m.offset_;
+        if (is_placeholder_field(m.name_))
+            continue;
         if (m.is_array_)
             obj[m.name_] = read_array(m, field, max_elems);
         else if (m.type_id_ == intro::ROS_TYPE_MESSAGE)
@@ -742,6 +744,47 @@ std::string list_text_to_json(const std::string& text, bool strings)
                 out.push_back(item);   // a value that does not fit is reported by fill_message
         }
     return out.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
+static void append_tree(const json& value, const std::string& indent, std::string& out)
+{
+    const auto entry = [&](const std::string& head, const json& item)
+    {
+        out += indent + head;
+        const bool list = item.is_array()
+                          && std::any_of(item.begin(),
+                                         item.end(),
+                                         [](const json& e) { return e.is_structured(); });
+        if ((item.is_object() && !item.empty()) || list)
+        {
+            out += '\n';
+            append_tree(item, indent + "  ", out);
+        }
+        else
+        {
+            out += ' ' + item.dump(-1, ' ', false, json::error_handler_t::replace) + '\n';
+        }
+    };
+    if (value.is_array())
+    {
+        for (const json& item : value)
+            entry("-", item);
+        return;
+    }
+    for (const auto& [key, item] : value.items())
+        entry(key + ":", item);
+}
+
+std::string json_tree(const std::string& text)
+{
+    const json value = json::parse(text, nullptr, /*allow_exceptions=*/false);
+    if (!value.is_structured())
+        return text;
+    std::string out;
+    append_tree(value, "", out);
+    if (!out.empty())
+        out.pop_back();   // the last line break
+    return out;
 }
 
 std::string pretty_json(const std::string& text)

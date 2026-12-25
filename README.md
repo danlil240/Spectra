@@ -21,23 +21,17 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/hero/wall.gif" alt="One Spectra window with six live plots: a sensor stream, a Lorenz attractor, a lit 3D surface, a reaction-diffusion heatmap, a particle flow and a histogram" width="100%">
+  <img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/hero/wave.gif" alt="One line of a signal lifts into a ridge of lines, fills in to a lit 3D surface, flattens into a heatmap and returns to the line" width="100%">
 </p>
 
 <p align="center">
   <code>pip install spectra-plot</code>
 </p>
 
-<table>
-  <tr>
-    <td width="50%"><img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/screenshots/next_level_scientific.png" alt="Colormapped scatter and uncertainty band"></td>
-    <td width="50%"><img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/screenshots/lit_surface_demo.jpg" alt="Lit, transparent 3D surfaces"></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/screenshots/multi_subplot.png" alt="Stacked subplots"></td>
-    <td width="50%"><img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/screenshots/transparency_demo.jpg" alt="3D surfaces, scatter, wireframe and point cloud"></td>
-  </tr>
-</table>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/hero/zoom.gif" alt="A signal of 10 million points, zoomed in until 70 single samples show, and back out" width="75%"><br>
+  <sub>10 million points, from the whole signal down to single samples and back.</sub>
+</p>
 
 > **Status: 0.x public preview.** Spectra is usable today, but the API may change before 1.0.
 > Feedback and bug reports are very welcome.
@@ -49,6 +43,10 @@
 Spectra is a plotting library and desktop app that draws everything on the GPU with Vulkan.
 Call it from C++, Python or Rust, use it for static figures or live data, and embed it in Qt
 apps, Jupyter notebooks or your own tools.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/screenshots/app_flight_log.png" alt="The Spectra app with a flight log: altitude, attitude and ground speed share one cursor, with the tool bar on the left and the inspector on the right" width="100%">
+</p>
 
 - **GPU rendering** — Vulkan 1.2+. Anti-aliased lines, 17 marker shapes, dash patterns and text
   are drawn on the GPU.

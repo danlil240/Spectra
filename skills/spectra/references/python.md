@@ -69,6 +69,45 @@ sp.surf(xx, yy, zz, cmap="plasma", edges=True)
 sp.savefig("surface.png")
 ```
 
+## 3D view, light and transparency
+
+`sp.subplot3d()` returns the axes, and a plot call returns the series. Change them with `set()`:
+
+```python
+import numpy as np
+import spectra as sp
+
+xx, yy = np.meshgrid(np.linspace(-2, 2, 60), np.linspace(-2, 2, 60))
+ax = sp.subplot3d(1, 1, 1)
+hill = sp.surf(xx, yy, np.exp(-xx**2 - yy**2), cmap="viridis")
+ax.set(camera_azimuth=120, camera_elevation=25)      # degrees
+ax.set(light_mode="Headlight", fog=0.3)              # light from the camera; fade with distance
+hill.set(opacity=0.6)
+sp.savefig("view.png")
+```
+
+| Property of the axes | Meaning |
+|---|---|
+| `camera_azimuth` (45), `camera_elevation` (30) | Where the camera stands. Azimuth 0 looks from +X, 90 from +Y, -90 from the front. For a view from the top use elevation 89.9: at 90 the tick labels jump |
+| `camera_distance` (13.2) | Smaller is closer. Below about 10 the picture cuts the box off |
+| `camera_projection` | `"Perspective"` or `"Orthographic"`. The size is then `camera_ortho_size` (10), smaller is larger: 6 fills the picture at an angle, 3 from the top or a side |
+| `light_mode`, `lighting` | `"Fixed"` or `"Headlight"`; `lighting=False` shows the plain colours |
+| `fog` (0) | 0 to 1. Far parts fade into the background |
+| `equal_aspect`, `box_style` | Same scale on all three axes; `"Back"`, `"Full"` or `"None"` |
+
+`ax.set_light_angles(azimuth, elevation)` turns the fixed light. Surfaces also take
+`colormap_alpha=True` (low values become transparent), `wireframe=True` and `specular=`. `sp.surf`
+without a `label` still shows a legend: `sp.legend(False)` hides it.
+
+Keep the axes that `subplot3d()` returns. On 0.8.1 and older, `sp.gca()` after a 3D plot adds an empty
+2D plot to the figure instead of returning the 3D axes.
+
+## Hide the axes
+
+`ax.show_axes(False)` leaves the data, title and legend: no frame, grid, ticks or labels. It works in 2D
+and 3D, and `plt.axis("off")` does the same in `spectra.pyplot`. It needs a version newer than 0.8.1;
+older ones answer with a `BackendError` or have no such method.
+
 ## matplotlib-style code
 
 ```python
@@ -233,6 +272,38 @@ nearest name, before it sends anything. Defaults and notes: `docs/python_propert
 `sp.save_session(session, "s.json")` and `sp.restore_session(session, "s.json")` keep the figure
 structure but not the data.
 
+## Errors and logging
+
+| Error | When |
+|---|---|
+| `ValueError`, `TypeError` | A wrong value, property or file type. Nothing was sent |
+| `sp.BackendError` | Spectra refused the request; `.code` and the text say why. 404 "Figure not found": the figure was closed. 400 also covers a folder that does not exist |
+| `sp.ConnectionError` | The backend did not start, or it has ended. Make a new `sp.Session()` |
+| `sp.TimeoutError` | No answer in time. `SPECTRA_IPC_TIMEOUT=60` waits longer |
+| `sp.SpectraError` | Catches the last three |
+
+Write `sp.ConnectionError` and `sp.TimeoutError` with the `sp.`: Python's own errors of the same name
+do not catch them.
+
+```python
+import spectra as sp
+
+sp.set_log_level("INFO")              # or SPECTRA_LOG=DEBUG before the script starts
+session = sp.Session()
+fig = session.figure("Checked")
+line = fig.subplot(1, 1, 1).plot([0, 1, 2], [0, 1, 4])
+try:
+    fig.savefig("/no/such/folder/a.png")
+except sp.BackendError as error:
+    print(error.code, error)
+except sp.SpectraError as error:
+    print("Spectra stopped:", error)
+session.close()
+```
+
+When the backend itself fails, set `SPECTRA_DEBUG_LOG=/tmp/spectra.log` before the script starts and read
+that file.
+
 ## Images without a backend
 
 `spectra.embed` renders inside your process and returns pixels, which suits a web endpoint.
@@ -253,6 +324,7 @@ print(image.width, image.height, len(image.data))     # RGBA bytes
 - Jupyter: `sp.plot` shows a PNG under the cell. For a canvas you can pan and zoom, run
   `pip install "spectra-plot[notebook]"`, create `sp.EmbedSurface(900, 420)`, plot on
   `surface.figure().subplot(1, 1, 1)` and make `surface` the last line of the cell.
+- Another GUI toolkit, or a function of yours that runs on hover or click: [embedding.md](embedding.md#python).
 - Qt (PyQt or PySide): `from spectra.backends.backend_qtagg import FigureCanvasSpectra,
   NavigationToolbarSpectra`. See
   https://github.com/danlil240/Spectra/blob/main/python/examples/qt_minimal.py

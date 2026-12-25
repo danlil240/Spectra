@@ -13,51 +13,39 @@ It is off by default and gives full control of the app. Start your own instance 
 asks you to drive Spectra. Do not switch it on inside the user's other programs without asking.
 
 ```bash
-export SPECTRA_MCP_TOKEN="$(openssl rand -hex 32)"
-export SPECTRA_CAPTURE_DIR="$PWD/spectra-shots"     # screenshots can only be written here
-SPECTRA_AUTOMATION=1 spectra data.csv &              # files are optional
+SPECTRA_AUTOMATION=1 SPECTRA_CAPTURE_DIR="$PWD/spectra-shots" spectra data.csv &   # files are optional
 ```
 
 | Setting | Meaning |
 |---|---|
 | `SPECTRA_AUTOMATION=1` | Starts the server. In C++: `AppConfig{.enable_automation = true}` |
-| `SPECTRA_MCP_TOKEN` | Bearer token. If unset, a random one is made for each run |
 | `SPECTRA_MCP_PORT` | Port, default 8765. If it is taken, the next free one up to 8780 is used |
 | `SPECTRA_MCP_BIND` | Address, default 127.0.0.1. Keep it local |
-| `SPECTRA_CAPTURE_DIR` | Screenshot folder. Default `$XDG_RUNTIME_DIR/spectra-captures` |
+| `SPECTRA_CAPTURE_DIR` | Screenshots can only be written here. Default `$XDG_RUNTIME_DIR/spectra-captures` |
 
-The app writes `spectra-mcp-<pid>.json` with the endpoint and token to `$XDG_RUNTIME_DIR` (or
-the temp folder). Read it when you do not know the port or token. The app needs a display; on a
-server run it under `xvfb-run -a`.
+The app needs a display; on a server run it under `xvfb-run -a`. The MCP server works on Linux and
+macOS, not on Windows.
 
-## Connect
+## Call it
 
-In Claude Code:
+Use [scripts/spectra_mcp.py](../scripts/spectra_mcp.py) from this skill's folder. It needs only
+Python 3, finds the running app, whatever its port, and signs in by itself:
 
 ```bash
-claude mcp add --transport http spectra http://127.0.0.1:8765/mcp \
-  --header "Authorization: Bearer $SPECTRA_MCP_TOKEN"
+python3 scripts/spectra_mcp.py                               # running apps: pid and URL
+python3 scripts/spectra_mcp.py get_state
+python3 scripts/spectra_mcp.py wait_frames '{"count": 10}'   # tool name, then arguments as JSON
+python3 scripts/spectra_mcp.py --pid 1234 get_state          # when several apps run
 ```
 
-Other MCP clients need the same URL and header over streamable HTTP. A client that loads its
-tools only at startup needs a restart after this. Without an MCP client, plain HTTP works:
+The list is empty (`[]`) until the app has started: wait a few seconds and ask again.
+
+For more than a few calls, import it:
 
 ```python
-import itertools, json, os, urllib.request
-
-URL = "http://127.0.0.1:8765/mcp"
-ids = itertools.count(1)
-
-def call(tool, **arguments):
-    body = {"jsonrpc": "2.0", "id": next(ids), "method": "tools/call",
-            "params": {"name": tool, "arguments": arguments}}
-    request = urllib.request.Request(URL, json.dumps(body).encode(), {
-        "Authorization": "Bearer " + os.environ["SPECTRA_MCP_TOKEN"],
-        "Content-Type": "application/json"})          # both headers are required
-    result = json.load(urllib.request.urlopen(request, timeout=30))["result"]
-    if result.get("isError"):
-        raise RuntimeError(result["content"][0]["text"])
-    return result.get("structuredContent", {})
+import sys
+sys.path.insert(0, "/path/to/this/skill/scripts")
+from spectra_mcp import call
 
 fig = call("create_figure", width=1280, height=720)["figure_id"]
 call("add_series", figure_id=fig, x=[0, 1, 2, 3], y=[0, 1, 4, 9], label="x^2")
@@ -66,6 +54,26 @@ call("wait_frames", count=10)
 print(call("get_figure_info", figure_id=fig))
 print(call("capture_screenshot", path="plot.png")["path"])   # open this file and look at it
 ```
+
+Each start of the app makes a new access token, in a file that only the user can read. The script
+handles it. Never open that file, print the token or put it in a command.
+
+## Add it to Claude Code as an MCP server
+
+Only when the user wants the Spectra tools in Claude Code itself; the script above needs no setup.
+Start the app, take the URL from `python3 scripts/spectra_mcp.py`, and use the script's full path:
+
+```bash
+claude mcp add-json spectra '{"type": "http", "url": "http://127.0.0.1:8765/mcp",
+  "headersHelper": "python3 /path/to/this/skill/scripts/spectra_mcp.py headers"}'
+```
+
+Claude Code runs `headers` each time it connects, so its settings hold no token. The tools appear in
+the next session. After the app restarts, choose **Reconnect** in `/mcp`. The app must be running on
+the same port, and the user must have trusted the project folder in Claude Code.
+
+Other MCP clients need the same URL over streamable HTTP and the token as a bearer header. The user
+sets that up: https://github.com/danlil240/Spectra/blob/main/SECURITY.md.
 
 ## Tools
 
@@ -110,6 +118,25 @@ A call with a wrong argument changes nothing and says why. `tools/list` names th
 4. For the mouse, take `capture_window` and read positions from that image. Its pixels are the
    coordinates that the mouse tools use.
 5. `edit.undo` reverts a mistake.
+
+## Quitting, and work that was not saved
+
+The app keeps a copy of unsaved changes, about 5 seconds after the last one.
+
+- **"Restore unsaved changes …?"** at the start means that Spectra was killed, crashed or was stopped with
+  unsaved changes. The box covers the window; when a file is opened at the same time it is a small notice
+  instead. This may be the user's work: do not choose **Restore** or **Discard** for them. Press Escape
+  (`key_press` 256): the box becomes a notice, the copy is kept, and you can go on. Tell the user about it.
+- **Your own test plots** should not cause that question for the user. Give the app its own settings
+  folder, which also starts it with default settings and no old question. Leave this out when the user will
+  go on working in that window, because their own theme and recent files are missing there:
+
+  ```bash
+  SPECTRA_CONFIG_DIR="$(mktemp -d)" SPECTRA_AUTOMATION=1 spectra &
+  ```
+
+- **To quit** with changes to keep, run `file.save` first (next section), then `app.quit`. With unsaved
+  changes `app.quit` asks "Save changes to … before closing?" and the app stays open until that is answered.
 
 ## Files and dialogs
 

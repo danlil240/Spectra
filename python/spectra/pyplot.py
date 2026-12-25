@@ -1384,7 +1384,7 @@ def _set_ticks(func: str, axis: int, ticks, labels, kwargs: Dict[str, Any]):
             _ignore(func, {k: True})
             kwargs.pop(k)
     _ignore(func, kwargs)
-    ax = _sp._state._ensure_axes()
+    ax = _sp._state._axes_to_set()
     key = (id(ax), axis)
     if ticks is None:
         if labels is not None:
@@ -1566,7 +1566,7 @@ def margins(*args, x=None, y=None, tight=None):
 def relim(visible_only: bool = False) -> None:
     """Recompute the data extent of the current axes from its line / scatter
     series (after ``set_data`` / ``set_ydata``) and refit the limits."""
-    ax = _sp._state._ensure_axes()
+    ax = _sp._state._axes_to_set()
     key = (ax._figure_id, ax._index)
     new = None
     complete = True
@@ -1601,7 +1601,7 @@ def _merge_bounds(a: List[Any], b: List[Any]) -> List[Any]:
 
 def _autoscale_view(*args, **kwargs) -> None:
     """Refit the limits to the data extent (see :func:`relim`)."""
-    _sp._apply_fit(_sp._state._ensure_axes())
+    _sp._apply_fit(_sp._state._axes_to_set())
 
 
 def autoscale(enable: bool = True, axis: str = "both", tight=None) -> None:
@@ -1609,7 +1609,7 @@ def autoscale(enable: bool = True, axis: str = "both", tight=None) -> None:
 
     Limits set with ``xlim`` / ``ylim`` / ``set_xlim`` ... are given up again."""
     if enable:
-        ax = _sp._state._ensure_axes()
+        ax = _sp._state._axes_to_set()
         _sp._auto_limits(ax, axis if axis in ("x", "y") else "both")
         relim()
         _sp._apply_fit(ax)

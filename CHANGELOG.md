@@ -181,6 +181,10 @@ summarise the main changes rather than listing every commit.
 - The same in native Wayland (`SPECTRA_WAYLAND_NATIVE=1`, or a system without XWayland). There the
   desktop chooses where the new window opens.
 - The card on the cursor is drawn at the right size on displays scaled above 100 %.
+- The skill for AI agents finds the running app on any port and never shows its access token to the
+  agent or saves it in Claude Code's settings. It installs with pip first, and asks before `sudo`.
+- The same skill explains 3D views, light and transparency, hidden axes, very large data, plots inside other
+  programs and web pages, Python errors, and what to do about the question to restore unsaved changes.
 - Links between 3D subplots are saved with workspaces and layouts, and linking them marks the file as
   changed. Before, they were gone after opening the file again.
 - A workspace or layout opened next to other figures brings its axis links along. Links also come back
@@ -563,6 +567,10 @@ summarise the main changes rather than listing every commit.
 
 #### Python and Rust
 
+- Python: `sp.gca()` after a 3D plot returns its 3D axes. It added an empty 2D plot to the figure, and the
+  next calls went there.
+- Python: after a 3D and then a 2D plot in one figure, `sp.title()`, the labels, the limits and `sp.gca()` go
+  to the 2D plot. They stayed on the 3D one, also after `sp.subplots()`.
 - Python: `pyplot.bar(bottom=[...])` and `barh(left=[...])` start each bar at its own value, so waterfall and
   Gantt charts are right (also with dates).
 - Python and Rust: `surf()` draws surfaces over polar, rotated and parametric grids (Python), keeps every line

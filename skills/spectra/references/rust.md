@@ -58,6 +58,31 @@ fn main() -> spectra_plot::Result<()> {
 }
 ```
 
+## 3D view, light and transparency
+
+```rust
+use spectra_plot::{linspace, props::*, LightMode, Session};
+
+fn main() -> spectra_plot::Result<()> {
+    let session = Session::new()?;
+    let fig = session.figure("View")?;
+    let ax = fig.subplot3d(1, 1, 1)?;
+    let g = linspace(-2.0, 2.0, 60);
+    let z: Vec<f64> = g.iter().flat_map(|b| g.iter().map(move |a| (-a * a - b * b).exp())).collect();
+    ax.surface(&g, &g, &z)?.set_colormap("viridis")?.set_opacity(0.6)?;
+    ax.set([Axes3dProp::CameraAzimuth(120.0), Axes3dProp::CameraElevation(25.0)])?;   // degrees
+    ax.set_light_mode(LightMode::Headlight)?.set_fog(0.3)?;
+    fig.savefig("view.png")?;
+    Ok(())
+}
+```
+
+`Axes3dProp` also has `CameraDistance`, `CameraProjection(Projection::Orthographic)`, `CameraOrthoSize`,
+`Lighting`, `EqualAspect` and `BoxStyle`. What the values do is in the table in
+[python.md](python.md#3d-view-light-and-transparency).
+
+`ax.show_axes(false)?` leaves only the data, title and legend. It is newer than 0.8.1.
+
 ## Files without a window
 
 ```rust

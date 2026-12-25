@@ -377,13 +377,12 @@ TEST(ExprEval, SeriesReferencesMatchByTime)
     EXPECT_DOUBLE_EQ(shifted.evaluate(1.0, 0.0, 1, 2), 30.0);
 }
 
-// s<k>_x is in the same frame as x: relative to the target's x offset.
-// Writing s0_x to X on a timestamp series (offset 1.7e9) returned absolute
-// times, and the transform kept the offset, so the series moved by 1.7e9.
-TEST(ExprEval, SeriesXIsRelativeToTheTargetOffset)
+// With a target, x (and t) and s<k>_x are whole times: the x offset that the
+// samples are stored with is not something a formula can know about.
+TEST(ExprEval, XIsTheTimeWithTheTargetOffset)
 {
     ExpressionEngine engine;
-    ASSERT_TRUE(compile_plain(engine, "s0_x").ok);
+    ASSERT_TRUE(compile_plain(engine, "s0_x + 0 * x").ok);
     const std::vector<float> sx = {0.0f, 1.0f, 2.0f};
     const std::vector<float> sy = {5.0f, 6.0f, 7.0f};
 
@@ -391,14 +390,20 @@ TEST(ExprEval, SeriesXIsRelativeToTheTargetOffset)
     ExpressionPoints self(engine, {{sx, sy, 1.7e9}});
     self.set_target(sx, 1.7e9);
     for (size_t i = 0; i < sx.size(); ++i)
-        EXPECT_DOUBLE_EQ(self.evaluate(sx[i], sy[i], i, 3), static_cast<double>(sx[i])) << i;
+        EXPECT_DOUBLE_EQ(self.evaluate(sx[i], sy[i], i, 3), 1.7e9 + sx[i]) << i;
 
-    // Another series at 1.7e9 + 0.5 matched by time: its x in the target frame.
+    // Another series at 1.7e9 + 0.5 matched by time.
     const std::vector<float> tx = {0.5f, 1.5f};
     ExpressionPoints         other(engine, {{sx, sy, 1.7e9 + 0.5}});
     other.set_target(tx, 1.7e9);
-    EXPECT_DOUBLE_EQ(other.evaluate(0.5, 0.0, 0, 2), 0.5);
-    EXPECT_DOUBLE_EQ(other.evaluate(1.5, 0.0, 1, 2), 1.5);
+    EXPECT_DOUBLE_EQ(other.evaluate(0.5, 0.0, 0, 2), 1.7e9 + 0.5);
+    EXPECT_DOUBLE_EQ(other.evaluate(1.5, 0.0, 1, 2), 1.7e9 + 1.5);
+
+    ASSERT_TRUE(compile_plain(engine, "t").ok);
+    ExpressionPoints time(engine);
+    EXPECT_DOUBLE_EQ(time.evaluate(0.5, 0.0, 0, 2), 0.5) << "no target: as given";
+    time.set_target(tx, 1.7e9);
+    EXPECT_DOUBLE_EQ(time.evaluate(0.5, 0.0, 0, 2), 1.7e9 + 0.5);
 }
 
 // The same x as the target, or an x that is not a time (decreasing): by index.

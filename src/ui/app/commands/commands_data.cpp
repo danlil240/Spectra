@@ -186,15 +186,11 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
             return;
         }
         // x in the unit picked in the axes menu, else the one its axis label names.
-        SpectrumTimeUnit unit = imgui->spectrum_time_unit();
-        if (unit == SpectrumTimeUnit::Auto)
-        {
-            const Axes* axes =
-                !sel.selected_series.empty() ? sel.selected_series.front().axes : sel.axes;
-            unit = guess_spectrum_time_unit(axes ? axes->xlabel() : std::string());
-        }
-        std::string    error;
-        SpectrumSource source;
+        const Axes* src_axes =
+            !sel.selected_series.empty() ? sel.selected_series.front().axes : sel.axes;
+        const SpectrumTimeUnit unit = x_time_unit(src_axes, imgui->spectrum_time_unit());
+        std::string            error;
+        SpectrumSource         source;
         if (!spectrum_source(*series, view, unit, source, error))
         {
             ui_ctx.toasts.error(std::string("No ") + what, error);
@@ -202,8 +198,6 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
         }
         // A live plot keeps growing: the spectrum is a snapshot and says so
         // (Refresh Spectrum reads the series again).  S5-32.
-        const Axes* src_axes =
-            !sel.selected_series.empty() ? sel.selected_series.front().axes : sel.axes;
         source.live       = src_axes && src_axes->has_presented_buffer();
         source.taken      = clock_now();
         const FigureId id = open_spectrum_figure(*ui_ctx.fig_mgr,

@@ -1362,10 +1362,11 @@ SeriesTransformHooks ImGuiIntegration::series_transform_hooks()
 }
 
 void ImGuiIntegration::run_transform(const std::vector<SeriesTransformTarget>& targets,
-                                     const SeriesTransformSpec&                spec,
+                                     SeriesTransformSpec                       spec,
                                      SeriesTransformMode                       mode,
                                      const std::string&                        name)
 {
+    spec.x_unit = spectrum_time_unit_;
     const auto result =
         apply_series_transform(targets, spec, mode, undo_manager_, series_transform_hooks());
     SPECTRA_LOG_INFO("transform", "{}: applied to {} series", spec.description, result.applied);
@@ -1436,6 +1437,9 @@ void ImGuiIntegration::open_transform_dialog()
     custom_transform_dialog_.set_output_binding([this]() { return transform_output_; },
                                                 [this](SeriesTransformMode m)
                                                 { set_transform_output(m); });
+    custom_transform_dialog_.set_time_unit_binding([this]() { return spectrum_time_unit_; },
+                                                   [this](SpectrumTimeUnit u)
+                                                   { spectrum_time_unit_ = u; });
     custom_transform_dialog_.set_series_transform_hooks(series_transform_hooks());
     custom_transform_dialog_.set_settings_store(settings_store_);
     custom_transform_dialog_.set_toast_queue(toasts_);

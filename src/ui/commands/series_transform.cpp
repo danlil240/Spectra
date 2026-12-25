@@ -634,7 +634,8 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
     const auto t      = xform.type();
     out.changes_units = t == TransformType::Derivative || t == TransformType::FFT
                         || t == TransformType::Log10 || t == TransformType::Ln;
-    out.x_absolute = t == TransformType::FFT;
+    out.x_absolute   = t == TransformType::FFT;
+    out.x_in_seconds = t == TransformType::FFT;
     {
         std::lock_guard lock(origin_transforms_mutex());
         const auto      it    = origin_transforms().find(name);
@@ -737,9 +738,10 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         std::vector<double> y;
         const data::Column  shifted = y_off != 0.0 ? detail::column_of(ys, y_off) : data::Column();
         const data::SampleView logical_y = y_off != 0.0 ? data::SampleView(shifted) : ys;
+        const double seconds_per_x = spectrum_seconds_per_unit(x_time_unit(t.axes, spec.x_unit));
         if (spec.fn_at)
         {
-            spec.fn_at(t.series->x_offset(), xs, logical_y, x, y);
+            spec.fn_at(t.series->x_offset(), seconds_per_x, xs, logical_y, x, y);
         }
         else
         {
@@ -753,7 +755,11 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                                { out.insert(out.end(), run.begin(), run.end()); });
                 return out;
             };
-            spec.fn(values(xs), values(logical_y), x, y);
+            std::vector<double> x_in = values(xs);
+            if (spec.x_in_seconds && seconds_per_x != 1.0)
+                for (double& v : x_in)
+                    v *= seconds_per_x;
+            spec.fn(x_in, values(logical_y), x, y);
         }
         const size_t n = std::min(x.size(), y.size());
         x.resize(n);

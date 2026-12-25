@@ -995,7 +995,7 @@ class ImGuiIntegration
     // apply_series_transform() with the output choice, and what the user is
     // told about it (gaps, no subplot).  `name`: see transform_gaps_message().
     void run_transform(const std::vector<SeriesTransformTarget>& targets,
-                       const SeriesTransformSpec&                spec,
+                       SeriesTransformSpec                       spec,
                        SeriesTransformMode                       mode,
                        const std::string&                        name);
     // Pill at the top of the canvas naming the active CVD preview, with "Off".

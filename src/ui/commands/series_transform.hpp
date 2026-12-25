@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "data/sample_view.hpp"
+#include "ui/figures/spectrum_figure.hpp"
 
 namespace spectra
 {
@@ -72,17 +73,20 @@ struct SeriesTransformSpec
 {
     // Computes the output from x (as stored, relative to Series::x_offset())
     // and logical y (Series::y_offset() added).  Output y is logical; output x
-    // is relative to the source's x offset unless `x_absolute` is set.
+    // is relative to the source's x offset unless `x_absolute` is set.  x_in is
+    // in seconds when `x_in_seconds` is set.
     using Fn = std::function<void(std::span<const double> x_in,
                                   std::span<const double> y_in,
                                   std::vector<double>&    x_out,
                                   std::vector<double>&    y_out)>;
     Fn fn;
     // When set, called instead of `fn` with the source's x offset as
-    // `x_origin`: the absolute time of stored x == 0.  For transforms that
+    // `x_origin`: the absolute time of stored x == 0, and how many seconds one
+    // unit of x is (1e-3 for milliseconds).  For transforms that
     // match other series by time (formula presets reading s<k>_y).  Gets the
     // samples as they are stored, not rounded to float.
     using FnAt = std::function<void(double                  x_origin,
+                                    double                  seconds_per_x,
                                     const data::SampleView& x_in,
                                     const data::SampleView& y_in,
                                     std::vector<double>&    x_out,
@@ -96,6 +100,10 @@ struct SeriesTransformSpec
     bool changes_units = false;
     // Output x is a new absolute domain (FFT frequencies): x offset is cleared.
     bool x_absolute = false;
+    // `fn` works with time (the FFT): its x_in is the stored x in seconds.
+    bool x_in_seconds = false;
+    // The unit of x, see x_time_unit(); Auto: what each source's x axis tells.
+    SpectrumTimeUnit x_unit = SpectrumTimeUnit::Auto;
     // Not empty: the transform makes one series of its own from several (A - B),
     // with this whole name.  The function is called once, for the first target
     // (whose x offset the result has), and may return any number of samples;

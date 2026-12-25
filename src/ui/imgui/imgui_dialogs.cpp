@@ -769,6 +769,15 @@ void ImGuiIntegration::draw_transform_params_dialog()
         ImGui::InputFloat("Sample rate Hz (0 = auto)", &xform_param_fft_fs_, 0.0f, 0.0f, "%.6g");
         if (xform_param_fft_fs_ < 0.0f)
             xform_param_fft_fs_ = 0.0f;
+        // The rate comes from x, so its unit matters.
+        if (xform_param_fft_fs_ == 0.0f)
+        {
+            const auto t = resolve_transform_targets(selection_ctx_,
+                                                     current_figure_,
+                                                     transform_current_plot());
+            ui::draw_time_unit_choice(spectrum_time_unit_,
+                                      t.targets.empty() ? nullptr : t.targets.front().axes);
+        }
     }
 
     if (xform_param_name_ != "FFT")
@@ -845,6 +854,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
                 spec.suffix        = "FFT";
                 spec.description   = "Transform: FFT";
                 spec.x_absolute    = true;
+                spec.x_in_seconds  = true;
                 spec.x_label       = "Frequency (Hz)";
                 spec.y_label       = params.fft_db ? "Magnitude (dB)" : "Magnitude";
             }
@@ -1419,8 +1429,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             menu_state.spectrum_views =
                 dynamic_cast<const LineSeries*>(s) || dynamic_cast<const ScatterSeries*>(s);
             menu_state.spectrum_time_unit = static_cast<int>(spectrum_time_unit_);
-            menu_state.spectrum_auto_unit = spectrum_time_unit_symbol(
-                guess_spectrum_time_unit(entry.axes ? entry.axes->xlabel() : std::string()));
+            menu_state.spectrum_auto_unit = spectrum_time_unit_symbol(x_time_unit(entry.axes));
         }
         menu_state.spectrum_figure = spectrum_is_active_ && spectrum_is_active_();
         if (series_clipboard_ && series_clipboard_->has_data())

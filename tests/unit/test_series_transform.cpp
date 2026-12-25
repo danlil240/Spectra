@@ -1462,6 +1462,105 @@ TEST(SeriesTransformDialog, OffersTheSeriesOnTheRightYAxis)
     EXPECT_EQ(y_of(*p.top->series().back()), (std::vector<float>{-12, -10, -7, -5}));
 }
 
+// x in milliseconds, as its axis label says: deriv, integ and lowpass read
+// seconds.  The cutoff of 5 Hz let everything through.
+TEST(SeriesTransformDialog, FunctionsOfTimeReadTheUnitOfTheXAxis)
+{
+    Figure              fig;
+    Axes&               ax = fig.subplot(1, 1, 1);
+    std::vector<double> ms(400);
+    std::vector<double> y(400);
+    for (size_t i = 0; i < ms.size(); ++i)
+    {
+        ms[i] = 5.0 * static_cast<double>(i);   // 200 Hz
+        y[i]  = std::sin(2.0 * 3.14159265358979 * 40.0 * 1e-3 * ms[i]);
+    }
+    ax.line(ms, y).label("sig");
+    ax.xlabel("t_ms");
+    const auto range = [&](const char* formula)
+    {
+        ui::CustomTransformDialog dlg;
+        dlg.open(&fig);
+        dlg.set_formula(formula);
+        EXPECT_TRUE(dlg.formula_valid()) << dlg.validation_error();
+        const auto p = dlg.preview();
+        EXPECT_TRUE(dlg.apply());
+        double lo = 0.0;
+        double hi = 0.0;
+        for (const float v : y_of(*ax.series().back()))
+        {
+            lo = std::min(lo, static_cast<double>(v));
+            hi = std::max(hi, static_cast<double>(v));
+        }
+        EXPECT_NEAR(p.hi, hi, 1e-3 * std::abs(hi)) << "the preview";
+        ax.remove_series(ax.series().size() - 1);
+        return hi - lo;
+    };
+    EXPECT_LT(range("lowpass(y, 5)"), 0.6);
+    EXPECT_LT(range("integ(y)"), 0.02);    // 2 / (2 pi 40), in seconds
+    EXPECT_GT(range("deriv(y)"), 300.0);   // 2 pi 40 per second
+    ax.xlabel("Time [s]");
+    EXPECT_GT(range("lowpass(y, 5)"), 1.8);
+}
+
+TEST(SeriesTransformApply, FftReadsTheUnitOfTheXAxis)
+{
+    Figure              fig;
+    Axes&               ax = fig.subplot(1, 1, 1);
+    std::vector<double> ms(400);
+    std::vector<double> y(400);
+    for (size_t i = 0; i < ms.size(); ++i)
+    {
+        ms[i] = 1.7e12 + 5.0 * static_cast<double>(i);   // 200 Hz
+        y[i]  = std::sin(2.0 * 3.14159265358979 * 12.5 * 5e-3 * static_cast<double>(i));
+    }
+    auto& s = ax.line(ms, y);
+    ax.xlabel("Time (ms)");
+    const auto r = apply_series_transform({{&ax, &s}},
+                                          registry_spec("FFT"),
+                                          SeriesTransformMode::NewSubplot,
+                                          nullptr,
+                                          hooks_for(fig));
+    ASSERT_EQ(r.created.size(), 1u);
+    const auto*  out  = dynamic_cast<const LineSeries*>(r.created[0]);
+    const auto   mag  = out->y_data();
+    const auto   peak = std::max_element(mag.begin(), mag.end()) - mag.begin();
+    const double hz   = out->x_offset() + detail::stored_x(*out)[static_cast<size_t>(peak)];
+    EXPECT_NEAR(hz, 12.5, 0.5);
+}
+
+// x in a formula is the x of the sample, not one relative to an origin the
+// series is stored with (dates, any large x).
+TEST(SeriesTransformDialog, XIsTheXOfTheSample)
+{
+    Figure                    fig;
+    Axes&                     ax   = fig.subplot(1, 1, 1);
+    const std::vector<double> time = {1735776000.0, 1735862400.0, 1735948800.0};
+    auto&                     s    = ax.line(time, std::vector<double>{10, 20, 30});
+    s.label("price");
+    ASSERT_NE(s.x_offset(), 0.0) << "stored as it is: this tests nothing";
+    ui::CustomTransformDialog dlg;
+    dlg.open(&fig);
+    for (const char* formula : {"y * 0 + x", "y * 0 + s0_x"})
+    {
+        dlg.set_formula(formula);
+        ASSERT_TRUE(dlg.apply()) << formula;
+        const Series& out = *ax.series()[1];
+        ASSERT_EQ(detail::stored_y(out).size(), 3u);
+        for (size_t i = 0; i < 3; ++i)
+            EXPECT_DOUBLE_EQ(out.y_offset() + detail::stored_y(out)[i], time[i]) << formula;
+        ax.remove_series(1);
+    }
+
+    // A formula that computes x: one hour later.
+    dlg.set_formula("x + 3600");
+    dlg.set_computes_x(true);
+    ASSERT_TRUE(dlg.apply());
+    const Series& later = *ax.series()[1];
+    for (size_t i = 0; i < 3; ++i)
+        EXPECT_DOUBLE_EQ(later.x_offset() + detail::stored_x(later)[i], time[i] + 3600.0);
+}
+
 // Two of three selected: the dialog used to fall back to the whole plot.
 TEST(SeriesTransformDialog, PreselectKeepsExactlyTheSelectedSeries)
 {
@@ -1547,11 +1646,12 @@ TEST(SeriesTransformDialog, PreviewIsWhatApplyGives)
     EXPECT_EQ(preview.samples, 4u);
     EXPECT_EQ(preview.gaps, 1u);
     ASSERT_TRUE(dlg.apply());
-    const auto applied = y_of(*p.top->series()[1]);
+    const Series& out     = *p.top->series()[1];
+    const auto    applied = detail::stored_y(out);
     ASSERT_EQ(applied.size(), preview.y.size());
     EXPECT_TRUE(std::isnan(applied[0]) && std::isnan(preview.y[0]));
     for (size_t i = 1; i < applied.size(); ++i)
-        EXPECT_EQ(applied[i], static_cast<float>(preview.y[i]));
+        EXPECT_NEAR(out.y_offset() + applied[i], preview.y[i], 1e-6);
 }
 
 // A formula of named series has the times of all of them, in the preview and

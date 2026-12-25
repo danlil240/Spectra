@@ -154,6 +154,35 @@ double spectrum_seconds_per_unit(SpectrumTimeUnit unit)
     }
 }
 
+const char* spectrum_time_unit_name(SpectrumTimeUnit unit)
+{
+    switch (unit)
+    {
+        case SpectrumTimeUnit::Seconds:
+            return "Seconds (s)";
+        case SpectrumTimeUnit::Milliseconds:
+            return "Milliseconds (ms)";
+        case SpectrumTimeUnit::Microseconds:
+            return "Microseconds (\xC2\xB5s)";
+        case SpectrumTimeUnit::Nanoseconds:
+            return "Nanoseconds (ns)";
+        case SpectrumTimeUnit::Auto:
+            break;
+    }
+    return "Auto";
+}
+
+SpectrumTimeUnit x_time_unit(const Axes* axes, SpectrumTimeUnit picked)
+{
+    if (picked != SpectrumTimeUnit::Auto)
+        return picked;
+    if (axes && axes->is_twin())
+        axes = axes->twin_host();
+    if (!axes || axes->xaxis_datetime())
+        return SpectrumTimeUnit::Seconds;
+    return guess_spectrum_time_unit(axes->xlabel());
+}
+
 SpectrumTimeUnit guess_spectrum_time_unit(std::string_view x_label)
 {
     std::string label = lower(x_label);

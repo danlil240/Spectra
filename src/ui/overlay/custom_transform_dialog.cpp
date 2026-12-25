@@ -95,13 +95,15 @@ CompileResult compile_formula(ExpressionEngine& engine, const std::string& formu
 }
 
 // The compiled formula on the samples (x_in, y_in) of a series whose x offset
-// is `x_origin` (none: x is taken as the time).  A formula of named series
+// is `x_origin` (none: x is taken as the time).  One unit of x is `seconds_per_x`
+// seconds.  A formula of named series
 // that does not read y gets the times of all of them instead.  Computes the
 // first `limit` samples; returns how many there are.
 size_t run_formula(ExpressionEngine&                 engine,
                    std::vector<ExpressionSeriesData> series,
                    bool                              to_x,
                    std::optional<double>             x_origin,
+                   double                            seconds_per_x,
                    data::SampleView                  x_in,
                    data::SampleView                  y_in,
                    std::vector<double>&              x_out,
@@ -131,10 +133,11 @@ size_t run_formula(ExpressionEngine&                 engine,
     y_out.resize(used);
     if (x_origin)
         points.set_target(x_in, *x_origin);
+    points.set_seconds_per_x(seconds_per_x);
     for (size_t i = 0; i < used; ++i)
     {
         const double result = points.evaluate(x_in[i], y_in[i], i, n);
-        x_out[i]            = to_x ? result : x_in[i];
+        x_out[i]            = to_x ? result - x_origin.value_or(0.0) : x_in[i];
         y_out[i]            = to_x ? y_in[i] : result;
     }
     return n;
@@ -173,6 +176,7 @@ bool register_formula_preset(const std::string& name,
     // as in Apply (nullopt: x is taken as the time, for registry callers
     // that have no offset to give).
     auto evaluate = [formula, to_x, snapped](std::optional<double>   x_origin,
+                                             double                  seconds_per_x,
                                              const data::SampleView& x_in,
                                              const data::SampleView& y_in,
                                              std::vector<double>&    x_out,
@@ -182,7 +186,7 @@ bool register_formula_preset(const std::string& name,
         if (!compile_formula(engine, formula).ok)
             return;
 
-        run_formula(engine, snapped->refs, to_x, x_origin, x_in, y_in, x_out, y_out);
+        run_formula(engine, snapped->refs, to_x, x_origin, seconds_per_x, x_in, y_in, x_out, y_out);
     };
     TransformRegistry::instance().register_xy_transform(
         name,
@@ -193,7 +197,7 @@ bool register_formula_preset(const std::string& name,
         {
             std::vector<double> x;
             std::vector<double> y;
-            evaluate(std::nullopt, x_in, y_in, x, y);
+            evaluate(std::nullopt, 1.0, x_in, y_in, x, y);
             x_out.assign(x.begin(), x.end());
             y_out.assign(y.begin(), y.end());
         },
@@ -201,10 +205,12 @@ bool register_formula_preset(const std::string& name,
     set_origin_transform(
         name,
         [evaluate](double                  x_origin,
+                   double                  seconds_per_x,
                    const data::SampleView& x_in,
                    const data::SampleView& y_in,
                    std::vector<double>&    x_out,
-                   std::vector<double>&    y_out) { evaluate(x_origin, x_in, y_in, x_out, y_out); },
+                   std::vector<double>&    y_out)
+        { evaluate(x_origin, seconds_per_x, x_in, y_in, x_out, y_out); },
         one_result);
     return true;
 }
@@ -834,6 +840,20 @@ void CustomTransformDialog::draw_formula()
             n);
     }
     ImGui::PopTextWrapPos();
+
+    // 5 Hz, or a slope per second, needs to know what x is counted in.
+    const auto targets = current_targets();
+    if (reads_seconds_ && formula_valid_ && !targets.empty())
+    {
+        SpectrumTimeUnit unit = time_unit();
+        if (draw_time_unit_choice(unit, targets.front().axes))
+        {
+            if (set_time_unit_)
+                set_time_unit_(unit);
+            else
+                unit_ = unit;
+        }
+    }
 }
 
 size_t insert_into_formula(std::string& formula, size_t begin, size_t end, const std::string& text)
@@ -907,6 +927,37 @@ bool draw_transform_output_choice(SeriesTransformMode& mode, bool can_replace)
                                       : "One result from several series cannot replace them");
     ImGui::PopStyleVar();
     return mode != before;
+}
+
+bool draw_time_unit_choice(SpectrumTimeUnit& unit, const Axes* axes)
+{
+    const std::string automatic =
+        std::string("Auto: ") + spectrum_time_unit_name(x_time_unit(axes));
+    const auto name = [&](SpectrumTimeUnit u)
+    { return u == SpectrumTimeUnit::Auto ? automatic.c_str() : spectrum_time_unit_name(u); };
+    bool changed = false;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("x is in");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ImGui::CalcTextSize("Auto: Microseconds (us)").x
+                            + 2.0f * ImGui::GetStyle().FramePadding.x + ImGui::GetFrameHeight());
+    if (ImGui::BeginCombo("##time_unit", name(unit)))
+    {
+        for (int k = 0; k <= static_cast<int>(SpectrumTimeUnit::Nanoseconds); ++k)
+        {
+            const auto u = static_cast<SpectrumTimeUnit>(k);
+            if (ImGui::Selectable(name(u), u == unit) && u != unit)
+            {
+                unit    = u;
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Auto takes the unit from the label of the x axis, such as \"Time (ms)\"");
+    return changed;
 }
 
 void CustomTransformDialog::draw_targets()
@@ -1053,15 +1104,17 @@ FormulaPreview CustomTransformDialog::preview() const
             continue;
         const auto& ref = series->refs[k];
         out.source      = series_info_[k].label;
-        out.samples     = run_formula(engine,
-                                  series->refs,
-                                  apply_to_x_,
-                                  ref.x_offset,
-                                  ref.x,
-                                  ref.y,
-                                  out.x,
-                                  out.y,
-                                  FormulaPreview::MAX_SAMPLES);
+        out.samples =
+            run_formula(engine,
+                        series->refs,
+                        apply_to_x_,
+                        ref.x_offset,
+                        spectrum_seconds_per_unit(x_time_unit(targets.front().axes, time_unit())),
+                        ref.x,
+                        ref.y,
+                        out.x,
+                        out.y,
+                        FormulaPreview::MAX_SAMPLES);
         break;
     }
 
@@ -1088,8 +1141,10 @@ const FormulaPreview& CustomTransformDialog::shown_preview(double now)
         return preview_ = {};
 
     const Series&     src = *targets.front().series;
-    const std::string key = std::string(formula_buf_) + (apply_to_x_ ? "\nx" : "\ny")
-                            + std::to_string(src.instance_id());
+    const std::string key =
+        std::string(formula_buf_) + (apply_to_x_ ? "\nx" : "\ny")
+        + std::to_string(src.instance_id())
+        + spectrum_time_unit_symbol(x_time_unit(targets.front().axes, time_unit()));
     // Generations only go up, so any change of any series raises the highest.
     std::uint64_t data = 0;
     for (const auto& info : series_info_)
@@ -1278,7 +1333,8 @@ void CustomTransformDialog::draw_action_buttons(float avail)
 
 void CustomTransformDialog::validate_formula()
 {
-    one_result_ = false;
+    one_result_    = false;
+    reads_seconds_ = false;
     if (formula_buf_[0] == '\0')
     {
         formula_valid_ = false;
@@ -1297,6 +1353,8 @@ void CustomTransformDialog::validate_formula()
             validation_error_ += " (column " + std::to_string(result.error_col + 1) + ")";
         return;
     }
+
+    reads_seconds_ = engine.is_stateful();
 
     // A name the formula cannot be given (a typo, a column name) would be NaN
     // at every point: refuse it and say which names exist.
@@ -1348,6 +1406,12 @@ void CustomTransformDialog::set_name(const std::string& name)
 {
     std::memset(name_buf_, 0, sizeof(name_buf_));
     std::strncpy(name_buf_, name.c_str(), sizeof(name_buf_) - 1);
+}
+
+void CustomTransformDialog::set_computes_x(bool x)
+{
+    apply_to_x_ = x;
+    validate_formula();
 }
 
 void CustomTransformDialog::set_formula(const std::string& formula)
@@ -1409,12 +1473,24 @@ bool CustomTransformDialog::apply()
         return false;   // the series changed since validate_formula()
     const bool          to_x = apply_to_x_;
     SeriesTransformSpec spec;
-    spec.fn_at = [engine, series, to_x](double                  x_origin,
+    spec.x_unit = time_unit();
+    spec.fn_at  = [engine, series, to_x](double                  x_origin,
+                                        double                  seconds_per_x,
                                         const data::SampleView& x_data,
                                         const data::SampleView& y_data,
                                         std::vector<double>&    result_x,
                                         std::vector<double>&    result_y)
-    { run_formula(*engine, series->refs, to_x, x_origin, x_data, y_data, result_x, result_y); };
+    {
+        run_formula(*engine,
+                    series->refs,
+                    to_x,
+                    x_origin,
+                    seconds_per_x,
+                    x_data,
+                    y_data,
+                    result_x,
+                    result_y);
+    };
 
     std::string formula = formula_buf_;
     std::string suffix  = name_buf_[0] != '\0' ? std::string(name_buf_) : formula;

@@ -817,8 +817,9 @@ def scatter(x, y, s=None, c=None, marker=None, cmap=None, vmin=None, vmax=None, 
 def imshow(X, cmap=None, norm=None, aspect=None, interpolation=None, alpha=None, vmin=None,
            vmax=None, origin=None, extent=None, **kwargs):
     """Image of a 2D array (or an RGB(A) array); row 0 at the top unless
-    ``origin="lower"``.  ``interpolation`` other than "bilinear" draws flat
-    cells (matplotlib's "nearest")."""
+    ``origin="lower"``.  Row ``i`` is at ``y = i`` either way, as in matplotlib:
+    the y axis runs downwards when row 0 is at the top.  ``interpolation`` other
+    than "bilinear" draws flat cells (matplotlib's "nearest")."""
     if norm is not None:
         _ignore("imshow", {"norm": True})
     if aspect not in (None, "auto"):   # cells stretch to the axes, like "auto"
@@ -826,8 +827,18 @@ def imshow(X, cmap=None, norm=None, aspect=None, interpolation=None, alpha=None,
     label = kwargs.pop("label", "")
     _ignore("imshow", kwargs)
     interp = "bilinear" if interpolation in ("bilinear", "bicubic", "antialiased") else "nearest"
-    return _sp.imshow(X, cmap=cmap, vmin=vmin, vmax=vmax, extent=extent,
-                      origin=origin or "upper", interpolation=interp, label=label, alpha=alpha)
+    origin = origin or "upper"
+    if extent is None:
+        shape = getattr(X, "shape", ())
+        rows, cols = shape[:2] if len(shape) > 1 else _sp._grid_shape(X)[:2]
+        ys = (-0.5, rows - 0.5) if origin == "lower" else (rows - 0.5, -0.5)
+        extent = (-0.5, cols - 0.5) + ys
+    ax = _sp._state._ensure_axes()
+    series = ax.imshow(X, cmap=cmap, vmin=vmin, vmax=vmax, extent=extent, origin=origin,
+                       interpolation=interp, label=label, alpha=alpha)
+    _sp._fit_image(ax, *(_sp._coord(v) for v in extent))
+    _sp._state._show_if_pending()
+    return series
 
 
 def _contour_style(name, kwargs):

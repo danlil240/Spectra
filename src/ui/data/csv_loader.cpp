@@ -114,6 +114,10 @@ bool starts_with_four_digits(std::string_view s)
 
 bool looks_like_datetime_candidate(std::string_view s)
 {
+    // "15 Jan 2024", "Jan 15, 2024": the shortest is "5-Jan-24".
+    if (s.size() >= 8
+        && std::ranges::any_of(s.substr(0, 8), [](unsigned char c) { return std::isalpha(c); }))
+        return true;
     if (!starts_with_four_digits(s))
         return false;
 
@@ -170,17 +174,31 @@ bool parse_fractional_part(std::string_view s, size_t& pos, double& out)
     return true;
 }
 
+// Up to `max_digits` digits at `pos`, which moves past them.
+bool parse_number(std::string_view s, size_t& pos, size_t max_digits, int& out)
+{
+    size_t width = 0;
+    while (width < max_digits && pos + width < s.size()
+           && std::isdigit(static_cast<unsigned char>(s[pos + width])))
+        ++width;
+    if (width == 0 || !parse_fixed_width_int(s, pos, width, out))
+        return false;
+    pos += width;
+    return true;
+}
+
 bool parse_date_part(std::string_view s, size_t& pos, int& year, int& month, int& day)
 {
     if (!parse_fixed_width_int(s, 0, 4, year))
         return false;
 
-    if (s.size() >= 10 && is_date_separator(s[4]) && s[7] == s[4])
+    if (s.size() >= 8 && is_date_separator(s[4]))
     {
-        if (!parse_fixed_width_int(s, 5, 2, month) || !parse_fixed_width_int(s, 8, 2, day))
+        pos = 5;
+        if (!parse_number(s, pos, 2, month) || pos >= s.size() || s[pos] != s[4])
             return false;
-        pos = 10;
-        return true;
+        ++pos;
+        return parse_number(s, pos, 2, day);
     }
 
     if (s.size() >= 8 && std::isdigit(static_cast<unsigned char>(s[4]))
@@ -204,11 +222,9 @@ bool parse_time_part(std::string_view s,
                      int&             second,
                      double&          fractional_second)
 {
-    if (!parse_fixed_width_int(s, pos, 2, hour))
-        return false;
-    pos += 2;
-
-    if (pos >= s.size())
+    // Two digits, or one before a colon: "9:30".
+    const size_t start = pos;
+    if (!parse_number(s, pos, 2, hour) || pos >= s.size() || (pos - start == 1 && s[pos] != ':'))
         return false;
 
     if (is_time_separator(s[pos]))
@@ -255,6 +271,35 @@ bool parse_time_part(std::string_view s,
     return true;
 }
 
+bool same_word(std::string_view a, std::string_view b)
+{
+    return std::ranges::equal(a,
+                              b,
+                              [](unsigned char x, unsigned char y)
+                              { return std::tolower(x) == std::tolower(y); });
+}
+
+// "UTC" and "GMT" say what a time without a zone is taken for.
+void skip_utc(std::string_view s, size_t& pos)
+{
+    if (same_word(s.substr(pos, 3), "UTC") || same_word(s.substr(pos, 3), "GMT"))
+        pos += 3;
+}
+
+// "AM" or "PM" after a time, if there is one: false when the hour is none.
+bool parse_am_pm(std::string_view s, size_t& pos, int& hour)
+{
+    const std::string_view word = s.substr(pos, 2);
+    const bool             pm   = same_word(word, "PM");
+    if (!pm && !same_word(word, "AM"))
+        return true;
+    if (hour < 1 || hour > 12)
+        return false;
+    hour = hour % 12 + (pm ? 12 : 0);
+    pos += 2;
+    return true;
+}
+
 bool parse_timezone_part(std::string_view s,
                          size_t&          pos,
                          bool&            has_timezone,
@@ -263,6 +308,7 @@ bool parse_timezone_part(std::string_view s,
                          int&             timezone_minutes)
 {
     skip_spaces(s, pos);
+    skip_utc(s, pos);
     if (pos >= s.size())
         return true;
 
@@ -304,17 +350,101 @@ bool parse_timezone_part(std::string_view s,
     return true;
 }
 
+bool epoch_day(int year, int month, int day, double& out)
+{
+    using namespace std::chrono;
+    const year_month_day ymd{std::chrono::year{year},
+                             std::chrono::month{static_cast<unsigned>(month)},
+                             std::chrono::day{static_cast<unsigned>(day)}};
+    if (!ymd.ok())
+        return false;
+    out = duration<double>(sys_days{ymd}.time_since_epoch()).count();
+    return true;
+}
+
+// An English month name or its short form, at `pos`, which moves past it.
+bool parse_month_name(std::string_view s, size_t& pos, int& month)
+{
+    static constexpr std::string_view NAMES[] = {"January",
+                                                 "February",
+                                                 "March",
+                                                 "April",
+                                                 "May",
+                                                 "June",
+                                                 "July",
+                                                 "August",
+                                                 "September",
+                                                 "October",
+                                                 "November",
+                                                 "December"};
+    size_t                            end     = pos;
+    while (end < s.size() && std::isalpha(static_cast<unsigned char>(s[end])))
+        ++end;
+    const std::string_view word = s.substr(pos, end - pos);
+    for (size_t i = 0; i < std::size(NAMES); ++i)
+    {
+        if (!same_word(word, NAMES[i]) && !same_word(word, NAMES[i].substr(0, 3))
+            && !(i == 8 && same_word(word, "Sept")))
+            continue;
+        month = static_cast<int>(i) + 1;
+        pos   = end;
+        return true;
+    }
+    return false;
+}
+
+// A date with the name of its month: "15 Jan 2024", "15-Jan-24", "Jan 15, 2024",
+// "2024-Jan-15", also after the day of the week ("Mon, 15 Jan 2024").
+bool parse_named_date(std::string_view s, size_t& pos, int& year, int& month, int& day)
+{
+    const auto skip_separator = [&]
+    {
+        const size_t before = pos;
+        if (pos < s.size() && (is_date_separator(s[pos]) || s[pos] == ','))
+            ++pos;
+        skip_spaces(s, pos);
+        return pos > before;
+    };
+    for (const char* weekday : {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"})
+        if (same_word(s.substr(0, 3), weekday))
+        {
+            pos = 3;
+            if (!skip_separator())
+                return false;
+            break;
+        }
+    const auto parse_year = [&](size_t at)
+    {
+        if (!parse_number(s, pos, 4, year) || (pos - at != 4 && pos - at != 2))
+            return false;
+        if (pos - at == 2)
+            year += year < 69 ? 2000 : 1900;
+        return true;
+    };
+    if (parse_month_name(s, pos, month))
+        return skip_separator() && parse_number(s, pos, 2, day) && skip_separator()
+               && parse_year(pos);
+    const bool year_first = starts_with_four_digits(s.substr(pos));
+    if (year_first ? !parse_year(pos) : !parse_number(s, pos, 2, day))
+        return false;
+    return skip_separator() && parse_month_name(s, pos, month) && skip_separator()
+           && (year_first ? parse_number(s, pos, 2, day) : parse_year(pos));
+}
+
 bool try_parse_datetime(std::string_view view, double& out)
 {
     view = trim_view(view);
     if (view.empty())
         return false;
 
-    int    year_value  = 0;
-    int    month_value = 0;
-    int    day_value   = 0;
-    size_t pos         = 0;
-    if (!parse_date_part(view, pos, year_value, month_value, day_value))
+    int        year_value  = 0;
+    int        month_value = 0;
+    int        day_value   = 0;
+    size_t     pos         = 0;
+    const bool in_digits   = parse_date_part(view, pos, year_value, month_value, day_value);
+    if (!in_digits)
+        pos = 0;
+    if (!in_digits && !parse_named_date(view, pos, year_value, month_value, day_value))
         return false;
 
     int    hour_value        = 0;
@@ -340,6 +470,9 @@ bool try_parse_datetime(std::string_view view, double& out)
 
         if (!parse_time_part(view, pos, hour_value, minute_value, second_value, fractional_second))
             return false;
+        skip_spaces(view, pos);
+        if (!parse_am_pm(view, pos, hour_value))
+            return false;
 
         if (!parse_timezone_part(view,
                                  pos,
@@ -354,21 +487,16 @@ bool try_parse_datetime(std::string_view view, double& out)
             return false;
     }
 
-    if (hour_value > 23 || minute_value > 59 || second_value > 59 || timezone_hours > 23
+    // Second 60 is a leap second.
+    if (hour_value > 23 || minute_value > 59 || second_value > 60 || timezone_hours > 23
         || timezone_minutes > 59)
     {
         return false;
     }
 
-    using namespace std::chrono;
-
-    const year_month_day ymd{year{year_value},
-                             month{static_cast<unsigned>(month_value)},
-                             day{static_cast<unsigned>(day_value)}};
-    if (!ymd.ok())
+    double seconds = 0.0;
+    if (!epoch_day(year_value, month_value, day_value, seconds))
         return false;
-
-    double seconds = duration<double>(sys_days{ymd}.time_since_epoch()).count();
     seconds += static_cast<double>(hour_value * 3600 + minute_value * 60 + second_value);
     seconds += fractional_second;
 
@@ -380,19 +508,6 @@ bool try_parse_datetime(std::string_view view, double& out)
     }
 
     out = seconds;
-    return true;
-}
-
-// Up to `max_digits` digits at `pos`, which moves past them.
-bool parse_number(std::string_view s, size_t& pos, size_t max_digits, int& out)
-{
-    size_t width = 0;
-    while (width < max_digits && pos + width < s.size()
-           && std::isdigit(static_cast<unsigned char>(s[pos + width])))
-        ++width;
-    if (width == 0 || !parse_fixed_width_int(s, pos, width, out))
-        return false;
-    pos += width;
     return true;
 }
 
@@ -421,33 +536,15 @@ bool parse_clock(std::string_view s, size_t pos, int max_hour, double& out)
             return false;
     }
     skip_spaces(s, pos);
-    if (pos + 2 == s.size() && (s[pos + 1] == 'M' || s[pos + 1] == 'm'))
-    {
-        const bool pm = s[pos] == 'P' || s[pos] == 'p';
-        if ((!pm && s[pos] != 'A' && s[pos] != 'a') || hour < 1 || hour > 12)
-            return false;
-        hour = hour % 12 + (pm ? 12 : 0);
-        pos += 2;
-    }
-    else if (pos + 1 == s.size() && (s[pos] == 'Z' || s[pos] == 'z'))
-    {
+    if (!parse_am_pm(s, pos, hour))
+        return false;
+    skip_spaces(s, pos);
+    skip_utc(s, pos);
+    if (pos + 1 == s.size() && (s[pos] == 'Z' || s[pos] == 'z'))
         ++pos;
-    }
-    if (pos != s.size() || hour > max_hour || minute > 59 || second > 59)
+    if (pos != s.size() || hour > max_hour || minute > 59 || second > 60)
         return false;
     out = static_cast<double>(hour * 3600 + minute * 60 + second) + fraction;
-    return true;
-}
-
-bool epoch_day(int year, int month, int day, double& out)
-{
-    using namespace std::chrono;
-    const year_month_day ymd{std::chrono::year{year},
-                             std::chrono::month{static_cast<unsigned>(month)},
-                             std::chrono::day{static_cast<unsigned>(day)}};
-    if (!ymd.ok())
-        return false;
-    out = duration<double>(sys_days{ymd}.time_since_epoch()).count();
     return true;
 }
 

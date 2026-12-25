@@ -662,9 +662,69 @@ TEST(CsvLoader, ACancelledParseStopsSoonWithoutData)
     EXPECT_LT(progress.load(), 1.0f);
 }
 
+TEST(CsvDates, CommonSpellings)
+{
+    const double at_ten = at_2024(1, 15, 10);
+    for (const auto& [cell, expected] : std::vector<std::pair<std::string, double>>{
+             {"2024-01-15 9:30", at_2024(1, 15, 9, 30)},
+             {"2024-01-15T9:30:15.250", at_2024(1, 15, 9, 30, 15.25)},
+             {"2024-01-15 9:30 PM", at_2024(1, 15, 21, 30)},
+             {"2024-1-5", at_2024(1, 5)},
+             {"2024/1/5 10:00", at_2024(1, 5, 10)},
+             {"2024-1-15 10:00:00Z", at_ten},
+             {"2024-01-15 10:00:00 UTC", at_ten},
+             {"2024-01-15 10:00 GMT", at_ten},
+             {"2024-01-15 12:00 UTC+02:00", at_ten},
+             {"2024-01-15 23:59:60", at_2024(1, 16)},
+             {"15 Jan 2024 10:00", at_ten},
+             {"15 January 2024 10:00:00", at_ten},
+             {"15-Jan-2024 10:00", at_ten},
+             {"15-JAN-24 10:00", at_ten},
+             {"2024-Jan-15 10:00", at_ten},
+             {"\"Jan 15, 2024 10:00\"", at_ten},
+             {"Jan 15 2024 10:00 AM", at_ten},
+             {"\"Mon, 15 Jan 2024 10:00:00 GMT\"", at_ten},
+             {"5 Sept 2024", at_2024(9, 5)},
+             {"10:00:00 UTC", 36000.0},
+         })
+    {
+        // Also as the first row: a date is no header.
+        const auto d = spectra::parse_csv_text("t,v\n" + cell + ",1\n" + cell + ",2\n");
+        const auto n = spectra::parse_csv_text(cell + ",1\n" + cell + ",2\n");
+        EXPECT_TRUE(d.is_datetime(0)) << cell;
+        EXPECT_FALSE(d.ambiguous_date(0)) << cell;
+        EXPECT_EQ(d.columns.at(0), (std::vector<double>{expected, expected})) << cell;
+        EXPECT_EQ(n.columns.at(0), (std::vector<double>{expected, expected})) << cell;
+    }
+    // The mornings of a day, next to its other hours.
+    const auto day =
+        spectra::parse_csv_text("t,v\n2024-01-15 9:30,1\n2024-01-15 9:45,2\n2024-01-15 10:00,3\n");
+    EXPECT_EQ(day.columns[0],
+              (std::vector<double>{at_2024(1, 15, 9, 30), at_2024(1, 15, 9, 45), at_ten}));
+    EXPECT_EQ(spectra::csv_problems(day), "");
+}
+
 TEST(CsvDates, OtherTextIsNoDate)
 {
-    for (const char* cell : {"31.02.2024", "1.2.3", "10.0.0.12", "25/25/2024", "12:75", "a:b"})
+    for (const char* cell : {"31.02.2024",
+                             "1.2.3",
+                             "10.0.0.12",
+                             "25/25/2024",
+                             "12:75",
+                             "a:b",
+                             "2024-13-1",
+                             "2024-1",
+                             "2024-01-15 25:00",
+                             "2024-01-15 9",
+                             "2024-01-15 10:00:61",
+                             "2024-01-15 10:00 UTX",
+                             "31 Feb 2024",
+                             "15 Jam 2024",
+                             "Jan 2024",
+                             "Jan 15",
+                             "15 Jan 2024 word",
+                             "Marker 5 2024",
+                             "1 mar"})
     {
         const auto d = spectra::parse_csv_text(std::string("k,v\n") + cell + ",1\n");
         EXPECT_FALSE(d.plottable(0)) << cell;

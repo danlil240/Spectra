@@ -15,8 +15,9 @@ namespace spectra
 //  - Leading '#' / '//' comment lines and blank lines are skipped.
 //  - The first remaining row is a header if it contains a non-numeric field.
 //  - Missing or unreadable cells are NaN (drawn as gaps), never 0.
-//  - Dates: 2024-03-10, 20240310, 10.03.2024, 10/03/2024 and 3/10/2024, each
-//    alone or with a time (09:30, 9:30:15.250, 9:30 PM), and times alone.
+//  - Dates: 2024-03-10, 20240310, 10 Mar 2024, 10.03.2024, 10/03/2024 and
+//    3/10/2024, each alone or with a time (09:30, 9:30:15.250, 9:30 PM, 09:30
+//    UTC), and times alone.
 //    Digits alone are a number.  Only 14 (20240310093015) are a date, when every
 //    number of the column reads as one from 1900 to 2199.
 

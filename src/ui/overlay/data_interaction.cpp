@@ -568,8 +568,9 @@ int DataInteraction::draw_offview_hints(Figure& figure, ImDrawList* dl)
         // One arrow per series at the plot border, on the line from the
         // centre toward the nearest part of that series, in its colour.
         constexpr float margin = 14.0f;
-        constexpr float len    = 12.0f;
-        constexpr float half   = 6.0f;
+        constexpr float len    = 17.0f;
+        constexpr float half   = 7.0f;
+        constexpr float notch  = 4.5f;
         const float     hw     = vp.w * 0.5f - margin;
         const float     hh     = vp.h * 0.5f - margin;
         for (const offview::Target& t : r.targets)
@@ -578,27 +579,37 @@ int DataInteraction::draw_offview_hints(Figure& figure, ImDrawList* dl)
             const double ty = vp.y + (1.0 - t.fy) * vp.h;
             float        dx = static_cast<float>(tx - mid.x);
             float        dy = static_cast<float>(ty - mid.y);
-            const float  n  = std::sqrt(dx * dx + dy * dy);
+            // Out of view to one side only: straight up, down, left or right.
+            if (t.fx >= 0.0 && t.fx <= 1.0)
+                dx = 0.0f;
+            else if (t.fy >= 0.0 && t.fy <= 1.0)
+                dy = 0.0f;
+            const float n = std::sqrt(dx * dx + dy * dy);
             if (!(n > 0.0f) || !std::isfinite(n))
                 continue;
             dx /= n;
             dy /= n;
             const float s = std::min(std::abs(dx) > 1e-6f ? hw / std::abs(dx) : 1e9f,
                                      std::abs(dy) > 1e-6f ? hh / std::abs(dy) : 1e9f);
-            const ImVec2 tip(mid.x + dx * s, mid.y + dy * s);
+            ImVec2 tip(mid.x + dx * s, mid.y + dy * s);
+            if (dx == 0.0f)
+                tip.x = std::clamp(static_cast<float>(tx), mid.x - hw, mid.x + hw);
+            else if (dy == 0.0f)
+                tip.y = std::clamp(static_cast<float>(ty), mid.y - hh, mid.y + hh);
             const ImVec2 base(tip.x - dx * len, tip.y - dy * len);
+            const ImVec2 in(base.x + dx * notch, base.y + dy * notch);
             const ImVec2 p1(base.x - dy * half, base.y + dx * half);
             const ImVec2 p2(base.x + dy * half, base.y - dx * half);
-            dl->AddTriangleFilled(
-                tip,
-                p1,
-                p2,
-                ImGui::ColorConvertFloat4ToU32(ImVec4(t.color.r, t.color.g, t.color.b, 0.95f)));
-            dl->AddTriangle(tip,
-                            p1,
-                            p2,
+            const ImU32  fill =
+                ImGui::ColorConvertFloat4ToU32(ImVec4(t.color.r, t.color.g, t.color.b, 0.95f));
+            dl->AddTriangleFilled(tip, p1, in, fill);
+            dl->AddTriangleFilled(tip, in, p2, fill);
+            const ImVec2 outline[] = {tip, p1, in, p2};
+            dl->AddPolyline(outline,
+                            4,
                             ImGui::ColorConvertFloat4ToU32(
                                 ImVec4(c.bg_primary.r, c.bg_primary.g, c.bg_primary.b, 0.9f)),
+                            ImDrawFlags_Closed,
                             1.0f);
         }
 

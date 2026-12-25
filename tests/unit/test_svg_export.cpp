@@ -15,6 +15,8 @@
 #include <vector>
 #include <filesystem>
 #include <random>
+#include <regex>
+#include <set>
 
 #include <spectra/custom_series.hpp>
 #include <spectra/logger.hpp>
@@ -747,6 +749,34 @@ TEST(SvgExport, BytesThatAreNotUtf8DoNotBreakTheFile)
     EXPECT_NE(svg.find(">abcd</text>"), std::string::npos);
     EXPECT_NE(svg.find(">\xC3\xA9t\xC3\xA9</text>"), std::string::npos);
     EXPECT_NE(svg.find(">cut \xC3\xA6\xC2\xB8</text>"), std::string::npos);
+}
+
+// In an HTML page with several plots an id means its first definition.
+TEST(SvgExport, IdsDifferBetweenFiguresAndStayTheSameForOne)
+{
+    const auto ids = [](MarkerStyle marker, uint32_t width)
+    {
+        Figure             fig({.width = width, .height = 300});
+        auto&              ax = fig.subplot(1, 1, 1);
+        std::vector<float> x = {0.0f, 1.0f}, y = {0.5f, 1.0f};
+        ax.scatter(x, y).marker_style(marker);
+        ax.bar(x, y).gradient(true);
+        fig.compute_layout();
+        const std::string     svg = SvgExporter::to_string(fig);
+        std::set<std::string> defined;
+        std::set<std::string> used;
+        const std::regex      id("(id=\"|#)((clip|mk|fg)[0-9][^\")]*)");
+        for (std::sregex_iterator it(svg.begin(), svg.end(), id), end; it != end; ++it)
+            ((*it)[1] == "#" ? used : defined).insert((*it)[2]);
+        EXPECT_EQ(used, defined);
+        EXPECT_GE(defined.size(), 3u);   // a clip area, a marker and a gradient
+        return defined;
+    };
+    const auto square = ids(MarkerStyle::Square, 400);
+    EXPECT_EQ(square, ids(MarkerStyle::Square, 400));
+    for (const auto& other : {ids(MarkerStyle::TriangleUp, 400), ids(MarkerStyle::Square, 401)})
+        for (const auto& id : other)
+            EXPECT_EQ(square.count(id), 0u) << id;
 }
 
 TEST(SvgExport, LegendWidthFitsLongestLabel)

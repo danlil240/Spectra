@@ -155,9 +155,10 @@ class SvgWriter final : public VectorWriter
     int define_clip_rect(double x, double y, double w, double h) override
     {
         const int id = next_id_++;
-        defs_ += "    <clipPath id=\"clip" + std::to_string(id) + "\"><rect x=\"" + num(x)
-                 + "\" y=\"" + num(y) + "\" width=\"" + num(w) + "\" height=\"" + num(h)
-                 + "\"/></clipPath>\n";
+        defs_ += "    <clipPath id=\"";
+        put_id(defs_, defs_ids_, "clip", id);
+        defs_ += "\"><rect x=\"" + num(x) + "\" y=\"" + num(y) + "\" width=\"" + num(w)
+                 + "\" height=\"" + num(h) + "\"/></clipPath>\n";
         return id;
     }
 
@@ -171,8 +172,9 @@ class SvgWriter final : public VectorWriter
     {
         const int         id = next_id_++;
         const std::string h  = hex(color);
-        defs_ += "    <linearGradient id=\"fg" + std::to_string(id)
-                 + "\" gradientUnits=\"userSpaceOnUse\" x1=\"" + num(x1) + "\" y1=\"" + num(y1)
+        defs_ += "    <linearGradient id=\"";
+        put_id(defs_, defs_ids_, "fg", id);
+        defs_ += "\" gradientUnits=\"userSpaceOnUse\" x1=\"" + num(x1) + "\" y1=\"" + num(y1)
                  + "\" x2=\"" + num(x2) + "\" y2=\"" + num(y2)
                  + "\"><stop offset=\"0\" stop-color=\"" + h + "\" stop-opacity=\"" + num(a0)
                  + "\"/><stop offset=\"1\" stop-color=\"" + h + "\" stop-opacity=\"" + num(a1)
@@ -182,7 +184,9 @@ class SvgWriter final : public VectorWriter
 
     void define_marker(int id, std::span<const MarkerPart> parts) override
     {
-        defs_ += "    <symbol id=\"mk" + std::to_string(id) + "\" overflow=\"visible\">";
+        defs_ += "    <symbol id=\"";
+        put_id(defs_, defs_ids_, "mk", id);
+        defs_ += "\" overflow=\"visible\">";
         for (const auto& p : parts)
         {
             switch (p.kind)
@@ -227,7 +231,11 @@ class SvgWriter final : public VectorWriter
         if (!g.data_type.empty())
             body_ += " data-type=\"" + xml_escape(g.data_type) + "\"";
         if (g.clip >= 0)
-            body_ += " clip-path=\"url(#clip" + std::to_string(g.clip) + ")\"";
+        {
+            body_ += " clip-path=\"url(#";
+            put_id(body_, body_ids_, "clip", g.clip);
+            body_ += ")\"";
+        }
         style_attrs(g.style);
         body_ += ">";
         if (g.tooltip)
@@ -309,8 +317,9 @@ class SvgWriter final : public VectorWriter
     void use_marker(int ind, int marker, double x, double y, const VectorStyle& s) override
     {
         indent(ind);
-        body_ += "<use xlink:href=\"#mk" + std::to_string(marker) + "\" x=\"" + num(x) + "\" y=\""
-                 + num(y) + "\"";
+        body_ += "<use xlink:href=\"#";
+        put_id(body_, body_ids_, "mk", marker);
+        body_ += "\" x=\"" + num(x) + "\" y=\"" + num(y) + "\"";
         finish_element(s);
     }
 
@@ -455,7 +464,10 @@ class SvgWriter final : public VectorWriter
         svg += std::to_string(w) + "\" height=\"" + std::to_string(h) + "\" viewBox=\"0 0 "
                + std::to_string(w) + " " + std::to_string(h) + "\" font-family=\""
                + xml_escape(style_.font_family) + "\">\n";
-        std::string defs = defs_;
+        const std::string tag  = id_tag(w, h);
+        std::string       defs = defs_;
+        for (const size_t at : defs_ids_)
+            defs.replace(at, ID_TAG_LEN, tag);
         if (style_.embed_font && !codepoints_.empty())
         {
             // The used glyphs of Inter as "Inter": an @font-face family shadows an
@@ -474,7 +486,10 @@ class SvgWriter final : public VectorWriter
         if (!style_.transparent_background)
             svg += "  <rect class=\"background\" width=\"100%\" height=\"100%\" fill=\""
                    + hex(style_.background) + "\"/>\n";
+        const size_t body_at = svg.size();
         svg += body_;
+        for (const size_t at : body_ids_)
+            svg.replace(body_at + at, ID_TAG_LEN, tag);
         svg += "</svg>\n";
         return svg;
     }
@@ -491,22 +506,58 @@ class SvgWriter final : public VectorWriter
         body_ += "\"";
     }
 
-    static std::string paint(const VectorPaint& p)
+    void put_paint(const VectorPaint& p)
     {
         switch (p.kind)
         {
             case PaintKind::None:
-                return "none";
+                body_ += "none";
+                break;
             case PaintKind::Rgb:
-                return hex(p.color);
+                body_ += hex(p.color);
+                break;
             case PaintKind::CurrentColor:
-                return "currentColor";
+                body_ += "currentColor";
+                break;
             case PaintKind::Gradient:
-                return "url(#fg" + std::to_string(p.gradient) + ")";
+                body_ += "url(#";
+                put_id(body_, body_ids_, "fg", p.gradient);
+                body_ += ")";
+                break;
             case PaintKind::Unset:
                 break;
         }
-        return {};
+    }
+
+    // An id ends in a tag that differs between files, so that several of them can be
+    // pasted into one HTML page, where the first definition of an id is used by all.
+    // The tag comes from the content, which is not known yet: its place is noted.
+    static constexpr size_t ID_TAG_LEN = 8;
+    static void put_id(std::string& out, std::vector<size_t>& places, const char* kind, int id)
+    {
+        out += kind;
+        out += std::to_string(id);
+        out += '-';
+        places.push_back(out.size());
+        out.append(ID_TAG_LEN, '0');
+    }
+
+    // FNV-1a of everything drawn: the same figure gives the same file.
+    [[nodiscard]] std::string id_tag(uint32_t w, uint32_t h) const
+    {
+        uint64_t   hash = 14695981039346656037ull;
+        const auto add  = [&hash](std::string_view s)
+        {
+            for (const char c : s)
+                hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+        };
+        add(std::to_string(w) + "x" + std::to_string(h));
+        add(defs_);
+        add(body_);
+        std::string tag(ID_TAG_LEN, '0');
+        for (size_t i = 0; i < ID_TAG_LEN; ++i)
+            tag[i] = "0123456789abcdef"[(hash >> (60 - 4 * i)) & 0xF];
+        return tag;
     }
 
     // Presentation attributes in the exporter's fixed order.
@@ -515,10 +566,18 @@ class SvgWriter final : public VectorWriter
         if (s.color)
             body_ += " color=\"" + hex(*s.color) + "\"";
         if (s.fill.kind != PaintKind::Unset)
-            body_ += " fill=\"" + paint(s.fill) + "\"";
+        {
+            body_ += " fill=\"";
+            put_paint(s.fill);
+            body_ += "\"";
+        }
         body_ += opacity_attr("fill-opacity", s.fill_opacity);
         if (s.stroke.kind != PaintKind::Unset)
-            body_ += " stroke=\"" + paint(s.stroke) + "\"";
+        {
+            body_ += " stroke=\"";
+            put_paint(s.stroke);
+            body_ += "\"";
+        }
         const std::string width =
             s.stroke_width >= 0.0f ? " stroke-width=\"" + num(s.stroke_width) + "\"" : "";
         if (s.opacity_before_width)
@@ -583,6 +642,8 @@ class SvgWriter final : public VectorWriter
     const SvgStyle&       style_;
     std::string           defs_;
     std::string           body_;
+    std::vector<size_t>   defs_ids_;   // where the tag of an id goes, see put_id()
+    std::vector<size_t>   body_ids_;
     int                   next_id_ = 0;
     std::vector<int>      group_indents_;
     std::vector<uint32_t> codepoints_;   // every codepoint of emitted <text> content

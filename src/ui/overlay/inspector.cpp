@@ -2053,19 +2053,19 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
             float az = cam.azimuth;
             if (widgets::drag_field("Azimuth", az, 0.5f, -360.0f, 360.0f, "%.1f deg"))
             {
-                cam.set_azimuth(az);
+                doc_write("Change 3D camera", [&] { cam.set_azimuth(az); });
             }
             float el = cam.elevation;
             if (widgets::drag_field("Elevation", el, 0.5f, -89.0f, 89.0f, "%.1f deg"))
             {
-                cam.set_elevation(el);
+                doc_write("Change 3D camera", [&] { cam.set_elevation(el); });
             }
             if (cam.projection_mode == Camera::ProjectionMode::Perspective)
             {
                 float fov = cam.fov;
                 if (widgets::drag_field("Field of View", fov, 0.5f, 5.0f, 120.0f, "%.0f deg"))
                 {
-                    cam.set_fov(fov);
+                    doc_write("Change 3D camera", [&] { cam.set_fov(fov); });
                 }
             }
             if (widgets::button_field("Reset Camera"))

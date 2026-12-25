@@ -1743,6 +1743,66 @@ TEST_F(InspectorImGui, BarWidthIsAShareOfTheBarSpacing)
     EXPECT_FLOAT_EQ(s.bar_width(), 48.0f) << "showing the width must not change it";
 }
 
+// Azimuth, Elevation and Field of View wrote to the camera without an undo
+// step: Ctrl+Z took back an older edit.
+TEST_F(InspectorImGui, CameraAngleIsOneUndoStep)
+{
+    Figure fig;
+    auto&  a3 = fig.subplot3d(1, 1, 1);
+    a3.camera().set_azimuth(45.0f);
+
+    UndoManager      undo;
+    SelectionContext ctx;
+    select_axes_slot(ctx, fig, figure_axes_slots(fig)[0]);
+    Inspector insp;
+    insp.set_undo_manager(&undo);
+    insp.set_context(ctx);
+    draw(insp, fig);
+
+    ImVec2 at(0.0f, 0.0f);
+    auto   frame = [&]
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 2000));
+        ImGui::Begin("inspector_test");
+        insp.draw(fig);
+        ImGui::End();
+        ImGui::Render();
+    };
+    // The Azimuth field, found by its ID under the pointer.
+    ImGuiIO& io = ImGui::GetIO();
+    for (float y = 100.0f; y < 1900.0f && at.y == 0.0f; y += 6.0f)
+    {
+        io.AddMousePosEvent(300.0f, y);
+        frame();
+        const ImGuiID hovered = ImGui::GetCurrentContext()->HoveredId;
+        if (hovered == 0)
+            continue;
+        const ImGuiWindow* w = ImGui::GetCurrentContext()->HoveredWindow;
+        const ImGuiID      azimuth =
+            ImHashStr("##drag", 0, ImHashStr("Azimuth", 0, ImHashStr("axes3d_camera", 0, w->ID)));
+        if (hovered == azimuth)
+            at = ImVec2(300.0f, y);
+    }
+    ASSERT_GT(at.y, 0.0f) << "Azimuth field not found";
+    const size_t before = undo.undo_count();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    for (int i = 1; i <= 5; ++i)
+    {
+        io.AddMousePosEvent(at.x + 8.0f * static_cast<float>(i), at.y);
+        frame();
+    }
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    frame();
+    ASSERT_NE(a3.camera().azimuth, 45.0f);
+    EXPECT_EQ(undo.undo_count(), before + 1) << "one drag is one step";
+    ASSERT_TRUE(undo.undo());
+    EXPECT_FLOAT_EQ(a3.camera().azimuth, 45.0f);
+}
+
 // QA S4-30: "1 axes", and a series page headed "Line Series: temp_c" over a
 // "Line Series" row.
 TEST_F(InspectorImGui, FigureAndSeriesWording)

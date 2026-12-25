@@ -1625,7 +1625,7 @@ pre code {
   display: block;
   width: 100%;
   height: auto;
-  border-radius: 8px;
+  border-radius: 0.9% / 1.72%; /* the window's own corners: 9 px of 1000x524 */
   box-shadow: var(--shadow);
 }
 

@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/hero/wave.gif" alt="One line of a signal lifts into a ridge of lines, fills in to a lit 3D surface, flattens into a heatmap and returns to the line" width="100%">
+  <img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/hero/wave.gif" alt="The Spectra window: one line of a signal lifts into a ridge of lines, fills in to a lit 3D surface, flattens into a heatmap and returns to the line" width="100%">
 </p>
 
 <p align="center">
@@ -29,7 +29,7 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/hero/zoom.gif" alt="A signal of 10 million points, zoomed in until 70 single samples show, and back out" width="75%"><br>
+  <img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/hero/zoom.gif" alt="The Spectra window: a signal of 10 million points, zoomed in until 70 single samples show, and back out" width="100%"><br>
   <sub>10 million points, from the whole signal down to single samples and back.</sub>
 </p>
 

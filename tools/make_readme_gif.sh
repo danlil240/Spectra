@@ -11,10 +11,11 @@ OUT="docs/images/hero"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$OUT"
+export SPECTRA_CONFIG_DIR="$TMP/config"   # the window as a new user sees it
 
 make_gif() {
     "$BUILD/examples/readme_hero" "$1" "$TMP/$1" &&
-        python3 tools/encode_gif.py "$TMP/$1/%03d.png" "$OUT/$1.gif"
+        python3 tools/encode_gif.py "$TMP/$1/%03d.png" "$OUT/$1.gif" --size 1000x524 --window 9
 }
 make_gif wave &
 wave=$!

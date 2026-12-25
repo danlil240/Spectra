@@ -7,6 +7,8 @@ Made for clips on a plain dark background (tools/make_readme_gif.sh).  GIF has
   - picks the palette by how different colours look (k-means in OKLab), and
   - blends the two palette colours around each pixel in a fixed 4x4 pattern,
     which hides colour steps without the crawling noise of error diffusion.
+--window RADIUS draws a thin outline with round corners, transparent outside, so
+that a screenshot of a window looks like one on light and dark pages.
 Needs ffmpeg and numpy.  Frames of a compressed video work badly: its noise costs megabytes.
 """
 
@@ -17,6 +19,7 @@ import subprocess
 import numpy as np
 
 BITS = 6  # per channel, of the colour histogram and the lookup table
+OUTLINE = np.array([58.0, 84.0, 116.0])
 BAYER = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]])
 
 
@@ -34,6 +37,103 @@ def read_frames(pattern, width, height):
                           f"scale={width}:{height}:flags=lanczos", "-f", "rawvideo", "-pix_fmt",
                           "rgb24", "-"], capture_output=True, check=True)
     return np.frombuffer(raw.stdout, np.uint8).reshape(-1, height, width, 3).copy()
+
+
+def draw_outline(frames, radius):
+    """Outline the frames as a window with round corners; returns the pixels outside it."""
+    _, h, w, _ = frames.shape
+    y, x = np.mgrid[0:h, 0:w] + 0.5
+    x, y = np.abs(x - w / 2) - (w / 2 - radius), np.abs(y - h / 2) - (h / 2 - radius)
+    # Distance to the window's edge, negative inside.
+    edge = np.hypot(np.maximum(x, 0), np.maximum(y, 0)) + np.minimum(np.maximum(x, y), 0) - radius
+    share = np.clip(1.5 - np.abs(edge + 0.75), 0, 1)[..., None]
+    share[edge > 0] = 1
+    for frame in frames:
+        frame[:] = np.rint(frame * (1 - share) + OUTLINE * share)
+    return edge > 0
+
+
+def write_gif(gif, frames, palette, fps, loop=True):
+    """Write frames that hold only colours of the palette: 256 rows of RGBA."""
+    n, h, w, channels = frames.shape
+    pal_file = gif + ".palette"
+    with open(pal_file, "wb") as f:
+        f.write(palette.tobytes())
+    try:
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt",
+                        "rgba" if channels == 4 else "rgb24", "-s", f"{w}x{h}", "-r", fps,
+                        "-i", "-",
+                        "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "16x16", "-i", pal_file,
+                        "-filter_complex", "[0][1]paletteuse=dither=none:diff_mode=rectangle",
+                        "-loop", "0" if loop else "-1", "-f", "gif", gif],
+                       input=frames.tobytes(), check=True)
+    finally:
+        os.remove(pal_file)
+
+
+def gif_images(data):
+    """Where the parts of each image of a GIF are: control block, descriptor, pixels, end."""
+    def skip_blocks(at):
+        while data[at]:
+            at += data[at] + 1
+        return at + 1
+
+    def colors(flags):
+        return 3 << ((flags & 7) + 1) if flags & 0x80 else 0
+
+    at, control = 13 + colors(data[10]), None
+    while data[at] != 0x3B:  # the trailer
+        if data[at] == 0x21:  # an extension
+            control = at if data[at + 1] == 0xF9 else control
+            at = skip_blocks(at + 2)
+        else:
+            pixels = at + 10 + colors(data[at + 9])
+            end = skip_blocks(pixels + 1)
+            yield control, at, pixels, end
+            at = end
+
+
+def paints_nothing(data, control, descriptor, pixels, end):
+    """Whether an image is one transparent pixel: ffmpeg's way to keep the last frame."""
+    if data[descriptor + 5 : descriptor + 9] != b"\1\0\1\0" or not data[control + 3] & 1:
+        return False
+    codes = int.from_bytes(data[pixels + 2 : end - 1], "little")  # clear, the pixel, end
+    bits = data[pixels] + 1
+    return codes >> bits & (1 << bits) - 1 == data[control + 6]
+
+
+def cut_corners(gif, first_frame, outside, palette, fps):
+    """Make the pixels outside the window transparent.
+
+    Only the first image needs it, as the others leave these pixels alone.  ffmpeg
+    would store every frame in full if they had transparent pixels, so it writes
+    the first one as a file of its own, which takes the place of the image here.
+    """
+    data = open(gif, "rb").read()
+    images = list(gif_images(data))
+    for image in images[1:]:
+        x, y, w, h = np.frombuffer(data, "<u2", 4, image[1] + 1)
+        if outside[y : y + h, x : x + w].any() and not paints_nothing(data, *image):
+            raise SystemExit(f"{gif}: something moves at the window's corners")
+
+    single = gif + ".first"
+    pixels = np.dstack([first_frame, np.where(outside, 0, 255).astype(np.uint8)])
+    clear = palette.copy()
+    clear[-1] = 0
+    try:
+        write_gif(single, pixels[None], clear, fps, loop=False)
+        first = open(single, "rb").read()
+    finally:
+        os.remove(single)
+    (control, descriptor, start, end), = gif_images(first)
+    (old_control, _, _, old_end), *_ = images
+    settings = bytearray(first[control : control + 8])
+    settings[3] = 1 << 2 | 1  # the next image goes on top; has a transparent colour
+    settings[4:6] = data[old_control + 4 : old_control + 6]  # the delay
+    table = first[13 : 13 + 768] if start == descriptor + 10 else first[descriptor + 10 : start]
+    with open(gif, "wb") as f:
+        f.write(data[:old_control] + settings + first[descriptor : descriptor + 9] + b"\x87" + table
+                + first[start:end] + data[old_end:])
 
 
 def hold_still(frames, threshold):
@@ -114,9 +214,11 @@ def main():
     ap.add_argument("--threshold", type=int, default=5, help="largest change (of 255) to drop")
     ap.add_argument("--colors", type=int, default=255)
     ap.add_argument("--levels", type=int, default=2, help="blend steps; 0 = no blending")
+    ap.add_argument("--window", type=float, metavar="RADIUS", help="outline with round corners")
     args = ap.parse_args()
 
     frames = read_frames(args.frames, *map(int, args.size.split("x")))
+    outside = draw_outline(frames, args.window) if args.window else None
     background = hold_still(frames, args.threshold)
     counts = np.zeros(1 << (3 * BITS), np.int64)
     sums = np.zeros((3, counts.size))
@@ -138,18 +240,12 @@ def main():
         frame[:] = palette[np.where(pattern < amount[b], second[b], first[b])]
 
     # The frames hold palette colours only, so ffmpeg just writes them.
-    swatch = np.tile(np.asarray(background, np.uint8), (256, 1))
-    swatch[: len(palette)] = palette
-    pal_file = args.gif + ".palette.ppm"
-    with open(pal_file, "wb") as f:
-        f.write(b"P6\n16 16\n255\n" + swatch.tobytes())
-    try:
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s",
-                        f"{w}x{h}", "-r", args.fps, "-i", "-", "-i", pal_file, "-filter_complex",
-                        "[0][1]paletteuse=dither=none:diff_mode=rectangle", "-loop", "0", args.gif],
-                       input=frames.tobytes(), check=True)
-    finally:
-        os.remove(pal_file)
+    swatch = np.full((256, 4), 255, np.uint8)
+    swatch[:, :3] = background
+    swatch[: len(palette), :3] = palette
+    write_gif(args.gif, frames, swatch, args.fps)
+    if args.window:
+        cut_corners(args.gif, frames[0], outside, swatch, args.fps)
     print(f"{args.gif}: {n} frames, {w}x{h}, {os.path.getsize(args.gif) / 1e6:.2f} MB")
 
 

@@ -265,3 +265,25 @@ def test_publish_takes_numpy_numbers():
     pub = _bare_publisher()
     assert pub._flatten((np.float32(1), np.int64(2))) == [1.0, 2.0]
     assert pub._flatten(([np.int32(1), np.float32(2)],)) == [1.0, 2.0]
+
+
+def test_arrays_are_sent_as_they_are():
+    np = pytest.importorskip("numpy")
+    from spectra import _codec as codec
+
+    pub = _bare_publisher()
+    x, y = np.arange(5.0), np.arange(5, dtype=np.int16) * 2
+    flat = [0.0, 0.0, 1.0, 2.0, 2.0, 4.0, 3.0, 6.0, 4.0, 8.0]
+    pairs = np.array(flat).reshape(-1, 2)
+    for args in ((x, y), (pairs,), (np.asfortranarray(pairs),), (np.array(flat, ">f4"),)):
+        samples = pub._flatten(args)
+        assert isinstance(samples, np.ndarray) and samples.tolist() == flat
+        assert codec.encode_req_publish_topic_samples("t", samples) == \
+            codec.encode_req_publish_topic_samples("t", flat)
+    for bad, error in (((x, y[1:]), "same length"), ((np.zeros((4, 3)),), "2 components"),
+                       ((pairs, pairs), "do not match"), ((x, x, x), "do not match")):
+        with pytest.raises((ValueError, TypeError), match=error):
+            pub._flatten(bad)
+    assert len(pub._flatten((x[:0], y[:0]))) == 0
+    when = np.array(["2026-12-25T00:00:01"], dtype="datetime64[ms]")
+    assert pub._flatten((when, np.array([1.0]))).tolist() == [1798156801.0, 1.0]

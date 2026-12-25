@@ -19,7 +19,7 @@ import numbers
 import os
 import threading
 import time as _time
-from typing import Iterable, List, Optional, Sequence
+from typing import Any, Iterable, List, Optional, Sequence
 
 from . import _codec as codec
 from . import _protocol as P
@@ -138,7 +138,8 @@ class Publisher:
         long sequences, or an iterable of pairs.
         For 3D topics, accepts ``(x, y, z)``, ``(xs, ys, zs)`` or an iterable
         of triples.
-        Also accepts a pre-interleaved flat sequence of doubles.
+        Also accepts a pre-interleaved flat sequence of doubles.  NumPy arrays
+        are sent as they are, which is the fastest way for high rates.
 
         If the broker has gone away (UI closed, daemon exited), the call
         attempts a rate-limited reconnect.  If reconnect doesn't immediately
@@ -147,7 +148,7 @@ class Publisher:
         policy.
         """
         samples = self._flatten(args)
-        if not samples:
+        if len(samples) == 0:
             return
         if len(samples) % self._stride != 0:
             raise ValueError(
@@ -355,9 +356,11 @@ class Publisher:
         self._next_reconnect_at = now + _RECONNECT_BACKOFF_SEC
         return self._connect_and_declare()
 
-    def _flatten(self, args: tuple) -> List[float]:
+    def _flatten(self, args: tuple) -> Any:
         if len(args) == self._stride and all(isinstance(a, numbers.Real) for a in args):
             return [float(a) for a in args]
+        if args and all(hasattr(a, "__array__") and getattr(a, "ndim", 0) for a in args):
+            return self._flatten_arrays(args)
         if len(args) == self._stride and all(hasattr(a, "__iter__") for a in args):
             # Batch as one sequence per component: publish(xs, ys[, zs]).
             cols = [list(a) for a in args]
@@ -386,6 +389,24 @@ class Publisher:
                         raise TypeError(f"unsupported sample element: {type(item)}")
                 return out
         raise TypeError("publish() arguments do not match topic kind")
+
+    def _flatten_arrays(self, args: tuple):
+        """_flatten() of NumPy arrays, pandas columns or tensors, as one float64 array."""
+        import numpy as np
+
+        from ._easy import _to_values
+
+        if len(args) == 1 and args[0].ndim == 2:
+            if args[0].shape[1] != self._stride:
+                raise ValueError(f"each sample must have {self._stride} components")
+            return np.ascontiguousarray(args[0], dtype=np.float64).ravel()
+        if len(args) not in (1, self._stride) or any(a.ndim != 1 for a in args):
+            raise TypeError("publish() arguments do not match topic kind")
+        cols = [_to_values(a) for a in args]
+        if len({len(c) for c in cols}) != 1:
+            raise ValueError("publish(): the sequences must have the same length, got "
+                             + ", ".join(str(len(c)) for c in cols))
+        return np.column_stack(cols).ravel()
 
     def _request(self, msg_type: int, payload: bytes) -> dict:
         if self._transport is None or not self._transport.is_open:

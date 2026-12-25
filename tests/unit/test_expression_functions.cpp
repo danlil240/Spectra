@@ -198,6 +198,34 @@ TEST(ExpressionState, NonFiniteInputGivesNaN)
     EXPECT_TRUE(isnan_d(sample(eng, 1.0, std::numeric_limits<double>::infinity())));
 }
 
+// No slope over missing samples, as the Derivative transform.
+TEST(ExpressionState, DerivStartsAnewAfterAMissingSample)
+{
+    const double     nan = std::numeric_limits<double>::quiet_NaN();
+    ExpressionEngine eng;
+    ASSERT_TRUE(eng.compile("deriv($x)").ok);
+    sample(eng, 0.0, 0.0);
+    EXPECT_NEAR(sample(eng, 1.0, 1.0), 1.0, 1e-12);
+    EXPECT_TRUE(isnan_d(sample(eng, 2.0, nan)));
+    EXPECT_TRUE(isnan_d(sample(eng, 3.0, 9.0)));
+    EXPECT_NEAR(sample(eng, 4.0, 11.0), 2.0, 1e-12);
+}
+
+// A missing value stays missing, on either side.
+TEST(ExpressionFunctions, MinAndMaxOfAMissingValue)
+{
+    for (const char* formula :
+         {"min(nan, 1)", "min(1, nan)", "max(nan, 1)", "max(1, nan)", "clamp(nan, 0, 1)"})
+    {
+        ExpressionEngine eng;
+        ASSERT_TRUE(eng.compile(formula).ok);
+        EXPECT_TRUE(isnan_d(eng.evaluate())) << formula;
+    }
+    ExpressionEngine eng;
+    ASSERT_TRUE(eng.compile("max(min(3, 2), -inf)").ok);
+    EXPECT_DOUBLE_EQ(eng.evaluate(), 2.0);
+}
+
 TEST(ExpressionState, StatelessExpressionsAreNotStateful)
 {
     ExpressionEngine eng;

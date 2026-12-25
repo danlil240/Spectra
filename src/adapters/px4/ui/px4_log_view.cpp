@@ -598,6 +598,31 @@ std::vector<Px4LogView::ModeBand> Px4LogView::mode_bands(const Axes& ax) const
     return out;
 }
 
+std::vector<Px4LogView::EventMark> Px4LogView::event_marks(const Axes& ax) const
+{
+    std::vector<EventMark> out;
+    const auto             it = decor_.find(ax.instance_id());
+    // The dropouts come before the events (see add_timeline()).
+    const size_t dropouts = timeline_.dropouts.size();
+    if (!show_events_ || it == decor_.end() || !it->second.events
+        || it->second.event_series.size() != dropouts + timeline_.events.size())
+        return out;
+    std::unordered_map<std::uint64_t, const Series*> drawn;
+    for (const auto& s : ax.series())
+        drawn.emplace(s->instance_id(), s.get());
+    for (size_t i = 0; i < it->second.event_series.size(); ++i)
+        if (const auto s = drawn.find(it->second.event_series[i]); s != drawn.end())
+        {
+            if (i < dropouts)
+                out.push_back({timeline_.dropouts[i].t0, timeline_.dropouts[i].t1, s->second});
+            else
+                out.push_back({timeline_.events[i - dropouts].t,
+                               timeline_.events[i - dropouts].t,
+                               s->second});
+        }
+    return out;
+}
+
 bool Px4LogView::decorates(const Axes& ax) const
 {
     return decor_.contains(ax.instance_id()) || unmarked_.contains(ax.instance_id());

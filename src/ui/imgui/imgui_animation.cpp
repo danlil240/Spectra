@@ -2,6 +2,7 @@
 
     #include "imgui_integration_internal.hpp"
 
+    #include <array>
     #include <format>
     #include <spectra/axes.hpp>
 
@@ -272,12 +273,15 @@ void ImGuiIntegration::draw_timeline_panel()
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Loop mode (click to cycle Once / Loop / Ping-Pong)");
 
-            ImGui::SameLine(0, 6.0f);
-            const SnapMode sm       = timeline_editor_->snap_mode();
-            const char*    snap_lbl = (sm == SnapMode::Frame)
-                                          ? "Snap:Frame"
-                                          : (sm == SnapMode::Beat ? "Snap:Beat" : "Snap:Off");
-            if (ImGui::SmallButton(snap_lbl))
+            // Recorded data has no frames, and its length is given.
+            const bool     frames = !timeline_editor_->recorded();
+            const SnapMode sm     = timeline_editor_->snap_mode();
+            if (frames)
+                ImGui::SameLine(0, 6.0f);
+            const char* snap_lbl = (sm == SnapMode::Frame)
+                                       ? "Snap:Frame"
+                                       : (sm == SnapMode::Beat ? "Snap:Beat" : "Snap:Off");
+            if (frames && ImGui::SmallButton(snap_lbl))
             {
                 const SnapMode next =
                     (sm == SnapMode::None)
@@ -285,7 +289,7 @@ void ImGuiIntegration::draw_timeline_panel()
                         : (sm == SnapMode::Frame ? SnapMode::Beat : SnapMode::None);
                 timeline_editor_->set_snap_mode(next);
             }
-            if (ImGui::IsItemHovered())
+            if (frames && ImGui::IsItemHovered())
                 ImGui::SetTooltip("Scrub snap mode (hold Alt to temporarily bypass)");
 
             ImGui::SameLine(0, 6.0f);
@@ -293,8 +297,10 @@ void ImGuiIntegration::draw_timeline_panel()
             const std::string speed_lbl = std::format("{:.2g}x", cur_speed);
             if (ImGui::SmallButton(speed_lbl.c_str()))
             {
-                static constexpr float kSpeeds[] = {0.25f, 0.5f, 1.0f, 2.0f};
-                float                  next_s    = 1.0f;
+                // A recording can last for hours.
+                const std::array<float, 4> kSpeeds = frames ? std::array{0.25f, 0.5f, 1.0f, 2.0f}
+                                                            : std::array{0.25f, 1.0f, 5.0f, 20.0f};
+                float                      next_s  = 1.0f;
                 for (size_t si = 0; si < 4; ++si)
                 {
                     if (std::abs(cur_speed - kSpeeds[si]) < 0.05f)
@@ -306,37 +312,44 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->set_playback_speed(next_s);
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Playback speed (click to cycle 0.25x / 0.5x / 1x / 2x)");
+                ImGui::SetTooltip(frames ? "Playback speed (click to cycle 0.25x / 0.5x / 1x / 2x)"
+                                         : "Playback speed (click to cycle 0.25x / 1x / 5x / 20x)");
 
-            ImGui::SameLine(0, 6.0f);
+            if (frames)
+                ImGui::SameLine(0, 6.0f);
             const float       cur_fps = timeline_editor_->fps();
             const std::string fps_lbl = std::format("{:.0f}fps", cur_fps);
-            if (ImGui::SmallButton(fps_lbl.c_str()))
+            if (frames && ImGui::SmallButton(fps_lbl.c_str()))
             {
                 const float next_fps =
                     (cur_fps < 27.0f) ? 30.0f : (cur_fps < 45.0f ? 60.0f : 24.0f);
                 timeline_editor_->set_fps(next_fps);
             }
-            if (ImGui::IsItemHovered())
+            if (frames && ImGui::IsItemHovered())
                 ImGui::SetTooltip("Timeline frame rate (click to cycle 24 / 30 / 60 FPS)");
 
-            ImGui::SameLine(0, 6.0f);
-            ImGui::SetNextItemWidth(62.0f);
+            if (frames)
+            {
+                ImGui::SameLine(0, 6.0f);
+                ImGui::SetNextItemWidth(62.0f);
+            }
             float dur = timeline_editor_->duration();
-            if (ImGui::DragFloat("##tl_dur", &dur, 0.1f, 0.5f, 3600.0f, "%.1fs"))
+            if (frames && ImGui::DragFloat("##tl_dur", &dur, 0.1f, 0.5f, 3600.0f, "%.1fs"))
                 timeline_editor_->set_duration(std::max(0.5f, dur));
-            if (ImGui::IsItemHovered())
+            if (frames && ImGui::IsItemHovered())
                 ImGui::SetTooltip("Timeline duration (seconds)");
         }
 
         // Time + frame readout — right-aligned
         {
-            const std::string time_buf =
-                std::format("{} / {}  (F {}/{})",
+            std::string time_buf =
+                std::format("{} / {}",
                             timeline_editor_->time_text(timeline_editor_->playhead()),
-                            timeline_editor_->time_text(timeline_editor_->duration()),
-                            timeline_editor_->current_frame(),
-                            timeline_editor_->frame_count());
+                            timeline_editor_->time_text(timeline_editor_->duration()));
+            if (!timeline_editor_->recorded())
+                time_buf += std::format("  (F {}/{})",
+                                        timeline_editor_->current_frame(),
+                                        timeline_editor_->frame_count());
             float time_w  = ImGui::CalcTextSize(time_buf.c_str()).x;
             float avail_x = ImGui::GetContentRegionAvail().x;
             if (avail_x > time_w + 12.0f)
@@ -356,6 +369,8 @@ void ImGuiIntegration::draw_timeline_panel()
 
         // Subtle separator
         ImGui::Spacing();
+        // The room that is left goes to the ruler.
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, ui::tokens::SPACE_1));
         {
             ImVec2 p  = ImGui::GetCursorScreenPos();
             float  py = std::floor(p.y);
@@ -375,6 +390,7 @@ void ImGuiIntegration::draw_timeline_panel()
         // ImGui 1.92+ requires an item after SetCursorPos when extending boundaries.
         ImGui::SetCursorPosX(0.0f);
         ImGui::Dummy(ImVec2(0.0f, 0.0f));
+        ImGui::PopStyleVar();
 
         float remaining_h = ImGui::GetContentRegionAvail().y;
         float content_w   = ImGui::GetContentRegionAvail().x;

@@ -179,6 +179,15 @@ class Px4LogView
     };
     std::vector<ModeBand> mode_bands(const Axes& ax) const;
 
+    // The dropouts and events drawn on `ax` (log time, seconds); none when they are not shown.
+    struct EventMark
+    {
+        double        t0{0.0};
+        double        t1{0.0};
+        const Series* mark{nullptr};
+    };
+    std::vector<EventMark> event_marks(const Axes& ax) const;
+
     // The axes of `figure` this log decorates (its time axes).
     std::vector<Axes*> time_axes(Figure& figure) const;
 

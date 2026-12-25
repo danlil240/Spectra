@@ -563,6 +563,14 @@ std::string plot_time_text(double t, bool time_of_day)
     return time_of_day ? format_datetime_readout(t, 1e-3) : std::format("{:.3f} s", t);
 }
 
+std::string ruler_time_text(double t, bool time_of_day)
+{
+    std::string text = plot_time_text(t, time_of_day);
+    if (const size_t at = text.find(".000"); at != std::string::npos)
+        text.erase(at, 4);
+    return text == "-0 s" ? "0 s" : text;
+}
+
 std::string parameter_change_text(const ParamRow& row, double time_offset_s, bool time_of_day)
 {
     if (!row.changed)

@@ -1,5 +1,7 @@
+#include <cmath>
 #include <gtest/gtest.h>
 #include <string>
+#include <vector>
 
 #include "ui/animation/timeline_editor.hpp"
 
@@ -586,5 +588,48 @@ TEST_F(TimelineRuler, CtrlWheelZoomsAroundTheCursor)
         io.AddKeyEvent(ctrl, false);
         frame(300.0f);
     }
+}
+
+// A log starts at any time, but the plots count from their own zero.
+TEST_F(TimelineRuler, RecordedDataHasTicksAtRoundTimesAndNoFrames)
+{
+    te_.set_duration(1000.0f);
+    te_.set_view_range(0.0f, 1000.0f);
+    te_.set_recorded(true, -1.35);
+    std::vector<float> named;
+    te_.set_time_text(
+        [&](float t)
+        {
+            named.push_back(t - 1.35f);
+            return std::string("x");
+        });
+    frame(300.0f);
+    ASSERT_GE(named.size(), 4u);
+    for (const float t : named)
+        EXPECT_NEAR(std::remainder(t, 300.0f), 0.0f, 2e-3f) << t;
+    EXPECT_NEAR(named[1] - named[0], named[2] - named[1], 2e-3f);
+
+    te_.set_fps(1.0f);
+    te_.set_snap_mode(SnapMode::Frame);
+    EXPECT_FLOAT_EQ(te_.snap_time(6.7f), 6.7f);
+    te_.set_recorded(false);
+    EXPECT_FLOAT_EQ(te_.snap_time(6.7f), 7.0f);
+}
+
+TEST_F(TimelineRuler, MarksOfARecordingAreDrawnBelowTheRuler)
+{
+    const auto drawn = [&]
+    {
+        frame(5000.0f);   // away from the ruler: no tooltip
+        frame(5000.0f);
+        return ImGui::GetDrawData()->TotalVtxCount;
+    };
+    const int before = drawn();
+    te_.set_marks({{2.0f, 6.0f, Color{1.0f, 0.0f, 0.0f}, "Position"},
+                   {7.0f, 7.0f, Color{0.0f, 1.0f, 0.0f}, "Armed"}});
+    const int with = drawn();
+    EXPECT_GT(with, before);
+    te_.set_marks({{20.0f, 30.0f, Color{1.0f, 0.0f, 0.0f}, "Position"}});   // out of view
+    EXPECT_EQ(drawn(), before);
 }
 #endif

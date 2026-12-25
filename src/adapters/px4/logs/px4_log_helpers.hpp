@@ -277,6 +277,8 @@ std::string parameter_change_text(const ParamRow& row,
 
 // A time as the plots show it: "12.340 s", or "12:00:15.123" as the time of day.
 std::string plot_time_text(double t, bool time_of_day);
+// The same without the decimals of a whole second: "300 s".
+std::string ruler_time_text(double t, bool time_of_day);
 
 // QGroundControl parameter file: a comment header, then one line per parameter
 // "<vehicle id>\t<component id>\t<name>\t<value>\t<MAV_PARAM_TYPE>" (9 = REAL32,

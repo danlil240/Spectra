@@ -350,29 +350,61 @@ TEST(Px4LogPlayhead, TheTimelineRunsOverTheLog)
     const auto                      text = [](double t) { return std::to_string(std::lround(t)); };
     const spectra::px4::Px4TimeSpan span{100.0, 246.0};
 
-    auto shown = playhead.update(timeline, 1, span, text);
+    auto shown = playhead.update(timeline, 1, span, 90.0, text);
     ASSERT_TRUE(shown);
     EXPECT_FLOAT_EQ(timeline.duration(), 146.0f);
     EXPECT_FLOAT_EQ(timeline.view_end(), 146.0f);
     EXPECT_DOUBLE_EQ(shown->t, 100.0);
     EXPECT_FALSE(shown->moved);
-    EXPECT_EQ(timeline.time_text(46.0f), "146");
+    EXPECT_EQ(timeline.time_text(46.0f), "56");   // the plots start at 90 s
+    EXPECT_TRUE(timeline.recorded());
+    timeline.set_playback_speed(20.0f);
 
     timeline.scrub_to(50.0f);
-    shown = playhead.update(timeline, 1, span, text);
+    shown = playhead.update(timeline, 1, span, 90.0, text);
     ASSERT_TRUE(shown);
-    EXPECT_NEAR(shown->t, 150.0, 0.02);
+    EXPECT_NEAR(shown->t, 150.0, 1e-4);
     EXPECT_TRUE(shown->moved);
-    shown = playhead.update(timeline, 1, span, text);
+    shown = playhead.update(timeline, 1, span, 90.0, text);
     EXPECT_FALSE(shown->moved);
 
     // Another log starts at its own beginning; without one the timeline is as before.
-    shown = playhead.update(timeline, 2, spectra::px4::Px4TimeSpan{5.0, 25.0}, text);
+    shown = playhead.update(timeline, 2, spectra::px4::Px4TimeSpan{5.0, 25.0}, 0.0, text);
     ASSERT_TRUE(shown);
     EXPECT_DOUBLE_EQ(shown->t, 5.0);
-    EXPECT_FALSE(playhead.update(timeline, 2, std::nullopt, text));
+    EXPECT_FALSE(playhead.update(timeline, 2, std::nullopt, 0.0, text));
     EXPECT_FLOAT_EQ(timeline.duration(), 10.0f);
     EXPECT_EQ(timeline.time_text(1.0f), "1.00s");
+    EXPECT_FALSE(timeline.recorded());
+    EXPECT_FLOAT_EQ(timeline.playback_speed(), 1.0f);
+}
+
+// The Timeline shows the same flight modes and events as the plots, in the same colours.
+TEST_F(Px4LogFileViewTest, TheTimelineHasTheMarksOfThePlots)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    EXPECT_TRUE(spectra::px4::timeline_marks(view_->log(), fig).empty());
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
+    panel_.update_figure(fig);
+
+    const auto& timeline = view_->log().timeline();
+    const auto  span     = spectra::px4::px4_log_time_span(view_->log().fields().reader());
+    ASSERT_TRUE(span);
+    auto marks = spectra::px4::timeline_marks(view_->log(), fig);
+    ASSERT_EQ(marks.size(),
+              timeline.spans.size() + timeline.dropouts.size() + timeline.events.size());
+    EXPECT_EQ(marks[1].name, timeline.spans[1].name);
+    EXPECT_NEAR(marks[1].t0, timeline.spans[1].t0 - span->first_s, 1e-3);
+    EXPECT_NEAR(marks[1].t1, timeline.spans[1].t1 - span->first_s, 1e-3);
+    EXPECT_NEAR(marks.back().t0, timeline.events.back().t - span->first_s, 1e-3);
+    EXPECT_EQ(marks.back().t0, marks.back().t1);
+    EXPECT_EQ(marks.back().name, timeline.events.back().text);
+
+    view_->log().set_show_events(false);
+    panel_.update_figure(fig);
+    marks = spectra::px4::timeline_marks(view_->log(), fig);
+    EXPECT_EQ(marks.size(), timeline.spans.size());
 }
 
 TEST_F(Px4LogFileViewTest, ThePlotsFollowThePlayheadOutOfView)

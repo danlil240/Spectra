@@ -193,7 +193,7 @@ float TimelineEditor::playback_speed() const
 void TimelineEditor::set_playback_speed(float speed)
 {
     std::lock_guard lock(mutex_);
-    playback_speed_ = std::clamp(speed, 0.1f, 8.0f);
+    playback_speed_ = std::clamp(speed, 0.1f, 20.0f);
 }
 
 // ─── Duration & FPS ──────────────────────────────────────────────────────────
@@ -225,6 +225,25 @@ std::string TimelineEditor::time_text(float time) const
 {
     std::lock_guard lock(mutex_);
     return time_text_ ? time_text_(time) : std::format("{:.2f}s", time);
+}
+
+void TimelineEditor::set_recorded(bool on, double zero)
+{
+    std::lock_guard lock(mutex_);
+    recorded_ = on;
+    zero_     = zero;
+}
+
+bool TimelineEditor::recorded() const
+{
+    std::lock_guard lock(mutex_);
+    return recorded_;
+}
+
+void TimelineEditor::set_marks(std::vector<Mark> marks)
+{
+    std::lock_guard lock(mutex_);
+    marks_ = std::move(marks);
 }
 
 float TimelineEditor::tick_spacing(float pixels_per_second)
@@ -367,6 +386,8 @@ float TimelineEditor::snap_time(float time) const
 float TimelineEditor::snapped(float time) const
 {
     // Caller must hold mutex_
+    if (recorded_)
+        return time;
     switch (snap_mode_)
     {
         case SnapMode::Frame:
@@ -547,22 +568,65 @@ void TimelineEditor::draw(float width, float height)
     const float spacing = tick_spacing(px_per_sec);
     for (auto i = static_cast<int64_t>(std::floor(view_start_ / spacing));; ++i)
     {
-        const float t = static_cast<float>(i) * spacing;
+        // The ticks stand at multiples of the spacing, counted from the recording's own zero.
+        const double before_first = std::floor(zero_ / spacing);
+        const float  t            = static_cast<float>(
+            (static_cast<double>(i) + before_first) * static_cast<double>(spacing) - zero_);
         if (t > view_end_)
             break;
         float px     = time_to_screen_x(t);
-        bool  major  = i % 5 == 0;
+        bool  major  = (i + static_cast<int64_t>(before_first)) % 5 == 0;
         float tick_h = major ? ruler_height * 0.55f : ruler_height * 0.30f;
         draw_list->AddLine(ImVec2(px, ruler_y + ruler_height - tick_h),
                            ImVec2(px, ruler_y + ruler_height),
                            col(colors.text_tertiary, major ? 0.7f : 0.35f),
                            1.0f);
-        if (major)
+        if (major && px > origin.x - 1.0f)   // a name cut off at its start is another time
         {
             const std::string buf = time_text_ ? time_text_(t) : std::format("{:.1f}s", t);
             draw_list->AddText(ImVec2(px + 3.0f, ruler_y + 3.0f),
                                col(colors.text_secondary, 0.85f),
                                buf.c_str());
+        }
+    }
+
+    // ─── Marks of a recording ─────────────────────────────────────────
+    const float name_size = ImGui::GetFontSize() * 0.85f;
+    const float lane_y    = ruler_y + ruler_height + 1.0f;
+    const float lane_h    = std::floor(name_size + 3.0f);
+    const Mark* pointed   = nullptr;
+    for (const Mark& m : marks_)
+    {
+        const float x0 = time_to_screen_x(m.t0);
+        const float x1 = time_to_screen_x(m.t1);
+        if (x1 < origin.x || x0 > right_x)
+            continue;
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        if (m.t1 > m.t0)
+        {
+            const float l = std::max(x0, origin.x);
+            const float r = std::min(x1, right_x);
+            draw_list->AddRectFilled(ImVec2(l, lane_y),
+                                     ImVec2(std::max(r, l + 1.0f), lane_y + lane_h),
+                                     col(m.color, 0.38f));
+            if (ImGui::CalcTextSize(m.name.c_str()).x * 0.85f + 6.0f <= r - l)
+                draw_list->AddText(ImGui::GetFont(),
+                                   name_size,
+                                   ImVec2(l + 3.0f, lane_y + 1.0f),
+                                   col(colors.text_primary, 0.9f),
+                                   m.name.c_str());
+            if (!pointed && mouse.x >= l && mouse.x < r && mouse.y >= lane_y
+                && mouse.y < lane_y + lane_h)
+                pointed = &m;
+        }
+        else
+        {
+            draw_list->AddLine(ImVec2(x0, lane_y + lane_h + 2.0f),
+                               ImVec2(x0, bottom_y),
+                               col(m.color, 0.8f),
+                               1.5f);
+            if (std::abs(mouse.x - x0) <= 4.0f && mouse.y >= lane_y + lane_h && mouse.y < bottom_y)
+                pointed = &m;
         }
     }
 
@@ -633,6 +697,9 @@ void TimelineEditor::draw(float width, float height)
                                col(colors.accent, 0.5f),
                                1.0f);
     }
+
+    if (pointed && hovered && !held)   // instead of the help
+        ImGui::SetTooltip("%s", pointed->name.c_str());
 
     // ─── Playhead ─────────────────────────────────────────────────────
     const float ph_px = time_to_screen_x(playhead_);

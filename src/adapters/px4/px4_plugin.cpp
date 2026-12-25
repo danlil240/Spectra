@@ -775,9 +775,11 @@ class Px4Window
             playhead_.update(*timeline,
                              view->file_id(),
                              px4_log_time_span(view->log().fields().reader()),
-                             [=](double t) { return plot_time_text(t - offset, time_of_day); });
+                             offset,
+                             [=](double t) { return ruler_time_text(t, time_of_day); });
         if (!shown)
             return;
+        timeline->set_marks(timeline_marks(view->log(), figure));
         if (shown->moved)
             view->log().follow(figure, shown->t);
         for (Figure* f : host_.shown_figures())

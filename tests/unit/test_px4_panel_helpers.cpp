@@ -59,6 +59,10 @@ TEST(MetadataTextTest, TimesReadAsOnThePlots)
 {
     EXPECT_EQ(plot_time_text(12.34, false), "12.340 s");
     EXPECT_EQ(plot_time_text(12.0 * 3600.0 + 15.123, true), "12:00:15.123");
+    EXPECT_EQ(ruler_time_text(300.0, false), "300 s");
+    EXPECT_EQ(ruler_time_text(-0.0001, false), "0 s");
+    EXPECT_EQ(ruler_time_text(300.5, false), "300.500 s");
+    EXPECT_EQ(ruler_time_text(12.0 * 3600.0, true), "12:00:00");
 }
 
 TEST(MetadataTextTest, ReleaseAndUtc)

@@ -520,6 +520,47 @@ TEST(DaemonDestroyFigure, AWindowWithOtherFiguresKeepsThem)
     EXPECT_TRUE(snapshot);
 }
 
+// Closing the window of a figure that is a tab next to others takes only that
+// figure away; the figure stays in the backend.
+TEST(DaemonCloseFigure, AWindowWithOtherFiguresKeepsThem)
+{
+    FakeBackend   b;
+    ipc::WindowId wid    = ipc::INVALID_WINDOW;
+    auto          window = open_window(b, wid, {b.backend_figure, b.app_figure});
+    const auto    close  = [&b](uint64_t id)
+    {
+        ipc::ReqCloseFigurePayload p;
+        p.figure_id = id;
+        daemon::handle_req_close_figure(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_CLOSE_FIGURE, ipc::encode_req_close_figure(p)));
+    };
+    close(b.backend_figure);
+    EXPECT_TRUE(b.model.has_figure(b.backend_figure));
+    EXPECT_EQ(b.graph.figures_for_window(wid), std::vector<uint64_t>{b.app_figure});
+    auto told = b.python->recv();   // the script hears that its figure is in no window
+    ASSERT_TRUE(told);
+    ASSERT_EQ(told->header.type, ipc::MessageType::EVT_WINDOW_CLOSED);
+    EXPECT_EQ(ipc::decode_evt_window_closed(told->payload)->figure_id, b.backend_figure);
+    EXPECT_EQ(b.answer(), 0u);
+
+    auto m = window->recv();
+    ASSERT_TRUE(m);
+    ASSERT_EQ(m->header.type, ipc::MessageType::CMD_ASSIGN_FIGURES);
+    EXPECT_EQ(ipc::decode_cmd_assign_figures(m->payload)->figure_ids,
+              std::vector<uint64_t>{b.app_figure});
+
+    // The last one closes the window.
+    close(b.app_figure);
+    EXPECT_EQ(b.answer(), 0u);
+    b.clients[1].conn.reset();
+    bool closed = false;
+    while (auto next = window->recv())
+        closed = closed || next->header.type == ipc::MessageType::CMD_CLOSE_WINDOW;
+    EXPECT_TRUE(closed);
+}
+
 // A window whose process has not connected yet closes when it says HELLO.
 TEST(DaemonDestroyFigure, AWindowThatIsStillStartingClosesToo)
 {

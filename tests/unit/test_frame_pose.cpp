@@ -287,3 +287,42 @@ TEST(OccupancyGridDisplay, PlacesTheMapByItsLowerLeftCorner)
     EXPECT_GT(rgba[0], rgba[4]);   // free is brighter than occupied
     EXPECT_NE(rgba[8], rgba[0]);   // unknown differs from free
 }
+
+// A map is sent once: it goes with its frame, not with the time it was made.
+TEST(OccupancyGridDisplay, AMapSentOnceFollowsItsFrame)
+{
+    nav_msgs::msg::OccupancyGrid msg;
+    msg.header.frame_id           = "map";
+    msg.header.stamp.sec          = 1;
+    msg.info.width                = 1;
+    msg.info.height               = 1;
+    msg.info.resolution           = 2.0f;
+    msg.info.origin.orientation.w = 1.0;
+    msg.data                      = {0};
+
+    TfBuffer buffer;
+    inject(buffer, "base", "map", 1.0, 100 * kSec);
+    OccupancyGridDisplay display;
+    display.on_enable(make_context("base", buffer));
+    display.ingest_grid_frame(decode_occupancy_grid(msg, "/map"));
+
+    const auto x_after = [&](double x, uint64_t stamp)
+    {
+        inject(buffer, "base", "map", x, stamp);
+        display.on_update(0.016f);
+        SceneManager scene;
+        display.submit_renderables(scene);
+        return scene.entity_count() == 1 ? scene.entities()[0].transform.translation.x : -1.0;
+    };
+    EXPECT_NEAR(x_after(5.0, 101 * kSec), 6.0, 1e-6);   // the centre is 1 m from the corner
+    EXPECT_EQ(display.status(), DisplayStatus::Ok) << display.status_text();
+    EXPECT_NEAR(x_after(7.0, 102 * kSec), 8.0, 1e-6);
+
+    // At the time of the message, on request; the setting is saved.
+    OccupancyGridDisplay copy;
+    display.deserialize_config_blob("topic=/map;alpha=0.500;use_message_stamp=1");
+    copy.deserialize_config_blob(display.serialize_config_blob());
+    EXPECT_EQ(copy.serialize_config_blob(), "topic=/map;alpha=0.500;use_message_stamp=1");
+    EXPECT_NEAR(x_after(9.0, 103 * kSec), 2.0, 1e-6);
+    EXPECT_NE(display.status_text().find("99.0 s"), std::string::npos) << display.status_text();
+}

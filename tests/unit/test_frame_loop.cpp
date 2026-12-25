@@ -237,6 +237,40 @@ TEST_F(FrameLoop, ATextFieldWithTheFocusOnlyBlinks)
     EXPECT_LE(frames, 12) << "drawn all the time";
 }
 
+// Ctrl+B opens the Data sidebar with the caret in its search field; the next
+// Ctrl+B has to close it.
+TEST_F(FrameLoop, ShortcutsWorkWhileATextFieldHasTheFocus)
+{
+    auto*      glfw = static_cast<GLFWwindow*>(window().glfw_window);
+    const auto cb   = glfwSetKeyCallback(glfw, nullptr);
+    glfwSetKeyCallback(glfw, cb);
+    ASSERT_NE(cb, nullptr);
+    const auto press = [&](int key)
+    {
+        cb(glfw, key, glfwGetKeyScancode(key), GLFW_PRESS, GLFW_MOD_CONTROL);
+        cb(glfw, key, glfwGetKeyScancode(key), GLFW_RELEASE, GLFW_MOD_CONTROL);
+        for (int i = 0; i < 30; ++i)
+        {
+            app_->session()->redraw_tracker().mark_dirty("test");
+            app_->step();
+        }
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(window().imgui_context));
+        return ImGui::GetIO().WantTextInput;
+    };
+    auto&      ui      = *window().ui_ctx;
+    const auto sidebar = [&] { return ui.app_shell->panel_visible("core.data"); };
+    ASSERT_FALSE(sidebar());
+    EXPECT_TRUE(press(GLFW_KEY_B)) << "the search field has no focus";
+    ASSERT_TRUE(sidebar());
+    // Ctrl+A is the field's; Ctrl+T is not.
+    press(GLFW_KEY_A);
+    const size_t figures = ui.fig_mgr->count();
+    press(GLFW_KEY_T);
+    EXPECT_EQ(ui.fig_mgr->count(), figures + 1);
+    press(GLFW_KEY_B);
+    EXPECT_FALSE(sidebar());
+}
+
 // Two displays of different scale: each window is drawn at its own.
 TEST_F(FrameLoop, EachWindowHasTheScaleOfItsDisplay)
 {

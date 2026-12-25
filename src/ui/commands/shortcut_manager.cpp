@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <iterator>
 #include <spectra/logger.hpp>
 #include <sstream>
 
@@ -500,6 +501,21 @@ int layout_shortcut_key(int key, const char* printed, const char* printed_by_a)
     if (c != '\0' && std::strchr("`-=[]\\,;'./", c))
         return c;
     return key;
+}
+
+bool is_shortcut_in_text_field(int key, int glfw_mods, bool mac)
+{
+    constexpr int escape = 256;   // GLFW key codes
+    if (key == escape)
+        return true;
+    const KeyMod mods = Shortcut::platform_mods(glfw_mods, mac);
+    if (!has_mod(mods, KeyMod::Control) || has_mod(mods, KeyMod::Alt))
+        return false;
+    // Select all, copy, paste, cut, undo, redo; Enter (257), Backspace, Insert,
+    // Delete and the arrows (259 to 265), Home, End.
+    static constexpr int used[] =
+        {'A', 'C', 'V', 'X', 'Y', 'Z', 257, 259, 260, 261, 262, 263, 264, 265, 268, 269};
+    return std::find(std::begin(used), std::end(used), key) == std::end(used);
 }
 
 bool ShortcutManager::on_key(int key, int action, int mods)

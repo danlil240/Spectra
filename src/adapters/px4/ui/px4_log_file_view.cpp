@@ -1123,6 +1123,11 @@ void Px4LogFileView::draw_add_menu(Figure* figure)
                                          formula_buf_,
                                          sizeof(formula_buf_),
                                          ImGuiInputTextFlags_EnterReturnsTrue);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip(
+            "One value for each sample of the first field. Fields of other topics are\n"
+            "interpolated between their samples; states, flags and counters keep the\n"
+            "value logged last.");
     ImGui::SetNextItemWidth(width);
     if (ImGui::BeginCombo("Insert field", "topic.field", ImGuiComboFlags_HeightLarge))
     {

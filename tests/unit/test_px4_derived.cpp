@@ -23,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -1056,6 +1057,48 @@ TEST(Px4DerivedFields, FormulaOverALog)
     EXPECT_NE(err.find("nope"), std::string::npos);
     EXPECT_FALSE(log.evaluate_formula_text("1 +", t, v, err));
     EXPECT_FALSE(err.empty());
+}
+
+// States were interpolated: "landed" took 0.25 and 0.75 between two samples, and a heading from
+// 170 to -170 degrees passed through 0.
+TEST(Px4DerivedFields, FormulasHoldStatesAndTurnAnglesTheShortWay)
+{
+    ULogBuilder b;
+    b.add_format("vehicle_local_position:uint64_t timestamp;float z");
+    b.add_format("vehicle_land_detected:uint64_t timestamp;bool landed;float height");
+    b.add_format("vehicle_global_position:uint64_t timestamp;float yaw");
+    b.add_subscription(0, 1, "vehicle_local_position");
+    b.add_subscription(0, 2, "vehicle_land_detected");
+    b.add_subscription(0, 3, "vehicle_global_position");
+    for (int i = 0; i <= 8; ++i)
+        add_row(b, 1, 1.0 + 0.25 * i, std::array<float, 1>{0.0f});
+    for (int i = 0; i <= 2; ++i)
+    {
+        uint8_t     row[5] = {static_cast<uint8_t>(i % 2)};
+        const float height = 4.0f * static_cast<float>(i % 2);
+        std::memcpy(row + 1, &height, sizeof(height));
+        b.add_data(2, static_cast<uint64_t>(1000000 * (1 + i)), row, sizeof(row));
+        add_row(b, 3, 1.0 + i, std::array<float, 1>{i % 2 == 1 ? -3.0f : 3.0f});
+    }
+    TempDir                      dir("states");
+    spectra::logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(b.write_to_file(dir.path("states.ulg"))));
+    const Px4LogFields  log(reader);
+    std::vector<double> t;
+    std::vector<double> v;
+    std::string         err;
+    const auto          with_z = [&](const std::string& field)
+    {
+        EXPECT_TRUE(log.evaluate_formula_text("vehicle_local_position.z * 0 + " + field, t, v, err))
+            << err;
+        return v;
+    };
+    EXPECT_EQ(with_z("vehicle_land_detected.landed"),
+              (std::vector<double>{0, 0, 0, 0, 1, 1, 1, 1, 0}));
+    EXPECT_EQ(with_z("vehicle_land_detected.height"),
+              (std::vector<double>{0, 1, 2, 3, 4, 3, 2, 1, 0}));
+    for (const double yaw : with_z("vehicle_global_position.yaw"))
+        EXPECT_GE(std::abs(yaw), 3.0 - 1e-6);
 }
 
 // ---------------------------------------------------------------------------

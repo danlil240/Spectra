@@ -184,15 +184,34 @@ bool seen_end_on(const Axes3DView& view, int a)
     return std::abs(look_at[a]) > 0.98;
 }
 
+// How many steps of its axis each tick is from zero, so that every second tick
+// is a round number too; just counted where the steps are not even.
+std::vector<long long> tick_numbers(const std::vector<double>& positions)
+{
+    std::vector<long long> out(positions.size());
+    for (size_t i = 0; i < out.size(); ++i)
+        out[i] = static_cast<long long>(i);
+    if (positions.size() < 2)
+        return out;
+    const double step = positions[1] - positions[0];
+    for (size_t i = 0; i < out.size(); ++i)
+        if (!(std::abs(positions[i] - positions[0] - step * static_cast<double>(i))
+              < std::abs(step) * 1e-3)
+            || !(std::abs(positions[i] / step) < 1e15))
+            return out;
+    for (size_t i = 0; i < out.size(); ++i)
+        out[i] = std::llround(positions[i] / step);
+    return out;
+}
+
 void place_ticks(const Axes3DView&  view,
                  const Axes3DTicks& ticks,
                  float              pad,
+                 float              spacing,
                  const Axes3DFonts& fonts,
                  Placer&            placer,
                  Axes3DLabels&      out)
 {
-    constexpr float MIN_SPACING = 18.0f;   // px between the labels of an axis
-
     const int up     = view.faces.up_axis;
     const int second = up == 2 ? 1 : 2;   // horizontal axis (the first is x)
 
@@ -204,8 +223,15 @@ void place_ticks(const Axes3DView&  view,
         const double range  = view.hi[a] - view.lo[a];
         const double corner = view.faces.back_hi[ai] ? view.lo[a] : view.hi[a];
 
-        const TickResult&                      t = ticks[ai];
-        std::optional<Axes3DView::ScreenPoint> last;
+        struct Candidate
+        {
+            PlacedText3D label;
+            Box          box;
+            long long    number = 0;
+        };
+        std::vector<Candidate>       candidates;
+        const TickResult&            t       = ticks[ai];
+        const std::vector<long long> numbers = tick_numbers(t.positions);
         for (size_t i = 0; i < std::min(t.positions.size(), t.labels.size()); ++i)
         {
             // The horizontal axes meet at the front corner, where both may label
@@ -213,19 +239,57 @@ void place_ticks(const Axes3DView&  view,
             if (a == second && std::abs(t.positions[i] - corner) <= std::abs(range) * 0.1)
                 continue;
             const auto at = anchor(view, tick_label_point(view, a, t.positions[i]));
-            if (!at || (last && std::hypot(at->x - last->x, at->y - last->y) < MIN_SPACING))
+            if (!at)
                 continue;
-            last = at;
-            PlacedText3D label;
-            label.text   = t.labels[i];
-            label.x      = a == up ? at->x - pad : at->x;
-            label.y      = at->y;
-            label.halign = a == up ? HAlign::Right : HAlign::Center;
-            label.valign = a == up ? VAlign::Middle : VAlign::Top;
-            label.depth  = at->depth;
+            Candidate& c   = candidates.emplace_back();
+            c.label.text   = t.labels[i];
+            c.label.x      = a == up ? at->x - pad : at->x;
+            c.label.y      = at->y;
+            c.label.halign = a == up ? HAlign::Right : HAlign::Center;
+            c.label.valign = a == up ? VAlign::Middle : VAlign::Top;
+            c.label.depth  = at->depth;
+            c.box          = box_of(c.label, fonts.tick(c.label.text));
+            c.number       = numbers[i];
+        }
+
+        // All of them, or every 2nd, 5th, ... where they are too close: an even
+        // step, through zero if that leaves two of them.
+        long long  every = 1;
+        long long  from  = 0;
+        const auto kept  = [&](const Candidate& c) { return (c.number - from) % every == 0; };
+        const auto fits  = [&]
+        {
+            const Candidate* last = nullptr;
+            for (const Candidate& c : candidates)
+            {
+                if (!kept(c))
+                    continue;
+                if (last
+                    && (overlap(c.box, last->box, 2.0f)
+                        || std::hypot(c.label.x - last->label.x, c.label.y - last->label.y)
+                               < spacing))
+                    return false;
+                last = &c;
+            }
+            return true;
+        };
+        for (const long long step : {1, 2, 5, 10, 20, 50, 100})
+        {
+            every = step;
+            from  = 0;
+            if (std::ranges::count_if(candidates, kept) < 2 && !candidates.empty())
+                from = candidates.front().number;
+            if (fits())
+                break;
+        }
+
+        for (Candidate& c : candidates)
+        {
+            if (!kept(c))
+                continue;
             // An arrow may start where the first or last label is: a little
             // lower or higher, then.
-            Box         b     = box_of(label, fonts.tick(label.text));
+            Box&        b     = c.box;
             const float most  = b.y1 - b.y0;
             float       shift = 0.0f;
             while (std::abs(shift) <= most
@@ -233,11 +297,11 @@ void place_ticks(const Axes3DView&  view,
                 shift = a == up && shift > 0.0f ? -shift : std::abs(shift) + 1.0f;
             b.y0 += shift;
             b.y1 += shift;
-            label.y += shift;
+            c.label.y += shift;
             if (std::abs(shift) > most || !placer.in_cell(b))
                 continue;
             placer.add(b);
-            out.ticks.push_back(std::move(label));
+            out.ticks.push_back(std::move(c.label));
         }
     }
 }
@@ -369,7 +433,8 @@ Axes3DLabels axes3d_labels(const Axes3D&      axes,
 {
     Axes3DLabels out;
     Placer       placer(cell);
-    const float  pad = axis_text_metrics(axes).px(5.0f);
+    const auto   metrics = axis_text_metrics(axes);
+    const float  pad     = metrics.px(5.0f);
     place_title(axes, view.viewport, pad, fonts, placer, out);
     const auto arrows = axis_arrows(axes, view, cell);
     for (const AxisArrow& arrow : arrows)
@@ -379,7 +444,7 @@ Axes3DLabels axes3d_labels(const Axes3D&      axes,
         if (from && tip)
             placer.add_arrow(*from, *tip, pad);
     }
-    place_ticks(view, ticks, pad, fonts, placer, out);
+    place_ticks(view, ticks, pad, metrics.px(18.0f), fonts, placer, out);
     place_names(axes, view, ticks, arrows, pad, fonts, placer, out);
     return out;
 }

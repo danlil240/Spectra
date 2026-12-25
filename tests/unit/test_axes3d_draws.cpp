@@ -1103,6 +1103,44 @@ TEST(Axes3DDraws, ArrowsLeaveTheLabelsFree)
         }
 }
 
+// "-10, -5, 0, 2.5, 5": where the labels do not fit, every second one goes, not
+// the ones that happen to be in the way.
+TEST(Axes3DDraws, TickLabelsHaveAnEvenStep)
+{
+    bool thinned = false;
+    for (const float azimuth : {20.0f, 45.0f, 70.0f, 135.0f, 200.0f, 290.0f})
+        for (const float elevation : {8.0f, 20.0f, 45.0f})
+            for (const float text_scale : {1.0f, 2.0f})
+            {
+                SCOPED_TRACE(std::to_string(azimuth) + "/" + std::to_string(elevation) + " "
+                             + std::to_string(text_scale));
+                Figure fig({.width = 640, .height = 480});
+                auto&  ax = fig.subplot3d(1, 1, 1);
+                ax.xlim(-10.0, 5.0);
+                ax.ylim(100.0, 112.0);
+                ax.zlim(1000.0, 1010.0);
+                ax.camera().set_azimuth(azimuth).set_elevation(elevation);
+                fig.compute_layout();
+                ax.set_text_scale(text_scale);
+                std::map<int, std::vector<double>> shown;
+                for (const PlacedText3D& t : labels_of(fig, ax, axes3d_view(ax)).ticks)
+                {
+                    const double value = std::stod(t.text);
+                    shown[value < 50.0 ? 0 : value < 500.0 ? 1 : 2].push_back(value);
+                }
+                const Axes3DTicks all = axes3d_ticks(ax);
+                for (const auto& [axis, values] : shown)
+                {
+                    thinned =
+                        thinned || values.size() < all[static_cast<size_t>(axis)].labels.size() - 1;
+                    for (size_t i = 2; i < values.size(); ++i)
+                        EXPECT_NEAR(values[i] - values[i - 1], values[1] - values[0], 1e-9)
+                            << values[i];
+                }
+            }
+    EXPECT_TRUE(thinned);
+}
+
 // Tick labels are placed first; an arrow label gives way to them, not they to it.
 TEST(Axes3DDraws, ExportKeepsTheTickLabelsOfTheWindow)
 {

@@ -5,6 +5,7 @@
 #include <spectra/series.hpp>
 
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -181,7 +182,7 @@ void StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> sel
             for (size_t k = 0; k < std::size(vals); ++k)
             {
                 ImGui::TableNextColumn();
-                const bool shown = any && (k < 6 || pct);
+                const bool shown = any && (k < 6 || pct) && !std::isnan(vals[k]);
                 ImGui::TextUnformatted(shown ? num(vals[k]).c_str() : "-");
             }
             ImGui::TableNextColumn();

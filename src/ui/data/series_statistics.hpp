@@ -20,16 +20,26 @@ class Axes;
 class Figure;
 class Series;
 
-// The x and y samples of any series type (raw, without x/y offsets): line,
-// scatter, bar, stem and 3D lines/scatters have both; histograms, surfaces,
-// images and contours only values (y).
-void series_xy_data(const Series&     s,
-                    data::SampleView& x_data,
-                    data::SampleView& y_data,
-                    size_t&           count);
+// One column of a series' samples.
+struct SampleColumn
+{
+    std::string         name;      // "X Axis", "Z Axis", "Lower Edge", "At x = 2", "Values"
+    data::SampleView    samples;   // raw, without the offset
+    double              offset = 0.0;
+    char                axis   = 0;       // 'x', 'y' or 'z': the axis it lies along; 0: none
+    bool                values = true;    // what was measured; false: where, or how often
+    bool                sorted = false;   // ascending, without NaN
+    std::vector<double> own;              // the samples, if the series has no array of them
 
-// Linear-interpolated percentile (p in 0..1) of ascending `sorted`.
-double sorted_percentile(const std::vector<double>& sorted, double p);
+    SampleColumn()                                   = default;
+    SampleColumn(SampleColumn&&) noexcept            = default;
+    SampleColumn& operator=(SampleColumn&&) noexcept = default;
+};
+
+// The samples of any series type but the box plot, which keeps statistics only:
+// what it was made from, not the points of its drawing.  A violin has a column of
+// values for each of its shapes, a band one for each edge.
+std::vector<SampleColumn> sample_columns(const Series& s);
 
 struct XRange
 {
@@ -45,7 +55,6 @@ struct SeriesStatistics
     size_t y_nonfinite = 0;   // NaN / Inf y, skipped
     double xmin        = 0.0;
     double xmax        = 0.0;
-    double x_mean      = 0.0;
     double ymin        = 0.0;
     double ymax        = 0.0;
     double y_mean      = 0.0;
@@ -58,10 +67,37 @@ struct SeriesStatistics
     double p95         = 0.0;
 };
 
-// Statistics of `s` with its x/y offsets applied.  With `x_range`, only the
-// samples whose x lies in [lo, hi] count (series without x samples ignore it).
+// Statistics of the (first) values of `s`, called y here, with the offsets
+// applied.  With `x_range`, only the samples whose x lies in [lo, hi] count
+// (series without x samples ignore it).
 SeriesStatistics compute_series_statistics(const Series&         s,
                                            std::optional<XRange> x_range = std::nullopt);
+
+// ─── All that the Inspector lists of a series ───────────────────────────────
+
+struct StatValue
+{
+    const char* label = "";
+    double      value = 0.0;
+    bool        count = false;   // a number of samples
+};
+
+struct StatSection
+{
+    std::string            title;
+    char                   axis = 0;   // SampleColumn::axis
+    std::vector<StatValue> values;
+};
+
+struct SeriesDescription
+{
+    size_t                   points    = 0;
+    size_t                   nonfinite = 0;   // NaN / Inf values, skipped
+    std::vector<StatSection> sections;        // none is empty
+    std::vector<float>       preview;         // at most ~200 values for a small line; empty: none
+};
+
+SeriesDescription describe_series(const Series& s);
 
 // ─── Extent of an axes' data ────────────────────────────────────────────────
 
@@ -103,14 +139,14 @@ struct StatisticsRow
 {
     const Series*    series = nullptr;
     const Axes*      axes   = nullptr;     // the axes that holds it (a twin for right-Y series)
-    std::string      name;                 // legend label, else "Series N"
+    std::string      name;                 // legend label, else "Series N"; "(lower edge)"
     bool             right_axis = false;   // plotted on the right Y axis (twinx)
     SeriesStatistics stats;
 };
 
-// One row per visible series of the figure's 2D axes and their right-Y twins,
-// in plot order; only the series in `only` when it is not empty.  With
-// `visible_range`, each row covers the x range its axes shows.
+// One row per visible series of the figure's 2D axes and their right-Y twins (one
+// for each edge of a band, for each box and each violin), in plot order; only the series in `only`
+// when it is not empty.  With `visible_range`, each row covers the x range its axes shows.
 std::vector<StatisticsRow> statistics_rows(const Figure&                  fig,
                                            std::span<const Series* const> only,
                                            bool                           visible_range);

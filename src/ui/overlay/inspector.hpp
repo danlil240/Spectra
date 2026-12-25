@@ -141,6 +141,9 @@ class Inspector
     void draw_series_statistics(const Series& s);
     void draw_series_sparkline(const Series& s);
 
+    // The numbers and the preview of `s`, from the cache if nothing changed.
+    const SeriesDescription& description_of(const Series& s);
+
     // Draw axes-level statistics (aggregate across all series)
     void draw_axes_statistics(const Axes& ax);
 
@@ -288,29 +291,9 @@ class Inspector
 
     // Cached series statistics keyed by (series instance_id, change_generation)
     // so large series aren't copied and sorted every frame.
-    struct CachedSeriesStats
-    {
-        uint64_t series_id   = 0;
-        uint64_t generation  = 0;
-        size_t   count       = 0;
-        size_t   x_finite    = 0;
-        size_t   y_finite    = 0;
-        size_t   y_nonfinite = 0;
-        double   xmin        = 0.0;
-        double   xmax        = 0.0;
-        double   x_mean      = 0.0;
-        double   ymin        = 0.0;
-        double   ymax        = 0.0;
-        double   y_mean      = 0.0;
-        double   y_median    = 0.0;
-        double   y_std       = 0.0;
-        double   y_rms       = 0.0;
-        double   p05         = 0.0;
-        double   p25         = 0.0;
-        double   p75         = 0.0;
-        double   p95         = 0.0;
-    };
-    CachedSeriesStats cached_series_stats_;
+    SeriesDescription description_;
+    uint64_t          described_series_     = 0;
+    uint64_t          described_generation_ = 0;
     AxesExtentCache   axes_extent_;
 
     // Fonts

@@ -213,9 +213,11 @@ class WebGPUBackend : public Backend
     float pixel_scale_ = 1.0f;   // framebuffer px per logical px
 
     // ── Current frame state ──────────────────────────────────────────────────
-    WGPUCommandEncoder    encoder_            = nullptr;
-    WGPURenderPassEncoder pass_encoder_       = nullptr;
-    WGPUTextureView       current_frame_view_ = nullptr;   // owned by swapchain each frame
+    WGPUCommandEncoder    encoder_               = nullptr;
+    WGPURenderPassEncoder pass_encoder_          = nullptr;
+    WGPUTexture           current_frame_texture_ = nullptr;   // of the surface, per frame
+    WGPUTextureView       current_frame_view_    = nullptr;
+    void                  release_frame_texture();
 
     // ── Bind group layouts ───────────────────────────────────────────────────
     WGPUBindGroupLayout bgl_group0_         = nullptr;   // FrameUBO (dyn) + SeriesPC

@@ -73,7 +73,7 @@ print(call("capture_screenshot", path="plot.png")["path"])   # open this file an
 |---|---|---|
 | `ping` | | Check the connection |
 | `get_state` | | Figures and their ids, active figure, theme, active tool, open panels, undo count |
-| `get_figure_info` | `figure_id` | Axes limits, and each series' label, type, visibility and point count |
+| `get_figure_info` | `figure_id` | Axes limits (`axes` and `axes_3d`), and each series' label, type, visibility and point count |
 | `create_figure` | `width`, `height` | New figure; returns `figure_id` |
 | `switch_figure` | `figure_id` | Make a figure active |
 | `add_series` | `figure_id`, `type`, `x`, `y`, `label`, `bins` | Add `line`, `scatter`, `bar` or `histogram` data. Histograms use `y`. Always goes to the first axes, so it cannot fill subplots: use a layout for that (see [data-and-live.md](data-and-live.md#write-a-spectra-file-from-a-script)). `x` and `y` need the same length, and `y` alone is plotted against 0, 1, 2, ... Without both it plots a sample sine of `n_points` |

@@ -7,6 +7,10 @@
 #include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_stats.hpp>
 
 #include <chrono>
 #include <future>
@@ -122,6 +126,52 @@ TEST(AutomationAddSeries, WhatIsStillTaken)
     ASSERT_NE(s, nullptr);
     EXPECT_EQ(s->point_count(), 250u);
     EXPECT_DOUBLE_EQ(s->x_at(249), 249.0);
+}
+
+TEST(AutomationFigureInfo, EverySeriesHasItsKindAndSize)
+{
+    App                      app({.headless = true, .socket_path = ""});
+    Figure&                  fig = app.figure({.width = 320, .height = 240});
+    const std::vector<float> v{1.0f, 2.0f, 4.0f};
+    const std::vector<float> grid{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
+    Axes&                    ax = fig.subplot(1, 2, 1);
+    ax.box_plot().add_box(1.0f, v).label("boxes");
+    ax.violin().add_violin(1.0f, v);
+    ax.stem(v, v);
+    ax.band(v, v, v);
+    ax.heatmap(grid, 3, 2).label("heat");
+    ax.contour(grid, 3, 2);
+    ax.shapes().rect(0.0f, 0.0f, 1.0f, 1.0f);
+    ax.histogram(v, 5);
+    Axes3D& ax3 = fig.subplot3d(1, 2, 2);
+    ax3.surface(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f}, grid)
+        .label("surf");
+    ax3.line3d(v, v, v);
+    ax3.scatter3d(v, v, v);
+
+    const auto        handlers = make_figure_handlers();
+    const std::string id       = std::to_string(app.figure_registry().find_id(&fig));
+    const std::string info  = call(handlers, "get_figure_info", "{\"figure_id\":" + id + "}", app);
+    const auto        entry = [](const char* label, const char* type, int count)
+    {
+        return std::string(R"({"label":")") + label + R"(","type":")" + type
+               + R"(","visible":true,"point_count":)" + std::to_string(count) + "}";
+    };
+    for (const std::string& part : {entry("boxes", "box", 1),
+                                    entry("", "violin", 1),
+                                    entry("", "stem", 3),
+                                    entry("", "band", 3),
+                                    entry("heat", "image", 6),
+                                    entry("", "contour", 6),
+                                    entry("", "shapes", 1),
+                                    entry("", "histogram", 5),
+                                    entry("surf", "surface", 6),
+                                    entry("", "line3d", 3),
+                                    entry("", "scatter3d", 3)})
+        EXPECT_NE(info.find(part), std::string::npos) << part << " not in " << info;
+    EXPECT_EQ(info.find("unknown"), std::string::npos) << info;
+    const std::string state = call(handlers, "get_state", "{}", app);
+    EXPECT_NE(state.find("\"total_series\":11"), std::string::npos) << state;
 }
 
 TEST(AutomationInput, WrongNumbersAreRefused)

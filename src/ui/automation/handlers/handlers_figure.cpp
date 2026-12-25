@@ -8,9 +8,15 @@
 #include <spectra/app.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
+#include <spectra/chunked_series.hpp>
+#include <spectra/custom_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_shapes3d.hpp>
 #include <spectra/series_stats.hpp>
 
 #include "ui/app/window_ui_context.hpp"
@@ -27,6 +33,8 @@
 #include <cmath>
 #include <format>
 #include <sstream>
+#include <string>
+#include <utility>
 
 namespace spectra
 {
@@ -55,6 +63,74 @@ const char* tool_mode_name(ToolMode mode)
 }
 }   // namespace
 #endif
+
+namespace
+{
+// The kind of a series, in the names of the Python package, and how many values
+// (boxes, bins, shapes, ...) it has.
+std::pair<std::string, size_t> kind_and_count(const Series& s)
+{
+    if (const auto* p = dynamic_cast<const LineSeries*>(&s))
+        return {"line", p->point_count()};
+    if (const auto* p = dynamic_cast<const ChunkedLineSeries*>(&s))
+        return {"line", p->point_count()};
+    if (const auto* p = dynamic_cast<const ScatterSeries*>(&s))
+        return {"scatter", p->point_count()};
+    if (const auto* p = dynamic_cast<const BarSeries*>(&s))
+        return {"bar", p->bar_positions().size()};
+    if (const auto* p = dynamic_cast<const HistogramSeries*>(&s))
+        return {"histogram", p->bin_counts().size()};
+    if (const auto* p = dynamic_cast<const BoxPlotSeries*>(&s))
+        return {"box", p->stats().size()};
+    if (const auto* p = dynamic_cast<const ViolinSeries*>(&s))
+        return {"violin", p->violins().size()};
+    if (const auto* p = dynamic_cast<const BandSeries*>(&s))
+        return {"band", p->sample_count()};
+    if (const auto* p = dynamic_cast<const StemSeries*>(&s))
+        return {"stem", p->stem_x().size()};
+    if (const auto* p = dynamic_cast<const ImageSeries*>(&s))
+        return {"image", p->cols() * p->rows()};
+    if (const auto* p = dynamic_cast<const ContourSeries*>(&s))
+        return {"contour", p->cols() * p->rows()};
+    if (const auto* p = dynamic_cast<const ShapeSeries*>(&s))
+        return {"shapes", p->shape_count()};
+    if (const auto* p = dynamic_cast<const LineSeries3D*>(&s))
+        return {"line3d", p->point_count()};
+    if (const auto* p = dynamic_cast<const ScatterSeries3D*>(&s))
+        return {"scatter3d", p->point_count()};
+    if (const auto* p = dynamic_cast<const SurfaceSeries*>(&s))
+        return {"surface", p->z_values().size()};
+    if (const auto* p = dynamic_cast<const MeshSeries*>(&s))
+        return {"mesh", p->vertex_count()};
+    if (const auto* p = dynamic_cast<const ShapeSeries3D*>(&s))
+        return {"shapes3d", p->shape_count()};
+    if (const auto* p = dynamic_cast<const CustomSeries*>(&s))
+        return {"custom:" + p->type_name(), p->element_count()};
+    return {"unknown", 0};
+}
+
+void append_series_json(std::ostringstream& oss, const AxesBase& axes)
+{
+    oss << ",\"series\":[";
+    bool first = true;
+    for (const auto& s : axes.series())
+    {
+        if (!first)
+            oss << ",";
+        first = false;
+        if (!s)
+        {
+            oss << "null";
+            continue;
+        }
+        const auto [kind, count] = kind_and_count(*s);
+        oss << R"({"label":")" << json_escape(s->label()) << R"(","type":")" << json_escape(kind)
+            << R"(","visible":)" << (s->visible() ? "true" : "false")
+            << ",\"point_count\":" << count << "}";
+    }
+    oss << "]";
+}
+}   // namespace
 
 std::vector<AutomationHandlerEntry> make_figure_handlers()
 {
@@ -96,6 +172,11 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
                         << ",\"axes_count\":" << fig->axes().size();
                     size_t ts = 0;
                     for (const auto& ax : fig->axes())
+                    {
+                        if (ax)
+                            ts += ax->series().size();
+                    }
+                    for (const auto& ax : fig->all_axes())
                     {
                         if (ax)
                             ts += ax->series().size();
@@ -368,44 +449,8 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
                 if (const Axes* right = ax->twin())
                     oss << ",\"right_y_min\":" << num(right->y_limits().min)
                         << ",\"right_y_max\":" << num(right->y_limits().max);
-                oss << ",\"series\":[";
-                for (size_t si = 0; si < ax->series().size(); ++si)
-                {
-                    if (si > 0)
-                        oss << ",";
-                    auto* s = ax->series()[si].get();
-                    if (!s)
-                    {
-                        oss << "null";
-                        continue;
-                    }
-                    const char* stype  = "unknown";
-                    size_t      scount = 0;
-                    if (auto* ls = dynamic_cast<const LineSeries*>(s))
-                    {
-                        stype  = "line";
-                        scount = ls->point_count();
-                    }
-                    else if (auto* ss = dynamic_cast<const ScatterSeries*>(s))
-                    {
-                        stype  = "scatter";
-                        scount = ss->point_count();
-                    }
-                    else if (auto* bs = dynamic_cast<const BarSeries*>(s))
-                    {
-                        stype  = "bar";
-                        scount = bs->bar_positions().size();
-                    }
-                    else if (auto* hs = dynamic_cast<const HistogramSeries*>(s))
-                    {
-                        stype  = "histogram";
-                        scount = hs->bin_counts().size();
-                    }
-                    oss << R"({"label":")" << json_escape(s->label()) << R"(","type":")" << stype
-                        << R"(","visible":)" << (s->visible() ? "true" : "false")
-                        << ",\"point_count\":" << scount << "}";
-                }
-                oss << "]}";
+                append_series_json(oss, *ax);
+                oss << "}";
             }
             oss << "]";
 
@@ -427,8 +472,10 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
                 oss << "{\"index\":" << ai << ",\"x_min\":" << num(xl.min)
                     << ",\"x_max\":" << num(xl.max) << ",\"y_min\":" << num(yl.min)
                     << ",\"y_max\":" << num(yl.max) << ",\"z_min\":" << num(zl.min)
-                    << ",\"z_max\":" << num(zl.max) << ",\"series_count\":" << ax3d->series().size()
-                    << "}";
+                    << ",\"z_max\":" << num(zl.max)
+                    << ",\"series_count\":" << ax3d->series().size();
+                append_series_json(oss, *ax3d);
+                oss << "}";
                 ++a3i;
             }
             oss << "]}";

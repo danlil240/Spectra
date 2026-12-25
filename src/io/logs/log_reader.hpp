@@ -11,8 +11,9 @@
 // epoch and boot times keep full precision) and values as double (GPS degrees,
 // counters and 32-bit integers do not fit a float).
 //
-// Readers report failures through return values and last_error(); they never
-// throw.  Not thread-safe: use one reader from one thread at a time.
+// Readers report failures through return values and last_error().  Only open()
+// may throw, when memory runs out for example: try_open() does not.  Not
+// thread-safe: use one reader from one thread at a time.
 
 #include <atomic>
 #include <cstdint>
@@ -36,6 +37,14 @@ struct LogField
 
     // "topic/path" — used as the default series label.
     std::string full_name() const;
+};
+
+// A field that is in the file but not in fields(), and why.
+struct LeftOutField
+{
+    std::string topic;
+    std::string path;
+    std::string reason;
 };
 
 struct LogSeries
@@ -65,6 +74,9 @@ class LogReader
     // Open and index `path`.  Returns false and sets last_error() on failure.
     virtual bool open(const std::string& path) = 0;
 
+    // The same, and also false when open() throws.
+    bool try_open(const std::string& path);
+
     // Used by the next open().  A reader may ignore them.
     void set_load_hooks(LoadHooks hooks) { hooks_ = hooks; }
 
@@ -80,9 +92,13 @@ class LogReader
     // filters; readers with an index can do better.
     virtual bool read_range(size_t field_index, double t0, double t1, LogSeries& out) const;
 
-    // Non-fatal notes from open(), e.g. channels skipped because their message
+    // What open() could not read, e.g. channels skipped because their message
     // encoding is not supported.  Shown in the log browser.
     const std::vector<std::string>& warnings() const { return warnings_; }
+
+    // Fields that are not listed on purpose, e.g. long arrays.  Sorted by
+    // topic, and so are the fields() of a reader that leaves some out.
+    const std::vector<LeftOutField>& left_out() const { return left_out_; }
 
     const std::string& path() const { return path_; }
     const std::string& last_error() const { return error_; }
@@ -97,10 +113,11 @@ class LogReader
         return false;
     }
 
-    std::string              path_;
-    std::vector<std::string> warnings_;
-    mutable std::string      error_;
-    LoadHooks                hooks_;
+    std::string               path_;
+    std::vector<std::string>  warnings_;
+    std::vector<LeftOutField> left_out_;
+    mutable std::string       error_;
+    LoadHooks                 hooks_;
 };
 
 // ─── Field tree (for browsers) ──────────────────────────────────────────────

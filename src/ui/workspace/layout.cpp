@@ -5,6 +5,7 @@
 #include <charconv>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
@@ -14,6 +15,8 @@
 #include "core/config_paths.hpp"
 #include "core/data_binding.hpp"
 #include "core/figure_lookup.hpp"
+#include "ui/data/csv_plot.hpp"
+#include "ui/overlay/offview_hint.hpp"
 
 namespace spectra
 {
@@ -43,24 +46,84 @@ Series* find_series(const FigureRegistry&          registry,
 namespace
 {
 
-void resolve_slot(LayoutBindingSlot& slot, Series& series, const BindingResolver& resolver)
+// The csv:// binding @p uri with @p file as its source.
+std::string with_csv_file(const std::string& uri, const std::string& file)
 {
-    series.set_data_binding(slot.uri);
+    auto binding = parse_data_binding(uri);
+    if (!binding || binding->scheme != BindingScheme::Csv)
+        return uri;
+    binding->source = std::filesystem::path(file).generic_string();
+    return format_data_binding(*binding);
+}
+
+// @p file: read a csv:// binding from it ("" = from the file that it names).
+void resolve_slot(LayoutBindingSlot&     slot,
+                  Series&                series,
+                  const BindingResolver& resolver,
+                  const std::string&     file = {})
+{
     if (slot.uri.empty())
     {
         slot.result = {BindingStatus::Unresolved, "no data binding saved for this series"};
     }
     else
     {
-        slot.result =
-            resolver.resolve(slot.uri, series, slot.figure_id, slot.axes_index, slot.steps);
+        slot.result = resolver.resolve(file.empty() ? slot.uri : with_csv_file(slot.uri, file),
+                                       series,
+                                       slot.figure_id,
+                                       slot.axes_index,
+                                       slot.steps);
     }
+    // The series names the very file, like one plotted from it.
+    series.set_data_binding(slot.result.file.empty() ? slot.uri
+                                                     : with_csv_file(slot.uri, slot.result.file));
     series.label(slot.result.status == BindingStatus::Unresolved
                      ? unresolved_label(slot.label, slot.uri)
                      : slot.label);
 }
 
+// The axes of @p slot when it shows curves that can be out of its view.
+Axes* axes_with_data(const LayoutBindingSlot& slot, const FigureRegistry& registry)
+{
+    const Figure* fig = registry.get(slot.figure_id);
+    if (!fig || slot.axes_index >= fig->axes().size())
+        return nullptr;
+    Axes* ax = fig->axes()[slot.axes_index].get();
+    return ax && offview::find(*ax).any_series ? ax : nullptr;
+}
+
 }   // namespace
+
+void note_view(LayoutBindingSlot& slot, const FigureRegistry& registry)
+{
+    if (const Axes* ax = axes_with_data(slot, registry))
+        slot.fit_view = !view_differs_from_fit(*ax);
+}
+
+void show_data(const LayoutBindingSlot& slot, const FigureRegistry& registry)
+{
+    Axes* ax = axes_with_data(slot, registry);
+    if (!ax || ax->autoscale_mode() == AutoscaleMode::Manual)
+        return;
+    if (slot.fit_view)
+    {
+        ax->auto_fit();
+        return;
+    }
+    const auto in_view = [](const Axes* a) { return offview::find(*a).any_in_view; };
+    if (in_view(ax))
+        return;
+    std::vector<Axes*> linked = ax->shared_x_axes();
+    const bool         keep_x = std::ranges::any_of(linked, in_view);
+    if (keep_x)
+        linked.clear();
+    linked.push_back(ax);
+    // Other values at the same time: the time range stays.
+    for (Axes* a : linked)
+        a->clear_ylim();
+    if (!keep_x && std::ranges::none_of(linked, in_view))
+        ax->clear_xlim();
+}
 
 LayoutOpenResult instantiate_layout(const WorkspaceData&   data,
                                     FigureRegistry&        registry,
@@ -84,11 +147,13 @@ LayoutOpenResult instantiate_layout(const WorkspaceData&   data,
         Figure* fig = figs[fi];
         if (!fig)
             continue;
+        const size_t first_slot = out.slots.size();
         for (size_t ai = 0; ai < fig->axes().size(); ++ai)
         {
             Axes* ax = fig->axes()[ai].get();
             if (!ax)
                 continue;
+            const auto&                      saved = data.figures[fi].axes;
             std::vector<LayoutTransformStep> steps;
             for (const auto& t : data.transforms)
             {
@@ -106,10 +171,13 @@ LayoutOpenResult instantiate_layout(const WorkspaceData&   data,
                 slot.uri        = s->data_binding();
                 slot.label      = s->label();
                 slot.steps      = steps;
+                slot.fit_view   = ai < saved.size() && saved[ai].auto_fit;
                 resolve_slot(slot, *s, resolver);
                 out.slots.push_back(std::move(slot));
             }
         }
+        for (size_t i = first_slot; i < out.slots.size(); ++i)
+            show_data(out.slots[i], registry);
     }
     return out;
 }
@@ -127,6 +195,25 @@ bool rebind_slot(LayoutBindingSlot&     slot,
     return true;
 }
 
+void clear_slot(const LayoutBindingSlot& slot, const FigureRegistry& registry)
+{
+    Series*    series = find_series(registry, slot.figure_id, slot.series);
+    const auto clear  = [](auto* s) { s->set_x({}).set_y({}); };
+    if (auto* line = dynamic_cast<LineSeries*>(series))
+        clear(line);
+    else if (auto* scatter = dynamic_cast<ScatterSeries*>(series))
+        clear(scatter);
+}
+
+bool refill_slot(LayoutBindingSlot& slot, FigureRegistry& registry, const BindingResolver& resolver)
+{
+    Series* series = find_series(registry, slot.figure_id, slot.series);
+    if (!series)
+        return false;
+    resolve_slot(slot, *series, resolver, std::string(slot.result.file));
+    return true;
+}
+
 void keep_csv_files(WorkspaceData&                            data,
                     const std::string&                        layout_path,
                     const std::map<std::string, std::string>& files)
@@ -136,25 +223,44 @@ void keep_csv_files(WorkspaceData&                            data,
     FileCsvBindingProvider csv;
     for (const std::string& dir : Workspace::layout_search_dirs(data, layout_path, {}))
         csv.add_search_dir(dir);
-    for (auto& fig : data.figures)
+
+    const auto for_each_file = [&](const auto& fn)
     {
-        for (auto& ss : fig.series)
+        for (auto& fig : data.figures)
+            for (auto& ss : fig.series)
+            {
+                auto binding = parse_data_binding(ss.binding);
+                if (!binding || binding->scheme != BindingScheme::Csv)
+                    continue;
+                if (const auto file = files.find(binding->source); file != files.end())
+                    fn(ss, *binding, fs::absolute(file->second, ec).lexically_normal());
+            }
+    };
+    // Two runs with an imu.csv each: the name alone stands for neither.
+    std::map<std::string, fs::path> by_name;
+    std::set<std::string>           shared;
+    for_each_file(
+        [&](const auto&, const DataBinding&, const fs::path& path)
         {
-            auto binding = parse_data_binding(ss.binding);
-            if (!binding || binding->scheme != BindingScheme::Csv)
-                continue;
-            const auto file = files.find(binding->source);
-            if (file == files.end() || !fs::is_regular_file(file->second, ec)
-                || fs::equivalent(csv.locate(binding->source), file->second, ec))
-                continue;
-            const fs::path path = fs::absolute(file->second, ec).lexically_normal();
-            const fs::path base =
-                fs::absolute(fs::path(layout_path), ec).parent_path().lexically_normal();
-            const fs::path rel = path.lexically_relative(base);   // empty: on another drive
-            binding->source    = (rel.empty() ? path : rel).generic_string();
-            ss.binding         = format_data_binding(*binding);
-        }
-    }
+            const std::string name = path.filename().string();
+            if (const auto it = by_name.emplace(name, path).first; it->second != path)
+                shared.insert(name);
+        });
+    for_each_file(
+        [&](auto& ss, DataBinding& binding, const fs::path& path)
+        {
+            const std::string name  = path.filename().string();
+            const std::string found = csv.locate(name);
+            binding.source          = name;
+            if (shared.contains(name) || (!found.empty() && !fs::equivalent(found, path, ec)))
+            {
+                const fs::path base =
+                    fs::absolute(fs::path(layout_path), ec).parent_path().lexically_normal();
+                const fs::path rel = path.lexically_relative(base);   // empty: on another drive
+                binding.source     = (rel.empty() ? path : rel).generic_string();
+            }
+            ss.binding = format_data_binding(binding);
+        });
 }
 
 std::string remap_dock_figures(const std::string&                                      dock_state,

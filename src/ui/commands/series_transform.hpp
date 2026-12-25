@@ -99,6 +99,10 @@ struct SeriesTransformSpec
     std::string suffix;        // appended to series names: "<name> · <suffix>"
     std::string formula;       // of y, such as "y * -3": see transformed_series_name()
     std::string description;   // undo/redo menu text
+    // The transform as text (transform_steps.hpp), added to the data binding of
+    // the result, so that a layout applies it again.  Empty: it cannot be, and
+    // the result has no binding.
+    std::string step;
     // Output is in different units (derivative, FFT, log): in overwrite mode,
     // when every series of an axes was transformed, the axes' y label gets the
     // suffix too.  Copy mode never touches labels (the source keeps its units).
@@ -205,8 +209,8 @@ struct SeriesTransformResult
 std::string transform_gaps_message(const SeriesTransformResult& result, const std::string& name);
 
 // Applies `spec` to `targets` and pushes one action to `undo` (when non-null
-// and something changed).  Undo restores data, offsets, names, labels and the
-// previous view, or removes the created copies; redo re-applies.
+// and something changed).  Undo restores data, offsets, names, bindings, labels
+// and the previous view, or removes the created copies; redo re-applies.
 //
 // With SeriesTransformMode::NewSubplot nothing is applied when the figure is
 // not known (SeriesTransformHooks::figure_of) or has 3D axes, whose layout

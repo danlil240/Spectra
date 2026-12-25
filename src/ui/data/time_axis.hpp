@@ -30,7 +30,7 @@ void set_x_axis_datetime(const std::vector<Axes*>& axes, bool on);
 
 // For a log series whose first sample is at Unix/boot time `first_time` and
 // that is about to be added to `ax`: the amount to subtract from its
-// timestamps so it lands on the axes' time base.  An empty axes showing
+// timestamps so it lands on the axes' time base.  An axes without data showing
 // seconds takes `first_time` as its origin when that is epoch-scale; a
 // date/time axes keeps absolute times (returns 0).
 double log_time_shift(Axes& ax, double first_time);

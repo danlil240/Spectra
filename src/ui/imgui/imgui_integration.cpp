@@ -2185,7 +2185,8 @@ void ImGuiIntegration::open_csv_with_dialog()
                         [this](const std::string& path) { load_csv_into_dialog(path); });
 }
 
-void ImGuiIntegration::open_log_with_dialog()
+void ImGuiIntegration::open_log_with_dialog(const std::string&                      folder,
+                                            std::function<void(const std::string&)> chosen)
 {
     if (!log_browser_panel_)
         return;
@@ -2197,8 +2198,13 @@ void ImGuiIntegration::open_log_with_dialog()
     ask_open_path_async("Open Log File",
                         std::move(patterns),
                         "Log files",
-                        data_folder(),
-                        [this](const std::string& path) { open_log_file(path); });
+                        folder.empty() ? data_folder() : folder,
+                        [this, chosen = std::move(chosen)](const std::string& path)
+                        {
+                            if (chosen)
+                                chosen(path);
+                            open_log_file(path);
+                        });
 }
 
 bool ImGuiIntegration::open_log_file(const std::string& path)
@@ -2208,9 +2214,8 @@ bool ImGuiIntegration::open_log_file(const std::string& path)
     // One browser: the Log Browser window when it is on screen, else the
     // docked Data sidebar, which lists the file's fields too ("Log Files").
     // Without a sidebar the window is raised.
-    const bool in_sidebar = data_sidebar_ && !log_browser_panel_->is_visible();
-    if (app_shell_)
-        app_shell_->set_panel_visible(in_sidebar ? "core.data" : "core.logs", true);
+    const bool shown      = log_browser_panel_->is_visible();
+    const bool in_sidebar = data_sidebar_ && !shown;
     using OpenState       = ui::logs::LogBrowserPanel::OpenState;
     const OpenState state = log_browser_panel_->open(
         path,
@@ -2222,13 +2227,8 @@ bool ImGuiIntegration::open_log_file(const std::string& path)
                 toasts_->error("Could not open " + std::filesystem::path(path).filename().string(),
                                log_browser_panel_->status());
         });
-    if (in_sidebar)
-    {
-        // open() raises the window; keep it closed.
-        log_browser_panel_->set_visible(false);
-        if (app_shell_)
-            app_shell_->set_panel_visible("core.logs", false);
-    }
+    // open() raises the window; panels only change once the file is read.
+    log_browser_panel_->set_visible(shown);
     if (state == OpenState::Opened)
         finish_log_open(path, in_sidebar);
     return state != OpenState::Failed;
@@ -2236,10 +2236,24 @@ bool ImGuiIntegration::open_log_file(const std::string& path)
 
 void ImGuiIntegration::finish_log_open(const std::string& path, bool in_sidebar)
 {
+    if (app_shell_)
+        app_shell_->set_panel_visible(in_sidebar ? "core.data" : "core.logs", true);
     pending_log_reveal_          = in_sidebar;
     log_reveal_figure_requested_ = false;
     if (settings_store_)
         settings_store_->add_recent_file(path);
+    if (!toasts_ || log_browser_panel_->files().empty())
+        return;
+    const auto&      file      = log_browser_panel_->files().back();
+    const auto&      missing   = file.reader->warnings();
+    constexpr size_t MOST_SAID = 3;
+    std::string      text;
+    for (size_t i = 0; i < missing.size() && i < MOST_SAID; ++i)
+        text += (i ? "\n" : "") + missing[i];
+    if (missing.size() > MOST_SAID)
+        text += "\n" + std::to_string(missing.size() - MOST_SAID) + " more in the Log Browser";
+    if (!text.empty())
+        toasts_->warning("Not all of " + file.name + " could be read", text);
 }
 
 void ImGuiIntegration::open_file_with_dialog()
@@ -2395,8 +2409,13 @@ std::string ImGuiIntegration::csv_dialog_title() const
     return visual_order(title);
 }
 
-void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
+void ImGuiIntegration::load_csv_into_dialog(const std::string& file)
 {
+    // "imu.csv" of the command line: series remember their file by its path.
+    std::error_code   ec;
+    const std::string path = std::filesystem::path(file).is_relative()
+                                 ? std::filesystem::absolute(file, ec).lexically_normal().string()
+                                 : file;
     // Opened directly (file dialog, automation) rather than from the queue.
     if (csv_batch_total_ == 0 || csv_batch_index_ >= csv_batch_total_)
     {
@@ -2404,10 +2423,16 @@ void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
         csv_batch_index_ = 0;
     }
     ++csv_batch_index_;
-    csv_file_path_   = path;
-    csv_data_loaded_ = false;
+    csv_file_path_      = path;
+    csv_data_loaded_    = false;
+    csv_import_options_ = false;
+    csv_reload_count_   = 0;
     csv_error_.clear();
+    start_csv_load(path, {});
+}
 
+void ImGuiIntegration::start_csv_load(const std::string& path, const CsvOptions& options)
+{
     // Small files parse faster than a thread starts; large ones (a 2M-row
     // file takes seconds) go to a worker so the window stays responsive.
     static constexpr std::uintmax_t ASYNC_THRESHOLD_BYTES = 4u * 1024u * 1024u;
@@ -2415,19 +2440,35 @@ void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
     const std::uintmax_t            size = std::filesystem::file_size(path, ec);
     if (ec || size < ASYNC_THRESHOLD_BYTES)
     {
-        finish_csv_load(path, std::make_shared<const CsvData>(parse_csv(path)));
+        finish_csv_load(
+            path,
+            std::make_shared<const CsvData>(parse_csv(path, nullptr, nullptr, options)));
         return;
     }
     csv_load_       = std::make_unique<CsvLoadJob>();
     csv_load_->path = path;
     csv_load_->result =
         std::async(std::launch::async,
-                   [path, progress = &csv_load_->progress, cancel = &csv_load_->cancel]()
-                   { return parse_csv(path, progress, cancel); });
+                   [path, options, progress = &csv_load_->progress, cancel = &csv_load_->cancel]()
+                   { return parse_csv(path, progress, cancel, options); });
 }
 
 void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data)
 {
+    if (csv_data_loaded_ && data && !data->error.empty())
+    {
+        // Read again with other options, which do not fit: back to the picker.
+        if (toasts_)
+            toasts_->error("These import options do not fit the file", data->error);
+        csv_dialog_open_ = true;
+        return;
+    }
+    // Plotted before, and it is another file now, or nobody knows (a layout,
+    // or closed in the Data panel): offer to replace its curves.
+    if (const auto* csv = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr;
+        !csv_data_loaded_ && csv && inspector_.live_figures()
+        && (csv->file_id(path) == 0 || csv->curves_outdated(path)))
+        csv_reload_count_ = count_csv_series(inspector_.live_figures()(), path);
     csv_file_path_   = path;
     csv_error_       = data ? data->error : "Could not read the file";
     csv_data_loaded_ = csv_error_.empty();
@@ -2448,6 +2489,9 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
         settings_store_->add_recent_file(path);
     csv_dialog_open_      = true;
     csv_dialog_appearing_ = true;
+    // Not read as a plain table: the choices are at hand.
+    if (!csv_problems(*data).empty() || data->header_line > data->first_lines.front().first)
+        csv_import_options_ = true;
     // Loaded files stay browsable in the Data sidebar (same data, not a copy).
     if (data_sidebar_ && data_sidebar_->csv_provider())
         data_sidebar_->csv_provider()->add_file(csv_file_path_, std::move(data));
@@ -2455,12 +2499,7 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
 
 bool ImGuiIntegration::csv_target_has_other_data() const
 {
-    if (!current_figure_)
-        return false;
-    const size_t slash = csv_file_path_.find_last_of("/\\");
-    return figure_has_other_data(
-        *current_figure_,
-        slash == std::string::npos ? csv_file_path_ : csv_file_path_.substr(slash + 1));
+    return current_figure_ && figure_has_other_data(*current_figure_, csv_file_path_);
 }
 
 const WelcomeRecent& ImGuiIntegration::recent()

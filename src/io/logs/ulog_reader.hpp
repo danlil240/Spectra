@@ -95,6 +95,7 @@ struct ULogMessageFormat
     std::vector<ULogField> fields;
     size_t                 byte_size{0};   // total size of one record (excluding timestamp)
     size_t min_byte_size{0};   // byte_size without trailing padding, which writers may omit
+    bool   sized{false};       // the two sizes and the offsets of the fields are known
 };
 
 // ---------------------------------------------------------------------------
@@ -348,11 +349,18 @@ struct ULogMetadata
     uint64_t corrupt_bytes{0};
     size_t   corrupt_blocks{0};
 
+    // Topics whose format cannot be: it contains itself, or is larger than a
+    // record.  Their records are kept as bytes only.
+    std::vector<std::string> unusable_formats;
+
     // Unfinished last record of the log (or of a section before appended data).
     // Normal for a log that stopped with the power, so not damage.
     uint64_t truncated_bytes{0};
 
-    bool damaged() const noexcept { return corrupt_bytes > 0 || appended_offsets_invalid; }
+    bool damaged() const noexcept
+    {
+        return corrupt_bytes > 0 || appended_offsets_invalid || !unusable_formats.empty();
+    }
 
     // One sentence on the damage for the user; empty when !damaged().
     std::string damage_summary() const;
@@ -544,6 +552,7 @@ class ULogReader
 
     // Resolve field offsets for a message format after all formats are parsed
     // (nested formats first; `depth` bounds the recursion).
+    // byte_size is more than a record can hold when the format cannot be.
     void resolve_field_offsets(ULogMessageFormat& fmt, int depth = 0);
 
     // Build a lookup key for data access.

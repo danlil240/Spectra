@@ -33,6 +33,22 @@ std::string count_text(size_t n, const char* one, const char* many)
     return std::to_string(n) + " " + (n == 1 ? one : many);
 }
 
+std::string byte_text(std::uintmax_t bytes)
+{
+    const char* unit  = "bytes";
+    double      value = static_cast<double>(bytes);
+    for (const char* larger : {"kB", "MB", "GB"})
+    {
+        if (value < 1000.0)
+            break;
+        value /= 1000.0;
+        unit = larger;
+    }
+    char text[32];
+    std::snprintf(text, sizeof(text), bytes < 1000 ? "%.0f %s" : "%.1f %s", value, unit);
+    return text;
+}
+
 template <typename T>
 DragPayload make_payload(const char* type, const T& value)
 {
@@ -118,16 +134,38 @@ void LogFileProvider::list_sources(std::vector<DataSource>& out)
         if (!file.reader)
             continue;
         unloaded_.remove(file.path);
-        const auto& fields = file.reader->fields();
+        const auto& fields   = file.reader->fields();
+        const auto& left_out = file.reader->left_out();
         DataSource  src;
-        src.name   = file.name;
-        src.key    = file.id;
-        src.detail = std::string(file.reader->format_name());
-        src.fields.reserve(fields.size());
+        src.name    = file.name;
+        src.key     = file.id;
+        src.detail  = std::string(file.reader->format_name());
+        src.tooltip = file.path + "\n" + count_text(fields.size(), "field", "fields");
+        for (const std::string& warning : file.reader->warnings())
+            src.warning += (src.warning.empty() ? "" : "\n") + warning;
+        src.fields.reserve(fields.size() + left_out.size());
+
+        // Fields the reader leaves out follow those of their topic, greyed out.
+        size_t     next         = 0;
+        const auto add_left_out = [&](const std::string* before)
+        {
+            for (; next < left_out.size() && (!before || left_out[next].topic < *before); ++next)
+            {
+                DataField f;
+                f.group    = left_out[next].topic;
+                f.name     = left_out[next].path;
+                f.detail   = "not listed";
+                f.key      = fields.size() + next;
+                f.disabled = true;
+                f.reason   = left_out[next].reason;
+                src.fields.push_back(std::move(f));
+            }
+        };
         for (size_t i = 0; i < fields.size(); ++i)
         {
             const auto& lf = fields[i];
-            DataField   f;
+            add_left_out(&lf.topic);
+            DataField f;
             if (lf.path.empty())
             {
                 f.name = lf.topic;
@@ -143,6 +181,7 @@ void LogFileProvider::list_sources(std::vector<DataSource>& out)
             f.key = i;
             src.fields.push_back(std::move(f));
         }
+        add_left_out(nullptr);
         out.push_back(std::move(src));
     }
     unloaded_.list_sources(out);
@@ -173,6 +212,13 @@ PlotResult LogFileProvider::plot_field(uint64_t source_key, uint64_t field_key, 
 {
     if (!panel_)
         return {false, "Log files are not available"};
+    const auto* file = panel_->find_file(static_cast<uint32_t>(source_key));
+    if (file && file->reader && field_key >= file->reader->fields().size())
+    {
+        const size_t i = static_cast<size_t>(field_key) - file->reader->fields().size();
+        if (const auto& left_out = file->reader->left_out(); i < left_out.size())
+            return {false, left_out[i].path + " is " + left_out[i].reason};
+    }
     LineSeries* s = panel_->plot_field(static_cast<uint32_t>(source_key),
                                        static_cast<size_t>(field_key),
                                        t.axes);
@@ -364,17 +410,63 @@ uint64_t CsvProvider::add_file(const std::string& path, std::shared_ptr<const Cs
 {
     if (!data || !data->error.empty() || data->num_cols == 0)
         return 0;
-    files_.erase(
-        std::remove_if(files_.begin(), files_.end(), [&](const File& f) { return f.path == path; }),
-        files_.end());
+    const auto old =
+        std::find_if(files_.begin(), files_.end(), [&](const File& f) { return f.path == path; });
     File f;
-    f.id    = next_id_++;
-    f.path  = path;
-    f.name  = std::filesystem::path(path).filename().string();
-    f.x_col = x_column(*data);
-    f.data  = std::move(data);
-    files_.push_back(std::move(f));
-    return files_.back().id;
+    f.path     = path;
+    f.name     = std::filesystem::path(path).filename().string();
+    f.x_col    = x_column(*data);
+    f.outdated = curves_outdated(path);
+    if (old != files_.end() && old->data->headers == data->headers)
+    {
+        // The same file again: its rows, and what is plotted from them, stay.
+        f.id = old->id;
+        if (old->x_col < 0 || data->plottable(static_cast<size_t>(old->x_col)))
+            f.x_col = old->x_col;
+    }
+    else
+    {
+        f.id = next_id_++;
+    }
+    f.data = std::move(data);
+    std::error_code ec;
+    if (const auto bytes = std::filesystem::file_size(path, ec); !ec)
+    {
+        f.size_text = byte_text(bytes);
+        f.bytes     = bytes;
+    }
+    if (const auto written = std::filesystem::last_write_time(path, ec); !ec)
+        f.written = written;
+    const uint64_t id = f.id;
+    if (old != files_.end())
+        *old = std::move(f);
+    else
+        files_.push_back(std::move(f));
+    return id;
+}
+
+bool CsvProvider::changed_on_disk(const File& file)
+{
+    std::error_code ec;
+    const auto      written = std::filesystem::last_write_time(file.path, ec);
+    if (ec)
+        return false;
+    const auto bytes = std::filesystem::file_size(file.path, ec);
+    return !ec && (written != file.written || bytes != file.bytes);
+}
+
+bool CsvProvider::curves_outdated(const std::string& path) const
+{
+    const auto it =
+        std::find_if(files_.begin(), files_.end(), [&](const File& f) { return f.path == path; });
+    return it != files_.end() && (it->outdated || changed_on_disk(*it));
+}
+
+void CsvProvider::curves_reloaded(const std::string& path)
+{
+    for (auto& f : files_)
+        if (f.path == path)
+            f.outdated = false;
 }
 
 void CsvProvider::replace_data(const std::string& path, std::shared_ptr<const CsvData> data)
@@ -446,14 +538,22 @@ bool CsvProvider::set_source_running(uint64_t source_key, bool run)
 
 void CsvProvider::list_sources(std::vector<DataSource>& out)
 {
+    std::vector<std::string> paths;
+    for (const auto& file : files_)
+        paths.push_back(file.path);
     for (const auto& file : files_)
     {
         unloaded_.remove(file.path);
         const CsvData& d = *file.data;
         DataSource     src;
-        src.name     = file.name;
-        src.key      = file.id;
-        src.detail   = count_text(d.num_rows, "row", "rows");
+        src.name    = csv_short_name(file.path, paths);
+        src.key     = file.id;
+        src.detail  = count_text(d.num_rows, "row", "rows");
+        src.tooltip = file.path + "\n" + src.detail;
+        if (!file.size_text.empty())
+            src.tooltip += ", " + file.size_text;
+        if (changed_on_disk(file))
+            src.warning = "The file has changed since it was read: open it again to reload it";
         const int xc = file.x_col;
         for (size_t c = 0; c < d.num_cols; ++c)
         {
@@ -494,15 +594,19 @@ PlotResult CsvProvider::plot_field(uint64_t source_key, uint64_t field_key, cons
     if (!t.axes)
         return {false, "No plot to add the column to"};
 
+    // Against the row number it would squeeze what is plotted against it.
+    const std::string name = d.header(static_cast<size_t>(field_key));
+    if (static_cast<int>(field_key) == it->x_col && !t.axes->series().empty())
+        return {false, name + " is the X column: use a new subplot"};
+
     // Same helper as the Column Picker: offsets, datetime axis, labels.
     std::string error;
     LineSeries* line =
-        plot_csv_column(*t.axes, d, it->name, it->x_col, static_cast<size_t>(field_key), &error);
+        plot_csv_column(*t.axes, d, it->path, it->x_col, static_cast<size_t>(field_key), &error);
     if (!line)
         return {false, error};
     return {true,
-            "Plotted " + d.header(static_cast<size_t>(field_key)) + " ("
-                + count_text(line->point_count(), "row", "rows") + ")",
+            "Plotted " + name + " (" + count_text(line->point_count(), "row", "rows") + ")",
             line};
 }
 
@@ -511,7 +615,7 @@ std::string CsvProvider::field_binding(uint64_t source_key, uint64_t field_key) 
     for (const auto& f : files_)
     {
         if (f.id == source_key)
-            return csv_column_binding(*f.data, f.name, f.x_col, static_cast<size_t>(field_key));
+            return csv_column_binding(*f.data, f.path, f.x_col, static_cast<size_t>(field_key));
     }
     return {};
 }

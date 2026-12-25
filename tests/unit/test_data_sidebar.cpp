@@ -21,6 +21,7 @@
 
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_plot.hpp"
+#include "core/data_binding.hpp"
 #include "ui/data_sidebar/builtin_providers.hpp"
 #include "ui/data_sidebar/data_sidebar.hpp"
 #include "ui/data_sidebar/data_sidebar_model.hpp"
@@ -526,9 +527,9 @@ TEST(DataSidebarProviders, CsvColumnsPlotAgainstFirstColumn)
     EXPECT_EQ(csv->add_file("bad.csv", bad), 0u);
     const uint64_t id = csv->open_file(path);
     ASSERT_NE(id, 0u);
-    // Re-opening replaces the entry.
+    // Re-opening renews the entry.
     const uint64_t id2 = csv->open_file(path);
-    EXPECT_NE(id2, id);
+    EXPECT_EQ(id2, id);
     EXPECT_EQ(csv->files().size(), 1u);
     model.refresh();
 
@@ -560,9 +561,15 @@ TEST(DataSidebarProviders, CsvColumnsPlotAgainstFirstColumn)
     EXPECT_FLOAT_EQ(line->y_data()[2], 4.0f);
     EXPECT_FALSE(line->data_binding().empty());
 
-    // The x column itself is plotted against row number.
+    // The x column itself is plotted against row number: not next to series
+    // against that column, which it would squeeze.
+    EXPECT_FALSE(model.plot_field(0, id2, 0, t).ok);
+    EXPECT_NE(model.status().find("time is the X column"), std::string::npos) << model.status();
+    EXPECT_EQ(ax.series().size(), 1u);
+    Axes& empty = fig.subplot(2, 1, 2);
+    t.axes      = &empty;
     ASSERT_TRUE(model.plot_field(0, id2, 0, t).ok);
-    auto* idx = dynamic_cast<spectra::LineSeries*>(ax.series()[1].get());
+    auto* idx = dynamic_cast<spectra::LineSeries*>(empty.series()[0].get());
     ASSERT_NE(idx, nullptr);
     EXPECT_FLOAT_EQ(idx->x_data()[1], 1.0f);
 
@@ -620,6 +627,81 @@ TEST(DataSidebarProviders, FilesOfAWorkspaceAreListedUntilTheyAreOpened)
     EXPECT_TRUE(sidebar.model().provider(0)->close_source(logs[0].key));
     sidebar.model().refresh();
     EXPECT_TRUE(sidebar.model().sources(0).empty());
+    std::filesystem::remove(path);
+}
+
+TEST(DataSidebarProviders, FilesOfOneNameShowTheirFolder)
+{
+    const std::string root = temp_path("runs");
+    for (const char* run : {"run1", "run2"})
+    {
+        std::filesystem::create_directories(std::filesystem::path(root) / run);
+        std::ofstream(std::filesystem::path(root) / run / "imu.csv") << "t,ax\n0,1\n1,2\n";
+    }
+    std::ofstream(std::filesystem::path(root) / "gps.csv") << "t,lat\n0,1\n";
+
+    DataSidebarModel model;
+    CsvProvider*     csv = install_builtin_providers(model, {});
+    std::string      files[3];
+    const char*      names[] = {"run1/imu.csv", "run2/imu.csv", "gps.csv"};
+    for (int i = 0; i < 3; ++i)
+    {
+        files[i] = (std::filesystem::path(root) / names[i]).generic_string();
+        ASSERT_NE(csv->open_file(files[i]), 0u);
+    }
+    model.refresh();
+    const auto& srcs = model.sources(0);
+    ASSERT_EQ(srcs.size(), 3u);
+    for (int i = 0; i < 3; ++i)
+    {
+        EXPECT_EQ(srcs[i].name, names[i]);
+        EXPECT_NE(srcs[i].tooltip.find(files[i]), std::string::npos) << srcs[i].tooltip;
+    }
+    EXPECT_NE(srcs[0].tooltip.find("2 rows, 13 bytes"), std::string::npos) << srcs[0].tooltip;
+
+    // A column of one run is not that of the other; a series of an earlier
+    // version, which names no folder, is still found.
+    const std::string first  = csv->field_binding(srcs[0].key, 1);
+    const std::string second = csv->field_binding(srcs[1].key, 1);
+    EXPECT_FALSE(spectra::same_csv_binding(first, second));
+    EXPECT_TRUE(spectra::same_csv_binding("csv://imu.csv?x=t#ax", second));
+    EXPECT_FALSE(spectra::same_csv_binding("csv://imu.csv?x=t#ay", second));
+    std::filesystem::remove_all(root);
+}
+
+// Opened again after it was written anew, a file keeps its rows in the panel:
+// the marks of what is plotted from it, and the X column.
+TEST(DataSidebarProviders, AChangedCsvKeepsItsEntry)
+{
+    const std::string path = temp_path("live.csv");
+    std::ofstream(path) << "n,t,v\n0,10,5\n1,11,6\n";
+    DataSidebarModel model;
+    CsvProvider*     csv = install_builtin_providers(model, {});
+    const uint64_t   id  = csv->open_file(path);
+    ASSERT_TRUE(csv->set_x_column(id, 1));
+    EXPECT_FALSE(csv->curves_outdated(path));
+    model.refresh();
+    EXPECT_TRUE(model.sources(0).at(0).warning.empty()) << model.sources(0).at(0).warning;
+
+    std::ofstream(path) << "n,t,v\n0,10,5\n1,11,6\n2,12,7\n";
+    EXPECT_TRUE(csv->curves_outdated(path));
+    model.refresh();
+    EXPECT_NE(model.sources(0).at(0).warning.find("has changed"), std::string::npos)
+        << model.sources(0).at(0).warning;
+
+    EXPECT_EQ(csv->open_file(path), id);
+    EXPECT_EQ(csv->file_x_column(id), 1);
+    model.refresh();
+    ASSERT_EQ(model.sources(0).size(), 1u);
+    EXPECT_EQ(model.sources(0)[0].detail, "3 rows");
+    EXPECT_TRUE(model.sources(0)[0].warning.empty()) << model.sources(0)[0].warning;
+    EXPECT_TRUE(csv->curves_outdated(path)) << "read again, but its curves were not";
+    csv->curves_reloaded(path);
+    EXPECT_FALSE(csv->curves_outdated(path));
+
+    // Other columns: another table.
+    std::ofstream(path) << "t,w\n0,1\n";
+    EXPECT_NE(csv->open_file(path), id);
     std::filesystem::remove(path);
 }
 

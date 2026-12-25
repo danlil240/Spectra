@@ -630,7 +630,10 @@ class ImGuiIntegration
 
     // Native "Open Log" dialog (File > Open Log...); opens the chosen file in
     // the log browser.  No-op without a log browser or native dialogs.
-    void open_log_with_dialog();
+    // Asks for a log, starting in `folder` ("": where data came from last), and
+    // opens it.  `chosen` gets its path before that.
+    void open_log_with_dialog(const std::string&                      folder = {},
+                              std::function<void(const std::string&)> chosen = {});
 
     // Native "Open File" dialog (File > Open File..., start page): CSV/TSV,
     // ULog, MCAP and .spectra layouts, routed by open_path().
@@ -761,6 +764,12 @@ class ImGuiIntegration
     // and closes the picker, as its "Plot" button does.  Returns false (and
     // leaves the picker open) when there is nothing plottable.
     bool plot_csv_selection();
+    // The file in the picker was plotted before and has changed since: gives
+    // those curves its new samples and closes the picker, as its "Reload"
+    // button does.  Returns how many got them.
+    size_t reload_csv_curves();
+    // How many curves that button is for, 0 when it is not there.
+    size_t csv_reload_count() const { return csv_reload_count_; }
 
     // Extra draw callback — called at the end of build_ui() within the active
     // ImGui frame.  For a host that draws panels of its own.
@@ -1435,15 +1444,15 @@ class ImGuiIntegration
     NewFigureFn new_figure_fn_;
 
    public:
-    // Closes a figure (undo of a histogram that opened one).  Unset: such a
-    // figure stays open on undo.
-    void set_close_figure_callback(std::function<void(FigureId)> fn)
+    // Closes a figure (undo of a plot that opened one) and returns what opens
+    // it again (redo).  Unset: such a figure stays open on undo.
+    void set_close_figure_callback(std::function<std::function<void()>(FigureId)> fn)
     {
         close_figure_fn_ = std::move(fn);
     }
 
    private:
-    std::function<void(FigureId)> close_figure_fn_;
+    std::function<std::function<void()>(FigureId)> close_figure_fn_;
 
    public:
     // ── File model: unsaved changes, recovery, toasts (imgui_file_model.cpp) ──
@@ -1580,6 +1589,10 @@ class ImGuiIntegration
     struct CsvLoadJob;
     std::unique_ptr<CsvLoadJob> csv_load_;
     std::string                 csv_error_;
+    bool                        csv_import_options_ = false;   // their row is shown
+    size_t                      csv_reload_count_   = 0;       // see csv_reload_count()
+    // The user chose other ones: the file is read again after the frame.
+    std::optional<CsvOptions> csv_read_again_;
 
     // Menubar hover-switch state: tracks which menu popup is currently open
     // so hovering another menu button auto-opens it
@@ -1650,7 +1663,9 @@ class ImGuiIntegration
     // Parses `path` and opens the column picker.  Files above a few MB are
     // parsed on a worker thread (see csv_load_); a parse error is reported as
     // a toast.
-    void load_csv_into_dialog(const std::string& path);
+    void load_csv_into_dialog(const std::string& file);
+    void start_csv_load(const std::string& path, const CsvOptions& options);
+    void draw_csv_import_options(const CsvData& data);
     void finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data);
     void draw_csv_loading();
     void finish_log_open(const std::string& path, bool in_sidebar);

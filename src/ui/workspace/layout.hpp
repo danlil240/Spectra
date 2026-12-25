@@ -37,12 +37,14 @@ struct LayoutBindingSlot
     std::string                      label;   // saved series label
     BindingResult                    result;
     std::vector<LayoutTransformStep> steps;   // the axes' saved transform steps
+    bool fit_view = false;   // the axes showed all its data before this one was bound
 };
 
 struct LayoutOpenResult
 {
     std::vector<FigureId>          figure_ids;   // registered, in file order
     std::vector<LayoutBindingSlot> slots;        // every rebuilt series
+    std::vector<std::string>       logs;         // the logs the layout was made from
 
     size_t count(BindingStatus status) const;
 };
@@ -63,10 +65,27 @@ bool rebind_slot(LayoutBindingSlot&     slot,
                  FigureRegistry&        registry,
                  const BindingResolver& resolver);
 
-// CSV bindings name a file without its folder, and opening the layout searches
-// for it (Workspace::layout_search_dirs()).  Where that would find another file
-// of the same name, the binding gets the path from the layout's folder.  @p files:
-// path of the file behind each name.  Call after Workspace::set_layout_data_dirs().
+// Data from another file may lie outside of the view.  Call note_view() for the
+// slots that are about to be bound again and show_data() once all of them are:
+// an axes that showed all its data does so again, and one that shows none of
+// the new data is fitted.  Another view stays.
+void note_view(LayoutBindingSlot& slot, const FigureRegistry& registry);
+void show_data(const LayoutBindingSlot& slot, const FigureRegistry& registry);
+
+// Takes the samples out of the slot's series.
+void clear_slot(const LayoutBindingSlot& slot, const FigureRegistry& registry);
+
+// Resolve a slot again that waited for the file it was found in.  Returns false
+// when the slot's series no longer exists.
+bool refill_slot(LayoutBindingSlot&     slot,
+                 FigureRegistry&        registry,
+                 const BindingResolver& resolver);
+
+// CSV bindings of a layout file name a file without its folder, and opening the
+// layout searches for it (Workspace::layout_search_dirs()).  Where that would
+// find another file of the same name, or the layout uses two of that name, the
+// binding gets the path from the layout's folder.  @p files: path of the file
+// behind the source of each binding.  Call after Workspace::set_layout_data_dirs().
 void keep_csv_files(WorkspaceData&                            data,
                     const std::string&                        layout_path,
                     const std::map<std::string, std::string>& files);

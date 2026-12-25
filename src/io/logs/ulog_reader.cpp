@@ -3,11 +3,14 @@
 #include <cmath>
 
 #include <algorithm>
+#include <charconv>
 #include <cstring>
 #include <exception>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <sstream>
+#include <system_error>
 
 #include "data/mapped_file.hpp"
 
@@ -39,6 +42,9 @@ static constexpr uint8_t MSG_FLAG_BITS      = 'B';
 
 // Message header: 2-byte size + 1-byte type.
 static constexpr size_t MSG_HEADER_SIZE = 3;
+
+// The message size is 2 bytes, so no format is larger.
+static constexpr size_t MAX_RECORD = 0xFFFF;
 
 // Content of every sync record; the place to resume after damage.
 static constexpr uint8_t k_sync_magic[] = {0x2F, 0x73, 0x13, 0x20, 0x25, 0x0C, 0xBB, 0x12};
@@ -135,7 +141,12 @@ ULogFieldType parse_ulog_type(const std::string& type_str, int& array_size)
         if (close != std::string::npos)
         {
             std::string num_str = base.substr(bracket + 1, close - bracket - 1);
-            array_size          = std::max(1, std::atoi(num_str.c_str()));
+            // A number too large stays the largest: a size no record can have.
+            array_size = std::numeric_limits<int>::max();
+            if (std::from_chars(num_str.data(), num_str.data() + num_str.size(), array_size).ec
+                == std::errc::invalid_argument)
+                array_size = 1;
+            array_size = std::max(1, array_size);
         }
         base = base.substr(0, bracket);
     }
@@ -183,6 +194,16 @@ std::string ULogMetadata::damage_summary() const
     if (appended_offsets_invalid)
         text += text.empty() ? "This log is damaged: the data appended to it is missing"
                              : "; the data appended to it is missing";
+    if (!unusable_formats.empty())
+    {
+        text += text.empty() ? "This log is damaged: " : "; ";
+        text += "the fields of ";
+        for (size_t i = 0; i < unusable_formats.size() && i < 3; ++i)
+            text += (i > 0 ? ", " : "") + unusable_formats[i];
+        if (unusable_formats.size() > 3)
+            text += " and " + std::to_string(unusable_formats.size() - 3) + " more topics";
+        text += " are larger than a record can be";
+    }
     return text;
 }
 
@@ -287,7 +308,7 @@ bool ULogReader::open_impl(const std::string& file_path)
         std::ifstream ifs(file_path, std::ios::binary | std::ios::ate);
         if (!ifs.is_open())
         {
-            last_error_ = "ULogReader: cannot open file: " + file_path;
+            last_error_ = "cannot open the file";
             return false;
         }
 
@@ -300,7 +321,7 @@ bool ULogReader::open_impl(const std::string& file_path)
                      static_cast<std::streamsize>(file_size));
             if (!ifs.good())
             {
-                last_error_ = "ULogReader: failed to read file: " + file_path;
+                last_error_ = "cannot read the file";
                 return false;
             }
             file_data = buffer.data();
@@ -309,7 +330,7 @@ bool ULogReader::open_impl(const std::string& file_path)
 
     if (file_size < k_header_size || file_data == nullptr)
     {
-        last_error_ = "ULogReader: file too small to be a valid ULog: " + file_path;
+        last_error_ = "the file is too small to be a ULog";
         return false;
     }
 
@@ -327,6 +348,15 @@ bool ULogReader::open_impl(const std::string& file_path)
     // Resolve field offsets now that all formats are known.
     for (auto& [name, fmt] : formats_)
         resolve_field_offsets(fmt);
+    std::erase_if(formats_,
+                  [this](const auto& f)
+                  {
+                      if (f.second.byte_size <= MAX_RECORD)
+                          return false;
+                      metadata_.unusable_formats.push_back(f.first);
+                      return true;
+                  });
+    std::sort(metadata_.unusable_formats.begin(), metadata_.unusable_formats.end());
 
     // Parse the data section, then the sections appended to the log.  The
     // last record before an appended section may be cut short, so each section
@@ -538,7 +568,7 @@ bool ULogReader::parse_header(const uint8_t* data, size_t size)
 {
     if (size < k_header_size)
     {
-        last_error_ = "ULogReader: file too small for header";
+        last_error_ = "the file is too small to be a ULog";
         return false;
     }
 
@@ -580,7 +610,7 @@ bool ULogReader::parse_flag_bits(const uint8_t* payload, uint16_t len)
             hex += k_hex[b >> 4];
             hex += k_hex[b & 0x0F];
         }
-        last_error_ = "ULogReader: this log uses ULog features Spectra does not support "
+        last_error_ = "this log uses ULog features Spectra does not support "
                       "(incompatible flag bits "
                       + hex + ")";
         return false;
@@ -845,7 +875,7 @@ bool ULogReader::cancelled()
 {
     if (!cancel_ || !cancel_->load(std::memory_order_relaxed))
         return false;
-    last_error_ = "ULogReader: cancelled";
+    last_error_ = "cancelled";
     return true;
 }
 
@@ -907,7 +937,7 @@ bool ULogReader::parse_definitions(const uint8_t* data, size_t size, size_t& off
             offset                   = skip_damage(data, offset, size);
             if (metadata_.truncated_bytes != truncated)
             {
-                last_error_ = "ULogReader: the log ends inside its definitions section";
+                last_error_ = "the log ends inside its definitions section";
                 return false;
             }
             continue;
@@ -1077,7 +1107,7 @@ bool ULogReader::parse_format_message(const uint8_t* payload, uint16_t len)
     auto colon = content.find(':');
     if (colon == std::string::npos)
     {
-        last_error_ = "ULogReader: FORMAT message missing colon separator";
+        last_error_ = "a message format has no name";
         return false;
     }
 
@@ -1527,32 +1557,39 @@ bool ULogReader::parse_logging_tagged_message(const uint8_t* payload, uint16_t l
 
 void ULogReader::resolve_field_offsets(ULogMessageFormat& fmt, int depth)
 {
+    if (fmt.sized)
+        return;
+    // Until it is known: a format that contains itself has no size.
+    static constexpr size_t TOO_LARGE = MAX_RECORD + 1;
+    fmt.sized                         = true;
+    fmt.byte_size                     = TOO_LARGE;
+
     size_t offset = 0;
     size_t used   = 0;   // end of the last field that is not padding
     for (auto& f : fmt.fields)
     {
         f.offset = offset;
 
+        size_t element = ulog_field_size(f.base_type);
         if (f.base_type == ULogFieldType::Nested)
         {
-            // Lookup nested format to determine size.  Resolve it first: the
-            // formats are visited in hash order, so a nested type may not have
-            // been sized yet (the depth bound stops self-referencing formats).
+            // Resolve the nested format first: the formats are visited in hash
+            // order, so it may not have been sized yet.
             auto it = formats_.find(f.nested_type);
-            if (it != formats_.end() && depth < 16)
+            if (it != formats_.end() && depth < 64)
                 resolve_field_offsets(it->second, depth + 1);
             if (it != formats_.end())
-                offset += it->second.byte_size * static_cast<size_t>(f.array_size);
-            else
-                offset += 0;   // unknown nested type
+                element = it->second.sized ? it->second.byte_size : TOO_LARGE;
         }
-        else
-        {
-            offset += ulog_field_size(f.base_type) * static_cast<size_t>(f.array_size);
-        }
+        const auto count = static_cast<size_t>(f.array_size);
+        if (element > (TOO_LARGE - offset) / count)
+            return;
+        offset += element * count;
         if (!f.name.starts_with("_padding"))
             used = offset;
     }
+    if (offset > MAX_RECORD)
+        return;
     fmt.byte_size     = offset;
     fmt.min_byte_size = used;
 }

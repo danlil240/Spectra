@@ -123,6 +123,13 @@ void StoredSamples::set(ScatterSeries& s, const Values& x, const Values& y)
     set_columns(s, x, y);
 }
 
+void StoredSamples::share_x(LineSeries& s, const LineSeries& from)
+{
+    s.columns_->share_x(*from.columns_);
+    s.x_offset_ = from.x_offset_;
+    s.mark_dirty();
+}
+
 void StoredSamples::append(LineSeries& s, const Values& x, const Values& y)
 {
     append_columns(s, x, y);

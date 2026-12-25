@@ -115,6 +115,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     // The CSV file that bindings call @p source; "" when it is not found.
     auto locate_csv = [&ui_ctx](const std::string& source)
     {
+        if (std::filesystem::path(source).is_absolute())
+            return source;
         std::string found = ui_ctx.layout_session.csv_provider().locate(source);
         if (found.empty() && ui_ctx.settings_store)
             for (const std::string& recent : ui_ctx.settings_store->data().recent_files)
@@ -764,16 +766,20 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         data.active_figure_index = position_of(fig_mgr.active_index()).value_or(0);
         data.dock_state          = remap_dock_figures(data.dock_state, position_of);
 
-        // CSV bindings hold file names only: remember the folders those files
-        // are in (absolute and relative to the layout) so the layout finds
-        // them when it is saved somewhere else than next to its data.
+        // The CSV bindings of a layout hold file names only: remember the
+        // folders those files are in, so the layout finds them when it is
+        // saved somewhere else than next to its data.
         {
             std::vector<std::string>           dirs;
+            std::vector<std::string>           logs;
             std::map<std::string, std::string> files;
             for (const auto& f : data.figures)
                 for (const auto& ss : f.series)
                 {
                     const auto binding = parse_data_binding(ss.binding);
+                    if (const auto* log =
+                            binding ? ui_ctx.log_browser_panel.file_with(*binding) : nullptr)
+                        logs.push_back(log->path);
                     if (!binding || binding->scheme != BindingScheme::Csv)
                         continue;
                     const std::string found = locate_csv(binding->source);
@@ -784,6 +790,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     }
                 }
             Workspace::set_layout_data_dirs(data, dirs, path);
+            Workspace::set_layout_logs(data, logs, path);
             keep_csv_files(data, path, files);
         }
 
@@ -872,14 +879,18 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     };
 
     // Open a layout: new figures (tabs) whose series re-resolve their bindings.
-    auto open_json_layout = [&, restore_addon_settings, figures_of](const std::string& path) -> bool
+    // Returns why it could not, or "".
+    auto open_json_layout =
+        [&, restore_addon_settings, figures_of](const std::string& path) -> const char*
     {
         WorkspaceData data;
         if (!Workspace::load(path, data))
         {
             SPECTRA_LOG_WARN("layout", "Could not open layout {}", path);
-            return false;
+            return "The layout file is damaged, cut off or from a newer Spectra";
         }
+        if (data.figures.empty())
+            return "The layout file has no figures";
         validate_workspace_data(data);
         if (!data.layout_only)
             SPECTRA_LOG_INFO("layout",
@@ -898,8 +909,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             if (ui_ctx.settings_store)
                 for (const std::string& recent : ui_ctx.settings_store->data().recent_files)
                     extra.push_back(fs::path(recent).parent_path().string());
-            for (const std::string& dir : Workspace::layout_search_dirs(data, path, extra))
-                layout_session.csv_provider().add_search_dir(dir);
+            layout_session.csv_provider().search_first(
+                Workspace::layout_search_dirs(data, path, extra));
         }
         layout_session.last_dir = abs_path.parent_path().string();
 
@@ -908,12 +919,15 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         if (fresh)
             restore_addon_settings(data);
         auto result = instantiate_layout(data, registry, layout_session.resolver());
+        result.logs = Workspace::layout_logs(data, path);
         for (size_t i = 0; i < result.figure_ids.size(); ++i)
         {
             const FigureId id = result.figure_ids[i];
             fig_mgr.add_figure(id, FigureState(id, registry.get(id)));
             if (!data.figures[i].custom_tab_title.empty())
                 fig_mgr.set_title(id, data.figures[i].custom_tab_title);
+            if (Figure* fig = registry.get(id))
+                ui_ctx.log_browser_panel.update_figure(*fig);   // a flight log's modes and events
         }
 
         restore_axis_links(ui_ctx.axis_link_mgr,
@@ -961,7 +975,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                          result.count(BindingStatus::Unresolved));
         layout_session.adopt(std::move(result));
         layout_session.recent().push(path);
-        return true;
+        return "";
     };
 
     // A workspace document (File > Save): its figures, with data, become new
@@ -1187,9 +1201,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     toasts.success("Opened " + name, ui::ToastQueue::folder_detail(path));
                     return true;
                 case SpectraFileKind::Json:
-                    if (!open_json_layout(path))
+                    if (const std::string error = open_json_layout(path); !error.empty())
                     {
-                        toasts.error("Could not open " + name, "Not a valid Spectra layout");
+                        toasts.error("Could not open " + name, error);
                         return false;
                     }
                     document.figures_opened();
@@ -1230,6 +1244,10 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         {
             document.detect_changes();
             fill();
+            // The flight modes and events of a log that filled a plot.
+            for (const FigureId id : registry.all_ids())
+                if (Figure* fig = registry.get(id))
+                    ui_ctx.log_browser_panel.update_figure(*fig);
             document.absorb_external_changes();
         });
 

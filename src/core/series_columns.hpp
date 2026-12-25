@@ -71,6 +71,8 @@ class SeriesColumns
     void set_x(std::span<const double> x) { replace_x(x); }
     void set_y(std::span<const float> y) { replace_y(y); }
     void set_y(std::span<const double> y) { replace_y(y); }
+    // The x samples of @p from: they are shared until either series changes.
+    void share_x(const SeriesColumns& from);
     void append(float x, float y) { push(x, y); }
     void append(double x, double y) { push(x, y); }
     // Append of absolute values.  The first one may pick the series' offsets

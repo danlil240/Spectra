@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace spectra
@@ -14,9 +15,12 @@ namespace spectra
 //    runs of spaces when no line holds any of them (delimiter ' ').
 //  - Leading '#' / '//' comment lines and blank lines are skipped.
 //  - The first remaining row is a header if it contains a non-numeric field.
+//    Lines above the table (the model and settings of an instrument) are
+//    skipped: the names are then just above the first rows of numbers.
 //  - Missing or unreadable cells are NaN (drawn as gaps), never 0.
-//  - Dates: 2024-03-10, 20240310, 10.03.2024, 10/03/2024 and 3/10/2024, each
-//    alone or with a time (09:30, 9:30:15.250, 9:30 PM), and times alone.
+//  - Dates: 2024-03-10, 20240310, 10 Mar 2024, 10.03.2024, 10/03/2024 and
+//    3/10/2024, each alone or with a time (09:30, 9:30:15.250, 9:30 PM, 09:30
+//    UTC), and times alone.
 //    Digits alone are a number.  Only 14 (20240310093015) are a date, when every
 //    number of the column reads as one from 1900 to 2199.
 
@@ -27,6 +31,26 @@ enum class CsvDateOrder : uint8_t
     DayFirst,
     MonthFirst,
 };
+
+// How to read a file for which the automatic choice is wrong.
+struct CsvOptions
+{
+    static constexpr int AUTO_HEADER = -1;
+    static constexpr int NO_HEADER   = 0;
+
+    int  header_line = AUTO_HEADER;   // line of the file with the column names, from 1
+    char separator   = 0;             // 0: automatic, ' ': runs of spaces and tabs
+    // 0: a point, or also a comma when it does not separate the columns.  '.' or
+    // ',': only this one; the other may stand between groups of three digits.
+    char decimal = 0;
+
+    bool operator==(const CsvOptions&) const = default;
+};
+
+// "header:6;separator:tab;decimal:comma" for the options that are not
+// automatic, and back (what cannot be read stays automatic).
+std::string csv_options_text(const CsvOptions& options);
+CsvOptions  csv_options_from_text(std::string_view text);
 
 struct CsvData
 {
@@ -50,6 +74,11 @@ struct CsvData
     size_t                                num_rows  = 0;
     size_t                                num_cols  = 0;
     char                                  delimiter = ',';
+    CsvOptions                            options;           // the data was read with these
+    size_t                                header_line = 0;   // of the names, 0 without them
+    // The first lines of the file that are not empty, with their numbers, to
+    // choose the header from.
+    std::vector<std::pair<size_t, std::string>> first_lines;
     // Cells of number and date columns that are neither (drawn as gaps; empty
     // ones and "NA" are not counted), and rows with more cells than columns
     // (the rest is ignored).  The first of each by line of the file, from 1.
@@ -82,12 +111,14 @@ struct CsvData
 // is set, parsing stops soon with the error "Cancelled" and no data.
 CsvData parse_csv(const std::string&       path,
                   std::atomic<float>*      progress = nullptr,
-                  const std::atomic<bool>* cancel   = nullptr);
+                  const std::atomic<bool>* cancel   = nullptr,
+                  const CsvOptions&        options  = {});
 
 // Parse CSV text held in memory.
 CsvData parse_csv_text(std::string_view         text,
                        std::atomic<float>*      progress = nullptr,
-                       const std::atomic<bool>* cancel   = nullptr);
+                       const std::atomic<bool>* cancel   = nullptr,
+                       const CsvOptions&        options  = {});
 
 // What of the file did not make it into the data, for the user; "" when all did.
 std::string csv_problems(const CsvData& data);

@@ -859,8 +859,7 @@ TEST(WindowedUndo, APlotThatOpenedATabCanBeRedone)
     {
         plot_as_one_step(
             ui.imgui_ui->series_ops_host(),
-            [&](std::function<void(FigureId)> made) { ui.fig_mgr->queue_create(std::move(made)); },
-            [&](FigureId made) { ui.fig_mgr->queue_close_keep_window(made); },
+            [&](FigureId made) { return ui.fig_mgr->queue_close_for_undo(made); },
             "Plot",
             [&]
             {
@@ -872,15 +871,23 @@ TEST(WindowedUndo, APlotThatOpenedATabCanBeRedone)
     };
     plot();
     ASSERT_EQ(ui.fig_mgr->count(), 2u);
+    // A later step on the new tab, whose way back stays while the tab is closed.
+    const FigureId opened = ui.fig_mgr->figure_ids()[1];
+    int            notes  = 1;
+    ui.undo_mgr.push(about_figure(opened, {"Add note", [&] { --notes; }, [&] { ++notes; }}));
+    ASSERT_TRUE(ui.undo_mgr.undo());
     ASSERT_TRUE(ui.undo_mgr.undo());
     step(t.app, 2);
     ASSERT_EQ(ui.fig_mgr->count(), 1u);
     ASSERT_TRUE(ui.undo_mgr.redo());
     step(t.app, 2);
     ASSERT_EQ(ui.fig_mgr->count(), 2u);
-    const Figure* again = ui.fig_mgr->get_figure(ui.fig_mgr->figure_ids()[1]);
+    ASSERT_EQ(ui.fig_mgr->figure_ids()[1], opened);
+    const Figure* again = ui.fig_mgr->get_figure(opened);
     ASSERT_EQ(again->axes().size(), 1u);
     EXPECT_EQ(again->axes()[0]->series().size(), 1u);
+    ASSERT_TRUE(ui.undo_mgr.redo());
+    EXPECT_EQ(notes, 1);
 
     // One that the user closes takes the step along.
     ui.undo_mgr.clear();

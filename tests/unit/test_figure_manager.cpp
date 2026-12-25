@@ -987,6 +987,75 @@ TEST_F(FigureManagerTest, QueueMultipleOperations)
     EXPECT_EQ(mgr.count(), 1u);
 }
 
+// Undo of a step that opened a figure, and its redo: the steps made on the
+// figure afterwards name its ID.
+// What the window keeps about a figure comes back with it; its undo steps stay
+// where they are, because redo opens the same figure again.
+TEST_F(FigureManagerTest, WhatIsKeptOfAFigureClosedByUndoComesBackWithIt)
+{
+    FigureManager     mgr(registry_);
+    const FigureId    id = mgr.create_figure(FigureConfig{});
+    std::vector<bool> kept;
+    FigureId          restored = INVALID_FIGURE_ID;
+    mgr.set_keep_for_reopen(
+        [&](FigureId, bool by_undo)
+        {
+            kept.push_back(by_undo);
+            return FigureManager::Kept{[&](FigureId now) { restored = now; }, 0};
+        });
+    const auto open_again = mgr.queue_close_for_undo(id);
+    mgr.process_pending();
+    ASSERT_EQ(mgr.get_figure(id), nullptr);
+    EXPECT_EQ(restored, INVALID_FIGURE_ID);
+    open_again();
+    EXPECT_EQ(restored, id);
+    mgr.close_figure(id, true);
+    EXPECT_EQ(kept, (std::vector<bool>{true, false}));
+}
+
+TEST_F(FigureManagerTest, FigureClosedByUndoComesBackAsItWas)
+{
+    FigureManager  mgr(registry_);
+    const FigureId id = mgr.create_figure();
+    mgr.set_title(id, "wide60");
+    Figure* const fig = mgr.get_figure(id);
+    fig->subplot(1, 1, 1).xlim(2.0, 3.0);
+
+    const auto again = mgr.queue_close_for_undo(id);
+    EXPECT_NE(mgr.get_figure(id), nullptr);   // at the frame's end
+    mgr.process_pending();
+    EXPECT_EQ(mgr.get_figure(id), nullptr);
+    EXPECT_EQ(mgr.count(), 1u);
+    EXPECT_EQ(mgr.reopenable_count(), 0u);
+    const FigureId other = mgr.create_figure();
+    EXPECT_NE(other, id);
+
+    again();
+    EXPECT_EQ(mgr.get_figure(id), fig);
+    EXPECT_EQ(mgr.get_title(id), "wide60");
+    EXPECT_EQ(mgr.active_index(), id);
+    EXPECT_EQ(mgr.count(), 3u);
+    again();   // once
+    EXPECT_EQ(mgr.count(), 3u);
+
+    // Undone and redone before the frame's end: it stays open.
+    mgr.queue_close_for_undo(id)();
+    mgr.process_pending();
+    EXPECT_EQ(mgr.get_figure(id), fig);
+
+    // The last figure closes too: the window stays, with its start page.
+    mgr.close_all_except(id);
+    const auto last = mgr.queue_close_for_undo(id);
+    mgr.process_pending();
+    EXPECT_EQ(mgr.count(), 0u);
+    last();
+    EXPECT_EQ(mgr.active_figure(), fig);
+
+    // An ID is only given back to a figure that had it.
+    EXPECT_FALSE(registry_.register_figure(id, std::make_unique<Figure>()));
+    EXPECT_FALSE(registry_.register_figure(id + 100, std::make_unique<Figure>()));
+}
+
 TEST_F(FigureManagerTest, EmptyRegistry)
 {
     FigureRegistry empty_reg;

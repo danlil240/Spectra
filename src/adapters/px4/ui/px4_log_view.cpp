@@ -10,7 +10,9 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <locale>
 #include <numbers>
+#include <sstream>
 #include <unordered_set>
 
 #include "adapters/px4/logs/px4_csv_export.hpp"
@@ -87,20 +89,34 @@ std::vector<Series*> series_with(const Axes& ax, const std::vector<std::uint64_t
 }
 
 // Names the source of a line of the first log, so that a layout finds it again.  A formula
-// and a scaled field have no such name.
+// has no such name.
 void bind_to_log(Series&            line,
                  const std::string& topic,
                  const std::string& path,
                  uint8_t            multi_id,
                  double             scale)
 {
-    if (topic == kFormulaTopic || scale != 1.0)
+    if (topic == kFormulaTopic)
         return;
     DataBinding b;
     b.scheme = BindingScheme::Ulog;
     b.source = multi_id == 0 ? topic : topic + "/" + std::to_string(multi_id);
     b.field  = path;
+    if (scale != 1.0)
+        b.steps = std::format("Scale:{}", scale);
     line.set_data_binding(format_data_binding(b));
+}
+
+// The factor of a field that bind_to_log() named; 1 for one that was changed otherwise.
+double scale_of(const DataBinding& b)
+{
+    static constexpr std::string_view SCALE = "Scale:";
+    if (!b.steps.starts_with(SCALE) || b.steps.find(';') != std::string::npos)
+        return 1.0;
+    std::istringstream in(b.steps.substr(SCALE.size()));
+    in.imbue(std::locale::classic());
+    double scale = 1.0;
+    return in >> scale ? scale : 1.0;
 }
 
 }   // namespace
@@ -255,9 +271,10 @@ void Px4LogView::adopt(Axes&         ax,
                        const Series& s,
                        std::string   topic,
                        std::string   path,
-                       uint8_t       multi_id)
+                       uint8_t       multi_id,
+                       double        scale)
 {
-    remember(s, {std::move(topic), std::move(path), multi_id, 1.0, 0.0, true});
+    remember(s, {std::move(topic), std::move(path), multi_id, scale, 0.0, true});
     shift_series(ax);
     if (offset_ != 0.0)
         ax.xlabel(time_label_);
@@ -280,13 +297,58 @@ void Px4LogView::remember(const Series& line, PlottedField field)
     plotted_[line.instance_id()] = std::move(field);
 }
 
+void Px4LogView::filled(const Series& s,
+                        bool          mine,
+                        std::string   topic,
+                        std::string   path,
+                        uint8_t       multi_id)
+{
+    filled_[s.instance_id()] = {mine, std::move(topic), std::move(path), multi_id};
+}
+
+bool Px4LogView::shows_line(const Axes& ax) const
+{
+    const auto mine = [this](const auto& s) { return plotted_.contains(s->instance_id()); };
+    return std::ranges::any_of(ax.series(), mine)
+           || (ax.twin() && std::ranges::any_of(ax.twin()->series(), mine));
+}
+
+void Px4LogView::undecorate(Axes& ax)
+{
+    unmarked_.erase(ax.instance_id());
+    const auto decor = decor_.extract(ax.instance_id());
+    if (!decor)
+        return;
+    std::vector<Series*> marks = series_with(ax, decor.mapped().series);
+    remove_series_from(ax, marks);
+}
+
 void Px4LogView::track_lines(Figure& figure)
 {
+    bool       lost  = false;   // a line of `ax` shows another log now
     const auto visit = [&](Axes& ax, Axes& holder)
     {
         for (const auto& sp : holder.series())
         {
             const std::uint64_t id = sp->instance_id();
+            if (auto given = filled_.extract(id))
+            {
+                Filled& line = given.mapped();
+                lost |= plotted_.erase(id) > 0;
+                foreign_.insert(id);
+                // The spectrum of a field has no flight modes.
+                const auto b = parse_data_binding(sp->data_binding());
+                if (line.mine && b && b->steps.find("FFT") == std::string::npos)
+                {
+                    foreign_.erase(id);
+                    adopt(ax,
+                          *sp,
+                          std::move(line.topic),
+                          std::move(line.path),
+                          line.multi_id,
+                          scale_of(*b));
+                }
+            }
             if (const auto f = plotted_.find(id); f != plotted_.end())
             {
                 f->second.node   = sp->node_id();
@@ -336,9 +398,12 @@ void Px4LogView::track_lines(Figure& figure)
                   [&](Axes& ax)
                   {
                       find_group(ax);
+                      lost = false;
                       visit(ax, ax);
                       if (Axes* twin = ax.twin())
                           visit(ax, *twin);
+                      if (lost && !shows_line(ax))
+                          undecorate(ax);
                       if (unmarked_.contains(ax.instance_id()))
                       {
                           if (ax.series().empty() && (!ax.twin() || ax.twin()->series().empty()))

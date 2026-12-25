@@ -19,6 +19,7 @@
 #include "ui/data/time_axis.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "core/data_binding.hpp"
+#include "core/stored_samples.hpp"
 
 using namespace spectra;
 
@@ -166,6 +167,31 @@ TEST(CsvPlot, SameAxesSetsLabels)
     EXPECT_EQ(fig.axes()[0]->ylabel(), "V");   // shared unit
     EXPECT_FALSE(figure_has_other_data(fig, "volts.csv"));
     EXPECT_TRUE(figure_has_other_data(fig, "other.csv"));
+}
+
+// The x column is in memory once, until a series changes its x samples.
+TEST(CsvPlot, SeriesOfOneFileShareTheirXSamples)
+{
+    const auto     data = parse("t,a,b\n1,5,8\n2,6,9\n4,7,7\n");
+    Figure         fig;
+    CsvPlotRequest req;
+    req.path   = "f.csv";
+    req.data   = data;
+    req.x_col  = 0;
+    req.y_cols = {0, 1, 2};   // t itself goes against the row number
+    req.layout = CsvPlotLayout::SameAxes;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, req), 3u);
+    const auto line = [&](size_t i) -> LineSeries&
+    { return dynamic_cast<LineSeries&>(*fig.axes()[0]->series_mut()[i]); };
+    const auto x_of = [&](size_t i) { return detail::StoredSamples::columns(line(i)).first; };
+    EXPECT_EQ(x_of(0)[2], 2.0);
+    EXPECT_EQ(x_of(1)[2], 4.0);
+    EXPECT_EQ(x_of(1).chunk(0).floats.data(), x_of(2).chunk(0).floats.data());
+
+    ASSERT_TRUE(line(1).set_point_x(0, -3.0f));
+    EXPECT_EQ(x_of(1)[0], -3.0);
+    EXPECT_EQ(x_of(2)[0], 1.0);
+    EXPECT_TRUE(line(2).x_is_sorted());
 }
 
 TEST(CsvPlot, SubplotsOnePerColumnWithSharedX)
@@ -475,6 +501,25 @@ TEST(SubplotOps, FirstPlotOrNewIsOneUndoStep)
     EXPECT_EQ(undo.undo_count(), 0u);
 }
 
+// The first 2D plot of a figure with 3D plots gets a row of its own.
+TEST(SubplotOps, TheFirstPlotDoesNotCoverA3DPlot)
+{
+    UndoManager undo;
+    Figure      fig;
+    fig.subplot3d(1, 2, 1);
+    Axes3D& solid = fig.subplot3d(1, 2, 2);
+    Axes&   made  = first_plot_or_new(&undo, fig);
+    EXPECT_EQ(fig.grid_rows(), 2);
+    EXPECT_EQ(fig.grid_cols(), 2);
+    const std::vector<AxesBase*> cells = axes_by_cell(fig);
+    ASSERT_EQ(cells.size(), 3u);
+    EXPECT_EQ(cells[1], &solid);
+    EXPECT_EQ(cells[2], &made);
+    EXPECT_EQ(&first_plot_or_new(&undo, fig), &made);
+    // The axes of a figure with 3D plots are no part of the undo steps.
+    EXPECT_EQ(undo.undo_count(), 0u);
+}
+
 TEST(TimeAxis, SharedXSubplotsSwitchTogether)
 {
     Figure            fig;
@@ -597,6 +642,31 @@ TEST(CsvPlot, SameColumnFromTwoFilesIsNamedByFile)
     Axes&  bottom = fig3.subplot(2, 1, 2);
     EXPECT_EQ(plot_csv_column(top, *a, "logA_200hz.csv", 0, 1)->label(), "alt");
     EXPECT_EQ(plot_csv_column(bottom, *b, "logB_50hz.csv", 0, 1)->label(), "alt");
+}
+
+// Runs in folders of their own, with one fixed file name.
+TEST(CsvPlot, FilesOfOneNameAreToldApartByTheirFolder)
+{
+    const auto  data = parse("t,ax\n0,1\n1,2\n");
+    Figure      fig;
+    Axes&       ax    = fig.subplot(1, 1, 1);
+    LineSeries* first = plot_csv_column(ax, *data, "/logs/run1/imu.csv", 0, 1);
+    EXPECT_EQ(first->label(), "ax");
+    EXPECT_FALSE(figure_has_other_data(fig, "/logs/run1/imu.csv"));
+    EXPECT_TRUE(figure_has_other_data(fig, "/logs/run2/imu.csv"));
+
+    LineSeries* second = plot_csv_column(ax, *data, "/logs/run2/imu.csv", 0, 1);
+    EXPECT_EQ(first->label(), "ax (run1/imu.csv)");
+    EXPECT_EQ(second->label(), "ax (run2/imu.csv)");
+    EXPECT_NE(first->data_binding(), second->data_binding());
+
+    // As many folders as it takes; a file with a name of its own has none.
+    LineSeries* third  = plot_csv_column(ax, *data, "/old/run1/imu.csv", 0, 1);
+    LineSeries* fourth = plot_csv_column(ax, *data, "/logs/run1/gps.csv", 0, 1);
+    EXPECT_EQ(first->label(), "ax (logs/run1/imu.csv)");
+    EXPECT_EQ(second->label(), "ax (run2/imu.csv)");
+    EXPECT_EQ(third->label(), "ax (old/run1/imu.csv)");
+    EXPECT_EQ(fourth->label(), "ax (gps)");
 }
 
 // QA S1-10: an x column out of order (unsorted_x.csv) was drawn as a line

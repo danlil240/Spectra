@@ -70,6 +70,15 @@ void SeriesColumns::replace_x(std::span<const T> x)
     }
 }
 
+void SeriesColumns::share_x(const SeriesColumns& from)
+{
+    x_.column       = from.x_.column;
+    x_.picked       = from.x_.picked;
+    x_ascends_from_ = from.x_ascends_from_;
+    changed(x_);
+    y_.column.align_front();
+}
+
 template <typename T>
 void SeriesColumns::replace_y(std::span<const T> y)
 {

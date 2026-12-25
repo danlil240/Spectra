@@ -36,6 +36,8 @@ class Axes;
 class Figure;
 class UndoManager;
 class LineSeries;
+class Series;
+struct DataBinding;
 }   // namespace spectra
 
 namespace spectra::ui::logs
@@ -172,6 +174,17 @@ class LogBrowserPanel
     // The same for a dropped field, as an undo step.
     LineSeries* plot_payload(const LogFieldDragPayload& payload, Axes* target = nullptr);
 
+    // Plotted fields name their source in Series::data_binding(), so that a
+    // layout finds them again: ulog://, and log:// for the other formats.
+    // Fills `series`, a line or scatter on `ax`, with the field that `binding`
+    // names, of the log opened last that has it.  Returns why it cannot.
+    std::string fill_series(const DataBinding& binding, Axes& ax, Series& series) const;
+    // That log, or null.
+    const OpenFile* file_with(const DataBinding& binding) const;
+    // Called when a log is opened (with its path) and when one is closed ("").
+    using FilesChangedFn = std::function<void(const std::string& opened)>;
+    void set_files_changed_callback(FilesChangedFn fn) { files_changed_ = std::move(fn); }
+
     // ─── File views (plugins) ────────────────────────────────────────────
 
     // Offers every file opened from now on, and those open now, to `factory`
@@ -266,6 +279,7 @@ class LogBrowserPanel
     FigureListFn             figure_list_;
     ShowFigureFn             show_figure_;
     SavePathFn               save_path_cb_;
+    FilesChangedFn           files_changed_;
     std::vector<ViewFactory> view_factories_;
     uint64_t                 next_view_factory_ = 1;
     Figure*                  draw_figure_       = nullptr;   // draw()'s figure, only while it runs

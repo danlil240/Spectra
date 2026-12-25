@@ -234,7 +234,7 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
           <h2>Damaged Logs</h2>
           <p>A log with a damaged block (a bad SD card, a power cut) still opens.
           Spectra skips the bytes it cannot read, goes on at the next valid record
-          and says so: the Metadata tab shows that the log is damaged and how many
+          and says so: the Info tab shows that the log is damaged and how many
           bytes were skipped in how many places. An unfinished last record is normal
           after a power cut and is listed there without a warning.</p>
         </div>
@@ -250,7 +250,7 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
               field onto any axes, and Spectra creates a series automatically.
               The filter finds topics and fields (<code>gyro</code>,
               <code>temperature</code>, <code>local_position.vx</code>), and each
-              topic shows its number of messages and its rate. The Log tab lists
+              topic shows its number of messages and its rate. The Messages tab lists
               the logged messages by severity and text; click one to centre the
               plots on it. <em>Time</em> sets what time 0 is, and <em>Compare</em> draws
               another open log against this one.</p>

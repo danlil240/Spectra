@@ -432,6 +432,7 @@ foreach(_ui_src
     src/ui/ui_interaction_log.cpp
     src/ui/workspace/figure_serializer.cpp
     src/ui/workspace/binding_resolver.cpp
+    src/ui/commands/transform_steps.cpp
     src/ui/commands/series_clipboard.cpp
     src/ui/commands/series_ops.cpp
     src/ui/commands/y_axis_ops.cpp

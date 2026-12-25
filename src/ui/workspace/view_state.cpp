@@ -10,6 +10,8 @@
 #include <spectra/figure.hpp>
 #include <sstream>
 
+#include "ui/figures/subplot_ops.hpp"
+
 namespace spectra
 {
 
@@ -18,26 +20,17 @@ namespace
 
 constexpr std::string_view k_header = "spectra-view 1";
 
-// The axes of a figure in the order the view is stored: all_axes() when the
-// figure has 3D / mixed axes, else the 2D list (as Workspace::capture).
-template <typename Fig, typename Fn>
-void for_each_view_axes(Fig& fig, Fn&& fn)
+// The axes of a figure in the order the view is stored, 2D and 3D ones.
+template <typename Fn>
+void for_each_view_axes(const Figure& fig, Fn&& fn)
 {
-    if (!fig.all_axes().empty())
-    {
-        for (auto& ax : fig.all_axes())
-            fn(ax.get());
-    }
-    else
-    {
-        for (auto& ax : fig.axes())
-            fn(ax.get());
-    }
+    for (AxesBase* ax : axes_by_cell(fig))
+        fn(ax);
 }
 
 size_t view_axes_count(const Figure& fig)
 {
-    return fig.all_axes().empty() ? fig.axes().size() : fig.all_axes().size();
+    return axes_by_cell(fig).size();
 }
 
 // Doubles are stored as their bit pattern in hex: exact, and independent of

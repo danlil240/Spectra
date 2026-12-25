@@ -1,8 +1,8 @@
 # Shareable layouts
 
 A **layout file** saves a dashboard — figures, subplot grid, axes limits and
-labels, series styles and colours, transform presets, the dock arrangement and
-the theme — together with **where each series' data comes from**, but not the
+labels, series styles and colours, transform presets and how the window is split
+between them — together with **where each series' data comes from**, but not the
 data itself. A teammate opens the same file against their own CSV files or
 their own live system.
 
@@ -52,7 +52,22 @@ panes refer to figures by position in the file, not by this session's ids.
 | `csv://<file>#<column>` | Column of a CSV file; x is the row index |
 | `csv://<file>?x=<column>#<column>` | Same, with an x column, e.g. `csv://flight.csv?x=time#alt` |
 | `csv://<file>?x=<column>&dates=dmy#<column>` | Same, when the dates of the x column read both ways (03/04/2024): `dmy` day first, `mdy` month first |
-| `ulog://<topic>.<field>` | Field of the open PX4 ULog, e.g. `ulog://vehicle_attitude.q[0]`; `ulog://sensor_gps/1.<field>` for the second instance of a topic |
+| `ulog://<topic>.<field>` | Field of the PX4 ULog that is open, e.g. `ulog://vehicle_attitude.q[0]`; another instance of a topic: `ulog://sensor_gps/1.alt` |
+| `log://<topic>.<field>` | Field of another recording that is open (MCAP, ROS 2 bag), e.g. `log:///imu.angular_velocity.x` |
+
+A series that was changed with the **Transforms** menu, or made by it, has the
+transforms in its binding, and the layout applies them again to the data it
+loads: `csv://flight.csv?x=time&steps=Scale:2;Abs#alt`,
+`ulog://sensor_gps.alt?steps=Offset:-120`. Steps are the transforms' names with
+their parameters: `Scale:<factor>`, `Offset:<value>`, `Clamp:<min>:<max>`,
+`FFT:<sample rate, 0 = automatic>` followed by `:db`, `:hann` and `:dc` for the
+options that are on. The result of a custom formula or of a combination of
+several series has no binding.
+
+Import options chosen when the CSV file was opened are in the binding too:
+`csv://scope.csv?x=TIME&read=header:6;separator:tab;decimal:comma#CH1`. The
+column names stand in line 6 (`header:0`: the file has none), and the separator is
+`comma`, `semicolon`, `tab`, `pipe` or `space`.
 
 A layout is not a saved document: **File > Save** (`Ctrl+S`) writes a
 workspace that contains the data; a layout only says where the data comes
@@ -61,19 +76,30 @@ open empty. Both use the `.spectra` extension; **Open Recent** and the start
 page label each file as *Workspace* or *Layout*.
 
 CSV files are stored by file name only. The layout also records the folders
-those files were in, absolute and relative to the layout file (`data_dirs`,
-`data_dirs_rel`). When a layout is opened a CSV file is searched for next to
-the layout, in the relative folders, in the absolute folders, in the working
-directory and in the folders of recently opened data files; anything still
-missing can be picked in **File > Data Bindings**. If this search would find
-another file of the same name first, the layout stores the file with its path
-from the layout's folder, e.g. `csv://../day2/flight.csv#alt`. `%`, `#`, `?`,
-`&`, `=` and control characters in names are percent-encoded (`%23` for `#`).
-Scheme names are case-insensitive.
+those files were in, relative to the layout file (`data_dirs_rel`), so nothing
+of your own folders goes into a file you share. Only a folder that has no
+relative path, on another Windows drive, is recorded as it is (`data_dirs`).
+When a layout is opened a CSV file is searched for next to the layout, in these
+folders, in the working directory and in the folders of recently opened data
+files; anything still missing can be picked in **File > Data Bindings**. If
+this search would find another file of the same name first, or when the layout
+uses two files of one name (`run1/imu.csv` and `run2/imu.csv`), the layout
+stores the file with its path from the layout's folder, e.g.
+`csv://../day2/flight.csv#alt`. `%`, `#`, `?`, `&`, `=` and control characters
+in names are percent-encoded (`%23` for `#`). Scheme names are
+case-insensitive.
+
+A layout whose curves come from a log records which one that was
+(`data_logs`, also relative to the layout file). It does not open the log
+itself: the curves are drawn from the log that is open, so one dashboard serves
+every flight. Event lines, flight modes and other reference lines are not
+stored; those of a flight log are drawn from the open log.
 
 Bindings are recorded when a series is created: dropping a topic on a plot or
 pressing **Plot** in the Topics panel records `topic://<name>`, plotting
-columns from **Load CSV** records `csv://<file>?x=<x column>#<y column>`.
+columns from **Load CSV** records `csv://<file>?x=<x column>#<y column>`, and
+plotting a field of a log records `ulog://<topic>.<field>` or
+`log://<topic>.<field>`.
 Series created from code have no binding unless you set one with
 `Series::set_data_binding()`.
 
@@ -86,12 +112,17 @@ resolved:
   the subscription is *pending* and starts receiving samples as soon as the
   publisher appears (status *Waiting*). Axes with a live topic follow the data
   until you pan or zoom, as with a dropped topic.
-- **csv://** — the file is looked up next to the layout file, then in the
-  working directory, and the column is matched by header name (`Column N` for
-  files without a header row). The axes' saved transform steps (scale, offset,
-  abs, ...) are applied to the loaded data.
-- **ulog://** — read from the ULog that is open in the window. Open the log
-  first, then the layout; without an open log the series is unresolved.
+- **csv://** — the file is looked up as described above, and the column is
+  matched by header name (`Column N` for a column without one). The transform
+  steps of the binding are applied to the loaded data.
+- **ulog://**, **log://** — read from the open log that has the field. Without
+  one the **Data Bindings** window says so and has **Open log...**; the plots
+  fill as soon as a log is open, whichever way that happens. **Replace log...**
+  draws all of them from another one.
+
+A plot that showed all its data when the layout was saved shows all of the data
+that it gets now. A zoomed plot keeps its view, unless the new data is outside
+of it.
 
 A series whose binding cannot be resolved stays empty and its legend shows
 `<label> [unresolved: <uri>]`. The **Data Bindings** window opens and lists
@@ -103,8 +134,9 @@ it. Saving the layout again writes the original labels, not the
 `[unresolved: ...]` text.
 
 When a layout is opened in an empty window it also restores the data palette,
-panel visibility and dock arrangement; opened next to existing figures it only
-adds tabs. The theme stays the one of your settings.
+whether the Inspector is open, and how the window was split between figures.
+The theme and the other panels stay as they are. Opened next to existing
+figures it only adds tabs.
 
 ## Limitations
 
@@ -113,6 +145,7 @@ adds tabs. The theme stays the one of your settings.
   `spectra-window`, topic bindings are reported as unresolved.
 - Only 2D line and scatter series are rebuilt; 3D, surface, mesh and bar
   series in a layout are skipped.
-- Transform steps are applied to CSV data, not yet to live topics.
+- Transforms are saved for data from CSV files and logs, not for live topics: a transformed
+  topic opens with its values as they are published.
 - The ROS2 app keeps its own session format (`ros_session.hpp`); it does not
   read or write layout bindings yet.

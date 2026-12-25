@@ -1010,7 +1010,8 @@ bool SpectraAppShell::prepare_dock(const Panel& panel)
                          : comfortable_share(slot,
                                              std::max(dock_ratio_for(slot), panel.default_share()),
                                              area,
-                                             scale));
+                                             scale,
+                                             panel.default_width()));
     if (forced)
         placed_panels_.insert(panel.id());
     // The next dock space makes room for it.  Drawn now, it would float for a
@@ -1114,6 +1115,8 @@ void SpectraAppShell::on_register_panels()
         info.default_visible = default_visible;
         info.movable =
             info.id == "core.plugins" || info.id == "core.topics" || info.id == "core.logs";
+        if (info.id == "core.logs")
+            info.width = 480.0f;   // room for the messages and parameters of a log
         panels().add(std::make_unique<CallbackPanel>(std::move(info), std::move(draw_fn)));
     };
 

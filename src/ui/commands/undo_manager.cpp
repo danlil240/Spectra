@@ -198,10 +198,10 @@ bool UndoManager::undo()
         fn       = action.undo_fn;
         if (reaches_plugin(action))
             guard_name = action.description.empty() ? "undo step" : action.description;
-        // It has no figure to go with then: closing its own must not take the
-        // way back.
+        // It has no figure to go with until redo: closing its own must not take
+        // the way back.
         if (action.opens_figure)
-            action.figures.clear();
+            action.closed = std::exchange(action.figures, {});
         redo_stack_.push_back(std::move(action));
     }
     // Execute outside lock
@@ -235,6 +235,8 @@ bool UndoManager::redo()
         fn       = action.redo_fn;
         if (reaches_plugin(action))
             guard_name = action.description.empty() ? "undo step" : action.description;
+        if (action.opens_figure)
+            action.figures = std::exchange(action.closed, {});
         undo_stack_.push_back(std::move(action));
     }
     // Execute outside lock

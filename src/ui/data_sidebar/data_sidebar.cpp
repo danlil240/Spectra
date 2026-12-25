@@ -11,6 +11,7 @@
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
 
+#include "core/label_layout.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data_sidebar/builtin_providers.hpp"
 #include "ui/layout/layout_manager.hpp"
@@ -528,7 +529,9 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             ImGui::SetItemTooltip("%s\nNot loaded. Click to load it", src->name.c_str());
         if (r.kind == RowKind::Field && hovered && src)
         {
-            const DataField& f = src->fields[r.field];
+            const DataField&  f = src->fields[r.field];
+            const std::string why_not =
+                f.reason.empty() ? "Not numeric: cannot be plotted" : "Not listed: " + f.reason;
             ImGui::SetItemTooltip("%s / %s%s%s%s%s\n%s",
                                   src->name.c_str(),
                                   f.group.c_str(),
@@ -536,7 +539,7 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                                   f.name.c_str(),
                                   f.detail.empty() ? "" : "  ",
                                   f.detail.c_str(),
-                                  disabled  ? "Not numeric: cannot be plotted"
+                                  disabled  ? why_not.c_str()
                                   : plotted ? "Plotted. Double-click or Enter to remove it "
                                               "from the plot"
                                             : "Double-click or Enter to plot, or drag onto a "
@@ -740,12 +743,44 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                         visual_order(right).c_str());
             right_w += ui::tokens::SPACE_3 * s;
         }
+        if (r.kind == RowKind::Source && src && !src->warning.empty())
+        {
+            right_w += ui::tokens::ICON_XS * s;
+            draw_icon(dl,
+                      Icon::Warning,
+                      ui::tokens::ICON_XS * s,
+                      ImVec2(p.x + avail - ui::tokens::SPACE_2 * s - right_w, p.y),
+                      row_h,
+                      ui::to_imu32(th.warning));
+            right_w += ui::tokens::SPACE_2 * s;
+        }
         dl->PopClipRect();
 
+        // The end of a long name often holds the difference: cut the middle.
         const float label_max = p.x + avail - ui::tokens::SPACE_2 * s - right_w;
+        const auto  label     = fit_label_middle(r.label,
+                                            std::max(0.0f, label_max - x),
+                                            LabelFont::Label,
+                                            [](const std::string& text, LabelFont)
+                                            { return ImGui::CalcTextSize(text.c_str()).x; });
         dl->PushClipRect(p, ImVec2(std::max(x, label_max), p.y + row_h), true);
-        dl->AddText(ImVec2(x, ty), label_col, visual_order(r.label).c_str());
+        dl->AddText(ImVec2(x, ty), label_col, visual_order(label.text).c_str());
         dl->PopClipRect();
+
+        // Fields have a tooltip of their own.
+        if (r.kind != RowKind::Field && !unloaded
+            && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        {
+            const bool  file = r.kind == RowKind::Source && src;
+            std::string more = file ? src->tooltip : std::string();
+            if (file && !src->warning.empty())
+                more += (more.empty() ? "" : "\n") + src->warning;
+            if (label.truncated || !more.empty())
+                ImGui::SetTooltip(
+                    "%s\n%s",
+                    r.label.c_str(),
+                    more.empty() ? (std::to_string(r.count) + " fields").c_str() : more.c_str());
+        }
 
         ImGui::PopID();
     };

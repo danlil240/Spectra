@@ -28,9 +28,9 @@ struct WorkspaceData
 
     struct AxisState
     {
-        float       x_min = 0.0f, x_max = 1.0f;
-        float       y_min = 0.0f, y_max = 1.0f;
-        bool        auto_fit     = true;
+        double      x_min = 0.0, x_max = 1.0;
+        double      y_min = 0.0, y_max = 1.0;
+        bool        auto_fit     = true;   // the limits are the ones that show all data
         bool        grid_visible = true;
         std::string x_label;
         std::string y_label;
@@ -101,6 +101,8 @@ struct WorkspaceData
         // Data binding URI (optional "binding" key; see data_binding.hpp).
         // Layout files store this instead of the data.
         std::string binding;
+        // A reference line or band (not in the file).
+        bool reference = false;
         // Line series: DrawStyle / DenseLineMode (optional keys, default 0).
         int draw_style = 0;
         int dense_mode = 0;
@@ -188,14 +190,18 @@ struct WorkspaceData
     bool     layout_only    = false;
     uint32_t layout_version = 0;
     // Layouts: folders the bound CSV files were in when the layout was saved,
-    // absolute and relative to the layout file (same order, optional keys
-    // "data_dirs" / "data_dirs_rel").  CSV bindings store file names only;
-    // these let a layout saved away from its data find it again, on this
-    // machine (absolute) or in a moved / shared project folder (relative).
+    // relative to the layout file ("data_dirs_rel"), or absolute where there is
+    // no relative path ("data_dirs"; earlier versions wrote every folder there
+    // too).  Optional keys.  CSV bindings store file names only; these let a
+    // layout saved away from its data find it again.
     std::vector<std::string> data_dirs;
     std::vector<std::string> data_dirs_rel;
     // Workspaces: the data files that were open, absolute (optional key).
     std::vector<std::string> source_files;
+    // Layouts: the logs its ulog:// and log:// bindings were read from, by
+    // their paths from the layout's folder (absolute ones on another drive).
+    // Optional key "data_logs".
+    std::vector<std::string> data_logs;
 
     // Undo history metadata (not the actual actions — just count for UI display)
     size_t undo_count = 0;
@@ -295,17 +301,23 @@ class Workspace
                                  float                       inspector_width,
                                  bool                        nav_rail_expanded);
 
-    // Records @p abs_dirs (deduplicated) as the layout's data folders, with
-    // their paths relative to the folder of @p layout_path.
     // Where the data file @p saved (WorkspaceData::source_files) is now: there,
     // or below the folder of @p workspace_path when both were moved together.
     // @p saved itself when it is nowhere.
     static std::string find_source_file(const std::string& saved,
                                         const std::string& workspace_path);
 
+    // Records @p abs_dirs (deduplicated) as the layout's data folders, by
+    // their paths relative to the folder of @p layout_path.
     static void set_layout_data_dirs(WorkspaceData&                  data,
                                      const std::vector<std::string>& abs_dirs,
                                      const std::string&              layout_path);
+    // Records @p logs as the layout's data_logs, and gives their paths back.
+    static void                     set_layout_logs(WorkspaceData&                  data,
+                                                    const std::vector<std::string>& logs,
+                                                    const std::string&              layout_path);
+    static std::vector<std::string> layout_logs(const WorkspaceData& data,
+                                                const std::string&   layout_path);
     // Where to look for a layout's CSV files, in order: next to the layout,
     // its relative data folders, its absolute ones, then @p extra_dirs
     // (working directory, recent data folders).  No duplicates, no empties.
@@ -316,7 +328,9 @@ class Workspace
     // Turn captured workspace state into a shareable layout: sets layout_only,
     // and drops what belongs to this session or user rather than to the
     // dashboard (point counts, data tips, undo counts, modified flags,
-    // shortcut overrides, plugin state, last export directory).
+    // shortcut overrides, plugin state, last export directory).  Reference
+    // lines and bands that name no data source are dropped too: only their
+    // samples say what they show (the events and flight modes of a log).
     static void make_layout(WorkspaceData& data);
 
     // Build an empty figure for a layout figure: build_figure() plus axes

@@ -13,6 +13,7 @@
 
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -20,6 +21,8 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
+#include <new>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -35,6 +38,46 @@
 #include "doc_compare.hpp"
 #include "doc_fixture.hpp"
 #include "ui/workspace/figure_serializer.hpp"
+
+namespace
+{
+std::atomic<size_t> g_bytes{0};
+std::atomic<size_t> g_most{std::numeric_limits<size_t>::max()};
+}   // namespace
+
+// Not inlined: GCC would see free() on a pointer from operator new and warn.
+#if defined(__GNUC__)
+    #define NOT_INLINED __attribute__((noinline))
+#else
+    #define NOT_INLINED
+#endif
+
+// Counts what is allocated, and fails once when that is more than g_most.
+NOT_INLINED void* operator new(std::size_t n)
+{
+    if (g_bytes.fetch_add(n, std::memory_order_relaxed) + n <= g_most)
+        if (void* p = std::malloc(n ? n : 1))
+            return p;
+    g_most = std::numeric_limits<size_t>::max();
+    throw std::bad_alloc();
+}
+NOT_INLINED void* operator new(std::size_t n, const std::nothrow_t&) noexcept
+{
+    g_bytes.fetch_add(n, std::memory_order_relaxed);
+    return std::malloc(n ? n : 1);
+}
+NOT_INLINED void operator delete(void* p, const std::nothrow_t&) noexcept
+{
+    std::free(p);
+}
+NOT_INLINED void operator delete(void* p) noexcept
+{
+    std::free(p);
+}
+NOT_INLINED void operator delete(void* p, std::size_t) noexcept
+{
+    std::free(p);
+}
 
 using namespace spectra;
 using namespace spectra::doc;
@@ -561,6 +604,35 @@ TEST(DocImport, Version8RefusesTruncatedFiles)
         if (starts[i + 1] - starts[i] > 8)
         {
             EXPECT_FALSE(loads(bytes.substr(0, (starts[i] + starts[i + 1]) / 2)));
+        }
+    }
+}
+
+// Whatever a damaged file says about its lengths and counts, reading it ends
+// and takes little memory.
+TEST(DocImport, DamagedFilesAreReadWithinTheirSize)
+{
+    constexpr size_t LIMIT = size_t{64} << 20;
+    for (const char* name :
+         {"v7_all_types.spectra", "v7_v0.5.3_all_types.spectra", "v8_all_types.spectra"})
+    {
+        std::ifstream     in(fixture_path(name), std::ios::binary);
+        const std::string good{std::istreambuf_iterator<char>(in),
+                               std::istreambuf_iterator<char>()};
+        ASSERT_GT(good.size(), 1000u);
+        for (const uint32_t value : {0xFFFFFFFFu, 0x3FFFFFFFu, 0u})
+        {
+            for (size_t at = 8; at + 4 <= good.size(); ++at)
+            {
+                std::string bad = good;
+                std::memcpy(bad.data() + at, &value, sizeof(value));
+                g_bytes = 0;
+                g_most  = LIMIT;
+                loads(bad);
+                g_most = std::numeric_limits<size_t>::max();
+                EXPECT_LT(g_bytes, LIMIT)
+                    << name << ": " << std::hex << value << std::dec << " at " << at;
+            }
         }
     }
 }

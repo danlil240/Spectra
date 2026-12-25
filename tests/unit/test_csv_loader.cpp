@@ -662,9 +662,69 @@ TEST(CsvLoader, ACancelledParseStopsSoonWithoutData)
     EXPECT_LT(progress.load(), 1.0f);
 }
 
+TEST(CsvDates, CommonSpellings)
+{
+    const double at_ten = at_2024(1, 15, 10);
+    for (const auto& [cell, expected] : std::vector<std::pair<std::string, double>>{
+             {"2024-01-15 9:30", at_2024(1, 15, 9, 30)},
+             {"2024-01-15T9:30:15.250", at_2024(1, 15, 9, 30, 15.25)},
+             {"2024-01-15 9:30 PM", at_2024(1, 15, 21, 30)},
+             {"2024-1-5", at_2024(1, 5)},
+             {"2024/1/5 10:00", at_2024(1, 5, 10)},
+             {"2024-1-15 10:00:00Z", at_ten},
+             {"2024-01-15 10:00:00 UTC", at_ten},
+             {"2024-01-15 10:00 GMT", at_ten},
+             {"2024-01-15 12:00 UTC+02:00", at_ten},
+             {"2024-01-15 23:59:60", at_2024(1, 16)},
+             {"15 Jan 2024 10:00", at_ten},
+             {"15 January 2024 10:00:00", at_ten},
+             {"15-Jan-2024 10:00", at_ten},
+             {"15-JAN-24 10:00", at_ten},
+             {"2024-Jan-15 10:00", at_ten},
+             {"\"Jan 15, 2024 10:00\"", at_ten},
+             {"Jan 15 2024 10:00 AM", at_ten},
+             {"\"Mon, 15 Jan 2024 10:00:00 GMT\"", at_ten},
+             {"5 Sept 2024", at_2024(9, 5)},
+             {"10:00:00 UTC", 36000.0},
+         })
+    {
+        // Also as the first row: a date is no header.
+        const auto d = spectra::parse_csv_text("t,v\n" + cell + ",1\n" + cell + ",2\n");
+        const auto n = spectra::parse_csv_text(cell + ",1\n" + cell + ",2\n");
+        EXPECT_TRUE(d.is_datetime(0)) << cell;
+        EXPECT_FALSE(d.ambiguous_date(0)) << cell;
+        EXPECT_EQ(d.columns.at(0), (std::vector<double>{expected, expected})) << cell;
+        EXPECT_EQ(n.columns.at(0), (std::vector<double>{expected, expected})) << cell;
+    }
+    // The mornings of a day, next to its other hours.
+    const auto day =
+        spectra::parse_csv_text("t,v\n2024-01-15 9:30,1\n2024-01-15 9:45,2\n2024-01-15 10:00,3\n");
+    EXPECT_EQ(day.columns[0],
+              (std::vector<double>{at_2024(1, 15, 9, 30), at_2024(1, 15, 9, 45), at_ten}));
+    EXPECT_EQ(spectra::csv_problems(day), "");
+}
+
 TEST(CsvDates, OtherTextIsNoDate)
 {
-    for (const char* cell : {"31.02.2024", "1.2.3", "10.0.0.12", "25/25/2024", "12:75", "a:b"})
+    for (const char* cell : {"31.02.2024",
+                             "1.2.3",
+                             "10.0.0.12",
+                             "25/25/2024",
+                             "12:75",
+                             "a:b",
+                             "2024-13-1",
+                             "2024-1",
+                             "2024-01-15 25:00",
+                             "2024-01-15 9",
+                             "2024-01-15 10:00:61",
+                             "2024-01-15 10:00 UTX",
+                             "31 Feb 2024",
+                             "15 Jam 2024",
+                             "Jan 2024",
+                             "Jan 15",
+                             "15 Jan 2024 word",
+                             "Marker 5 2024",
+                             "1 mar"})
     {
         const auto d = spectra::parse_csv_text(std::string("k,v\n") + cell + ",1\n");
         EXPECT_FALSE(d.plottable(0)) << cell;
@@ -706,6 +766,238 @@ TEST(CsvLoader, AStrayQuoteLosesNoRows)
     ASSERT_TRUE(data.error.empty()) << data.error;
     EXPECT_EQ(data.columns[0], (std::vector<double>{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}));
     EXPECT_EQ(data.columns[1], (std::vector<double>{10.0, 20.0, 30.0, 40.0, 50.0, 60.0}));
+}
+
+// Oscilloscopes and loggers write their settings above the table.
+TEST(CsvLoader, TheTableBelowOtherLinesIsFound)
+{
+    const std::string rows = "-1e-4,0.5,1\n0,0.6,2\n1e-4,0.7,3\n2e-4,0.8,4\n";
+    using Names            = std::vector<std::string>;
+    const Names scope      = {"TIME", "CH1", "CH2"};
+    const Names numbered   = {"Column 1", "Column 2", "Column 3"};
+    struct Case
+    {
+        std::string text;
+        Names       headers;
+        size_t      line;   // of the names
+        size_t      rows = 4;
+    };
+    for (const Case& c : std::vector<Case>{
+             {"Model,DPO4054\nSample Interval,1e-6\nRecord Length,200\n\nTIME,CH1,CH2\n" + rows,
+              scope,
+              5},
+             {"Exported by Lab 3\nTIME,CH1,CH2\n" + rows, scope, 2},
+             {"Lab 3\n" + rows, numbered, 0},
+             {"Model,DPO4054\nLength,200\n\n" + rows, numbered, 0},
+             // The names may be numbers, or stand above their units.
+             {"Spectrometer\n\nwavelength,400,500\n" + rows, {"wavelength", "400", "500"}, 3},
+             {"Model,X\nTIME,CH1,CH2\ns,V,V\n" + rows, scope, 2, 5},
+             // As many cells as the table.
+             {"Model,DPO\nRate,1e-6\nTIME,CH1\n0,1\n1,2\n2,3\n3,4\n", {"TIME", "CH1"}, 3},
+             {"Model,DPO\nVertical,Volts\n\nTIME,CH1\n0,1\n1,2\n2,3\n3,4\n", {"TIME", "CH1"}, 4},
+             // One row of data only.
+             {"Model,DPO4054\nLength,1\nTIME,CH1,CH2\n0,1,2\n", scope, 3, 1},
+         })
+    {
+        for (const std::string separator : {",", ";", "\t"})
+        {
+            std::string text = c.text;
+            for (size_t at = 0; (at = text.find(',', at)) != std::string::npos; ++at)
+                text.replace(at, 1, separator);
+            const auto d = spectra::parse_csv_text(text);
+            EXPECT_EQ(d.error, "") << text;
+            EXPECT_EQ(d.headers, c.headers) << text;
+            EXPECT_EQ(d.header_line, c.line) << text;
+            EXPECT_EQ(d.num_rows, c.rows) << text;
+        }
+    }
+
+    // A long text says nothing about the separator below it.
+    std::string text;
+    for (int i = 0; i < 30; ++i)
+        text += "Note " + std::to_string(i) + ": probe, cable and load were checked\n";
+    text += "t x y\n";
+    for (int i = 0; i < 30; ++i)
+        text += std::to_string(i) + "  1.5  2\n";
+    const auto spaces = spectra::parse_csv_text(text);
+    EXPECT_EQ(spaces.headers, (Names{"t", "x", "y"}));
+    EXPECT_EQ(spaces.header_line, 31u);
+    EXPECT_EQ(spaces.num_rows, 30u);
+
+    // Tables of words and numbers begin with their first line, as they are.
+    for (const char* table : {"key,val\nfoo,1\nbar,2\nbaz,3\n",
+                              "time,level,msg,code\n1,INFO,a,\n2,WARN,b,\n3,INFO,c,4\n4,,,5\n"
+                              "5,,,6\n6,,,7\n",
+                              "name,a,b\nfoo,,\nbar,1,2\nbaz,2,3\nqux,3,4\n",
+                              "country,1990,1991\nA,1,2\nB,3,4\nC,5,6\n",
+                              "a,b\n1,2,3\n4,5,6\n7,8,9\n"})
+        EXPECT_EQ(spectra::parse_csv_text(table).header_line, 1u) << table;
+}
+
+// The first sample of a file without names may hold a word.
+TEST(CsvLoader, AFirstRowWithAWordIsNoHeader)
+{
+    for (const char* text : {"0,FAIL,0.0\n1,OK,0.5\n2,OK,1.0\n",
+                             "0,NA,3\n1,2,3\n2,3,3\n",
+                             "0,-,3\n1,2,3\n2,3,3\n",
+                             "null,1,3\n1,2,3\n2,3,3\n",
+                             "2024-01-01,on,3\n2024-01-02,off,3\n2024-01-03,off,3\n"})
+    {
+        const auto d = spectra::parse_csv_text(text);
+        EXPECT_EQ(d.num_rows, 3u) << text;
+        EXPECT_EQ(d.header(0), "Column 1") << text;
+        EXPECT_EQ(d.header_line, 0u) << text;
+    }
+    // Names that look like that are still names.
+    for (const char* text : {"1,b,c\n1,2,3\n2,3,3\n", "NA,b\n1,2\n2,3\n", ",a,b\n0,1,2\n1,2,3\n"})
+        EXPECT_EQ(spectra::parse_csv_text(text).header_line, 1u) << text;
+}
+
+TEST(CsvLoader, HeaderSeparatorAndDecimalSignCanBeChosen)
+{
+    using spectra::CsvOptions;
+    const auto read = [](const std::string& text, const CsvOptions& options)
+    { return spectra::parse_csv_text(text, nullptr, nullptr, options); };
+    const std::string text = "site,1\n\n# t,v\nstart,0\n0,1\n1,2\n";
+    auto              d    = read(text, {.header_line = 4});
+    EXPECT_EQ(d.headers, (std::vector<std::string>{"start", "0"}));
+    EXPECT_EQ(d.num_rows, 2u);
+    EXPECT_EQ(d.options, (CsvOptions{.header_line = 4}));
+    d = read(text, {.header_line = 3});   // a comment
+    EXPECT_EQ(d.headers, (std::vector<std::string>{"t", "v"}));
+    EXPECT_EQ(d.header_line, 3u);
+    EXPECT_EQ(d.num_rows, 3u);
+    d = read("FAIL,0\nOK,1\n", {.header_line = CsvOptions::NO_HEADER});
+    EXPECT_EQ(d.num_rows, 2u);
+    EXPECT_EQ(d.header(1), "Column 2");
+    EXPECT_NE(read(text, {.header_line = 9}).error, "");
+    // The lines to choose from.
+    using Line = std::pair<size_t, std::string>;
+    EXPECT_EQ(d.first_lines, (std::vector<Line>{{1, "FAIL,0"}, {2, "OK,1"}}));
+    EXPECT_EQ(read(text, {}).first_lines.at(1), (Line{3, "# t,v"}));
+
+    d = read("a|b;c\n1|2;3\n", {.separator = '|'});
+    EXPECT_EQ(d.headers, (std::vector<std::string>{"a", "b;c"}));
+
+    const std::string money = "a;b;c;d;e\n1.234;1.234,5;-12.345.678;1,5;1.23\n";
+    d                       = read(money, {.decimal = ','});
+    const auto cell         = [&](size_t c) { return d.columns.at(c).at(0); };
+    EXPECT_EQ(cell(0), 1234.0);
+    EXPECT_EQ(cell(1), 1234.5);
+    EXPECT_EQ(cell(2), -12345678.0);
+    EXPECT_EQ(cell(3), 1.5);
+    EXPECT_TRUE(std::isnan(cell(4)));
+    d = read(money, {});
+    EXPECT_EQ(cell(0), 1.234);
+    EXPECT_EQ(cell(3), 1.5);
+    d = read("a;b;c\n1,234;1,234.5e3;1,5\n", {.decimal = '.'});
+    EXPECT_EQ(cell(0), 1234.0);
+    EXPECT_EQ(cell(1), 1234500.0);
+    EXPECT_TRUE(std::isnan(cell(2)));
+
+    // For the layout that names the file.
+    for (const CsvOptions& o : {CsvOptions{},
+                                CsvOptions{.header_line = 0, .separator = '\t', .decimal = ','},
+                                CsvOptions{.header_line = 12, .separator = ' ', .decimal = '.'}})
+        EXPECT_EQ(spectra::csv_options_from_text(csv_options_text(o)), o) << csv_options_text(o);
+    EXPECT_EQ(csv_options_text(CsvOptions{}), "");
+    EXPECT_EQ(spectra::csv_options_from_text("header:x;foo;separator:dot;:;decimal"), CsvOptions{});
+}
+
+// A file of some MB is read in pieces at once.  Nothing may depend on where it
+// is cut.
+TEST(CsvLoader, ALargeFileReadsLikeASmallOne)
+{
+    constexpr int       ROWS = 300'000;
+    std::string         text = "t,v,day,clock,stamp,note\n";
+    std::vector<double> t;
+    std::vector<double> v;
+    std::vector<double> day;
+    std::vector<double> clock;
+    std::vector<double> stamp;
+    const double        nan = std::numeric_limits<double>::quiet_NaN();
+    for (int i = 0; i < ROWS; ++i)
+    {
+        if (i % 1000 == 7)
+            text += "\n# a comment\n";
+        t.push_back(i * 0.25);
+        v.push_back(i % 5 == 3 ? nan : -i / 1000.0);
+        // Both ways, but for the last one.
+        const int d = i == ROWS - 1 ? 13 : i % 12 + 1;
+        day.push_back(at_2024(3, d));
+        const int s = i % 86400;
+        clock.push_back(i);
+        // Digits that a number in the last row makes numbers.
+        stamp.push_back(i == ROWS - 1 ? 5.0 : 20240101000000.0 + s % 60);
+        text += std::format("{},{},{}/03/2024,{:02}:{:02}:{:02},{:.0f},{}\n",
+                            t.back(),
+                            i % 5 == 3 ? "NA" : std::format("{:.3f}", v.back()),
+                            d,
+                            s / 3600,
+                            s / 60 % 60,
+                            s % 60,
+                            stamp.back(),
+                            i == 200'000 ? "x,too,many" : "ok");
+    }
+    const auto same = [](const std::vector<double>& a, const std::vector<double>& b)
+    {
+        for (size_t i = 0; i < std::min(a.size(), b.size()); ++i)
+            if (a[i] != b[i] && !(std::isnan(a[i]) && std::isnan(b[i])))
+                return "row " + std::to_string(i) + ": " + std::to_string(a[i]) + " and "
+                       + std::to_string(b[i]);
+        return a.size() == b.size() ? std::string{} : "other number of rows";
+    };
+    const auto d = spectra::parse_csv_text(text);
+    ASSERT_EQ(d.error, "");
+    EXPECT_EQ(d.num_rows, static_cast<size_t>(ROWS));
+    EXPECT_EQ(same(d.columns[0], t), "");
+    EXPECT_EQ(same(d.columns[1], v), "");
+    EXPECT_EQ(same(d.columns[2], day), "");
+    EXPECT_EQ(d.date_order(2), spectra::CsvDateOrder::DayFirst);
+    EXPECT_FALSE(d.ambiguous_date(2));
+    EXPECT_EQ(same(d.columns[3], clock), "");
+    EXPECT_FALSE(d.is_datetime(4));
+    EXPECT_EQ(same(d.columns[4], stamp), "");
+    EXPECT_FALSE(d.plottable(5));
+    EXPECT_EQ(d.preview.size(), 8u);
+    EXPECT_EQ(d.long_rows, 1u);
+    EXPECT_EQ(d.first_long_line, 1u + 200'001u + 2 * 200u);
+    EXPECT_EQ(d.unreadable_cells, 0u);
+
+    // A field with many lines, wherever the cut is.
+    std::string notes = "v,note\n";
+    for (int i = 0; i < 100; ++i)
+    {
+        notes += std::to_string(i) + ",\"";
+        for (int line = 0; line < 3000; ++line)
+            notes += "1,2 of the text\n";
+        notes += "\"\n";
+    }
+    const auto quoted = spectra::parse_csv_text(notes);
+    EXPECT_EQ(quoted.num_rows, 100u);
+    EXPECT_EQ(quoted.columns[0].back(), 99.0);
+
+    // The first row decides that digits are no date, and so what a time is.
+    std::string digits = "a,b\n7,1\n";
+    for (int i = 0; i < 200'000; ++i)
+        digits += i % 2 == 0 ? "20240101000000,1\n" : "10:30,1\n";
+    const auto mixed = spectra::parse_csv_text(digits);
+    EXPECT_EQ(mixed.columns[0][1], 20240101000000.0);
+    EXPECT_EQ(mixed.columns[0].back(), 37800.0);
+}
+
+// A header with many names over many rows of one value.
+TEST(CsvLoader, AFileThatIsNoTableTakesLittleMemory)
+{
+    std::string text;
+    for (int i = 0; i < 20'000; ++i)
+        text += "c" + std::to_string(i) + ",";
+    text += "end\n";
+    for (int i = 0; i < 20'000; ++i)
+        text += "1\n";
+    const auto d = spectra::parse_csv_text(text);
+    EXPECT_NE(d.error.find("far fewer cells"), std::string::npos) << d.error;
+    EXPECT_TRUE(d.columns.empty());
 }
 
 TEST(CsvLoader, NumbersDoNotDependOnTheLocale)

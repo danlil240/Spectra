@@ -36,6 +36,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include <imgui_internal.h>
 
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/design_tokens.hpp"
@@ -1053,11 +1054,6 @@ void FileDialogService::draw()
             ImGui::PopStyleColor();
 
             ImGui::SetNextItemWidth(width);
-            if (prompt_focus_)
-            {
-                ImGui::SetKeyboardFocusHere();
-                prompt_focus_ = false;
-            }
             const std::string before = buffer.text;
             if (ImGui::InputText(
                     "##spectra_file_prompt_path",
@@ -1067,6 +1063,15 @@ void FileDialogService::draw()
                     prompt_input_callback,
                     this))
                 do_submit = true;
+            if (prompt_focus_)
+            {
+                // Not SetKeyboardFocusHere(): from the second time on it leaves
+                // the path unselected, and what is typed goes behind it.
+                ImGuiContext& g        = *ImGui::GetCurrentContext();
+                g.NavNextActivateId    = ImGui::GetItemID();
+                g.NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+                prompt_focus_          = false;
+            }
             if (before != buffer.text)
             {
                 // Typing changes the target: an armed overwrite no longer applies.

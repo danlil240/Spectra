@@ -276,6 +276,9 @@ using SeriesFill = std::function<bool(size_t index, Series& series)>;
 bool apply_document(const fb::FigureDocT& doc, Figure& figure, const SeriesFill& fill = {});
 
 // apply_document() in steps, for samples that arrive one buffer at a time:
+// Most rows or columns of a grid that a file or a message may ask for.
+inline constexpr int MAX_GRID_SIDE = 256;
+
 // build_document() builds the tree and sets every property once.  It returns
 // the new series by document position (nullptr for a type this build does not
 // know), or nothing when @p doc is malformed.  Give the series their samples,

@@ -23,6 +23,8 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <new>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -327,6 +329,42 @@ TEST(LogReaderRegistry, CustomFormatsCanBeRegisteredAndRemoved)
     std::filesystem::remove(path);
 }
 
+TEST(LogReaderRegistry, AReaderThatThrowsFailsToOpen)
+{
+    class ThrowingReader final : public LogReader
+    {
+       public:
+        explicit ThrowingReader(bool memory) : memory_(memory) {}
+        std::string_view format_name() const override { return "Throwing"; }
+        bool             open(const std::string&) override
+        {
+            if (memory_)
+                throw std::bad_alloc();
+            throw std::runtime_error("a decoder gave up");
+        }
+        const std::vector<LogField>& fields() const override { return fields_; }
+        bool                         read(size_t, LogSeries&) const override { return false; }
+
+       private:
+        bool                  memory_;
+        std::vector<LogField> fields_;
+    };
+    const std::string path = temp_path("data.throws");
+    write_bytes(path, {1, 2, 3});
+    for (const bool memory : {false, true})
+    {
+        LogReaderRegistry reg;
+        reg.register_format({"Throwing", {"throws"}},
+                            [memory] { return std::make_unique<ThrowingReader>(memory); });
+        std::string error;
+        EXPECT_EQ(reg.open(path, &error), nullptr);
+        EXPECT_EQ(error,
+                  memory ? "Throwing: Not enough memory to read this file"
+                         : "Throwing: a decoder gave up");
+    }
+    std::filesystem::remove(path);
+}
+
 // ─── ULog ────────────────────────────────────────────────────────────────────
 
 TEST(ULogLogReader, FixtureFieldsValuesAndTimestamps)
@@ -431,6 +469,68 @@ TEST(ULogLogReader, NestedTypesPaddingAndMultiInstance)
 
 // Positions and counters have more digits than a float: 47.3977419 degrees
 // would move in steps of 0.4 m, and microseconds since 1970 in steps of minutes.
+// Formats that no record can have: damage, not a reason to fill the memory.
+TEST(ULogLogReader, ImpossibleFormatsAreReportedAndTheRestIsRead)
+{
+    ULogBuilder builder;
+    builder.add_format("big:uint64_t timestamp;uint8_t[2147483647] a;float v;");
+    builder.add_format("wide:uint64_t timestamp;float[99999999999] a;");
+    builder.add_format("self:uint64_t timestamp;self again;float v;");
+    builder.add_format("nothing:");
+    builder.add_format("empty:uint64_t timestamp;nothing[2147483647] a;float v;");
+    builder.add_format("good:uint64_t timestamp;float[2] v;");
+    const std::vector<std::string> names = {"big", "wide", "self", "empty", "good"};
+    for (size_t i = 0; i < names.size(); ++i)
+        builder.add_subscription(0, static_cast<uint16_t>(i), names[i]);
+    const float v[2] = {1.5f, 2.5f};
+    for (uint64_t t = 1; t <= 40; ++t)
+        for (size_t i = 0; i < names.size(); ++i)
+            builder.add_data(static_cast<uint16_t>(i),
+                             t * 1000,
+                             reinterpret_cast<const uint8_t*>(v),
+                             sizeof(v));
+    const std::string path = builder.write_to_file(temp_path("impossible.ulg"));
+
+    ULogLogReader reader;
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    ASSERT_EQ(reader.fields().size(), 3u);
+    EXPECT_EQ(reader.fields()[0].full_name(), "empty/v");
+    EXPECT_EQ(reader.fields()[2].full_name(), "good/v[1]");
+    LogSeries s;
+    ASSERT_TRUE(reader.read(2, s));
+    ASSERT_EQ(s.values.size(), 40u);
+    EXPECT_EQ(s.values[39], 2.5);
+    ASSERT_EQ(reader.warnings().size(), 1u);
+    EXPECT_EQ(reader.warnings()[0],
+              "This log is damaged: the fields of big, self, wide are larger than a record can "
+              "be");
+    std::filesystem::remove(path);
+}
+
+// Each of these types holds six of the next: sized again for every field, the
+// last one was sized 6^14 times.
+TEST(ULogLogReader, NestedFormatsAreSizedOnce)
+{
+    ULogBuilder builder;
+    for (int i = 0; i < 14; ++i)
+    {
+        std::string format = "n" + std::to_string(i) + ":uint64_t timestamp;";
+        for (int f = 0; f < 6; ++f)
+            format += "n" + std::to_string(i + 1) + " f" + std::to_string(f) + ";";
+        builder.add_format(format);
+    }
+    builder.add_format("n14:float v;");
+    builder.add_subscription(0, 1, "n11");
+    const std::vector<uint8_t> record(1000, 0);
+    builder.add_data(1, 1000, record.data(), record.size());
+    const std::string path = builder.write_to_file(temp_path("nested.ulg"));
+
+    ULogLogReader reader;
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    EXPECT_GE(reader.fields().size(), 6u * 6u * 6u);
+    std::filesystem::remove(path);
+}
+
 TEST(ULogLogReader, WideNumbersKeepEveryDigit)
 {
     ULogBuilder b;
@@ -566,6 +666,34 @@ TEST(Ros2Msg, RejectsTruncatedAndUnsupportedData)
     EXPECT_FALSE(ros2msg::decode_cdr(wide, w.bytes(), count, {}, &error));
     EXPECT_EQ(leaves, 1u);
     EXPECT_NE(error.find("wstring"), std::string::npos);
+}
+
+// Nothing in a message bounds how many elements without a byte it can have.
+TEST(Ros2Msg, TypesWithoutAByteTakeNoTime)
+{
+    ros2msg::Schema schema;
+    std::string     text = "Empty[] e\nn0[4000000000] deep\nint32 after\n";
+    const auto      type = [&](const std::string& name, const std::string& fields)
+    { text += std::string(80, '=') + "\nMSG: a/" + name + "\n" + fields; };
+    type("Empty", "");
+    for (int i = 0; i < 25; ++i)
+    {
+        const std::string next = i < 24 ? "n" + std::to_string(i + 1) : "Empty";
+        type("n" + std::to_string(i), next + " a\n" + next + " b\n" + next + " c\n");
+    }
+    ASSERT_TRUE(schema.parse("a/M", text));
+    CdrWriter w;
+    w.put<uint32_t>(4294967280u).put<int32_t>(7);
+    std::vector<std::string> paths;
+    std::string              error;
+    EXPECT_TRUE(ros2msg::decode_cdr(
+        schema,
+        w.bytes(),
+        [&](std::string_view path, double, const ros2msg::FieldDef&) { paths.emplace_back(path); },
+        {},
+        &error))
+        << error;
+    EXPECT_EQ(paths, std::vector<std::string>{"after"});
 }
 
 // ─── MCAP ────────────────────────────────────────────────────────────────────
@@ -819,14 +947,205 @@ TEST(McapLogReader, NamesTheArraysItLeavesOut)
     options.max_array_elements = 1;
     McapLogReader reader(options);
     ASSERT_TRUE(reader.open(path)) << reader.last_error();
-    std::string all;
-    for (const auto& w : reader.warnings())
-        all += w + "\n";
-    EXPECT_NE(all.find("/telemetry: arrays with more than 1 values are not listed (cells)"),
-              std::string::npos)
-        << all;
-    EXPECT_NE(all.find("fixed"), std::string::npos) << all;
+    std::vector<std::string> names;
+    for (const auto& f : reader.left_out())
+        names.push_back(f.topic + " " + f.path + ": " + f.reason);
+    EXPECT_EQ(std::count(names.begin(),
+                         names.end(),
+                         "/telemetry cells: an array of 2 values; those with more than 1 are not "
+                         "listed"),
+              1);
+    EXPECT_EQ(std::count_if(names.begin(),
+                            names.end(),
+                            [](const std::string& n) { return n.rfind("/pose fixed: ", 0) == 0; }),
+              1);
+    EXPECT_EQ(reader.warnings().size(), 1u) << "only the topic that cannot be read";
     std::filesystem::remove(path);
+}
+
+// What a power loss leaves: the file ends inside a record.
+TEST(McapLogReader, ACutRecordingSaysHowFarItWasRead)
+{
+    const std::string path =
+        write_mcap_fixture("cut.mcap", false, mcap::Compression::None, true, 2000);
+    const auto size = std::filesystem::file_size(path);
+    std::filesystem::resize_file(path, size * 4 / 5);
+    McapLogReader reader;
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    LogSeries s;
+    ASSERT_TRUE(reader.read(field_index(reader, "/telemetry", "speed"), s));
+    ASSERT_LT(s.time.size(), 2000u);
+    const double read = s.time.back() - s.time.front();
+    ASSERT_GT(read, 100.0);
+    ASSERT_EQ(reader.warnings().size(), 2u);   // and the topic that cannot be read
+    const std::string& cut   = reader.warnings()[0];
+    const std::string  until = "The recording is incomplete: it was read up to ";
+    ASSERT_EQ(cut.rfind(until, 0), 0u) << cut;
+    EXPECT_NEAR(std::stod(cut.substr(until.size())), read, 0.2) << cut;
+
+    std::filesystem::resize_file(path, 200);
+    EXPECT_FALSE(reader.open(path));
+    EXPECT_EQ(reader.last_error(), "The file was cut off before its first message");
+    std::filesystem::remove(path);
+}
+
+namespace
+{
+struct JsonMessage
+{
+    int         channel = 0;
+    double      time    = 0.0;
+    std::string text;
+};
+
+// One JSON channel per topic; `schemas` gives each the text of its schema.
+std::string write_json_mcap(const std::string&              name,
+                            const std::vector<std::string>& topics,
+                            const std::vector<std::string>& schemas,
+                            const std::vector<JsonMessage>& messages)
+{
+    const std::string       path = temp_path(name);
+    mcap::McapWriter        writer;
+    mcap::McapWriterOptions opts("spectra-test");
+    opts.compression = mcap::Compression::None;
+    EXPECT_TRUE(writer.open(path, opts).ok());
+    std::vector<mcap::ChannelId> ids;
+    for (size_t i = 0; i < topics.size(); ++i)
+    {
+        mcap::Schema schema("Value", "jsonschema", schemas[i]);
+        writer.addSchema(schema);
+        mcap::Channel channel(topics[i], "json", schema.id);
+        writer.addChannel(channel);
+        ids.push_back(channel.id);
+    }
+    for (const JsonMessage& message : messages)
+    {
+        mcap::Message m;
+        m.channelId   = ids[static_cast<size_t>(message.channel)];
+        m.logTime     = static_cast<uint64_t>(message.time * 1e9);
+        m.publishTime = m.logTime;
+        m.data        = reinterpret_cast<const std::byte*>(message.text.data());
+        m.dataSize    = message.text.size();
+        EXPECT_TRUE(writer.write(m).ok());
+    }
+    writer.close();
+    return path;
+}
+}   // namespace
+
+TEST(McapLogReader, ADeeplyNestedMessageIsSkipped)
+{
+    constexpr size_t  DEPTH = 200'000;
+    const std::string deep =
+        R"({"v": 1, "z": )" + std::string(DEPTH, '[') + "2" + std::string(DEPTH, ']') + "}";
+    const std::string path =
+        write_json_mcap("deep.mcap", {"/a"}, {"{}"}, {{0, 1.0, deep}, {0, 2.0, R"({"v": 3})"}});
+    McapLogReader reader;
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    ASSERT_EQ(reader.fields().size(), 1u);
+    EXPECT_EQ(reader.fields()[0].sample_count, 2u);
+    ASSERT_EQ(reader.warnings().size(), 1u);
+    EXPECT_EQ(reader.warnings()[0],
+              "/a: 1 message(s) could not be fully decoded (nested too deeply)");
+    std::filesystem::remove(path);
+}
+
+// Every publisher of a topic can have a channel of its own.
+TEST(McapLogReader, ChannelsOfOneTopicAreOneListOfFieldsOrNamedApart)
+{
+    const auto        value = [](double v) { return "{\"v\": " + std::to_string(v) + "}"; };
+    const std::string path  = write_json_mcap("same_topic.mcap",
+                                              {"/a", "/a", "/a", "/b"},
+                                              {"{}", "{}", R"({"other": 1})", "{}"},
+                                              {{0, 1.0, value(0)},
+                                               {2, 1.0, value(100)},
+                                               {1, 3.0, value(2)},
+                                               {0, 2.0, value(1)},
+                                               {3, 2.0, value(7)},
+                                               {2, 2.0, value(101)}});
+    McapLogReader     reader;
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    ASSERT_EQ(reader.fields().size(), 3u);
+    EXPECT_EQ(reader.fields()[0].full_name(), "/a/v");
+    EXPECT_EQ(reader.fields()[1].full_name(), "/a (2)/v");
+    EXPECT_EQ(reader.fields()[2].full_name(), "/b/v");
+    LogSeries s;
+    ASSERT_TRUE(reader.read(0, s));
+    EXPECT_EQ(s.time, (std::vector<double>{1, 2, 3}));
+    EXPECT_EQ(s.values, (std::vector<double>{0, 1, 2}));
+    ASSERT_TRUE(reader.read(1, s));
+    EXPECT_EQ(s.values, (std::vector<double>{100, 101}));
+    std::filesystem::remove(path);
+}
+
+// Fields that come and go, in any order.
+TEST(McapLogReader, FieldsInAnotherOrderKeepTheirValues)
+{
+    const std::string path = write_json_mcap("orders.mcap",
+                                             {"/a"},
+                                             {"{}"},
+                                             {{0, 1.0, R"({"b": 1, "c": 10})"},
+                                              {0, 2.0, R"({"a": 5, "c": 11})"},
+                                              {0, 3.0, R"({"a": 6, "b": 2, "c": 12})"},
+                                              {0, 4.0, R"({"c": 13})"}});
+    McapLogReader     reader;
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    const auto values = [&](const char* name)
+    {
+        LogSeries s;
+        EXPECT_TRUE(reader.read(field_index(reader, "/a", name), s));
+        return s;
+    };
+    EXPECT_EQ(values("a").values, (std::vector<double>{5, 6}));
+    EXPECT_EQ(values("a").time, (std::vector<double>{2, 3}));
+    EXPECT_EQ(values("b").values, (std::vector<double>{1, 2}));
+    EXPECT_EQ(values("b").time, (std::vector<double>{1, 3}));
+    EXPECT_EQ(values("c").values, (std::vector<double>{10, 11, 12, 13}));
+    std::filesystem::remove(path);
+}
+
+// The library allocates the size a chunk says it unpacks to.
+TEST(McapLogReader, AChunkOfAnImpossibleSizeIsRefused)
+{
+    std::vector<mcap::Compression> kinds = {mcap::Compression::None};
+    #ifndef MCAP_COMPRESSION_NO_LZ4
+    kinds.push_back(mcap::Compression::Lz4);
+    #endif
+    #ifndef MCAP_COMPRESSION_NO_ZSTD
+    kinds.push_back(mcap::Compression::Zstd);
+    #endif
+    for (const auto kind : kinds)
+    {
+        for (const bool summary : {true, false})
+        {
+            const std::string path = write_mcap_fixture("bad_chunk.mcap", true, kind, summary);
+            std::string       bytes;
+            {
+                std::ifstream in(path, std::ios::binary);
+                bytes.assign(std::istreambuf_iterator<char>(in), {});
+            }
+            // Records: a byte for the type, eight for the length, the content.
+            size_t at = 8;
+            while (at < bytes.size() && bytes[at] != 6)
+            {
+                uint64_t length = 0;
+                std::memcpy(&length, bytes.data() + at + 1, sizeof(length));
+                at += 1 + 8 + static_cast<size_t>(length);
+            }
+            ASSERT_LT(at, bytes.size());
+            for (const uint64_t size : {uint64_t{2} << 30, uint64_t{1} << 40, ~uint64_t{0}})
+            {
+                std::memcpy(bytes.data() + at + 9 + 16, &size, sizeof(size));
+                write_bytes(path, {bytes.begin(), bytes.end()});
+                LogReaderRegistry reg;
+                register_builtin_log_readers(reg);
+                std::string error;
+                EXPECT_EQ(reg.open(path, &error), nullptr);
+                EXPECT_EQ(error, "MCAP: A chunk of this file is damaged");
+            }
+            std::filesystem::remove(path);
+        }
+    }
 }
 
 TEST(McapLogReader, RejectsNonMcapFiles)

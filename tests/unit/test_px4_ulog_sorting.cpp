@@ -12,6 +12,7 @@
 #include "ui/theme/theme.hpp"
 #include "adapters/px4/ui/ulog_file_panel.hpp"
 #include "io/logs/ulog_log_reader.hpp"
+#include "ulog_builder.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -63,7 +64,7 @@ std::vector<std::string> names_in(const ULogReader& reader, const std::vector<si
 class PanelDriver
 {
    public:
-    explicit PanelDriver(ULogFilePanel& panel) : panel_(panel)
+    explicit PanelDriver(ULogFilePanel& panel, float width = 880.0f) : panel_(panel), width_(width)
     {
         ctx_           = ImGui::CreateContext();
         ImGuiIO& io    = ImGui::GetIO();
@@ -95,7 +96,7 @@ class PanelDriver
         // Dock the panel into a host dockspace, as spectra-px4's layout does:
         // a floating panel is treated as torn off and moved to an OS window.
         ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(880.0f, 680.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(width_, 680.0f), ImGuiCond_Always);
         ImGui::Begin(
             "Px4TestHost",
             nullptr,
@@ -197,6 +198,7 @@ class PanelDriver
 
    private:
     ULogFilePanel& panel_;
+    float          width_;
     ImGuiContext*  ctx_ = nullptr;
 };
 
@@ -337,7 +339,12 @@ TEST_F(Px4UlogSortingTest, ClickToSortParametersTable)
                                         "SYS_HAS_MAG",
                                         "BAT_LOW_THR"}));
 
-    // Type: "float" before "int32", file order within a type.
+    // Type, once its column is shown: "float" before "int32", file order
+    // within a type.
+    EXPECT_FALSE(ui.sortable_table()->Columns[1].IsEnabled);
+    ui.sortable_table()->Columns[1].IsUserEnabledNextFrame = true;
+    ui.frame();
+    ui.frame();
     ui.click(ui.header_center(1));
     ASSERT_TRUE(ui.sort_state(col, asc));
     EXPECT_EQ(col, 1);
@@ -395,6 +402,78 @@ TEST_F(Px4UlogSortingTest, ReopeningChangedLogResorts)
 
     std::error_code ec;
     fs::remove(tmp, ec);
+}
+
+// A comparison adds rows that only the other log has: they count, and are not
+// taken for parameters of this one.
+TEST_F(Px4UlogSortingTest, ParametersOfBothLogsAreCounted)
+{
+    const std::string path = (fs::temp_directory_path() / "spectra_px4_other_params.ulg").string();
+    ULogBuilder       builder;
+    builder.add_param_float("MC_ROLL_P", 7.0f);
+    builder.add_param_float("ONLY_THERE_A", 1.0f);
+    builder.add_param_float("ONLY_THERE_B", 2.0f);
+    builder.write_to_file(path);
+    spectra::logs::ULogLogReader other;
+    ASSERT_TRUE(other.open(path)) << other.last_error();
+    const Px4LogFields other_fields(other);
+
+    ULogFilePanel panel(reader_, fields_);
+    panel.set_comparison(&other.ulog(), &other_fields, "other");
+    PanelDriver ui(panel);
+    ui.open_parameters_tab();
+    if (HasFatalFailure())
+        return;
+    std::string text;
+    ui.frame(ImVec2(-1.0f, -1.0f), false, &text);
+    EXPECT_NE(text.find("10 parameters: 8 here, 2 only in the other log"), std::string::npos)
+        << text;
+
+    ParamFilter filter;
+    filter.text = "ONLY_THERE";
+    panel.set_parameter_filter(filter);
+    ui.frame(ImVec2(-1.0f, -1.0f), false, &text);
+    EXPECT_NE(text.find("Showing 2 of 10 parameters"), std::string::npos) << text;
+    fs::remove(path);
+}
+
+// In a docked panel of 340 pixels a table leaves 100 to the text of a message.
+TEST_F(Px4UlogSortingTest, MessagesWrapInANarrowPanel)
+{
+    const std::string path = (fs::temp_directory_path() / "spectra_px4_messages.ulg").string();
+    std::string       lengthy;
+    for (int i = 0; i < 40; ++i)
+        lengthy += "Preflight ";   // 400 characters of 7 pixels
+    ULogBuilder builder;
+    builder.add_log_message('3', 1'000'000, lengthy);
+    builder.add_log_message('6', 2'000'000, "Armed");
+    builder.write_to_file(path);
+    spectra::logs::ULogLogReader log;
+    ASSERT_TRUE(log.open(path)) << log.last_error();
+    const Px4LogFields fields(log);
+
+    ULogFilePanel       panel(log.ulog(), fields);
+    std::vector<double> seeks;
+    panel.set_seek_callback([&](double t) { seeks.push_back(t); });
+    PanelDriver  ui(panel, 340.0f);
+    const ImVec2 tab = ui.tab_center("Messages");
+    ASSERT_LT(tab.x, 340.0f) << "every tab is in view";
+    ui.click(tab);
+
+    ImGuiWindow* list = nullptr;
+    for (ImGuiWindow* w : GImGui->Windows)
+        if (w->Active && std::strstr(w->Name, "LogList"))
+            list = w;
+    ASSERT_NE(list, nullptr);
+    // 280 pixels hold 4 of the words: ten lines and the one of the time.
+    const float line = ImGui::GetTextLineHeight();
+    const float x    = list->Pos.x + 100.0f;
+    const float y    = list->DC.CursorStartPos.y;
+    ui.click(ImVec2(x, y + line * 9.5f));
+    EXPECT_EQ(seeks, (std::vector<double>{1.0}));
+    EXPECT_GT(list->ContentSize.y, line * 12.0f);
+    EXPECT_LE(list->ContentSize.x, list->Size.x);
+    fs::remove(path);
 }
 
 // The Logs panel filters the tree with its own search box: the message for "no

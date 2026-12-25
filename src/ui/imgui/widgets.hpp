@@ -40,7 +40,8 @@ SectionAnimState& get_section_anim(const char* id);
 // Section header with collapsible state and smooth chevron animation.
 // Returns true if the section is open (content should be drawn).
 // When animated=true, content fades in/out with smooth height clipping.
-bool section_header(const char* label, bool* open, ImFont* font = nullptr);
+// @p as_written: for a name of the user's, which is not turned into capitals.
+bool section_header(const char* label, bool* open, ImFont* font = nullptr, bool as_written = false);
 
 // Begin/end animated section content. Call after section_header returns true.
 // begin_animated_section returns false if the section is fully collapsed

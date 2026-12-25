@@ -70,6 +70,23 @@ struct Fixture
         OpsUndo::install(undo, OpsUndo::Figures{host.figure_ids, host.figure});
     }
 
+    // As FigureManager::create_figure() and queue_close_for_undo().
+    FigureId open()
+    {
+        const FigureId id = next++;
+        figures[id]       = std::make_unique<Figure>();
+        return id;
+    }
+    std::function<void()> close(FigureId id)
+    {
+        ++closed;
+        auto kept = std::make_shared<std::unique_ptr<Figure>>(std::move(figures.at(id)));
+        figures.erase(id);
+        return [this, id, kept] { figures[id] = std::move(*kept); };
+    }
+    FigureId next   = 2;
+    int      closed = 0;
+
     Figure&             fig() { return *figures[1]; }
     Axes&               ax() { return *figures[1]->axes_mut()[0]; }
     series_ops::AxesRef ref() { return {1, &ax()}; }
@@ -512,21 +529,13 @@ TEST(PlotKindHistogramUndo, NoRoomOpensAFigureThatUndoCloses)
     auto& line = f.ax().line(ramp(40), ramp(40));
     f.fig().subplot(2, 1, 2).line(ramp(3), ramp(3));
     f.fig().share_x(ShareAxes::All);
-    FigureId next   = 2;
-    int      opened = 0;
-    int      closed = 0;
-    auto     open   = [&](std::function<void(FigureId)> on_created)
+    int        opened = 0;
+    const auto open   = [&](const std::function<void(FigureId)>& on_created)
     {
         ++opened;
-        const FigureId id = next++;
-        f.figures[id]     = std::make_unique<Figure>();
-        on_created(id);
+        on_created(f.open());
     };
-    auto close = [&](FigureId id)
-    {
-        ++closed;
-        f.figures.erase(id);
-    };
+    const auto close = [&](FigureId id) { return f.close(id); };
     const auto r =
         plot_histograms(f.host, 1, &f.ax(), {hist_of(line)}, "v", open, close, "Plot as Histogram");
     ASSERT_EQ(r.place, HistogramPlace::NewFigure);
@@ -536,25 +545,25 @@ TEST(PlotKindHistogramUndo, NoRoomOpensAFigureThatUndoCloses)
     EXPECT_EQ(f.figures[2]->axes()[0]->ylabel(), "Count");
 
     ASSERT_TRUE(f.undo.undo());
-    EXPECT_EQ(closed, 1);
+    EXPECT_EQ(f.closed, 1);
     EXPECT_EQ(f.figures.size(), 1u);   // the figure it opened is gone
 
-    ASSERT_TRUE(f.undo.redo());   // a new figure, the same histogram
-    EXPECT_EQ(opened, 2);
+    ASSERT_TRUE(f.undo.redo());   // the same figure, the same histogram
+    EXPECT_EQ(opened, 1);
     ASSERT_EQ(f.figures.size(), 2u);
-    ASSERT_TRUE(f.figures.count(3));
-    ASSERT_EQ(f.figures[3]->axes()[0]->series().size(), 1u);
-    EXPECT_NE(dynamic_cast<HistogramSeries*>(f.figures[3]->axes()[0]->series()[0].get()), nullptr);
+    ASSERT_TRUE(f.figures.count(2));
+    ASSERT_EQ(f.figures[2]->axes()[0]->series().size(), 1u);
+    EXPECT_NE(dynamic_cast<HistogramSeries*>(f.figures[2]->axes()[0]->series()[0].get()), nullptr);
 
     // Something else was put in that figure since: undo keeps the figure.
-    f.figures[3]->axes_mut()[0]->line(ramp(3), ramp(3));
+    f.figures[2]->axes_mut()[0]->line(ramp(3), ramp(3));
     ASSERT_TRUE(f.undo.undo());
-    EXPECT_EQ(closed, 1);
-    ASSERT_TRUE(f.figures.count(3));
-    EXPECT_EQ(f.figures[3]->axes()[0]->series().size(), 1u);   // only the line
+    EXPECT_EQ(f.closed, 1);
+    ASSERT_TRUE(f.figures.count(2));
+    EXPECT_EQ(f.figures[2]->axes()[0]->series().size(), 1u);   // only the line
     ASSERT_TRUE(f.undo.redo());
-    EXPECT_EQ(opened, 2);   // back in the same figure
-    EXPECT_EQ(f.figures[3]->axes()[0]->series().size(), 2u);
+    EXPECT_EQ(opened, 1);   // back in the same figure
+    EXPECT_EQ(f.figures[2]->axes()[0]->series().size(), 2u);
 }
 
 // ─── Targets ────────────────────────────────────────────────────────────────
@@ -858,7 +867,6 @@ TEST(PlotKindCsv, HistogramImportUndoRemovesItsSubplots)
     plot_as_one_step(
         f.host,
         {},
-        {},
         "Plot CSV columns",
         [&]()
         {
@@ -893,47 +901,29 @@ TEST(PlotKindCsv, HistogramImportUndoClosesTheFigureItOpened)
 {
     const auto data = csv("t,a\n0,1\n1,2\n2,3\n3,3\n");
     Fixture    f;
-    FigureId   next   = 2;
-    int        opened = 0;
-    int        closed = 0;
-    auto       open   = [&](std::function<void(FigureId)> on_created)
-    {
-        ++opened;
-        const FigureId id = next++;
-        f.figures[id]     = std::make_unique<Figure>();
-        on_created(id);
-    };
-    auto close = [&](FigureId id)
-    {
-        ++closed;
-        f.figures.erase(id);
-    };
     // The window opens a figure for the import (no room in the active one).
-    plot_as_one_step(f.host,
-                     open,
-                     close,
-                     "Plot CSV columns",
-                     [&]()
-                     {
-                         const FigureId id = next++;
-                         f.figures[id]     = std::make_unique<Figure>();
-                         plot_csv_selection(*f.figures[id],
-                                            nullptr,
-                                            request_for(data, {1}, PlotKind::Histogram));
-                     });
+    plot_as_one_step(
+        f.host,
+        [&](FigureId id) { return f.close(id); },
+        "Plot CSV columns",
+        [&]()
+        {
+            plot_csv_selection(*f.figures[f.open()],
+                               nullptr,
+                               request_for(data, {1}, PlotKind::Histogram));
+        });
     ASSERT_EQ(f.figures.size(), 2u);
     ASSERT_TRUE(f.figures.count(2));
     const std::string xlabel = f.figures[2]->axes()[0]->xlabel();
 
     ASSERT_TRUE(f.undo.undo());
-    EXPECT_EQ(closed, 1);
+    EXPECT_EQ(f.closed, 1);
     EXPECT_EQ(f.figures.size(), 1u);
     EXPECT_EQ(f.ax().series().size(), 0u);
 
     ASSERT_TRUE(f.undo.redo());
-    EXPECT_EQ(opened, 1);
-    ASSERT_TRUE(f.figures.count(3));
-    Axes* ax = f.figures[3]->axes()[0].get();
+    ASSERT_TRUE(f.figures.count(2));
+    Axes* ax = f.figures[2]->axes()[0].get();
     ASSERT_NE(ax, nullptr);
     ASSERT_EQ(ax->series().size(), 1u);
     EXPECT_NE(dynamic_cast<HistogramSeries*>(ax->series()[0].get()), nullptr);
@@ -941,8 +931,53 @@ TEST(PlotKindCsv, HistogramImportUndoClosesTheFigureItOpened)
     EXPECT_EQ(ax->ylabel(), "Count");
 
     ASSERT_TRUE(f.undo.undo());
-    EXPECT_EQ(closed, 2);
+    EXPECT_EQ(f.closed, 2);
     EXPECT_EQ(f.figures.size(), 1u);
+}
+
+// Undo back past the plot that opened the figure, then redo all of it.
+TEST(PlotKindCsv, StepsAfterTheFirstPlotAreRedoneToo)
+{
+    const auto data = csv("t,a,b\n0,1,5\n1,2,4\n2,3,9\n");
+    Fixture    f;
+    plot_as_one_step(
+        f.host,
+        [&](FigureId id) { return f.close(id); },
+        "Plot CSV columns",
+        [&]() {
+            plot_csv_selection(*f.figures[f.open()],
+                               nullptr,
+                               request_for(data, {1}, PlotKind::Line));
+        });
+    Figure* fig = f.figures.at(2).get();
+    {
+        const series_ops::AddedSeriesRecorder step(f.host, "Plot from Data panel");
+        plot_csv_selection(*fig, nullptr, request_for(data, {2}, PlotKind::Line));
+    }
+    ASSERT_TRUE(edit(&f.undo,
+                     *fig,
+                     "Rename series",
+                     [&]() { fig->axes()[0]->series()[0]->label("renamed"); }));
+    fig->axes_mut()[0]->xlim(0.5, 1.5);
+    ASSERT_EQ(f.undo.undo_count(), 3u);
+
+    for (int i = 0; i < 3; ++i)
+    {
+        ASSERT_TRUE(f.undo.undo());
+    }
+    ASSERT_EQ(f.figures.size(), 1u);
+    for (int i = 0; i < 3; ++i)
+    {
+        ASSERT_TRUE(f.undo.redo());
+    }
+
+    ASSERT_TRUE(f.figures.count(2));
+    const Axes& ax = *f.figures[2]->axes()[0];
+    ASSERT_EQ(ax.series().size(), 2u);
+    EXPECT_EQ(ax.series()[0]->label(), "renamed");
+    EXPECT_EQ(ax.series()[1]->label(), "b");
+    EXPECT_EQ(ax.xlabel(), "t");
+    EXPECT_EQ(ax.x_limits().min, 0.5);   // and the view it had
 }
 
 // ─── Data panel "Plot as" ───────────────────────────────────────────────────

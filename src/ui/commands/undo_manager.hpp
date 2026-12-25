@@ -53,8 +53,10 @@ struct UndoAction
     // its actions).  A step of the view history has its figure as `owner`.
     std::vector<FigureId> figures{};
 
-    // Undo closes the figure this action opened; redo opens another one.
-    bool opens_figure = false;
+    // Undo closes the figure this action opened, redo opens it again.  In
+    // between `closed` holds what `figures` had.
+    bool                  opens_figure = false;
+    std::vector<FigureId> closed{};
 
     // Whether removing `token`'s actions must drop this one.
     bool owned_by(const void* token) const;

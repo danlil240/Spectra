@@ -41,6 +41,7 @@ struct DataField
     std::string detail;             // secondary text (sample count, unit, rate, ...)
     uint64_t    key      = 0;       // provider-defined, stable while the source exists
     bool        disabled = false;   // listed but not plottable (e.g. a text column)
+    std::string reason{};           // why it is disabled ("" = it is not numeric)
 
     bool operator==(const DataField&) const = default;
 };
@@ -61,7 +62,9 @@ struct DataSource
     std::string            detail;
     uint64_t               key   = 0;
     State                  state = State::Static;
-    std::vector<DataField> fields;   // fields sharing a group are contiguous
+    std::vector<DataField> fields;      // fields sharing a group are contiguous
+    std::string            tooltip{};   // more about it, under its name ("" = nothing)
+    std::string            warning{};   // something is wrong with it: marked on its row
 
     bool operator==(const DataSource&) const = default;
 };

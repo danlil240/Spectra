@@ -3,6 +3,7 @@
 #include "log_browser_panel.hpp"
 
 #include "core/bidi.hpp"
+#include "core/data_binding.hpp"
 #include "ui/app/launch_files.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
@@ -17,7 +18,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <exception>
 #include <filesystem>
 #include <future>
 #include <span>
@@ -45,9 +45,60 @@ struct LogBrowserPanel::LoadJob
     uint64_t                       size = 0;
     std::atomic<uint64_t>          bytes_read{0};
     std::atomic<bool>              cancel{false};
-    std::string                    exception;   // what() of one thrown while reading
-    std::future<bool>              result;      // last: its destructor waits for the worker
+
+    std::future<bool> result;   // last: its destructor waits for the worker
 };
+
+namespace
+{
+
+constexpr std::string_view ULOG_FORMAT = "ULog";
+
+// Topics of a ULog are named "sensor_gps[1]" for the instance 1, their bindings
+// "sensor_gps/1".
+std::string field_binding(const sl::LogReader& reader, const sl::LogField& field)
+{
+    DataBinding b;
+    b.scheme = reader.format_name() == ULOG_FORMAT ? BindingScheme::Ulog : BindingScheme::Log;
+    b.source = field.topic;
+    b.field  = field.path;
+    if (const size_t at = b.source.rfind('[');
+        b.scheme == BindingScheme::Ulog && at != std::string::npos && b.source.ends_with(']'))
+    {
+        b.source.pop_back();
+        b.source[at] = '/';
+    }
+    return format_data_binding(b);
+}
+
+std::optional<size_t> find_bound_field(const sl::LogReader& reader, const DataBinding& binding)
+{
+    const bool ulog = reader.format_name() == ULOG_FORMAT;
+    if (binding.scheme != (ulog ? BindingScheme::Ulog : BindingScheme::Log))
+        return std::nullopt;
+    std::string topic = binding.source;
+    if (const size_t at = topic.rfind('/'); ulog && at != std::string::npos)
+    {
+        topic[at] = '[';
+        topic += ']';
+    }
+    return reader.find_field(topic, binding.field);
+}
+
+// The samples of a field, on the time base of `ax`.
+template <typename XySeries>
+void set_log_samples(Axes& ax, XySeries& series, const sl::LogSeries& data)
+{
+    // Log time reads as seconds from the start of the recording (an MCAP log
+    // time is a Unix timestamp); "X axis as date/time" switches to dates.  The
+    // first samples on the axes set the origin (QA S1-21).
+    const double shift = log_time_shift(ax, data.time.front());
+    series.set_x(std::span<const double>(data.time));
+    series.set_y(std::span<const double>(data.values));
+    series.x_offset(series.x_offset() - shift);
+}
+
+}   // namespace
 
 LogBrowserPanel::LogBrowserPanel() = default;
 LogBrowserPanel::~LogBrowserPanel()
@@ -138,19 +189,7 @@ void LogBrowserPanel::start_next_load()
         return;
     LoadJob& job = *loads_.front();
     job.reader->set_load_hooks({&job.bytes_read, &job.cancel});
-    job.result = std::async(std::launch::async,
-                            [&job]
-                            {
-                                try
-                                {
-                                    return job.reader->open(job.path);
-                                }
-                                catch (const std::exception& e)
-                                {
-                                    job.exception = e.what();
-                                    return false;
-                                }
-                            });
+    job.result = std::async(std::launch::async, [&job] { return job.reader->try_open(job.path); });
 }
 
 bool LogBrowserPanel::is_loading(const std::string& path) const
@@ -201,8 +240,7 @@ void LogBrowserPanel::poll_loading()
     else if (!read)
     {
         state = OpenState::Failed;
-        set_status(std::string(job->reader->format_name()) + ": "
-                       + (job->exception.empty() ? job->reader->last_error() : job->exception),
+        set_status(std::string(job->reader->format_name()) + ": " + job->reader->last_error(),
                    true);
     }
     else
@@ -244,6 +282,8 @@ void LogBrowserPanel::add_file(const std::string& path, std::unique_ptr<sl::LogR
     SPECTRA_LOG_INFO("logs", "{}{}", msg, hint);
     set_status(msg + hint, false);
     hint_size_ = hint.size();
+    if (files_changed_)
+        files_changed_(path);
 }
 
 void LogBrowserPanel::make_view(OpenFile& file)
@@ -344,6 +384,8 @@ void LogBrowserPanel::close_file(uint32_t file_id)
                                 files_.end(),
                                 [&](const OpenFile& f) { return f.id == file_id; }),
                  files_.end());
+    if (files_changed_)
+        files_changed_("");
 }
 
 const LogBrowserPanel::OpenFile* LogBrowserPanel::find_file(uint32_t file_id) const
@@ -399,16 +441,10 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
     const bool first_series = ax->series().empty();
     // A view the user zoomed or panned stays (QA S1-04).
     const bool keep_view = !first_series && view_differs_from_fit(*ax);
-    // Log time reads as seconds from the start of the recording (an MCAP log
-    // time is a Unix timestamp); "X axis as date/time" switches to dates.
-    // Taken before the line is added: the first series of the axes sets the
-    // origin (QA S1-21).
-    const double time_shift = log_time_shift(*ax, data.time.front());
-    auto&        line       = ax->line();
-    line.set_x(std::span<const double>(data.time));
-    line.set_y(std::span<const double>(data.values));
-    line.x_offset(line.x_offset() - time_shift);
+    auto&      line      = ax->line();
+    set_log_samples(*ax, line, data);
     line.label(field.full_name());
+    line.set_data_binding(field_binding(*file->reader, field));
     if (first_series && ax->xlabel().empty())
         ax->xlabel("Time (s)");
     if (file->view)
@@ -430,6 +466,42 @@ LineSeries* LogBrowserPanel::plot_payload(const LogFieldDragPayload& payload, Ax
          "Plot field",
          [&] { line = plot_field(payload.file_id, payload.field_index, target); });
     return line;
+}
+
+const LogBrowserPanel::OpenFile* LogBrowserPanel::file_with(const DataBinding& binding) const
+{
+    const auto file = std::find_if(files_.rbegin(),
+                                   files_.rend(),
+                                   [&](const OpenFile& f)
+                                   { return f.reader && find_bound_field(*f.reader, binding); });
+    return file == files_.rend() ? nullptr : &*file;
+}
+
+std::string LogBrowserPanel::fill_series(const DataBinding& binding, Axes& ax, Series& series) const
+{
+    const OpenFile* file = file_with(binding);
+    if (!file)
+    {
+        const bool ulog = binding.scheme == BindingScheme::Ulog;
+        const bool open = std::any_of(files_.begin(),
+                                      files_.end(),
+                                      [&](const OpenFile& f)
+                                      { return ulog == (f.reader->format_name() == ULOG_FORMAT); });
+        return open ? "no " + binding.source + "/" + binding.field + " in the open log"
+                    : std::string(ulog ? "no ULog is open" : "no recording is open");
+    }
+    sl::LogSeries data;
+    if (!file->reader->read(*find_bound_field(*file->reader, binding), data))
+        return file->reader->last_error();
+    if (data.time.empty())
+        return binding.source + "/" + binding.field + " has no samples";
+    if (auto* line = dynamic_cast<LineSeries*>(&series))
+        set_log_samples(ax, *line, data);
+    else if (auto* scatter = dynamic_cast<ScatterSeries*>(&series))
+        set_log_samples(ax, *scatter, data);
+    else
+        return "only line and scatter series can take log data";
+    return {};
 }
 
 void LogBrowserPanel::before_undo(Figure& figure)
@@ -607,6 +679,18 @@ void LogBrowserPanel::draw_file(OpenFile& file, bool filtering)
             ImGui::TextWrapped("%s", w.c_str());
             ImGui::PopStyleColor();
         }
+        const auto&      left_out   = file.reader->left_out();
+        constexpr size_t MOST_LINES = 4;
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ui::theme().text_secondary));
+        for (size_t i = 0; i < left_out.size() && i < MOST_LINES; ++i)
+            ImGui::TextWrapped("%s %s: %s",
+                               left_out[i].topic.c_str(),
+                               left_out[i].path.c_str(),
+                               left_out[i].reason.c_str());
+        if (left_out.size() > MOST_LINES)
+            ImGui::TextWrapped("%zu more fields are not listed for the same reason",
+                               left_out.size() - MOST_LINES);
+        ImGui::PopStyleColor();
 
         if (file.view)
         {

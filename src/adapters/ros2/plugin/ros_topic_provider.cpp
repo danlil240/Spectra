@@ -121,6 +121,8 @@ void RosTopicProvider::list_sources(std::vector<DataSource>& out)
                 src.state = DataSource::State::Faulted;
                 break;
         }
+        if (is_hidden_name(name) && src.state == DataSource::State::Stopped)
+            continue;
         const std::vector<std::string>& paths = fields(name);
         if (t.type_missing)
             src.detail += " (not installed here)";

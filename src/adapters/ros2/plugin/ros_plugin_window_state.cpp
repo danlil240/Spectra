@@ -114,7 +114,8 @@ RosSavedState RosPluginWindow::capture_session() const
                           columns.show_pubs,
                           columns.show_subs,
                           columns.show_bw,
-                          columns.show_age};
+                          columns.show_age,
+                          columns.show_hidden};
 
     s.link_x = false;
     return state;
@@ -216,12 +217,13 @@ void RosPluginWindow::apply_panels(const RosSavedState& state)
             host_.panels().set_visible(id, s.panels.visible(id));
     }
 #endif
-    panels_->topic_list().set_column_visibility({.show_type = s.topic_monitor.show_type,
-                                                 .show_hz   = s.topic_monitor.show_hz,
-                                                 .show_pubs = s.topic_monitor.show_pubs,
-                                                 .show_subs = s.topic_monitor.show_subs,
-                                                 .show_bw   = s.topic_monitor.show_bw,
-                                                 .show_age  = s.topic_monitor.show_age});
+    panels_->topic_list().set_column_visibility({.show_type   = s.topic_monitor.show_type,
+                                                 .show_hz     = s.topic_monitor.show_hz,
+                                                 .show_pubs   = s.topic_monitor.show_pubs,
+                                                 .show_subs   = s.topic_monitor.show_subs,
+                                                 .show_bw     = s.topic_monitor.show_bw,
+                                                 .show_age    = s.topic_monitor.show_age,
+                                                 .show_hidden = s.topic_monitor.show_hidden});
     apply_settings(state);
 }
 

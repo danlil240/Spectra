@@ -11,8 +11,9 @@
 //   - Columns: Name, Type, Hz, Pubs, Subs, BW
 //   - Live Hz / BW computed over a rolling 1-second window
 //   - Search / filter bar (filters by topic name substring)
-//   - Expandable field tree built from the message type's schema (table rows
-//     and compact cards); no message has to arrive first
+//   - Expandable field tree built from the message type's schema; no message
+//     has to arrive first
+//   - Hidden topics (a part of the name starts with '_') only on request
 //   - Status dot: green (active, seen msg in last 2 s), gray (stale/no msg),
 //     hollow (not measured)
 //   - notify_message() must be called by the subscriber layer each time a
@@ -142,6 +143,7 @@ class TopicListPanel
         bool show_subs{true};
         bool show_bw{true};
         bool show_age{true};
+        bool show_hidden{false};   // topics, not a column
     };
 
     TopicListPanel();
@@ -390,6 +392,7 @@ class TopicListPanel
         std::string name;
         std::string type;    // the first one
         std::string types;   // all of them
+        bool        hidden{false};
     };
 
     // ---------- internal helpers ---------------------------------------------
@@ -420,17 +423,14 @@ class TopicListPanel
     // Render one topic row (columns already pushed); `index` into topics_.
     void draw_topic_row(size_t index);
 
-    // Render one topic in the adaptive compact list layout.
-    void draw_topic_card(size_t index);
+    // Render the rows that are on screen.
+    void draw_visible(const std::vector<size_t>& rows);
 
-    // Render rows with `draw_one`, only those on screen.  `height` is the height of a row,
-    // kept from frame to frame (0: not known yet).
-    void draw_visible(const std::vector<size_t>& rows,
-                      float&                     height,
-                      void (TopicListPanel::*draw_one)(size_t));
-
-    // Render a compact card list for narrow side-panel widths.
-    void draw_compact_topic_list(float height);
+    // The number of topics that a list without a filter has.
+    size_t listed_topic_count() const
+    {
+        return topics_.size() - (show_hidden_ ? 0 : hidden_count_);
+    }
 
     TopicRateState rate_state(const TopicInfo& info) const;
 
@@ -509,6 +509,7 @@ class TopicListPanel
     int64_t                                 last_report_ns_{0};
     size_t                                  measured_count_{0};
     size_t                                  active_count_{0};
+    size_t                                  hidden_count_{0};
 
     // The rows that pass the filter, sorted by name.
     bool                rows_dirty_{true};
@@ -517,11 +518,9 @@ class TopicListPanel
     std::vector<size_t> flat_rows_;   // all but the favorites
     std::vector<size_t> root_rows_;   // those of root_topics_
 
-    // Height of a table row and of a card, for the current font and layout.
+    // Height of a table row for the current font (0: not known yet).
     float row_height_{0.0f};
-    float card_height_{0.0f};
     float row_font_size_{0.0f};
-    bool  row_actions_{false};
 
     // Namespace tree (render-thread only — rebuilt under topics_mutex_).
     std::unordered_map<std::string, NamespaceNode> ns_tree_;
@@ -547,6 +546,7 @@ class TopicListPanel
     bool col_show_subs_{false};
     bool col_show_bw_{false};
     bool col_show_age_{true};
+    bool show_hidden_{false};
 
     // The columns actually drawn this frame: the ones switched on that fit the panel width.
     TopicColumnPlan col_plan_{};

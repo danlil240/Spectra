@@ -573,6 +573,28 @@ void ImGuiIntegration::draw_knobs_panel()
             // Control on same line or next line depending on type
             float avail = ImGui::GetContentRegionAvail().x;
 
+            // The value of a slider stands at the end of the name's row, as the
+            // handle would cover it on the track.
+            const bool slider =
+                k.type == KnobType::Int || (k.type == KnobType::Float && k.step <= 0.0f);
+            const std::string value   = k.type == KnobType::Int ? std::to_string(k.int_value())
+                                                                : std::format("{:.6g}", k.value);
+            const float       value_x = avail - ImGui::CalcTextSize(value.c_str()).x;
+            const bool        in_row =
+                slider
+                && ImGui::CalcTextSize(k.name.c_str()).x + ImGui::GetStyle().ItemSpacing.x
+                       <= value_x;
+            if (in_row)
+            {
+                ImGui::SameLine(ImGui::GetCursorPosX() + value_x);
+                ImGui::TextUnformatted(value.c_str());
+            }
+            // Hidden on the track, not left out: typing (Ctrl+click) starts with it.
+            ImVec4 track_text = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+            if (in_row && !ImGui::TempInputIsActive(ImGui::GetID("##v")))
+                track_text.w = 0.0f;
+            ImGui::PushStyleColor(ImGuiCol_Text, track_text);
+
             switch (k.type)
             {
                 case KnobType::Float:
@@ -665,6 +687,8 @@ void ImGuiIntegration::draw_knobs_panel()
                     break;
                 }
             }
+
+            ImGui::PopStyleColor();
 
             // Small spacing between knobs
             if (i + 1 < knobs.size())

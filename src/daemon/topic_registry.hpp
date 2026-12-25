@@ -75,11 +75,15 @@ class TopicRegistry
     // 'publish_ns' is the steady_clock arrival time used by the Hz estimator;
     // 0 means now.  Callers that publish from a queue pass the time the
     // message arrived so draining a backlog does not read as a rate spike.
+    // 'gap_out' receives the sample to put before 'samples' when a publisher
+    // that declared the topic anew starts behind the last sample of the one
+    // before: its y is NaN, so lines do not join the two.  Empty otherwise.
     bool publish(const std::string&              name,
                  const std::vector<double>&      samples,
                  ipc::TopicKind*                 kind_out,
                  std::vector<TopicSubscription>* subs_out,
-                 uint64_t                        publish_ns = 0);
+                 uint64_t                        publish_ns = 0,
+                 std::vector<double>*            gap_out    = nullptr);
 
     // Whether 'client_id' is the publisher that declared the topic: nobody
     // else may publish to it.
@@ -190,10 +194,12 @@ class TopicRegistry
         uint64_t           last_publish_ns = 0;
         double             ewma_dt_ns      = 0.0;
         // How x moved since the last declare(): see runs_forward().
-        std::optional<double>          last_x;
-        std::optional<double>          max_x;
-        double                         x_forward = 0.0;
-        double                         x_back    = 0.0;
+        std::optional<double> last_x;
+        std::optional<double> max_x;
+        double                x_forward = 0.0;
+        double                x_back    = 0.0;
+        // The last x before the declare(), until a sample follows it.
+        std::optional<double>          x_before;
         std::vector<TopicSubscription> subs;
     };
 

@@ -332,7 +332,9 @@ Publisher reconnects, declares again
 - **Hz estimator**: EWMA over inter-publish-call intervals (not per
   sample), so coalesced batches read as a single tick.
 - **Disconnect cleanup**: topics persist; subscribers retain their last
-  data. Re-declare resumes fan-out without UI intervention.
+  data. Re-declare resumes fan-out without UI intervention. When the new
+  publisher counts x from an earlier value, a gap (one NaN sample) separates
+  its samples from the old ones, so no line joins the two.
 
 ---
 

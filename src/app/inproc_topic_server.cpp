@@ -280,6 +280,7 @@ void InprocTopicServer::handle_message(int /*fd*/,
 
             ipc::TopicKind                         kind = ipc::TopicKind::Scalar2D;
             std::vector<daemon::TopicSubscription> subs_out;
+            std::vector<double>                    gap;
             {
                 std::lock_guard lock(reg_mu_);
                 // publish() also fails on a stride mismatch: check the declared
@@ -305,7 +306,7 @@ void InprocTopicServer::handle_message(int /*fd*/,
                              "Sample count is not a multiple of the topic stride");
                     return;
                 }
-                if (!registry_.publish(req->name, req->samples, &kind, &subs_out))
+                if (!registry_.publish(req->name, req->samples, &kind, &subs_out, 0, &gap))
                 {
                     send_err(conn, msg.header.request_id, "Topic not declared");
                     return;
@@ -314,6 +315,7 @@ void InprocTopicServer::handle_message(int /*fd*/,
 
             // Queue for the main thread.  The worker must not touch Figure /
             // Axes / Series: they are owned and mutated by the main thread.
+            req->samples.insert(req->samples.begin(), gap.begin(), gap.end());
             queue_pending(req->name, kind, req->samples, subs_out);
 
             send_ok(conn, msg.header.request_id);

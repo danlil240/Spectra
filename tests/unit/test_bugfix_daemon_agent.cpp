@@ -323,6 +323,36 @@ TEST(BugfixDaemonAgent, RedeclareSameKindKeepsRing)
     EXPECT_EQ(retained, (std::vector<double>{1.0, 2.0}));
 }
 
+// A publisher that starts again behind the last sample of the one before gets a
+// break before its first sample, once; one that goes on forward gets none.
+TEST(BugfixDaemonAgent, RedeclareBehindTheLastSampleLeavesAGap)
+{
+    TopicRegistry reg;
+    reg.declare("t", ipc::TopicKind::Scalar3D, "", 16, 1);
+    std::vector<double> gap{1.0};
+    ASSERT_TRUE(reg.publish("t", {8.0, 1.0, 1.0}, nullptr, nullptr, 0, &gap));
+    EXPECT_TRUE(gap.empty());
+    reg.declare("t", ipc::TopicKind::Scalar3D, "", 16, 1);
+    ASSERT_TRUE(reg.publish("t", {9.0, 1.0, 1.0}, nullptr, nullptr, 0, &gap));
+    EXPECT_TRUE(gap.empty());
+
+    reg.on_client_disconnect(1);
+    reg.declare("t", ipc::TopicKind::Scalar3D, "", 16, 2);
+    ASSERT_TRUE(reg.publish("t", {0.5, 2.0, 2.0}, nullptr, nullptr, 0, &gap));
+    ASSERT_EQ(gap.size(), 3u);
+    EXPECT_EQ(gap[0], 0.5);
+    EXPECT_TRUE(std::isnan(gap[1]) && std::isnan(gap[2]));
+    ASSERT_TRUE(reg.publish("t", {0.2, 2.0, 2.0}, nullptr, nullptr, 0, &gap));
+    EXPECT_TRUE(gap.empty());
+
+    // A plot opened later has the break too.
+    std::vector<double> retained;
+    ASSERT_TRUE(reg.subscribe("t", TopicSubscription{1, 0, 0}, nullptr, &retained));
+    ASSERT_EQ(retained.size(), 15u);
+    EXPECT_TRUE(std::isnan(retained[7]));
+    EXPECT_EQ(reg.snapshot()[0].total_samples, 4u);
+}
+
 TEST(BugfixDaemonAgent, RingCapacityQuery)
 {
     TopicRegistry reg;

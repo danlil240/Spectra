@@ -360,6 +360,24 @@ TEST_F(InprocTopicServerTest, OnlyThePublisherThatDeclaredATopicPublishesToIt)
     EXPECT_TRUE(second.publish("a", {2.0, 20.0}));
 }
 
+// A publisher that starts again and counts x from 0: no line back from the
+// last old sample to the first new one.
+TEST_F(InprocTopicServerTest, AGapBeforeThePublisherThatStartsAgain)
+{
+    ASSERT_TRUE(pub_.declare("a"));
+    ASSERT_TRUE(panel_->submit_subscribe("a", fig_id_, 0));
+    ASSERT_TRUE(pub_.publish("a", {8.0, 80.0, 9.0, 90.0}));
+    ASSERT_TRUE(pub_.declare("a"));
+    ASSERT_TRUE(pub_.publish("a", {0.0, 1.0}));
+    ASSERT_TRUE(pub_.publish("a", {1.0, 2.0}));
+    drain_and_commit(server_, *ax_);
+    LineSeries* ls = line_at(*ax_, 0);
+    ASSERT_EQ(ls->point_count(), 5u);
+    EXPECT_FLOAT_EQ(ls->y_data()[1], 90.0f);
+    EXPECT_TRUE(std::isnan(ls->y_data()[2]));
+    EXPECT_FLOAT_EQ(ls->y_data()[3], 1.0f);
+}
+
 // A client that does not read its answers, or stops in the middle of a message,
 // holds up neither the other publishers nor stop().
 TEST_F(InprocTopicServerTest, ASilentClientHoldsNobodyUp)

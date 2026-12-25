@@ -577,7 +577,7 @@ class Session:
             if not transport.wait_readable(0):
                 return True
             msg = transport.recv()
-        except ValueError:   # closed meanwhile
+        except (ValueError, ConnectionError):   # closed meanwhile, or in the middle of a message
             return False
         finally:
             self._lock.release()

@@ -219,7 +219,7 @@ class Transport:
     def recv(self) -> Optional[dict]:
         """Receive a framed message. Returns dict with 'header' and 'payload' keys.
 
-        Returns None if the connection was closed cleanly.
+        Returns None if the connection ended between two messages.
         Raises ConnectionError on I/O error, ProtocolError on framing error.
         """
         if self._sock is None:
@@ -279,7 +279,10 @@ class Transport:
             sent += n
 
     def _recvall(self, nbytes: int, buf: Optional[bytearray] = None) -> Optional[bytes]:
-        """Receive exactly nbytes, into *buf* if given. Returns None on clean close."""
+        """Receive exactly nbytes, into *buf* if given.
+
+        Returns None if the connection ended before the first of them.
+        """
         if buf is None:
             buf = bytearray()
         while len(buf) < nbytes:
@@ -292,6 +295,12 @@ class Transport:
                     raise TimeoutError(f"Recv timed out after {self._sock.gettimeout()} s") from e
                 # Half a message read: the stream cannot be resynchronised.
                 self.close()
+                raise ConnectionError(f"Recv failed mid-message: {e}") from e
+            except (ConnectionResetError, ConnectionAbortedError) as e:
+                # The other end is gone: how Windows reports a process that was
+                # killed, and Linux one that had not read everything.
+                if len(buf) == 0:
+                    return None
                 raise ConnectionError(f"Recv failed mid-message: {e}") from e
             except OSError as e:
                 raise ConnectionError(f"Recv failed: {e}") from e

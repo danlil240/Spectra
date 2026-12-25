@@ -2,6 +2,7 @@
 
     #include <cstdio>
     #include <ranges>
+    #include <span>
     #include <string>
     #include <unordered_map>
     #include <utility>
@@ -1033,15 +1034,20 @@ void ImGuiIntegration::draw_shortcut_sheet()
             }
         }
 
-        heading("Mouse");
-        if (ImGui::BeginTable("##gestures", 2, table_flags))
+        const auto gestures = [&](const char* title, std::span<const ui::GestureHint> hints)
         {
-            ImGui::TableSetupColumn("gesture", ImGuiTableColumnFlags_WidthStretch, 0.34f);
-            ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthStretch, 0.66f);
-            for (const ui::GestureHint& g : ui::GESTURE_HINTS)
-                row(g.gesture, g.effect);
-            ImGui::EndTable();
-        }
+            heading(title);
+            if (ImGui::BeginTable(title, 2, table_flags))
+            {
+                ImGui::TableSetupColumn("gesture", ImGuiTableColumnFlags_WidthStretch, 0.34f);
+                ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthStretch, 0.66f);
+                for (const ui::GestureHint& g : hints)
+                    row(g.gesture, g.effect);
+                ImGui::EndTable();
+            }
+        };
+        gestures("Mouse", ui::GESTURE_HINTS);
+        gestures("Mouse on 3D plots", ui::GESTURE_HINTS_3D);
     }
     ImGui::End();
     if (!open)

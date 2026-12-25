@@ -54,21 +54,39 @@ struct GestureHint
 };
 
 // Mouse gestures listed in the shortcut sheet under the commands.
-inline constexpr std::array<GestureHint, 14> GESTURE_HINTS{{
+inline constexpr std::array GESTURE_HINTS = std::to_array<GestureHint>({
     {"Drag", "Pan the view (Pan tool)"},
+    {"Middle-drag", "Pan the view with any tool"},
+    {"Double-click", "Fit the view to the data (Pan tool)"},
     {"Wheel", "Zoom about the pointer"},
     {"Shift + wheel", "Zoom X only"},
     {"Ctrl + wheel", "Zoom Y only"},
     {"Wheel over an axis", "Zoom that axis only"},
     {"Drag an axis", "Pan that axis only"},
+    {"Double-click an axis", "Fit that axis only"},
+    {"Wheel beside the plots", "Scroll a page of subplots (also over its scrollbar)"},
     {"Ctrl + drag", "Zoom to a box"},
     {"Right-drag", "Zoom: right / up in, left / down out"},
+    {"Shift + click or box", "Add series to the selection (Select tool)"},
     {"Click a curve", "Pin a data tip"},
     {"Shift + click a curve", "Second data tip, with the difference to the first"},
     {"Left / Right", "Step the selected data tip one sample"},
     {"Ctrl + Left / Right", "Jump the data tip to the next peak or trough"},
     {"Double-click a legend entry", "Show only that series"},
     {"Drag a legend entry", "Move the series to another plot"},
-}};
+});
+
+// The same for 3D plots.
+inline constexpr std::array GESTURE_HINTS_3D = std::to_array<GestureHint>({
+    {"Drag", "Orbit"},
+    {"Shift + drag, middle-drag", "Pan"},
+    {"Wheel", "Zoom at the pointer"},
+    {"Shift + wheel", "Zoom the axis ranges"},
+    {"Right-drag along an axis", "Zoom the range of that axis"},
+    {"Double-click", "Fit the view to the data"},
+    {"Double-click an axis arrow", "Look along that axis"},
+    {"Click the view cube", "Look at that side"},
+    {"Click a point", "Pin a data tip"},
+});
 
 }   // namespace spectra::ui

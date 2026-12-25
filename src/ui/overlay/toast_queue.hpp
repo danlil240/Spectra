@@ -105,6 +105,8 @@ class ToastQueue
     void set_paused(uint64_t id, bool paused);
     // Removes toast @p id (click on it).  False if it is gone.
     bool dismiss(uint64_t id);
+    // Removes the toast of info_replacing() with this @p key: what it says is over.
+    void dismiss_replacing(const std::string& key);
     // Runs toast @p id's action, then dismisses it.
     bool activate(uint64_t id);
     void clear() { toasts_.clear(); }

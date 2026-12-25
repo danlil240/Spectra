@@ -22,7 +22,8 @@ std::vector<CommandDescriptor> make_edit_commands(CommandContext& ctx)
     auto& undo_mgr = ctx.ui_ctx.undo_mgr;
 
     // The toast names what changed: an undone edit may be in a collapsed
-    // inspector section or off screen.
+    // inspector section or off screen.  Pressed again it is replaced: a stack
+    // of them covers the end of the curves.
     auto& toasts = ctx.ui_ctx.toasts;
 
     cmds.push_back({"edit.undo",
@@ -34,7 +35,7 @@ std::vector<CommandDescriptor> make_edit_commands(CommandContext& ctx)
                     {
                         const std::string what = undo_mgr.undo_description();
                         if (undo_mgr.undo() && !what.empty())
-                            toasts.info("Undid: " + what);
+                            toasts.info_replacing("undo_redo", "Undid: " + what);
                     }});
 
     cmds.push_back({"edit.redo",
@@ -46,7 +47,7 @@ std::vector<CommandDescriptor> make_edit_commands(CommandContext& ctx)
                     {
                         const std::string what = undo_mgr.redo_description();
                         if (undo_mgr.redo() && !what.empty())
-                            toasts.info("Redid: " + what);
+                            toasts.info_replacing("undo_redo", "Redid: " + what);
                     }});
 #else
     (void)ctx;

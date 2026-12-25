@@ -545,6 +545,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                 return;
                             }
                             fs.active = false;
+                            ui_ctx.toasts.dismiss_replacing("view.fullscreen");
                             if (shell)
                             {
                                 for (const auto& [pid, vis] : fs.panels)

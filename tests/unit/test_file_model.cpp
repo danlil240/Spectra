@@ -35,6 +35,7 @@
     #include "io/logs/log_reader_registry.hpp"
     #include "render/backend.hpp"
     #include "render/renderer.hpp"
+    #include "ui/app/commands/command_groups.hpp"
     #include "ui/data/axis_link_state.hpp"
     #include "ui/app/session_runtime.hpp"
     #include "ui/app/window_runtime.hpp"
@@ -3148,6 +3149,37 @@ TEST_F(FileModelFixture, ACommandThatCannotWorkSaysWhy)
     Axes& ax = *active_figure_->axes()[0];
     ui.imgui_ui->select_series(active_figure_, &ax, 0, ax.series()[0].get(), 0);
     EXPECT_EQ(reason("series.copy"), "");
+}
+
+// Undo after undo is one message, and a message goes when what it says is over.
+TEST_F(FileModelFixture, ToastsOfAStateGoWithIt)
+{
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id, true);
+    active_figure_    = registry_.get(id);
+    for (int i = 0; i < 3; ++i)
+        ui.cmd_registry.execute("view.toggle_grid");
+    ui.toasts.clear();
+    for (int i = 0; i < 3; ++i)
+        ui.cmd_registry.execute("edit.undo");
+    ui.cmd_registry.execute("edit.redo");
+    ASSERT_EQ(ui.toasts.size(), 1u);
+    EXPECT_TRUE(ui.toasts.toasts().back().title.starts_with("Redid: "));
+
+    ui.toasts.clear();
+    ui.cmd_registry.execute("view.fullscreen");
+    EXPECT_EQ(ui.toasts.size(), 1u);
+    ui.cmd_registry.execute("view.fullscreen");
+    EXPECT_TRUE(ui.toasts.empty());
+
+    ui.toasts.clear();
+    ui.document.absorb_external_changes();
+    close_figure_reopenable(*ui.fig_mgr, ui.toasts, id);
+    ui.fig_mgr->process_pending();
+    ASSERT_EQ(ui.toasts.size(), 1u);
+    ui.cmd_registry.execute("figure.reopen_closed");
+    EXPECT_EQ(ui.fig_mgr->count(), 1u);
+    EXPECT_TRUE(ui.toasts.empty());
 }
 
 TEST_F(FileModelFixture, CloseLastFigureLeavesStartPageNotQuit)

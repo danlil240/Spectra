@@ -47,7 +47,8 @@ inline constexpr double SLOPE_HALF_WINDOW_PX = 5.0;
 double                  slope_half_window(const Axes* axes, double x);
 
 // True when sample @p index of a line series is a local maximum or minimum
-// (higher, or lower, than both neighbours; one side of a flat top counts).
+// (higher, or lower, than both neighbours).  Equal samples in a row count as one
+// point, their first sample: a step of a rising staircase is no extremum.
 // False at the two ends, for other series types and around non-finite values.
 bool is_local_extremum(const Series& series, size_t index);
 

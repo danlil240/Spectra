@@ -130,12 +130,14 @@ TEST(MeasureMath, LocalExtremaAndHoverPreference)
     auto&              s = ax.line(x, y);
     EXPECT_FALSE(measure::is_local_extremum(s, 0));   // ends never
     EXPECT_TRUE(measure::is_local_extremum(s, 1));    // peak
-    EXPECT_TRUE(measure::is_local_extremum(s, 2));    // edge of a flat trough
-    EXPECT_TRUE(measure::is_local_extremum(s, 4));    // edge of a flat top
+    EXPECT_TRUE(measure::is_local_extremum(s, 2));    // a flat trough...
+    EXPECT_FALSE(measure::is_local_extremum(s, 3));   // ...is one point, its first sample
+    EXPECT_TRUE(measure::is_local_extremum(s, 4));    // a flat top
+    EXPECT_FALSE(measure::is_local_extremum(s, 5));
     EXPECT_FALSE(measure::is_local_extremum(s, 6));
 
     EXPECT_EQ(measure::next_local_extremum(s, 1, 1), std::optional<size_t>(2));
-    EXPECT_EQ(measure::next_local_extremum(s, 4, -1), std::optional<size_t>(3));
+    EXPECT_EQ(measure::next_local_extremum(s, 4, -1), std::optional<size_t>(2));
     EXPECT_EQ(measure::next_local_extremum(s, 1, -1), std::nullopt);
     EXPECT_EQ(measure::next_local_extremum(s, 5, 1), std::nullopt);
 
@@ -146,6 +148,23 @@ TEST(MeasureMath, LocalExtremaAndHoverPreference)
     // Dense, not a peak: the line wins when clearly closer, else the sample.
     EXPECT_FALSE(measure::hover_prefers_sample(false, 2.0f, 7.0f, 0.5f));
     EXPECT_TRUE(measure::hover_prefers_sample(false, 2.0f, 2.0f, 0.5f));
+}
+
+// A counter, a mode, an ADC signal: the steps on the way up or down are no peaks.
+TEST(MeasureMath, StepsOfAStaircaseAreNoPeaks)
+{
+    std::vector<float> x, y;
+    for (int i = 0; i < 80; ++i)
+    {
+        x.push_back(static_cast<float>(i));
+        y.push_back(static_cast<float>(i < 40 ? i / 4 : (79 - i) / 4));
+    }
+    const LineSeries s(x, y);
+    EXPECT_EQ(measure::next_local_extremum(s, 9, 1), std::optional<size_t>(36));
+    EXPECT_EQ(measure::next_local_extremum(s, 70, -1), std::optional<size_t>(36));
+    EXPECT_EQ(measure::next_local_extremum(s, 36, 1), std::nullopt);
+    EXPECT_FALSE(measure::is_local_extremum(s, 0));
+    EXPECT_FALSE(measure::is_local_extremum(s, 76));   // flat until the end
 }
 
 TEST(MeasureMath, AxisUnitFromLabel)

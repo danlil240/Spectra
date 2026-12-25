@@ -151,10 +151,14 @@ bool is_local_extremum(const Series& series, size_t index)
         return false;
     const double a = s.y[index - 1];
     const double b = s.y[index];
-    const double c = s.y[index + 1];
-    if (!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(c))
+    if (!std::isfinite(a) || !std::isfinite(b) || a == b)
         return false;
-    return (b >= a && b >= c && (b > a || b > c)) || (b <= a && b <= c && (b < a || b < c));
+    size_t after = index + 1;
+    while (after < s.count && s.y[after] == b)
+        ++after;
+    if (after == s.count || !std::isfinite(s.y[after]))
+        return false;
+    return (b > a) == (b > s.y[after]);
 }
 
 std::optional<size_t> next_local_extremum(const Series& series, size_t index, int dir)

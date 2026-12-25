@@ -194,7 +194,7 @@ bool Axes3D::compute_auto_limits(vec3& lo, vec3& hi) const
     // to the magnitude of the data, so tiny-scale data (e.g. 1e-8 wide) is
     // still framed instead of collapsing to a dot inside a +-0.5 box.
     vec3 extent = global_max - global_min;
-    vec3 pad    = extent * 0.05f;
+    vec3 pad    = extent * 0.05;
     for (int i = 0; i < 3; ++i)
     {
         const double mag = std::max(std::abs(global_min[i]), std::abs(global_max[i]));

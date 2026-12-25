@@ -2128,6 +2128,8 @@ static TickResult generate_log_ticks(double                   lo,
                                      const LinearTickOptions& opt)
 {
     TickResult result;
+    if (hi < lo)
+        std::swap(lo, hi);
     if (!(lo > 0.0) || !(hi > lo) || !std::isfinite(hi))
     {
         const double v = lo > 0.0 ? lo : 1.0;

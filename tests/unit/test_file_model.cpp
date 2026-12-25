@@ -1455,11 +1455,7 @@ struct BackgroundSaves
         doc.detect_changes();
     }
     // The writers must not wait for a test that gave up.
-    ~BackgroundSaves()
-    {
-        go.release(100);
-        fs::remove_all(dir);
-    }
+    ~BackgroundSaves() { go.release(100); }
 
     std::string title() const { return fig->axes()[0]->get_title(); }
     void        edit(const std::string& to)
@@ -1484,6 +1480,7 @@ struct BackgroundSaves
     std::string path(const std::string& name) const { return (dir / name).string(); }
 
     fs::path                  dir;
+    RemoveAtEnd               cleanup{dir};
     std::unique_ptr<Figure>   fig = figure_with_line();
     FigureId                  id  = 1;
     ui::ToastQueue            toasts;
@@ -1728,10 +1725,11 @@ TEST(DocumentSession, ADiscardedAutosaveGoesWithItsWindow)
 // A user who relies on the autosave must hear that there is none.
 TEST(DocumentSession, AFailingAutosaveIsSaidOnce)
 {
-    const fs::path  dir = fresh_dir("autosave_failing");
-    auto            fig = figure_with_line();
-    ui::ToastQueue  toasts;
-    DocumentSession doc;
+    const fs::path    dir = fresh_dir("autosave_failing");
+    const RemoveAtEnd cleanup{dir};
+    auto              fig = figure_with_line();
+    ui::ToastQueue    toasts;
+    DocumentSession   doc;
     doc.set_toasts(&toasts);
     doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
     bool fails = true;
@@ -1752,7 +1750,6 @@ TEST(DocumentSession, AFailingAutosaveIsSaidOnce)
     doc.mark_modified();
     doc.tick_autosave();
     EXPECT_EQ(toasts.toasts().size(), 2u);
-    fs::remove_all(dir);
 }
 
 // The half-written file of a process that ended while it saved is removed;
@@ -1761,11 +1758,12 @@ TEST(DocumentSession, UnfinishedAutosavesOfDeadProcessesAreRemoved)
 {
     if (DocumentSession::process_alive(999999))
         GTEST_SKIP() << "test pid is in use";
-    const fs::path  dir   = fresh_dir("autosave_tmp");
-    const fs::path  dead  = dir / "autosave-999999-aaaa.spectra.tmp";
-    const fs::path  other = dir / "notes.tmp";
-    auto            fig   = figure_with_line();
-    DocumentSession running;
+    const fs::path    dir = fresh_dir("autosave_tmp");
+    const RemoveAtEnd cleanup{dir};
+    const fs::path    dead  = dir / "autosave-999999-aaaa.spectra.tmp";
+    const fs::path    other = dir / "notes.tmp";
+    auto              fig   = figure_with_line();
+    DocumentSession   running;
     running.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
     running.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
     running.enable_autosave(dir.string());
@@ -1781,14 +1779,14 @@ TEST(DocumentSession, UnfinishedAutosavesOfDeadProcessesAreRemoved)
     EXPECT_FALSE(fs::exists(dead));
     EXPECT_TRUE(fs::exists(live));
     EXPECT_TRUE(fs::exists(other));
-    fs::remove_all(dir);
 }
 
 // QA 2026-12: a recovered workspace forgot which file it was and the prompt
 // could not say what it would restore.
 TEST(DocumentSession, RecoveryRemembersTheFileAndNamesIt)
 {
-    const fs::path dir = fresh_dir("recovery_info");
+    const fs::path    dir = fresh_dir("recovery_info");
+    const RemoveAtEnd cleanup{dir};
     if (DocumentSession::process_alive(999999))
         GTEST_SKIP() << "test pid is in use";
     const std::string orphan = (dir / "autosave-999999-aaaa.spectra").string();
@@ -1835,7 +1833,6 @@ TEST(DocumentSession, RecoveryRemembersTheFileAndNamesIt)
               "Restore unsaved changes to an untitled workspace (1 figure)?");
     EXPECT_EQ(DocumentSession::recovery_question({untitled, untitled}),
               "Restore unsaved changes to 2 workspaces?");
-    fs::remove_all(dir);
 }
 
 // ─── Toasts ──────────────────────────────────────────────────────────────────
@@ -3679,6 +3676,7 @@ TEST_F(FileModelFixture, AutosaveRunsWhileTheWindowIsIdle)
     EXPECT_TRUE(fs::exists(path));
 
     ui.document.discard_autosave();
+    ui_ctx_.reset();   // closes the lock file
     fs::remove_all(dir);
 }
 

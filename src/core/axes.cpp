@@ -853,6 +853,19 @@ std::optional<double> Axes::presented_buffer_head() const
         return std::nullopt;
     if (presented_buffer_right_edge_.has_value())
         return presented_buffer_right_edge_;
+    return latest_shared_x();
+}
+
+double Axes::presented_buffer_silence() const
+{
+    if (!presented_buffer_seconds_.has_value() || !presented_buffer_right_edge_.has_value())
+        return 0.0;
+    const auto latest = latest_shared_x();
+    return latest ? std::max(0.0, *presented_buffer_right_edge_ - *latest) : 0.0;
+}
+
+std::optional<double> Axes::latest_shared_x() const
+{
     if (!share_x_)
         return latest_data_x();
     std::optional<double> latest;
@@ -866,6 +879,11 @@ void Axes::set_presented_buffer_right_edge(double x)
 {
     if (std::isfinite(x))
         for_group(*this, share_x_, [x](Axes& m) { m.presented_buffer_right_edge_ = x; });
+}
+
+void Axes::clear_presented_buffer_right_edge()
+{
+    for_group(*this, share_x_, [](Axes& m) { m.presented_buffer_right_edge_.reset(); });
 }
 
 // --- Limits ---

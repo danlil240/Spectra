@@ -25,8 +25,16 @@ bool RosBagLogReader::open(const std::string& path)
     if (!reader.open(path))
         return fail(reader.last_error().empty() ? "Not a ROS 2 bag: " + path : reader.last_error());
 
+#ifdef SPECTRA_ROS2_BAG
+    if (std::string text = cut_off_text(path); !text.empty())
+        warnings_.push_back(std::move(text));
+#endif
+    reader.check_types();
     for (const BagTopicInfo& topic : reader.metadata().topics)
     {
+        if (topic.other_definition)
+            warnings_.push_back(topic.name + ": recorded with another definition of " + topic.type
+                                + " than the installed one, its values can be wrong");
         const auto schema = intr_->introspect(topic.type);
         if (!schema)
         {

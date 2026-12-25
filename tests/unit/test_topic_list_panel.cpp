@@ -83,11 +83,12 @@ TEST(TopicListPanel, ColumnVisibilityRoundTrips)
     TopicListPanel panel;
 
     panel.set_column_visibility({
-        .show_type = false,
-        .show_hz   = true,
-        .show_pubs = false,
-        .show_subs = true,
-        .show_bw   = false,
+        .show_type   = false,
+        .show_hz     = true,
+        .show_pubs   = false,
+        .show_subs   = true,
+        .show_bw     = false,
+        .show_hidden = true,
     });
 
     const auto visibility = panel.column_visibility();
@@ -96,6 +97,7 @@ TEST(TopicListPanel, ColumnVisibilityRoundTrips)
     EXPECT_FALSE(visibility.show_pubs);
     EXPECT_TRUE(visibility.show_subs);
     EXPECT_FALSE(visibility.show_bw);
+    EXPECT_TRUE(visibility.show_hidden);
 }
 
 TEST(TopicListPanel, ExpansionStateTracksMultipleTopics)
@@ -421,6 +423,23 @@ TEST(TopicListPanel, ConflictingTypesAreNamed)
     info.types.push_back("std_msgs/msg/String");
     EXPECT_NE(TopicListPanel::type_conflict_text(info).find("std_msgs/msg/String"),
               std::string::npos);
+}
+
+// As "ros2 topic list".
+TEST(TopicListPanel, HiddenTopicsAreListedOnRequest)
+{
+    TopicListPanel panel;
+    panel.set_topics({make_topic("/image"),
+                      make_topic("/image/_buf_cpu"),
+                      make_topic("/_hidden/a"),
+                      make_topic("/not_hidden_")});
+    EXPECT_EQ(panel.filtered_topic_count(), 2u);
+    EXPECT_EQ(panel.visible_tree_entries(), (std::vector<std::string>{"/image", "/not_hidden_"}));
+
+    TopicListPanel::ColumnVisibility visibility = panel.column_visibility();
+    visibility.show_hidden                      = true;
+    panel.set_column_visibility(visibility);
+    EXPECT_EQ(panel.filtered_topic_count(), 4u);
 }
 
 TEST(TopicListPanel, CountFollowsTheFilter)
@@ -891,7 +910,7 @@ class TopicListPanelDrawTest : public ::testing::Test
 
 TEST_F(TopicListPanelDrawTest, OnlyRowsOnScreenAreShown)
 {
-    for (const float width : {700.0f, 320.0f})   // the table, and the cards of a narrow panel
+    for (const float width : {700.0f, 320.0f})
     {
         SCOPED_TRACE(width);
         const auto shown = draw(width);
@@ -953,9 +972,10 @@ TEST_F(TopicListPanelDrawTest, ScrollsThroughAllRows)
     panel_.set_group_by_namespace(true);
     panel_.set_topics(topics);
     panel_.set_topic_expanded("/n20/t5", true);
-    for (const float width : {700.0f, 320.0f})   // the table, and the cards
+    for (const float width : {700.0f, 320.0f})
     {
         SCOPED_TRACE(width);
+        panel_.set_filter("");   // back to the first row
         std::set<std::string> seen;
         for (const auto& topic : draw(width))
             seen.insert(topic.topic);
@@ -974,8 +994,16 @@ TEST_F(TopicListPanelDrawTest, ScrollsThroughAllRows)
     }
 }
 
-// The icons of a card lie on the button that is the card.
-TEST_F(TopicListPanelDrawTest, IconsOfACardTakeTheClick)
+// A panel as narrow as the left column shows a screenful of topics, not a dozen.
+TEST_F(TopicListPanelDrawTest, ANarrowPanelIsAsDenseAsAWideOne)
+{
+    const size_t narrow = draw(320.0f).size();
+    EXPECT_GE(narrow, 7u);
+    EXPECT_GE(narrow + 2, draw(700.0f).size());   // its filter buttons take a second line
+}
+
+// A narrow panel has them under the mouse only, on the name.
+TEST_F(TopicListPanelDrawTest, IconsOfANarrowRowTakeTheClick)
 {
     std::string favorite;
     panel_.set_favorite_callbacks([](const std::string&) { return false; },
@@ -984,7 +1012,7 @@ TEST_F(TopicListPanelDrawTest, IconsOfACardTakeTheClick)
     ImGuiIO& io = ImGui::GetIO();
     for (float y = 150.0f; y < 450.0f && favorite.empty(); y += 8.0f)
     {
-        for (float x = 230.0f; x < 310.0f && favorite.empty(); x += 8.0f)
+        for (float x = 150.0f; x < 310.0f && favorite.empty(); x += 8.0f)
         {
             io.AddMousePosEvent(x, y);
             frame(320.0f);

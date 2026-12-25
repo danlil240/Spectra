@@ -1426,7 +1426,7 @@ void ImGuiIntegration::draw_live_pill(Figure& figure, Axes& axes, size_t live_in
         ImDrawList*      dl    = ImGui::GetWindowDrawList();
         const ImVec2     p0    = ImGui::GetItemRectMin();
         const ImVec2     p1    = ImGui::GetItemRectMax();
-        const ui::Color& state = st.following ? colors.success : colors.warning;
+        const ui::Color& state = st.ok() ? colors.success : colors.warning;
         const float      r     = (p1.y - p0.y) * 0.5f;
         dl->AddRectFilled(p0, p1, ui::to_imu32(colors.bg_elevated, hovered ? 1.0f : 0.92f), r);
         dl->AddRect(p0, p1, ui::to_imu32(state, hovered ? 1.0f : 0.75f), r, 0, 1.0f);
@@ -1513,7 +1513,8 @@ void ImGuiIntegration::draw_plot_overlays(Figure& figure)
     }
 
     // ── Live pill per live axes (top-right of its viewport) ──────────────
-    // "Following" while the view tracks new data, "Paused · N s behind" once
+    // "Following" while the view tracks new data, "No data for N s" when none
+    // comes, "Paused · N s behind" once
     // the user panned/zoomed away; a click (or End) resumes following.
     {
         size_t live_index = 0;

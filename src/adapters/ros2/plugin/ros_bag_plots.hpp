@@ -56,6 +56,11 @@ class RosBagPlots
     // bag does not have it.
     std::string topic_type(const std::string& topic) const;
 
+    // The topics of the open bag; none when no bag is open.
+    std::vector<BagTopicInfo> topics() const;
+    // Changes whenever a bag is opened or closed.
+    uint64_t generation() const;
+
     // The open bag has every topic `spec` reads.
     bool has(const RosPlotSpec& spec) const;
 
@@ -68,6 +73,9 @@ class RosBagPlots
     // topic the bag turned out to have.
     bool fill(LineSeries& line, Axes& ax, const RosPlotSpec& spec, std::string& error);
 
+    // `instance` is no line of the bag any more; it keeps its data.
+    void release(uint64_t instance);
+
     // What a line of the open bag shows; null for any other line.
     const RosPlotSpec* spec_of(const LineSeries& line) const;
 
@@ -76,7 +84,8 @@ class RosBagPlots
 
     // Once per main-loop pass: fills the lines whose field was read, in
     // `figures`.  True when a line was filled (it needs a redraw).  A field
-    // the loader could not read is reported in `error` when given.
+    // the loader could not read is reported in `error` when given; the first line that lacks
+    // messages of the bag, in RosPluginBag::warn().
     bool tick(std::span<Figure* const> figures, std::string* error = nullptr);
 
     // `ax` has a line of the open bag: its X is time in the recording.
@@ -115,6 +124,7 @@ class RosBagPlots
     std::vector<Pending>             pending_;
     std::vector<BagSeriesRequest>    unsent_;   // for the loader, all at once in tick()
     uint64_t                         bag_generation_ = 0;
+    bool                             warned_         = false;   // of the open bag
 };
 
 }   // namespace spectra::adapters::ros2

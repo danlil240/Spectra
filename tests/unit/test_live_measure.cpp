@@ -639,6 +639,32 @@ TEST(LiveStatus, PinnedRightEdgeIsTheHead)
     EXPECT_DOUBLE_EQ(ui::live_status(p.ax).behind_seconds, 50.0);
 }
 
+// The window went on past the newest sample: the source sends no more.
+TEST(LiveStatus, SaysSinceWhenNothingCame)
+{
+    Plot  p;
+    auto& line = p.ax.line();
+    line.append(0.0f, 0.0f);
+    line.append(10.0f, 0.0f);
+    p.ax.presented_buffer(5.0f);
+    p.ax.set_presented_buffer_right_edge(10.4);
+    EXPECT_TRUE(ui::live_status(p.ax).ok());
+
+    p.ax.set_presented_buffer_right_edge(15.2);
+    auto st = ui::live_status(p.ax);
+    EXPECT_TRUE(st.following);
+    EXPECT_FALSE(st.ok());
+    EXPECT_EQ(ui::live_pill_label(st), "No data for 5 s");
+    EXPECT_FALSE(ui::live_status(p.fig).ok());
+    p.ax.set_presented_buffer_right_edge(10.0 + 600.0);
+    EXPECT_EQ(ui::live_pill_label(ui::live_status(p.ax)), "No data for 10 min");
+
+    p.ax.clear_presented_buffer_right_edge();
+    EXPECT_TRUE(ui::live_status(p.ax).ok());
+    EXPECT_DOUBLE_EQ(p.ax.x_limits().max, 10.0);
+    EXPECT_TRUE(p.ax.has_presented_buffer());
+}
+
 TEST(LiveStatus, NotLiveAndPannedAhead)
 {
     Plot p;

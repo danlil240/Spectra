@@ -418,6 +418,7 @@ void SpectraNavRail::draw()
             const bool active = item.is_active && item.is_active();
             if (item.dimmed)
                 ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.42f);
+            ImGui::PushID(item.id.c_str());   // two panels may have the same name
             const bool clicked = imgui_->icon_label_button_rail(ui::icon_str(item.icon),
                                                                 item.label.c_str(),
                                                                 active,
@@ -426,6 +427,7 @@ void SpectraNavRail::draw()
                                                                 btn_w,
                                                                 scale,
                                                                 item.tooltip.c_str());
+            ImGui::PopID();
             if (item.dimmed)
                 ImGui::PopStyleVar();
             if (clicked && !item.dimmed)

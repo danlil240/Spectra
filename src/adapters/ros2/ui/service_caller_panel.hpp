@@ -117,6 +117,9 @@ class ServiceCallerPanel
     // Last dispatched call handle (INVALID_CALL_HANDLE if none).
     CallHandle last_call_handle() const { return last_call_handle_; }
 
+    // The call whose request and response the history shows.
+    CallHandle selected_history() const { return selected_history_; }
+
     // Send the selected service with the current form values and timeout; this is
     // what the "Call Service" button does.  Returns INVALID_CALL_HANDLE (and sets
     // the form error) when nothing can be sent.  Render thread only.
@@ -125,6 +128,10 @@ class ServiceCallerPanel
     // Multi-line text for the history detail view: service, state, duration, the
     // request, and the response or the error.
     static std::string format_record_detail(const CallRecord& rec);
+
+    // What stands under the Call button once the selected service has answered: its
+    // response, or "" before.
+    const std::string& last_response();
 
     // Error text shown under the Call button (empty when none).
     const std::string& form_error() const { return form_error_; }
@@ -143,6 +150,9 @@ class ServiceCallerPanel
     // Right pane: call history.
     void draw_history_pane();
 
+    // Under the call button: how the last call ended, with its response.
+    void draw_last_call();
+
     // Draw one editable field row.
     void draw_field_row(ServiceFieldValue& fv, int idx);
 
@@ -155,9 +165,9 @@ class ServiceCallerPanel
     // Populate request fields from a history record (replay).
     void populate_from_record(const CallRecord& rec);
 
-    // State badge: colored text label for CallState.
-    static const char* state_badge(CallState s);
-    static void        push_state_color(CallState s);
+    // State badge: colored text label for a call.
+    static const char* state_badge(const CallRecord& rec, CallState s);
+    static void        push_state_color(const CallRecord& rec, CallState s);
     static void        pop_state_color();
 
     // Format latency for display.
@@ -191,7 +201,9 @@ class ServiceCallerPanel
     std::string response_json_preview_;   // expanded JSON for selected entry
 
     // Last dispatched call.
-    CallHandle last_call_handle_{INVALID_CALL_HANDLE};
+    CallHandle  last_call_handle_{INVALID_CALL_HANDLE};
+    CallHandle  last_response_of_{INVALID_CALL_HANDLE};   // the call of last_response_
+    std::string last_response_;
 
     // Layout ratios (normalized 0-1).
     float list_ratio_{0.28f};

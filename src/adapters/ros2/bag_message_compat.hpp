@@ -6,6 +6,7 @@
 // Humble also keeps the offered QoS profiles as YAML text and has no type hashes.
 
 #include <cstdint>
+#include <exception>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -17,8 +18,11 @@
 #include <rosbag2_storage/serialized_bag_message.hpp>
 #include <rosbag2_storage/topic_metadata.hpp>
 #if defined(SPECTRA_ROSBAG2_RECV_TIMESTAMP)
+    #include <rosidl_runtime_c/message_type_support_struct.h>
     #include <rosidl_runtime_c/type_hash.h>
 #endif
+
+#include "generic_subscription_compat.hpp"
 
 namespace spectra::adapters::ros2::bag_compat
 {
@@ -66,6 +70,18 @@ inline std::string qos_profiles_yaml(const std::vector<rclcpp::QoS>& profiles)
 }
 
 #if defined(SPECTRA_ROSBAG2_RECV_TIMESTAMP)
+// "RIHS01_..."; empty when it cannot be written.
+inline std::string type_hash_text(const rosidl_type_hash_t& hash)
+{
+    const rcutils_allocator_t allocator = rcutils_get_default_allocator();
+    char*                     text      = nullptr;
+    if (rosidl_stringify_type_hash(&hash, allocator, &text) != RCUTILS_RET_OK)
+        return {};
+    const std::string out = text;
+    allocator.deallocate(text, allocator.state);
+    return out;
+}
+
 // Empty when the publishers do not tell, or do not agree.
 inline std::string type_hash_text(const std::vector<rclcpp::TopicEndpointInfo>& publishers)
 {
@@ -74,19 +90,44 @@ inline std::string type_hash_text(const std::vector<rclcpp::TopicEndpointInfo>& 
     {
         if (info.topic_type_hash().version == ROSIDL_TYPE_HASH_VERSION_UNSET)
             continue;
-        const rcutils_allocator_t allocator = rcutils_get_default_allocator();
-        char*                     text      = nullptr;
-        if (rosidl_stringify_type_hash(&info.topic_type_hash(), allocator, &text) != RCUTILS_RET_OK)
-            return {};
-        const std::string offered = text;
-        allocator.deallocate(text, allocator.state);
-        if (!hash.empty() && hash != offered)
+        const std::string offered = type_hash_text(info.topic_type_hash());
+        if (offered.empty() || (!hash.empty() && hash != offered))
             return {};
         hash = offered;
     }
     return hash;
 }
 #endif
+
+// The hash of the definition of a message type that is installed here; empty when the type is
+// not installed, or before Jazzy, where ROS has none.
+inline std::string installed_type_hash([[maybe_unused]] const std::string& type_name)
+{
+#if defined(SPECTRA_ROSBAG2_RECV_TIMESTAMP)
+    try
+    {
+        const auto library = rclcpp::get_typesupport_library(type_name, "rosidl_typesupport_cpp");
+        const rosidl_message_type_support_t* type =
+            sub_compat::message_typesupport_handle(type_name, "rosidl_typesupport_cpp", *library);
+        if (type && type->get_type_hash_func)
+            return type_hash_text(*type->get_type_hash_func(type));
+    }
+    catch (const std::exception&)   // not installed
+    {
+    }
+#endif
+    return {};
+}
+
+// What the bag stores of the definition of a topic's type; empty before Jazzy.
+inline std::string recorded_type_hash([[maybe_unused]] const rosbag2_storage::TopicMetadata& topic)
+{
+#if defined(SPECTRA_ROSBAG2_RECV_TIMESTAMP)
+    return topic.type_description_hash;
+#else
+    return {};
+#endif
+}
 
 // What `ros2 bag record` stores of the publishers of a topic.  `ros2 bag play` publishes with
 // the QoS that it finds here.

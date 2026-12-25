@@ -747,7 +747,13 @@ TEST(UiShellWelcomeGpu, SettingsAndHelpStayInViewWhenTheRailScrolls)
             return range;
         };
         const auto button = [&](const char* label)
-        { return item(ImHashStr("##btn", 0, ImHashStr(label, 0, rail()->ID))); };
+        {
+            std::vector<ui::shell::NavItem> items;
+            shell.spectra_nav_rail().build_items(items);
+            const std::string id  = std::ranges::find(items, label, &ui::shell::NavItem::label)->id;
+            const ImGuiID     row = ImHashStr(id.c_str(), 0, rail()->ID);
+            return item(ImHashStr("##btn", 0, ImHashStr(label, 0, row)));
+        };
         const auto rail_bottom = [&] { return rail()->Pos.y + rail()->Size.y; };
 
         // The plain app fits: nothing scrolls, Help is the last item.

@@ -12,9 +12,17 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <rclcpp/rclcpp.hpp>
+#include <regex>
+#include <sstream>
 #include <std_msgs/msg/float64.hpp>
 #include <string>
 #include <thread>
@@ -162,6 +170,131 @@ TEST_F(RosBagPlotsTest, ExpressionAndXyReadTheirFieldsFromTheBag)
         bag_plots_->plot({.topic = "/bag_plots/s", .field = "nope"}, fig.subplot(1, 2, 1), error),
         nullptr);
     EXPECT_EQ(fig.subplot(1, 2, 1).series().size(), 1u);
+}
+
+// The Data panel offers what the open bag has, also when nobody publishes it.
+TEST_F(RosBagPlotsTest, TheDataPanelListsTheTopicsOfTheBag)
+{
+    const auto listed = [&](const std::string& name)
+    {
+        std::vector<ui::data_sidebar::DataSource> sources;
+        provider_->list_sources(sources);
+        const auto it = std::ranges::find(sources, name, &ui::data_sidebar::DataSource::name);
+        return it == sources.end() ? std::nullopt : std::optional(*it);
+    };
+    EXPECT_FALSE(listed("/bag_plots/listed"));
+    EXPECT_TRUE(provider_->fields("/bag_plots/listed").empty());
+
+    open_bag(float64_test_bag::write("bag_plots_listed", "/bag_plots/listed", {4, 5}));
+    const auto source = listed("/bag_plots/listed");
+    ASSERT_TRUE(source);
+    EXPECT_EQ(source->detail, "std_msgs/msg/Float64 in the open bag");
+    EXPECT_EQ(source->state, ui::data_sidebar::DataSource::State::Static);
+    ASSERT_EQ(source->fields.size(), 1u);
+    Figure     fig;
+    const auto plotted =
+        provider_->plot_field(source->key, source->fields[0].key, {.axes = &fig.subplot(1, 1, 1)});
+    EXPECT_TRUE(plotted.ok) << plotted.message;
+    ASSERT_TRUE(load({&fig}));
+    EXPECT_EQ(ys(dynamic_cast<LineSeries&>(*fig.subplot(1, 1, 1).series()[0])),
+              (std::vector<double>{4, 5}));
+
+    bag_->close();
+    EXPECT_FALSE(listed("/bag_plots/listed"));
+}
+
+// Once for the bag, not for every line of it.
+TEST_F(RosBagPlotsTest, MissingMessagesAreReportedOnce)
+{
+    const auto bag = float64_test_bag::write("bag_plots_missing", "/bag_plots/m", {1, 2, 3});
+    ASSERT_FALSE(bag.storage.empty());
+    const std::filesystem::path metadata = std::filesystem::path(bag.folder) / "metadata.yaml";
+    std::stringstream           text;
+    text << std::ifstream(metadata).rdbuf();
+    const std::string more =
+        std::regex_replace(text.str(), std::regex("message_count: 3\n"), "message_count: 600\n");
+    std::ofstream(metadata) << more;
+    open_bag(bag);
+    EXPECT_EQ(bag_->take_warning(), "");
+    Figure            fig;
+    std::string       error;
+    const RosPlotSpec spec{.topic = "/bag_plots/m", .field = "data"};
+    ASSERT_NE(bag_plots_->plot(spec, fig.subplot(1, 1, 1), error), nullptr) << error;
+    ASSERT_TRUE(load({&fig}));
+    EXPECT_EQ(bag_->take_warning(),
+              "Only 3 of 600 messages of /bag_plots/m could be read: the bag is damaged");
+    ASSERT_NE(bag_plots_->plot(spec, fig.subplot(1, 1, 1), error), nullptr) << error;
+    ASSERT_TRUE(load({&fig}));
+    EXPECT_EQ(bag_->take_warning(), "");
+}
+
+#ifdef SPECTRA_ROSBAG2_RECV_TIMESTAMP   // before Jazzy, bags have no hashes
+TEST_F(RosBagPlotsTest, ATypeWithAnotherDefinitionIsReported)
+{
+    const std::string installed = bag_compat::installed_type_hash("std_msgs/msg/Float64");
+    ASSERT_TRUE(installed.starts_with("RIHS01_")) << installed;
+    open_bag(float64_test_bag::write("bag_plots_same",
+                                     "/bag_plots/h",
+                                     {1, 2},
+                                     1000LL * 1000000000LL,
+                                     100000000LL,
+                                     0,
+                                     0,
+                                     installed));
+    EXPECT_EQ(bag_->take_warning(), "");
+
+    open_bag(float64_test_bag::write("bag_plots_other",
+                                     "/bag_plots/h",
+                                     {1, 2},
+                                     1000LL * 1000000000LL,
+                                     100000000LL,
+                                     0,
+                                     0,
+                                     "RIHS01_" + std::string(64, '0')));
+    EXPECT_EQ(bag_->take_warning(),
+              "Recorded with another definition of std_msgs/msg/Float64 than the installed one. "
+              "Its values can be wrong.");
+    EXPECT_EQ(bag_->take_warning(), "");
+}
+#endif
+
+// As a live line: nothing was measured there.
+TEST_F(RosBagPlotsTest, NanAndSilenceBreakTheLine)
+{
+    constexpr double    nan = std::numeric_limits<double>::quiet_NaN();
+    std::vector<double> values;
+    for (int i = 0; i < 30; ++i)
+        values.push_back(i >= 5 && i < 10 ? nan : i);
+    open_bag(float64_test_bag::write("bag_plots_gaps",
+                                     "/bag_plots/g",
+                                     values,
+                                     1000LL * 1000000000LL,
+                                     100000000LL,
+                                     /*silence_ns=*/5000000000LL,
+                                     /*silence_before=*/20));
+    Figure            fig;
+    std::string       error;
+    const RosPlotSpec plain{.topic = "/bag_plots/g", .field = "data"};
+    const RosPlotSpec doubled{.expression = "2 * $a",
+                              .inputs     = {{"$a", "/bag_plots/g", "data", ""}}};
+    for (const RosPlotSpec& spec : {plain, doubled})
+    {
+        LineSeries* line = bag_plots_->plot(spec, fig.subplot(1, 1, 1), error);
+        ASSERT_NE(line, nullptr) << error;
+        ASSERT_TRUE(load({&fig}));
+        const std::vector<double> x = xs(*line);
+        const std::vector<double> y = ys(*line);
+        std::vector<double>       breaks;
+        for (size_t i = 0; i < y.size(); ++i)
+        {
+            if (std::isnan(y[i]))
+                breaks.push_back(x[i]);
+        }
+        ASSERT_EQ(breaks.size(), 2u);
+        EXPECT_NEAR(breaks[0], 0.5, 1e-6);
+        EXPECT_NEAR(breaks[1], 0.5 * (1.9 + 7.0), 1e-6);
+        EXPECT_EQ(y.size(), 25u + 2u);
+    }
 }
 
 // Bag Info's Plot sends the topic alone (its type is only in the bag): the

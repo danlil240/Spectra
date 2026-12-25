@@ -9,10 +9,13 @@
 #include <cstring>
 #include <format>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include <imgui_internal.h>
+    #include "toolbar_wrap.hpp"
     #include "ui/theme/theme_imgui.hpp"
 #endif
 
@@ -225,6 +228,56 @@ void ExpressionEditor::draw_target_row()
     }
 }
 
+bool ExpressionEditor::find_field_word()
+{
+    const std::string_view text(expr_buf_raw_);
+    // '/' belongs to topic names.
+    const auto ends_word = [](char c) { return std::strchr(" \t\n+-*()^,", c) != nullptr; };
+
+    const size_t caret = std::min(static_cast<size_t>(std::max(caret_, 0)), text.size());
+    size_t       begin = caret;
+    while (begin > 0 && text[begin - 1] != '$' && !ends_word(text[begin - 1]))
+        --begin;
+    if (begin == 0 || text[begin - 1] != '$')
+        return false;
+
+    size_t end = caret;
+    while (end < text.size() && text[end] != '$' && !ends_word(text[end]))
+        ++end;
+    word_begin_          = static_cast<int>(begin) - 1;
+    word_end_            = static_cast<int>(end);
+    autocomplete_prefix_ = std::string(text.substr(begin, caret - begin));
+    return true;
+}
+
+std::vector<int> ExpressionEditor::matching_fields() const
+{
+    // Case-insensitive; a long graph shows the first matches.
+    auto to_lower = [](std::string s)
+    {
+        std::transform(s.begin(),
+                       s.end(),
+                       s.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return s;
+    };
+    const std::string prefix_lower = to_lower(autocomplete_prefix_);
+
+    constexpr size_t kMaxShown = 200;
+    std::vector<int> matches;
+    for (int i = 0; i < static_cast<int>(field_entries_.size()); ++i)
+    {
+        const auto& e = field_entries_[static_cast<size_t>(i)];
+        if (prefix_lower.empty() || to_lower(e.display).find(prefix_lower) != std::string::npos)
+        {
+            matches.push_back(i);
+            if (matches.size() >= kMaxShown)
+                break;
+        }
+    }
+    return matches;
+}
+
 bool ExpressionEditor::draw_expression_input()
 {
     ImGui::SetNextItemWidth(-1.0f);
@@ -233,11 +286,80 @@ bool ExpressionEditor::draw_expression_input()
     const bool ctrl_enter =
         ImGui::IsKeyDown(ImGuiMod_Ctrl) && ImGui::IsKeyPressed(ImGuiKey_Enter, false);
 
-    const bool edited = ImGui::InputTextMultiline("##expr_input",
+    // A field clicked in the list: the text field takes it when it has the focus again.
+    if (!accepted_field_.empty())
+        ImGui::SetKeyboardFocusHere();
+
+    // While the list of fields is open these keys belong to it, not to the text field.
+    const ImGuiID      list_id    = ImGui::GetID("##field_ac");
+    constexpr ImGuiKey TAKE_KEY[] = {ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_Tab};
+    bool               moved      = false;
+    if (autocomplete_open_)
+    {
+        const std::vector<int> matches = matching_fields();
+        const int              last    = static_cast<int>(matches.size()) - 1;
+        if (ctrl_enter || ImGui::IsKeyPressed(ImGuiKey_Escape, ImGuiInputFlags_None, list_id))
+        {
+            autocomplete_open_ = false;
+        }
+        else if (last >= 0)
+        {
+            const int before = autocomplete_selected_;
+            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow))
+                ++autocomplete_selected_;
+            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow))
+                --autocomplete_selected_;
+            autocomplete_selected_ = std::clamp(autocomplete_selected_, 0, last);
+            moved                  = autocomplete_selected_ != before;
+            for (const ImGuiKey key : TAKE_KEY)
+            {
+                if (ImGui::IsKeyPressed(key, ImGuiInputFlags_None, list_id))
+                {
+                    const int field = matches[static_cast<size_t>(autocomplete_selected_)];
+                    accepted_field_ = field_entries_[static_cast<size_t>(field)].display;
+                }
+            }
+        }
+    }
+
+    // An active text field keeps its own copy of the text, so only its callback can change it.
+    const auto callback = [](ImGuiInputTextCallbackData* data) -> int
+    {
+        auto* self = static_cast<ExpressionEditor*>(data->UserData);
+        if (!self->accepted_field_.empty())
+        {
+            // Only the word at the caret changes; the text behind it stays.
+            const int begin = std::clamp(self->word_begin_, 0, data->BufTextLen);
+            const int end   = std::clamp(self->word_end_, begin, data->BufTextLen);
+            const int size  = static_cast<int>(self->accepted_field_.size());
+            if (data->BufTextLen - (end - begin) + size < data->BufSize)
+            {
+                data->DeleteChars(begin, end - begin);
+                data->InsertChars(begin, self->accepted_field_.c_str());
+                data->CursorPos = begin + size;
+            }
+            data->SelectionStart = data->SelectionEnd = data->CursorPos;
+            self->accepted_field_.clear();
+        }
+        else if (self->autocomplete_open_
+                 && (ImGui::IsKeyPressed(ImGuiKey_DownArrow)
+                     || ImGui::IsKeyPressed(ImGuiKey_UpArrow)))
+        {
+            // The arrow moved the mark in the list, not the caret.
+            data->CursorPos      = std::min(self->caret_, data->BufTextLen);
+            data->SelectionStart = data->SelectionEnd = data->CursorPos;
+        }
+        self->caret_ = data->CursorPos;
+        return 0;
+    };
+    const bool accepting = !accepted_field_.empty();
+    const bool edited    = ImGui::InputTextMultiline("##expr_input",
                                                   expr_buf_raw_,
                                                   EXPR_BUF_SIZE,
                                                   ImVec2(-1.0f, 60.0f),
-                                                  ImGuiInputTextFlags_None);
+                                                  ImGuiInputTextFlags_CallbackAlways,
+                                                  callback,
+                                                  this);
     // Ctrl+Enter ends the edit in the same frame, so the box is no longer active.
     const bool input_active = ImGui::IsItemActive() || ImGui::IsItemDeactivated();
 
@@ -248,151 +370,101 @@ bool ExpressionEditor::draw_expression_input()
     }
 
     // ---- Field autocomplete popup ----
-    // When the user types '$', open a filterable dropdown.
-    if (edited && !field_entries_.empty())
+    // Typing in a '$' word opens a list of the fields that match it, until the caret leaves it.
+    if (accepting && accepted_field_.empty())
     {
-        // Find the last '$' before the cursor in expr_buf_.
-        const int cursor     = static_cast<int>(std::strlen(expr_buf_raw_));
-        int       dollar_pos = -1;
-        for (int i = cursor - 1; i >= 0; --i)
-        {
-            if (expr_buf_raw_[i] == '$')
-            {
-                dollar_pos = i;
-                break;
-            }
-            // Stop at whitespace or an operator; '/' belongs to topic names.
-            if (expr_buf_raw_[i] != '/' && std::strchr(" \t\n+-*()^,", expr_buf_raw_[i]))
-                break;
-        }
-
-        if (dollar_pos >= 0)
-        {
-            autocomplete_trigger_pos_ = dollar_pos;
-            autocomplete_prefix_      = std::string(expr_buf_raw_ + dollar_pos + 1,
-                                               static_cast<size_t>(cursor - dollar_pos - 1));
-            autocomplete_open_        = true;
-            autocomplete_selected_    = 0;
-            ImGui::OpenPopup("##field_ac");
-        }
-        else
-        {
-            autocomplete_open_ = false;
-        }
+        autocomplete_open_ = false;
+    }
+    else if (edited)
+    {
+        autocomplete_open_     = !field_entries_.empty() && find_field_word();
+        autocomplete_selected_ = 0;
+        moved                  = true;
+    }
+    else if (autocomplete_open_)
+    {
+        const int begin    = word_begin_;
+        autocomplete_open_ = find_field_word() && word_begin_ == begin;
     }
 
-    // Draw the autocomplete popup.
-    if (autocomplete_open_ && !field_entries_.empty())
+    if (autocomplete_open_)
     {
-        ImGui::SetNextWindowSizeConstraints(ImVec2(300, 0), ImVec2(480, 280));
-        if (ImGui::BeginPopup("##field_ac",
-                              ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav))
+        if (edited && !ImGui::IsPopupOpen(list_id, ImGuiPopupFlags_None))
+            ImGui::OpenPopup(list_id);
+        draw_field_list(list_id, moved);
+    }
+    else if (ImGui::IsPopupOpen(list_id, ImGuiPopupFlags_None))
+    {
+        ImGui::ClosePopupToLevel(ImGui::GetCurrentContext()->BeginPopupStack.Size, false);
+    }
+
+    if (autocomplete_open_)
+    {
+        ImGui::SetKeyOwner(ImGuiKey_Escape, list_id);
+        if (!matching_fields().empty())
         {
-            // Build the filtered list (case-insensitive); a long graph shows the first matches.
-            auto to_lower = [](std::string s)
-            {
-                std::transform(s.begin(),
-                               s.end(),
-                               s.begin(),
-                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                return s;
-            };
-            const std::string prefix_lower = to_lower(autocomplete_prefix_);
-
-            constexpr size_t kMaxShown = 200;
-            std::vector<int> matches;
-            for (int i = 0; i < static_cast<int>(field_entries_.size()); ++i)
-            {
-                const auto& e = field_entries_[static_cast<size_t>(i)];
-                if (prefix_lower.empty()
-                    || to_lower(e.display).find(prefix_lower) != std::string::npos)
-                {
-                    matches.push_back(i);
-                    if (matches.size() >= kMaxShown)
-                        break;
-                }
-            }
-
-            if (matches.empty())
-            {
-                ImGui::TextDisabled("No matching fields");
-            }
-            else
-            {
-                // Clamp selection.
-                if (autocomplete_selected_ >= static_cast<int>(matches.size()))
-                    autocomplete_selected_ = static_cast<int>(matches.size()) - 1;
-                if (autocomplete_selected_ < 0)
-                    autocomplete_selected_ = 0;
-
-                auto accept_match = [&](const FieldEntry& e)
-                {
-                    // Replace only the current $token so trailing expression text is preserved.
-                    const std::string insert = e.display;   // "$/topic/field"
-                    const size_t      len    = std::strlen(expr_buf_raw_);
-                    const size_t      start  = static_cast<size_t>(
-                        std::clamp(autocomplete_trigger_pos_, 0, static_cast<int>(len)));
-                    size_t token_end = start + (start < len && expr_buf_raw_[start] == '$' ? 1 : 0);
-                    while (token_end < len
-                           && (expr_buf_raw_[token_end] == '/'
-                               || !std::strchr(" \t\n+-*()^,", expr_buf_raw_[token_end])))
-                    {
-                        ++token_end;
-                    }
-                    std::string new_expr = std::string(expr_buf_raw_, start) + insert
-                                           + std::string(expr_buf_raw_ + token_end);
-                    const size_t copy_len = std::min(new_expr.size(), EXPR_BUF_SIZE - 1);
-                    std::memcpy(expr_buf_raw_, new_expr.c_str(), copy_len);
-                    expr_buf_raw_[copy_len] = '\0';
-                    expr_buf_               = expr_buf_raw_;
-                    validate();
-                    autocomplete_open_ = false;
-                    ImGui::CloseCurrentPopup();
-                };
-
-                for (int mi = 0; mi < static_cast<int>(matches.size()); ++mi)
-                {
-                    const auto& e   = field_entries_[static_cast<size_t>(matches[mi])];
-                    const bool  sel = (mi == autocomplete_selected_);
-                    if (ImGui::Selectable(e.display.c_str(), sel))
-                    {
-                        accept_match(e);
-                    }
-                    if (sel)
-                        ImGui::SetScrollHereY();
-                }
-
-                // Keyboard navigation and acceptance.
-                if (ImGui::IsKeyPressed(ImGuiKey_DownArrow))
-                    autocomplete_selected_ =
-                        std::min(autocomplete_selected_ + 1, static_cast<int>(matches.size()) - 1);
-                if (ImGui::IsKeyPressed(ImGuiKey_UpArrow))
-                    autocomplete_selected_ = std::max(autocomplete_selected_ - 1, 0);
-                if ((ImGui::IsKeyPressed(ImGuiKey_Enter)
-                     || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)
-                     || ImGui::IsKeyPressed(ImGuiKey_Tab))
-                    && !ctrl_enter)
-                {
-                    accept_match(
-                        field_entries_[static_cast<size_t>(matches[autocomplete_selected_])]);
-                }
-                if (ImGui::IsKeyPressed(ImGuiKey_Escape))
-                {
-                    autocomplete_open_ = false;
-                    ImGui::CloseCurrentPopup();
-                }
-            }
-            ImGui::EndPopup();
-        }
-        else
-        {
-            autocomplete_open_ = false;
+            for (const ImGuiKey key : TAKE_KEY)
+                ImGui::SetKeyOwner(key, list_id);
         }
     }
 
     if (ctrl_enter && input_active)
         return apply();
     return false;
+}
+
+void ExpressionEditor::draw_field_list(unsigned int popup_id, bool scroll_to_selected)
+{
+    constexpr float MAX_HEIGHT = 280.0f;
+
+    const std::vector<int> matches = matching_fields();
+
+    // At the '$' of the word: below it, or above it when it does not fit there.
+    if (ImGui::IsItemActive())
+    {
+        const ImGuiPlatformImeData& caret = ImGui::GetCurrentContext()->PlatformImeData;
+        const ImGuiViewport*        view  = ImGui::GetWindowViewport();
+
+        const float gap    = ImGui::GetStyle().FramePadding.y;
+        const float top    = caret.InputPos.y - gap;
+        const float bottom = caret.InputPos.y + caret.InputLineHeight + gap;
+        const float rows   = static_cast<float>(std::max<size_t>(matches.size(), 1));
+        const float height = std::min(
+            rows * ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().WindowPadding.y * 2.0f,
+            MAX_HEIGHT);
+        const float room = view->WorkPos.y + view->WorkSize.y - bottom;
+        list_above_      = room < height && top - view->WorkPos.y > room;
+        list_x_ = caret.InputPos.x - ImGui::CalcTextSize(("$" + autocomplete_prefix_).c_str()).x;
+        list_y_ = list_above_ ? top : bottom;
+    }
+    ImGui::SetNextWindowPos(ImVec2(list_x_, list_y_),
+                            ImGuiCond_Always,
+                            ImVec2(0.0f, list_above_ ? 1.0f : 0.0f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(300, 0), ImVec2(480, MAX_HEIGHT));
+    if (!ImGui::BeginPopupEx(popup_id,
+                             ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav
+                                 | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar
+                                 | ImGuiWindowFlags_NoSavedSettings))
+    {
+        autocomplete_open_ = false;
+        return;
+    }
+
+    if (matches.empty())
+        ImGui::TextDisabled("No matching fields");
+    for (int mi = 0; mi < static_cast<int>(matches.size()); ++mi)
+    {
+        const auto& e   = field_entries_[static_cast<size_t>(matches[static_cast<size_t>(mi)])];
+        const bool  sel = (mi == autocomplete_selected_);
+        if (ImGui::Selectable(e.display.c_str(), sel))
+        {
+            accepted_field_    = e.display;
+            autocomplete_open_ = false;
+        }
+        if (sel && scroll_to_selected)
+            ImGui::SetScrollHereY();
+    }
+    ImGui::EndPopup();
 }
 
 void ExpressionEditor::draw_error_banner()
@@ -552,19 +624,35 @@ void ExpressionEditor::draw_preset_section()
     // Scrollable preset list.
     const auto presets = engine_.presets();
     if (presets.empty())
-    {
         ImGui::TextDisabled("No presets saved.");
-        return;
-    }
+    else
+        draw_preset_list(presets);
 
+    if (deleted_preset_)
+    {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Deleted \"%s\"", deleted_preset_->name.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Undo##del"))
+        {
+            auto all = engine_.presets();
+            all.push_back(*deleted_preset_);
+            set_presets(all);
+            deleted_preset_.reset();
+        }
+    }
+}
+
+void ExpressionEditor::draw_preset_list(const std::vector<ExpressionPreset>& presets)
+{
     ImGui::BeginChild("##preset_list", ImVec2(0, 120.0f), 1);
-    std::string to_remove;
+    std::optional<ExpressionPreset> to_remove;
     for (const auto& p : presets)
     {
         ImGui::PushID(p.name.c_str());
 
-        bool selected = false;
-        if (ImGui::Selectable(p.name.c_str(), &selected, ImGuiSelectableFlags_None, ImVec2(0, 0)))
+        const float delete_x = row_end_x(p.name.c_str(), button_width("x"));
+        if (ImGui::Selectable(p.name.c_str(), false, ImGuiSelectableFlags_AllowOverlap))
             set_pending_expression(p.expression);
 
         // Show expression in tooltip.
@@ -575,15 +663,20 @@ void ExpressionEditor::draw_preset_section()
             ImGui::EndTooltip();
         }
 
-        ImGui::SameLine();
+        ImGui::SameLine(delete_x);
         if (ImGui::SmallButton("x##del"))
-            to_remove = p.name;
+            to_remove = p;
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            ImGui::SetTooltip("Delete this preset");
 
         ImGui::PopID();
     }
     ImGui::EndChild();
-    if (!to_remove.empty())
-        engine_.remove_preset(to_remove);
+    if (to_remove)
+    {
+        engine_.remove_preset(to_remove->name);
+        deleted_preset_ = std::move(to_remove);
+    }
 }
 
 void ExpressionEditor::draw_help_tooltip()

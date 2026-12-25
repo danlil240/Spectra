@@ -1111,14 +1111,14 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
              }
 
              // Live data: "Live" while every live axes follows, else
-             // "Paused · N s behind"; click toggles follow for all of them.
+             // "No data for N s" or "Paused · N s behind"; click toggles follow for all of them.
              if (current_figure_)
              {
                  const ui::LiveAxesStatus st = ui::live_status(*current_figure_);
                  if (st.live)
                  {
-                     const std::string lbl = st.following ? "Live" : ui::live_pill_label(st);
-                     const ui::Color&  col = st.following ? colors.success : colors.warning;
+                     const std::string lbl = st.ok() ? "Live" : ui::live_pill_label(st);
+                     const ui::Color&  col = st.ok() ? colors.success : colors.warning;
                      ImGui::SameLine(0.0f, group_gap);
                      draw_pill(lbl.c_str(), col, colors.bg_tertiary, 0.20f, col);
                      if (status_pill_clicked(st.following ? "Pause live follow"

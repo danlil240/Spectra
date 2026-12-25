@@ -15,7 +15,7 @@ class PoseArrayDisplay : public MessageDisplay<geometry_msgs::msg::PoseArray, ad
    public:
     std::string type_id() const override { return "pose_array"; }
     std::string display_name() const override { return "Pose Array"; }
-    std::string icon() const override { return "PA"; }
+    std::string icon() const override { return "AR"; }
 
    protected:
     void        on_frame(const MessageFrame&) override { changed_ = true; }
@@ -31,7 +31,7 @@ class PoseArrayDisplay : public MessageDisplay<geometry_msgs::msg::PoseArray, ad
     void rebuild(const PoseArrayFrame& frame);
 
     float          length_{0.3f};
-    spectra::Color color_{0.45f, 0.85f, 0.45f, 1.0f};
+    spectra::Color color_{0.78f, 0.58f, 1.0f, 1.0f};
 
     bool                         changed_{true};
     spectra::vec3                origin_{};

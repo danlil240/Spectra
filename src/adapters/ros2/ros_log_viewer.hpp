@@ -75,11 +75,12 @@ struct LogEntry
     int64_t     stamp_ns{0};        // ROS2 message stamp in nanoseconds
     double      wall_time_s{0.0};   // wall clock at receive (for display)
     LogSeverity severity{LogSeverity::Info};
-    std::string node;       // publishing node name
-    std::string message;    // log message text
-    std::string file;       // source file (may be empty)
-    std::string function;   // source function (may be empty)
-    uint32_t    line{0};    // source line (may be 0)
+    std::string node;        // publishing node name
+    std::string message;     // log message text
+    std::string file;        // source file (may be empty)
+    std::string function;    // source function (may be empty)
+    uint32_t    line{0};     // source line (may be 0)
+    int64_t     bag_ns{0};   // when the open bag recorded it; 0 for a live message
 };
 
 // ---------------------------------------------------------------------------
@@ -168,6 +169,32 @@ class RosLogViewer
     bool is_subscribed() const;
 
     const std::string& topic() const { return topic_; }
+
+    // -----------------------------------------------------------------------
+    // The log of a bag
+    // -----------------------------------------------------------------------
+
+    enum class Source
+    {
+        Live,
+        BagLoading,   // more of the bag's messages come
+        Bag,
+    };
+
+    // The messages of a bag in place of the live ones, which are dropped and not received
+    // until show_live().  add_recorded() for each, then recorded_complete().
+    void show_bag();
+    void add_recorded(const rcl_interfaces::msg::Log& msg, int64_t bag_ns);
+    void recorded_complete();
+    // Drops the messages of the bag and receives live ones again.
+    void show_live();
+
+    Source source() const { return source_.load(std::memory_order_relaxed); }
+    // Messages since the source changed, also those that the buffer no longer has.
+    uint64_t received_from_source() const
+    {
+        return total_received() - source_start_.load(std::memory_order_relaxed);
+    }
 
     // -----------------------------------------------------------------------
     // Buffer control
@@ -284,6 +311,11 @@ class RosLogViewer
     // With sub_mutex_ held.
     void make_subscription(const TopicQos& want);
 
+    // With ring_mutex_ held.
+    void append(LogEntry&& e);
+
+    void change_source(Source source, size_t capacity);
+
     // Recompile the regex if dirty (render thread only).
     void maybe_recompile_regex();
 
@@ -312,6 +344,10 @@ class RosLogViewer
 
     // Pause flag.
     std::atomic<bool> paused_{false};
+
+    std::atomic<Source>   source_{Source::Live};   // changed with ring_mutex_ held
+    std::atomic<uint64_t> source_start_{0};        // total_received_ when it changed
+    size_t                live_capacity_{DEFAULT_CAPACITY};
 
     // Filter (render thread only — no lock needed).
     LogFilter  filter_;

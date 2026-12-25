@@ -1534,6 +1534,24 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_topic_list_panel PROPERTIES LABELS "ros2")
     endif()
 
+    if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+        add_executable(unit_test_expression_editor
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_editor.cpp
+        )
+        target_link_libraries(unit_test_expression_editor PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest
+        )
+        target_compile_features(unit_test_expression_editor PRIVATE cxx_std_20)
+        target_include_directories(unit_test_expression_editor PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+        )
+        target_include_directories(unit_test_expression_editor SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+        add_test(NAME unit_test_expression_editor COMMAND unit_test_expression_editor)
+        set_tests_properties(unit_test_expression_editor PROPERTIES LABELS "ros2")
+    endif()
+
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_topic_echo_panel.cpp)
         add_executable(unit_test_topic_echo_panel
             ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_topic_echo_panel.cpp
@@ -2547,6 +2565,10 @@ if(SPECTRA_USE_ROS2)
             ${CMAKE_SOURCE_DIR}/src/adapters/ros2
             ${CMAKE_CURRENT_SOURCE_DIR}/util
         )
+        # The test that draws a text field needs imgui.h.
+        if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+            target_include_directories(unit_test_service_caller SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+        endif()
         target_compile_definitions(unit_test_service_caller PRIVATE
             SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         )

@@ -93,7 +93,18 @@ void SceneDrawList::build(const SceneManager::EntityList& entities,
         batch.clear();
 
     for (size_t i = 0; i < entities.size(); ++i)
+    {
+        const size_t first = blended_.size();
         add_entity(entities[i], selected.has_value() && *selected == i, camera_position);
+        for (size_t added = first; added < blended_.size(); ++added)
+        {
+            const spectra::Transform& at   = entities[i].transform;
+            Blended&                  item = blended_[added];
+            const bool level = std::abs(spectra::quat_rotate(at.rotation, {0, 0, 1}).z) > 0.9;
+            item.height      = at.translation.z;
+            item.map         = item.draw.kind == SceneDraw::Kind::Image && level;
+        }
+    }
 
     for (size_t mesh = 0; mesh < batches_.size(); ++mesh)
     {
@@ -112,10 +123,7 @@ void SceneDrawList::build(const SceneManager::EntityList& entities,
         opaque_.push_back(draw);
     }
 
-    std::sort(blended_.begin(),
-              blended_.end(),
-              [](const Blended& a, const Blended& b)
-              { return a.distance != b.distance ? a.distance > b.distance : a.order < b.order; });
+    sort_blended(camera_position.z);
     for (auto& item : blended_)
     {
         if (!item.has_instance)
@@ -143,6 +151,53 @@ void SceneDrawList::build(const SceneManager::EntityList& entities,
         item.draw.count = 1;
         transparent_.push_back(item.draw);
     }
+}
+
+// Back to front by the distance of the centres.  A map is as wide as the scene, and the
+// distance of its centre says nothing of what it covers: before it comes what is on its far
+// side, after it what is on the side of the camera.
+void SceneDrawList::sort_blended(double eye_height)
+{
+    // The farthest first; within a millimetre in the order they were submitted.
+    std::vector<Blended*> maps;
+    for (auto& item : blended_)
+    {
+        if (item.map)
+            maps.push_back(&item);
+    }
+    const auto away = [&](const Blended* map)
+    { return std::round(std::abs(eye_height - map->height) * 1000.0); };
+    std::stable_sort(maps.begin(),
+                     maps.end(),
+                     [&](const Blended* a, const Blended* b) { return away(a) > away(b); });
+
+    for (auto& item : blended_)
+    {
+        if (item.map)
+            continue;
+        const auto covering =
+            std::find_if(maps.begin(),
+                         maps.end(),
+                         [&](const Blended* map)
+                         {
+                             const double above = item.height - map->height;
+                             return eye_height > map->height ? above < -1e-3 : above > 1e-3;
+                         });
+        item.slot = static_cast<size_t>(covering - maps.begin());
+    }
+    for (size_t i = 0; i < maps.size(); ++i)
+        maps[i]->slot = i;
+
+    std::sort(blended_.begin(),
+              blended_.end(),
+              [](const Blended& a, const Blended& b)
+              {
+                  if (a.slot != b.slot)
+                      return a.slot < b.slot;
+                  if (a.map != b.map)
+                      return b.map;   // what it covers comes first
+                  return a.distance != b.distance ? a.distance > b.distance : a.order < b.order;
+              });
 }
 
 void SceneDrawList::add_draw(const SceneDraw& draw, bool transparent, double distance)

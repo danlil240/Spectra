@@ -26,6 +26,7 @@
 
 #include "service_caller.hpp"
 #include "service_message_codec.hpp"
+#include "ui/service_caller_panel.hpp"
 
 using namespace spectra::adapters::ros2;
 namespace codec = spectra::adapters::ros2::msg_codec;
@@ -182,6 +183,54 @@ TEST(ServiceCodec, NumbersOutsideTheFieldTypeAreRejected)
     }
 }
 
+// As "ros2 service call" does: a misspelt field is no reason to call with a default.
+TEST(ServiceCodec, WhatDoesNotMatchTheMessageIsReported)
+{
+    const auto error_of = [](const std::string& type, const std::string& json)
+    {
+        const auto* ts = codec::load_introspection_type_support(type);
+        if (!ts)
+            return "no type support for " + type;
+        codec::MessageBuffer msg(ts);
+        std::string          error;
+        return codec::fill_message(ts, msg.data(), json, error) ? std::string("ok") : error;
+    };
+    const std::string set = "rcl_interfaces/srv/SetParameters_Request";
+    EXPECT_EQ(error_of(set, R"({"parameters": [{"name": "a", "value": {"type": 2}}]})"), "ok");
+    EXPECT_EQ(error_of(set, R"({"parameters": [{"name": "a", "value.integer_value": 2.0}]})"),
+              "ok");
+    EXPECT_EQ(error_of(set, R"({"parameters": [{}, {"name": "a", "value": {"int_value": 5}}]})"),
+              "parameters[1]: No field 'int_value' in ParameterValue");
+    EXPECT_EQ(error_of(set, R"({"parameters": [{"value": {"integer_value": 1.7}}]})"),
+              "parameters[0]: Field 'value.integer_value': value 1.7 does not fit its type");
+    EXPECT_EQ(error_of(set, R"({"parameters": [{"value.kind": 1}]})"),
+              "parameters[0]: No field 'kind' in ParameterValue");
+    EXPECT_EQ(error_of(set, R"({"parameters": [{"value": 5}]})"),
+              "parameters[0]: Field 'value': 5 is not an object with fields");
+    EXPECT_EQ(error_of(set, R"({"parameters": [7]})"),
+              "parameters[0]: 7 is not an object with fields");
+    EXPECT_EQ(error_of(set, R"({"parameters": "a"})"), "Field 'parameters': \"a\" is not a list");
+    EXPECT_EQ(error_of(set, R"({"name.first": 1})"), "No field 'name' in SetParameters_Request");
+
+    // A list of fixed length: 36 numbers.  Fewer leave the rest as it is.
+    std::string numbers = "1";
+    for (int i = 1; i < 36; ++i)
+        numbers += ", 1";
+    const std::string pose = "geometry_msgs/msg/PoseWithCovariance";
+    EXPECT_EQ(error_of(pose, "{\"covariance\": [" + numbers + "]}"), "ok");
+    EXPECT_EQ(error_of(pose, R"({"covariance": []})"), "ok");
+    EXPECT_EQ(error_of(pose, "{\"covariance\": [" + numbers + ", 1]}"),
+              "Field 'covariance': 37 values, but it holds 36");
+}
+
+TEST(ServiceCodec, AnEmptyMessageHasNoFields)
+{
+    const auto* ts = codec::load_introspection_type_support("std_srvs/srv/Trigger_Request");
+    ASSERT_NE(ts, nullptr);
+    codec::MessageBuffer msg(ts);
+    EXPECT_EQ(codec::message_to_json(ts, msg.data()), "{}");
+}
+
 TEST(ServiceCodec, LoadsServiceHalves)
 {
     EXPECT_NE(codec::load_introspection_type_support("std_srvs/srv/SetBool_Request"), nullptr);
@@ -252,6 +301,15 @@ TEST(ServiceCodec, BadJsonAndBadValuesReportAnError)
     err.clear();
     EXPECT_FALSE(codec::fill_message(ts, buf.data(), R"({"data": "maybe"})", err));
     EXPECT_FALSE(err.empty());
+}
+
+TEST(ServiceCodec, JsonTreeHasOneFieldPerLine)
+{
+    EXPECT_EQ(codec::json_tree(R"({"message": "no", "success": false})"),
+              "message: \"no\"\nsuccess: false");
+    EXPECT_EQ(codec::json_tree(R"({"a": {"b": [1, 2]}, "list": [{"x": 1}, 2], "none": {}})"),
+              "a:\n  b: [1,2]\nlist:\n  -\n    x: 1\n  - 2\nnone: {}");
+    EXPECT_EQ(codec::json_tree("not json"), "not json");
 }
 
 TEST(ServiceCodec, PrettyJsonIndentsAndPassesThroughGarbage)
@@ -335,6 +393,31 @@ TEST_F(ServiceCallTest, HistoryKeepsRequestResponseAndDuration)
     EXPECT_TRUE(contains(json, "answer")) << json;          // request
     EXPECT_TRUE(contains(json, "integer_value")) << json;   // response
     EXPECT_TRUE(contains(json, "latency_ms")) << json;      // duration
+}
+
+// The response stands under the button that asked for it.
+TEST_F(ServiceCallTest, ThePanelShowsTheResponseOfTheChosenService)
+{
+    make_caller();
+    ServiceCallerPanel panel(caller_.get());
+    panel.select_service("/svc_call_test_server/get_parameters");
+    ServiceFieldValue names;
+    names.path      = "names";
+    names.type      = FieldType::String;
+    names.is_array  = true;
+    names.value_str = "answer";
+    panel.set_request_fields({names});
+    const auto h = panel.call_selected();
+    ASSERT_NE(h, INVALID_CALL_HANDLE);
+    EXPECT_EQ(panel.selected_history(), h);
+    ASSERT_EQ(wait_final(*caller_, h, 5000ms), CallState::Done)
+        << caller_->record(h)->error_message;
+    EXPECT_TRUE(contains(panel.last_response(), "integer_value: 42")) << panel.last_response();
+
+    // Another service was not called.
+    panel.select_service("/svc_call_test_slow");
+    EXPECT_EQ(panel.last_call_handle(), INVALID_CALL_HANDLE);
+    EXPECT_EQ(panel.last_response(), "");
 }
 
 TEST_F(ServiceCallTest, UnavailableServiceTimesOutWithClearMessage)

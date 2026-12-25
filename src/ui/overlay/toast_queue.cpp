@@ -145,8 +145,8 @@ void ToastQueue::update(float dt)
     poll_watches(dt);
     for (auto& t : toasts_)
     {
-        if (!t.paused)
-            t.age += dt;
+        // Under a resting pointer it stays, once it is faded in.
+        t.age += t.paused ? std::clamp(FADE_IN - t.age, 0.0f, dt) : dt;
     }
     toasts_.erase(
         std::remove_if(toasts_.begin(),

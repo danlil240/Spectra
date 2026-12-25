@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <memory>
 #include <span>
 #include <unordered_map>
@@ -30,7 +31,31 @@ struct TopicWork
     std::vector<double>                  values;         // scratch, one per accessor
     int                                  stamp_sec_index{-1};
     int                                  stamp_nsec_index{-1};
+    uint64_t                             count{0};   // messages the bag should have
+    uint64_t                             read{0};
+    uint64_t                             failed{0};   // could not be decoded
 };
+
+// What is wrong when messages are missing: `error` when all are, else `warning`.
+void report_missing(const TopicWork& work, const std::string& type, BagSeriesResult& result)
+{
+    const std::string& topic = result.request.topic;
+    if (work.read == 0 && work.count > 0)
+        result.error = "none of its messages could be read: the bag is damaged";
+    else if (work.read > 0 && work.failed == work.read)
+        result.error = "its messages do not fit the installed definition of " + type;
+    else if (work.read < work.count)
+        result.warning =
+            std::format("Only {} of {} messages of {} could be read: the bag is damaged",
+                        work.read,
+                        work.count,
+                        topic);
+    else if (work.failed > 0)
+        result.warning = std::format("{} of {} messages of {} could not be decoded",
+                                     work.failed,
+                                     work.read,
+                                     topic);
+}
 
 }   // namespace
 
@@ -278,6 +303,7 @@ bool BagSeriesLoader::run_job(const Job& job, std::vector<BagSeriesResult>& resu
                 continue;
             }
             tw.decodable = cdr_decodable_paths(*tw.schema);
+            tw.count     = info->message_count;
             it           = work.emplace(res.request.topic, std::move(tw)).first;
             topics.push_back(res.request.topic);
             total_messages += info->message_count;
@@ -352,10 +378,12 @@ bool BagSeriesLoader::run_job(const Job& job, std::vector<BagSeriesResult>& resu
         if (it == work.end() || it->second.result_index.empty())
             continue;
         TopicWork& tw = it->second;
+        ++tw.read;
 
         if (!decode_cdr_fields(*tw.decoder, msg.serialized_data, tw.accessors, tw.values))
         {
             decode_failures_.fetch_add(1);
+            ++tw.failed;
             continue;
         }
 
@@ -370,17 +398,29 @@ bool BagSeriesLoader::run_job(const Job& job, std::vector<BagSeriesResult>& resu
 
         for (size_t k = 0; k < tw.result_index.size(); ++k)
         {
-            const double value = tw.values[k];
+            const double     value = tw.values[k];
+            BagSeriesResult& res   = results[tw.result_index[k]];
             if (std::isnan(value))
-                continue;
-            BagSeriesResult& res = results[tw.result_index[k]];
-            const int64_t    t_ns =
+            {
+                // One NaN breaks the line.  An element that this message does not have, as
+                // when two nodes publish the topic with arrays of their own, is no sample.
+                double element = 0.0;
+                if (res.y.empty() || std::isnan(res.y.back())
+                    || !tw.accessors[k].extract(tw.decoder->message(), element))
+                    continue;
+            }
+            const int64_t t_ns =
                 choose_sample_time_ns(res.request.time_source, stamp_ns, msg.timestamp_ns);
             res.x.push_back(static_cast<double>(t_ns - start_ns) * 1e-9);
             res.y.push_back(value);
         }
     }
 
+    for (const auto& [topic, tw] : work)
+    {
+        for (const size_t index : tw.result_index)
+            report_missing(tw, reader.topic_info(topic)->type, results[index]);
+    }
     return !cancel_.load();
 }
 

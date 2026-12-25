@@ -473,6 +473,49 @@ TEST(SceneDrawList, TransparentDrawsFollowOpaqueOnesBackToFront)
     EXPECT_FLOAT_EQ(far_cube.rows[11], 9.0f);
 }
 
+// The centre of a map is near while a marker over its edge is far away.
+TEST(SceneDrawList, MapsAreDrawnUnderWhatLiesOnThem)
+{
+    const auto map = [](double z, float alpha)
+    {
+        SceneEntity entity;
+        entity.transform.translation.z = z;
+        entity.scale                   = {10.0, 8.0, 1.0};
+        entity.color.a                 = alpha;
+        auto pixels                    = std::make_shared<SceneImageData>();
+        pixels->width = pixels->height = 1;
+        pixels->rgba.assign(4, 200);
+        entity.image = SceneImage{{next_scene_key(), 1}, pixels};
+        return entity;
+    };
+    const auto kinds = [](const SceneManager& scene, const spectra::vec3& eye)
+    {
+        SceneDrawList list;
+        list.build(scene.entities(), std::nullopt, eye);
+        std::string order;
+        for (const auto& draw : list.transparent())
+        {
+            if (draw.kind == SceneDraw::Kind::Image)
+                order += draw.pc.color[3] < 0.5f ? "costmap " : "map ";
+            else
+                order += std::to_string(draw.count) + " ";
+        }
+        return order;
+    };
+
+    SceneManager scene;
+    scene.add_entity(cube_entity({4.0, 3.0, 0.3}, 0.9f));
+    scene.add_entity(cube_entity({4.0, -3.0, 0.3}, 0.9f));
+    scene.add_entity(cube_entity({-4.0, 3.0, 0.0}, 0.9f));   // on the map itself
+    scene.add_entity(map(0.0, 0.85f));
+    scene.add_entity(map(1e-9, 0.3f));   // as high as the map: in the order of the displays
+    scene.add_entity(cube_entity({0.0, 0.0, -2.0}, 0.9f));   // under the map
+    for (const double height : {5.0, 8.0, 36.0})
+        EXPECT_EQ(kinds(scene, {0.0, 0.0, height}), "1 map costmap 3 ") << height;
+    // Seen from below, the map covers the markers on it.
+    EXPECT_EQ(kinds(scene, {0.0, 0.0, -9.0}), "2 map costmap 2 ");
+}
+
 TEST(SceneDrawList, NeighbouringTransparentMarkersAreOneDraw)
 {
     SceneManager scene;

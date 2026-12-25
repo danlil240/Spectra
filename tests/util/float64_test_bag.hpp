@@ -29,12 +29,17 @@ struct Bag
 };
 
 // Writes `values` on `topic`, one message every `step_ns` from `start_ns`, into
-// a new folder under the temp directory named after `name`.
-inline Bag write(const std::string&         name,
-                 const std::string&         topic,
-                 const std::vector<double>& values,
-                 int64_t                    start_ns = 1000LL * 1000000000LL,
-                 int64_t                    step_ns  = 100000000LL)
+// a new folder under the temp directory named after `name`.  Nothing is recorded for
+// `silence_ns` before the message `silence_before`.  `type_hash` is what Jazzy and later
+// store of the definition of the type.
+inline Bag write(const std::string&                  name,
+                 const std::string&                  topic,
+                 const std::vector<double>&          values,
+                 int64_t                             start_ns       = 1000LL * 1000000000LL,
+                 int64_t                             step_ns        = 100000000LL,
+                 int64_t                             silence_ns     = 0,
+                 size_t                              silence_before = 0,
+                 [[maybe_unused]] const std::string& type_hash      = {})
 {
     namespace fs = std::filesystem;
     Bag        bag;
@@ -53,6 +58,9 @@ inline Bag write(const std::string&         name,
             meta.serialization_format = "cdr";
             meta.name                 = topic;
             meta.type                 = "std_msgs/msg/Float64";
+#ifdef SPECTRA_ROSBAG2_RECV_TIMESTAMP
+            meta.type_description_hash = type_hash;
+#endif
             writer.create_topic(meta);
 
             rclcpp::Serialization<std_msgs::msg::Float64> serializer;
@@ -68,7 +76,8 @@ inline Bag write(const std::string&         name,
                 bag_msg->topic_name = topic;
                 spectra::adapters::ros2::bag_compat::set_bag_message_timestamp(
                     *bag_msg,
-                    start_ns + static_cast<int64_t>(i) * step_ns);
+                    start_ns + static_cast<int64_t>(i) * step_ns
+                        + (i >= silence_before ? silence_ns : 0));
                 bag_msg->serialized_data =
                     std::shared_ptr<rcutils_uint8_array_t>(new rcutils_uint8_array_t,
                                                            [](rcutils_uint8_array_t* a)

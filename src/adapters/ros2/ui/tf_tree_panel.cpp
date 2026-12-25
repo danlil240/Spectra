@@ -198,7 +198,17 @@ void draw_tree_node(const std::string&                      frame_id,
     if (selected_frame == frame_id)
         flags |= ImGuiTreeNodeFlags_Selected;
 
+    // The name is marked too: in a narrow panel what stands behind it is out of sight.
+    const bool refused = !stats->refused.empty();
+    if (refused)
+        ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().error));
     const bool opened = ImGui::TreeNodeEx(frame_id.c_str(), flags, "%s", frame_id.c_str());
+    if (refused)
+    {
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s: refused, the last good transform stays", stats->refused.c_str());
+    }
     if (ImGui::IsItemClicked())
     {
         selected_frame = frame_id;
@@ -225,6 +235,13 @@ void draw_tree_node(const std::string&                      frame_id,
     {
         ImGui::SameLine();
         ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().warning), "STALE");
+    }
+    if (refused)
+    {
+        ImGui::SameLine();
+        ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().error),
+                           "%s",
+                           stats->refused.c_str());
     }
 
     if (has_children && opened)

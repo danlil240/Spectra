@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 
 struct rosidl_message_type_support_t;
 
@@ -53,11 +54,18 @@ class MessageBuffer
 // are accepted as well.  Fields missing from the JSON keep their default value.
 // Values may be JSON numbers, booleans or strings holding a number.  Sequence and
 // array fields are filled from JSON arrays.  Returns false and sets `error` when
-// the JSON cannot be parsed or a value does not fit its field.
+// the JSON cannot be parsed, a key names no field, or a value does not fit its
+// field (a fraction in an integer, too many values for a fixed list).
 bool fill_message(const rosidl_message_type_support_t* ts,
                   void*                                msg,
                   const std::string&                   request_json,
                   std::string&                         error);
+
+// The field that a message without fields gets in C++, where a struct cannot be empty.
+inline bool is_placeholder_field(std::string_view name)
+{
+    return name == "structure_needs_at_least_one_member";
+}
 
 // Render an in-memory message as a JSON object (nested, not flat).  Sequences
 // longer than max_array_elements are cut and end with a "... (N more)" string.
@@ -70,6 +78,10 @@ std::string message_to_json(const rosidl_message_type_support_t* ts,
 // ("a, b" with strings = true gives ["a","b"], "1, 2" gives [1,2]).  Empty text
 // is an empty array.
 std::string list_text_to_json(const std::string& text, bool strings);
+
+// The fields of a JSON object one per line, "success: false", nested ones indented.
+// Returns the input unchanged when it is not an object or a list.
+std::string json_tree(const std::string& json);
 
 // Re-indent a JSON string for display.  Returns the input unchanged when it is
 // not valid JSON.

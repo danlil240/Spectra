@@ -182,12 +182,20 @@ class ExpressionEditor
 #ifdef SPECTRA_USE_IMGUI
     void draw_target_row();
     bool draw_expression_input();
+    void draw_field_list(unsigned int popup_id, bool scroll_to_selected);
     void draw_error_banner();
     void draw_variable_table();
     void draw_variable_add_row();
     void draw_preset_section();
+    void draw_preset_list(const std::vector<ExpressionPreset>& presets);
     void draw_help_tooltip();
 #endif
+
+    // The '$' word at the caret: word_begin_, word_end_ and autocomplete_prefix_.  False when
+    // there is none.
+    bool find_field_word();
+    // Indices in field_entries_ that match autocomplete_prefix_.
+    std::vector<int> matching_fields() const;
 
     // Compile expr_buf_ into engine_ and record the result.
     bool validate();
@@ -226,6 +234,8 @@ class ExpressionEditor
     static constexpr size_t PRESET_NAME_SIZE = 128;
     char                    preset_name_buf_[PRESET_NAME_SIZE]{};
 
+    std::optional<ExpressionPreset> deleted_preset_;   // what Undo brings back
+
     // Last compile / apply result.
     std::string last_error_;
     int         last_error_col_{-1};
@@ -242,8 +252,14 @@ class ExpressionEditor
     // Autocomplete popup state (render-thread only).
     bool        autocomplete_open_{false};
     int         autocomplete_selected_{0};
-    std::string autocomplete_prefix_;            // text after the last '$' that triggered popup
-    int         autocomplete_trigger_pos_{-1};   // cursor position of '$' that opened popup
+    std::string autocomplete_prefix_;   // from the '$' to the caret
+    std::string accepted_field_;        // goes into the text field in its next callback
+    int         caret_{0};              // of the text field when it was last active
+    int         word_begin_{0};         // the '$'
+    int         word_end_{0};
+    float       list_x_{0.0f};
+    float       list_y_{0.0f};
+    bool        list_above_{false};
 };
 
 }   // namespace spectra::adapters::ros2

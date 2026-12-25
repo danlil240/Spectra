@@ -88,7 +88,8 @@ class SceneDrawList
                std::optional<size_t>           selected,
                const spectra::vec3&            camera_position);
 
-    // Opaque draws, then blended draws ordered back to front.
+    // Opaque draws, then blended draws ordered back to front, maps by the side of them that
+    // is seen.
     const std::vector<SceneDraw>& opaque() const { return opaque_; }
     const std::vector<SceneDraw>& transparent() const { return transparent_; }
 
@@ -103,6 +104,9 @@ class SceneDrawList
     {
         double                    distance{0.0};
         size_t                    order{0};
+        double                    height{0.0};
+        bool                      map{false};            // a picture that lies flat
+        size_t                    slot{0};               // the maps it is drawn after
         bool                      has_instance{false};   // `instance` is still to be packed
         SceneDraw                 draw;
         spectra::SceneInstanceGpu instance;
@@ -122,6 +126,7 @@ class SceneDrawList
                    bool                  selected,
                    double                distance);
     void add_draw(const SceneDraw& draw, bool transparent, double distance);
+    void sort_blended(double eye_height);
 
     std::vector<SceneDraw>                 opaque_;
     std::vector<SceneDraw>                 transparent_;

@@ -4,6 +4,7 @@
 #include <format>
 #include <utility>
 
+#include "display/setting_widgets.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
 
@@ -48,7 +49,10 @@ void OccupancyGridDisplay::on_update(float)
 
     std::lock_guard<std::mutex> lock(frame_mutex_);
     if (frame_)
-        pose_.resolve(tf_buffer_, fixed_frame_, frame_->frame_id, frame_->stamp_ns);
+        pose_.resolve(tf_buffer_,
+                      fixed_frame_,
+                      frame_->frame_id,
+                      use_message_stamp_ ? frame_->stamp_ns : 0);
 
     DisplayFacts facts;
     subscription_.describe(facts);
@@ -143,6 +147,7 @@ void OccupancyGridDisplay::draw_inspector_ui()
 {
 #ifdef SPECTRA_USE_IMGUI
     ImGui::SliderFloat("Alpha", &alpha_, 0.1f, 1.0f);
+    checkbox("Use Message Stamp", use_message_stamp_);
     const auto frame = latest_frame();
     if (frame)
     {
@@ -157,7 +162,10 @@ void OccupancyGridDisplay::draw_inspector_ui()
 
 std::string OccupancyGridDisplay::serialize_config_blob() const
 {
-    return std::format("topic={};alpha={:.3f}", topic_, alpha_);
+    return std::format("topic={};alpha={:.3f};use_message_stamp={}",
+                       topic_,
+                       alpha_,
+                       use_message_stamp_ ? 1 : 0);
 }
 
 void OccupancyGridDisplay::deserialize_config_blob(const std::string& blob)
@@ -182,6 +190,10 @@ void OccupancyGridDisplay::deserialize_config_blob(const std::string& blob)
             if (std::sscanf(token.c_str(), "alpha=%f", &a) == 1)
                 alpha_ = a;
         }
+        else if (token.rfind("use_message_stamp=", 0) == 0)
+        {
+            use_message_stamp_ = token.substr(18) == "1";
+        }
         pos = semi + 1;
     }
 }
@@ -191,7 +203,10 @@ void OccupancyGridDisplay::ingest_grid_frame(OccupancyGridFrame frame)
     auto               shared  = std::make_shared<const OccupancyGridFrame>(std::move(frame));
     const FrameContext context = message_frame_context();
     FramePose          pose;
-    pose.resolve(context.tf_buffer, context.fixed_frame, shared->frame_id, shared->stamp_ns);
+    pose.resolve(context.tf_buffer,
+                 context.fixed_frame,
+                 shared->frame_id,
+                 use_message_stamp_ ? shared->stamp_ns : 0);
 
     std::lock_guard<std::mutex> lock(frame_mutex_);
     frame_ = std::move(shared);

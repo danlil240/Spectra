@@ -481,6 +481,8 @@ class Axes : public AxesBase
     void presented_buffer(float seconds);
     /// @brief Pin the right edge of the presented buffer window.
     void set_presented_buffer_right_edge(double x);
+    /// @brief Unpin it: the window ends at the newest sample again.
+    void clear_presented_buffer_right_edge();
 
     /// Axis scale type (linear, log10, log2, sqrt).  A twinx() twin shares
     /// its host's x axis: the host's x scale is the twin's too.
@@ -648,6 +650,10 @@ class Axes : public AxesBase
         return presented_buffer_right_edge_;
     }
 
+    /// How far the newest sample of the axes that share x lies before the pinned
+    /// right edge: a source that sends no more.  0 without a pinned edge or data.
+    double presented_buffer_silence() const;
+
     /// Re-enable live X-follow without clearing any manual Y override.
     /// No-op if no presented_buffer has been configured.
     void resume_follow();
@@ -802,6 +808,7 @@ class Axes : public AxesBase
     };
     void                  refresh_live_cache() const;   // caller holds extent_mutex_
     std::optional<double> latest_data_x() const;
+    std::optional<double> latest_shared_x() const;   // of the axes that share x
     // Y extent [min, max, min_pos] of the samples in the window; false if none.
     bool windowed_y(double window_min, double window_max, double (&y)[3]) const;
 

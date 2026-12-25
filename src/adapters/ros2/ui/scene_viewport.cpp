@@ -120,10 +120,7 @@ bool fit_camera_to_bounds(const SceneBounds& bounds, spectra::Camera& camera)
 
 bool fit_camera_to_scene(const SceneManager& scene, spectra::Camera& camera)
 {
-    SceneBounds bounds;
-    for (const auto& entity : scene.entities())
-        bounds.include(scene_entity_bounds(entity));
-    return fit_camera_to_bounds(bounds, camera);
+    return fit_camera_to_bounds(scene_content_bounds(scene.entities()), camera);
 }
 
 bool project_point(const spectra::Camera& camera,
@@ -237,6 +234,14 @@ spectra::Ray build_pick_ray(const spectra::Camera& camera,
     const spectra::vec3 origin_offset =
         basis.right * (nx * camera.ortho_size * aspect) + basis.up * (ny * camera.ortho_size);
     return {camera.position + origin_offset, basis.forward};
+}
+
+ScenePixel pixel_size(const spectra::Camera& camera, const ImVec2& size)
+{
+    const double height = std::max(size.y, 1.0f);
+    if (camera.projection_mode == spectra::Camera::ProjectionMode::Perspective)
+        return {0.0, 2.0 * std::tan(spectra::deg_to_rad(camera.fov) * 0.5) / height};
+    return {2.0 * camera.ortho_size / height, 0.0};
 }
 
 std::optional<spectra::vec3> intersect_ground_plane(const spectra::Ray& ray, double z = 0.0)
@@ -475,9 +480,7 @@ SceneCanvasResult draw_scene_canvas(SceneManager&               scene,
                        rounding);
     draw_list->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
 
-    SceneBounds bounds;
-    for (const auto& entity : scene.entities())
-        bounds.include(scene_entity_bounds(entity));
+    const SceneBounds bounds = scene_content_bounds(scene.entities());
 
     if (!camera_initialized && bounds.valid)
         camera_initialized = fit_camera_to_bounds(bounds, camera);
@@ -511,8 +514,9 @@ SceneCanvasResult draw_scene_canvas(SceneManager&               scene,
         return result;
     }
 
-    const ImVec2 mouse  = ImGui::GetIO().MousePos;
-    result.picked_index = scene.pick(build_pick_ray(camera, mouse, origin, size));
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    result.picked_index =
+        scene.pick(build_pick_ray(camera, mouse, origin, size), pixel_size(camera, size));
     draw_list->PopClipRect();
     return result;
 }
@@ -572,32 +576,32 @@ void SceneViewport::draw(bool*              p_open,
 
     const ImGuiStyle& style = ImGui::GetStyle();
 
-    if (ImGui::SmallButton("Reset View"))
+    if (ImGui::Button("Reset View"))
     {
         camera_.reset();
         camera_initialized_ = fit_camera_to_scene(scene, camera_);
     }
     same_line_if_fits(button_width("Top"));
-    if (ImGui::SmallButton("Top"))
+    if (ImGui::Button("Top"))
     {
         camera_.set_view_preset(spectra::Camera::ViewPreset::Top);
         camera_initialized_ = true;
     }
     // In ROS x is forward and y is left.
     same_line_if_fits(button_width("Front"));
-    if (ImGui::SmallButton("Front"))
+    if (ImGui::Button("Front"))
     {
         camera_.align_view_to_axis(spectra::Camera::AxisView::PositiveX);
         camera_initialized_ = true;
     }
     same_line_if_fits(button_width("Side"));
-    if (ImGui::SmallButton("Side"))
+    if (ImGui::Button("Side"))
     {
         camera_.align_view_to_axis(spectra::Camera::AxisView::PositiveY);
         camera_initialized_ = true;
     }
     same_line_if_fits(button_width("Fit View"));
-    if (ImGui::SmallButton("Fit View"))
+    if (ImGui::Button("Fit View"))
         camera_initialized_ = fit_camera_to_scene(scene, camera_);
     same_line_if_fits(checkbox_width("Perspective"));
     int projection =
@@ -763,11 +767,11 @@ void SceneViewport::draw(bool*              p_open,
         if (ImGui::Button("Clear Selection##scene_viewport"))
             scene.clear_selection();
         ImGui::SameLine();
-        ImGui::TextDisabled("Open Inspector for details.");
+        ImGui::TextDisabled("Open 3D Inspector for details.");
     }
     else
     {
-        ImGui::TextDisabled("Select an entity, then open Inspector for details.");
+        ImGui::TextDisabled("Select an entity, then open 3D Inspector for details.");
     }
     if (!paint.opaque_window_bg)
     {

@@ -66,6 +66,30 @@ TEST(ShellNavRail, NullRegistryYieldsEmpty)
     EXPECT_TRUE(items.empty());
 }
 
+TEST(ShellNavRail, ShortNamesAndNoEntryForWhatCannotBeClosed)
+{
+    PanelRegistry reg;
+    PanelInfo     info;
+    info.id         = "a";
+    info.title      = "Expression Editor";
+    info.rail_label = "Expression";
+    info.category   = "Tools";
+    reg.add(std::make_unique<CallbackPanel>(info, [](bool*) {}));
+    info          = {};
+    info.id       = "b";
+    info.title    = "Windows of the Displays";
+    info.category = "Tools";
+    info.closable = false;
+    reg.add(std::make_unique<CallbackPanel>(info, [](bool*) {}));
+
+    NavRail              rail(&reg);
+    std::vector<NavItem> items;
+    rail.build_items(items);
+    ASSERT_EQ(items.size(), 2u);
+    EXPECT_EQ(items[1].label, "Expression");
+    EXPECT_EQ(items[1].tooltip, "Expression Editor");
+}
+
 TEST(ShellNavRail, GroupingAndOrder)
 {
     PanelRegistry reg;

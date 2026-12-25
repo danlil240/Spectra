@@ -352,7 +352,7 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host, const RosS
             });
         // Before those of the window's file: it may be another file by now.
         if (before)
-            apply_panels(*before);
+            apply_panels(*before, OpenBag::Stays);
         host_.add_file_settings(
             RosPlugin::kName,
             [this, &errors](AddonSettings::Target target)
@@ -416,6 +416,14 @@ void RosPluginWindow::register_panels()
 
     PluginErrors& errors   = plugin_.errors();
     auto&         registry = host_.panels();
+    // In the ROS application they come before Spectra's own.
+    const auto add = [&](std::unique_ptr<spectra::ui::shell::Panel> panel)
+    {
+        if (plugin_.is_app())
+            registry.add_before(std::move(panel), "core.data");
+        else
+            registry.add(std::move(panel));
+    };
     for (const RosPanels::PanelSpec& spec : RosPanels::panel_specs())
     {
         const bool scene = std::string_view(spec.id) == kSceneId;
@@ -426,10 +434,11 @@ void RosPluginWindow::register_panels()
         info.icon     = spec.icon;
         // The scene is drawn under the UI: it stays docked, on the right.
         info.slot            = scene ? DockSlot::Right : spec.slot;
-        info.share           = scene ? 0.5f : 0.0f;
+        info.share           = scene ? 0.5f : spec.share;
+        info.rail_label      = spec.rail_label;
         info.default_visible = false;
         auto draw            = spec.draw;
-        registry.add(std::make_unique<CallbackPanel>(
+        add(std::make_unique<CallbackPanel>(
             std::move(info),
             [this, &errors, draw, scene](bool* p_open)
             {
@@ -461,7 +470,7 @@ void RosPluginWindow::register_panels()
     plots.icon            = spectra::ui::Icon::ChartLine;
     plots.slot            = DockSlot::Right;
     plots.default_visible = false;
-    registry.add(std::make_unique<CallbackPanel>(
+    add(std::make_unique<CallbackPanel>(
         std::move(plots),
         [this, &errors](bool* p_open)
         { draw_guarded(errors, "ROS panel", [&] { plots_panel_->draw(p_open); }); }));
@@ -470,11 +479,12 @@ void RosPluginWindow::register_panels()
     PanelInfo expression;
     expression.id              = kExpressionId;
     expression.title           = kExpressionTitle;
+    expression.rail_label      = "Expression";
     expression.category        = "ROS Plots";
     expression.icon            = spectra::ui::Icon::Edit;
     expression.slot            = DockSlot::Bottom;
     expression.default_visible = false;
-    registry.add(std::make_unique<CallbackPanel>(
+    add(std::make_unique<CallbackPanel>(
         std::move(expression),
         [this, &errors](bool* p_open)
         { draw_guarded(errors, "ROS panel", [&] { expressions_->draw(p_open); }); }));
@@ -487,28 +497,28 @@ void RosPluginWindow::register_panels()
     record.icon            = spectra::ui::Icon::Circle;
     record.slot            = DockSlot::Right;
     record.default_visible = false;
-    registry.add(std::make_unique<CallbackPanel>(std::move(record),
-                                                 [this, &errors](bool* p_open)
-                                                 {
-                                                     draw_guarded(
-                                                         errors,
+    add(std::make_unique<CallbackPanel>(std::move(record),
+                                        [this, &errors](bool* p_open)
+                                        {
+                                            draw_guarded(errors,
                                                          "ROS panel",
                                                          [&]
                                                          {
                                                              if (record_panel_)
                                                                  record_panel_->draw(p_open);
                                                          });
-                                                 }));
+                                        }));
     panel_ids_.emplace_back(kRecordId);
 
     PanelInfo video;
     video.id              = kVideoId;
     video.title           = "Record Video";
+    video.rail_label      = "Video";
     video.category        = "ROS Tools";
     video.icon            = spectra::ui::Icon::Play;
     video.slot            = DockSlot::Right;
     video.default_visible = false;
-    registry.add(std::make_unique<CallbackPanel>(
+    add(std::make_unique<CallbackPanel>(
         std::move(video),
         [this, &errors](bool* p_open)
         { draw_guarded(errors, "ROS panel", [&] { video_->draw(p_open); }); }));
@@ -523,7 +533,7 @@ void RosPluginWindow::register_panels()
     windows.slot            = DockSlot::Floating;
     windows.closable        = false;
     windows.default_visible = true;
-    registry.add(std::make_unique<CallbackPanel>(
+    add(std::make_unique<CallbackPanel>(
         std::move(windows),
         [this, &errors](bool*)
         {
@@ -691,6 +701,7 @@ void RosPluginWindow::unregister_all()
         host_.panels().remove(id);
 #endif
     host_.remove_file_settings(RosPlugin::kName);   // asks for the settings once more
+    host_.undo().remove_owned(this);
     host_.set_binding_provider(kPlotBindingScheme, {});
     panel_ids_.clear();
     if (RosPluginBag* bag = plugin_.bag(); bag && panels_)
@@ -714,9 +725,9 @@ void RosPluginWindow::unregister_all()
     if (frame_update_ != 0)
         host_.remove_frame_update(frame_update_);
     frame_update_ = 0;
-    if (bag_keys_)
+    if (own_keys_)
         host_.shortcuts().set_key_gate({});
-    bag_keys_ = false;
+    own_keys_ = false;
     if (plugin_.is_app())
         host_.set_app_identity({}, {});
     scene_callback_ = tick_ = drop_target_ = welcome_drop_target_ = status_segment_ = 0;
@@ -740,15 +751,16 @@ bool RosPluginWindow::background_tick()
     }
     show_bag_opening();
     update_status_segment();
-    update_bag_keys();
+    update_own_keys();
     if (panel_visible(kSceneId))
         plugin_.add_default_display();
     RosRecording* recording = plugin_.recording();
     if (recording)
     {
+        const bool finished = recording->take_finished();
         if (const std::string error = recording->take_error(); !error.empty())
             host_.toasts().error("Bag recording", error);
-        if (recording->take_finished())
+        else if (finished)
             recording_finished(*recording);
     }
 
@@ -762,6 +774,11 @@ bool RosPluginWindow::background_tick()
     panels_->poll(now_s, dt);
     state_tick(now_s);
     update_frame_menu(now_s);
+    if (now_s - last_clock_look_s_ > 1.0)
+    {
+        last_clock_look_s_ = now_s;
+        clock_published_   = plugin_.core().bridge()->node()->count_publishers("/clock") > 0;
+    }
 
     resume_lost_lines();
     const std::vector<Figure*> shown = host_.shown_figures();
@@ -778,14 +795,27 @@ bool RosPluginWindow::background_tick()
         if (!error.empty())
             set_status(error, true);
     }
+    if (RosPluginBag* bag = plugin_.bag())
+    {
+        if (std::string warning = bag->take_warning(); !warning.empty())
+        {
+            // A sentence, and shown just once: longer than a short note.
+            spectra::ui::ToastQueue& toasts = host_.toasts();
+            toasts.set_lifetime(toasts.warning("ROS bag", std::move(warning)),
+                                spectra::ui::ToastQueue::ERROR_LIFETIME);
+        }
+    }
 
     // What this frame showed, for the next process tick.
-    scene_on_screen_ = panel_visible(kSceneId) && panels_->scene_canvas_valid();
+    // The inspector shows the scene's objects, also from a tab that covers it.
+    scene_on_screen_ = panel_visible(kSceneId)
+                       && (panels_->scene_canvas_valid() || panel_visible("ros.inspector"));
     tf_tree_visible_ = panel_visible(kTfTreeId);
 
     const BagPlayer* player = plugin_.core().bag_player();
     if (fed || (player && player->is_open() && player->is_playing())
-        || (bag_plots_ && bag_plots_->busy()) || (plugin_.bag() && plugin_.bag()->is_opening())
+        || (bag_plots_ && bag_plots_->busy())
+        || (plugin_.bag() && (plugin_.bag()->is_opening() || plugin_.bag()->reading_log()))
         || plugin_.core().bag_feed_behind() || (player && player->behind())
         || (recording && (recording->active() || recording->saving())) || video_->active())
         return true;
@@ -929,7 +959,9 @@ void RosPluginWindow::apply_start_config(const RosStartConfig& cfg)
 
     // A list of topics is the set of plots the user wants; otherwise the last
     // session comes back.
-    const bool session  = !cfg.session.empty() && open_session(cfg.session);
+    const bool session =
+        !cfg.session.empty()
+        && open_session(cfg.session, cfg.bag.empty() ? OpenBag::Replaced : OpenBag::Stays);
     const bool restored = !session && cfg.session.empty() && !cfg.no_restore && cfg.topics.empty()
                           && restore_last_session();
     // Not before the plots of the last session are back.
@@ -1060,6 +1092,8 @@ RosStatus RosPluginWindow::status() const
     if (bridge && bridge->node())
         out.domain = bridge->node()->get_node_base_interface()->get_context()->get_domain_id();
     out.sim_time            = bridge && bridge->use_sim_time();
+    out.clock_stands        = plots_->clock_stands();
+    out.clock_unused        = clock_published_ && !out.sim_time;
     out.waiting             = plots_->waiting().size();
     const auto losses       = plots_->losses();
     out.dropped_samples     = losses.dropped;
@@ -1194,8 +1228,10 @@ void RosPluginWindow::update_status_segment()
                          [&]
                          {
                              const RosStatus s = status();
-                             const auto&     c = s.running ? spectra::ui::theme().text_secondary
-                                                           : spectra::ui::theme().error;
+                             const auto&     t = spectra::ui::theme();
+                             const auto&     c = !s.running       ? t.error
+                                                 : s.clock_stands ? t.warning
+                                                                  : t.text_secondary;
                              ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(c));
                              ImGui::TextUnformatted(ros_status_text(s).c_str());
                              ImGui::PopStyleColor();
@@ -1387,13 +1423,13 @@ void RosPluginWindow::run_bag_action(RosBagTransport::Action action)
     transport_->run(action, *player, host_.shown_figures());
 }
 
-void RosPluginWindow::update_bag_keys()
+void RosPluginWindow::update_own_keys()
 {
     const RosPluginBag* bag  = plugin_.bag();
-    const bool          want = bag && bag->is_open();
-    if (want == bag_keys_)
+    const bool          want = (bag && bag->is_open()) || panels_->param_editor().has_focus();
+    if (want == own_keys_)
         return;
-    bag_keys_ = want;
+    own_keys_ = want;
     if (!want)
     {
         host_.shortcuts().set_key_gate({});
@@ -1404,6 +1440,11 @@ void RosPluginWindow::update_bag_keys()
     host_.shortcuts().set_key_gate(
         [this](const Shortcut& shortcut, const std::string& command_id)
         {
+            if (command_id == "edit.undo" && panels_->param_editor().has_focus())
+            {
+                guarded(plugin_.errors(), "ROS parameter undo", [&] { undo_parameters(); });
+                return false;
+            }
             const RosBagTransport::Action action = shortcut.mods == KeyMod::None
                                                        ? RosBagTransport::action_for(command_id)
                                                        : RosBagTransport::Action::None;
@@ -1414,6 +1455,16 @@ void RosPluginWindow::update_bag_keys()
             guarded(plugin_.errors(), "ROS bag key", [&] { run_bag_action(action); });
             return false;
         });
+}
+
+void RosPluginWindow::undo_parameters()
+{
+    ParamEditorPanel& editor = panels_->param_editor();
+    const std::string what   = editor.undo_description();
+    if (editor.undo_last())
+        host_.toasts().info("Undid on " + editor.target_node(), what);
+    else
+        host_.toasts().info("No parameter change to undo");
 }
 
 bool RosPluginWindow::request_open_bag(const std::string& path)
@@ -1522,7 +1573,7 @@ void RosPluginWindow::open_bag_dialog(bool folder)
         spectra::ask_open_folder_async("Open ROS 2 bag folder", start, std::move(open));
     else
         spectra::ask_open_path_async("Open ROS 2 bag",
-                                     {"*.mcap", "*.db3"},
+                                     {"*.mcap", "*.db3", "*.mcap.zstd", "*.db3.zstd"},
                                      "ROS 2 bag",
                                      start,
                                      std::move(open));

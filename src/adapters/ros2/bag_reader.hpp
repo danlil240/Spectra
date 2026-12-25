@@ -51,6 +51,8 @@
     #include <rosbag2_storage/storage_options.hpp>
     #include <rosbag2_storage/topic_metadata.hpp>
 
+    #include "bag_files.hpp"
+
 namespace spectra::adapters::ros2
 {
 
@@ -65,6 +67,9 @@ struct BagTopicInfo
     std::string serialization_fmt;      // usually "cdr"
     uint64_t    message_count{0};       // total messages for this topic in the bag
     int         offered_qos_count{0};   // number of QoS profiles recorded
+    // The bag names another definition of the type than the installed one: decoded with that,
+    // the values can be wrong.  Set by check_types().
+    bool other_definition{false};
 };
 
 // ---------------------------------------------------------------------------
@@ -125,7 +130,8 @@ class BagReader
     // ------------------------------------------------------------------
 
     // Open a bag at `bag_path`.  The path may point to a .db3 file, an .mcap
-    // file, or a bag directory containing metadata.yaml.
+    // file, or a bag directory containing metadata.yaml.  A bag with compressed files is
+    // unpacked into the temp directory first, which takes a while for a large one.
     // Returns true on success; on failure sets last_error() and returns false.
     // Re-opening is allowed — closes the previous bag first.
     bool open(const std::string& bag_path);
@@ -156,6 +162,10 @@ class BagReader
 
     // Number of distinct topics in the bag.
     size_t topic_count() const noexcept;
+
+    // Compares the types with the installed ones (BagTopicInfo::other_definition).  Loads the
+    // library of every type.
+    void check_types();
 
     // ------------------------------------------------------------------
     // Topic filter (applied before reading)
@@ -240,6 +250,8 @@ class BagReader
     static std::string detect_storage_id(const std::string& path);
 
     std::unique_ptr<rosbag2_cpp::Reader> reader_;
+    std::shared_ptr<UnpackedBag>         unpacked_;   // of a bag with compressed files
+    std::unique_ptr<BagUnpacker>         unpacker_;   // for compressed messages
     BagMetadata                          metadata_;
     std::vector<std::string>             topic_filter_;
     int64_t                              current_ts_ns_{0};
@@ -273,6 +285,7 @@ struct BagTopicInfo
     std::string serialization_fmt;
     uint64_t    message_count{0};
     int         offered_qos_count{0};
+    bool        other_definition{false};
 };
 
 struct BagMetadata
@@ -312,6 +325,7 @@ class BagReader
     std::optional<BagTopicInfo>      topic_info(const std::string&) const { return std::nullopt; }
     bool                             has_topic(const std::string&) const { return false; }
     size_t                           topic_count() const noexcept { return 0; }
+    void                             check_types() {}
     void                             set_topic_filter(const std::vector<std::string>&) {}
     const std::vector<std::string>&  topic_filter() const noexcept { return filter_; }
     bool                             read_next(BagMessage&) { return false; }

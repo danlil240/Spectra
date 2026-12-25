@@ -16,7 +16,10 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <limits>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -32,6 +35,10 @@
     #include "bag_message_compat.hpp"
     #include <rosbag2_storage/storage_options.hpp>
     #include <rosbag2_storage/topic_metadata.hpp>
+
+    #ifdef SPECTRA_ROSBAG2_COMPRESSION
+        #include <rosbag2_compression/sequential_compression_writer.hpp>
+    #endif
 
 #endif   // SPECTRA_ROS2_BAG
 
@@ -101,20 +108,19 @@ static std::vector<uint8_t> make_float64_cdr(double value)
 // Write `n_messages` Float64 messages to a new bag at `bag_path`.
 // start_ts_ns: timestamp of first message (nanoseconds).
 // step_ns:     timestamp increment between messages.
-static void write_float64_bag(const std::string& bag_path,
-                              const std::string& topic,
-                              int                n_messages,
-                              int64_t            start_ts_ns,
-                              int64_t            step_ns,
-                              double             value_start = 0.0,
-                              double             value_step  = 1.0,
-                              const char*        storage     = "sqlite3")
+static void write_float64_bag(rosbag2_cpp::Writer& writer,
+                              const std::string&   bag_path,
+                              const std::string&   topic,
+                              int                  n_messages,
+                              int64_t              start_ts_ns,
+                              int64_t              step_ns,
+                              double               value_start,
+                              double               value_step,
+                              const char*          storage)
 {
     rosbag2_storage::StorageOptions opts;
     opts.uri        = bag_path;
     opts.storage_id = storage;
-
-    rosbag2_cpp::Writer writer;
     writer.open(opts);
 
     rosbag2_storage::TopicMetadata meta;
@@ -139,6 +145,51 @@ static void write_float64_bag(const std::string& bag_path,
         std::memcpy(msg->serialized_data->buffer, cdr.data(), cdr.size());
         writer.write(msg);
     }
+}
+
+static void write_float64_bag(const std::string& bag_path,
+                              const std::string& topic,
+                              int                n_messages,
+                              int64_t            start_ts_ns,
+                              int64_t            step_ns,
+                              double             value_start = 0.0,
+                              double             value_step  = 1.0,
+                              const char*        storage     = "sqlite3")
+{
+    rosbag2_cpp::Writer writer;
+    write_float64_bag(writer,
+                      bag_path,
+                      topic,
+                      n_messages,
+                      start_ts_ns,
+                      step_ns,
+                      value_start,
+                      value_step,
+                      storage);
+}
+
+// The values of a bag's Float64 messages.
+static std::vector<double> read_float64_values(BagReader& reader)
+{
+    std::vector<double> values;
+    BagMessage          msg;
+    while (reader.read_next(msg))
+    {
+        double value = std::numeric_limits<double>::quiet_NaN();
+        if (msg.serialized_data.size() == 12)
+            std::memcpy(&value, msg.serialized_data.data() + 4, sizeof(double));
+        values.push_back(value);
+    }
+    return values;
+}
+
+// The names of what is in a folder.
+static std::set<std::string> names_in(const fs::path& folder)
+{
+    std::set<std::string> names;
+    for (const auto& entry : fs::directory_iterator(folder))
+        names.insert(entry.path().filename().string());
+    return names;
 }
 
 // Write a bag with two topics.
@@ -833,6 +884,148 @@ TEST_F(BagReaderTest, DetectStorageId_Db3Extension)
     // rosbag2 reports storage_identifier as "sqlite3" for .db3 bags.
     EXPECT_EQ(reader_.metadata().storage_id, "sqlite3");
 }
+
+// ---------------------------------------------------------------------------
+// Suite: Damaged bags
+// ---------------------------------------------------------------------------
+
+TEST_F(BagReaderTest, AStorageFileWithoutItsEndIsNamed)
+{
+    for (const char* storage : {"sqlite3", "mcap"})
+    {
+        const std::string bag = alloc_temp_dir("CutOff");
+        try
+        {
+            write_float64_bag(bag, "/v", 500, 1'000'000'000LL, 1'000'000LL, 0.0, 1.0, storage);
+        }
+        catch (const std::exception& e)
+        {
+            GTEST_SKIP() << "no " << storage << " storage plugin: " << e.what();
+        }
+        EXPECT_EQ(cut_off_text(bag), "");
+        for (const std::string& name : names_in(bag))
+        {
+            if (name == "metadata.yaml")
+                continue;
+            const fs::path file = fs::path(bag) / name;
+            fs::resize_file(file, fs::file_size(file) * 6 / 10);
+            EXPECT_TRUE(cut_off_text(bag).starts_with(name + " has no end")) << cut_off_text(bag);
+            EXPECT_EQ(cut_off_text(file.string()), cut_off_text(bag));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Suite: Compressed bags
+// ---------------------------------------------------------------------------
+
+    #ifdef SPECTRA_ROSBAG2_COMPRESSION
+
+class CompressedBagTest : public BagReaderTest, public ::testing::WithParamInterface<const char*>
+{
+   protected:
+    void SetUp() override
+    {
+        // The unpacked files go where this test sees them.
+        temp_ = alloc_temp_dir("Tmp");
+        fs::create_directories(temp_);
+        setenv("TMPDIR", temp_.c_str(), 1);
+    }
+
+    void TearDown() override
+    {
+        BagReaderTest::TearDown();
+        unsetenv("TMPDIR");
+    }
+
+    // 0, 1, 2, ... on /packed.
+    std::string write_packed(rosbag2_compression::CompressionMode mode, int count)
+    {
+        rosbag2_compression::CompressionOptions options;
+        options.compression_format     = "zstd";
+        options.compression_mode       = mode;
+        options.compression_queue_size = static_cast<uint64_t>(count);
+        options.compression_threads    = 1;
+        rosbag2_cpp::Writer writer(
+            std::make_unique<rosbag2_compression::SequentialCompressionWriter>(options));
+        const std::string bag = alloc_temp_dir("Packed");
+        write_float64_bag(writer,
+                          bag,
+                          "/packed",
+                          count,
+                          1'000'000'000LL,
+                          100'000'000LL,
+                          0.0,
+                          1.0,
+                          GetParam());
+        return bag;
+    }
+
+    std::string temp_;
+};
+
+TEST_P(CompressedBagTest, CompressedMessagesReadLikePlainOnes)
+{
+    const std::string bag = write_packed(rosbag2_compression::CompressionMode::MESSAGE, 5);
+    ASSERT_TRUE(reader_.open(bag)) << reader_.last_error();
+    EXPECT_EQ(read_float64_values(reader_), (std::vector<double>{0, 1, 2, 3, 4}));
+    EXPECT_EQ(reader_.last_error(), "");
+
+    // One file of it, which may not say that its messages are compressed.
+    std::string file;
+    for (const std::string& name : names_in(bag))
+    {
+        if (name != "metadata.yaml")
+            file = (fs::path(bag) / name).string();
+    }
+    ASSERT_TRUE(reader_.open(file)) << reader_.last_error();
+    EXPECT_EQ(read_float64_values(reader_), (std::vector<double>{0, 1, 2, 3, 4}));
+}
+
+TEST_P(CompressedBagTest, CompressedFilesReadLikePlainOnes)
+{
+    const std::string           bag = write_packed(rosbag2_compression::CompressionMode::FILE, 5);
+    const std::set<std::string> before = names_in(bag);
+    {
+        BagReader second;
+        ASSERT_TRUE(reader_.open(bag)) << reader_.last_error();
+        ASSERT_TRUE(second.open(bag)) << second.last_error();
+        EXPECT_EQ(reader_.metadata().message_count, 5u);
+        EXPECT_EQ(read_float64_values(reader_), (std::vector<double>{0, 1, 2, 3, 4}));
+        EXPECT_EQ(names_in(temp_).size(), 1u) << "unpacked once for both";
+        reader_.close();
+        EXPECT_EQ(read_float64_values(second), (std::vector<double>{0, 1, 2, 3, 4}));
+    }
+    EXPECT_TRUE(names_in(temp_).empty()) << "the last reader deletes the unpacked files";
+    EXPECT_EQ(names_in(bag), before);
+
+    std::string file;
+    for (const std::string& name : before)
+    {
+        if (name != "metadata.yaml")
+            file = (fs::path(bag) / name).string();
+    }
+    ASSERT_TRUE(reader_.open(file)) << file << ": " << reader_.last_error();
+    EXPECT_EQ(read_float64_values(reader_), (std::vector<double>{0, 1, 2, 3, 4}));
+}
+
+TEST_P(CompressedBagTest, ABrokenFileSaysThatTheBagIsCompressed)
+{
+    const std::string bag = write_packed(rosbag2_compression::CompressionMode::FILE, 5);
+    for (const std::string& name : names_in(bag))
+    {
+        if (name != "metadata.yaml")
+            fs::resize_file(fs::path(bag) / name, fs::file_size(fs::path(bag) / name) / 2);
+    }
+    EXPECT_FALSE(reader_.open(bag));
+    EXPECT_NE(reader_.last_error().find("the bag is compressed (zstd)"), std::string::npos)
+        << reader_.last_error();
+    EXPECT_TRUE(names_in(temp_).empty());
+}
+
+INSTANTIATE_TEST_SUITE_P(Storage, CompressedBagTest, ::testing::Values("sqlite3", "mcap"));
+
+    #endif
 
 // ---------------------------------------------------------------------------
 // main — register RclcppEnvironment + run tests.

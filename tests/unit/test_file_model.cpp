@@ -1728,6 +1728,18 @@ TEST(ToastQueue, HoverPausesAutoDismiss)
     EXPECT_TRUE(q.empty());
 }
 
+// A message that opened under the pointer stayed invisible.
+TEST(ToastQueue, FadesInUnderAPointer)
+{
+    ui::ToastQueue q;
+    const uint64_t id = q.info("hovered");
+    q.set_paused(id, true);
+    for (int i = 0; i < 30; ++i)
+        q.update(1.0f / 60.0f);
+    ASSERT_EQ(q.size(), 1u);
+    EXPECT_FLOAT_EQ(q.toasts()[0].age, ui::ToastQueue::FADE_IN);
+}
+
 TEST(ToastQueue, NeedsFramesOnlyWhileSomethingMoves)
 {
     ui::ToastQueue q;

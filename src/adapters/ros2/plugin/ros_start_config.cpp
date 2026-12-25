@@ -9,6 +9,8 @@
 #include <system_error>
 #include <type_traits>
 
+#include "bag_disk_size.hpp"
+
 namespace spectra::adapters::ros2
 {
 
@@ -118,12 +120,7 @@ bool looks_like_ros_bag(const std::string& path)
     namespace fs = std::filesystem;
     if (path.empty())
         return false;
-    std::string lower = path;
-    std::transform(lower.begin(),
-                   lower.end(),
-                   lower.begin(),
-                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    if (lower.ends_with(".db3") || lower.ends_with(".mcap"))
+    if (is_bag_storage_file(path))
         return true;
     std::error_code ec;
     return fs::is_directory(path, ec) && fs::exists(fs::path(path) / "metadata.yaml", ec);

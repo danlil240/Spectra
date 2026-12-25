@@ -82,6 +82,7 @@ class LaserScanDisplay : public DisplayPlugin
 
     RenderStyle        render_style_{RenderStyle::Points};
     ColorMode          color_mode_{ColorMode::Flat};
+    spectra::Color     flat_color_{1.0f, 0.42f, 0.38f, 1.0f};   // apart from clouds and paths
     std::atomic<bool>  use_message_stamp_{true};
     std::atomic<int>   trail_size_{1};
     std::atomic<float> min_range_filter_{0.0f};
@@ -96,6 +97,7 @@ class LaserScanDisplay : public DisplayPlugin
     // Settings the scans' entities were built with.
     RenderStyle built_style_{RenderStyle::Points};
     ColorMode   built_color_mode_{ColorMode::Flat};
+    std::string built_color_;
 
     DisplaySubscription subscription_{true};   // last: its callback uses the rest
 };

@@ -5,48 +5,10 @@
 #include <limits>
 #include <utility>
 
+#include "scene/scene_pick.hpp"
+
 namespace spectra::adapters::ros2
 {
-
-namespace
-{
-bool ray_intersects_aabb(const spectra::Ray& ray, const SceneBounds& bounds, double& t_out)
-{
-    if (!bounds.valid)
-        return false;
-
-    double t_min = 0.0;
-    double t_max = std::numeric_limits<double>::infinity();
-
-    for (int axis = 0; axis < 3; ++axis)
-    {
-        const double origin    = ray.origin[axis];
-        const double direction = ray.direction[axis];
-        const double slab_min  = bounds.min[axis];
-        const double slab_max  = bounds.max[axis];
-
-        if (std::abs(direction) < 1e-12)
-        {
-            if (origin < slab_min || origin > slab_max)
-                return false;
-            continue;
-        }
-
-        double t1 = (slab_min - origin) / direction;
-        double t2 = (slab_max - origin) / direction;
-        if (t1 > t2)
-            std::swap(t1, t2);
-
-        t_min = std::max(t_min, t1);
-        t_max = std::min(t_max, t2);
-        if (t_min > t_max)
-            return false;
-    }
-
-    t_out = t_min;
-    return true;
-}
-}   // namespace
 
 SceneBounds scene_entity_bounds(const SceneEntity& entity)
 {
@@ -115,6 +77,15 @@ SceneBounds scene_entity_bounds(const SceneEntity& entity)
     return bounds;
 }
 
+SceneBounds scene_content_bounds(const SceneManager::EntityList& entities)
+{
+    SceneBounds content;
+    SceneBounds grid;
+    for (const auto& entity : entities)
+        (entity.type == "grid" ? grid : content).include(scene_entity_bounds(entity));
+    return content.valid ? content : grid;
+}
+
 bool SceneManager::SelectionKey::matches(const SceneEntity& entity) const
 {
     return entity.label == label && entity.type == type && entity.topic == topic
@@ -143,26 +114,39 @@ size_t SceneManager::add_entity(std::shared_ptr<const SceneEntity> entity)
     return index;
 }
 
-std::optional<size_t> SceneManager::pick(const spectra::Ray& ray) const
+std::optional<size_t> SceneManager::pick(const spectra::Ray& ray, const ScenePixel& pixel) const
 {
-    std::optional<size_t> best_index;
-    double                best_t = std::numeric_limits<double>::infinity();
+    using Kind = ScenePickHit::Kind;
 
+    std::vector<std::pair<size_t, ScenePickHit>> hits;
+    double                                       map = std::numeric_limits<double>::infinity();
     for (size_t i = 0; i < entities_.size(); ++i)
     {
-        SceneBounds bounds = scene_entity_bounds(entities_[i]);
-        bounds.expand(0.05);   // thin and flat things stay clickable
-        double t = 0.0;
-        if (!ray_intersects_aabb(ray, bounds, t))
-            continue;
-        if (t < best_t)
+        if (const auto hit = pick_scene_entity(entities_[i], ray, pixel))
         {
-            best_t     = t;
-            best_index = i;
+            hits.emplace_back(i, *hit);
+            if (hit->kind == Kind::Map)
+                map = std::min(map, hit->distance);
         }
     }
+    // What lies on a map is as far away as the map, or a little farther when the ray comes
+    // in flat; what is under it is not seen.
+    std::erase_if(hits,
+                  [&](const auto& item)
+                  {
+                      const double at = item.second.distance;
+                      return item.second.kind < Kind::Map && at > map + 0.05 + 25.0 * pixel.at(at);
+                  });
 
-    return best_index;
+    const auto best = std::min_element(hits.begin(),
+                                       hits.end(),
+                                       [](const auto& a, const auto& b)
+                                       {
+                                           return a.second.kind != b.second.kind
+                                                      ? a.second.kind < b.second.kind
+                                                      : a.second.distance < b.second.distance;
+                                       });
+    return best != hits.end() ? std::optional<size_t>(best->first) : std::nullopt;
 }
 
 void SceneManager::set_selected_index(std::optional<size_t> index)

@@ -42,9 +42,10 @@ namespace spectra::adapters::ros2
 
 struct BagTopicRow
 {
-    std::string name;            // fully qualified topic name
-    std::string type;            // message type string
-    uint64_t    message_count;   // total messages for this topic in the bag
+    std::string name;                      // fully qualified topic name
+    std::string type;                      // message type string
+    uint64_t    message_count;             // total messages for this topic in the bag
+    bool        other_definition{false};   // than the installed one of its type
 };
 
 // ---------------------------------------------------------------------------
@@ -141,11 +142,10 @@ class BagInfoPanel
     // True if bag metadata is loaded (playback may be owned by BagPlayer).
     bool is_open() const noexcept { return summary_.is_open; }
 
-    // Try to open `path` if it looks like a bag (.db3, .mcap or a bag folder).
-    // Returns true if the path looks like a bag and open succeeded.  With an
-    // open-request callback set the request goes to the owner, which opens the
-    // bag everywhere; open_bag() is the metadata-only step the owner calls.
-    // Use this to forward OS file-drop events.
+    // Try to open `path` if it looks like a bag (.db3, .mcap, one of them as .zstd, or a bag
+    // folder). Returns true if the path looks like a bag and open succeeded.  With an open-request
+    // callback set the request goes to the owner, which opens the bag everywhere; open_bag() is the
+    // metadata-only step the owner calls. Use this to forward OS file-drop events.
     bool try_open_file(const std::string& path);
 
     // Validate that a path looks like a rosbag file (by extension).

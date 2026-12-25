@@ -17,8 +17,10 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <set>
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/point_stamped.hpp>
+#include <rosgraph_msgs/msg/clock.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <string>
 #include <thread>
@@ -341,6 +343,129 @@ TEST_F(RosTopicProviderTest, GapInsertsNaNAndSilenceIsFaulted)
     const auto nan = std::count_if(y.begin(), y.end(), [](float v) { return std::isnan(v); });
     EXPECT_EQ(nan, 1);
     EXPECT_EQ(plots.state("/tp/gap", plots.now_s()), RosLivePlots::State::Running);
+}
+
+// The picture of a dead node stood still as that of a constant value does.
+TEST_F(RosTopicProviderTest, TheWindowGoesOnWhileTheTopicIsSilent)
+{
+    auto         pub   = publisher("/tp/dead");
+    auto         other = publisher("/tp/alive");
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Axes&        ax = fig.subplot(2, 1, 1);
+    Axes&        bx = fig.subplot(2, 1, 2);
+    std::string  error;
+    LineSeries*  line  = plots.plot("/tp/dead", "data", ax, error);
+    LineSeries*  alive = plots.plot("/tp/alive", "data", bx, error);
+    ASSERT_NE(line, nullptr) << error;
+    ASSERT_NE(alive, nullptr) << error;
+    wait_matched(pub);
+    wait_matched(other);
+    auto run = [&](bool dead, int n)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            if (!dead)
+                publish(pub, 1.0);
+            publish(other, 1.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    };
+    run(false, 25);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 25));
+    const double last = line->x_offset() + line->x_at(24);
+    EXPECT_NEAR(ax.x_limits().max, last, 1e-6);
+
+    run(true, 75);   // 1.5 s
+    Figure* shown[] = {&fig};
+    EXPECT_TRUE(plots.tick(shown));
+    EXPECT_NEAR(ax.x_limits().max, plots.now_s(), 0.1);
+    EXPECT_GT(ax.x_limits().max, last + 1.4);
+    EXPECT_GT(ax.presented_buffer_silence(), 1.4);
+    EXPECT_EQ(bx.presented_buffer_silence(), 0.0);
+    EXPECT_EQ(line->point_count(), 25u);
+
+    // A paused view stays where it is.
+    ax.xlim(0.0, 1.0);
+    plots.tick(shown);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 1.0);
+    ax.resume_follow();
+    plots.tick(shown);
+
+    run(false, 5);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 31));   // with the break
+    EXPECT_EQ(ax.presented_buffer_silence(), 0.0);
+    EXPECT_NEAR(ax.x_limits().max, line->x_offset() + line->x_at(line->point_count() - 1), 1e-6);
+}
+
+// Every sample got the same time: a vertical line.
+TEST_F(RosTopicProviderTest, SamplesWaitForSimulatedTime)
+{
+    RosCoreConfig cfg;
+    cfg.node_name    = "ros_topic_provider_sim";
+    cfg.use_sim_time = true;
+    RosCore sim(cfg);
+    ASSERT_TRUE(sim.init(0, nullptr));
+    ASSERT_TRUE(sim.start());
+    auto pub = pub_node_->create_publisher<std_msgs::msg::Float64>("/tp/sim", 100);
+    ASSERT_TRUE(wait_for(
+        [&]
+        {
+            sim.discovery()->refresh();
+            return !sim.topic_type("/tp/sim").empty();
+        }));
+    sim.poll();
+    RosLivePlots plots(sim, 0);
+    Figure       fig;
+    Figure*      shown[] = {&fig};
+    Axes&        ax      = fig.subplot(1, 1, 1);
+    std::string  error;
+    LineSeries*  line = plots.plot("/tp/sim", "data", ax, error);
+    ASSERT_NE(line, nullptr) << error;
+    wait_matched(pub);
+
+    auto run = [&](int n, rclcpp::Publisher<rosgraph_msgs::msg::Clock>* clock, int from_ms)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            if (clock)
+            {
+                rosgraph_msgs::msg::Clock msg;
+                msg.clock.sec     = 100 + (from_ms + i * 20) / 1000;
+                msg.clock.nanosec = static_cast<uint32_t>((from_ms + i * 20) % 1000) * 1'000'000u;
+                clock->publish(msg);
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            publish(pub, 1.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            plots.tick(shown);
+        }
+    };
+    run(20, nullptr, 0);
+    EXPECT_TRUE(plots.clock_stands());
+    EXPECT_EQ(line->point_count(), 0u);
+    EXPECT_EQ(plots.note(ax), "Waiting for /clock: simulated time stands still");
+
+    auto clock =
+        pub_node_->create_publisher<rosgraph_msgs::msg::Clock>("/clock",
+                                                               rclcpp::QoS(1).best_effort());
+    ASSERT_TRUE(wait_for([&] { return clock->get_subscription_count() > 0; }));
+    run(30, clock.get(), 0);
+    EXPECT_FALSE(plots.clock_stands());
+    EXPECT_EQ(plots.note(ax), "");
+    ASSERT_TRUE(tick_until(plots, fig, *line, 25));
+    EXPECT_GE(line->x_offset() + line->x_at(0), 100.0);
+
+    // The simulation is paused, its nodes go on publishing.
+    std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+    plots.tick(shown);
+    EXPECT_TRUE(plots.clock_stands());
+    const size_t count = line->point_count();
+    run(20, nullptr, 0);
+    EXPECT_EQ(line->point_count(), count);
+    run(20, clock.get(), 2000);
+    EXPECT_GT(line->point_count(), count);
+    sim.shutdown();
 }
 
 TEST_F(RosTopicProviderTest, TwoWindowsShareOneSubscription)
@@ -808,6 +933,44 @@ TEST_F(RosTopicProviderTest, RecordingBecomesABagOnePerProcess)
     EXPECT_FALSE(recording.start(options, error));
     EXPECT_NE(error.find("exists already"), std::string::npos);
     fs::remove_all(d);
+}
+
+// As "ros2 bag record -a": Lyrical has a hidden copy of every image and cloud.
+TEST_F(RosTopicProviderTest, AllTopicsLeavesTheHiddenOnesOut)
+{
+    namespace fs     = std::filesystem;
+    const fs::path d = fs::temp_directory_path() / "spectra_recording_hidden_test";
+    fs::remove_all(d);
+    auto shown  = publisher("/tp/seen");
+    auto hidden = publisher("/tp/seen/_copy");
+    ASSERT_TRUE(wait_for(
+        [&]
+        {
+            const auto topics = core_->discovery()->topics();
+            const auto has    = [&](const char* name)
+            { return std::ranges::find(topics, name, &TopicInfo::name) != topics.end(); };
+            return has("/tp/seen") && has("/tp/seen/_copy");
+        }));
+
+    RosRecording recording(*core_);
+    const auto   recorded = [&](RosRecordingOptions options)
+    {
+        options.path = d.string();
+        std::string           error;
+        std::set<std::string> names;
+        EXPECT_TRUE(recording.start(options, error)) << error;
+        for (const RecordedTopic& topic : recording.topics())
+            names.insert(topic.name);
+        recording.stop();
+        EXPECT_TRUE(wait_for([&] { return !recording.saving(); }));
+        fs::remove_all(d);
+        return names;
+    };
+    std::set<std::string> names = recorded({});
+    EXPECT_TRUE(names.contains("/tp/seen"));
+    EXPECT_FALSE(names.contains("/tp/seen/_copy"));
+    EXPECT_TRUE(recorded({.hidden = true}).contains("/tp/seen/_copy"));
+    EXPECT_EQ(recorded({.topics = {"/tp/seen/_copy"}}).size(), 1u);
 }
 
 TEST_F(RosTopicProviderTest, BagKeysPlayAndStep)

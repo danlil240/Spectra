@@ -23,10 +23,10 @@ namespace
 
 struct SeriesColumn
 {
-    BagFieldSpec                           spec;
-    std::shared_ptr<const MessageSchema>   schema;
-    FieldAccessor                          accessor;
-    std::vector<std::pair<double, double>> samples;   // bag_time_sec, value
+    BagFieldSpec                            spec;
+    std::shared_ptr<const MessageSchema>    schema;
+    FieldAccessor                           accessor;
+    std::vector<std::pair<int64_t, double>> samples;   // record time in ns, value
 };
 
 // All columns that read the same topic share one decoder, so each message is
@@ -38,6 +38,7 @@ struct TopicDecode
     std::vector<FieldAccessor>         accessors;      // same order as column_index
     std::vector<double>                values;
     size_t                             skipped{0};
+    uint64_t                           read{0};
 };
 
 BagAnalyzeResult fail(const std::string& msg)
@@ -119,8 +120,8 @@ BagAnalyzeResult analyze_bag_to_csv(const BagAnalyzeConfig& config)
     for (auto& entry : groups)
         entry.second.values.assign(entry.second.accessors.size(), 0.0);
 
-    const double bag_start_ns     = static_cast<double>(reader.metadata().start_time_ns);
-    size_t       skipped_messages = 0;
+    const int64_t bag_start_ns     = reader.metadata().start_time_ns;
+    size_t        skipped_messages = 0;
 
     BagMessage msg;
     while (reader.read_next(msg))
@@ -129,6 +130,7 @@ BagAnalyzeResult analyze_bag_to_csv(const BagAnalyzeConfig& config)
         if (it == groups.end())
             continue;
         TopicDecode& group = it->second;
+        ++group.read;
 
         // One deserialization per message; every column of the topic reads it.
         if (!decode_cdr_fields(*group.decoder, msg.serialized_data, group.accessors, group.values))
@@ -141,22 +143,33 @@ BagAnalyzeResult analyze_bag_to_csv(const BagAnalyzeConfig& config)
             continue;
         }
 
-        const double bag_time_sec =
-            static_cast<double>(msg.timestamp_ns - static_cast<int64_t>(bag_start_ns)) * 1e-9;
         for (size_t i = 0; i < group.column_index.size(); ++i)
         {
             if (std::isnan(group.values[i]))
                 continue;
-            columns[group.column_index[i]].samples.emplace_back(bag_time_sec, group.values[i]);
+            columns[group.column_index[i]].samples.emplace_back(msg.timestamp_ns, group.values[i]);
         }
     }
 
     if (!reader.last_error().empty() && columns.front().samples.empty())
         return fail("bag read error: " + reader.last_error());
 
-    std::vector<double> row_times;
-    for (const auto& col : columns)
+    for (const auto& [topic, group] : groups)
     {
+        const auto info = reader.topic_info(topic);
+        if (info && group.read < info->message_count)
+            SPECTRA_LOG_WARN("ros",
+                             "only {} of {} messages of {} could be read: the bag is damaged",
+                             group.read,
+                             info->message_count,
+                             topic);
+    }
+
+    std::vector<int64_t> row_times;
+    for (auto& col : columns)
+    {
+        // As a bag has them, but for one that was put together from several.
+        std::ranges::stable_sort(col.samples, {}, &std::pair<int64_t, double>::first);
         for (const auto& [t, _] : col.samples)
             row_times.push_back(t);
     }
@@ -164,10 +177,7 @@ BagAnalyzeResult analyze_bag_to_csv(const BagAnalyzeConfig& config)
         return fail("no samples extracted for requested fields");
 
     std::sort(row_times.begin(), row_times.end());
-    row_times.erase(std::unique(row_times.begin(),
-                                row_times.end(),
-                                [](double a, double b) { return std::abs(a - b) < 1e-12; }),
-                    row_times.end());
+    row_times.erase(std::unique(row_times.begin(), row_times.end()), row_times.end());
 
     std::ofstream out(config.csv_path);
     if (!out)
@@ -181,37 +191,31 @@ BagAnalyzeResult analyze_bag_to_csv(const BagAnalyzeConfig& config)
 
     out << std::fixed << std::setprecision(config.precision);
 
-    size_t rows_written = 0;
-    for (const double bag_t : row_times)
+    std::vector<size_t> next(columns.size(), 0);   // sample of each column
+    for (const int64_t t_ns : row_times)
     {
-        const int64_t abs_ns = reader.metadata().start_time_ns + static_cast<int64_t>(bag_t * 1e9);
-        const int64_t sec    = abs_ns / 1'000'000'000LL;
-        const int64_t nsec   = abs_ns % 1'000'000'000LL;
+        out << t_ns / 1'000'000'000LL << config.separator << t_ns % 1'000'000'000LL
+            << config.separator << static_cast<double>(t_ns - bag_start_ns) * 1e-9;
 
-        out << sec << config.separator << nsec << config.separator << bag_t;
-
-        for (const auto& col : columns)
+        for (size_t i = 0; i < columns.size(); ++i)
         {
-            double value = NAN;
-            for (const auto& [t, v] : col.samples)
-            {
-                if (std::abs(t - bag_t) < 1e-9)
-                {
-                    value = v;
-                    break;
-                }
-            }
+            const auto& samples = columns[i].samples;
+            size_t&     at      = next[i];
             out << config.separator;
-            if (!std::isnan(value))
-                out << value;
+            if (at < samples.size() && samples[at].first == t_ns)
+                out << samples[at].second;
+            while (at < samples.size() && samples[at].first <= t_ns)
+                ++at;
         }
         out << '\n';
-        ++rows_written;
     }
+    out.close();
+    if (!out)
+        return fail("could not write all of " + config.csv_path + ": is the disk full?");
 
     BagAnalyzeResult result;
     result.ok               = true;
-    result.row_count        = rows_written;
+    result.row_count        = row_times.size();
     result.column_count     = columns.size();
     result.skipped_messages = skipped_messages;
     return result;

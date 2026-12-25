@@ -264,10 +264,19 @@ void LogViewerPanel::draw(bool* p_open)
         return;
     }
 
+    note_shown();
     maybe_refresh();
 
+    // One row above the table when it fits.
+    const bool one_row = ImGui::GetContentRegionAvail().x >= 1350.0f;
     draw_toolbar();
+    if (one_row)
+        ImGui::SameLine();
+    else
+        draw_counts();
     draw_filter_bar();
+    if (one_row)
+        draw_counts();
 
     const float detail_height = show_detail_ && selected_row_ >= 0 ? 110.0f : 0.0f;
     const float status_height = ImGui::GetTextLineHeightWithSpacing() + 4.0f;
@@ -359,7 +368,12 @@ void LogViewerPanel::draw_toolbar()
     // Detail toggle
     if (ImGui::Button(show_detail_ ? "Hide Detail" : "Show Detail"))
         show_detail_ = !show_detail_;
+#endif
+}
 
+void LogViewerPanel::draw_counts()
+{
+#ifdef SPECTRA_USE_IMGUI
     // Severity badge counts: what this panel shows. Right-align when there is room,
     // otherwise wrap onto a second line so they never paint over the toolbar buttons.
     // indices: Debug=1, Info=2, Warn=3, Error=4, Fatal=5
@@ -554,8 +568,12 @@ void LogViewerPanel::draw_table(const std::deque<LogEntry>& entries)
         | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable
         | ImGuiTableFlags_Hideable | ImGuiTableFlags_SizingFixedFit;
 
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ImGui::GetStyle().CellPadding.x, 2.0f));
     if (!ImGui::BeginTable("##logtbl", 4, tbl_flags, ImVec2(0.0f, table_height)))
+    {
+        ImGui::PopStyleVar();
         return;
+    }
 
     ImGui::TableSetupScrollFreeze(0, 1);
     // The zone in the header; the part behind ### is the identity of the column.
@@ -575,7 +593,9 @@ void LogViewerPanel::draw_table(const std::deque<LogEntry>& entries)
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(3);
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextDisabled("%s", empty_state_text(viewer_.total_received()).c_str());
+        ImGui::TextDisabled(
+            "%s",
+            empty_state_text(viewer_.received_from_source(), viewer_.source()).c_str());
         ImGui::PopTextWrapPos();
     }
     const auto draw_row = [&](int i)
@@ -617,7 +637,7 @@ void LogViewerPanel::draw_table(const std::deque<LogEntry>& entries)
             auto_scroll_      = false;
             // Fire seek callback so subplot panels can jump to this timestamp.
             if (seek_cb_ && !is_selected)
-                seek_cb_(e.stamp_ns);
+                seek_cb_(e.bag_ns != 0 ? e.bag_ns : e.stamp_ns);
         }
         ImGui::PopStyleColor();
 
@@ -655,6 +675,7 @@ void LogViewerPanel::draw_table(const std::deque<LogEntry>& entries)
         auto_scroll_ = false;
 
     ImGui::EndTable();
+    ImGui::PopStyleVar();
 #else
     (void)entries;
 #endif
@@ -713,9 +734,11 @@ void LogViewerPanel::draw_status_bar(const std::deque<LogEntry>& entries)
 #ifdef SPECTRA_USE_IMGUI
     ImGui::PushStyleColor(ImGuiCol_Text,
                           spectra::ui::to_imvec4(spectra::ui::theme().text_tertiary));
-    const std::string status = std::format("Showing {}  |  Total received: {}  |  Buffer: {} / {}",
+    const bool        live   = viewer_.source() == RosLogViewer::Source::Live;
+    const std::string status = std::format("Showing {}  |  {}: {}  |  Buffer: {} / {}",
                                            entries.size(),
-                                           viewer_.total_received(),
+                                           live ? "Total received" : "In the open bag",
+                                           viewer_.received_from_source(),
                                            viewer_.entry_count(),
                                            viewer_.capacity());
     ImGui::TextUnformatted(status.c_str());
@@ -725,12 +748,20 @@ void LogViewerPanel::draw_status_bar(const std::deque<LogEntry>& entries)
 #endif
 }
 
-std::string LogViewerPanel::empty_state_text(uint64_t total_received)
+std::string LogViewerPanel::empty_state_text(uint64_t received, RosLogViewer::Source source)
 {
-    if (total_received == 0)
-        return "No log messages yet. Nodes log on /rosout; a bag shows logs only if it "
-               "recorded /rosout.";
-    return "No message matches the filters.";
+    if (received > 0)
+        return "No message matches the filters.";
+    switch (source)
+    {
+        case RosLogViewer::Source::BagLoading:
+            return "Reading the log messages of the open bag...";
+        case RosLogViewer::Source::Bag:
+            return "The open bag has no log messages: /rosout was not recorded.";
+        case RosLogViewer::Source::Live:
+            break;
+    }
+    return "No log messages yet. Nodes log on /rosout.";
 }
 
 // ---------------------------------------------------------------------------

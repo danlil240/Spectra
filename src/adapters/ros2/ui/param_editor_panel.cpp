@@ -2,6 +2,7 @@
 
 #include "ui/param_editor_panel.hpp"
 #include "ui/floating_window_placement.hpp"
+#include "ui/input_text_string.hpp"
 #include "ui/toolbar_wrap.hpp"
 
 #include <algorithm>
@@ -434,7 +435,6 @@ void ParamEditorPanel::set_target_node(const std::string& node_name)
     param_names_.clear();
     param_map_.clear();
     last_error_.clear();
-    undo_slot_ = UndoEntry{};
     editing_.clear();
     loaded_.store(false);
     // Whatever is being read belongs to the node left behind.
@@ -729,12 +729,13 @@ void ParamEditorPanel::edit_param(const std::string& name, const ParamValue& val
             return;
         node_name = target_node_;
     }
-    request_set(node_name, name, value);
+    request_set(node_name, name, value, next_batch_++);
 }
 
 void ParamEditorPanel::request_set(const std::string& node_name,
                                    const std::string& param_name,
-                                   const ParamValue&  value)
+                                   const ParamValue&  value,
+                                   uint64_t           batch)
 {
     {
         std::lock_guard<std::mutex> lk(mutex_);
@@ -746,7 +747,7 @@ void ParamEditorPanel::request_set(const std::string& node_name,
             it->second.staged_dirty = value != it->second.current;
         }
     }
-    queue_set_param(node_name, param_name, value);
+    queue_set_param(node_name, param_name, value, batch);
 }
 
 void ParamEditorPanel::discard_staged()
@@ -780,32 +781,74 @@ bool ParamEditorPanel::apply_staged()
     }
 
     // Queue all dirty params for async set (non-blocking).
+    const uint64_t batch = next_batch_++;
     for (const auto& [name, value] : to_set)
-        request_set(node_name, name, value);
+        request_set(node_name, name, value, batch);
 
     return true;   // result will be reflected asynchronously via set_error flags
 }
 
+const UndoBatch* ParamEditorPanel::newest_batch() const
+{
+    const auto it = std::find_if(undo_batches_.rbegin(),
+                                 undo_batches_.rend(),
+                                 [&](const UndoBatch& b) { return b.node_name == target_node_; });
+    return it == undo_batches_.rend() ? nullptr : &*it;
+}
+
 bool ParamEditorPanel::undo_last()
 {
-    UndoEntry entry;
+    UndoBatch batch;
     {
         std::lock_guard<std::mutex> lk(mutex_);
-        if (!undo_slot_.valid)
+        const UndoBatch*            newest = newest_batch();
+        if (!newest)
             return false;
-        entry            = undo_slot_;
-        undo_slot_.valid = false;
+        batch = *newest;
+        undo_batches_.erase(undo_batches_.begin() + (newest - undo_batches_.data()));
     }
 
-    // Queue for async set (non-blocking).
-    request_set(entry.node_name, entry.param_name, entry.before);
-    return true;   // result reflected asynchronously
+    // Queue for async set (non-blocking); the result is reflected asynchronously.
+    for (auto it = batch.writes.rbegin(); it != batch.writes.rend(); ++it)
+        request_set(batch.node_name, it->param_name, it->before, NOT_UNDOABLE);
+    return true;
 }
 
 bool ParamEditorPanel::can_undo() const
 {
     std::lock_guard<std::mutex> lk(mutex_);
-    return undo_slot_.valid;
+    return newest_batch() != nullptr;
+}
+
+std::string ParamEditorPanel::undo_description() const
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+    const UndoBatch*            batch = newest_batch();
+    if (!batch)
+        return {};
+    constexpr size_t MAX_LINES = 10;
+    std::string      out;
+    for (size_t i = 0; i < std::min(batch->writes.size(), MAX_LINES); ++i)
+    {
+        const UndoBatch::Write& w = batch->writes[i];
+        out += std::format("{}{}: {} -> {}",
+                           i > 0 ? "\n" : "",
+                           w.param_name,
+                           w.after.to_display_string(32),
+                           w.before.to_display_string(32));
+    }
+    if (batch->writes.size() > MAX_LINES)
+        out += std::format("\nand {} more", batch->writes.size() - MAX_LINES);
+    return out;
+}
+
+bool ParamEditorPanel::has_focus() const
+{
+#ifdef SPECTRA_USE_IMGUI
+    return ImGui::GetCurrentContext() && focus_frame_ >= ImGui::GetFrameCount() - 1;
+#else
+    return false;
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -814,7 +857,8 @@ bool ParamEditorPanel::can_undo() const
 
 void ParamEditorPanel::queue_set_param(const std::string& node_name,
                                        const std::string& param_name,
-                                       const ParamValue&  value)
+                                       const ParamValue&  value,
+                                       uint64_t           batch)
 {
     std::lock_guard<std::mutex> lk(set_queue_mutex_);
     // A write of the same parameter that has not been sent yet is replaced.
@@ -823,10 +867,11 @@ void ParamEditorPanel::queue_set_param(const std::string& node_name,
         if (op.node == node_name && op.name == param_name)
         {
             op.value = value;
+            op.batch = batch;
             return;   // already queued, cv already notified from prior push
         }
     }
-    set_queue_.push_back({node_name, param_name, value});
+    set_queue_.push_back({node_name, param_name, value, batch});
     set_cv_.notify_one();
 }
 
@@ -848,7 +893,7 @@ void ParamEditorPanel::set_worker_func()
         bool           reached = false;
         try
         {
-            result = set_param_internal(op.node, op.name, op.value, reached);
+            result = set_param_internal(op.node, op.name, op.value, op.batch, reached);
         }
         catch (const std::exception& e)
         {
@@ -908,6 +953,7 @@ void ParamEditorPanel::report_set_failure(const std::string& node_name,
 ParamSetResult ParamEditorPanel::set_param_internal(const std::string& node_name,
                                                     const std::string& param_name,
                                                     const ParamValue&  value,
+                                                    uint64_t           batch,
                                                     bool&              reached)
 {
     using rcl_interfaces::srv::SetParameters;
@@ -935,7 +981,7 @@ ParamSetResult ParamEditorPanel::set_param_internal(const std::string& node_name
     if (!r.successful)
         return {false, r.reason};
 
-    // Success — update model + undo slot
+    // Success — update model + undo list
     ParamSetCallback cb;
     {
         std::lock_guard<std::mutex> lk(mutex_);
@@ -945,7 +991,14 @@ ParamSetResult ParamEditorPanel::set_param_internal(const std::string& node_name
             ParamEntry& entry = it->second;
 
             // Record undo before updating current
-            undo_slot_ = {node_name, param_name, entry.current, value, true};
+            if (batch != NOT_UNDOABLE && entry.current != value)
+            {
+                if (undo_batches_.empty() || undo_batches_.back().id != batch)
+                    undo_batches_.push_back({batch, node_name, {}});
+                if (undo_batches_.size() > MAX_UNDO)
+                    undo_batches_.erase(undo_batches_.begin());
+                undo_batches_.back().writes.push_back({param_name, entry.current, value});
+            }
 
             // An edit made since the value was sent stays staged.
             entry.current      = value;
@@ -1780,8 +1833,9 @@ bool ParamEditorPanel::plan_preset(const std::string& file_path,
 
 void ParamEditorPanel::apply_preset(const PresetPlan& plan)
 {
+    const uint64_t batch = next_batch_++;
     for (const auto& [name, value] : plan.values)
-        request_set(plan.node_name, name, value);
+        request_set(plan.node_name, name, value, batch);
 }
 
 void ParamEditorPanel::add_preset(PresetEntry e)
@@ -1826,6 +1880,8 @@ void ParamEditorPanel::draw(bool* p_open)
         ImGui::End();
         return;
     }
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
+        focus_frame_ = ImGui::GetFrameCount();
 
     draw_error_banner();
     draw_toolbar();
@@ -1910,6 +1966,8 @@ void ParamEditorPanel::draw_toolbar()
         undo_last();
     if (!can)
         ImGui::EndDisabled();
+    else if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Take back the last change (Ctrl+Z)\n%s", undo_description().c_str());
 
     // Presets
     same_line_if_fits(button_width("Presets…"));
@@ -2158,18 +2216,6 @@ void ParamEditorPanel::draw_param_row(ParamEntry& entry)
 namespace
 {
 
-// InputText callback: lets the text of any length grow in its std::string.
-int resize_string(ImGuiInputTextCallbackData* data)
-{
-    if (data->EventFlag == ImGuiInputTextFlags_CallbackResize)
-    {
-        auto* text = static_cast<std::string*>(data->UserData);
-        text->resize(static_cast<size_t>(data->BufTextLen));
-        data->Buf = text->data();
-    }
-    return 0;
-}
-
 // Shows all of the value: the text of a field is read back when its edit is taken back.
 std::string double_format(double v)
 {
@@ -2307,12 +2353,7 @@ ParamEditorPanel::Edit ParamEditorPanel::draw_string_widget(ParamEntry& entry)
     }
     std::string text = entry.staged.string_val;
     ImGui::SetNextItemWidth(-1);
-    const bool changed      = ImGui::InputText("##v",
-                                          text.data(),
-                                          text.capacity() + 1,
-                                          ImGuiInputTextFlags_CallbackResize,
-                                          resize_string,
-                                          &text);
+    const bool changed      = input_text("##v", text);
     entry.staged.string_val = std::move(text);
     // Enter ends the edit, and so does a click elsewhere.
     if (ImGui::IsItemDeactivatedAfterEdit())
@@ -2342,12 +2383,7 @@ ParamEditorPanel::Edit ParamEditorPanel::draw_array_widget(ParamEntry& entry)
     const bool  marked = mine && array_invalid_;
     const float mark_w = ImGui::CalcTextSize("[!]").x + ImGui::GetStyle().ItemSpacing.x;
     ImGui::SetNextItemWidth(marked ? -mark_w : -1.0f);
-    if (ImGui::InputText("##v",
-                         text.data(),
-                         text.capacity() + 1,
-                         ImGuiInputTextFlags_CallbackResize,
-                         resize_string,
-                         &text))
+    if (input_text("##v", text))
     {
         array_name_    = key;
         array_text_    = text;
@@ -2423,7 +2459,8 @@ void ParamEditorPanel::draw_preset_popup()
         for (size_t i = 0; i < plist.size(); ++i)
         {
             ImGui::PushID(static_cast<int>(i));
-            if (ImGui::Selectable(plist[i].name.c_str()))
+            const float remove_x = row_end_x(plist[i].name.c_str(), button_width("X"));
+            if (ImGui::Selectable(plist[i].name.c_str(), false, ImGuiSelectableFlags_AllowOverlap))
             {
                 std::string error;
                 if (plan_preset(plist[i].yaml_path, preset_plan_, error))
@@ -2441,7 +2478,7 @@ void ParamEditorPanel::draw_preset_popup()
                 ImGui::SetTooltip("%s\nNode: %s",
                                   plist[i].yaml_path.c_str(),
                                   plist[i].node_name.c_str());
-            ImGui::SameLine();
+            ImGui::SameLine(remove_x);
             if (ImGui::SmallButton("X"))
             {
                 remove_preset(i);

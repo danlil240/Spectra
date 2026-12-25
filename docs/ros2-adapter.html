@@ -287,7 +287,8 @@
             <strong>Session presets.</strong> Checked-in layouts live under
             <code>sessions/presets/</code>. Load at startup with
             <code>--session</code>, or open them with <em>File &gt; Open</em>. Layouts and
-            workspaces of Spectra keep ROS plots and settings too.
+            workspaces of Spectra keep ROS plots and settings too. One that was saved with a bag
+            opens that bag again.
             <div class="cmd-block" style="margin-top:0.6rem">
               ./build/spectra-ros --session sessions/presets/tuning.spectra-ros-session
             </div>
@@ -320,7 +321,8 @@
               ROS > Live Plots sets both, and the scale and offset of each line.</li>
             <li>Bags (<code>.db3</code>, <code>.mcap</code> or a bag folder) open with File &gt; Open, by drag
               and drop, on the command line or with ROS &gt; Open Bag.</li>
-            <li>One node, <code>/spectra</code>, serves all windows.</li>
+            <li>One node serves all windows: <code>/spectra</code>, or
+            <code>/spectra_ros</code> when started as <code>spectra-ros</code>.</li>
           </ul>
           <p><code>spectra-ros</code> starts Spectra for ROS 2: it checks its options and runs
             <code>spectra --addon "ROS 2" OPTIONS...</code>, which shows the ROS panels and brings the
@@ -472,7 +474,7 @@
                 <li>Tree view grouped by namespace</li>
                 <li>Live Hz / bandwidth (rolling 1 s window) of the topics on screen</li>
                 <li>Active (green) / stale (gray) / not measured (hollow) status dots</li>
-                <li>Pub / sub counts per topic</li>
+                <li>Publisher and subscriber counts, and hidden topics, from the settings button</li>
                 <li>Search / filter bar</li>
                 <li>Topic echo: last 100 messages expandable</li>
                 <li>Per-topic statistics: avg/min/max Hz, latency, drop detection</li>
@@ -536,7 +538,7 @@
                 <li>Type-aware widgets: checkbox / slider / input field</li>
                 <li>Range hints from <code>DescribeParameters</code></li>
                 <li>Live-edit or staged apply mode</li>
-                <li>Single-level undo per parameter</li>
+                <li>Undo of every edit, Apply and preset</li>
                 <li>Save / load YAML presets</li>
               </ul>
             </article>
@@ -550,8 +552,8 @@
                 <li>Auto-generated request form from introspection</li>
                 <li>Per-field widgets: checkbox / drag-float / input-text</li>
                 <li>Configurable timeout slider</li>
-                <li>Response JSON viewer + latency badge</li>
-                <li>Call history with replay, copy, import/export</li>
+                <li>Response and time taken below the button; a call the node refused is marked</li>
+                <li>Call history with replay, copy and import</li>
               </ul>
             </article>
 
@@ -676,8 +678,10 @@
               <h3>Syntax</h3>
               <p>
                 Variables reference topic fields with the <code>$topic.field.path</code>
-                syntax. Multiple topics can be mixed in one expression — values
-                are interpolated to a common timeline.
+                syntax. A <code>$</code> opens a list of the fields: Enter or Tab takes the
+                marked one, Escape closes the list. Multiple topics can be mixed in one
+                expression: it has one point per message of the first variable, the others
+                hold their latest value.
               </p>
               <div class="cmd-block" style="margin-top:0.6rem">
                 <span class="comment"># IMU linear acceleration magnitude</span><br>
@@ -702,9 +706,9 @@
                 </tbody>
               </table>
               <p style="margin-top:0.75rem">
-                Parse errors are shown inline in the expression editor with the
-                offending token highlighted. Presets can be saved and loaded by
-                name.
+                Parse errors are shown below the expression with their column.
+                Expressions can be saved as presets by name; <em>Syntax Help</em> lists all
+                functions.
               </p>
             </article>
           </div>
@@ -718,7 +722,10 @@
           <p class="section-intro">
             Rosbag2 features are gated behind <code>-DSPECTRA_ROS2_BAG=ON</code>.
             Both <code>.db3</code> (SQLite) and <code>.mcap</code> formats are
-            supported.
+            supported, also compressed by <code>ros2 bag record</code>
+            (<code>--compression-mode</code>). Compressed files are unpacked
+            into the temp directory while the bag is open; <code>TMPDIR</code>
+            chooses another disk for a large one.
           </p>
 
           <div class="panel-grid">
@@ -731,8 +738,8 @@
               </ul>
               <p style="margin-top:0.75rem">
                 The Bag Info panel shows metadata (duration, topic count, message
-                count, start/end timestamps) and a topic table. Click any topic
-                to plot it immediately.
+                count, start/end timestamps) and a topic table. Double-click a topic
+                to plot it. The Data sidebar lists the topics of the bag too.
               </p>
             </article>
 
@@ -741,8 +748,8 @@
               <ul>
                 <li><strong>Play / Pause</strong> — Bag Playback panel</li>
                 <li><strong>Stop</strong> — resets to beginning</li>
-                <li><strong>Step forward / back</strong> — one message at a time</li>
-                <li><strong>Seek</strong> — click the scrub bar or a plot of the bag, or drag the playhead</li>
+                <li><strong>Step forward / back</strong> — a short time step</li>
+                <li><strong>Seek</strong> — click the scrub bar or the time axis of a plot of the bag, or drag the playhead</li>
                 <li><strong>Keys</strong> — Space, Left, Right, Home and End while a bag is open</li>
                 <li><strong>Rate</strong> — 0.1× to 10×, slider in the toolbar</li>
                 <li><strong>Loop</strong> — toggle button; restarts at beginning</li>
@@ -767,7 +774,9 @@
               <p>
                 A field of a bag is plotted whole, from its first message to its last, with the
                 playhead on it. Playback feeds the 3D scene, the TF tree and Topic Echo; it does
-                not publish the messages to other nodes.
+                not publish the messages to other nodes. While a bag is open, the Log Viewer lists
+                its log messages and Diagnostics shows the state at the playhead, both instead of
+                the live ones.
               </p>
             </article>
           </div>
@@ -798,9 +807,8 @@
               <ul>
                 <li>Filter by namespace prefix (search bar)</li>
                 <li>Click node → details: pub/sub lists, lifecycle state</li>
-                <li>Drag nodes to pin layout positions</li>
-                <li>Scroll to zoom; middle-drag to pan</li>
-                <li>Reset layout button in toolbar</li>
+                <li>Drag to pan, scroll to zoom</li>
+                <li><em>Re-layout</em> in the toolbar arranges the graph again</li>
               </ul>
             </article>
           </div>
@@ -822,16 +830,16 @@
                 <li>Hierarchical tree view rooted at <code>world</code> / <code>map</code></li>
                 <li>Each frame: parent, translation, rotation (RPY), update Hz</li>
                 <li>Age indicator: green (fresh) → yellow (aging) → red (stale)</li>
-                <li>Static transforms shown with a lock icon</li>
+                <li>Static transforms are marked with [S]</li>
+                <li>A transform with NaN or a rotation of zeros is refused: the frame keeps its last good one, and its row says so</li>
               </ul>
             </article>
             <article class="card">
               <h3>Transform Lookup</h3>
               <ul>
-                <li>Select source and target frame in dropdown menus</li>
+                <li>Type the source and target frame and click <em>Lookup</em></li>
                 <li>Live display of the full transform between any two frames</li>
-                <li>Translation in meters, rotation as quaternion + RPY</li>
-                <li>Stale warning when any intermediate transform exceeds threshold</li>
+                <li>Translation in meters, rotation as roll, pitch and yaw in degrees</li>
               </ul>
             </article>
           </div>
@@ -850,8 +858,8 @@
             <article class="card">
               <h3>Discovering Parameters</h3>
               <ol class="step-list">
-                <li>Type or select the target node name in the toolbar</li>
-                <li>Click <strong>Refresh</strong> — the editor calls ListParameters → DescribeParameters → GetParameters</li>
+                <li>Choose the node in the toolbar, or type its name</li>
+                <li>Its parameters are read at once; <strong>Refresh</strong> reads them again</li>
                 <li>Parameters appear in a scrollable 3-column table: Name / Type / Value</li>
               </ol>
             </article>
@@ -862,7 +870,7 @@
                 <li><strong>Integer</strong> → slider (if range) or input field</li>
                 <li><strong>Double</strong> → slider (if range) or input field</li>
                 <li><strong>String</strong> → text input</li>
-                <li><strong>Arrays</strong> → display with expand tooltip</li>
+                <li><strong>Arrays</strong> → text input, <code>[1.0, 0.1, 0.01]</code></li>
               </ul>
               <p style="margin-top:0.75rem">
                 <strong>Apply mode</strong> (default): stages all edits, then
@@ -874,7 +882,11 @@
             <article class="card">
               <h3>Undo &amp; Presets</h3>
               <ul>
-                <li>Single-level undo per parameter (Ctrl+Z or toolbar button)</li>
+                <li>
+                  <strong>Undo</strong>, or Ctrl+Z while the panel has the focus,
+                  takes back the last edit, Apply or preset as a whole; press it
+                  again for the one before
+                </li>
                 <li>Save current values as a named YAML preset</li>
                 <li>Load preset → applies saved values to current node</li>
                 <li>YAML format compatible with <code>ros2 param load</code></li>
@@ -899,7 +911,7 @@
       <section class="section" id="service-caller">
         <div class="container">
           <h2>Service Caller</h2>
-          <p><strong>Not functional in this release:</strong> the request form is shown, but calls are not sent.</p>
+          <p>Calls need ROS 2 Jazzy or later. On Humble the services and their request forms are shown, but the Call button is disabled.</p>
           <p class="section-intro">
             List, introspect, and call any ROS2 service from a generated UI form
             — no code required.
@@ -911,17 +923,16 @@
                 <li>Click <strong>Refresh</strong> to discover all available services</li>
                 <li>Select a service from the left pane — the request schema is introspected automatically</li>
                 <li>Fill in the request form; adjust timeout if needed</li>
-                <li>Click <strong>Call Service</strong> — the call runs in the background and the response appears inline; an unavailable service ends in a timeout message (needs ROS 2 Jazzy or later, disabled on Humble)</li>
+                <li>Click <strong>Call Service</strong> — the call runs in the background and the response appears below the button; an unavailable service ends in a timeout message</li>
               </ol>
             </article>
             <article class="card">
               <h3>History &amp; JSON</h3>
               <ul>
                 <li>All calls logged in the history pane: state / service / latency</li>
-                <li><strong>Replay</strong>: click any history entry to re-populate the form</li>
-                <li>Copy response as JSON to clipboard</li>
-                <li>Import / export full call history as JSON</li>
-                <li>Configurable timeout: 0.5 s – 30 s slider</li>
+                <li>Click an entry to see its request and response; <strong>Re</strong> fills the form from it</li>
+                <li><strong>Copy JSON</strong> copies the history to the clipboard, <strong>Import</strong> reads it from there</li>
+                <li>Configurable timeout: 0.1 s – 60 s slider</li>
               </ul>
             </article>
           </div>
@@ -946,7 +957,7 @@
                 <li><strong>File → Export → CSV Data…</strong> — the figure's lines, with the time as plotted</li>
                 <li><strong>ROS → Export CSV with ROS Time…</strong> — the ROS lines of the figure with their absolute timestamps</li>
                 <li><strong>Copy Data to Clipboard (TSV)</strong> / <strong>Ctrl+Shift+D</strong> — the same data for a spreadsheet</li>
-                <li><strong>ROS → Record Bag</strong> — records all or chosen live topics into an MCAP or SQLite bag, and shows how many messages were dropped if the disk is too slow</li>
+                <li><strong>ROS → Record Bag</strong> — records all or chosen live topics into an MCAP or SQLite bag, and shows how many messages were dropped if the disk is too slow. It can begin a new file of the same bag after a size or a time, and ends with a message when less than 100 MB are free on the disk</li>
                 <li><strong>ROS → Record Video</strong> — a video of the window (MP4 when <code>ffmpeg</code> is installed, GIF or numbered pictures); an existing file is kept, the new one gets a number</li>
               </ul>
             </article>
@@ -1025,7 +1036,7 @@
               <tr>
                 <td><code>--sim-time</code></td>
                 <td><code>--sim-time</code></td>
-                <td>Run on simulated time (<code>/clock</code>)</td>
+                <td>Run on simulated time (<code>/clock</code>). While nothing moves the clock, samples placed by receive time are left out and the status bar says so</td>
               </tr>
               <tr>
                 <td><code>--session</code> / <code>-s</code></td>
@@ -1093,7 +1104,9 @@
             </li>
             <li>
               <strong>3D Scene:</strong> Top / Front / Side views, Fit, Measure tool;
-              <em>ROS &gt; Fixed Frame</em> chooses the frame.
+              <em>ROS &gt; Fixed Frame</em> chooses the frame. A click selects what is under the
+              pointer, and the <em>3D Inspector</em> shows its values. <em>Add Display</em> in the
+              Displays panel lists the topics that can be shown, and can add them all.
             </li>
             <li>
               <strong>Displays:</strong> RViz-style plugins: Grid, TF, robot model, markers (all

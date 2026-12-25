@@ -223,6 +223,7 @@ json to_json(const TopicMonitorState& topic_monitor)
         {"show_subs", topic_monitor.show_subs},
         {"show_bw", topic_monitor.show_bw},
         {"show_age", topic_monitor.show_age},
+        {"show_hidden", topic_monitor.show_hidden},
     };
 }
 
@@ -297,12 +298,13 @@ TopicMonitorState topic_monitor_state_from_json(const json& value)
     if (!value.is_object())
         return topic_monitor;
 
-    topic_monitor.show_type = value.value("show_type", true);
-    topic_monitor.show_hz   = value.value("show_hz", true);
-    topic_monitor.show_pubs = value.value("show_pubs", true);
-    topic_monitor.show_subs = value.value("show_subs", true);
-    topic_monitor.show_bw   = value.value("show_bw", true);
-    topic_monitor.show_age  = value.value("show_age", true);
+    topic_monitor.show_type   = value.value("show_type", true);
+    topic_monitor.show_hz     = value.value("show_hz", true);
+    topic_monitor.show_pubs   = value.value("show_pubs", true);
+    topic_monitor.show_subs   = value.value("show_subs", true);
+    topic_monitor.show_bw     = value.value("show_bw", true);
+    topic_monitor.show_age    = value.value("show_age", true);
+    topic_monitor.show_hidden = value.value("show_hidden", false);
     return topic_monitor;
 }
 
@@ -1189,12 +1191,13 @@ PanelVisibility RosSessionManager::deserialize_panels(const std::string& json)
 static TopicMonitorState deserialize_topic_monitor(const std::string& json)
 {
     TopicMonitorState state;
-    state.show_type = RosSessionManager::json_get_bool(json, "show_type", true);
-    state.show_hz   = RosSessionManager::json_get_bool(json, "show_hz", true);
-    state.show_pubs = RosSessionManager::json_get_bool(json, "show_pubs", true);
-    state.show_subs = RosSessionManager::json_get_bool(json, "show_subs", true);
-    state.show_bw   = RosSessionManager::json_get_bool(json, "show_bw", true);
-    state.show_age  = RosSessionManager::json_get_bool(json, "show_age", true);
+    state.show_type   = RosSessionManager::json_get_bool(json, "show_type", true);
+    state.show_hz     = RosSessionManager::json_get_bool(json, "show_hz", true);
+    state.show_pubs   = RosSessionManager::json_get_bool(json, "show_pubs", true);
+    state.show_subs   = RosSessionManager::json_get_bool(json, "show_subs", true);
+    state.show_bw     = RosSessionManager::json_get_bool(json, "show_bw", true);
+    state.show_age    = RosSessionManager::json_get_bool(json, "show_age", true);
+    state.show_hidden = RosSessionManager::json_get_bool(json, "show_hidden", false);
     return state;
 }
 

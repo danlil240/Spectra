@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <limits>
 
 #include "tf/tf_buffer.hpp"
 
@@ -644,4 +646,48 @@ TEST(TfBuffer, PlaybackRatesAreThoseOfTheRecording)
             make_ts("map", "base", 0, 0, 0, 0, 0, 0, 1, false, kStart + i * kStep));
     const auto again = buffer.snapshot();
     EXPECT_NEAR(std::ranges::find(again.frames, "base", &TfFrameStats::frame_id)->hz, 6.0, 0.1);
+}
+
+// As tf2 does: a sample that is no transform is refused, and the last good one stays.
+TEST(TfBuffer, NanAndZeroQuaternionsAreRefused)
+{
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    TfBuffer         buffer;
+    buffer.inject_transform(make_ts("odom", "base", 1.0, 0, 0, 0, 0, 0, 1, false, 1'000));
+
+    const auto refused = [&]() -> std::string
+    {
+        const auto snapshot = buffer.snapshot();
+        const auto base     = std::ranges::find(snapshot.frames, "base", &TfFrameStats::frame_id);
+        return base == snapshot.frames.end() ? "no frame" : base->refused;
+    };
+    EXPECT_EQ(refused(), "");
+
+    const auto stays = [&](const TransformStamp& bad, const std::string& reason)
+    {
+        buffer.inject_transform(bad);
+        const auto found = buffer.lookup_transform("odom", "base");
+        EXPECT_TRUE(found.ok);
+        EXPECT_DOUBLE_EQ(found.tx, 1.0);
+        EXPECT_DOUBLE_EQ(found.qw, 1.0);
+        EXPECT_EQ(refused(), reason);
+    };
+    stays(make_ts("odom", "base", nan, 0, 0, 0, 0, 0, 1, false, 2'000),
+          "invalid transform (NaN) from odom");
+    stays(make_ts("odom", "base", 5.0, 0, 0, nan, nan, nan, nan, false, 3'000),
+          "invalid transform (NaN) from odom");
+    stays(make_ts("odom", "base", 5.0, -inf, 0, 0, 0, 0, 1, false, 4'000),
+          "invalid transform (infinite) from odom");
+    stays(make_ts("odom", "base", 5.0, 0, 0, 0, 0, 0, 0, false, 5'000),
+          "invalid transform (rotation 0 0 0 0) from odom");
+
+    buffer.inject_transform(make_ts("odom", "base", 2.0, 0, 0, 0, 0, 0, 1, false, 6'000));
+    EXPECT_DOUBLE_EQ(buffer.lookup_transform("odom", "base").tx, 2.0);
+    EXPECT_EQ(refused(), "");
+
+    // A frame that never had a good one is listed, without a transform.
+    buffer.inject_transform(make_ts("base", "arm", nan, 0, 0, 0, 0, 0, 1, false, 7'000));
+    EXPECT_TRUE(buffer.has_frame("arm"));
+    EXPECT_FALSE(buffer.lookup_transform("odom", "arm").ok);
 }

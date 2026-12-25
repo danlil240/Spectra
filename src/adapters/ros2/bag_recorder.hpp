@@ -8,7 +8,7 @@
 //   - start(path, topics) / stop() lifecycle
 //   - .db3 or .mcap output (auto-detected from path extension)
 //   - Topic filter: record a specific set of topics, or all topics ("*")
-//   - Auto-split by file size (bytes) and/or duration (seconds)
+//   - A new file in the same bag after a size (bytes) and/or a time (seconds)
 //   - Recording indicator: is_recording(), recorded_message_count(),
 //     recorded_bytes(), elapsed_seconds()
 //   - Thread-safe: all public methods are safe to call from any thread
@@ -17,6 +17,8 @@
 //     the executor thread only copies each message into the queue.  When the
 //     queue is full (message count or bytes) the message is dropped and counted
 //     (dropped_message_count()); stop() drains the queue before it closes the bag.
+//   - rosbag2 does not tell when a write fails: the size of the bag and the free space
+//     are looked at while recording, and the recording ends when the disk takes no more.
 //   - Each topic is subscribed with a QoS that fits its publishers, looked at again
 //     while recording.  A topic that cannot be recorded is skipped: topic_status().
 //
@@ -116,12 +118,12 @@ class BagRecorder
     // Configuration (must be set before start())
     // ------------------------------------------------------------------
 
-    // Maximum bag file size in bytes before auto-split.
-    // 0 = no size limit (default).
+    // Maximum size of one file of the bag in bytes; the bag goes on in a new file.
+    // 0 = no size limit (default).  rosbag2 refuses less than 86016 (sqlite3).
     void     set_max_size_bytes(uint64_t bytes) noexcept;
     uint64_t max_size_bytes() const noexcept;
 
-    // Maximum bag duration in seconds before auto-split.
+    // Maximum time in one file of the bag, rounded up to whole seconds.
     // 0.0 = no duration limit (default).
     void   set_max_duration_seconds(double seconds) noexcept;
     double max_duration_seconds() const noexcept;
@@ -143,6 +145,11 @@ class BagRecorder
     std::size_t max_queue_messages() const noexcept;
     void        set_max_queue_bytes(uint64_t bytes) noexcept;
     uint64_t    max_queue_bytes() const noexcept;
+
+    // Space left free on the disk: the recording ends, and does not start, when there is
+    // less, so that the bag can still be closed.  Takes effect immediately.
+    void     set_min_free_bytes(uint64_t bytes) noexcept;
+    uint64_t min_free_bytes() const noexcept;
 
     // ------------------------------------------------------------------
     // Lifecycle
@@ -186,7 +193,7 @@ class BagRecorder
     // Path passed to the most recent start() call.
     std::string recording_path() const;
 
-    // Current output path (may differ from recording_path() after splits).
+    // Current output path: recording_path(), or the file of the bag that a split began.
     std::string current_path() const;
 
     // Number of messages written since start().
@@ -234,7 +241,8 @@ class BagRecorder
     using SplitCallback = std::function<void(const RecordingSplitInfo&)>;
     void set_split_callback(SplitCallback cb);
 
-    // Called when the bag can no longer be written, which ends the recording.
+    // Called when the bag can no longer be written, which ends the recording, and when the
+    // finished bag is not whole.
     using ErrorCallback = std::function<void(const std::string& error)>;
     void set_error_callback(ErrorCallback cb);
 
@@ -313,25 +321,22 @@ class BagRecorder
     // Stop and join the writer thread after it drained the queue.
     void shutdown_writer_thread();
 
-    // Check auto-split conditions and perform split if needed.
+    // rosbag2 began a new file of the bag.
     // Caller must hold mutex_.
-    void check_and_split();
+    void on_split(const std::string& closed_path, const std::string& new_path);
 
-    // Perform the actual split: close current file, open next.
+    // What is wrong with the disk; empty when it takes the bag.
     // Caller must hold mutex_.
-    void do_split();
+    std::string disk_full() const;
+    std::string lost_writes();
 
     // Open a new writer at `path` with `storage_id`.
     // Caller must hold mutex_.
     bool open_writer(const std::string& path, const std::string& sid);
 
-    // Close the current writer cleanly.
+    // Close the current writer cleanly.  Returns what is wrong with the bag.
     // Caller must hold mutex_.
-    void close_writer();
-
-    // Derive the split path for split_index_ > 0.
-    // E.g. "/path/to/foo.db3" → "/path/to/foo_split001.db3"
-    std::string make_split_path(const std::string& base_path, uint32_t idx) const;
+    std::string close_writer();
 
     // Detect storage ID from file extension.
     static std::string detect_storage_id(const std::string& path);
@@ -349,6 +354,8 @@ class BagRecorder
     double            max_duration_seconds_{0.0};
     std::string       storage_id_override_;
     std::atomic<bool> reliable_qos_{true};
+    // For the metadata, and for what other programs write until the next look.
+    std::atomic<uint64_t> min_free_bytes_{100ull * 1000 * 1000};
 
     // Runtime state.  Atomic what the UI reads: mutex_ is held during disk writes.
     std::atomic<RecordingState> state_{RecordingState::Idle};
@@ -357,13 +364,19 @@ class BagRecorder
     std::atomic<uint32_t>       split_index_{0};
     std::atomic<uint64_t>       message_count_{0};       // total messages since start()
     std::atomic<uint64_t>       bytes_total_{0};         // total bytes since start()
-    uint64_t                    bytes_since_split_{0};   // bytes in the current file
+    uint64_t                    messages_at_split_{0};   // message_count_ when this file began
+    uint64_t                    bytes_at_split_{0};
+
+    // The bag on the disk when it last had all that was written.
+    uint64_t size_on_disk_{0};
+    uint64_t bytes_on_disk_{0};   // bytes_total_ then
+    uint64_t bytes_at_look_{0};   // bytes_total_ at the last look
 
     std::atomic<std::chrono::steady_clock::time_point> start_time_{};
-    std::chrono::steady_clock::time_point              split_start_time_;
 
     // rosbag2 writer
     std::unique_ptr<rosbag2_cpp::Writer> writer_;
+    bool                                 sqlite_{false};
 
     // The list changes in start() only; topics_mutex_ guards what is in it.  Never held
     // during a disk write, a subscribe or a graph query.
@@ -459,6 +472,8 @@ class BagRecorder
     std::size_t max_queue_messages() const noexcept { return 0; }
     void        set_max_queue_bytes(uint64_t) noexcept {}
     uint64_t    max_queue_bytes() const noexcept { return 0; }
+    void        set_min_free_bytes(uint64_t) noexcept {}
+    uint64_t    min_free_bytes() const noexcept { return 0; }
     uint64_t    dropped_message_count() const noexcept { return 0; }
     std::size_t queued_message_count() const noexcept { return 0; }
     bool enqueue_message(const std::string&, int64_t, const uint8_t*, std::size_t) { return false; }

@@ -16,7 +16,7 @@ class PoseCovarianceDisplay
    public:
     std::string type_id() const override { return "pose_covariance"; }
     std::string display_name() const override { return "Pose With Covariance"; }
-    std::string icon() const override { return "PC"; }
+    std::string icon() const override { return "CV"; }
 
    protected:
     void        submit(SceneManager&             scene,

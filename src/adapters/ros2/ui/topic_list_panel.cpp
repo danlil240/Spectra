@@ -16,6 +16,7 @@
 #include "large_message_types.hpp"
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include <imgui_internal.h>
     #include "ui/theme/theme_imgui.hpp"
 
     #include "ui/field_colors.hpp"
@@ -218,17 +219,20 @@ void TopicListPanel::set_column_visibility(const ColumnVisibility& visibility)
     col_show_subs_ = visibility.show_subs;
     col_show_bw_   = visibility.show_bw;
     col_show_age_  = visibility.show_age;
+    if (std::exchange(show_hidden_, visibility.show_hidden) != show_hidden_)
+        set_filter_changed();
 }
 
 TopicListPanel::ColumnVisibility TopicListPanel::column_visibility() const
 {
     return {
-        .show_type = col_show_type_,
-        .show_hz   = col_show_hz_,
-        .show_pubs = col_show_pubs_,
-        .show_subs = col_show_subs_,
-        .show_bw   = col_show_bw_,
-        .show_age  = col_show_age_,
+        .show_type   = col_show_type_,
+        .show_hz     = col_show_hz_,
+        .show_pubs   = col_show_pubs_,
+        .show_subs   = col_show_subs_,
+        .show_bw     = col_show_bw_,
+        .show_age    = col_show_age_,
+        .show_hidden = show_hidden_,
     };
 }
 
@@ -322,12 +326,12 @@ std::vector<TopicInfo> TopicListPanel::topics() const
     return topics_;
 }
 
-void TopicListPanel::set_bag_topics(const std::vector<TopicInfo>&           topics,
-                                    std::unordered_map<std::string, double> hz)
+void TopicListPanel::set_bag_topics(const std::vector<TopicInfo>&                 topics,
+                                    std::unordered_map<std::string, RecordedRate> recorded)
 {
     std::lock_guard<std::mutex> lk(topics_mutex_);
     bag_topics_ = topics;
-    bag_hz_     = std::move(hz);
+    recorded_   = std::move(recorded);
     for (TopicInfo& info : bag_topics_)
         info.details_known = true;   // nobody publishes them
     topics_ = merge_bag_topics(live_topics_, bag_topics_);
@@ -408,11 +412,14 @@ void TopicListPanel::index_topics()
     topic_index_.clear();
     topic_index_.reserve(count);
     by_name_.resize(count);
+    hidden_count_ = 0;
     for (size_t i = 0; i < count; ++i)
     {
         const TopicInfo& info = topics_[i];
         SearchKey&       key  = search_keys_[i];
         key.name              = lowercase_copy(info.name);
+        key.hidden            = is_hidden_name(info.name);
+        hidden_count_ += key.hidden ? 1 : 0;
         for (const std::string& type : info.types)
             key.types += lowercase_copy(type) + '\n';
         if (!info.types.empty())
@@ -440,10 +447,10 @@ void TopicListPanel::update_rates(bool compute)
     {
         const bool measured = rate_state(topics_[i]) == TopicRateState::Measured;
         RowStats&  row      = row_stats_[i];
-        if (const auto recorded = bag_hz_.find(topics_[i].name); recorded != bag_hz_.end())
+        if (const auto recorded = recorded_.find(topics_[i].name); recorded != recorded_.end())
         {
-            row.displayed_hz = recorded->second;
-            row.active       = recorded->second > 0.0;
+            row.displayed_hz = recorded->second.hz;
+            row.active       = recorded->second.messages > 0;
         }
         else
         {
@@ -523,6 +530,8 @@ void TopicListPanel::rebuild_tree()
 bool TopicListPanel::matches_text_filter(size_t index) const
 {
     const SearchKey& key = search_keys_[index];
+    if (key.hidden && !show_hidden_)
+        return false;
     return filter_key_.empty() || key.name.find(filter_key_) != std::string::npos
            || key.types.find(filter_key_) != std::string::npos;
 }
@@ -955,7 +964,7 @@ void TopicListPanel::draw_footer()
     ImGui::TextDisabled("Active: %zu / %zu measured, %zu topics",
                         active_count_,
                         measured_count_,
-                        topics_.size());
+                        listed_topic_count());
     if (ImGui::IsItemHovered())
     {
         ImGui::SetTooltip("%s",
@@ -1095,7 +1104,7 @@ void TopicListPanel::draw(bool* p_open)
 
     // Column visibility settings gear.
     ImGui::Spacing();
-    if (spectra::ui::widgets::toolbar_button(ui::Icon::Settings, "Column visibility"))
+    if (spectra::ui::widgets::toolbar_button(ui::Icon::Settings, "Columns and hidden topics"))
         ImGui::OpenPopup("##col_vis");
     if (ImGui::BeginPopup("##col_vis"))
     {
@@ -1107,6 +1116,11 @@ void TopicListPanel::draw(bool* p_open)
         ImGui::Checkbox("Subs", &col_show_subs_);
         ImGui::Checkbox("BW", &col_show_bw_);
         ImGui::Checkbox("Age", &col_show_age_);
+        ImGui::Separator();
+        if (ImGui::Checkbox("Hidden topics", &show_hidden_))
+            set_filter_changed();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Topics with a name that starts with \"_\", as /image/_buf_cpu");
         ImGui::EndPopup();
     }
     if (disc_)
@@ -1118,7 +1132,7 @@ void TopicListPanel::draw(bool* p_open)
     update_rows();
     ImGui::SameLine();
     spectra::ui::widgets::status_pill(
-        count_text(favorite_rows_.size() + flat_rows_.size(), topics_.size()).c_str(),
+        count_text(favorite_rows_.size() + flat_rows_.size(), listed_topic_count()).c_str(),
         spectra::ui::theme().accent,
         false);
 
@@ -1158,12 +1172,11 @@ void TopicListPanel::draw(bool* p_open)
         ImGui::Spacing();
     }
     if (row_font_size_ != ImGui::GetFontSize())
-        row_height_ = card_height_ = 0.0f;
+        row_height_ = 0.0f;
     row_font_size_ = ImGui::GetFontSize();
     const float footer_h =
         ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2.0f;
     const ImVec2 table_sz = {0.0f, std::max(64.0f, ImGui::GetContentRegionAvail().y - footer_h)};
-    const bool   compact_list = ImGui::GetContentRegionAvail().x < 360.0f;
     if (favorite_rows_.empty() && flat_rows_.empty())
     {
         ImGui::BeginChild("##no_match", table_sz);
@@ -1177,16 +1190,6 @@ void TopicListPanel::draw(bool* p_open)
         spectra::ui::shell::end_panel();
         return;
     }
-    if (compact_list)
-    {
-        draw_compact_topic_list(table_sz.y);
-        report_shown_topics();
-        note_rate_filter_candidates();
-        draw_footer();
-        spectra::ui::shell::end_panel();
-        return;
-    }
-
     // --- Column table ---
     constexpr ImGuiTableFlags kTableFlags =
         ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY
@@ -1203,9 +1206,6 @@ void TopicListPanel::draw(bool* p_open)
                                                     .age  = col_show_age_});
 
     // Topic plus the optional columns that fit.
-    if (row_actions_ != col_plan_.actions)
-        row_height_ = 0.0f;
-    row_actions_     = col_plan_.actions;
     const int n_cols = 1 + (col_plan_.type ? 1 : 0) + (col_plan_.hz ? 1 : 0)
                        + (col_plan_.pubs ? 1 : 0) + (col_plan_.subs ? 1 : 0)
                        + (col_plan_.bw ? 1 : 0) + (col_plan_.age ? 1 : 0);
@@ -1245,19 +1245,19 @@ void TopicListPanel::draw(bool* p_open)
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
         ImGui::TextDisabled("%s Favorites", ui::icon_str(ui::Icon::Star));
-        draw_visible(favorite_rows_, row_height_, &TopicListPanel::draw_topic_row);
+        draw_visible(favorite_rows_);
     }
 
     if (group_by_namespace_)
     {
         // Root-level loose topics first (e.g. /rosout at "/"), then the namespace groups.
-        draw_visible(root_rows_, row_height_, &TopicListPanel::draw_topic_row);
+        draw_visible(root_rows_);
         for (const auto& ns : root_namespaces_)
             draw_namespace_node(ns, 0);
     }
     else
     {
-        draw_visible(flat_rows_, row_height_, &TopicListPanel::draw_topic_row);
+        draw_visible(flat_rows_);
     }
 
     ImGui::EndTable();
@@ -1271,9 +1271,7 @@ void TopicListPanel::draw(bool* p_open)
     spectra::ui::shell::end_panel();
 }
 
-void TopicListPanel::draw_visible(const std::vector<size_t>& rows,
-                                  float&                     height,
-                                  void (TopicListPanel::*draw_one)(size_t))
+void TopicListPanel::draw_visible(const std::vector<size_t>& rows)
 {
     for (size_t i = 0; i < rows.size();)
     {
@@ -1282,7 +1280,7 @@ void TopicListPanel::draw_visible(const std::vector<size_t>& rows,
         { return is_topic_expanded(topics_[rows[row]].name); };
         if (expanded(i))
         {
-            (this->*draw_one)(rows[i++]);
+            draw_topic_row(rows[i++]);
             continue;
         }
         size_t end = i + 1;
@@ -1290,14 +1288,14 @@ void TopicListPanel::draw_visible(const std::vector<size_t>& rows,
             ++end;
 
         ImGuiListClipper clipper;
-        clipper.Begin(static_cast<int>(end - i), height > 0.0f ? height : -1.0f);
+        clipper.Begin(static_cast<int>(end - i), row_height_ > 0.0f ? row_height_ : -1.0f);
         while (clipper.Step())
         {
             for (int k = clipper.DisplayStart; k < clipper.DisplayEnd; ++k)
-                (this->*draw_one)(rows[i + static_cast<size_t>(k)]);
+                draw_topic_row(rows[i + static_cast<size_t>(k)]);
         }
         if (clipper.ItemsHeight > 0.0f)
-            height = clipper.ItemsHeight;
+            row_height_ = clipper.ItemsHeight;
         i = end;
     }
 }
@@ -1319,226 +1317,10 @@ void TopicListPanel::draw_namespace_node(const std::string& ns, int /*depth*/)
     if (!ImGui::TreeNodeEx(node.label.c_str(), tree_flags))
         return;
 
-    draw_visible(node.rows, row_height_, &TopicListPanel::draw_topic_row);
+    draw_visible(node.rows);
     for (const auto& child : node.children)
         draw_namespace_node(child, 0);
     ImGui::TreePop();
-}
-
-void TopicListPanel::draw_compact_topic_list(float height)
-{
-    const ImVec2 child_size(0.0f, std::max(64.0f, height));
-    ImGui::BeginChild("##compact_topics",
-                      child_size,
-                      false,
-                      ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_AlwaysVerticalScrollbar);
-    if (std::exchange(scroll_to_top_, false))
-        ImGui::SetScrollY(0.0f);
-
-    auto draw_section = [&](const char* label, const std::vector<size_t>& items)
-    {
-        if (items.empty())
-            return;
-        ImGui::TextDisabled("%s", label);
-        ImGui::Spacing();
-        draw_visible(items, card_height_, &TopicListPanel::draw_topic_card);
-        ImGui::Spacing();
-    };
-
-    draw_section("Favorites", favorite_rows_);
-    draw_section(favorite_rows_.empty() ? "Topics" : "All topics", flat_rows_);
-
-    ImGui::Dummy(ImVec2(0.0f, spectra::ui::tokens::SPACE_2));
-    ImGui::EndChild();
-}
-
-void TopicListPanel::draw_topic_card(size_t index)
-{
-    const TopicInfo&  info         = topics_[index];
-    const RowStats&   stats        = row_stats_[index];
-    const auto&       colors       = spectra::ui::theme();
-    const float       width        = std::max(1.0f, ImGui::GetContentRegionAvail().x);
-    const float       line_h       = ImGui::GetTextLineHeight();
-    const float       text_x       = line_h + 20.0f;   // behind the arrow and the dot
-    const std::string display_name = fit_text(info.name, std::max(40.0f, width - text_x - 8.0f));
-    // Two lines: the name, then the type and the rate beside the buttons.
-    constexpr float kPad     = 4.0f;
-    constexpr float kButtonH = 24.0f;
-    const float     row_h    = kPad + line_h + std::max(line_h, kButtonH) + kPad;
-
-    ImGui::PushID(info.name.c_str());
-    const bool selected = (info.name == selected_topic_);
-    const bool expanded = is_topic_expanded(info.name);
-
-    const TopicRateState rate = rate_state(info);
-
-    // The icon buttons lie on the card.
-    ImGui::SetNextItemAllowOverlap();
-    const bool pressed = ImGui::InvisibleButton("##topic_card", ImVec2(width, row_h));
-    note_row_shown(info);
-    const bool   hovered = ImGui::IsItemHovered();
-    const ImVec2 min     = ImGui::GetItemRectMin();
-    const ImVec2 max     = ImGui::GetItemRectMax();
-    if (pressed)
-    {
-        selected_topic_ = info.name;
-        if (select_cb_)
-            select_cb_(info.name);
-    }
-
-    if (hovered && ImGui::IsMouseDoubleClicked(0) && plot_cb_)
-        plot_cb_(info.name);
-
-    if (ImGui::BeginPopupContextItem("##topic_card_context"))
-    {
-        if (ImGui::MenuItem("Copy topic name"))
-            ImGui::SetClipboardText(info.name.c_str());
-        if (!info.types.empty() && ImGui::MenuItem("Copy topic type"))
-            ImGui::SetClipboardText(info.types.front().c_str());
-        draw_measure_menu_item(info, rate);
-        ImGui::EndPopup();
-    }
-
-    if (drag_drop_)
-    {
-        FieldDragPayload payload;
-        payload.topic_name = info.name;
-        payload.field_path = "";
-        payload.type_name  = info.types.empty() ? "" : info.types.front();
-        payload.label      = info.name;
-        drag_drop_->begin_drag_source(payload);
-    }
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImU32 bg = ImGui::ColorConvertFloat4ToU32(
-        selected ? ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.18f)
-        : hovered
-            ? ImVec4(colors.bg_tertiary.r, colors.bg_tertiary.g, colors.bg_tertiary.b, 0.62f)
-            : ImVec4(colors.bg_tertiary.r, colors.bg_tertiary.g, colors.bg_tertiary.b, 0.34f));
-    dl->AddRectFilled(min, max, bg, spectra::ui::tokens::RADIUS_MD);
-    dl->AddRect(min,
-                max,
-                ImGui::ColorConvertFloat4ToU32(ImVec4(colors.border_subtle.r,
-                                                      colors.border_subtle.g,
-                                                      colors.border_subtle.b,
-                                                      selected ? 0.65f : 0.32f)),
-                spectra::ui::tokens::RADIUS_MD);
-
-    const bool   measured = rate == TopicRateState::Measured;
-    const ImVec4 status_color =
-        measured && stats.active ? field_colors::active() : field_colors::stale();
-    const ImVec2 dot_center(min.x + line_h + 10.0f, min.y + kPad + line_h * 0.5f);
-    if (measured)
-        dl->AddCircleFilled(dot_center, 4.0f, ImGui::ColorConvertFloat4ToU32(status_color));
-    else
-        dl->AddCircle(dot_center, 4.0f, ImGui::ColorConvertFloat4ToU32(status_color));
-
-    dl->AddText(
-        ImVec2(min.x + text_x, min.y + kPad),
-        ImGui::ColorConvertFloat4ToU32(
-            ImVec4(colors.text_primary.r, colors.text_primary.g, colors.text_primary.b, 1.0f)),
-        display_name.c_str());
-
-    std::string type_leaf = info.types.empty() ? "-" : info.types.front();
-    const auto  slash     = type_leaf.rfind('/');
-    if (slash != std::string::npos)
-        type_leaf = type_leaf.substr(slash + 1);
-    const std::string conflict  = type_conflict_text(info);
-    const float       actions_w = 88.0f;
-    const std::string meta      = fit_text(
-        std::format("{}{}   {}",
-                    conflict.empty() ? "" : "Several types: ",
-                    type_leaf,
-                    measured ? rate_text(rate, stats.displayed_hz) + " Hz" : "not measured"),
-        std::max(48.0f, width - actions_w - text_x));
-    const float button_y = min.y + kPad + line_h;
-    dl->AddText(ImVec2(min.x + text_x, button_y + (kButtonH - line_h) * 0.5f),
-                conflict.empty() ? spectra::ui::to_imu32(colors.text_tertiary, 0.92f)
-                                 : spectra::ui::to_imu32(colors.warning, 1.0f),
-                meta.c_str());
-
-    // The arrow in front of the name shows the fields.
-    ImGui::SetCursorScreenPos(ImVec2(min.x + 2.0f, min.y + kPad));
-    if (ImGui::InvisibleButton("##card_fields", ImVec2(line_h, line_h)))
-    {
-        set_topic_expanded(info.name, !expanded);
-        selected_topic_ = info.name;
-        if (select_cb_)
-            select_cb_(info.name);
-    }
-    const bool   arrow_hovered = ImGui::IsItemHovered();
-    const char*  arrow    = ui::icon_str(expanded ? ui::Icon::ChevronDown : ui::Icon::ChevronRight);
-    const ImVec2 arrow_sz = ImGui::CalcTextSize(arrow);
-    dl->AddText(ImVec2(min.x + 2.0f + (line_h - arrow_sz.x) * 0.5f, min.y + kPad),
-                spectra::ui::to_imu32(arrow_hovered ? colors.text_primary : colors.text_secondary),
-                arrow);
-    if (arrow_hovered)
-        ImGui::SetTooltip("%s", expanded ? "Hide the fields" : "Show the fields");
-
-    float button_x     = max.x - 8.0f;
-    auto  place_button = [&]()
-    {
-        button_x -= 26.0f;
-        ImGui::SetCursorScreenPos(ImVec2(button_x, button_y));
-        button_x -= 2.0f;
-    };
-
-    if (plot_cb_)
-    {
-        place_button();
-        if (spectra::ui::widgets::icon_button_small(ui::icon_str(ui::Icon::ChartLine),
-                                                    "Quick plot"))
-            plot_cb_(info.name);
-    }
-    if (toggle_favorite_cb_)
-    {
-        place_button();
-        const bool fav = is_favorite(info.name);
-        if (spectra::ui::widgets::icon_button_small(ui::icon_str(ui::Icon::Star),
-                                                    fav ? "Remove favorite" : "Add favorite",
-                                                    fav))
-        {
-            toggle_favorite_cb_(info.name);
-            rows_dirty_ = true;
-        }
-    }
-    if (echo_panel_)
-    {
-        place_button();
-        if (spectra::ui::widgets::icon_button_small(ui::icon_str(ui::Icon::Command),
-                                                    expanded ? "Hide inline echo" : "Quick echo",
-                                                    expanded))
-        {
-            set_topic_expanded(info.name, !expanded);
-            selected_topic_ = info.name;
-            if (select_cb_)
-                select_cb_(info.name);
-        }
-    }
-
-    if (hovered && !arrow_hovered)
-    {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted(info.name.c_str());
-        if (!info.types.empty())
-            ImGui::TextDisabled("%s", info.types.front().c_str());
-        if (!conflict.empty())
-            ImGui::TextUnformatted(conflict.c_str());
-        if (!measured)
-            ImGui::TextDisabled("%s", rate_state_reason(rate));
-        ImGui::EndTooltip();
-    }
-
-    ImGui::SetCursorScreenPos(ImVec2(min.x, max.y));
-    if (is_topic_expanded(info.name))
-    {
-        ImGui::Dummy(ImVec2(width, 0.0f));
-        ImGui::Indent(line_h);
-        draw_field_tree(info.name, info.types.empty() ? std::string{} : info.types.front());
-        ImGui::Unindent(line_h);
-    }
-    ImGui::Dummy(ImVec2(width, 1.0f));
-    ImGui::PopID();
 }
 
 void TopicListPanel::draw_topic_row(size_t index)
@@ -1559,16 +1341,17 @@ void TopicListPanel::draw_topic_row(size_t index)
                                spectra::ui::to_imu32(spectra::ui::theme().accent, 0.25f));
     }
 
-    // The icon buttons share the name cell; a narrow panel leaves the whole cell to the name.
-    const int       button_count   = col_plan_.actions ? (plot_cb_ ? 1 : 0) + (echo_panel_ ? 1 : 0)
-                                                     + (toggle_favorite_cb_ ? 1 : 0)
-                                                       : 0;
+    // The icon buttons share the name cell.  In a narrow panel they are there only under the
+    // mouse, in place of the end of the name.
+    const int button_count =
+        (plot_cb_ ? 1 : 0) + (echo_panel_ ? 1 : 0) + (toggle_favorite_cb_ ? 1 : 0);
     constexpr float kActionBtnSize = 24.0f;
     constexpr float kActionBtnGap  = 2.0f;
-    const float     actions_w      = button_count > 0
+    const float     buttons_w      = button_count > 0
                                          ? static_cast<float>(button_count) * kActionBtnSize
                                       + static_cast<float>(button_count - 1) * kActionBtnGap
                                          : 0.0f;
+    const float     actions_w      = col_plan_.actions ? buttons_w : 0.0f;
 
     // Expand/collapse toggle for the field tree (small triangle arrow).
     {
@@ -1620,16 +1403,24 @@ void TopicListPanel::draw_topic_row(size_t index)
     }
     ImGui::SameLine();
 
-    const float text_x        = ImGui::GetCursorPosX();
-    const float avail_w       = std::max(0.0f, ImGui::GetContentRegionAvail().x);
-    const float actions_right = text_x + avail_w;
-    const float name_w        = std::max(16.0f, avail_w - actions_w - 4.0f);
+    const float  avail_w  = std::max(0.0f, ImGui::GetContentRegionAvail().x);
+    const float  name_w   = std::max(16.0f, avail_w - actions_w - 4.0f);
+    const float  line_h   = ImGui::GetTextLineHeight();
+    const ImVec2 name_pos = ImGui::GetCursorScreenPos();
+    const bool   over_name =
+        ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)
+        && ImGui::IsMouseHoveringRect(
+            ImVec2(name_pos.x, name_pos.y - ImGui::GetStyle().CellPadding.y),
+            ImVec2(name_pos.x + avail_w, name_pos.y + line_h + ImGui::GetStyle().CellPadding.y));
+    const bool  show_buttons = button_count > 0 && (col_plan_.actions || over_name);
+    const float text_w       = name_w - (show_buttons ? buttons_w - actions_w : 0.0f);
 
     auto [ns, leaf] = split_namespace(info.name);
     (void)ns;
     const std::string display_name =
-        fit_text(group_by_namespace_ ? leaf : info.name, std::max(8.0f, name_w - 4.0f));
+        fit_text(group_by_namespace_ ? leaf : info.name, std::max(8.0f, text_w - 4.0f));
 
+    ImGui::SetNextItemAllowOverlap();
     const bool clicked = ImGui::Selectable(display_name.c_str(), is_selected, 0, ImVec2(name_w, 0));
     note_row_shown(info);
     if (clicked)
@@ -1671,12 +1462,14 @@ void TopicListPanel::draw_topic_row(size_t index)
 
     const bool name_hovered = ImGui::IsItemHovered();
 
-    if (button_count > 0)
+    if (show_buttons)
     {
-        ImGui::SameLine(0.0f, 4.0f);
-        const float actions_x = actions_right - actions_w;
-        if (std::abs(ImGui::GetCursorPosX() - actions_x) > 0.5f)
-            ImGui::SetCursorPosX(actions_x);
+        // They must not make the row higher than its text does.
+        ImGuiWindow* window  = ImGui::GetCurrentWindow();
+        const ImVec2 max_pos = window->DC.CursorMaxPos;
+        const float  base    = window->DC.PrevLineTextBaseOffset;
+        ImGui::SetCursorScreenPos(ImVec2(name_pos.x + avail_w - buttons_w,
+                                         name_pos.y + (line_h - kActionBtnSize) * 0.5f));
         ImGui::PushID(info.name.c_str());
         if (echo_panel_)
         {
@@ -1714,6 +1507,8 @@ void TopicListPanel::draw_topic_row(size_t index)
                 plot_cb_(info.name);
         }
         ImGui::PopID();
+        window->DC.CursorMaxPos           = max_pos;
+        window->DC.PrevLineTextBaseOffset = base;
     }
 
     if (name_hovered)
@@ -1752,32 +1547,39 @@ void TopicListPanel::draw_topic_row(size_t index)
     if (col_plan_.hz)
     {
         ImGui::TableSetColumnIndex(next_col++);
+        const std::string hz_str  = recorded_.contains(info.name)
+                                        ? format_hz(stats.displayed_hz)
+                                        : rate_text(rate, stats.displayed_hz);
         const float       col_w   = ImGui::GetContentRegionAvail().x;
-        const float       spark_w = std::min(col_w * 0.5f, 36.0f);
-        const float       spark_h = ImGui::GetTextLineHeight() * 0.85f;
-        const std::string hz_str  = rate_text(rate, stats.displayed_hz);
+        const float       spare_w = col_w - ImGui::CalcTextSize(hz_str.c_str()).x;
+        const float       spark_w = std::min(spare_w - 4.0f, 36.0f);
+        const float       left    = ImGui::GetCursorPosX();
         if (rate == TopicRateState::LargeType && measure_cb_)
         {
+            // As wide as the column.
+            const float pad = std::max(0.0f, (col_w - ImGui::CalcTextSize("Measure").x) * 0.5f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(pad, 0.0f));
             ImGui::PushID(info.name.c_str());
             if (ImGui::SmallButton("Measure"))
                 measure_cb_(info.name, true);
             ImGui::PopID();
-        }
-        else if (measured && stats.displayed_hz > 0.0)
-        {
-            ImGui::TextUnformatted(hz_str.c_str());
+            ImGui::PopStyleVar();
         }
         else
         {
-            ImGui::TextDisabled("%s", hz_str.c_str());
+            if (!stats.hz_history.empty() && spark_w > 8.0f)
+            {
+                draw_hz_sparkline(stats.hz_history, spark_w, ImGui::GetTextLineHeight() * 0.85f);
+                ImGui::SameLine(0.0f, 0.0f);
+            }
+            ImGui::SetCursorPosX(left + std::max(0.0f, spare_w));   // numbers end below each other
+            if (measured && stats.displayed_hz > 0.0)
+                ImGui::TextUnformatted(hz_str.c_str());
+            else
+                ImGui::TextDisabled("%s", hz_str.c_str());
         }
         if (!measured && ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", rate_state_reason(rate));
-        if (!stats.hz_history.empty() && spark_w > 4.0f)
-        {
-            ImGui::SameLine(0.0f, 4.0f);
-            draw_hz_sparkline(stats.hz_history, spark_w, spark_h);
-        }
     }
 
     // Column: Pubs.
@@ -1823,12 +1625,16 @@ void TopicListPanel::draw_topic_row(size_t index)
     // --- Field tree expansion (rqt-style) ---
     if (is_expanded)
     {
-        // Full-width row for the tree.
+        // Full-width row for the tree: the values run on over the other columns.
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
+        ImRect clip = ImGui::GetCurrentWindow()->ClipRect;
+        clip.Max.x  = std::max(clip.Max.x, ImGui::GetCurrentTable()->InnerClipRect.Max.x);
+        ImGui::PushClipRect(clip.Min, clip.Max, false);
         ImGui::Indent(24.0f);
         draw_field_tree(info.name, info.types.empty() ? std::string{} : info.types.front());
         ImGui::Unindent(24.0f);
+        ImGui::PopClipRect();
     }
 }
 

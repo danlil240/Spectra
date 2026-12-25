@@ -237,7 +237,7 @@ Spectra reads/writes bags through the rosbag2 version installed on the build hos
 |---------|---------|
 | `nlohmann-json3-dev` | JSON parsing in `ros_session.cpp` |
 | `libtinyxml2-dev` | URDF parsing |
-| ROS packages via `rosdep` | `rclcpp`, `std_msgs`, `geometry_msgs`, `nav_msgs`, `sensor_msgs`, `diagnostic_msgs`, `tf2_msgs`, `visualization_msgs`, `rosbag2_cpp`, `rosbag2_storage` |
+| ROS packages via `rosdep` | `rclcpp`, `std_msgs`, `geometry_msgs`, `nav_msgs`, `sensor_msgs`, `diagnostic_msgs`, `tf2_msgs`, `visualization_msgs`, `rosbag2_cpp`, `rosbag2_storage`, `rosbag2_compression` (optional, for compressed bags) |
 
 **The main app's ROS 2 plugin.** The same build also produces
 `build/plugins/libspectra_ros.so` and its manifest `spectra_ros.plugin.json`

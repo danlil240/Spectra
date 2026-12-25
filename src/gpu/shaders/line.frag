@@ -124,7 +124,10 @@ void main()
         dist      = length(vec2(max(s, 0.0), d));
     }
 
-    float alpha = 1.0 - smoothstep(half_w, half_w + aa, dist);
+    // It is centred half a logical pixel outside the line, so that the drawn width
+    // is line_width + 1 px at every pixel scale (as in LINE_AA_EXTRA_PX).
+    float edge  = half_w + 0.5;
+    float alpha = 1.0 - smoothstep(edge - 0.5 * aa, edge + 0.5 * aa, dist);
     if (alpha < 0.002)
         discard;
 

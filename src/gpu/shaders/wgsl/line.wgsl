@@ -288,7 +288,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         dist  = length(vec2<f32>(max(s, 0.0), d));
     }
 
-    let alpha = 1.0 - smoothstep(half_w, half_w + aa, dist);
+    // Centred half a logical pixel outside the line, as in line.frag.
+    let edge  = half_w + 0.5;
+    let alpha = 1.0 - smoothstep(edge - 0.5 * aa, edge + 0.5 * aa, dist);
     if alpha < 0.002 { discard; }
 
     return vec4<f32>(series_pc.color.rgb, series_pc.color.a * series_pc.opacity * alpha);

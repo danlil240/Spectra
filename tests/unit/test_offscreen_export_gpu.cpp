@@ -421,6 +421,61 @@ TEST_F(OffscreenExportGpu, ManyPictureSizesLeaveSharpTextForTheNextOne)
     EXPECT_LE(most, 16);   // the letters are at other places in the texture
 }
 
+// A picture with more pixels shows the same figure: lines were thinner in it, and
+// markers kept an edge as wide as on screen.
+TEST_F(OffscreenExportGpu, LinesAndMarkersLookTheSameAtEveryPictureSize)
+{
+    AppConfig cfg;
+    cfg.headless = true;
+    App app(cfg);
+    if (!app.ok())
+        GTEST_SKIP() << "no Vulkan device";
+    for (const uint32_t scale : {1u, 2u, 4u})
+    {
+        SCOPED_TRACE("scale " + std::to_string(scale));
+        auto& fig = app.figure({.width = 200, .height = 200});
+        auto& ax  = fig.subplot(1, 1, 1);
+        ax.xlim(0.0, 1.0);
+        ax.ylim(0.0, 1.0);
+        ax.grid(false);
+        ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.75f, 0.75f})
+            .width(2.0f)
+            .color(colors::red);
+        ax.scatter(std::vector<float>{0.5f}, std::vector<float>{0.25f})
+            .marker_style(MarkerStyle::FilledSquare)
+            .size(30.0f)
+            .color(colors::red);
+        ExportOptions options;
+        options.width  = 200 * scale;
+        options.height = 200 * scale;
+        ASSERT_TRUE(fig.save_png((dir_ / "scale.png").string(), options));
+        app.run();
+        const Rect vp = ax.viewport();
+
+        int            w = 0, h = 0, n = 0;
+        unsigned char* px = stbi_load((dir_ / "scale.png").string().c_str(), &w, &h, &n, 4);
+        ASSERT_NE(px, nullptr);
+        const auto red = [&](int x, int y)
+        {
+            const unsigned char* p = &px[4 * (y * w + x)];
+            return std::clamp((p[0] - 12.0) / (255.0 - 12.0), 0.0, 1.0);
+        };
+        const int middle = static_cast<int>((vp.x + 0.5f * vp.w) * static_cast<float>(scale));
+        const int half   = static_cast<int>((vp.y + 0.5f * vp.h) * static_cast<float>(scale));
+        double    width  = 0.0;
+        for (int y = static_cast<int>(vp.y + 5.0f) * static_cast<int>(scale); y < half; ++y)
+            width += red(middle, y);
+        EXPECT_NEAR(width / scale, 3.0, 0.1);   // the line and half a pixel at each side
+
+        const int row    = static_cast<int>((vp.y + 0.75f * vp.h) * static_cast<float>(scale));
+        int       partly = 0;
+        for (int x = middle - 25 * static_cast<int>(scale); x < middle; ++x)
+            partly += red(x, row) > 0.05 && red(x, row) < 0.95 ? 1 : 0;
+        EXPECT_LE(partly, 3);
+        stbi_image_free(px);
+    }
+}
+
 // It used to be written with an empty part, and reported as saved.
 TEST_F(OffscreenExportGpu, APictureLargerThanTheGpuDrawsIsNotWritten)
 {

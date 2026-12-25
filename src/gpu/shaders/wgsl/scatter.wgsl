@@ -23,6 +23,9 @@ struct FrameUBO {
     near_plane     : f32,
     light_dir      : vec3<f32>,
     far_plane      : f32,
+    viewport_origin: vec2<f32>,
+    pixel_scale    : f32,
+    _pad1          : f32,
 };
 
 struct SeriesPC {
@@ -250,7 +253,9 @@ fn fs_colormap(in: VertexOutput) -> @location(0) vec4<f32> {
 // Marker shape, antialiasing and default-dot rim around base_color_in (rgb;
 // a = colour alpha before opacity and coverage).
 fn shade_marker(in: VertexOutput, base_color_in: vec4<f32>) -> vec4<f32> {
-    let aa       = clamp(2.5 / series_pc.point_size, 0.01, 0.15);
+    // The same number of framebuffer pixels for every point size and pixel scale.
+    let ps       = select(1.0, frame.pixel_scale, frame.pixel_scale > 0.0);
+    let aa       = clamp(2.5 / (series_pc.point_size * ps), 0.002, 0.15);
     let stroke_w = clamp(4.0 / series_pc.point_size, 0.08, 0.25);
     let mt       = series_pc.marker_type;
 

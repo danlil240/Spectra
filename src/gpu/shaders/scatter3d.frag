@@ -160,9 +160,10 @@ void main() {
     if (any(greaterThan(abs(v_model_pos), vec3(BOX_HS)))) discard;
     if (v_point_size <= 0.0) discard;
 
-    // AA width in UV space — scale by point size for resolution-independent smoothing
-    // Larger v_point_size → smaller AA band in UV → sharper edges
-    float aa = clamp(2.5 / v_point_size, 0.01, 0.15);
+    // AA width in UV space: the same number of framebuffer pixels for every point
+    // size and pixel scale.
+    float ps = pixel_scale > 0.0 ? pixel_scale : 1.0;
+    float aa = clamp(2.5 / (v_point_size * ps), 0.002, 0.15);
 
     float d;
     bool is_filled = true;

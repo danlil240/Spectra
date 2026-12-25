@@ -1,5 +1,22 @@
 #version 450
 
+// Per-frame UBO (set 0, binding 0) — must match FrameUBO in backend.hpp
+layout(set = 0, binding = 0) uniform FrameUBO {
+    mat4  projection;
+    mat4  view;
+    mat4  model;
+    vec2  viewport_size;
+    float time;
+    float _pad0;
+    vec3  camera_pos;
+    float near_plane;
+    vec3  light_dir;
+    float far_plane;
+    vec2  viewport_origin;
+    float pixel_scale;
+    float _pad1;
+};
+
 // Per-series push constant — must match SeriesPushConstants in backend.hpp
 layout(push_constant) uniform SeriesPC {
     vec4  color;
@@ -129,9 +146,10 @@ float sdf_hexagon(vec2 p) {
 // ─── Main ────────────────────────────────────────────────────────────────────
 
 void main() {
-    // AA width in UV space — scale by point size for resolution-independent smoothing
-    // Larger point_size → smaller AA band in UV → sharper edges
-    float aa = clamp(2.5 / point_size, 0.01, 0.15);
+    // AA width in UV space: the same number of framebuffer pixels for every point
+    // size and pixel scale.
+    float ps = pixel_scale > 0.0 ? pixel_scale : 1.0;
+    float aa = clamp(2.5 / (point_size * ps), 0.002, 0.15);
 
     float d;
     bool is_filled = true;

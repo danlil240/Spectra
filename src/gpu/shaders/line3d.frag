@@ -124,7 +124,9 @@ void main() {
         if ((v_neighbours & 1u) != 0u && seg_dist(q, v_before.xy, v_before.zw) <= d) discard;
         if ((v_neighbours & 2u) != 0u && seg_dist(q, v_after.xy, v_after.zw) < d) discard;
     }
-    float edge_alpha = 1.0 - smoothstep(half_w, half_w + aa, dist);
+    // Centred half a logical pixel outside the line, as in line.frag.
+    float edge       = half_w + 0.5;
+    float edge_alpha = 1.0 - smoothstep(edge - 0.5 * aa, edge + 0.5 * aa, dist);
 
     // ── Dash pattern with smooth anti-aliased transitions ───────────────
     float dash_alpha = 1.0;

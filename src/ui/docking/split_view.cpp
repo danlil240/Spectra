@@ -809,6 +809,8 @@ void SplitViewManager::set_active_figure_index(FigureId idx)
     }
     if (idx != active_figure_index_)
     {
+        if (root_ && root_->find_by_figure(active_figure_index_))
+            last_active_in_pane_ = active_figure_index_;
         active_figure_index_ = idx;
         if (on_active_changed_)
             on_active_changed_(idx);
@@ -852,6 +854,19 @@ SplitPane* SplitViewManager::active_pane()
     if (!root_)
         return nullptr;
     return root_->find_by_figure(active_figure_index_);
+}
+
+SplitPane* SplitViewManager::pane_for_new_figure()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!root_)
+        return nullptr;
+    for (const FigureId id : {active_figure_index_, last_active_in_pane_})
+        if (SplitPane* pane = root_->find_by_figure(id))
+            return pane;
+    std::vector<SplitPane*> leaves;
+    root_->collect_leaves(leaves);
+    return leaves.empty() ? nullptr : leaves.front();
 }
 
 const SplitPane* SplitViewManager::active_pane() const

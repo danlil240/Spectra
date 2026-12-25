@@ -864,8 +864,6 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     if (ui_ctx.ops_undo && ui_ctx.ops_undo->apply_deferred())
         ui_ctx.undo_mgr.trim();
 
-    FigureId prev_dock_active = dock_system.active_figure_index();
-
     // Process queued figure operations (create, close, switch)
     fig_mgr.process_pending();
 
@@ -917,30 +915,21 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     }
     else
     {
-        FigureId active = fig_mgr.active_index();
-        if (active != INVALID_FIGURE_ID && !dock_system.split_view().is_figure_visible(active))
+        // A figure without a pane has no tab: new ones (all those of an opened
+        // file) go into the active pane.
+        auto&          split  = dock_system.split_view();
+        const FigureId active = fig_mgr.active_index();
+        for (const FigureId id : fig_mgr.figure_ids())
         {
-            SplitPane* target_pane = dock_system.split_view().pane_for_figure(prev_dock_active);
-            if (!target_pane)
-            {
-                auto panes = dock_system.split_view().all_panes();
-                if (!panes.empty())
-                    target_pane = panes.front();
-            }
-
-            if (target_pane)
-            {
-                target_pane->add_figure(active);
-                for (size_t li = 0; li < target_pane->figure_indices().size(); ++li)
-                {
-                    if (target_pane->figure_indices()[li] == active)
-                    {
-                        target_pane->set_active_local_index(li);
-                        break;
-                    }
-                }
-                dock_system.set_active_figure_index(active);
-            }
+            SplitPane* pane = split.is_figure_visible(id) ? nullptr : split.pane_for_new_figure();
+            if (!pane)
+                continue;
+            const size_t shown = pane->active_local_index();
+            pane->add_figure(id);
+            if (id == active)
+                dock_system.set_active_figure_index(id);
+            else
+                pane->set_active_local_index(shown);
         }
     }
 

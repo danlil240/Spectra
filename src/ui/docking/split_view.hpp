@@ -215,6 +215,9 @@ class SplitViewManager
     bool             focus_adjacent_pane(int delta);
     SplitPane*       active_pane();
     const SplitPane* active_pane() const;
+    // The pane for a figure that has none yet: the active one, or while the
+    // active figure is itself without a pane, the one that was active before.
+    SplitPane* pane_for_new_figure();
 
     // ── Layout ──────────────────────────────────────────────────────────
 
@@ -278,6 +281,7 @@ class SplitViewManager
     std::unique_ptr<SplitPane> root_;
     float                      ui_scale_            = 1.0f;
     FigureId                   active_figure_index_ = 0;
+    FigureId                   last_active_in_pane_ = INVALID_FIGURE_ID;
     Rect                       canvas_bounds_{};
     mutable std::mutex         mutex_;
 
